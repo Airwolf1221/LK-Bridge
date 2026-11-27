@@ -294,7 +294,8 @@ page in its normal place (give `parent`), with Status `Authoritative` and the `C
    that character's `[INDEX]` (its name, or the id the result gave). One page at a time is fine. Each page lands
    alphabetically among the index's children, so the character is one set from the start.
 3. To make the whole set canon, `promote_page` with `subtree: true` on the index and a `destination` (normally the race
-   index): one proposal, one approval. To retire it, `archive_page` with `subtree: true`.
+   index): ONE job at scope `write` (on the owner's Review page, with Revert; only when the owner asked for it in this
+   conversation), ONE proposal at scope `propose`. To retire it, `archive_page` with `subtree: true`.
 
 A Working page's `parent` is `[INDEX] Working` itself (the default) or an `[INDEX]` inside a Working set; any other parent
 is refused (`WORKING_PARENT`, naming the allowed ones), and nothing goes under a `[BWRK]` page. `create_bare_resource` and
@@ -359,12 +360,12 @@ naming the projects they work on). The Arkona pack has twenty-one tools. Ask for
 | See whether an owner page should be split (free)   | `arkona_split_appraisal`     | `Arkona splits`                           |
 | Split an owner page into owners                    | `arkona_split_owner`         | `Arkona splits`                           |
 | Audit pages' native tags (free)                    | `arkona_retag_audit`         | `Arkona retagging`                        |
-| Apply deterministic tag corrections (a proposal)   | `arkona_retag_apply`         | `Arkona retagging`                        |
+| Apply deterministic tag corrections                | `arkona_retag_apply`         | `Arkona retagging`                        |
 
 **What every pack tool that makes pages does the same way** (the appraisal tools only read: see `Arkona appraisal`).
 
-- **Preview first, then one proposal.** `dryRun: true` (or `preview: true`) writes nothing and returns the whole plan:
-  pages, places, templates, facts, tags, links, images, warnings and refusals. Fix what it refuses, tell the person about
+- **Preview first, then one job (or one proposal).** `dryRun: true` (or `preview: true`) writes nothing and returns the
+  whole plan: pages, places, templates, facts, tags, links, images, warnings and refusals. Fix what it refuses, tell the person about
   any warning that is a judgement call, then call again without `dryRun`. At scope `write` that call runs as **one job**
   (on the owner's Review page, with Revert); at scope `propose` it is **one proposal** (never resubmit it: follow it
   with `bridge_proposal_status`). The job checks again before its first write that nothing it relies on changed
@@ -431,7 +432,7 @@ characters recorded with that culture, for consistency; an unmapped culture is s
 **It never suggests or infers a naming culture, race or nationality from a name, a surname or its etymology, and never
 proposes a rename.** Bring what it reports to the owner and ask; record only what the owner decides. `arkona_create_character`
 and `arkona_rename` run the namesake part themselves: an exact full-name match is a `NAMESAKE` warning in the preview and
-in the proposal's summary the owner reads; tell the person about it.
+in the summary the owner reads; tell the person about it.
 
 ### Arkona consistency checks
 
@@ -480,8 +481,8 @@ or " - "). Archived pages, the Legacy Canon Archive, the Design References, and 
 `offset`.
 
 **Fixing is the owner's.** Tell the person what disagrees and show both values; the owner picks the right value on the
-dashboard ("Pick the right value"), and the bridge makes ONE proposal editing every page that disagrees (never the side
-picked). You may **suggest** a value with `arkona_consistency_suggest { findingId, value, reason }`: it is shown to the
+dashboard ("Pick the right value"), and the bridge edits every page that disagrees at once, as ONE job the owner confirms
+(never the side picked; on the Review page, with Revert). You may **suggest** a value with `arkona_consistency_suggest { findingId, value, reason }`: it is shown to the
 owner and applies nothing. Never edit the dates yourself to make the pages agree.
 
 **`arkona_as_of_coverage`**: how many characters have a birth the calendar can read, a birth deliberately unestablished,
@@ -527,8 +528,8 @@ markdown, baseVersion? }`**: saves the prose (the Fiction Writing Reference, 32B
   page). The answer's `readBack` says whether the chapter read back word for word, compared with what the job sent
   (`compared`).
 - **`arkona_chapter_insert { story, at, title }`** and **`arkona_chapter_move { story, from, to, act? }`**: renumber every
-  later chapter and plan (names and Chapter Number; mentions follow; prose never changes). More than 10 pages is a
-  proposal the owner approves item by item.
+  later chapter and plan (names and Chapter Number; mentions follow; prose never changes), as ONE job of items at any
+  size (at scope `propose` ONE proposal the owner approves item by item).
 
 **The working sequence** (the Workflow's): `arkona_chapter_context` (the canon this chapter needs, as of its date; free)
 (both reading tools need a full snapshot of the project: before the first, `NO_SNAPSHOT`)
@@ -555,7 +556,8 @@ set verified after the write. `create_character` followed by `create_resource` a
 page by page, and none of the checks. The tool never rewrites a page that exists: edit those with `write_page` and
 `set_facts`.
 
-**Preview first, then one proposal.** `dryRun: true` (or `preview: true`) writes nothing and returns the whole plan: the
+**Preview first, then one job (or one proposal).** `dryRun: true` (or `preview: true`) writes nothing and returns the
+whole plan: the
 page tree (names, parents, positions), each page's template, facts, tags, Dependencies and Related Sources, the asset
 folders, every dash replaced, the tag slots held back, the warnings and the refusals. Fix what it refuses, tell the person
 about any warning that is a judgement call, then call again without `dryRun`. At scope `write` that call runs as **one
@@ -688,13 +690,13 @@ canon beside a canon one, its continuity kept (an AU character's pages stay AU a
 flat under `[INDEX] Working`, to promote into the character's place later. A Compact Reference that gains sibling pages
 gets its own index in its place (the Reference moves under it and keeps its id); `upgradeToCore: true` renames the
 Compact Reference to its Character Core (its text kept). A Compact Reference becomes the Character Core automatically,
-in the same proposal, when its character gains an index with several owners (where its text calls itself compact, that phrase replaced; any other compact phrasing listed, never edited; its images
+in the same package, when its character gains an index with several owners (where its text calls itself compact, that phrase replaced; any other compact phrasing listed, never edited; its images
 left to the Art page; `upgradeToCore: false` is then refused with `CORE_REQUIRED`). New pages are announced in the index's "How to Use This Index"
 section. The tool refuses a name that matches several characters (`TARGET_AMBIGUOUS`, with the candidates: pass the
 id), an Archived character (`TARGET_ARCHIVED`: it is unarchived first, by the owner), a domain the character already has
 (`DOMAIN_EXISTS`: edit that page with `write_page`) and splitting an existing page (`MONOLITH_SPLIT_UNSUPPORTED`).
 Blank gated fields on the existing character are a warning (`IDENTITY_DEBT`): ask the owner, then give the values in
-`identity` to fix them in the same proposal.
+`identity` to fix them in the same package.
 
 ### Arkona owners
 
@@ -748,14 +750,15 @@ exists: edit those with `write_page` and `set_facts`.
 **Homes.** The tool checks `home` against the type's homes. A home that does not fit is refused (`HOME_NOT_ALLOWED`),
 listing the allowed homes and up to five suitable indexes nearby: choose one. Only when the owner has decided on another
 home, give `homeOverride: { "reason": "…" }` with the owner's reason: the page goes there with a warning, and the reason
-is printed in the proposal. A home in the Working or Archived area is always refused (`HOME_IN_LIFECYCLE_AREA`). The tool
+is printed in the plan. A home in the Working or Archived area is always refused (`HOME_IN_LIFECYCLE_AREA`). The tool
 never makes a category index (`<Continent> Laws`, say): if the right one is missing, tell the person.
 
 **Nations.** `nation` names the nation an owner belongs to. A nation that is still only a compact Reference in its
 Polities index (`[BSRC] Kingdom of Saba - Historical Polity Reference`, say) has no index to hold its owners, and the tool
 refuses (`NATION_NEEDS_INDEX`), describing the change. With `promoteNation: true` (and the nation as `home`) the same
-proposal makes `[INDEX] <Nation>` in that Polities index, moves the Reference into it (its id, links and tags kept) and
-places the new owner beside it. Moving canon makes the proposal canonical. `createSubindex: "<Nation> <Category>"` makes
+package makes `[INDEX] <Nation>` in that Polities index, moves the Reference into it (its id, links and tags kept) and
+places the new owner beside it. Moving canon is a canon change: direct at scope `write` (only when the owner asked for
+it in this conversation), a canonical proposal at `propose`. `createSubindex: "<Nation> <Category>"` makes
 one national subindex for the owner (`"Kingdom of Saba Institutions"`, its name also as `home`), only for a category the
 type lives in; subindexes are never made otherwise.
 
@@ -769,7 +772,7 @@ type lives in; subindexes are never made otherwise.
 
 Any other species, and every creature, goes in the Bestiary. A new race or racial group has no character navigation yet
 (`Characters / <Group> / <Race>`), so `arkona_create_character` cannot place its characters: the tool warns
-(`CHARACTER_NAVIGATION_MISSING`), and `createCharacterNavigation: true` adds its index in the same proposal. When the
+(`CHARACTER_NAVIGATION_MISSING`), and `createCharacterNavigation: true` adds its index in the same package. When the
 bridge has to guess the race's singular (`TAXONOMY_SINGULAR_GUESS`), the owner checks it on Repository Mappings before a
 character of that race can be placed.
 
@@ -790,7 +793,7 @@ A compact polity in its continent's Polities index:
 }
 ```
 
-An institution of a nation that is still a compact Reference, giving the nation its index in the same proposal:
+An institution of a nation that is still a compact Reference, giving the nation its index in the same package:
 
 ```json
 {
@@ -815,7 +818,7 @@ An institution of a nation that is still a compact Reference, giving the nation 
 **A relationship of two existing characters: `arkona_create_relationship`.** `{ "a": "…", "b": "…", "scope": "…",
 "markdown": "…" }` makes `<a> & <b> - <label>` (`label` defaults to "Relationship") from AI Relationship under `a`'s
 index (`host: "b"` for b's), with both names as their indexes give them, Working or canon as its host is (or `status`), and adds it to both characters' Related
-Sources in the same proposal (a Working relationship is linked from a canon character only after promotion:
+Sources in the same package (a Working relationship is linked from a canon character only after promotion:
 `PARTNER_LINK_DEFERRED` says so). Both characters must exist (`CHARACTER_NOT_FOUND`: make the character first with
 `arkona_create_character`); a pair that already has a relationship page, under any label and in either order, is refused
 (`RELATIONSHIP_EXISTS`, naming it: edit that page with `write_page`). For a relationship of a character you are making
@@ -886,11 +889,10 @@ outfit's under a heading naming it (wherever it is on the page), else a new one 
 otherwise). Sources: `staged_id` (staged with no destination), `upload_id` (from `prepare_image_upload`) or `archive`
 `{ id, entry }`; an upload is staged first, even on a dry run, and its `staged_id` is in the answer.
 
-**Proposal or job.** The tool follows its switch in the pack, which the owner sets on the Packs page; its default is
-"follow the scope". At scope `propose` the call is ONE proposal for the owner. At scope `write` it runs as a job (direct:
-the owner reviews it afterwards on the Review page, and can revert it), a new Authoritative Art page or a Core upgrade
-included (canon: make those only when the owner asked for them in this conversation). At scope `propose` it is a
-proposal (a canonical one for a new Authoritative Art page or a Core upgrade). Never resubmit a proposal
+**Proposal or job.** The tool follows your connection's scope. At scope `write` it runs as a job (direct: the owner
+reviews it afterwards on the Review page, and can revert it), a new Authoritative Art page or a Core upgrade included
+(canon: make those only when the owner asked for them in this conversation). At scope `propose` the call is ONE
+proposal for the owner (a canonical one for a new Authoritative Art page or a Core upgrade). Never resubmit a proposal
 (`proposal_captured`): follow it with `bridge_proposal_status`; follow a job with `bridge_job_status`.
 
 **When it runs.** One job: the page and the upgrade, the folders and moves, the uploads, the Art page's one write, the
@@ -954,13 +956,13 @@ Four reports and one way to act on a finding (a fifth report, whether an owner s
 (the nightly full snapshot plus the change snapshots since), the audits and its own records, never LegendKeeper, and they
 **write nothing and propose nothing**. Each says what it inspected, how fresh its data was and what it could not check.
 
-| You want                                                       | Use                                                                                                                    |
-| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| A page, a branch or everything against Source Formatting       | `arkona_appraise_owner` (`page`, `under` or `all`)                                                                     |
-| What depends on a page, a planned rename or a pending proposal | `arkona_change_impact` (`page`, `renameTo`, `proposal`)                                                                |
-| What is in progress: Working pages, open proposals and more    | `arkona_working_digest` (`since: "7d"`)                                                                                |
-| The images and the asset library                               | `arkona_visual_hygiene` (`page` or `under` narrows it)                                                                 |
-| To act on one finding whose follow-up is a `fix`               | `arkona_appraisal_fix` (`findingId`): at scope `write` made at once by default (the owner's switch), else ONE proposal |
+| You want                                                       | Use                                                                                                               |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| A page, a branch or everything against Source Formatting       | `arkona_appraise_owner` (`page`, `under` or `all`)                                                                |
+| What depends on a page, a planned rename or a pending proposal | `arkona_change_impact` (`page`, `renameTo`, `proposal`)                                                           |
+| What is in progress: Working pages, open proposals and more    | `arkona_working_digest` (`since: "7d"`)                                                                           |
+| The images and the asset library                               | `arkona_visual_hygiene` (`page` or `under` narrows it)                                                            |
+| To act on one finding whose follow-up is a `fix`               | `arkona_appraisal_fix` (`findingId`): direct at scope `write` (Review page, with Revert), a proposal at `propose` |
 
 **Reading a report.** Findings come in groups (A2: required defects, optional polish, architectural candidates, blocked
 cases; A3: proven breakage, review candidates). Each names the rule it comes from (the governance page and section), its
@@ -1015,7 +1017,7 @@ what the bridge never edits:
   name), on current pages, each with its page, section and sentence. Characters share names (renaming Azhar al-Nasir
   leaves plain "Azhar", which may be Azhar al-Rashid), so an occurrence on a page of another character whose name holds
   the same part says so ("this page is in Azhar al-Rashid's set"). Nothing is approved here: tell the person, and if
-  they want specific occurrences renamed, propose a follow-up with `from`.
+  they want specific occurrences renamed, make a follow-up rename with `from`.
 - **Custom mention labels** holding the old name: LegendKeeper's API cannot change a mention's custom label, so the rename
   never writes one ("custom label: change it in the app if wanted"); a rename never fails on one.
 
@@ -1031,19 +1033,21 @@ them as "left as historical". AU pages are included, labelled AU. Text in a tabl
 formatting, is reported in `notPlanned` (the owner edits it by hand).
 
 **After it runs.** The job first checks that the subject still has its old name (renamed meanwhile: nothing is written),
-then writes the approved items in order (names, then facts, then everything pointing at them), each inside its own page's
+then writes its items in order (at scope `propose`, those the owner approved; names, then facts, then everything pointing
+at them), each inside its own page's
 lock. **Another writer part-way** (the owner in the app, another job) does not stop it: each item's write re-reads its
 target and, when what it edits is still exactly there, re-applies the same change to the fresh text (at most 3 tries).
 When that exact text changed meanwhile (or now appears more than once), the item is **skipped**, listed with a before and
-after excerpt, and the job carries on; the owner can propose skipped items again. Only the subject's own page names and
+after excerpt, and the job carries on; a follow-up rename (`from`) can take skipped items again. Only the subject's own page names and
 identity facts stop the job (resumable). It reads back every page it touched, and dates Last Major Revision by the owner's rule (a name, an alias or a fact that only swaps the name never
 counts; 8 or more restated words, a heading or a chronology row do). Then `arkona_rename { "report": "<rename, proposal or
 job id>" }` (free) lists what is still left of the old name on current pages, each with its link: what the owner left out,
-what the rename does not edit, and anything written since. To propose exactly those, call it again with
+what the rename does not edit, and anything written since. To rename exactly those, call it again with
 `from: "<the old name>"` (the subject already has the new one); tell the person first.
 
-**Never resubmit a rename**: follow it with `bridge_proposal_status`. A rename's job that stops part-way is resumed by the
-owner on the dashboard (it ran work the owner approved); `bridge_job_status` shows where it stopped.
+**Never resubmit a rename**: follow a proposal with `bridge_proposal_status` and a job with `bridge_job_status`, which
+shows where a job stopped. A rename's job that stops part-way is resumable: your own direct job (scope `write`) with
+`bridge_job_resume`; one the owner approved, by the owner on the dashboard.
 
 ### Arkona splits
 
@@ -1051,8 +1055,9 @@ Splitting an owner page (a character monolith, a polity page covering its law an
 owner-approved decision**: "do not split merely because a character has many facts". Two tools, used in order, and
 **never by hand**: `write_page` refuses an edit that takes a section's worth of text off a pack page
 (`USE_ARKONA_SPLIT`); a page's own revision that removes material on purpose passes `plainEdit: { "reason": "…" }`, and
-the reason is shown to the owner. The low-level tools are no way round it: the same amount of text taken off a pack page
-through `lk_api_write` or `lk_api_batch` is a proposal for the owner (`proposed because: text removal …`).
+the reason is shown to the owner. The low-level tools are no way round it: `lk_api_write` and `lk_api_batch` do not
+check for a split, so the same text taken off a pack page through them is a split by hand, written directly at scope
+`write` (the owner sees it on the Review page and reverts it). Never do it.
 
 **1. Appraise: `arkona_split_appraisal { "page": "…" }`** (or `under` for a branch). Read-only and free (the snapshots;
 `live: true` re-reads each page, 2 reads a page). It measures Character Architecture's Split Triggers with the pack's own
@@ -1095,7 +1100,7 @@ Dependency of a source to be retired (`SPLIT_DEPENDENCIES_UNMAPPED`), a characte
 that would leave a character with an index and several owners but no Character Core (`SPLIT_CORE_REQUIRED`: upgrade its
 Compact Character Reference first with `arkona_create_character`, `target` and `upgradeToCore`), and whatever the pack's
 own rules refuse for a new page (its name, template, tags, home). A Compact Character Reference you split into several
-owners becomes the character's Character Core in the same proposal (its id, text and identity facts kept). **Warnings** for the owner: a
+owners becomes the character's Character Core in the same job (its id, text and identity facts kept). **Warnings** for the owner: a
 section about one other character not going to a relationship owner, and a block citing a universal owner moving into
 a character's page.
 
@@ -1105,8 +1110,9 @@ by destination: a destination left out keeps its sections in the source (nothing
 job) makes and extends the owners with every block moved **verbatim, its id kept**, checks that each destination holds
 what it receives **before anything leaves the source**, then takes the blocks out of the source with their summaries,
 writes the index lines and the remapped Dependencies, dates Last Major Revision by the owner's rule, and **verifies** with
-a direct re-read (every original block in exactly one place). If any of it fails, the job stops before phase 2: the
-owner resumes or reverts it on the dashboard. **Phase 2**, with `retire: true`, once phase 1 has verified and nothing was
+a direct re-read (every original block in exactly one place). If any of it fails, the job stops before phase 2: resume
+your own direct job with `bridge_job_resume` (one the owner approved is the owner's to resume), or the owner reverts it
+on the Review page. **Phase 2**, with `retire: true`, once phase 1 has verified and nothing was
 left out: the source is archived with `archive_page`'s plan, with no second approval (as you, for a direct split, on the
 Review page; as the owner's confirmed action, for a split the owner approved). The split never deletes the source. `arkona_split_owner { "report": "<split, proposal or job id>" }` (free) says what became of it, and
 its `verified` is the job's own verification: a job that ran to its end but read back a difference leaves the split
@@ -1158,7 +1164,7 @@ each board, map and timeline document by its content). Last Major Revision is ne
 
 **Reconciliation**, for a long run of batches: `arkona_retag_audit { "reconciliation": "First pass", "all": true }`
 starts a named record (a first audit, free); `arkona_retag_apply { "reconciliation": "First pass" }` audits what remains
-afresh and proposes its next batch. A page whose facts, Reference Type or template changed since its verdict is marked
+afresh and applies its next batch (ONE job at scope `write`, ONE proposal at `propose`). A page whose facts, Reference Type or template changed since its verdict is marked
 stale and audited again: an earlier audit is never current truth.
 
 ### Arkona identity facts in bulk
@@ -1181,9 +1187,9 @@ and reads both back. Run it with `dryRun: true` first and show the person the pr
 - **Isolated**: a character changed since it was read (`FACTS_STALE`) is skipped, one whose write fails is `failed`, and
   the others carry on. Do not repeat the call: redo only the skipped ones after reading them again, or resume a failed
   job (`bridge_job_resume`).
-- **The usual boundaries**: at scope `write`, 10 pages or fewer run directly; more becomes ONE proposal with one item
-  per character (the owner approves some or all); at `propose` it is a proposal. Follow it with `{ "report":
-"<reconcileId>" }`, free.
+- **The usual boundaries**: at scope `write` it runs directly at any size (on the owner's Review page, with Revert); at
+  `propose` it is ONE proposal with one item per character (the owner approves some or all). Follow it with
+  `{ "report": "<reconcileId>" }`, free.
 
 The result lists each item: `done` (facts and tags read back), `partly_done`, `skipped`, `failed`, `refused` or
 `excluded`, with consistency follow-ups (another page restating the old value): bring those to the person.
@@ -1332,7 +1338,7 @@ after, the tags, the archive note) and proposes nothing.
 
 **Whole sets: `subtree: true`.** A set is a page and every page beneath it; the usual one is a character (its
 `[INDEX] {name}`, Core and specialist pages). Pass `subtree: true` to any of the four tools to change the whole set as
-ONE proposal (the owner accepts it as canon once). The set stays together: its root moves as a group (under
+ONE job (at scope `propose` ONE proposal, which the owner accepts as canon once). The set stays together: its root moves as a group (under
 `[INDEX] Archived` or `[INDEX] Working`, or to `destination` for `promote_page`, or back to its old place for
 `unarchive_page`) and nothing beneath it moves. Each content page gets the single-page treatment by its own previous
 state; an `[INDEX]` page stays `[INDEX]` with no Status, only its status tag changes, and archiving adds a short note at
@@ -1349,10 +1355,10 @@ set, and back. The lifecycle record keeps each page's ORIGINAL previous place, s
 where it came from, not to where it was moved within the archive. A move into or out of either area, and between the
 two, is still refused (`POLICY_DENIED`, naming the lifecycle tool).
 
-**Promoting, archiving and moving a set to Working: outsiders.** The dry run (and the proposal) of `promote_page`,
+**Promoting, archiving and moving a set to Working: outsiders.** The dry run (and the job or proposal) of `promote_page`,
 `archive_page` and `move_to_working` with `subtree: true` lists under `outsiders` any Working page of the same subject
-(`subjectOf`: its Subject row, else the name before " - ") that sits flat under `[INDEX] Working` outside the set, so the owner
-does not approve a partial change by accident: a promotion or an archive would leave it behind, still Working. Bring it in
+(`subjectOf`: its Subject row, else the name before " - ") that sits flat under `[INDEX] Working` outside the set, so a
+partial change is not made (or approved) by accident: a promotion or an archive would leave it behind, still Working. Bring it in
 first with `move_resource` (to the set's index) when the set is Working; a Working page cannot be moved into an Authoritative
 set, so for one of those archive each such page with `archive_page` as well. After `move_to_working`, bring them in with
 `move_resource` once the set is Working. `unarchive_page` lists none.
@@ -1372,7 +1378,8 @@ where the pack says so (Arkona) the lifecycle tag goes first (`Archived, Magic`)
 Working and Archived pages (their text, other facts, links, other tags) work as usual.
 
 **Stopped part-way.** If a lifecycle job stops part-way, the result says which steps ran. Call the same tool on the
-same page again (for a set: on its root, with `subtree: true`): it plans what is left and proposes only that. Until then
+same page again (for a set: on its root, with `subtree: true`): it plans what is left and does only that (a proposal
+at scope `propose`). Until then
 another lifecycle tool on that page, or on any page of the set, is refused (`LIFECYCLE_INCOMPLETE`). Before the owner has
 confirmed the project's two indexes, the tools and Working creates are refused (`LIFECYCLE_NOT_CONFIGURED`): tell the person.
 
@@ -1667,8 +1674,8 @@ made again from the copy (with a new id); an asset uploaded again from its kept 
 refuses the delete (`DELETE_COPY_FAILED`): nothing is deleted; tell the person.
 
 **Still refused for agents:** member administration (`inviteMember`, `removeMember`, `revokeInvite`), which no Revert can
-undo; the owner does it in the LegendKeeper app. **Still a proposal at scope `write`:** a chronology link you choose on
-its own (`sync_timeline_event` with `event_id` on an event that already agrees), which has no Revert yet.
+undo; the owner does it in the LegendKeeper app. A chronology link you choose on its own (`sync_timeline_event` with
+`event_id` on an event that already agrees) is direct too, and its Revert takes the link off.
 
 **At scope `propose`** every write becomes a proposal: `proposal_captured`. Follow it with `bridge_proposal_status`,
 and never resubmit it.
