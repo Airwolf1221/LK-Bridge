@@ -8,7 +8,7 @@
  *
  * `outside` changes the model as an edit in the LegendKeeper app would: the bridge does not see them until it reads.
  */
-import type { MockRequest, MockResponse } from '../contract/mock-lk.js';
+import type { Drift, MockRequest, MockResponse } from '../contract/mock-lk.js';
 
 export interface Row {
   id: string;
@@ -65,6 +65,18 @@ const err = (status: number, code: string, message = `model ${code}`): MockRespo
 const RANK_WIDTH = 10;
 const rankOf = (n: number) => `r${Math.max(1, Math.round(n)).toString(36).padStart(RANK_WIDTH, '0')}`;
 const rankNum = (r: string) => parseInt(r.slice(1), 36);
+
+/**
+ * R4 A7-04: what live LegendKeeper returns beyond the vendored spec, as the mock's `drift` option takes it
+ * (`MockLkOptions.drift`): `pos` beside `rank` on a resource (#108: the spec has only `rank`); here it moves with the
+ * rank. Only the answers carry it, never the model's state.
+ */
+export const LIVE_DRIFT: Drift = {
+  Resource: {
+    pos: (r: Record<string, unknown>) =>
+      typeof r.rank === 'string' && /^r[0-9a-z]+$/.test(r.rank) ? rankNum(r.rank) : undefined,
+  },
+};
 
 let seq = 0;
 /** A cuid2-shaped id (a letter, then 7 letters or digits). */
@@ -349,8 +361,7 @@ export class TreeModel {
       tags: [...r.tags],
       aliases: [...r.aliases],
       rank: r.rank,
-      // Live LegendKeeper also reports `pos` on a resource (the vendored spec has only `rank`); it moves with the rank.
-      pos: rankNum(r.rank),
+      // (Live LegendKeeper also reports `pos`, which the vendored spec lacks: a test asks for it with LIVE_DRIFT.)
       isHidden: r.isHidden,
       isLocked: r.isLocked,
       ...(r.iconGlyph ? { iconGlyph: r.iconGlyph } : {}),

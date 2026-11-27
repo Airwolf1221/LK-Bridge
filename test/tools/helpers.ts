@@ -55,6 +55,8 @@ export interface StackOptions {
   readonly limits?: ConstructorParameters<typeof MockLk>[0]['limits'];
   /** v2 E5.5: undocumented per-operation tiers on the mock LegendKeeper (the asset routes'). */
   readonly opTiers?: ConstructorParameters<typeof MockLk>[0]['opTiers'];
+  /** R4 A7-04: fields the mock LegendKeeper adds to its answers that the vendored spec does not define. */
+  readonly drift?: ConstructorParameters<typeof MockLk>[0]['drift'];
   /** Scope of the default token's profile (`tools-test`). Default `write`, so every tool is exercised. */
   readonly scope?: Scope;
   /** v3 F2: every log line, at trace level (to assert what is never logged). Default: silent. */
@@ -112,6 +114,7 @@ export async function startStack(o: StackOptions = {}): Promise<Stack> {
         ? { limits: o.limits }
         : {}),
     ...(o.opTiers ? { opTiers: o.opTiers } : {}),
+    ...(o.drift ? { drift: o.drift } : {}),
   });
   const lkUrl = await mock.start();
   const dir = o.dbPath ? undefined : mkdtempSync(join(tmpdir(), 'lkb-tools-'));

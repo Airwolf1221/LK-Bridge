@@ -165,6 +165,107 @@ export function routeFor(method: string, path: string): Route | undefined {
   return ROUTES.find((r) => r.method === method && r.pattern.test(clean));
 }
 
+// ------------------------------------------------------------------------------------------------ drift (R4 A7-04)
+
+/**
+ * R4 A7-04 (`MockLkOptions.drift`): fields LegendKeeper returns that the vendored spec does not define, by the name of
+ * the spec schema whose objects carry them: `Resource`, `Asset`, `Document`, `Run`, a block kind's (`ParagraphBlock`;
+ * its versioned form, `VersionedParagraphBlock`, the single-block routes' answer, takes the same fields) and so on. A
+ * field's value is copied into each object; a function is called with the object (as the body holds it) and gives the
+ * value, or `undefined` to leave that object without the field.
+ */
+export type Drift = Readonly<Record<string, Readonly<Record<string, DriftValue>>>>;
+
+/** A drift field: a value (copied into each object), or a function of the object that gives it. */
+export type DriftValue =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly unknown[]
+  | { readonly [key: string]: unknown }
+  | ((o: Record<string, unknown>) => unknown);
+
+const POOL = spec.components.schemas;
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+const refName = (s: Schema): string | null => (typeof s.$ref === 'string' ? s.$ref.split('/').pop()! : null);
+
+/** Whether a value can be of a (resolved) schema: its type, and an object's required fields. */
+function fits(s: Schema, v: unknown): boolean {
+  if (s.oneOf !== undefined || s.anyOf !== undefined) return true;
+  const types: unknown[] =
+    s.type === undefined ? (s.properties ? ['object'] : []) : Array.isArray(s.type) ? s.type : [s.type];
+  const t = v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v;
+  if (types.length > 0 && !types.some((x) => x === t || (x === 'integer' && t === 'number'))) return false;
+  return !isRecord(v) || ((s.required ?? []) as string[]).every((k) => k in v);
+}
+
+/** The branch of a union a value takes: by its discriminator (a block by `kind`), else the first it fits. */
+function branchOf(s: Schema, v: unknown): Schema | undefined {
+  const d = s.discriminator as { propertyName: string; mapping?: Record<string, string> } | undefined;
+  if (d && isRecord(v)) {
+    const ref = d.mapping?.[String(v[d.propertyName])];
+    return ref ? { $ref: ref } : undefined;
+  }
+  return ((s.oneOf ?? s.anyOf) as Schema[]).find((b) => fits(resolve(b, POOL), v));
+}
+
+function addDrift(o: Record<string, unknown>, name: string, drift: Drift): void {
+  const fields = {
+    ...(name.startsWith('Versioned') ? drift[name.slice('Versioned'.length)] : undefined),
+    ...drift[name],
+  };
+  for (const [k, f] of Object.entries(fields)) {
+    const value = typeof f === 'function' ? f(o) : structuredClone(f);
+    if (value !== undefined) o[k] = value;
+  }
+}
+
+/** Walks `v` along schema `s`, adding each named schema's drift fields to its objects (inner objects first). */
+function walkDrift(v: unknown, s: Schema, drift: Drift, depth: number): void {
+  if (depth > 100 || typeof v !== 'object' || v === null) return;
+  const names: string[] = [];
+  let cur = s;
+  for (let i = 0; i < 20; i++) {
+    const n = refName(cur);
+    if (n === null) break;
+    names.push(n);
+    cur = POOL[n] ?? {};
+  }
+  if (Array.isArray(cur.allOf)) for (const x of cur.allOf as Schema[]) walkDrift(v, x, drift, depth + 1);
+  if (cur.oneOf !== undefined || cur.anyOf !== undefined) {
+    const b = branchOf(cur, v);
+    if (b) walkDrift(v, b, drift, depth + 1);
+  } else if (Array.isArray(v)) {
+    const prefix = (cur.prefixItems ?? []) as Schema[];
+    v.forEach((x, i) => {
+      const item = (prefix[i] ?? cur.items) as Schema | undefined;
+      if (item) walkDrift(x, item, drift, depth + 1);
+    });
+  } else {
+    const o = v as Record<string, unknown>;
+    const props = (cur.properties ?? {}) as Record<string, Schema>;
+    for (const [k, ps] of Object.entries(props)) if (k in o) walkDrift(o[k], ps, drift, depth + 1);
+    const more = cur.additionalProperties;
+    if (isRecord(more))
+      for (const k of Object.keys(o)) if (!(k in props)) walkDrift(o[k], more, drift, depth + 1);
+  }
+  if (isRecord(v)) for (const n of names) addDrift(v, n, drift);
+}
+
+/**
+ * R4 A7-04: a 2xx answer's body with the drift fields added, walking it along its operation's response schema (a copy:
+ * the body handed in, and so a state model's own objects, are never changed). A route the spec lacks: as it is.
+ */
+export function driftBody(method: string, path: string, body: unknown, drift: Drift): unknown {
+  const route = routeFor(method, path);
+  if (!route?.schema || typeof body !== 'object' || body === null) return body;
+  const out = structuredClone(body);
+  walkDrift(out, route.schema, drift, 0);
+  return out;
+}
+
 /** Answers any LK request from the spec. `overrides` lets a test replace the body for an operation. */
 export function specRespond(overrides: Record<string, (req: MockRequest) => MockResponse | undefined> = {}) {
   return (req: MockRequest): MockResponse | undefined => {

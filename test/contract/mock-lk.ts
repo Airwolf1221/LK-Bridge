@@ -9,11 +9,22 @@
  * - 401 without rate headers when the key is wrong (refused before counting);
  * - Idempotency-Key store with `Idempotent-Replay: true` replays;
  * - scripted faults: any status/code, 409 IN_PROGRESS, dropped connections (before or after the write commits),
- *   hung requests, and injected 429s that keep refusing their tier until Retry-After.
+ *   hung requests, and injected 429s that keep refusing their tier until Retry-After;
+ * - R4 A7-04, live API drift (`drift`, an option and a field a test may set between requests): fields LegendKeeper
+ *   returns that the vendored spec does not define, added to every object of a given spec schema (`Resource`, `Asset`,
+ *   `Document`, `Run`, a block kind's `ParagraphBlock`, …) in every 2xx JSON answer, the state model's and the generic
+ *   ones alike. The body is walked along its operation's response schema (test/tools/spec-mock.ts: the spec's route
+ *   table; unions told apart by their discriminator, a block by its `kind`), on a copy: the state model's own objects
+ *   are never changed, so the model holds what was written and only the answers carry the extra fields. A field's value
+ *   is copied, or computed by a function of each object (`undefined`: that object is left without it). An idempotent
+ *   replay answers what the first answer sent.
  */
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import type { Clock } from '../../src/lk/governor/clock.js';
 import type { TierId } from '../../src/lk/registry-types.js';
+import { driftBody, type Drift } from '../tools/spec-mock.js';
+
+export type { Drift } from '../tools/spec-mock.js';
 
 export type CountedTier = Exclude<TierId, 'upload'>;
 const ORDER: readonly CountedTier[] = [
@@ -159,6 +170,11 @@ export interface MockLkOptions {
    * idempotency replay, instead of the generic body. Return undefined to fall back to the generic body.
    */
   readonly respond?: (req: MockRequest) => MockResponse | undefined;
+  /**
+   * R4 A7-04: fields LegendKeeper returns that the vendored spec does not define, by spec schema (see the module
+   * comment). None by default; `MockLk.drift` changes it later.
+   */
+  readonly drift?: Drift;
 }
 
 export class MockLk {
@@ -194,10 +210,16 @@ export class MockLk {
    *   otherwise the stored answer is replayed whatever the body).
    */
   faithful = false;
+  /**
+   * R4 A7-04: the extra fields every 2xx answer carries, by spec schema (the module comment); `MockLkOptions.drift` to
+   * start with. A test may set it between requests ("the day LegendKeeper adds a field").
+   */
+  drift: Drift | undefined;
   /** The id the request being answered supplied, when it is echoed (`handle` answers synchronously). */
   private echoed: string | undefined;
 
   constructor(private readonly opts: MockLkOptions) {
+    this.drift = opts.drift;
     this.limits = { ...PUBLISHED_LIMITS, ...opts.limits };
     this.windows = Object.fromEntries(ORDER.map((t) => [t, new Window(WINDOWS[t])])) as Record<
       CountedTier,
@@ -484,7 +506,7 @@ export class MockLk {
       headers: Object.fromEntries(Object.keys(req.headers).map((h) => [h, header(h)])),
     });
     const status = modelled?.status ?? (method === 'POST' ? 201 : method === 'DELETE' ? 204 : 200);
-    const body =
+    const answered =
       modelled !== undefined
         ? modelled.status >= 400 && modelled.body === undefined
           ? { message: 'mock error', code: 'INTERNAL' }
@@ -500,6 +522,11 @@ export class MockLk {
           : method === 'GET' && /\/resources\/?$/.test(path)
             ? { data: [{ id: 'r1' }], hasMore: false, nextCursor: null }
             : { id: `id${call.n}`, name: 'mock', ok: true };
+    // R4 A7-04: the extra fields of a 2xx answer, on a copy (the model's state is never changed).
+    const body =
+      this.drift !== undefined && status >= 200 && status < 300 && status !== 204
+        ? driftBody(method, path, answered, this.drift)
+        : answered;
     if (modelled && modelled.status >= 400) call.outcome = `status-${modelled.status}`;
     // LK does not store 400/401/403/404, 429 or 5xx responses for idempotency replay (PLAN §1.1; v3 F7c: a modelled
     // 429 is not stored either, so a retry with the same key is answered afresh).

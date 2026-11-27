@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs';
 import type { MockLk, MockRequest, MockResponse } from '../contract/mock-lk.js';
 import type { SidebarModel } from '../facts/sidebar-model.js';
-import type { TreeModel } from '../tree/model.js';
+import { LIVE_DRIFT, type TreeModel } from '../tree/model.js';
 import { faithfulRoutes } from './faithful-routes.js';
 
 const ORACLE = JSON.parse(
@@ -47,6 +47,8 @@ export interface FaithfulTarget {
  *   `ETag` header and none in its body, a delete's 204 too (the owner's assumptions run of 11 November 2026, B12 and B13;
  *   ADR 0039); every page made while the run goes has a sidebar (every LegendKeeper page has one), modelled from its
  *   first property request; a text field keeps the children it is created with (`SidebarModel.faithful`, G30b).
+ * - **Fields the vendored spec lacks** (`LIVE_DRIFT`, the mock's `drift`; R4 A7-04): `pos` beside `rank` on a resource,
+ *   as the owner's run showed (#108).
  */
 export function makeFaithful<W extends FaithfulTarget>(
   w: W,
@@ -61,6 +63,7 @@ export function makeFaithful<W extends FaithfulTarget>(
   w.repo.faithful = true;
   w.repo.fillMentions = true;
   w.stack.mock.faithful = true;
+  w.stack.mock.drift = { ...LIVE_DRIFT, ...w.stack.mock.drift };
   if (w.sidebars) {
     w.sidebars.rowVersions = 'etag';
     w.sidebars.faithful = true;
