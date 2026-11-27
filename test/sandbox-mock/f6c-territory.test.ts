@@ -9,6 +9,9 @@ import { formatTerritoryReport, runTerritoryCheck } from '../sandbox/f6c-territo
 import { retagWorld, type RetagWorld } from '../packs/retag-world.js';
 import { makeFaithful } from './faithful.js';
 import { expectEveryItemPasses, sandboxOnMock, type OnMock } from './harness.js';
+import { LIVE_SWITCHES, makeLiveLike } from './live-like.js';
+import { ProjectStore } from '../../src/projects/index.js';
+import { PROJECT } from '../tools/helpers.js';
 
 vi.setConfig({ testTimeout: 600_000, hookTimeout: 300_000 });
 
@@ -42,5 +45,42 @@ describe('f6c-territory on the mock', () => {
       [...w.repo.res.values()].filter((r) => r.deletedAt === null && /lk-bridge f6c/.test(r.name)),
       report,
     ).toEqual([]);
+  });
+});
+
+/**
+ * R4 A4-03: the owner's case. The per-project switches are the owner's, as copied, and the owner has switched
+ * `nation_subindex_nonstandard` off on `test`: T0 switches the two codes T4 applies on in the temporary database and
+ * prints the copied values (the code reported nothing, and T4 failed: "0 rename finding(s), expected 2").
+ */
+describe('f6c-territory on the mock, the owner’s switches (one off)', () => {
+  let w: RetagWorld;
+  let on: OnMock;
+  beforeAll(async () => {
+    w = makeFaithful(await retagWorld());
+    const live = await makeLiveLike(w, { switches: LIVE_SWITCHES });
+    expect(live.switches).toMatchObject({ checkNationSubindexNames: false, checkTerritoryCategories: true });
+    on = await sandboxOnMock(w.stack);
+  });
+  afterAll(async () => {
+    await on?.close();
+    await w?.close();
+  });
+
+  it('every item passes; T0 prints the copied switches and switches both on, the bridge’s own left as they are', async () => {
+    const items = await runTerritoryCheck(on.sb, on.raw, 'test', { bridgeDbPath: on.bridgeDbPath });
+    const report = formatTerritoryReport(items);
+    expectEveryItemPasses(items, report);
+    expect(
+      items.map((i) => `${i.id} ${i.verdict}`),
+      report,
+    ).toEqual(['T0 pass', 'T1 pass', 'T2 pass', 'T3 pass', 'T4 pass', 'T5 pass']);
+    expect(items.find((i) => i.id === 'T0')?.detail, report).toMatch(
+      /copied switches: checkNationSubindexNames off, checkTerritoryCategories on; each on in the temporary database$/,
+    );
+    // Only the temporary database is switched: the bridge's (the world's) keeps the owner's value.
+    expect(new ProjectStore(w.stack.db).byId(PROJECT)?.settings).toMatchObject({
+      checkNationSubindexNames: false,
+    });
   });
 });

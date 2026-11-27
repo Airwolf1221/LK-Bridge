@@ -13,14 +13,16 @@
  * - **the index tag rule published** as the owner's reviewer wrote it: the Tagging Standard's "Navigation and Subject
  *   Index Tags" pinned (as the seed pins it) and written with the words asked, in the form asked (the Narratives line,
  *   or the older form with a story line), and the version the governance check offers approved;
+ * - **the per-project switches set** as the owner set them on `test`, some off (LIVE_SWITCHES);
  * - **the governance read from project `arkona`**, which a sandbox runtime never registers, as on the server (the
  *   sources' places only: the approval stands).
  */
-import type { Stack } from '../tools/helpers.js';
+import { PROJECT, type Stack } from '../tools/helpers.js';
 import type { TreeModel } from '../tree/model.js';
 import { ARKONA_PACK } from '../../src/packs/arkona.js';
 import { indexTagSectionText, NARRATIVE_EXCLUSION_LINE } from '../../src/packs/indextax/rules.js';
 import { headingKey, joinTagList } from '../../src/packs/sections.js';
+import { ProjectStore } from '../../src/projects/index.js';
 
 type Obj = Record<string, any>;
 
@@ -49,11 +51,21 @@ export const OLDER_FORM: LiveIndexTags = {
   narrativeGrammar: false,
 };
 
+/** The per-project switches as the owner set them on `test`: some off (each is on unless set off). */
+export const LIVE_SWITCHES: Readonly<Record<string, boolean>> = {
+  checkNationSubindexNames: false,
+  checkTerritoryCategories: true,
+  checkCategoryHomes: false,
+  checkTemplatedNames: false,
+};
+
 export interface LiveLikeOptions {
   /** The Approved Supplementary Tags as the owner changed them (LIVE_SUPPLEMENTARY, say); absent: the seed's. */
   readonly supplementary?: readonly string[];
   /** The index tag rule published (absent: the seed's draft, unpublished). */
   readonly indexTags?: LiveIndexTags;
+  /** The per-project switches set in the project's settings (LIVE_SWITCHES, say); absent: none set. */
+  readonly switches?: Readonly<Record<string, boolean>>;
   /** Point the governance sources at project `arkona`, as on the server (default true). */
   readonly arkona?: boolean;
 }
@@ -61,6 +73,8 @@ export interface LiveLikeOptions {
 export interface LiveLike {
   /** The approved rules' Approved Supplementary Tags afterwards (what the checks copy); null: no such rule. */
   readonly supplementary: readonly string[] | null;
+  /** The switches asked for, as the project's settings hold them afterwards. */
+  readonly switches: Readonly<Record<string, unknown>>;
   /** The approved index tag rule's status and words afterwards. */
   readonly indexTags: { readonly status: string; readonly navTag: string; readonly character: string } | null;
 }
@@ -156,6 +170,10 @@ export async function makeLiveLike(w: LiveLikeTarget, o: LiveLikeOptions = {}): 
     throw new Error(`the live-like pack could not be approved: ${lack} (${g.state}: ${g.message})`);
   }
 
+  // The per-project switches, as the owner set them on the Projects page (the project's settings, which a check copies).
+  const ps = new ProjectStore(w.stack.db);
+  for (const [k, v] of Object.entries(o.switches ?? {})) ps.setSetting(PROJECT, k, v);
+
   // As on the server: the pack reads its governance from project `arkona` (a sandbox runtime never registers it).
   if (o.arkona !== false)
     packs.store.setGovernance(
@@ -164,7 +182,9 @@ export async function makeLiveLike(w: LiveLikeTarget, o: LiveLikeOptions = {}): 
     );
 
   const a = packs.approvedRules('arkona');
+  const settings = (ps.byId(PROJECT)?.settings ?? {}) as Readonly<Record<string, unknown>>;
   return {
+    switches: Object.fromEntries(Object.keys(o.switches ?? {}).map((k) => [k, settings[k]])),
     supplementary: a?.retag?.supplementary?.tags ?? null,
     indexTags: a?.indexTaxonomy
       ? {
