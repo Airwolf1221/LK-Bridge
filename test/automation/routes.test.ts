@@ -69,7 +69,7 @@ describe('Run automation now, the runs and the overnight tile', () => {
   });
 
   it('a paused code is resumed without a step-up', async () => {
-    w.stack.runtime.automation.store.pause(PROJECT, 'blank_paragraphs', 'test');
+    w.stack.runtime.automation.store.pause(PROJECT, 'blank_paragraphs', 'test', 'propose');
     owner.expire();
     expect((await owner.post('/automation/codes/blank_paragraphs/resume', { confirm: true })).status).toBe(
       200,

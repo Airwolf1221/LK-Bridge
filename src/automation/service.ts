@@ -1062,7 +1062,7 @@ export class AutomationService {
 
   /** The engine switches a code off on a stop condition: the setting first, then the governance amendment. */
   private async stopCode(projectId: string, e: CodeEntry, reason: string): Promise<void> {
-    const was = this.store.mode(projectId, e.code);
+    const was = this.modeOf(projectId, e); // R4 A1-03: its default when it has no stored setting
     this.store.setMode(projectId, e.code, 'off', 'automation', { stopped: reason });
     const changeId = this.store.recordChange({
       projectId,
@@ -1514,12 +1514,15 @@ export class AutomationService {
       return false;
     }
     this.item(projectId, runId, e.code, c, 'skipped', { reasonCode: code, reason });
-    const streak = this.store.skip(projectId, e.code, code);
+    // R4 A1-03: a code at its default mode counts (and pauses) as a stored setting does.
+    const mode = this.modeOf(projectId, e);
+    const streak = this.store.skip(projectId, e.code, code, mode);
     if (streak >= SKIP_STREAK_PAUSE) {
       this.store.pause(
         projectId,
         e.code,
         `${SKIP_STREAK_PAUSE} findings skipped in a row for the same reason (${code}: ${reason}): paused for the owner’s review`,
+        mode,
       );
       this.d.audit('system', 'automation.paused', `${projectId}:${e.code}`, null, { reason: code });
       return true;
@@ -1700,13 +1703,14 @@ export class AutomationService {
           engine: this.fixEngine(projectId),
           ...(direct ? { direct: true } : {}),
         });
-        if (r.status === 'proposal_captured')
+        if (r.status === 'proposal_captured') {
           this.item(projectId, runId, e.code, c, 'proposed', {
             proposalId: r.proposalId,
             // Apply is direct (the owner's ruling): a proposal here is the fix's own (a step it always proposes).
             ...(direct ? { reasonCode: 'GUARDED', reason: 'the fix made it a proposal' } : {}),
           });
-        else if (r.status === 'job_submitted') {
+          this.store.clearSkips(projectId, e.code); // R4 A1-03: a success ends a streak of skips
+        } else if (r.status === 'job_submitted') {
           // R4 A1-01: judged as every Apply's job is (a job waiting for budget waited for, one not finished stopped).
           const v = await this.jobVerdict(
             projectId,
@@ -1715,8 +1719,10 @@ export class AutomationService {
             c,
             await this.settle(projectId, r.jobId, this.d.settleMs ?? 600_000),
           );
-          if (v.verdict === null) this.item(projectId, runId, e.code, c, 'applied', { jobId: r.jobId });
-          else if (v.verdict === 'stopCode') return { kind: 'done', attempted };
+          if (v.verdict === null) {
+            this.item(projectId, runId, e.code, c, 'applied', { jobId: r.jobId });
+            this.store.clearSkips(projectId, e.code);
+          } else if (v.verdict === 'stopCode') return { kind: 'done', attempted };
           else if (v.verdict !== 'skip') return { kind: 'stopRun', why: v.verdict.why, attempted };
         } else
           this.item(projectId, runId, e.code, c, 'skipped', {
@@ -1864,14 +1870,15 @@ export class AutomationService {
         const r = await this.paced(projectId, () =>
           chron.repair('automation', projectId, t.fix, { mode, origin }),
         );
-        if (r.status === 'proposal_captured')
+        if (r.status === 'proposal_captured') {
           this.item(projectId, runId, e.code, c, 'proposed', {
             proposalId: r.proposalId,
             ...(r.guard
               ? { reasonCode: r.guard.code, reason: `proposed, not applied: ${r.guard.reason}` }
               : {}),
           });
-        else if (r.status === 'job_submitted') {
+          this.store.clearSkips(projectId, e.code); // R4 A1-03: a success ends a streak of skips
+        } else if (r.status === 'job_submitted') {
           // R4 A1-01: judged as every Apply's job is (a job waiting for budget waited for, one not finished stopped, a
           // stale in-lock check a FIX_STALE skip).
           const v = await this.jobVerdict(
@@ -1881,8 +1888,10 @@ export class AutomationService {
             c,
             await this.settle(projectId, r.jobId, this.d.settleMs ?? 600_000),
           );
-          if (v.verdict === null) this.item(projectId, runId, e.code, c, 'applied', { jobId: r.jobId });
-          else if (v.verdict === 'stopCode') return { kind: 'done', attempted };
+          if (v.verdict === null) {
+            this.item(projectId, runId, e.code, c, 'applied', { jobId: r.jobId });
+            this.store.clearSkips(projectId, e.code);
+          } else if (v.verdict === 'stopCode') return { kind: 'done', attempted };
           else if (v.verdict !== 'skip') return { kind: 'stopRun', why: v.verdict.why, attempted };
         } else if (this.skipped(projectId, runId, e, c, 'NOTHING_TO_DO', r.message))
           return { kind: 'done', attempted };
@@ -2198,6 +2207,7 @@ export class AutomationService {
         projectId,
         e.code,
         `a guard caught a change (${because}); it became proposal ${r.proposalId}. Paused for the owner’s review: the code was not as mechanical as assumed`,
+        this.modeOf(projectId, e),
       );
       this.d.audit('system', 'automation.paused', `${projectId}:${e.code}`, null, {
         reason: 'GUARDED',
@@ -2288,6 +2298,7 @@ export class AutomationService {
       projectId,
       e.code,
       `${because}. Paused for the owner’s review: the code was not as mechanical as assumed`,
+      this.modeOf(projectId, e),
     );
     this.d.audit('system', 'automation.paused', `${projectId}:${e.code}`, null, { reason: 'GUARDED' });
     return 'stopCode';
@@ -2658,6 +2669,7 @@ export class AutomationService {
         projectId,
         e.code,
         `a guard caught a change in proposal ${proposalId} (${typeof r.proposedBecause === 'string' ? r.proposedBecause : 'canonical'}): paused for the owner’s review`,
+        this.modeOf(projectId, e),
       );
     }
   }
@@ -2776,6 +2788,7 @@ export class AutomationService {
           projectId,
           e.code,
           `a guard caught a change; it became proposal ${sub.proposalId}. Paused for the owner’s review`,
+          this.modeOf(projectId, e),
         );
         return { kind: 'done', attempted };
       }

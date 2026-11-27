@@ -136,12 +136,20 @@ export class AutomationStore {
       .run(projectId, code, mode, at, by, o.stopped ? at : null, o.stopped ?? null);
   }
 
-  pause(projectId: string, code: string, reason: string): void {
+  /**
+   * Pauses the code. R4 A1-03: a code at its default mode has no row: one is made with `mode` (the code's mode now, its
+   * default), so the pause holds for it as for a stored setting.
+   */
+  pause(projectId: string, code: string, reason: string, mode: Mode): void {
+    const at = this.now();
     this.db
       .prepare(
-        'UPDATE automation_settings SET paused_at = ?, paused_reason = ? WHERE project_id = ? AND code = ?',
+        `INSERT INTO automation_settings (project_id, code, mode, updated_at, updated_by, paused_at, paused_reason)
+         VALUES (?, ?, ?, ?, 'automation', ?, ?)
+         ON CONFLICT (project_id, code) DO UPDATE SET paused_at = excluded.paused_at,
+           paused_reason = excluded.paused_reason`,
       )
-      .run(this.now(), reason.slice(0, 2000), projectId, code);
+      .run(projectId, code, mode, at, at, reason.slice(0, 2000));
   }
 
   resume(projectId: string, code: string): void {
@@ -153,16 +161,22 @@ export class AutomationStore {
       .run(projectId, code);
   }
 
-  /** Records a skip; returns the streak of skips for this reason (a different reason starts a new streak). */
-  skip(projectId: string, code: string, reason: string): number {
+  /**
+   * Records a skip; returns the streak of skips for this reason (a different reason starts a new streak). R4 A1-03: a
+   * code at its default mode has no row: one is made with `mode` (the code's mode now, its default), so its streak
+   * counts as a stored setting's does.
+   */
+  skip(projectId: string, code: string, reason: string, mode: Mode): number {
     const s = this.setting(projectId, code);
-    if (!s) return 0;
-    const streak = s.skipReason === reason ? s.skipStreak + 1 : 1;
+    const streak = s && s.skipReason === reason ? s.skipStreak + 1 : 1;
     this.db
       .prepare(
-        'UPDATE automation_settings SET skip_reason = ?, skip_streak = ? WHERE project_id = ? AND code = ?',
+        `INSERT INTO automation_settings (project_id, code, mode, updated_at, updated_by, skip_reason, skip_streak)
+         VALUES (?, ?, ?, ?, 'automation', ?, ?)
+         ON CONFLICT (project_id, code) DO UPDATE SET skip_reason = excluded.skip_reason,
+           skip_streak = excluded.skip_streak`,
       )
-      .run(reason, streak, projectId, code);
+      .run(projectId, code, mode, this.now(), reason, streak);
     return streak;
   }
 
