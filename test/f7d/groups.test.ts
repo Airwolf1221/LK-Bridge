@@ -186,3 +186,47 @@ describe('A2: every problem of every group refuses the whole call', () => {
     expect(mixed.body.error.code).toBe('ART_FORMS_MIXED');
   });
 });
+
+describe('R4 A1-18: new outfits of one call that are near each other (ADR 0070 D3, ADR 0077 A2)', () => {
+  const pair = (ids: string[], more: { newOutfit?: boolean } = {}) => [
+    {
+      outfit: 'Moonflower Yukata',
+      images: [img(ids[0]!, 'Outfit Reference - Front'), img(ids[1]!, 'Outfit Reference - Back')],
+    },
+    { outfit: 'Moonflower Yukta', ...more, images: [img(ids[2]!, 'Outfit Reference - Side')] },
+  ];
+
+  it('a typo between two new outfits is refused (OUTFIT_NEAR_MATCH, both groups named), nothing proposed', async () => {
+    const ids = await Promise.all([1, 2, 3].map(() => stage(w)));
+    const proposals = w.stack.runtime.policy.proposals.list({ project: PROJECT, limit: 500 }).length;
+    const r = await call({ groups: pair(ids) });
+    expect(r.isError, r.text).toBe(true);
+    expect(r.body.error.code).toBe('OUTFIT_NEAR_MATCH');
+    expect(r.body.error.problems).toEqual([
+      expect.objectContaining({
+        code: 'OUTFIT_NEAR_MATCH',
+        candidates: [expect.objectContaining({ name: 'Moonflower Yukata' })],
+      }),
+    ]);
+    expect(r.body.error.message).toMatch(/groups\[0\].*groups\[1\]/);
+    expect(w.stack.runtime.policy.proposals.list({ project: PROJECT, limit: 500 }).length).toBe(proposals);
+    // With another problem, it is one of the call's problems.
+    const both = await call({
+      groups: [...pair(ids), { outfit: 'Wardrobe', images: [img(ids[2]!, 'Outfit Reference - Top')] }],
+    });
+    expect(both.body.error.code).toBe('ART_GROUPS_REFUSED');
+    expect((both.body.error.problems as { code: string }[]).map((p) => p.code)).toEqual(
+      expect.arrayContaining(['OUTFIT_NEAR_MATCH', 'OUTFIT_NAME_INVALID']),
+    );
+  });
+
+  it('newOutfit on the group that really is another outfit lets both through, each its own outfit', async () => {
+    const ids = await Promise.all([1, 2, 3].map(() => stage(w)));
+    const r = await call({ groups: pair(ids, { newOutfit: true }), dryRun: true });
+    expect(r.isError, r.text).toBe(false);
+    expect((r.body.groups as { outfit?: string }[]).map((g) => g.outfit)).toEqual([
+      'Moonflower Yukata',
+      'Moonflower Yukta',
+    ]);
+  });
+});

@@ -28,7 +28,7 @@ import { pageConverterContext } from '../pages/index.js';
 import { factKey, sidebarFrom, valueText, type SidebarProperty } from '../facts/index.js';
 import type { LinkTarget } from '../facts/plan.js';
 import { decidePlacement, type Placement } from '../art/placement.js';
-import { outfitKey } from '../art/names.js';
+import { nearReason, outfitKey } from '../art/names.js';
 import { DEFAULT_ART_CALL_MAX_GROUPS, DEFAULT_ART_CALL_MAX_IMAGES } from '../config/tools.js';
 import type { LmrMode } from '../jobs/lmr-hook.js';
 import { resolveArchiveImages, stageForPack, type ChatGptFile } from './intake.js';
@@ -435,7 +435,15 @@ export async function runArtGroups(
   const notes: string[] = [];
   const merged = new Map<
     string,
-    { label: string; from: number[]; images: PackageImage[]; given: string | null; newOutfit: boolean }
+    {
+      label: string;
+      from: number[];
+      images: PackageImage[];
+      given: string | null;
+      newOutfit: boolean;
+      /** R4 (A1-18): an outfit that neither the record nor the folders know: new with this call, by this name. */
+      fresh?: string;
+    }
   >();
   if (single) {
     // The single-target form: its one group, its placement's refusal answered as its own error (as before F7d).
@@ -485,6 +493,7 @@ export async function runArtGroups(
       images: [],
       given: g.outfit,
       newOutfit: false,
+      ...(p.outfit.source === 'new' ? { fresh: p.outfit.name } : {}),
     };
     m.from.push(gi);
     m.images.push(...imgs);
@@ -496,6 +505,27 @@ export async function runArtGroups(
       notes.push(
         `groups ${m.from.map((i) => `[${i}]`).join(', ')} all name ${key === 'design' ? 'the design pieces' : `“${m.label.replace(/^Outfit /, '')}”`}: merged into one group (${m.images.length} images).`,
       );
+  // R4 (A1-18; ADR 0070 D3, ADR 0077 A2): the call's NEW outfits compared with each other by the near-match rule (an
+  // outfit the record or the folders know is matched by `decidePlacement`): a near pair is one of the call's problems,
+  // unless either group says newOutfit.
+  const fresh = [...merged.values()].filter((m) => m.fresh !== undefined);
+  const groupsOf = (m: (typeof fresh)[number]) =>
+    `${m.from.map((i) => `groups[${i}]`).join(', ')} (outfit “${m.fresh!}”)`;
+  for (let i = 0; i < fresh.length; i++)
+    for (let j = i + 1; j < fresh.length; j++) {
+      const a = fresh[i]!;
+      const b = fresh[j]!;
+      if (a.newOutfit || b.newOutfit) continue;
+      const why = nearReason(a.fresh!, b.fresh!);
+      if (why)
+        problems.push(
+          problem(
+            'OUTFIT_NEAR_MATCH',
+            `${groupsOf(a)} and ${groupsOf(b)}: the new outfit “${b.fresh!}” is close to the new outfit “${a.fresh!}” (${why}) but is not the same. Give both groups one name if they are one outfit, or newOutfit: true on the group that really is another outfit.`,
+            { candidates: [{ name: a.fresh!, via: a.fresh!, why }] },
+          ),
+        );
+    }
   // Placement per merged group, counting the outfit's recorded pieces plus everything this call brings (G2).
   const planned: PlannedGroup[] = [];
   const design = merged.get('design');

@@ -1537,7 +1537,8 @@ before. **Proposal or job**: the connection's scope (v3 F12; the pack's switch a
 `propose` one proposal (canonical for a new Authoritative Art page or an Authoritative Compact Reference's upgrade); at
 scope `write` a direct job, canon included, on the Review page with Revert. A group without `outfit` holds the design pieces; a
 group with `outfit`, that outfit's. Planned once, together: the folders read live once, the outfit record once, each
-group matched (a near match refused unless `newOutfit`), groups naming the same outfit merged (a note), placement as
+group matched (a near match refused unless `newOutfit`; the call's new outfits are compared with each other too),
+groups naming the same outfit merged (a note), placement as
 below counting the outfit's recorded pieces plus this call's; ANY problem in any group refuses the whole call with every
 problem listed (`ART_GROUPS_REFUSED`, `problems`). Limits `ART_CALL_MAX_GROUPS` (40) and `ART_CALL_MAX_IMAGES` (120):
 `ART_CALL_TOO_LARGE`. One form or the other: `ART_FORMS_MIXED`. The proposal's items, in order: "Art page" (when the call
