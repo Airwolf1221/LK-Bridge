@@ -49,7 +49,14 @@ import { pageConverterContext } from '../../pages/index.js';
 import { cleanPrefixes } from '../../registry/names.js';
 import { blockIds, unwritableBlocks } from '../../snapshots/canonical.js';
 import type { TreeNode } from '../../tree/index.js';
-import { buildPackJob, coreTextStep, PACK_CHECKS, shiftStep, type PackJob } from '../engine/job.js';
+import {
+  buildPackJob,
+  coreImagesCheckStep,
+  coreTextStep,
+  PACK_CHECKS,
+  shiftStep,
+  type PackJob,
+} from '../engine/job.js';
 import { coreNeed, coreTextChanges, coreTextWords, ownersInIndex } from '../engine/core.js';
 import { itemizePackage } from '../engine/items.js';
 import { planOwner } from '../engine/owner.js';
@@ -2284,6 +2291,12 @@ export async function planSplit(
       ...coreText.filter((x) => x.role === 'core'),
     ]) {
       const item = itemIds.get(`existing:${node.id}`) ?? `existing:${node.id}`;
+      // R4 (A1-07): an existing Art page's images read just before the Core's write (kept on the Core when gone).
+      const check = coreImagesCheckStep(c);
+      if (check) {
+        body.push({ ...check, items: [item] });
+        labels.push(`check the images ${c.artPage?.rawName ?? 'the Art page'} holds now`);
+      }
       const at = stepNo();
       body.push({
         ...coreTextStep(c, journal({ id: c.page.id, name: c.page.rawName }, coreTextWords(c))),

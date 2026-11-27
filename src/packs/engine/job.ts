@@ -57,6 +57,8 @@ export const PACK_CHECKS = {
   page: 'pack.page',
   /** v3 F7 (ADR 0070, G2, G9): each loose piece an art job moves is still where the plan read it (read live). */
   art: 'pack.art_layout',
+  /** R4 (A1-07, ADR 0072 D3): the Art page's images, read just before a Core upgrade removes the Core's copies. */
+  coreImages: 'pack.core_images',
 } as const;
 export const PACK_FILLER = 'pack.body';
 /** v3 F3b (ADR 0052): appends new image sections to an existing Art page inside the lock. */
@@ -710,12 +712,18 @@ export function buildPackJob(env: PlanEnv, plan: PackPlan): Result<PackJob> {
   }
 
   // v3 F7.1 (ADR 0072): the upgrade's text change, the Art page's first (it receives the Core's images it lacked), then
-  // the Core's (its wording; its images removed only while each still shows the planned file).
+  // the Core's (its wording; its images removed only while each still shows the planned file). R4 (A1-07): and only
+  // while an existing Art page still holds that file, read just before the Core's write.
   for (const c of [
     ...plan.existing.filter((x) => x.kind === 'core_text' && x.role === 'art'),
     ...plan.existing.filter((x) => x.kind === 'core_text' && x.role === 'core'),
   ]) {
     if (c.kind !== 'core_text') continue;
+    const check = coreImagesCheckStep(c);
+    if (check) {
+      steps.push(check);
+      labels.push(`check the images ${c.artPage?.rawName ?? 'the Art page'} holds now`);
+    }
     const at = steps.length + 1;
     steps.push(coreTextStep(c, journal({ id: c.page.id, name: c.page.rawName }, coreTextWords(c))));
     labels.push(`${c.page.rawName}: ${coreTextWords(c)}`);
@@ -1208,6 +1216,7 @@ export function coreTextStep(
     remove: c.remove,
     section: c.section,
     boundaries: c.boundaries,
+    ...(coreImagesChecked(c) ? { artCheck: { label: coreImagesLabel(c), page: c.artPage.rawName } } : {}),
   };
   return {
     op: 'replaceDocumentBlocks',
@@ -1217,6 +1226,40 @@ export function coreTextStep(
     verifyAfterWrite: true,
     journalOperation,
   };
+}
+
+type CoreTextChange = Extract<PackPlan['existing'][number], { kind: 'core_text' }>;
+
+/** R4 (A1-07): whether a Core's text change removes images an existing Art page holds (read again in the job). */
+function coreImagesChecked(
+  c: CoreTextChange,
+): c is CoreTextChange & { artPage: NonNullable<CoreTextChange['artPage']> } {
+  return c.role === 'core' && c.remove.length > 0 && c.artPage !== undefined;
+}
+
+const coreImagesLabel = (c: CoreTextChange & { artPage: { rawName: string } }) =>
+  `${c.artPage.rawName}: images`;
+
+/**
+ * R4 (A1-07, ADR 0072 D3): the check that runs just before a Core's `core_text` write which removes images an existing
+ * Art page holds: that page's images read inside the job (`pack.core_images`), so the Core's filler keeps any planned
+ * removal whose file the Art page no longer holds. Null when the change removes none (or the Art page is new: the same
+ * job writes it just before). The check carries the Core's id, so it goes with the Core's item.
+ */
+export function coreImagesCheckStep(c: CoreTextChange): StepSpec | null {
+  if (!coreImagesChecked(c)) return null;
+  const check: ExpectCheck = {
+    label: coreImagesLabel(c),
+    kind: 'registered',
+    checker: PACK_CHECKS.coreImages,
+    resourceId: c.page.id,
+    input: {
+      resourceId: c.artPage.id,
+      documentId: c.artPage.documentId,
+      remove: c.remove.map((r) => ({ blockId: r.blockId, url: r.url })),
+    },
+  };
+  return { op: 'bridge.expect', params: { body: { checks: [check] } } };
 }
 
 /**

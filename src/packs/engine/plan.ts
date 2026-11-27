@@ -393,6 +393,12 @@ export type ExistingChange =
       readonly boundaries: readonly string[];
       /** Core: the Art page (an existing page's id, or the new one's) its moved images go to first. */
       readonly needs?: string;
+      /**
+       * R4 (A1-07), Core: the existing Art page its removed images rely on. Its images are read inside the job just
+       * before the Core's write (`pack.core_images`), and a planned removal whose file it no longer holds is kept on
+       * the Core (ADR 0072 D3: an image is never dropped), the job's result saying so (`kept`).
+       */
+      readonly artPage?: { readonly id: string; readonly documentId: string; readonly rawName: string };
     }
   | {
       readonly kind: 'facts';
@@ -2950,6 +2956,10 @@ async function coreTextChanges(
       section,
       boundaries,
       ...(imgs.remove.some((r) => !r.onArt) ? { needs: artNode?.id ?? newArt?.id ?? '' } : {}),
+      // R4 (A1-07): the existing Art page may lose an image after planning: it is read again inside the job.
+      ...(art && artNode && imgs.remove.length > 0
+        ? { artPage: { id: artNode.id, documentId: art.documentId, rawName: artNode.rawName } }
+        : {}),
     });
   const all = [...cw.replacements, ...artReplacements];
   if (all.length > 0)

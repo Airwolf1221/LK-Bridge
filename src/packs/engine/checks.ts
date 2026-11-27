@@ -13,6 +13,8 @@
  *   its parent.
  * - `pack.body` (fill): the template copy's blocks that Markdown cannot express (a collection, `unsupported` content)
  *   kept: under the planned section of the same heading, else after the planned text with their heading.
+ * - `pack.core_images` (expect, R4 A1-07): just before a Core upgrade's write removes images an existing Art page holds,
+ *   that page's images read again; the Core's filler (`pack.core_text`) keeps any whose file the page no longer holds.
  */
 import { factKey } from '../../facts/index.js';
 import type { JobEngine } from '../../jobs/index.js';
@@ -36,7 +38,7 @@ import {
   PACK_FILLER,
   PACK_RECORD_STORE,
 } from './job.js';
-import { applyCoreText, type CoreTextInput } from './core.js';
+import { applyCoreText, imageKeys, urlKey, type CoreTextInput } from './core.js';
 import { blockText, sectionsOf, textKey } from './text.js';
 import { mintClientId } from '../../jobs/ids.js';
 import type { OutfitStore } from '../../art/store.js';
@@ -109,10 +111,11 @@ export function registerPackEngine(
     engine.registerAsyncChecker(PACK_CHECKS.absent, (ctx) => absentCheck(d, ctx)),
     engine.registerAsyncChecker(PACK_CHECKS.page, (ctx) => pageCheck(ctx)),
     engine.registerAsyncChecker(PACK_CHECKS.art, (ctx) => artLayoutCheck(ctx)),
+    engine.registerAsyncChecker(PACK_CHECKS.coreImages, (ctx) => coreImagesCheck(ctx)),
     engine.registerFiller(PACK_FILLER, fillBody),
     engine.registerFiller(PACK_ART_FILLER, appendImages),
     engine.registerFiller(PACK_ART_GROUPS_FILLER, appendImageGroups),
-    engine.registerFiller(PACK_CORE_FILLER, coreTextFill),
+    engine.registerFiller(PACK_CORE_FILLER, (ctx) => coreTextFill(ctx, d)),
     engine.registerRecordHandler((job, _step, params) => {
       const r = ((params.body ?? {}) as { record?: Obj }).record ?? {};
       if (r.kind === 'set_template' && typeof r.resourceId === 'string' && typeof r.templateId === 'string') {
@@ -664,30 +667,84 @@ export function appendImageGroups(ctx: FillContext): FillResult {
  * v3 F7.1 (ADR 0072): the Compact → Core upgrade's text change, on the page as it is when the job runs: the wording rules
  * on the blocks the plan named, the image blocks it named removed while each still shows the planned file, then (the Art
  * page) the Core's images it lacked appended under its images section, as the Art filler appends. Nothing else is
- * touched, so every `unsupported` block stays where it is.
+ * touched, so every `unsupported` block stays where it is. R4 (A1-07): on the Core, an image an existing Art page no
+ * longer holds (its `pack.core_images` check, just before) is kept, and listed in the note (`kept`, on the job's result).
  */
-export function coreTextFill(ctx: FillContext): FillResult {
-  const input = (ctx.input ?? {}) as CoreTextInput;
+export function coreTextFill(ctx: FillContext, d?: Pick<PackEngineDeps, 'stepValue'>): FillResult {
+  const planned = (ctx.input ?? {}) as CoreTextInput;
+  const kept = keptByArtCheck(ctx, d, planned);
+  const input: CoreTextInput =
+    kept.length > 0
+      ? { ...planned, remove: planned.remove.filter((r) => !kept.some((k) => k.blockId === r.blockId)) }
+      : planned;
   const done = applyCoreText(ctx.current.blocks as LkBlock[], input);
-  if ((ctx.planned ?? []).length === 0)
-    return {
-      blocks: done.blocks,
-      note: { replaced: done.replaced, removed: done.removed, ...(done.held ? { held: done.held } : {}) },
-    };
+  const said = {
+    replaced: done.replaced,
+    removed: done.removed,
+    ...(done.held ? { held: done.held } : {}),
+    ...(kept.length > 0 ? { kept } : {}),
+  };
+  if ((ctx.planned ?? []).length === 0) return { blocks: done.blocks, note: said };
   const appended = appendImages({
     ...ctx,
     input: { section: input.section ?? 'Reference Images', boundaries: input.boundaries ?? [] },
     current: { version: ctx.current.version, blocks: done.blocks },
   });
-  return {
-    blocks: appended.blocks,
-    note: {
-      replaced: done.replaced,
-      removed: done.removed,
-      ...(done.held ? { held: done.held } : {}),
-      ...(appended.note ?? {}),
-    },
+  return { blocks: appended.blocks, note: { ...said, ...(appended.note ?? {}) } };
+}
+
+/**
+ * R4 (A1-07): the planned removals the Core keeps: those whose file the Art page no longer held when the job's
+ * `pack.core_images` check read it (the latest earlier step that answered under its label). Without that answer, every
+ * removal is kept: an image is never dropped on a guess.
+ */
+function keptByArtCheck(
+  ctx: FillContext,
+  d: Pick<PackEngineDeps, 'stepValue'> | undefined,
+  input: CoreTextInput,
+): { blockId: string; url: string; reason: string }[] {
+  const check = input.artCheck;
+  if (!check || input.remove.length === 0) return [];
+  let missing: Set<string> | null = null;
+  for (let n = ctx.stepNo - 1; n >= 1 && missing === null && d?.stepValue; n--) {
+    const v = d.stepValue(ctx.jobId, n);
+    const seen = isObj(v) && isObj(v.observed) ? v.observed[check.label] : undefined;
+    if (isObj(seen) && Array.isArray(seen.missing))
+      missing = new Set(seen.missing.filter((x): x is string => typeof x === 'string'));
+  }
+  return input.remove
+    .filter((r) => missing === null || missing.has(r.blockId))
+    .map((r) => ({
+      blockId: r.blockId,
+      url: r.url,
+      reason:
+        missing === null
+          ? `${check.page} could not be checked inside the job, so this image stays on the Character Core (never dropped).`
+          : `${check.page} no longer holds it (read inside the job), so it stays on the Character Core (never dropped): move it to the Art page with arkona_add_character_art, or remove it by hand.`,
+    }));
+}
+
+/**
+ * R4 (A1-07, ADR 0072 D3): just before a Core upgrade's write, the existing Art page's main document read again: each
+ * planned removal whose file (by URL path, nested images included) the page no longer holds is `missing`, so the
+ * Core's filler keeps it. Never a refusal: the rest of the upgrade goes ahead. A page or document gone holds nothing.
+ */
+async function coreImagesCheck(ctx: RegisteredCheckContext): Promise<RegisteredCheckResult> {
+  const input = (ctx.input ?? {}) as {
+    resourceId?: string;
+    documentId?: string;
+    remove?: { blockId: string; url: string }[];
   };
+  const remove = input.remove ?? [];
+  if (!input.resourceId || !input.documentId || remove.length === 0) return { differences: [] };
+  const r = await ctx.read('getDocumentBlocks', {
+    path: { resourceId: input.resourceId, documentId: input.documentId },
+  });
+  const blocks =
+    r.exists && isObj(r.body) && Array.isArray(r.body.blocks) ? (r.body.blocks as unknown[]) : [];
+  const held = imageKeys(blocks);
+  const missing = remove.filter((x) => !held.has(urlKey(x.url))).map((x) => x.blockId);
+  return { differences: [], observed: { missing, ...(r.exists ? {} : { gone: true }) } };
 }
 
 // ============================================================================================ v3 F7: outfit art

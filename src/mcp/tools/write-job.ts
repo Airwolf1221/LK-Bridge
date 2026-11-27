@@ -220,7 +220,7 @@ export function describeJob(
     const res = (view.result ?? {}) as { verified?: unknown; verification?: Record<string, unknown> };
     const verified = typeof res.verified === 'boolean' ? res.verified : null;
     const ver = res.verification ?? {};
-    const art = (view.result ?? {}) as { artGroups?: unknown; withdrawn?: unknown };
+    const art = (view.result ?? {}) as { artGroups?: unknown; withdrawn?: unknown; kept?: unknown };
     const body = {
       ...head,
       status: typeof writtenStatus === 'string' ? writtenStatus : 'written',
@@ -229,6 +229,8 @@ export function describeJob(
       // v3 F7d (ADR 0077, A4): an art set's per-group report, and what was withdrawn with why.
       ...(Array.isArray(art.artGroups) ? { artGroups: art.artGroups } : {}),
       ...(Array.isArray(art.withdrawn) && art.withdrawn.length > 0 ? { withdrawn: art.withdrawn } : {}),
+      // R4 (A1-07): what the job kept against the plan because a page changed (a Core image the Art page lost), with why.
+      ...(Array.isArray(art.kept) && art.kept.length > 0 ? { kept: art.kept } : {}),
       ...(factsVersions(ver) ?? {}),
       ...(verified === false
         ? {

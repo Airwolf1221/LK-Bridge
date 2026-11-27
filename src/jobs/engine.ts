@@ -3224,6 +3224,29 @@ export class JobEngine {
             ...(s.resultSummary as { withdrawn: Record<string, unknown> }).withdrawn,
           })),
         };
+      // R4 (A1-07): what a filler kept as it was against the plan, because a page changed meanwhile (a Core image the
+      // Art page no longer holds stays on the Core: ADR 0072 D3), on the job itself.
+      const kept = all7d.flatMap((s) => {
+        if (s.status !== 'succeeded' || !s.options.fill) return [];
+        const summary = (s.resultSummary ?? {}) as { replanned?: { kept?: unknown }; truncated?: unknown };
+        const whole =
+          summary.replanned === undefined && summary.truncated === true
+            ? ((this.repo.stepResult(s) ?? {}) as { replanned?: { kept?: unknown } })
+            : summary;
+        const k = whole.replanned?.kept;
+        return Array.isArray(k)
+          ? k
+              .filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)
+              .map((x) => ({
+                stepNo: s.stepNo,
+                ...(typeof s.params?.path?.resourceId === 'string'
+                  ? { pageId: s.params.path.resourceId }
+                  : {}),
+                ...x,
+              }))
+          : [];
+      });
+      if (kept.length > 0) result = { ...result, kept };
       // v2 C1: what the read after each verified page write found, on the job itself. v2 C2a: and what every generic
       // verify step found (`bridge.verify`), the same way.
       const verifications = this.repo
