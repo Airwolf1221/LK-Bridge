@@ -19,7 +19,7 @@ import { ARKONA_PACK } from '../../src/packs/arkona.js';
 import { effectiveVocabulary } from '../../src/packs/reftypes/service.js';
 import type { Runtime } from '../../src/runtime.js';
 import type { RawLk } from './f4b-probe.js';
-import { buildGovernanceBlocks, SUPPLEMENTARY_SENTENCE, SWEEP_SENTENCE } from './governance-blocks.js';
+import { buildGovernanceBlocks, SWEEP_SENTENCE } from './governance-blocks.js';
 
 type Obj = Record<string, any>;
 
@@ -112,8 +112,9 @@ export async function ensureSandboxGovernance(o: {
   const sources = [...pack.governance, ...code.filter((g) => !pack.governance.some((x) => x.key === g.key))];
   // v3 F6a/F6b (ADR 0076, 0079): the Reference Type Vocabulary and the Navigation and Subject Index Tags sections are
   // left out while their rules are drafts (the pins read "unpublished", never refusing the approval) and written for
-  // real, from the copied pack state, once the owner has published them (a placeholder would not parse). A pinned
-  // section the bridge parses that this helper cannot write fails here, naming the heading. See governance-blocks.ts.
+  // real, from the copied pack state, once the owner has published them (a placeholder would not parse). R4 A4-01: the
+  // Approved Supplementary Tags state the copied version's own list (the owner's, never the seed's). A pinned section
+  // the bridge parses that this helper cannot write fails here, naming the heading. See governance-blocks.ts.
   const vocab = pack.rules.referenceTypes;
   const projectId = rt.projects.list().find((p) => p.name.toLowerCase() === o.projectName.toLowerCase())?.id;
   // The lists "Publish vocabulary" writes: the pack's vocabulary and the owner's decisions (the copied database's).
@@ -126,7 +127,6 @@ export async function ensureSandboxGovernance(o: {
     sources,
     rules: pack.rules,
     vocabulary,
-    supplementarySentence: SUPPLEMENTARY_SENTENCE,
     sweepSentence: SWEEP_SENTENCE,
     fallbackSweepSection: ARKONA_PACK.rules.automation?.section,
   });
@@ -148,7 +148,8 @@ export async function ensureSandboxGovernance(o: {
     documentId,
     detail:
       `governance (read from ${reach.missing.length > 0 ? `${reach.missing.join(', ')}, not registered here` : `${reach.projects.join(', ')}, left untouched`}) pointed at the throwaway page ` +
-      `${resourceId}, ${headings.length} pinned headings${built.published.length > 0 ? `, written as published: ${built.published.join('; ')}` : ''}; pack version ${rt.packs.get(packId)!.approved!.version} ` +
+      `${resourceId}, ${headings.length} pinned headings${built.published.length > 0 ? `, written as published: ${built.published.join('; ')}` : ''}` +
+      `${built.supplementary ? `; the copied Approved Supplementary Tags stated: ${built.supplementary.join(', ')}` : ''}; pack version ${rt.packs.get(packId)!.approved!.version} ` +
       'approved (temporary database only)',
   };
 }

@@ -4,6 +4,9 @@
  * pack could not be approved ("the section lists no category"). The page's blocks are now built by a pure function
  * (test/sandbox/governance-blocks.ts); a published rule is written in its real form, a draft is left out as before, and a
  * parsed section it cannot write fails at once, naming the heading.
+ *
+ * R4 A4-01: the Approved Supplementary Tags paragraph states the version's own list (the owner's, as copied), never the
+ * seed's of 23 November, and reads back exactly as the governance check reads it.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -11,11 +14,13 @@ import { ARKONA_PACK } from '../../src/packs/arkona.js';
 import { indexTagSectionText, parseIndexTagSection } from '../../src/packs/indextax/rules.js';
 import { effectiveVocabulary } from '../../src/packs/reftypes/service.js';
 import { parseSection, sameVocabulary } from '../../src/packs/reftypes/vocabulary.js';
-import { sectionBlocksOf } from '../../src/packs/sections.js';
+import { parseSupplementaryTags, sectionBlocksOf } from '../../src/packs/sections.js';
 import {
   buildGovernanceBlocks,
   indexTagSectionMatches,
   pinnedRuleSections,
+  SUPPLEMENTARY_SENTENCE,
+  supplementarySentence,
   type GovernanceBlocksInput,
 } from '../sandbox/governance-blocks.js';
 
@@ -24,7 +29,7 @@ type Obj = Record<string, unknown>;
 const base = ARKONA_PACK.rules;
 const VOCAB = base.referenceTypes!;
 const TAGS = base.indexTaxonomy!;
-const SUPP = 'SUPPLEMENTARY';
+const SUPPLEMENTARY = base.retag!.supplementary!;
 const SWEEP = 'SWEEP';
 
 const input = (
@@ -43,7 +48,6 @@ const input = (
     ...over.rules,
   },
   vocabulary: effectiveVocabulary({ ...VOCAB, status: 'published' }, []).lists,
-  supplementarySentence: SUPP,
   sweepSentence: SWEEP,
   fallbackSweepSection: base.automation?.section,
 });
@@ -118,8 +122,46 @@ describe('the throwaway governance page’s blocks', () => {
     const r = buildGovernanceBlocks(input({ vocab: 'published', tags: 'published' }));
     expect(parseSection(sectionBlocksOf(r.blocks, VOCAB.section)).ok).toBe(true);
     expect(parseIndexTagSection(sectionBlocksOf(r.blocks, TAGS.section)).ok).toBe(true);
-    const supp = base.retag?.supplementary?.section;
-    if (supp) expect(JSON.stringify(r.blocks)).toContain(SUPP);
+    expect(parseSupplementaryTags(sectionBlocksOf(r.blocks, SUPPLEMENTARY.section))).toMatchObject({
+      ok: true,
+      tags: SUPPLEMENTARY.tags,
+    });
+    expect(JSON.stringify(r.blocks)).toContain(SWEEP);
+  });
+
+  // R4 A4-01: the owner changed the list (Cosmology off, Prehistory on): the page states the version's list, never the
+  // seed's 23 November sentence (which the governance check would read as a change, refusing the approval).
+  const OWNERS = ['Chronology', 'Setting Framework', 'Prehistory'];
+  const withList = (tags: string[]): GovernanceBlocksInput => ({
+    ...input(),
+    rules: { ...input().rules, retag: { ...base.retag!, supplementary: { ...SUPPLEMENTARY, tags } } },
+  });
+
+  it('the Approved Supplementary Tags: the version’s own list, in the page’s words, read back exactly', () => {
+    const r = buildGovernanceBlocks(withList(OWNERS));
+    const section = sectionBlocksOf(r.blocks, SUPPLEMENTARY.section)!;
+    expect(section.slice(1).map(text)).toEqual([supplementarySentence(OWNERS)]);
+    expect(parseSupplementaryTags(section)).toMatchObject({ ok: true, tags: OWNERS });
+    expect(JSON.stringify(r.blocks)).not.toContain('Cosmology');
+    expect(r.supplementary).toEqual(OWNERS);
+    // The seed's list gives the 23 November sentence word for word.
+    const seed = buildGovernanceBlocks(input());
+    expect(sectionBlocksOf(seed.blocks, SUPPLEMENTARY.section)!.slice(1).map(text)).toEqual([
+      SUPPLEMENTARY_SENTENCE,
+    ]);
+    expect(SUPPLEMENTARY_SENTENCE).toContain(
+      '(author ruling, 23 November 2026): Cosmology, Chronology and Setting Framework.',
+    );
+  });
+
+  it('a list the sentence cannot state exactly is an error naming the heading, never a page that reads otherwise', () => {
+    // A comma inside a tag would read back as two tags; an empty list does not read at all.
+    expect(() => buildGovernanceBlocks(withList(['Myth, Legend', 'Chronology']))).toThrow(
+      /“Approved Supplementary Tags”.*reads back as Myth, Legend and Chronology/s,
+    );
+    expect(() => buildGovernanceBlocks(withList([]))).toThrow(
+      /“Approved Supplementary Tags”.*\(no tag\) does not read back/s,
+    );
   });
 
   it('a read-back that differs from the pack is reported (N4)', () => {

@@ -427,13 +427,17 @@ another id and says so in the job). Both pages are deleted at the end. Written f
 `sudo -u lkbridge /opt/lk-bridge/app/deploy/sandbox-test.sh --project test -- tagging-f5a` (`tagging-f5a.ts`; ADR 0067).
 WRITES, then cleans up (about 12 writes and 25 reads). The Arkona pack's governance sources sit on Arkona, which the
 sandbox runtime does not serve, so in the check's TEMPORARY database only they are pointed at a throwaway governance page
-the check makes (every pinned heading; the Approved Supplementary Tags sentence verbatim) and the pack is approved there:
-the retag job's policy check reads it, as on Arkona. T1 that page and the approval; T2 two probe pages made with the raw
-client (CANON, Cosmology; CANON, Law, lkbf5aprobe), classified Law, their own pages snapshotted; T3 the audit: CANON,
-Cosmology is a correction to CANON, Law, Cosmology; T4 the apply approved as the owner would, read back live; T5 "Keep
-this tag here" on the second page (compliant); T6 its tags reordered with the raw client: the ruling lapses. Clean-up:
+the check makes (every pinned heading; the Approved Supplementary Tags sentence in the page's own words, stating the
+copied pack's list: the owner's approved one, never the seed's of 23 November, which the governance check would offer as
+a new version and so refuse the approval) and the pack is approved there: the retag job's policy check reads it, as on
+Arkona. T1 that page and the approval, the list read back exactly as approved; T2 two probe pages made with the raw
+client (CANON and the approved list's first tag that is not CANON, Law or an Excluded Routine Tag, Cosmology on the
+seed's list; CANON, Law, lkbf5aprobe), classified Law, their own pages snapshotted; T3 the audit: CANON and that tag is a
+correction to CANON, Law and the tag; T4 the apply approved as the owner would, read back live; T5 "Keep this tag here"
+on the second page (compliant); T6 its tags reordered with the raw client: the ruling lapses. Clean-up:
 the throwaway index deleted with everything under it, in the check's `finally` and the test file's `afterAll`. Needs the
-seed `arkona-2026-11-23-f5a` deployed (T0 says so otherwise). On the mock: `test/sandbox-mock/tagging-f5a.test.ts`.
+seed `arkona-2026-11-23-f5a` deployed (T0 says so otherwise). On the mock: `test/sandbox-mock/tagging-f5a.test.ts`, also
+on a copy whose list the owner changed (`test/sandbox-mock/live-like.ts`).
 
 ## Automatic actions for audits (v3 F5b)
 

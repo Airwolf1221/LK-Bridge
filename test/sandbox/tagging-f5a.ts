@@ -10,18 +10,21 @@
  * from the bridge's database (`copyBridgeState`); it never writes to the bridge's database. The Arkona pack's governance
  * sources sit on Arkona, which this runtime does not serve, so in the TEMPORARY database only they are pointed at a
  * throwaway governance page the check makes (every pinned heading, the Tagging Standard's "Approved Supplementary Tags"
- * sentence verbatim) and the pack is approved there as the owner would: the retag job's policy check reads it, as on
- * Arkona. Each step reports PASS or FAIL:
+ * sentence in its own words, stating the copied pack's list) and the pack is approved there as the owner would: the
+ * retag job's policy check reads it, as on Arkona. R4 A4-01: the list is the owner's APPROVED one, as copied (the seed's
+ * of 23 November was Cosmology, Chronology and Setting Framework), and the probe's supplementary tag is taken from it.
+ * Each step reports PASS or FAIL:
  *
  * - **T1** a throwaway index `lk-bridge f5a check <time>`, its governance page, and the pack approved in the temporary
- *   database: its Approved Supplementary Tags read from the section (Cosmology, Chronology, Setting Framework);
- * - **T2** two probe pages (raw client): `[BSRC] lk-bridge f5a cosmology <time>` tagged CANON, Cosmology, and
+ *   database: its Approved Supplementary Tags read from the section, exactly the approved list; the probe's tag is the
+ *   list's first that is not CANON, Law or an Excluded Routine Tag (Cosmology on the seed's list);
+ * - **T2** two probe pages (raw client): `[BSRC] lk-bridge f5a cosmology <time>` tagged CANON and that tag, and
  *   `[BSRC] lk-bridge f5a keep <time>` tagged CANON, Law, lkbf5aprobe; both Authoritative Main CANON, classified Law by
  *   the owner; only the probe's own pages snapshotted (R4.1);
- * - **T3** the audit: the first page is a correction, CANON, Law, Cosmology (Cosmology kept after the grammar, not an
+ * - **T3** the audit: the first page is a correction, CANON, Law and the tag (kept after the grammar, not an
  *   exception);
  * - **T4** the apply, confirmed as the owner does on the Tagging page (v3 F12, ADR 0081: one job at once, no proposal);
- *   its job writes the array, reads it back, and the page read live holds exactly CANON, Law, Cosmology;
+ *   its job writes the array, reads it back, and the page read live holds exactly CANON, Law and the tag;
  * - **T5** "Keep this tag here" on the second page: the audit finds it compliant;
  * - **T6** its tags changed (reordered, with the raw client): the ruling lapses and the audit shows the exception again.
  *
@@ -99,6 +102,8 @@ export async function runTaggingCheck(
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const made: { index: string | null } = { index: null };
   const page = { cosmology: '', keep: '' };
+  /** R4 A4-01: the probe's Approved Supplementary Tag, from the approved list (T1). */
+  let supplementary = '';
   steps.defer('the throwaway index deleted with everything under it', async () => {
     if (!made.index) return;
     try {
@@ -142,16 +147,28 @@ export async function runTaggingCheck(
         });
         const govId = gov.resourceId ?? '';
         const g = await rt.packs.governance('arkona');
-        if (g.supplementary?.state !== 'same')
-          throw new Error(`the Approved Supplementary Tags read ${JSON.stringify(g.supplementary ?? null)}`);
-        return `index ${made.index}, governance ${govId}; ${gov.detail}; supplementary: ${g.supplementary.tags.join(', ')}`;
+        // R4 A4-01: the expectation is the APPROVED list (the copied one, the owner's), never the seed's.
+        const approved = rt.packs.approvedRules('arkona')?.retag;
+        const list = approved?.supplementary?.tags ?? [];
+        if (g.supplementary?.state !== 'same' || g.supplementary.tags.join('\n') !== list.join('\n'))
+          throw new Error(
+            `the Approved Supplementary Tags read ${JSON.stringify(g.supplementary ?? null)}; the approved list is ${list.join(', ') || 'empty'}`,
+          );
+        const key = (t: string) => t.trim().toLowerCase();
+        const unfit = new Set(['canon', 'law', ...(approved?.excludedRoutineTags ?? []).map(key)]);
+        supplementary = list.find((t) => !unfit.has(key(t))) ?? '';
+        if (supplementary === '')
+          throw new Error(
+            `the approved list (${list.join(', ') || 'empty'}) holds no tag the probe can carry (CANON, Law and the Excluded Routine Tags cannot be)`,
+          );
+        return `index ${made.index}, governance ${govId}; ${gov.detail}; supplementary: ${g.supplementary.tags.join(', ')}; the probe carries ${supplementary}`;
       },
     );
     if (!ok1) return items;
 
     const ok2 = await check('T2', 'two probe pages, classified Law by the owner, snapshotted', async () => {
       for (const [key, tags] of [
-        ['cosmology', ['CANON', 'Cosmology']],
+        ['cosmology', ['CANON', supplementary]],
         ['keep', ['CANON', 'Law', PROBE_TAG]],
       ] as const) {
         const r = await raw.request('createResource', 'POST', '/resources', {
@@ -186,7 +203,7 @@ export async function runTaggingCheck(
     let runId = '';
     const ok3 = await check(
       'T3',
-      'the audit: CANON, Cosmology is a correction to CANON, Law, Cosmology',
+      'the audit: CANON and the approved supplementary tag is a correction to CANON, Law and the tag',
       async () => {
         const { run, v } = await audit(page.cosmology);
         runId = run.id;
@@ -194,7 +211,7 @@ export async function runTaggingCheck(
           throw new Error(
             `${v.disposition ?? v.scope}: ${JSON.stringify({ holds: v.holds, exceptions: v.exceptions })}`,
           );
-        if (JSON.stringify(v.proposed) !== JSON.stringify(['CANON', 'Law', 'Cosmology']))
+        if (JSON.stringify(v.proposed) !== JSON.stringify(['CANON', 'Law', supplementary]))
           throw new Error(`proposed ${v.proposed.join(', ')}`);
         return `run ${run.id}: ${v.current.join(', ')} → ${v.proposed.join(', ')}`;
       },
@@ -226,7 +243,7 @@ export async function runTaggingCheck(
         if (disp?.outcome !== 'applied' || disp.verified !== true)
           throw new Error(`disposition ${JSON.stringify(disp ?? null)}`);
         const live = await liveTags(page.cosmology);
-        if (JSON.stringify(live) !== JSON.stringify(['CANON', 'Law', 'Cosmology']))
+        if (JSON.stringify(live) !== JSON.stringify(['CANON', 'Law', supplementary]))
           throw new Error(`live tags ${live.join(', ')}`);
         return `applied and read back: ${live.join(', ')}`;
       },
