@@ -13,10 +13,14 @@
  * - **the index tag rule published** as the owner's reviewer wrote it: the Tagging Standard's "Navigation and Subject
  *   Index Tags" pinned (as the seed pins it) and written with the words asked, in the form asked (the Narratives line,
  *   or the older form with a story line), and the version the governance check offers approved;
+ * - **Territory and Nation seeded with roles**, from the owner's approved index classification (LIVE_TREE): a territory
+ *   with its eight category indexes, and a nation with two subindexes, one bound by its name, one by the owner's mapping
+ *   on the Nation Subindexes page and "Add missing" (a binding no name derives again);
  * - **the per-project switches set** as the owner set them on `test`, some off (LIVE_SWITCHES);
  * - **the governance read from project `arkona`**, which a sandbox runtime never registers, as on the server (the
  *   sources' places only: the approval stands).
  */
+import { ROOT } from '../discover/world.js';
 import { PROJECT, type Stack } from '../tools/helpers.js';
 import type { TreeModel } from '../tree/model.js';
 import { ARKONA_PACK } from '../../src/packs/arkona.js';
@@ -62,6 +66,29 @@ export const LIVE_SWITCHES: Readonly<Record<string, boolean>> = {
   checkTemplatedNames: false,
 };
 
+/** The territory and nation the owner's registry holds (under the AI REPOSITORY), by page id. */
+export const LIVE_TREE = {
+  continents: 'lklcont1',
+  /** `[INDEX] Velmora`, a Territory entry, with its eight category indexes bound by their names. */
+  territory: 'lklterr1',
+  categories: {
+    Polities: 'lkltpol1',
+    Cultures: 'lkltcul1',
+    'Historical Events': 'lklthev1',
+    Conflicts: 'lkltcon1',
+    Institutions: 'lkltins1',
+    Regions: 'lkltreg1',
+    'Settlements & Locations': 'lkltset1',
+    'Unique Magic & Technologies': 'lkltumt1',
+  } as Readonly<Record<string, string>>,
+  /** `[INDEX] Ostrel`, a Nation entry in Velmora Polities. */
+  nation: 'lklnatn1',
+  /** `[NAV] Ostrel Government & Administration`: bound by its name. */
+  government: 'lklngov1',
+  /** `[NAV] Royal Court`: bound by the owner's mapping (Household & Court), which no name derives again. */
+  court: 'lklncrt1',
+} as const;
+
 export interface LiveLikeOptions {
   /** The Approved Supplementary Tags as the owner changed them (LIVE_SUPPLEMENTARY, say); absent: the seed's. */
   readonly supplementary?: readonly string[];
@@ -69,6 +96,8 @@ export interface LiveLikeOptions {
   readonly indexTags?: LiveIndexTags;
   /** The per-project switches set in the project's settings (LIVE_SWITCHES, say); absent: none set. */
   readonly switches?: Readonly<Record<string, boolean>>;
+  /** Territory and Nation seeded with roles (LIVE_TREE); absent: neither seeded. */
+  readonly registry?: boolean;
   /** Point the governance sources at project `arkona`, as on the server (default true). */
   readonly arkona?: boolean;
 }
@@ -80,6 +109,27 @@ export interface LiveLike {
   readonly switches: Readonly<Record<string, unknown>>;
   /** The approved index tag rule's status and words afterwards. */
   readonly indexTags: { readonly status: string; readonly navTag: string; readonly character: string } | null;
+  /** The registry's role bindings in the world's database afterwards (what a check copies), sorted. */
+  readonly bindings: readonly RoleRow[];
+}
+
+/** One `registry_roles` row as the world's database holds it (its timestamps aside). */
+export interface RoleRow {
+  readonly entry_id: string;
+  readonly role: string;
+  readonly node_id: string;
+  readonly status: string;
+  readonly reason: string;
+  readonly origin: string;
+}
+
+/** The project's role bindings in a database (the world's, or a check's temporary one), sorted. */
+export function roleRows(db: Stack['db']): RoleRow[] {
+  return db
+    .prepare(
+      'SELECT entry_id, role, node_id, status, reason, origin FROM registry_roles WHERE project_id = ? ORDER BY entry_id, role',
+    )
+    .all(PROJECT) as RoleRow[];
 }
 
 const runsText = (b: Obj): string =>
@@ -173,6 +223,51 @@ export async function makeLiveLike(w: LiveLikeTarget, o: LiveLikeOptions = {}): 
     throw new Error(`the live-like pack could not be approved: ${lack} (${g.state}: ${g.message})`);
   }
 
+  // Territory and Nation seeded with roles, as the owner does: the indexes classified (Index Classification), Territory
+  // then Nation seeded, then the owner's mapping of a subindex no name matches (Nation Subindexes) and "Add missing".
+  if (o.registry === true) {
+    const rt = w.stack.runtime;
+    const T = LIVE_TREE;
+    const idx = (id: string, name: string, parentId: string, tags: string[]) =>
+      w.repo.seed({ id, name, parentId, tags, props: false });
+    idx(T.continents, '[NAV] Arkona’s Continents', ROOT, ['Navigation']);
+    idx(T.territory, '[INDEX] Velmora', T.continents, ['Place']);
+    for (const [c, id] of Object.entries(T.categories))
+      idx(id, `[NAV] Velmora ${c}`, c === 'Conflicts' ? T.categories['Historical Events']! : T.territory, [
+        'Navigation',
+      ]);
+    idx(T.nation, '[INDEX] Ostrel', T.categories.Polities!, ['Polity']);
+    idx(T.government, '[NAV] Ostrel Government & Administration', T.nation, ['Navigation']);
+    idx(T.court, '[NAV] Royal Court', T.nation, ['Navigation']);
+    await rt.tree.sweep(PROJECT, 'manual');
+    await rt.tree.whenIdle();
+    await rt.indexClassify.prepare(PROJECT);
+    for (const id of [T.territory, T.nation, ...Object.values(T.categories), T.government, T.court])
+      rt.indexClassify.decide(
+        'owner',
+        PROJECT,
+        id === T.court ? { pageId: id, action: 'change', role: 'nav' } : { pageId: id, action: 'approve' },
+      );
+    await rt.indexClassify.prepare(PROJECT);
+    rt.nationTaxonomy.seed('owner', PROJECT, 'territory', 'seed');
+    rt.nationTaxonomy.seed('owner', PROJECT, 'nation', 'seed');
+    await rt.nationTaxonomy.prepare(PROJECT);
+    rt.nationTaxonomy.decide('owner', PROJECT, {
+      pageId: T.court,
+      action: 'map',
+      role: 'Household & Court',
+      reason: 'the owner’s mapping (the live-like world)',
+    });
+    rt.nationTaxonomy.seed('owner', PROJECT, 'nation', 'add_missing');
+    const store = rt.registry.forProject(PROJECT).store;
+    const nation = store.entryBySource(T.nation);
+    const territory = store.entryBySource(T.territory);
+    if (!territory || store.bindings(territory.id).length !== Object.keys(T.categories).length)
+      throw new Error(`Velmora is not seeded with its ${Object.keys(T.categories).length} categories`);
+    if (!nation || store.binding(nation.id, 'Household & Court')?.nodeId !== T.court)
+      throw new Error('the owner’s mapping did not bind the Royal Court');
+  }
+
   // The per-project switches, as the owner set them on the Projects page (the project's settings, which a check copies).
   const ps = new ProjectStore(w.stack.db);
   for (const [k, v] of Object.entries(o.switches ?? {})) ps.setSetting(PROJECT, k, v);
@@ -189,6 +284,7 @@ export async function makeLiveLike(w: LiveLikeTarget, o: LiveLikeOptions = {}): 
   return {
     switches: Object.fromEntries(Object.keys(o.switches ?? {}).map((k) => [k, settings[k]])),
     supplementary: a?.retag?.supplementary?.tags ?? null,
+    bindings: roleRows(w.stack.db),
     indexTags: a?.indexTaxonomy
       ? {
           status: a.indexTaxonomy.status,

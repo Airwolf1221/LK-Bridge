@@ -9,7 +9,7 @@ import { formatTerritoryReport, runTerritoryCheck } from '../sandbox/f6c-territo
 import { retagWorld, type RetagWorld } from '../packs/retag-world.js';
 import { makeFaithful } from './faithful.js';
 import { expectEveryItemPasses, sandboxOnMock, type OnMock } from './harness.js';
-import { LIVE_SWITCHES, makeLiveLike } from './live-like.js';
+import { LIVE_SWITCHES, LIVE_TREE, makeLiveLike, roleRows } from './live-like.js';
 import { ProjectStore } from '../../src/projects/index.js';
 import { PROJECT } from '../tools/helpers.js';
 
@@ -82,5 +82,43 @@ describe('f6c-territory on the mock, the owner’s switches (one off)', () => {
     expect(new ProjectStore(w.stack.db).byId(PROJECT)?.settings).toMatchObject({
       checkNationSubindexNames: false,
     });
+  });
+});
+
+/**
+ * R4 A4-05: the owner's case. Territory and Nation are seeded on `test` with their role bindings, one of them the owner's
+ * mapping of a subindex no name matches. The copy must carry the bindings (registry_roles): without them T2's "Add
+ * missing" derived them again by name in the copy (origin `add_missing`, a nation subindex `needs_review`), and the
+ * owner's mapping was lost from it.
+ */
+describe('f6c-territory on the mock, Territory and Nation seeded with roles', () => {
+  let w: RetagWorld;
+  let on: OnMock;
+  beforeAll(async () => {
+    w = makeFaithful(await retagWorld());
+    const live = await makeLiveLike(w, { registry: true });
+    expect(live.bindings.find((b) => b.node_id === LIVE_TREE.court)).toMatchObject({
+      role: 'Household & Court',
+      status: 'ok',
+    });
+    on = await sandboxOnMock(w.stack);
+  });
+  afterAll(async () => {
+    await on?.close();
+    await w?.close();
+  });
+
+  it('every item passes; the temporary database keeps every binding of the bridge’s, unchanged', async () => {
+    const items = await runTerritoryCheck(on.sb, on.raw, 'test', { bridgeDbPath: on.bridgeDbPath });
+    const report = formatTerritoryReport(items);
+    expectEveryItemPasses(items, report);
+    expect(
+      items.map((i) => `${i.id} ${i.verdict}`),
+      report,
+    ).toEqual(['T0 pass', 'T1 pass', 'T2 pass', 'T3 pass', 'T4 pass', 'T5 pass']);
+    expect(on.sb.projectId).toBe(PROJECT);
+    const bridge = roleRows(w.stack.db);
+    expect(bridge.length).toBe(Object.keys(LIVE_TREE.categories).length + 2);
+    expect(roleRows(on.sb.db), report).toEqual(expect.arrayContaining(bridge));
   });
 });

@@ -91,8 +91,9 @@ const columnsOf = (db: Pick<Db, 'prepare'>, table: string): string[] =>
 
 /**
  * Copies, READ-ONLY from the bridge's database (`bridgeDbPath`, opened read-only) into the rehearsal's temporary one:
- * the project's settings, its stored repository tree, the calendars the bridge keeps for it, and each setting pack
- * attached to it (the pack, every version, and this project's attachment). Refuses (SandboxGuardError) unless the bridge's database has the project registered
+ * the project's settings, its stored repository tree, the calendars the bridge keeps for it, each setting pack attached
+ * to it (the pack, every version, and this project's attachment) and, with `registry`, its type registry, taxonomy and
+ * role bindings. Refuses (SandboxGuardError) unless the bridge's database has the project registered
  * AND marked as a sandbox: the same guard as resolveSandboxTarget, checked again where the state comes from. The
  * project's key, its other projects, sessions, tokens and audit are never read.
  */
@@ -103,7 +104,10 @@ export function copyBridgeState(o: {
   readonly runtime: Runtime;
   /**
    * v3 F7.1 (ADR 0072): also the project's type registry and taxonomy (`registry_types`, `taxonomy_entries`,
-   * `registry_state`), for a check that runs the character planner (it places a character by its race's index).
+   * `registry_state`), for a check that runs the character planner (it places a character by its race's index). R4
+   * A4-05: and the entries' role bindings (`registry_roles`, migration 4800): without them a seeded Territory or Nation
+   * had none, so "Add missing" (f6c's T2) derived them again by name, and the owner's own bindings (a subindex the owner
+   * mapped, which no name derives) were lost from the copy.
    */
   readonly registry?: boolean;
 }): CopyReport {
@@ -156,9 +160,10 @@ export function copyBridgeState(o: {
       }
       if (o.registry === true) {
         o.target.pragma('defer_foreign_keys = ON');
-        for (const t of ['taxonomy_entries', 'registry_types', 'registry_state'])
+        // The role bindings hang on the entries (R4 A4-05): deleted first, copied last, under the same deferral.
+        for (const t of ['registry_roles', 'taxonomy_entries', 'registry_types', 'registry_state'])
           o.target.prepare(`DELETE FROM ${t} WHERE project_id = ?`).run(pid);
-        for (const t of ['registry_state', 'registry_types', 'taxonomy_entries'])
+        for (const t of ['registry_state', 'registry_types', 'taxonomy_entries', 'registry_roles'])
           copy(t, 'project_id = ?', [pid]);
       }
       o.target.prepare('UPDATE projects SET settings = ? WHERE id = ?').run(project.settings ?? '{}', pid);
