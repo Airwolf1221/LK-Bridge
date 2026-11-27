@@ -42,6 +42,8 @@ const ROUTES: Record<string, Route> = {
     params: { id: 'job_r4x' },
     body: { confirm: true },
   },
+  // R4 A1-21: a revert's follow-ups run again (the Review card's "Bring back the rest"); never a credential change.
+  'POST /api/admin/jobs/:id/revert/follow-ups': { kind: 'no' },
   // ---- budgets and writers
   'PUT /api/admin/budgets/reserve-floors': { kind: 'was-asked', body: { reset: true, confirm: true } },
   // v3 F9 amendment 1 (ADR 0074): the daily tier's floors, a setting.

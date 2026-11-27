@@ -115,6 +115,11 @@ export interface TargetPlan {
 export interface PlanIo {
   readonly jobId: string;
   read(op: string, params: OpParams): Promise<{ readonly exists: boolean; readonly body: unknown }>;
+  /**
+   * R4 A1-21: whether the copy a page's or a document's delete kept (D3) is still kept (its record is forgotten after
+   * DELETE_COPY_RETENTION_DAYS). Absent (the check inside the revert job's lock): taken as kept, as planned.
+   */
+  copyKept?(snapshotId: string, resourceId: string): boolean;
 }
 
 const base = (t: Target) => ({ key: t.key, kind: t.kind, page: t.page, what: t.what });

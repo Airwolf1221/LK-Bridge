@@ -327,3 +327,70 @@ describe('the safety rails and the tools’ switches are gone (v3 F12)', () => {
     expect(screen.queryByRole('button', { name: 'Save tool switches' })).toBeNull();
   });
 });
+
+describe('the Review page, R4 A1-21: a revert’s follow-ups', () => {
+  const reverted = (followUps: Record<string, unknown>) =>
+    item({
+      tool: 'lk_api_write',
+      summary: 'deleteAsset “Torch”',
+      revert: {
+        id: 7,
+        revertJobId: 'job_rev1',
+        state: 'succeeded',
+        partial: false,
+        createdAt: Date.now() - 30_000,
+        finishedAt: Date.now() - 29_000,
+        followUps,
+      },
+    });
+
+  it('a revert whose follow-ups did not bring everything back says what is not back; Bring back the rest runs them again', async () => {
+    const user = userEvent.setup();
+    const api = installApi({
+      ...baseRoutes(),
+      ...reviewRoutes([
+        reverted({
+          state: 'incomplete',
+          notBack: ['Torch'],
+          problems: ['the upload job ended failed'],
+          idsChanged: [],
+          linkedFrom: [],
+        }),
+      ]),
+      'POST /jobs/job_direct1/revert/follow-ups': answersAtOnce(() => ({
+        followUps: { status: 'running', revertJobId: 'job_rev1', followUps: 1 },
+      })).route,
+    });
+    renderApp('/ui/review');
+    expect(await screen.findByText('reverted, incomplete')).toBeInTheDocument();
+    expect(screen.getByText('Torch')).toBeInTheDocument();
+    expect(screen.getByText('the upload job ended failed')).toBeInTheDocument();
+    // Revert is not offered again (the job was reverted); its follow-ups are.
+    expect(screen.queryByRole('button', { name: 'Revert…' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Bring back the rest' }));
+    await waitFor(() => expect(api.find('POST', '/jobs/job_direct1/revert/follow-ups')).toHaveLength(1));
+    expect(api.find('POST', '/jobs/job_direct1/revert/follow-ups')[0]!.body).toEqual({ confirm: true });
+  });
+
+  it('a page made again from its copy shows its new id and the pages that linked to the old one', async () => {
+    installApi({
+      ...baseRoutes(),
+      ...reviewRoutes([
+        reverted({
+          state: 'done',
+          notBack: [],
+          problems: [],
+          idsChanged: [{ oldId: 'oldpage1', newId: 'newpage1', name: 'Ashgate' }],
+          linkedFrom: [{ oldId: 'oldpage1', newId: 'newpage1', pages: [{ id: 'atlas001', name: 'Atlas' }] }],
+        }),
+      ]),
+    });
+    renderApp('/ui/review');
+    expect(
+      await screen.findByText(/Made again with a new id: Ashgate \(oldpage1 → newpage1\)/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Linked to the old oldpage1 \(relink to newpage1\): Atlas/)).toBeInTheDocument();
+    expect(screen.queryByText('reverted, incomplete')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Bring back the rest' })).toBeNull();
+  });
+});

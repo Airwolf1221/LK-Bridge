@@ -397,8 +397,11 @@ interface Outcome {
   readonly followUp?: EntityFollowUp;
 }
 
-/** What the revert does after its job, for a deletion LegendKeeper can no longer undo itself. */
-export type EntityFollowUp =
+/**
+ * What the revert does after its job, for a deletion LegendKeeper can no longer undo itself. R4 A1-21: `label` names what
+ * it brings back (the page, document or asset), for the Review card when it is not back.
+ */
+export type EntityFollowUp = { readonly label?: string } & (
   | {
       /** LegendKeeper's restore of the page (with the pages deleted with it), else made again from the copy. */
       readonly kind: 'recreate_pages';
@@ -412,7 +415,15 @@ export type EntityFollowUp =
       readonly documentId: string;
       readonly snapshotId: string | null;
     }
-  | { readonly kind: 'reupload_asset'; readonly assetId: string; readonly before: Obj };
+  | { readonly kind: 'reupload_asset'; readonly assetId: string; readonly before: Obj }
+);
+
+/** R4 A1-21: the name of what a delete took, from its pre-image (a page's own, or the tool's `resource`), else its id. */
+function deletedName(u: EntityUndo, id: string): string {
+  const b = u.before;
+  const nested = b && isObj(b.resource) ? b.resource : null;
+  return str(b?.name) ?? str(nested?.name) ?? id;
+}
 
 /** Plans one generic undo (see the module comment). */
 export async function planEntityUndo(u: EntityUndo, io: PlanIo, journalOperation: Obj): Promise<Outcome> {
@@ -563,39 +574,52 @@ export async function planEntityUndo(u: EntityUndo, io: PlanIo, journalOperation
   if (now.state === 'present') return { state: 'nothing_to_do', detail: `${label} is back already` };
   if (u.entity === 'resource' || u.entity === 'document') {
     // LegendKeeper's own restore first (a soft delete it may still hold, whether or not a read shows it), then, for a
-    // page, the copy kept before the delete: a follow-up once the revert job has checked the page is still gone.
+    // page, the copy kept before the delete: a follow-up once the revert job has checked the page is still gone. R4
+    // A1-21: the copy only while it is still kept (DELETE_COPY_RETENTION_DAYS; the pruner then forgets its record).
+    const copy =
+      u.copy?.snapshotId && (io.copyKept?.(u.copy.snapshotId, u.path.resourceId!) ?? true) ? u.copy : null;
+    const pruned = Boolean(u.copy?.snapshotId) && copy === null;
+    const gone = pruned
+      ? ' (the copy kept before the delete is gone: copies are kept for DELETE_COPY_RETENTION_DAYS days)'
+      : '';
     if (u.entity === 'document' && now.state === 'soft')
       return {
         state: 'ready',
         detail: `${label} restored by LegendKeeper's own restore`,
         writes: [w(def.restore!, { path: pathOf(def, u.path, true) }, `${label} restored`)],
       };
-    if (u.entity === 'resource' && (u.copy?.snapshotId || now.state === 'soft'))
+    if (u.entity === 'resource' && (copy || now.state === 'soft'))
       return {
         state: 'ready',
-        detail: `${label}${(u.copy?.pages ?? 1) > 1 ? ` and the ${(u.copy?.pages ?? 1) - 1} pages under it` : ''} restored by LegendKeeper's own restore; if it no longer holds them, made again from the copy kept before the delete${u.copy?.snapshotId ? ` (snapshot ${u.copy.snapshotId})` : ''}, with new ids`,
+        detail: copy
+          ? `${label}${copy.pages > 1 ? ` and the ${copy.pages - 1} pages under it` : ''} restored by LegendKeeper's own restore; if it no longer holds them, made again from the copy kept before the delete (snapshot ${copy.snapshotId}), with new ids`
+          : `${label} restored by LegendKeeper's own restore${gone}`,
         writes: [],
         followUp: {
           kind: 'recreate_pages',
-          snapshotId: u.copy?.snapshotId ?? '',
+          snapshotId: copy?.snapshotId ?? '',
           rootId: u.path.resourceId!,
+          label: deletedName(u, u.path.resourceId!),
         },
       };
     if (u.entity === 'document')
       return {
         state: 'ready',
-        detail: `${label} restored by LegendKeeper's own restore${u.copy?.snapshotId ? ` (its copy: snapshot ${u.copy.snapshotId})` : ''}`,
+        detail: `${label} restored by LegendKeeper's own restore${copy ? ` (its copy: snapshot ${copy.snapshotId})` : gone}`,
         writes: [],
         followUp: {
           kind: 'restore_document',
           resourceId: u.path.resourceId!,
           documentId: u.path.documentId!,
-          snapshotId: u.copy?.snapshotId ?? null,
+          snapshotId: copy?.snapshotId ?? null,
+          label: `the document ${u.path.documentId!}`,
         },
       };
     return {
       state: 'not_revertible',
-      detail: `LegendKeeper no longer holds ${label}, and no copy was kept (a delete from before F12)`,
+      detail: pruned
+        ? `LegendKeeper no longer shows ${label}, and the copy kept before the delete is gone (copies are kept for DELETE_COPY_RETENTION_DAYS days): restore it in the LegendKeeper app if it still holds it, or from an older snapshot`
+        : `LegendKeeper no longer holds ${label}, and no copy was kept (a delete from before F12)`,
     };
   }
   if (u.entity === 'asset') {
@@ -622,14 +646,19 @@ export async function planEntityUndo(u: EntityUndo, io: PlanIo, journalOperation
             : '') +
           (lost.length > 0 ? `; not back (no bytes were kept): ${lost.join(', ')}` : ''),
         writes: [],
-        followUp: { kind: 'reupload_asset', assetId: u.path.assetId!, before: u.before },
+        followUp: { kind: 'reupload_asset', assetId: u.path.assetId!, before: u.before, label: name },
       };
     }
     return {
       state: 'ready',
       detail: `${label} uploaded again from the bytes kept before its delete, as a new asset in the same folder under the same name (pages that showed it relinked where unchanged)`,
       writes: [],
-      followUp: { kind: 'reupload_asset', assetId: u.path.assetId!, before: u.before },
+      followUp: {
+        kind: 'reupload_asset',
+        assetId: u.path.assetId!,
+        before: u.before,
+        label: deletedName(u, u.path.assetId!),
+      },
     };
   }
   if (!u.before) return { state: 'not_revertible', detail: `${label}: the journal holds no copy of it` };

@@ -18,6 +18,7 @@ import { DEFAULT_STAGING_FOLDER, type ImageService } from '../images/service.js'
 import { isBridgeStep, londonDate, LMR_STEP } from '../jobs/internal-steps.js';
 import { proposalSummary } from '../policy/proposals.js';
 import { isStagingName, REVERT_TOOL } from './revert-plan.js';
+import { followUpsView, type RevertFollowUps } from './revert.js';
 import type { PolicyStore } from '../policy/store.js';
 import { changeView, type ChangeView } from './changes.js';
 import { ReviewStore, type DirectWriteRow, type ReviewFilter } from './store.js';
@@ -62,6 +63,11 @@ export interface RevertSummary {
   readonly partial: boolean;
   readonly createdAt: number;
   readonly finishedAt: number | null;
+  /**
+   * R4 A1-21: what the revert's follow-ups (a page made again, a document restored, an asset uploaded again) came to:
+   * running, incomplete (with what is not back; they can be run again) or done. Absent: the revert had none.
+   */
+  readonly followUps?: RevertFollowUps;
 }
 
 export interface ReviewItem {
@@ -333,7 +339,7 @@ export class ReviewService {
   private latestRevert(projectId: string, jobId: string): RevertSummary | null {
     const r = this.d.db
       .prepare(
-        `SELECT id, revert_job_id, state, partial, created_at, finished_at FROM job_reverts
+        `SELECT id, revert_job_id, state, partial, created_at, finished_at, targets FROM job_reverts
          WHERE project_id = ? AND job_id = ? ORDER BY id DESC LIMIT 1`,
       )
       .get(projectId, jobId) as
@@ -344,18 +350,27 @@ export class ReviewService {
           partial: number;
           created_at: number;
           finished_at: number | null;
+          targets: string | null;
         }
       | undefined;
-    return r
-      ? {
-          id: r.id,
-          revertJobId: r.revert_job_id,
-          state: r.state,
-          partial: r.partial === 1,
-          createdAt: r.created_at,
-          finishedAt: r.finished_at,
-        }
-      : null;
+    if (!r) return null;
+    // R4 A1-21: the follow-ups' outcome, once the revert job has succeeded (before, they have not started).
+    let followUps: RevertFollowUps | null = null;
+    if (r.state === 'succeeded' && r.targets)
+      try {
+        followUps = followUpsView(JSON.parse(r.targets) as unknown);
+      } catch {
+        followUps = null;
+      }
+    return {
+      id: r.id,
+      revertJobId: r.revert_job_id,
+      state: r.state,
+      partial: r.partial === 1,
+      createdAt: r.created_at,
+      finishedAt: r.finished_at,
+      ...(followUps ? { followUps } : {}),
+    };
   }
 
   /** The pages a job's journal names (cheap: no target extraction), first seen first. */

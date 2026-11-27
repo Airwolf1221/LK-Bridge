@@ -171,7 +171,12 @@ unreviewed count too.
   the box to revert the others anyway (**Revert the rest**). Each target is checked again inside the revert job, so an edit made
   meanwhile is never overwritten. It needs no fresh code (ADR 0081), and is audited (`job.revert`, with
   the targets and the outcome). The revert is one job (system, P1) on the Jobs page; its result points to the journal
-  and the snapshots if you need to go further. A reverted job is marked reviewed.
+  and the snapshots if you need to go further. A reverted job is marked reviewed once everything it brings back is
+  back. What it brings back after its job (a page made again from its copy, a document restored, an asset uploaded
+  again) is shown on its card (R4, A1-21): while it runs, then the ids that changed and the pages that linked to the old
+  ones; when something did not come back, the item is **reverted, incomplete**, stays unreviewed with what is not back
+  and why, and **Bring back the rest** runs those follow-ups again (a restart runs again any it left unfinished). A
+  delete whose copy has passed `DELETE_COPY_RETENTION_DAYS` is not offered as made again from it.
   Since CR-2026-11-R2: a target is compared in full with what the job left (a chronology row with its links, marks and
   inline icons, an event with every stored field, a move with its place among its siblings, a later job's write to the
   same target), and every target is checked before the first write (R2-16, R2-19, R2-20, R2-28); the request carries the

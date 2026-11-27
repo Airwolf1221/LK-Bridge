@@ -1297,6 +1297,14 @@ export function createRuntime(o: RuntimeOptions): Runtime {
         {
           engine,
           latestSnapshot: (pid) => snapshots.index.snapshots(pid, { limit: 1 })[0]?.id ?? null,
+          // R4 A1-21: an upload again run a second time finds the first (an image restore's record).
+          lastImageRestore: (pid, assetId) =>
+            (o.db
+              .prepare(
+                `SELECT state, job_id AS jobId FROM snapshot_restores WHERE project_id = ? AND scope = 'image'
+                   AND document_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+              )
+              .get(pid, assetId) as { state: string; jobId: string | null } | undefined) ?? null,
           restoreImage: (input, origin) =>
             restoreImage(
               imageRestoreDeps({ svc: snapshots, engine, images, assets, tree, projectId: input.projectId }),

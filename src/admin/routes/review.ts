@@ -202,4 +202,24 @@ export const registerReview: Register = (api, ctx) => {
       });
     return redactDeep({ revert: r }, { maxString: 20_000 });
   });
+
+  /**
+   * R4 A1-21: runs again the follow-ups of a job's revert that did not bring everything back (the Review card's "Bring
+   * back the rest"), in the background: the card shows them running, then what came back. Refused (409) when there is
+   * nothing to run or they are running now.
+   */
+  api.post('/jobs/:id/revert/follow-ups', (req) => {
+    const { id } = parseInput(z.object({ id: idSchema }), req.params);
+    const project = ctx.project(parseInput(projectQuery, req.query).project);
+    parseInput(z.object({ confirm: z.literal(true) }).strict(), req.body);
+    let r;
+    try {
+      r = services(ctx).reverts.followUpsAgain('owner', project.id, id);
+    } catch (e) {
+      if (e instanceof RevertError) throw new AdminHttpError(REVERT_STATUS[e.code] ?? 409, e.code, e.message);
+      throw e;
+    }
+    if (r.status === 'refused') throw new AdminHttpError(REVERT_STATUS[r.code] ?? 409, r.code, r.message);
+    return { followUps: r };
+  });
 };

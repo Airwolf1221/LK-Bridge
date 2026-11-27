@@ -2749,6 +2749,21 @@ export interface ReviewRevert {
   partial: boolean;
   createdAt: number;
   finishedAt: number | null;
+  /** R4 A1-21: what the revert's follow-ups came to (absent: it had none). */
+  followUps?: ReviewFollowUps;
+}
+
+/**
+ * R4 A1-21: a revert's follow-ups (a page made again from its copy, a document restored, an asset uploaded again):
+ * `running`, `incomplete` (what is not back, and why; they can be run again) or `done`. A page made again from its copy
+ * has a new id: the ids that changed, and the pages that linked to the old ones (to relink by hand).
+ */
+export interface ReviewFollowUps {
+  state: 'running' | 'incomplete' | 'done';
+  notBack: string[];
+  problems: string[];
+  idsChanged: { oldId: string; newId: string; name: string | null }[];
+  linkedFrom: { oldId: string; newId: string; pages: { id: string; name: string | null }[] }[];
 }
 
 export interface ReviewItem {
