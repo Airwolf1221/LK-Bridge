@@ -10,6 +10,9 @@
  * - **the Approved Supplementary Tags changed** from the seed's (Cosmology taken off, Prehistory added): the Tagging
  *   Standard's sentence edited, and the version the governance check then offers approved (skipped where the world's
  *   pack has no supplementary rule: the appraisal world's, without retag rules);
+ * - **the Reference Type Vocabulary published** under Source Formatting's Sidebar Metadata, which pins it (as the seed
+ *   does), in the product's own rendering of the seed's lists ("Publish vocabulary" with no decision), and the version
+ *   the governance check offers (the section its authority) approved;
  * - **the index tag rule published** as the owner's reviewer wrote it: the Tagging Standard's "Navigation and Subject
  *   Index Tags" pinned (as the seed pins it) and written with the words asked, in the form asked (the Narratives line,
  *   or the older form with a story line), and the version the governance check offers approved;
@@ -25,7 +28,9 @@ import { PROJECT, type Stack } from '../tools/helpers.js';
 import type { TreeModel } from '../tree/model.js';
 import { ARKONA_PACK } from '../../src/packs/arkona.js';
 import { indexTagSectionText, NARRATIVE_EXCLUSION_LINE } from '../../src/packs/indextax/rules.js';
-import { headingKey, joinTagList } from '../../src/packs/sections.js';
+import { effectiveVocabulary } from '../../src/packs/reftypes/service.js';
+import { spliceSection } from '../../src/packs/reftypes/vocabulary.js';
+import { headingKey, joinTagList, sectionBlocksOf } from '../../src/packs/sections.js';
 import { ProjectStore } from '../../src/projects/index.js';
 
 type Obj = Record<string, any>;
@@ -92,6 +97,8 @@ export const LIVE_TREE = {
 export interface LiveLikeOptions {
   /** The Approved Supplementary Tags as the owner changed them (LIVE_SUPPLEMENTARY, say); absent: the seed's. */
   readonly supplementary?: readonly string[];
+  /** The Reference Type Vocabulary published (absent: the seed's draft, unpublished). */
+  readonly vocabulary?: boolean;
   /** The index tag rule published (absent: the seed's draft, unpublished). */
   readonly indexTags?: LiveIndexTags;
   /** The per-project switches set in the project's settings (LIVE_SWITCHES, say); absent: none set. */
@@ -107,6 +114,8 @@ export interface LiveLike {
   readonly supplementary: readonly string[] | null;
   /** The switches asked for, as the project's settings hold them afterwards. */
   readonly switches: Readonly<Record<string, unknown>>;
+  /** The approved vocabulary's status afterwards (null: the pack has none). */
+  readonly vocabulary: 'draft' | 'published' | null;
   /** The approved index tag rule's status and words afterwards. */
   readonly indexTags: { readonly status: string; readonly navTag: string; readonly character: string } | null;
   /** The registry's role bindings in the world's database afterwards (what a check copies), sorted. */
@@ -135,6 +144,27 @@ export function roleRows(db: Stack['db']): RoleRow[] {
 const runsText = (b: Obj): string =>
   ((b.content ?? []) as Obj[]).map((r) => (typeof r.text === 'string' ? r.text : '')).join('');
 
+/** Ids for the blocks written here that have none (LegendKeeper gives every stored block one). */
+let nextId = 0;
+const withIds = (blocks: readonly Obj[]): Obj[] =>
+  blocks.map((b) =>
+    typeof b.id === 'string' ? b : { ...b, id: `lklv${(nextId++).toString(36).padStart(4, '0')}` },
+  );
+
+/** Pins `section` on the governance source `key` (as the seed pins it), when the stored source does not yet. */
+function pin(packs: Stack['runtime']['packs'], key: string, section: string): void {
+  packs.store.setGovernance(
+    'arkona',
+    packs
+      .get('arkona')!
+      .governance.map((g) =>
+        g.key === key && !(g.sections ?? []).some((h) => headingKey(h) === headingKey(section))
+          ? { ...g, sections: [...(g.sections ?? []), section] }
+          : g,
+      ),
+  );
+}
+
 /** Turns the world into the owner's live state (see the file's comment). */
 export async function makeLiveLike(w: LiveLikeTarget, o: LiveLikeOptions = {}): Promise<LiveLike> {
   const packs = w.stack.runtime.packs;
@@ -162,22 +192,37 @@ export async function makeLiveLike(w: LiveLikeTarget, o: LiveLikeOptions = {}): 
     });
   }
 
+  // "Publish vocabulary" with no decision: the seed's lists, as the product renders them, under Sidebar Metadata on
+  // Source Formatting, which pins the section (as the seed does).
+  const vocabRule = packs.get('arkona')!.rules.referenceTypes;
+  const vocabulary = vocabRule !== undefined && o.vocabulary === true;
+  if (vocabRule && vocabulary) {
+    pin(packs, vocabRule.source, vocabRule.section);
+    edit('formatting', (blocks) => {
+      const b = sectionBlocksOf(blocks, vocabRule.under)
+        ? blocks
+        : [
+            ...blocks,
+            { id: 'lklsidh0', kind: 'heading', level: 2, content: [{ text: vocabRule.under }] },
+            { id: 'lklsidp0', kind: 'paragraph', content: [{ text: 'Every page carries PROPERTIES.' }] },
+          ];
+      const spliced = spliceSection(
+        b,
+        vocabRule.under,
+        vocabRule.section,
+        effectiveVocabulary(vocabRule, []).lists,
+      );
+      if (!spliced.ok) throw new Error(`the vocabulary could not be written: ${spliced.reason}`);
+      return withIds(spliced.blocks);
+    });
+  }
+
   // The owner's reviewer writes the index tag rule on the Tagging Standard, which pins its section (as the seed does):
   // the owner's words, in the form asked (the page's text, written here as the owner wrote it, not by the harness).
   const tagRule = packs.get('arkona')!.rules.indexTaxonomy;
   const words = tagRule ? o.indexTags : undefined;
   if (tagRule && words) {
-    packs.store.setGovernance(
-      'arkona',
-      packs
-        .get('arkona')!
-        .governance.map((g) =>
-          g.key === tagRule.source &&
-          !(g.sections ?? []).some((h) => headingKey(h) === headingKey(tagRule.section))
-            ? { ...g, sections: [...(g.sections ?? []), tagRule.section] }
-            : g,
-        ),
-    );
+    pin(packs, tagRule.source, tagRule.section);
     const text = indexTagSectionText({
       ...tagRule,
       navTag: words.navTag,
@@ -202,6 +247,8 @@ export async function makeLiveLike(w: LiveLikeTarget, o: LiveLikeOptions = {}): 
     const tags = a.retag?.supplementary?.tags ?? [];
     if (supplementary !== false && joinTagList(tags) !== joinTagList(supplementary))
       return `the approved supplementary tags are ${joinTagList(tags) || 'none'}`;
+    if (vocabulary && a.referenceTypes?.status !== 'published')
+      return `the approved vocabulary is ${a.referenceTypes?.status ?? 'absent'}`;
     const it = a.indexTaxonomy;
     if (
       words &&
@@ -284,6 +331,7 @@ export async function makeLiveLike(w: LiveLikeTarget, o: LiveLikeOptions = {}): 
   return {
     switches: Object.fromEntries(Object.keys(o.switches ?? {}).map((k) => [k, settings[k]])),
     supplementary: a?.retag?.supplementary?.tags ?? null,
+    vocabulary: a?.referenceTypes?.status ?? null,
     bindings: roleRows(w.stack.db),
     indexTags: a?.indexTaxonomy
       ? {

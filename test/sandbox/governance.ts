@@ -16,7 +16,6 @@
  * touched or read. When every source is already reachable, it does nothing.
  */
 import { ARKONA_PACK } from '../../src/packs/arkona.js';
-import { effectiveVocabulary } from '../../src/packs/reftypes/service.js';
 import type { Runtime } from '../../src/runtime.js';
 import type { RawLk } from './f4b-probe.js';
 import { buildGovernanceBlocks, SWEEP_SENTENCE } from './governance-blocks.js';
@@ -116,11 +115,13 @@ export async function ensureSandboxGovernance(o: {
   // Approved Supplementary Tags state the copied version's own list (the owner's, never the seed's). A pinned section
   // the bridge parses that this helper cannot write fails here, naming the heading. See governance-blocks.ts.
   const vocab = pack.rules.referenceTypes;
-  const projectId = rt.projects.list().find((p) => p.name.toLowerCase() === o.projectName.toLowerCase())?.id;
-  // The lists "Publish vocabulary" writes: the pack's vocabulary and the owner's decisions (the copied database's).
+  // R4 A4-06: a published vocabulary is written as the version holds it, its own lists, never combined with decisions.
+  // copyBridgeState copies none (the temporary database holds only those a check makes itself), and a pending one
+  // would make the section differ from the version: the governance check would offer the section as a new version and
+  // the approval be refused (NEW_VERSION_OFFERED). A check that publishes for real does so with "Publish vocabulary".
   const vocabulary =
-    vocab?.status === 'published' && typeof projectId === 'string'
-      ? effectiveVocabulary(vocab, rt.referenceTypes.store.decisions(projectId)).lists
+    vocab?.status === 'published'
+      ? { rule: vocab.rule, categories: vocab.categories, specialist: vocab.specialist }
       : null;
   const built = buildGovernanceBlocks({
     label: o.label,

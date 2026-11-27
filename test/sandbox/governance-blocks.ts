@@ -7,7 +7,8 @@
  *
  * - Reference Type Vocabulary: while the vocabulary is a draft the heading is left out ("unpublished", never refusing the
  *   approval); once published (the owner publishes it, and the sandbox copies the pack state) the section is rendered by
- *   the product's own `spliceSection`, under the heading the pack pins, from the lists the vocabulary holds.
+ *   the product's own `spliceSection`, under the heading the pack pins, from the lists the vocabulary holds (the
+ *   version's own, R4 A4-06).
  * - Navigation and Subject Index Tags: likewise, in the form the version's rule has (R4 A4-02): as `indexTagSectionText`
  *   gives it (what f6b-nav N4 writes, the Narratives line) when the rule records the Narratives exclusion, else in the
  *   older form, the story's line in its place; read back, its navigation tag, subject tags and Narratives line must be
@@ -82,8 +83,8 @@ export interface GovernanceBlocksInput {
    */
   readonly rules: Partial<Pick<PackRules, 'referenceTypes' | 'indexTaxonomy' | 'retag' | 'automation'>>;
   /**
-   * The lists "Publish vocabulary" would write (`effectiveVocabulary(rules.referenceTypes, the decisions).lists`).
-   * Required once the vocabulary is published; ignored while it is a draft.
+   * The lists the published vocabulary holds: the version's own (R4 A4-06: never combined with decisions, which would
+   * make the section differ from the version). Required once the vocabulary is published; ignored while it is a draft.
    */
   readonly vocabulary?: VocabularyLists | null;
   /** The block-id sweep paragraph. */
