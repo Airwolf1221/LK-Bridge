@@ -252,6 +252,9 @@ export const ENTITY_OPS: Readonly<
   createCalendar: { entity: 'calendar', action: 'create' },
   updateCalendar: { entity: 'calendar', action: 'update' },
   deleteCalendar: { entity: 'calendar', action: 'delete' },
+  // R4 A1-22: an asset folder made outside a placement, and an image uploaded with no staged image behind it.
+  createAssetFolder: { entity: 'asset', action: 'create' },
+  createImageAsset: { entity: 'asset', action: 'create' },
   updateAsset: { entity: 'asset', action: 'update' },
   deleteAsset: { entity: 'asset', action: 'delete' },
   createBoardShapes: { entity: 'boardShapes', action: 'create' },
@@ -278,7 +281,10 @@ export interface EntityUndo {
   readonly copy?: { readonly snapshotId: string; readonly pages: number } | null;
   /** A page the job made: the documents it wrote and their versions as the job left them. */
   readonly documents?: readonly { readonly id: string; readonly version: string }[];
-  /** A page the job made: the pages the same job made (put under it by the job itself). */
+  /**
+   * A page the job made: the pages the same job made (put under it by the job itself). R4 A1-22: an asset the job made,
+   * the assets the same job made (what it put in a folder it made is no stranger there).
+   */
   readonly madeWith?: readonly string[];
   /** A page the job made: each sidebar row the job wrote on it (shown one line each on the Review card). */
   readonly sidebar?: readonly { readonly key: string; readonly value: string }[];
@@ -537,6 +543,17 @@ export async function planEntityUndo(u: EntityUndo, io: PlanIo, journalOperation
         if (isObj(k) && typeof k.id === 'string' && !madeWith.has(k.id))
           d.push({ path: `${label}: a page under it`, expected: '(none)', actual: str(k.name) ?? k.id });
     }
+    // R4 A1-22: an asset folder the job made goes only while nothing but what the job itself put in it is in it (the
+    // job's own are deleted first); its delete is judged again when it runs (`onlyIfEmpty`: anything in it then, and it
+    // stays). An image the job uploaded goes with its bytes kept first, as before every asset delete.
+    const folder = u.entity === 'asset' && isObj(now.entity) && isFolderAsset(now.entity);
+    if (folder) {
+      const inside = await io.read('listAssets', { query: { folderId: u.path.assetId!, limit: 100 } });
+      const mine = new Set(u.madeWith ?? []);
+      for (const k of isObj(inside.body) && Array.isArray(inside.body.data) ? inside.body.data : [])
+        if (isObj(k) && typeof k.id === 'string' && !mine.has(k.id))
+          d.push({ path: `${label}: inside it`, expected: '(nothing)', actual: str(k.name) ?? k.id });
+    }
     if (d.length > 0)
       return {
         state: 'changed',
@@ -544,13 +561,16 @@ export async function planEntityUndo(u: EntityUndo, io: PlanIo, journalOperation
         differences: d,
       };
     const params: OpParams = { path: pathOf(def, u.path, true) };
+    const made = `${label} the job ${u.action === 'restore' ? 'restored' : 'made'}`;
     return {
       state: 'ready',
       detail:
         u.entity === 'resource'
-          ? `${label} the job ${u.action === 'restore' ? 'restored' : 'made'}, untouched since: deleted (a copy is kept first)`
-          : `${label} the job ${u.action === 'restore' ? 'restored' : 'made'}, untouched since: deleted`,
-      writes: [w(def.remove!, params, `${label} the job ${u.action === 'restore' ? 'restored' : 'made'}`)],
+          ? `${made}, untouched since: deleted (a copy is kept first)`
+          : u.entity === 'asset'
+            ? `${made}, untouched since: deleted (${folder ? 'only while it is empty' : 'its bytes kept first'})`
+            : `${made}, untouched since: deleted`,
+      writes: [{ ...w(def.remove!, params, made), ...(folder ? { onlyIfEmpty: true } : {}) }],
     };
   }
   // ---- a deletion (D3): back from LegendKeeper's own restore, the pre-image, or the copy
@@ -725,12 +745,14 @@ export function entityPlanParts(
   out: Outcome,
   label: string,
   checker: string,
-): Pick<TargetPlan, 'steps' | 'resources' | 'documents'> {
+): Pick<TargetPlan, 'steps' | 'resources' | 'documents' | 'assets'> {
   if (out.state !== 'ready' || !out.writes || out.writes.length === 0) return {};
   return {
     steps: [entityCheck(u, label, checker), ...out.writes],
     ...(u.path.resourceId ? { resources: [u.path.resourceId] } : {}),
     ...(u.path.documentId ? { documents: [u.path.documentId] } : {}),
+    // R4 A1-22: an asset the job made, deleted again, held for the revert job's whole run (as every write is held).
+    ...(u.entity === 'asset' && u.path.assetId ? { assets: [u.path.assetId] } : {}),
   };
 }
 

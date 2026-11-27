@@ -492,20 +492,13 @@ export function jobTargets(rec: JobRecord, d: TargetDeps = {}): Target[] {
     const blockwise = checks.find(
       (c) => c.checker === BLOCKWISE_CHECK && c.kind === 'document' && c.documentId === docId,
     );
-    const firstWhole = ss.find((s) => s.opId === 'replaceDocumentBlocks');
-    let before: Obj[] | null = null;
-    if (blockwise && isObj(blockwise.input) && Array.isArray(blockwise.input.before))
-      before = withoutVersions(blockwise.input.before as unknown[]);
-    else if (firstWhole && firstWhole === ss[0]) {
-      const pre = preOf(firstWhole.stepNo);
-      const blocks = isObj(pre) ? pre.blocks : undefined;
-      if (Array.isArray(blocks)) before = withoutVersions(blocks);
-    } else if (ss[0]!.opId === 'deleteBlock') {
-      // v3 F12: a low-level block delete keeps the document's blocks as they were (src/jobs/step-exec.ts).
-      const pre = preOf(ss[0]!.stepNo);
-      const blocks = isObj(pre) ? pre.documentBlocks : undefined;
-      if (Array.isArray(blocks)) before = withoutVersions(blocks);
-    }
+    // The page before the job: a block-by-block job's check; else the first of its writes that kept the whole document
+    // (a whole write's pre-image; v3 F12, R4 A1-22: the blocks a block delete or move keeps, src/jobs/step-exec.ts),
+    // wherever it stands in the job, with the writes before it undone.
+    const before =
+      blockwise && isObj(blockwise.input) && Array.isArray(blockwise.input.before)
+        ? withoutVersions(blockwise.input.before as unknown[])
+        : beforeFromKept(ss, preOf);
     if (before) {
       const left = replay(before, ss);
       if (left) {
@@ -751,24 +744,13 @@ export function jobTargets(rec: JobRecord, d: TargetDeps = {}): Target[] {
       const entry = entriesOf(s.stepNo)[0];
       const assetId = str(r.id) ?? str(entry?.targetId);
       if (!assetId) continue;
-      handled.add(s.stepNo);
       const b = bodyOf(s.params);
       const op = isObj(s.options.journalOperation) ? s.options.journalOperation : {};
       const stagedId = str(op.stagedId) ?? null;
-      if (!stagedId) {
-        // An image uploaded straight into its folder (no staged image behind it): a creation.
-        targets.push({
-          key: `none:${s.stepNo}`,
-          kind: 'none',
-          page: null,
-          what: `image “${str(b.name) ?? assetId}”`,
-          steps: [s.stepNo],
-          reason: `an image uploaded straight into its folder: Revert does not delete what a job made (delete it yourself if it should go)`,
-          creation: true,
-          journal: entriesOf(s.stepNo).map((e) => e.id),
-        });
-        continue;
-      }
+      // R4 A1-22: an image uploaded straight into its folder (no staged image behind it) is a creation, which the generic
+      // undo deletes again while it is as the job made it (its bytes kept first, as before any asset delete), below.
+      if (!stagedId) continue;
+      handled.add(s.stepNo);
       targets.push({
         key: `image:${assetId}`,
         kind: 'image',
@@ -844,7 +826,8 @@ export function jobTargets(rec: JobRecord, d: TargetDeps = {}): Target[] {
     }
   }
   // CR-2026-11-R2 (R2-24): a folder is part of a placement only when the same job placed an image into it (or into a folder
-  // it made inside it, as a chain). Any other folder the job made is a creation, listed as not revertible below.
+  // it made inside it, as a chain). Any other folder the job made is a creation: R4 A1-22, deleted again while nothing but
+  // what the job itself put in it is in it (the generic undo, below).
   const placedIn = new Set<string>();
   for (const t of targets) {
     if (t.kind !== 'image' || !t.placement) continue;
@@ -869,6 +852,10 @@ export function jobTargets(rec: JobRecord, d: TargetDeps = {}): Target[] {
   // deleted again while untouched, a deletion restored or made again); a write on a page the job made goes with it.
   const pageTargets: EntityTarget[] = [];
   const madePages = [...created];
+  const madeAssets = writes
+    .filter((s) => s.opId === 'createAssetFolder' || s.opId === 'createImageAsset')
+    .map((s) => (isObj(s.result) ? str(s.result.id) : undefined))
+    .filter((x): x is string => !!x);
   for (const s of writes) {
     if (handled.has(s.stepNo)) continue;
     const rid = s.params.path?.resourceId ?? null;
@@ -917,7 +904,12 @@ export function jobTargets(rec: JobRecord, d: TargetDeps = {}): Target[] {
     }
     const ent = ENTITY_OPS[s.opId];
     if (ent) {
-      const undo = entityUndoOf(s, ent, preOf(s.stepNo), entriesOf(s.stepNo)[0]?.targetId ?? null);
+      const found = entityUndoOf(s, ent, preOf(s.stepNo), entriesOf(s.stepNo)[0]?.targetId ?? null);
+      // R4 A1-22: an asset the job made: what else the job made is no stranger inside it (a folder and its images).
+      const undo =
+        found && found.entity === 'asset' && found.action === 'create'
+          ? { ...found, madeWith: madeAssets.filter((id) => id !== found.path.assetId) }
+          : found;
       if (undo) {
         targets.push({
           key: `entity:${s.opId}:${s.stepNo}`,
@@ -975,12 +967,17 @@ export function jobTargets(rec: JobRecord, d: TargetDeps = {}): Target[] {
           const by = laterWriteOf(t, later);
           return by ? { ...t, laterWrite: by } : t;
         });
-  // Everything else in the order of its first step; then the pages the job made, deleted again last (so what the job
-  // moved under them has gone back first), children before their parents.
+  // Everything else in the order of its first step; then (R4 A1-22) the assets the job made, the last made first (an image
+  // before the folder it was put in); then the pages the job made, deleted again last (so what the job moved under them
+  // has gone back first), children before their parents.
   const madePage = (t: Target) =>
     t.kind === 'entity' && t.undo.entity === 'resource' && t.undo.action === 'create';
+  const madeAsset = (t: Target) =>
+    t.kind === 'entity' && t.undo.entity === 'asset' && t.undo.action === 'create';
+  const first = (t: Target) => t.steps[0] ?? 0;
   return [
-    ...marked.filter((t) => !madePage(t)).sort((a, b) => (a.steps[0] ?? 0) - (b.steps[0] ?? 0)),
+    ...marked.filter((t) => !madePage(t) && !madeAsset(t)).sort((a, b) => first(a) - first(b)),
+    ...marked.filter(madeAsset).sort((a, b) => first(b) - first(a)),
     ...marked.filter(madePage),
   ];
 }
@@ -1136,7 +1133,10 @@ function entityUndoOf(
   if (ent.action === 'create' || ent.action === 'restore') {
     const left: Obj = {};
     for (const k of Object.keys(body))
-      if (k !== 'id') left[k] = res && res[k] !== undefined ? res[k] : body[k];
+      if (k !== 'id' && !(ent.entity === 'asset' && k === 'uploadKey'))
+        left[k] = res && res[k] !== undefined ? res[k] : body[k];
+    // R4 A1-22: an asset (a folder, an image) is made in a folder, or in the library's root.
+    if (ent.entity === 'asset') left.folderId = str(res?.folderId) ?? str(body.folderId) ?? null;
     return { entity: ent.entity, action: ent.action, op: s.opId, path, left, before: null };
   }
   return { entity: ent.entity, action: 'delete', op: s.opId, path, left: null, before: preObj, copy };
@@ -1170,6 +1170,95 @@ function replayRows(before: readonly RowState[], steps: readonly StepRecord[]): 
   return rows;
 }
 
+/**
+ * R4 A1-22: the document's blocks before the job's first text write to it, from the first of its writes that kept the
+ * whole document (a whole write's pre-image, or the blocks a block delete or move keeps), with the writes before that one
+ * undone on them, the last first (an insert taken out again, a replaced or changed block's pre-image put back). Null
+ * when none kept it, or a write before it cannot be undone (a delete or move from before F12, which kept nothing).
+ */
+function beforeFromKept(ss: readonly StepRecord[], preOf: (stepNo: number) => unknown): Obj[] | null {
+  const kept = (s: StepRecord): unknown[] | null => {
+    const pre = preOf(s.stepNo);
+    const blocks = !isObj(pre)
+      ? undefined
+      : s.opId === 'replaceDocumentBlocks'
+        ? pre.blocks
+        : pre.documentBlocks;
+    return Array.isArray(blocks) ? blocks : null;
+  };
+  const at = ss.findIndex((s) => kept(s) !== null);
+  if (at < 0) return null;
+  let blocks: Obj[] | null = withoutVersions(kept(ss[at]!)!);
+  for (const s of ss.slice(0, at).reverse()) {
+    blocks = undoBlockWrite(blocks, s, preOf(s.stepNo));
+    if (!blocks) return null;
+  }
+  return blocks;
+}
+
+/** A block's place in a tree (its list and index), at any depth. */
+function placeIn(list: Obj[], id: string): { list: Obj[]; at: number } | null {
+  for (let i = 0; i < list.length; i++) {
+    const b = list[i]!;
+    if (b.id === id) return { list, at: i };
+    if (Array.isArray(b.children)) {
+      const p = placeIn(b.children as Obj[], id);
+      if (p) return p;
+    }
+  }
+  return null;
+}
+
+/** R4 A1-22: one block write undone on a document (see `beforeFromKept`); null when it cannot be. */
+function undoBlockWrite(blocks: readonly Obj[], s: StepRecord, pre: unknown): Obj[] | null {
+  const tree = structuredClone(blocks) as Obj[];
+  if (s.opId === 'insertBlock') {
+    const id = str((bodyOf(s.params).block as Obj | undefined)?.id);
+    if (!id) return null;
+    const p = placeIn(tree, id);
+    if (p) p.list.splice(p.at, 1); // absent: the insert was not applied (an unknown outcome)
+    return tree;
+  }
+  if ((s.opId === 'replaceBlock' || s.opId === 'updateBlock') && isObj(pre)) {
+    const id = s.params.path?.blockId;
+    const p = id ? placeIn(tree, id) : null;
+    if (!p) return null;
+    p.list[p.at] = withoutVersions([pre])[0]!;
+    return tree;
+  }
+  return null;
+}
+
+/**
+ * R4 A1-22: a document after an `updateBlock` (the fields it sends replace the block's own; its id and children kept) or
+ * a `moveBlock` (its subtree after or before another block, or last in a container); null when it cannot apply.
+ */
+function applyUpdateOrMove(blocks: readonly Obj[], s: StepRecord): Obj[] | null {
+  const tree = structuredClone(blocks) as Obj[];
+  const id = s.params.path?.blockId;
+  const body = bodyOf(s.params);
+  const p = id ? placeIn(tree, id) : null;
+  if (!id || !p) return null;
+  if (s.opId === 'updateBlock') {
+    p.list[p.at] = { ...p.list[p.at]!, ...structuredClone<Obj>(body), id };
+    return tree;
+  }
+  const [block] = p.list.splice(p.at, 1);
+  const anchor = str(body.after) ?? str(body.before);
+  if (anchor) {
+    const a = placeIn(tree, anchor);
+    if (!a) return null;
+    a.list.splice(str(body.after) ? a.at + 1 : a.at, 0, block!);
+    return tree;
+  }
+  const parent = str(body.parent);
+  const a = parent ? placeIn(tree, parent) : null;
+  if (!a) return null;
+  const host = a.list[a.at]!;
+  host.children = [...(Array.isArray(host.children) ? (host.children as Obj[]) : []), block!];
+  return tree;
+}
+
 /** The states a document can be in after the job's text writes (two when one write's outcome is unknown); null when they cannot be replayed. */
 function replay(before: readonly Obj[], steps: readonly StepRecord[]): Obj[][] | null {
   let states: Obj[][] = [before.map((b) => structuredClone(b))];
@@ -1181,6 +1270,8 @@ function replay(before: readonly Obj[], steps: readonly StepRecord[]): Obj[][] |
         const blocks = bodyOf(s.params).blocks;
         if (!Array.isArray(blocks)) return null;
         applied = withoutVersions(blocks);
+      } else if (s.opId === 'updateBlock' || s.opId === 'moveBlock') {
+        applied = applyUpdateOrMove(st, s);
       } else {
         const op = stepOp(s.opId, s.params);
         if (!op) return null;

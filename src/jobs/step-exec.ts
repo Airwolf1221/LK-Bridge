@@ -83,7 +83,14 @@ import { callOp, isNotFound, newCallStats, type CallStats } from './lk-call.js';
 import type { LockManager } from './locks.js';
 import { READERS, opMeta, type OpMeta, type ReaderDef } from './op-meta.js';
 import type { JobsRepo } from './repo.js';
-import type { JobView, OpParams, ReadInfo, SkippedItem, StepView } from './types.js';
+import {
+  SYSTEM_PRINCIPAL,
+  type JobView,
+  type OpParams,
+  type ReadInfo,
+  type SkippedItem,
+  type StepView,
+} from './types.js';
 import type { WriterPool } from './writers.js';
 
 export type StepOutcome =
@@ -2331,13 +2338,16 @@ export class StepExecutor {
               read: async (opId, p) => (await this.readOp(job, step, opId, p)).body,
             });
         }
-        // v3 F12 (ADR 0081, D2): a block deleted through the low-level tools keeps the document's blocks as they were (one
-        // read), so Review's Revert puts the page text back block by block, where the block stood. The high-level tools'
-        // block writes carry their own check of the document before, which serves the same.
+        // v3 F12 (ADR 0081, D2): a block deleted keeps the document's blocks as they were (one read), so Review's Revert
+        // puts the page text back block by block, where the block stood. R4 A1-22: a block moved too, and on every route
+        // of an agent's (or the automation's) job, whatever else the job wrote before it (an insert, then a delete), and a
+        // high-level tool's (the archive note unarchive_page removes). Not read again: a block-by-block job's writes
+        // (their check of the document before serves), a chronology change's rows (put back from their own pre-images),
+        // the bridge's own work and a revert (neither is ever reverted).
         if (
           !journalled &&
-          op.operationId === 'deleteBlock' &&
-          LOW_LEVEL_TOOL.test(job.origin.tool ?? '') &&
+          (op.operationId === 'deleteBlock' || op.operationId === 'moveBlock') &&
+          keepsDocumentBlocks(job, step) &&
           params.path?.resourceId &&
           params.path.documentId
         ) {
@@ -3344,8 +3354,19 @@ const F12_PRE_IMAGE_OPS = new Set([
   'updateBoardShapes',
 ]);
 
-/** The low-level tools, whose block deletes keep the document before (above). */
-const LOW_LEVEL_TOOL = /^(lk_api_write|lk_api_batch|lk_op_)/;
+/** The tool of Revert's own jobs (src/review/revert-plan.ts `REVERT_TOOL`; a literal here, as delete-copy.ts keeps it). */
+const REVERT_TOOL = 'job.revert';
+
+/**
+ * R4 A1-22: whether a block delete or move keeps its document's blocks (above): an agent's or the automation's job that
+ * Review may revert, unless the write is a block-by-block job's (its check holds the document before) or a chronology
+ * change's (its rows have their own pre-images).
+ */
+function keepsDocumentBlocks(job: JobView, step: StepView): boolean {
+  if (job.principalId === SYSTEM_PRINCIPAL.principalId || job.origin.tool === REVERT_TOOL) return false;
+  const op = step.options.journalOperation;
+  return op?.blockwise !== true && (op?.chronology === undefined || op.chronology === null);
+}
 
 function withCopy(pre: unknown, copy: Record<string, unknown>): { preImage?: unknown } {
   const hasCopy = Object.keys(copy).length > 0;

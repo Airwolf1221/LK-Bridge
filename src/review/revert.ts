@@ -606,6 +606,7 @@ export class RevertService {
           steps,
           ...(parts.resources ? { resources: parts.resources } : {}),
           ...(parts.documents ? { documents: parts.documents } : {}),
+          ...(parts.assets ? { assets: parts.assets } : {}),
           ...(out.followUp ? { followUp: out.followUp } : {}),
         };
       }
