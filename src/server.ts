@@ -232,28 +232,40 @@ export async function buildServer(
   // running (src/observability/watchdog.ts: method and path only, never a query string, header or body). MCP requests
   // are registered per tool call instead (`activityObserver`), with the tool's name. A dashboard action (a POST, PUT or
   // DELETE under /api/admin) is also logged when it starts, at debug: the journal logs a request when it completes.
-  const activityEnds = new WeakMap<FastifyRequest, () => void>();
-  const endActivity = (req: FastifyRequest) => {
-    activityEnds.get(req)?.();
-    activityEnds.delete(req);
-  };
-  app.addHook('onRequest', (req, _reply, done) => {
+  // R4 A1-16: a request runs until its response, whether its client waited or not. A client that goes away does not
+  // stop its handler (amendment 2's pile-up: nine `GET /snapshots` still running, their clients long gone), so the
+  // abort ends nothing: the request ends when its response has been sent (`onResponse`) or, once its connection has
+  // closed, when the bridge has answered it (`onSend`, which still runs; `onResponse` then never does). A hijacked
+  // reply (the live stream) ends with its connection.
+  const activities = new WeakMap<FastifyRequest, { end: () => void; answered: boolean; closed: boolean }>();
+  app.addHook('onRequest', (req, reply, done) => {
     const url = pathOnly(req.url);
-    if (url !== '/mcp' && !url.startsWith('/mcp/'))
-      activityEnds.set(
-        req,
-        processActivities.begin('request', `${req.method} ${url}`, { method: req.method, url }),
-      );
+    if (url !== '/mcp' && !url.startsWith('/mcp/')) {
+      const a = {
+        end: processActivities.begin('request', `${req.method} ${url}`, { method: req.method, url }),
+        answered: false,
+        closed: false,
+      };
+      activities.set(req, a);
+      reply.raw.once('close', () => {
+        a.closed = true;
+        if (a.answered || reply.sent) a.end();
+      });
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD' && url.startsWith('/api/admin/'))
       req.log.debug({ method: req.method, url }, 'request started');
     done();
   });
-  app.addHook('onResponse', (req, _reply, done) => {
-    endActivity(req);
-    done();
+  app.addHook('onSend', (req, _reply, payload, done) => {
+    const a = activities.get(req);
+    if (a) {
+      a.answered = true;
+      if (a.closed) a.end();
+    }
+    done(null, payload);
   });
-  app.addHook('onRequestAbort', (req, done) => {
-    endActivity(req);
+  app.addHook('onResponse', (req, _reply, done) => {
+    activities.get(req)?.end();
     done();
   });
 
