@@ -987,8 +987,8 @@ export class Audits {
     const registry = this.d.registry.forProject(projectId).store;
     const chron = this.d.chronology;
     const ready = chron.readiness(projectId);
-    const lastChecks = chron.store.lastCheck(projectId);
-    const lastGood = lastChecks && lastChecks.state === 'succeeded' ? lastChecks : null;
+    // R4 A5-05: the newest check that succeeded, even while another runs or after one failed.
+    const lastGood = chron.store.lastSucceededCheck(projectId);
     const db = this.d.db;
     const recs = db
       .prepare(

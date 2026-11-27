@@ -813,9 +813,23 @@ export class ChronologyStore {
     return r ? checkOf(r) : null;
   }
 
+  /** The newest check, whatever its state (the Chronology page shows it with its state). */
   lastCheck(projectId: string): CheckRun | null {
     const r = this.db
       .prepare('SELECT * FROM chronology_checks WHERE project_id = ? ORDER BY id DESC LIMIT 1')
+      .get(projectId) as CheckRow | undefined;
+    return r ? checkOf(r) : null;
+  }
+
+  /**
+   * R4 A5-05: the newest check that succeeded, which the audit folds in: a check running now, or one that failed, does
+   * not take the chronology's findings away (they would be marked gone, then reopen "as new").
+   */
+  lastSucceededCheck(projectId: string): CheckRun | null {
+    const r = this.db
+      .prepare(
+        "SELECT * FROM chronology_checks WHERE project_id = ? AND state = 'succeeded' ORDER BY id DESC LIMIT 1",
+      )
       .get(projectId) as CheckRow | undefined;
     return r ? checkOf(r) : null;
   }
@@ -829,12 +843,15 @@ export class ChronologyStore {
     return r ? checkOf(r) : null;
   }
 
-  /** A check left running by a restart is closed as failed. */
-  closeStaleChecks(projectId: string): void {
+  /**
+   * A check left running by a restart is closed as failed: the project's (before a new check), or (R4 A5-05) every
+   * project's when the bridge starts, so "Check now" is not refused as already running.
+   */
+  closeStaleChecks(projectId?: string): void {
     this.db
       .prepare(
-        "UPDATE chronology_checks SET state = 'failed', error = 'interrupted (the bridge stopped)', finished_at = ? WHERE project_id = ? AND state = 'running'",
+        `UPDATE chronology_checks SET state = 'failed', error = 'interrupted (the bridge stopped)', finished_at = ? WHERE state = 'running'${projectId === undefined ? '' : ' AND project_id = ?'}`,
       )
-      .run(this.now(), projectId);
+      .run(this.now(), ...(projectId === undefined ? [] : [projectId]));
   }
 }
