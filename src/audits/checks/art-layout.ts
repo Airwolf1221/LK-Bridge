@@ -13,7 +13,9 @@
  *   with no label is valid.
  * - `art_stale_folder_ref`: a line on ANY of the character's pages (every page under its repository index, the index
  *   too) naming a folder path under the character's folder that no longer exists, or the id of a folder that is no
- *   longer the character's (deleted, or now elsewhere: its current name and place suggested). Fix: a path's line updated
+ *   longer the character's (deleted, or now elsewhere: its current name and place suggested). A path ends at the end of
+ *   a code span, at sentence punctuation, or before a word that cannot be part of one ("because", "which": R4 B6). Fix:
+ *   a path's line updated
  *   where it matches exactly and the folder's new place is certain (one folder of the path's last name under the
  *   character's folder now); otherwise listed for the owner with the suggestion.
  *
@@ -271,6 +273,49 @@ function textOf(b: Obj): string {
     .join('');
 }
 
+/**
+ * R4 B6: the block's text for finding folder paths in it: as `textOf`, with each code run (`code: true`) between
+ * backticks, so a path written as code ends where its code span ends. Joining the runs alone lost that end: "stored in
+ * `Characters / … / Ophelia / Wardrobe` because it depicts…" read as a folder "Wardrobe because it depicts…". A sentinel
+ * never enters a match (the path pattern excludes it), so a matched path is a substring of the plain text too.
+ */
+function pathTextOf(b: Obj): string {
+  return (Array.isArray(b.content) ? (b.content as Obj[]) : [])
+    .map((r) => (typeof r.text !== 'string' ? '' : r.code === true ? `\`${r.text}\`` : r.text))
+    .join('');
+}
+
+/**
+ * R4 B6: words that cannot be part of a folder path, so the first of them ends one ("… / Wardrobe because it depicts …",
+ * "… / Wardrobe for the combat set"). Lower case only: a folder's own name is written in title case ("Tea For Two"), and
+ * the words a title keeps in lower case (and, of, the, in, with) are left out for the same reason.
+ */
+const PATH_STOP_WORDS = [
+  'because',
+  'which',
+  'as',
+  'for',
+  'since',
+  'where',
+  'when',
+  'while',
+  'whereas',
+  'although',
+  'though',
+  'unless',
+  'until',
+  'who',
+  'whom',
+  'whose',
+  'that',
+  'so',
+  'if',
+  'is',
+  'was',
+  'are',
+  'were',
+];
+
 function* textBlocks(blocks: readonly unknown[]): Generator<Obj> {
   for (const b of blocks) {
     if (typeof b !== 'object' || b === null) continue;
@@ -302,9 +347,12 @@ function staleRefs(
   const character = layout.character.name;
   const base = layout.character.path.join(' / ');
   const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // The character's folder path, then " / " and folder names (no further slash), as one path.
+  // The character's folder path, then " / " and folder names (no further slash), as one path. R4 B6: a path ends at the
+  // end of a code span (a backtick: `pathTextOf` puts one at each code run's edges), at sentence punctuation, at a dash,
+  // or before the first word that cannot be part of a path (PATH_STOP_WORDS, in lower case).
+  const stop = `(?:${PATH_STOP_WORDS.join('|')})`;
   const re = new RegExp(
-    `${layout.character.path.map(esc).join('\\s*/\\s*')}((?:\\s*/\\s*[^/\\n“”"()\\[\\]]+?)+?)(?=\\s*(?:$|[.,;:)\\]”"]|\\s—|\\s-\\s))`,
+    `${layout.character.path.map(esc).join('\\s*/\\s*')}((?:\\s*/\\s*[^/\\n“”"()\\[\\]\`]+?)+?)(?=\\s*(?:$|[.,;:!?)\\]”"\`]|\\s—|\\s-\\s)|\\s+${stop}\\b)`,
     'g',
   );
   // All folders under the character's folder, for "where is it now".
@@ -319,7 +367,7 @@ function staleRefs(
   for (const p of pages) {
     for (const b of textBlocks(p.blocks)) {
       const text = textOf(b);
-      for (const m of text.matchAll(re)) {
+      for (const m of pathTextOf(b).matchAll(re)) {
         const chain = m[1]!
           .split('/')
           .map((s) => s.trim())
