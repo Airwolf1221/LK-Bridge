@@ -37,8 +37,12 @@ const scenarioSchema = z
     assistants: z.array(z.enum(ASSISTANTS)).min(1),
     /** ChatGPT (scope `propose`) needs the owner to approve or reject on the Proposals page before the next step. */
     needsApproval: z.boolean(),
-    /** The result is a proposal for every assistant (canon and lifecycle changes, restores): reject it afterwards. */
-    alwaysProposal: z.boolean(),
+    /**
+     * R4 A2-07 (v3 F12, ADR 0081; formerly `alwaysProposal`): the result changes the project in a way the owner decides
+     * afterwards (canon and lifecycle changes, restores, pack packages): a proposal at scope propose (approve or reject
+     * it, as the setup note says); at scope write it runs directly: Revert it on the Review page afterwards.
+     */
+    reviewAfterwards: z.boolean(),
     /** In the owner's shortlist (run the core set first). */
     core: z.boolean(),
     /** Scenarios whose pages this one needs, so they are run first. */

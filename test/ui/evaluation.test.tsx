@@ -20,7 +20,7 @@ const scenario = (id: number, over: Record<string, unknown> = {}) => ({
   shortTitle: `Short ${id}`,
   assistants: ['chatgpt', 'claude'],
   needsApproval: false,
-  alwaysProposal: false,
+  reviewAfterwards: false,
   core: true,
   dependsOn: [],
   freshChat: true,

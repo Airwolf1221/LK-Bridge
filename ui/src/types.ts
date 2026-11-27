@@ -2308,7 +2308,8 @@ export interface EvaluationScenario {
   pack?: string;
   assistants: EvaluationAssistant[];
   needsApproval: boolean;
-  alwaysProposal: boolean;
+  /** R4 A2-07: a proposal at scope propose; at scope write it runs directly (Revert it on the Review page afterwards). */
+  reviewAfterwards: boolean;
   core: boolean;
   dependsOn: number[];
   freshChat: boolean;
