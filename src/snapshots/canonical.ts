@@ -19,6 +19,7 @@
  */
 import { createHash } from 'node:crypto';
 import { stableJson } from '../jobs/sidebar-state.js';
+import { runForWrite } from '../lk/spec-fields.js';
 import { validateAgainstSpec } from '../markdown/index.js';
 
 type Obj = Record<string, unknown>;
@@ -347,8 +348,22 @@ export function replaceUrls<T>(piece: T, map: ReadonlyMap<string, string>): T {
 /**
  * Whether a run is one LegendKeeper's write schema has no form for (B1 models an inline icon as an `icon` run): judged by
  * the converter's own schema check against the spec's `Run`, so it is the same rule the engine applies before sending.
+ * R4 A7-02: judged on the run in the write shape (`runForWrite`): a run with text, a mention or a break whose only
+ * unknown part is a mark LegendKeeper added since the spec was vendored is written without the mark, keeping its text;
+ * only a run with none of them (an inline icon) cannot be written.
  */
 export function isUnwritableRun(run: unknown): boolean {
+  if (!isObj(run)) return false;
+  return validateAgainstSpec(runForWrite(stripVersions(run)), 'Run').length > 0;
+}
+
+/**
+ * R4 A7-02 (with SP-39): whether a run carries anything the write format cannot carry AS IT IS: an inline icon, or a
+ * field the vendored spec's `Run` lacks. A writer that sends a page back whole (a split's source edits) must refuse such
+ * a block before anything is made: sent as it is, LegendKeeper refuses the write part-way; sent in the write shape, the
+ * field is lost.
+ */
+export function runLosesOnWrite(run: unknown): boolean {
   if (!isObj(run)) return false;
   return validateAgainstSpec(stripVersions(run), 'Run').length > 0;
 }
@@ -359,16 +374,23 @@ export interface BlockFinding {
   readonly what: 'unsupported' | 'inline-icon';
 }
 
-/** The `unsupported` blocks and blocks holding inline icons (any depth), in document order. */
-export function unwritableBlocks(blocks: readonly unknown[]): BlockFinding[] {
+/**
+ * The `unsupported` blocks and blocks holding inline icons (any depth), in document order. `whole`: for a writer that
+ * sends the page back whole, a block with any run the write format cannot carry as it is ({@link runLosesOnWrite}).
+ */
+export function unwritableBlocks(
+  blocks: readonly unknown[],
+  o: { readonly whole?: boolean } = {},
+): BlockFinding[] {
   const out: BlockFinding[] = [];
+  const unwritable = o.whole === true ? runLosesOnWrite : isUnwritableRun;
   const walk = (list: readonly unknown[]): void => {
     for (const b of list) {
       if (!isObj(b)) continue;
       const id = str(b.id);
       const kind = str(b.kind) ?? '?';
       if (kind === 'unsupported') out.push({ blockId: id, kind, what: 'unsupported' });
-      else if (Array.isArray(b.content) && (b.content as unknown[]).some(isUnwritableRun))
+      else if (Array.isArray(b.content) && (b.content as unknown[]).some(unwritable))
         out.push({ blockId: id, kind, what: 'inline-icon' });
       if (Array.isArray(b.children)) walk(b.children as unknown[]);
     }

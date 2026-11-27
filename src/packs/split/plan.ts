@@ -940,10 +940,12 @@ export async function planSplit(
     );
   // CR-2026-11-R3 (R3-51): a block holding an inline icon (a run LegendKeeper's write format has no form for) cannot be
   // written back, and the split writes the source back whole (each source edit) and the moved blocks to their
-  // destinations: refused before any page is made or anything copied, wherever the block goes.
-  const iconBlocks = unwritableBlocks(o.order.map((id) => o.byId.get(id)!)).filter(
-    (f) => f.what === 'inline-icon',
-  );
+  // destinations: refused before any page is made or anything copied, wherever the block goes. R4 A7-02: `whole`, so a
+  // run with any field the write format lacks counts too (written back whole it would be refused part-way, or lose it).
+  const iconBlocks = unwritableBlocks(
+    o.order.map((id) => o.byId.get(id)!),
+    { whole: true },
+  ).filter((f) => f.what === 'inline-icon');
   if (iconBlocks.length > 0) {
     const tops = [
       ...new Set(

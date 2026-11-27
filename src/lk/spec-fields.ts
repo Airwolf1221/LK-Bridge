@@ -48,6 +48,9 @@ export const SPEC_BLOCKS: SpecNode = {
   name: 'Block[]',
 };
 
+/** A run (the fields of every form a run takes: a text run's marks, a mention, a break). */
+export const SPEC_RUN: SpecNode = { schema: { $ref: '#/$defs/Run' }, name: 'Run' };
+
 const refName = (s: Schema): string | null =>
   typeof s.$ref === 'string' ? (s.$ref.split('/').pop() ?? null) : null;
 
@@ -177,4 +180,107 @@ export function withoutApiDrift(
   };
   const stripped = strip(value, at, 0);
   return { value: stripped, drift: [...drift].sort() };
+}
+
+// ============================================================================================ the write shape (R4 A7-02)
+
+/** R4 A7-02: one field the write shape left out (API drift): how often, and on which blocks. */
+export interface DroppedField {
+  /** `<schema>.<field>`: `ParagraphBlock.pos`, `Run.color`, `Run.mention.kind`. */
+  readonly field: string;
+  readonly count: number;
+  /** A run's field (or its mention's): Markdown shows such a block as a keep region (ADR 0022 decision 6). */
+  readonly run: boolean;
+  /** The ids of the blocks it was on (the innermost block), at most 20. */
+  readonly blocks: readonly string[];
+}
+
+export interface BlocksForWrite {
+  readonly blocks: unknown[];
+  /** What was left out, by field (sorted). Empty: the blocks were already in the write form. */
+  readonly dropped: readonly DroppedField[];
+  /** Every block a run's (or a run's mention's) field was taken from (the innermost block's id). */
+  readonly runBlocks: ReadonlySet<string>;
+}
+
+const isTextless = (r: Obj): boolean => typeof r.text !== 'string' && !isObj(r.mention) && r.break !== true;
+
+/**
+ * R4 A7-02: blocks as LegendKeeper's write format takes them back, the one write shape every path that writes blocks it
+ * read uses: each block's read-only `version` left out, and every field the vendored spec does not define where it is
+ * (API drift: named in `dropped`), at any depth, as the registry would refuse it (`additionalProperties: false`). What
+ * the spec defines is kept as it is, and so is an object the spec has nothing for (a block of a kind it does not know).
+ * A run with text, a mention or a break whose only unknown part is a mark keeps its text: the mark goes. A run with
+ * none of them is an inline icon and is kept exactly as it is, so it stays what the write format cannot take (it is
+ * never sent: the callers hold such a block, or leave it out with a note). A copy: the blocks given are not changed.
+ */
+export function blocksForWrite(blocks: readonly unknown[]): BlocksForWrite {
+  const dropped = new Map<string, { count: number; run: boolean; blocks: Set<string> }>();
+  const runBlocks = new Set<string>();
+  const drop = (field: string, run: boolean, blockId: string | null): void => {
+    let d = dropped.get(field);
+    if (!d) dropped.set(field, (d = { count: 0, run, blocks: new Set() }));
+    d.count++;
+    if (blockId !== null) {
+      if (d.blocks.size < 20) d.blocks.add(blockId);
+      if (run) runBlocks.add(blockId);
+    }
+  };
+  /** `label`: the name a run (`Run`) or its mention (`Run.mention`) is reported under, wherever the spec defines it. */
+  const walk = (
+    v: unknown,
+    node: SpecNode | null,
+    blockId: string | null,
+    label: string | null,
+    depth: number,
+  ): unknown => {
+    if (depth > 200) return structuredClone(v);
+    if (Array.isArray(v)) {
+      const items = specItems(node);
+      return (v as readonly unknown[]).map((x) => walk(x, items, blockId, label, depth + 1));
+    }
+    if (!isObj(v)) return v;
+    const own = typeof v.kind === 'string' && typeof v.id === 'string' ? v.id : blockId;
+    const shape = specObject(node, v);
+    const name = label ?? shape?.name ?? '';
+    const out: Obj = {};
+    for (const [k, x] of Object.entries(v)) {
+      if (x === undefined) continue;
+      if (k === 'version' && typeof x === 'string') continue;
+      if (shape && !shape.fields.has(k)) {
+        drop(`${name}.${k}`, label !== null, own);
+        continue;
+      }
+      const child = shape?.field(k) ?? null;
+      if (k === 'content' && Array.isArray(x) && x.every((r) => isObj(r) && typeof r.kind !== 'string')) {
+        const run = specItems(child);
+        out[k] = (x as Obj[]).map((r) =>
+          isTextless(r) ? structuredClone(r) : walk(r, run, own, 'Run', depth + 1),
+        );
+        continue;
+      }
+      out[k] = walk(x, child, own, label === 'Run' && k === 'mention' ? 'Run.mention' : null, depth + 1);
+    }
+    return out;
+  };
+  const shaped = walk(blocks, SPEC_BLOCKS, null, null, 0) as unknown[];
+  return {
+    blocks: shaped,
+    dropped: [...dropped.entries()]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([field, d]) => ({ field, count: d.count, run: d.run, blocks: [...d.blocks] })),
+    runBlocks,
+  };
+}
+
+/** R4 A7-02: one run in the write shape (`blocksForWrite`'s rule for a run: an unknown mark goes, the text stays). */
+export function runForWrite(run: unknown): unknown {
+  const shaped = blocksForWrite([{ kind: 'paragraph', content: [run] }]).blocks[0] as Obj;
+  return (shaped.content as unknown[])[0];
+}
+
+/** R4 A7-02: the fields a write shape left out, in words (`ParagraphBlock.pos (12), Run.color (3)`). */
+export function droppedWords(dropped: readonly DroppedField[], max = 10): string {
+  const shown = dropped.slice(0, max).map((d) => `${d.field} (${d.count})`);
+  return dropped.length > max ? `${shown.join(', ')} and ${dropped.length - max} more` : shown.join(', ');
 }

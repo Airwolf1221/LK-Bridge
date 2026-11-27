@@ -21,6 +21,10 @@
  *   `MAX_BLOCKWISE_WRITES` writes.
  * - **self-checked**: the planned operations are replayed on a copy of the document (`applyBlockOps`, the same rules
  *   LegendKeeper documents) and must give the result exactly, or nothing is planned.
+ * - R4 A7-02, **in the write shape** (`blocksForWrite`): every block an operation sends is in the form the API takes
+ *   back (a field LegendKeeper returns that the vendored spec does not define left out), and blocks are compared, and
+ *   documents hashed, in it: such a field is no change of a block, so it neither makes one "changed" nor counts in the
+ *   self-check or the in-lock check.
  *
  * It is not atomic. The job that runs it (src/mcp/tools/write-page.ts, src/snapshots/restore.ts) holds the document's
  * lock, checks inside it that the document is exactly as planned (`BLOCKWISE_CHECK`), chains each write's If-Match from
@@ -33,6 +37,7 @@
 import { createHash } from 'node:crypto';
 import { stableJson } from '../jobs/sidebar-state.js';
 import type { DocumentChecker } from '../jobs/internal-steps.js';
+import { blocksForWrite } from '../lk/spec-fields.js';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -83,12 +88,19 @@ interface Entry {
   readonly index: number;
 }
 
-/** A block's own fields (without `children` and the read-only per-block `version`), canonically. */
+/**
+ * A block's own fields (without `children` and the read-only per-block `version`), canonically. R4 A7-02: in the write
+ * shape (`blocksForWrite`): a field LegendKeeper returns that the vendored spec does not define is no change of the
+ * block (it could not be written anyway).
+ */
 function ownKey(b: Obj): string {
   const o: Obj = {};
   for (const [k, v] of Object.entries(b)) if (k !== 'children' && k !== 'version') o[k] = v;
-  return stableJson(o);
+  return stableJson(blocksForWrite([o]).blocks[0]);
 }
+
+/** R4 A7-02: a block with its subtree, as an operation sends it (the write shape: what the API takes back). */
+const sent = (b: Obj): Obj => blocksForWrite([b]).blocks[0] as Obj;
 
 /** A tree without the read-only per-block `version`, for comparing and hashing documents. */
 export function withoutVersions(blocks: readonly unknown[]): Obj[] {
@@ -103,10 +115,13 @@ export function withoutVersions(blocks: readonly unknown[]): Obj[] {
   });
 }
 
-/** The SHA-256 of a document's blocks as the block-by-block check compares them. */
+/**
+ * The SHA-256 of a document's blocks as the block-by-block check compares them. R4 A7-02: in the write shape (no
+ * per-block versions, and no field the vendored spec does not define: API drift is no change of the page).
+ */
 export function blocksHash(blocks: readonly unknown[]): string {
   return createHash('sha256')
-    .update(stableJson(withoutVersions(blocks)))
+    .update(stableJson(blocksForWrite(blocks).blocks))
     .digest('hex');
 }
 
@@ -315,12 +330,12 @@ export function planBlockwise(
       if (now.length > 0 && typeof now[0]!.id === 'string') anchor = { before: now[0]!.id };
       else if (e.parentId !== null) anchor = { parent: e.parentId };
     }
-    const op: BlockOp = { op: 'insertBlock', id: e.id, block: structuredClone(e.block), ...anchor };
+    const op: BlockOp = { op: 'insertBlock', id: e.id, block: sent(e.block), ...anchor };
     ops.push(op);
     sim = applyBlockOps(sim, [op]);
   }
   for (const e of replaceRoots) {
-    const op: BlockOp = { op: 'replaceBlock', id: e.id, block: structuredClone(e.block) };
+    const op: BlockOp = { op: 'replaceBlock', id: e.id, block: sent(e.block) };
     ops.push(op);
     sim = applyBlockOps(sim, [op]);
   }
@@ -329,7 +344,7 @@ export function planBlockwise(
     ops.push(op);
     sim = applyBlockOps(sim, [op]);
   }
-  if (stableJson(withoutVersions(sim)) !== stableJson(withoutVersions(after))) {
+  if (blocksHash(sim) !== blocksHash(after)) {
     return refuse(
       'self_check',
       'The block-by-block plan did not reproduce the edit exactly when replayed (a bug: please report it). Nothing was planned.',

@@ -35,7 +35,7 @@
  * Everything else counts, key order excepted.
  */
 
-import { SPEC_BLOCKS, specItems, specObject, type SpecNode } from '../lk/spec-fields.js';
+import { SPEC_BLOCKS, SPEC_RUN, specItems, specObject, type SpecNode } from '../lk/spec-fields.js';
 
 /** The fields LegendKeeper may change on a write without it being a difference (documented in the result). */
 export const VERIFY_IGNORED_FIELDS: readonly string[] = [
@@ -104,9 +104,6 @@ export interface BlockComparison {
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
-
-/** R4 A7-01: a run, as the spec defines it (the fields of every form a run takes). */
-const RUN: SpecNode = { schema: { $ref: '#/$defs/Run' }, name: 'Run' };
 
 /** A `content` array of runs (objects without a `kind`). */
 function isRuns(v: unknown): v is Obj[] {
@@ -180,7 +177,7 @@ function dropRunDrift(
     for (const k of Object.keys(r)) runKeys.add(k);
     if (isObj(r.mention)) for (const k of Object.keys(r.mention)) mentionKeys.add(k);
   }
-  const run = specObject(RUN, {});
+  const run = specObject(SPEC_RUN, {});
   const mention = run?.field('mention') ?? null;
   const mentionFields = specObject(mention, {})?.fields;
   if (!run) return [...stored];

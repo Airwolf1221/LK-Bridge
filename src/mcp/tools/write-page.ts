@@ -37,6 +37,7 @@ import {
 } from '../../pages/index.js';
 import type { McpToolProvider, McpToolResult } from '../server.js';
 import { planBlockwise, type BlockOp } from '../../pages/blockwise.js';
+import { blocksForWrite, droppedWords, type BlocksForWrite } from '../../lk/spec-fields.js';
 import { blockwiseJob, validateBlockOp } from '../../pages/blockwise-job.js';
 import { defineTool } from './define.js';
 import { chronologyTableNote } from './chronology-note.js';
@@ -175,6 +176,37 @@ function unwritableBlocks(
       });
   }
   return [...out.values()];
+}
+
+/**
+ * R4 A7-02: the blocks whose runs carry a field the vendored spec does not define (`blocksForWrite`'s `runBlocks`), as
+ * `unwritableBlocks` lists them: they are kept as LegendKeeper holds them (ADR 0022 decision 6's keep regions).
+ */
+function runDriftBlocks(
+  blocks: readonly unknown[],
+  shaped: BlocksForWrite,
+): { id: string | null; kind: string; at: string; problem: string }[] {
+  if (shaped.runBlocks.size === 0) return [];
+  const fields = shaped.dropped
+    .filter((d) => d.run)
+    .map((d) => d.field)
+    .join(', ');
+  const out: { id: string | null; kind: string; at: string; problem: string }[] = [];
+  const walk = (list: readonly unknown[], at: string): void =>
+    list.forEach((b, i) => {
+      if (!b || typeof b !== 'object' || Array.isArray(b)) return;
+      const o = b as Record<string, unknown>;
+      if (typeof o.id === 'string' && shaped.runBlocks.has(o.id))
+        out.push({
+          id: o.id,
+          kind: typeof o.kind === 'string' ? o.kind : '?',
+          at: `blocks${at}[${i}]`,
+          problem: `a run with a field the vendored spec does not define (API drift: ${fields}), which a write would leave out`,
+        });
+      if (Array.isArray(o.children)) walk(o.children, `${at}[${i}].children`);
+    });
+  walk(blocks, '');
+  return out;
 }
 
 function summaryLine(p: PagePlan): string {
@@ -332,16 +364,28 @@ export function writePageTool(deps: ToolDeps): McpToolProvider {
           }
           return errorFromThrown(e, pd);
         }
-        const unwritable = plan.plan.empty ? [] : unwritableBlocks(path, plan.version, plan.blocks);
+        // R4 A7-02: the page in the write shape: a field LegendKeeper returns that the vendored spec does not define is
+        // left out of what is sent (API drift, named in the result). A block whose RUNS carry one is a keep region for
+        // Markdown (ADR 0022 decision 6) and is kept as LegendKeeper holds it, never sent without it: like a block with
+        // an inline icon, it makes the page one that is written block by block around it.
+        const shaped = plan.plan.empty ? null : blocksForWrite(plan.blocks);
+        const unwritable = shaped
+          ? [
+              ...unwritableBlocks(path, plan.version, shaped.blocks),
+              ...runDriftBlocks(plan.blocks, shaped).filter((d) => d.id !== null),
+            ].filter((b, i, all) => b.id === null || all.findIndex((x) => x.id === b.id) === i)
+          : [];
         // v2 E4 (ADR 0046): a page LegendKeeper's API cannot take back whole (an inline icon) is written block by block,
         // touching only the blocks the edit changes; an edit to such a block itself stays refused.
         let blockwise: { ops: readonly BlockOp[] } | undefined;
         if (unwritable.length > 0) {
-          const held = new Set(
-            unwritableBlocks(path, plan.version, current.blocks)
+          const now = blocksForWrite(current.blocks);
+          const held = new Set([
+            ...unwritableBlocks(path, plan.version, now.blocks)
               .map((b) => b.id)
               .filter((id): id is string => id !== null),
-          );
+            ...now.runBlocks,
+          ]);
           const bw = planBlockwise(current.blocks, plan.blocks, {
             unwritable: held,
             validate: (op) => validateBlockOp(node.id, doc.id, op),
@@ -358,7 +402,7 @@ export function writePageTool(deps: ToolDeps): McpToolProvider {
                     .map((b) => `${b.id ?? b.at} (${b.kind})`)
                     .join(
                       ', ',
-                    )}) have content its write format has no form for, for example text with an inline icon. ` +
+                    )}) have content its write format has no form for, for example text with an inline icon, or a run with a field the vendored spec does not define. ` +
                   `write_page then writes only the blocks the edit changes, one by one, but not this edit: ${bw.refusal.message} ` +
                   'Nothing was written. Edit another section, or tell the person the text has to be changed in the LegendKeeper app. ' +
                   'Do not try replaceDocumentBlocks or another low-level route: it would drop what the page holds. read_document, get_resource and set_facts still work on this page.',
@@ -372,12 +416,22 @@ export function writePageTool(deps: ToolDeps): McpToolProvider {
           }
           blockwise = { ops: bw.ops };
         }
+        const leftOut = shaped ? shaped.dropped.filter((d) => !d.run) : [];
         const head = {
           page: { id: node.id, name: node.displayName, path: node.path.names.join(' / ') },
           document: { id: doc.id, name: doc.name },
           mode,
           ...(plan.section ? { section: plan.section.path } : args.section ? { section: args.section } : {}),
           ...(choices.length > 0 ? { mentions: mentionChoices(choices) } : {}),
+          // R4 A7-02: the fields of API drift the write leaves out, named.
+          ...(leftOut.length > 0
+            ? {
+                apiDrift: {
+                  leftOut: leftOut.map((d) => d.field),
+                  note: `LegendKeeper returns fields the vendored spec does not define (${droppedWords(leftOut)}); its write format does not take them, so the blocks this write sends leave them out, and LegendKeeper keeps or resets them as it does any field a write leaves out.`,
+                },
+              }
+            : {}),
         };
         // v3 F10 (ADR 0078, C4): an age table's edit says how its rows reach the timeline. Nothing is refused.
         const tableNote = chronologyTableNote(pd.services?.chronology, ctx.projectId, node.id, doc.id);
@@ -526,7 +580,7 @@ export function writePageTool(deps: ToolDeps): McpToolProvider {
         try {
           run = await pd.engine.run(
             'replaceDocumentBlocks',
-            { path, ifMatch: plan.version, body: { blocks: plan.blocks } },
+            { path, ifMatch: plan.version, body: { blocks: shaped?.blocks ?? plan.blocks } },
             {
               project: pd.project.id,
               origin: mcpOrigin(mctx, 'write_page'),
@@ -678,7 +732,7 @@ function blockwiseSummary(ops: readonly BlockOp[]): Record<string, unknown> {
     replaces: ops.filter((o) => o.op === 'replaceBlock').length,
     deletes: ops.filter((o) => o.op === 'deleteBlock').length,
     note:
-      'The page holds content LegendKeeper’s API cannot take back whole (an inline icon), so only the blocks this edit changes are written, ' +
+      'The page holds content LegendKeeper’s API cannot take back whole (an inline icon, or a run with a field the vendored spec does not define), so only the blocks this edit changes are written, ' +
       'one by one: new blocks first, then changed ones, then removals. If it stops part-way the bridge undoes what it wrote, provided the ' +
       'page is still exactly as it left it.',
   };

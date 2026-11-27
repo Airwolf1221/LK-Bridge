@@ -650,7 +650,27 @@ function checkResult(
       ...editorProblems(e.block, { ancestors: e.ancestors, index: e.index }).filter((x) => !old?.has(x.rule)),
     );
     if (addedOrChanged.has(e.block)) {
-      problems.push(...fieldProblems(e.block, e.depth));
+      // R4 A7-02: a field of the block's own that it already carried on the current page and that the spec does not
+      // define (API drift, LegendKeeper's own: an edited block keeps every field Markdown does not show) is not the
+      // edit's: the write shape leaves it out when the page is sent. A run's field is always the edit's (its runs come
+      // from the Markdown), so a colour written as a <span> is still refused (ADR 0022 decision 6).
+      const own = was
+        ? new Set(
+            fieldProblems(was.block, e.depth)
+              .filter((p) => p.code === 'SCHEMA_VIOLATION' && OWN_FIELD.test(p.path ?? ''))
+              .map((p) => `${p.path}: ${p.message}`),
+          )
+        : null;
+      problems.push(
+        ...fieldProblems(e.block, e.depth).filter(
+          (p) =>
+            !(
+              p.code === 'SCHEMA_VIOLATION' &&
+              OWN_FIELD.test(p.path ?? '') &&
+              own?.has(`${p.path}: ${p.message}`)
+            ),
+        ),
+      );
       imageProblems(e.block, base, st, problems);
     }
   }
@@ -670,6 +690,9 @@ function checkResult(
     );
   }
 }
+
+/** A schema problem's path that names one of the block's own fields (not one inside a run, a row or a child). */
+const OWN_FIELD = /^[A-Za-z_$][\w$]*$/;
 
 function imageProblems(b: LkBlock, base: BasePage, st: State, out: LimitProblem[]): void {
   if (b.kind !== 'image' || typeof b.url !== 'string') return;

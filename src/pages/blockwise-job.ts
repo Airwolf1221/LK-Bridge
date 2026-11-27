@@ -9,9 +9,11 @@
  *    answers the document's new version in its body, a delete in its `ETag`, ADR 0039), `judgedInLock` (the check
  *    decides a proposal's freshness, not the version at approval), and journalled by the engine (replace and delete with
  *    their pre-image).
- * 3. `bridge.verify` of the whole document against the planned result: a difference is "written but not as planned".
+ * 3. `bridge.verify` of the whole document against the planned result (in the write shape, R4 A7-02): a difference is
+ *    "written but not as planned".
  */
 import { operationInputSchema } from '../lk/registry.js';
+import { blocksForWrite } from '../lk/spec-fields.js';
 import { EXPECT_STEP, VERIFY_STEP } from '../jobs/internal-steps.js';
 import type { StepSpec } from '../jobs/index.js';
 import { BLOCKWISE_CHECK, blocksHash, opBody, type BlockOp, type BlockwiseCheckInput } from './blockwise.js';
@@ -104,7 +106,8 @@ export function blockwiseJob(i: BlockwiseJobInput): BlockwiseJob {
               label: 'the page',
               resourceId: i.resourceId,
               documentId: i.documentId,
-              blocks: [...i.after],
+              // R4 A7-02: the page as planned, in the write shape (a field the spec does not define is LegendKeeper's).
+              blocks: blocksForWrite(i.after).blocks,
             },
           ],
         },

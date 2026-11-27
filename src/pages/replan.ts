@@ -6,6 +6,7 @@
  * and nothing is sent.
  */
 import { JobsError, VersionConflictError } from '../jobs/errors.js';
+import { blocksForWrite, droppedWords } from '../lk/spec-fields.js';
 import type { ReplanContext, ReplanResult, StepPlanner } from '../jobs/planners.js';
 import {
   applyEdit,
@@ -121,9 +122,23 @@ export function createWritePagePlanner(deps: WritePagePlannerDeps): StepPlanner 
       );
     }
     if (result.plan.empty) return { kind: 'unchanged', note: { sectionUnchanged: true } };
+    // R4 A7-02: sent in the write shape, as write_page plans it. A block whose runs now carry a field the vendored spec
+    // does not define is kept as LegendKeeper holds it (write_page writes such a page block by block): not here.
+    const shaped = blocksForWrite(result.blocks);
+    if (shaped.runBlocks.size > 0)
+      throw new PageVersionConflictError(
+        'replan_refused',
+        c.plannedVersion,
+        c.current.version,
+        {
+          ...extra,
+          why: `the page now holds runs with a field the vendored spec does not define (${droppedWords(shaped.dropped.filter((d) => d.run))}), which a whole write would leave out`,
+        },
+        ref,
+      );
     return {
       kind: 'replanned',
-      params: { ...c.params, ifMatch: c.current.version, body: { blocks: result.blocks } },
+      params: { ...c.params, ifMatch: c.current.version, body: { blocks: shaped.blocks } },
       note: { sectionUnchanged: true },
     };
   };

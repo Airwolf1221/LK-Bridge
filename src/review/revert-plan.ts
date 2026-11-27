@@ -33,6 +33,7 @@ import {
 } from '../jobs/sidebar-state.js';
 import type { OpParams, StepSpec } from '../jobs/types.js';
 import { compareStoredBlocks } from '../jobs/verify-blocks.js';
+import { blocksForWrite } from '../lk/spec-fields.js';
 import { BLOCKWISE_CHECK, blocksHash, planBlockwise, withoutVersions } from '../pages/blockwise.js';
 import { blockwiseJob, validateBlockOp } from '../pages/blockwise-job.js';
 import { DEFAULT_STAGING_FOLDER } from '../images/service.js';
@@ -228,7 +229,8 @@ export async function planText(t: TextTarget, io: PlanIo): Promise<TargetPlan> {
         op: 'replaceDocumentBlocks',
         params: {
           path: { resourceId: t.resourceId, documentId: t.documentId },
-          body: { blocks: [...t.before] },
+          // R4 A7-02: in the write shape (a field LegendKeeper returns that the vendored spec does not define is left out).
+          body: { blocks: blocksForWrite(t.before).blocks },
         },
         ifMatchFrom: { step: 1, key: 'document' },
         verifyAfterWrite: true,
