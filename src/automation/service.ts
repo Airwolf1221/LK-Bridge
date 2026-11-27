@@ -1156,7 +1156,8 @@ export class AutomationService {
 
   /** Why automation must not run in this project now, or null. */
   private blocked(projectId: string): string | null {
-    if (this.stopping) return 'the bridge is stopping';
+    // R4 A1-02: the background runner's stop too (a chronology run after an edit is its work): its sleeps end at once.
+    if (this.stopping || this.d.background?.signal?.aborted === true) return 'the bridge is stopping';
     if (this.store.global().paused) return 'Pause all automation is on';
     const c = this.d.engine.queries.controls(projectId);
     if (c.readOnly) return c.project?.readOnly ? 'the project is read-only' : 'read-only mode is on';

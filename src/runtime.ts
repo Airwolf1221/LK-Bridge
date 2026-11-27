@@ -136,7 +136,7 @@ import { assetLibraryOf } from './assets/library.js';
 import { snapshotPageState } from './snapshots/restore.js';
 import { createLifecycle, type Lifecycle } from './lifecycle/index.js';
 import { createChronology, type Chronology } from './chronology/index.js';
-import { createAfterEdit } from './chronology/after-edit.js';
+import { createAfterEdit, pendingChecksIn } from './chronology/after-edit.js';
 import type { ChangeTaken } from './snapshots/service.js';
 import { mapCheckers } from './maps/index.js';
 import { OffsiteService } from './offsite/service.js';
@@ -1555,15 +1555,20 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   automationRef.current = automation;
   // v3 F10 (ADR 0078, C3): a change snapshot that touched a chronology document schedules the project's check
   // CHRONOLOGY_CHECK_DELAY_MS after the last such change (debounced, one at a time, awaited on stop), and the
-  // automation's chronology codes then act on its findings.
-  afterEditRef.current = createAfterEdit({
+  // automation's chronology codes then act on its findings. R4 A1-02: a check still owed when the bridge stopped is
+  // kept (`runtime_settings`) and scheduled again now, at its due time.
+  const afterEdit = createAfterEdit({
     chronology,
     automation,
     background,
     delayMs: () => toolsSettings.chronologyCheckDelayMs ?? DEFAULT_CHRONOLOGY_CHECK_DELAY_MS,
     workstreamOfJob: (projectId, jobId) => engine.queries.getJob(projectId, jobId)?.origin.workstream ?? null,
+    pending: pendingChecksIn(o.db),
+    now: () => (o.clock ?? systemClock).now(),
     log: { info: (obj, msg) => log.info(obj, msg) },
   });
+  afterEditRef.current = afterEdit;
+  afterEdit.resume();
 
   // Chunk 6: the maintenance scheduler (budget sampler, journal prune, proposal expiry, SQLite optimise). Its state is
   // in SQLite; at most one overdue run per job happens now, before any timer fires.
