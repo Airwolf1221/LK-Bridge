@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import * as z from 'zod';
 import { PROFILE_KINDS, PROPOSAL_STATES, SCOPES } from '../../policy/index.js';
 import { redactDeep } from '../redact.js';
@@ -9,6 +10,17 @@ const scope = z.enum(SCOPES);
 
 /** v3 F5a (ADR 0067, H4): the most proposals one decision over a filter takes. */
 const MATCH_MAX = 2000;
+
+/**
+ * R4 A1-12 (H4): the digest of a set of proposals, whatever their order: the list gives it for every id its filter
+ * matches (the set behind `total`), and a decision over the filter must send it back, so a set that changed is refused
+ * even when its count did not (one proposal gone, another arrived).
+ */
+const matchDigest = (ids: readonly string[]) =>
+  createHash('sha256')
+    .update(JSON.stringify([...ids].sort()))
+    .digest('hex')
+    .slice(0, 32);
 
 /** v3 F5a (H4): the Proposals page's filters: state (or group), tool, principal and age. */
 const filterQuery = {
@@ -86,27 +98,32 @@ export const registerPolicy: Register = (api, ctx) => {
         : {}),
       limit: q.limit,
     });
-    // v3 F5a (ADR 0067, H4): how many the filter matches in all (for "select all matching", across pages).
-    const total = cmd.listProposals('owner', {
-      ...filter,
-      ...(q.profile ? { profile: q.profile } : {}),
-      limit: MATCH_MAX + 1,
-    }).length;
+    // v3 F5a (ADR 0067, H4): how many the filter matches in all (for "select all matching", across pages), and (R4
+    // A1-12) the digest of those ids, which a decision over the filter sends back.
+    const all = cmd
+      .listProposals('owner', {
+        ...filter,
+        ...(q.profile ? { profile: q.profile } : {}),
+        limit: MATCH_MAX + 1,
+      })
+      .map((p) => p.id);
     return {
       project,
       proposals: redactDeep(proposals),
       hasMore: proposals.length === q.limit,
-      total: Math.min(total, MATCH_MAX),
-      totalCapped: total > MATCH_MAX,
+      total: Math.min(all.length, MATCH_MAX),
+      totalCapped: all.length > MATCH_MAX,
+      digest: matchDigest(all),
       principals: ctx.principals(proposals.map((p) => p.principalId)),
     };
   });
 
   /**
    * v3 F5a (ADR 0067, H4): one decision over EVERY proposal the filter matches, across pages: "Reject all conflicted",
-   * or a select-all of a filtered list. `expect` is the count the owner confirmed: the request is refused with
-   * `PROPOSALS_CHANGED` (409) when the set changed in the meantime. Rejecting and approving each take one
-   * confirmation (ADR 0081: no fresh code). Each is decided on its own, in order, and
+   * or a select-all of a filtered list. `expect` is the count the owner confirmed and `digest` (R4 A1-12) the list's
+   * digest of the proposals behind it: the request is refused with `PROPOSALS_CHANGED` (409) when the set changed in
+   * the meantime, its count or only its members, and (400) when it carries no digest. Rejecting and approving each
+   * take one confirmation (ADR 0081: no fresh code). Each is decided on its own, in order, and
    * a proposal whose job is running is never touched; the results list each one.
    */
   api.post('/proposals/bulk-matching', async (req) => {
@@ -116,12 +133,20 @@ export const registerPolicy: Register = (api, ctx) => {
           action: z.enum(['approve', 'reject']),
           filter: z.object(filterQuery).strict(),
           expect: z.number().int().min(1).max(MATCH_MAX),
+          digest: z.string().min(1).max(100).optional(),
           reason: z.string().max(1000).optional(),
           confirm: z.literal(true),
         })
         .strict(),
       req.body,
     );
+    // R4 A1-12: the count alone cannot say the owner saw these proposals (one gone and another arrived keeps it).
+    if (b.digest === undefined)
+      throw new AdminHttpError(
+        400,
+        'INVALID_INPUT',
+        'A decision over a filter needs the digest of the proposals you confirmed (`digest`, from the list): reload the Proposals page and choose again.',
+      );
     const project = ctx.project(parseInput(projectQuery, req.query).project);
     const filter = matchingFilter(project.id, b.filter);
     const states = Array.isArray(filter.state) ? filter.state : filter.state ? [filter.state] : [];
@@ -141,6 +166,13 @@ export const registerPolicy: Register = (api, ctx) => {
         409,
         'PROPOSALS_CHANGED',
         `The filter now matches ${ids.length} proposal${ids.length === 1 ? '' : 's'}, not the ${b.expect} you confirmed: look again.`,
+        { details: { now: ids.length } },
+      );
+    if (matchDigest(ids) !== b.digest)
+      throw new AdminHttpError(
+        409,
+        'PROPOSALS_CHANGED',
+        `The filter still matches ${ids.length} proposal${ids.length === 1 ? '' : 's'}, but not the same ones you confirmed: look again.`,
         { details: { now: ids.length } },
       );
     const results =

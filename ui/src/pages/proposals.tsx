@@ -51,6 +51,8 @@ export function ProposalsPage() {
     principals?: PrincipalNames;
     total?: number;
     totalCapped?: boolean;
+    /** R4 A1-12: the digest of every proposal the filter matches (the set behind `total`). */
+    digest?: string;
   }>(`/proposals${qs({ ...filterQuery, limit: 100 })}`);
   const counts = useScopedApi<ProposalCounts>('/proposals/counts');
   const reloadAll = () => {
@@ -75,6 +77,7 @@ export function ProposalsPage() {
   const matching = allMatching
     ? {
         count: total,
+        digest: list.data?.digest,
         filter: {
           group: tab,
           ...(filter.tool ? { tool: filter.tool } : {}),
@@ -172,6 +175,7 @@ export function ProposalsPage() {
       {tab === 'conflicted' && total > 0 && (
         <RejectAllConflicted
           count={total}
+          digest={list.data?.digest}
           filter={{
             group: 'conflicted',
             ...(filter.tool ? { tool: filter.tool } : {}),
@@ -331,9 +335,13 @@ interface Filter {
   olderThanHours: string;
 }
 
-/** v3 F5a (H4): a decision over every proposal a filter matches (with the count the owner confirmed). */
+/**
+ * v3 F5a (H4): a decision over every proposal a filter matches, with the count the owner confirmed and (R4 A1-12) the
+ * list's digest of the proposals behind it: the server refuses the decision when the set changed, even at that count.
+ */
 interface Matching {
   count: number;
+  digest: string | undefined;
   filter: Record<string, string | number>;
 }
 
@@ -509,6 +517,7 @@ function BulkBar({
             action,
             filter: matching.filter,
             expect: matching.count,
+            digest: matching.digest,
             ...(action === 'reject' && reason ? { reason } : {}),
             confirm: true,
           })
@@ -703,15 +712,17 @@ function BulkBar({
 
 /**
  * v3 F5a (ADR 0067, H4): "Reject all conflicted": every conflicted proposal the filter matches, across pages. A brake:
- * one confirmation. The server refuses if the set changed since the count shown.
+ * one confirmation. The server refuses if the set changed since the count shown (R4 A1-12: by the list's digest).
  */
 function RejectAllConflicted({
   count,
+  digest,
   filter,
   onReport,
   onDone,
 }: {
   count: number;
+  digest: string | undefined;
   filter: Record<string, string | number>;
   onReport: (r: BulkReport) => void;
   onDone: () => void;
@@ -743,6 +754,7 @@ function RejectAllConflicted({
                 action: 'reject',
                 filter,
                 expect: count,
+                digest,
                 reason: 'conflicted: rejected in bulk',
                 confirm: true,
               }),
