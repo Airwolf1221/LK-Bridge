@@ -982,6 +982,12 @@ export async function planPackage(env: PlanEnv, input: PackageInput): Promise<Pa
     .map((p) => p.role);
 
   // ---------------------------------------------------------------------------------- templates
+  // R4 B5: a list days old lacks the templates the owner made since: one is missing from it (or it was never read), it
+  // is read again first, once, before anything is refused below.
+  await ctx.types.commands.ensureTemplates({
+    ids: Object.values(env.templates).filter((x): x is string => typeof x === 'string'),
+    reason: 'a pack package’s template was missing from the list as last read',
+  });
   const templateId = (role: RoleRule): string | null => {
     const id = env.templates[role.template] ?? null;
     if (!id) {

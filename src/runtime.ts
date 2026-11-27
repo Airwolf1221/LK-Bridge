@@ -1615,6 +1615,21 @@ export function createRuntime(o: RuntimeOptions): Runtime {
       running: (projectId) => audits.isRunning(projectId),
     },
     blockIds,
+    // R4 B5: the daily template list refresh, at P3 (the registry's own refresh, saved and audited as the system's).
+    templates: {
+      refresh: async (projectId) => {
+        const t = registry.forProject(projectId);
+        const before = new Map(t.store.templates().templates.map((x) => [x.id, x.name]));
+        const s = await t.commands.refreshTemplatesNow({ priority: 'P3', reason: 'the daily refresh' });
+        const after = new Set(s.templates.map((x) => x.id));
+        return {
+          templates: s.templates.length,
+          added: s.error ? [] : s.templates.filter((x) => !before.has(x.id)).map((x) => x.name),
+          gone: s.error ? [] : [...before].filter(([id]) => !after.has(id)).map(([, name]) => name),
+          error: s.error,
+        };
+      },
+    },
     automation: {
       run: async (projectId, trigger) => {
         const r = await automation.run(projectId, trigger);

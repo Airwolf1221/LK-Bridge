@@ -25,6 +25,7 @@ import {
   type TreeMaintenance,
   type LinkMaintenance,
   type AutomationMaintenance,
+  type TemplatesMaintenance,
 } from './jobs.js';
 import { MaintenanceScheduler } from './scheduler.js';
 import { SWEEP_JOB_ID } from '../blockids/statement.js';
@@ -73,6 +74,8 @@ export interface CreateMaintenanceOptions {
   readonly blockIds?: BlockIdSweep;
   /** v3 F5b (ADR 0068): the automation framework, for `automation-run`. */
   readonly automation?: AutomationMaintenance;
+  /** R4 B5: each project's template list, for `templates-refresh`. */
+  readonly templates?: TemplatesMaintenance;
   /** v3 F9 test seam: the night chain's poll interval and longest wait (default 30 s and 6 hours). */
   readonly chainWait?: { readonly pollMs?: number; readonly maxWaitMs?: number };
   /** Test seam: extra job definitions registered after the built-in ones. */
@@ -113,6 +116,7 @@ export function createMaintenance(o: CreateMaintenanceOptions): Maintenance {
             }
           : {}),
         ...(o.automation ? { automation: o.automation } : {}),
+        ...(o.templates ? { templates: o.templates } : {}),
         chain: {
           busy: nightChainBusy(o.snapshots, o.audits),
           clock: o.clock,

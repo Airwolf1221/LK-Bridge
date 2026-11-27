@@ -136,18 +136,20 @@ export async function resolveTemplate(
     return { ok: true, value: templateRef(types, q, list.find((t) => t.id === q)?.name ?? null) };
   let hits = findByName();
   if (hits.length === 0) {
-    // The snapshot may be empty or old: read the templates once.
-    const r = await liveRead(pd, mctx, tool, 'listTemplates', {});
-    if (r.ok) {
-      const data = (r.value as { data?: unknown }).data;
-      list = (Array.isArray(data) ? (data as Obj[]) : [])
-        .filter((t) => typeof t.id === 'string')
-        .map((t) => ({ id: t.id as string, name: typeof t.name === 'string' ? t.name : '' }));
-      if (list.some((t) => t.id === q)) {
-        return { ok: true, value: templateRef(types, q, list.find((t) => t.id === q)!.name) };
-      }
-      hits = findByName();
+    // The snapshot may be empty or old: read the templates once. R4 B5: through the registry's own refresh (every page,
+    // and saved, so the next call and the pack tools see the new list too), unless the list was read moments ago.
+    void mctx;
+    const snap = await ctx.types.commands.ensureTemplates({
+      ids: [q],
+      names: [q],
+      nameKey: (x) => templateBaseKey(cleanPrefixes(x).name),
+      reason: `${tool}: the template “${query.slice(0, 80)}” was missing from the list as last read`,
+    });
+    list = snap.templates.map((t) => ({ id: t.id, name: t.name }));
+    if (list.some((t) => t.id === q)) {
+      return { ok: true, value: templateRef(types, q, list.find((t) => t.id === q)!.name) };
     }
+    hits = findByName();
   }
   if (hits.length === 1) return { ok: true, value: templateRef(types, hits[0]!.id, hits[0]!.name) };
   return fail(

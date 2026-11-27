@@ -56,6 +56,7 @@ describe('the registry', () => {
       'proposal-expiry',
       'proposal-prune',
       'connection-removal',
+      'templates-refresh', // R4 B5
       'sqlite-optimise',
       'tree-sweep',
       'tree-check',
@@ -551,7 +552,7 @@ describe('enable and disable', () => {
     m = await maintenanceRig({ settings: { enabled: false } });
     await m.rig.h.clock.advance(60_000);
     expect(history('budget-sampler')).toHaveLength(0);
-    expect(m.maintenance.scheduler.list()).toHaveLength(18);
+    expect(m.maintenance.scheduler.list()).toHaveLength(19); // R4 B5: templates-refresh
   });
 });
 
