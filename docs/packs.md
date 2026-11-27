@@ -134,8 +134,8 @@ packages cannot both create it).
    offered, never imposed** (v3 F3b): a seed names the seeds it supersedes (`arkona-2026-11-18-f3e`, v3 F3e, the split
    rules, supersedes every earlier one: F3a's `arkona-2026-11-16`, F3b's `arkona-2026-11-16-f3b`, F3b.1's
    `arkona-2026-11-16-f3b1`, F3.3's `arkona-2026-11-17-f3d`, which was named after the wrong session, and F3.4's
-   `arkona-2026-11-17-f3-4`, the tool switches; the current seed is v3 F12's `arkona-2026-11-28-f12`, which drops the
-   switches and supersedes every earlier seed, `arkona-2026-11-27-f6c` included), and a pack stored from one of them is given
+   `arkona-2026-11-17-f3-4`, the tool switches; the current seed is v3 F6d's `arkona-2026-11-29-f6d`, which supersedes
+   every earlier seed, F12's `arkona-2026-11-28-f12` included), and a pack stored from one of them is given
    the new seed's rules as a NEW version at start
    (audited `pack.seed_upgrade`), keeping the owner's token maps and the governance sources' places, taking the seed's
    source names and pinned sections, and adding to each attachment the template roles the new rules need. It waits for
@@ -158,6 +158,14 @@ packages cannot both create it).
 
 A pack's tools are listed to agents only while the pack is attached to a project the bridge serves, and refuse any other
 project (`PACK_NOT_ATTACHED`).
+
+**Naming a new seed** (R4 B22). A seed is `<pack>-<date>-<code>`: the date, then the session's code (`f6d`, `r4`).
+Sessions running in parallel once picked dates ahead of the calendar (`arkona-2026-11-28-f12` and
+`arkona-2026-11-29-f6d` were both made on 27 November 2026); those names stay, since an owner's stored versions name
+them. The rule for the next seed: its date is **the newest seed's date or today, whichever is later**, followed by the
+session's code. So a new seed never sorts before the seed it supersedes, whatever the calendar says. It names every
+earlier seed in `supersedes`. `test/packs/r4-seed-names.test.ts` checks both: the current seed's date is not earlier
+than any seed it supersedes, and no seed is named twice.
 
 ## Derived, never competing: drift fails closed
 
