@@ -108,6 +108,14 @@ export class NameResolver {
         { types: known },
       );
     }
+    // R4 B11: a structural type (v3 F6c) has no root index by design: its entries sit wherever the tree has them.
+    if (t.taxonomyKind !== null) {
+      throw new RegistryError(
+        'STRUCTURAL_TYPE',
+        `${t.plural} come from the approved Index Classification and sit wherever the tree has them, with no root index, so the type cannot scope a search: search under one of their indexes (under) instead.`,
+        { typeId: t.id, kind: t.taxonomyKind },
+      );
+    }
     if (!t.rootIndexId || !this.tree.node(t.rootIndexId)) {
       throw new RegistryError(
         'TYPE_ROOT_MISSING',

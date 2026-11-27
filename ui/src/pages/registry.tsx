@@ -43,9 +43,31 @@ interface TypeView {
   checks: Reason[];
   notes: string;
   taxonomySeededAt: number | null;
+  /** v3 F6c (ADR 0080): one of the five structural types, built from the approved Index Classification; else null. */
+  taxonomyKind?: 'territory' | 'nation' | 'divine_realm' | 'culture_family' | 'religion_family' | null;
   entries: number;
   entriesNeedingReview: number;
   updatedAt: number;
+}
+
+/**
+ * R4 B11: where a type's pages are placed, as the bridge places them. The five structural types have no root index:
+ * their entries sit wherever the tree has them, and a new index under one goes by its bound role (ADR 0080 C1, C5).
+ */
+function placementLabel(t: TypeView): string {
+  switch (t.taxonomyKind) {
+    case 'territory':
+      return 'Where the tree has them; a category’s index by its role (<Territory> <Category>)';
+    case 'nation':
+      return 'Under its territory’s Polities; a role’s index by its role (<Nation> <Role>), else the nation’s index';
+    case 'divine_realm':
+      return 'Where the tree has them (no roles)';
+    case 'culture_family':
+    case 'religion_family':
+      return 'Where the tree has them, under their territory when they have one (no roles)';
+    default:
+      return t.placementKind === 'character' ? 'Character (section 9)' : 'Under the given index';
+  }
 }
 interface Template {
   id: string;
@@ -248,9 +270,7 @@ function TypesCard({ data, onChanged }: { data: RegistryResponse; onChanged: () 
                       </div>
                     ))}
                   </td>
-                  <td>
-                    {t.placementKind === 'character' ? 'Character (section 9)' : 'Under the given index'}
-                  </td>
+                  <td>{placementLabel(t)}</td>
                   <td>
                     {t.taxonomySeededAt ? `${t.entries} entries` : 'Not seeded'}
                     {t.entriesNeedingReview > 0 && (
@@ -390,6 +410,8 @@ function TypeForm({
   const [notes, setNotes] = useState(type?.notes ?? '');
   const [reviewed, setReviewed] = useState(false);
   const blank = (s: string) => (s.trim() === '' ? null : s.trim());
+  // R4 B11: a structural type's root, templates and placement are not the owner's to set (sent back as they are).
+  const structural = Boolean(type?.taxonomyKind);
   return (
     <form
       className="mt"
@@ -432,66 +454,78 @@ function TypeForm({
           <label htmlFor="ty-plural">Plural</label>
           <input id="ty-plural" value={plural} maxLength={100} onChange={(e) => setPlural(e.target.value)} />
         </div>
-        <div>
-          <label htmlFor="ty-root">Root index (resource id)</label>
-          <input id="ty-root" className="mono" value={root} onChange={(e) => setRoot(e.target.value)} />
-        </div>
+        {!structural && (
+          <div>
+            <label htmlFor="ty-root">Root index (resource id)</label>
+            <input id="ty-root" className="mono" value={root} onChange={(e) => setRoot(e.target.value)} />
+          </div>
+        )}
         <div>
           <label htmlFor="ty-assets">Asset root folder</label>
           <input id="ty-assets" value={assets} onChange={(e) => setAssets(e.target.value)} />
         </div>
       </div>
-      <div className="field-row">
-        <TemplatePicker
-          id="ty-index-tpl"
-          label="Index template"
-          value={indexTpl}
-          templates={templates}
-          onChange={setIndexTpl}
-        />
-        <div>
-          <label htmlFor="ty-kind">Placement rule</label>
-          <select
-            id="ty-kind"
-            value={kind}
-            onChange={(e) => setKind(e.target.value as 'character' | 'generic')}
-          >
-            <option value="generic">Generic: under the given index</option>
-            <option value="character">Character: the old bridge's rules</option>
-          </select>
-        </div>
-      </div>
-      <fieldset className="plain">
-        <legend>Page templates (by role)</legend>
-        {pages.map((p, i) => (
-          <div className="field-row" key={i}>
-            <div>
-              <label htmlFor={`ty-role-${i}`}>Role</label>
-              <input
-                id={`ty-role-${i}`}
-                value={p.role}
-                placeholder="core"
-                onChange={(e) =>
-                  setPages(pages.map((x, j) => (j === i ? { ...x, role: e.target.value } : x)))
-                }
-              />
-            </div>
+      {structural ? (
+        <p className="small-text" data-structural-form>
+          Entries come from the approved Index Classification. A structural type has no root index, index
+          template or placement rule to set: the bridge places its indexes by their roles (
+          {placementLabel(type!)}).
+        </p>
+      ) : (
+        <>
+          <div className="field-row">
             <TemplatePicker
-              id={`ty-tpl-${i}`}
-              label="Template"
-              value={p.templateId}
+              id="ty-index-tpl"
+              label="Index template"
+              value={indexTpl}
               templates={templates}
-              onChange={(v) => setPages(pages.map((x, j) => (j === i ? { ...x, templateId: v } : x)))}
+              onChange={setIndexTpl}
             />
-            <Button className="small" onClick={() => setPages(pages.filter((_, j) => j !== i))}>
-              Remove
-            </Button>
+            <div>
+              <label htmlFor="ty-kind">Placement rule</label>
+              <select
+                id="ty-kind"
+                value={kind}
+                onChange={(e) => setKind(e.target.value as 'character' | 'generic')}
+              >
+                <option value="generic">Generic: under the given index</option>
+                <option value="character">Character: the old bridge's rules</option>
+              </select>
+            </div>
           </div>
-        ))}
-        <Button className="small" onClick={() => setPages([...pages, { role: '', templateId: '' }])}>
-          Add a role
-        </Button>
-      </fieldset>
+          <fieldset className="plain">
+            <legend>Page templates (by role)</legend>
+            {pages.map((p, i) => (
+              <div className="field-row" key={i}>
+                <div>
+                  <label htmlFor={`ty-role-${i}`}>Role</label>
+                  <input
+                    id={`ty-role-${i}`}
+                    value={p.role}
+                    placeholder="core"
+                    onChange={(e) =>
+                      setPages(pages.map((x, j) => (j === i ? { ...x, role: e.target.value } : x)))
+                    }
+                  />
+                </div>
+                <TemplatePicker
+                  id={`ty-tpl-${i}`}
+                  label="Template"
+                  value={p.templateId}
+                  templates={templates}
+                  onChange={(v) => setPages(pages.map((x, j) => (j === i ? { ...x, templateId: v } : x)))}
+                />
+                <Button className="small" onClick={() => setPages(pages.filter((_, j) => j !== i))}>
+                  Remove
+                </Button>
+              </div>
+            ))}
+            <Button className="small" onClick={() => setPages([...pages, { role: '', templateId: '' }])}>
+              Add a role
+            </Button>
+          </fieldset>
+        </>
+      )}
       <label htmlFor="ty-notes">Notes</label>
       <textarea id="ty-notes" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
       {type?.status === 'needs_review' && (
@@ -578,7 +612,8 @@ function TaxonomyCard({
             </option>
           ))}
         </select>
-        {d && !d.type.taxonomySeededAt && (
+        {d && d.type.taxonomyKind && <StructuralPointer type={d.type} />}
+        {d && !d.type.taxonomyKind && !d.type.taxonomySeededAt && (
           <Button
             variant="primary"
             busy={busy}
@@ -609,7 +644,7 @@ function TaxonomyCard({
             Seed the taxonomy
           </Button>
         )}
-        {d?.type.taxonomySeededAt && (
+        {d?.type.taxonomySeededAt && !d.type.taxonomyKind && (
           <Button
             busy={busy}
             onClick={() =>
@@ -666,6 +701,26 @@ function TaxonomyCard({
         </>
       )}
     </section>
+  );
+}
+
+/**
+ * R4 B11: a structural type (v3 F6c) is seeded, and its missing entries added, from the approved Index Classification on
+ * the Territories and nations card; the ordinary Seed and Add missing walk a root index, which it does not have.
+ */
+function StructuralPointer({ type }: { type: TypeView }) {
+  return (
+    <p className="small-text" data-structural-pointer>
+      {type.plural} come from the approved Index Classification: seed them, and add the missing ones, on the{' '}
+      <button
+        type="button"
+        className="link"
+        onClick={() => document.getElementById('reg-structural')?.scrollIntoView?.({ block: 'start' })}
+      >
+        Territories and nations
+      </button>{' '}
+      card.
+    </p>
   );
 }
 
@@ -979,11 +1034,13 @@ function TryItCard({ types }: { types: TypeView[] }) {
             <label htmlFor="try-scope">Within type</label>
             <select id="try-scope" value={scopeType} onChange={(e) => setScopeType(e.target.value)}>
               <option value="">The whole repository</option>
-              {types.map((t) => (
-                <option key={t.id} value={t.singular}>
-                  {t.plural}
-                </option>
-              ))}
+              {types
+                .filter((t) => !t.taxonomyKind)
+                .map((t) => (
+                  <option key={t.id} value={t.singular}>
+                    {t.plural}
+                  </option>
+                ))}
             </select>
           </div>
           <div>

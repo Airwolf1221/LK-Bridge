@@ -114,6 +114,23 @@ export function createRegistryCommands(d: RegistryCommandsDeps) {
   const typeView = (t: RegistryType): TypeView => {
     const checks: ReviewReason[] = [];
     const root = t.rootIndexId ? tree().node(t.rootIndexId) : null;
+    // R4 B11: the five structural types (v3 F6c, ADR 0080 C1) are built from the approved Index Classification and have,
+    // by design, no root index and no index template: their entries sit wherever the tree has them. "No root index is
+    // set" and "Index template: none is set" were meaningless on their cards; one line says where the entries come from.
+    if (t.taxonomyKind !== null) {
+      checks.push({
+        code: 'from_classification',
+        message: 'Entries come from the approved Index Classification.',
+      });
+      const entries = store.entries(t.id);
+      return {
+        ...t,
+        rootIndex: root ? tree().ref(root) : null,
+        checks,
+        entries: entries.length,
+        entriesNeedingReview: entries.filter((e) => e.status === 'needs_review').length,
+      };
+    }
     if (!t.rootIndexId) checks.push({ code: 'no_root', message: 'No root index is set.' });
     else if (!root)
       checks.push({
@@ -374,14 +391,18 @@ export function createRegistryCommands(d: RegistryCommandsDeps) {
 
     seedTaxonomy(actor: 'owner', typeId: string): TaxonomySeedResult {
       assertOwner(actor);
-      const r = seedTaxonomy(tree(), store, store.requireType(typeId), 'seed');
+      const type = store.requireType(typeId);
+      refuseStructural(type, 'seed');
+      const r = seedTaxonomy(tree(), store, type, 'seed');
       audit('registry.taxonomy_seed', typeId, undefined, summary(r));
       return r;
     },
 
     addMissing(actor: 'owner', typeId: string): TaxonomySeedResult {
       assertOwner(actor);
-      const r = seedTaxonomy(tree(), store, store.requireType(typeId), 'add_missing');
+      const type = store.requireType(typeId);
+      refuseStructural(type, 'add-missing');
+      const r = seedTaxonomy(tree(), store, type, 'add_missing');
       audit('registry.taxonomy_add_missing', typeId, undefined, summary(r));
       return r;
     },
@@ -460,6 +481,24 @@ export function createRegistryCommands(d: RegistryCommandsDeps) {
 }
 
 export type RegistryCommands = ReturnType<typeof createRegistryCommands>;
+
+/**
+ * R4 B11: the ordinary taxonomy seed walks a type's root index (the Character type's path); the five structural types
+ * have none (v3 F6c, ADR 0080 C1): their entries come from the approved Index Classification, seeded on their own card.
+ * Asked of one, the ordinary seed and add-missing refuse, naming that card and its route, rather than "set a root first".
+ */
+export function refuseStructural(type: RegistryType, mode: 'seed' | 'add-missing'): void {
+  if (type.taxonomyKind === null) return;
+  throw new RegistryError(
+    'STRUCTURAL_TYPE',
+    `${type.plural} come from the approved Index Classification, not from a root index: ${mode === 'seed' ? 'seed them' : 'add the missing ones'} on the Territories and nations card of Repository Mappings.`,
+    {
+      typeId: type.id,
+      kind: type.taxonomyKind,
+      use: `POST /registry/structural/${type.taxonomyKind}/${mode}`,
+    },
+  );
+}
 
 function summary(r: TaxonomySeedResult) {
   return {

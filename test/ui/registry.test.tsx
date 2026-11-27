@@ -134,6 +134,132 @@ describe('Repository Mappings: types and taxonomy', () => {
     await waitFor(() => expect(api.find('POST', '/registry/seed-character')).toHaveLength(1));
   });
 
+  it('R4 B11: a structural type’s card says its entries come from the Index Classification, and how it places them', async () => {
+    const structural = (id: string, singular: string, plural: string, taxonomyKind: string) =>
+      type({
+        id,
+        singular,
+        plural,
+        taxonomyKind,
+        rootIndexId: null,
+        rootIndex: null,
+        indexTemplateId: null,
+        pageTemplates: [],
+        placementKind: 'generic',
+        status: 'ok',
+        review: [],
+        checks: [
+          { code: 'from_classification', message: 'Entries come from the approved Index Classification.' },
+        ],
+      });
+    installApi(
+      routes({
+        'GET /registry': {
+          types: [
+            type({ taxonomyKind: null }),
+            structural('typ_terr', 'Territory', 'Territories', 'territory'),
+            structural('typ_nat', 'Nation', 'Nations', 'nation'),
+          ],
+          templates: { templates: [], readAt: AT, error: null },
+          tree: { status: 'ready', reason: null },
+        },
+      }),
+    );
+    renderApp('/ui/mappings');
+    const territory = await screen.findByText((_, el) => el?.getAttribute('data-type') === 'typ_terr');
+    expect(territory).toHaveTextContent('Entries come from the approved Index Classification.');
+    expect(territory).toHaveTextContent('a category’s index by its role (<Territory> <Category>)');
+    expect(territory).not.toHaveTextContent(/No root index is set|none is set|Under the given index/);
+    const nation = screen.getByText((_, el) => el?.getAttribute('data-type') === 'typ_nat');
+    expect(nation).toHaveTextContent('(<Nation> <Role>)');
+    expect(nation).not.toHaveTextContent('Under the given index');
+    // An ordinary type is placed as before.
+    const character = screen.getByText((_, el) => el?.getAttribute('data-type') === 'typ_1');
+    expect(character).toHaveTextContent('Character (section 9)');
+  });
+
+  it('R4 B11: a Territory row: no ordinary Seed or Add missing (a pointer to its own card), no root to set, no type scope', async () => {
+    const territory = type({
+      id: 'typ_terr',
+      singular: 'Territory',
+      plural: 'Territories',
+      taxonomyKind: 'territory',
+      rootIndexId: null,
+      rootIndex: null,
+      indexTemplateId: null,
+      pageTemplates: [],
+      assetRootFolder: null,
+      placementKind: 'generic',
+      status: 'ok',
+      review: [],
+      checks: [
+        { code: 'from_classification', message: 'Entries come from the approved Index Classification.' },
+      ],
+      taxonomySeededAt: AT,
+      entries: 1,
+      entriesNeedingReview: 0,
+    });
+    const api = installApi(
+      routes({
+        'GET /registry': {
+          types: [type(), territory],
+          templates: { templates: [], readAt: AT, error: null },
+          tree: { status: 'ready', reason: null },
+        },
+        'GET /registry/structural': {
+          types: [
+            {
+              kind: 'territory',
+              singular: 'Territory',
+              plural: 'Territories',
+              type: { id: 'typ_terr', seededAt: AT },
+              entries: 1,
+              needsReview: 0,
+              bindings: 0,
+              classifyFirst: 0,
+              needsTerritoryFirst: false,
+            },
+          ],
+          rules: { approved: true },
+        },
+        'GET /registry/types/typ_terr/taxonomy': {
+          type: territory,
+          entries: [entry('tax_salahad', 'Salahad', 'Salahad', null)],
+          reviewQueue: [],
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp('/ui/mappings');
+    // The taxonomy card, on the Territory type: a pointer to the Territories and nations card, not the ordinary seed.
+    await user.selectOptions(await screen.findByLabelText('Type'), 'typ_terr');
+    const pointer = await screen.findByText((_, el) => el?.hasAttribute('data-structural-pointer') ?? false);
+    expect(pointer).toHaveTextContent(
+      'Territories come from the approved Index Classification: seed them, and add the missing ones, on the Territories and nations card.',
+    );
+    const card = screen.getByRole('heading', { name: 'Taxonomy' }).closest('section')!;
+    expect(within(card).queryByRole('button', { name: 'Seed the taxonomy' })).toBeNull();
+    expect(within(card).queryByRole('button', { name: 'Add missing' })).toBeNull();
+    await user.click(within(pointer).getByRole('button', { name: 'Territories and nations' }));
+    // The Territory row's Edit: no root index, templates or placement rule to set.
+    await user.click(screen.getByRole('button', { name: 'Edit Territory' }));
+    const form = screen.getByRole('form', { name: 'Edit Territory' });
+    expect(within(form).queryByLabelText('Root index (resource id)')).toBeNull();
+    expect(within(form).queryByLabelText('Placement rule')).toBeNull();
+    expect(form).toHaveTextContent(
+      'A structural type has no root index, index template or placement rule to set',
+    );
+    // Try it: a search is scoped by an ordinary type only.
+    const scope = screen.getByLabelText('Within type');
+    expect(
+      within(scope)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['The whole repository', 'Characters']);
+    // Nothing went to the ordinary (root-based) seed or add-missing.
+    expect(api.find('POST', /\/registry\/types\/typ_terr\/taxonomy/)).toHaveLength(0);
+  });
+
   it('lists a type and edits it, marking it reviewed', async () => {
     const api = installApi(routes({ 'PUT /registry/types/typ_1': { type: type({ status: 'ok' }) } }));
     const user = userEvent.setup();

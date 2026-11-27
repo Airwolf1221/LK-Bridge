@@ -38,6 +38,14 @@ wait for **Ready**). Then, on the dashboard, with the project chosen in the side
 From then on the nightly check of the tree also makes a **drift report** (the _Drift_ section); **Compare now** makes
 one at once. **Add missing** creates entries for new indexes later; it never changes existing entries.
 
+The five **structural types** (Territory, Nation, Divine Realm, Culture family, Religion family; v3 F6c, ADR 0080) have
+no root index and no index template by design: their entries come from the approved Index Classification and are seeded,
+and their missing entries added, on the _Territories and nations_ card. Chosen in _Taxonomy_, such a type shows a pointer
+to that card instead of **Seed the taxonomy** and **Add missing**, its **Edit** form offers no root index, templates or
+placement rule, and _Try it_ cannot scope a search by it. Asked through the API, the ordinary seed, add-missing and a
+search scoped by such a type are refused (`STRUCTURAL_TYPE`, naming the card and its route,
+`POST /registry/structural/:kind/seed` or `/add-missing`), never "set a root index first" (R4 B11).
+
 ## Types
 
 | Field             | Meaning                                                                                                    |

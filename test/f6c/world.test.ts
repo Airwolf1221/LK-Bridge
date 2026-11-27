@@ -214,6 +214,49 @@ describe('seeding the structural types', () => {
     expect(r.unchanged).toBe(1);
   });
 
+  it('R4 B11: the Territory type’s card says where its entries come from, not that a root index or template is missing', async () => {
+    const res = await http.get('/registry');
+    expect(res.status).toBe(200);
+    const territory = (res.json.types as any[]).find((t) => t.taxonomyKind === 'territory');
+    expect(territory, JSON.stringify(res.json.types.map((t: any) => t.singular))).toBeDefined();
+    expect(territory.checks).toEqual([
+      { code: 'from_classification', message: 'Entries come from the approved Index Classification.' },
+    ]);
+    const messages = JSON.stringify(territory.checks);
+    expect(messages).not.toMatch(/No root index is set|none is set/);
+    // An ordinary type keeps its checks (the Character type here has its root and templates set, so none).
+    for (const t of (res.json.types as any[]).filter((x) => x.taxonomyKind === null))
+      expect(JSON.stringify(t.checks)).not.toMatch(/from_classification/);
+  });
+
+  it('R4 B11: the ordinary Seed / Add missing and a type-scoped search refuse the Territory type, naming its own card', async () => {
+    const res = await http.get('/registry');
+    const territory = (res.json.types as { id: string; taxonomyKind: string | null }[]).find(
+      (t) => t.taxonomyKind === 'territory',
+    )!;
+    const entriesBefore = reg().entries(territory.id).length;
+    for (const mode of ['seed', 'add-missing'] as const) {
+      const r = await http.post(`/registry/types/${territory.id}/taxonomy/${mode}`, { confirm: true });
+      expect(r.status, JSON.stringify(r.json)).toBe(409);
+      expect(r.json.error).toMatchObject({
+        code: 'STRUCTURAL_TYPE',
+        kind: 'territory',
+        use: `POST /registry/structural/territory/${mode}`,
+      });
+      expect(r.json.error.message).toMatch(
+        /^Territories come from the approved Index Classification, not from a root index: .* on the Territories and nations card of Repository Mappings\.$/,
+      );
+      expect(r.json.error.message).not.toMatch(/has no root index in the repository tree/);
+    }
+    const s = await http.get('/registry/try/resolve?query=Salahad&type=Territory');
+    expect(s.status).toBe(409);
+    expect(s.json.error).toMatchObject({ code: 'STRUCTURAL_TYPE', kind: 'territory' });
+    // Nothing was made by the ordinary path; the structural card's own Add missing still answers.
+    expect(reg().entries(territory.id)).toHaveLength(entriesBefore);
+    const own = await http.post('/registry/structural/territory/add-missing', { confirm: true });
+    expect(own.status, JSON.stringify(own.json)).toBe(200);
+  });
+
   it('Nation: entries with their Territory parent; roles by C2’s matching; a collision bound to nothing and reviewed', async () => {
     decideClass(D.cantha, 'approve');
     decideClass(D.jabal, 'approve');

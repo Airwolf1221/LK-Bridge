@@ -45,7 +45,9 @@ export type RegistryErrorCode =
   | 'NOT_A_STRUCTURAL_TYPE'
   | 'ROLE_UNKNOWN'
   | 'ROLE_BOUND'
-  | 'NODE_BOUND';
+  | 'NODE_BOUND'
+  // R4 B11: an ordinary (root-based) action asked of a structural type.
+  | 'STRUCTURAL_TYPE';
 
 /** Every refusal of the registry, resolver and planners: a code, a plain-language message, and details. */
 export class RegistryError extends Error {
