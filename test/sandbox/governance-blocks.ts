@@ -8,7 +8,10 @@
  * - Reference Type Vocabulary: while the vocabulary is a draft the heading is left out ("unpublished", never refusing the
  *   approval); once published (the owner publishes it, and the sandbox copies the pack state) the section is rendered by
  *   the product's own `spliceSection`, under the heading the pack pins, from the lists the vocabulary holds.
- * - Navigation and Subject Index Tags: likewise, written as `indexTagSectionText` gives it (what f6b-nav N4 writes).
+ * - Navigation and Subject Index Tags: likewise, in the form the version's rule has (R4 A4-02): as `indexTagSectionText`
+ *   gives it (what f6b-nav N4 writes, the Narratives line) when the rule records the Narratives exclusion, else in the
+ *   older form, the story's line in its place; read back, its navigation tag, subject tags and Narratives line must be
+ *   the rule's (a section read as another rule would be offered as a new version, refusing the approval).
  * - The Approved Supplementary Tags (R4 A4-01): the Tagging Standard's sentence stating the list of the version the page
  *   is approved under (the copied pack's own, which on the server is the owner's approved list, never the seed's of 23
  *   November), read back as the governance check reads it; a list the sentence cannot state exactly is refused, naming
@@ -17,7 +20,11 @@
  * - Any other pinned section with a parser would get a placeholder it cannot parse. That is refused here, naming the
  *   heading, rather than letting the pack's approval fail later with a confusing message.
  */
-import { indexTagSectionText, parseIndexTagSection } from '../../src/packs/indextax/rules.js';
+import {
+  indexTagSectionText,
+  NARRATIVE_EXCLUSION_LINE,
+  parseIndexTagSection,
+} from '../../src/packs/indextax/rules.js';
 import {
   parseSection,
   sameVocabulary,
@@ -189,15 +196,19 @@ export function buildGovernanceBlocks(o: GovernanceBlocksInput): GovernanceBlock
     fail(vocab.section, `its status is “${String((vocab as Obj).status)}”`);
   }
 
-  // 2. The Navigation and Subject Index Tags, published: the section's text as the pack holds it (as f6b-nav N4 wrote it).
+  // 2. The Navigation and Subject Index Tags, published: the section in the form the rule has (R4 A4-02), read back as
+  // the same rule (its navigation tag, subject tags and Narratives line).
   if (tags && tagsPublished) {
     blocks.push(
       { kind: 'heading', level: 2, content: [{ text: tags.section }] },
-      ...indexTagSectionText(tags).map((text) => ({ kind: 'paragraph', content: [{ text }] })),
+      ...indexTagSectionLines(tags).map((text) => ({ kind: 'paragraph', content: [{ text }] })),
     );
-    const back = parseIndexTagSection(sectionBlocksOf(blocks, tags.section));
-    if (!back.ok) return fail(tags.section, `the written section does not read back (${back.reason})`);
-    published.push(`${tags.section} (published: ${back.navTag})`);
+    const same = indexTagSectionMatches(blocks, tags);
+    if (!same.ok)
+      return fail(tags.section, `the written section does not read back as the rule (${same.reason})`);
+    published.push(
+      `${tags.section} (published: ${tags.navTag}; ${tags.narrativeGrammar === true ? 'the Narratives line' : 'the older form, a story line'})`,
+    );
   } else if (tags && !tagsDraft) {
     fail(tags.section, `its status is “${String((tags as Obj).status)}”`);
   }
@@ -210,10 +221,26 @@ export function buildGovernanceBlocks(o: GovernanceBlocksInput): GovernanceBlock
   return { blocks, headings, published, supplementary: stated };
 }
 
-/** Whether the written index tag section states the rule the pack holds (N4's read-back, with the pack's own tags). */
+type IndexTagRule = NonNullable<GovernanceBlocksInput['rules']['indexTaxonomy']>;
+
+/**
+ * R4 A4-02: the index tag section's paragraphs in the form the rule has. With the Narratives exclusion recorded
+ * (`narrativeGrammar`), as `indexTagSectionText` gives them (the Narratives line); without it, the older form: the
+ * story's line ("Story index: Story.") in its place, which reads back with `narrativeGrammar` false, as the rule.
+ */
+export function indexTagSectionLines(rules: IndexTagRule): string[] {
+  const lines = indexTagSectionText(rules);
+  if (rules.narrativeGrammar === true) return lines;
+  return lines.map((l) => (l === NARRATIVE_EXCLUSION_LINE ? `Story index: ${rules.subjectTags.story}.` : l));
+}
+
+/**
+ * Whether the written index tag section states the rule the pack holds (N4's read-back, with the pack's own tags): R4
+ * A4-02, all three parts the governance check compares, the navigation tag, the subject tags and the Narratives line.
+ */
 export function indexTagSectionMatches(
   blocks: unknown,
-  rules: NonNullable<GovernanceBlocksInput['rules']['indexTaxonomy']>,
+  rules: IndexTagRule,
 ): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
   const back = parseIndexTagSection(sectionBlocksOf(blocks, rules.section));
   if (!back.ok) return { ok: false, reason: back.reason };
@@ -228,5 +255,12 @@ export function indexTagSectionMatches(
         ok: false,
         reason: `the ${k} index tag reads “${v}”, the pack holds “${String((rules.subjectTags as Obj)[k])}”`,
       };
+  if (back.narrativeGrammar !== (rules.narrativeGrammar ?? false))
+    return {
+      ok: false,
+      reason: back.narrativeGrammar
+        ? 'the section states the Narratives line, which the pack’s rule does not record (it has the older form)'
+        : 'the section does not state the Narratives line the pack’s rule records',
+    };
   return { ok: true };
 }

@@ -10,12 +10,16 @@
  * - **the Approved Supplementary Tags changed** from the seed's (Cosmology taken off, Prehistory added): the Tagging
  *   Standard's sentence edited, and the version the governance check then offers approved (skipped where the world's
  *   pack has no supplementary rule: the appraisal world's, without retag rules);
+ * - **the index tag rule published** as the owner's reviewer wrote it: the Tagging Standard's "Navigation and Subject
+ *   Index Tags" pinned (as the seed pins it) and written with the words asked, in the form asked (the Narratives line,
+ *   or the older form with a story line), and the version the governance check offers approved;
  * - **the governance read from project `arkona`**, which a sandbox runtime never registers, as on the server (the
  *   sources' places only: the approval stands).
  */
 import type { Stack } from '../tools/helpers.js';
 import type { TreeModel } from '../tree/model.js';
 import { ARKONA_PACK } from '../../src/packs/arkona.js';
+import { indexTagSectionText, NARRATIVE_EXCLUSION_LINE } from '../../src/packs/indextax/rules.js';
 import { headingKey, joinTagList } from '../../src/packs/sections.js';
 
 type Obj = Record<string, any>;
@@ -30,9 +34,26 @@ export interface LiveLikeTarget {
 /** The Approved Supplementary Tags as the owner changed them (the seed's: Cosmology, Chronology, Setting Framework). */
 export const LIVE_SUPPLEMENTARY = ['Chronology', 'Setting Framework', 'Prehistory'] as const;
 
+/** The index tag rule as the owner's reviewer wrote it: its words, and whether it states the Narratives line. */
+export interface LiveIndexTags {
+  readonly navTag: string;
+  readonly character: string;
+  /** True: the Narratives line (the current form); false: the older form, a story line in its place. */
+  readonly narrativeGrammar: boolean;
+}
+
+/** The seed's words, in the older form (a live section written before the Narratives line was ruled). */
+export const OLDER_FORM: LiveIndexTags = {
+  navTag: 'Navigation',
+  character: 'Character',
+  narrativeGrammar: false,
+};
+
 export interface LiveLikeOptions {
   /** The Approved Supplementary Tags as the owner changed them (LIVE_SUPPLEMENTARY, say); absent: the seed's. */
   readonly supplementary?: readonly string[];
+  /** The index tag rule published (absent: the seed's draft, unpublished). */
+  readonly indexTags?: LiveIndexTags;
   /** Point the governance sources at project `arkona`, as on the server (default true). */
   readonly arkona?: boolean;
 }
@@ -40,6 +61,8 @@ export interface LiveLikeOptions {
 export interface LiveLike {
   /** The approved rules' Approved Supplementary Tags afterwards (what the checks copy); null: no such rule. */
   readonly supplementary: readonly string[] | null;
+  /** The approved index tag rule's status and words afterwards. */
+  readonly indexTags: { readonly status: string; readonly navTag: string; readonly character: string } | null;
 }
 
 const runsText = (b: Obj): string =>
@@ -72,6 +95,37 @@ export async function makeLiveLike(w: LiveLikeTarget, o: LiveLikeOptions = {}): 
     });
   }
 
+  // The owner's reviewer writes the index tag rule on the Tagging Standard, which pins its section (as the seed does):
+  // the owner's words, in the form asked (the page's text, written here as the owner wrote it, not by the harness).
+  const tagRule = packs.get('arkona')!.rules.indexTaxonomy;
+  const words = tagRule ? o.indexTags : undefined;
+  if (tagRule && words) {
+    packs.store.setGovernance(
+      'arkona',
+      packs
+        .get('arkona')!
+        .governance.map((g) =>
+          g.key === tagRule.source &&
+          !(g.sections ?? []).some((h) => headingKey(h) === headingKey(tagRule.section))
+            ? { ...g, sections: [...(g.sections ?? []), tagRule.section] }
+            : g,
+        ),
+    );
+    const text = indexTagSectionText({
+      ...tagRule,
+      navTag: words.navTag,
+      subjectTags: { ...tagRule.subjectTags, character: words.character },
+    });
+    const lines = words.narrativeGrammar
+      ? text
+      : text.map((l) => (l === NARRATIVE_EXCLUSION_LINE ? `Story index: ${tagRule.subjectTags.story}.` : l));
+    edit('tagging', (blocks) => [
+      ...blocks,
+      { id: 'lklitagh', kind: 'heading', level: 2, content: [{ text: tagRule.section }] },
+      ...lines.map((t, i) => ({ id: `lklitag${i}`, kind: 'paragraph', content: [{ text: t }] })),
+    ]);
+  }
+
   // The governance check offers the version the pages now state; the owner approves it (as on the Packs page). The
   // first approval may be refused NEW_VERSION_OFFERED (the check just offered it): the owner looks, and approves again.
   const holds = (): string | null => {
@@ -81,6 +135,15 @@ export async function makeLiveLike(w: LiveLikeTarget, o: LiveLikeOptions = {}): 
     const tags = a.retag?.supplementary?.tags ?? [];
     if (supplementary !== false && joinTagList(tags) !== joinTagList(supplementary))
       return `the approved supplementary tags are ${joinTagList(tags) || 'none'}`;
+    const it = a.indexTaxonomy;
+    if (
+      words &&
+      (it?.status !== 'published' ||
+        it.navTag !== words.navTag ||
+        it.subjectTags.character !== words.character ||
+        (it.narrativeGrammar ?? false) !== words.narrativeGrammar)
+    )
+      return `the approved index tag rule is ${it?.status ?? 'absent'} (${it?.navTag ?? '-'}, ${it?.subjectTags.character ?? '-'})`;
     return null;
   };
   for (let i = 0; i < 4 && holds() !== null; i++) {
@@ -100,5 +163,15 @@ export async function makeLiveLike(w: LiveLikeTarget, o: LiveLikeOptions = {}): 
       packs.get('arkona')!.governance.map((g) => ({ ...g, project: 'arkona' })),
     );
 
-  return { supplementary: packs.approvedRules('arkona')?.retag?.supplementary?.tags ?? null };
+  const a = packs.approvedRules('arkona');
+  return {
+    supplementary: a?.retag?.supplementary?.tags ?? null,
+    indexTags: a?.indexTaxonomy
+      ? {
+          status: a.indexTaxonomy.status,
+          navTag: a.indexTaxonomy.navTag,
+          character: a.indexTaxonomy.subjectTags.character,
+        }
+      : null,
+  };
 }

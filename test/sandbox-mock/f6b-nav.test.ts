@@ -8,6 +8,7 @@ import { formatNavReport, runNavCheck } from '../sandbox/f6b-nav.js';
 import { retagWorld, type RetagWorld } from '../packs/retag-world.js';
 import { makeFaithful } from './faithful.js';
 import { expectEveryItemPasses, sandboxOnMock, type OnMock } from './harness.js';
+import { makeLiveLike, OLDER_FORM } from './live-like.js';
 
 vi.setConfig({ testTimeout: 600_000, hookTimeout: 300_000 });
 
@@ -36,6 +37,47 @@ describe('f6b-nav on the mock', () => {
     expect(items.find((i) => i.id === 'N7')?.detail, report).toContain('order NAV, INDEX, source');
     expect(governance.map((g) => JSON.stringify(w.repo.blocks.get(g.documentId)?.blocks ?? null))).toEqual(
       before,
+    );
+    expect(
+      [...w.repo.res.values()].filter((r) => r.deletedAt === null && /lk-bridge f6b/.test(r.name)),
+      report,
+    ).toEqual([]);
+  });
+});
+
+/**
+ * R4 A4-02: the owner's case. The index tag rule was published from a section in the older form (a story line, no
+ * Narratives line) and approved, so the copied rule records no Narratives line. The throwaway page must state it in that
+ * form (the current form, the Narratives line, read as another rule: offered as a new version, refusing the approval,
+ * and N0 failed), and N4 reads back all three parts.
+ */
+describe('f6b-nav on the mock, the index tag rule published in its older form', () => {
+  let w: RetagWorld;
+  let on: OnMock;
+  beforeAll(async () => {
+    w = makeFaithful(await retagWorld());
+    const live = await makeLiveLike(w, { indexTags: OLDER_FORM });
+    expect(live.indexTags).toMatchObject({ status: 'published', navTag: 'Navigation' });
+    on = await sandboxOnMock(w.stack);
+  });
+  afterAll(async () => {
+    await on?.close();
+    await w?.close();
+  });
+
+  it('every item passes; N0 writes the older form and N4 reads it back exactly', async () => {
+    const items = await runNavCheck(on.sb, on.raw, 'test', { bridgeDbPath: on.bridgeDbPath });
+    const report = formatNavReport(items);
+    expectEveryItemPasses(items, report);
+    expect(
+      items.map((i) => `${i.id} ${i.verdict}`),
+      report,
+    ).toEqual(['N0 pass', 'N1 pass', 'N2 pass', 'N3 pass', 'N4 pass', 'N5 pass', 'N6 pass', 'N7 pass']);
+    expect(items.find((i) => i.id === 'N0')?.detail, report).toMatch(
+      /Navigation and Subject Index Tags \(published: Navigation; the older form, a story line\)/,
+    );
+    expect(items.find((i) => i.id === 'N4')?.detail, report).toBe(
+      'already published (copied); read back exactly',
     );
     expect(
       [...w.repo.res.values()].filter((r) => r.deletedAt === null && /lk-bridge f6b/.test(r.name)),
