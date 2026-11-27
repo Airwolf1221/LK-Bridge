@@ -327,9 +327,20 @@ const errMessage = (e: unknown): string => (e instanceof Error ? e.message : Str
  */
 class RunBudgetStop extends Error {
   readonly code = 'BUDGET_STOP';
+  /** R4 A1-08: the pages the code had attempted when it stopped, and the page it was on (recorded as the stopped item). */
+  attempted = 0;
+  page: { readonly pageId: string | null; readonly pageName: string | null } | null = null;
   constructor(message: string) {
     super(message);
     this.name = 'RunBudgetStop';
+  }
+  /** The code's count and its page, set by the innermost loop that knows them (the first to call this). */
+  at(attempted: number, page: { readonly pageId: string | null; readonly pageName: string | null }): this {
+    if (this.page === null) {
+      this.attempted = attempted;
+      this.page = { pageId: page.pageId, pageName: page.pageName };
+    }
+    return this;
   }
 }
 const isBudgetError = (e: unknown): boolean => errCode(e) === 'BUDGET_EXHAUSTED';
@@ -1559,12 +1570,13 @@ export class AutomationService {
       return await this.runCodeInner(projectId, runId, e, mode, cap, ctx);
     } catch (err) {
       // v3 F5b.2: a read the budget held past the limit stops the run with a budget reason; nothing is failed or skipped.
+      // R4 A1-08: the page it was on is the stopped item, and the pages attempted are counted.
       if (!(err instanceof RunBudgetStop)) throw err;
-      this.item(projectId, runId, e.code, { pageId: null, pageName: null }, 'stopped', {
+      this.item(projectId, runId, e.code, err.page ?? { pageId: null, pageName: null }, 'stopped', {
         reasonCode: 'BUDGET',
         reason: err.message,
       });
-      return { kind: 'stopRun', why: err.message, attempted: 0 };
+      return { kind: 'stopRun', why: err.message, attempted: err.attempted };
     }
   }
 
@@ -1604,30 +1616,41 @@ export class AutomationService {
     let attempted = 0;
     const proposals: { c: Candidate; planned: Extract<Planned, { ok: true }> }[] = [];
     let capped = false;
+    // R4 A1-08 (ADR 0068 decision 4.4, amendment 2.1): at Propose, what was planned is proposed however the code's
+    // loop ends: a stop (the run blocked, the budget, the skip pause, a budget stop from a read) included.
+    const end = async (out: CodeOutcome): Promise<CodeOutcome> => {
+      if (mode === 'propose' && proposals.length > 0)
+        await this.proposeAll(projectId, runId, e, proposals.splice(0));
+      return out;
+    };
     for (const c of candidates) {
       if (attempted >= cap) {
         capped = true;
         break;
       }
       const why = this.blocked(projectId);
-      if (why) return { kind: 'stopRun', why, attempted };
+      if (why) return end({ kind: 'stopRun', why, attempted });
       const paced = await this.awaitBudget(projectId, runId, e, c);
-      if (paced) return { kind: 'stopRun', why: paced.why, attempted };
+      if (paced) return end({ kind: 'stopRun', why: paced.why, attempted });
       attempted++;
       await yieldToLoop(); // R3-64: the owner's and the agents' requests are answered between pages
       let planned: Planned;
       try {
         planned = await c.plan();
       } catch (err) {
-        if (err instanceof RunBudgetStop) throw err; // v3 F5b.2: a budget stop is the run's, never a page's
+        // v3 F5b.2: a budget stop is the run's, never a page's (R4 A1-08: with the count and this page).
+        if (err instanceof RunBudgetStop) {
+          await end({ kind: 'done', attempted });
+          throw err.at(attempted, c);
+        }
         const code = errCode(err);
         if (code === 'BUDGET_EXHAUSTED')
-          return { kind: 'stopRun', why: 'the P3 budget says wait', attempted };
+          return end({ kind: 'stopRun', why: 'the P3 budget says wait', attempted });
         planned = { ok: false, code, reason: errMessage(err) };
       }
       if (!planned.ok) {
         if (this.skipped(projectId, runId, e, c, planned.code, planned.reason))
-          return { kind: 'done', attempted };
+          return end({ kind: 'done', attempted });
         continue;
       }
       if (mode === 'propose') {
@@ -1641,8 +1664,7 @@ export class AutomationService {
       if (r === 'stopCode') return { kind: 'done', attempted };
       if (typeof r === 'object') return { kind: 'stopRun', why: r.why, attempted };
     }
-    if (mode === 'propose' && proposals.length > 0) await this.proposeAll(projectId, runId, e, proposals);
-    return { kind: 'done', attempted, capped };
+    return end({ kind: 'done', attempted, capped });
   }
 
   /**
@@ -1730,7 +1752,8 @@ export class AutomationService {
             reason: r.message,
           });
       } catch (err) {
-        if (err instanceof RunBudgetStop) throw err; // v3 F5b.2: a budget stop is the run's, never a page's
+        // v3 F5b.2: a budget stop is the run's, never a page's (R4 A1-08: with the count and this page).
+        if (err instanceof RunBudgetStop) throw err.at(attempted, c);
         // R4 A1-01 (ADR 0068 amendment 4): a budget refusal is never a skip (nor counted towards the pause).
         if (isBudgetError(err)) {
           this.item(projectId, runId, e.code, c, 'stopped', {
@@ -1896,7 +1919,8 @@ export class AutomationService {
         } else if (this.skipped(projectId, runId, e, c, 'NOTHING_TO_DO', r.message))
           return { kind: 'done', attempted };
       } catch (err) {
-        if (err instanceof RunBudgetStop) throw err; // v3 F5b.2: a budget stop is the run's, never a page's
+        // v3 F5b.2: a budget stop is the run's, never a page's (R4 A1-08: with the count and this page).
+        if (err instanceof RunBudgetStop) throw err.at(attempted, c);
         const code = errCode(err);
         if (code === 'BUDGET_EXHAUSTED')
           return { kind: 'stopRun', why: 'the P3 budget says wait', attempted };
@@ -2650,9 +2674,11 @@ export class AutomationService {
       } as unknown as SubmitRequest)) as unknown as Obj;
     } catch (err) {
       if (err instanceof RunBudgetStop) throw err; // v3 F5b.2: a budget stop is the run's, never a page's
+      // R4 A1-08 (ADR 0068 amendment 4): a budget refusal of the proposal is a stop (the next run plans them again).
+      const budget = isBudgetError(err);
       for (const { c } of list)
-        this.item(projectId, runId, e.code, c, 'skipped', {
-          reasonCode: errCode(err),
+        this.item(projectId, runId, e.code, c, budget ? 'stopped' : 'skipped', {
+          reasonCode: budget ? 'BUDGET' : errCode(err),
           reason: `not proposed: ${errMessage(err)}`,
         });
       return;
@@ -2755,7 +2781,9 @@ export class AutomationService {
           { path: { resourceId: id } },
           { priority: 'P3', notFoundIsAnswer: true },
         ),
-      );
+      ).catch((err: unknown) => {
+        throw err instanceof RunBudgetStop ? err.at(attempted, c) : err; // R4 A1-08: with the count and this page
+      });
       if (!isObj(pre)) {
         if (this.skipped(projectId, runId, e, c, 'FIX_STALE', 'the page is gone'))
           return { kind: 'done', attempted };
@@ -2773,7 +2801,7 @@ export class AutomationService {
           mode: 'direct',
         });
       } catch (err) {
-        if (err instanceof RunBudgetStop) throw err; // v3 F5b.2: a budget stop is the run's, never a page's
+        if (err instanceof RunBudgetStop) throw err.at(attempted, c); // v3 F5b.2 (R4 A1-08: with its page)
         if (this.skipped(projectId, runId, e, c, errCode(err), errMessage(err)))
           return { kind: 'done', attempted };
         continue;
