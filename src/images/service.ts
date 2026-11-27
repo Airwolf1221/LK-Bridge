@@ -179,6 +179,8 @@ export class ImageService {
     readonly stage: SlidingWindowLimiter;
   };
   private timers: NodeJS.Timeout[] = [];
+  /** R4 A5-04: the sweeps the timers started, still running (`stop()` waits for them). */
+  private readonly sweeping = new Set<Promise<unknown>>();
   private detach: (() => void)[] = [];
   /**
    * CR-2026-11-R2 (R2-38): the staged images a placement, a discard or a restore is deciding on right now (in process: one
@@ -412,24 +414,28 @@ export class ImageService {
     this.archives.start(this.o.timers !== false);
     if (this.o.timers !== false) {
       // CR-2026-11-R3 (R3-65): background work: its start and finish in the log, with the memory (the minute sweep
-      // only when memory moved or it failed).
+      // only when memory moved or it failed). R4 A5-04: each sweep is kept until it ends, so a stop waits for it.
       const log = this.o.log;
       const taskLog = log?.info
         ? { info: (obj: Record<string, unknown>, msg: string) => log.info!(obj, msg) }
         : undefined;
       const t1 = setInterval(
         () =>
-          void loggedTask(taskLog, 'image sweep', {}, () => this.sweep(), { quiet: true }).catch(
-            (err: unknown) => this.o.log?.warn({ err }, 'image sweep failed'),
+          this.keepSweep(
+            loggedTask(taskLog, 'image sweep', {}, () => this.sweep(), { quiet: true }).catch(
+              (err: unknown) => this.o.log?.warn({ err }, 'image sweep failed'),
+            ),
           ),
         SWEEP_MS,
       );
       const t2 = setInterval(
         () =>
-          void loggedTask(taskLog, 'kept bytes and staging expiry', {}, async () => {
-            await this.expireKept();
-            await this.expireStaged();
-          }).catch((err: unknown) => this.o.log?.warn({ err }, 'kept-bytes or staging expiry failed')),
+          this.keepSweep(
+            loggedTask(taskLog, 'kept bytes and staging expiry', {}, async () => {
+              await this.expireKept();
+              await this.expireStaged();
+            }).catch((err: unknown) => this.o.log?.warn({ err }, 'kept-bytes or staging expiry failed')),
+          ),
         KEPT_SWEEP_MS,
       );
       t1.unref();
@@ -438,11 +444,23 @@ export class ImageService {
     }
   }
 
-  stop(): void {
-    this.archives.stop();
+  /**
+   * Stops the timers, the hooks and the archive worker, and (R4 A5-04) waits for the work they started: the archive
+   * worker's pass and a sweep under way (a CLI-requested migrate-staging among them), so neither writes after the
+   * database closes. The runtime bounds the wait.
+   */
+  async stop(): Promise<void> {
+    const archives = this.archives.stop();
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
     for (const d of this.detach.splice(0)) d();
+    await Promise.allSettled([archives, ...this.sweeping]);
+  }
+
+  /** R4 A5-04: keeps a sweep a timer started until it ends (its failure is already logged). */
+  private keepSweep(p: Promise<unknown>): void {
+    this.sweeping.add(p);
+    void p.finally(() => this.sweeping.delete(p));
   }
 
   /**

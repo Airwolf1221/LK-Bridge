@@ -140,11 +140,17 @@ export class ArchiveService {
     this.kick();
   }
 
-  stop(): void {
+  /**
+   * Stops the worker: no new pass starts, and (R4 A5-04) the pass under way is waited for. It takes no new entry, and
+   * the conversions it has started finish (each bounded by IMAGE_CONVERT_TIMEOUT_MS) and are recorded, so nothing it does
+   * reaches the database after the bridge closes it.
+   */
+  async stop(): Promise<void> {
     this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
     for (const d of this.detach.splice(0)) d();
+    await this.current?.catch(() => undefined);
   }
 
   private get settings() {
@@ -490,7 +496,7 @@ export class ArchiveService {
         do {
           this.again = false;
           n += await this.workOnce();
-        } while (this.again);
+        } while (this.again && !this.stopped);
       } finally {
         this.current = null;
       }

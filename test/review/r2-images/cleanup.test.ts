@@ -66,7 +66,7 @@ describe('B10: a staged file whose removal failed once', () => {
     await svc.sweep();
     await svc.expireKept();
     await svc.expireStaged([PROJECT]);
-    svc.stop();
+    await svc.stop();
     svc.start();
     const named = svc.store.serverShaInUse(sha);
     expect({ fileOnDisk: existsSync(file), aRecordNamesIt: named }).toEqual({

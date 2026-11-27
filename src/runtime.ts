@@ -1910,9 +1910,11 @@ export function createRuntime(o: RuntimeOptions): Runtime {
         await within(audits.settled(), o.backgroundMs ?? 10_000);
         lifecycle.stop();
         chronology.stop();
-        snapshots.stop();
-        images.stop();
+        // R4 A5-04: the snapshot store's start (its reindex) and the image service's work (the archive worker's pass,
+        // the sweeps) are waited for with the rest, inside this bound: each writes the database.
+        const stores = [snapshots.stop(), images.stop()];
         await Promise.allSettled([
+          ...stores,
           automation.stop(o.backgroundMs ?? 10_000),
           maintenance.stop(o.backgroundMs ?? 10_000),
         ]);
@@ -1943,10 +1945,13 @@ export function createRuntime(o: RuntimeOptions): Runtime {
       await assets.stopPasses();
       lifecycle.stop(); // a link sweep in flight stops, to be continued by the next run
       chronology.stop(); // a chronology check in flight stops (the next run starts again)
-      snapshots.stop(); // a full snapshot in flight stops after its current read (it continues at the next start)
+      // A full snapshot in flight stops after its current read (it continues at the next start).
+      const snapshotsStopped = snapshots.stop();
       await automation.stop(); // v3 F5b: a run stops at its next step boundary
       await maintenance.stop(); // stops cleanly, before the engine and database wind down
-      images.stop();
+      // R4 A5-04: the snapshot store's start (its reindex) and the image service's work (the archive worker's pass, the
+      // sweeps, a CLI-requested migrate-staging): each writes the database, so each ends first (bounded).
+      await within(Promise.allSettled([snapshotsStopped, images.stop()]), 10_000);
       let timer: NodeJS.Timeout | undefined;
       await Promise.race([
         engine.controls.drain(),

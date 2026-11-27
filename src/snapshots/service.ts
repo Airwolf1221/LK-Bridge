@@ -289,7 +289,10 @@ export class SnapshotService {
 
   // ============================================================================================ life cycle
 
-  /** Follows the engine's writes and jobs; tidies the store and resumes what a restart interrupted (in the background). */
+  /**
+   * Follows the engine's writes and jobs; tidies the store and resumes what a restart interrupted (in the background).
+   * R4 A5-04: `stop()` cuts it short (between manifests) and waits for it: it writes the snapshot index.
+   */
   start(): Promise<void> {
     if (this.started) return this.started;
     const offWrites = this.o.engine.observeWrites(this.observer(), { first: true });
@@ -311,6 +314,8 @@ export class SnapshotService {
             );
         }
         await this.reindex();
+        // R4 A5-04: stopped meanwhile: nothing more (the next start does the rest; the database may be closing).
+        if (this.stopper.signal.aborted) return;
         // ADR 0042 amendment 2: the snapshots indexed before the page index (or whose pages a stop interrupted).
         this.scheduleBackfill();
         // Change snapshots owed when the process stopped: their jobs have ended (or will be resumed and end again).
@@ -370,9 +375,11 @@ export class SnapshotService {
     }
   }
 
-  stop(): void {
+  /** Stops following the engine; work in flight stops at its next check; (R4 A5-04) the start is waited for. */
+  async stop(): Promise<void> {
     this.stopper.abort();
     for (const d of this.detach.splice(0)) d();
+    await this.started?.catch(() => undefined);
   }
 
   /** Waits for the change snapshots queued so far (tests, shutdown). */
@@ -388,6 +395,7 @@ export class SnapshotService {
   async reindex(): Promise<number> {
     let n = 0;
     for (const m of await this.store.manifests()) {
+      if (this.stopper.signal.aborted) break; // R4 A5-04: the next start indexes the rest
       const id = m.rel
         .split('/')
         .pop()!
