@@ -23,10 +23,22 @@ export interface ReferenceTypeDecision {
   readonly reason: string;
   readonly by: string;
   readonly at: number;
+  /**
+   * When a publication stating it succeeded: only a new canonical value or a specialist type is ever marked (R4 A1-05);
+   * the section never states a plain mapping onto an existing type, which stays undoable until a fix applies it.
+   */
   readonly publishedAt: number | null;
   readonly appliedCount: number;
   readonly appliedAt: number | null;
 }
+
+/**
+ * R4 A1-05 (ADR 0076 D4, D5): whether the published section states a decision: a new canonical value (a mapping onto a
+ * value the owner typed, added to the category) or a specialist type. A plain mapping onto an existing type, and a
+ * rejection, are not in the section.
+ */
+export const statedBySection = (d: Pick<ReferenceTypeDecision, 'action' | 'targetNew'>): boolean =>
+  d.action === 'specialist' || (d.action === 'map' && d.targetNew);
 
 export interface Publication {
   readonly id: string;
@@ -204,10 +216,12 @@ export class ReferenceTypeStore {
       .run(this.now(), projectId, id);
   }
 
+  /** Marks a publication's decisions published, once its job has succeeded: only what the section states (R4 A1-05). */
   markPublished(projectId: string, ids: readonly string[], at: number): void {
     this.changes++;
     const stmt = this.db.prepare(
-      'UPDATE reference_type_decisions SET published_at = COALESCE(published_at, ?) WHERE project_id = ? AND id = ?',
+      `UPDATE reference_type_decisions SET published_at = COALESCE(published_at, ?)
+       WHERE project_id = ? AND id = ? AND (action = 'specialist' OR (action = 'map' AND target_new = 1))`,
     );
     this.db.transaction(() => {
       for (const id of ids) stmt.run(at, projectId, id);

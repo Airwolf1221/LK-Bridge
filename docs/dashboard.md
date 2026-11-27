@@ -271,7 +271,9 @@ The table has one row per value in use and primary category, with its pages, sta
 status (Open by default), minimum count, value text (a finding's link fills it). Per row: **Accept** (a confident
 suggestion), **Edit…** (a picker of the category's canonical values, or "A new canonical value…" with its role word),
 **Reject**, **Keep as specialist** (these pages, or any page of the category); **Undo** until the decision is applied
-or published. **Accept all confident suggestions in this filter** takes every open row that has one. Each decision is in
+or published (publishing states a new canonical value or a specialist type, never a plain mapping onto an existing
+type, which stays undoable until its fix is applied). **Accept all confident suggestions in this filter** takes every
+open row that has one. Each decision is in
 the audit log (`reftypes.decide`, `reftypes.undo`, `reftypes.publish`). Decisions the
 published section contradicts are listed under "The published section and your decisions disagree": the section wins.
 
