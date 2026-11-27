@@ -1681,17 +1681,22 @@ export class AutomationService {
       }
       const why = this.blocked(projectId);
       if (why) return { kind: 'stopRun', why, attempted };
-      attempted++;
-      await yieldToLoop();
       const c: Candidate = {
         pageId: key,
         pageName: f.message.slice(0, 200),
         plan: () =>
           Promise.resolve({ ok: false, code: 'PROPOSE_ONLY', reason: 'proposed through the audit' }),
       };
+      // R4 A1-01 (ADR 0068 amendment 2): the budget and the run's time limit before each finding, as on every path.
+      const paced = await this.awaitBudget(projectId, runId, e, c);
+      if (paced) return { kind: 'stopRun', why: paced.why, attempted };
+      attempted++;
+      await yieldToLoop();
       try {
         const r = await this.d.audits.proposeFix('automation', projectId, f.id, {
           origin: this.origin(e, mode),
+          // R4 A1-01 (ADR 0068 amendments 2 and 4): the fix's reads are the paced P3 reads, its submissions at P3.
+          engine: this.fixEngine(projectId),
           ...(direct ? { direct: true } : {}),
         });
         if (r.status === 'proposal_captured')
@@ -1701,20 +1706,17 @@ export class AutomationService {
             ...(direct ? { reasonCode: 'GUARDED', reason: 'the fix made it a proposal' } : {}),
           });
         else if (r.status === 'job_submitted') {
-          const job = await this.settle(projectId, r.jobId, this.d.settleMs ?? 600_000);
-          if (job?.status === 'succeeded')
-            this.item(projectId, runId, e.code, c, 'applied', { jobId: r.jobId });
-          else {
-            await this.fail(
-              projectId,
-              runId,
-              e,
-              c,
-              'JOB_FAILED',
-              `the job ${r.jobId} ended ${job?.status ?? 'unknown'}`,
-            );
-            return { kind: 'done', attempted };
-          }
+          // R4 A1-01: judged as every Apply's job is (a job waiting for budget waited for, one not finished stopped).
+          const v = await this.jobVerdict(
+            projectId,
+            runId,
+            e,
+            c,
+            await this.settle(projectId, r.jobId, this.d.settleMs ?? 600_000),
+          );
+          if (v.verdict === null) this.item(projectId, runId, e.code, c, 'applied', { jobId: r.jobId });
+          else if (v.verdict === 'stopCode') return { kind: 'done', attempted };
+          else if (v.verdict !== 'skip') return { kind: 'stopRun', why: v.verdict.why, attempted };
         } else
           this.item(projectId, runId, e.code, c, 'skipped', {
             reasonCode: 'NOTHING_TO_DO',
@@ -1722,11 +1724,45 @@ export class AutomationService {
           });
       } catch (err) {
         if (err instanceof RunBudgetStop) throw err; // v3 F5b.2: a budget stop is the run's, never a page's
+        // R4 A1-01 (ADR 0068 amendment 4): a budget refusal is never a skip (nor counted towards the pause).
+        if (isBudgetError(err)) {
+          this.item(projectId, runId, e.code, c, 'stopped', {
+            reasonCode: 'BUDGET',
+            reason: errMessage(err),
+          });
+          return { kind: 'stopRun', why: 'the P3 budget says wait', attempted };
+        }
         if (this.skipped(projectId, runId, e, c, errCode(err), errMessage(err)))
           return { kind: 'done', attempted };
       }
     }
     return { kind: 'done', attempted, capped };
+  }
+
+  /**
+   * The engine a fix plans and submits through inside a run (ADR 0068 amendments 2 and 4; R4 A1-01): its reads at P3
+   * and paced (a budget refusal slept through under F5b.1's rules, or the run stopped with a budget reason, never a
+   * failure of the page), its submissions at P3. `submit` replaces the submission where the engine captures the plan
+   * to apply or gather it itself.
+   */
+  private fixEngine(
+    projectId: string,
+    submit?: (req: Obj) => Promise<Obj>,
+  ): {
+    internalRead(projectId: string, op: string, params: Obj, o: object): Promise<unknown>;
+    submit(req: Obj): Promise<Obj>;
+  } {
+    return {
+      internalRead: (p, op, params) =>
+        this.paced(projectId, () => this.d.engine.internalRead(p, op, params, { priority: 'P3' })),
+      submit:
+        submit ??
+        ((req) =>
+          this.d.engine.submit({
+            ...req,
+            priority: 'P3',
+          } as unknown as SubmitRequest) as unknown as Promise<Obj>),
+    };
   }
 
   /**
@@ -1835,33 +1871,18 @@ export class AutomationService {
               : {}),
           });
         else if (r.status === 'job_submitted') {
-          let job = await this.settle(projectId, r.jobId, this.d.settleMs ?? 600_000);
-          if (job.status === 'waiting_budget') {
-            const w = await this.awaitJob(projectId, runId, job);
-            job = w.job;
-            if (w.why) {
-              this.item(projectId, runId, e.code, c, 'stopped', {
-                reasonCode: 'BUDGET',
-                reason: w.why,
-                jobId: r.jobId,
-              });
-              return { kind: 'stopRun', why: w.why, attempted };
-            }
-          }
-          if (job.status === 'succeeded')
-            this.item(projectId, runId, e.code, c, 'applied', { jobId: r.jobId });
-          else {
-            await this.fail(
-              projectId,
-              runId,
-              e,
-              c,
-              'JOB_FAILED',
-              `the job ${r.jobId} ended ${job.status}`,
-              r.jobId,
-            );
-            return { kind: 'done', attempted };
-          }
+          // R4 A1-01: judged as every Apply's job is (a job waiting for budget waited for, one not finished stopped, a
+          // stale in-lock check a FIX_STALE skip).
+          const v = await this.jobVerdict(
+            projectId,
+            runId,
+            e,
+            c,
+            await this.settle(projectId, r.jobId, this.d.settleMs ?? 600_000),
+          );
+          if (v.verdict === null) this.item(projectId, runId, e.code, c, 'applied', { jobId: r.jobId });
+          else if (v.verdict === 'stopCode') return { kind: 'done', attempted };
+          else if (v.verdict !== 'skip') return { kind: 'stopRun', why: v.verdict.why, attempted };
         } else if (this.skipped(projectId, runId, e, c, 'NOTHING_TO_DO', r.message))
           return { kind: 'done', attempted };
       } catch (err) {
@@ -2010,11 +2031,7 @@ export class AutomationService {
     try {
       const r = await this.d.audits.proposeFix('automation', projectId, f.id, {
         origin: this.origin(e),
-        engine: {
-          internalRead: (p, op, params) =>
-            this.paced(projectId, () => this.d.engine.internalRead(p, op, params, { priority: 'P3' })),
-          submit: cap.submit,
-        },
+        engine: this.fixEngine(projectId, cap.submit),
       });
       if (r.status !== 'proposal_captured')
         return { ok: false, code: 'NOTHING_TO_DO', reason: 'message' in r ? r.message : 'not planned' };
@@ -2284,95 +2301,9 @@ export class AutomationService {
     expect: Expectation,
     pre: Obj,
   ): Promise<'ok' | 'skip' | 'stopCode' | { why: string }> {
-    let job = submitted;
-    let budgetWhy: string | null = null;
-    if (job.status === 'waiting_budget') {
-      // v3 F5b.1: waited for (up to AUTOMATION_BUDGET_MAX_WAIT_SECONDS), not a reason to stop the run.
-      const w = await this.awaitJob(projectId, runId, job);
-      job = w.job;
-      budgetWhy = w.why;
-    }
-    if (!TERMINAL_JOB_STATUSES.has(job.status)) {
-      this.item(projectId, runId, e.code, c, 'stopped', {
-        reasonCode: job.status === 'waiting_budget' ? 'BUDGET' : 'NOT_FINISHED',
-        reason: `the job is ${job.status}; it finishes by itself and is judged on the Review page`,
-        jobId: job.id,
-      });
-      return {
-        why:
-          budgetWhy ??
-          (job.status === 'waiting_budget' ? 'the P3 budget says wait' : `a job is ${job.status}`),
-      };
-    }
-    const unknown = this.d.engine.queries
-      .journalLookup(projectId, { jobId: job.id, limit: 100 })
-      .some((j) => (j as { outcome?: string }).outcome === 'unknown');
-    if (unknown) {
-      await this.fail(
-        projectId,
-        runId,
-        e,
-        c,
-        'UNKNOWN_OUTCOME',
-        'a write’s outcome is unknown (it is being reconciled)',
-        job.id,
-      );
-      return 'stopCode';
-    }
-    if (job.status === 'cancelled') {
-      this.item(projectId, runId, e.code, c, 'stopped', {
-        reasonCode: 'CANCELLED',
-        reason: 'the job was cancelled',
-        jobId: job.id,
-      });
-      return { why: 'a job was cancelled' };
-    }
-    if (job.status === 'failed') {
-      const err = job.lastError;
-      const step = (this.d.engine.stepRecords(projectId, job.id) ?? []).find((s) => s.stepNo === err?.stepNo);
-      const verifyStep =
-        step?.opId === VERIFY_STEP || step?.opId === 'retag.verify' || err?.code === 'VERIFY_MISMATCH';
-      if (verifyStep) {
-        await this.fail(
-          projectId,
-          runId,
-          e,
-          c,
-          'VERIFICATION_FAILED',
-          `the job’s read-back differs from the plan: ${err?.message ?? ''}`,
-          job.id,
-        );
-        return 'stopCode';
-      }
-      if (err?.code === 'UNCERTAIN_OUTCOME') {
-        await this.fail(projectId, runId, e, c, 'UNKNOWN_OUTCOME', err.message, job.id);
-        return 'stopCode';
-      }
-      if (err?.code === 'VERSION_CONFLICT') {
-        if (
-          this.skipped(
-            projectId,
-            runId,
-            e,
-            c,
-            'FIX_STALE',
-            `changed between the fresh read and the write: ${err.message}`,
-          )
-        )
-          return 'stopCode';
-        return 'skip';
-      }
-      await this.fail(
-        projectId,
-        runId,
-        e,
-        c,
-        'UNEXPECTED_ERROR',
-        `${err?.code ?? 'error'}: ${err?.message ?? 'the job failed'}`,
-        job.id,
-      );
-      return 'stopCode';
-    }
+    const v = await this.jobVerdict(projectId, runId, e, c, submitted);
+    if (v.verdict !== null) return v.verdict;
+    const job = v.job;
     // Succeeded: the automation's own read-back, against the read before it.
     let diff: string[];
     try {
@@ -2406,6 +2337,116 @@ export class AutomationService {
     });
     this.store.clearSkips(projectId, e.code);
     return 'ok';
+  }
+
+  /**
+   * What every Apply path decides of a submitted job before any read-back (F5b.1 and F5b.2: ADR 0068 amendments 2 and
+   * 4; R4 A1-01: the proposal path and the chronology's too): a job in `waiting_budget` is waited for, up to
+   * AUTOMATION_BUDGET_MAX_WAIT_SECONDS; one that has not finished when the run judges it (still running, queued by a
+   * restart, paused) is recorded as stopped and ends the run, never a failure (it finishes by itself and is judged on
+   * the Review page); a write whose outcome is unknown, a failed verification or any other failure switches the code
+   * off; a stale in-lock check (VERSION_CONFLICT) is a FIX_STALE skip; a cancelled job ends the run. `verdict` is null
+   * when the job succeeded (the caller reads it back, or records it applied).
+   */
+  private async jobVerdict(
+    projectId: string,
+    runId: string,
+    e: CodeEntry,
+    c: Candidate,
+    submitted: JobView,
+  ): Promise<
+    | { readonly job: JobView; readonly verdict: null }
+    | { readonly verdict: 'skip' | 'stopCode' | { why: string } }
+  > {
+    let job = submitted;
+    let budgetWhy: string | null = null;
+    if (job.status === 'waiting_budget') {
+      // v3 F5b.1: waited for (up to AUTOMATION_BUDGET_MAX_WAIT_SECONDS), not a reason to stop the run.
+      const w = await this.awaitJob(projectId, runId, job);
+      job = w.job;
+      budgetWhy = w.why;
+    }
+    if (!TERMINAL_JOB_STATUSES.has(job.status)) {
+      this.item(projectId, runId, e.code, c, 'stopped', {
+        reasonCode: job.status === 'waiting_budget' ? 'BUDGET' : 'NOT_FINISHED',
+        reason: `the job is ${job.status}; it finishes by itself and is judged on the Review page`,
+        jobId: job.id,
+      });
+      return {
+        verdict: {
+          why:
+            budgetWhy ??
+            (job.status === 'waiting_budget' ? 'the P3 budget says wait' : `a job is ${job.status}`),
+        },
+      };
+    }
+    const unknown = this.d.engine.queries
+      .journalLookup(projectId, { jobId: job.id, limit: 100 })
+      .some((j) => (j as { outcome?: string }).outcome === 'unknown');
+    if (unknown) {
+      await this.fail(
+        projectId,
+        runId,
+        e,
+        c,
+        'UNKNOWN_OUTCOME',
+        'a write’s outcome is unknown (it is being reconciled)',
+        job.id,
+      );
+      return { verdict: 'stopCode' };
+    }
+    if (job.status === 'cancelled') {
+      this.item(projectId, runId, e.code, c, 'stopped', {
+        reasonCode: 'CANCELLED',
+        reason: 'the job was cancelled',
+        jobId: job.id,
+      });
+      return { verdict: { why: 'a job was cancelled' } };
+    }
+    if (job.status === 'failed') {
+      const err = job.lastError;
+      const step = (this.d.engine.stepRecords(projectId, job.id) ?? []).find((s) => s.stepNo === err?.stepNo);
+      const verifyStep =
+        step?.opId === VERIFY_STEP || step?.opId === 'retag.verify' || err?.code === 'VERIFY_MISMATCH';
+      if (verifyStep) {
+        await this.fail(
+          projectId,
+          runId,
+          e,
+          c,
+          'VERIFICATION_FAILED',
+          `the job’s read-back differs from the plan: ${err?.message ?? ''}`,
+          job.id,
+        );
+        return { verdict: 'stopCode' };
+      }
+      if (err?.code === 'UNCERTAIN_OUTCOME') {
+        await this.fail(projectId, runId, e, c, 'UNKNOWN_OUTCOME', err.message, job.id);
+        return { verdict: 'stopCode' };
+      }
+      if (err?.code === 'VERSION_CONFLICT') {
+        const paused = this.skipped(
+          projectId,
+          runId,
+          e,
+          c,
+          'FIX_STALE',
+          `changed between the fresh read and the write: ${err.message}`,
+        );
+        return { verdict: paused ? 'stopCode' : 'skip' };
+      }
+      await this.fail(
+        projectId,
+        runId,
+        e,
+        c,
+        'UNEXPECTED_ERROR',
+        `${err?.code ?? 'error'}: ${err?.message ?? 'the job failed'}`,
+        job.id,
+      );
+      return { verdict: 'stopCode' };
+    }
+    return { job, verdict: null };
   }
 
   private async fail(
