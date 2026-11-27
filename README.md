@@ -27,3 +27,12 @@ library, and where a character's images go): [`docs/assets.md`](docs/assets.md).
 data, and the Arkona character tool): [`docs/packs.md`](docs/packs.md).
 
 Never commit secrets. Copy `.env.example` for local values; `.env` is git-ignored.
+
+### Parallel sessions
+
+Several sessions often build at once, each on its own branch. Numbers that must be unique are taken **when you merge,
+not when you start**: a PLAN amendment, an ADR, an ADR's amendment, a migration (`src/db/migrations`) and a pack seed's
+date. Twice two sessions picked the same PLAN or ADR amendment number because each counted from the `main` it started
+from. Before you merge, merge `main` in again and take the next free number then. Renumber your own additions (and
+every reference to them) if another branch merged first. A seed is named by the rule in
+[`docs/packs.md`](docs/packs.md) ("Naming a new seed").
