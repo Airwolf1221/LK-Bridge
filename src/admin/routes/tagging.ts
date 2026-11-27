@@ -9,12 +9,12 @@
  * - `GET /tagging/holds`: the latest run's holds, each with the agents' suggestions and the owner's classification;
  * - `POST /tagging/classify` (audited `retag.classify`): the owner's classification of a page from the
  *   closed list, used by every later audit; `POST /tagging/unclassify` (audited) withdraws it;
- * - `POST /tagging/batches`: deterministic corrections of a run proposed as ONE batch (a proposal for the Proposals
- *   page, where the owner approves it with its own confirmation);
+ * - `POST /tagging/batches`: deterministic corrections of a run as ONE batch, run at once as one job (v3 F12, ADR 0081:
+ *   the owner's confirmed action, on the Review page with Revert);
  * - `POST /tagging/reconciliations` (start, with a first audit), `GET /tagging/reconciliations/:id` (stale pages
- *   marked), `POST /tagging/reconciliations/:id/resume` (a fresh audit of what remains, then the next batch proposed).
+ *   marked), `POST /tagging/reconciliations/:id/resume` (a fresh audit of what remains, then the next batch run at once).
  *
- * Nothing here writes to LegendKeeper: an audit is free, and every write is a proposal the owner approves.
+ * An audit is free; a batch is the owner's confirmed action, one job at once, on the Review page with Revert.
  */
 import * as z from 'zod';
 import { SYSTEM_PRINCIPAL, type JobOrigin } from '../../jobs/index.js';
@@ -355,7 +355,8 @@ export const registerTagging: Register = (api, ctx) => {
 
   /**
    * v3 F5a (ADR 0067, H4): "Apply all corrections" of a run: every deterministic correction not in an open batch, in
-   * the usual bounded batches (the pack's batch size, each page an item), each ONE proposal (ADR 0081: no fresh code).
+   * the usual bounded batches (the pack's batch size, each page an item), each ONE job at once, the owner's confirmed
+   * action (ADR 0081: no fresh code).
    */
   api.post('/tagging/apply-all', async (req) => {
     const b = parseInput(

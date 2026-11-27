@@ -113,6 +113,11 @@ describe('“Pick the right value” (D6)', () => {
     expect(v.status).toBe(200);
     expect(v.json.values.map((x: any) => x.value)).toEqual(['Isar 3rd, 4A 300', '4A 305']);
     expect(v.json.values[0].page.id).toBe(K.katsu);
+    // R4 A2-06: the rule says what happens (one job at once, with Revert), not that a proposal waits for approval.
+    expect(v.json.rule).toMatch(
+      /edits every page that disagrees at once, as one job \(on the Review page, with Revert\)/,
+    );
+    expect(v.json.rule).not.toMatch(/propos|until you approve/);
     const before = proposals();
     // A side the dashboard never showed: refused for that (ADR 0081: never for a missing step-up), nothing proposed.
     const refused = await o.post(`/audits/findings/${f.id}/consistency-pick?project=test`, {

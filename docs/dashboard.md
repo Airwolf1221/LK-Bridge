@@ -1247,7 +1247,10 @@ the off-site copy's credentials do (the Google client, the Drive sign-in and dis
 ## Canon (Projects page, v2 C2a)
 
 The **Canon** section of the Projects page lists each project's protected facts as plain sentences ("Status =
-Authoritative: setting it to, or changing it from, this value needs canonical approval"). Since v2 C2c the Status of
+Authoritative: setting it to, or changing it from, this value needs canonical approval"). Canonical approval is asked
+at scope `propose`; since F12 ([ADR 0081](adr/0081-v3-f12-direct-writes-review-safety-net.md)) an agent at scope
+`write` makes these changes directly, only when you asked for them, each on the Review page with Revert (the card says
+so). Since v2 C2c the Status of
 pages agents create follows the page lifecycle (Working by default; the Lifecycle section below) rather than a canon
 setting, so the old "Status of pages agents create" field is gone. Each rule has **Switch off** / **Switch on** (v2
 C2c): a rule switched off stays in the list, marked off, and applies nowhere until switched on again; the two rules

@@ -212,9 +212,11 @@ export function AutomationPage() {
       <details className="card mt">
         <summary>Never automatic ({d.never.length})</summary>
         <p className="muted small-text">
-          Canon and lifecycle changes, holds, exceptions, judgements, “Pick the right value”, deletions,
-          splits, renames of a subject, moves into or out of Narratives, images and anything touching
-          unsupported blocks are never automated: the flag cannot be set on them.
+          A code whose fix is itself a canon or lifecycle change, a hold, an exception, a judgement, “Pick the
+          right value”, a deletion, a split, a rename of a subject, a move into or out of Narratives, an image
+          or anything touching unsupported blocks is never automated: the flag cannot be set on it. A code you
+          set to Apply makes its fixes directly, any canon or lifecycle part included, each on the Review page
+          with Revert; at Propose each is a proposal.
         </p>
         <ul className="plain">
           {d.never.map((n) => (

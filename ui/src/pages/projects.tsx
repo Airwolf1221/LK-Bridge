@@ -867,8 +867,9 @@ const ruleText = (r: CanonRule) =>
             : `${r.key}: changing an existing value needs canonical approval (setting it where empty is allowed)`;
 
 /**
- * v2 C2a (ADR 0032): each project's protected canonical facts. A change that touches one becomes a proposal only the
- * owner's "Approve and accept as canon" can run, whatever the agent's scope. Every change here is audited.
+ * v2 C2a (ADR 0032): each project's protected canonical facts. v3 F12 (ADR 0081): an agent at scope `write` changes
+ * them directly (on the Review page, with Revert); at scope `propose` a change that touches one becomes a proposal only
+ * the owner's "Approve and accept as canon" can run. Every change here is audited.
  */
 function CanonCard({ data }: { data: ProjectsResponse }) {
   const projects = data.projects.filter((p) => p.status !== 'archived' && p.id !== null);
@@ -877,8 +878,9 @@ function CanonCard({ data }: { data: ProjectsResponse }) {
     <section className="card" aria-labelledby="canon-h">
       <h2 id="canon-h">Canon</h2>
       <p className="muted small-text">
-        The facts that are protected canon. An agent can never make, or undo, these changes on its own: they
-        become proposals that only “Approve and accept as canon” can run, whatever the agent’s scope.
+        The facts that are protected canon. An agent at scope write changes them directly, and only when you
+        asked for it in its conversation: each change is on the Review page, with Revert. At scope propose
+        they become proposals that only “Approve and accept as canon” can run.
       </p>
       {projects.map((p) => (
         <CanonEditor key={p.name} project={p} />
@@ -1072,7 +1074,8 @@ function LifecycleCard({ data }: { data: ProjectsResponse }) {
       <p className="muted small-text">
         Pages are Authoritative ([BSRC], in their normal place), Working ([BWRK], under [INDEX] Working) or
         Archived ([BARC], under [INDEX] Archived). Only archive_page, unarchive_page, move_to_working and
-        promote_page change a page’s state, each with your canonical approval. The changes are listed on the
+        promote_page change a page’s state: directly for an agent at scope write (on the Review page, with
+        Revert), a proposal for your canonical approval at scope propose. The changes are listed on the
         Archive and lifecycle page.
       </p>
       {projects.map((p) => (

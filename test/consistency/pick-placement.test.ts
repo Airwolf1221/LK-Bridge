@@ -278,6 +278,7 @@ describe('the pick places each edit where the check read the value (CR-2026-11-R
     const r = await pick(f, { side: side.key, shown: '4A 99' });
     expect(r.status, JSON.stringify(r.json)).toBe(409);
     expect(r.json.error.code).toBe('SIDE_CHANGED');
+    expect(r.json.error.message).toMatch(/Nothing was written/); // R4 A2-06: never "proposed"
     expect(proposals()).toBe(before);
     // The value shown, sent with the side: proposed.
     const ok = await pick(f, { side: side.key, shown: side.value });

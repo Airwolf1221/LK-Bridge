@@ -37,6 +37,8 @@ const FALSE_AT_WRITE: readonly RegExp[] = [
   /the restore is a proposal only the owner can accept as canon/,
   /or when it touches protected canon, it becomes a proposal/,
   /a job the owner approved \(a proposal, a rename\)/,
+  // R4 A2-06: the consistency pick runs at once, as one job the owner confirms.
+  /“Pick the right value”\), which becomes (ONE|one) proposal/,
 ];
 
 describe('the wording of canon and lifecycle at scope write (R4 A2-03)', () => {

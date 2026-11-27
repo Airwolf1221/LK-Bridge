@@ -850,7 +850,7 @@ function BatchesTab({ batches }: { batches: Batch[] }) {
     <section className="card table-wrap" aria-labelledby="tagging-batches-h">
       <h2 id="tagging-batches-h">Batches ({batches.length})</h2>
       {batches.length === 0 ? (
-        <Empty>No batch proposed yet.</Empty>
+        <Empty>No batch yet.</Empty>
       ) : (
         <table>
           <thead>
@@ -997,7 +997,7 @@ function ReconciliationTab({ overview, onChanged }: { overview: Overview; onChan
             ))}
           </dl>
           <Button variant="primary" busy={busy} disabled={view.data.counts.remaining === 0} onClick={resume}>
-            Resume: audit what remains, propose the next batch
+            Resume: audit what remains, apply the next batch
           </Button>
           <div className="table-wrap">
             <table>
