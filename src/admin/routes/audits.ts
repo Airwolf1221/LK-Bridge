@@ -37,6 +37,8 @@ const STATUS: Readonly<Record<string, number>> = {
   NO_SNAPSHOT: 409,
   CHECK_FAILED: 500,
   NOT_ALLOWABLE: 409,
+  NOT_KEEPABLE: 409, // R4 B8
+  NOT_OWNER: 403,
 };
 
 const idParam = z.object({ id: z.coerce.number().int().min(1) });
@@ -184,6 +186,26 @@ export const registerAudits: Register = (api, ctx) => {
     );
     const p = projectFor(ctx, req, b.project);
     return { finding: await wrap(() => audits().acknowledge('owner', p.id, id, b.reason)) };
+  });
+
+  /**
+   * R4 B8: "Keeps its own identity" on an `owner_identity_copy_drift` page (audited `audits.keep_identity`): silent until
+   * the page's identity rows or its identity page's change. Beside F6c's "Keep it here" on the Audits page.
+   */
+  api.post('/audits/findings/:id/keep-identity', async (req) => {
+    const { id } = parseInput(idParam, req.params);
+    const b = parseInput(
+      z
+        .object({
+          confirm: z.literal(true),
+          project: projectParam,
+          reason: z.string().trim().min(1).max(1000),
+        })
+        .strict(),
+      req.body,
+    );
+    const p = projectFor(ctx, req, b.project);
+    return wrap(() => audits().keepIdentity('owner', p.id, id, b.reason));
   });
 
   api.post('/audits/findings/:id/unacknowledge', async (req) => {

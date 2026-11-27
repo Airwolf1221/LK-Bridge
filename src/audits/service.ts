@@ -6,6 +6,7 @@
  * from the maintenance job. Findings are never fixed here: "Propose a fix" and "Re-check now" (src/audits/fixes.ts) are
  * the only two things that read LegendKeeper live, each on the owner's request.
  */
+import { IdentityRulings, type IdentityRuling } from './identity-rulings.js';
 import { indexTaxonomyCheck } from './checks/index-taxonomy.js';
 import { compareSiblingsNav } from '../registry/ordering.js';
 import type { IndexTaxonomyAuditInput } from '../packs/indextax/service.js';
@@ -256,8 +257,11 @@ export class Audits {
   private readonly running = new Set<string>();
   private readonly background = new Set<Promise<void>>();
 
+  /** R4 B8: the owner's "Keeps its own identity" rulings (owner_identity_copy_drift). */
+  readonly identityRulings: IdentityRulings;
   constructor(readonly d: AuditDeps) {
     this.store = new AuditStore(d.db, d.now);
+    this.identityRulings = new IdentityRulings(d.db, d.now);
   }
 
   /** v3 F7.1 (ADR 0072): the `core_upgrade` fix's planner, set by the runtime once the tool layer exists. */
@@ -368,6 +372,46 @@ export class Audits {
       allowed: allowed.length,
     });
     return { finding: this.store.get(projectId, findingId), name, allowed };
+  }
+
+  /**
+   * R4 B8: "Keeps its own identity" on an `owner_identity_copy_drift` finding: the page differs from its identity page on
+   * purpose (Mehrana al-Khalid's two incarnations). The finding goes now, and the check is silent for the page while both
+   * pages' copyable identity rows are as the finding saw them (its `state`); once either changes, it reports the page
+   * again. Owner only; a reason is required. Audited `audits.keep_identity`. Changes nothing in LegendKeeper.
+   */
+  keepIdentity(
+    actor: string,
+    projectId: string,
+    findingId: number,
+    reason: string,
+  ): { readonly finding: Finding | null; readonly ruling: IdentityRuling } {
+    if (actor !== 'owner')
+      throw new AuditError('NOT_OWNER', 'Only the owner rules that a page keeps its own identity.');
+    const why = reason.trim();
+    if (why === '') throw new AuditError('REASON_REQUIRED', '“Keeps its own identity” needs a reason.');
+    const f = this.store.get(projectId, findingId);
+    if (!f) throw new AuditError('NOT_FOUND', `No finding ${findingId}.`);
+    const ev = f.evidence as { state?: unknown; identity?: { id?: unknown } };
+    if (f.code !== 'owner_identity_copy_drift' || !f.pageId || typeof ev.state !== 'string')
+      throw new AuditError(
+        'NOT_KEEPABLE',
+        'Only a page whose identity copies differ from its identity page (owner_identity_copy_drift, from an audit since R4) can keep its own identity; acknowledge any other finding instead.',
+      );
+    const ruling = this.identityRulings.keep(projectId, actor, {
+      pageId: f.pageId,
+      pageName: f.pageName ?? f.pageId,
+      identityId: typeof ev.identity?.id === 'string' ? ev.identity.id : '',
+      stateHash: ev.state,
+      reason: why,
+    });
+    this.store.markGone(projectId, findingId, `keep-identity:${this.d.now()}`);
+    this.d.audit(actor, 'audits.keep_identity', projectId, null, {
+      finding: findingId,
+      page: { id: f.pageId, name: f.pageName },
+      reason: why.slice(0, 200),
+    });
+    return { finding: this.store.get(projectId, findingId), ruling };
   }
 
   // ============================================================================================ reading
@@ -1149,6 +1193,7 @@ export class Audits {
       ...(this.d.indexTaxonomy ? { indexTaxonomy: this.indexTaxonomyInput(projectId) } : {}),
       ...(nationTaxonomy ? { nationTaxonomy } : {}),
       ...(templatedNames ? { templatedNames } : {}),
+      identityRulings: this.identityRulings.hashes(projectId),
     });
   }
 

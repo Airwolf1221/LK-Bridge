@@ -102,7 +102,10 @@ sidebar has (its template's rows), each reported with both values. Never Tempora
 (not copies). The motivating case: Iuno - Character Art, made by the bridge before F7d with every copy empty. "Apply
 fix" is ONE governed `set_facts` per page copying the identity page's values, both pages read live first (`FIX_STALE`
 when either changed since the audit). In the automation the code defaults to **Propose**; the owner may switch it to
-Apply, which submits the same job with every guard judging it (ADR 0077).
+Apply, which submits the same job with every guard judging it (ADR 0077). A page that differs on purpose (a second
+incarnation that carries its own name, say) gets **Keeps its own identity…** on the Audits page, beside "Apply fix":
+with a reason, it silences the finding until either page's identity rows change (R4 B8; migration `5100`, the ruling
+keeps a hash of both pages' rows; audited `audits.keep_identity`).
 
 ## A Character Core still called compact (`core_compact_wording`, category Taxonomy; v3 F7.1)
 

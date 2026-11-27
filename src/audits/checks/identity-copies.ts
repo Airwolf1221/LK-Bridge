@@ -13,8 +13,13 @@
  *
  * This repairs pages made before F7d (Iuno - Character Art, whose copies the bridge left empty) and keeps copies in step
  * after a rename or an identity change.
+ *
+ * R4 B8: a page may differ from its identity page on purpose (Mehrana al-Khalid's two incarnations). The owner's
+ * "Keeps its own identity" ruling silences the finding for that page while both pages' copyable identity rows are as
+ * they were when the ruling was made (the finding's `state`, `identityStateHash`); a change to either lapses it.
  */
 import { key as nkey, subjectOf } from '../../registry/names.js';
+import { identityStateHash } from '../identity-rulings.js';
 import { contentPages, fact, factAmbiguous, type AuditContext } from '../context.js';
 import type { AuditPage } from '../model.js';
 import type { FindingDraft } from '../types.js';
@@ -77,10 +82,21 @@ export function identityCopyDrift(ctx: AuditContext): FindingDraft[] {
       if (c.kind === 'index') queue.push(...(children.get(c.id) ?? []));
       else if (isPage(c) && c.id !== id.id) set.push(c);
     }
+    const theirsState = IDENTITY_COPY_FIELDS.map((k) => [k, theirs.get(k) ?? null] as const);
     for (const p of set) {
       const prt = fact(ctx, p, rtRow);
       if (prt !== null && relationshipTypes.has(nkey(prt))) continue;
       if (/ & /.test(p.displayName)) continue;
+      // R4 B8: the state a "Keeps its own identity" ruling is tied to: both pages' copyable identity rows.
+      const state = identityStateHash(
+        id.id,
+        theirsState,
+        IDENTITY_COPY_FIELDS.map((k) => {
+          const f = p.facts.get(nkey(k));
+          return [k, f && f.count <= 1 ? f.text.trim() : null] as const;
+        }),
+      );
+      if (ctx.identityRulings?.get(p.id) === state) continue;
       const fields: { key: string; page: string; identity: string }[] = [];
       const facts: Record<string, string> = {};
       const expectedCurrent: Record<string, string> = {};
@@ -99,10 +115,11 @@ export function identityCopyDrift(ctx: AuditContext): FindingDraft[] {
         code: 'owner_identity_copy_drift',
         key: `${id.id}:${p.id}`,
         pageId: p.id,
-        message: `${p.rawName} copies ${subject}'s identity from ${id.rawName}, but ${fields.length} field${fields.length === 1 ? '' : 's'} ${fields.length === 1 ? 'is' : 'are'} ${empty === fields.length ? 'empty' : empty > 0 ? 'empty or different' : 'different'}: ${fields.map((f) => `${f.key} “${f.page}” (the identity page: “${f.identity}”)`).join('; ')}. The fix copies the identity page's values (one set_facts, both pages read live first).`,
+        message: `${p.rawName} copies ${subject}'s identity from ${id.rawName}, but ${fields.length} field${fields.length === 1 ? '' : 's'} ${fields.length === 1 ? 'is' : 'are'} ${empty === fields.length ? 'empty' : empty > 0 ? 'empty or different' : 'different'}: ${fields.map((f) => `${f.key} “${f.page}” (the identity page: “${f.identity}”)`).join('; ')}. The fix copies the identity page's values (one set_facts, both pages read live first). If the page differs on purpose, “Keeps its own identity” silences this until either page's identity rows change.`,
         evidence: {
           identity: { id: id.id, name: id.rawName },
           fields,
+          state,
         },
         fix: {
           kind: 'identity_copy',

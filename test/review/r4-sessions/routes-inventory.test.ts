@@ -317,6 +317,8 @@ const ROUTES: Record<string, Route> = {
     kind: 'was-asked',
     body: { reason: 'here', confirm: true },
   },
+  // R4 B8: "Keeps its own identity" (never asked: after ADR 0081).
+  'POST /api/admin/audits/findings/:id/keep-identity': { kind: 'no' },
   // v3 F6d (ADR 0082): "Keep this name" and its undo (never asked: after ADR 0081).
   'POST /api/admin/templated-names/keep': { kind: 'no' },
   'POST /api/admin/templated-names/undo': { kind: 'no' },

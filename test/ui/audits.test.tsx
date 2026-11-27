@@ -412,6 +412,52 @@ describe('the Audits page', () => {
     await waitFor(() => expect(api.find('POST', '/audits/findings/9/unacknowledge')).toHaveLength(1));
   });
 
+  it('R4 B8: “Keeps its own identity…” on an identity copy finding, with a reason, beside “Keep it here”', async () => {
+    const copy = finding({
+      id: 11,
+      code: 'owner_identity_copy_drift',
+      category: 'taxonomy',
+      pageId: 'mehrart1',
+      pageName: '[BSRC] Mehrana al-Khalid II - Character Art',
+      message: 'A page copies its identity, but a field differs.',
+      evidence: {
+        identity: { id: 'mehrcore', name: '[BSRC] Mehrana al-Khalid - Character Core' },
+        fields: [],
+        state: 'abc',
+      },
+      fix: { kind: 'identity_copy', args: {}, summary: 'Copy the identity.' },
+    });
+    const api = installApi(
+      routes({
+        'POST /audits/findings/11/keep-identity': { finding: { ...copy, state: 'gone' }, ruling: {} },
+        'GET /audits/findings': findings([copy, noFix]),
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp('/ui/audits');
+    const table = await screen.findByRole('table', { name: 'Findings' });
+    // Only the identity copy finding offers it.
+    expect(
+      within(table.querySelector('[data-finding="3"]') as HTMLElement).queryByRole('button', {
+        name: 'Keeps its own identity…',
+      }),
+    ).toBeNull();
+    await user.click(
+      within(table.querySelector('[data-finding="11"]') as HTMLElement).getByRole('button', {
+        name: 'Keeps its own identity…',
+      }),
+    );
+    expect(screen.getByRole('button', { name: 'Keeps its own identity' })).toBeDisabled();
+    await user.type(screen.getByLabelText('Reason'), 'Her second incarnation carries its own name.');
+    await user.click(screen.getByRole('button', { name: 'Keeps its own identity' }));
+    await waitFor(() => expect(api.find('POST', '/audits/findings/11/keep-identity')).toHaveLength(1));
+    expect(api.find('POST', '/audits/findings/11/keep-identity')[0]!.body).toEqual({
+      confirm: true,
+      project: 'baisheng',
+      reason: 'Her second incarnation carries its own name.',
+    });
+  });
+
   it('a lapsed acknowledgement is shown as such', async () => {
     installApi(routes({ 'GET /audits/findings': findings([finding({ acknowledgementLapsed: true })]) }));
     renderApp('/ui/audits');
