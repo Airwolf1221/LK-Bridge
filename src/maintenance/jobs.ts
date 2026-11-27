@@ -6,7 +6,7 @@
 import type { JobEngine } from '../jobs/index.js';
 import type { LkClient } from '../lk/index.js';
 import type { ProjectsRuntime } from '../projects/registry.js';
-import type { Db } from '../db/open.js';
+import { optimizeDatabase, type Db } from '../db/open.js';
 import type { ConnectionManager } from '../policy/connections.js';
 import type { ProposalService } from '../policy/proposals.js';
 import { assetJobs, type AssetMaintenance } from './asset-jobs.js';
@@ -381,7 +381,8 @@ export function builtinJobs(d: BuiltinJobDeps): MaintenanceJobDef[] {
       record: 'always',
       scope: 'bridge',
       run: () => {
-        d.db.pragma('optimize');
+        const opt = optimizeDatabase(d.db);
+        if (!opt.ok) throw new Error(`PRAGMA optimize failed: ${opt.error ?? 'unknown error'}`);
         const rows = d.db.pragma('wal_checkpoint(PASSIVE)') as {
           busy: number;
           log: number;

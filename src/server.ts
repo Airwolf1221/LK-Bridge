@@ -39,7 +39,7 @@ import {
 import { InstanceLockError } from './projects/index.js';
 import { RESTART_EXIT_CODE } from './admin/restart.js';
 import { loadEffectiveConfiguration } from './config/effective.js';
-import { type Db, openDatabase } from './db/open.js';
+import { type Db, openDatabase, optimizeDatabase, type OptimizeResult } from './db/open.js';
 import {
   type BridgeInfo,
   type McpResourceProvider,
@@ -511,6 +511,8 @@ const SHUTDOWN_WATCHDOG_MS = 25_000;
 export interface BridgeStopReport extends RestartStopReport {
   /** True when HTTP had to cut connections still open after its own limit. */
   readonly connectionsCut: boolean;
+  /** R4 B13: SQLite's `PRAGMA optimize`, run just before the database closes. */
+  readonly optimised: OptimizeResult;
 }
 
 /**
@@ -536,11 +538,14 @@ export async function stopBridgeForRestart(
   ]);
   clearTimeout(timer);
   if (!closed) b.app.server.closeAllConnections();
+  // R4 B13: SQLite's advice for a connection about to close: refresh the statistics the query planner uses.
+  const optimised = optimizeDatabase(b.db);
   b.db.close();
   return {
     ...report,
     ms: Date.now() - started,
     connectionsCut: !closed,
+    optimised,
     overran: closed ? report.overran : [...report.overran, 'HTTP'],
   };
 }

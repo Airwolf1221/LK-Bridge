@@ -18,7 +18,7 @@ import { randomBytes } from 'node:crypto';
 import { readdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { Db } from '../db/open.js';
+import { optimizeDatabase, type Db } from '../db/open.js';
 import { downloadAsset } from '../images/download.js';
 import {
   BudgetExhaustedError,
@@ -866,6 +866,13 @@ export class SnapshotService {
       });
       await this.writeSnapshot(manifest);
       this.index.finishRun(run.id, 'succeeded', { snapshotId: manifest.id });
+      if (run.kind === 'full') {
+        // R4 B13: a full snapshot is the night's biggest batch of writes (its pieces, the page index): SQLite's statistics
+        // are refreshed after it, so the planner keeps choosing the right indexes as the tables grow.
+        const opt = optimizeDatabase(this.o.db);
+        if (opt.ok) this.o.log?.info?.({ ms: opt.ms }, 'SQLite statistics refreshed after the full snapshot');
+        else this.o.log?.warn({ error: opt.error }, 'PRAGMA optimize after the full snapshot failed');
+      }
       if (run.kind === 'full' && this.o.afterFull) {
         this.afterFullRunning.add(projectId);
         try {
