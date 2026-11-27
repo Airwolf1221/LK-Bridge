@@ -249,8 +249,16 @@ describe('arkona_promote_from_chapter (E7)', () => {
       ],
     });
     expect(b.cite).toBe('introduced in Chapter 2 of “Moon Harbour” (Chapter 2 - The Tower)');
-    const page = b.proposals[0];
+    const page = b.results[0];
     expect(page.status, JSON.stringify(page)).toBe('proposal_captured');
+    // R4 A2-02: `proposals` lists the proposals alone (the page's, and the facts and texts' ONE proposal); the rule says
+    // what happened at the caller's scope (propose: nothing applied).
+    expect(b.proposals).toEqual([
+      { candidate: 'Glimmerwood Tower', proposalId: page.proposalId },
+      { candidates: ['Harun’s work', 'The tower’s builder'], proposalId: b.edits.proposalId },
+    ]);
+    expect(b.rule).toMatch(/^Nothing was applied: each change is a proposal/);
+    expect(b.rule).not.toMatch(/directly/);
     const pp = w.stack.runtime.policy.proposals.get(page.proposalId)!;
     expect(pp.summary).toMatch(/introduced in Chapter 2 of “Moon Harbour”/);
     expect(pp.requiresCanonicalApproval).toBe(true);
@@ -298,8 +306,9 @@ describe('arkona_promote_from_chapter (E7)', () => {
         },
       ],
     });
-    const c = b.proposals[0];
+    const c = b.results[0];
     expect(c.status, JSON.stringify(c)).toBe('proposal_captured');
+    expect(b.proposals).toEqual([{ candidate: 'Hoshizora Tsubame', proposalId: c.proposalId }]);
     expect(JSON.stringify(c.warnings)).toMatch(/NAMESAKE/);
     expect(w.stack.runtime.policy.proposals.get(c.proposalId)!.summary).toMatch(
       /namesake: Tsubame Hoshizora[\s\S]*introduced in Chapter 2/,
@@ -317,12 +326,31 @@ describe('arkona_promote_from_chapter (E7)', () => {
         },
       ],
     });
-    const page = b.proposals[0];
+    const page = b.results[0];
     expect(page.status, JSON.stringify(page)).toBe('written');
     expect(
       w.stack.runtime.review.list(PROJECT, { state: 'all', limit: 500 }).some((i) => i.jobId === page.jobId),
     ).toBe(true);
+    // R4 A2-02: nothing was proposed, and the answer says the change was made directly, on the Review page.
+    expect(b).not.toHaveProperty('proposals');
+    expect(b.rule).toMatch(/^Written directly at your connection’s scope \(write\)/);
+    expect(b.rule).toMatch(/Review page, with Revert/);
+    expect(b.rule).not.toMatch(/Nothing was applied|is a proposal/);
     expect(JSON.stringify(b)).not.toMatch(/Dependencies|Related Sources/);
+  });
+
+  it('at write scope (R4 A2-02) facts and texts are ONE direct job, and the rule says so', async () => {
+    const b = await w.tool('arkona_promote_from_chapter', {
+      chapter: 'Chapter 2 - The Tower',
+      candidates: [
+        { candidate: 'Harun’s trade', as: 'fact', target: K.harun, facts: { Scope: 'A harbour mason' } },
+      ],
+    });
+    expect(b.edits.status, JSON.stringify(b.edits)).toBe('written');
+    expect(b.results).toEqual([]);
+    expect(b).not.toHaveProperty('proposals');
+    expect(b.rule).toMatch(/^Written directly/);
+    expect(JSON.stringify(w.sidebars.pages.get(K.harun))).toMatch(/A harbour mason/);
   });
 });
 
