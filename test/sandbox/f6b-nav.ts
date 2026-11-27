@@ -13,9 +13,11 @@
  * (test/sandbox/governance.ts, as F7.1's helper does). Each step reports PASS or FAIL:
  *
  * - **N0** a throwaway index `[INDEX] lk-bridge f6b check <time>` (an index, so its children are ordered), its governance page, the pack approved (temporary database);
- * - **N1** three probe pages (raw client), in this order: `[INDEX] lk-bridge f6b person <time>` (tags CANON, Character),
- *   `[INDEX] lk-bridge f6b race <time>` (tags Species, Navigation), `[BSRC] lk-bridge f6b source <time>`; the tree swept;
- *   only the probe's own pages snapshotted;
+ * - **N1** three probe pages (raw client), in this order: `[INDEX] lk-bridge f6b person <time>` (tags CANON and the
+ *   character index's tag), `[INDEX] lk-bridge f6b race <time>` (tags Species and the navigation tag), `[BSRC] lk-bridge
+ *   f6b source <time>`; the tree swept; only the probe's own pages snapshotted. R4 A4-04: both words are the APPROVED
+ *   rule's once it is published (the owner's, as copied), else the rule's N4 publishes (the seed's: Navigation and
+ *   Character);
  * - **N2** the report (`arkona_index_classify`'s rows under the index), printed row by row;
  * - **N3** the owner's decisions (temporary database): the race `nav`, the person `subject` (character);
  * - **N4** the index tag rule published on the THROWAWAY governance page (the section as the report gives it), the
@@ -24,8 +26,8 @@
  * - **N5** the audit; `index_prefix` and `index_tags` applied as the automation's Apply submits them (a direct job every
  *   guard judges: taking CANON off the person is a canonical proposal, approved as canon as the owner would);
  * - **N6** T11's order: the `out_of_order` fix (the race first), approved;
- * - **N7** read back live: the race is `[NAV]` with exactly Navigation, the person `[INDEX]` with exactly Character, and
- *   the index's children ordered [NAV], then [INDEX], then the source.
+ * - **N7** read back live: the race is `[NAV]` with exactly the approved navigation tag, the person `[INDEX]` with exactly
+ *   the approved character index's tag, and the index's children ordered [NAV], then [INDEX], then the source.
  *
  * Clean-up: the throwaway index deleted with everything under it (its governance page included), even after a failure
  * or a step's timeout, and again from the test file's `afterAll`. Cost: about 15 writes and 40 reads.
@@ -123,6 +125,15 @@ export async function runNavCheck(
       throw new Error(`${what}: job ${jobId} ${job.status} ${JSON.stringify(job.lastError)}`);
     return `proposal ${p.id}${p.requiresCanonicalApproval ? ' (approved as canon)' : ''}, job ${jobId}`;
   };
+  /**
+   * R4 A4-04: the navigation tag and the character index's tag: the APPROVED rule's once it is published (the owner's
+   * words, as copied, or N4's publication), else those of the rule N4 publishes (the seed's, while it is a draft).
+   */
+  const words = (): { readonly nav: string; readonly character: string } => {
+    const approved = rt.packs.approvedRules('arkona')?.indexTaxonomy;
+    const r = approved?.status === 'published' ? approved : rt.packs.get('arkona')!.rules.indexTaxonomy!;
+    return { nav: r.navTag, character: r.subjectTags.character };
+  };
   const findingFor = (code: string, pageId: string) =>
     rt.audits.store
       .list(pid, { code: [code as never], state: 'open', limit: 500 })
@@ -194,15 +205,16 @@ export async function runNavCheck(
               })
             ).id,
           );
-        page.person = await mk(`[INDEX] lk-bridge f6b person ${stamp}`, ['CANON', 'Character']);
-        page.race = await mk(`[INDEX] lk-bridge f6b race ${stamp}`, ['Species', 'Navigation']);
+        const w = words();
+        page.person = await mk(`[INDEX] lk-bridge f6b person ${stamp}`, ['CANON', w.character]);
+        page.race = await mk(`[INDEX] lk-bridge f6b race ${stamp}`, ['Species', w.nav]);
         page.source = await mk(`[BSRC] lk-bridge f6b source ${stamp}`, ['CANON', 'Culture']);
         await rt.tree.sweep(pid, 'manual');
         await rt.tree.whenIdle();
         for (const id of Object.values(page))
           if (!rt.tree.queries.node(pid, id).data) throw new Error(`the tree's sweep did not find ${id}`);
         const snap = await snapshotPagesOnly(sb, [made.index!, ...Object.values(page)], 'f6b-nav');
-        return `person ${page.person}, race ${page.race}, source ${page.source}; ${snap}`;
+        return `person ${page.person} (${w.character}), race ${page.race} (${w.nav}), source ${page.source}; ${snap}`;
       },
     );
     if (!ok1) return items;
@@ -330,16 +342,19 @@ export async function runNavCheck(
 
     await check(
       'N7',
-      'read back live: [NAV] Navigation, [INDEX] Character, ordered NAV, INDEX, source',
+      'read back live: [NAV] with the navigation tag, [INDEX] with the character tag (the approved rule’s), ordered NAV, INDEX, source',
       async () => {
         const get = async (id: string) => await raw.request('getResource', 'GET', `/resources/${id}`);
         const race = await get(page.race);
         const person = await get(page.person);
         const tags = (x: Obj) => ((x.tags ?? []) as string[]).join(', ');
-        if (!String(race.name).startsWith('[NAV] ') || tags(race) !== 'Navigation')
-          throw new Error(`race: ${String(race.name)} [${tags(race)}]`);
-        if (!String(person.name).startsWith('[INDEX] ') || tags(person) !== 'Character')
-          throw new Error(`person: ${String(person.name)} [${tags(person)}]`);
+        const w = words();
+        if (!String(race.name).startsWith('[NAV] ') || tags(race) !== w.nav)
+          throw new Error(`race: ${String(race.name)} [${tags(race)}], expected exactly ${w.nav}`);
+        if (!String(person.name).startsWith('[INDEX] ') || tags(person) !== w.character)
+          throw new Error(
+            `person: ${String(person.name)} [${tags(person)}], expected exactly ${w.character}`,
+          );
         const list = await raw.request('listResources', 'GET', `/resources?parentId=${made.index}&limit=100`);
         // In LegendKeeper's sibling order (by rank; a listing need not be).
         const order = ((list.data ?? []) as Obj[])

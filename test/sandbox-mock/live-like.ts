@@ -51,6 +51,9 @@ export const OLDER_FORM: LiveIndexTags = {
   narrativeGrammar: false,
 };
 
+/** The index tag rule's words as the owner's reviewer wrote them (the seed's: Navigation and Character). */
+export const LIVE_WORDS = { navTag: 'Routing', character: 'Person' } as const;
+
 /** The per-project switches as the owner set them on `test`: some off (each is on unless set off). */
 export const LIVE_SWITCHES: Readonly<Record<string, boolean>> = {
   checkNationSubindexNames: false,

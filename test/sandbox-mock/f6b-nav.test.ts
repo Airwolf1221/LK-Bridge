@@ -8,7 +8,7 @@ import { formatNavReport, runNavCheck } from '../sandbox/f6b-nav.js';
 import { retagWorld, type RetagWorld } from '../packs/retag-world.js';
 import { makeFaithful } from './faithful.js';
 import { expectEveryItemPasses, sandboxOnMock, type OnMock } from './harness.js';
-import { makeLiveLike, OLDER_FORM } from './live-like.js';
+import { LIVE_WORDS, makeLiveLike, OLDER_FORM } from './live-like.js';
 
 vi.setConfig({ testTimeout: 600_000, hookTimeout: 300_000 });
 
@@ -78,6 +78,44 @@ describe('f6b-nav on the mock, the index tag rule published in its older form', 
     );
     expect(items.find((i) => i.id === 'N4')?.detail, report).toBe(
       'already published (copied); read back exactly',
+    );
+    expect(
+      [...w.repo.res.values()].filter((r) => r.deletedAt === null && /lk-bridge f6b/.test(r.name)),
+      report,
+    ).toEqual([]);
+  });
+});
+
+/**
+ * R4 A4-04: the owner's case. The index tag rule is published with the owner's own words (navigation tag Routing, the
+ * character index's Person), so on the copy those are the rule's: N1 tags the probes and N7 reads them back with the
+ * APPROVED rule's words (with the seed's Navigation and Character, N7 failed: the fixes wrote the owner's words).
+ */
+describe('f6b-nav on the mock, the index tag rule published with the owner’s words', () => {
+  let w: RetagWorld;
+  let on: OnMock;
+  beforeAll(async () => {
+    w = makeFaithful(await retagWorld());
+    const live = await makeLiveLike(w, { indexTags: { ...LIVE_WORDS, narrativeGrammar: true } });
+    expect(live.indexTags).toEqual({ status: 'published', navTag: 'Routing', character: 'Person' });
+    on = await sandboxOnMock(w.stack);
+  });
+  afterAll(async () => {
+    await on?.close();
+    await w?.close();
+  });
+
+  it('every item passes; the probes carry, and are fixed to, the owner’s words', async () => {
+    const items = await runNavCheck(on.sb, on.raw, 'test', { bridgeDbPath: on.bridgeDbPath });
+    const report = formatNavReport(items);
+    expectEveryItemPasses(items, report);
+    expect(
+      items.map((i) => `${i.id} ${i.verdict}`),
+      report,
+    ).toEqual(['N0 pass', 'N1 pass', 'N2 pass', 'N3 pass', 'N4 pass', 'N5 pass', 'N6 pass', 'N7 pass']);
+    expect(items.find((i) => i.id === 'N1')?.detail, report).toMatch(/\(Person\), race \w+ \(Routing\)/);
+    expect(items.find((i) => i.id === 'N7')?.detail, report).toMatch(
+      /^LIVE race "\[NAV\] .*" \[Routing\]; person "\[INDEX\] .*" \[Person\]; order NAV, INDEX, source$/,
     );
     expect(
       [...w.repo.res.values()].filter((r) => r.deletedAt === null && /lk-bridge f6b/.test(r.name)),
