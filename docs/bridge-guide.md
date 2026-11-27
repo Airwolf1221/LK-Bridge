@@ -1546,8 +1546,8 @@ not resolve fails), `for_page` (a character's page, including a Working or Archi
 `{name} - Art`, gives its character's folder, the race read from the character's Race / Species fact; if that cannot be
 found the refusal says exactly what to pass: `for_character` with the name and race, or `folder`; any other page needs a
 `folder` too),
-`folder` (an id or a path such as `Characters / Beastkin / Qishen / Mehrana al-Khalid`), plus `subfolders`: a list, or one
-path written like the folder chain (`"Wardrobe / Qipao"`: Qipao inside Wardrobe; an empty part, `.` and `..` are refused).
+`folder` (an id or a path such as `Characters / Beastkin / Qishen / Mehrana al-Khalid`), plus `subfolders` (inside
+`destination` too: `{ "for_character": { … }, "subfolders": "Wardrobe / Qipao" }`): a list, or one path written like the folder chain (`"Wardrobe / Qipao"`: Qipao inside Wardrobe; an empty part, `.` and `..` are refused).
 Existing folders are reused and missing ones created. Check with `dryRun: true` first if unsure: it lists the folders that
 would be created.
 
