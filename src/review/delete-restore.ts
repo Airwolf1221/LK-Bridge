@@ -10,13 +10,25 @@
  * - **An asset**: uploaded again from the bytes kept before its delete, as a new asset in the same folder under the
  *   same name (the image restore's own path), the pages that showed its old URL relinked where they have not changed
  *   since, the rest listed.
+ * - **An asset folder** (R4 A1-20): it has no bytes of its own. It is made again in its old place under its old name,
+ *   with the folders that were inside it (one job, parents first, each found or created by its name), then every image
+ *   that was inside it is uploaded again into its folder from the bytes kept under its own id, as an asset is; an image
+ *   whose bytes were not kept is listed as not back (`notBack`).
  */
 import type { Db } from '../db/open.js';
-import { SYSTEM_PRINCIPAL, type JobEngine, type JobOrigin, type JobView } from '../jobs/index.js';
+import {
+  SYSTEM_PRINCIPAL,
+  type JobEngine,
+  type JobOrigin,
+  type JobView,
+  type StepSpec,
+} from '../jobs/index.js';
 import type { CopiedPage } from '../snapshots/delete-copy.js';
 import type { Restores } from '../snapshots/restores.js';
+import { folderChildren, isFolderAsset } from './entity-undo.js';
 
 type Obj = Record<string, unknown>;
+const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 
 /** The owner's confirmed action, as a Revert is: it runs at once. */
 const ORIGIN: JobOrigin = {
@@ -198,7 +210,8 @@ export async function restoreDocumentOrSay(
 }
 
 export interface ReuploadDeps {
-  readonly engine: Pick<JobEngine, 'wait'>;
+  /** R4 A1-20: `submit` and `stepResults` make a deleted folder again (and give its new id). */
+  readonly engine: Pick<JobEngine, 'wait' | 'submit' | 'stepResults'>;
   /** The newest snapshot of a project (the image restore reads the library from it, else the kept bytes). */
   readonly latestSnapshot: (projectId: string) => string | null;
   readonly restoreImage: (
@@ -222,37 +235,140 @@ export interface ReuploadDeps {
   }>;
 }
 
-/** A deleted asset uploaded again from its kept bytes (a new asset, the same folder and name; pages relinked). */
+/**
+ * A deleted asset uploaded again from its kept bytes (a new asset, the same folder and name; pages relinked). R4 A1-20:
+ * a folder is made again with what was inside it (`remakeFolder`).
+ */
 export async function reuploadAssetFromKept(
   d: ReuploadDeps,
   projectId: string,
   assetId: string,
   before: Obj,
 ): Promise<Obj> {
+  if (isFolderAsset(before)) return remakeFolder(d, projectId, assetId, before);
   const snapshotId = d.latestSnapshot(projectId);
   if (!snapshotId) throw new Error('the project has no snapshot to restore the image through');
-  const r = await d.restoreImage(
-    {
-      projectId,
-      snapshotId,
-      assetId,
-      updateReferences: true,
-      known: {
-        name: typeof before.name === 'string' ? before.name : null,
-        folderId: typeof before.folderId === 'string' ? before.folderId : null,
-        url: typeof before.url === 'string' ? before.url : null,
-      },
-    },
-    ORIGIN,
-  );
+  return uploadAgain(d, projectId, snapshotId, assetId, {
+    name: str(before.name),
+    folderId: str(before.folderId),
+    url: str(before.url),
+  });
+}
+
+/** One image uploaded again from its kept bytes into a folder (the image restore's own path), its pages relinked. */
+async function uploadAgain(
+  d: ReuploadDeps,
+  projectId: string,
+  snapshotId: string,
+  assetId: string,
+  known: { readonly name: string | null; readonly folderId: string | null; readonly url: string | null },
+): Promise<Obj> {
+  const r = await d.restoreImage({ projectId, snapshotId, assetId, updateReferences: true, known }, ORIGIN);
   if (r.status !== 'submitted' || !r.jobId)
     return { problem: `the image was ${r.status}, not uploaded again` };
   const job = await settle(d.engine, projectId, r.jobId);
   return {
     jobId: job.id,
     status: job.status,
-    ...(job.lastError ? { problem: job.lastError.message } : {}),
+    ...(job.status !== 'succeeded'
+      ? { problem: job.lastError?.message ?? `the upload job ended ${job.status}` }
+      : {}),
     references: r.references ?? [],
     notes: r.notes ?? [],
+  };
+}
+
+/**
+ * R4 A1-20: a deleted asset folder made again in its old place under its old name, with the folders that were inside it
+ * (ONE job, parents first: the delete listed them breadth first; each found or created by its name, so a run again finds
+ * what an earlier run made), then each image that was inside it uploaded again into its folder's new id from the bytes
+ * kept under its own id. An image whose bytes were not kept, or that could not be uploaded, is listed as not back.
+ */
+async function remakeFolder(d: ReuploadDeps, projectId: string, folderId: string, before: Obj): Promise<Obj> {
+  const name = str(before.name) ?? folderId;
+  const kids = folderChildren(before);
+  const folders = [
+    { id: folderId, name, parent: str(before.folderId) },
+    ...kids
+      .filter(isFolderAsset)
+      .map((c) => ({
+        id: String(c.id),
+        name: str(c.name) ?? String(c.id),
+        parent: str(c.folderId) ?? folderId,
+      })),
+  ];
+  const files = kids.filter((c) => !isFolderAsset(c));
+  const nameOf = (c: Obj) => str(c.name) ?? String(c.id);
+  const stepOf = new Map<string, number>();
+  const steps: StepSpec[] = folders.map((f, i) => {
+    const inside = f.parent ? stepOf.get(f.parent) : undefined;
+    stepOf.set(f.id, i + 1);
+    return {
+      op: 'createAssetFolder',
+      params: { body: { name: f.name, ...(inside === undefined && f.parent ? { folderId: f.parent } : {}) } },
+      ...(inside !== undefined ? { bindFrom: { step: inside, to: 'body.folderId' as const } } : {}),
+      findOrCreate: true,
+      journalOperation: { tool: 'job.revert', write: `the folder “${f.name}” made again` },
+    };
+  });
+  const notMade = (why: string): Obj => ({
+    folder: { oldId: folderId, newId: null, name },
+    problem: `the folder “${name}” could not be made again (${why}); nothing inside it is back`,
+    notBack: [name, ...files.map(nameOf)],
+  });
+  let jobId: string;
+  try {
+    const r = await d.engine.submit({
+      kind: 'batch_ops',
+      project: projectId,
+      steps,
+      onError: 'stop',
+      priority: 'P1',
+      origin: ORIGIN,
+      title: `Revert: the asset folder “${name}” made again`.slice(0, 300),
+    });
+    if (!('jobId' in r)) return notMade('it was not run');
+    jobId = r.jobId;
+  } catch (e) {
+    return notMade(e instanceof Error ? e.message : String(e));
+  }
+  const job = await settle(d.engine, projectId, jobId);
+  if (job.status !== 'succeeded') return notMade(`job ${job.id}: ${job.lastError?.message ?? job.status}`);
+  const results = d.engine.stepResults(projectId, jobId) ?? [];
+  const newIds = new Map<string, string>();
+  for (const f of folders) {
+    const v = results.find((s) => s.stepNo === stepOf.get(f.id))?.value as { id?: unknown } | null;
+    if (typeof v?.id === 'string') newIds.set(f.id, v.id);
+  }
+  const snapshotId = d.latestSnapshot(projectId);
+  const images: Obj[] = [];
+  const notBack: string[] = [];
+  for (const c of files) {
+    const label = nameOf(c);
+    const into = newIds.get(str(c.folderId) ?? folderId) ?? newIds.get(folderId) ?? null;
+    let out: Obj;
+    if (!c.keptBytes || typeof c.keptBytes !== 'object')
+      out = {
+        problem: `its bytes were not kept before the delete${typeof c.notKept === 'string' ? ` (${c.notKept})` : ''}`,
+      };
+    else if (!snapshotId) out = { problem: 'the project has no snapshot to restore the image through' };
+    else
+      try {
+        out = await uploadAgain(d, projectId, snapshotId, String(c.id), {
+          name: label,
+          folderId: into,
+          url: str(c.url),
+        });
+      } catch (e) {
+        out = { problem: e instanceof Error ? e.message : String(e) };
+      }
+    if (out.problem) notBack.push(label);
+    images.push({ oldId: c.id, name: label, ...out });
+  }
+  return {
+    folder: { oldId: folderId, newId: newIds.get(folderId) ?? null, name, jobId },
+    folders: folders.slice(1).map((f) => ({ oldId: f.id, newId: newIds.get(f.id) ?? null, name: f.name })),
+    images,
+    ...(notBack.length > 0 ? { notBack } : {}),
   };
 }

@@ -15,7 +15,9 @@
  *   LegendKeeper's own restore while it still holds it (`restoreResource`, `restoreDocument`), otherwise a page is made
  *   again from the copy kept before the delete (a follow-up of the revert: its id changes, and the pages that linked to
  *   the old id are listed); an asset is uploaded again from the bytes kept before its delete, as a new asset in the same
- *   folder under the same name, its page images relinked where the pages have not changed since (a follow-up).
+ *   folder under the same name, its page images relinked where the pages have not changed since (a follow-up); a folder
+ *   (R4 A1-20) is made again in its old place under its old name, with the folders that were inside it, and every image
+ *   inside it whose bytes were kept is uploaded again into it (one whose bytes were not kept is listed as not back).
  * - **A restore** an agent made: deleted again (with its copy).
  *
  * Every plan starts with a check of the entity inside the revert job's locks (the registered `review.revert` checker,
@@ -33,6 +35,19 @@ import type { PlanIo, TargetPlan, Difference } from './revert-plan.js';
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
+
+/** R4 A1-20: an asset record (a delete's pre-image, or a child it lists) that is a folder. */
+export const isFolderAsset = (a: Obj): boolean =>
+  typeof a.type === 'string' && a.type.toUpperCase() === 'FOLDER';
+
+/**
+ * R4 A1-20: what a folder's delete took with it, as its pre-image lists it (every asset inside it at any depth, breadth
+ * first, each with its parent folder and, for a file, its kept bytes: src/images/kept.ts).
+ */
+export const folderChildren = (before: Obj): Obj[] =>
+  (Array.isArray(before.children) ? before.children : []).filter(
+    (c): c is Obj => isObj(c) && typeof c.id === 'string',
+  );
 
 /** The kinds of entity the generic undo knows. */
 export type EntityKind =
@@ -585,6 +600,31 @@ export async function planEntityUndo(u: EntityUndo, io: PlanIo, journalOperation
   }
   if (u.entity === 'asset') {
     if (!u.before) return { state: 'not_revertible', detail: `${label}: the journal holds no record of it` };
+    // R4 A1-20: a folder has no bytes of its own. LegendKeeper deleted everything inside it, whose bytes were kept under
+    // each child's own id: the folder is made again (with the folders that were inside it), and each child kept is
+    // uploaded again into it; a child whose bytes were not kept is listed as not back.
+    if (isFolderAsset(u.before)) {
+      const kids = folderChildren(u.before);
+      const inner = kids.filter(isFolderAsset).length;
+      const files = kids.filter((c) => !isFolderAsset(c));
+      const lost = files.filter((c) => !isObj(c.keptBytes)).map((c) => str(c.name) ?? String(c.id));
+      const kept = files.length - lost.length;
+      const name = str(u.before.name) ?? u.path.assetId!;
+      return {
+        state: 'ready',
+        detail:
+          `the folder “${name}” made again in its old place under its old name` +
+          (inner > 0
+            ? `, with the ${inner} folder${inner === 1 ? '' : 's'} that ${inner === 1 ? 'was' : 'were'} inside it`
+            : '') +
+          (kept > 0
+            ? `; its ${kept} image${kept === 1 ? '' : 's'} uploaded again into it from the bytes kept before its delete, as new assets under the same names (pages that showed them relinked where unchanged)`
+            : '') +
+          (lost.length > 0 ? `; not back (no bytes were kept): ${lost.join(', ')}` : ''),
+        writes: [],
+        followUp: { kind: 'reupload_asset', assetId: u.path.assetId!, before: u.before },
+      };
+    }
     return {
       state: 'ready',
       detail: `${label} uploaded again from the bytes kept before its delete, as a new asset in the same folder under the same name (pages that showed it relinked where unchanged)`,

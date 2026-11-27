@@ -495,7 +495,8 @@ rows and events in step, names, tags, aliases and moves, image placements). Sinc
 lifecycle changes, the writes the generic undo covers (map features, timeline events and lanes, properties, board
 shapes, documents) and deletions: a deleted page by LegendKeeper's own restore, else made again from the copy kept
 before the delete (new ids, the old ids mapped and the pages linking to them listed); a deleted asset uploaded again
-from its kept bytes in the same folder under the same name. It never reverts a proposal, a running job or a revert. A
+from its kept bytes in the same folder under the same name (a folder made again in its place under its name, with every
+image inside it whose bytes were kept). It never reverts a proposal, a running job or a revert. A
 reverted image placement goes back on the Staging page (its file copied to the bridge's server, nothing written to
 `LK-Bridge staging`), and the placed asset is deleted in the same confirmed action (F12; before, a proposal for the
 owner).

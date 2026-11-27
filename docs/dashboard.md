@@ -165,7 +165,8 @@ unreviewed count too.
   every page deleted with it) by LegendKeeper's own restore, or, when LegendKeeper no longer holds it, made again from
   the copy kept before the delete (new ids: the result maps old to new and lists the pages that linked to the old ids);
   a deleted asset uploaded again from its kept bytes in the same folder under the same name, the unchanged pages
-  relinked. A page the job created is deleted again if nobody has touched it since. It never reverts a proposal, a
+  relinked (a deleted folder is made again in its place under its name, with the folders inside it, and every image
+  inside it whose bytes were kept is uploaded again into it; one whose bytes were not kept is listed as not back). A page the job created is deleted again if nobody has touched it since. It never reverts a proposal, a
   running job or another revert. **All or nothing by default:** if anything cannot be put back, the dialog lists it and you tick
   the box to revert the others anyway (**Revert the rest**). Each target is checked again inside the revert job, so an edit made
   meanwhile is never overwritten. It needs no fresh code (ADR 0081), and is audited (`job.revert`, with
