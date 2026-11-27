@@ -1200,8 +1200,8 @@ page's icon came back.
    the store's size and free space.
 2. Edit a test page in the LegendKeeper app, and another (or the same) through the bridge; the bridge's edit shows a
    change snapshot at once (Snapshots list, kind "after a bridge write"); the app edit is in the next full snapshot (that night's, or **Take a full snapshot now**). Open the page's history and **Diff with now**.
-3. **Propose a restore** of that page to the earlier snapshot: preview, propose, approve on the Proposals page, then read
-   the page.
+3. **Restore…** that page to the earlier snapshot: preview, confirm (since ADR 0081 it runs at once as one job, on the
+   Review page with Revert; follow it on the Jobs page), then read the page.
 4. **Restore rehearsal**: a rehearsal never goes into the project its snapshot came from, so take a full snapshot of
    another served project (Baisheng now; Arkona after E5) from its Snapshots page, then rehearse it, sampled, into the
    test world; read the results, and check the throwaway root `lk-bridge rehearsal <time>` is gone.

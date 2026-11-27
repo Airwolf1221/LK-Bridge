@@ -35,6 +35,8 @@ Built and tested against the mock; nothing live was touched.
   changed. Never `update_resource` alone.
 - **Automation** (default Off): Propose makes ONE proposal per run with an item per page; Apply ONE job per page, read
   back, never forced into a proposal (an Authoritative page's rename stays the canon guard's canonical proposal).
+  (Correction, 27 November 2026, R4 A2-08: the follow-up above supersedes the parenthesis: at Apply an Authoritative
+  page's rename is direct too, on the Review page with Revert.)
 - **Creation tools**: `create_resource` (`templatedName`) and `arkona_create_owner` (`notes`) suggest the templated name
   when the name given differs; neither refuses. The bridge guide's new "Templated names" section.
 - Sandbox check `f6d-names` (opt-in, the owner's) and its mock run; the audit timing test (the 10% rule) and the page
@@ -290,7 +292,9 @@ sandbox check `f7d-art-set` is the owner's to run).
   identity page in Dependencies, `artPage`; `ART_PAGE_FIELD_TWICE`), its answers otherwise unchanged; the tool's
   description and the guide say what the pack's switch does (default "follow the scope": a job at scope `write`, a
   canonical proposal for a new Authoritative Art page or an Authoritative upgrade, one proposal at `propose` or when the
-  owner sets "always propose"), and `arkona_create_character`'s names its switch.
+  owner sets "always propose"), and `arkona_create_character`'s names its switch. (Correction, 27 November 2026, R4
+  A2-08: v3 F12 removed the pack's switches; both tools follow their connection's scope, canon included: direct at
+  `write`, a proposal at `propose`.)
 - **Tests**: `test/f7d/` (groups, items, job, sidebar, core-upgrade, identity-copy-drift),
   `test/sandbox-mock/f7d-art-set.test.ts`; the settings' frozen table.
 

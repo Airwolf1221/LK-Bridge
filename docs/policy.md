@@ -488,7 +488,7 @@ that still answered `propose` would be a bridge fault, denied. A proposal is mad
 
 **Review and Revert** (the dashboard's Review page, [dashboard.md](dashboard.md#review-v3-f34)). Every job an agent ran
 directly (not approved by the owner) that wrote something is listed until the owner marks it reviewed (audited
-`review.mark`, or `review.mark_all` for a filtered set) or reverts it. Revert (`job.revert`, re-authenticated) is the
+`review.mark`, or `review.mark_all` for a filtered set) or reverts it. Revert (`job.revert`; no fresh code since ADR 0081 D5) is the
 owner's: one job, run by the system principal at P1, that puts back what the job changed when nothing has changed since,
 from the journal's pre-images and the job's own record (page text block by block, sidebar facts and links, chronology
 rows and events in step, names, tags, aliases and moves, image placements). Since F12 it also puts back canon and

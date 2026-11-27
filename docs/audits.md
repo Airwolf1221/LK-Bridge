@@ -349,8 +349,8 @@ Map not first is this category's own finding. Stable codes:
 | `narrative_placeholder` (a field still holding template placeholder text: pack data's patterns, or its template's default, R4.1)                                | info          | none                                                   |
 | `narrative_lifecycle_page` (a page in Narratives with a lifecycle prefix, a CANON, Working or Archived tag, or Status Authoritative or Archived)                | warning       | none                                                   |
 
-**Apply fix** is offered only where the fix is mechanical, and is always ONE job the owner confirms (ONE proposal in
-the automation): re-read live and
+**Apply fix** is offered only where the fix is mechanical, and is always ONE job the owner confirms (in the automation,
+ONE proposal at Propose and ONE direct job at Apply, ADR 0081 amendment 2): re-read live and
 compared with what the audit saw (`FIX_STALE` otherwise). A dateline fix replaces the chapter's first block only when its
 text before the separator reads whole as a calendar date, and otherwise puts the dateline before it (an epigraph is
 kept), echoing every other block exactly as read. Never the prose. The tags fix only adds the narrative tags: every tag

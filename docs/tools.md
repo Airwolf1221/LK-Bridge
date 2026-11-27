@@ -43,8 +43,8 @@ A refused `project` argument (below) carries the default project's footer, since
   allow or refuse; they never turn a write into a proposal. The per-profile safety rails (and their `proposedBecause`)
   and the packs' per-tool "always propose" switches were removed in F12. A proposal comes only from a connection at
   scope `propose` (every write: `proposal_captured`, never resubmit it, follow it with `bridge_proposal_status`) or from
-  the owner's automation for a code at Propose; the exception is a chronology change that only adds a link, still a
-  proposal at every scope.
+  the owner's automation for a code at Propose. A chronology change that only adds a link is direct at scope `write`
+  too (ADR 0081 amendment 1: on the Review page, whose Revert takes the link off).
 
 ## How the tools are described (v2 E3)
 
@@ -1824,14 +1824,14 @@ and for A3 `PROPOSAL_NOT_FOUND` and `PROPOSAL_NOT_PENDING` (only a pending propo
 
 ### Costs (reads and writes)
 
-| Call                                             | Reads                                                                                                                | Writes                                  |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| `search` with `content: true`                    | 0                                                                                                                    | 0                                       |
-| `search` with `content: "live"`                  | 1                                                                                                                    | 0                                       |
-| `arkona_appraise_owner`                          | 0 (`live: true`: 2 a page, at most 25 pages)                                                                         | 0                                       |
-| `arkona_change_impact`                           | 0 (`live: true`: 1)                                                                                                  | 0                                       |
-| `arkona_working_digest`, `arkona_visual_hygiene` | 0                                                                                                                    | 0                                       |
-| `arkona_appraisal_fix`                           | 1 (the re-read); then the fix's own (at once at scope `write` when the switch follows the scope, else once approved) | the fix's own, at once or once approved |
+| Call                                             | Reads                                                                                            | Writes                                  |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------ | --------------------------------------- |
+| `search` with `content: true`                    | 0                                                                                                | 0                                       |
+| `search` with `content: "live"`                  | 1                                                                                                | 0                                       |
+| `arkona_appraise_owner`                          | 0 (`live: true`: 2 a page, at most 25 pages)                                                     | 0                                       |
+| `arkona_change_impact`                           | 0 (`live: true`: 1)                                                                              | 0                                       |
+| `arkona_working_digest`, `arkona_visual_hygiene` | 0                                                                                                | 0                                       |
+| `arkona_appraisal_fix`                           | 1 (the re-read); then the fix's own (at once at scope `write`; once approved at scope `propose`) | the fix's own, at once or once approved |
 
 The full-text index is built and updated from the snapshot store (no LegendKeeper read). On a fixture of Arkona's size
 (1,500 pages) it builds in about 2 seconds, takes a five-page change snapshot in about 40 ms, answers a phrase in about
@@ -2709,7 +2709,8 @@ single-day event, another year, a missing `uri`). This tool repairs ONE such row
 - It is an ordinary edit (not canon); a job at scope `write`, ONE proposal at `propose`. The dashboard's **Apply fix…**
   (named **Propose a fix** before v3 F12) on each such finding runs the same plan at once as the owner's confirmed
   action ([dashboard.md](dashboard.md#chronology-v2-d1)). A sync that only adds the bridge's link between a row and an
-  event (no LegendKeeper write) stays a proposal at every scope (F12, deferred: Revert cannot take a link off yet).
+  event (no LegendKeeper write) is direct at scope `write` (ADR 0081 amendment 1: on the Review page, whose Revert takes
+  the link off) and a proposal at scope `propose`.
 - **Chronology II** (v2 E6, [ADR 0048](adr/0048-chronology-ii.md)). A **qualified** row (`c. 4A 563; exact date
 unresolved`, `After Isar 6th and before Zarzakh 29th, 4A 610; …`) is read by its anchor
   ([chronology.md](chronology.md)): its event takes the anchor's minutes and precision (a year, a month, a range, or

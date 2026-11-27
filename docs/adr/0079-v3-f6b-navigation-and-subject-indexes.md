@@ -116,6 +116,10 @@ rows the owner approved or changed:
 - Taking a status tag (CANON, AU) off an index is canon's: the `index_tags` job then carries a **canonical** lifecycle
   marker, so it is always the owner's canonical approval, at every scope and under the automation's Apply (the lifecycle
   guard refuses the removal otherwise; it is never bypassed). Other tag changes are ordinary proposals.
+  _Note (27 November 2026, R4 A2-08):_ superseded by [ADR 0081 amendment 2](0081-v3-f12-direct-writes-review-safety-net.md)
+  (the owner's ruling of the F6d follow-up): at Apply the automation takes CANON (or AU) off an index directly, the
+  Apply setting being the approval, on the Review page with Revert; at Propose it is a canonical proposal; the owner's
+  confirmed "Apply fix" runs it at once. The lifecycle guard still judges it (its refusals stand).
 - `index_tags` reports only once the rule is in force: the approved version's section is the Tagging Standard's
   published one; while it is a draft the old rules stay in force. **The owner's ruling** (at the F6b review, 25 November
   2026, on the reviewer's recommendation): inside Narratives the narrative tag grammar (Narrative + kind, + AU; ADR 0065) governs story, continuity and act indexes; T11's index tags apply everywhere else. So `index_tags` is never

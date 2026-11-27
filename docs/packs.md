@@ -97,7 +97,7 @@ pinned three of them abbreviated, so its version could not be approved; the seed
 
 When a pinned heading is not on its page (an approval refused with `GOVERNANCE_SECTION_MISSING`, or a governance check
 after a page renamed a pinned heading), the Packs page shows each missing heading beside a picker of that page's actual
-headings, in order with their levels. Choosing one and pressing **Re-map** (the password again) re-maps the pin:
+headings, in order with their levels. Choosing one and pressing **Re-map** (a confirmation; ADR 0081: no fresh code) re-maps the pin:
 
 - the new heading must be one of the page's headings as read now (matched whole, as above); one already pinned on that
   page cannot be chosen;
