@@ -221,7 +221,7 @@ function parentForStatus(
               `(a Working character’s own index, made by create_character), alphabetically among its pages; ` +
               `${node.kind === 'index' || node.kind === 'root' ? `“${node.displayName}” is not in the Working area` : `“${node.displayName}” is a page, and nothing goes under a Working page`}. ` +
               `Allowed: ${wi.value.rawName}${named.length > 0 ? `, ${named.join(', ')}${sets.length > named.length ? `, and ${sets.length - named.length} more` : ''}` : ' (no Working set index exists yet)'}. ` +
-              'Or pass status "authoritative" to place it in its normal place (a canonical proposal); it goes there when it is promoted.',
+              'Or pass status "authoritative" to make it canon in its normal place: direct at scope write (on the owner’s Review page, with Revert; only when the owner asked for it in this conversation), a proposal at scope propose. A Working page goes there when it is promoted.',
             workingIndex: { id: wi.value.id, name: wi.value.rawName },
             allowedParents: [
               { id: wi.value.id, name: wi.value.rawName },
@@ -1273,7 +1273,7 @@ function createManyResourcesTool(deps: ToolDeps): McpToolProvider {
     title: 'Create up to 100 pages',
     access: 'write',
     description:
-      'Creates up to 100 pages in ONE request, nested with `key` and `parent_key` (a parent made in the same request works), each in its alphabetical place. Each item follows create_resource (with `template`) or create_bare_resource (without) and has its own `status` (default "working": Working pages are flat, so never nest one under another item). A batch with any Authoritative page is one canonical proposal. For one page use create_resource; for characters create_character. A bad parent_key, a loop or more than 100 items is refused before anything is sent. Under propose the whole batch is ONE proposal. Cost: 1 write per run of untemplated pages, 1 write plus its facts per templated page, and 1 read per page to verify.',
+      'Creates up to 100 pages in ONE request, nested with `key` and `parent_key` (a parent made in the same request works), each in its alphabetical place. Each item follows create_resource (with `template`) or create_bare_resource (without) and has its own `status` (default "working": Working pages are flat, so never nest one under another item). An Authoritative page is canon: direct at scope write (on the owner’s Review page, with Revert; only when the owner asked for it in this conversation), a proposal at scope propose. For one page use create_resource; for characters create_character. A bad parent_key, a loop or more than 100 items is refused before anything is sent. Under propose the whole batch is ONE proposal. Cost: 1 write per run of untemplated pages, 1 write plus its facts per templated page, and 1 read per page to verify.',
     inputSchema: z.object({
       items: z.array(manyItem).min(1).max(100, 'At most 100 items in one request.'),
       dryRun: dryRunArg,
@@ -2176,7 +2176,7 @@ function restoreResourceTool(deps: ToolDeps): McpToolProvider {
     title: 'Restore a deleted page',
     access: 'write',
     description:
-      'Restores a page deleted from the AI REPOSITORY (with everything deleted with it) and adds it back to the tree. Give its id (delete_resource’s result and bridge_journal_lookup show it). If the page, or a page deleted with it outside the bridge, was Authoritative (by the newest snapshot holding it), or what was deleted with it cannot be told, the restore is a proposal only the owner can accept as canon: never retry it. A page whose parent is deleted is refused: restore the parent first. At scope propose it becomes a proposal: nothing is written, never resubmit it, follow it with bridge_proposal_status. Cost: about 3 reads and 1 write.',
+      'Restores a page deleted from the AI REPOSITORY (with everything deleted with it) and adds it back to the tree. Give its id (delete_resource’s result and bridge_journal_lookup show it). If the page, or a page deleted with it outside the bridge, was Authoritative (by the newest snapshot holding it), or what was deleted with it cannot be told, the restore is a canon change: direct at scope write (on the owner’s Review page, with Revert; only when the owner asked for it in this conversation), a proposal at scope propose (only the owner can accept it as canon: never retry it). A page whose parent is deleted is refused: restore the parent first. At scope propose it becomes a proposal: nothing is written, never resubmit it, follow it with bridge_proposal_status. Cost: about 3 reads and 1 write.',
     inputSchema: z.object({
       page: z.string().min(1).max(500).describe('The deleted page’s id (or lk://resources/<id>).'),
       dryRun: dryRunArg,

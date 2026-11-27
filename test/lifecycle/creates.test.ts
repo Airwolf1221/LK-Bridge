@@ -57,6 +57,9 @@ describe('create_resource', () => {
     });
     expect(r.body, r.text).toMatchObject({ status: 'proposal_captured', requiresCanonicalApproval: true });
     expect(r.body.reason).toMatch(/creates an Authoritative page/);
+    // R4 A2-03: the hint says why it is a proposal: the connection's scope (at scope write it is direct).
+    expect(r.body.hint).toMatch(/your connection’s scope is "propose"/);
+    expect(r.body.hint).not.toMatch(/whatever your scope/);
     const done = await accept(w, r);
     expect(done.body, done.text).toMatchObject({ status: 'written', verified: true });
     const id = r.body.pages[0].id;
@@ -67,9 +70,12 @@ describe('create_resource', () => {
 
   it('a Working page with a parent elsewhere, or an Authoritative page under a lifecycle index, is refused', async () => {
     const before = writes().length;
-    expect(
-      (await call('create_resource', { name: 'X', template: T.general, parent: 'Kumikas' })).body.error.code,
-    ).toBe('WORKING_PARENT');
+    const wp = await call('create_resource', { name: 'X', template: T.general, parent: 'Kumikas' });
+    expect(wp.body.error.code).toBe('WORKING_PARENT');
+    // R4 A2-03: the way out it names is canon: direct at scope write, never called a proposal there.
+    expect(wp.body.error.message).toMatch(
+      /status "authoritative" to make it canon in its normal place: direct at scope write \(on the owner’s Review page, with Revert; only when the owner asked for it in this conversation\), a proposal at scope propose/,
+    );
     const a = await call('create_resource', {
       name: 'X',
       template: T.general,

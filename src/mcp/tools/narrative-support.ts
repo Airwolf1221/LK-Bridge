@@ -241,7 +241,7 @@ export function lifecycleInStory(env: Env, layout: StoryLayout): R<null> {
       .map((x) => `${x.node.rawName}: ${x.signals.join(', ')}`)
       .join(
         '; ',
-      )}${l.length > 3 ? `; and ${l.length - 3} more` : ''}): canon, Working or Archived pages sitting in a story. The narrative tools never treat them as the story’s maps, plans or chapters, and change nothing in this story while they are there. The narrative audit reports them (narrative_lifecycle_page); tell the owner, who moves them out (a proposal) or makes them narrative pages by hand. Nothing was written.`,
+      )}${l.length > 3 ? `; and ${l.length - 3} more` : ''}): canon, Working or Archived pages sitting in a story. The narrative tools never treat them as the story’s maps, plans or chapters, and change nothing in this story while they are there. The narrative audit reports them (narrative_lifecycle_page); tell the owner, who moves them out or makes them narrative pages by hand. Nothing was written.`,
     { pages: l.slice(0, 20).map((x) => ({ id: x.node.id, name: x.node.rawName, signals: x.signals })) },
   );
 }

@@ -20,7 +20,7 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 export const USE_ARKONA_SPLIT = 'USE_ARKONA_SPLIT';
 
 export const ARKONA_SPLIT_HINT =
-  'To split material out of an owner page, use arkona_split_appraisal { page } first (the split triggers, a draft destination map and the Anti-Fragmentation note), bring it to the owner, and then, only if the owner asks for the split, arkona_split_owner with the destination map: it moves every block verbatim to exactly one new or existing owner, keeps an interface summary with an exact link in the old page, remaps what depended on it and verifies all of it, as ONE proposal the owner approves. If this edit is not a split (the page’s own revision removes the material on purpose), pass plainEdit: { reason } and the reason is shown to the owner.';
+  'To split material out of an owner page, use arkona_split_appraisal { page } first (the split triggers, a draft destination map and the Anti-Fragmentation note), bring it to the owner, and then, only if the owner asks for the split, arkona_split_owner with the destination map: it moves every block verbatim to exactly one new or existing owner, keeps an interface summary with an exact link in the old page, remaps what depended on it and verifies all of it, as ONE job: direct at scope write (on the owner’s Review page, with Revert; only when the owner asked for it in this conversation), a proposal at scope propose. If this edit is not a split (the page’s own revision removes the material on purpose), pass plainEdit: { reason } and the reason is shown to the owner.';
 
 /** A list of runs (or a string) as the words it shows. */
 const runsText = (v: unknown): string =>

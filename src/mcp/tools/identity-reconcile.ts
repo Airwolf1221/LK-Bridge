@@ -458,7 +458,7 @@ async function plan(
       if (RENAME_KEYS.some((r) => textKey(r) === k)) {
         refuse(
           'USE_ARKONA_RENAME',
-          `${rawKey} names the character: changing it is a rename. Use arkona_rename (it renames every page of the set, the identity facts, routing lines and restatements, as one proposal).`,
+          `${rawKey} names the character: changing it is a rename. Use arkona_rename (it renames every page of the set, the identity facts, routing lines and restatements, as ONE job: direct at scope write, on the owner’s Review page with Revert, only when the owner asked for it in this conversation; a proposal at scope propose).`,
           { key: rawKey, hint: 'arkona_rename { subject, newName }' },
         );
         continue;

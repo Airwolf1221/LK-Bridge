@@ -3,8 +3,9 @@
  * `move_to_working` and `promote_page` with `subtree: true`. A set is a page and every page beneath it; the main case is a
  * character (`[INDEX] {name}` with its Core and specialist pages).
  *
- * - ONE canonical proposal for the whole set, listing every page with its own plan (move, name, facts, tags, note) and a
- *   set summary; at every scope the only approval is "Approve and accept as canon".
+ * - ONE job for the whole set (v3 F12, ADR 0081: direct at scope `write`, on the owner's Review page with Revert), or at
+ *   scope `propose` ONE canonical proposal, listing every page with its own plan (move, name, facts, tags, note) and a
+ *   set summary, whose only approval is "Approve and accept as canon".
  * - The set stays together: its root moves as a group (placed alphabetically among the destination's children) and the
  *   structure beneath it is unchanged. Content pages get exactly C2c's single-page treatment, each by its own previous
  *   state; an index stays `[INDEX]`, gets no Status and keeps its facts, its status tag changes, and on archiving it gets
@@ -97,7 +98,7 @@ export const subtreeArg = z
   .boolean()
   .optional()
   .describe(
-    'true: the page and every page beneath it (a character: its [INDEX], Core and specialist pages) as ONE canonical proposal, kept together; at most 100 pages. Default: this page alone.',
+    'true: the page and every page beneath it (a character: its [INDEX], Core and specialist pages) as ONE job (ONE proposal at scope propose), kept together; at most 100 pages. Default: this page alone.',
   );
 
 export interface SetArgs {

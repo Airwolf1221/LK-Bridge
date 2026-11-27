@@ -15,12 +15,13 @@
  *   duplicated authority, the visual audit (step 5), the relationship audit (step 3, a warning), the universal audit
  *   (step 4), an interface summary for every moved section when the source survives, and the incoming Dependencies from
  *   F3c's change impact (D5: every one mapped when the source is to be retired).
- * - **Phase 1, one job** (always a canonical proposal, D7): the new owners made and the moved blocks written verbatim
- *   (ids kept where LegendKeeper allows), the existing owners extended, then a check that every destination holds what
- *   it receives BEFORE anything leaves the source, then the source's own edits (each item's blocks out, its interface
- *   summary in), the index lines, the remapped Dependencies, Last Major Revision by ADR 0051's rule per page, and the
- *   verification (a direct re-read of the affected graph). Phase 2 (D2, the source archived) is a SEPARATE proposal the
- *   bridge makes once phase 1 has verified (src/packs/split/service.ts).
+ * - **Phase 1, one job** (D7 as amended by v3 F12: direct at scope `write`, a canonical proposal at scope `propose`):
+ *   the new owners made and the moved blocks written verbatim (ids kept where LegendKeeper allows), the existing owners
+ *   extended, then a check that every destination holds what it receives BEFORE anything leaves the source, then the
+ *   source's own edits (each item's blocks out, its interface summary in), the index lines, the remapped Dependencies,
+ *   Last Major Revision by ADR 0051's rule per page, and the verification (a direct re-read of the affected graph).
+ *   Phase 2 (D2, the source archived) is a SEPARATE job the bridge starts once phase 1 has verified, with no second
+ *   approval (v3 F12; src/packs/split/service.ts).
  * - **Items (F3d)**: each destination is an item; its steps include its own source edit, so a destination left out
  *   leaves its sections in the source (D6) and coverage always holds. A universal assignment whose application text
  *   stays in the source is an item of its own; index lines and remapped Dependencies hang off their destinations.
@@ -2501,12 +2502,12 @@ export async function planSplit(
   };
   const cost = splitCost(steps);
   const newNames = receivers.filter((r) => r.isNew).map((r) => r.page!.name);
-  const summary = `${SPLIT_TOOL}: ${node.rawName} → ${receivers.length} owner${receivers.length === 1 ? '' : 's'} (${newNames.length} new)${[...dests.values()].some((r) => r.d.kind === 'universal') ? ', universal material replaced by its application' : ''}; ${retire ? 'the source is to be retired (phase 2: a separate archive proposal once phase 1 verifies)' : 'the source survives with interface summaries'}`;
+  const summary = `${SPLIT_TOOL}: ${node.rawName} → ${receivers.length} owner${receivers.length === 1 ? '' : 's'} (${newNames.length} new)${[...dests.values()].some((r) => r.d.kind === 'universal') ? ', universal material replaced by its application' : ''}; ${retire ? 'the source is to be retired (phase 2: archived once phase 1 verifies, with no second approval)' : 'the source survives with interface summaries'}`;
   notes.push(
     'Each destination is its own item: leave one out and its sections stay in the source (D6). Index lines and remapped Dependencies hang off their destinations.',
     `The moved blocks are written verbatim with their ids (LegendKeeper keeps a requested id; one a destination already uses is replaced by a derived id, said in the job). Content LegendKeeper cannot create (unsupported blocks) can only stay.`,
     retire
-      ? 'Phase 2: once phase 1 verifies, the bridge proposes archiving the source (archive_page): a separate canonical proposal for the owner. The split never deletes the source.'
+      ? 'Phase 2: once phase 1 verifies, the source is archived (archive_page’s own plan) with no second approval: directly at scope write (on the owner’s Review page, with Revert), as the owner’s confirmed action once the owner approves the split at scope propose. The split never deletes the source.'
       : 'The source survives: no phase 2.',
   );
   if (unmapped.length > 0)

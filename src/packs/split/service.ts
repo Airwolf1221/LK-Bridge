@@ -508,7 +508,7 @@ export class SplitService {
         this.update(rec.id, {
           state: 'verified',
           phase2: {
-            reason: `the archive could not be proposed (${r.code}: ${r.message}); retire the source with archive_page`,
+            reason: `the archive could not be made (${r.code}: ${r.message}); retire the source with archive_page`,
             at: this.d.now(),
           },
         });

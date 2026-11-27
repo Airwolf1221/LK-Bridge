@@ -1141,7 +1141,7 @@ export async function planOwner(env: OwnerEnv, input: OwnerInput): Promise<PackP
     );
   if (status === 'authoritative')
     notes.push(
-      'status "authoritative": the page is made in place as canon, so this is a canonical proposal ("Approve and accept as canon").',
+      'status "authoritative": the page is made in place as canon: direct at scope write (on the owner’s Review page, with Revert; only when the owner asked for it in this conversation), a canonical proposal at scope propose ("Approve and accept as canon").',
     );
 
   // ---------------------------------------------------------------------------------- the job's re-checks (design 5)

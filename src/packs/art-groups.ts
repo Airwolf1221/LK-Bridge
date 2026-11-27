@@ -284,7 +284,7 @@ async function sourceSingle(
     notes:
       pending > 0
         ? [
-            `${pending} archive entr${pending === 1 ? 'y is' : 'ies are'} not staged yet: planned from ${pending === 1 ? 'its' : 'their'} header; the approved job waits for ${pending === 1 ? 'it' : 'them'} (waiting_staging) and runs once staged. Never upload ${pending === 1 ? 'it' : 'them'} again; follow bridge_archive_status.`,
+            `${pending} archive entr${pending === 1 ? 'y is' : 'ies are'} not staged yet: planned from ${pending === 1 ? 'its' : 'their'} header; the job waits for ${pending === 1 ? 'it' : 'them'} (waiting_staging) and runs once staged. Never upload ${pending === 1 ? 'it' : 'them'} again; follow bridge_archive_status.`,
           ]
         : [],
   };
@@ -775,7 +775,7 @@ export async function runArtGroups(
           ? {
               stagedNow,
               stagedNote:
-                'These images were staged on the bridge’s server for this package (nothing is in LegendKeeper until the owner approves it). Calling again, give their staged_id.',
+                'These images were staged on the bridge’s server for this package (nothing is in LegendKeeper until its job runs: at once at scope write, once the owner approves it at scope propose). Calling again, give their staged_id.',
             }
           : {}),
         ...(fromArchives.length > 0 ? { fromArchives } : {}),
@@ -802,10 +802,10 @@ export async function runArtGroups(
         : []),
       ...(pendingCount > 0
         ? [
-            `${pendingCount} archive entr${pendingCount === 1 ? 'y is' : 'ies are'} not staged yet: planned from the header; the approved job waits for them (waiting_staging). Never upload them again; follow bridge_archive_status.`,
+            `${pendingCount} archive entr${pendingCount === 1 ? 'y is' : 'ies are'} not staged yet: planned from the header; the job waits for them (waiting_staging). Never upload them again; follow bridge_archive_status.`,
           ]
         : []),
-      'Approve item by item: an outfit or the design pieces left out are not placed (their images stay staged for a later call); an item needs the Art page’s item when the page is new.',
+      'At scope propose the owner approves item by item: an outfit or the design pieces left out are not placed (their images stay staged for a later call); an item needs the Art page’s item when the page is new.',
     ],
     extra: {
       ...(plan.extra ?? {}),
@@ -819,7 +819,7 @@ export async function runArtGroups(
         ? {
             stagedNow,
             stagedNote:
-              'These images were staged on the bridge’s server for this package (nothing is in LegendKeeper until the owner approves it). Calling again, give their staged_id.',
+              'These images were staged on the bridge’s server for this package (nothing is in LegendKeeper until its job runs: at once at scope write, once the owner approves it at scope propose). Calling again, give their staged_id.',
           }
         : {}),
       ...(fromArchives.length > 0 ? { fromArchives } : {}),
@@ -922,7 +922,7 @@ async function extendArtPage(
   if (art.kind === 'barc')
     refuse(
       'TARGET_ARCHIVED',
-      `${art.rawName} is Archived: unarchive it first (unarchive_page, the owner's approval).`,
+      `${art.rawName} is Archived: unarchive it first (unarchive_page, when the owner asks for it).`,
     );
   const status: 'working' | 'authoritative' = art.kind === 'bwrk' ? 'working' : 'authoritative';
   const doc =

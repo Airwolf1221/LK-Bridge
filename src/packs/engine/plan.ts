@@ -840,7 +840,7 @@ export async function planPackage(env: PlanEnv, input: PackageInput): Promise<Pa
       if (kind === 'barc' || standing.status === env.lifecycle.status.archived) {
         refuse(
           'TARGET_ARCHIVED',
-          `${s.identity.rawName} is Archived. New pages are never added to an archived ${type.name.toLowerCase()}: unarchive it first (unarchive_page, the owner's approval), then try again.`,
+          `${s.identity.rawName} is Archived. New pages are never added to an archived ${type.name.toLowerCase()}: unarchive it first (unarchive_page, when the owner asks for it), then try again.`,
         );
       }
       if (statusOverride === undefined) status = kind === 'bwrk' ? 'working' : 'authoritative';
@@ -2030,7 +2030,7 @@ export async function planPackage(env: PlanEnv, input: PackageInput): Promise<Pa
   }
   if (status === 'authoritative' && mode === 'new') {
     notes.push(
-      'status "authoritative": the set is built in place as canon, so this is a canonical proposal ("Approve and accept as canon").',
+      'status "authoritative": the set is built in place as canon: direct at scope write (on the owner’s Review page, with Revert; only when the owner asked for it in this conversation), a canonical proposal at scope propose ("Approve and accept as canon").',
     );
   }
 

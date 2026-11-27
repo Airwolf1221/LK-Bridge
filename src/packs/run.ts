@@ -637,7 +637,7 @@ export function previewOf(
       ...(p.referenceType ? { referenceType: p.referenceType } : {}),
       facts: p.factValues.map((f) => ({ key: f.key, value: f.value })),
       ...(p.templateKeys?.some((k) => k.toLowerCase() === 'last major revision')
-        ? { lastMajorRevision: 'set to the day the job runs (the day the owner approves)' }
+        ? { lastMajorRevision: 'set to the day the job runs (at scope propose, the day the owner approves)' }
         : {}),
       tags: p.tags ?? [],
       dependencies:
