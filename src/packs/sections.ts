@@ -8,10 +8,12 @@
  * punctuation, a leading number such as "3." or "B)" and "&" for "and" are ignored, so a renumbered or recapitalised
  * heading is still found, but "Approved Hierarchy" does not find "Approved Hierarchy and Standardised Navigation". A
  * pinned section that cannot be found is reported by name, with the document's outline (`outlineOf`), so the owner can
- * re-map the pin on the Packs page (ADR 0052, amendment of 16 November 2026).
+ * re-map the pin on the Packs page (ADR 0052, amendment of 16 November 2026). A section's digest leaves out the fields
+ * LegendKeeper returns that the vendored spec does not define (R4 A7-01: API drift is not a change of the governance).
  */
 import { createHash } from 'node:crypto';
 import { stableJson } from '../jobs/sidebar-state.js';
+import { withoutApiDrift } from '../lk/spec-fields.js';
 
 type Obj = Record<string, unknown>;
 
@@ -80,8 +82,10 @@ export function pinnedSections(blocks: unknown, headings: readonly string[]): Fo
       if (b.kind === 'heading' && levelOf(b) <= level) break;
       end++;
     }
+    // R4 A7-01: a field LegendKeeper adds that the vendored spec does not define (API drift) is not the section's
+    // content: without it, the digest an approval recorded still matches the day LegendKeeper starts returning one.
     const digest = createHash('sha256')
-      .update(stableJson(list.slice(at, end)))
+      .update(stableJson(withoutApiDrift(list.slice(at, end)).value))
       .digest('hex');
     return { heading, found: runsText(list[at]!).trim(), digest, matches: 1 };
   });

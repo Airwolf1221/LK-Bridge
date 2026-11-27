@@ -101,3 +101,14 @@ dropRegions?, dryRun?, detail?, project }`, `access: write`, `destructiveHint: t
 - The engine gains generic hooks (`verifyAfterWrite`, `journalOperation`, `replan`, `registerPlanner`, proposal
   `extras`) that C2's tools (set_facts, link edits) can use without new engine work.
 - `document_versions` is a cache: losing it only makes section edits from older reads refuse.
+
+## Amendment (R4 A7-01, 27 November 2026): API drift is not a difference
+
+Decision 6's comparison ignores one thing more: a field LegendKeeper stores that the write did not send and the vendored
+spec does not define where it is (for the block's kind, a run, a run's mention, or any object inside a block), at any
+depth. It is LegendKeeper's own, added since the spec was vendored, so it never makes a write read as "written but not
+as planned". The verification names it (`apiDrift`, as `<schema>.<field>`: `ParagraphBlock.pos`, `Run.color`), and the
+Errors page records it once a day (`API_DRIFT`, as #108 does for a resource's fields). A field the write sent, or one the
+spec defines, is compared as before. The same rule serves every comparison built on it: the automation's read-backs and
+governance carry-over, Review's checks before a Revert, and the chronology's row checks; a governance section's digest
+leaves such fields out too, so an approval still holds the day LegendKeeper starts returning one.

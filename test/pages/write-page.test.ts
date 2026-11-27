@@ -437,7 +437,7 @@ describe('verify (the read after the write)', () => {
     expect(r.body.warning).toMatch(/^written but not as planned: .*1 difference.*journal entry \d+/);
     expect(r.body.verification).toMatchObject({ status: 'mismatch', differenceCount: 1 });
     expect(r.body.verification.differences[0]).toMatchObject({ expected: 'As planned.', actual: 'Mangled.' });
-    expect(r.body.verification.ignored).toHaveLength(6);
+    expect(r.body.verification.ignored).toHaveLength(7);
     // v3 F7 (G10): the difference lies in what the write changed, so the warning says so (no other writer seen).
     expect(r.body.warning).toMatch(/LegendKeeper may have changed it on save/);
     expect(r.body.verification.cause).toBe('stored_differently');

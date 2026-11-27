@@ -25,9 +25,17 @@
  *    does not carry is dropped from the stored block only when it equals its kind's recorded default
  *    (`TITLED_BLOCK_DEFAULTS`, confirmed kinds only: a kind not yet confirmed by the sandbox probe still counts). A value
  *    the plan sent is always compared, and so is a stored value other than the default.
+ * 7. R4 A7-01: API drift. A field LegendKeeper stores that the plan does not carry and the vendored spec does not define
+ *    there (for the block's kind, a run, a run's mention or any object inside a block: `specObject`, at any depth) is
+ *    LegendKeeper's own, added since the spec was vendored: it never counts, and the comparison names it (`apiDrift`,
+ *    which the callers that can record it put on the Errors page, once a day). A run's field is the plan's when any run
+ *    of the same list carries it (runs are merged on write, so they are not paired by position). A field the plan sent,
+ *    or one the spec defines, is compared as before.
  *
  * Everything else counts, key order excepted.
  */
+
+import { SPEC_BLOCKS, specItems, specObject, type SpecNode } from '../lk/spec-fields.js';
 
 /** The fields LegendKeeper may change on a write without it being a difference (documented in the result). */
 export const VERIFY_IGNORED_FIELDS: readonly string[] = [
@@ -37,6 +45,7 @@ export const VERIFY_IGNORED_FIELDS: readonly string[] = [
   'the id LegendKeeper gives a block sent without one',
   'the document’s own version, text and schema (only the blocks are compared)',
   'a titled block’s title and isTitleHidden when the bridge sent neither and LegendKeeper stored its kind’s confirmed default (image “Image” and embed “Embed”, hidden; keyValue “Stats”, resourceCollection “Collection”, resourceLink “Links”, map “Map”, textField “Text” and meter “Meter”, shown); a value the bridge sent, or any other stored value, is compared',
+  'a field LegendKeeper stores that the bridge did not send and the vendored spec does not define there (API drift, named in apiDrift); a field the bridge sent, or one the spec defines, is compared',
 ];
 
 /**
@@ -86,10 +95,18 @@ export interface BlockComparison {
   readonly differences: readonly BlockDifference[];
   /** How many differences there are in all (counting stops at 1,000). */
   readonly count: number;
+  /**
+   * R4 A7-01: the fields LegendKeeper stored that neither the plan nor the vendored spec has, which did not count (API
+   * drift), as `<schema>.<field>` (`ParagraphBlock.pos`, `Run.color`, `Run.mention.kind`), sorted. Empty: none.
+   */
+  readonly apiDrift: readonly string[];
 }
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** R4 A7-01: a run, as the spec defines it (the fields of every form a run takes). */
+const RUN: SpecNode = { schema: { $ref: '#/$defs/Run' }, name: 'Run' };
 
 /** A `content` array of runs (objects without a `kind`). */
 function isRuns(v: unknown): v is Obj[] {
@@ -146,15 +163,62 @@ function dropFilledLabels(sent: readonly unknown[], stored: readonly unknown[]):
 }
 
 /**
+ * R4 A7-01: `stored`'s runs without the fields LegendKeeper added since the spec was vendored: a run's (or its
+ * mention's) field that no run (or mention) of `planned` carries and the spec's `Run` does not define. Each one dropped
+ * is named in `drift` (`Run.<field>`, `Run.mention.<field>`). Runs are not paired by position (LegendKeeper merges
+ * them), so a field any planned run of the list carries is compared on every run.
+ */
+function dropRunDrift(
+  planned: readonly unknown[],
+  stored: readonly unknown[],
+  drift?: Set<string>,
+): unknown[] {
+  const runKeys = new Set<string>();
+  const mentionKeys = new Set<string>();
+  for (const r of planned) {
+    if (!isObj(r)) continue;
+    for (const k of Object.keys(r)) runKeys.add(k);
+    if (isObj(r.mention)) for (const k of Object.keys(r.mention)) mentionKeys.add(k);
+  }
+  const run = specObject(RUN, {});
+  const mention = run?.field('mention') ?? null;
+  const mentionFields = specObject(mention, {})?.fields;
+  if (!run) return [...stored];
+  return stored.map((r) => {
+    if (!isObj(r)) return r;
+    let out: Obj | null = null;
+    for (const k of Object.keys(r)) {
+      if (runKeys.has(k) || run.fields.has(k)) continue;
+      drift?.add(`Run.${k}`);
+      out ??= { ...r };
+      delete out[k];
+    }
+    const m = (out ?? r).mention;
+    if (isObj(m) && mentionFields) {
+      let mm: Obj | null = null;
+      for (const k of Object.keys(m)) {
+        if (mentionKeys.has(k) || mentionFields.has(k)) continue;
+        drift?.add(`Run.mention.${k}`);
+        mm ??= { ...m };
+        delete mm[k];
+      }
+      if (mm) out = { ...(out ?? r), mention: mm };
+    }
+    return out ?? r;
+  });
+}
+
+/**
  * CR-2026-11-R3 (R3-67) and X2: whether two lists of runs are the same as the verify judges them: a mention by its
  * target, and by its label when `expected` (what the bridge wrote or expects) carries one; a label LegendKeeper filled
- * in (none expected) never counts. Runs normalised on both sides.
+ * in (none expected) never counts. Runs normalised on both sides. R4 A7-01: a field LegendKeeper added that the spec's
+ * `Run` lacks and no expected run carries (API drift) does not count either.
  */
 export function sameRuns(expected: readonly Obj[], actual: readonly Obj[]): boolean {
   const e = normaliseRuns(expected).map((r) =>
     isObj(r.mention) ? { ...r, mention: mentionCompared(r.mention) } : r,
   );
-  const a = normaliseRuns(dropFilledLabels(expected, actual) as Obj[]).map((r) =>
+  const a = normaliseRuns(dropRunDrift(expected, dropFilledLabels(expected, actual)) as Obj[]).map((r) =>
     isObj(r.mention) ? { ...r, mention: mentionCompared(r.mention) } : r,
   );
   return JSON.stringify(sortKeys(e)) === JSON.stringify(sortKeys(a));
@@ -228,14 +292,24 @@ export function normaliseForCompare(v: unknown): unknown {
 /**
  * Drops what LegendKeeper fills in where the plan sent nothing, walking both trees in parallel by position: the stored id
  * of every block the plan sent without one (LegendKeeper gave it an id), and (X2) the label of every mention the plan
- * sent without one (paired in order within each list of runs).
+ * sent without one (paired in order within each list of runs). R4 A7-01: and every field of API drift, walking the
+ * spec's schemas alongside (`at`): a stored field the plan's object lacks and the spec does not define for that object
+ * (a block of its kind, a run, a mention, anything inside a block), named in `drift`.
  */
-function dropMintedIds(planned: unknown, stored: unknown, depth = 0): unknown {
+function dropMintedIds(
+  planned: unknown,
+  stored: unknown,
+  depth = 0,
+  at: SpecNode | null = null,
+  drift?: Set<string>,
+): unknown {
   if (depth > 200) return stored;
   if (Array.isArray(planned) && Array.isArray(stored)) {
-    return stored.map((s, i) => dropMintedIds(planned[i], s, depth + 1));
+    const items = specItems(at);
+    return stored.map((s, i) => dropMintedIds(planned[i], s, depth + 1, items, drift));
   }
   if (!isObj(planned) || !isObj(stored)) return stored;
+  const shape = specObject(at, stored);
   const out: Obj = {};
   // G10: a titled field the plan did not send, stored as its kind's confirmed default, is LegendKeeper's, not a change.
   const dflt =
@@ -245,11 +319,16 @@ function dropMintedIds(planned: unknown, stored: unknown, depth = 0): unknown {
   for (const [k, x] of Object.entries(stored)) {
     if (k === 'id' && typeof planned.kind === 'string' && planned.id === undefined) continue;
     if (dflt && (k === 'title' || k === 'isTitleHidden') && !(k in planned) && x === dflt[k]) continue;
-    if (k === 'content' && isRuns(x) && isRuns(planned[k])) {
-      out[k] = dropFilledLabels(planned[k], x);
+    // R4 A7-01: a field LegendKeeper stores that neither the plan nor the spec has here is API drift, not a difference.
+    if (!(k in planned) && shape !== null && !shape.fields.has(k)) {
+      drift?.add(`${shape.name}.${k}`);
       continue;
     }
-    out[k] = k in planned ? dropMintedIds(planned[k], x, depth + 1) : x;
+    if (k === 'content' && isRuns(x) && isRuns(planned[k])) {
+      out[k] = dropRunDrift(planned[k], dropFilledLabels(planned[k], x), drift);
+      continue;
+    }
+    out[k] = k in planned ? dropMintedIds(planned[k], x, depth + 1, shape?.field(k) ?? null, drift) : x;
   }
   return out;
 }
@@ -309,12 +388,21 @@ function walk(
 
 /** Compares the blocks the bridge sent with the blocks LegendKeeper now holds (see the module comment). */
 export function compareStoredBlocks(planned: unknown, stored: unknown, limit = 20): BlockComparison {
+  const drift = new Set<string>();
   const a = normalise(Array.isArray(planned) ? planned : []);
-  const b = normalise(dropMintedIds(planned, Array.isArray(stored) ? stored : []));
+  const b = normalise(
+    dropMintedIds(
+      Array.isArray(planned) ? planned : [],
+      Array.isArray(stored) ? stored : [],
+      0,
+      SPEC_BLOCKS,
+      drift,
+    ),
+  );
   const differences: BlockDifference[] = [];
   const state = { n: 0 };
   walk(a, b, '', differences, state, limit);
-  return { ok: state.n === 0, differences, count: state.n };
+  return { ok: state.n === 0, differences, count: state.n, apiDrift: [...drift].sort() };
 }
 
 /** v3 F7 (ADR 0070, G10): what a verify mismatch most likely means. */

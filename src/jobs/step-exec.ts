@@ -147,6 +147,11 @@ export interface StepExecDeps {
   readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /** v2 C1: a page write that did not land as planned (recorded in the errors table, with the job). */
   readonly recordVerifyMismatch?: (job: JobView, step: StepView, verification: WriteVerification) => void;
+  /**
+   * R4 A7-01: a read-back saw a field LegendKeeper stores that the vendored spec does not define (API drift, by its
+   * schema and field: `ParagraphBlock`, `pos`), which did not count: a warning on the Errors page, once a day.
+   */
+  readonly recordApiDrift?: (job: JobView, objectType: string, field: string) => void;
   /** v2 C2a: the write guard (protected canonical facts), asked before each write is sent, inside its lock. */
   readonly writeGuard?: () => WriteGuard | undefined;
   /** v2 C2c: the lifecycle record's handler (`bridge.record`), registered by the lifecycle module. */
@@ -238,6 +243,11 @@ export interface WriteVerification {
    * otherwise `stored_differently` (LegendKeeper may have changed what was written on save).
    */
   readonly cause?: MismatchCause;
+  /**
+   * R4 A7-01: fields LegendKeeper stored that neither the write nor the vendored spec has (`ParagraphBlock.pos`), which
+   * did not count (API drift); absent when there were none.
+   */
+  readonly apiDrift?: readonly string[];
 }
 
 /** The value of a verified page-write step (instead of LegendKeeper's whole answer, which the verify read repeats). */
@@ -1415,6 +1425,8 @@ export class StepExecutor {
     const targets = ((params.body ?? {}) as { targets?: VerifyTarget[] }).targets ?? [];
     const results: TargetVerification[] = [];
     const all: StateDifference[] = [];
+    // R4 A7-01: the fields of API drift the block comparisons set aside.
+    const drifted = new Set<string>();
     let count = 0;
     const resources = new Map<string, { exists: boolean; body: unknown }>();
     const siblings = new Map<string, SiblingItem[] | null>();
@@ -1450,6 +1462,7 @@ export class StepExecutor {
             );
             for (const d of cmp.differences)
               diffs.push({ path: `${t.label} blocks${d.path}`, expected: d.expected, actual: d.actual });
+            for (const f of cmp.apiDrift) drifted.add(f);
             n = cmp.count;
           }
         } else if (t.kind === 'block') {
@@ -1795,6 +1808,7 @@ export class StepExecutor {
       ignored: targets.some((t) => t.kind === 'blocks')
         ? [...VERIFY_IGNORED_FIELDS, ...SIDEBAR_IGNORED_FIELDS]
         : SIDEBAR_IGNORED_FIELDS,
+      ...this.noteApiDrift(job, [...drifted].sort()),
     };
   }
 
@@ -2597,8 +2611,16 @@ export class StepExecutor {
       if (after.read) this.tapRead(job, after.read.op, { path: after.read.path }, after.body, step.stepNo);
       const stored = (after.body as { blocks?: unknown } | undefined)?.blocks;
       const cmp = compareStoredBlocks(planned, stored);
+      // R4 A7-01: a field the spec does not define never fails the write; it is named, and recorded once a day.
+      const drift = this.noteApiDrift(job, cmp.apiDrift);
       return cmp.ok
-        ? { status: 'verified', version: after.version, journalId: entry, ignored: VERIFY_IGNORED_FIELDS }
+        ? {
+            status: 'verified',
+            version: after.version,
+            journalId: entry,
+            ignored: VERIFY_IGNORED_FIELDS,
+            ...drift,
+          }
         : {
             status: 'mismatch',
             version: after.version,
@@ -2611,6 +2633,7 @@ export class StepExecutor {
               written: context.writtenVersion,
               stored: after.version,
             }),
+            ...drift,
           };
     } catch (e) {
       return {
@@ -2620,6 +2643,23 @@ export class StepExecutor {
         ignored: VERIFY_IGNORED_FIELDS,
       };
     }
+  }
+
+  /**
+   * R4 A7-01: the fields of API drift a comparison set aside (`<schema>.<field>`), each recorded (once a day, by the
+   * engine), and the part of a verification that names them (none: nothing).
+   */
+  private noteApiDrift(job: JobView, fields: readonly string[]): { apiDrift?: readonly string[] } {
+    if (fields.length === 0) return {};
+    for (const f of fields) {
+      const at = f.lastIndexOf('.');
+      try {
+        this.d.recordApiDrift?.(job, f.slice(0, at), f.slice(at + 1));
+      } catch {
+        /* a warning never fails a read-back */
+      }
+    }
+    return { apiDrift: fields.slice(0, 50) };
   }
 
   // ------------------------------------------------------------------------------------------ verify

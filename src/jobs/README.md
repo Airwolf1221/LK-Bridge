@@ -137,8 +137,10 @@ input into them; `stepOptions` keeps them, proposals keep the first two):
   slot, the document is read again and compared with the blocks sent (`compareStoredBlocks`, src/jobs/verify-blocks.ts;
   the fields LegendKeeper may change are `VERIFY_IGNORED_FIELDS`). The step's value is then
   `{ document: { id, version }, verification: { status: 'verified' | 'mismatch' | 'not_checked', version?, differences?,
-differenceCount?, reason?, journalId, ignored }, replanned? }`; the job's result gets `verification` and `verified`;
-  a mismatch is also an error row (`VERIFY_MISMATCH`, classification `conflict`). Never a retry.
+differenceCount?, reason?, journalId, ignored, apiDrift? }, replanned? }`; the job's result gets `verification` and
+  `verified`; a mismatch is also an error row (`VERIFY_MISMATCH`, classification `conflict`). Never a retry. R4 A7-01: a
+  field LegendKeeper stores that the write did not send and the vendored spec does not define there is not a difference
+  (`apiDrift` names it; an `API_DRIFT` warning on the Errors page, once a day).
 - `journalOperation`: recorded as the journal entry's `operation` (with `replannedInLock` added when it applies).
 - `replan: { planner, input }`: when the read inside the lock shows a version other than the caller's `ifMatch`, the
   engine calls the planner registered under that name (`engine.registerPlanner(name, fn)`, or `planners` at creation;

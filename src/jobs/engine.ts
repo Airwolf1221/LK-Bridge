@@ -353,6 +353,11 @@ export class JobEngine {
       rebaser: (name) => this.rebasers.get(name),
       sleep: (ms, signal) => sleep(this.clock, ms, signal),
       recordVerifyMismatch: (job, step, v) => this.recordVerifyMismatch(job, step, v),
+      recordApiDrift: (job, objectType, field) =>
+        void this.recordApiDrift(job.projectId, objectType, field, {
+          principalId: job.principalId,
+          profile: job.profile,
+        }),
       writeGuard: () => this.writeGuard,
       recordHandler: (store) => this.recordHandlers.get(store),
       checker: (name) => this.checkers.get(name),
@@ -3968,9 +3973,15 @@ export class JobEngine {
   /**
    * API drift: LegendKeeper reported a field the vendored spec does not define for an object type (a read-back saw it
    * change). A warning on the Errors page (`bridge_errors_recent`), once per project, object type and field per day.
-   * Returns whether it was recorded now (false: already recorded today, or it could not be recorded).
+   * Returns whether it was recorded now (false: already recorded today, or it could not be recorded). R4 A7-01: also for
+   * a page's blocks, runs and mentions (`ParagraphBlock`, `Run`, `Run.mention`), recorded for the job's principal.
    */
-  recordApiDrift(projectId: string, objectType: string, field: string): boolean {
+  recordApiDrift(
+    projectId: string,
+    objectType: string,
+    field: string,
+    by: { readonly principalId: string; readonly profile: string } = AUTOMATION_PRINCIPAL,
+  ): boolean {
     const path = `${objectType}.${field}`;
     try {
       const now = this.clock.now();
@@ -3987,8 +3998,8 @@ export class JobEngine {
         retryable: false,
         classification: 'upstream',
         detail: { objectType, field },
-        principalId: AUTOMATION_PRINCIPAL.principalId,
-        profile: AUTOMATION_PRINCIPAL.profile,
+        principalId: by.principalId,
+        profile: by.profile,
       });
       return true;
     } catch {

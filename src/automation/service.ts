@@ -830,6 +830,8 @@ export class AutomationService {
       ? await this.paced(projectId, () => this.readDoc(projectId, src, 'P3'))
       : await this.readDoc(projectId, src, 'P1');
     const cmp = compareStoredBlocks(planned, now.blocks);
+    // R4 A7-01: a field LegendKeeper stores that the spec does not define never stops the carry: it is recorded.
+    this.blockDrift(projectId, cmp.apiDrift);
     if (!cmp.ok) {
       this.d.log?.warn(
         { project: projectId, differences: cmp.differences.slice(0, 5) },
@@ -906,6 +908,7 @@ export class AutomationService {
       const src = this.source(projectId);
       const after = await this.readDoc(projectId, src, 'P1');
       const cmp = compareStoredBlocks(g.beforeBlocks, after.blocks);
+      this.blockDrift(projectId, cmp.apiDrift);
       if (cmp.ok) {
         // The approval was carried to the version the reverted write made; carry it over the revert in turn.
         const approved = this.d.packs.get(PACK_ID)?.approved?.sources.find((s) => s.key === src.key)?.version;
@@ -2572,8 +2575,19 @@ export class AutomationService {
     await this.stopCode(projectId, e, `${code} on “${c.pageName}”: ${reason}`.slice(0, 1000));
   }
 
+  /**
+   * R4 A7-01: the fields of API drift a block comparison set aside (`<schema>.<field>`: `ParagraphBlock.pos`), each
+   * recorded as `apiDrift` records a resource's.
+   */
+  private blockDrift(projectId: string, fields: readonly string[]): void {
+    for (const f of fields) {
+      const at = f.lastIndexOf('.');
+      this.apiDrift(projectId, f.slice(0, at), f.slice(at + 1));
+    }
+  }
+
   /** API drift (a field the spec lacks changed on a read-back): the engine's warning, and the log's, once a day. */
-  private apiDrift(projectId: string, objectType: SpecObjectType, field: string): void {
+  private apiDrift(projectId: string, objectType: string, field: string): void {
     try {
       if (this.d.engine.recordApiDrift?.(projectId, objectType, field))
         this.d.log?.warn(
@@ -2640,6 +2654,8 @@ export class AutomationService {
         });
         if (!isObj(doc) || !Array.isArray(doc.blocks)) return [...out, 'the document is gone'];
         const cmp = compareStoredBlocks(x.blocks, doc.blocks);
+        // R4 A7-01: a block, run or mention field the spec does not define never fails a page by itself either.
+        this.blockDrift(projectId, cmp.apiDrift);
         if (!cmp.ok) out.push(...cmp.differences.slice(0, 5).map((d) => `the document differs at ${d.path}`));
       } else compare(resBefore, res, 'Resource');
     } catch (err) {
