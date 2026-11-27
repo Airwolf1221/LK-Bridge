@@ -102,6 +102,9 @@ class PassError extends Error {}
 const RETRY_FIRST_MS = 60_000;
 const RETRY_MAX_MS = 3_600_000;
 
+/** R4 (A1-06): why a live read dropped an item from its old place (its new folder's chain could not be read). */
+const MOVED_TO_UNREAD_FOLDER = 'moved into a folder that could not be read live';
+
 export interface AssetPassOutcome {
   readonly summary: string;
   readonly changed?: boolean;
@@ -822,12 +825,14 @@ export class AssetService {
 
   /**
    * The folders above an observation that the model does not hold, read one by one (getAsset) until a stored folder or
-   * the root is reached; top first. `unknown` when the chain is too deep or a folder cannot be found.
+   * the root is reached; top first. `unknown` when the chain is too deep or a folder cannot be found. Each read is
+   * counted in `counter` when one is given.
    */
   private async ancestry(
     projectId: string,
     obs: AssetObservation,
     o: ReadOptions,
+    counter?: { reads: number },
   ): Promise<{ verdict: 'known' | 'unknown'; ancestors: { obs: AssetObservation; t: number }[] }> {
     const chain: { obs: AssetObservation; t: number }[] = [];
     let parent = obs.folderId;
@@ -838,6 +843,7 @@ export class AssetService {
       }
       if (seen.has(parent)) break;
       seen.add(parent);
+      if (counter) counter.reads++;
       const r = await this.read(projectId, 'getAsset', { path: { assetId: parent } }, o);
       const p = r.gone ? null : observationFromAsset(r.value);
       if (!p || p.type !== FOLDER_TYPE) break;
@@ -1147,8 +1153,10 @@ export class AssetService {
    * v3 F7 (ADR 0070, G9): a folder and its subfolders (to `depth` levels; default 3) read LIVE, at the caller's priority
    * (P1 by default: an agent's own request), before anything is decided from them. Every item listed is applied; an item
    * the model holds under a listed folder that the listing no longer shows is confirmed with a getAsset (a 404 removes
-   * it; an answer is applied where it now is). A folder whose listing answers 404 is confirmed the same way. Returns the
-   * requests made, and `ok: false` with the error when a read failed (the model is then left as it was for that folder).
+   * it; an answer is applied where it now is, the chain of a folder the model does not hold read first: R4, A1-06). A
+   * folder whose listing answers 404 is confirmed the same way. Returns the requests made, and `ok: false` with the error
+   * when a read failed (the model is then left as it was for that folder, except that an item confirmed moved is never
+   * left in its old place).
    */
   async refreshFolder(
     projectId: string,
@@ -1212,14 +1220,36 @@ export class AssetService {
         for (const m of missing) {
           const r = await this.read(projectId, 'getAsset', { path: { assetId: m } }, ro);
           requests++;
+          const obs = r.gone ? null : observationFromAsset(r.value);
+          // R4 (A1-06, G9): an item now in a folder the model does not hold (made in the app since it was last listed)
+          // is never left in its old place: that folder's chain is read (up to a folder the model holds, or the root)
+          // and the item is applied where it is now; when the chain cannot be found, or a read of it fails, the item is
+          // dropped from its old place (a later listing finds it where it is).
+          let chain: { obs: AssetObservation; t: number }[] = [];
+          let lost = false;
+          if (obs && obs.folderId !== null && !this.store.folder(projectId, obs.folderId)) {
+            const counter = { reads: 0 };
+            try {
+              const a = await this.ancestry(projectId, obs, ro, counter);
+              chain = a.ancestors;
+              lost = a.verdict === 'unknown';
+            } catch (e) {
+              await this.serial(projectId, () => {
+                this.store.applyGone(ctx, m, r.t, MOVED_TO_UNREAD_FOLDER);
+              });
+              throw e;
+            } finally {
+              requests += counter.reads;
+            }
+          }
           await this.serial(projectId, () => {
-            if (r.gone) {
-              this.store.applyGone(ctx, m, r.t, 'not found when read live');
+            if (r.gone || lost) {
+              this.store.applyGone(ctx, m, r.t, r.gone ? 'not found when read live' : MOVED_TO_UNREAD_FOLDER);
               return;
             }
-            const obs = observationFromAsset(r.value);
-            if (obs && (obs.folderId === null || this.store.folder(projectId, obs.folderId)))
-              this.store.applyObservation(ctx, obs, r.t);
+            for (const a of chain) this.store.applyObservation(ctx, a.obs, a.t);
+            if (obs && this.store.applyObservation(ctx, obs, r.t) === 'orphan')
+              this.store.applyGone(ctx, m, r.t, MOVED_TO_UNREAD_FOLDER);
           });
         }
         if (gone) continue;

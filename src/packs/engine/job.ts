@@ -221,14 +221,26 @@ export function buildPackJob(env: PlanEnv, plan: PackPlan): Result<PackJob> {
       },
     });
   }
-  // v3 F7 (ADR 0070, G2, G9): the loose pieces the job moves are read live again before any write.
-  const moves = plan.art?.outfit?.moves ?? [];
+  // v3 F7 (ADR 0070, G2, G9): the loose pieces the job moves are read live again before any write. R4 (A1-06): every
+  // outfit's, so a groups call's moves (`art.outfits`; its `outfit` is null) are checked as the single form's are, each
+  // with its group (an outfit the owner leaves out of the approval is not checked: src/packs/art-items.ts).
+  const moves = [
+    ...(plan.art?.outfit?.moves ?? []).map((m) => ({ m, group: null as string | null })),
+    ...(plan.art?.outfits ?? []).flatMap((o) => o.moves.map((m) => ({ m, group: o.key }))),
+  ];
   if (moves.length > 0)
     checks.push({
       label: 'art layout',
       kind: 'registered',
       checker: PACK_CHECKS.art,
-      input: { moves: moves.map((m) => ({ assetId: m.assetId, name: m.name, folderId: m.fromFolderId })) },
+      input: {
+        moves: moves.map(({ m, group }) => ({
+          assetId: m.assetId,
+          name: m.name,
+          folderId: m.fromFolderId,
+          ...(group !== null ? { group } : {}),
+        })),
+      },
     });
   steps.push({ op: 'bridge.expect', params: { body: { checks } } });
   labels.push('check');
