@@ -38,8 +38,7 @@ import { lifecycleFrom } from '../../src/lifecycle/settings.js';
 import type { McpToolContext } from '../../src/mcp/server.js';
 import { ProjectStore } from '../../src/projects/index.js';
 import { treeSettingsFrom } from '../../src/tree/index.js';
-import type { RawLk } from './f4b-probe.js';
-import { deleteProbe } from './f4b-probe.js';
+import { alreadyGone, deleteProbe, type RawLk } from './f4b-probe.js';
 import { ensureSandboxGovernance } from './governance.js';
 import type { SoakRuntime } from './soak.js';
 import { sandboxRun, type SandboxRun } from './steps.js';
@@ -101,8 +100,7 @@ export async function runF12Check(
       try {
         await del();
       } catch (e) {
-        if (!/404|NOT_FOUND|ALREADY_DELETED/.test((e as Error).message))
-          problems.push(`${what} ${id}: ${(e as Error).message}`);
+        if (!alreadyGone(e)) problems.push(`${what} ${id}: ${(e as Error).message}`);
       }
     }
     if (problems.length > 0) {

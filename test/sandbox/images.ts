@@ -32,6 +32,7 @@ import type { Runtime } from '../../src/runtime.js';
 import type { GuardOptions } from '../../src/mcp/tools/upload-http.js';
 import { resolveImage } from '../../src/mcp/tools/upload-source.js';
 import type { Finding, Verdict } from './smoke.js';
+import { alreadyGone } from './f4b-probe.js';
 import type { HttpCounters } from './soak.js';
 import { runSettled, waitForJob, type WaitOptions } from './wait.js';
 import { wholeError } from './whole.js';
@@ -146,7 +147,7 @@ export async function runImagesSandbox(
           await run('deleteAsset', { path: { assetId: f.id } });
         } catch (e) {
           const m = (e as Error).message;
-          if (!/404|NOT_FOUND|ALREADY_DELETED/i.test(m)) left.push(`${name} (${f.id}): ${m}`);
+          if (!alreadyGone(e)) left.push(`${name} (${f.id}): ${m}`);
         }
       }
     }

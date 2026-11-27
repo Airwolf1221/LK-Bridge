@@ -570,6 +570,10 @@ export class TreeModel {
       this.mutations.push({ op: 'restoreResource', id: rid });
       return { status: 200, body: this.resourceView(any) };
     }
+    // R4 B20 (faithful only): deleting a page that is already deleted (a cascade took it) answers as LegendKeeper's error
+    // catalogue says, 409 ALREADY_DELETED "The entity is already deleted.", not 404. The owner's f12-direct run met it.
+    if (this.faithful && !res && any && any.deletedAt !== null && M === 'DELETE' && p.length === 2)
+      return err(409, 'ALREADY_DELETED', 'The entity is already deleted.');
     if (!res) return err(404, 'NOT_FOUND');
 
     if (p.length === 2) {
