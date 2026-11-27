@@ -967,16 +967,20 @@ export function jobTargets(rec: JobRecord, d: TargetDeps = {}): Target[] {
           const by = laterWriteOf(t, later);
           return by ? { ...t, laterWrite: by } : t;
         });
-  // Everything else in the order of its first step; then (R4 A1-22) the assets the job made, the last made first (an image
-  // before the folder it was put in); then the pages the job made, deleted again last (so what the job moved under them
-  // has gone back first), children before their parents.
+  // R4 A1-23: first what the job deleted, made again in reverse step order (a cascade deletes the children first, so the
+  // parents come back first: a map folder before its pins), and before anything else (which may refer to it); then
+  // everything else in the order of its first step; then (R4 A1-22) the assets the job made, the last made first (an
+  // image before the folder it was put in); then the pages the job made, deleted again last (so what the job moved under
+  // them has gone back first), children before their parents.
+  const deleted = (t: Target) => t.kind === 'entity' && t.undo.action === 'delete';
   const madePage = (t: Target) =>
     t.kind === 'entity' && t.undo.entity === 'resource' && t.undo.action === 'create';
   const madeAsset = (t: Target) =>
     t.kind === 'entity' && t.undo.entity === 'asset' && t.undo.action === 'create';
   const first = (t: Target) => t.steps[0] ?? 0;
   return [
-    ...marked.filter((t) => !madePage(t) && !madeAsset(t)).sort((a, b) => first(a) - first(b)),
+    ...marked.filter(deleted).sort((a, b) => first(b) - first(a)),
+    ...marked.filter((t) => !deleted(t) && !madePage(t) && !madeAsset(t)).sort((a, b) => first(a) - first(b)),
     ...marked.filter(madeAsset).sort((a, b) => first(b) - first(a)),
     ...marked.filter(madePage),
   ];
