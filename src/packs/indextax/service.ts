@@ -673,6 +673,19 @@ export class IndexClassifyService {
 
   // ============================================================================================ the audits
 
+  /**
+   * R4 A1-14: the owner's decision on a page as it stands now, for the index fixes' stale check: its role and subject
+   * (null: no decision, or left undecided).
+   */
+  decisionNow(
+    projectId: string,
+    pageId: string,
+  ): { readonly role: IndexRole; readonly subject: SubjectKind | null } | null {
+    const d = this.store.decision(projectId, pageId);
+    if (!d || d.action === 'undecided' || d.role === null) return null;
+    return { role: d.role, subject: d.role === 'subject' ? d.subject : null };
+  }
+
   /** The approved taxonomy and the approved rows (null: no approved version carries the index taxonomy). */
   auditInput(projectId: string): IndexTaxonomyAuditInput | null {
     const p = this.packFor(projectId);

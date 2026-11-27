@@ -112,6 +112,15 @@ export interface FixDeps {
    * while the page's live category is the finding's: a mapping is never written across categories.
    */
   readonly referenceTypeCategory?: (projectId: string, tags: readonly string[]) => string | null;
+  /**
+   * R4 A1-14 (ADR 0079 D4): the owner's Index Classification decision on a page as it stands now, its role and subject
+   * (null: none, or left undecided), so an `index_prefix` or `index_tags` fix is planned only while the approved role it
+   * acted on holds.
+   */
+  readonly indexClassification?: (
+    projectId: string,
+    pageId: string,
+  ) => { readonly role: string; readonly subject: string | null } | null;
   /** v3 F6c (ADR 0080): the owner's Nation Subindexes decision on a page as it stands now (null: undone). */
   readonly nationSubindexDecision?: (
     projectId: string,
@@ -2192,10 +2201,41 @@ async function submitIndexFix(
 const tagList = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((t): t is string => typeof t === 'string') : [];
 
+/** R4 A1-14: an index role in words, for the index fixes' stale messages. */
+const roleWords = (role: string): string =>
+  role === 'nav' ? 'a navigation index ([NAV])' : 'a subject index ([INDEX])';
+
 /**
- * v3 F6b (ADR 0079): the `index_prefix` fix. The page is read LIVE and must still carry the name the finding saw (else
- * FIX_STALE, nothing proposed). ONE `updateResource` of its name: the prefix only, the display name kept; the id, the
- * parent, the tags and every link stay. Checked inside the lock, read back.
+ * R4 A1-14 (ADR 0079 D4): the owner's classification of the page as it stands now must still be the one the finding acted
+ * on: the role (and, for `index_tags`, the subject, which gives a subject index its tag). Changed, left undecided or
+ * undone since: FIX_STALE, nothing proposed (as F6a's and F6c's fixes check their decisions live).
+ */
+function classificationHolds(
+  d: FixDeps,
+  projectId: string,
+  pageId: string,
+  seen: { readonly role: unknown; readonly subject?: unknown },
+): void {
+  const now = d.indexClassification?.(projectId, pageId) ?? null;
+  if (!now)
+    throw stale('The owner’s classification of this page was left undecided (or undone) since the finding.');
+  if (now.role !== seen.role)
+    throw stale(
+      `The owner’s classification of this page changed since the finding: it is ${roleWords(now.role)} now.`,
+      { role: now.role },
+    );
+  if ('subject' in seen && now.role === 'subject' && now.subject !== (seen.subject ?? null))
+    throw stale(
+      `The owner’s classification of this page changed since the finding: its subject is ${now.subject ?? 'not given'} now.`,
+      { subject: now.subject },
+    );
+}
+
+/**
+ * v3 F6b (ADR 0079): the `index_prefix` fix. The owner's classification must still give the role the finding acted on
+ * (R4 A1-14), and the page is read LIVE and must still carry the name the finding saw (else FIX_STALE, nothing
+ * proposed). ONE `updateResource` of its name: the prefix only, the display name kept; the id, the parent, the tags and
+ * every link stay. Checked inside the lock, read back.
  */
 async function fixIndexPrefix(d: FixDeps, projectId: string, f: Finding): Promise<FixResult> {
   const a = f.fix!.args as Obj;
@@ -2209,6 +2249,7 @@ async function fixIndexPrefix(d: FixDeps, projectId: string, f: Finding): Promis
       'FIX_NOT_APPLICABLE',
       'Only an index’s prefix is renamed here; nothing was proposed.',
     );
+  classificationHolds(d, projectId, pageId, { role: a.role });
   const res = (await read(d, projectId, 'getResource', { path: { resourceId: pageId } })) as Obj | undefined;
   if (!isObj(res)) throw stale(`The page ${pageId} is gone.`);
   const name = String(res.name);
@@ -2289,11 +2330,12 @@ async function fixIndexPrefix(d: FixDeps, projectId: string, f: Finding): Promis
 }
 
 /**
- * v3 F6b (ADR 0079): the `index_tags` fix, through the retag engine's own write path: the page read LIVE (its tags must
- * still be the finding's, else FIX_STALE); in the job, the retag page check (a fresh read; a renamed or moved page, or
- * tags changed since, is skipped and recorded), the write with the retag rebaser (judged again inside the lock, never
- * rebased onto a newer array), and the retag read-back (the exact array in order; name, aliases, parentage, sidebar and
- * every document's body unchanged).
+ * v3 F6b (ADR 0079): the `index_tags` fix, through the retag engine's own write path: the owner's classification must
+ * still give the role and subject the finding acted on (R4 A1-14), and the page is read LIVE (its tags must still be the
+ * finding's, else FIX_STALE); in the job, the retag page check (a fresh read; a renamed or moved page, or tags changed
+ * since, is skipped and recorded), the write with the retag rebaser (judged again inside the lock, never rebased onto a
+ * newer array), and the retag read-back (the exact array in order; name, aliases, parentage, sidebar and every
+ * document's body unchanged).
  */
 async function fixIndexTags(
   d: FixDeps,
@@ -2310,6 +2352,8 @@ async function fixIndexTags(
       'FIX_NOT_APPLICABLE',
       'The rule gives no tags for this index; nothing was proposed.',
     );
+  // The role and subject the finding's tags were worked out from (its evidence).
+  classificationHolds(d, projectId, pageId, { role: f.evidence.role, subject: f.evidence.subject });
   const res = (await read(d, projectId, 'getResource', { path: { resourceId: pageId } })) as Obj | undefined;
   if (!isObj(res)) throw stale(`The page ${pageId} is gone.`);
   const name = String(res.name);

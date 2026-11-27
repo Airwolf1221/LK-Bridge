@@ -200,6 +200,11 @@ export interface AuditDeps {
     projectId: string,
     pageId: string,
   ) => { readonly id: string; readonly action: string; readonly role: string | null } | null;
+  /** R4 A1-14: the owner's Index Classification decision as it stands now, for the index fixes (null: none). */
+  readonly indexClassification?: (
+    projectId: string,
+    pageId: string,
+  ) => { readonly role: string; readonly subject: string | null } | null;
   /** v3 F6a: a decision as it stands now, for the `reference_type` fix (null: undone). */
   readonly referenceTypeDecision?: (
     projectId: string,
@@ -674,6 +679,7 @@ export class Audits {
           referenceTypeCategory: (pid: string, tags: readonly string[]) =>
             this.referenceTypeCategory(pid, tags),
           ...(this.d.nationSubindexDecision ? { nationSubindexDecision: this.d.nationSubindexDecision } : {}),
+          ...(this.d.indexClassification ? { indexClassification: this.d.indexClassification } : {}),
           ...(this.territoryCreator ? { territoryCategory: this.territoryCreator } : {}),
           ...(this.templatedRenamer ? { templatedRename: this.templatedRenamer } : {}),
           // v3 F6b (ADR 0079): T11's order where the approved pack carries it (and as the narrative order's fallback).

@@ -1023,8 +1023,10 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     unknownWrites: (projectId) => outcomes.unresolved(projectId),
     // v3 F6a (ADR 0076): the Reference Type vocabulary in force and the owner's decisions.
     referenceTypes: (projectId) => referenceTypes.auditInput(projectId),
-    // v3 F6b (ADR 0079): the approved index taxonomy and rows (index_prefix, index_tags, T11's ordering).
+    // v3 F6b (ADR 0079): the approved index taxonomy and rows (index_prefix, index_tags, T11's ordering), and (R4 A1-14)
+    // the owner's decision on a page as it stands now, for those two fixes' stale check.
     indexTaxonomy: (projectId) => indexClassify.auditInput(projectId),
+    indexClassification: (projectId, pageId) => indexClassify.decisionNow(projectId, pageId),
     // v3 F6c (ADR 0080): territories, nations and their subindexes (the three checks), and the rename fix's stale check.
     nationTaxonomy: (projectId) => nationTaxonomy.auditInput(projectId),
     nationSubindexDecision: (projectId, pageId) => nationTaxonomy.decisionNow(projectId, pageId),
