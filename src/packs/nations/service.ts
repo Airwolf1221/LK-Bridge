@@ -48,6 +48,7 @@ import {
   rolesNamedBy,
   territoryCategoriesOf,
   unifiedName,
+  type NameMapping,
   type RoleMatch,
 } from './roles.js';
 import { HomeRulingStore, NationSubindexStore, type SubindexDecision } from './store.js';
@@ -686,6 +687,8 @@ export class NationTaxonomyService {
     const node = byId.get(e.sourceNodeId);
     if (!node) return [];
     const cls = classificationOf(this.d.indexClassify.store.decisions(projectId));
+    // R4 A1-17 (ADR 0080 C2): the owner's mappings of a name are read first, as F6b's classifier reads them.
+    const mappings = mappingsOf(this.decisions.decisions(projectId));
     const byRole = new Map<string, NodeScanRow[]>();
     for (const c of kids.get(node.id) ?? []) {
       if (c.kind !== 'index' || cls.get(c.id) === 'subject') continue;
@@ -694,8 +697,12 @@ export class NationTaxonomyService {
         dec?.role ??
         (dec
           ? null
-          : (matchNationChild(tax, c.displayName, [node.displayName, ...(e.shortName ? [e.shortName] : [])])
-              ?.role ?? null));
+          : (matchNationChild(
+              tax,
+              c.displayName,
+              [node.displayName, ...(e.shortName ? [e.shortName] : [])],
+              mappings,
+            )?.role ?? null));
       if (!role) continue;
       const l = byRole.get(role);
       if (l) l.push(c);
@@ -891,7 +898,11 @@ export class NationTaxonomyService {
     const key = `${base.key}|${this.decisions.version()}|${this.d.indexClassify.store.version()}`;
     const had = this.rowsCache.get(projectId);
     if (had?.key === key) return had.rows;
-    const decisions = new Map(this.decisions.decisions(projectId).map((x) => [x.pageId, x]));
+    const all = this.decisions.decisions(projectId);
+    const decisions = new Map(all.map((x) => [x.pageId, x]));
+    // R4 A1-17 (ADR 0080 C2): the owner's mappings of a name are read first, as F6b's classifier reads them, so an
+    // undecided child named like a mapped one is matched (and F6b agrees).
+    const mappings = mappingsOf(all);
     const cls = classificationOf(this.d.indexClassify.store.decisions(projectId));
     const nations = new Map(base.nations.map((n) => [n.id, n]));
     const vocab = vocabularyOf(base.rules);
@@ -900,10 +911,12 @@ export class NationTaxonomyService {
       if (cls.get(c.id) === 'subject') continue;
       const nat = nations.get(c.nationId)!;
       const decision = decisions.get(c.id) ?? null;
-      const match = matchNationChild(base.tax, c.displayName, [
-        nat.displayName,
-        ...(nat.shortName ? [nat.shortName] : []),
-      ]);
+      const match = matchNationChild(
+        base.tax,
+        c.displayName,
+        [nat.displayName, ...(nat.shortName ? [nat.shortName] : [])],
+        mappings,
+      );
       const role =
         decision?.action === 'accept' || decision?.action === 'map'
           ? decision.role
@@ -1365,9 +1378,7 @@ export class NationTaxonomyService {
     const display = (raw: string) => classifyName(raw).displayName;
     return {
       key: `${this.decisions.version()}:${ds.length}:${[...shortNames.entries()].map(([a, b]) => `${a}=${b}`).join(',')}`,
-      mappings: ds
-        .filter((x) => x.action === 'map' && x.role)
-        .map((x) => ({ name: display(x.pageName), role: x.role! })),
+      mappings: mappingsOf(ds),
       specialists: ds.filter((x) => x.action === 'specialist').map((x) => display(x.pageName)),
       shortNames,
     };
@@ -1442,6 +1453,16 @@ export class NationTaxonomyService {
     });
     return ruling;
   }
+}
+
+/**
+ * The owner's mappings of a name (each child mapped to a role, by its display name), as the matcher reads them first: one
+ * list for F6b's classifier, the Nation Subindexes report and the Nation bindings (ADR 0080 C2, R4 A1-17).
+ */
+function mappingsOf(ds: readonly SubindexDecision[]): NameMapping[] {
+  return ds
+    .filter((x) => x.action === 'map' && x.role !== null)
+    .map((x) => ({ name: classifyName(x.pageName).displayName, role: x.role! }));
 }
 
 /** F6b's approved classification by page: `nav` or `subject` (approved or changed). */
