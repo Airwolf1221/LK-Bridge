@@ -971,7 +971,8 @@ evidence class and its **`followUp`**:
 - `fix`: a deterministic repair. Call `arkona_appraisal_fix { "findingId": "…" }` **only when the person asks for it**. It
   re-reads the page, checks the finding still holds (`FIX_STALE` otherwise: nothing is written) and makes the fix: one
   job at scope `write` (on the owner's Review page, with Revert), one proposal at scope `propose` (never resubmit it:
-  follow it with `bridge_proposal_status`).
+  follow it with `bridge_proposal_status`). With no approved version of the pack it is refused at every scope
+  (`PACK_NOT_APPROVED`): the owner approves the pack on the Packs page; tell the person.
 - `judgement`: there is no single right repair. It names the tool you would use and what has to be decided: ask the
   owner, never guess (a Purpose section needs the subject's purpose from the owner or its sources).
 - `none`: report only.

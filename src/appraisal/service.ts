@@ -1162,8 +1162,9 @@ export class Appraisal {
   }
 
   /**
-   * "Propose a fix": the finding's target re-read live (one read), the finding checked, then ONE ordinary proposal,
-   * whatever the caller's scope. The audits' own fixes (sibling order, tags) are handed over to them. Audited.
+   * "Propose a fix" (the dashboard's "Apply fix"): the finding's target re-read live (one read), the finding checked,
+   * then the fix (a job or ONE proposal, below). The audits' own fixes (sibling order, tags) are handed over to them.
+   * Audited.
    *
    * v3 F3.4 (ADR 0055 decision D): `forceProposal: false` lets the appraisal's own fix run as one job within every
    * guard. v3 F12 (ADR 0081): the pack tool always passes it (the agent's scope decides), and so does the dashboard's
@@ -1219,8 +1220,15 @@ export class Appraisal {
               };
     } else {
       const settings = this.d.projectSettings(o.projectId);
-      // CR-2026-11-R2 (R2-32): a fix is checked against the APPROVED rules; with none approved it is a proposal.
+      // CR-2026-11-R2 (R2-32): a fix is checked against the APPROVED rules. R4 A2-05 (ADR 0081 rulings 1 and 2): with
+      // none approved it cannot be checked, so it is refused at every scope (the agent's at write and at propose, the
+      // owner's confirmed "Apply fix", the automation's), before anything is read; never forced into a proposal.
       const approved = this.approvedRules();
+      if (approved === null)
+        throw new AppraisalError(
+          'PACK_NOT_APPROVED',
+          'No version of the Arkona pack is approved yet, so this fix cannot be checked against approved rules: nothing was written or proposed. The owner approves the pack on the Packs page; then ask again.',
+        );
       const lifecycle = lifecycleFrom(settings);
       r = await proposeAppraisalFix(
         {
@@ -1230,8 +1238,8 @@ export class Appraisal {
             o.submit ??
             ((req) => this.d.engine.submit(req as never) as unknown as Promise<Record<string, unknown>>),
           origin: o.origin,
-          forceProposal: o.forceProposal !== false || approved === null,
-          relatedName: (approved ?? this.rules(o.projectId)).sidebar.related,
+          forceProposal: o.forceProposal !== false,
+          relatedName: approved.sidebar.related,
           status: { key: lifecycle.fields.status, values: lifecycle.status },
           node: (id) => {
             try {
