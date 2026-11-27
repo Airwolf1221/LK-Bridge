@@ -34,6 +34,7 @@ import { SYSTEM_PRINCIPAL, type JobOrigin, type LifecycleMarker, type StepSpec }
 import { EXPECT_STEP, VERIFY_STEP, type DocumentChecker, type VerifyTarget } from '../jobs/internal-steps.js';
 import { stableJson } from '../jobs/sidebar-state.js';
 import { compareSiblingsNav, slotAmong, type SiblingCompare } from '../registry/ordering.js';
+import { typeKey } from '../packs/reftypes/vocabulary.js';
 import { classifyName, nameKey as treeNameKey, roleOfClassified } from '../tree/classify.js';
 import { isKnownRun, runsHashOf, runsText, splitRunsAtBreaks } from './model.js';
 import { AuditError } from './errors.js';
@@ -105,6 +106,12 @@ export interface FixDeps {
     projectId: string,
     id: string,
   ) => { readonly action: string; readonly target: string | null; readonly conflict: string | null } | null;
+  /**
+   * R4 A1-13 (ADR 0076 D4): a page's primary category as the `reference_type_*` checks read it from these tags ('' when
+   * they name none), or null when it cannot be read (no vocabulary approved), so a `reference_type` fix is planned only
+   * while the page's live category is the finding's: a mapping is never written across categories.
+   */
+  readonly referenceTypeCategory?: (projectId: string, tags: readonly string[]) => string | null;
   /** v3 F6c (ADR 0080): the owner's Nation Subindexes decision on a page as it stands now (null: undone). */
   readonly nationSubindexDecision?: (
     projectId: string,
@@ -1268,10 +1275,12 @@ async function fixIdentityCopy(
 
 /**
  * v3 F6a (ADR 0076): the `reference_type_noncanonical` fix. The owner's mapping must still hold (undone or conflicting:
- * FIX_STALE, nothing proposed); the page's Reference Type is read LIVE and must still be the value the finding saw. Then
- * ONE field is set through the governed facts path (`planFacts` and `expandFacts`: the row checked inside the lock, the
- * write's If-Match chained from that check, journalled with the decision, read back). A proposal; with the automation's
- * Apply (`direct`), a direct job (the owner's ruling, F6d follow-up: canon included; a guard's refusal still refuses).
+ * FIX_STALE, nothing proposed); the page is read LIVE: its Reference Type must still be the value the finding saw, and
+ * (R4 A1-13) its primary category tag the category the finding saw (the mapping is that category's: never a
+ * cross-category write). Then ONE field is set through the governed facts path (`planFacts` and `expandFacts`: the row,
+ * and the page's tags, checked inside the lock, the write's If-Match chained from that check, journalled with the
+ * decision, read back). A proposal; with the automation's Apply (`direct`), a direct job (the owner's ruling, F6d
+ * follow-up: canon included; a guard's refusal still refuses).
  */
 async function fixReferenceType(
   d: FixDeps,
@@ -1294,6 +1303,18 @@ async function fixReferenceType(
   const expected = a.expectedCurrent as Record<string, string>;
   const res = (await read(d, projectId, 'getResource', { path: { resourceId: pageId } })) as Obj | undefined;
   if (!isObj(res)) throw stale(`The page ${pageId} is gone.`);
+  // R4 A1-13 (ADR 0076 D4, TARGET_OTHER_CATEGORY): the mapping is its category's, so the page's live primary category tag
+  // must still be the finding's; the tags are checked again inside the lock (below).
+  const tags = tagList(res.tags);
+  const found = typeof a.category === 'string' ? a.category : '';
+  const category = d.referenceTypeCategory?.(projectId, tags) ?? null;
+  if (category === null)
+    throw stale('The page’s primary category cannot be read now (no Reference Type vocabulary is approved).');
+  if (typeKey(category) !== typeKey(found))
+    throw stale(
+      `The page’s primary category tag is now ${category || 'none'}, not ${found || 'none'}: the owner’s mapping is for ${found || 'pages with no primary category'}, and a Reference Type is never written across categories.`,
+      { category, tags },
+    );
   const path = { resourceId: pageId };
   const body = await read(d, projectId, 'listProperties', { path });
   const sidebar = sidebarFrom(body);
@@ -1324,12 +1345,15 @@ async function fixReferenceType(
   }
   if (plan.empty) return { status: 'nothing_to_do', message: `“${key}” already holds “${target}”.` };
   const job = expandFacts(plan, { id: pageId, name }, sidebar, { facts, links: {} });
-  // Every write carries the decision, so the decision knows it has been applied (it then cannot be undone).
-  const steps = job.steps.map((st) =>
-    st.journalOperation
+  // Every write carries the decision, so the decision knows it has been applied (it then cannot be undone). R4 A1-13: the
+  // job's first step, the row's check inside the lock, checks the page's tags as planned too: a page retagged meanwhile
+  // is a conflict, and nothing is written.
+  const steps = job.steps.map((st, i) => {
+    const s = st.journalOperation
       ? { ...st, journalOperation: { ...st.journalOperation, referenceTypeDecision: decisionId } }
-      : st,
-  );
+      : st;
+    return i === 0 ? withTagsCheck(s, pageId, tags) : s;
+  });
   const operation = {
     ...job.operation,
     fromAudit: f.code,
@@ -1379,6 +1403,22 @@ async function fixReferenceType(
   if (typeof r.jobId === 'string')
     return { status: 'job_submitted', jobId: r.jobId, summary: title, fix: 'reference_type' };
   throw new AuditError('NOT_PROPOSED', 'The fix was neither proposed nor submitted; nothing was done.');
+}
+
+/**
+ * R4 A1-13: a facts job's first step (its `bridge.expect`, the row's check inside the lock) with the page's tags as the
+ * plan read them checked as well. Its other checks, and the version the write's If-Match chains from, are unchanged.
+ */
+function withTagsCheck(st: StepSpec, pageId: string, tags: readonly string[]): StepSpec {
+  const body = st.params?.body as { readonly checks?: readonly unknown[] } | undefined;
+  const checks: readonly unknown[] | undefined = body?.checks;
+  if (st.op !== EXPECT_STEP || checks === undefined)
+    throw new AuditError(
+      'NOT_PROPOSED',
+      'The fix could not check the page in the lock; nothing was proposed.',
+    );
+  const check = { label: 'page', kind: 'resource', resourceId: pageId, tags: [...tags] };
+  return { ...st, params: { ...st.params, body: { ...body, checks: [...checks, check] } } };
 }
 
 // ============================================================================================ v3 F7.1: Core wording

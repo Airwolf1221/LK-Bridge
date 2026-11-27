@@ -77,7 +77,7 @@ import { AuditStore, evidenceHashOf, fingerprintOf, type FindingFilter, type Sto
 import { consistencyCheck } from './checks/consistency.js';
 import { narrativeCheck } from './checks/narrative.js';
 import { writesCheck } from './checks/writes.js';
-import { referenceTypesCheck } from './checks/reference-types.js';
+import { referenceTypeCategoryOf, referenceTypesCheck } from './checks/reference-types.js';
 import type { ReferenceTypeAuditInput } from '../packs/reftypes/service.js';
 import type { UnknownWriteItem } from '../jobs/reconcile.js';
 import type { ConsistencyAuditItem } from './context.js';
@@ -670,6 +670,9 @@ export class Audits {
           ...(this.coreUpgrader ? { coreUpgrade: this.coreUpgrader } : {}),
           ...(opts.direct === true ? { direct: true } : {}),
           ...(this.d.referenceTypeDecision ? { referenceTypeDecision: this.d.referenceTypeDecision } : {}),
+          // R4 A1-13: the page's live primary category, read as the reference type checks read it.
+          referenceTypeCategory: (pid: string, tags: readonly string[]) =>
+            this.referenceTypeCategory(pid, tags),
           ...(this.d.nationSubindexDecision ? { nationSubindexDecision: this.d.nationSubindexDecision } : {}),
           ...(this.territoryCreator ? { territoryCategory: this.territoryCreator } : {}),
           ...(this.templatedRenamer ? { templatedRename: this.templatedRenamer } : {}),
@@ -893,6 +896,20 @@ export class Audits {
       this.d.log?.warn({ err: e, projectId }, 'the territory and nation checks’ input could not be read');
       return null;
     }
+  }
+
+  /**
+   * R4 A1-13: a page's primary category as the `reference_type_*` checks read it from its tags (the approved pack's
+   * retag vocabulary), for the `reference_type` fix's live check; null when no vocabulary is approved (or unreadable).
+   */
+  private referenceTypeCategory(projectId: string, tags: readonly string[]): string | null {
+    let input: ReferenceTypeAuditInput | null;
+    try {
+      input = this.d.referenceTypes?.(projectId) ?? null;
+    } catch {
+      input = null;
+    }
+    return input ? referenceTypeCategoryOf(tags, input.rules) : null;
   }
 
   /** v3 F6d (ADR 0082): templated names' input (null: none, or it could not be read: logged). */

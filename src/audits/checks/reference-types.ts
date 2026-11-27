@@ -22,6 +22,16 @@ import { typeKey } from '../../packs/reftypes/vocabulary.js';
 import { contentPages, fact, factAmbiguous, isNarrativePage, type AuditContext } from '../context.js';
 import { nameKey, type AuditPage } from '../model.js';
 import type { FindingDraft } from '../types.js';
+import type { PackRules } from '../../packs/types.js';
+
+/**
+ * A page's primary category as these checks read it from its tags (the approved pack's retag vocabulary), '' when the
+ * tags name none. R4 A1-13: the `reference_type` fix reads the page's live tags the same way.
+ */
+export function referenceTypeCategoryOf(tags: readonly string[], rules: PackRules): string {
+  const c = categoryFromTags(tags, vocabularyOf(rules));
+  return 'primary' in c ? c.primary : '';
+}
 
 /** The Reference Types page's row for a value (the dashboard route). */
 export const mappingRowLink = (value: string, category: string): string =>

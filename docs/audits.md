@@ -374,9 +374,11 @@ Category `taxonomy`, from the snapshots ([ADR 0076](adr/0076-v3-f6a-reference-ty
 Archive, Design References, Working, Archived and Narratives pages are out of scope.
 
 - `reference_type_noncanonical` (info): the Reference Type is not in the vocabulary in force. With the owner's mapping
-  (the Reference Types page) the fix `reference_type` sets that one field through set_facts' path; without one it is a
-  judgement linked to the value's row; rejected values and approved specialist types give no finding. Automation:
-  proposal-only with Apply allowed, default Off.
+  (the Reference Types page) the fix `reference_type` sets that one field through set_facts' path (stale when the
+  mapping, the value or the page's primary category tag changed since the audit; the page's tags are checked again
+  inside the lock, so a mapping is never written onto another category's page); without one it is a judgement linked to
+  the value's row; rejected values and approved specialist types give no finding. Automation: proposal-only with Apply
+  allowed, default Off.
 - `reference_type_category_mismatch` (info): the value is another primary category's type; no fix.
 - v3 F6b ([ADR 0079](adr/0079-v3-f6b-navigation-and-subject-indexes.md)), only for indexes the owner approved on the
   Index Classification page: `index_prefix` (warning): the prefix disagrees with the approved role; the fix renames the
