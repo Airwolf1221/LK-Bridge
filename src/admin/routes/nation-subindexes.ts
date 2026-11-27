@@ -3,9 +3,10 @@
  *
  * - `GET /nation-subindexes`: the report (filtered, paged), the counts, the nations, the roles and variants;
  * - `POST /nation-subindexes/decide` (audited `nationsubindex.decide`): accept, map to a role, keep as a
- *   specialist subindex, or not a subindex;
+ *   specialist subindex, or not a subindex; a role another child of the nation holds is refused (`COLLISION`, 409);
  * - `POST /nation-subindexes/map-all` (audited `nationsubindex.map_all`): the mapping for every nation's
- *   child of that exact name, ONE transaction, at most NATION_SUBINDEX_BULK_MAX rows;
+ *   child of that exact name, ONE transaction, at most NATION_SUBINDEX_BULK_MAX rows; a row whose nation holds the
+ *   role already is skipped (`collision`), or refused (`COLLISION`) when it is the row acted on;
  * - `POST /nation-subindexes/accept-all` (audited `nationsubindex.accept_all`): every undecided row matched
  *   by a role name or an approved variant, with no collision and an approved classification (the GET counts them first);
  *   one request, batched with yields, one rebuild at the end, at most NATION_SUBINDEX_BULK_MAX;
@@ -33,6 +34,8 @@ const STATUS: Readonly<Record<string, number>> = {
   NOT_OWNER: 403,
   NOT_A_CANDIDATE: 404,
   NOTHING_MATCHED: 409,
+  // R4 A1-04: a role another child of the nation holds already (merge or re-map first).
+  COLLISION: 409,
   ROLE_UNKNOWN: 400,
   BULK_TOO_LARGE: 413,
   DECISION_NOT_FOUND: 404,

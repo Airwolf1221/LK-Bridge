@@ -317,11 +317,14 @@ directly in a `<Territory> Polities` index): the nation, the child (its current 
 name matches and how (a role name, an approved variant, or your mapping; bare, `<Nation> <word>` or `<Nation> - <word>`),
 the unified name it would take (`<Nation> <Role>`, the nation's short name first) and its status. A child the Index
 Classification approved as a subject index is not listed; a child whose classification is not approved yet is listed and
-marked. Two children of one nation with one role are a **collision**: neither is renamed. A name that names two roles
-("Government & Institutions") lists the index's pages with their primary category tags.
+marked. Two children of one nation with one role are a **collision**: neither is renamed, and Accept or Map into a role
+another child of the nation holds is refused (`COLLISION`, naming that child): merge them, or re-map one (or keep it as a
+specialist subindex) first. A name that names two roles ("Government & Institutions") lists the index's pages with their
+primary category tags.
 
 Filters: status, nation, name, collisions only. Per row: **Accept**, **Map to a role** (with "for every page with this
-name": every nation's child of that exact name not decided yet, one request, at most `NATION_SUBINDEX_BULK_MAX` (500)),
+name": every nation's child of that exact name not decided yet, one request, at most `NATION_SUBINDEX_BULK_MAX` (500); a
+row whose nation holds the role already is skipped, or refused when it is the row you acted on),
 **Keep as a specialist subindex**, **Not a subindex**, and **Undo** until the rename is applied. **Accept all matched
 (n)** accepts every undecided row matched by a role name or an approved variant, with no collision and an approved [NAV]
 classification (never an unmatched, colliding or unapproved row), in one request; the count is on the button and in the

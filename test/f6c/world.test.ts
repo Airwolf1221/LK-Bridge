@@ -361,16 +361,29 @@ describe('the Nation Subindexes report', () => {
       confirm: true,
     });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
-    expect(r.json.mapped).toBe(2);
-    expect((await rowOf(D.cMil)).status).toBe('mapped');
-    expect((await rowOf(D.jNav)).decision?.via).toBe('map_all');
-    // Again: nothing new.
+    // R4 A1-04: Jabal holds Military & Technology already (jMil, jMil2), so its child of that name is skipped.
+    expect(r.json.mapped).toBe(1);
+    expect((await rowOf(D.cMil)).decision?.via).toBe('map_all');
+    expect(r.json.skipped).toEqual([
+      {
+        id: D.jNav,
+        reason: 'collision',
+        with: [
+          { id: D.jMil, name: '[NAV] Jabal al-Noor Military & Technology' },
+          { id: D.jMil2, name: '[NAV] Military & Technology' },
+        ],
+      },
+    ]);
+    expect((await rowOf(D.jNav)).decision).toBeNull();
+    // From Jabal's row: refused (COLLISION), nothing written.
     const again = await http.post('/nation-subindexes/map-all', {
       pageId: D.jNav,
       role: 'Military & Technology',
       confirm: true,
     });
-    expect(again.json.skipped.map((x: any) => x.id)).toEqual([D.cMil]);
+    expect(again.status, JSON.stringify(again.json)).toBe(409);
+    expect(again.json.error.code).toBe('COLLISION');
+    expect((await rowOf(D.jNav)).decision).toBeNull();
     // Specialist and not-a-subindex; then undo.
     svc().decide('owner', PROJECT, { pageId: D.jMil2, action: 'not_subindex' });
     svc().decide('owner', PROJECT, { pageId: D.cInst, action: 'specialist' });
@@ -379,6 +392,12 @@ describe('the Nation Subindexes report', () => {
     expect(u.status).toBe(200);
     expect(u.json.row.status).toBe('proposed');
     svc().decide('owner', PROJECT, { pageId: D.cInst, action: 'accept' });
+    // Jabal's standard child kept as a specialist subindex (no role), so no other child holds Military & Technology:
+    // Jabal's “Military & Naval Affairs” can take it now (but is never renamed into the specialist's name: the checks).
+    svc().decide('owner', PROJECT, { pageId: D.jMil, action: 'specialist' });
+    expect(
+      svc().decide('owner', PROJECT, { pageId: D.jNav, action: 'map', role: 'Military & Technology' }).row,
+    ).toMatchObject({ status: 'mapped', collision: [] });
   });
 
   it('F6b’s classifier agrees: the mapped name is proposed as a nation subindex ([NAV])', async () => {
@@ -478,7 +497,7 @@ describe('the three checks', () => {
     expect(byPage.get(D.cGov)?.fix?.args).toMatchObject({ to: '[NAV] Cantha Government & Administration' });
     expect(byPage.get(D.cMil)?.fix?.args).toMatchObject({ to: '[NAV] Cantha Military & Technology' });
     expect(byPage.get(D.cInst)?.fix?.args).toMatchObject({ to: '[NAV] Cantha Institutions' });
-    // Jabal's mapped child would take jMil's name: not renamed. Undecided rows: never reported.
+    // Jabal's mapped child would take jMil's name (a specialist now): not renamed. Undecided rows: never reported.
     expect(byPage.has(D.jNav)).toBe(false);
     expect(byPage.has(D.cSet)).toBe(false);
   });

@@ -12,11 +12,12 @@
  * - **The role view** placement reads (src/packs/engine/homes.ts, C5), cached on the registry's structure.
  * - **The Nation Subindexes report** (C3): every direct child index of every nation, its role match, the unified name,
  *   collisions and content that spans two roles; the owner's decisions (accept, map, keep as specialist, not a
- *   subindex; a mapping for every child of that exact name; undo before applied). Read-only and free: the tree, the
- *   registry and the pack. Cached in two layers (F6a.1's lesson): the base built in chunks that yield, on the tree's
- *   and the registry's versions; the rows from it in memory under the decisions.
- * - **The checks' input** (C4): the accepted rows, the territories and their bindings, the role view and the owner's
- *   "keep it here" rulings.
+ *   subindex; a mapping for every child of that exact name; undo before applied). A decision that would give a second
+ *   child of one nation the same role is refused (`COLLISION`, R4 A1-04): merge or re-map first. Read-only and free:
+ *   the tree, the registry and the pack. Cached in two layers (F6a.1's lesson): the base built in chunks that yield, on
+ *   the tree's and the registry's versions; the rows from it in memory under the decisions.
+ * - **The checks' input** (C4): the accepted rows, the report's collisions, the territories and their bindings, the
+ *   role view and the owner's "keep it here" rulings.
  *
  * Nothing here renames, moves or makes a page: the checks' fixes do, as proposals (or as the automation's Apply).
  */
@@ -198,6 +199,13 @@ export interface SubindexRow {
   } | null;
 }
 
+/** A row "map all" left as it was: `already_decided`, or `collision` with the children holding the role (R4 A1-04). */
+export interface MapAllSkip {
+  readonly id: string;
+  readonly reason: string;
+  readonly with?: readonly { readonly id: string; readonly name: string }[];
+}
+
 export interface SubindexFilter {
   readonly status?: readonly SubindexStatus[] | undefined;
   readonly nationId?: string | undefined;
@@ -231,6 +239,12 @@ export interface NationAuditInput {
   readonly tax: IndexTaxonomyRules;
   /** The accepted and mapped decisions (the only rows `nation_subindex_nonstandard` acts on). */
   readonly decisions: readonly SubindexDecision[];
+  /**
+   * R4 A1-04: the Nation Subindexes report's collisions, by the child's id: every child whose role another child of its
+   * nation holds, counted as the report counts them (every child holding the role, undecided matched ones included).
+   * `nation_subindex_nonstandard` never renames one (ADR 0080 C3: neither is renamed). Empty while that check is off.
+   */
+  readonly collisions: ReadonlySet<string>;
   /** Nation entries' short names, by the nation index's id. */
   readonly shortNames: ReadonlyMap<string, string>;
   readonly roles: RoleView | null;
@@ -1017,6 +1031,41 @@ export class NationTaxonomyService {
 
   // ============================================================================================ decisions
 
+  /**
+   * R4 A1-04: the other children of a row's nation that hold `role` (as the report counts a collision: the role in force,
+   * the decision's or else the match's, undecided matched children included); `taking`, the rows the same request gives
+   * the role, count as holding it.
+   */
+  private static holders(
+    rows: readonly SubindexRow[],
+    row: SubindexRow,
+    role: string,
+    taking: ReadonlySet<string> = new Set(),
+  ): { id: string; name: string }[] {
+    const k = roleKey(role);
+    return rows
+      .filter(
+        (x) =>
+          x.id !== row.id &&
+          x.nation.id === row.nation.id &&
+          (taking.has(x.id) || (x.role !== null && roleKey(x.role) === k)),
+      )
+      .map((x) => ({ id: x.id, name: x.name }));
+  }
+
+  /** R4 A1-04: the refusal of a decision that would give a second child of one nation the same role. */
+  private static collision(
+    row: SubindexRow,
+    role: string,
+    others: readonly { id: string; name: string }[],
+  ): NationTaxonomyError {
+    return new NationTaxonomyError(
+      'COLLISION',
+      `${row.name} cannot take the role ${role}: ${others.map((x) => x.name).join(', ')} ${others.length === 1 ? 'holds' : 'hold'} it in ${row.nation.name} already. Two subindexes for one role are never renamed: merge them, or re-map one of them (or keep it as a specialist subindex) first.`,
+      { role, with: others },
+    );
+  }
+
   /** One decision on one row (the owner only, on the dashboard). Audited `nationsubindex.decide`. */
   decide(
     actor: string,
@@ -1031,7 +1080,8 @@ export class NationTaxonomyService {
     if (actor !== 'owner')
       throw new NationTaxonomyError('NOT_OWNER', 'Only the owner decides a nation’s subindexes.');
     const base = this.baseNow(projectId);
-    const row = this.rows(projectId, base).find((r) => r.id === i.pageId);
+    const all = this.rows(projectId, base);
+    const row = all.find((r) => r.id === i.pageId);
     if (!row)
       throw new NationTaxonomyError(
         'NOT_A_CANDIDATE',
@@ -1053,6 +1103,12 @@ export class NationTaxonomyService {
           `Say which role: ${nationRolesOf(base.tax).join('; ')}.`,
           { roles: nationRolesOf(base.tax) },
         );
+    }
+    // R4 A1-04 (ADR 0080 C3): a role another child of the nation holds (as the report counts it) is refused, naming that
+    // child: two subindexes for one role are merged or re-mapped first, never decided into a rename.
+    if (role) {
+      const others = NationTaxonomyService.holders(all, row, role);
+      if (others.length > 0) throw NationTaxonomyService.collision(row, role, others);
     }
     const before = this.decisions.decision(projectId, i.pageId);
     const nat = base.nations.find((n) => n.id === row.nation.id)!;
@@ -1078,7 +1134,9 @@ export class NationTaxonomyService {
 
   /**
    * "Map to a role, for every page with this name": every nation's child of exactly this display name not decided yet,
-   * in ONE transaction, at most NATION_SUBINDEX_BULK_MAX rows (BULK_TOO_LARGE above), idempotent.
+   * in ONE transaction, at most NATION_SUBINDEX_BULK_MAX rows (BULK_TOO_LARGE above), idempotent. R4 A1-04: a row whose
+   * nation holds the role already (another child, or another row of this request) is never mapped: the row the owner
+   * acted on is refused (`COLLISION`, nothing written), any other is skipped (`collision`, naming the other subindex).
    */
   mapAll(
     actor: string,
@@ -1087,7 +1145,7 @@ export class NationTaxonomyService {
   ): {
     decisions: SubindexDecision[];
     rows: SubindexRow[];
-    skipped: { id: string; reason: string }[];
+    skipped: MapAllSkip[];
     max: number;
   } {
     if (actor !== 'owner')
@@ -1108,7 +1166,7 @@ export class NationTaxonomyService {
       );
     const k = roleKey(row.displayName);
     const same = all.filter((r) => roleKey(r.displayName) === k);
-    const skipped = same
+    const skipped: MapAllSkip[] = same
       .filter((r) => r.decision !== null && r.id !== i.pageId)
       .map((r) => ({ id: r.id, reason: 'already_decided' }));
     const take = same.filter((r) => r.decision === null || r.id === i.pageId);
@@ -1119,11 +1177,21 @@ export class NationTaxonomyService {
         `${take.length} pages are named “${row.displayName}”; at most ${max} are mapped in one request (NATION_SUBINDEX_BULK_MAX).`,
         { max },
       );
+    // R4 A1-04 (ADR 0080 C3): after this request every row it takes holds the role, so a row collides with any other
+    // child of its nation that holds the role now, or that this request maps too.
+    const taking = new Set(take.map((r) => r.id));
+    const clear: SubindexRow[] = [];
+    for (const r of take) {
+      const others = NationTaxonomyService.holders(all, r, role, taking);
+      if (others.length === 0) clear.push(r);
+      else if (r.id === i.pageId) throw NationTaxonomyService.collision(r, role, others);
+      else skipped.push({ id: r.id, reason: 'collision', with: others });
+    }
     const nations = new Map(base.nations.map((n) => [n.id, n]));
     const decisions = this.decisions.putMany(
       projectId,
       actor,
-      take.map((r) => ({
+      clear.map((r) => ({
         pageId: r.id,
         nationId: r.nation.id,
         pageName: r.name,
@@ -1315,6 +1383,17 @@ export class NationTaxonomyService {
     const on = (k: string) => settings[k] !== false;
     const store = this.store(projectId);
     await new Promise<void>((resolve) => setImmediate(resolve));
+    // R4 A1-04: the report's own collisions (its cached base brought up to date in chunks that yield, its rows from it in
+    // memory), so the rename check counts a collision as the page shows it, undecided matched children included.
+    let collisions: ReadonlySet<string> = new Set<string>();
+    if (on('checkNationSubindexNames')) {
+      await this.prepare(projectId);
+      collisions = new Set(
+        this.rows(projectId, this.baseNow(projectId))
+          .filter((x) => x.collision.length > 0)
+          .map((x) => x.id),
+      );
+    }
     const tt = store.typeByKind('territory');
     const view = this.roleView(projectId);
     const territories =
@@ -1332,6 +1411,7 @@ export class NationTaxonomyService {
       decisions: this.decisions
         .decisions(projectId)
         .filter((x) => (x.action === 'accept' || x.action === 'map') && x.role !== null),
+      collisions,
       shortNames: this.shortNames(projectId),
       roles: view,
       territories,

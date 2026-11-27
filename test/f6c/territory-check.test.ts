@@ -49,6 +49,7 @@ function world(o: { categories: readonly string[]; conflicts: boolean; bind: boo
     rules,
     tax,
     decisions: [],
+    collisions: new Set(),
     shortNames: new Map(),
     roles: null,
     territories: [{ entryId: 'e-zar', nodeId: 'zar', name: 'Zarvia', bindings }],
