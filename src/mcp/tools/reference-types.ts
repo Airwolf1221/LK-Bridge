@@ -3,10 +3,11 @@
  * read-only and free (the bridge's stored sidebars), the Legacy Canon Archive, the Design References, Working, Archived
  * and Narratives pages left out. One row per value and primary category: its count, its pages, the suggested canonical
  * value with the reason (or "no confident suggestion" with candidates), and its status. The owner decides each row on
- * the dashboard's Reference Types page; agents read, never decide.
+ * the dashboard's Reference Types page; agents read, never decide. R4 A3-02: a canonical row carries its role word
+ * (`roleWord`, the word a templated source name takes), read from the PUBLISHED vocabulary of the approved version.
  */
 import * as z from 'zod';
-import { ReferenceTypeError, STATUSES } from '../../packs/reftypes/service.js';
+import { canonicalIndex, ReferenceTypeError, STATUSES } from '../../packs/reftypes/service.js';
 import type { McpToolProvider } from '../server.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
 import { ago, finish, repoContext, resolvePage } from './repo.js';
@@ -26,7 +27,7 @@ export function referenceTypesTool(deps: ToolDeps): McpToolProvider {
     title: 'Reference Types in use, with suggestions (Arkona pack, read-only)',
     access: 'read',
     description:
-      'The Arkona pack, read-only and free: every Reference Type value in use across the AI REPOSITORY (the Legacy Canon Archive, Design References, Working, Archived and Narratives pages left out), from the bridge’s stored sidebars. One row per value and primary category: its count, its pages (id, name, path, category, lifecycle), the suggested canonical value with the reason (synonyms, time words moved to Temporal Scope, scope words moved to placement or Scope) or “no confident suggestion” with candidates, and its status: canonical, mapped (the owner approved a mapping), specialist (an approved additional type), rejected or open. A Reference Type names the page’s ROLE from a closed list per primary category: never invent one. The owner decides each value on the dashboard’s Reference Types page; you may only report. Filters: category ("none" for pages without a primary category tag), status, minCount, under (a branch). Paged: limit up to 200, offset. `coverage` gives the age of the stored sidebars, and pages whose sidebar was never read are listed, never silently skipped. Cost: none.',
+      'The Arkona pack, read-only and free: every Reference Type value in use across the AI REPOSITORY (the Legacy Canon Archive, Design References, Working, Archived and Narratives pages left out), from the bridge’s stored sidebars. One row per value and primary category: its count, its pages (id, name, path, category, lifecycle), the suggested canonical value with the reason (synonyms, time words moved to Temporal Scope, scope words moved to placement or Scope) or “no confident suggestion” with candidates, and its status: canonical, mapped (the owner approved a mapping), specialist (an approved additional type), rejected or open. Once the vocabulary is published, a canonical row carries its roleWord: the word a templated source name takes (<Subject> - <Role>); for a page you are about to make, create_resource’s dryRun gives the name itself (templatedName). A Reference Type names the page’s ROLE from a closed list per primary category: never invent one. The owner decides each value on the dashboard’s Reference Types page; you may only report. Filters: category ("none" for pages without a primary category tag), status, minCount, under (a branch). Paged: limit up to 200, offset. `coverage` gives the age of the stored sidebars, and pages whose sidebar was never read are listed, never silently skipped. Cost: none.',
     inputSchema: z.object({
       category: z
         .string()
@@ -101,11 +102,18 @@ export function referenceTypesTool(deps: ToolDeps): McpToolProvider {
             { offset, limit },
           );
           const now = rc.ctx.now;
+          // R4 A3-02: the role words of the PUBLISHED vocabulary (the approved version's; free): none while it is a draft,
+          // as templated names take them from the published one only.
+          const vocab = svc.packFor(pd.project.id)?.approved?.referenceTypes;
+          const roles = vocab?.status === 'published' ? canonicalIndex(vocab) : null;
           const rows = report.rows.map((r) => ({
             value: r.value,
             category: r.category || null,
             count: r.count,
             status: r.status,
+            ...(r.status === 'canonical' && roles?.has(r.value)
+              ? { roleWord: roles.get(r.value)!.role }
+              : {}),
             suggestion: r.suggestion.value,
             reason: r.suggestion.reason,
             ...(r.suggestion.moved.time.length > 0 || r.suggestion.moved.scope.length > 0

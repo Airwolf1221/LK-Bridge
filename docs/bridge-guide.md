@@ -1204,7 +1204,8 @@ Polity Reference with its time and region elsewhere).
 
 - **Use the vocabulary; never invent a type.** `arkona_reference_types` (read-only, free) lists every value in use, each
   with its count, pages, the suggested canonical value and its status (canonical, mapped, specialist, rejected, open).
-  `status: "canonical"` and the categories show what to use.
+  `status: "canonical"` and the categories show what to use; once the vocabulary is published a canonical row also
+  carries its `roleWord`.
 - **The creation tools check it.** `arkona_create_owner`, `arkona_create_character` and `create_resource` refuse a
   Reference Type outside the published vocabulary (`REFERENCE_TYPE_NOT_IN_VOCABULARY`, naming the nearest canonical
   value) and accept an approved specialist type; while the vocabulary is a draft it is a warning.
@@ -1251,8 +1252,10 @@ has one ("Cantha Settlements & Locations", "Jabal al-Noor Military & Technology"
 ### Templated names
 
 An ordinary source is named **`<Subject> - <Role>`**: its Subject sidebar value exactly as written, and the role word
-of its canonical Reference Type in the published vocabulary (`arkona_reference_types` lists each type with its role
-word: Polity Reference → `Falkenreich - Polity`, Language & Naming Reference → `Shahravi - Language & Naming`). The
+of its canonical Reference Type in the published vocabulary (`arkona_reference_types` gives each canonical value in use
+its `roleWord` once the vocabulary is published: Polity Reference → `Falkenreich - Polity`, Language & Naming Reference
+→ `Shahravi - Language & Naming`; for a page you are about to make, `create_resource`'s `dryRun` gives the name itself,
+`templatedName`). The
 prefix stays (`[BSRC]`, `[BWRK]`, `[BARC]`). An approved specialist type keeps its unique name, and a character's pages
 keep the names the character tools give them.
 

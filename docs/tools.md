@@ -1594,7 +1594,8 @@ F6a, [ADR 0076](adr/0076-v3-f6a-reference-type-vocabulary.md)): every Reference 
 REPOSITORY (the Legacy Canon Archive, Design References, Working, Archived and Narratives pages left out and counted in
 `excluded`), from the tree's stored sidebars, free. One row per value and primary category: `count`, `pages` (id, name,
 path, category, lifecycle, coverage when not ok, `specialist`), `status` (`canonical`, `mapped`, `specialist`,
-`rejected`, `open`), the `suggestion` and its `reason` (synonyms, time words moved to Temporal Scope, scope words moved
+`rejected`, `open`), a canonical row's `roleWord` once the vocabulary is published (from the approved version, free: the
+word a templated source name takes; R4 A3-02), the `suggestion` and its `reason` (synonyms, time words moved to Temporal Scope, scope words moved
 to placement or Scope), or no confident suggestion with `candidates`; the owner's `decision` and any `conflict` with the
 published section. `coverage` as `query_facts`: pages read recently, stale and never read (listed in `unread`), the
 oldest read, the tree's confirmation. Paged (limit up to 200). Listed while the approved pack version has a vocabulary.

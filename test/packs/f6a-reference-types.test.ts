@@ -173,6 +173,8 @@ describe('arkona_reference_types', () => {
       'Polity Reference (Polity)',
     ]);
     expect(rowFor(b, 'Polity Reference')).toMatchObject({ status: 'canonical' });
+    // R4 A3-02: no role word while the vocabulary is a draft (templated names use the published one only).
+    expect(rowFor(b, 'Polity Reference')).not.toHaveProperty('roleWord');
     expect(rowFor(b, 'Culture Reference')).toMatchObject({ status: 'canonical', category: 'Polity' });
     expect(rowFor(b, 'Culture & Naming Reference')).toMatchObject({ status: 'open', suggestion: null });
   });
@@ -525,6 +527,17 @@ describe('publishing the vocabulary', () => {
     // A published decision cannot be undone.
     const d = svc().store.decisionFor(PROJECT, 'Arkonan Calendar Reference', 'Event')!;
     expect(() => svc().undo('owner', PROJECT, d.id)).toThrow(/published/);
+  });
+
+  it('R4 A3-02: each canonical row carries its role word from the published vocabulary (free); other rows none', async () => {
+    const before = w.stack.mock.calls.length;
+    const b = await report();
+    expect(b.vocabulary.status).toBe('published');
+    expect(rowFor(b, 'Polity Reference')).toMatchObject({ status: 'canonical', roleWord: 'Polity' });
+    expect(rowFor(b, 'Culture Reference')).toMatchObject({ status: 'canonical', roleWord: 'Culture' });
+    for (const row of b.rows as any[])
+      if (row.status !== 'canonical') expect(row, String(row.value)).not.toHaveProperty('roleWord');
+    expect(w.stack.mock.calls.length).toBe(before); // read from the approved version: no LegendKeeper request
   });
 
   it('the creation tools refuse a type outside it, naming the nearest; a specialist type is accepted', async () => {
