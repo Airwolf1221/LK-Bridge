@@ -346,13 +346,15 @@ class RunBudgetStop extends Error {
 const isBudgetError = (e: unknown): boolean => errCode(e) === 'BUDGET_EXHAUSTED';
 /** A tier id (`key-min`, `maintenance-hour`, an operation group) in words: "minute tier". */
 const tierWords = (tier: string): string =>
-  tier.endsWith('-min')
-    ? 'minute tier'
-    : tier.endsWith('-hour')
-      ? 'hour tier'
-      : tier.endsWith('-day')
-        ? 'day tier'
-        : `${tier} tier`;
+  tier.startsWith('group:')
+    ? `${tier.slice('group:'.length)} operation tier` // a learned operation tier (ADR 0047), as budgetWaits names it
+    : tier.endsWith('-min')
+      ? 'minute tier'
+      : tier.endsWith('-hour')
+        ? 'hour tier'
+        : tier.endsWith('-day')
+          ? 'day tier'
+          : `${tier} tier`;
 
 export class AutomationService {
   readonly store: AutomationStore;
@@ -1330,18 +1332,25 @@ export class AutomationService {
         const stopWhy = this.blocked(projectId);
         if (stopWhy) throw new RunBudgetStop(stopWhy);
         if (this.ceilingReached(projectId)) throw new RunBudgetStop('the run’s time limit was reached');
-        const x = err as { retryAtMs?: unknown; tier?: unknown };
+        const x = err as { retryAtMs?: unknown; tier?: unknown; cause?: unknown };
         const known = typeof x.tier === 'string' ? x.tier : null;
+        // R4 A1-11 (ADR 0074 amendment 1, A2): the day is judged by the wait's row of floors (the tier's window), as the
+        // governor gives it with the refusal; without it, a documented tier by its id, a learned one by the estimate.
+        const row = (x.cause as { wait?: { row?: unknown } } | undefined)?.wait?.row;
+        const byRow = row === 'day' ? true : row === 'minute-hour' ? false : null;
+        const learned = known?.startsWith('group:') === true;
         const fallback =
-          known === null || typeof x.retryAtMs !== 'number' ? this.budgetWaits(projectId) : null;
+          known === null || typeof x.retryAtMs !== 'number' || (byRow === null && learned)
+            ? this.budgetWaits(projectId)
+            : null;
         const ms =
           typeof x.retryAtMs === 'number' ? Math.max(0, x.retryAtMs - this.d.now()) : (fallback?.ms ?? 1_000);
         const label = known !== null ? tierWords(known) : (fallback?.label ?? 'budget');
-        const day = known !== null ? known.endsWith('-day') : (fallback?.day ?? false);
+        const day = byRow ?? (known !== null && !learned ? known.endsWith('-day') : (fallback?.day ?? false));
         const max = this.settings().budgetMaxWaitSeconds;
         if (day)
           throw new RunBudgetStop(
-            `the ${label} says wait ${fmtWait(ms)} (the day tier is never slept through)`,
+            `the ${label} says wait ${fmtWait(ms)} (${learned ? 'a tier with a day’s window' : 'the day tier'} is never slept through)`,
           );
         if (ms > max * 1000)
           throw new RunBudgetStop(
@@ -1355,6 +1364,11 @@ export class AutomationService {
           if (info) info.pausing = null;
         }
         this.notePause(projectId, info?.runId ?? '', `the ${label}`, ms);
+        // R4 A1-11: a pause, a stop or the time limit that came during the sleep ends the run before the read is tried
+        // again (the owner's "Pause all automation" pressed meanwhile writes nothing more).
+        const why = this.blocked(projectId);
+        if (why) throw new RunBudgetStop(why);
+        if (this.ceilingReached(projectId)) throw new RunBudgetStop('the run’s time limit was reached');
       }
     }
   }
