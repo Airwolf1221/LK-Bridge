@@ -130,7 +130,7 @@ budget (arkona): writes 0/120·min …
 | `list_assets`               | read   | true / false / true / false                                     | none (the asset tree)                                                                                                                     |
 | `read_document`             | read   | true / false / true / false                                     | 1 read (a map: 2; a timeline: 2 + 1 per 100 events)                                                                                       |
 | `write_page`                | write  | false / **true** / false / false                                | 2 reads + 1 write + 1 verify read                                                                                                         |
-| `set_facts`                 | write  | false / **true** / false / false                                | see below (typically 5 reads + 2 writes for two facts, the pre-image read Revert needs included)                                          |
+| `set_facts`                 | write  | false / **true** / false / false                                | see below (typically 4 reads + 2 writes for two facts, Revert's pre-images included)                                                      |
 | `create_index`              | write  | false / false / false / false                                   | see [C2b](#resources-documents-and-characters-v2-c2b)                                                                                     |
 | `create_resource`           | write  | false / false / false / false                                   | see C2b                                                                                                                                   |
 | `create_bare_resource`      | write  | false / false / false / false                                   | 1 write + 1 listing + the tree’s re-read                                                                                                  |
@@ -682,20 +682,23 @@ every kept item exactly as read (`id`, `rank`, `resourceId`, `documentId`), then
 
 **Cost.** Planning: 1 read (plus 1 the first time a template's order is needed). The job: 1 read to check (plus 1 per
 collection changed), 1 write per fact changed, added or removed, 1 read and 1 write per collection changed, 1 read to
-verify and 1 for the tree; since v3 F12 each row change after the first reads its row for the journal pre-image Revert
-needs (that read also gives the next write its version). Changing two facts: 5 reads and 2 writes (4 before F12). Two
-facts and one link: 6 reads and 3 writes. A
+verify and 1 for the tree. Each row change keeps a journal pre-image for Revert (v3 F12): since R4 B14 it is the row as
+the job's check read it, when the job has not written that row since and the change chains its version, so it costs no
+read; a change with no version to chain reads its row inside the lock (for its version and its pre-image at once).
+Changing two facts: 4 reads and 2 writes (5 from F12 to R4 B14, 4 before F12). Two facts and one link: 6 reads and 3
+writes. A
 dry run, or a proposal: the planning read (a proposal adds 1 read per property to capture it, and runs the job when
 approved).
 
 **Versions from the ETag (v2 D1.1, [ADR 0039](adr/0039-date-styles-timeline-repair-and-etag-versions.md)).** LegendKeeper
 answers a row write with no version in its body but with an `ETag` header (a delete answering 204 sends one too), so
 the bridge uses that ETag as the write's new version for the next chained If-Match, and a chained row write no longer
-reads the property inside the lock. Measured since v3 F12 (test/facts/etag.test.ts): changing two facts costs 5 reads
-and 2 writes with a version in the body, an ETag or neither, since the second change's pre-image read (the one Revert
-needs) gives it its version anyway (before F12: 4 with it, 6 without); a change, a change, an addition and a removal 6
-reads against 7, with the same 4 writes (before F12: 6 against 10): the ETag now saves only the in-lock read of a
-chained addition. A removal reads its row for the journal pre-image either way. With neither a body version nor an ETag the bridge re-reads (the safe fallback). The
+reads the property inside the lock. Measured since R4 B14 (test/facts/etag.test.ts): changing two facts costs 4 reads
+and 2 writes with a version in the body or an ETag, 5 with neither (the second change then reads its row for its
+version, and that read is its pre-image too; 5 in every case from F12 to B14; before F12: 4 with it, 6 without); a
+change, a change, an addition and a removal 5 reads against 7, with the same 4 writes (6 against 7 from F12 to B14;
+before F12: 6 against 10). A removal reads its row for the journal pre-image either way (after an addition, which is
+another write to the property, the check's read no longer stands for the rows). With neither a body version nor an ETag the bridge re-reads (the safe fallback). The
 project setting `useEtagVersions` (default on; Projects page) switches it off without a deploy if the sandbox's B12
 check ever fails.
 
@@ -963,10 +966,10 @@ reads, the job's checks, the canon guard's in-lock read, the verify step and the
 
 | Call                                                    | Reads | Writes |
 | ------------------------------------------------------- | ----- | ------ |
-| `create_character` core with a new index, 1 caller fact | 19    | 9      |
-| `create_character` compact, no caller facts             | 13    | 7      |
+| `create_character` core with a new index, 1 caller fact | 13    | 9      |
+| `create_character` compact, no caller facts             | 8     | 7      |
 | `create_character` that returns an existing page        | 1     | 0      |
-| `create_resource` with 2 facts and 1 link               | 12    | 6      |
+| `create_resource` with 2 facts and 1 link               | 10    | 6      |
 | `create_bare_resource`                                  | 3     | 1      |
 | `update_resource` rename (re-placed among its siblings) | 4     | 1      |
 | `move_resource`                                         | 3     | 1      |
@@ -975,18 +978,22 @@ reads, the job's checks, the canon guard's in-lock read, the verify step and the
 | `create_document`                                       | 4     | 1      |
 | `update_document`                                       | 6     | 1      |
 | `delete_document`                                       | 7     | 1      |
-| `set_facts`, 2 facts                                    | 5     | 2      |
+| `set_facts`, 2 facts                                    | 4     | 2      |
 
 The creates are Working by default (v2 C2c), so an index gets no Status (fewer reads and writes) and a page from a
 template gets its status tag in one more write; the measured rename is of the only page under `[INDEX] Working` (no
 re-placing); a document delete reads the page's facts and the document for the delete-document canon rule. The numbers
 include each write's change snapshot (v2 E1a: a new page's document, a map's settings and features) and, since v3 F12
-([ADR 0081](adr/0081-v3-f12-direct-writes-review-safety-net.md)), the pre-image reads Revert needs (each property row
-update after the first: the Core +5, the Compact Reference +4, `create_resource` +1, `set_facts` +1) and the copy kept
-before a delete (`delete_resource` +2: the page and its document; `delete_document` +3: the page's settings and that
-document only). Before, the table left the change snapshot's reads out (the Core 11, the Compact Reference 8,
-`create_resource` 10, `create_bare_resource` 2, `restore_resource` 3, `create_document` 2, `update_document` 4) and
-`delete_resource`, `delete_document` and `set_facts` were 4.
+([ADR 0081](adr/0081-v3-f12-direct-writes-review-safety-net.md)), the copy kept before a delete (`delete_resource` +2:
+the page and its document; `delete_document` +3: the page's settings and that document only). The pre-images Revert
+needs for the property row updates cost nothing more since R4 B14 (ADR 0081 amendment 3): the rows the job's check read
+stand for them, the updates chaining their versions. From F12 to B14 each update after the first read its rows (the
+Core 19 reads, the Compact Reference 13, `create_resource` 12, `set_facts` 5), and that read also made the lifecycle
+guard judge a chained Status update again on the whole sidebar (one more read for the Core and the Compact Reference),
+which CR-08 leaves out: the update's If-Match already proves the rows are as the job's check saw them. Before E1a and
+F12 the table left the change snapshot's reads out (the Core 11, the Compact Reference 8, `create_resource` 10,
+`create_bare_resource` 2, `restore_resource` 3, `create_document` 2, `update_document` 4) and `delete_resource`,
+`delete_document` and `set_facts` were 4.
 
 Where they go, for a Working Core with a new index: 2 template sidebars (planning), 2 creates; for the Core, 1 copy
 check, 1 in-lock read of the rows and 1 canon check of the sidebar, then 1 write per fact (Status included) and 1 for
@@ -1192,15 +1199,16 @@ the move as well. **D1.1** (the ETag as the next write's version, above) took a 
 updates now keep the journal pre-image Revert needs, which costs `archive_page` and `unarchive_page` 3 more job reads
 (4 for archiving a Working page, whose five facts are all updates: 15 → 18 or 19); that read also gives the next write
 its version, so the ETag now saves 1 read off `archive_page` from Authoritative, 2 off `promote_page` and none off the
-others. The numbers below are measured with it (test/lifecycle/etag-costs.test.ts compares the three ways a version
-can arrive).
+others. R4 A1-22 keeps the note's document before its removal (`unarchive_page` 1 more), and R4 B14 lets the rows the
+job's check reads serve the fact updates' pre-images (3 or 4 fewer). The numbers below are measured with them
+(test/lifecycle/costs.test.ts; test/lifecycle/etag-costs.test.ts compares the three ways a version can arrive).
 
 | Call                               | Capture reads | Job reads | Job writes |
 | ---------------------------------- | ------------- | --------- | ---------- |
-| `archive_page`, from Authoritative | 6             | 18        | 8          |
-| `archive_page`, from Working       | 5             | 19        | 8          |
-| `unarchive_page`, to Authoritative | 4             | 18        | 7          |
-| `unarchive_page`, to Working       | 4             | 18        | 7          |
+| `archive_page`, from Authoritative | 6             | 15        | 8          |
+| `archive_page`, from Working       | 5             | 15        | 8          |
+| `unarchive_page`, to Authoritative | 4             | 16        | 7          |
+| `unarchive_page`, to Working       | 4             | 16        | 7          |
 | `move_to_working`                  | 3             | 11        | 3          |
 | `promote_page`                     | 2             | 11        | 5          |
 
@@ -1437,9 +1445,9 @@ Measured against the mock LegendKeeper (test/packs/costs.test.ts), every request
 | Package                                                | Plan reads | Job reads | Job writes |
 | ------------------------------------------------------ | ---------- | --------- | ---------- |
 | Compact, Working, a dry run                            | 4          | 0         | 0          |
-| Compact, Working                                       | 4          | 35        | 19         |
-| Developed, Working: Core, Biography and a Relationship | 8          | 88        | 46         |
-| An Art page with one image for an existing character   | 7          | 37        | 16         |
+| Compact, Working                                       | 4          | 20        | 19         |
+| Developed, Working: Core, Biography and a Relationship | 8          | 57        | 46         |
+| An Art page with one image for an existing character   | 7          | 29        | 16         |
 
 Three of the planning reads are the pack's governance pages (read again in the job's first check). Since v3 F7d an art
 call also reads the identity page (and an existing Art page's sidebar) to plan; a new Art page's job checks the identity
@@ -1683,11 +1691,11 @@ Measured against the mock LegendKeeper (test/packs/owner-costs.test.ts), every r
 | Package                                      | Plan reads | Job reads | Job writes |
 | -------------------------------------------- | ---------- | --------- | ---------- |
 | Compact owner, a dry run                     | 4          | 0         | 0          |
-| Compact owner, Working                       | 4          | 29        | 13         |
-| Compact owner, Authoritative                 | 5          | 27        | 13         |
-| promoteNation: index, Reference moved, owner | 8          | 40        | 16         |
-| Relationship of two canon characters         | 14         | 48        | 15         |
-| Art: a new Art page with one image           | 9          | 37        | 17         |
+| Compact owner, Working                       | 4          | 20        | 13         |
+| Compact owner, Authoritative                 | 5          | 18        | 13         |
+| promoteNation: index, Reference moved, owner | 8          | 31        | 16         |
+| Relationship of two canon characters         | 14         | 40        | 15         |
+| Art: a new Art page with one image           | 9          | 29        | 17         |
 | Art: one image on an existing Art page       | 7          | 11        | 3          |
 | Brief                                        | 0          | -         | -          |
 | Brief, `live: true`                          | 1          | -         | -          |
@@ -1946,8 +1954,9 @@ state and that list, free.
 
 **Costs (measured against the mock).** Planning reads each page of the set and each document holding the name once, plus
 the pack's three governance reads: 27 requests for the test character (seven pages, six other pages naming her, two
-chronology rows); its job (the plan's ticks: 7 items left out) 194 requests, 46 of them writes, its check, read-back and
-change snapshot included (v3 F12: each sidebar row write reads its rows first, for Revert, 185 before; CR-2026-11-R3:
+chronology rows); its job (the plan's ticks: 7 items left out) 185 requests, 46 of them writes, its check, read-back and
+change snapshot included (R4 B14: one read of a page's rows serves its row writes' pre-images, 194 before; v3 F12: each
+sidebar row write read its rows first, for Revert, 185 before; CR-2026-11-R3:
 history is judged again when the job runs, one read of each page with restatements; 177 before that, and 185 with 49
 writes before the amendment, which no longer writes the two custom labels; R3-56's moves in sequence send one move
 fewer, 47 writes before, and two of the moves read their page and send nothing). The culture with six characters: 13
@@ -2119,10 +2128,10 @@ proposal. `arkona_create_character`'s `split` is refused with the same code.
 | `arkona_split_appraisal`                                                            | 0 (`live: true`: 2 a page, at most 25)                                         | 0      |
 | `arkona_split_owner`, a character monolith: plan (dry run)                          | 13 (10 the plan's own, 3 the pack's governance)                                | 0      |
 | the same, proposed                                                                  | 26                                                                             | 0      |
-| its job (six new owners and a new index, the Core upgrade, one remapped Dependency) | 298 (estimated 175 reads: the pre-image reads not counted yet)                 | 89     |
+| its job (six new owners and a new index, the Core upgrade, one remapped Dependency) | 248 (estimated 124 reads; the job's steps read 131, the tree's re-reads 28)    | 89     |
 | `arkona_split_owner`, an owner with two domains: proposed                           | 12                                                                             | 0      |
-| its job (one new owner, one existing owner, two remapped Dependencies)              | 97 (estimated 58 reads: the pre-image reads not counted yet)                   | 22     |
-| phase 2                                                                             | `archive_page`'s own (about 6 reads to plan, then about 18 reads and 8 writes) | 8      |
+| its job (one new owner, one existing owner, two remapped Dependencies)              | 84 (estimated 48 reads)                                                        | 22     |
+| phase 2                                                                             | `archive_page`'s own (about 6 reads to plan, then about 15 reads and 8 writes) | 8      |
 | a conflict on an existing owner's append (LegendKeeper answers 412)                 | one more read, and the write again                                             | 1      |
 
 ## Setting packs: retagging (v3 F3f)

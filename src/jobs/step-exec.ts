@@ -6,6 +6,7 @@ import type { LkClient } from '../lk/client.js';
 import { BridgeLkError, BudgetWaitError } from '../lk/errors.js';
 import type { VerifyResult } from '../lk/governor/types.js';
 import { requireOperation } from '../lk/registry.js';
+import { RowsCarry } from './rows-carry.js';
 import type { OperationDef } from '../lk/registry-types.js';
 import type { JobsSettings } from '../config/jobs.js';
 import { matchesIntent } from './compare.js';
@@ -32,6 +33,7 @@ import {
 } from './errors.js';
 import {
   EXPECT_STEP,
+  LISTING_FIELDS,
   RECORD_STEP,
   LMR_STEP,
   londonDate,
@@ -343,6 +345,9 @@ function isDeleted(entity: unknown): boolean {
 
 export class StepExecutor {
   constructor(private readonly d: StepExecDeps) {}
+
+  /** R4 B14: what each job has just read of a sidebar property's rows, for its next row writes' pre-images. */
+  private readonly rowsCarry = new RowsCarry();
 
   /** The job's project client, or a typed refusal when the project is not served now (the step is not sent). */
   private lk(job: JobView): LkClient {
@@ -860,6 +865,7 @@ export class StepExecutor {
         stats,
       );
       if (!r.exists) return { skip: 'the sidebar property is gone', date: today };
+      // R4 B14: the row write this decision makes takes its pre-image from this read (readOp carries it).
       const body = (r.body ?? {}) as { data?: unknown; version?: unknown };
       const key = b.key.normalize('NFKC').trim().toLowerCase();
       const row = (Array.isArray(body.data) ? (body.data as Record<string, unknown>[]) : []).find(
@@ -1877,6 +1883,10 @@ export class StepExecutor {
         },
       });
       this.tapRead(job, opId, params, body);
+      // R4 B14: a property's rows read inside the job (its check, a Last Major Revision decision) stand for its next
+      // row writes' pre-images.
+      if (opId === 'listPropertyRows' && params.path?.resourceId && params.path.propertyId)
+        this.rowsCarry.read(job.id, params.path.resourceId, params.path.propertyId, body);
       return { exists: true, body };
     } catch (e) {
       if (isNotFound(e)) {
@@ -2084,6 +2094,23 @@ export class StepExecutor {
         let callerVersion = str(params.ifMatch);
         const journalled = this.d.journal.hasEntry(job.id, step.stepNo);
         const resend = forcedIfMatch !== undefined;
+        // R4 B14: a row write that sends a version, to a row of a property the job has just read (a row write's read, its
+        // Last Major Revision decision's) and not written since: that read is its pre-image (src/jobs/rows-carry.ts).
+        const carriedPre =
+          op.operationId === 'updatePropertyRow' &&
+          callerVersion !== undefined &&
+          !journalled &&
+          step.options.journalPreImage === undefined &&
+          params.path?.resourceId !== undefined &&
+          params.path.propertyId !== undefined &&
+          params.path.rowId !== undefined
+            ? this.rowsCarry.preImage(
+                job.id,
+                params.path.resourceId,
+                params.path.propertyId,
+                params.path.rowId,
+              )
+            : undefined;
         const needRead =
           !resend &&
           meta.reader !== undefined &&
@@ -2092,8 +2119,11 @@ export class StepExecutor {
             (op.versioned && !callerVersion) ||
             meta.guard !== undefined ||
             (step.options.expectCurrent !== undefined && !callerVersion) ||
-            // v2 E4: a step whose pre-image the tool supplied needs no read for it.
-            (meta.journal === 'pre-image' && !journalled && step.options.journalPreImage === undefined));
+            // v2 E4: a step whose pre-image the tool supplied needs no read for it; R4 B14: nor one a read carries.
+            (meta.journal === 'pre-image' &&
+              !journalled &&
+              step.options.journalPreImage === undefined &&
+              carriedPre === undefined));
 
         // v3 F12 (ADR 0081): the pre-image these writes keep since F12 (for Revert) is not a reason to compare the target
         // with the plan: a write that carries a version (the caller's, or one the engine chained) is refused by
@@ -2432,14 +2462,18 @@ export class StepExecutor {
                   : (current.entity ?? current.body)
                 : step.options.journalPreImage !== undefined
                   ? step.options.journalPreImage
-                  : step.options.readBefore === true && current?.exists
-                    ? (current.entity ?? current.body)
-                    : undefined,
+                  : carriedPre !== undefined
+                    ? carriedPre
+                    : step.options.readBefore === true && current?.exists
+                      ? (current.entity ?? current.body)
+                      : undefined,
               copy,
             ),
           });
         }
 
+        // R4 B14: what the job read of this page's rows no longer stands for what this write changes.
+        this.rowsCarry.wrote(job.id, op.operationId, params.path);
         // Durable "running" marker before the request leaves: a restart from here verifies before re-sending.
         const now = this.d.now();
         this.d.repo.updateStep(job.id, step.stepNo, {
@@ -2949,6 +2983,9 @@ export class StepExecutor {
     }
     // v2 E1a: the in-step verify of a page write reads here; the snapshot service reuses what it read.
     this.tapRead(job, readOp.operationId, { path }, body);
+    // R4 B14: a property's rows, as read inside the job, stand for its next row writes' pre-images.
+    if (readOp.operationId === 'listPropertyRows' && path.resourceId && path.propertyId)
+      this.rowsCarry.read(job.id, path.resourceId, path.propertyId, body);
     const read = { op: readOp.operationId, path };
     let entity: unknown = body;
     if (reader.list) {
@@ -3304,7 +3341,6 @@ interface SiblingItem {
 }
 
 /** The fields a `listResources` item carries, so a resource target with only these is checked from the listing. */
-const LISTING_FIELDS: ReadonlySet<string> = new Set(['name', 'parentId', 'tags', 'aliases', 'isHidden']);
 
 /** A resource's fields as planned (tags and aliases compared as sets: LegendKeeper may keep another order). */
 function compareFields(

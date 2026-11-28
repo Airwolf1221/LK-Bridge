@@ -1078,8 +1078,58 @@ export function internalReads(op: string, params: unknown): number {
     return body?.checks
       ? (body.checks as { kind?: unknown }[]).reduce((n, c) => n + (c && c.kind === 'map' ? 2 : 1), 0)
       : 1;
-  const targets = (body?.targets ?? []) as { placement?: unknown }[];
-  return Math.max(1, targets.length + targets.filter((t) => t && t.placement !== undefined).length);
+  return verifyReads(body?.targets ?? []);
+}
+
+/** The fields a parent's listing shows: a page target checking only these is read from the listing (step-exec.ts). */
+export const LISTING_FIELDS: ReadonlySet<string> = new Set([
+  'name',
+  'parentId',
+  'tags',
+  'aliases',
+  'isHidden',
+]);
+
+/**
+ * R4 B14: the reads a `bridge.verify` step makes, as it makes them: one per document, block, asset or checked target
+ * (two for a map), one per page however many of its targets read it (a registered checker's reads of a page are shared
+ * through the step's cache), and one listing per parent for the pages checked from their parent's listing. (It was one
+ * per target, and one more per placement.)
+ */
+export function verifyReads(targets: readonly unknown[]): number {
+  const pages = new Set<string>();
+  const parents = new Set<string>();
+  let n = 0;
+  for (const raw of targets) {
+    const t = (raw ?? {}) as {
+      kind?: unknown;
+      resourceId?: unknown;
+      placement?: { parentId?: unknown };
+      fields?: Record<string, unknown>;
+    };
+    if (t.kind === 'mapChecked') n += 2;
+    else if (
+      t.kind === 'blocks' ||
+      t.kind === 'block' ||
+      t.kind === 'asset' ||
+      t.kind === 'checked' ||
+      (t.kind === 'registered' && typeof t.resourceId !== 'string') ||
+      t.kind === 'lane' ||
+      t.kind === 'event' ||
+      t.kind === 'document'
+    )
+      n++;
+    else if (
+      t.kind === 'resource' &&
+      t.placement &&
+      typeof t.placement.parentId === 'string' &&
+      Object.keys(t.fields ?? {}).every((k) => LISTING_FIELDS.has(k))
+    )
+      parents.add(t.placement.parentId);
+    else if (typeof t.resourceId === 'string') pages.add(t.resourceId);
+    else n++;
+  }
+  return Math.max(1, n + pages.size + parents.size);
 }
 
 /** v2 C2b: a sidebar check that guards a direct write only (`directOnly`); proposals leave it out at capture. */

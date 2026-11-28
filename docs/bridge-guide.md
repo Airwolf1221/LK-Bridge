@@ -1141,7 +1141,7 @@ writes the source back whole); ask the owner to remove the icon first.
 
 **Cost**, measured on the test fixtures: a character monolith (a Compact Character Reference, upgraded to its Character
 Core in the same proposal) split into six new owners with one remapped Dependency costs 26 requests to plan and a job
-of 298 (89 writes); an owner split into one new and one existing owner, 12 to plan and 97 (22 writes). The dry run
+of 248 (89 writes); an owner split into one new and one existing owner, 12 to plan and 84 (22 writes). The dry run
 states the plan's reads and the job's estimate.
 
 ### Arkona retagging

@@ -112,15 +112,15 @@ describe('counting edits', () => {
     expect(rowWrites.map((x) => x.path.split('/').at(-1))).toEqual(['rhea0012', LMR_ROW]);
     // The If-Match of the date's write is the version the Scope write answered.
     expect(rowWrites[1]!.ifMatch).not.toBe(rowWrites[0]!.ifMatch);
-    // Two reads of the rows, one before each row write. v3 F12 (ADR 0081): the pre-image Revert needs: an
-    // updatePropertyRow keeps the row as it was, so the engine reads the rows once before each write, inside the lock.
-    // The date's write still chains on the Scope write's version (above) and makes no read of its own: the read before
-    // it is the journal's pre-image read, and nothing else.
+    // ONE read of the rows, inside the lock before the Scope write. v3 F12 (ADR 0081): an updatePropertyRow keeps the
+    // row as it was (the pre-image Revert needs); R4 B14 (ADR 0081 amendment 3): the date's write takes its pre-image
+    // from that read (the job has not written its row since) and chains on the Scope write's version (above), so it
+    // makes no read of its own (from F12 to B14 it read the rows again for the pre-image).
     const lines = since().map((x) => `${x.method} ${x.path.split('/').slice(-2).join('/')}`);
     const rows = `GET ${RHEASHIRA.property}/rows`;
-    expect(lines.filter((l) => l.startsWith('GET ') && l.endsWith('/rows'))).toEqual([rows, rows]);
+    expect(lines.filter((l) => l.startsWith('GET ') && l.endsWith('/rows'))).toEqual([rows]);
     expect(lines.indexOf(`PATCH rows/rhea0012`)).toBe(lines.indexOf(rows) + 1);
-    expect(lines.indexOf(`PATCH rows/${LMR_ROW}`)).toBe(lines.lastIndexOf(rows) + 1);
+    expect(lines.indexOf(`PATCH rows/${LMR_ROW}`)).toBeGreaterThan(lines.indexOf(`PATCH rows/rhea0012`));
     const jobId = String(r.body.jobId);
     const entries = w.stack.runtime.engine.queries.journalLookup(PROJECT, {
       jobId,

@@ -166,7 +166,8 @@ edit there is drift until it is approved).
 - **The lifecycle record** (the bridge's own lifecycle history) is not reset by Revert; the page is.
 - **The CLI's `migrate-staging`** keeps making a proposal (the owner's own tool, run by hand).
 - **Re-proposing a proposal's left-out items** keeps its proposal (it is the owner's proposal page).
-- **The pre-image's cost:** a sidebar row update after the first now reads its rows for its pre-image (inside the lock).
+- **The pre-image's cost** (done by [amendment 3](#amendment-3-28-november-2026-the-r4-review-item-b14-the-pre-images-cost-carried)):
+  a sidebar row update after the first now reads its rows for its pre-image (inside the lock).
   The Last Major Revision row write reads the rows its `bridge.lmr` step has just read (it could take that read as its
   pre-image); and the split's preview estimate does not count the pre-image reads yet (a split of 89 writes: 175
   estimated, 209 made). Measured on the mock: the compact character package 20 → 35 reads, the developed one 57 → 88,
@@ -246,3 +247,44 @@ is a proposal are amended once, through the ordinary paragraph path (as F5b.1's 
 Left as it was (**chosen**, for the owner to confirm): the chronology's own "always proposed" cases at Apply (a change of
 an event's shape, a qualified date, a lapsed table-only mark: ADR 0078) are the chronology's request for the owner's
 confirmation, not a canon or lifecycle guard's verdict, so they still become proposals.
+
+## Amendment 3 (28 November 2026, the R4 review, item B14): the pre-image's cost, carried
+
+- Status: **Proposed**, the owner's R4 list (this ADR's deferred "pre-image's cost"). Built and tested against the mock
+  only.
+- **One read of the rows serves the job's row writes** (`src/jobs/rows-carry.ts`). What a job has just read of a
+  sidebar property's rows (its check's read, a row write's own, or its Last Major Revision decision's) stands as the pre-image of
+  each later row write to a row it has not written since, as long as the job sends nothing else to that page in
+  between. The carried write sends an If-Match (the decision's version, or the previous row write's new version), which
+  LegendKeeper accepts only while the rows are as the job left them, so the carried row is that row's state before the
+  write; a write without a version reads as before. In memory only: a resumed job after a restart reads.
+- **Measured on the mock** (the writes unchanged, the pre-images kept): the compact character package's job 35 → 20
+  reads and the developed one 88 → 57 (what they were before F12), adding an Art page 37 → 29; a compact owner 29 → 20
+  (27 → 18 Authoritative), a promoted nation 40 → 31, a relationship 48 → 40; `archive_page` 18 → 15 (19 → 15 from
+  Working), `unarchive_page` 19 → 16; a character's rename 194 → 185 requests (a culture's 96 → 95); a split's phase 1
+  298 → 248 requests and an owner split's 97 → 84. The tools' own costs (test/resources/costs.test.ts,
+  test/facts/etag.test.ts): a Core with a new index 19 → 13 reads, a Compact Reference 13 → 8, `create_resource` with
+  two facts and a link 12 → 10, `set_facts` with two facts 5 → 4 (5 still without a version to chain: the second change
+  then reads its row for its version, and that read is its pre-image), a change, a change, an addition and a removal
+  6 → 5 (7 without a version).
+- **The lifecycle guard, as CR-08 has it.** Its in-lock check passes over a row write chained on this job's own
+  previous write or check (the If-Match already proves the rows are as the job saw them) only when the engine made no
+  read for that write (`src/lifecycle/guard.ts`). F12's pre-image read was such a read, so from F12 to B14 every chained
+  Status update was judged again on the whole sidebar (one more read: the Core's and the Compact Reference's sixth and
+  fifth). A carried pre-image makes no read, so the chained Status update is passed over again, as before F12. A write
+  with a version the caller gave (not a chain) is still judged, with its read; so is a chained write whose pre-image no
+  read carries (it reads).
+- **The estimates count the reads made.** One rule, `writeReads`, the step executor's own (a guard, a missing version,
+  a read asked for first, a pre-image no earlier read carries, a page write's read-back), now gives the engine's estimate
+  and the split's preview their reads, and `verifyReads` counts the verify step's as it makes them (a page once however
+  many targets read it, a listing once per parent). The split of 89 writes is estimated at 124 reads where its steps read
+  131 (the first row write on each page it made reads that page's sidebar again when its rows are not yet the plan's) and
+  28 more come with the job (the tree's re-reads of the pages it touched); it was 175 estimated, 209 made.
+- **Other places a job read the same rows twice in a row**: the chained row writes (fixed above, the bulk of F12's
+  extra reads) and the Last Major Revision write after its decision (fixed above). The others found read different
+  things: a page write's guard read and its read-back (before and after the write, both needed), the verify step's reads
+  (each page once already, through its own cache), and the tree's re-read after the job (outside the job, once a page).
+- Tests: `test/jobs/r4-b14-rows-carry.test.ts` (the carry and the rule), `test/review/r4-b14-carried-pre-images.test.ts`
+  (four rows changed on one page: the rows read once, each pre-image the row as it was, Revert puts them all back),
+  and the pinned costs in `test/packs/costs.test.ts`, `test/packs/split.test.ts`, `test/resources/costs.test.ts`,
+  `test/facts/etag.test.ts` and `test/facts/rank-order.test.ts`.

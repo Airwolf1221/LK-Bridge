@@ -26,6 +26,7 @@
  *   leaves its sections in the source (D6) and coverage always holds. A universal assignment whose application text
  *   stays in the source is an item of its own; index lines and remapped Dependencies hang off their destinations.
  */
+import { writeReads } from '../../jobs/rows-carry.js';
 import { randomBytes } from 'node:crypto';
 import { impactOf } from '../../appraisal/impact.js';
 import { expandFacts } from '../../facts/expand.js';
@@ -38,6 +39,7 @@ import {
   VERIFY_STEP,
   type ExpectCheck,
   type VerifyTarget,
+  verifyReads,
 } from '../../jobs/internal-steps.js';
 import { textChangeEntry, validateItems, withStepDependencies, type PlanItem } from '../../jobs/items.js';
 import type { LmrMode } from '../../jobs/lmr-hook.js';
@@ -2703,13 +2705,17 @@ function knownCharacters(
  * What the job costs with every item approved, from the engine's own rules (src/jobs/op-meta.ts) and what each of the
  * split's checks reads: the first check 2 (the source and its document) plus the pack's governance reads; the
  * destinations check and the verification 2 per destination document and 1 per new page or remapped page; one read
- * before each write the engine reads for (a guarded or versioned write without If-Match), at most two for each Last
- * Major Revision that is set. The tests pin the measured figures.
+ * before each write the engine reads for (R4 B14: by the step executor's own rule, `writeReads`: a guarded or versioned
+ * write without If-Match, and a pre-image no earlier read of the job carries), at most two for each Last Major Revision
+ * that is set. The tests pin the measured figures.
  */
 export function splitCost(steps: readonly StepSpec[]): { writes: number; reads: number } {
   let writes = 0;
   let reads = 0;
-  for (const s of steps) {
+  // R4 B14: a write's own reads, by the step executor's rule (the pre-image a row write keeps for Revert included, and
+  // carried from the job's last read of the same rows: src/jobs/rows-carry.ts).
+  const before = writeReads(steps.map((s) => ({ op: s.op, params: s.params, options: s })));
+  for (const [i, s] of steps.entries()) {
     const b = (s.params?.body ?? {}) as Obj;
     if (s.op === EXPECT_STEP) {
       for (const c of (b.checks as Obj[] | undefined) ?? []) {
@@ -2733,7 +2739,8 @@ export function splitCost(steps: readonly StepSpec[]): { writes: number; reads: 
       continue;
     }
     if (s.op === VERIFY_STEP) {
-      reads += ((b.targets as unknown[] | undefined) ?? []).length;
+      // R4 B14: as the verify step reads: a page once however many targets it has, a listing once per parent.
+      reads += verifyReads((b.targets as unknown[] | undefined) ?? []);
       continue;
     }
     if (s.op === LMR_STEP) {
@@ -2742,9 +2749,7 @@ export function splitCost(steps: readonly StepSpec[]): { writes: number; reads: 
     }
     if (s.op.startsWith('bridge.')) continue;
     writes++;
-    if (s.op === 'replaceDocumentBlocks' || s.op === 'updateProperty' || s.op === 'updatePropertyRow')
-      reads++;
-    else if (s.op === 'createPropertyRow' || s.op === 'updateResource') reads++;
+    reads += before[i] ?? 0;
   }
   return { writes, reads };
 }

@@ -41,6 +41,7 @@ import { WriteJournal, journalLookup, type JournalFilter } from './journal.js';
 import { callOp, isNotFound, newCallStats } from './lk-call.js';
 import { LockManager } from './locks.js';
 import { opMeta } from './op-meta.js';
+import { writeReads } from './rows-carry.js';
 import {
   EXPECT_STEP,
   internalPolicyMeta,
@@ -531,7 +532,10 @@ export class JobEngine {
     const runOptions: StepOptions = readFirst ? { ...options, readBefore: true } : options;
     const estimate = this.estimateFor(
       project,
-      [{ def, params }, ...lmrItems.flatMap((it) => (it.def ? [{ def: it.def, params: it.params }] : []))],
+      [
+        { def, params, options },
+        ...lmrItems.map((it) => ({ def: it.def, params: it.params, opId: it.opId, options: it.options })),
+      ],
       priority,
     );
     const slow = estimate.wallClockMs > this.settings.inlineMaxEstimateMs;
@@ -1271,7 +1275,12 @@ export class JobEngine {
     );
     const estimate = this.estimateFor(
       project,
-      prepared.map((p) => ({ def: p.def, params: p.step.params, opId: p.step.opId })),
+      prepared.map((p) => ({
+        def: p.def,
+        params: p.step.params,
+        opId: p.step.opId,
+        options: p.step.options,
+      })),
       priority,
     );
     this.pump();
@@ -3507,7 +3516,12 @@ export class JobEngine {
 
   private estimateFor(
     projectId: string,
-    items: readonly { def: OperationDef | null; params: OpParams | undefined; opId?: string }[],
+    items: readonly {
+      def: OperationDef | null;
+      params: OpParams | undefined;
+      opId?: string;
+      options?: StepOptions | undefined;
+    }[],
     priority: PriorityClass,
   ) {
     let reads = 0;
@@ -3515,24 +3529,32 @@ export class JobEngine {
     let createManyItems = 0;
     // v2 E5.5: the operations by id, so a learned operation limit paces the ones in its group.
     const ops: Record<string, number> = {};
-    for (const { def, params, opId } of items) {
+    // R4 B14: the reads each write makes before it sends, by the step executor's own rule (a guard, a missing version, a
+    // pre-image no earlier read of the job carries: src/jobs/rows-carry.ts).
+    const before = writeReads(
+      items.map((it) => ({
+        op: it.def?.operationId ?? it.opId ?? '',
+        params: it.params,
+        options: it.options,
+      })),
+    );
+    items.forEach(({ def, params, opId }, i) => {
       const id = def?.operationId ?? opId;
       if (id) ops[id] = (ops[id] ?? 0) + 1;
       if (!def) {
         reads += internalReads(opId ?? '', params); // the bridge's own check and verify steps read only
-        continue;
+        return;
       }
       if (def.kind === 'read') {
         reads++;
-        continue;
+        return;
       }
-      const meta = opMeta(def.operationId);
-      if (meta.reader && (def.versioned || meta.guard || meta.journal === 'pre-image')) reads++;
+      reads += before[i] ?? 0;
       if (def.itemsFrom) {
         const list = (params?.body as { resources?: unknown[] } | undefined)?.resources;
         createManyItems += Array.isArray(list) ? list.length : 0;
       } else writes++;
-    }
+    });
     return this.clientOf(projectId).governor.estimate({ reads, writes, createManyItems, priority, ops });
   }
 
