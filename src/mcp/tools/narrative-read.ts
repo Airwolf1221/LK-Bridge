@@ -8,8 +8,9 @@
  *   previous chapter's closing state; every item labelled by its evidence class (narrative pages are never canon).
  * - `arkona_chapter_check` (E6.2, read-only): what a saved chapter says against canon at its date, each item labelled
  *   Contradicts canon, Not in canon (candidate) or Unestablished in canon. It never edits anything.
- * - `arkona_promote_from_chapter` (E7): one item of the check made a CANON PROPOSAL through the existing tools; the
- *   agent supplies the content; the chapter is cited in the proposal's note only; never applied by itself.
+ * - `arkona_promote_from_chapter` (E7): one item of the check made new canon through the existing tools (v3 F12, ADR
+ *   0081: direct at scope `write`, on the owner's Review page with Revert; a proposal at scope `propose`); the agent
+ *   supplies the content; the chapter is never a Dependency or a Related Source; nothing is made unless it is called.
  */
 import * as z from 'zod';
 import { readLeading, spanOf, overlaps, type DateReading } from '../../consistency/dates.js';
@@ -19,6 +20,7 @@ import { lifecycleFrom } from '../../lifecycle/settings.js';
 import { narrativeCalendar } from '../../narrative/calendar.js';
 import { nkey, subjectOf, type StoryLayout } from '../../narrative/layout.js';
 import { lifecyclePrefix } from '../../narrative/signals.js';
+import { NARRATIVE_MAP_HINT } from '../../narrative/scope.js';
 import { currentCharacters } from '../../packs/naming/namesakes.js';
 import { sectionMarkdown, sectionsWhere } from '../../packs/read-support.js';
 import { topicBrief } from '../../packs/topic-brief.js';
@@ -736,7 +738,9 @@ export function narrativeReadTools(
       title: 'The canon a chapter needs, as of its date (Arkona pack, read-only)',
       access: 'read',
       description:
-        'The Arkona pack (design F4c, E6), read-only and free: the SMALLEST SUFFICIENT CANON for drafting one chapter, as of its In-world Date (or its plan’s Planned Date): arkona_as_of and arkona_brief for its POV, Characters Present and Locations, the chronology rows around the date, open contradictions, the plan’s Canon Constraints and Question Gate, and the previous chapter’s closing state; every part labelled by its evidence class (the plan and earlier chapters are narrative, never canon). Call it first; then the Question Gate (ask, close it), the draft, arkona_chapter_save, arkona_chapter_check. Cost: none from the snapshots; live: true reads the chapter, its plan and the previous chapter now.',
+        'The Arkona pack (design F4c, E6), read-only and free: the SMALLEST SUFFICIENT CANON for drafting one chapter, as of its In-world Date (or its plan’s Planned Date): arkona_as_of and arkona_brief for its POV, Characters Present and Locations, the chronology rows around the date, open contradictions, the plan’s Canon Constraints and Question Gate, and the previous chapter’s closing state; every part labelled by its evidence class (the plan and earlier chapters are narrative, never canon). Call it first; then the Question Gate (ask, close it), the draft, arkona_chapter_save, arkona_chapter_check. ' +
+        NARRATIVE_MAP_HINT +
+        ' Cost: none from the snapshots; live: true reads the chapter, its plan and the previous chapter now.',
       inputSchema: z.object({
         ...chapterArgs,
         live: z.boolean().optional().describe('Read the pages now instead of the snapshots.'),
@@ -751,7 +755,9 @@ export function narrativeReadTools(
       title: 'Check a saved chapter against canon at its date (Arkona pack, read-only)',
       access: 'read',
       description:
-        'The Arkona pack (design F4c, E6), read-only: what a SAVED chapter says against canon at its In-world Date. People: a character not yet born, recorded deceased, or with nothing recording them alive at the date (the as-of states); Characters Present missing from the prose, and characters in the prose missing from Characters Present. Ages and birth or death dates written in the prose, by the pack’s phrasings and by name only, against the as-of values. Names in the prose that resolve to no page (new-lore candidates, capped; never a sentence’s first word) or only to Archived or Legacy pages; Locations that are gone or only Archived. An AU chapter is read with the AU’s facts first. Each item is labelled Contradicts canon, Not in canon (candidate) or Unestablished in canon. It NEVER edits anything: offer candidates with arkona_promote_from_chapter. Cost: 2 reads (the chapter, live; live: false reads the snapshots instead).',
+        'The Arkona pack (design F4c, E6), read-only: what a SAVED chapter says against canon at its In-world Date. People: a character not yet born, recorded deceased, or with nothing recording them alive at the date (the as-of states); Characters Present missing from the prose, and characters in the prose missing from Characters Present. Ages and birth or death dates written in the prose, by the pack’s phrasings and by name only, against the as-of values. Names in the prose that resolve to no page (new-lore candidates, capped; never a sentence’s first word) or only to Archived or Legacy pages; Locations that are gone or only Archived. An AU chapter is read with the AU’s facts first. Each item is labelled Contradicts canon, Not in canon (candidate) or Unestablished in canon. It NEVER edits anything: offer candidates with arkona_promote_from_chapter. ' +
+        NARRATIVE_MAP_HINT +
+        ' Cost: 2 reads (the chapter, live; live: false reads the snapshots instead).',
       inputSchema: z.object({
         ...chapterArgs,
         live: z.boolean().optional().describe('false: read the snapshots instead of the chapter now.'),
@@ -811,7 +817,7 @@ function promoteTool(
     title: 'Offer what a chapter invents to the owner as canon (Arkona pack)',
     access: 'write',
     description:
-      'The Arkona pack (design F4c, E7): turns items of arkona_chapter_check into new canon through the existing tools (at scope write directly, on the owner’s Review page with Revert: only when the owner asked for it in this conversation; at scope propose as proposals): a new character (arkona_create_character, Authoritative), a new page (create_resource, Authoritative), or a fact or text on an existing owner page (set_facts, write_page). YOU supply the content (never the prose taken as canon by itself); arkona_name_check’s namesakes are carried for a new character. Several facts and texts in one call are ONE job of items (at scope propose ONE proposal, so the owner accepts some and rejects the rest); each new character or page is its own. The chapter is cited in the change’s note only (never a Dependency or a Related Source). Nothing is made from a chapter unless you call this tool; silence is never acceptance. Cost: the tools’ own.',
+      'The Arkona pack (design F4c, E7): turns items of arkona_chapter_check into new canon through the existing tools (at scope write directly, on the owner’s Review page with Revert: only when the owner asked for it in this conversation; at scope propose as proposals): a new character (arkona_create_character, Authoritative), a new page (create_resource, Authoritative), or a fact or text on an existing owner page (set_facts, write_page). YOU supply the content (never the prose taken as canon by itself); arkona_name_check’s namesakes are carried for a new character. Several facts and texts in one call are ONE job of items (at scope propose ONE proposal, so the owner accepts some and rejects the rest); each new character or page is its own. The answer lists every outcome under results (the facts and texts under edits) and the proposals alone under proposals, and its rule says what happened. The chapter is cited in the answer, a proposal’s note and the facts and texts’ summary, never as a Dependency or a Related Source. Nothing is made from a chapter unless you call this tool; silence is never acceptance. Cost: the tools’ own.',
     inputSchema: z.object({
       chapter: z.string().min(1).max(300).describe('The chapter the lore comes from: its name or id.'),
       continuity: z.string().min(1).max(200).optional(),
@@ -860,20 +866,37 @@ function promoteTool(
               continue;
             }
           }
-          const result = await promoteEdits(
+          const edits = await promoteEdits(
             env,
             args.candidates.filter((c) => c.as === 'fact' || c.as === 'text'),
             cite,
           );
+          // R4 A2-02: every outcome under `results`; `proposals` holds the proposals alone (v3 F12, ADR 0081 D1: at scope
+          // write the changes are direct, so there are none), and the rule says what happened.
+          const proposals: Obj[] = out
+            .filter((r) => r.status === 'proposal_captured')
+            .map((r) => ({ candidate: r.candidate, proposalId: r.proposalId }));
+          if (edits?.body.status === 'proposal_captured')
+            proposals.push({ candidates: edits.covered, proposalId: edits.body.proposalId });
+          const all = edits ? [...out, edits.body] : out;
+          const failed =
+            out.filter((r) => 'error' in r).length +
+            (edits && ('error' in edits.body || typeof edits.body.code === 'string') ? 1 : 0) +
+            (Array.isArray(edits?.body.refused) ? edits.body.refused.length : 0);
           return finish(
             pd,
             mctx,
             name,
             {
               cite,
-              proposals: out,
-              ...(result ? { edits: result } : {}),
-              rule: 'Nothing was applied: each is a proposal the owner accepts or rejects (silence is never acceptance).',
+              results: out,
+              ...(edits ? { edits: edits.body } : {}),
+              ...(proposals.length > 0 ? { proposals } : {}),
+              rule: promoteRule(
+                all.filter((r) => typeof r.status === 'string' && DIRECT.has(r.status)).length,
+                proposals.length,
+                failed,
+              ),
             },
             () => ({ cite }),
           );
@@ -884,15 +907,45 @@ function promoteTool(
   });
 }
 
-/** Facts and texts on existing owner pages: ONE job of items (direct at scope write; ONE proposal at scope propose). */
+/** A job's answer that says it was made, or runs by itself (never a proposal). */
+const DIRECT = new Set(['written', 'queued', 'waiting_budget']);
+
+/**
+ * R4 A2-02: the answer's rule, worded by what happened at the caller's scope (v3 F12, ADR 0081 D1): at scope write an
+ * allowed change is made directly, on the owner's Review page with Revert; at scope propose it is a proposal.
+ */
+function promoteRule(direct: number, proposed: number, failed: number): string {
+  const said: string[] = [];
+  if (proposed > 0 && direct === 0)
+    said.push(
+      'Nothing was applied: each change is a proposal the owner accepts or rejects (silence is never acceptance). Follow it with bridge_proposal_status; never resubmit it.',
+    );
+  else if (proposed > 0)
+    said.push(
+      'A proposal is NOT applied: the owner accepts or rejects it (silence is never acceptance). Follow it with bridge_proposal_status; never resubmit it.',
+    );
+  if (direct > 0)
+    said.unshift(
+      'Written directly at your connection’s scope (write), not proposed: each change made is on the owner’s Review page, with Revert (a job queued or waiting for budget runs by itself: follow it with bridge_job_status, never resubmit it). Tell the owner what you changed.',
+    );
+  if (failed > 0)
+    said.push('An item with an error was not made, or was made in part: its error says what was written.');
+  return said.length > 0 ? said.join(' ') : 'Nothing was made or proposed.';
+}
+
+/**
+ * Facts and texts on existing owner pages: ONE job of items (direct at scope write; ONE proposal at scope propose).
+ * `covered`: the candidates its items are made from.
+ */
 async function promoteEdits(
   env: Env,
   list: readonly z.infer<typeof candidateSchema>[],
   cite: string,
-): Promise<Obj | null> {
+): Promise<{ readonly body: Obj; readonly covered: readonly string[] } | null> {
   if (list.length === 0) return null;
   const parts: StepSpec[][] = [];
   const items: PlanItem[] = [];
+  const covered: string[] = [];
   const refused: Obj[] = [];
   const pages: string[] = [];
   for (const [i, c] of list.entries()) {
@@ -1013,8 +1066,9 @@ async function promoteEdits(
       });
     }
     pages.push(node.id);
+    covered.push(c.candidate);
   }
-  if (items.length === 0) return refused.length ? { refused } : null;
+  if (items.length === 0) return refused.length ? { body: { refused }, covered } : null;
   const steps: StepSpec[] = [];
   for (const p of parts) {
     const base = steps.length;
@@ -1035,5 +1089,5 @@ async function promoteEdits(
     head: { items: items.map((it) => ({ id: it.id, label: it.label })), note: cite },
     preview: () => ({ items: items.length }),
   });
-  return { ...out.body, ...(refused.length ? { refused } : {}) };
+  return { body: { ...out.body, ...(refused.length ? { refused } : {}) }, covered };
 }

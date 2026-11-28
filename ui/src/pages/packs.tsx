@@ -258,7 +258,9 @@ function PinRemap({
   onRemapped: (g: PackGovernance) => void;
 }) {
   const missing = gov.sources.flatMap((s) =>
-    (s.sections ?? []).filter((x) => x.state === 'missing').map((x) => ({ source: s, heading: x.heading })),
+    (s.sections ?? [])
+      .filter((x) => x.state === 'missing')
+      .map((x) => ({ source: s, heading: x.heading, didYouMean: x.didYouMean })),
   );
   if (missing.length === 0) return null;
   return (
@@ -286,6 +288,7 @@ function PinRemap({
                 pack={pack}
                 source={m.source}
                 heading={m.heading}
+                didYouMean={m.didYouMean}
                 pinned={pack.governance.find((g) => g.key === m.source.key)?.sections ?? []}
                 onRemapped={onRemapped}
               />
@@ -301,19 +304,24 @@ function RemapRow({
   pack,
   source,
   heading,
+  didYouMean,
   pinned,
   onRemapped,
 }: {
   pack: PackView;
   source: PackGovernance['sources'][number];
   heading: string;
+  /** R4 B10: the page's heading one character or word from the pin, chosen in the picker to start with. */
+  didYouMean?: string | undefined;
   pinned: string[];
   onRemapped: (g: PackGovernance) => void;
 }) {
   const confirm = useConfirm();
   const { run, busy } = useAction();
-  const [to, setTo] = useState('');
   const outline = source.outline ?? [];
+  const [to, setTo] = useState(() =>
+    didYouMean && outline.some((h) => h.heading === didYouMean) ? didYouMean : '',
+  );
   const remap = () =>
     void confirm({
       title: `Re-map “${heading}”?`,
@@ -362,6 +370,11 @@ function RemapRow({
             ))}
           </select>
         )}
+        {didYouMean ? (
+          <p className="muted" data-did-you-mean>
+            Did you mean “{didYouMean}”? It is one character or word from the pinned “{heading}”.
+          </p>
+        ) : null}
       </td>
       <td>
         <Button busy={busy} disabled={to === ''} onClick={remap}>

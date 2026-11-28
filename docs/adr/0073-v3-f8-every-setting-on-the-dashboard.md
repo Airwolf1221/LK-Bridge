@@ -95,6 +95,7 @@ Read-only on the page ("Change on the server: the env file, via env-sync"); the 
 | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `DB_PATH`                                               | Read before the database opens (dashboard values live in it); systemd lets the service write only under `/var/lib/lk-bridge` (`ReadWritePaths`).                      |
 | `IMAGE_DATA_DIR`, `ART_CACHE_DIR`, `SNAPSHOT_DIR`       | Directories: `ProtectSystem=strict` and `ReadWritePaths=/var/lib/lk-bridge` decide what the service can write; a path it cannot write stops the feature or the start. |
+| `BACKUP_DIR`                                            | Also read from the env file by `deploy/backup.sh` and `deploy/offsite.sh`, which a dashboard value would not reach; a directory, as above (R4 A6-01).                 |
 | `HOST`                                                  | Caddy reaches the bridge there; a wrong value cuts the dashboard off, so it could not be put back from there.                                                         |
 | `PORT`                                                  | `deploy/Caddyfile.lk-bridge` forwards to it; a different or busy port stops the bridge being reached, or starting.                                                    |
 | `BRIDGE_PUBLIC_URL`                                     | The OAuth issuer, every token's audience and the address Caddy and DNS serve: changing it signs every client out and needs the proxy changed with it.                 |
@@ -154,7 +155,8 @@ bootstrap settings are marked so."
 
 ## Left out
 
-- `BACKUP_DIR` (read by the snapshot service from the process environment, set by `deploy/backup.sh`) and the scripts'
-  own variables (`LKB_ENV_FILE`, `LKB_RCLONE`, `TMPDIR`) are not in any config schema, so not in the registry.
+- The scripts' own variables (`LKB_ENV_FILE`, `LKB_RCLONE`, `TMPDIR`) are not in any config schema, so not in the
+  registry. `BACKUP_DIR` was left out with them (the snapshot service read it from the process environment) until R4
+  A6-01 made it a bootstrap setting of the tools schema, beside `SNAPSHOT_DIR` (decision 5).
 - No range was guessed: every range is the schema's. Variables without one (strings, lists, the per-project names) are
   shown without a range.

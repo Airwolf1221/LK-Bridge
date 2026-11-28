@@ -42,7 +42,7 @@ import { AuthStore } from '../../src/auth/store.js';
 import type { Principal } from '../../src/jobs/index.js';
 import type { McpToolContext } from '../../src/mcp/server.js';
 import { tinyImage, zip } from '../f7c/zip.js';
-import type { RawLk } from './f4b-probe.js';
+import { alreadyGone, type RawLk } from './f4b-probe.js';
 import { ensureSandboxGovernance } from './governance.js';
 import type { SoakRuntime } from './soak.js';
 import { sandboxRun, type SandboxRun } from './steps.js';
@@ -179,7 +179,7 @@ export async function runArtSetCheck(
         await raw.request(op, 'DELETE', path);
       } catch (e) {
         const m = (e as Error).message;
-        if (!/404|NOT_FOUND|ALREADY_DELETED/i.test(m)) left.push(`${what}: ${m}`);
+        if (!alreadyGone(e)) left.push(`${what}: ${m}`);
       }
     };
     if (made.index) await del(`index ${made.index}`, `/resources/${made.index}?cascade=true`);

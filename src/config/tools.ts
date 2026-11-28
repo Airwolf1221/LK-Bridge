@@ -90,6 +90,11 @@ export const TOOLS_ENV_SCHEMA = z.object({
   // ---- v2 E1a (ADR 0042): the snapshot store
   /** The snapshot store's directory (objects, manifests). Default: `snapshots/` next to the database. */
   SNAPSHOT_DIR: z.string().min(1).optional(),
+  /**
+   * R4 A6-01: the database copies' directory (deploy/backup.sh writes them; deploy/offsite.sh and the Snapshots page read
+   * them). Default: `backups/` next to the database, as backup.sh's own.
+   */
+  BACKUP_DIR: z.string().min(1).optional(),
   /** A full snapshot is refused rather than leave less than this much free space (GiB, as `df -h` shows it). */
   SNAPSHOT_MIN_FREE_GB: numberFrom(10, 0, 100_000),
   /** Days every full snapshot is kept (they are nightly). */
@@ -100,6 +105,12 @@ export const TOOLS_ENV_SCHEMA = z.object({
   SNAPSHOT_KEEP_DAYS: intFrom(30, 1, 3650),
   // v3 F12 (ADR 0081): the copy kept before an agent's delete (a change snapshot of the pages) is kept this many days.
   DELETE_COPY_RETENTION_DAYS: intFrom(90, 1, 3650),
+  // R4 A6-02: limits an owner can meet, as settings. The most pages one cascade's delete copy holds (a larger cascade is
+  // refused: delete it in parts); the most pages one set change (subtree: true) or one restored set handles; how long a
+  // successful image URL listing stands before the next one.
+  DELETE_COPY_MAX_PAGES: intFrom(1000, 1, 10000),
+  LIFECYCLE_SET_MAX_PAGES: intFrom(100, 1, 1000),
+  ASSET_URL_RELIST_MS: intFrom(5 * 60_000, 60_000, 60 * 60_000),
   /**
    * How long LegendKeeper is taken to keep a deleted page restorable (its soft delete): a restore of a page deleted more
    * recently than this undeletes it; an older one is recreated from the snapshot. LegendKeeper does not publish it.
@@ -187,6 +198,12 @@ export interface ToolsSettings {
   readonly nationSubindexBulkMax?: number;
   /** v3 F10 (ADR 0078): CHRONOLOGY_CHECK_DELAY_MS. Optional: the default (10 minutes) applies. */
   readonly chronologyCheckDelayMs?: number;
+  /** R4 A6-02: DELETE_COPY_MAX_PAGES. Optional: the default (1,000) applies. */
+  readonly deleteCopyMaxPages?: number;
+  /** R4 A6-02: LIFECYCLE_SET_MAX_PAGES. Optional: the default (100) applies. */
+  readonly lifecycleSetMaxPages?: number;
+  /** R4 A6-02: ASSET_URL_RELIST_MS. Optional: the default (five minutes) applies. */
+  readonly assetUrlRelistMs?: number;
   /** v3 F5b.1: AUTOMATION_BUDGET_MAX_WAIT_SECONDS. Optional: the default (600) applies. */
   readonly automationBudgetMaxWaitSeconds?: number;
   /** v3 F5b.1: AUTOMATION_RUN_MAX_MINUTES. Optional: the default (120) applies. */
@@ -227,6 +244,8 @@ export const DEFAULT_ART_CACHE_SETTINGS: ArtCacheSettings = { dir: null, maxByte
 export interface SnapshotStoreSettings {
   /** SNAPSHOT_DIR, or null for `snapshots/` next to the database. */
   readonly dataDir: string | null;
+  /** R4 A6-01: BACKUP_DIR, or null for `backups/` next to the database (the database copies the Snapshots page lists). */
+  readonly backupDir: string | null;
   /** SNAPSHOT_MIN_FREE_GB in bytes (GiB). */
   readonly minFreeBytes: number;
   /** SNAPSHOT_KEEP_FULL_DAYS: every full snapshot is kept this many days. */
@@ -247,6 +266,7 @@ export const GIB = 1024 ** 3;
 
 export const DEFAULT_SNAPSHOT_SETTINGS: SnapshotStoreSettings = {
   dataDir: null,
+  backupDir: null,
   minFreeBytes: 10 * GIB,
   keepFullDays: 30,
   keepWeekly: 8,
@@ -313,6 +333,9 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   indexClassifyBulkMax: DEFAULT_INDEX_CLASSIFY_BULK_MAX,
   nationSubindexBulkMax: DEFAULT_NATION_SUBINDEX_BULK_MAX,
   chronologyCheckDelayMs: DEFAULT_CHRONOLOGY_CHECK_DELAY_MS,
+  deleteCopyMaxPages: 1000,
+  lifecycleSetMaxPages: 100,
+  assetUrlRelistMs: 5 * 60_000,
   automationBudgetMaxWaitSeconds: DEFAULT_AUTOMATION_BUDGET_MAX_WAIT_SECONDS,
   automationRunMaxMinutes: DEFAULT_AUTOMATION_RUN_MAX_MINUTES,
   automationCapPerCode: 25,
@@ -365,6 +388,7 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     },
     snapshots: {
       dataDir: e.SNAPSHOT_DIR ?? null,
+      backupDir: e.BACKUP_DIR ?? null,
       minFreeBytes: Math.round(e.SNAPSHOT_MIN_FREE_GB * GIB),
       keepFullDays: e.SNAPSHOT_KEEP_FULL_DAYS,
       keepWeekly: e.SNAPSHOT_KEEP_WEEKLY,
@@ -377,6 +401,9 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     indexClassifyBulkMax: e.INDEX_CLASSIFY_BULK_MAX,
     nationSubindexBulkMax: e.NATION_SUBINDEX_BULK_MAX,
     chronologyCheckDelayMs: e.CHRONOLOGY_CHECK_DELAY_MS,
+    deleteCopyMaxPages: e.DELETE_COPY_MAX_PAGES,
+    lifecycleSetMaxPages: e.LIFECYCLE_SET_MAX_PAGES,
+    assetUrlRelistMs: e.ASSET_URL_RELIST_MS,
     automationBudgetMaxWaitSeconds: e.AUTOMATION_BUDGET_MAX_WAIT_SECONDS,
     automationRunMaxMinutes: e.AUTOMATION_RUN_MAX_MINUTES,
     automationCapPerCode: e.AUTOMATION_CAP_PER_CODE,

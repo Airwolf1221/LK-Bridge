@@ -20,6 +20,7 @@
  * the link collections.
  */
 import type { LmrMode } from '../jobs/lmr-hook.js';
+import { compareCodeUnits } from '../tree/rank.js';
 import { ICON_FIELDS, withWriteIcon } from '../lk/icons.js';
 import {
   comparableFeature,
@@ -34,6 +35,7 @@ import { stableJson } from '../jobs/sidebar-state.js';
 import type { LifecycleMarker, OpParams, StepSpec } from '../jobs/types.js';
 import { requireOperation } from '../lk/registry.js';
 import { defs } from '../lk/registry.defs.generated.js';
+import { blocksForWrite, droppedWords } from '../lk/spec-fields.js';
 import { expandFacts } from '../facts/expand.js';
 import { planFacts, FactsPlanError, type FactRequest, type LinkRequest } from '../facts/plan.js';
 import type { PlanFigures } from './plan-estimate.js';
@@ -280,7 +282,12 @@ function documentsAt(
 
 // ============================================================================================ page blocks
 
-/** Blocks as LegendKeeper's write schema takes them: read-only versions off, unsupported blocks by id. */
+/**
+ * Blocks as LegendKeeper's write schema takes them: read-only versions off, unsupported blocks by id. R4 A7-02: in the
+ * write shape (`blocksForWrite`): a field LegendKeeper returns that the vendored spec does not define (API drift) is
+ * left out and listed (`lost`), and a run whose only unknown part is such a mark keeps its text; only a run with no
+ * text, mention or break (an inline icon) is left out of its block.
+ */
 export function writeFormBlocks(
   blocks: readonly unknown[],
   liveIds: ReadonlySet<string> | null,
@@ -321,7 +328,14 @@ export function writeFormBlocks(
     }
     return out;
   };
-  return walk(blocks);
+  const shaped = blocksForWrite(walk(blocks));
+  if (shaped.dropped.length > 0)
+    lost.push({
+      what: `fields LegendKeeper returns that the vendored spec does not define (API drift): ${droppedWords(shaped.dropped)}`,
+      where,
+      why: 'its write format does not take them, so the blocks are restored without them (their text is kept)',
+    });
+  return shaped.blocks;
 }
 
 /** Placeholders for a block-by-block document's If-Match chain, bound to step numbers by `chainBlockwise`. */
@@ -569,7 +583,8 @@ async function planDocument(
       o.warnings.push(
         `${name} gets back ${urls.length} image(s) it does not show now; LegendKeeper refuses an image whose asset was deleted (the write then fails and nothing changes).`,
       );
-    const changedBlocks = !same(stripVersions(liveBlocks), targetBlocks);
+    // R4 A7-02: compared in the write shape (a field LegendKeeper added since the snapshot is no change to restore).
+    const changedBlocks = !same(blocksForWrite(liveBlocks).blocks, targetBlocks);
     if (changedBlocks && iconIds.size > 0) {
       const plan = planBlockwise(stripVersions(liveBlocks) as unknown[], targetBlocks, {
         unwritable: iconIds,
@@ -1629,7 +1644,10 @@ async function planDeleted(
   // Placement: after the live sibling that ranked just before it at the snapshot.
   const siblings = d.children(input.projectId, parentId);
   const rank = entry?.rank ?? null;
-  const prev = rank ? [...siblings].filter((s) => s.rank !== null && s.rank < rank).at(-1) : siblings.at(-1);
+  // The tree's children come in LegendKeeper's sibling order; ranks compare by code units (R4 B27: src/tree/rank.ts).
+  const prev = rank
+    ? [...siblings].filter((s) => s.rank !== null && compareCodeUnits(s.rank, rank) < 0).at(-1)
+    : siblings.at(-1);
   const placement = prev ? { after: prev.id } : siblings[0] ? { before: siblings[0].id } : {};
   const createFields = bodyFields('createResource');
   const body: Obj = {

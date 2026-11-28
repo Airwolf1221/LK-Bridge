@@ -148,7 +148,7 @@ export function markdownImageUrls(markdown: string): string[] {
 /**
  * v3 F7 (ADR 0070, G11): before a Markdown write is planned, the image URLs it names that the asset tree does not hold
  * are checked against the project's whole asset listing read LIVE (G9: the tree may be hours old, and an image uploaded
- * since is a real asset), at most once every five minutes per project (`AssetService.checkUrls`). Returns the URLs
+ * since is a real asset), at most once a window per project (ASSET_URL_RELIST_MS; `AssetService.checkUrls`). Returns the URLs
  * confirmed, for the converter's check, and a note for a refusal saying when the listing was read and when it can be
  * read again. Without the live service, or before the tree is built, nothing.
  */
@@ -174,9 +174,12 @@ export async function prepareImageUrls(
   if (c.refreshedAt === null) return { known: c.known };
   const at = new Date(c.refreshedAt).toISOString();
   const again = new Date(c.retryAfter ?? c.refreshedAt).toISOString();
+  // R4 (A5-03): a listing that failed (the rate budget refused it) was not read: the next call reads it again.
   const note = c.refreshed
-    ? `The project's asset listing was read live just now (${at})${c.error ? `, but a read failed (${c.error})` : ''}.`
-    : `The project's asset listing was read live at ${at}; it is read again at most once every five minutes: retry after ${again} if the image was uploaded since.`;
+    ? c.error
+      ? `The project's asset listing could not be read live now (${c.error}); the next call reads it again.`
+      : `The project's asset listing was read live just now (${at}).`
+    : `The project's asset listing was read live at ${at}; it is read again at most once every ${Math.max(1, Math.round(((c.retryAfter ?? c.refreshedAt) - c.refreshedAt) / 60_000))} minutes (ASSET_URL_RELIST_MS): retry after ${again} if the image was uploaded since.`;
   return { known: c.known, note };
 }
 

@@ -388,4 +388,89 @@ describe('the Packs page', () => {
     // Nothing is missing any more: the picker goes.
     expect(screen.queryByRole('table', { name: 'Pinned headings not found' })).toBeNull();
   });
+
+  it('R4 B10: a page heading one character from a missing pin: did you mean, chosen in the picker to start with', async () => {
+    const user = userEvent.setup();
+    const outline = [
+      { heading: 'Controlled Native Tagging Standard', level: 1 },
+      { heading: 'Exact Tag Grammar', level: 2 },
+      { heading: 'Closed Primary Category', level: 2 },
+    ];
+    const missingGov = {
+      state: 'rules_changed',
+      message: 'The Arkona pack’s rules changed since the owner approved version 1 (now version 2).',
+      version: 2,
+      approvedVersion: 1,
+      sources: [
+        {
+          key: 'tagging-standard',
+          name: 'Controlled Native Tagging Standard',
+          project: 'arkona',
+          resourceId: 'cn8v87hh',
+          documentId: 'bfrv43jr',
+          approved: 'v18',
+          current: 'v19',
+          digest: 'x',
+          state: 'changed',
+          sections: [
+            { heading: 'Exact Tag Grammar', found: 'Exact Tag Grammar', state: 'same' },
+            {
+              heading: 'Closed Primary Categories',
+              found: null,
+              state: 'missing',
+              didYouMean: 'Closed Primary Category',
+            },
+          ],
+          outline,
+        },
+      ],
+    };
+    installApi({
+      ...baseRoutes(),
+      'GET /packs': {
+        packs: [
+          pack({
+            governance: ARKONA_PACK.governance.map((g) =>
+              g.key === 'tagging-standard'
+                ? { ...g, sections: ['Exact Tag Grammar', 'Closed Primary Categories'] }
+                : g,
+            ),
+          }),
+        ],
+      },
+      'POST /packs/arkona/approve': {
+        status: 409,
+        body: {
+          error: {
+            code: 'GOVERNANCE_SECTION_MISSING',
+            message:
+              'The pack cannot be approved: Controlled Native Tagging Standard has no section “Closed Primary Categories” (did you mean “Closed Primary Category”? The pin expects “Closed Primary Categories”).',
+            missing: [
+              {
+                source: 'Controlled Native Tagging Standard',
+                key: 'tagging-standard',
+                heading: 'Closed Primary Categories',
+                didYouMean: 'Closed Primary Category',
+              },
+            ],
+            outline: { 'tagging-standard': outline },
+            governance: missingGov,
+          },
+        },
+      },
+    });
+    renderApp('/ui/packs');
+    await user.click(await screen.findByRole('button', { name: 'Approve this pack version' }));
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Approve this version' }),
+    );
+    const table = await screen.findByRole('table', { name: 'Pinned headings not found' });
+    const row = within(table).getByText('Closed Primary Categories').closest('tr')!;
+    expect(row).toHaveTextContent(
+      'Did you mean “Closed Primary Category”? It is one character or word from the pinned “Closed Primary Categories”.',
+    );
+    const picker = within(row).getByLabelText('The page’s heading for “Closed Primary Categories”');
+    expect((picker as HTMLSelectElement).value).toBe('Closed Primary Category');
+    expect(within(row).getByRole('button', { name: 'Re-map' })).toBeEnabled();
+  });
 });

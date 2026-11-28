@@ -15,16 +15,18 @@
  *   duplicated authority, the visual audit (step 5), the relationship audit (step 3, a warning), the universal audit
  *   (step 4), an interface summary for every moved section when the source survives, and the incoming Dependencies from
  *   F3c's change impact (D5: every one mapped when the source is to be retired).
- * - **Phase 1, one job** (always a canonical proposal, D7): the new owners made and the moved blocks written verbatim
- *   (ids kept where LegendKeeper allows), the existing owners extended, then a check that every destination holds what
- *   it receives BEFORE anything leaves the source, then the source's own edits (each item's blocks out, its interface
- *   summary in), the index lines, the remapped Dependencies, Last Major Revision by ADR 0051's rule per page, and the
- *   verification (a direct re-read of the affected graph). Phase 2 (D2, the source archived) is a SEPARATE proposal the
- *   bridge makes once phase 1 has verified (src/packs/split/service.ts).
+ * - **Phase 1, one job** (D7 as amended by v3 F12: direct at scope `write`, a canonical proposal at scope `propose`):
+ *   the new owners made and the moved blocks written verbatim (ids kept where LegendKeeper allows), the existing owners
+ *   extended, then a check that every destination holds what it receives BEFORE anything leaves the source, then the
+ *   source's own edits (each item's blocks out, its interface summary in), the index lines, the remapped Dependencies,
+ *   Last Major Revision by ADR 0051's rule per page, and the verification (a direct re-read of the affected graph).
+ *   Phase 2 (D2, the source archived) is a SEPARATE job the bridge starts once phase 1 has verified, with no second
+ *   approval (v3 F12; src/packs/split/service.ts).
  * - **Items (F3d)**: each destination is an item; its steps include its own source edit, so a destination left out
  *   leaves its sections in the source (D6) and coverage always holds. A universal assignment whose application text
  *   stays in the source is an item of its own; index lines and remapped Dependencies hang off their destinations.
  */
+import { writeReads } from '../../jobs/rows-carry.js';
 import { randomBytes } from 'node:crypto';
 import { impactOf } from '../../appraisal/impact.js';
 import { expandFacts } from '../../facts/expand.js';
@@ -37,6 +39,7 @@ import {
   VERIFY_STEP,
   type ExpectCheck,
   type VerifyTarget,
+  verifyReads,
 } from '../../jobs/internal-steps.js';
 import { textChangeEntry, validateItems, withStepDependencies, type PlanItem } from '../../jobs/items.js';
 import type { LmrMode } from '../../jobs/lmr-hook.js';
@@ -49,7 +52,14 @@ import { pageConverterContext } from '../../pages/index.js';
 import { cleanPrefixes } from '../../registry/names.js';
 import { blockIds, unwritableBlocks } from '../../snapshots/canonical.js';
 import type { TreeNode } from '../../tree/index.js';
-import { buildPackJob, coreTextStep, PACK_CHECKS, shiftStep, type PackJob } from '../engine/job.js';
+import {
+  buildPackJob,
+  coreImagesCheckStep,
+  coreTextStep,
+  PACK_CHECKS,
+  shiftStep,
+  type PackJob,
+} from '../engine/job.js';
 import { coreNeed, coreTextChanges, coreTextWords, ownersInIndex } from '../engine/core.js';
 import { itemizePackage } from '../engine/items.js';
 import { planOwner } from '../engine/owner.js';
@@ -932,10 +942,12 @@ export async function planSplit(
     );
   // CR-2026-11-R3 (R3-51): a block holding an inline icon (a run LegendKeeper's write format has no form for) cannot be
   // written back, and the split writes the source back whole (each source edit) and the moved blocks to their
-  // destinations: refused before any page is made or anything copied, wherever the block goes.
-  const iconBlocks = unwritableBlocks(o.order.map((id) => o.byId.get(id)!)).filter(
-    (f) => f.what === 'inline-icon',
-  );
+  // destinations: refused before any page is made or anything copied, wherever the block goes. R4 A7-02: `whole`, so a
+  // run with any field the write format lacks counts too (written back whole it would be refused part-way, or lose it).
+  const iconBlocks = unwritableBlocks(
+    o.order.map((id) => o.byId.get(id)!),
+    { whole: true },
+  ).filter((f) => f.what === 'inline-icon');
   if (iconBlocks.length > 0) {
     const tops = [
       ...new Set(
@@ -1547,6 +1559,9 @@ export async function planSplit(
     if (e instanceof PlanReadError) return { ok: false, result: e.result };
     throw e;
   }
+  // R4 (A5-02): a live read the rate budget answered is the split's answer, as it is (its retry time included).
+  const delayed = packPlans.find((pp) => pp.plan.delayed)?.plan.delayed;
+  if (delayed) return { ok: false, result: delayed };
   for (const pp of packPlans) {
     for (const x of pp.plan.refusals) refusals.push({ ...x, code: x.code, message: x.message });
     for (const x of pp.plan.warnings) warnings.push({ ...x });
@@ -2284,6 +2299,12 @@ export async function planSplit(
       ...coreText.filter((x) => x.role === 'core'),
     ]) {
       const item = itemIds.get(`existing:${node.id}`) ?? `existing:${node.id}`;
+      // R4 (A1-07): an existing Art page's images read just before the Core's write (kept on the Core when gone).
+      const check = coreImagesCheckStep(c);
+      if (check) {
+        body.push({ ...check, items: [item] });
+        labels.push(`check the images ${c.artPage?.rawName ?? 'the Art page'} holds now`);
+      }
       const at = stepNo();
       body.push({
         ...coreTextStep(c, journal({ id: c.page.id, name: c.page.rawName }, coreTextWords(c))),
@@ -2488,12 +2509,12 @@ export async function planSplit(
   };
   const cost = splitCost(steps);
   const newNames = receivers.filter((r) => r.isNew).map((r) => r.page!.name);
-  const summary = `${SPLIT_TOOL}: ${node.rawName} → ${receivers.length} owner${receivers.length === 1 ? '' : 's'} (${newNames.length} new)${[...dests.values()].some((r) => r.d.kind === 'universal') ? ', universal material replaced by its application' : ''}; ${retire ? 'the source is to be retired (phase 2: a separate archive proposal once phase 1 verifies)' : 'the source survives with interface summaries'}`;
+  const summary = `${SPLIT_TOOL}: ${node.rawName} → ${receivers.length} owner${receivers.length === 1 ? '' : 's'} (${newNames.length} new)${[...dests.values()].some((r) => r.d.kind === 'universal') ? ', universal material replaced by its application' : ''}; ${retire ? 'the source is to be retired (phase 2: archived once phase 1 verifies, with no second approval)' : 'the source survives with interface summaries'}`;
   notes.push(
     'Each destination is its own item: leave one out and its sections stay in the source (D6). Index lines and remapped Dependencies hang off their destinations.',
     `The moved blocks are written verbatim with their ids (LegendKeeper keeps a requested id; one a destination already uses is replaced by a derived id, said in the job). Content LegendKeeper cannot create (unsupported blocks) can only stay.`,
     retire
-      ? 'Phase 2: once phase 1 verifies, the bridge proposes archiving the source (archive_page): a separate canonical proposal for the owner. The split never deletes the source.'
+      ? 'Phase 2: once phase 1 verifies, the source is archived (archive_page’s own plan) with no second approval: directly at scope write (on the owner’s Review page, with Revert), as the owner’s confirmed action once the owner approves the split at scope propose. The split never deletes the source.'
       : 'The source survives: no phase 2.',
   );
   if (unmapped.length > 0)
@@ -2684,13 +2705,17 @@ function knownCharacters(
  * What the job costs with every item approved, from the engine's own rules (src/jobs/op-meta.ts) and what each of the
  * split's checks reads: the first check 2 (the source and its document) plus the pack's governance reads; the
  * destinations check and the verification 2 per destination document and 1 per new page or remapped page; one read
- * before each write the engine reads for (a guarded or versioned write without If-Match), at most two for each Last
- * Major Revision that is set. The tests pin the measured figures.
+ * before each write the engine reads for (R4 B14: by the step executor's own rule, `writeReads`: a guarded or versioned
+ * write without If-Match, and a pre-image no earlier read of the job carries), at most two for each Last Major Revision
+ * that is set. The tests pin the measured figures.
  */
 export function splitCost(steps: readonly StepSpec[]): { writes: number; reads: number } {
   let writes = 0;
   let reads = 0;
-  for (const s of steps) {
+  // R4 B14: a write's own reads, by the step executor's rule (the pre-image a row write keeps for Revert included, and
+  // carried from the job's last read of the same rows: src/jobs/rows-carry.ts).
+  const before = writeReads(steps.map((s) => ({ op: s.op, params: s.params, options: s })));
+  for (const [i, s] of steps.entries()) {
     const b = (s.params?.body ?? {}) as Obj;
     if (s.op === EXPECT_STEP) {
       for (const c of (b.checks as Obj[] | undefined) ?? []) {
@@ -2714,7 +2739,8 @@ export function splitCost(steps: readonly StepSpec[]): { writes: number; reads: 
       continue;
     }
     if (s.op === VERIFY_STEP) {
-      reads += ((b.targets as unknown[] | undefined) ?? []).length;
+      // R4 B14: as the verify step reads: a page once however many targets it has, a listing once per parent.
+      reads += verifyReads((b.targets as unknown[] | undefined) ?? []);
       continue;
     }
     if (s.op === LMR_STEP) {
@@ -2723,9 +2749,7 @@ export function splitCost(steps: readonly StepSpec[]): { writes: number; reads: 
     }
     if (s.op.startsWith('bridge.')) continue;
     writes++;
-    if (s.op === 'replaceDocumentBlocks' || s.op === 'updateProperty' || s.op === 'updatePropertyRow')
-      reads++;
-    else if (s.op === 'createPropertyRow' || s.op === 'updateResource') reads++;
+    reads += before[i] ?? 0;
   }
   return { writes, reads };
 }

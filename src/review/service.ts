@@ -18,6 +18,7 @@ import { DEFAULT_STAGING_FOLDER, type ImageService } from '../images/service.js'
 import { isBridgeStep, londonDate, LMR_STEP } from '../jobs/internal-steps.js';
 import { proposalSummary } from '../policy/proposals.js';
 import { isStagingName, REVERT_TOOL } from './revert-plan.js';
+import { followUpsView, type RevertFollowUps } from './revert.js';
 import type { PolicyStore } from '../policy/store.js';
 import { changeView, type ChangeView } from './changes.js';
 import { ReviewStore, type DirectWriteRow, type ReviewFilter } from './store.js';
@@ -62,6 +63,11 @@ export interface RevertSummary {
   readonly partial: boolean;
   readonly createdAt: number;
   readonly finishedAt: number | null;
+  /**
+   * R4 A1-21: what the revert's follow-ups (a page made again, a document restored, an asset uploaded again) came to:
+   * running, incomplete (with what is not back; they can be run again) or done. Absent: the revert had none.
+   */
+  readonly followUps?: RevertFollowUps;
 }
 
 export interface ReviewItem {
@@ -333,7 +339,7 @@ export class ReviewService {
   private latestRevert(projectId: string, jobId: string): RevertSummary | null {
     const r = this.d.db
       .prepare(
-        `SELECT id, revert_job_id, state, partial, created_at, finished_at FROM job_reverts
+        `SELECT id, revert_job_id, state, partial, created_at, finished_at, targets FROM job_reverts
          WHERE project_id = ? AND job_id = ? ORDER BY id DESC LIMIT 1`,
       )
       .get(projectId, jobId) as
@@ -344,18 +350,27 @@ export class ReviewService {
           partial: number;
           created_at: number;
           finished_at: number | null;
+          targets: string | null;
         }
       | undefined;
-    return r
-      ? {
-          id: r.id,
-          revertJobId: r.revert_job_id,
-          state: r.state,
-          partial: r.partial === 1,
-          createdAt: r.created_at,
-          finishedAt: r.finished_at,
-        }
-      : null;
+    if (!r) return null;
+    // R4 A1-21: the follow-ups' outcome, once the revert job has succeeded (before, they have not started).
+    let followUps: RevertFollowUps | null = null;
+    if (r.state === 'succeeded' && r.targets)
+      try {
+        followUps = followUpsView(JSON.parse(r.targets) as unknown);
+      } catch {
+        followUps = null;
+      }
+    return {
+      id: r.id,
+      revertJobId: r.revert_job_id,
+      state: r.state,
+      partial: r.partial === 1,
+      createdAt: r.created_at,
+      finishedAt: r.finished_at,
+      ...(followUps ? { followUps } : {}),
+    };
   }
 
   /** The pages a job's journal names (cheap: no target extraction), first seen first. */
@@ -478,7 +493,7 @@ export class ReviewService {
     }
     const pageChanges = [...groups.entries()]
       .sort(([a], [b]) => (a === '' ? 1 : 0) - (b === '' ? 1 : 0))
-      .map(([, g]) => g);
+      .map(([, g]) => ({ ...g, changes: foldIntoCreation(g.changes, targets) }));
     const job = this.d.engine.queries.getJob(projectId, jobId)!;
     const revertable = !TERMINAL_JOB_STATUSES.has(job.status)
       ? { ok: false, reason: 'the job is still running' }
@@ -534,4 +549,48 @@ export class ReviewService {
   markReverted(projectId: string, jobId: string): void {
     this.store.markReviewed(projectId, [jobId], 'owner', 'revert');
   }
+}
+
+/** The words a covered write is shown in, folded into its page's creation (R4 B21). */
+const COVERED_WORDS: Readonly<Record<string, string>> = {
+  updatePropertyRow: 'sidebar rows',
+  createPropertyRow: 'sidebar rows',
+  deletePropertyRow: 'sidebar rows',
+  updateProperty: 'sidebar properties',
+  createProperty: 'sidebar properties',
+  replaceDocumentBlocks: 'page text',
+  updateBlock: 'page text',
+  insertBlock: 'page text',
+  replaceBlock: 'page text',
+  updateResource: 'name and tags',
+  moveResource: 'its place',
+};
+
+/**
+ * R4 B21 (ADR 0081 D2, "a created page's sidebar rows collapse into one line"): on a page the job made, every other write
+ * of the job to it (each sidebar row, its text, its name and tags) was a line of its own ("part of a page the job made
+ * (updatePropertyRow)", seventeen of them for a compact character). They are folded into the page's own line, which says
+ * how many and what, and lists the rows it set.
+ */
+export function foldIntoCreation(changes: readonly ChangeView[], targets: readonly Target[]): ChangeView[] {
+  const covered = new Map<string, Target[]>();
+  for (const t of targets)
+    if (t.kind === 'none' && t.coveredBy?.startsWith('entity:resource:'))
+      covered.set(t.coveredBy, [...(covered.get(t.coveredBy) ?? []), t]);
+  if (covered.size === 0) return [...changes];
+  const folded = new Set<string>();
+  const out: ChangeView[] = [];
+  for (const c of changes) {
+    const mine = c.kind === 'entity' ? covered.get(c.key) : undefined;
+    if (!mine) {
+      out.push(c);
+      continue;
+    }
+    for (const t of mine) folded.add(t.key);
+    const ops = mine.map((t) => /\(([A-Za-z]+)\)$/.exec(t.what)?.[1] ?? '');
+    const what = [...new Set(ops.map((o) => COVERED_WORDS[o] ?? 'other writes'))];
+    out.push({ ...c, covers: { writes: mine.length, what } });
+  }
+  // The folded writes' own lines go; anything else stays.
+  return out.filter((c) => !folded.has(c.key));
 }

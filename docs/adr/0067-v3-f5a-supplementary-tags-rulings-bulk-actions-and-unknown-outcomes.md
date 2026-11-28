@@ -100,7 +100,9 @@ in the same batch item; "already in order" is compliant. The fixture: …, Khaya
    run shown that is not in an open batch, in the usual bounded batches (the pack's batch size, each page an item, each
    batch ONE proposal); more than 10 pages in all is the owner's own bulk change (ADR 0062: the step-up). Then "Approve all
    these batches" (`POST /tagging/approve-batches`, the step-up: a bulk approval) approves them together, each whole,
-   one at a time; only retag batch proposals of the project are taken.
+   one at a time; only retag batch proposals of the project are taken. (Removed 28 November 2026, R4 A2-09: since F12
+   "Apply all corrections" runs each batch as one job at once, the owner's confirmed action, so no batch proposal is
+   left to approve; the button and its route are gone.)
 3. Every control is a native button, select, checkbox or labelled input (keyboard and screen reader), as the rest of the
    dashboard.
 

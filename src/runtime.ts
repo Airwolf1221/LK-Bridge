@@ -136,7 +136,7 @@ import { assetLibraryOf } from './assets/library.js';
 import { snapshotPageState } from './snapshots/restore.js';
 import { createLifecycle, type Lifecycle } from './lifecycle/index.js';
 import { createChronology, type Chronology } from './chronology/index.js';
-import { createAfterEdit } from './chronology/after-edit.js';
+import { createAfterEdit, pendingChecksIn } from './chronology/after-edit.js';
 import type { ChangeTaken } from './snapshots/service.js';
 import { mapCheckers } from './maps/index.js';
 import { OffsiteService } from './offsite/service.js';
@@ -670,6 +670,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     engine,
     snapshots: () => snapshots,
     node: treeNode,
+    // R4 A6-02: LIFECYCLE_SET_MAX_PAGES, the most pages under a restored page the guards judge (read on each restore).
+    limit: () => toolsSettings.lifecycleSetMaxPages,
     subtree: (projectId, id) => {
       try {
         return tree.queries.subtree(projectId, id, { limit: 1_000 }).data.entries.map((e) => e.node);
@@ -808,6 +810,9 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     log: { warn: (obj, msg) => log.warn(obj, msg) },
   });
   const detachChronology = chronology.attach();
+  // R4 A5-05: a check a stop left `running` is closed now (ADR 0023: this process alone serves the database), so the
+  // dashboard's "Check now" is not refused as already running (409 CHECK_RUNNING) after a restart.
+  chronology.store.closeStaleChecks();
   // v2 D2 (ADR 0040): the map-feature checks inside the lock (the compare-and-swap for writes LegendKeeper does not
   // version, and the verify after them). Pure functions; nothing to configure.
   const detachMaps = Object.entries(mapCheckers()).map(([name, fn]) => engine.registerMapChecker(name, fn));
@@ -825,6 +830,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     engine,
     projects,
     clock: o.clock ?? systemClock,
+    // R4 A6-02: ASSET_URL_RELIST_MS, how long a successful image URL listing stands (read on each check).
+    urlRelistMs: () => toolsSettings.assetUrlRelistMs,
     log: { info: (obj, msg) => log.info(obj, msg), warn: (obj, msg) => log.warn(obj, msg) },
     tree: tree.queries,
     // The type registry (A3) says where characters live: their asset root folder and their Characters index page.
@@ -910,7 +917,13 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   });
   // v3 F12 (ADR 0081, D3): a restorable copy before every agent's (and Revert's) page or document delete.
   const detachDeleteCopier = engine.setDeleteCopier(
-    createDeleteCopier({ db: o.db, snapshots: () => snapshots, now: () => (o.clock ?? systemClock).now() }),
+    createDeleteCopier({
+      db: o.db,
+      snapshots: () => snapshots,
+      now: () => (o.clock ?? systemClock).now(),
+      // R4 A6-02: the owner's limit, read on each delete.
+      maxPages: () => toolsSettings.deleteCopyMaxPages,
+    }),
   );
   void snapshots.start();
   // v2 E2 (ADR 0044): the audits, over the snapshots, the registry, the lifecycle records and the chronology check. Its
@@ -954,6 +967,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     bulkMax: () => toolsSettings.indexClassifyBulkMax,
     // v3 F6c (ADR 0080): the owner's Nation Subindexes mappings feed the nation subindex rule (the two reports agree).
     nationSubindex: (projectId) => nationRef.current?.classifierInput(projectId) ?? null,
+    // R4 B15: once the Nation type is seeded, a nation is found by its entry (the two reports agree after a move too).
+    nations: (projectId) => nationRef.current?.classifierNations(projectId) ?? null,
   });
   // v3 F6c (ADR 0080): territories, nations and their subindexes: the five structural types' seeding, the role
   // bindings placement reads, the Nation Subindexes report and decisions, and the three checks' input.
@@ -1023,8 +1038,10 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     unknownWrites: (projectId) => outcomes.unresolved(projectId),
     // v3 F6a (ADR 0076): the Reference Type vocabulary in force and the owner's decisions.
     referenceTypes: (projectId) => referenceTypes.auditInput(projectId),
-    // v3 F6b (ADR 0079): the approved index taxonomy and rows (index_prefix, index_tags, T11's ordering).
+    // v3 F6b (ADR 0079): the approved index taxonomy and rows (index_prefix, index_tags, T11's ordering), and (R4 A1-14)
+    // the owner's decision on a page as it stands now, for those two fixes' stale check.
     indexTaxonomy: (projectId) => indexClassify.auditInput(projectId),
+    indexClassification: (projectId, pageId) => indexClassify.decisionNow(projectId, pageId),
     // v3 F6c (ADR 0080): territories, nations and their subindexes (the three checks), and the rename fix's stale check.
     nationTaxonomy: (projectId) => nationTaxonomy.auditInput(projectId),
     nationSubindexDecision: (projectId, pageId) => nationTaxonomy.decisionNow(projectId, pageId),
@@ -1274,6 +1291,11 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     review,
     policy: policy.store,
     now: () => (o.clock ?? systemClock).now(),
+    // R4 B16: the bridge's own lifecycle record, reset with the page.
+    lifecycle: {
+      markReverted: (projectId, jobId, revertJobId) =>
+        lifecycle.store.markReverted(projectId, jobId, revertJobId),
+    },
     // v3 F12 (ADR 0081, D3): a deletion LegendKeeper can no longer undo itself, brought back from its copy.
     recreatePages: (projectId, snapshotId, rootId) =>
       recreatePagesFromCopy(
@@ -1295,6 +1317,14 @@ export function createRuntime(o: RuntimeOptions): Runtime {
         {
           engine,
           latestSnapshot: (pid) => snapshots.index.snapshots(pid, { limit: 1 })[0]?.id ?? null,
+          // R4 A1-21: an upload again run a second time finds the first (an image restore's record).
+          lastImageRestore: (pid, assetId) =>
+            (o.db
+              .prepare(
+                `SELECT state, job_id AS jobId FROM snapshot_restores WHERE project_id = ? AND scope = 'image'
+                   AND document_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+              )
+              .get(pid, assetId) as { state: string; jobId: string | null } | undefined) ?? null,
           restoreImage: (input, origin) =>
             restoreImage(
               imageRestoreDeps({ svc: snapshots, engine, images, assets, tree, projectId: input.projectId }),
@@ -1555,15 +1585,20 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   automationRef.current = automation;
   // v3 F10 (ADR 0078, C3): a change snapshot that touched a chronology document schedules the project's check
   // CHRONOLOGY_CHECK_DELAY_MS after the last such change (debounced, one at a time, awaited on stop), and the
-  // automation's chronology codes then act on its findings.
-  afterEditRef.current = createAfterEdit({
+  // automation's chronology codes then act on its findings. R4 A1-02: a check still owed when the bridge stopped is
+  // kept (`runtime_settings`) and scheduled again now, at its due time.
+  const afterEdit = createAfterEdit({
     chronology,
     automation,
     background,
     delayMs: () => toolsSettings.chronologyCheckDelayMs ?? DEFAULT_CHRONOLOGY_CHECK_DELAY_MS,
     workstreamOfJob: (projectId, jobId) => engine.queries.getJob(projectId, jobId)?.origin.workstream ?? null,
+    pending: pendingChecksIn(o.db),
+    now: () => (o.clock ?? systemClock).now(),
     log: { info: (obj, msg) => log.info(obj, msg) },
   });
+  afterEditRef.current = afterEdit;
+  afterEdit.resume();
 
   // Chunk 6: the maintenance scheduler (budget sampler, journal prune, proposal expiry, SQLite optimise). Its state is
   // in SQLite; at most one overdue run per job happens now, before any timer fires.
@@ -1587,6 +1622,21 @@ export function createRuntime(o: RuntimeOptions): Runtime {
       running: (projectId) => audits.isRunning(projectId),
     },
     blockIds,
+    // R4 B5: the daily template list refresh, at P3 (the registry's own refresh, saved and audited as the system's).
+    templates: {
+      refresh: async (projectId) => {
+        const t = registry.forProject(projectId);
+        const before = new Map(t.store.templates().templates.map((x) => [x.id, x.name]));
+        const s = await t.commands.refreshTemplatesNow({ priority: 'P3', reason: 'the daily refresh' });
+        const after = new Set(s.templates.map((x) => x.id));
+        return {
+          templates: s.templates.length,
+          added: s.error ? [] : s.templates.filter((x) => !before.has(x.id)).map((x) => x.name),
+          gone: s.error ? [] : [...before].filter(([id]) => !after.has(id)).map(([, name]) => name),
+          error: s.error,
+        };
+      },
+    },
     automation: {
       run: async (projectId, trigger) => {
         const r = await automation.run(projectId, trigger);
@@ -1895,9 +1945,11 @@ export function createRuntime(o: RuntimeOptions): Runtime {
         await within(audits.settled(), o.backgroundMs ?? 10_000);
         lifecycle.stop();
         chronology.stop();
-        snapshots.stop();
-        images.stop();
+        // R4 A5-04: the snapshot store's start (its reindex) and the image service's work (the archive worker's pass,
+        // the sweeps) are waited for with the rest, inside this bound: each writes the database.
+        const stores = [snapshots.stop(), images.stop()];
         await Promise.allSettled([
+          ...stores,
           automation.stop(o.backgroundMs ?? 10_000),
           maintenance.stop(o.backgroundMs ?? 10_000),
         ]);
@@ -1928,10 +1980,13 @@ export function createRuntime(o: RuntimeOptions): Runtime {
       await assets.stopPasses();
       lifecycle.stop(); // a link sweep in flight stops, to be continued by the next run
       chronology.stop(); // a chronology check in flight stops (the next run starts again)
-      snapshots.stop(); // a full snapshot in flight stops after its current read (it continues at the next start)
+      // A full snapshot in flight stops after its current read (it continues at the next start).
+      const snapshotsStopped = snapshots.stop();
       await automation.stop(); // v3 F5b: a run stops at its next step boundary
       await maintenance.stop(); // stops cleanly, before the engine and database wind down
-      images.stop();
+      // R4 A5-04: the snapshot store's start (its reindex) and the image service's work (the archive worker's pass, the
+      // sweeps, a CLI-requested migrate-staging): each writes the database, so each ends first (bounded).
+      await within(Promise.allSettled([snapshotsStopped, images.stop()]), 10_000);
       let timer: NodeJS.Timeout | undefined;
       await Promise.race([
         engine.controls.drain(),

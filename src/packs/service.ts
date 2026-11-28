@@ -11,7 +11,7 @@
 import { parseIndexTagSection, SUBJECT_KINDS, type SubjectKind } from './indextax/rules.js';
 import { createHash } from 'node:crypto';
 import type { Db } from '../db/open.js';
-import type { JobEngine } from '../jobs/index.js';
+import { BudgetExhaustedError, type JobEngine } from '../jobs/index.js';
 import { stableJson } from '../jobs/sidebar-state.js';
 import type { ProjectView } from '../projects/types.js';
 import type { Registry } from '../registry/index.js';
@@ -38,6 +38,7 @@ import {
   type Pack,
   type PackApproval,
   type PackAttachment,
+  type PinnedSection,
   type PackDrift,
   type PackRules,
   type PackSeed,
@@ -92,6 +93,8 @@ export interface SourceStatus {
   readonly sections?: readonly {
     readonly heading: string;
     readonly found: string | null;
+    /** R4 B10: a heading one character or word away from a missing pin. */
+    readonly didYouMean?: string;
     /**
      * CR-2026-11-R2 (R2-33): `ambiguous`: two or more headings of the page match the pin (no section is chosen). v3 F6a
      * (ADR 0076): `unpublished`: the Reference Type Vocabulary's section, not written yet while the vocabulary is a draft
@@ -283,9 +286,14 @@ export interface Packs {
   /** Reads every governance source's current version (one read each) and records any drift. */
   /**
    * v3 F6a.1: `signal` aborts it (a background check stopped with the bridge writes nothing); `priority` is the reads'
-   * class (default P1, the owner waiting; a check started in the background after a publication reads at P3).
+   * class (default P1, the owner waiting; a check started in the background after a publication reads at P3). R4 A1-10:
+   * `budget: 'throw'` (the automation's run, which paces its reads): a budget refusal of a source's read is thrown, not
+   * recorded as the source unreadable.
    */
-  governance(packId: string, o?: { signal?: AbortSignal; priority?: 'P1' | 'P3' }): Promise<GovernanceStatus>;
+  governance(
+    packId: string,
+    o?: { signal?: AbortSignal; priority?: 'P1' | 'P3'; budget?: 'throw' },
+  ): Promise<GovernanceStatus>;
   /**
    * v3 F5b (ADR 0068): carries the owner's approval of one governance source over a write the bridge itself made to it
    * (a bridge-managed paragraph of Repository Automation, written as the owner's action). Only the document written is
@@ -358,6 +366,16 @@ export interface Packs {
       },
     ): Pack;
   };
+}
+
+/**
+ * R4 B10: whether a pinned section as read now is the one the approval recorded: the same blocks, or the same words
+ * (escapes, quotes, stray spaces and heading levels aside: src/packs/sections.ts) when the approval recorded them (an
+ * approval made before R4 compares the blocks alone). The source's own state is still its document's version.
+ */
+export function samePin(pin: PinnedSection, s: FoundSection): boolean {
+  if (s.digest === null) return false;
+  return pin.digest === s.digest || (pin.textDigest !== undefined && pin.textDigest === s.textDigest);
 }
 
 /** The digest of a document's blocks (stable JSON, SHA-256). */
@@ -584,6 +602,7 @@ export function createPacks(d: PacksDeps): Packs {
     src: GovernanceSource,
     signal?: AbortSignal,
     priority: 'P1' | 'P3' = 'P1',
+    budget?: 'throw',
   ): Promise<{
     version: string | null;
     digest: string | null;
@@ -641,6 +660,8 @@ export function createPacks(d: PacksDeps): Packs {
         blocks: r.blocks,
       };
     } catch (e) {
+      // R4 A1-10: a budget refusal is the caller's to pace (the automation's run), when it asks.
+      if (budget === 'throw' && e instanceof BudgetExhaustedError) throw e;
       return { version: null, digest: null, reason: e instanceof Error ? e.message : String(e), ...none };
     }
   };
@@ -650,7 +671,7 @@ export function createPacks(d: PacksDeps): Packs {
 
   const governance = async (
     packId: string,
-    o: { signal?: AbortSignal; priority?: 'P1' | 'P3' } = {},
+    o: { signal?: AbortSignal; priority?: 'P1' | 'P3'; budget?: 'throw' } = {},
   ): Promise<GovernanceStatus> => {
     let pack = store.get(packId);
     if (!pack) throw new PackError('PACK_NOT_FOUND', `No pack ${packId}.`);
@@ -658,7 +679,7 @@ export function createPacks(d: PacksDeps): Packs {
     const sources: SourceStatus[] = [];
     const blocksBySource = new Map<string, unknown>();
     for (const src of pack.governance) {
-      const read = await readSource(src, o.signal, o.priority ?? 'P1');
+      const read = await readSource(src, o.signal, o.priority ?? 'P1', o.budget);
       if (read.version !== null) blocksBySource.set(src.key, read.blocks);
       lastSections.set(src.key, { sections: read.sections, headings: read.headings });
       const approvedSource = approved?.sources.find((x) => x.key === src.key);
@@ -680,10 +701,11 @@ export function createPacks(d: PacksDeps): Packs {
         (src.sections ?? []).length === 0 || read.version === null
           ? undefined
           : read.sections.map((s) => {
-              const had = approvedSource?.sections?.find((x) => x.heading === s.heading)?.digest ?? null;
+              const pin = approvedSource?.sections?.find((x) => x.heading === s.heading);
               return {
                 heading: s.heading,
                 found: s.found,
+                ...(s.didYouMean ? { didYouMean: s.didYouMean } : {}),
                 state:
                   s.matches > 1
                     ? ('ambiguous' as const)
@@ -691,9 +713,9 @@ export function createPacks(d: PacksDeps): Packs {
                       ? ('unpublished' as const)
                       : s.digest === null
                         ? ('missing' as const)
-                        : had === null
+                        : pin === undefined
                           ? ('unapproved' as const)
-                          : had === s.digest
+                          : samePin(pin, s)
                             ? ('same' as const)
                             : ('changed' as const),
               };
@@ -728,7 +750,13 @@ export function createPacks(d: PacksDeps): Packs {
       return `${s.name} (pinned section${moved.length === 1 ? '' : 's'} ${moved
         .map(
           (x) =>
-            `“${x.heading}”${x.state === 'missing' ? ' gone' : x.state === 'ambiguous' ? ' now appears more than once' : ''}`,
+            `“${x.heading}”${
+              x.state === 'missing'
+                ? ` gone${x.didYouMean ? ` (did you mean “${x.didYouMean}”? The pin expects “${x.heading}”)` : ''}`
+                : x.state === 'ambiguous'
+                  ? ' now appears more than once'
+                  : ''
+            }`,
         )
         .join(', ')})`;
     };
@@ -794,10 +822,14 @@ export function createPacks(d: PacksDeps): Packs {
     const indexTags = deriveIndexTaxonomy(pack, blocksBySource);
     if (indexTags?.state === 'differs' && indexTags.parsed) {
       const before = pack.rules.indexTaxonomy!;
+      // R4 A4-08: the section is the authority for all three parts, the narrative grammar too. Spreading `before` kept
+      // `narrativeGrammar: true` when the section went back to its older form (a story's tag, no Narratives line), so
+      // every later check found it different and offered yet another version: the pack could never be approved again.
+      const { narrativeGrammar: _was, ...rest } = before;
       const rules = packRulesSchema.parse({
         ...pack.rules,
         indexTaxonomy: {
-          ...before,
+          ...rest,
           status: 'published',
           navTag: indexTags.parsed.navTag,
           subjectTags: indexTags.parsed.subjectTags,
@@ -1026,7 +1058,11 @@ export function createPacks(d: PacksDeps): Packs {
             ? {
                 sections: now
                   .filter((x) => x.digest !== null)
-                  .map((x) => ({ heading: x.heading, digest: x.digest! })),
+                  .map((x) => ({
+                    heading: x.heading,
+                    digest: x.digest!,
+                    ...(x.textDigest ? { textDigest: x.textDigest } : {}),
+                  })),
               }
             : {}),
         });
@@ -1137,12 +1173,24 @@ export function createPacks(d: PacksDeps): Packs {
         const missing = status.sources.flatMap((s) =>
           (s.sections ?? [])
             .filter((x) => x.state === 'missing')
-            .map((x) => ({ source: s.name, key: s.key, heading: x.heading })),
+            .map((x) => ({
+              source: s.name,
+              key: s.key,
+              heading: x.heading,
+              ...(x.didYouMean ? { didYouMean: x.didYouMean } : {}),
+            })),
         );
         if (missing.length > 0) {
           throw new PackError(
             'GOVERNANCE_SECTION_MISSING',
-            `The pack cannot be approved: ${missing.map((m) => `${m.source} has no section “${m.heading}”`).join('; ')}. The pack's rules were derived from these sections; check the governance page, or pick the section's heading as the page has it now (Packs page: re-map the pinned heading).`,
+            `The pack cannot be approved: ${missing
+              .map(
+                (m) =>
+                  `${m.source} has no section “${m.heading}”${m.didYouMean ? ` (did you mean “${m.didYouMean}”? The pin expects “${m.heading}”)` : ''}`,
+              )
+              .join(
+                '; ',
+              )}. The pack's rules were derived from these sections; check the governance page, or pick the section's heading as the page has it now (Packs page: re-map the pinned heading).`,
             {
               missing,
               headings: Object.fromEntries(
@@ -1211,7 +1259,13 @@ export function createPacks(d: PacksDeps): Packs {
               key: s.key,
               version: s.current!,
               ...(pinned.length > 0
-                ? { sections: pinned.map((x) => ({ heading: x.heading, digest: x.digest })) }
+                ? {
+                    sections: pinned.map((x) => ({
+                      heading: x.heading,
+                      digest: x.digest,
+                      ...(x.textDigest ? { textDigest: x.textDigest } : {}),
+                    })),
+                  }
                 : {}),
             };
           }),

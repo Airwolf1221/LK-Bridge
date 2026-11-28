@@ -18,7 +18,7 @@ import { randomBytes } from 'node:crypto';
 import { readdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { Db } from '../db/open.js';
+import { optimizeDatabase, type Db } from '../db/open.js';
 import { downloadAsset } from '../images/download.js';
 import {
   BudgetExhaustedError,
@@ -289,7 +289,10 @@ export class SnapshotService {
 
   // ============================================================================================ life cycle
 
-  /** Follows the engine's writes and jobs; tidies the store and resumes what a restart interrupted (in the background). */
+  /**
+   * Follows the engine's writes and jobs; tidies the store and resumes what a restart interrupted (in the background).
+   * R4 A5-04: `stop()` cuts it short (between manifests) and waits for it: it writes the snapshot index.
+   */
   start(): Promise<void> {
     if (this.started) return this.started;
     const offWrites = this.o.engine.observeWrites(this.observer(), { first: true });
@@ -311,6 +314,8 @@ export class SnapshotService {
             );
         }
         await this.reindex();
+        // R4 A5-04: stopped meanwhile: nothing more (the next start does the rest; the database may be closing).
+        if (this.stopper.signal.aborted) return;
         // ADR 0042 amendment 2: the snapshots indexed before the page index (or whose pages a stop interrupted).
         this.scheduleBackfill();
         // Change snapshots owed when the process stopped: their jobs have ended (or will be resumed and end again).
@@ -370,9 +375,11 @@ export class SnapshotService {
     }
   }
 
-  stop(): void {
+  /** Stops following the engine; work in flight stops at its next check; (R4 A5-04) the start is waited for. */
+  async stop(): Promise<void> {
     this.stopper.abort();
     for (const d of this.detach.splice(0)) d();
+    await this.started?.catch(() => undefined);
   }
 
   /** Waits for the change snapshots queued so far (tests, shutdown). */
@@ -388,6 +395,7 @@ export class SnapshotService {
   async reindex(): Promise<number> {
     let n = 0;
     for (const m of await this.store.manifests()) {
+      if (this.stopper.signal.aborted) break; // R4 A5-04: the next start indexes the rest
       const id = m.rel
         .split('/')
         .pop()!
@@ -858,6 +866,13 @@ export class SnapshotService {
       });
       await this.writeSnapshot(manifest);
       this.index.finishRun(run.id, 'succeeded', { snapshotId: manifest.id });
+      if (run.kind === 'full') {
+        // R4 B13: a full snapshot is the night's biggest batch of writes (its pieces, the page index): SQLite's statistics
+        // are refreshed after it, so the planner keeps choosing the right indexes as the tables grow.
+        const opt = optimizeDatabase(this.o.db);
+        if (opt.ok) this.o.log?.info?.({ ms: opt.ms }, 'SQLite statistics refreshed after the full snapshot');
+        else this.o.log?.warn({ error: opt.error }, 'PRAGMA optimize after the full snapshot failed');
+      }
       if (run.kind === 'full' && this.o.afterFull) {
         this.afterFullRunning.add(projectId);
         try {
@@ -1315,6 +1330,11 @@ export class SnapshotService {
       readonly trigger: Record<string, unknown>;
       readonly priority?: PriorityClass;
       readonly signal?: AbortSignal;
+      /**
+       * R4 A5-01: `false`: a budget refusal is thrown (`BudgetExhaustedError`), never slept through here (the delete's
+       * copy, inside its step, turns it into the step's budget wait).
+       */
+      readonly wait?: boolean;
       /** The pieces of each page (default: everything); a document's delete copies that document and the page's settings. */
       readonly pieces?: PieceSelection;
     },
@@ -1322,7 +1342,10 @@ export class SnapshotService {
     const startedAt = this.o.now();
     const priority = o.priority ?? 'P1';
     const deps = this.captureDeps(projectId, priority, undefined, { download: false });
-    const read = this.reader(projectId, priority, o.signal ? { signal: o.signal } : {});
+    const read = this.reader(projectId, priority, {
+      ...(o.signal ? { signal: o.signal } : {}),
+      ...(o.wait === false ? { wait: false } : {}),
+    });
     const c = newCounters();
     const pages: PageEntry[] = [];
     for (const n of nodes) pages.push(await capturePage(deps, read, n, o.pieces ?? EVERYTHING, c));
@@ -1796,14 +1819,15 @@ export class SnapshotService {
 
   /**
    * The nightly database copies (`deploy/backup.sh`): `nightly-*.db.gz` and `pre-deploy-*.db.gz` in the backup
-   * directory next to the database (BACKUP_DIR), newest first, with their size and age.
+   * directory (BACKUP_DIR, a bootstrap setting since R4 A6-01; unset: `backups/` next to the database, as backup.sh's
+   * own), newest first, with their size and age.
    */
   async databaseBackups(): Promise<{
     dir: string;
     files: { name: string; label: string; size: number; at: number }[];
     error?: string;
   }> {
-    const dir = process.env.BACKUP_DIR ?? join(dirname(this.o.dbPath), 'backups');
+    const dir = this.o.settings.backupDir ?? join(dirname(this.o.dbPath), 'backups');
     try {
       const files: { name: string; label: string; size: number; at: number }[] = [];
       for (const f of await readdir(dir)) {

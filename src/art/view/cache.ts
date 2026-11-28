@@ -5,10 +5,14 @@
  *
  * - Where: ART_CACHE_DIR, else `art-cache/` next to the database. Made on the first write.
  * - What: one `<key>.bin` (the derivative's bytes) and one `<key>.json` (what it is) per entry. Never the original.
+ *   Each is written as a dot-prefixed temporary file renamed into place: a write that fails deletes its temporary
+ *   files, and the leftovers of writes that never finished (older than a minute) are swept at the cache's first
+ *   listing.
  * - Bounded: ART_CACHE_MAX_MB (default 500). When a write takes the total over it, the least recently used entries
  *   (by the files' modification time, touched on every hit) are deleted until it fits.
- * - Memory: nothing is held between calls but the running total (one number). A hit reads the file; eviction reads the
- *   directory's listing. A full or unwritable disk never fails a call: the derivative is still delivered, uncached.
+ * - Memory: nothing is held between calls but the running total (one number) and whether the sweep ran. A hit reads
+ *   the file; eviction reads the directory's listing. A full or unwritable disk never fails a call: the derivative is
+ *   still delivered, uncached.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
@@ -60,11 +64,17 @@ export function cacheKey(assetId: string, url: string): string {
 }
 
 const KEY = /^[0-9a-f]{64}$/;
+/** R4 (A1-19): a write's temporary file (`.<key>.<random>.bin` or `.json`), renamed into place when it succeeds. */
+const LEFTOVER = /^\.[0-9a-f]{64}\.[0-9a-f]{12}\.(bin|json)$/;
+/** R4 (A1-19): how old a temporary file must be before the sweep takes it for a leftover. */
+const LEFTOVER_AGE_MS = 60_000;
 
 export class ArtCache {
   /** The bytes on disk, once measured (null: not yet). */
   private total: number | null = null;
   private evicting: Promise<void> | null = null;
+  /** R4 (A1-19): whether the leftovers of unfinished writes were swept (once, at the first listing). */
+  private swept = false;
 
   constructor(
     readonly dir: string,
@@ -99,19 +109,25 @@ export class ArtCache {
     const key = cacheKey(meta.assetId, meta.url);
     const p = this.paths(key);
     const full: CachedMeta = { ...meta, bytes: bytes.length, storedAt: this.now() };
+    const tmp = join(this.dir, `.${key}.${randomBytes(6).toString('hex')}`);
     try {
       await mkdir(this.dir, { recursive: true, mode: 0o700 });
       await this.measure();
       const before = await this.sizeOf(key);
-      const tmp = `.${key}.${randomBytes(6).toString('hex')}`;
-      await writeFile(join(this.dir, `${tmp}.bin`), bytes, { mode: 0o600 });
-      await writeFile(join(this.dir, `${tmp}.json`), JSON.stringify(full), { mode: 0o600 });
-      await rename(join(this.dir, `${tmp}.bin`), p.bin);
-      await rename(join(this.dir, `${tmp}.json`), p.json);
+      await writeFile(`${tmp}.bin`, bytes, { mode: 0o600 });
+      await writeFile(`${tmp}.json`, JSON.stringify(full), { mode: 0o600 });
+      await rename(`${tmp}.bin`, p.bin);
+      await rename(`${tmp}.json`, p.json);
       const t = new Date(this.now());
       await Promise.all([utimes(p.bin, t, t), utimes(p.json, t, t)]);
       this.total = (this.total ?? 0) - before + bytes.length;
     } catch {
+      // R4 (A1-19): a write that fails (a full disk, a rename refused) leaves no temporary file behind; the total is
+      // measured again on the next write (the entry may be half replaced).
+      await Promise.all([rm(`${tmp}.bin`, { force: true }), rm(`${tmp}.json`, { force: true })]).catch(
+        () => undefined,
+      );
+      this.total = null;
       return false;
     }
     if ((this.total ?? 0) > this.maxBytes) await this.evict();
@@ -140,6 +156,10 @@ export class ArtCache {
     } catch {
       return [];
     }
+    if (!this.swept) {
+      this.swept = true;
+      await this.sweep(names);
+    }
     const out: { key: string; bytes: number; usedAt: number }[] = [];
     for (const n of names) {
       if (!n.endsWith('.bin')) continue;
@@ -153,6 +173,24 @@ export class ArtCache {
       }
     }
     return out;
+  }
+
+  /**
+   * R4 (A1-19): the leftovers of writes that never finished (the process stopped between a temporary write and its
+   * rename): this cache's own temporary names older than a minute (a write in flight is never that old, another
+   * process's included), deleted the first time the cache lists its directory. Best effort.
+   */
+  private async sweep(names: readonly string[]): Promise<void> {
+    const before = Date.now() - LEFTOVER_AGE_MS; // the files' own times: real time, whatever clock the cache is given
+    for (const n of names) {
+      if (!LEFTOVER.test(n)) continue;
+      const f = join(this.dir, n);
+      try {
+        if ((await stat(f)).mtimeMs < before) await rm(f, { force: true });
+      } catch {
+        // gone meanwhile, or not ours to remove
+      }
+    }
   }
 
   private async measure(): Promise<void> {

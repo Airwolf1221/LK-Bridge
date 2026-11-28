@@ -551,6 +551,8 @@ function FindingRow({
   const [reason, setReason] = useState<string | null>(null);
   // v3 F6c (ADR 0080): "Keep it here" on a source outside its category's homes (its reason, while being written).
   const [keepReason, setKeepReason] = useState<string | null>(null);
+  // R4 B8: "Keeps its own identity" on a page whose identity copies differ on purpose (its reason, while being written).
+  const [identityReason, setIdentityReason] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   // v3 F4b (ADR 0064, D6): a consistency finding's values side by side, to pick the right one.
   const [picking, setPicking] = useState(false);
@@ -696,6 +698,21 @@ function FindingRow({
         reload();
       }
     });
+  const keepIdentity = () =>
+    void run(
+      () =>
+        api.post(`/audits/findings/${f.id}/keep-identity`, {
+          confirm: true,
+          project,
+          reason: (identityReason ?? '').trim(),
+        }),
+      'Keeps its own identity: silent until its identity rows or its identity page’s change.',
+    ).then((ok) => {
+      if (ok) {
+        setIdentityReason(null);
+        reload();
+      }
+    });
   // v3 F4a (ADR 0063): a governance finding naming an external skill: allow the name (a real skill used elsewhere).
   const skill =
     f.code === 'governance_external_name' && typeof f.evidence.name === 'string' ? f.evidence.name : null;
@@ -804,6 +821,17 @@ function FindingRow({
                 Keep it here…
               </button>
             )}
+            {f.state === 'open' &&
+              f.code === 'owner_identity_copy_drift' &&
+              typeof f.evidence.state === 'string' && (
+                <button
+                  type="button"
+                  className="small"
+                  onClick={() => setIdentityReason(identityReason === null ? '' : null)}
+                >
+                  Keeps its own identity…
+                </button>
+              )}
             {f.state === 'open' && skill && (
               <Button className="small" busy={busy} disabled={!project} onClick={() => void allowName()}>
                 Allow this name
@@ -838,6 +866,36 @@ function FindingRow({
       </tr>
       {picking && f.state === 'open' && (
         <ConsistencyPick findingId={f.id} project={project} colspan={colspan} reload={reload} />
+      )}
+      {identityReason !== null && (
+        <tr>
+          <td colSpan={colspan}>
+            <form
+              className="row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                keepIdentity();
+              }}
+            >
+              <label htmlFor={`keep-identity-${f.id}`}>Reason</label>
+              <input
+                id={`keep-identity-${f.id}`}
+                value={identityReason}
+                onChange={(e) => setIdentityReason(e.target.value)}
+                placeholder="Why this page keeps its own identity"
+                maxLength={1000}
+                required
+              />
+              <Button type="submit" busy={busy} disabled={identityReason.trim() === ''}>
+                Keeps its own identity
+              </Button>
+              <span className="muted small-text">
+                Silent until the page’s identity rows or its identity page’s change; recorded in the audit
+                log.
+              </span>
+            </form>
+          </td>
+        </tr>
       )}
       {keepReason !== null && (
         <tr>

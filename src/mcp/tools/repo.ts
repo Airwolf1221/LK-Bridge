@@ -3,6 +3,7 @@
  * call, the tree-status line every answer carries, name resolution with typed errors, confinement to the AI REPOSITORY
  * root, and the size rule for results.
  */
+import { BudgetExhaustedError, LkOperationError } from '../../jobs/index.js';
 import { isLabelSizeListError, LABEL_SIZE_UNLISTABLE, MAP_FEATURES_UNREADABLE } from '../../maps/features.js';
 import type { ProjectTypes } from '../../registry/index.js';
 import { RegistryError, ROLE_LABEL, type CharacterRole } from '../../registry/index.js';
@@ -255,7 +256,11 @@ function oneCharacter(ctx: RepoCtx, candidates: readonly NodeRef[]): boolean {
   return candidates.length > 1;
 }
 
-/** One governed live read for a tool, at interactive priority. */
+/**
+ * One governed live read for a tool, at interactive priority. A failure carries the tool's answer; `budget` marks the
+ * rate budget's own answer (`READ_DELAYED`, or `BUDGET_EXHAUSTED` with its retry time, or LegendKeeper's 429), which
+ * says nothing about the page: R4 (A5-02), a planner returns it as it is rather than call the page unreadable.
+ */
 export async function liveRead(
   pd: ProjectDeps,
   ctx: McpToolContext,
@@ -263,7 +268,8 @@ export async function liveRead(
   opId: string,
   params: Record<string, unknown>,
 ): Promise<
-  { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly result: McpToolResult }
+  | { readonly ok: true; readonly value: unknown }
+  | { readonly ok: false; readonly result: McpToolResult; readonly budget?: true }
 > {
   try {
     const r = await pd.engine.run(opId, params, {
@@ -275,6 +281,7 @@ export async function liveRead(
     if (r.status === 'succeeded') return { ok: true, value: r.result };
     return {
       ok: false,
+      budget: true,
       result: errorResult(
         {
           code: 'READ_DELAYED',
@@ -295,7 +302,32 @@ export async function liveRead(
           pd,
         ),
       };
-    return { ok: false, result: errorFromThrown(e, pd) };
+    const budget =
+      e instanceof BudgetExhaustedError ||
+      (e instanceof LkOperationError && e.lk.classification === 'budget');
+    return { ok: false, result: errorFromThrown(e, pd), ...(budget ? { budget: true as const } : {}) };
+  }
+}
+
+/**
+ * R4 (A5-02): an error answer (a `liveRead` failure, returned as it is) with more fields beside its own, such as the
+ * uploads an art call staged before the budget answered (so a call again can name their staged_id): its code, message
+ * and retry time unchanged. With nothing to add, or an answer that is not an error body, the answer itself.
+ */
+export function errorWith(
+  pd: ProjectDeps,
+  result: McpToolResult,
+  more: Readonly<Record<string, unknown>>,
+): McpToolResult {
+  if (Object.keys(more).length === 0) return result;
+  const first = result.content[0];
+  const text = first?.type === 'text' ? first.text : '';
+  try {
+    const end = text.indexOf('\n');
+    const body = JSON.parse(end >= 0 ? text.slice(0, end) : text) as { error?: ToolErrorBody };
+    return body.error ? errorResult({ ...body.error, ...more }, pd) : result;
+  } catch {
+    return result;
   }
 }
 

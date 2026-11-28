@@ -13,7 +13,9 @@
  * (`ensureSandboxGovernance`). Each step reports PASS or FAIL:
  *
  * - **T0** a throwaway index `[INDEX] lk-bridge f6c check <time>`, its governance page, the pack approved (temporary
- *   database);
+ *   database); R4 A4-03: the switches of the two codes T4 applies (`checkNationSubindexNames`,
+ *   `checkTerritoryCategories`) on, in the temporary database, the copied values printed (one the owner turned off made
+ *   its code report nothing, and T4 failed with a misleading count);
  * - **T1** inside it `[NAV] Arkona’s Continents` (the pack's continents parent) and a territory `[INDEX] lk-bridge f6c
  *   territory <time>` with the governance's required categories except Unique Magic & Technologies (and no Religions,
  *   which is recognised but never required), its Historical Events without Conflicts;
@@ -39,6 +41,7 @@ import { ensureSandboxGovernance } from './governance.js';
 import { snapshotPagesOnly } from './page-snapshot.js';
 import type { SoakRuntime } from './soak.js';
 import { sandboxRun, type SandboxRun } from './steps.js';
+import { switchOnInCopy } from './switches.js';
 import { waitForJob, type WaitOptions } from './wait.js';
 import { copyBridgeState } from './write-scope.js';
 
@@ -153,7 +156,7 @@ export async function runTerritoryCheck(
   try {
     const ok0 = await check(
       'T0',
-      'a throwaway index and governance page; the pack approved (temporary database)',
+      'a throwaway index and governance page; the pack approved, the two checks’ switches on (temporary database)',
       async () => {
         const index = await raw.request('createResource', 'POST', '/resources', {
           name: `[INDEX] lk-bridge f6c check ${stamp}`,
@@ -169,7 +172,8 @@ export async function runTerritoryCheck(
           label: `lk-bridge f6c governance ${stamp}`,
           always: true,
         });
-        return `index ${made.index}; ${g.detail}`;
+        const switches = switchOnInCopy(rt, pid, ['checkNationSubindexNames', 'checkTerritoryCategories']);
+        return `index ${made.index}; ${g.detail}; ${switches}`;
       },
     );
     if (!ok0) return items;

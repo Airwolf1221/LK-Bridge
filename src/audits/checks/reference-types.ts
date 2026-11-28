@@ -22,6 +22,17 @@ import { typeKey } from '../../packs/reftypes/vocabulary.js';
 import { contentPages, fact, factAmbiguous, isNarrativePage, type AuditContext } from '../context.js';
 import { nameKey, type AuditPage } from '../model.js';
 import type { FindingDraft } from '../types.js';
+import type { PackRules } from '../../packs/types.js';
+import { drain, type Steps } from '../../observability/slices.js';
+
+/**
+ * A page's primary category as these checks read it from its tags (the approved pack's retag vocabulary), '' when the
+ * tags name none. R4 A1-13: the `reference_type` fix reads the page's live tags the same way.
+ */
+export function referenceTypeCategoryOf(tags: readonly string[], rules: PackRules): string {
+  const c = categoryFromTags(tags, vocabularyOf(rules));
+  return 'primary' in c ? c.primary : '';
+}
 
 /** The Reference Types page's row for a value (the dashboard route). */
 export const mappingRowLink = (value: string, category: string): string =>
@@ -42,12 +53,17 @@ export function inReferenceTypeScope(ctx: AuditContext, p: AuditPage): boolean {
 }
 
 export function referenceTypesCheck(ctx: AuditContext): FindingDraft[] {
-  const input = ctx.referenceTypes;
-  if (!input) return [];
-  return checkWith(ctx, input);
+  return drain(referenceTypesSteps(ctx));
 }
 
-function checkWith(ctx: AuditContext, input: ReferenceTypeAuditInput): FindingDraft[] {
+/** {@link referenceTypesCheck} as steps, one a page (R4 B12: the audit gives the event loop a turn between them). */
+export function* referenceTypesSteps(ctx: AuditContext): Steps<FindingDraft[]> {
+  const input = ctx.referenceTypes;
+  if (!input) return [];
+  return yield* checkWith(ctx, input);
+}
+
+function* checkWith(ctx: AuditContext, input: ReferenceTypeAuditInput): Steps<FindingDraft[]> {
   const out: FindingDraft[] = [];
   const rt = input.rules.referenceTypes!;
   const lists = input.effective.lists;
@@ -55,7 +71,20 @@ function checkWith(ctx: AuditContext, input: ReferenceTypeAuditInput): FindingDr
   const vocab = vocabularyOf(input.rules);
   const decisions = new Map(input.decisions.map((d) => [`${d.value}\u0000${typeKey(d.category)}`, d]));
   const row = ctx.treeSettings.referenceTypeRow;
+  // R4 B12 (A8-01): a suggestion depends on the value and the category only, so it is worked out once for each pair
+  // (1,500 pages hold about 200), not once a page.
+  const suggestions = new Map<string, ReturnType<typeof suggest>>();
+  const suggestFor = (value: string, category: string) => {
+    const k = `${value}\u0000${category}`;
+    let s = suggestions.get(k);
+    if (!s) {
+      s = suggest(value, category || null, lists, rt.normalise);
+      suggestions.set(k, s);
+    }
+    return s;
+  };
   for (const p of contentPages(ctx)) {
+    yield;
     if (!inReferenceTypeScope(ctx, p)) continue;
     if (factAmbiguous(p, row)) continue;
     const value = fact(ctx, p, row);
@@ -115,7 +144,7 @@ function checkWith(ctx: AuditContext, input: ReferenceTypeAuditInput): FindingDr
       });
       continue;
     }
-    const s = suggest(value, category || null, lists, rt.normalise);
+    const s = suggestFor(value, category);
     out.push({
       code: 'reference_type_noncanonical',
       key: value,

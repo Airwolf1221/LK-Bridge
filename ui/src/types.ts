@@ -1315,6 +1315,9 @@ export interface LifecycleRecordView {
   detail: Record<string, unknown>;
   createdAt: number;
   completedAt: number | null;
+  /** R4 B16: when Revert of the change's job succeeded, and the revert's job. */
+  revertedAt?: number | null;
+  revertedBy?: string | null;
 }
 
 export interface LinkSweepView {
@@ -2308,7 +2311,8 @@ export interface EvaluationScenario {
   pack?: string;
   assistants: EvaluationAssistant[];
   needsApproval: boolean;
-  alwaysProposal: boolean;
+  /** R4 A2-07: a proposal at scope propose; at scope write it runs directly (Revert it on the Review page afterwards). */
+  reviewAfterwards: boolean;
   core: boolean;
   dependsOn: number[];
   freshChat: boolean;
@@ -2515,8 +2519,6 @@ export interface PackOwners {
 
 export interface PackRules {
   schema: 1;
-  /** v3 F12 (ADR 0081): the retired switches may still be in a version stored before F12 (ignored). */
-  settings: { alwaysPropose?: boolean };
   tags: {
     authoritative: string;
     working: string;
@@ -2563,6 +2565,8 @@ export interface PackSourceStatus {
     found: string | null;
     /** v3 F6a: `unpublished`: the Reference Type Vocabulary's section while the vocabulary is a draft. */
     state: 'same' | 'changed' | 'missing' | 'unapproved' | 'ambiguous' | 'unpublished';
+    /** R4 B10: a heading of the page one character or word from a missing pin. */
+    didYouMean?: string;
   }[];
   /** ADR 0052 amendment: the page's headings in order, with their levels, when a pinned section is missing. */
   outline?: { heading: string; level: number }[];
@@ -2749,6 +2753,21 @@ export interface ReviewRevert {
   partial: boolean;
   createdAt: number;
   finishedAt: number | null;
+  /** R4 A1-21: what the revert's follow-ups came to (absent: it had none). */
+  followUps?: ReviewFollowUps;
+}
+
+/**
+ * R4 A1-21: a revert's follow-ups (a page made again from its copy, a document restored, an asset uploaded again):
+ * `running`, `incomplete` (what is not back, and why; they can be run again) or `done`. A page made again from its copy
+ * has a new id: the ids that changed, and the pages that linked to the old ones (to relink by hand).
+ */
+export interface ReviewFollowUps {
+  state: 'running' | 'incomplete' | 'done';
+  notBack: string[];
+  problems: string[];
+  idsChanged: { oldId: string; newId: string; name: string | null }[];
+  linkedFrom: { oldId: string; newId: string; pages: { id: string; name: string | null }[] }[];
 }
 
 export interface ReviewItem {
@@ -2786,6 +2805,8 @@ export interface ReviewChange {
   facts?: { key: string; before: string | null; after: string | null }[];
   /** v3 F12: what reverts this with something else (a page the job made), in words. */
   coveredBy?: string;
+  /** R4 B21: on a page the job made, its other writes to it folded into the page's line: how many, and what. */
+  covers?: { writes: number; what: string[] };
   links?: {
     title: string;
     added: { id: string; name: string | null }[];

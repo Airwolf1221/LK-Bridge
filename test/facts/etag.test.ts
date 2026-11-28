@@ -113,14 +113,16 @@ describe('the ETag as the version of the next chained write', () => {
       `DELETE v${v + 3}`,
     ]);
     const noneReads = reads();
-    // Four row writes: the first chains from the check. v3 F12 (ADR 0081, op-meta): a row change reads the row for its
-    // journal pre-image either way, and that read gives the next write its version too, so only the addition after it
-    // reads inside the lock without an ETag; the DELETE reads for its journal pre-image either way.
-    expect(noneReads - etagReads).toBe(1);
+    // Four row writes: the first chains from the check. R4 B14 (ADR 0081 amendment 3): with the ETag the second change
+    // chains its version and takes its journal pre-image from the rows the check read (a row the job has not written
+    // since), so it reads nothing, and the addition chains too; without one, each of them reads inside the lock for its
+    // version (the change's read is its pre-image as well): two reads more. The DELETE reads for its journal pre-image
+    // either way (the addition, another write to the property, ended what the check's read could stand for).
+    expect(noneReads - etagReads).toBe(2);
     console.log(`set_facts, four row writes: ${etagReads} reads with the ETag, ${noneReads} without`);
   });
 
-  it('a typical set_facts (two facts changed): 5 reads and 2 writes, with a version in the body, an ETag or neither', async () => {
+  it('a typical set_facts (two facts changed): 4 reads and 2 writes with a version (in the body or the ETag), 5 with neither', async () => {
     const two = () =>
       w.stack.call(client, 'set_facts', {
         page: P.mehrana,
@@ -134,11 +136,12 @@ describe('the ETag as the version of the next chained write', () => {
       expect(r.body, r.text).toMatchObject({ status: 'written', verified: true });
       counts[mode] = [reads(), writes().length];
     }
-    // The template's keys were cached by earlier runs; each count is plan, check, verify and the tree's re-read, plus
-    // (v3 F12, op-meta) the second change's read for its journal pre-image, which also gives it its version, so a
-    // missing version costs nothing more here.
-    expect(counts.body).toEqual([5, 2]);
-    expect(counts.etag).toEqual([5, 2]);
+    // The template's keys were cached by earlier runs; each count is plan, check, verify and the tree's re-read. R4 B14
+    // (ADR 0081 amendment 3): with a version chained, the second change's journal pre-image is its row as the check read
+    // it, so it reads nothing more (before B14 it read the row for that, 5 reads); with neither, it reads the row for its
+    // version, and that read is its pre-image too.
+    expect(counts.body).toEqual([4, 2]);
+    expect(counts.etag).toEqual([4, 2]);
     expect(counts.none).toEqual([5, 2]);
   });
 
@@ -197,8 +200,8 @@ describe('the ETag as the version of the next chained write', () => {
       `POST v${v + 2}`,
       `DELETE v${v + 3}`,
     ]);
-    // As without an ETag above: only the addition reads again (v3 F12, op-meta).
-    expect(reads() - onReads).toBe(1);
+    // As without an ETag above: the second change and the addition read again for their versions (R4 B14).
+    expect(reads() - onReads).toBe(2);
   });
 
   it('the setting defaults to on and is editable as a project setting', () => {

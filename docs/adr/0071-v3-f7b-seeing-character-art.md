@@ -179,3 +179,16 @@ cache hit). Clean-up in `finally` and `afterAll`. Runs on the mock in the ordina
   run prints it.
 - Tests: `test/f7b/` (derive, cache, authority, get-art, memory, guide, verify-titled-kinds),
   `test/sandbox-mock/f7b-art.test.ts`, and a redirect-counting case in `test/images/redirect.test.ts`.
+
+## Amendment 1 (27 November 2026, the R4 review, item B2): the order of the routes to see the art
+
+- Status: **Proposed**, the owner's R4 list. Built and tested against the mock only.
+- Live, agents that could not see the inline images went straight to the urls, and ChatGPT's browser could not open
+  them. The guidance (the guide's "Seeing character art", `arkona_get_art`'s description and every result's
+  `howToView`) now gives the owner's order: **the inline images first**; if the agent cannot see them, the most likely
+  cause is a **stale chat or connector**, so it tells the person to refresh or reconnect the bridge's connector in their
+  app (or start a new chat); browsing the asset urls is a **last resort**, and ChatGPT's browser cannot open them; and
+  it **never describes a character from an image it could not see**. This replaces D3's `howToView` sentence ("Open each
+  url with your web browsing tool…"); nothing else in D3 changes (the url stays on every image).
+- Tests: `test/f7b/guide.test.ts` (the section and the table row) and `test/f7b/r4-b2-viewing.test.ts` (the note and the
+  description).

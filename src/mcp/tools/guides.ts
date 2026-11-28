@@ -12,6 +12,7 @@ import { defineTool, READ_ANNOTATIONS } from './define.js';
 import { exactName, matchSection, sectionNames } from './guide-sections.js';
 import { operationsGuideSection } from './discovery.js';
 import { errorResult, projectArg, render, withProject, type ToolDeps } from './shape.js';
+import { versionReport } from '../tools-version.js';
 
 export interface Guide {
   readonly id: 'markdown' | 'bridge';
@@ -91,13 +92,19 @@ export function guideTools(deps: ToolDeps): McpToolProvider[] {
         project: projectArg,
       }),
       annotations: READ_ANNOTATIONS,
-      handler: ({ section, project }) =>
+      handler: ({ section, project }, ctx) =>
         withProject(deps, project, 'read', (pd) => {
           const text = readGuide(g);
-          if (section === undefined) return render({ guide: g.id, title: g.title, markdown: text }, pd);
+          // R4 B3: the bridge guide's head states the tools version (and says when the caller's list is older).
+          const head =
+            g.id === 'bridge' && ctx.toolsVersion
+              ? { tools: versionReport(ctx.toolsVersion.version, ctx.toolsVersion.listed) }
+              : {};
+          if (section === undefined)
+            return render({ guide: g.id, ...head, title: g.title, markdown: text }, pd);
           try {
             const s = getSection(text, section);
-            return render({ guide: g.id, section: exactName(s.heading), markdown: s.markdown }, pd);
+            return render({ guide: g.id, ...head, section: exactName(s.heading), markdown: s.markdown }, pd);
           } catch (e) {
             if (!(e instanceof MarkdownError)) throw e;
             if (e.code !== 'SECTION_NOT_FOUND') {
@@ -114,6 +121,7 @@ export function guideTools(deps: ToolDeps): McpToolProvider[] {
               return render(
                 {
                   guide: g.id,
+                  ...head,
                   section: exact,
                   matched: `“${section}” was read as the section “${exact}”; ask for it by that exact name.`,
                   markdown: s.markdown,

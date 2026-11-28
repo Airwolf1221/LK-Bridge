@@ -214,6 +214,49 @@ describe('seeding the structural types', () => {
     expect(r.unchanged).toBe(1);
   });
 
+  it('R4 B11: the Territory type’s card says where its entries come from, not that a root index or template is missing', async () => {
+    const res = await http.get('/registry');
+    expect(res.status).toBe(200);
+    const territory = (res.json.types as any[]).find((t) => t.taxonomyKind === 'territory');
+    expect(territory, JSON.stringify(res.json.types.map((t: any) => t.singular))).toBeDefined();
+    expect(territory.checks).toEqual([
+      { code: 'from_classification', message: 'Entries come from the approved Index Classification.' },
+    ]);
+    const messages = JSON.stringify(territory.checks);
+    expect(messages).not.toMatch(/No root index is set|none is set/);
+    // An ordinary type keeps its checks (the Character type here has its root and templates set, so none).
+    for (const t of (res.json.types as any[]).filter((x) => x.taxonomyKind === null))
+      expect(JSON.stringify(t.checks)).not.toMatch(/from_classification/);
+  });
+
+  it('R4 B11: the ordinary Seed / Add missing and a type-scoped search refuse the Territory type, naming its own card', async () => {
+    const res = await http.get('/registry');
+    const territory = (res.json.types as { id: string; taxonomyKind: string | null }[]).find(
+      (t) => t.taxonomyKind === 'territory',
+    )!;
+    const entriesBefore = reg().entries(territory.id).length;
+    for (const mode of ['seed', 'add-missing'] as const) {
+      const r = await http.post(`/registry/types/${territory.id}/taxonomy/${mode}`, { confirm: true });
+      expect(r.status, JSON.stringify(r.json)).toBe(409);
+      expect(r.json.error).toMatchObject({
+        code: 'STRUCTURAL_TYPE',
+        kind: 'territory',
+        use: `POST /registry/structural/territory/${mode}`,
+      });
+      expect(r.json.error.message).toMatch(
+        /^Territories come from the approved Index Classification, not from a root index: .* on the Territories and nations card of Repository Mappings\.$/,
+      );
+      expect(r.json.error.message).not.toMatch(/has no root index in the repository tree/);
+    }
+    const s = await http.get('/registry/try/resolve?query=Salahad&type=Territory');
+    expect(s.status).toBe(409);
+    expect(s.json.error).toMatchObject({ code: 'STRUCTURAL_TYPE', kind: 'territory' });
+    // Nothing was made by the ordinary path; the structural card's own Add missing still answers.
+    expect(reg().entries(territory.id)).toHaveLength(entriesBefore);
+    const own = await http.post('/registry/structural/territory/add-missing', { confirm: true });
+    expect(own.status, JSON.stringify(own.json)).toBe(200);
+  });
+
   it('Nation: entries with their Territory parent; roles by C2’s matching; a collision bound to nothing and reviewed', async () => {
     decideClass(D.cantha, 'approve');
     decideClass(D.jabal, 'approve');
@@ -361,16 +404,29 @@ describe('the Nation Subindexes report', () => {
       confirm: true,
     });
     expect(r.status, JSON.stringify(r.json)).toBe(200);
-    expect(r.json.mapped).toBe(2);
-    expect((await rowOf(D.cMil)).status).toBe('mapped');
-    expect((await rowOf(D.jNav)).decision?.via).toBe('map_all');
-    // Again: nothing new.
+    // R4 A1-04: Jabal holds Military & Technology already (jMil, jMil2), so its child of that name is skipped.
+    expect(r.json.mapped).toBe(1);
+    expect((await rowOf(D.cMil)).decision?.via).toBe('map_all');
+    expect(r.json.skipped).toEqual([
+      {
+        id: D.jNav,
+        reason: 'collision',
+        with: [
+          { id: D.jMil, name: '[NAV] Jabal al-Noor Military & Technology' },
+          { id: D.jMil2, name: '[NAV] Military & Technology' },
+        ],
+      },
+    ]);
+    expect((await rowOf(D.jNav)).decision).toBeNull();
+    // From Jabal's row: refused (COLLISION), nothing written.
     const again = await http.post('/nation-subindexes/map-all', {
       pageId: D.jNav,
       role: 'Military & Technology',
       confirm: true,
     });
-    expect(again.json.skipped.map((x: any) => x.id)).toEqual([D.cMil]);
+    expect(again.status, JSON.stringify(again.json)).toBe(409);
+    expect(again.json.error.code).toBe('COLLISION');
+    expect((await rowOf(D.jNav)).decision).toBeNull();
     // Specialist and not-a-subindex; then undo.
     svc().decide('owner', PROJECT, { pageId: D.jMil2, action: 'not_subindex' });
     svc().decide('owner', PROJECT, { pageId: D.cInst, action: 'specialist' });
@@ -379,6 +435,12 @@ describe('the Nation Subindexes report', () => {
     expect(u.status).toBe(200);
     expect(u.json.row.status).toBe('proposed');
     svc().decide('owner', PROJECT, { pageId: D.cInst, action: 'accept' });
+    // Jabal's standard child kept as a specialist subindex (no role), so no other child holds Military & Technology:
+    // Jabal's “Military & Naval Affairs” can take it now (but is never renamed into the specialist's name: the checks).
+    svc().decide('owner', PROJECT, { pageId: D.jMil, action: 'specialist' });
+    expect(
+      svc().decide('owner', PROJECT, { pageId: D.jNav, action: 'map', role: 'Military & Technology' }).row,
+    ).toMatchObject({ status: 'mapped', collision: [] });
   });
 
   it('F6b’s classifier agrees: the mapped name is proposed as a nation subindex ([NAV])', async () => {
@@ -478,7 +540,7 @@ describe('the three checks', () => {
     expect(byPage.get(D.cGov)?.fix?.args).toMatchObject({ to: '[NAV] Cantha Government & Administration' });
     expect(byPage.get(D.cMil)?.fix?.args).toMatchObject({ to: '[NAV] Cantha Military & Technology' });
     expect(byPage.get(D.cInst)?.fix?.args).toMatchObject({ to: '[NAV] Cantha Institutions' });
-    // Jabal's mapped child would take jMil's name: not renamed. Undecided rows: never reported.
+    // Jabal's mapped child would take jMil's name (a specialist now): not renamed. Undecided rows: never reported.
     expect(byPage.has(D.jNav)).toBe(false);
     expect(byPage.has(D.cSet)).toBe(false);
   });

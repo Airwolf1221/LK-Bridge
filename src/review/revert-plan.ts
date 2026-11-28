@@ -18,6 +18,7 @@
  *   checks, inside its lock, that the asset is still as the placement left it. Nothing is written to LegendKeeper's
  *   staging folder, and Revert itself never deletes an asset. An ordinary asset move goes back where it was.
  */
+import { compareCodeUnits, compareRank } from '../tree/rank.js';
 import { planFacts, FactsPlanError, type FactRequest, type LinkRequest } from '../facts/plan.js';
 import { expandFacts } from '../facts/expand.js';
 import { sidebarFrom } from '../facts/sidebar.js';
@@ -33,6 +34,7 @@ import {
 } from '../jobs/sidebar-state.js';
 import type { OpParams, StepSpec } from '../jobs/types.js';
 import { compareStoredBlocks } from '../jobs/verify-blocks.js';
+import { blocksForWrite } from '../lk/spec-fields.js';
 import { BLOCKWISE_CHECK, blocksHash, planBlockwise, withoutVersions } from '../pages/blockwise.js';
 import { blockwiseJob, validateBlockOp } from '../pages/blockwise-job.js';
 import { DEFAULT_STAGING_FOLDER } from '../images/service.js';
@@ -115,6 +117,11 @@ export interface TargetPlan {
 export interface PlanIo {
   readonly jobId: string;
   read(op: string, params: OpParams): Promise<{ readonly exists: boolean; readonly body: unknown }>;
+  /**
+   * R4 A1-21: whether the copy a page's or a document's delete kept (D3) is still kept (its record is forgotten after
+   * DELETE_COPY_RETENTION_DAYS). Absent (the check inside the revert job's lock): taken as kept, as planned.
+   */
+  copyKept?(snapshotId: string, resourceId: string): boolean;
 }
 
 const base = (t: Target) => ({ key: t.key, kind: t.kind, page: t.page, what: t.what });
@@ -223,7 +230,8 @@ export async function planText(t: TextTarget, io: PlanIo): Promise<TargetPlan> {
         op: 'replaceDocumentBlocks',
         params: {
           path: { resourceId: t.resourceId, documentId: t.documentId },
-          body: { blocks: [...t.before] },
+          // R4 A7-02: in the write shape (a field LegendKeeper returns that the vendored spec does not define is left out).
+          body: { blocks: blocksForWrite(t.before).blocks },
         },
         ifMatchFrom: { step: 1, key: 'document' },
         verifyAfterWrite: true,
@@ -744,10 +752,11 @@ async function anchorFor(
     if (b.hasMore !== true || typeof b.nextCursor !== 'string') break;
     cursor = b.nextCursor;
   }
-  siblings.sort((a, b) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0));
-  const prev = [...siblings].reverse().find((s) => s.rank < rank);
+  // R4 B27: LegendKeeper's sibling order (code units, then id), the one comparator.
+  siblings.sort(compareRank);
+  const prev = [...siblings].reverse().find((s) => compareCodeUnits(s.rank, rank) < 0);
   if (prev) return { after: prev.id };
-  const next = siblings.find((s) => s.rank > rank);
+  const next = siblings.find((s) => compareCodeUnits(s.rank, rank) > 0);
   return next ? { before: next.id } : {};
 }
 

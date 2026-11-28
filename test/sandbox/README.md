@@ -427,13 +427,17 @@ another id and says so in the job). Both pages are deleted at the end. Written f
 `sudo -u lkbridge /opt/lk-bridge/app/deploy/sandbox-test.sh --project test -- tagging-f5a` (`tagging-f5a.ts`; ADR 0067).
 WRITES, then cleans up (about 12 writes and 25 reads). The Arkona pack's governance sources sit on Arkona, which the
 sandbox runtime does not serve, so in the check's TEMPORARY database only they are pointed at a throwaway governance page
-the check makes (every pinned heading; the Approved Supplementary Tags sentence verbatim) and the pack is approved there:
-the retag job's policy check reads it, as on Arkona. T1 that page and the approval; T2 two probe pages made with the raw
-client (CANON, Cosmology; CANON, Law, lkbf5aprobe), classified Law, their own pages snapshotted; T3 the audit: CANON,
-Cosmology is a correction to CANON, Law, Cosmology; T4 the apply approved as the owner would, read back live; T5 "Keep
-this tag here" on the second page (compliant); T6 its tags reordered with the raw client: the ruling lapses. Clean-up:
+the check makes (every pinned heading; the Approved Supplementary Tags sentence in the page's own words, stating the
+copied pack's list: the owner's approved one, never the seed's of 23 November, which the governance check would offer as
+a new version and so refuse the approval) and the pack is approved there: the retag job's policy check reads it, as on
+Arkona. T1 that page and the approval, the list read back exactly as approved; T2 two probe pages made with the raw
+client (CANON and the approved list's first tag that is not CANON, Law or an Excluded Routine Tag, Cosmology on the
+seed's list; CANON, Law, lkbf5aprobe), classified Law, their own pages snapshotted; T3 the audit: CANON and that tag is a
+correction to CANON, Law and the tag; T4 the apply approved as the owner would, read back live; T5 "Keep this tag here"
+on the second page (compliant); T6 its tags reordered with the raw client: the ruling lapses. Clean-up:
 the throwaway index deleted with everything under it, in the check's `finally` and the test file's `afterAll`. Needs the
-seed `arkona-2026-11-23-f5a` deployed (T0 says so otherwise). On the mock: `test/sandbox-mock/tagging-f5a.test.ts`.
+seed `arkona-2026-11-23-f5a` deployed (T0 says so otherwise). On the mock: `test/sandbox-mock/tagging-f5a.test.ts`, also
+on a copy whose list the owner changed (`test/sandbox-mock/live-like.ts`).
 
 ## Automatic actions for audits (v3 F5b)
 
@@ -638,6 +642,18 @@ The mock answers as LegendKeeper does only with its **faithful** setting on (`te
 these runs turn on and nothing else does): each behaviour there names the owner's run or the part of the spec it comes
 from, and one no real run has established yet is modelled as the bridge assumes it and says so. A failing item's detail
 carries the whole answer (`whole.ts`), never a slice of it.
+
+**On a live-like copy too (R4 A4).** On the server the state a check copies (`copyBridgeState`) is the owner's, not the
+seed's: the pack approved with its governance sections published. Every check that copies it (tagging-f5a,
+automation-f5b, identity-f5c, f6a-reftypes, f6b-nav, f6c-territory, f6d-names, f7-1-core, f7b-art, f7d-art-set,
+f10-chronology, f12-direct, narrative-f4c and consistency-f4b) also runs, beside its fresh-world run, on a LIVE-LIKE
+copy (`test/sandbox-mock/live-like.ts`, `LIVE`): the Approved Supplementary Tags changed from the seed's, the Reference
+Type Vocabulary published, the index tag rule published in the owner's words and in the older form (a story line),
+Territory and Nation seeded with roles (one bound by the owner's own mapping), the per-project switches set (some off),
+and the governance read from `arkona`, each approved as the owner would. So a check never assumes the seed: it reads
+the copied, approved state (the throwaway governance page writes the copied rules in their own form, f6b takes its tag
+words from the approved rule, f6c and f6d switch their codes on in the temporary database, and the copy keeps the
+registry's role bindings).
 
 ## Steps, timeouts and the clean-up (R4.1)
 

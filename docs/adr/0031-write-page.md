@@ -101,3 +101,27 @@ dropRegions?, dryRun?, detail?, project }`, `access: write`, `destructiveHint: t
 - The engine gains generic hooks (`verifyAfterWrite`, `journalOperation`, `replan`, `registerPlanner`, proposal
   `extras`) that C2's tools (set_facts, link edits) can use without new engine work.
 - `document_versions` is a cache: losing it only makes section edits from older reads refuse.
+
+## Amendment (R4 A7-01, 27 November 2026): API drift is not a difference
+
+Decision 6's comparison ignores one thing more: a field LegendKeeper stores that the write did not send and the vendored
+spec does not define where it is (for the block's kind, a run, a run's mention, or any object inside a block), at any
+depth. It is LegendKeeper's own, added since the spec was vendored, so it never makes a write read as "written but not
+as planned". The verification names it (`apiDrift`, as `<schema>.<field>`: `ParagraphBlock.pos`, `Run.color`), and the
+Errors page records it once a day (`API_DRIFT`, as #108 does for a resource's fields). A field the write sent, or one the
+spec defines, is compared as before. The same rule serves every comparison built on it: the automation's read-backs and
+governance carry-over, Review's checks before a Revert, and the chronology's row checks; a governance section's digest
+leaves such fields out too, so an approval still holds the day LegendKeeper starts returning one.
+
+## Amendment (R4 A7-02, 27 November 2026): blocks are written back in one write shape
+
+Blocks read from LegendKeeper were written back with every field but `version`, and the write was then refused by the
+spec's `additionalProperties: false` the day LegendKeeper added a field. Every path that writes blocks it read now sends
+them in one write shape (`blocksForWrite`, src/lk/spec-fields.ts): a field the vendored spec does not define where it is
+is left out (API drift) and named in the result (write_page's `apiDrift.leftOut`, a restore's `cannotRestore`). A run
+whose only unknown part is such a mark keeps its text; only a run with no text, mention or break is an inline icon. The
+block-by-block plan compares blocks, and the in-lock check hashes documents, in that shape. ADR 0022 decision 6 stands:
+a block whose runs carry an unknown field is a Markdown keep region, and write_page keeps it as LegendKeeper holds it,
+writing the page block by block around it (as for an inline icon) rather than sending it without the field; an edited
+block may keep a field of its own that it already carried (the shape leaves it out when sent), while a colour written as
+a `<span>` is still refused.

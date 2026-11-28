@@ -213,6 +213,11 @@ export interface RevertDeps {
    */
   readonly approvedRevertible?: (projectId: string, jobId: string) => boolean;
   /**
+   * R4 B16 (ADR 0081's deferred item): the bridge's own lifecycle record, reset alongside the page: a lifecycle job's
+   * records marked reverted once its revert has succeeded.
+   */
+  readonly lifecycle?: { markReverted(projectId: string, jobId: string, revertJobId: string): number };
+  /**
    * v3 F5b (ADR 0068): a job Revert refuses although it is on the Review page, with its code and message (a governance
    * amendment recording that an automation was switched off: switching the code on again is the way back).
    */
@@ -247,16 +252,119 @@ const isNotFound = (e: unknown): boolean => {
   return lk?.status === 404 || (e as { code?: unknown })?.code === 'NOT_FOUND';
 };
 
+/** A follow-up as the revert's record keeps it: what was planned (with its key and, R4 A1-21, what it brings back). */
+type PlannedFollowUp = EntityFollowUp & { readonly key: string };
+
+/** A revert's record (`job_reverts.targets`), parsed; {} when it cannot be. */
+function parseNote(text: string | null | undefined): Obj {
+  if (!text) return {};
+  try {
+    const v = JSON.parse(text) as unknown;
+    return isObj(v) ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+const asList = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : []);
+
+/**
+ * R4 A1-21: what a revert's follow-ups came to, for the Review card. `running`: some have not finished (they run again
+ * at start when a stop left them so); `incomplete`: some did not bring everything back (`notBack`, with the `problems`),
+ * and they can be run again; `done`: everything they were for is back. A page made again from its copy has a new id:
+ * `idsChanged` maps each old id to the new one, and `linkedFrom` lists the pages that linked to an old id (to relink).
+ */
+export interface RevertFollowUps {
+  readonly state: 'running' | 'incomplete' | 'done';
+  readonly notBack: readonly string[];
+  readonly problems: readonly string[];
+  readonly idsChanged: readonly {
+    readonly oldId: string;
+    readonly newId: string;
+    readonly name: string | null;
+  }[];
+  readonly linkedFrom: readonly {
+    readonly oldId: string;
+    readonly newId: string;
+    readonly pages: readonly { readonly id: string; readonly name: string | null }[];
+  }[];
+}
+
+/** R4 A1-21: whether one follow-up's outcome brought back everything it was for. */
+export function followUpOk(o: Obj): boolean {
+  if (typeof o.problem === 'string' && o.problem !== '') return false;
+  if (Array.isArray(o.notBack) && o.notBack.length > 0) return false;
+  return o.status === undefined || o.status === 'succeeded';
+}
+
+/** R4 A1-21: the follow-ups of a revert's record (its `targets` JSON), as the Review card shows them; null: none. */
+export function followUpsView(note: unknown): RevertFollowUps | null {
+  if (!isObj(note) || !Array.isArray(note.followUps)) return null;
+  const planned = note.followUps.filter(isObj);
+  if (planned.length === 0) return null;
+  const done = Array.isArray(note.followUpsDone) ? note.followUpsDone.filter(isObj) : [];
+  const notBack: string[] = [];
+  const problems: string[] = [];
+  const idsChanged: RevertFollowUps['idsChanged'][number][] = [];
+  const linkedFrom: RevertFollowUps['linkedFrom'][number][] = [];
+  let pending = note.followUpsRunning !== undefined;
+  let failed = false;
+  for (const f of planned) {
+    const o = done.find((x) => x.key === f.key);
+    if (!o) {
+      pending = true;
+      continue;
+    }
+    if (!followUpOk(o)) {
+      failed = true;
+      const lost = Array.isArray(o.notBack) ? o.notBack.map(String) : [];
+      notBack.push(...(lost.length > 0 ? lost : [typeof f.label === 'string' ? f.label : String(f.kind)]));
+      if (typeof o.problem === 'string' && o.problem !== '') problems.push(o.problem);
+    }
+    for (const im of Array.isArray(o.images) ? o.images.filter(isObj) : [])
+      if (typeof im.problem === 'string') problems.push(`${String(im.name ?? im.oldId)}: ${im.problem}`);
+    for (const r of Array.isArray(o.recreated) ? o.recreated.filter(isObj) : [])
+      if (typeof r.oldId === 'string' && typeof r.newId === 'string' && r.oldId !== r.newId)
+        idsChanged.push({ oldId: r.oldId, newId: r.newId, name: typeof r.name === 'string' ? r.name : null });
+    for (const l of Array.isArray(o.linkedFrom) ? o.linkedFrom.filter(isObj) : [])
+      if (typeof l.oldId === 'string' && typeof l.newId === 'string' && Array.isArray(l.pages))
+        linkedFrom.push({
+          oldId: l.oldId,
+          newId: l.newId,
+          pages: l.pages
+            .filter(isObj)
+            .map((p) => ({ id: String(p.id), name: typeof p.name === 'string' ? p.name : null })),
+        });
+  }
+  return {
+    state: pending ? 'running' : failed ? 'incomplete' : 'done',
+    notBack,
+    problems,
+    idsChanged,
+    linkedFrom,
+  };
+}
+
+export type FollowUpsAgainResult =
+  | { readonly status: 'running'; readonly revertJobId: string; readonly followUps: number }
+  | { readonly status: 'refused'; readonly code: string; readonly message: string };
+
 export class RevertService {
   private offs: (() => void)[] = [];
   /** CR-2026-11-R2 (R2-21): the jobs a revert is being prepared for (until its record says `submitted`). */
   private readonly reserved = new Set<string>();
   /** CR-2026-11-R2 (R2-23): the ready set the owner was last shown, by job (bounded). */
   private readonly shown = new Map<string, readonly string[]>();
+  /** R4 A1-21: the reverts (their `job_reverts` ids) whose follow-ups are running now. */
+  private readonly following = new Set<number>();
 
   constructor(private readonly d: RevertDeps) {}
 
-  /** Registers the in-lock checks and follows revert jobs to their end. Returns a detach. */
+  /**
+   * Registers the in-lock checks and follows revert jobs to their end. Returns a detach. R4 A1-21: what a stop left
+   * unfinished is taken up again: a revert job that ended while its record still said `submitted` is settled, and the
+   * follow-ups of a revert that succeeded which have no outcome yet run again (in the background).
+   */
   start(): () => void {
     this.offs.push(this.d.engine.registerAsyncChecker(REVERT_CHECKER, revertChecker));
     this.offs.push(this.d.engine.registerChecker(REVERT_BLOCKS_CHECKER, blocksChecker));
@@ -270,6 +378,7 @@ export class RevertService {
         }
       }),
     );
+    this.follow('taking up what a stop left of the reverts', this.resume());
     return () => this.stop();
   }
 
@@ -318,21 +427,31 @@ export class RevertService {
       };
     const prev = this.d.db
       .prepare(
-        `SELECT state, revert_job_id FROM job_reverts WHERE project_id = ? AND job_id = ? ORDER BY id DESC LIMIT 1`,
+        `SELECT state, revert_job_id, targets FROM job_reverts WHERE project_id = ? AND job_id = ? ORDER BY id DESC LIMIT 1`,
       )
-      .get(projectId, jobId) as { state: string; revert_job_id: string } | undefined;
+      .get(projectId, jobId) as { state: string; revert_job_id: string; targets: string } | undefined;
     if (prev?.state === 'submitted')
       return {
         ok: false,
         code: 'REVERT_RUNNING',
         message: `A revert of job ${jobId} is running (job ${prev.revert_job_id}).`,
       };
-    if (prev?.state === 'succeeded')
+    if (prev?.state === 'succeeded') {
+      // R4 A1-21: a revert whose follow-ups did not bring everything back is finished by running them again, not by a
+      // second revert.
+      const fu = followUpsView(parseNote(prev.targets));
       return {
         ok: false,
         code: 'ALREADY_REVERTED',
-        message: `Job ${jobId} has been reverted (job ${prev.revert_job_id}).`,
+        message:
+          `Job ${jobId} has been reverted (job ${prev.revert_job_id}).` +
+          (fu?.state === 'incomplete'
+            ? ` What its follow-ups bring back is not all back (${fu.notBack.join(', ')}): run them again (Review page, “Bring back the rest”).`
+            : fu?.state === 'running'
+              ? ' Its follow-ups are still bringing back what LegendKeeper could not undo itself.'
+              : ''),
       };
+    }
     if (split && this.d.splits?.isReverted?.(projectId, jobId) === true)
       return {
         ok: false,
@@ -348,6 +467,13 @@ export class RevertService {
     const cache = new Map<string, Promise<{ exists: boolean; body: unknown }>>();
     return {
       jobId,
+      // R4 A1-21: a delete's copy is kept DELETE_COPY_RETENTION_DAYS; past that its record is gone (the pruner).
+      copyKept: (snapshotId, resourceId) =>
+        this.d.db
+          .prepare(
+            'SELECT 1 FROM delete_copies WHERE project_id = ? AND snapshot_id = ? AND resource_id = ? LIMIT 1',
+          )
+          .get(projectId, snapshotId, resourceId) !== undefined,
       read: (op: string, params: OpParams) => {
         const key = `${op} ${stableJson(params)}`;
         let p = cache.get(key);
@@ -485,6 +611,7 @@ export class RevertService {
           steps,
           ...(parts.resources ? { resources: parts.resources } : {}),
           ...(parts.documents ? { documents: parts.documents } : {}),
+          ...(parts.assets ? { assets: parts.assets } : {}),
           ...(out.followUp ? { followUp: out.followUp } : {}),
         };
       }
@@ -823,7 +950,7 @@ export class RevertService {
           ? ` Once it succeeds, ${images.length === 1 ? 'the placed image goes' : `the ${images.length} placed images go`} back to the Staging page (${images.length === 1 ? 'its file is' : 'their files are'} already copied to the bridge’s server), and ${images.length === 1 ? 'it is' : 'they are'} deleted from the library (${images.length === 1 ? 'its bytes' : 'their bytes'} kept first).`
           : '') +
         (readyPlans.some((p) => p.followUp)
-          ? ` Once it succeeds, what LegendKeeper can no longer undo itself is brought back from its copy (a page made again, with a new id; an asset uploaded again).`
+          ? ` Once it succeeds, what LegendKeeper can no longer undo itself is brought back from its copy (a page made again, with a new id; an asset uploaded again); the Review card shows what came back.`
           : '') +
         ` The journal (bridge_journal_lookup with jobId ${jobId}) and the snapshots hold everything as it was, if you need to go further.`,
     };
@@ -907,17 +1034,15 @@ export class RevertService {
           }
         : {}),
     });
-    let note: { targets?: unknown; images?: ImageNote[]; followUps?: (EntityFollowUp & { key: string })[] };
-    try {
-      note = JSON.parse(row.targets) as typeof note;
-    } catch {
-      note = {};
-    }
-    // v3 F12 (ADR 0081, D3): the deletions LegendKeeper can no longer undo itself, brought back from their copies.
-    if (state === 'succeeded' && (note.followUps ?? []).length > 0)
+    const note = parseNote(row.targets) as { images?: ImageNote[]; followUps?: PlannedFollowUp[] };
+    // v3 F12 (ADR 0081, D3): the deletions LegendKeeper can no longer undo itself, brought back from their copies. R4
+    // A1-21: the item is marked reverted only once they are all back; until then it stays on the Review page, with what
+    // is not back.
+    const followUps = state === 'succeeded' ? (note.followUps ?? []) : [];
+    if (followUps.length > 0)
       this.follow(
         'bringing back what a revert restores from its copies',
-        this.afterFollowUps(row.id, row.project_id, row.job_id, note.followUps!),
+        this.afterFollowUps(row.id, row.project_id, row.job_id, followUps),
       );
     const notes = note.images ?? [];
     if (state !== 'succeeded') {
@@ -925,7 +1050,16 @@ export class RevertService {
       this.follow('dropping the copies of a revert’s images', this.dropCopies(notes));
       return;
     }
-    this.d.review.markReverted(row.project_id, row.job_id);
+    if (followUps.length === 0) this.d.review.markReverted(row.project_id, row.job_id);
+    // R4 B16: the change's lifecycle record (a lifecycle job's) is reset with the page: marked reverted by this job.
+    try {
+      this.d.lifecycle?.markReverted(row.project_id, row.job_id, job.id);
+    } catch (err) {
+      this.d.log?.warn(
+        { err, jobId: row.job_id },
+        'the reverted job’s lifecycle record could not be marked reverted',
+      );
+    }
     if (notes.length > 0)
       this.follow(
         'putting a revert’s images back on the Staging page',
@@ -1009,9 +1143,8 @@ export class RevertService {
       }
     }
     try {
-      this.d.db
-        .prepare('UPDATE job_reverts SET targets = ? WHERE id = ?')
-        .run(JSON.stringify({ ...note, images: done }), revertId);
+      // R4 A1-21: into the record as it is now (the follow-ups record their outcomes in it meanwhile).
+      this.update(revertId, (now) => ({ ...note, ...now, images: done }));
     } catch {
       // the record keeps the copies as they were; the audit row below says what happened
     }
@@ -1030,54 +1163,180 @@ export class RevertService {
    * v3 F12 (ADR 0081, D3): each deletion LegendKeeper can no longer undo itself, once the revert job has succeeded: a
    * page made again (with the pages under it) from the copy kept before the delete, or an asset uploaded again from its
    * kept bytes (pages relinked where unchanged). Each outcome is recorded with the revert and audited.
+   *
+   * R4 A1-21: each outcome is recorded as soon as it is known (`followUpsDone`, by key), and the record says while they
+   * run (`followUpsRunning`), so a stop leaves the rest to run again at start. Only the follow-ups that have not brought
+   * everything back run (again): each is safe to repeat (src/review/delete-restore.ts). The item is marked reverted once
+   * every one is back; until then the Review card shows what is not.
    */
   private async afterFollowUps(
     revertId: number,
     projectId: string,
     jobId: string,
-    followUps: readonly (EntityFollowUp & { key: string })[],
+    followUps: readonly PlannedFollowUp[],
   ): Promise<void> {
-    const done: Obj[] = [];
-    for (const f of followUps) {
-      try {
-        if (f.kind === 'recreate_pages') {
-          if (!this.d.recreatePages) throw new Error('the snapshot restores are not available here');
-          done.push({
-            key: f.key,
-            kind: f.kind,
-            ...(await this.d.recreatePages(projectId, f.snapshotId, f.rootId)),
-          });
-        } else if (f.kind === 'restore_document') {
-          if (!this.d.restoreDocument) throw new Error('LegendKeeper’s restore is not available here');
-          done.push({
-            key: f.key,
-            kind: f.kind,
-            ...(await this.d.restoreDocument(projectId, f.resourceId, f.documentId, f.snapshotId)),
-          });
-        } else {
-          if (!this.d.reuploadAsset) throw new Error('the image pipeline is not available here');
-          done.push({
-            key: f.key,
-            kind: f.kind,
-            ...(await this.d.reuploadAsset(projectId, f.assetId, f.before)),
-          });
-        }
-      } catch (e) {
-        this.d.log?.warn({ err: e, jobId, followUp: f.kind }, 'a revert’s follow-up failed');
-        done.push({ key: f.key, kind: f.kind, problem: e instanceof Error ? e.message : String(e) });
-      }
-    }
+    if (this.following.has(revertId)) return;
+    this.following.add(revertId);
     try {
-      const row = this.d.db.prepare('SELECT targets FROM job_reverts WHERE id = ?').get(revertId) as
-        { targets: string } | undefined;
-      const note = row ? (JSON.parse(row.targets) as Obj) : {};
-      this.d.db
-        .prepare('UPDATE job_reverts SET targets = ? WHERE id = ?')
-        .run(JSON.stringify({ ...note, followUpsDone: done }), revertId);
-    } catch {
-      // the audit row below says what happened
+      const outcomes = new Map<string, Obj>();
+      const read = () => parseNote(this.recordOf(revertId)?.targets);
+      for (const o of asList(read().followUpsDone)) if (typeof o.key === 'string') outcomes.set(o.key, o);
+      this.update(revertId, (now) => ({ ...now, followUpsRunning: this.d.now() }));
+      const ran: Obj[] = [];
+      for (const f of followUps) {
+        const prev = outcomes.get(f.key);
+        if (prev && followUpOk(prev)) continue;
+        let out: Obj;
+        try {
+          out = { key: f.key, kind: f.kind, ...(await this.runFollowUp(projectId, f)) };
+        } catch (e) {
+          this.d.log?.warn({ err: e, jobId, followUp: f.kind }, 'a revert’s follow-up failed');
+          out = { key: f.key, kind: f.kind, problem: e instanceof Error ? e.message : String(e) };
+        }
+        outcomes.set(f.key, out);
+        ran.push(out);
+        this.update(revertId, (now) => ({ ...now, followUpsDone: [...outcomes.values()] }));
+      }
+      this.update(revertId, (now) => {
+        const { followUpsRunning: _done, ...rest } = now;
+        void _done;
+        return { ...rest, followUpsDone: [...outcomes.values()] };
+      });
+      this.d.policy.audit('system', 'job.revert', jobId, undefined, {
+        outcome: 'follow_ups',
+        followUps: ran,
+      });
+      if (followUps.every((f) => outcomes.has(f.key) && followUpOk(outcomes.get(f.key)!)))
+        this.d.review.markReverted(projectId, jobId);
+    } finally {
+      this.following.delete(revertId);
     }
-    this.d.policy.audit('system', 'job.revert', jobId, undefined, { outcome: 'follow_ups', followUps: done });
+  }
+
+  /** One follow-up (see `afterFollowUps`). */
+  private async runFollowUp(projectId: string, f: PlannedFollowUp): Promise<Obj> {
+    if (f.kind === 'recreate_pages') {
+      if (!this.d.recreatePages) throw new Error('the snapshot restores are not available here');
+      return this.d.recreatePages(projectId, f.snapshotId, f.rootId);
+    }
+    if (f.kind === 'restore_document') {
+      if (!this.d.restoreDocument) throw new Error('LegendKeeper’s restore is not available here');
+      return this.d.restoreDocument(projectId, f.resourceId, f.documentId, f.snapshotId);
+    }
+    if (!this.d.reuploadAsset) throw new Error('the image pipeline is not available here');
+    return this.d.reuploadAsset(projectId, f.assetId, f.before);
+  }
+
+  private recordOf(revertId: number):
+    | {
+        id: number;
+        project_id: string;
+        job_id: string;
+        revert_job_id: string;
+        state: string;
+        targets: string;
+      }
+    | undefined {
+    return this.d.db
+      .prepare('SELECT id, project_id, job_id, revert_job_id, state, targets FROM job_reverts WHERE id = ?')
+      .get(revertId) as ReturnType<RevertService['recordOf']>;
+  }
+
+  /** The revert's record (`targets`) changed from what it holds now, in one statement (the follow-ups share it). */
+  private update(revertId: number, change: (now: Obj) => Obj): void {
+    const now = parseNote(this.recordOf(revertId)?.targets);
+    this.d.db
+      .prepare('UPDATE job_reverts SET targets = ? WHERE id = ?')
+      .run(JSON.stringify(change(now)), revertId);
+  }
+
+  /**
+   * R4 A1-21: what a stop left (at start): a revert job that ended while its record still said `submitted` is settled
+   * now; the follow-ups of a revert that succeeded which have no outcome yet, or were running, run again.
+   */
+  private async resume(): Promise<void> {
+    // Once the runtime has finished wiring itself (`start` runs while it is built: the splits come after the reverts).
+    await new Promise((resolve) => setImmediate(resolve));
+    let rows: { id: number; project_id: string; job_id: string; revert_job_id: string; state: string }[];
+    try {
+      rows = this.d.db
+        .prepare(
+          `SELECT id, project_id, job_id, revert_job_id, state FROM job_reverts WHERE state = 'submitted'
+             OR (state = 'succeeded' AND targets LIKE '%"followUps"%') ORDER BY id`,
+        )
+        .all() as typeof rows;
+    } catch {
+      return;
+    }
+    for (const r of rows) {
+      if (r.state === 'submitted') {
+        const job = this.d.engine.queries.getJob(r.project_id, r.revert_job_id);
+        if (job && TERMINAL_JOB_STATUSES.has(job.status)) {
+          try {
+            this.finished(job);
+          } catch (err) {
+            this.d.log?.warn({ err, jobId: job.id }, 'a revert could not be settled');
+          }
+        }
+        continue;
+      }
+      const note = parseNote(this.recordOf(r.id)?.targets);
+      const planned = asList(note.followUps) as unknown as PlannedFollowUp[];
+      const done = asList(note.followUpsDone);
+      const unfinished =
+        note.followUpsRunning !== undefined || planned.some((f) => !done.some((o) => o.key === f.key));
+      if (planned.length > 0 && unfinished) await this.afterFollowUps(r.id, r.project_id, r.job_id, planned);
+    }
+  }
+
+  /**
+   * R4 A1-21: the owner runs a revert's follow-ups again (the Review card's "Bring back the rest"): those that did not
+   * bring everything back, in the background. Refused when there is nothing to run or they are running now.
+   */
+  followUpsAgain(actor: 'owner', projectId: string, jobId: string): FollowUpsAgainResult {
+    if (actor !== 'owner') throw new RevertError('NOT_OWNER', 'Only the owner reverts a job.');
+    const refused = (code: string, message: string): FollowUpsAgainResult => ({
+      status: 'refused',
+      code,
+      message,
+    });
+    if (!this.d.engine.queries.getJob(projectId, jobId))
+      return refused('JOB_NOT_FOUND', `There is no job ${jobId} in this project.`);
+    const row = this.d.db
+      .prepare(
+        `SELECT id, revert_job_id, state, targets FROM job_reverts WHERE project_id = ? AND job_id = ? ORDER BY id DESC LIMIT 1`,
+      )
+      .get(projectId, jobId) as
+      { id: number; revert_job_id: string; state: string; targets: string } | undefined;
+    const note = parseNote(row?.targets);
+    const planned = asList(note.followUps) as unknown as PlannedFollowUp[];
+    const done = asList(note.followUpsDone);
+    const pending = planned.filter((f) => {
+      const o = done.find((x) => x.key === f.key);
+      return !o || !followUpOk(o);
+    });
+    if (!row || row.state !== 'succeeded' || pending.length === 0)
+      return refused(
+        'NOTHING_TO_RUN',
+        row?.state === 'succeeded' && planned.length > 0
+          ? `Everything the revert of job ${jobId} brings back is back.`
+          : `No revert of job ${jobId} has anything to bring back.`,
+      );
+    if (this.following.has(row.id))
+      return refused(
+        'FOLLOW_UPS_RUNNING',
+        `The follow-ups of the revert of job ${jobId} are running now: look again when they end.`,
+      );
+    this.d.policy.audit('owner', 'job.revert', jobId, undefined, {
+      outcome: 'follow_ups_again',
+      revertJobId: row.revert_job_id,
+      followUps: pending.map((f) => ({ key: f.key, kind: f.kind })),
+    });
+    this.follow(
+      'bringing back the rest of what a revert restores',
+      this.afterFollowUps(row.id, projectId, jobId, planned),
+    );
+    return { status: 'running', revertJobId: row.revert_job_id, followUps: pending.length };
   }
 
   /** Removes the copies of images' files made for a revert that did not go ahead. */

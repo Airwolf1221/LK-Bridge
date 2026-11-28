@@ -881,18 +881,27 @@ describe('the 25 November 2026 freeze (ADR 0042 amendment 2, ADR 0061 amendment 
     installApi(routes()); // a full snapshot is running: the page polls every 3 seconds
     const held = holdGets('/snapshots', 1);
     renderApp('/ui/snapshots');
-    expect(await screen.findByTestId('store-size')).toBeInTheDocument();
-    // The first poll is sent and does not answer (the bridge is busy): five more polls are skipped, not piled up.
-    await act(async () => {
-      vi.advanceTimersByTime(3000);
-      await Promise.resolve();
-    });
-    await waitFor(() => expect(held).toHaveLength(1));
-    for (let i = 0; i < 5; i++)
-      await act(async () => {
+    expect(await screen.findByTestId('store-size', {}, { timeout: 10_000 })).toBeInTheDocument();
+    // The interval's turns, 3 seconds each (setInterval is the only timer faked).
+    const turn = () =>
+      act(async () => {
         vi.advanceTimersByTime(3000);
         await Promise.resolve();
       });
+    /** Turns the interval until `check` holds (at most 20 turns), letting real time pass between turns. */
+    const turnUntil = async (check: () => boolean) => {
+      for (let i = 0; i < 20 && !check(); i++) {
+        await turn();
+        await new Promise((r) => setTimeout(r, 10));
+      }
+    };
+    // The first poll is sent and does not answer (the bridge is busy): five more polls are skipped, not piled up.
+    // R4 B18: the page arms its 3-second poll in an effect once the first answer says a snapshot is running, a turn of
+    // React's after the store's size shows, so the first turn can come before it (3 runs in 20 under load): the
+    // interval turns until the poll is sent. Extra turns cannot send a second one while it is pending.
+    await turnUntil(() => held.length > 0);
+    expect(held).toHaveLength(1);
+    for (let i = 0; i < 5; i++) await turn();
     expect(held).toHaveLength(1);
     expect(inflightPaths().filter((p) => p.startsWith('/snapshots?'))).toHaveLength(1);
     // Once it answers, the next poll is sent.
@@ -900,12 +909,13 @@ describe('the 25 November 2026 freeze (ADR 0042 amendment 2, ADR 0061 amendment 
       held[0]!.release();
       await Promise.resolve();
     });
-    await waitFor(() => expect(inflightPaths().filter((p) => p.startsWith('/snapshots?'))).toHaveLength(0));
-    await act(async () => {
-      vi.advanceTimersByTime(3000);
-      await Promise.resolve();
+    await waitFor(() => expect(inflightPaths().filter((p) => p.startsWith('/snapshots?'))).toHaveLength(0), {
+      timeout: 10_000,
     });
-    await waitFor(() => expect(held).toHaveLength(2));
+    // The next turn after the page has taken the answer in sends the next poll; never two at once.
+    await turnUntil(() => held.length > 1);
+    expect(held).toHaveLength(2);
+    expect(inflightPaths().filter((p) => p.startsWith('/snapshots?'))).toHaveLength(1);
     expect(held.filter((h) => h.aborted)).toHaveLength(0);
   });
 

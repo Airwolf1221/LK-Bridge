@@ -7,9 +7,14 @@ import { describe, expect, it } from 'vitest';
 import { BudgetWaitError, RestartWaitError } from '../../src/lk/errors.js';
 import { json, lkError, rate, READ, setup, track, WRITE } from './governor-helpers.js';
 
-const flush = async () => {
-  for (let i = 0; i < 5; i++) await Promise.resolve();
-};
+/**
+ * Lets every pending promise settle. R4 B17: it once took five microtask turns, which was enough on Node 24 but not on
+ * Node 22, whose `fetch` reads a cloned Response's body (the governor's error-body read) in more turns, so "a retry's
+ * back-off ends at once" saw no error yet. A macrotask (`setImmediate`) runs only after every pending microtask, on any
+ * Node version. The governor runs on the fake clock, so no back-off, pacing or budget timer can fire during the flush:
+ * what each test asserts is unchanged.
+ */
+const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 describe('Governor.stopWaits (a restart)', () => {
   it('a call queued for budget is refused at once, as a parked budget wait, and never sent', async () => {

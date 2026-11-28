@@ -292,7 +292,7 @@ const uploadSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      'Stage instead of placing: uploaded, verified and hidden in the staging folder, to be placed later with staged_id. A destination given is kept as the intended one.',
+      'Stage instead of placing: the image waits on the bridge’s server (nothing goes to LegendKeeper yet), to be placed later with staged_id (by upload_image or a pack tool). A destination given is kept as the intended one.',
     ),
   deduplicate: z
     .boolean()
@@ -317,7 +317,7 @@ export function imageTools(deps: ToolDeps): McpToolProvider[] {
       description:
         'Uploads an image as a LegendKeeper asset: converted to WebP (quality 90; orientation, transparency and animation kept), checked after storing, and filed in the right folder. Give exactly ONE source: `data_base64` (small images only: 2 MB is about 2.7 million characters), ' +
         (deps.settings.upload.allowUrlSource ? '`url` (a public https image)' : '`url` (switched off here)') +
-        ', `file` (a ChatGPT conversation attachment), `upload_id` (from prepare_image_upload: for agents with a shell) or `staged_id` (an image already staged). In ChatGPT, pass a conversation attachment as `file` (ChatGPT fills it in); agents with a shell use `upload_id`; `data_base64` is for small images only. `destination`: `for_character` { name, race } (the character’s folder), `for_page` (a character’s page, Working or Archived included, or one of its specialist pages such as “{name} - Art”, gives its character’s folder; the race is read from its Race / Species fact) or `folder` (an id, or a path such as "Characters / Beastkin / Qishen / Mehrana al-Khalid"), plus `subfolders` (a list, or one path such as "Wardrobe / Qipao"); missing folders are created. dryRun lists the folders it would create. `stage: true` keeps the image hidden for later placement. The same original sent again returns the existing asset: never upload a copy to move an image. At scope propose the image is staged and its placement is the proposal. Never repeat a call that returned a jobId or proposalId. Then put the image on a page with write_page: ![alt](asset url). Example: { "data_base64": "…", "destination": { "for_character": { "name": "Asagiri Miyabi", "race": "Foxian" } }, "subfolders": "Wardrobe / Qipao", "project": "test" }. Cost: 2 writes (1 more per new folder), 1 read and 1 download to verify. PNG, JPEG, GIF or WebP up to ' +
+        ', `file` (a ChatGPT conversation attachment), `upload_id` (from prepare_image_upload: for agents with a shell) or `staged_id` (an image already staged). In ChatGPT, pass a conversation attachment as `file` (ChatGPT fills it in); agents with a shell use `upload_id`; `data_base64` is for small images only. `destination`: `for_character` { name, race } (the character’s folder), `for_page` (a character’s page, Working or Archived included, or one of its specialist pages such as “{name} - Art”, gives its character’s folder; the race is read from its Race / Species fact) or `folder` (an id, or a path such as "Characters / Beastkin / Qishen / Mehrana al-Khalid"), plus `subfolders` (a list, or one path such as "Wardrobe / Qipao"); missing folders are created. dryRun lists the folders it would create. `stage: true` keeps the image on the bridge’s server for later placement (nothing goes to LegendKeeper until it is placed). The same original sent again returns the existing asset: never upload a copy to move an image. At scope propose the image is staged and its placement is the proposal. Never repeat a call that returned a jobId or proposalId. Then put the image on a page with write_page: ![alt](asset url). Example: { "data_base64": "…", "destination": { "for_character": { "name": "Asagiri Miyabi", "race": "Foxian" }, "subfolders": "Wardrobe / Qipao" }, "project": "test" }. Cost: 2 writes (1 more per new folder), 1 read and 1 download to verify. PNG, JPEG, GIF or WebP up to ' +
         `${max} bytes.`,
       inputSchema: uploadSchema,
       // v3 F2 (ADR 0049 decision 11): ChatGPT replaces a conversation attachment given to `file` with a file object.
@@ -414,7 +414,7 @@ async function uploadBytesOnce(
   args: UploadArgs,
 ): Promise<CreateOutcome> {
   const id = args.upload_id;
-  if (id === undefined) return uploadBytes(pd, mctx, svc, args);
+  if (id === undefined) return uploadAndRelease(pd, mctx, svc, args);
   if (!svc.slots.hold(id)) {
     return {
       kind: 'answer',
@@ -428,9 +428,24 @@ async function uploadBytesOnce(
     };
   }
   try {
-    return await uploadBytes(pd, mctx, svc, args);
+    return await uploadAndRelease(pd, mctx, svc, args);
   } finally {
     svc.slots.release(id);
+  }
+}
+
+/** R4 B18: the original's claim (taken at the duplicate check) is released however the call ends. */
+async function uploadAndRelease(
+  pd: ProjectDeps,
+  mctx: McpToolContext,
+  svc: ImageService,
+  args: UploadArgs,
+): Promise<CreateOutcome> {
+  const claims: (() => void)[] = [];
+  try {
+    return await uploadBytes(pd, mctx, svc, args, claims);
+  } finally {
+    for (const release of claims) release();
   }
 }
 
@@ -439,7 +454,12 @@ async function uploadBytes(
   mctx: McpToolContext,
   svc: ImageService,
   args: UploadArgs,
+  /** R4 B18: where the original's claim's release goes (called once the record is written, or the call ends). */
+  claims: (() => void)[],
 ): Promise<CreateOutcome> {
+  const released = () => {
+    for (const release of claims.splice(0)) release();
+  };
   const answer = (result: McpToolResult, final?: Record<string, unknown>): CreateOutcome => ({
     kind: 'answer',
     result,
@@ -536,9 +556,12 @@ async function uploadBytes(
     throw e;
   }
 
-  // ---- deduplication, by the original's hash
+  // ---- deduplication, by the original's hash. R4 B18: the check and the claim are one step, so two calls with the same
+  // image at once make one upload: the second waits for the first's record, then answers with it.
   if (args.deduplicate !== false) {
-    const dup = svc.findDuplicate(pd.project.id, img.source.sha256);
+    const claim = await svc.claimOriginal(pd.project.id, img.source.sha256);
+    if ('release' in claim) claims.push(claim.release);
+    const dup = 'dup' in claim ? claim.dup : null;
     if (dup) {
       if (slot && !args.dryRun) await svc.slots.consume(slot);
       const job = dup.jobId ? pd.engine.queries.getJob(pd.project.id, dup.jobId) : undefined;
@@ -613,6 +636,7 @@ async function uploadBytes(
       if (e instanceof ImageServiceError) return fail(e.code, e.message, e.details);
       throw e;
     }
+    released(); // its record is written: a call with the same image finds it now
     if (slot) await svc.slots.consume(slot);
     const stagedHead = { ...head, destination: { path: [], createsFolders: [], onServer: true } };
     let body: Record<string, unknown> = { ...stagedHead, ...rowAnswer(pd, staged, undefined) };
@@ -664,6 +688,7 @@ async function uploadBytes(
     source,
     origin: mcpOrigin(mctx, TOOL),
   });
+  released(); // its record is written (or none will be: a proposal): a call with the same image finds it now
   if (!started.row) {
     // A proposal or a refusal for the upload itself (the gate refuses uploads at scope propose unless staging).
     const s = started.submitted as { proposalId?: string };

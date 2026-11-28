@@ -665,6 +665,13 @@ export interface CoreTextInput {
   /** With planned blocks (the moved images): the Art page's images section and its boundary sections. */
   readonly section?: string;
   readonly boundaries?: readonly string[];
+  /**
+   * R4 (A1-07), the Core with an existing Art page: the label of the job's `pack.core_images` check, which read that
+   * page's images just before this write. A planned removal whose file the Art page no longer holds is kept on the Core
+   * (`kept`, in the job's result): ADR 0072 D3, an image is never dropped. Without that check's answer, every removal
+   * is kept.
+   */
+  readonly artCheck?: { readonly label: string; readonly page: string };
 }
 
 /**

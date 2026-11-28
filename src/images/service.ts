@@ -26,6 +26,7 @@ import type { LkClient } from '../lk/client.js';
 import { downloadAsset } from './download.js';
 import { createHash } from 'node:crypto';
 import {
+  SYSTEM_PRINCIPAL,
   TERMINAL_JOB_STATUSES,
   type JobEngine,
   type JobEngineEvents,
@@ -179,6 +180,8 @@ export class ImageService {
     readonly stage: SlidingWindowLimiter;
   };
   private timers: NodeJS.Timeout[] = [];
+  /** R4 A5-04: the sweeps the timers started, still running (`stop()` waits for them). */
+  private readonly sweeping = new Set<Promise<unknown>>();
   private detach: (() => void)[] = [];
   /**
    * CR-2026-11-R2 (R2-38): the staged images a placement, a discard or a restore is deciding on right now (in process: one
@@ -412,24 +415,28 @@ export class ImageService {
     this.archives.start(this.o.timers !== false);
     if (this.o.timers !== false) {
       // CR-2026-11-R3 (R3-65): background work: its start and finish in the log, with the memory (the minute sweep
-      // only when memory moved or it failed).
+      // only when memory moved or it failed). R4 A5-04: each sweep is kept until it ends, so a stop waits for it.
       const log = this.o.log;
       const taskLog = log?.info
         ? { info: (obj: Record<string, unknown>, msg: string) => log.info!(obj, msg) }
         : undefined;
       const t1 = setInterval(
         () =>
-          void loggedTask(taskLog, 'image sweep', {}, () => this.sweep(), { quiet: true }).catch(
-            (err: unknown) => this.o.log?.warn({ err }, 'image sweep failed'),
+          this.keepSweep(
+            loggedTask(taskLog, 'image sweep', {}, () => this.sweep(), { quiet: true }).catch(
+              (err: unknown) => this.o.log?.warn({ err }, 'image sweep failed'),
+            ),
           ),
         SWEEP_MS,
       );
       const t2 = setInterval(
         () =>
-          void loggedTask(taskLog, 'kept bytes and staging expiry', {}, async () => {
-            await this.expireKept();
-            await this.expireStaged();
-          }).catch((err: unknown) => this.o.log?.warn({ err }, 'kept-bytes or staging expiry failed')),
+          this.keepSweep(
+            loggedTask(taskLog, 'kept bytes and staging expiry', {}, async () => {
+              await this.expireKept();
+              await this.expireStaged();
+            }).catch((err: unknown) => this.o.log?.warn({ err }, 'kept-bytes or staging expiry failed')),
+          ),
         KEPT_SWEEP_MS,
       );
       t1.unref();
@@ -438,11 +445,23 @@ export class ImageService {
     }
   }
 
-  stop(): void {
-    this.archives.stop();
+  /**
+   * Stops the timers, the hooks and the archive worker, and (R4 A5-04) waits for the work they started: the archive
+   * worker's pass and a sweep under way (a CLI-requested migrate-staging among them), so neither writes after the
+   * database closes. The runtime bounds the wait.
+   */
+  async stop(): Promise<void> {
+    const archives = this.archives.stop();
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
     for (const d of this.detach.splice(0)) d();
+    await Promise.allSettled([archives, ...this.sweeping]);
+  }
+
+  /** R4 A5-04: keeps a sweep a timer started until it ends (its failure is already logged). */
+  private keepSweep(p: Promise<unknown>): void {
+    this.sweeping.add(p);
+    void p.finally(() => this.sweeping.delete(p));
   }
 
   /**
@@ -479,10 +498,12 @@ export class ImageService {
   /**
    * v3 F2 (ADR 0049 decision 10): moves the old LegendKeeper staging folder's images to server staging. For each staged
    * record whose hidden asset is in that folder, its bytes are downloaded (checked against the record's SHA-256) and
-   * kept on the server, and the record becomes a server-staged image (same staged id). Then ONE proposal deletes those
-   * hidden assets (the delete keeper keeps their bytes as usual) and, when nothing else is in it, the folder. Anything it
-   * does not know is listed and left alone. Never deletes without a proposal; idempotent: copied records are not copied
-   * again, and while its proposal is pending nothing new is proposed.
+   * kept on the server, and the record becomes a server-staged image (same staged id). Then ONE job deletes those hidden
+   * assets (the delete keeper keeps their bytes as usual) and, when nothing else is in it, the folder. R4 B16 (ADR 0081's
+   * deferred item): the owner asked for it (the CLI, run by hand), so the job runs directly, the owner's own action as
+   * the dashboard's confirmed ones are (on the Jobs page and in the journal); it was a proposal. Anything it does not
+   * know is listed and left alone. Idempotent: copied records are not copied again, and while its job (or an older
+   * migration's proposal) is under way nothing new is sent.
    */
   async migrateStaging(
     projectId: string,
@@ -494,8 +515,12 @@ export class ImageService {
     copied: string[];
     alreadyOnServer: string[];
     leftAlone: { id: string; name: string; why: string }[];
+    /** R4 B16: the job deleting the hidden assets (and the folder), run directly; null when none was submitted. */
+    jobId: string | null;
+    /** A migration proposal made before R4 B16 (always null now). */
     proposalId: string | null;
     pendingProposalId?: string;
+    pendingJobId?: string;
     message: string;
   }> {
     const name = this.stagingFolderName(projectId);
@@ -509,12 +534,18 @@ export class ImageService {
         copied,
         alreadyOnServer,
         leftAlone,
+        jobId: null,
         proposalId: null,
         message: `There is no “${name}” folder in the asset library: nothing to migrate. The imageStagingFolder setting can be cleared.`,
       };
     const pending = this.store
       .migrationProposals(projectId)
       .find((id) => ['pending', 'approved'].includes(this.o.proposals?.get(id)?.state ?? ''));
+    // R4 B16: a migration's delete job not finished yet (queued, waiting for budget, running).
+    const running = this.store.migrationJobs(projectId).find((id) => {
+      const j = this.o.engine.queries.getJob(projectId, id);
+      return j != null && !TERMINAL_JOB_STATUSES.has(j.status);
+    });
     const inside = this.o.assets.store.children(projectId, folder.id);
     for (const f of inside.folders) leftAlone.push({ id: f.id, name: f.name, why: 'a folder inside it' });
     const toDelete: string[] = [];
@@ -570,13 +601,27 @@ export class ImageService {
     if (pending)
       return {
         ...base,
+        jobId: null,
         proposalId: null,
         pendingProposalId: pending,
-        message: `A migration proposal (${pending}) is already waiting for the owner; nothing new was proposed.`,
+        message: `A migration proposal (${pending}) is already waiting for the owner; nothing new was done.`,
+      };
+    if (running)
+      return {
+        ...base,
+        jobId: null,
+        proposalId: null,
+        pendingJobId: running,
+        message: `A migration job (${running}) is already under way; nothing new was sent.`,
       };
     const empties = leftAlone.length === 0;
     if (toDelete.length === 0 && !empties)
-      return { ...base, proposalId: null, message: 'Nothing the bridge can remove: see leftAlone.' };
+      return {
+        ...base,
+        jobId: null,
+        proposalId: null,
+        message: 'Nothing the bridge can remove: see leftAlone.',
+      };
     const steps: StepSpec[] = [
       ...toDelete.map((id) => ({
         op: 'deleteAsset',
@@ -594,29 +639,39 @@ export class ImageService {
         : []),
     ];
     const summary = `migrate-staging: delete ${toDelete.length} hidden staged image(s) from “${name}” (now kept on the bridge’s server)${empties ? `, then the empty folder “${name}”` : `; the folder stays (${leftAlone.length} item(s) the bridge does not know)`}`;
+    // R4 B16: at the owner's request, directly: the owner's confirmed action (as the dashboard's are), one job.
     const submitted = await this.o.engine.submit({
       kind: 'batch_ops',
       project: projectId,
       steps,
       onError: 'stop',
       priority: 'P2',
-      origin: { kind: 'ui', client: 'owner', tool: 'images.migrate_staging', detail: by },
+      origin: {
+        kind: 'ui',
+        client: 'owner',
+        tool: 'images.migrate_staging',
+        detail: by,
+        principal: SYSTEM_PRINCIPAL,
+        ownerConfirmed: true,
+      },
       title: summary.slice(0, 300),
-      forceProposal: true,
-      proposal: { summary },
     });
+    const jobId = 'jobId' in submitted && typeof submitted.jobId === 'string' ? submitted.jobId : null;
     const proposalId = 'proposalId' in submitted ? submitted.proposalId : null;
-    if (record && proposalId) {
+    if (record && (jobId || proposalId)) {
       const mid = this.store.requestMigration(projectId, by);
       this.store.claimMigration(mid);
-      this.store.finishMigration(mid, 'done', { copied, direct: true }, proposalId);
+      this.store.finishMigration(mid, 'done', { copied, direct: true, jobId }, proposalId);
     }
     return {
       ...base,
+      jobId,
       proposalId,
-      message: proposalId
-        ? `Proposal ${proposalId} deletes them${empties ? ' and the folder' : ''}; approve it on the Proposals page.`
-        : 'Submitted.',
+      message: jobId
+        ? `Job ${jobId} deletes them${empties ? ' and the folder' : ''}, now (your request; the dashboard’s Jobs page shows it).`
+        : proposalId
+          ? `Proposal ${proposalId} deletes them${empties ? ' and the folder' : ''}; approve it on the Proposals page.`
+          : 'Submitted.',
     };
   }
 
@@ -775,8 +830,51 @@ export class ImageService {
   }
 
   /**
+   * R4 B18 (CR2 E5 under load): the originals a call is taking in right now, between its duplicate check and the
+   * record it then writes, by project and hash. The check reads the records, and the record is written only after
+   * awaited work (the destination's planning, the bytes' copy and the job's submission, or the server's staging), so
+   * two calls with the same image at once could both find nothing and both upload it (the gate's full run saw it once:
+   * two assets). A call that finds the original claimed waits for that call, then checks again.
+   */
+  private readonly claims = new Map<string, Promise<void>>();
+
+  /**
+   * The duplicate check, and the original claimed for this call when there is no duplicate: `{ dup }` (an earlier
+   * upload of it, or the record a call taking it in at the same time has written), or `{ release }`, called once this
+   * call's own record is written or it ends without one (idempotent).
+   */
+  async claimOriginal(
+    projectId: string,
+    originalSha256: string,
+  ): Promise<{ readonly dup: ImageUploadRow } | { readonly release: () => void }> {
+    const key = `${projectId}\u0000${originalSha256}`;
+    for (;;) {
+      const dup = this.findDuplicate(projectId, originalSha256);
+      if (dup) return { dup };
+      const held = this.claims.get(key);
+      if (!held) break;
+      await held;
+    }
+    let free!: () => void;
+    const mine = new Promise<void>((r) => {
+      free = r;
+    });
+    this.claims.set(key, mine);
+    let released = false;
+    return {
+      release: () => {
+        if (released) return;
+        released = true;
+        if (this.claims.get(key) === mine) this.claims.delete(key);
+        free();
+      },
+    };
+  }
+
+  /**
    * An earlier upload of the same original in this project that still stands (uploaded, its asset not known to be
-   * deleted) or is still under way; null when there is none.
+   * deleted) or is still under way; null when there is none. An intake path uses `claimOriginal`, which also covers a
+   * call taking the same original in at this moment.
    */
   findDuplicate(projectId: string, originalSha256: string): ImageUploadRow | null {
     for (const r0 of this.store.byOriginal(projectId, originalSha256)) {
@@ -1420,10 +1518,6 @@ export class ImageService {
     });
     labels.push('verify');
     const summary = `${p.tool}: place staged image “${name}” in ${plan.destination.path.join(' / ')}${creates.length ? ` (creating ${creates.map((c) => c.name).join(' / ')})` : ''}`;
-    // CR-2026-11-R2 (R2-07): the exemption covers moving a staged image OUT OF THE STAGING FOLDER only. The asset is read
-    // live right before submitting; one the owner has filed elsewhere since (or that cannot be read) is moved as any
-    // asset is, so the asset rail decides (a proposal at the default rails).
-    const fromStaging = await this.assetInStagingFolder(p.projectId, row.assetId!, p.origin);
     const submitted = await this.o.engine.submit({
       kind: 'batch_ops',
       project: p.projectId,
@@ -1433,9 +1527,6 @@ export class ImageService {
       origin: p.origin,
       title: summary.slice(0, 300),
       internal: true,
-      // v3 F3.4 (ADR 0055): a placement, so the safety rails do not count the move out of the staging folder as an
-      // asset move (an image a revert put back in the staging folder is placed this way too).
-      ...(fromStaging ? { stagedPlacement: true } : {}),
       proposal: {
         summary,
         operations: [
@@ -1469,37 +1560,6 @@ export class ImageService {
       error: null,
     });
     return { submitted, labels };
-  }
-
-  /**
-   * CR-2026-11-R2 (R2-07): whether an old-style staged image's asset is in the project's staging folder (the library's
-   * root folder of the `imageStagingFolder` name) now, by one live read. False when it is elsewhere, or when the folder
-   * or the asset cannot be read: the placement is then an ordinary asset move, judged by the asset rail.
-   */
-  private async assetInStagingFolder(
-    projectId: string,
-    assetId: string,
-    origin: JobOrigin,
-  ): Promise<boolean> {
-    const name = this.stagingFolderName(projectId);
-    let folderId: string | undefined;
-    try {
-      folderId = this.o.assets.store.children(projectId, null).folders.find((f) => f.name === name)?.id;
-    } catch {
-      return false;
-    }
-    if (!folderId) return false;
-    try {
-      const r = await this.o.engine.run(
-        'getAsset',
-        { path: { assetId } },
-        { project: projectId, origin, priority: 'P1' },
-      );
-      if (r.status !== 'succeeded') return false;
-      return (r.result as { folderId?: unknown } | null)?.folderId === folderId;
-    } catch {
-      return false;
-    }
   }
 
   /**

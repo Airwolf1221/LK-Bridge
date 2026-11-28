@@ -6,7 +6,7 @@
 import type { JobEngine } from '../jobs/index.js';
 import type { LkClient } from '../lk/index.js';
 import type { ProjectsRuntime } from '../projects/registry.js';
-import type { Db } from '../db/open.js';
+import { optimizeDatabase, type Db } from '../db/open.js';
 import type { ConnectionManager } from '../policy/connections.js';
 import type { ProposalService } from '../policy/proposals.js';
 import { assetJobs, type AssetMaintenance } from './asset-jobs.js';
@@ -26,6 +26,19 @@ export interface ChronologyMaintenance {
     projectId: string,
     trigger: string,
   ): Promise<{ readonly summary: string; readonly changed: boolean; readonly skipped?: boolean }>;
+}
+
+/**
+ * R4 B5: a project's template list read again (every page of listTemplates, saved where the pack tools and the creation
+ * tools read it), at P3. The owner's report: the stored list was 10 days old and lacked two templates.
+ */
+export interface TemplatesMaintenance {
+  refresh(projectId: string): Promise<{
+    readonly templates: number;
+    readonly added: readonly string[];
+    readonly gone: readonly string[];
+    readonly error: string | null;
+  }>;
 }
 
 /** v2 E2 (ADR 0044): the audits (findings only, read from the snapshots). */
@@ -79,6 +92,8 @@ export interface BuiltinJobDeps {
   readonly audits?: AuditMaintenance;
   /** v3 F3.5 (ADR 0056): the block-id sweep. Without it the job skips, saying why. */
   readonly blockIds?: BlockIdMaintenance;
+  /** R4 B5: each project's template list read again daily (the registry's refresh, at P3). */
+  readonly templates?: TemplatesMaintenance;
   /** v3 F5b (ADR 0068): the automation framework. Without it the job skips, saying why. */
   readonly automation?: AutomationMaintenance;
   /**
@@ -324,6 +339,36 @@ export function builtinJobs(d: BuiltinJobDeps): MaintenanceJobDef[] {
       },
     },
     {
+      id: 'templates-refresh',
+      name: 'Template list refresh',
+      description:
+        'Reads each project’s templates again (one request per 100 templates) at P3 and saves the list the creation ' +
+        'and pack tools check templates against, so a template the owner made in LegendKeeper is known by the next ' +
+        'day at the latest. A tool that finds a template missing from the list also reads it again once first.',
+      defaultSchedule: { kind: 'daily', time: '04:20' },
+      defaultEnabled: true,
+      implemented: true,
+      writes: false,
+      usesLk: true,
+      record: 'on-change',
+      scope: 'project',
+      background: true,
+      run: async (ctx) => {
+        if (!d.templates || !ctx.project)
+          return { skipped: true, summary: 'Skipped: the type registry is not running.' };
+        const r = await d.templates.refresh(ctx.project.id);
+        if (r.error !== null) throw new Error(`The templates could not be read: ${r.error}`);
+        const changes = [
+          ...(r.added.length > 0 ? [`new: ${r.added.join(', ')}`] : []),
+          ...(r.gone.length > 0 ? [`gone: ${r.gone.join(', ')}`] : []),
+        ];
+        return {
+          summary: `Read ${r.templates} ${r.templates === 1 ? 'template' : 'templates'}${changes.length > 0 ? ` (${changes.join('; ')})` : ', unchanged'}.`,
+          changed: changes.length > 0,
+        };
+      },
+    },
+    {
       id: 'sqlite-optimise',
       name: 'SQLite optimise',
       description:
@@ -336,7 +381,8 @@ export function builtinJobs(d: BuiltinJobDeps): MaintenanceJobDef[] {
       record: 'always',
       scope: 'bridge',
       run: () => {
-        d.db.pragma('optimize');
+        const opt = optimizeDatabase(d.db);
+        if (!opt.ok) throw new Error(`PRAGMA optimize failed: ${opt.error ?? 'unknown error'}`);
         const rows = d.db.pragma('wal_checkpoint(PASSIVE)') as {
           busy: number;
           log: number;

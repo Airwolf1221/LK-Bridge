@@ -40,7 +40,7 @@ import type { NodeRef } from '../../registry/index.js';
 import { RegistryError } from '../../registry/index.js';
 import { classifyName } from '../../tree/classify.js';
 import type { TreeNode } from '../../tree/index.js';
-import type { McpToolContext } from '../../mcp/server.js';
+import type { McpToolContext, McpToolResult } from '../../mcp/server.js';
 import { liveRead, type RepoCtx } from '../../mcp/tools/repo.js';
 import type { ProjectDeps } from '../../mcp/tools/shape.js';
 import type { CreateCtx, NewPage, NewPageFactsPlan } from '../../mcp/tools/create-support.js';
@@ -393,6 +393,12 @@ export type ExistingChange =
       readonly boundaries: readonly string[];
       /** Core: the Art page (an existing page's id, or the new one's) its moved images go to first. */
       readonly needs?: string;
+      /**
+       * R4 (A1-07), Core: the existing Art page its removed images rely on. Its images are read inside the job just
+       * before the Core's write (`pack.core_images`), and a planned removal whose file it no longer holds is kept on
+       * the Core (ADR 0072 D3: an image is never dropped), the job's result saying so (`kept`).
+       */
+      readonly artPage?: { readonly id: string; readonly documentId: string; readonly rawName: string };
     }
   | {
       readonly kind: 'facts';
@@ -576,6 +582,12 @@ export interface PackPlan {
   /** v3 F7 (ADR 0070): a guided art call's moves and outfit record (arkona_add_character_art). */
   readonly art?: ArtPlan;
   /**
+   * R4 (A5-02): a live read the rate budget answered (`READ_DELAYED`, or `BUDGET_EXHAUSTED` with its retry time). The
+   * call is answered with exactly that answer (finishPackage), never as an unreadable page; the plan also carries its
+   * refusal, so nothing is proposed by a caller that answers refusals itself.
+   */
+  delayed?: McpToolResult;
+  /**
    * v3 F3b (design 1.1a): a character navigation index the package makes, recorded in the Character taxonomy when the
    * job runs, so the character tool can place a character of that race.
    */
@@ -585,6 +597,17 @@ export interface PackPlan {
     readonly parentNodeId: string;
     /** v3 F6c (ADR 0080): `nation`: a promoted nation's index, recorded in the Nation type (absent: Character). */
     readonly kind?: 'nation';
+  }[];
+  /**
+   * R4 B15 (ADR 0080's deferred item): a national subindex the package makes (`createSubindex`, once the Nation type is
+   * seeded), bound as its nation's role when the job succeeds, as create_index's role form binds one.
+   */
+  readonly roles?: readonly {
+    readonly ownerNodeId: string;
+    readonly ownerName: string;
+    readonly role: string;
+    readonly nodeId: string;
+    readonly name: string;
   }[];
 }
 
@@ -650,6 +673,7 @@ export async function planPackage(env: PlanEnv, input: PackageInput): Promise<Pa
   const { pd, ctx, type, pack, hook } = env;
   const rules = pack.rules;
   const refusals: Issue[] = [];
+  let delayed: McpToolResult | undefined;
   const warnings: Issue[] = [];
   const replacements: Replacement[] = [];
   const held: HeldSlot[] = [];
@@ -816,8 +840,11 @@ export async function planPackage(env: PlanEnv, input: PackageInput): Promise<Pa
       const read = await liveRead(pd, env.mctx, env.tool, 'getResource', {
         path: { resourceId: s.identity.id },
       });
-      if (!read.ok) refuse('TARGET_UNREADABLE', `The target ${s.identity.rawName} could not be read now.`);
-      else targetSidebar = sidebarFrom(read.value);
+      if (!read.ok) {
+        // R4 (A5-02): the budget's answer is the call's answer, as it is (its retry time included).
+        if (read.budget) delayed = read.result;
+        refuse('TARGET_UNREADABLE', `The target ${s.identity.rawName} could not be read now.`);
+      } else targetSidebar = sidebarFrom(read.value);
       if (targetSidebar) {
         const f = env.lifecycle.fields;
         standing = {
@@ -834,7 +861,7 @@ export async function planPackage(env: PlanEnv, input: PackageInput): Promise<Pa
       if (kind === 'barc' || standing.status === env.lifecycle.status.archived) {
         refuse(
           'TARGET_ARCHIVED',
-          `${s.identity.rawName} is Archived. New pages are never added to an archived ${type.name.toLowerCase()}: unarchive it first (unarchive_page, the owner's approval), then try again.`,
+          `${s.identity.rawName} is Archived. New pages are never added to an archived ${type.name.toLowerCase()}: unarchive it first (unarchive_page, when the owner asks for it), then try again.`,
         );
       }
       if (statusOverride === undefined) status = kind === 'bwrk' ? 'working' : 'authoritative';
@@ -966,6 +993,12 @@ export async function planPackage(env: PlanEnv, input: PackageInput): Promise<Pa
     .map((p) => p.role);
 
   // ---------------------------------------------------------------------------------- templates
+  // R4 B5: a list days old lacks the templates the owner made since: one is missing from it (or it was never read), it
+  // is read again first, once, before anything is refused below.
+  await ctx.types.commands.ensureTemplates({
+    ids: Object.values(env.templates).filter((x): x is string => typeof x === 'string'),
+    reason: 'a pack package’s template was missing from the list as last read',
+  });
   const templateId = (role: RoleRule): string | null => {
     const id = env.templates[role.template] ?? null;
     if (!id) {
@@ -2024,7 +2057,7 @@ export async function planPackage(env: PlanEnv, input: PackageInput): Promise<Pa
   }
   if (status === 'authoritative' && mode === 'new') {
     notes.push(
-      'status "authoritative": the set is built in place as canon, so this is a canonical proposal ("Approve and accept as canon").',
+      'status "authoritative": the set is built in place as canon: direct at scope write (on the owner’s Review page, with Revert; only when the owner asked for it in this conversation), a canonical proposal at scope propose ("Approve and accept as canon").',
     );
   }
 
@@ -2131,6 +2164,7 @@ export async function planPackage(env: PlanEnv, input: PackageInput): Promise<Pa
     },
     target,
     notes,
+    ...(delayed ? { delayed } : {}),
     ...(namesakeExtra ? { extra: namesakeExtra } : {}),
     ...(namesakeSummary ? { summaryNote: namesakeSummary } : {}),
     ...(images.some((i) => i.takeover)
@@ -2950,6 +2984,10 @@ async function coreTextChanges(
       section,
       boundaries,
       ...(imgs.remove.some((r) => !r.onArt) ? { needs: artNode?.id ?? newArt?.id ?? '' } : {}),
+      // R4 (A1-07): the existing Art page may lose an image after planning: it is read again inside the job.
+      ...(art && artNode && imgs.remove.length > 0
+        ? { artPage: { id: artNode.id, documentId: art.documentId, rawName: artNode.rawName } }
+        : {}),
     });
   const all = [...cw.replacements, ...artReplacements];
   if (all.length > 0)

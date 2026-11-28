@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { operations } from '../../src/lk/registry.js';
+import { jobTargets, type JobRecord } from '../../src/review/targets.js';
 import { BATCH_UPLOAD_STEPS, INTERNAL_STEPS } from '../../src/jobs/internal-steps.js';
 import { ENTITIES, ENTITY_OPS } from '../../src/review/entity-undo.js';
 import { AGENT_REFUSED, REVERT_PATHS } from '../../src/review/write-kinds.js';
@@ -102,5 +103,155 @@ describe('every write kind an agent can cause has a Revert path, or is refused f
       },
     );
     expect(ok).toEqual({ decision: 'allow' });
+  });
+});
+
+/**
+ * R4 A1-22: what each write leaves in the journal and its step (as the engine keeps them for an agent's `lk_api_write`):
+ * its body, LegendKeeper's answer and the pre-image. Every operation with a Revert path has one here, so a path the table
+ * claims must really plan.
+ */
+const para = (id: string) => ({ id, kind: 'paragraph', content: [{ text: id }] });
+const PAGE = [para('b0'), para('b1')];
+const FIXTURES: Readonly<Record<string, { body?: unknown; result?: unknown; pre?: unknown }>> = {
+  replaceDocumentBlocks: { body: { blocks: [para('b1')] }, pre: { blocks: PAGE } },
+  insertBlock: { body: { block: para('b9'), after: 'b1' } },
+  replaceBlock: { body: { kind: 'paragraph', content: [] }, pre: para('b1') },
+  updateBlock: { body: { content: [] }, pre: para('b1') },
+  deleteBlock: { pre: { ...para('b1'), documentBlocks: PAGE } },
+  moveBlock: { body: { before: 'b0' }, pre: { documentBlocks: PAGE } },
+  assignBlockIds: {},
+  createPropertyRow: { body: { key: 'k', text: 'v' }, result: { id: 'row2' } },
+  updatePropertyRow: {
+    body: { text: 'v2' },
+    pre: { id: 'row1', key: 'k', text: 'v', content: [{ text: 'v' }] },
+  },
+  deletePropertyRow: { pre: { id: 'row1', key: 'k', text: 'v', content: [{ text: 'v' }] } },
+  createProperty: { body: { kind: 'keyValue', title: 'T' }, result: { id: 'pp2' } },
+  updateProperty: { body: { title: 'T2' }, pre: { id: 'pp1', title: 'T' } },
+  deleteProperty: { pre: { id: 'pp1', kind: 'keyValue', title: 'T', rows: [] } },
+  createBlockRow: { body: { key: 'k', text: 'v' }, result: { id: 'row2' } },
+  updateBlockRow: {
+    body: { text: 'v2' },
+    pre: { id: 'row1', key: 'k', text: 'v', content: [{ text: 'v' }] },
+  },
+  deleteBlockRow: { pre: { id: 'row1', key: 'k', text: 'v', content: [{ text: 'v' }] } },
+  createBlockProperty: { body: { kind: 'keyValue', title: 'T' }, result: { id: 'pp2' } },
+  updateBlockProperty: { body: { title: 'T2' }, pre: { id: 'pp1', title: 'T' } },
+  deleteBlockProperty: { pre: { id: 'pp1', kind: 'keyValue', title: 'T', rows: [] } },
+  createBlockPropertyRow: { body: { key: 'k', text: 'v' }, result: { id: 'row2' } },
+  updateBlockPropertyRow: {
+    body: { text: 'v2' },
+    pre: { id: 'row1', key: 'k', text: 'v', content: [{ text: 'v' }] },
+  },
+  deleteBlockPropertyRow: { pre: { id: 'row1', key: 'k', text: 'v', content: [{ text: 'v' }] } },
+  createResource: { body: { id: 'newpage1', name: 'X', parentId: 'r0' }, result: { id: 'newpage1' } },
+  createManyResources: { body: { resources: [{ id: 'newpage1', name: 'X' }] } },
+  createResourceFromTemplate: { body: { id: 'newpage1', templateId: 't1', parentId: 'r0' } },
+  saveResourceAsTemplate: { body: { id: 'tpl00001', name: 'T' }, result: { id: 'tpl00001' } },
+  updateResource: { body: { name: 'Y' }, pre: { id: 'r1', name: 'X', tags: [] } },
+  moveResource: { body: { parentId: 'r9' }, pre: { id: 'r1', parentId: 'r0', rank: 'a' } },
+  deleteResource: { pre: { id: 'r1', name: 'X', copy: { snapshotId: 's1', pages: 1 } } },
+  restoreResource: { result: { id: 'r1' } },
+  createDocument: { body: { name: 'D', type: 'page' }, result: { id: 'd2' } },
+  updateDocument: { body: { name: 'D2' }, pre: { id: 'd1', name: 'D' } },
+  deleteDocument: { pre: { copy: { snapshotId: 's1', pages: 1 } } },
+  restoreDocument: { result: { id: 'd1' } },
+  createLane: { body: { id: 'lane0002', name: 'L' } },
+  updateLane: { body: { name: 'L2' }, pre: { id: 'lane1', name: 'L' } },
+  deleteLane: { pre: { id: 'lane1', name: 'L', events: [] } },
+  createEvent: { body: { id: 'evt00002', name: 'E', laneId: 'lane1', start: 1 } },
+  updateEvent: { body: { name: 'E2' }, pre: { id: 'ev1', name: 'E' } },
+  deleteEvent: { pre: { id: 'ev1', name: 'E', laneId: 'lane1', start: 1 } },
+  createFeature: { body: { id: 'feat0002', type: 'pin', pos: [0, 0] } },
+  updateFeature: { body: { name: 'F2' }, pre: { id: 'f1', name: 'F' } },
+  deleteFeature: { pre: { id: 'f1', name: 'F', type: 'pin' } },
+  replaceBoardContent: { body: { shapes: [] }, pre: { version: 'v1', shapes: [] } },
+  createBoardShapes: { body: { shapes: [{ id: 'shape:n', type: 'geo' }] } },
+  updateBoardShapes: {
+    body: { shapes: [{ id: 'shape:a', x: 10 }] },
+    pre: { version: 'v1', shapes: [{ id: 'shape:a', typeName: 'shape', type: 'geo', x: 0 }] },
+  },
+  deleteBoardShapes: {
+    body: { ids: ['shape:a'] },
+    pre: { version: 'v1', shapes: [{ id: 'shape:a', typeName: 'shape', type: 'geo', x: 0 }] },
+  },
+  createAssetFolder: { body: { name: 'Folder' }, result: { id: 'fold2', type: 'FOLDER' } },
+  createImageUpload: { body: { contentType: 'image/png', contentLength: 1, contentHash: 'x' } },
+  createImageAsset: {
+    body: { uploadKey: 'k', name: 'img', folderId: 'fold1' },
+    result: { id: 'a2', folderId: 'fold1', type: 'IMAGE' },
+  },
+  updateAsset: {
+    body: { name: 'renamed' },
+    pre: { id: 'a1', name: 'a', folderId: 'fold1', isHidden: false },
+  },
+  deleteAsset: { pre: { id: 'a1', name: 'a', type: 'IMAGE', folderId: 'fold1', keptBytes: { sha256: 'x' } } },
+  createCalendar: { body: { name: 'C' }, result: { id: 'c2' } },
+  updateCalendar: { body: { name: 'C2' }, pre: { id: 'c1', name: 'C' } },
+  deleteCalendar: { pre: { id: 'c1', name: 'C' } },
+};
+
+describe('R4 A1-22: every write operation with a Revert path really plans one', () => {
+  it('each has a fixture of what the engine keeps for it', () => {
+    expect(Object.keys(FIXTURES).sort()).toEqual(Object.keys(REVERT_PATHS).sort());
+  });
+
+  it('as an agent’s lk_api_write, jobTargets gives every one a way back (or says why there is nothing to put back)', () => {
+    const job = {
+      id: 'j1',
+      projectId: 'p',
+      principalId: 'pat_agent',
+      approvedBy: null,
+      origin: { kind: 'mcp', tool: 'lk_api_write' },
+    } as unknown as JobRecord['job'];
+    const ids: Record<string, string> = {
+      resourceId: 'r1',
+      documentId: 'd1',
+      blockId: 'b1',
+      propertyId: 'pp1',
+      rowId: 'row1',
+      laneId: 'lane1',
+      eventId: 'ev1',
+      featureId: 'f1',
+      assetId: 'a1',
+      calendarId: 'c1',
+    };
+    const none: string[] = [];
+    for (const op of writes.filter((x) => x in REVERT_PATHS)) {
+      const def = requireOperation(op);
+      const f = FIXTURES[op] ?? {};
+      const path = Object.fromEntries(
+        [...def.pathTemplate.matchAll(/\{(\w+)\}/g)]
+          .map((m) => m[1]!)
+          .filter((n) => n !== 'projectId')
+          .map((n) => [n, ids[n] ?? n]),
+      );
+      const rec = {
+        job,
+        steps: [
+          {
+            stepNo: 1,
+            opId: op,
+            opKind: def.kind,
+            status: 'succeeded',
+            maybeSent: false,
+            params: { path, ...(f.body !== undefined ? { body: f.body } : {}) },
+            options: {},
+            result: f.result ?? {},
+          },
+        ],
+        journal: [{ id: 1, stepNo: 1, opId: op, preImage: f.pre ?? null, targetId: null }],
+        chronology: null,
+      } as unknown as JobRecord;
+      const targets = jobTargets(rec);
+      const bad = targets.filter((t) => t.kind === 'none' && !t.coveredBy);
+      // A write that changes nothing in LegendKeeper (a signed upload address) has nothing to revert at all.
+      if (bad.length > 0 || (targets.length === 0 && !/^nothing to revert/.test(REVERT_PATHS[op]!)))
+        none.push(
+          `${op} (${REVERT_PATHS[op]}): ${bad.map((t) => (t.kind === 'none' ? t.reason : '')).join('; ')}`,
+        );
+    }
+    expect(none, `claimed in REVERT_PATHS but not revertible:\n${none.join('\n')}`).toEqual([]);
   });
 });

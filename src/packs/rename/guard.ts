@@ -25,7 +25,7 @@ export const USE_ARKONA_RENAME = 'USE_ARKONA_RENAME';
 
 /** What a plain rename does not do, for the hint. */
 export const ARKONA_RENAME_HINT =
-  'Use arkona_rename { subject, newName } instead: it renames the subject everywhere it is referred to (every page of its set, its identity facts and aliases, index routing lines, chronology rows and their events, its art, and each restatement in other pages), as ONE proposal the owner approves item by item; a plain rename changes one page’s name and leaves every reference to the old one. If this really is only a plain rename (a typo, say), pass plainRename: { reason } and the reason is shown to the owner.';
+  'Use arkona_rename { subject, newName } instead: it renames the subject everywhere it is referred to (every page of its set, its identity facts and aliases, index routing lines, chronology rows and their events, its art, and each restatement in other pages), as ONE job: direct at scope write (on the owner’s Review page, with Revert; only when the owner asked for it in this conversation), a proposal the owner approves item by item at scope propose; a plain rename changes one page’s name and leaves every reference to the old one. If this really is only a plain rename (a typo, say), pass plainRename: { reason } and the reason is shown to the owner.';
 
 /** The subject part of a page's display name: the text before " - ", or the whole name of an index. */
 export function subjectPart(displayName: string, isIndex: boolean): string {

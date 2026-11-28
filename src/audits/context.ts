@@ -138,6 +138,11 @@ export interface AuditContext {
    * rulings and the project's switch (null: the approved pack carries no templated names).
    */
   readonly templatedNames?: TemplatedNamesAuditInput | null;
+  /**
+   * R4 B8: the owner's "Keeps its own identity" rulings: page id → the state the ruling was made on (absent: none).
+   * `owner_identity_copy_drift` is silent for a page while its state is still that.
+   */
+  readonly identityRulings?: ReadonlyMap<string, string>;
   /** v3 F4c: every page under Narratives (narrative pages: E2's exemptions), worked out by `makeContext`. */
   readonly narrativeIds?: ReadonlySet<string>;
 }

@@ -95,7 +95,8 @@ export interface ChronologyDeps {
   readonly now: () => number;
   /** Whether agents' work (P1 or P2) is queued for the project: the check gives way. */
   readonly busy?: (projectId: string) => boolean;
-  readonly sleep?: (ms: number) => Promise<void>;
+  /** Test seam: a sleep the signal ends at once (default: a timer the signal clears). */
+  readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   readonly log?: { warn(obj: Obj, msg: string): void };
 }
 
@@ -201,11 +202,16 @@ export interface Chronology {
   eraOf(calendar: Calendar, age: AgeConfig): Era | null;
   /** The owner's "mark resolved" of a stopped change. Audited. */
   resolve(actor: string, projectId: string, recordId: number): void;
-  /** The chronology check of one project (the maintenance job and the dashboard's button). Never repairs. */
+  /**
+   * The chronology check of one project (the maintenance job, the dashboard's button, the check after an edit). Never
+   * repairs. At P3 a budget refusal is waited out, abortably (the chronology's stop, or `signal`: the check after an
+   * edit passes the background runner's) and only up to `CHECK_BUDGET_MAX_WAIT_MS` in all; past it the check stops.
+   */
   check(
     projectId: string,
     trigger: string,
     priority?: PriorityClass,
+    o?: { readonly signal?: AbortSignal },
   ): Promise<{ summary: string; changed: boolean; skipped?: boolean }>;
   /**
    * v2 D1.1 (ADR 0039): the dashboard's "Propose a fix" for one finding (a row without an event, or a row and its event
@@ -234,11 +240,12 @@ export interface Chronology {
   >;
   /**
    * v3 F10 (ADR 0078, C1 and C2): the automation's repair of one finding, planned exactly as `proposeFix` plans it (its
-   * reads at P3, as the Automation principal's `origin`). `mode: 'propose'` captures ONE proposal; `mode: 'apply'`
-   * submits the job (every guard still judging it), EXCEPT when the plan names a `guard` (a sync changing the event's
-   * shape, a qualified date, a lapsed table-only mark): then it is proposed, with the reason in its summary. Refusals
-   * throw `ChronologyError` as `proposeFix`'s do (an ambiguous pairing, a current table-only mark, a date that cannot be
-   * read, an order that is not strict).
+   * reads at P3, as the Automation principal's `origin`; R4 A1-02: a budget refusal of one of them is thrown at once,
+   * for the automation's own pacing to decide, ADR 0068 amendment 4). `mode: 'propose'` captures ONE proposal;
+   * `mode: 'apply'` submits the job (every guard still judging it), EXCEPT when the plan names a `guard` (a sync
+   * changing the event's shape, a qualified date, a lapsed table-only mark): then it is proposed, with the reason in
+   * its summary. Refusals throw `ChronologyError` as `proposeFix`'s do (an ambiguous pairing, a current table-only
+   * mark, a date that cannot be read, an order that is not strict).
    */
   repair(
     actor: string,
@@ -324,9 +331,29 @@ interface CapturePlan {
 
 const nodeView = (n: TreeNode) => ({ id: n.id, name: n.rawName, path: n.path.names.join(' / ') });
 
+/**
+ * R4 A1-02: how long the chronology's own reader waits out budget refusals in all (one check, or one plan of a fix)
+ * before the refusal is thrown. **Chosen** as AUTOMATION_BUDGET_MAX_WAIT_SECONDS' default: a day-tier wait, hours
+ * long, is never slept through; the next check (the nightly one, or the next edit's) starts afresh.
+ */
+export const CHECK_BUDGET_MAX_WAIT_MS = 600_000;
+
+/** A sleep the signal ends at once. */
+const abortableSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise<void>((resolve) => {
+    if (signal?.aborted) return resolve();
+    const done = (): void => {
+      clearTimeout(t);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    const t = setTimeout(done, ms);
+    signal?.addEventListener('abort', done, { once: true });
+  });
+
 export function createChronology(d: ChronologyDeps): Chronology {
   const store = new ChronologyStore(d.db, d.now);
-  const sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const sleep = d.sleep ?? abortableSleep;
   const stopper = new AbortController();
   const calendars = new Map<string, { version: string | null; fetchedAt: number; cal: Calendar }>();
 
@@ -435,29 +462,46 @@ export function createChronology(d: ChronologyDeps): Chronology {
 
   // ------------------------------------------------------------------------------------------ reads
 
-  const reader =
-    (projectId: string, priority: PriorityClass, counter: { n: number }) =>
-    async (op: string, params: OpParams): Promise<unknown> => {
+  /**
+   * The chronology's governed reads (a page or document that is gone answers undefined). At P3 a budget refusal is
+   * waited out (R4 A1-02): abortably (the chronology's stop, or the caller's `signal`, ends the wait at once) and only
+   * up to CHECK_BUDGET_MAX_WAIT_MS in all, past which the refusal is thrown. `rethrowBudget` (the automation's repairs,
+   * ADR 0068 amendment 4): every refusal is thrown at once, so the automation's pacing decides (its wait limit, the day
+   * tier, the run's time limit, Pause all automation and a stop).
+   */
+  const reader = (
+    projectId: string,
+    priority: PriorityClass,
+    counter: { n: number },
+    o: { readonly signal?: AbortSignal; readonly rethrowBudget?: boolean } = {},
+  ) => {
+    const signal = o.signal ? AbortSignal.any([stopper.signal, o.signal]) : stopper.signal;
+    let waited = 0;
+    return async (op: string, params: OpParams): Promise<unknown> => {
       for (;;) {
-        if (stopper.signal.aborted) throw new Error('the bridge is stopping');
+        if (signal.aborted) throw new Error('the bridge is stopping');
         try {
           counter.n++;
           return await d.engine.internalRead(projectId, op, params, {
             priority,
             notFoundIsAnswer: true,
-            signal: stopper.signal,
+            signal,
           });
         } catch (e) {
           if (e instanceof LkOperationError && (e.lk.status === 404 || e.lkCode === 'NOT_FOUND'))
             return undefined;
-          if (e instanceof BudgetExhaustedError && priority === 'P3') {
-            await sleep(Math.max(1000, e.retryAtMs - d.now()));
+          if (e instanceof BudgetExhaustedError && priority === 'P3' && o.rethrowBudget !== true) {
+            const ms = Math.max(1000, e.retryAtMs - d.now());
+            if (waited + ms > CHECK_BUDGET_MAX_WAIT_MS) throw e;
+            waited += ms;
+            await sleep(ms, signal);
             continue;
           }
           throw e;
         }
       }
     };
+  };
 
   const remember = (projectId: string, def: Obj): Calendar => {
     const cal = createCalendar(def);
@@ -825,7 +869,12 @@ export function createChronology(d: ChronologyDeps): Chronology {
         .map((s) => (s.value as { verification?: { status?: unknown } } | null)?.verification)
         .find((v) => v !== undefined);
       if (rec.target.unlink)
-        store.unlink(job.projectId, rec.target.unlink.tableDocumentId, rec.target.unlink.rowId);
+        store.unlink(
+          job.projectId,
+          rec.target.unlink.tableDocumentId,
+          rec.target.unlink.rowId,
+          rec.target.unlink.eventId,
+        );
       if (rec.target.link) store.link(job.projectId, rec.target.link);
       const done = store.complete(job.projectId, rec.id, {
         ...(verification
@@ -839,16 +888,19 @@ export function createChronology(d: ChronologyDeps): Chronology {
 
   // ------------------------------------------------------------------------------------------ the check
 
-  const check: Chronology['check'] = async (projectId, trigger, priority = 'P3') => {
+  const check: Chronology['check'] = async (projectId, trigger, priority = 'P3', o = {}) => {
     const ready = readiness(projectId);
     if (!ready.ok) return { skipped: true, changed: false, summary: `Skipped: ${ready.message}` };
     if (store.runningCheck(projectId)) store.closeStaleChecks(projectId);
     const run = store.startCheck(projectId, trigger);
     const counter = { n: 0 };
-    const read = reader(projectId, priority, counter);
+    // R4 A1-02: the caller's signal (the check after an edit: the background runner's) ends its waits at once.
+    const read = reader(projectId, priority, counter, o.signal ? { signal: o.signal } : {});
+    const stop = o.signal ? AbortSignal.any([stopper.signal, o.signal]) : stopper.signal;
     const paced: CheckReader = async (op, params) => {
       // Agents' work first: wait while P1 or P2 work is queued for the project.
-      if (priority === 'P3') for (let i = 0; i < 240 && d.busy?.(projectId); i++) await sleep(250);
+      if (priority === 'P3')
+        for (let i = 0; i < 240 && d.busy?.(projectId) && !stop.aborted; i++) await sleep(250, stop);
       return read(op, params);
     };
     try {
@@ -915,6 +967,7 @@ export function createChronology(d: ChronologyDeps): Chronology {
     projectId: string,
     fix: ChronologyFix,
     priority: PriorityClass,
+    o: { readonly rethrowBudget?: boolean } = {},
   ): Promise<Planned> => {
     const ready = readiness(projectId);
     if (!ready.ok) throw new ChronologyError(ready.code, ready.message);
@@ -930,7 +983,7 @@ export function createChronology(d: ChronologyDeps): Chronology {
         `A chronology change of ${stopped.ages.join(' and ')} stopped part-way (change ${stopped.id}: ${stopped.summary}). Finish it (repeat the same request) or mark it resolved first. Nothing was proposed.`,
         { recordId: stopped.id },
       );
-    const read = reader(projectId, priority, { n: 0 });
+    const read = reader(projectId, priority, { n: 0 }, o);
     const list = (await read('listCalendars', {})) as { data?: Obj[] } | undefined;
     const def = (list?.data ?? []).find((x) => x.id === c.calendarId);
     if (!def)
@@ -1088,7 +1141,8 @@ export function createChronology(d: ChronologyDeps): Chronology {
   };
 
   const repair: Chronology['repair'] = async (actor, projectId, fix, o) => {
-    const p = await planFix(projectId, fix, 'P3');
+    // R4 A1-02 (ADR 0068 amendment 4): a budget refusal is the automation's to pace (thrown at once, never slept here).
+    const p = await planFix(projectId, fix, 'P3', { rethrowBudget: true });
     if (p.nothing !== undefined) return { status: 'nothing_to_do', message: p.nothing };
     const proposed = o.mode === 'propose' || p.guard !== null;
     const r = await capture(actor, projectId, {

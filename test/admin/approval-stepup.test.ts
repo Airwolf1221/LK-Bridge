@@ -136,10 +136,12 @@ describe('approving a proposal never asks for a fresh code (ADR 0081)', () => {
     expect([state(a), state(b)].every((x) => x !== 'pending')).toBe(true);
 
     const c = await proposal('matching delete', 'r4_matching_tool', pageDelete('r4gone00002'));
+    const listed = await s.get('/api/admin/proposals?state=pending&tool=r4_matching_tool');
     const matching = await s.post('/api/admin/proposals/bulk-matching', {
       action: 'approve',
       filter: { state: 'pending', tool: 'r4_matching_tool' },
       expect: 1,
+      digest: (listed.json as { digest: string }).digest,
       confirm: true,
     });
     expect([matching.status, code(matching)], matching.text).toEqual([200, undefined]);

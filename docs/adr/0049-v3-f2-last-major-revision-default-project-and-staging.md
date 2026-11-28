@@ -203,7 +203,9 @@ staging image folder there. This supersedes ADR 0041 decision 7 and the owner's 
   staged id; then ONE proposal deletes the hidden assets (`deleteAsset` keeps their bytes as usual) and, when nothing
   else is in it, the folder. It never deletes without a proposal and is idempotent (copied records are not copied again;
   while its proposal is pending nothing new is proposed). Anything it does not know is listed and left alone. The
-  `imageStagingFolder` setting retires once the folder is gone.
+  `imageStagingFolder` setting retires once the folder is gone. (R4 B16, ADR 0081 amendment 4: the owner ran the
+  command, so the deletes now run directly as ONE job, the owner's own action as the dashboard's confirmed ones are;
+  while that job is under way nothing new is sent.)
 - **Left in LegendKeeper (chosen, for now)**: the image restore of E1a still stages its image hidden in LegendKeeper,
   because its proposal rewrites page references to the new asset's URL, which only exists once uploaded. A later session
   can move it to upload-on-approval with the URL bound in the job. (Done by ADR 0051 decision 3.)

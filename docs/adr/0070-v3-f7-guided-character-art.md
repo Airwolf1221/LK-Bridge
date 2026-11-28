@@ -240,3 +240,9 @@ session's report, for the owner to apply after deploy.
   values are pasted in.
 - Tests: `test/f7/` (verify-defaults, image-urls, outfits, art-placement, art-page, art-layout) and
   `test/sandbox-mock/f7-art.test.ts`; the earlier art tests updated to one call, one target.
+
+## Amendment (27 November 2026, the R4 review, A5-03 and A6-02): the URL listing's window
+
+The window between two live listings for image URL checks (G11's "at most once every five minutes per project") is
+the owner's setting `ASSET_URL_RELIST_MS` (five minutes by default, one minute to one hour; read on each check), and only
+a listing that succeeded starts it (A5-03): one the rate budget refused leaves the next check free to read.

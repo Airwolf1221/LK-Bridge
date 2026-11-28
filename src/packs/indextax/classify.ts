@@ -15,7 +15,8 @@
  *   <word>` (`Arkonan Cultures`); a nation subindex, a child of a nation index named `<word>` or `<Nation> <word>`. All
  *   `nav`.
  * - **Subjects by position**: a nation (an index directly in a `<Continent> Polities` index: the owner tools' own rule,
- *   src/packs/engine/homes.ts) is `subject` (Polity); a continent or a Realmship (an index directly in one of the pack's
+ *   src/packs/engine/homes.ts; once the Nation type is seeded, an index with its Nation entry, wherever it sits, R4 B15)
+ *   is `subject` (Polity); a continent or a Realmship (an index directly in one of the pack's
  *   continent or Realmship parents) and a named Divine Realm (directly in a realm category of Divine Realms) are
  *   `subject` (Place); a culture or religion family (an index directly in a `<…> Cultures` or `<…> Religions` category
  *   index) is `subject` (Culture, Religion).
@@ -73,7 +74,8 @@ export const RULE_TEXT: Readonly<Record<RuleId | 'conflict' | 'no_rule' | 'out_o
   narrative_act: 'an act index inside a story (the narrative layout)',
   character:
     'a character index: under the Characters root, holding its own Character Core or Compact Reference',
-  nation: 'a nation: an index directly in a “<Continent> Polities” index',
+  nation:
+    'a nation: an index with its Nation entry (Repository Mappings, once the Nation type is seeded), or directly in a “<Continent> Polities” index',
   continent: 'a continent: an index directly in the pack’s continents index',
   realmship: 'a Realmship: an index directly in one of the pack’s Realmship indexes',
   divine_realm: 'a named Divine Realm: an index directly in a realm category of Divine Realms',
@@ -135,6 +137,13 @@ export interface ClassifyInput {
     readonly specialists: readonly string[];
     readonly shortNames: ReadonlyMap<string, string>;
   };
+  /**
+   * R4 B15 (ADR 0080's deferred item): the Nation entries' index ids, given once the Nation type is seeded. A nation is
+   * then an index with its entry, wherever it now sits (as placement and the Nation Subindexes report find it), or,
+   * without one, an index directly in a Polities index (a nation made since, until "Add missing" records it). Absent:
+   * by position only.
+   */
+  readonly nations?: ReadonlySet<string>;
 }
 
 export interface Verdict {
@@ -214,7 +223,8 @@ export function* classifySteps(input: ClassifyInput, chunk = 100): Generator<voi
   };
   const isPolities = (n: NodeScanRow | null): boolean =>
     !!input.owners && isIndex(n) && prefixFor(n.displayName, [input.owners.nations]) !== null;
-  const isNation = (n: NodeScanRow | null): boolean => isIndex(n) && isPolities(parentOf(n));
+  const isNation = (n: NodeScanRow | null): boolean =>
+    isIndex(n) && (input.nations?.has(n.id) === true || isPolities(parentOf(n)));
 
   // The narrative layout over the same nodes.
   const nview: NView = {
@@ -277,8 +287,8 @@ export function* classifySteps(input: ClassifyInput, chunk = 100): Generator<voi
       );
       if (own) out.push('character');
     }
-    // Subjects by position.
-    if (parent && isPolities(parent)) out.push('nation');
+    // Subjects by position (a nation by its entry too, once the Nation type is seeded).
+    if (isNation(n)) out.push('nation');
     if (parent && isIndex(parent) && continentParents.has(key(parent))) out.push('continent');
     if (parent && isIndex(parent) && realmshipParents.has(key(parent))) out.push('realmship');
     if (parent && isIndex(parent) && drCats.has(key(parent)) && anc.some((a) => key(a) === drKey))

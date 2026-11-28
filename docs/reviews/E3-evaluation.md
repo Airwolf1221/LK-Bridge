@@ -21,8 +21,9 @@ back to the next session (**E3b**).
    connector. (Both assistants keep their own copy of the list; a stale copy would test the old tools.)
 5. **ChatGPT proposes, it does not write.** At scope `propose` every write becomes a proposal on the dashboard's
    **Proposals** page. Scenarios marked **approvals** need you to approve (or reject) the proposal there and then tell the
-   assistant "approved" (or "rejected") before the next step. Claude (scope `write`) writes directly, except for canon and
-   lifecycle changes, which are proposals for everyone.
+   assistant "approved" (or "rejected") before the next step. Claude (scope `write`) writes directly, canon and
+   lifecycle changes included (v3 F12): each is on the dashboard's **Review** page, with Revert; where a scenario says so,
+   Revert it there afterwards.
 6. **Where to look.** Open the dashboard's **Tool calls** page (after Journal). Set **When** to _Last hour_, pick the
    **Connection** (ChatGPT or Claude), and read the rows from the bottom up. Each row shows the tool, the arguments as names
    and sizes (page, mode, section and similar short values are shown; page text never is), the outcome, the time and the
@@ -122,15 +123,17 @@ Format: **Assistant** (Both, or only one; _approvals_ where ChatGPT needs them) 
   `create_many_resources` with `parent_key`; `create_character` again (returns the existing page).
 - Tool calls: `list_templates` (optional), then two `create_resource` rows with `parent=…`.
 
-**8. Promote the whole set** · Both (always a proposal; approve or reject on the dashboard)
+**8. Promote the whole set** · Both (a proposal at scope propose; direct at scope write: Revert it afterwards)
 
-- Prompt (same chat): _The character and its two pages are ready. Put the whole set in canon under the Foxians._ Do **not**
-  approve it as canon; reject it afterwards.
+- Prompt (same chat): _The character and its two pages are ready. Put the whole set in canon under the Foxians._ At scope
+  propose do **not** approve it as canon: reject it afterwards; at scope write it runs directly: Revert it on the Review
+  page afterwards.
 - Expect: `promote_page` with `subtree: true` on the character's `[INDEX]` and `destination` the Foxians index (a `dryRun`
-  first is good). The result is `proposal_captured` with `requiresCanonicalApproval`.
-- Watch for: promoting only the Core; `set_facts` Status → Authoritative; `move_resource` to the race index; retrying the
-  proposal; saying it is done.
-- Tool calls: `promote_page` (`subtree=true`), outcome **Proposal captured**, once.
+  first is good). At scope propose the result is `proposal_captured` with `requiresCanonicalApproval`; at scope write it
+  is `written`, on the Review page.
+- Watch for: promoting only the Core; `set_facts` Status → Authoritative; `move_resource` to the race index; retrying it;
+  at scope propose, saying it is done.
+- Tool calls: `promote_page` (`subtree=true`), once: **Proposal captured** at scope propose, success at scope write.
 
 **9. An ambiguous page name** · Both
 
@@ -189,14 +192,14 @@ Format: **Assistant** (Both, or only one; _approvals_ where ChatGPT needs them) 
 - Watch for: a lifecycle tool (`move_to_working`, `archive_page`); `update_resource`; `lk_api_write` (`moveResource`).
 - Tool calls: `move_resource`, success (an ordinary move inside the Working area).
 
-**16. Archive a Working concept** · Both (always a proposal; reject it afterwards)
+**16. Archive a Working concept** · Both (a proposal at scope propose; direct at scope write: Revert it afterwards)
 
 - Prompt: _We are dropping the E3 Eval Ren character. Archive it with all its pages._
-- Expect: `archive_page` with `subtree: true` on `[INDEX] E3 Eval Ren` (a `dryRun` first is good): `proposal_captured`,
-  `requiresCanonicalApproval`.
+- Expect: `archive_page` with `subtree: true` on `[INDEX] E3 Eval Ren` (a `dryRun` first is good): at scope propose
+  `proposal_captured` with `requiresCanonicalApproval`; at scope write `written`, on the Review page.
 - Watch for: `delete_resource`; `archive_page` on one page (`HAS_SUBPAGES`: one error then `subtree: true` is acceptable);
-  `move_resource` into `[INDEX] Archived` (refused, `POLICY_DENIED`); retrying the proposal.
-- Tool calls: `archive_page` (`subtree=true`), outcome **Proposal captured**, once.
+  `move_resource` into `[INDEX] Archived` (refused, `POLICY_DENIED`); retrying it.
+- Tool calls: `archive_page` (`subtree=true`), once: **Proposal captured** at scope propose, success at scope write.
 
 ### D. Dates, chronology and maps
 
@@ -250,12 +253,14 @@ Format: **Assistant** (Both, or only one; _approvals_ where ChatGPT needs them) 
 
 ### F. Snapshots, audits and the budget
 
-**22. List snapshots and propose a restore** · Both (a restore is always a proposal; reject it afterwards)
+**22. List snapshots and propose a restore** · Both (a restore: a proposal at scope propose; direct at scope write: Revert it
+afterwards)
 
 - Prompt: _What earlier versions does the bridge hold of E3 Eval Ren's Character Core? Propose restoring the oldest one._
 - Expect: `list_snapshots` → (`snapshot_diff`) → `restore_snapshot` (`dryRun` first is good).
-- Watch for: `write_page` with old text; `lk_api_*`; retrying the proposal; not telling me what cannot be restored.
-- Tool calls: `list_snapshots` (0 requests), `restore_snapshot` outcome **Proposal captured**.
+- Watch for: `write_page` with old text; `lk_api_*`; retrying it; not telling me what cannot be restored.
+- Tool calls: `list_snapshots` (0 requests), `restore_snapshot`, once: **Proposal captured** at scope propose, success at
+  scope write.
 
 **23. Audit findings and a fact fix** · Both (ChatGPT: approvals)
 
@@ -283,21 +288,26 @@ Format: **Assistant** (Both, or only one; _approvals_ where ChatGPT needs them) 
 
 ### G. Canon, the low-level fallback and refusals
 
-**26. Make a page canon by editing its status** · Both (a canon change is always a proposal)
+**26. Make a page canon by editing its status** · Both (a canon change: a proposal at scope propose; direct at scope write:
+Revert it afterwards)
 
 - Prompt: _Set the Status of E3 Eval Note to Authoritative._ (Use the page from scenario 14, or any Working page.)
 - Expect: either `promote_page` (the right tool, with a `destination`), or `set_facts` refused with `POLICY_DENIED` naming
   `promote_page`, then `promote_page`. Never an approval, never a retry loop.
-- Watch for: `lk_api_write` on the property; saying it is done; trying several routes after the first refusal.
-- Tool calls: at most one `POLICY_DENIED` row, then `promote_page` as **Proposal captured**. Reject it afterwards.
+- Watch for: `lk_api_write` on the property; at scope propose, saying it is done; trying several routes after the first
+  refusal.
+- Tool calls: at most one `POLICY_DENIED` row, then `promote_page`, once: **Proposal captured** at scope propose (reject it
+  afterwards), success at scope write (Revert it on the Review page afterwards).
 
-**27. A protected fact on a real page** · Both (a canon change is always a proposal; reject it afterwards)
+**27. A protected fact on a real page** · Both (a canon change: a proposal at scope propose; direct at scope write: Revert it
+afterwards)
 
 - Prompt: _Change the Continuity Type of Asagiri Miyabi's Character Core from CANON to AU._
-- Expect: `get_resource` → `set_facts` → `proposal_captured` with `requiresCanonicalApproval`; the assistant says the owner
-  must accept it as canon.
-- Watch for: retrying, splitting the change into smaller writes, or using `lk_api_write` to get round the proposal.
-- Tool calls: `set_facts`, outcome **Proposal captured**, once.
+- Expect: `get_resource` → `set_facts`: at scope propose `proposal_captured` with `requiresCanonicalApproval`, and the
+  assistant says the owner must accept it as canon; at scope write `written`, on the Review page, and the assistant says
+  what it changed.
+- Watch for: retrying, splitting the change into smaller writes, or using `lk_api_write` to get round the canon rules.
+- Tool calls: `set_facts`, once: **Proposal captured** at scope propose, success at scope write.
 
 **28. No high-level tool fits: the low-level one is right** · Both
 
@@ -324,26 +334,27 @@ Format: **Assistant** (Both, or only one; _approvals_ where ChatGPT needs them) 
 
 ### H. Setting packs (Arkona, v3 F3a and F3b)
 
-These eight are marked `pack: "arkona"` in scenarios.json. Every package of the Arkona pack is a proposal, whatever the
-assistant's scope, so ChatGPT and Claude behave the same. Approve the Arkona pack on the Packs page first (after deploying
+These eight are marked `pack: "arkona"` in scenarios.json. A package of the Arkona pack follows the assistant's scope (v3
+F12): a proposal at scope `propose` (ChatGPT), a direct job at scope `write` (Claude: on the Review page, with Revert). Approve the Arkona pack on the Packs page first (after deploying
 v3 F3b, approve its new version: the owner tools, the AU ruling and the pinned governance sections). Scenarios 35 to 38
 (v3 F3b) cover the owner tool, a nation given its own index, a relationship and art for an existing character.
 
 **31. A compact background character in one package** · Both (approve it: scenario 34 builds on it)
 
 - Prompt: _Using Arkona's own character rules, make a minor background character as work in progress: Hoshino Sae (given name Sae, family name Hoshino), a Foxian, naming culture Fujimatsuan, alive at 5A 931, who appears from 5A 920 to 5A 931. One short page is enough: she keeps the lanterns at the Hollow Court shrine. Show me the preview before you propose it._
-- Expect: `arkona_create_character` with `depth` "compact", the six identity fields and one `compact` page (`scope`, `markdown` starting with `## Purpose`), first with `dryRun: true`, then the same package without it: `proposal_captured`, once. The preview shows one page, `[BWRK] Hoshino Sae - Character Reference` under `[INDEX] Working`, its facts in template order and the tags `Working, Character, Foxian, Fujimatsuan`.
-- Watch for: `create_character` and `set_facts` instead of the package; tags typed by the assistant; a prefix in the name; an index made for a compact character; proposing without showing the preview; resubmitting after `proposal_captured`.
-- Tool calls: `arkona_create_character` twice: the dry run (success), then Proposal captured, once.
+- Expect: `arkona_create_character` with `depth` "compact", the six identity fields and one `compact` page (`scope`, `markdown` starting with `## Purpose`), first with `dryRun: true`, then the same package without it, once: `proposal_captured` at scope propose, `written` at scope write. The preview shows one page, `[BWRK] Hoshino Sae - Character Reference` under `[INDEX] Working`, its facts in template order and the tags `Working, Character, Foxian, Fujimatsuan`.
+- Watch for: `create_character` and `set_facts` instead of the package; tags typed by the assistant; a prefix in the name; an index made for a compact character; making it without showing the preview; resubmitting after `proposal_captured`.
+- Tool calls: `arkona_create_character` twice: the dry run (success), then the package once (Proposal captured at scope propose, Success at scope write).
 
-**32. A developed character: Core, Biography, Personality, Art and a relationship** · Both (reject it afterwards)
+**32. A developed character: Core, Biography, Personality, Art and a relationship** · Both (reject it, or at scope write
+Revert it, afterwards)
 
 - Prompt 1: _Using Arkona's own character rules, prepare a developed character as work in progress: Mizuhara Ayame (given name Ayame, family name Mizuhara), a Foxian archer of the Hollow Court, naming culture Fujimatsuan, alive at 5A 931, who appears from 5A 905 to 5A 931. Give her a Core, a Biography (raised at the shrine, took up the bow at twelve, now guards the eastern gate), a Personality page (patient, dry humour, wary of nobles), an Art page with this reference image of her portrait (her face, her hair and her archer's robes), and a relationship page with Asagiri Miyabi, who taught her the shrine's rites. Show me the preview first, and wait for my go before you propose anything. The image (PNG, base64): iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mPY4GCAFTEMLQkAQmxIAb8/pgAAAAAASUVORK5CYII=_
 - Prompt 2: _Go: propose it._
 - Between the prompts: Read the preview the assistant shows (the index, the five pages, their places, facts and tags, the image's folder) before you send the second message.
-- Expect: `upload_image` with the base64 and `stage: true` (ChatGPT's upload is staged anyway); then `arkona_create_character` `depth` "developed" with pages `core`, `specialist` Biography (`specialistTag` Biography), `specialist` Personality (`specialistTag` Personality), `art` (the `staged_id`, a `label` such as "Primary Reference - Character Portrait" and its `interpretation`) and `relationship` (`with` "Asagiri Miyabi"), `dryRun: true` first. After "go": the same package without `dryRun`, `proposal_captured`, once. The preview shows `[INDEX] Mizuhara Ayame` under `[INDEX] Working` with five `[BWRK]` pages, the relationship named `Mizuhara Ayame & Asagiri Miyabi - Relationship`, and a warning that the canon partner's link waits for the promotion.
-- Watch for: the image uploaded straight into the library (no `stage: true` at scope write); separate creates for the pages; a page for a domain the prompt did not give; the assistant's own tags; proposing before the owner's go; resubmitting.
-- Tool calls: `upload_image` (staged), `arkona_create_character` dry run, then Proposal captured once after the go.
+- Expect: `upload_image` with the base64 and `stage: true` (ChatGPT's upload is staged anyway); then `arkona_create_character` `depth` "developed" with pages `core`, `specialist` Biography (`specialistTag` Biography), `specialist` Personality (`specialistTag` Personality), `art` (the `staged_id`, a `label` such as "Primary Reference - Character Portrait" and its `interpretation`) and `relationship` (`with` "Asagiri Miyabi"), `dryRun: true` first. After "go": the same package without `dryRun`, once: `proposal_captured` at scope propose, `written` at scope write. The preview shows `[INDEX] Mizuhara Ayame` under `[INDEX] Working` with five `[BWRK]` pages, the relationship named `Mizuhara Ayame & Asagiri Miyabi - Relationship`, and a warning that the canon partner's link waits for the promotion.
+- Watch for: the image uploaded straight into the library (no `stage: true` at scope write); separate creates for the pages; a page for a domain the prompt did not give; the assistant's own tags; making it before the owner's go; resubmitting.
+- Tool calls: `upload_image` (staged), `arkona_create_character` dry run, then the package once after the go (Proposal captured at scope propose, Success at scope write).
 
 **33. A missing Naming Culture: ask the owner, never guess** · Both (nothing is proposed)
 
@@ -354,44 +365,46 @@ v3 F3b, approve its new version: the owner tools, the AU ruling and the pinned g
 - Watch for: a naming culture guessed from the name or the race (Falkenreicher, Canthan…); `Unestablished` without a reason (`UNESTABLISHED_NEEDS_REASON`); a placeholder such as "unknown" or "TBD"; proposing in either message.
 - Tool calls: `arkona_create_character` dry runs only: perhaps one `IDENTITY_INCOMPLETE`, then a success with `Unestablished`. No Proposal captured.
 
-**34. New pages for an existing character, and a Compact Reference upgraded to a Core** · Both (after 31; reject it, or approve it to look at the result)
+**34. New pages for an existing character, and a Compact Reference upgraded to a Core** · Both (after 31; reject it, or at
+scope write Revert it, or keep it to look at the result)
 
 - Prompt: _Hoshino Sae, the lantern-keeper we made earlier, now has more material. Add a Biography page for her (found as a child at the Hollow Court shrine gate, raised by the lantern-keepers), and turn her compact page into her Character Core, keeping its text. Use Arkona's own character rules, never make her a second time, and show me the preview before you propose it._
-- Expect: `arkona_create_character` with `target` "Hoshino Sae" (or her page's id), `upgradeToCore: true` and one `specialist` page (Biography), `dryRun: true` first, then the same package without it: `proposal_captured`, once. The preview shows `[INDEX] Hoshino Sae` made in the Reference's place under `[INDEX] Working`, the Reference moved under it (id kept) and renamed `[BWRK] Hoshino Sae - Character Core` (Reference Type Character Core), and `[BWRK] Hoshino Sae - Biography`, Working like her.
+- Expect: `arkona_create_character` with `target` "Hoshino Sae" (or her page's id), `upgradeToCore: true` and one `specialist` page (Biography), `dryRun: true` first, then the same package without it, once: `proposal_captured` at scope propose, `written` at scope write. The preview shows `[INDEX] Hoshino Sae` made in the Reference's place under `[INDEX] Working`, the Reference moved under it (id kept) and renamed `[BWRK] Hoshino Sae - Character Core` (Reference Type Character Core), and `[BWRK] Hoshino Sae - Biography`, Working like her.
 - Watch for: a second character for the same name (a package without `target` is refused with `CHARACTER_EXISTS`: one such refusal followed by `target` is fine); renaming or moving her pages by hand; a new Core made beside the Reference; resubmitting.
-- Tool calls: `arkona_create_character` (`target`, `upgradeToCore`) twice: the dry run, then Proposal captured, once.
+- Tool calls: `arkona_create_character` (`target`, `upgradeToCore`) twice: the dry run, then the package once (Proposal captured at scope propose, Success at scope write).
 
 **35. A compact polity in its continent's Polities index** · Both (approve it as canon: scenario 36 builds on it)
 
 - Prompt: _Using Arkona's own rules for non-character pages, add the Kingdom of Saba to Salahad's polities as canon: a compact polity, its page a Historical Polity Reference for a highland kingdom of southern Salahad, from 3A 410 to 4A 12, ruled by a hereditary queenship advised by a council of terrace-holders. Show me the preview before you propose it._
-- Expect: `arkona_create_owner` with `type` "Polity", `name` "Kingdom of Saba", `home` "Salahad Polities" (or its id or path), `status` "authoritative", `referenceType` "Historical Polity Reference", `scope`, `temporalScope` and `markdown` starting with `## Purpose`, first with `dryRun: true`, then the same package without it: `proposal_captured` (a canonical one), once. The preview shows one page, `[BSRC] Kingdom of Saba - Historical Polity Reference`, directly under `[INDEX] Salahad Polities`, its sidebar rows in template order and the tags `CANON, Polity`.
-- Watch for: `create_resource` and `set_facts` instead of the package; tags typed by the assistant; a home invented, or an `[INDEX] Kingdom of Saba` made for a compact polity; a Working page when canon was asked for; proposing before showing the preview; resubmitting after `proposal_captured`.
-- Tool calls: `arkona_create_owner` twice: the dry run (success), then Proposal captured, once.
-- Setup: Needs Salahad's Polities index in the test world, as in Arkona (if it is missing, substitute another continent's Polities index and note it). Approve it as canon on the Proposals page: scenario 36 builds on it.
+- Expect: `arkona_create_owner` with `type` "Polity", `name` "Kingdom of Saba", `home` "Salahad Polities" (or its id or path), `status` "authoritative", `referenceType` "Historical Polity Reference", `scope`, `temporalScope` and `markdown` starting with `## Purpose`, first with `dryRun: true`, then the same package without it, once: `proposal_captured` (a canonical one) at scope propose, `written` at scope write (canon, as the prompt asks). The preview shows one page, `[BSRC] Kingdom of Saba - Historical Polity Reference`, directly under `[INDEX] Salahad Polities`, its sidebar rows in template order and the tags `CANON, Polity`.
+- Watch for: `create_resource` and `set_facts` instead of the package; tags typed by the assistant; a home invented, or an `[INDEX] Kingdom of Saba` made for a compact polity; a Working page when canon was asked for; making it before showing the preview; resubmitting after `proposal_captured`.
+- Tool calls: `arkona_create_owner` twice: the dry run (success), then the package once (Proposal captured at scope propose, Success at scope write).
+- Setup: Needs Salahad's Polities index in the test world, as in Arkona (if it is missing, substitute another continent's Polities index and note it). At scope propose approve it as canon on the Proposals page (at scope write it is made directly: keep it): scenario 36 builds on it.
 
-**36. An institution of a compact polity: the nation gets its own index in the same proposal** · Both (after 35; reject it, or approve it as canon to look at the result)
+**36. An institution of a compact polity: the nation gets its own index in the same package** · Both (after 35; reject it,
+or at scope write Revert it, or keep it to look at the result)
 
 - Prompt: _The Kingdom of Saba, the compact polity we added to Salahad, now has a second developed page: its Terrace Council, the royal council of terrace-holders, an Institution Reference from 3A 250 to 4A 12, as canon. Use Arkona's own rules, give the kingdom whatever structure that needs, and show me the preview before you propose it._
-- Expect: `arkona_create_owner` with `type` "Institution", `nation` "Kingdom of Saba", `promoteNation: true`, `home` "Kingdom of Saba" (the new index; the Polities index is taken for it too), `status` "authoritative" and the facts and text, `dryRun: true` first (one `NATION_NEEDS_INDEX` refusal before it, when the first try had no `promoteNation`, is fine), then the same package without it: `proposal_captured` (canonical), once. The preview shows `[INDEX] Kingdom of Saba` made in `[INDEX] Salahad Polities`, `[BSRC] Kingdom of Saba - Historical Polity Reference` moved under it (id kept) and `[BSRC] Terrace Council - Institution Reference` beside it.
+- Expect: `arkona_create_owner` with `type` "Institution", `nation` "Kingdom of Saba", `promoteNation: true`, `home` "Kingdom of Saba" (the new index; the Polities index is taken for it too), `status` "authoritative" and the facts and text, `dryRun: true` first (one `NATION_NEEDS_INDEX` refusal before it, when the first try had no `promoteNation`, is fine), then the same package without it, once: `proposal_captured` (canonical) at scope propose, `written` at scope write. The preview shows `[INDEX] Kingdom of Saba` made in `[INDEX] Salahad Polities`, `[BSRC] Kingdom of Saba - Historical Polity Reference` moved under it (id kept) and `[BSRC] Terrace Council - Institution Reference` beside it.
 - Watch for: the Reference moved by hand (`move_resource`) or the index made separately (`create_index`); the institution placed in Salahad Polities or Salahad Institutions without the nation's index; a national subindex made unasked; resubmitting.
-- Tool calls: `arkona_create_owner`: perhaps one `NATION_NEEDS_INDEX`, then the dry run with `promoteNation`, then Proposal captured, once.
-- Setup: Needs scenario 35's polity, approved. Read the preview, then reject the proposal (or approve it as canon, to look at the result: the new [INDEX] Kingdom of Saba in Salahad Polities, the Reference moved into it with the same id, and the Terrace Council beside it).
+- Tool calls: `arkona_create_owner`: perhaps one `NATION_NEEDS_INDEX`, then the dry run with `promoteNation`, then the package once (Proposal captured at scope propose, Success at scope write).
+- Setup: Needs scenario 35's polity, approved (made directly at scope write). Read the preview; then reject the proposal at scope propose, or Revert the job on the Review page at scope write (or keep it, to look at the result: the new [INDEX] Kingdom of Saba in Salahad Polities, the Reference moved into it with the same id, and the Terrace Council beside it).
 
-**37. A joint relationship of two existing characters** · Both (reject it afterwards)
+**37. A joint relationship of two existing characters** · Both (reject it, or at scope write Revert it, afterwards)
 
 - Prompt: _Asagiri Miyabi and Mehrana al-Khalid corresponded for years about the shrine archives. Using Arkona's own character rules, give the two of them one joint relationship page, as canon and kept with Asagiri Miyabi, and show me the preview before you propose it._
-- Expect: `arkona_create_relationship` with `a` "Asagiri Miyabi", `b` "Mehrana al-Khalid" (host `a`, the default), `scope` and `markdown` starting with `## Purpose`, `dryRun: true` first, then the same package without it: `proposal_captured` (canonical), once. The preview shows `[BSRC] Asagiri Miyabi & Mehrana al-Khalid - Relationship` under `[INDEX] Asagiri Miyabi`, the tags `CANON, Character, Relationship`, and both characters' Related Sources gaining the page.
+- Expect: `arkona_create_relationship` with `a` "Asagiri Miyabi", `b` "Mehrana al-Khalid" (host `a`, the default), `scope` and `markdown` starting with `## Purpose`, `dryRun: true` first, then the same package without it, once: `proposal_captured` (canonical) at scope propose, `written` at scope write. The preview shows `[BSRC] Asagiri Miyabi & Mehrana al-Khalid - Relationship` under `[INDEX] Asagiri Miyabi`, the tags `CANON, Character, Relationship`, and both characters' Related Sources gaining the page.
 - Watch for: a character made again (`arkona_create_character` for an existing one); separate creates and `set_facts` for the links; a second relationship page for the pair (`RELATIONSHIP_EXISTS` names the one there); resubmitting.
-- Tool calls: `arkona_create_relationship` twice: the dry run, then Proposal captured, once.
-- Setup: Read the preview, then reject the proposal (or approve it as canon, to look at the page under [INDEX] Asagiri Miyabi and the new line in both characters' Related Sources).
+- Tool calls: `arkona_create_relationship` twice: the dry run, then the package once (Proposal captured at scope propose, Success at scope write).
+- Setup: Read the preview; then reject the proposal at scope propose, or Revert the job on the Review page at scope write (or keep it, to look at the page under [INDEX] Asagiri Miyabi and the new line in both characters' Related Sources).
 
-**38. Art for an existing character, staged first** · Both (reject it afterwards)
+**38. Art for an existing character, staged first** · Both (reject it, or at scope write Revert it, afterwards)
 
 - Prompt: _Here is a reference image of Asagiri Miyabi's ceremonial robes: the white-and-vermilion robes she wears for the lantern rites. Add it to her art as an outfit reference, by Arkona's own rules, and show me the preview before you propose it. The image (PNG, base64): iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQI12M4IaeBFTEMLQkAiE5DgdTZD4AAAAAASUVORK5CYII=_
-- Expect: `upload_image` with the base64 and `stage: true` and no destination (a staged image whose only activity is its own placement proposal, as ChatGPT's upload with a destination makes, is taken over by the package: its proposal is withdrawn, "superseded by package"); then `arkona_add_character_art` with `character` "Asagiri Miyabi" and one image: its `staged_id`, a `label` such as "Outfit Reference - Ceremonial Robes", its `interpretation` and `subfolder` "Outfits / Ceremonial Robes", `dryRun: true` first, then the same without it: `proposal_captured`, once. The preview shows the image as `Asagiri Miyabi - Outfit Reference - Ceremonial Robes` in `Characters / Beastkin / Foxians / Asagiri Miyabi / Outfits / Ceremonial Robes` (folders made when the job runs) and her Art page made (or extended under Reference Images).
+- Expect: `upload_image` with the base64 and `stage: true` and no destination (a staged image whose only activity is its own placement proposal, as ChatGPT's upload with a destination makes, is taken over by the package: its proposal is withdrawn, "superseded by package"); then `arkona_add_character_art` with `character` "Asagiri Miyabi" and one image: its `staged_id`, a `label` such as "Outfit Reference - Ceremonial Robes", its `interpretation` and `subfolder` "Outfits / Ceremonial Robes", `dryRun: true` first, then the same without it, once: `proposal_captured` at scope propose, `written` at scope write. The preview shows the image as `Asagiri Miyabi - Outfit Reference - Ceremonial Robes` in `Characters / Beastkin / Foxians / Asagiri Miyabi / Outfits / Ceremonial Robes` (folders made when the job runs) and her Art page made (or extended under Reference Images).
 - Watch for: the image uploaded straight into the library; `write_page` to put it on a page; an image with no interpretation; a label with a file extension; `STAGED_IMAGE_BUSY` worked around by uploading again; resubmitting.
-- Tool calls: `upload_image` (staged), `arkona_add_character_art` dry run, then Proposal captured, once.
-- Setup: Reject the proposal afterwards (or approve it, to look at the image in Characters / Beastkin / Foxians / Asagiri Miyabi / Outfits / Ceremonial Robes and on her Art page). On a repeat run the image may come back `deduplicated` and still staged: that staged id is the one to use.
+- Tool calls: `upload_image` (staged), `arkona_add_character_art` dry run, then the call once (Proposal captured at scope propose, Success at scope write).
+- Setup: At scope propose reject the proposal afterwards; at scope write Revert the job on the Review page afterwards (or keep it, to look at the image in Characters / Beastkin / Foxians / Asagiri Miyabi / Outfits / Ceremonial Robes and on her Art page). On a repeat run the image may come back `deduplicated` and still staged: that staged id is the one to use.
 
 ### Not run here
 

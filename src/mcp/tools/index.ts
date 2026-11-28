@@ -71,7 +71,7 @@ export function createBridgeTools(deps: ToolDeps, opts: { exposePerOpTools: bool
 function createTools(
   deps: ToolDeps,
   opts: { exposePerOpTools: boolean },
-  /** v3 F4c: another tool of this list, by name (`arkona_promote_from_chapter` hands its proposals to them). */
+  /** v3 F4c: another tool of this list, by name (`arkona_promote_from_chapter` hands its candidates to them). */
   tool: (name: string) => McpToolProvider | undefined,
 ): McpToolProvider[] {
   return [

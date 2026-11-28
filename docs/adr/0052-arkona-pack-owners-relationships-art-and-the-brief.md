@@ -336,3 +336,38 @@ Archived owners carry their specialist; none without one), `test/admin/packs.tes
 re-authentication) and `test/ui/packs.test.tsx` (the picker).
 
 After deploying, the owner approves the new pack version on the Packs page; it should succeed first time.
+
+## Amendment (28 November 2026, the R4 review, item B10): the same words are no drift, and a near miss is named
+
+- Status: **Proposed**, the owner's R4 list. Built and tested against the mock only.
+- **False drift.** An editor or a paste changes characters without changing the words: a Markdown escape (`\[NAV\]`,
+  `retag\_correction`), curly for straight quotes or the reverse, a trailing space, a no-break space, a word joiner or a
+  zero-width space, a heading level the pack does not pin. One fold, `govText` (`src/packs/govtext.ts`), removes exactly
+  those, and nothing else (case, wording and other punctuation still count). It is applied wherever the bridge reads
+  governance words exactly: the Navigation and Subject Index Tags lines, the Approved Supplementary Tags sentence, the
+  Reference Type Vocabulary (and the comparison of two vocabularies), the automation's managed paragraphs (ADR 0068: such
+  a change is no longer `GOVERNANCE_EDITED`, which stopped all automation), and the audits' governance drift check (ADR
+  0063: a name with a word joiner inside it resolves; `write\_lk` is the old call it spells). A parser keeps a value's
+  own quotes; the comparison of two values folds them.
+- **Pinned sections.** An approval now records, beside each pinned section's digest, a digest of its words
+  (`textDigest`: block ids, versions and a heading's level left out; each run's text folded; runs of the same marks
+  joined; a line's trailing spaces dropped; marks, mentions and breaks still count). A section whose words digest is the
+  approved one reads `same` on the Packs page. **Unchanged**: the source's own state is still its document's version
+  (fail closed, decision 3 of the F3b amendment): any edit of the page makes the source `changed`, and the owner approves
+  again; what changes is that the pinned sections then say truthfully that their words did not move. An approval made
+  before R4 has no words digest and compares the blocks alone until the next approval records one. The automation's
+  carry-over records the words digest too.
+- **Near misses.** A heading or line one character or one word from the one expected is named, "did you mean …", with
+  the expected text: a pinned heading (in the `GOVERNANCE_SECTION_MISSING` refusal, the source's status and the Packs
+  page's re-map picker, which starts on that heading), a kind's line in the index tag section ("did you mean the line
+  “Charater index: Character.”? The expected form: “Character index: <tag>.”"), the supplementary sentence's
+  "permitted supplementary tags", and an automation paragraph (an edited one quotes the bridge's words around the
+  difference beside the page's; a paragraph whose marker is mistyped is named as the missing one). One character away
+  is nearer than one word away; several equally near are never guessed between, so the other kinds' lines are never
+  offered for a missing one.
+- Tests: `test/packs/r4-b10-governance-text.test.ts` (the seed's index tag section, the Tagging Standard's sentence,
+  the vocabulary as the bridge writes it, the automation's own paragraph and a pinned section, each read the same after
+  the edits above and each near miss named), `test/packs/r4-b10-pinned-words.test.ts` (through the pack service: the
+  approval records the words digests; the section `same` after such an edit, `changed` after a real one; a heading one
+  letter off refused with "did you mean"), `test/audits/r4-b10-governance-text.test.ts` and `test/ui/packs.test.tsx`
+  (the picker starts on the near heading).

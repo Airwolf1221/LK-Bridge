@@ -446,6 +446,16 @@ const SPECS: readonly Spec[] = [
     unit: UNITS.days,
     applies: 'now',
   },
+  {
+    key: 'ASSET_URL_RELIST_MS',
+    schema: 'tools',
+    group: 'images',
+    label: 'Image URL listing stands for',
+    description:
+      'An image URL the asset tree does not know is checked against a live listing of the project’s assets; a listing that succeeded stands this long, so a URL checked again within it is answered from that listing without reading. A listing the rate budget refused never counts.',
+    unit: UNITS.msAsMinutes,
+    applies: 'now',
+  },
 
   // ---------------------------------------------------------------- Art
   {
@@ -746,6 +756,26 @@ const SPECS: readonly Spec[] = [
     description:
       'Days the restorable copy the bridge keeps before an agent deletes something (the pages it reads first, kept as a change snapshot) is kept, so Revert on the Review page can bring it back.',
     unit: UNITS.days,
+    applies: 'now',
+  },
+  {
+    key: 'DELETE_COPY_MAX_PAGES',
+    schema: 'tools',
+    group: 'snapshots',
+    label: 'Most pages one delete copies first',
+    description:
+      'The most pages the bridge copies before one delete of a page with everything under it (the copy Revert brings back). A larger cascade is refused before anything is copied or deleted: delete it in parts. Each page copied costs about one read.',
+    unit: UNITS.count,
+    applies: 'now',
+  },
+  {
+    key: 'LIFECYCLE_SET_MAX_PAGES',
+    schema: 'tools',
+    group: 'jobs',
+    label: 'Most pages in one set change',
+    description:
+      'The most pages one set change handles as ONE job: archive_page, promote_page, unarchive_page or move_to_working with subtree: true (a larger set is refused, SET_TOO_LARGE: change it in parts), and the most pages under a restored page the restore guards judge (more count as unknown, so the restore becomes a canonical proposal).',
+    unit: UNITS.count,
     applies: 'now',
   },
   {
@@ -1122,6 +1152,18 @@ const SPECS: readonly Spec[] = [
     label: 'Snapshot directory',
     description: 'The snapshot store (objects and manifests). Unset: snapshots/ next to the database.',
     ...B(DIR_REASON),
+  },
+  {
+    // R4 A6-01: read straight from the environment before; now a setting like the other directories.
+    key: 'BACKUP_DIR',
+    schema: 'tools',
+    group: 'server',
+    label: 'Database copies directory',
+    description:
+      'Where deploy/backup.sh writes the database copies (nightly, pre-deploy, off-site), which the off-site copy and the Snapshots page read. Unset: backups/ next to the database.',
+    ...B(
+      'Read from the env file by deploy/backup.sh and deploy/offsite.sh as well as by the bridge (a value stored by the dashboard would not reach them); and a directory: systemd lets the service write only under /var/lib/lk-bridge.',
+    ),
   },
   {
     key: 'LK_ASSET_HOSTS',

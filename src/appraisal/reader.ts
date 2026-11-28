@@ -6,6 +6,7 @@
  * Unlike the audits' model, it keeps the body's blocks: the appraisal checks the body's structure (Purpose first,
  * headings, pasted Markdown, blank paragraphs, dashes).
  */
+import { compareRank } from '../tree/rank.js';
 import { extractSidebar, type SidebarFacts } from '../audits/model.js';
 import { sidebarPiece } from '../snapshots/canonical.js';
 import { classifyName } from '../tree/classify.js';
@@ -92,14 +93,8 @@ export class PageReader {
       this.kids.set(p.parentId, l);
     }
     for (const l of this.kids.values())
-      l.sort((a, b) => {
-        if (a.rank !== b.rank) {
-          if (a.rank === null) return 1;
-          if (b.rank === null) return -1;
-          return a.rank < b.rank ? -1 : 1;
-        }
-        return a.id < b.id ? -1 : 1;
-      });
+      // R4 B27: LegendKeeper's sibling order, the one comparator (src/tree/rank.ts).
+      l.sort(compareRank);
   }
 
   page(id: string): OverlayPage | null {

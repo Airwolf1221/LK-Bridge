@@ -14,7 +14,11 @@
  * - `stop()`: no new work; pending debounces dropped; every signal aborted; every run awaited (bounded). A run that
  *   ends because it was aborted is logged at debug, never as an error. The runtime stops it before the engine and the
  *   database.
+ *
+ * R4 A1-16 (ADR 0061 amendment 1): every run registers with the process's activities as a task, named by its label,
+ * while it runs (a debounce waiting is not running), so the watchdog's warnings name it as they name `loggedTask`'s.
  */
+import { processActivities } from './observability/watchdog.js';
 
 export interface BackgroundLog {
   warn(obj: Record<string, unknown>, msg: string): void;
@@ -107,6 +111,7 @@ export class BackgroundRunner {
 
   private guarded<T>(label: string, f: () => Promise<T>): Promise<T | undefined> {
     const p: Promise<T | undefined> = (async () => {
+      const done = processActivities.begin('task', label);
       try {
         return await f();
       } catch (err) {
@@ -115,6 +120,8 @@ export class BackgroundRunner {
           this.o.log?.debug?.({ task: label }, 'background work stopped with the bridge');
         else this.o.log?.warn({ err, task: label }, `${label} failed`);
         return undefined;
+      } finally {
+        done();
       }
     })();
     this.inflight.add(p);

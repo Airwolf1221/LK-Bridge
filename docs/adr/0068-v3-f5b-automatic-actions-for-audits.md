@@ -61,6 +61,7 @@ one that names no transformation and on one without a read-back target, and the 
 | `out_of_order`                | Sibling order                               | audits    | one `moveResource` placing the page among its siblings by the ordering rule (alphabetical; in Narratives the narrative order), under the same parent           |
 | `lifecycle_tag_not_leading`   | Lifecycle tag first                         | audits    | `updateResource` with the page's own tags reordered, the lifecycle tag first; nothing added, removed or renamed (a page still holding a status tag has no fix) |
 | `retag_correction`            | Tag corrections, in grammar order           | retag     | `updateResource` with the retag engine's deterministic correction under the approved policy, in grammar order (H3); never a hold or an exception               |
+| `identity_token_outdated`     | Outdated identity tags                      | audit     | `updateResource` with the retag engine's correction where a race or culture token is outdated (R4 B9); Off by default                                          |
 | `em_dash_name`                | Em dash in a page name                      | appraisal | `updateResource` with the dash in the display name replaced, the prefix kept, re-placed if its place changes; a dash in a subject's name is skipped (a rename) |
 | `em_dash_text`                | Em dash in headings or prose                | appraisal | `replaceBlock` of each block holding the dash, the dash replaced, every other character, run and mark kept; a block with an inline icon left as it is          |
 | `blank_paragraphs`            | Decorative blank paragraphs                 | appraisal | `deleteBlock` of each top-level paragraph with no visible text; a page made only of them is left                                                               |
@@ -146,7 +147,8 @@ blocks (`unsupported_blocks`), and, **chosen**, any code that makes a page (`nar
      runs until the owner approves it again; the setting's answer says so (`approvalCarried: false`). Unpinning was not
      chosen because it would let an edit of the approvals themselves go unseen.
 5. **The bridge-managed paragraphs** are recorded with their exact text (`automation_paragraphs`). A paragraph that no
-   longer reads so (edited in the app), is gone, or carries the marker without a record is reported
+   longer reads so (edited in the app; since R4 B10 compared with escapes, quotes and stray spaces folded, and a near
+   miss named: ADR 0052's R4 amendment), is gone, or carries the marker without a record is reported
    (`GOVERNANCE_EDITED`, with each problem) even after the owner has approved the pack again; no automation runs until
    it is set right, which a setting change of the code does (it rewrites the paragraph from the record).
 6. **On the Review page, and Revertible.** Each governance write is journalled and listed on the Review page as the
@@ -299,7 +301,7 @@ The owner's two requests on the pull request.
    Registry, Mappings, Assets, Settings' project form), act bridge-wide (writes, settings, packs, security, off-site,
    evaluation, projects), name the project in the path (lifecycle), or address an id unique across projects
    (proposals). Tests (`test/admin/project-address.test.ts`, a two-project bridge, `arkona` the default and `test`):
-   each of the eleven Tagging POST routes reaches the retag service with the project in the address and never the
+   each of the eleven Tagging POST routes (ten since R4 A2-09 removed "Approve all these batches") reaches the retag service with the project in the address and never the
    other; a mismatching body is refused before the service is reached; "Allow this tag everywhere" from `test`'s page is
    refused (`SOURCE_ELSEWHERE`) with Arkona's Tagging Standard untouched, and from Arkona's page edits Arkona's and
    writes nothing to `test`; the other routes refuse a mismatch; and an automation setting from `test`'s page is refused

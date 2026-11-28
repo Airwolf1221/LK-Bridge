@@ -779,12 +779,6 @@ export class RetagService {
     return out;
   }
 
-  /** Whether a proposal is a retag batch's (of this project). */
-  isBatchProposal(projectId: string, proposalId: string): boolean {
-    const b = this.store.batchByProposal(proposalId);
-    return b !== null && b.projectId === projectId;
-  }
-
   /** Submits a planned batch (a proposal by the pack's switch) and records it. */
   async submitApply(
     plan: ApplyPlan,

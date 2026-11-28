@@ -38,6 +38,12 @@ export interface ChangeView {
   readonly fields?: readonly { readonly field: string; readonly before: unknown; readonly after: unknown }[];
   /** v3 F12 (ADR 0081): what reverts this with something else (a page the job made, deleted again), in words. */
   readonly coveredBy?: string;
+  /**
+   * R4 B21 (ADR 0081 D2's card fix): on a page the job made, the job's other writes to it (its sidebar rows, its text, its
+   * name and tags), folded into the page's own line: how many, and what they were, in words. They go with the page,
+   * which Revert deletes again while untouched; its rows are listed in `facts`.
+   */
+  readonly covers?: { readonly writes: number; readonly what: readonly string[] };
   /** Not reverted: why, and what to use instead. */
   readonly notRevertible?: {
     readonly reason: string;

@@ -168,7 +168,15 @@ export interface RetagVerdict {
   readonly holds: readonly Hold[];
   readonly exceptions: readonly RetagException[];
   /** Tags the proposal removes, each with why (an Excluded Routine Tag, a duplicate, a held slot). */
-  readonly removals: readonly { readonly tag: string; readonly why: string }[];
+  readonly removals: readonly {
+    readonly tag: string;
+    readonly why: string;
+    /**
+     * R4 B9 (ADR 0069, the owner's answer 1): an outdated identity token: the previous value's own race or culture
+     * token, where the page's facts now give `now` for that slot. A deterministic correction, not an owner exception.
+     */
+    readonly outdatedIdentity?: { readonly slot: 'race' | 'culture'; readonly now: string };
+  }[];
   readonly classification: {
     readonly primary: string;
     readonly specialist: string | null;
@@ -200,6 +208,9 @@ export interface Vocabulary {
   readonly identityReferenceTypes: ReadonlySet<string>;
   /** Every race token, culture token and exceptional kind (keys): a held identity slot's tags. */
   readonly identityTokens: ReadonlySet<string>;
+  /** R4 B9: the race tokens and exceptional kinds (keys), and the culture tokens (keys): which slot a token is of. */
+  readonly raceTokens: ReadonlySet<string>;
+  readonly cultureTokens: ReadonlySet<string>;
   /** Every specialist tag of every category (keys). */
   readonly allSpecialists: ReadonlySet<string>;
 }
@@ -278,12 +289,21 @@ export function vocabularyOf(rules: PackRules): Vocabulary {
       if (k?.referenceType)
         referenceTypes.set(textKey(k.referenceType), { primary: o.primary, specialist: k.specialist });
   }
-  const identityTokens = new Set<string>([
+  const raceTokens = new Set<string>([
     ...Object.values(rules.tags.race).map(textKey),
-    ...Object.values(rules.tags.culture).map(textKey),
     ...rules.tags.exceptional.map(textKey),
   ]);
-  return { primaries, referenceTypes, identityReferenceTypes: identity, identityTokens, allSpecialists };
+  const cultureTokens = new Set<string>(Object.values(rules.tags.culture).map(textKey));
+  const identityTokens = new Set<string>([...raceTokens, ...cultureTokens]);
+  return {
+    primaries,
+    referenceTypes,
+    identityReferenceTypes: identity,
+    identityTokens,
+    raceTokens,
+    cultureTokens,
+    allSpecialists,
+  };
 }
 
 /** Whether `tag` is a valid specialist of the category `primary`. */
@@ -437,7 +457,11 @@ export function retagPage(page: RetagPageInput, ctx: RetagContext): RetagVerdict
   const holds: Hold[] = [];
   const slots: SlotRationale[] = [];
   const exceptions: RetagException[] = [];
-  const removals: { tag: string; why: string }[] = [];
+  const removals: {
+    tag: string;
+    why: string;
+    outdatedIdentity?: { slot: 'race' | 'culture'; now: string };
+  }[] = [];
   const v = vocabularyOf(rules);
   const ct = f(lc.fields.continuityType);
   const continuity = f('Continuity');
@@ -679,6 +703,15 @@ export function retagPage(page: RetagPageInput, ctx: RetagContext): RetagVerdict
   const seen = new Set<string>();
   const heldIdentity = holds.some((h) => h.kind === 'identity');
   const heldSpecialist = holds.some((h) => h.kind === 'specialist');
+  /** R4 B9: the slot (and the token the facts give it) a race or culture token is outdated in, or null. */
+  const outdatedSlotOf = (k: string): { slot: 'race' | 'culture'; now: string } | null => {
+    for (const slot of ['culture', 'race'] as const) {
+      const of = slot === 'race' ? v.raceTokens : v.cultureTokens;
+      const now = slots.find((s) => s.slot === slot)?.tag ?? null;
+      if (of.has(k) && now !== null && textKey(now) !== k) return { slot, now };
+    }
+    return null;
+  };
   for (const t of page.tags) {
     const k = textKey(t);
     if (seen.has(k)) {
@@ -729,6 +762,20 @@ export function retagPage(page: RetagPageInput, ctx: RetagContext): RetagVerdict
       removals.push({
         tag: t,
         why: 'an identity token whose slot is held (omitted until the fact is settled)',
+      });
+      continue;
+    }
+    // R4 B9 (ADR 0069, the owner's answer 1): an outdated identity token, the previous value's own race or culture token
+    // where the page's facts now give another token for that slot (after a rename of the race or culture, or a changed
+    // fact), is a deterministic correction: removed, the facts' token in its place. Only on an identity page whose slot
+    // gave a token (a held slot's tokens are removed above); a race or culture token on any other page stays the
+    // owner's exception, and an owner's ruling or an Approved Supplementary Tag still keeps it (above).
+    const outdated = identity && v.identityTokens.has(k) ? outdatedSlotOf(k) : null;
+    if (outdated) {
+      removals.push({
+        tag: t,
+        why: `an outdated identity token: the page's ${outdated.slot} now gives “${outdated.now}”`,
+        outdatedIdentity: outdated,
       });
       continue;
     }

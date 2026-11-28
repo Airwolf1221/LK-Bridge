@@ -136,7 +136,40 @@ export async function createProbePages(
   return { index: indexId, core: coreId, page: pageId, pageDoc };
 }
 
-/** The clean-up: the throwaway index deleted with everything under it, with the raw client. */
+/**
+ * R4 B20: whether a clean-up delete's error says the thing is already gone: a 404, or LegendKeeper's 409
+ * ALREADY_DELETED ("The entity is already deleted.", for a page an earlier cascade took). Both count as cleaned. The code
+ * is read from the error itself: the governor raises LegendKeeper's error with its `code` and `status` and only the
+ * message as its text, so a test of the text alone ("ALREADY_DELETED") missed it. That is how the owner's f12-direct run
+ * "failed" its clean-up when the index's cascade had already removed a page it then deleted. Every check's clean-up
+ * uses this, as C2d's rule (assumptions.ts) did.
+ */
+export function alreadyGone(e: unknown): boolean {
+  const x = (typeof e === 'object' && e !== null ? e : {}) as {
+    code?: unknown;
+    status?: unknown;
+    message?: unknown;
+    lk?: { code?: unknown; status?: unknown };
+  };
+  const codes = [x.code, x.lk?.code];
+  const statuses = [x.status, x.lk?.status];
+  const text = typeof x.message === 'string' ? x.message : String(e);
+  return (
+    codes.includes('NOT_FOUND') ||
+    codes.includes('ALREADY_DELETED') ||
+    statuses.includes(404) ||
+    /\b404\b|NOT_FOUND|ALREADY_DELETED|already deleted|is deleted|was deleted|not found/i.test(text)
+  );
+}
+
+/**
+ * The clean-up: the throwaway index deleted with everything under it, with the raw client. R4 B20: a page or index that
+ * is already gone (an earlier cascade, a Revert) counts as cleaned; any other failure is thrown.
+ */
 export async function deleteProbe(raw: RawLk, indexId: string): Promise<void> {
-  await raw.request('deleteResource', 'DELETE', `/resources/${indexId}?cascade=true`);
+  try {
+    await raw.request('deleteResource', 'DELETE', `/resources/${indexId}?cascade=true`);
+  } catch (e) {
+    if (!alreadyGone(e)) throw e;
+  }
 }

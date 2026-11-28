@@ -217,7 +217,7 @@ automation's Apply submits them; everything read back live; clean-up.
 - **Deferred**: `arkona_create_owner`'s `createSubindex` names a new subindex `<Nation> <Role>` once the Nation type is
   seeded, but does not record the binding itself; "Add missing" on Repository Mappings binds it (as it does any new
   matching child). F6b's classifier still finds nations by position (an index in a `<Territory> Polities`), not by
-  Nation entry; the two agree on every seeded nation.
+  Nation entry; the two agree on every seeded nation. (Both done in amendment 2, the R4 review's B15.)
 
 ## Consequences
 
@@ -258,3 +258,42 @@ automation's Apply submits them; everything read back live; clean-up.
   button and confirmation; at Arkona's scale, 60 matched rows in one request under 500 ms, the loop never held for
   100 ms, the heap and RSS flat over ten reloads after it. The sandbox's territory now omits a REQUIRED category (Unique
   Magic & Technologies) and has no Religions index.
+
+## Amendment 2 (28 November 2026, the R4 review, item B11): the structural types on Repository Mappings
+
+- Status: **Proposed**, the owner's R4 list and its extension. Built and tested against the mock only.
+- **Their cards.** A structural type's card no longer says "No root index is set" or "Index template: none is set"; it
+  carries one line, "Entries come from the approved Index Classification." (the type view's check
+  `from_classification`), and its placement says what C5 does: Territory, where the tree has them, a category's index by
+  its role; Nation, under its territory's Polities, a role's index by its role, else the nation's index; Divine Realm,
+  Culture family and Religion family, where the tree has them (the families under their territory).
+- **The type list's root-based actions.** The ordinary Seed and Add missing walk a type's root index (the Character
+  type's path) and refused a structural type with "The type Territory has no root index in the repository tree; set it
+  first." **Chosen**: a pointer rather than a second route to the same seeding. The Taxonomy card shows, for a structural
+  type, "Territories come from the approved Index Classification: seed them, and add the missing ones, on the
+  Territories and nations card." in place of both buttons; the type's Edit form offers no root index, index template,
+  page templates or placement rule; _Try it_ lists only ordinary types to scope a search by. The server refuses the same
+  actions asked through the API (`STRUCTURAL_TYPE`, with the kind and the structural route to use), so no client takes
+  the Character-style path for these types. The registry's drift report already skips a type without a root, and the
+  Character placement planners take only the Character type.
+- **Tests**: `test/f6c/world.test.ts` (the card's one line; the ordinary seed and add-missing and a type-scoped search
+  refused naming the card, nothing made, the structural Add missing still answering) and `test/ui/registry.test.tsx`
+  (the Territory and Nation cards; a Territory row: the pointer and no ordinary buttons, no root to set, no type scope,
+  nothing sent to the ordinary routes).
+
+## Amendment 3 (27 November 2026, the R4 review, item B15): the two deferred items done
+
+- Status: **Proposed**, the owner's R4 list. Built and tested against the mock only.
+- **`arkona_create_owner`'s `createSubindex` binds the role itself.** Once the Nation type is seeded, a subindex it
+  makes in a nation that has its entry is the role its `<Nation> <Role>` name says; the package's job records the
+  binding as its last step, once every step before succeeded (the same `bridge.record` step in the `registry_roles`
+  store as `create_index`'s role form), so "Add missing" is no longer needed for it. A role bound to another index
+  already is refused at planning (`ROLE_BOUND`, naming that index: it is the home). A promoted nation's subindex
+  (`promoteNation` with `createSubindex`) keeps the name rules and is bound by "Add missing", as before: its nation's
+  entry is itself made by that job.
+- **F6b's classifier finds a nation by its Nation entry once the type is seeded**, wherever its index now sits, as
+  placement and the Nation Subindexes report do; an index directly in a Polities index without an entry (a nation made
+  since seeding, until "Add missing" records it) is still a nation by position. The classification's cached base moves
+  when the entries change. Before seeding, nothing changes.
+- **Tests**: `test/f6c/r4-b15-deferred.test.ts` (the binding recorded by the job, `ROLE_BOUND`, a moved nation still a
+  nation with its subindexes, the position fallback).

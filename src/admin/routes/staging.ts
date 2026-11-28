@@ -189,11 +189,13 @@ export const registerStaging: Register = (api, ctx) => {
     } catch (e) {
       refusal(e);
     }
-    const dup = svc.findDuplicate(project.id, img.source.sha256);
-    if (dup) {
+    const name = displayNameOf(q.name);
+    // R4 B18: the duplicate check and the original's claim in one step (the same image sent twice at once is staged once).
+    const claim = await svc.claimOriginal(project.id, img.source.sha256);
+    if ('dup' in claim) {
+      const dup = claim.dup;
       return { deduplicated: true, image: view(svc, dup, project.id, urlOf(project.id, dup.assetId)) };
     }
-    const name = displayNameOf(q.name);
     // v3 F2 (ADR 0049 decision 10): staged on the bridge's server; nothing is sent to LegendKeeper.
     let row;
     try {
@@ -206,6 +208,8 @@ export const registerStaging: Register = (api, ctx) => {
       });
     } catch (e) {
       refusal(e);
+    } finally {
+      claim.release();
     }
     audit('staging.upload', row.id, undefined, {
       project: project.id,

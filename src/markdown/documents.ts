@@ -8,6 +8,7 @@
  *   `formattedEnd` (the calendar engine comes in D1).
  * - Boards: each page's shapes with their text, then the connections (arrows bound to shapes).
  */
+import { compareCodeUnits } from '../tree/rank.js';
 import { parentOf } from '../maps/features.js';
 import { posToPixel, type MapFrame } from '../maps/geometry.js';
 import { escapeLineStart, escapeText } from './inline.js';
@@ -17,8 +18,8 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const txt = (v: unknown): string => escapeText(str(v).replace(/[\r\n]+/g, ' '));
 const num = (v: unknown): string =>
   typeof v === 'number' && Number.isFinite(v) ? String(Math.round(v * 10_000) / 10_000) : '?';
-const byRank = (a: Obj, b: Obj): number =>
-  str(a.rank) < str(b.rank) ? -1 : str(a.rank) > str(b.rank) ? 1 : 0;
+// R4 B27: code units, never locale (src/tree/rank.ts).
+const byRank = (a: Obj, b: Obj): number => compareCodeUnits(str(a.rank), str(b.rank));
 
 /** A link for an `lk://` uri, or the uri as text. */
 function uriLink(uri: unknown): string {

@@ -12,7 +12,9 @@
  * (`ensureSandboxGovernance`, always), and the vocabulary is published THERE (never to the project's own Source
  * Formatting). Each step reports PASS or FAIL:
  *
- * - **N0** a throwaway index `[INDEX] lk-bridge f6d check <time>`, its governance page, the pack approved;
+ * - **N0** a throwaway index `[INDEX] lk-bridge f6d check <time>`, its governance page, the pack approved; R4 A4-03:
+ *   `name_nontemplated`'s switch (`checkTemplatedNames`) on, in the temporary database, the copied value printed (the
+ *   owner's switch off made the code report nothing, and N4 failed with no item);
  * - **N1** four sources in it: one templated already (`<S> - Polity`), one to rename, one with no Subject, one with a
  *   specialist type; the specialist type recorded and the vocabulary published to the throwaway page, the pack approved
  *   again (temporary database); swept;
@@ -34,6 +36,7 @@ import { parseSection, sameVocabulary, vocabularySection } from '../../src/packs
 import { snapshotPagesOnly } from './page-snapshot.js';
 import type { SoakRuntime } from './soak.js';
 import { sandboxRun, type SandboxRun } from './steps.js';
+import { switchOnInCopy } from './switches.js';
 import { waitForJob, type WaitOptions } from './wait.js';
 import { copyBridgeState } from './write-scope.js';
 
@@ -163,7 +166,7 @@ export async function runNamesCheck(
   try {
     const ok0 = await check(
       'N0',
-      'a throwaway index and governance page; the pack approved (temporary database)',
+      'a throwaway index and governance page; the pack approved, the code’s switch on (temporary database)',
       async () => {
         const index = await raw.request('createResource', 'POST', '/resources', {
           name: `[INDEX] lk-bridge f6d check ${stamp}`,
@@ -192,7 +195,7 @@ export async function runNamesCheck(
           label: `lk-bridge f6d governance ${stamp}`,
           always: true,
         });
-        return `index ${made.index}; ${g.detail}`;
+        return `index ${made.index}; ${g.detail}; ${switchOnInCopy(rt, pid, ['checkTemplatedNames'])}`;
       },
     );
     if (!ok0) return items;

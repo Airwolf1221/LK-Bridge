@@ -12,6 +12,7 @@
  * placement). It keeps its place relative to the ranked rows around it: it stays after the ranked row it followed in
  * the list given (or at the head when none). A list in which no row has a rank is returned as given.
  */
+import { compareCodeUnits } from '../tree/rank.js';
 
 /** Anything with an optional `rank` and `id` (a raw LegendKeeper row, a normalised one, a planned one). */
 export interface Ranked {
@@ -22,10 +23,8 @@ export interface Ranked {
 const rankOf = (r: Ranked): string | null => (typeof r.rank === 'string' && r.rank !== '' ? r.rank : null);
 const idOf = (r: Ranked): string => (typeof r.id === 'string' ? r.id : '');
 
-/** Code-unit order (never locale order): what LegendKeeper's rank sort does. */
-export function compareCodeUnits(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
+/** Code-unit order (never locale order): what LegendKeeper's rank sort does (R4 B27: src/tree/rank.ts). */
+export { compareCodeUnits };
 
 /** Orders two ranked rows: by rank, then by id. */
 export function compareRanked(a: Ranked, b: Ranked): number {

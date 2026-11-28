@@ -34,7 +34,7 @@ in that order.
 
 Afterwards: [updating](#updating), [updating the env file](#updating-the-env-file), [backups and restore](#backups-and-restore), [rollback](#rollback),
 [logs](#logs-and-useful-commands), [the soak test](#soak-test-), [the v2 phase 0 spike](#v2-phase-0-spike-),
-[the browser smoke test](#browser-smoke-test),
+[the browser tests](#browser-tests),
 [memory](#memory), [the off-site copy to Google Drive (v2 E1b)](#off-site-copy-to-google-drive-v2-e1b) and
 [disaster recovery from Google Drive](#disaster-recovery-from-google-drive),
 [moving to several projects (v2 A1)](#moving-to-several-projects-v2-a1),
@@ -1018,16 +1018,17 @@ sudo -u lkbridge /opt/lk-bridge/app/deploy/markdown-roundtrip.sh --project arkon
   reproduction of each failing page beside it. Exit code 0 when every page passed, 1 when a page failed or could not be
   read, 2 when it refused to run. `--root <resourceId>` checks a subtree; `--list-keep paragraph` lists keep regions.
 
-## Browser smoke test
+## Browser tests
 
 `npm run test:e2e` drives the real dashboard in Chromium against a real bridge on a **mock** LegendKeeper, with throwaway
 secrets (docs/dashboard.md). It does not use the live server or its database, so run it on your own computer, not on the
-server (which has no browser and should not get one):
+server (which has no browser and should not get one). Since R4 B19 it is the last step of `npm run ci`, and the GitHub
+workflow runs every browser test, so `npm run ci` on your computer needs Chromium too:
 
 ```bash
 git clone git@github.com:Airwolf1221/LK-Bridge.git && cd LK-Bridge && npm ci
 npx playwright install chromium        # once
-npm run test:e2e                       # four checks: sign-in under the CSP, live pages, a proposal diff, a phone layout
+npm run test:e2e                       # the dashboard's browser tests (sign-in under the CSP, live pages, proposals, automation, settings, a phone layout…)
 ```
 
 If Playwright cannot find its browser, point it at any Chromium with `CHROMIUM_PATH=/path/to/chrome npm run test:e2e`.
@@ -1200,8 +1201,8 @@ page's icon came back.
    the store's size and free space.
 2. Edit a test page in the LegendKeeper app, and another (or the same) through the bridge; the bridge's edit shows a
    change snapshot at once (Snapshots list, kind "after a bridge write"); the app edit is in the next full snapshot (that night's, or **Take a full snapshot now**). Open the page's history and **Diff with now**.
-3. **Propose a restore** of that page to the earlier snapshot: preview, propose, approve on the Proposals page, then read
-   the page.
+3. **Restore…** that page to the earlier snapshot: preview, confirm (since ADR 0081 it runs at once as one job, on the
+   Review page with Revert; follow it on the Jobs page), then read the page.
 4. **Restore rehearsal**: a rehearsal never goes into the project its snapshot came from, so take a full snapshot of
    another served project (Baisheng now; Arkona after E5) from its Snapshots page, then rehearse it, sampled, into the
    test world; read the results, and check the throwaway root `lk-bridge rehearsal <time>` is gone.

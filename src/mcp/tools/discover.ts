@@ -767,8 +767,10 @@ export function discoverTools(deps: ToolDeps): McpToolProvider[] {
         // v3 F7 (ADR 0070, G9): refresh reads the folder live before answering (the tree may be hours old).
         let refreshed: Record<string, unknown> | null = null;
         if (refresh === true) {
-          const live = pd.services?.assets.refreshFolder;
-          if (!top.folder || !live)
+          // R4 B7: called on the service, never taken off it (`refreshFolder` is a method of the asset service; a
+          // detached call lost its `this` and crashed with "reading 'ctx'").
+          const assets = pd.services?.assets;
+          if (!top.folder || !assets?.refreshFolder)
             return errorResult(
               {
                 code: 'REFRESH_NEEDS_FOLDER',
@@ -776,7 +778,7 @@ export function discoverTools(deps: ToolDeps): McpToolProvider[] {
               },
               pd,
             );
-          const r = await live(id, top.folder.id, { depth: (depth ?? 2) + 1 });
+          const r = await assets.refreshFolder(id, top.folder.id, { depth: (depth ?? 2) + 1 });
           if (!r.ok)
             return errorResult(
               {

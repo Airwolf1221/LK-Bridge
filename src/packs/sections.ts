@@ -8,10 +8,13 @@
  * punctuation, a leading number such as "3." or "B)" and "&" for "and" are ignored, so a renumbered or recapitalised
  * heading is still found, but "Approved Hierarchy" does not find "Approved Hierarchy and Standardised Navigation". A
  * pinned section that cannot be found is reported by name, with the document's outline (`outlineOf`), so the owner can
- * re-map the pin on the Packs page (ADR 0052, amendment of 16 November 2026).
+ * re-map the pin on the Packs page (ADR 0052, amendment of 16 November 2026). A section's digest leaves out the fields
+ * LegendKeeper returns that the vendored spec does not define (R4 A7-01: API drift is not a change of the governance).
  */
 import { createHash } from 'node:crypto';
 import { stableJson } from '../jobs/sidebar-state.js';
+import { withoutApiDrift } from '../lk/spec-fields.js';
+import { govRun, govText, nearMiss } from './govtext.js';
 
 type Obj = Record<string, unknown>;
 
@@ -54,6 +57,60 @@ export interface FoundSection {
    * digest, reported as a pinned change, and the owner's approval is refused until one heading is left.
    */
   readonly matches: number;
+  /**
+   * R4 B10: the section's digest with what is no change of its words left out (`govText`: escapes, quotes, stray and
+   * no-break spaces; and heading levels, which the pack never pins; block ids and versions), or null when not there.
+   * An approval records it beside `digest`, and a section whose words are the same compares the same.
+   */
+  readonly textDigest: string | null;
+  /** R4 B10: a heading of the document one character or word from a pin that is not there ("did you mean"). */
+  readonly didYouMean?: string;
+}
+
+/**
+ * R4 B10: a block as `textDigest` reads it (see FoundSection.textDigest): block ids, versions and a heading's level
+ * left out; its runs as their words, each text folded (`govRun`), runs of the same marks joined, a line's trailing
+ * spaces dropped. Marks, mentions and breaks still count: only what is no change of the words is folded.
+ */
+function wordsOf(b: unknown): unknown {
+  if (Array.isArray(b)) return b.map(wordsOf);
+  if (typeof b !== 'object' || b === null) return b;
+  const o = b as Obj;
+  const out: Obj = {};
+  for (const [k, v] of Object.entries(o)) {
+    if (k === 'id' || k === 'version' || (k === 'level' && o.kind === 'heading')) continue;
+    out[k] = k === 'content' && Array.isArray(v) ? runWords(v) : wordsOf(v);
+  }
+  return out;
+}
+
+/** A block's runs as `wordsOf` reads them. */
+function runWords(runs: readonly unknown[]): unknown[] {
+  const out: unknown[] = [];
+  let marks: string | null = null;
+  for (const r of runs) {
+    if (typeof r === 'object' && r !== null && typeof (r as Obj).text === 'string') {
+      const { text, ...rest } = r as Obj;
+      const t = govRun(text as string);
+      if (t === '') continue;
+      const m = stableJson(rest);
+      const last = out[out.length - 1] as Obj | undefined;
+      if (last && m === marks) last.text = `${last.text as string}${t}`;
+      else out.push({ ...rest, text: t });
+      marks = m;
+    } else {
+      out.push(wordsOf(r));
+      marks = null;
+    }
+  }
+  // A line's trailing spaces: before a break, and at the block's end.
+  for (let i = 0; i < out.length; i++) {
+    const r = out[i] as Obj;
+    const next = out[i + 1] as Obj | undefined;
+    if (typeof r.text === 'string' && (next === undefined || next.break === true))
+      r.text = r.text.replace(/[ \t]+$/u, '');
+  }
+  return out.filter((r) => (r as Obj).text !== '');
 }
 
 /** A heading block's level (1 when it has none). */
@@ -71,8 +128,24 @@ export function pinnedSections(blocks: unknown, headings: readonly string[]): Fo
     const want = headingKey(heading);
     const hits = list.filter((b) => b.kind === 'heading' && headingKey(runsText(b)) === want).length;
     const at = list.findIndex((b) => b.kind === 'heading' && headingKey(runsText(b)) === want);
-    if (at < 0) return { heading, found: null, digest: null, matches: 0 };
-    if (hits > 1) return { heading, found: runsText(list[at]!).trim(), digest: null, matches: hits };
+    if (at < 0) {
+      // R4 B10: a heading one character or word away from the pin is named, so the owner sees the likely edit.
+      const near = nearMiss(
+        heading,
+        list.filter((b) => b.kind === 'heading').map((b) => runsText(b).trim()),
+        headingKey,
+      );
+      return {
+        heading,
+        found: null,
+        digest: null,
+        matches: 0,
+        textDigest: null,
+        ...(near ? { didYouMean: near } : {}),
+      };
+    }
+    if (hits > 1)
+      return { heading, found: runsText(list[at]!).trim(), digest: null, matches: hits, textDigest: null };
     const level = levelOf(list[at]!);
     let end = at + 1;
     while (end < list.length) {
@@ -80,10 +153,14 @@ export function pinnedSections(blocks: unknown, headings: readonly string[]): Fo
       if (b.kind === 'heading' && levelOf(b) <= level) break;
       end++;
     }
-    const digest = createHash('sha256')
-      .update(stableJson(list.slice(at, end)))
+    // R4 A7-01: a field LegendKeeper adds that the vendored spec does not define (API drift) is not the section's
+    // content: without it, the digest an approval recorded still matches the day LegendKeeper starts returning one.
+    const blocks = withoutApiDrift(list.slice(at, end)).value;
+    const digest = createHash('sha256').update(stableJson(blocks)).digest('hex');
+    const textDigest = createHash('sha256')
+      .update(stableJson(wordsOf(blocks)))
       .digest('hex');
-    return { heading, found: runsText(list[at]!).trim(), digest, matches: 1 };
+    return { heading, found: runsText(list[at]!).trim(), digest, matches: 1, textDigest };
   });
 }
 
@@ -190,17 +267,21 @@ export type SupplementaryParse =
 export function parseSupplementaryTags(section: readonly Obj[] | null): SupplementaryParse {
   if (!section) return { ok: false, reason: 'the section is not in the document exactly once' };
   const hits: { index: number; list: string }[] = [];
-  section.forEach((b, index) => {
-    if (b.kind === 'heading') return;
-    const m = LIST_SENTENCE.exec(runsText(b));
+  // R4 B10: read with escapes and stray spaces folded (the tags keep their own quotes).
+  const texts = section.map((b) => (b.kind === 'heading' ? '' : govText(runsText(b), { quotes: false })));
+  texts.forEach((text, index) => {
+    const m = LIST_SENTENCE.exec(text);
     if (m?.[1] !== undefined) hits.push({ index, list: m[1] });
   });
-  if (hits.length === 0)
+  if (hits.length === 0) {
+    // R4 B10: a sentence one word or character away from "permitted supplementary tags" is named.
+    const phrases = texts.flatMap((t) => t.match(/\b\w+\s+\w+\s+tags\b/gi) ?? []);
+    const near = nearMiss('permitted supplementary tags', phrases);
     return {
       ok: false,
-      reason:
-        'no sentence of the section states the list as “… permitted supplementary tags …: A, B and C.”; the bridge reads nothing it cannot read exactly',
+      reason: `no sentence of the section states the list as “… permitted supplementary tags …: A, B and C.”${near ? `; did you mean “${near}”? The expected words: “permitted supplementary tags”` : ''}; the bridge reads nothing it cannot read exactly`,
     };
+  }
   if (hits.length > 1)
     return {
       ok: false,

@@ -10,6 +10,7 @@
  * (Unicode NFC, lower case); `caseSensitive: true` compares the stored text as it is.
  */
 import { indexRoleOfName, type IndexRole } from './classify.js';
+import { SIBLING_ORDER_SQL } from './rank.js';
 import { prepared } from '../db/statements.js';
 import { nameKey } from './classify.js';
 import { TreeStore, type NodeRow } from './store.js';
@@ -76,7 +77,8 @@ export interface NodeScanRow {
   readonly isLocked: boolean | null;
 }
 
-const ORDER = 'ORDER BY rank IS NULL, rank COLLATE BINARY, id';
+// R4 B27: LegendKeeper's sibling order, from the one module that holds it (src/tree/rank.ts).
+const ORDER = `ORDER BY ${SIBLING_ORDER_SQL}`;
 
 /** Tree order by path: a node before its descendants, siblings by display name (then id). */
 function byPath(a: TreeNode, b: TreeNode): number {
@@ -252,7 +254,7 @@ export class TreeQueries {
       `SELECT id, raw_name, display_name, kind, index_role, parent_id, depth, path_ids, path_names, tags,
               reference_type, canonical_name, is_locked
          FROM tree_nodes WHERE project_id = ?
-        ORDER BY parent_id, rank IS NULL, rank COLLATE BINARY, id`,
+        ORDER BY parent_id, ${SIBLING_ORDER_SQL}`,
     ).all(projectId) as {
       id: string;
       raw_name: string;

@@ -3,7 +3,7 @@
  * entry), bounded, the least recently used entries evicted first at the cap; a hit touches its entry; the directory
  * defaults beside the database.
  */
-import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -85,5 +85,33 @@ describe('the art cache', () => {
     const a = artCacheDir(null, ':memory:');
     const b = artCacheDir(null, ':memory:');
     expect(a).not.toBe(b);
+  });
+});
+
+describe('R4 A1-19: the art cache leaves no temporary files behind', () => {
+  it('a write that fails (its rename refused) deletes its temporary files', async () => {
+    const { cache, dir } = fresh(10_000);
+    const m = meta('a1', 'https://assets.legendkeeper.com/x.webp');
+    // Something occupies the entry's final name (a directory): the rename fails after both temporary writes.
+    mkdirSync(join(dir, `${cacheKey(m.assetId, m.url)}.bin`, 'x'), { recursive: true });
+    for (let i = 0; i < 3; i++) expect(await cache.put(m, Buffer.alloc(4000, i))).toBe(false);
+    expect(readdirSync(dir).filter((n) => n.startsWith('.'))).toEqual([]);
+  });
+
+  it('on its first listing, it sweeps the leftovers of writes that never finished; a write in flight is kept', async () => {
+    const { cache, dir } = fresh(10_000);
+    const key = cacheKey('a0', 'u0');
+    const old = [`.${key}.0123456789ab.bin`, `.${key}.0123456789ab.json`];
+    const recent = `.${key}.ba9876543210.bin`;
+    for (const n of [...old, recent]) writeFileSync(join(dir, n), Buffer.alloc(3000));
+    const hourAgo = new Date(Date.now() - 3_600_000);
+    for (const n of old) utimesSync(join(dir, n), hourAgo, hourAgo);
+    // Not one of the cache's own names: never touched.
+    writeFileSync(join(dir, '.keep'), 'the owner’s');
+    utimesSync(join(dir, '.keep'), hourAgo, hourAgo);
+    expect(await cache.put(meta('a1', 'u1'), Buffer.alloc(100, 1))).toBe(true);
+    const left = readdirSync(dir).filter((n) => n.startsWith('.'));
+    expect(left.sort()).toEqual(['.keep', recent].sort());
+    expect(await cache.size()).toBe(100);
   });
 });

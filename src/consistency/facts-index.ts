@@ -10,6 +10,7 @@
  * - **Bounded and streaming** (CR-2026-11-R3's per-event retention): the units are read with one cursor, page by page,
  *   and only the facts (a few per page) are kept until they are written; nothing is cached between runs.
  */
+import { Slicer } from '../observability/slices.js';
 import { createHash } from 'node:crypto';
 import type { Db } from '../db/open.js';
 import type { OverlayPage } from '../appraisal/overlay.js';
@@ -227,7 +228,10 @@ export class FactIndex {
        WHERE r.project_id = ? AND r.page_id = ? ORDER BY r.fts_rowid`,
     );
     const pages: { page: OverlayPage; facts: ExtractedFact[]; meta: PageMeta }[] = [];
+    const slicer = new Slicer();
     for (const p of changed) {
+      // R4 B12: a turn of the event loop every slice (a new change snapshot can re-read hundreds of pages).
+      if (slicer.due()) await slicer.turn();
       const units = (unitsOf.all(projectId, p.id) as Obj[]).map(unitOf);
       const x = extractPageFacts(p.id, units, env.ctx);
       pages.push({ page: p, ...x });
@@ -253,7 +257,11 @@ export class FactIndex {
     return { built: false, reread: changed.length };
   }
 
-  /** Every page read again: ONE cursor over the overlay's units, page by page; only the facts are kept until written. */
+  /**
+   * Every page read again, page by page (its units by the primary key), only the facts kept until written. R4 B12
+   * (A8-01): with a turn of the event loop every slice; one cursor over every unit could not give one (a turn while a
+   * statement iterates leaves the connection busy for everything else), and held the loop for the whole read.
+   */
   private async build(
     projectId: string,
     overlay: { readonly pages: ReadonlyMap<string, OverlayPage>; readonly baseSnapshotId: string },
@@ -261,34 +269,31 @@ export class FactIndex {
     t0: number,
   ): Promise<void> {
     const out: { page: OverlayPage; facts: ExtractedFact[]; meta: PageMeta }[] = [];
-    let current: string | null = null;
-    let units: Unit[] = [];
-    const flush = () => {
-      if (current === null) return;
-      const page = overlay.pages.get(current);
-      if (page) out.push({ page, ...extractPageFacts(current, units, env.ctx) });
-      units = [];
-    };
-    const cursor = this.db
-      .prepare(
-        `SELECT r.page_id AS page_id, f.unit AS unit, f.text AS text, f.document_id AS document_id,
-                f.block_id AS block_id, f.field AS field, f.section AS section
-         FROM appraisal_fts_rows r JOIN appraisal_fts f ON f.rowid = r.fts_rowid
-         WHERE r.project_id = ? ORDER BY r.page_id, r.fts_rowid`,
-      )
-      .iterate(projectId) as IterableIterator<Obj>;
-    for (const r of cursor) {
-      const id = String(r.page_id);
-      if (id !== current) {
-        flush();
-        current = id;
-      }
+    const ids = (
+      this.db
+        .prepare('SELECT DISTINCT page_id FROM appraisal_fts_rows WHERE project_id = ? ORDER BY page_id')
+        .all(projectId) as { page_id: string }[]
+    ).map((r) => r.page_id);
+    const unitsOf = this.db.prepare(
+      `SELECT f.unit AS unit, f.text AS text, f.document_id AS document_id, f.block_id AS block_id, f.field AS field,
+              f.section AS section
+       FROM appraisal_fts_rows r JOIN appraisal_fts f ON f.rowid = r.fts_rowid
+       WHERE r.project_id = ? AND r.page_id = ? ORDER BY r.fts_rowid`,
+    );
+    const slicer = new Slicer();
+    for (const id of ids) {
+      if (slicer.due()) await slicer.turn();
+      const page = overlay.pages.get(id);
+      if (!page) continue;
       // Only what the extractor reads is kept: the page's name, its facts, and text holding a life-event verb.
-      const u = unitOf(r);
-      if (u.unit === 'name' || u.unit === 'fact' || /\b(?:born|died|dies|killed)\b/iu.test(u.text))
-        units.push(u);
+      const units: Unit[] = [];
+      for (const r of unitsOf.all(projectId, id) as Obj[]) {
+        const u = unitOf(r);
+        if (u.unit === 'name' || u.unit === 'fact' || /\b(?:born|died|dies|killed)\b/iu.test(u.text))
+          units.push(u);
+      }
+      out.push({ page, ...extractPageFacts(id, units, env.ctx) });
     }
-    flush();
     // Pages with no units at all (a page whose pieces could not be read) still get their stamp.
     const seen = new Set(out.map((x) => x.page.id));
     for (const p of overlay.pages.values())

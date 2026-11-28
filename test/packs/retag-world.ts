@@ -13,7 +13,7 @@
 import type { Writable } from 'node:stream';
 import { ROOT, type DiscoverWorld } from '../discover/world.js';
 import { appraisalWorld, type AppraisalWorld } from '../appraisal/world.js';
-import { PROJECT } from '../tools/helpers.js';
+import { PROJECT, type StackOptions } from '../tools/helpers.js';
 import { ARKONA_PACK } from '../../src/packs/arkona.js';
 
 export { PROJECT };
@@ -84,11 +84,14 @@ export async function retagWorld(
     readonly logStream?: Writable;
     /** v3 F12 (ADR 0081): `seed` runs the world's agent at scope `write` (default: `propose`, see packWorld). */
     readonly toolModes?: 'propose' | 'seed';
+    /** R4 A7-04: fields the mock LegendKeeper adds to its answers that the vendored spec does not define. */
+    readonly drift?: StackOptions['drift'];
   } = {},
 ): Promise<RetagWorld> {
   const w = await appraisalWorld({
     retag: true,
     ...(o.toolModes ? { toolModes: o.toolModes } : {}),
+    ...(o.drift ? { drift: o.drift } : {}),
     ...(o.bulk !== undefined ? { bulk: o.bulk } : {}),
     ...(o.env ? { env: o.env } : {}),
     ...(o.limits ? { limits: o.limits } : {}),

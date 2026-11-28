@@ -12,7 +12,7 @@ import type { LmrMode } from '../jobs/lmr-hook.js';
 import { lmrConfigFrom, type LmrConfig } from '../lmr/index.js';
 import type { McpToolContext, McpToolResult } from '../mcp/server.js';
 import { createCtx, withRequest, type CreateCtx, type CreateOutcome } from '../mcp/tools/create-support.js';
-import { finish, repoContext, type RepoCtx } from '../mcp/tools/repo.js';
+import { errorWith, finish, repoContext, type RepoCtx } from '../mcp/tools/repo.js';
 import { errorResult, render, type ProjectDeps } from '../mcp/tools/shape.js';
 import { runWriteJob } from '../mcp/tools/write-job.js';
 import type { LifecycleConfig } from '../lifecycle/settings.js';
@@ -279,6 +279,8 @@ async function withCharacterCore(
       pages: [],
       upgradeToCore: true,
     });
+    // R4 (A5-02): the budget's answer to the upgrade's live read is the package's answer, as it is.
+    if (up.delayed) plan.delayed = up.delayed;
     if (up.refusals.length > 0) {
       plan.refusals.push({
         code: 'CORE_REQUIRED',
@@ -317,6 +319,22 @@ export async function finishPackage(
   plan: PackPlan,
 ): Promise<McpToolResult> {
   const { pack, ctx, type } = env;
+  // R4 (A5-02): a live read the rate budget answered is the call's answer, as it is (its retry time included), with
+  // the uploads an art call staged before it (calling again, the agent gives their staged_id).
+  if (plan.delayed) {
+    const staged = plan.extra?.stagedNow;
+    return errorWith(
+      pd,
+      plan.delayed,
+      Array.isArray(staged) && staged.length > 0
+        ? {
+            stagedNow: staged,
+            stagedNote:
+              'These uploads were staged on the bridge’s server; calling again, give their staged_id.',
+          }
+        : {},
+    );
+  }
   // v3 F6a (ADR 0076; design T1 step 6): every new page's Reference Type against the vocabulary: refused once it is
   // published (the nearest canonical value suggested; an approved specialist type accepted), a warning while a draft.
   if (pack.rules.referenceTypes) {
@@ -637,7 +655,7 @@ export function previewOf(
       ...(p.referenceType ? { referenceType: p.referenceType } : {}),
       facts: p.factValues.map((f) => ({ key: f.key, value: f.value })),
       ...(p.templateKeys?.some((k) => k.toLowerCase() === 'last major revision')
-        ? { lastMajorRevision: 'set to the day the job runs (the day the owner approves)' }
+        ? { lastMajorRevision: 'set to the day the job runs (at scope propose, the day the owner approves)' }
         : {}),
       tags: p.tags ?? [],
       dependencies:

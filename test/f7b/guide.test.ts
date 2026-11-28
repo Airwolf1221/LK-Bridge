@@ -17,13 +17,21 @@ describe('D7: Seeing character art', () => {
     );
     expect(section).toMatch(/literal visual reference/);
     expect(section).toMatch(/The authority text governs/);
-    expect(section).toMatch(/open each `url` with your \*\*web browsing tool\*\*,\s+never with code/);
-    expect(section).toMatch(/Never use an image found elsewhere \(a web or image search/);
+    // R4 B2: the owner's order of routes: the inline images first; a stale chat or connector, refreshed by the person;
+    // browsing the urls a last resort, which ChatGPT's browser cannot do; never a description of an unseen image.
+    expect(section).toMatch(/How to see it: the inline images first/);
+    expect(section).toMatch(
+      /most likely cause is a stale chat or connector:\s+tell the person to refresh or reconnect/,
+    );
+    expect(section).toMatch(/\*\*web browsing tool\*\* is a \*\*last resort\*\*, never with code/);
+    expect(section).toMatch(/ChatGPT's browser cannot open these urls/);
+    expect(section).toMatch(/Never describe a character from an image you could not see/);
+    expect(section).toMatch(/never use an image found elsewhere \(a web or image search/);
     expect(section).toMatch(/say that you could not see the art/);
   });
   it('"How to decide" has one row for it, and names it nowhere else', () => {
     expect(decide.match(/arkona_get_art/g)).toHaveLength(1);
-    expect(decide).toMatch(/^\| See a character's art .*`arkona_get_art`.*\|$/m);
+    expect(decide).toMatch(/^\| See a character's art .*`arkona_get_art` \(the inline images first\).*\|$/m);
   });
   it('the description’s cost line is the owner’s sentence', () => {
     expect(COST_LINE).toBe('Cost: none for links; 1 read per image downloaded for inline (cached).');

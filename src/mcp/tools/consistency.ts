@@ -10,7 +10,7 @@
  * - `arkona_as_of_coverage` (D8): how many characters have a birth the engine can read, a recorded death, attested
  *   bounds, or none; a report, never a task list;
  * - `arkona_consistency_suggest` (D6): an agent suggests a value for a finding; the owner sees it on the dashboard. An
- *   agent can never pick: the owner's pick ("Pick the right value") is the only way a fix is proposed.
+ *   agent can never pick: the owner's pick ("Pick the right value") is the only way a fix is made.
  */
 import * as z from 'zod';
 import { ConsistencyError, MAX_AS_OF } from '../../consistency/service.js';
@@ -118,7 +118,7 @@ export function consistencyTools(deps: ToolDeps): McpToolProvider[] {
           const tool = 'arkona_consistency';
           const paging = { group: args.group, offset: args.offset, limit: args.limit, detail: args.detail };
           const readOnly =
-            'Nothing was written, and no side was picked. Show the owner both values: the owner picks the right one on the dashboard (“Pick the right value”), which becomes ONE proposal. You may suggest a value with arkona_consistency_suggest { findingId, value, reason }.';
+            'Nothing was written, and no side was picked. Show the owner both values: the owner picks the right one on the dashboard (“Pick the right value”), which edits every page that disagrees at once, as one job the owner confirms. You may suggest a value with arkona_consistency_suggest { findingId, value, reason }.';
           try {
             if (args.runId) {
               const r = pd.services!.appraisal!.store.report(pd.project.id, args.runId);
@@ -262,7 +262,7 @@ export function consistencyTools(deps: ToolDeps): McpToolProvider[] {
       title: 'Suggest the right value for a consistency finding (Arkona pack)',
       access: 'write',
       description:
-        'The Arkona pack: records YOUR suggestion of the right value for an arkona_consistency finding (its findingId, “cf_…”), with your reason, for the owner to see beside the finding on the dashboard. It changes nothing in LegendKeeper and applies nothing: only the owner picks the value (“Pick the right value”), which becomes one proposal. Suggest only from evidence the owner can check (say which page and why), never from a guess. Cost: none.',
+        'The Arkona pack: records YOUR suggestion of the right value for an arkona_consistency finding (its findingId, “cf_…”), with your reason, for the owner to see beside the finding on the dashboard. It changes nothing in LegendKeeper and applies nothing: only the owner picks the value (“Pick the right value”), which edits every page that disagrees at once, as one job the owner confirms. Suggest only from evidence the owner can check (say which page and why), never from a guess. Cost: none.',
       inputSchema: z.object({
         findingId: z
           .string()

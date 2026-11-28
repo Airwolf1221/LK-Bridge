@@ -13,6 +13,7 @@
  * Pure: planning only. The service submits the write, carries the pack's approval over it and records the paragraph.
  */
 import { headingKey, sectionBlocksOf } from '../packs/sections.js';
+import { govText, nearExcerpt, oneApart } from '../packs/govtext.js';
 import type { CodeEntry } from './registry.js';
 import { scopeOf } from './registry.js';
 import type { ChangeRow, Mode, ParagraphRow } from './store.js';
@@ -39,10 +40,13 @@ export function blockText(b: unknown): string {
     .join('');
 }
 
-/** The code a paragraph is the bridge's paragraph of, or null. */
+/**
+ * The code a paragraph is the bridge's paragraph of, or null. R4 B10: read with escapes and stray spaces folded, so
+ * `Bridge automation retag\_correction:` (a Markdown escape) is still the paragraph of retag_correction.
+ */
 export function managedCode(b: unknown): string | null {
   if (!isObj(b) || b.kind !== 'paragraph') return null;
-  return MARKER.exec(blockText(b))?.[1] ?? null;
+  return MARKER.exec(govText(blockText(b)))?.[1] ?? null;
 }
 
 /** "23 November 2026" (London). */
@@ -75,7 +79,7 @@ export const CONCURRENCY =
   'one writer per page, holding the page’s lock (and its document’s); every finding re-checked with a fresh live read before anything is written (a finding no longer present is skipped and recorded); If-Match on every versioned write; at the lowest priority (P3), giving way to the owner’s and the agents’ work';
 
 export const STOP_CONDITIONS =
-  'the first failed verification, an unexpected error or a write whose outcome is unknown stops the code’s run and switches it off, with the reason recorded and shown; three findings skipped in a row for the same reason pause it for the owner’s review; when the budget runs out the run ends cleanly and the rest waits for the next run; the canon guard, the lifecycle guard and the safety rails are never bypassed, and a change one of them catches becomes an ordinary proposal and pauses the code; nothing runs while writes are paused or draining, while the project is read-only, while Pause all automation is on, or while Repository Automation has drifted from the approved pack';
+  'the first failed verification, an unexpected error or a write whose outcome is unknown stops the code’s run and switches it off, with the reason recorded and shown; three findings skipped in a row for the same reason pause it for the owner’s review; when the budget runs out the run ends cleanly and the rest waits for the next run; the canon guard and the lifecycle guard are never bypassed: a change a guard refuses pauses the code for the owner’s review, and no proposal is made in its place; nothing runs while writes are paused or draining, while the project is read-only, while Pause all automation is on, or while Repository Automation has drifted from the approved pack';
 
 /**
  * The paragraph's text for a code. v3 F5b.1 (ADR 0068 amendment 1): the caps are settings, so the paragraph names no
@@ -229,6 +233,12 @@ export interface ParagraphProblem {
   readonly state: 'edited' | 'missing' | 'unrecorded';
   readonly expected: string | null;
   readonly found: string | null;
+  /**
+   * R4 B10: a near miss, for the message's "did you mean": for `edited`, a paragraph one word or character from the
+   * bridge's text (`expected` and `found`: the words around the difference); for `missing`, a paragraph of the section
+   * whose opening is one character or word from the code's marker (`expected`: the marker; `found`: its opening).
+   */
+  readonly didYouMean?: { readonly expected: string; readonly found: string };
 }
 
 /**
@@ -246,9 +256,30 @@ export function inspect(
   const all = docBlocks.filter(isObj);
   for (const r of recorded) {
     const b = all.find((x) => x.id === r.blockId);
-    if (!b) problems.push({ code: r.code, state: 'missing', expected: r.text, found: null });
-    else if (blockText(b) !== r.text)
-      problems.push({ code: r.code, state: 'edited', expected: r.text, found: blockText(b) });
+    if (!b) {
+      // R4 B10: a paragraph of the section whose opening is one character or word from the code's marker.
+      const marker = `Bridge automation ${r.code}:`;
+      const opening = (x: Obj) => govText(blockText(x)).split(/\s+/).slice(0, 3).join(' ');
+      const near = sec.blocks.find(
+        (x) => x.kind === 'paragraph' && !managedCode(x) && oneApart(opening(x), marker),
+      );
+      problems.push({
+        code: r.code,
+        state: 'missing',
+        expected: r.text,
+        found: null,
+        ...(near ? { didYouMean: { expected: marker, found: opening(near) } } : {}),
+      });
+    }
+    // R4 B10: compared with escapes, quotes and stray spaces folded: an editor's or a paste's changes are no edit.
+    else if (govText(blockText(b)) !== govText(r.text))
+      problems.push({
+        code: r.code,
+        state: 'edited',
+        expected: r.text,
+        found: blockText(b),
+        ...(oneApart(blockText(b), r.text) ? { didYouMean: nearExcerpt(blockText(b), r.text) } : {}),
+      });
   }
   for (const m of sec.managed)
     if (!recorded.some((r) => r.blockId === m.block.id))

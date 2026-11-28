@@ -179,6 +179,37 @@ const sleepFor = (ms: number, signal: AbortSignal): Promise<void> =>
     const t = setTimeout(done, ms);
     signal.addEventListener('abort', done, { once: true });
   });
+/** A pause of a run, for its summary: the code running then (null: none, the run's start), why, and how long. */
+interface PauseNote {
+  readonly code: string | null;
+  readonly what: string;
+  readonly ms: number;
+}
+/** "40 s", "3 min 40 s", "1 h 5 min": a total, to the second. */
+export const fmtSpan = (ms: number): string => {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s} s`;
+  if (s < 3600) return s % 60 === 0 ? `${s / 60} min` : `${Math.floor(s / 60)} min ${s % 60} s`;
+  const m = Math.round((s % 3600) / 60);
+  return m === 0 ? `${Math.floor(s / 3600)} h` : `${Math.floor(s / 3600)} h ${m} min`;
+};
+/**
+ * R4 B24: a code's pauses for its line of the run's summary, one note per cause: "paused 42 s for the minute tier", or
+ * "paused 104 times for the minute tier, 3 min 40 s in all; longest 4 s". Each pause is in the run's log.
+ */
+export function pauseNotes(pauses: readonly { readonly what: string; readonly ms: number }[]): string[] {
+  const by = new Map<string, number[]>();
+  for (const p of pauses) {
+    const list = by.get(p.what);
+    if (list) list.push(p.ms);
+    else by.set(p.what, [p.ms]);
+  }
+  return [...by].map(([what, list]) =>
+    list.length === 1
+      ? `paused ${fmtWait(list[0]!)} for ${what}`
+      : `paused ${list.length} times for ${what}, ${fmtSpan(list.reduce((a, b) => a + b, 0))} in all; longest ${fmtWait(Math.max(...list))}`,
+  );
+}
 /** "42 s", "5 min", "2 h". */
 export const fmtWait = (ms: number): string => {
   const s = Math.ceil(ms / 1000);
@@ -194,6 +225,13 @@ const OLD_CAPS_WORDING = /at most \d+ pages a run for this code and \d+ for ever
  */
 const OLD_CANON_WORDING =
   /what the canon guard decides|stays a canonical proposal|always the owner’s canonical approval, whatever the mode|nothing is forced into a proposal: every guard judges each job/;
+/**
+ * R4 A2-01: the old wording of every paragraph's stop conditions (before F12 removed the safety rails and the owner's
+ * ruling made a refusal pause the code with no proposal in its place), amended once to the new.
+ */
+const OLD_STOP_WORDING = /the safety rails are never bypassed|becomes an ordinary proposal/;
+/** Every wording the bridge once wrote into a paragraph and amends, once, at the start of the next run. */
+export const OLD_WORDINGS: readonly RegExp[] = [OLD_CAPS_WORDING, OLD_CANON_WORDING, OLD_STOP_WORDING];
 
 /** One code as the dashboard shows it. */
 export interface CodeView {
@@ -327,32 +365,59 @@ const errMessage = (e: unknown): string => (e instanceof Error ? e.message : Str
  */
 class RunBudgetStop extends Error {
   readonly code = 'BUDGET_STOP';
+  /** R4 A1-08: the pages the code had attempted when it stopped, and the page it was on (recorded as the stopped item). */
+  attempted = 0;
+  page: { readonly pageId: string | null; readonly pageName: string | null } | null = null;
   constructor(message: string) {
     super(message);
     this.name = 'RunBudgetStop';
+  }
+  /** The code's count and its page, set by the innermost loop that knows them (the first to call this). */
+  at(attempted: number, page: { readonly pageId: string | null; readonly pageName: string | null }): this {
+    if (this.page === null) {
+      this.attempted = attempted;
+      this.page = { pageId: page.pageId, pageName: page.pageName };
+    }
+    return this;
   }
 }
 const isBudgetError = (e: unknown): boolean => errCode(e) === 'BUDGET_EXHAUSTED';
 /** A tier id (`key-min`, `maintenance-hour`, an operation group) in words: "minute tier". */
 const tierWords = (tier: string): string =>
-  tier.endsWith('-min')
-    ? 'minute tier'
-    : tier.endsWith('-hour')
-      ? 'hour tier'
-      : tier.endsWith('-day')
-        ? 'day tier'
-        : `${tier} tier`;
+  tier.startsWith('group:')
+    ? `${tier.slice('group:'.length)} operation tier` // a learned operation tier (ADR 0047), as budgetWaits names it
+    : tier.endsWith('-min')
+      ? 'minute tier'
+      : tier.endsWith('-hour')
+        ? 'hour tier'
+        : tier.endsWith('-day')
+          ? 'day tier'
+          : `${tier} tier`;
 
 export class AutomationService {
   readonly store: AutomationStore;
   private stopping = false;
   private abort = new AbortController();
-  /** Per project, the run in progress: when it started, what it paused for, and what it is pausing for now. */
+  /**
+   * Per project, the run in progress: when it started, what it paused for (R4 B24: with the code running then, `code`),
+   * and what it is pausing for now.
+   */
   private readonly runInfo = new Map<
     string,
-    { startedAt: number; runId: string; pauses: string[]; pausing: Pausing | null }
+    { startedAt: number; runId: string; pauses: PauseNote[]; pausing: Pausing | null; code: string | null }
   >();
-  private readonly running = new Map<string, Promise<RunRow>>();
+  /**
+   * Per project, the run in progress and what it covers: its codes and its pages (null: every one). R4 A1-09: a request
+   * it does not cover is not joined to it.
+   */
+  private readonly running = new Map<
+    string,
+    {
+      readonly p: Promise<RunRow>;
+      readonly codes: ReadonlySet<string> | null;
+      readonly only: ReadonlySet<string> | null;
+    }
+  >();
   private offs: (() => void)[] = [];
   /** Whether each recent governance write had the pack's approval carried over it (false: the pack now drifts). */
   private readonly carried = new Map<string, boolean>();
@@ -393,7 +458,7 @@ export class AutomationService {
     this.abort.abort(); // a run pausing for budget wakes at once
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
-      Promise.allSettled([...this.running.values()]),
+      Promise.allSettled([...this.running.values()].map((r) => r.p)),
       new Promise((r) => {
         timer = setTimeout(r, ms);
       }),
@@ -585,7 +650,10 @@ export class AutomationService {
   /**
    * Whether the governance lets automation run: the pack approved and current (every source as approved, Repository
    * Automation included: drift fails closed), and every bridge-managed paragraph exactly as the bridge left it. Reads
-   * each governance source once.
+   * each governance source once. R4 A1-10: a run's check (`priority` P3: routine, ADR 0074 decision 4) is paced (ADR
+   * 0068 amendment 4): a budget refusal of a read is slept through under F5b.1's rules, or stops the run past the limit
+   * (RunBudgetStop, thrown on); the owner's own check stays interactive (P1). A source that cannot be read now is said
+   * so: it is not a pack to approve again.
    */
   async governanceState(projectId: string, priority: 'P1' | 'P3' = 'P1'): Promise<GovernanceView> {
     let src: GovSource;
@@ -594,7 +662,17 @@ export class AutomationService {
     } catch (e) {
       return { ok: false, code: errCode(e), message: errMessage(e), problems: [] };
     }
-    const g = await this.d.packs.governance(PACK_ID);
+    const inRun = priority === 'P3';
+    const g = inRun
+      ? await this.paced(projectId, () => this.d.packs.governance(PACK_ID, { priority, budget: 'throw' }))
+      : await this.d.packs.governance(PACK_ID, { priority });
+    if (g.state === 'unreadable')
+      return {
+        ok: false,
+        code: 'GOVERNANCE_UNREADABLE',
+        message: `No automation runs while a governance source cannot be read; the next run reads it again: ${g.message}`,
+        problems: [],
+      };
     if (g.state !== 'current')
       return {
         ok: false,
@@ -604,8 +682,11 @@ export class AutomationService {
       };
     let doc: { version: string; blocks: unknown[] };
     try {
-      doc = await this.readDoc(projectId, src, priority);
+      doc = inRun
+        ? await this.paced(projectId, () => this.readDoc(projectId, src, priority))
+        : await this.readDoc(projectId, src, priority);
     } catch (e) {
+      if (e instanceof RunBudgetStop) throw e; // a run's budget stop is the run's
       return { ok: false, code: errCode(e), message: errMessage(e), problems: [] };
     }
     const seen = inspect(doc.blocks, this.store.paragraphs(projectId), {
@@ -624,7 +705,16 @@ export class AutomationService {
         ok: false,
         code: 'GOVERNANCE_EDITED',
         message: `A bridge-managed paragraph of “${src.section}” was changed outside the bridge (${seen.problems
-          .map((p) => `${p.code}: ${p.state}`)
+          .map(
+            (p) =>
+              `${p.code}: ${p.state}${
+                p.didYouMean
+                  ? p.state === 'missing'
+                    ? `; did you mean the paragraph opening “${p.didYouMean.found}”? It should open “${p.didYouMean.expected}”`
+                    : `, one word or character from the bridge’s text: did you mean “${p.didYouMean.expected}”? The page has “${p.didYouMean.found}”`
+                  : ''
+              }`,
+          )
           .join(
             '; ',
           )}). No automation runs until the owner sets it right: changing the code’s setting rewrites its paragraph.`,
@@ -649,7 +739,12 @@ export class AutomationService {
     },
   ): Promise<string> {
     const src = this.source(projectId);
-    const doc = await this.readDoc(projectId, src, 'P1');
+    // R4 A1-10: the automation's own amendments (inside a run: a stop, the once-only wording, one owed) read at P3,
+    // paced; the owner's at P1. The write itself is one small job at P1 either way: the record must not lag the page.
+    const byRun = o.by === 'automation';
+    const doc = byRun
+      ? await this.paced(projectId, () => this.readDoc(projectId, src, 'P3'))
+      : await this.readDoc(projectId, src, 'P1');
     const text = paragraphText(e, o.changes);
     const recorded = this.store.paragraph(projectId, e.code);
     const plan = planParagraph(doc.blocks, {
@@ -755,6 +850,7 @@ export class AutomationService {
       { version: doc.version, blocks: doc.blocks },
       plan.planned,
       `the bridge-managed paragraph of ${e.code} (job ${jobId})`,
+      byRun,
     );
     this.carried.set(jobId, carried);
     if (this.carried.size > 100) this.carried.delete(this.carried.keys().next().value!);
@@ -771,9 +867,14 @@ export class AutomationService {
     before: { readonly version: string; readonly blocks: readonly unknown[] },
     planned: readonly unknown[],
     reason: string,
+    byRun = false,
   ): Promise<boolean> {
-    const now = await this.readDoc(projectId, src, 'P1');
+    const now = byRun
+      ? await this.paced(projectId, () => this.readDoc(projectId, src, 'P3'))
+      : await this.readDoc(projectId, src, 'P1');
     const cmp = compareStoredBlocks(planned, now.blocks);
+    // R4 A7-01: a field LegendKeeper stores that the spec does not define never stops the carry: it is recorded.
+    this.blockDrift(projectId, cmp.apiDrift);
     if (!cmp.ok) {
       this.d.log?.warn(
         { project: projectId, differences: cmp.differences.slice(0, 5) },
@@ -788,7 +889,12 @@ export class AutomationService {
       actor: 'system',
       reason,
     });
-    if (ok) await this.d.packs.governance(PACK_ID).catch(() => undefined);
+    if (ok)
+      await (
+        byRun
+          ? this.paced(projectId, () => this.d.packs.governance(PACK_ID, { priority: 'P3', budget: 'throw' }))
+          : this.d.packs.governance(PACK_ID)
+      ).catch(() => undefined);
     return ok;
   }
 
@@ -845,6 +951,7 @@ export class AutomationService {
       const src = this.source(projectId);
       const after = await this.readDoc(projectId, src, 'P1');
       const cmp = compareStoredBlocks(g.beforeBlocks, after.blocks);
+      this.blockDrift(projectId, cmp.apiDrift);
       if (cmp.ok) {
         // The approval was carried to the version the reverted write made; carry it over the revert in turn.
         const approved = this.d.packs.get(PACK_ID)?.approved?.sources.find((s) => s.key === src.key)?.version;
@@ -1062,7 +1169,7 @@ export class AutomationService {
 
   /** The engine switches a code off on a stop condition: the setting first, then the governance amendment. */
   private async stopCode(projectId: string, e: CodeEntry, reason: string): Promise<void> {
-    const was = this.store.mode(projectId, e.code);
+    const was = this.modeOf(projectId, e); // R4 A1-03: its default when it has no stored setting
     this.store.setMode(projectId, e.code, 'off', 'automation', { stopped: reason });
     const changeId = this.store.recordChange({
       projectId,
@@ -1122,16 +1229,15 @@ export class AutomationService {
 
   /**
    * v3 F5b.1 (ADR 0068 amendment 1): a paragraph that still states the caps in numbers (and, since the F6d follow-up, one
-   * that still says an Apply of canon is a proposal) is amended ONCE, through the
-   * ordinary paragraph path (a block-by-block job, the pack's approval carried over it), to "within the automation caps
-   * set on the Settings page". Only while Repository Automation reads as approved (an edited paragraph is the owner's
+   * that still says an Apply of canon is a proposal; since R4 A2-01, one whose stop conditions still name the safety
+   * rails or a proposal in a refused change's place: `OLD_WORDINGS`) is amended ONCE, through the
+   * ordinary paragraph path (a block-by-block job, the pack's approval carried over it), to the paragraph as the bridge
+   * writes it now ("within the automation caps set on the Settings page"). Only while Repository Automation reads as approved (an edited paragraph is the owner's
    * to set right first); a failure is recorded as the code's pending governance and tried again.
    */
   private async amendCapsWording(projectId: string): Promise<void> {
-    // F6d follow-up: also a paragraph that still says an Apply of canon is a proposal.
-    const old = this.store
-      .paragraphs(projectId)
-      .filter((p) => OLD_CAPS_WORDING.test(p.text) || OLD_CANON_WORDING.test(p.text));
+    // F6d follow-up: also a paragraph that still says an Apply of canon is a proposal; R4 A2-01: or names the rails.
+    const old = this.store.paragraphs(projectId).filter((p) => OLD_WORDINGS.some((w) => w.test(p.text)));
     if (old.length === 0) return;
     const gov = await this.governanceState(projectId, 'P3');
     if (!gov.ok) return;
@@ -1156,7 +1262,8 @@ export class AutomationService {
 
   /** Why automation must not run in this project now, or null. */
   private blocked(projectId: string): string | null {
-    if (this.stopping) return 'the bridge is stopping';
+    // R4 A1-02: the background runner's stop too (a chronology run after an edit is its work): its sleeps end at once.
+    if (this.stopping || this.d.background?.signal?.aborted === true) return 'the bridge is stopping';
     if (this.store.global().paused) return 'Pause all automation is on';
     const c = this.d.engine.queries.controls(projectId);
     if (c.readOnly) return c.project?.readOnly ? 'the project is read-only' : 'read-only mode is on';
@@ -1205,11 +1312,17 @@ export class AutomationService {
     return !!info && this.d.now() - info.startedAt >= this.settings().runMaxMinutes * 60_000;
   }
 
-  /** Notes a pause in the run's log and its summary: "paused 42 s for the minute tier". */
+  /**
+   * Notes a pause: each one in the run's log ("paused 42 s for the minute tier"); for the summary, kept with the code
+   * running when it happened (R4 B24: summed on that code's own line, `pauseNotes`).
+   */
   private notePause(projectId: string, runId: string, what: string, ms: number): void {
-    const note = `paused ${fmtWait(ms)} for ${what}`;
-    this.runInfo.get(projectId)?.pauses.push(note);
-    this.d.log?.info({ project: projectId, run: runId, pausedMs: ms }, `automation: ${note}`);
+    const info = this.runInfo.get(projectId);
+    info?.pauses.push({ code: info.code, what, ms });
+    this.d.log?.info(
+      { project: projectId, run: runId, code: info?.code ?? null, pausedMs: ms },
+      `automation: paused ${fmtWait(ms)} for ${what}`,
+    );
   }
 
   /**
@@ -1277,18 +1390,25 @@ export class AutomationService {
         const stopWhy = this.blocked(projectId);
         if (stopWhy) throw new RunBudgetStop(stopWhy);
         if (this.ceilingReached(projectId)) throw new RunBudgetStop('the run’s time limit was reached');
-        const x = err as { retryAtMs?: unknown; tier?: unknown };
+        const x = err as { retryAtMs?: unknown; tier?: unknown; cause?: unknown };
         const known = typeof x.tier === 'string' ? x.tier : null;
+        // R4 A1-11 (ADR 0074 amendment 1, A2): the day is judged by the wait's row of floors (the tier's window), as the
+        // governor gives it with the refusal; without it, a documented tier by its id, a learned one by the estimate.
+        const row = (x.cause as { wait?: { row?: unknown } } | undefined)?.wait?.row;
+        const byRow = row === 'day' ? true : row === 'minute-hour' ? false : null;
+        const learned = known?.startsWith('group:') === true;
         const fallback =
-          known === null || typeof x.retryAtMs !== 'number' ? this.budgetWaits(projectId) : null;
+          known === null || typeof x.retryAtMs !== 'number' || (byRow === null && learned)
+            ? this.budgetWaits(projectId)
+            : null;
         const ms =
           typeof x.retryAtMs === 'number' ? Math.max(0, x.retryAtMs - this.d.now()) : (fallback?.ms ?? 1_000);
         const label = known !== null ? tierWords(known) : (fallback?.label ?? 'budget');
-        const day = known !== null ? known.endsWith('-day') : (fallback?.day ?? false);
+        const day = byRow ?? (known !== null && !learned ? known.endsWith('-day') : (fallback?.day ?? false));
         const max = this.settings().budgetMaxWaitSeconds;
         if (day)
           throw new RunBudgetStop(
-            `the ${label} says wait ${fmtWait(ms)} (the day tier is never slept through)`,
+            `the ${label} says wait ${fmtWait(ms)} (${learned ? 'a tier with a day’s window' : 'the day tier'} is never slept through)`,
           );
         if (ms > max * 1000)
           throw new RunBudgetStop(
@@ -1302,6 +1422,11 @@ export class AutomationService {
           if (info) info.pausing = null;
         }
         this.notePause(projectId, info?.runId ?? '', `the ${label}`, ms);
+        // R4 A1-11: a pause, a stop or the time limit that came during the sleep ends the run before the read is tried
+        // again (the owner's "Pause all automation" pressed meanwhile writes nothing more).
+        const why = this.blocked(projectId);
+        if (why) throw new RunBudgetStop(why);
+        if (this.ceilingReached(projectId)) throw new RunBudgetStop('the run’s time limit was reached');
       }
     }
   }
@@ -1347,7 +1472,12 @@ export class AutomationService {
     return { job: await this.settle(projectId, j.id, this.d.settleMs ?? 600_000), why: null };
   }
 
-  /** One run in a project (the nightly job, or "Run automation now"). A run already in progress is joined. */
+  /**
+   * One run in a project (the nightly job, or "Run automation now"). A run already in progress is joined when it covers
+   * the request (every code and page asked for); otherwise (R4 A1-09: the nightly run, or "Run automation now", during
+   * the chronology-only run an edit started) the request runs once the current run ends, and requests arriving
+   * meanwhile share that run.
+   */
   run(
     projectId: string,
     trigger: 'nightly' | 'manual' | 'chronology',
@@ -1362,11 +1492,19 @@ export class AutomationService {
     } = {},
   ): Promise<RunRow> {
     const busy = this.running.get(projectId);
-    if (busy) return busy;
+    if (busy) {
+      const within = (outer: ReadonlySet<string> | null, inner: ReadonlySet<string> | undefined): boolean =>
+        outer === null || (inner !== undefined && [...inner].every((x) => outer.has(x)));
+      if (within(busy.codes, o.codes) && within(busy.only, o.onlyPages)) return busy.p;
+      return busy.p.then(
+        () => this.run(projectId, trigger, o),
+        () => this.run(projectId, trigger, o),
+      );
+    }
     const p = loggedTask(this.d.log, 'automation:run', { project: projectId, trigger }, () =>
       this.runOnce(projectId, trigger, o.onlyPages ?? null, o.codes ?? null),
     ).finally(() => this.running.delete(projectId));
-    this.running.set(projectId, p);
+    this.running.set(projectId, { p, codes: o.codes ?? null, only: o.onlyPages ?? null });
     return p;
   }
 
@@ -1404,16 +1542,19 @@ export class AutomationService {
     const info = {
       startedAt: this.d.now(),
       runId,
-      pauses: [] as string[],
+      pauses: [] as PauseNote[],
       pausing: null as Pausing | null,
+      code: null as string | null,
     };
     this.runInfo.set(projectId, info);
     const finish = (state: RunRow['state'], summary: string, stop: string | null): RunRow => {
       this.runInfo.delete(projectId);
+      // R4 B24: the codes' pauses are on their own lines; those outside every code (the run's start) follow.
+      const rest = pauseNotes(info.pauses.filter((x) => x.code === null));
       this.store.finishRun(
         runId,
         state,
-        info.pauses.length > 0 ? `${summary} (${info.pauses.join('; ')}.)` : summary,
+        rest.length > 0 ? `${summary} (${rest.join('; ')}.)` : summary,
         stop,
       );
       return this.store.run(runId)!;
@@ -1450,11 +1591,15 @@ export class AutomationService {
             `${done.join('; ') || 'nothing done'}. Stopped: the run’s time limit was reached; the rest waits for the next run.`,
             'the run’s time limit was reached',
           );
+        info.code = e.code;
         const out = await this.runCode(projectId, runId, e, mode, Math.min(caps.perCode, left), ctx);
+        info.code = null;
         left -= out.attempted;
         const capped = out.kind === 'done' && out.capped === true;
+        // R4 B24: the code's own pauses, summed, on its own line.
+        const paused = pauseNotes(info.pauses.filter((x) => x.code === e.code));
         done.push(
-          `${e.code}: ${out.attempted} page${out.attempted === 1 ? '' : 's'}${capped ? ` (its cap reached; the rest next run)` : ''}`,
+          `${e.code}: ${out.attempted} page${out.attempted === 1 ? '' : 's'}${capped ? ` (its cap reached; the rest next run)` : ''}${paused.length > 0 ? ` (${paused.join('; ')})` : ''}`,
         );
         if (out.kind === 'stopRun')
           return finish(
@@ -1471,6 +1616,9 @@ export class AutomationService {
       }
       return finish('succeeded', done.join('; ') || 'Nothing to do.', null);
     } catch (e) {
+      // R4 A1-10: the governance reads the budget held past the limit stop the run (nothing was done).
+      if (e instanceof RunBudgetStop)
+        return finish('stopped', `Stopped: ${e.message}; the rest waits for the next run.`, e.message);
       return finish('failed', `The run failed: ${errMessage(e)}`, errCode(e));
     }
   }
@@ -1513,12 +1661,15 @@ export class AutomationService {
       return false;
     }
     this.item(projectId, runId, e.code, c, 'skipped', { reasonCode: code, reason });
-    const streak = this.store.skip(projectId, e.code, code);
+    // R4 A1-03: a code at its default mode counts (and pauses) as a stored setting does.
+    const mode = this.modeOf(projectId, e);
+    const streak = this.store.skip(projectId, e.code, code, mode);
     if (streak >= SKIP_STREAK_PAUSE) {
       this.store.pause(
         projectId,
         e.code,
         `${SKIP_STREAK_PAUSE} findings skipped in a row for the same reason (${code}: ${reason}): paused for the owner’s review`,
+        mode,
       );
       this.d.audit('system', 'automation.paused', `${projectId}:${e.code}`, null, { reason: code });
       return true;
@@ -1555,12 +1706,13 @@ export class AutomationService {
       return await this.runCodeInner(projectId, runId, e, mode, cap, ctx);
     } catch (err) {
       // v3 F5b.2: a read the budget held past the limit stops the run with a budget reason; nothing is failed or skipped.
+      // R4 A1-08: the page it was on is the stopped item, and the pages attempted are counted.
       if (!(err instanceof RunBudgetStop)) throw err;
-      this.item(projectId, runId, e.code, { pageId: null, pageName: null }, 'stopped', {
+      this.item(projectId, runId, e.code, err.page ?? { pageId: null, pageName: null }, 'stopped', {
         reasonCode: 'BUDGET',
         reason: err.message,
       });
-      return { kind: 'stopRun', why: err.message, attempted: 0 };
+      return { kind: 'stopRun', why: err.message, attempted: err.attempted };
     }
   }
 
@@ -1600,30 +1752,41 @@ export class AutomationService {
     let attempted = 0;
     const proposals: { c: Candidate; planned: Extract<Planned, { ok: true }> }[] = [];
     let capped = false;
+    // R4 A1-08 (ADR 0068 decision 4.4, amendment 2.1): at Propose, what was planned is proposed however the code's
+    // loop ends: a stop (the run blocked, the budget, the skip pause, a budget stop from a read) included.
+    const end = async (out: CodeOutcome): Promise<CodeOutcome> => {
+      if (mode === 'propose' && proposals.length > 0)
+        await this.proposeAll(projectId, runId, e, proposals.splice(0));
+      return out;
+    };
     for (const c of candidates) {
       if (attempted >= cap) {
         capped = true;
         break;
       }
       const why = this.blocked(projectId);
-      if (why) return { kind: 'stopRun', why, attempted };
+      if (why) return end({ kind: 'stopRun', why, attempted });
       const paced = await this.awaitBudget(projectId, runId, e, c);
-      if (paced) return { kind: 'stopRun', why: paced.why, attempted };
+      if (paced) return end({ kind: 'stopRun', why: paced.why, attempted });
       attempted++;
       await yieldToLoop(); // R3-64: the owner's and the agents' requests are answered between pages
       let planned: Planned;
       try {
         planned = await c.plan();
       } catch (err) {
-        if (err instanceof RunBudgetStop) throw err; // v3 F5b.2: a budget stop is the run's, never a page's
+        // v3 F5b.2: a budget stop is the run's, never a page's (R4 A1-08: with the count and this page).
+        if (err instanceof RunBudgetStop) {
+          await end({ kind: 'done', attempted });
+          throw err.at(attempted, c);
+        }
         const code = errCode(err);
         if (code === 'BUDGET_EXHAUSTED')
-          return { kind: 'stopRun', why: 'the P3 budget says wait', attempted };
+          return end({ kind: 'stopRun', why: 'the P3 budget says wait', attempted });
         planned = { ok: false, code, reason: errMessage(err) };
       }
       if (!planned.ok) {
         if (this.skipped(projectId, runId, e, c, planned.code, planned.reason))
-          return { kind: 'done', attempted };
+          return end({ kind: 'done', attempted });
         continue;
       }
       if (mode === 'propose') {
@@ -1637,8 +1800,7 @@ export class AutomationService {
       if (r === 'stopCode') return { kind: 'done', attempted };
       if (typeof r === 'object') return { kind: 'stopRun', why: r.why, attempted };
     }
-    if (mode === 'propose' && proposals.length > 0) await this.proposeAll(projectId, runId, e, proposals);
-    return { kind: 'done', attempted, capped };
+    return end({ kind: 'done', attempted, capped });
   }
 
   /**
@@ -1681,52 +1843,98 @@ export class AutomationService {
       }
       const why = this.blocked(projectId);
       if (why) return { kind: 'stopRun', why, attempted };
-      attempted++;
-      await yieldToLoop();
       const c: Candidate = {
         pageId: key,
         pageName: f.message.slice(0, 200),
         plan: () =>
           Promise.resolve({ ok: false, code: 'PROPOSE_ONLY', reason: 'proposed through the audit' }),
       };
+      // R4 A1-01 (ADR 0068 amendment 2): the budget and the run's time limit before each finding, as on every path.
+      const paced = await this.awaitBudget(projectId, runId, e, c);
+      if (paced) return { kind: 'stopRun', why: paced.why, attempted };
+      attempted++;
+      await yieldToLoop();
       try {
         const r = await this.d.audits.proposeFix('automation', projectId, f.id, {
           origin: this.origin(e, mode),
+          // R4 A1-01 (ADR 0068 amendments 2 and 4): the fix's reads are the paced P3 reads, its submissions at P3.
+          engine: this.fixEngine(projectId),
           ...(direct ? { direct: true } : {}),
         });
-        if (r.status === 'proposal_captured')
+        if (r.status === 'proposal_captured') {
           this.item(projectId, runId, e.code, c, 'proposed', {
             proposalId: r.proposalId,
             // Apply is direct (the owner's ruling): a proposal here is the fix's own (a step it always proposes).
             ...(direct ? { reasonCode: 'GUARDED', reason: 'the fix made it a proposal' } : {}),
           });
-        else if (r.status === 'job_submitted') {
-          const job = await this.settle(projectId, r.jobId, this.d.settleMs ?? 600_000);
-          if (job?.status === 'succeeded')
+          this.store.clearSkips(projectId, e.code); // R4 A1-03: a success ends a streak of skips
+        } else if (r.status === 'job_submitted') {
+          // R4 A1-01: judged as every Apply's job is (a job waiting for budget waited for, one not finished stopped).
+          const v = await this.jobVerdict(
+            projectId,
+            runId,
+            e,
+            c,
+            await this.settle(projectId, r.jobId, this.d.settleMs ?? 600_000),
+          );
+          if (v.verdict === null) {
             this.item(projectId, runId, e.code, c, 'applied', { jobId: r.jobId });
-          else {
-            await this.fail(
-              projectId,
-              runId,
-              e,
-              c,
-              'JOB_FAILED',
-              `the job ${r.jobId} ended ${job?.status ?? 'unknown'}`,
-            );
-            return { kind: 'done', attempted };
-          }
+            this.store.clearSkips(projectId, e.code);
+          } else if (v.verdict === 'stopCode') return { kind: 'done', attempted };
+          else if (v.verdict !== 'skip') return { kind: 'stopRun', why: v.verdict.why, attempted };
         } else
           this.item(projectId, runId, e.code, c, 'skipped', {
             reasonCode: 'NOTHING_TO_DO',
             reason: r.message,
           });
       } catch (err) {
-        if (err instanceof RunBudgetStop) throw err; // v3 F5b.2: a budget stop is the run's, never a page's
+        // v3 F5b.2: a budget stop is the run's, never a page's (R4 A1-08: with the count and this page).
+        if (err instanceof RunBudgetStop) throw err.at(attempted, c);
+        // R4 A1-01 (ADR 0068 amendment 4): a budget refusal is never a skip (nor counted towards the pause).
+        if (isBudgetError(err)) {
+          this.item(projectId, runId, e.code, c, 'stopped', {
+            reasonCode: 'BUDGET',
+            reason: errMessage(err),
+          });
+          return { kind: 'stopRun', why: 'the P3 budget says wait', attempted };
+        }
+        // R4 A1-15 (ADR 0057 and ADR 0082 amendment 1): at Apply a guard's refusal pauses the code for the owner's
+        // review, nothing proposed in its place, as on every Apply path; at Propose it is a skip.
+        if (direct && GUARD_CODES.has(errCode(err))) {
+          this.guarded(projectId, runId, e, c, errMessage(err));
+          return { kind: 'done', attempted };
+        }
         if (this.skipped(projectId, runId, e, c, errCode(err), errMessage(err)))
           return { kind: 'done', attempted };
       }
     }
     return { kind: 'done', attempted, capped };
+  }
+
+  /**
+   * The engine a fix plans and submits through inside a run (ADR 0068 amendments 2 and 4; R4 A1-01): its reads at P3
+   * and paced (a budget refusal slept through under F5b.1's rules, or the run stopped with a budget reason, never a
+   * failure of the page), its submissions at P3. `submit` replaces the submission where the engine captures the plan
+   * to apply or gather it itself.
+   */
+  private fixEngine(
+    projectId: string,
+    submit?: (req: Obj) => Promise<Obj>,
+  ): {
+    internalRead(projectId: string, op: string, params: Obj, o: object): Promise<unknown>;
+    submit(req: Obj): Promise<Obj>;
+  } {
+    return {
+      internalRead: (p, op, params) =>
+        this.paced(projectId, () => this.d.engine.internalRead(p, op, params, { priority: 'P3' })),
+      submit:
+        submit ??
+        ((req) =>
+          this.d.engine.submit({
+            ...req,
+            priority: 'P3',
+          } as unknown as SubmitRequest) as unknown as Promise<Obj>),
+    };
   }
 
   /**
@@ -1827,45 +2035,34 @@ export class AutomationService {
         const r = await this.paced(projectId, () =>
           chron.repair('automation', projectId, t.fix, { mode, origin }),
         );
-        if (r.status === 'proposal_captured')
+        if (r.status === 'proposal_captured') {
           this.item(projectId, runId, e.code, c, 'proposed', {
             proposalId: r.proposalId,
             ...(r.guard
               ? { reasonCode: r.guard.code, reason: `proposed, not applied: ${r.guard.reason}` }
               : {}),
           });
-        else if (r.status === 'job_submitted') {
-          let job = await this.settle(projectId, r.jobId, this.d.settleMs ?? 600_000);
-          if (job.status === 'waiting_budget') {
-            const w = await this.awaitJob(projectId, runId, job);
-            job = w.job;
-            if (w.why) {
-              this.item(projectId, runId, e.code, c, 'stopped', {
-                reasonCode: 'BUDGET',
-                reason: w.why,
-                jobId: r.jobId,
-              });
-              return { kind: 'stopRun', why: w.why, attempted };
-            }
-          }
-          if (job.status === 'succeeded')
+          this.store.clearSkips(projectId, e.code); // R4 A1-03: a success ends a streak of skips
+        } else if (r.status === 'job_submitted') {
+          // R4 A1-01: judged as every Apply's job is (a job waiting for budget waited for, one not finished stopped, a
+          // stale in-lock check a FIX_STALE skip).
+          const v = await this.jobVerdict(
+            projectId,
+            runId,
+            e,
+            c,
+            await this.settle(projectId, r.jobId, this.d.settleMs ?? 600_000),
+          );
+          if (v.verdict === null) {
             this.item(projectId, runId, e.code, c, 'applied', { jobId: r.jobId });
-          else {
-            await this.fail(
-              projectId,
-              runId,
-              e,
-              c,
-              'JOB_FAILED',
-              `the job ${r.jobId} ended ${job.status}`,
-              r.jobId,
-            );
-            return { kind: 'done', attempted };
-          }
+            this.store.clearSkips(projectId, e.code);
+          } else if (v.verdict === 'stopCode') return { kind: 'done', attempted };
+          else if (v.verdict !== 'skip') return { kind: 'stopRun', why: v.verdict.why, attempted };
         } else if (this.skipped(projectId, runId, e, c, 'NOTHING_TO_DO', r.message))
           return { kind: 'done', attempted };
       } catch (err) {
-        if (err instanceof RunBudgetStop) throw err; // v3 F5b.2: a budget stop is the run's, never a page's
+        // v3 F5b.2: a budget stop is the run's, never a page's (R4 A1-08: with the count and this page).
+        if (err instanceof RunBudgetStop) throw err.at(attempted, c);
         const code = errCode(err);
         if (code === 'BUDGET_EXHAUSTED')
           return { kind: 'stopRun', why: 'the P3 budget says wait', attempted };
@@ -2010,11 +2207,7 @@ export class AutomationService {
     try {
       const r = await this.d.audits.proposeFix('automation', projectId, f.id, {
         origin: this.origin(e),
-        engine: {
-          internalRead: (p, op, params) =>
-            this.paced(projectId, () => this.d.engine.internalRead(p, op, params, { priority: 'P3' })),
-          submit: cap.submit,
-        },
+        engine: this.fixEngine(projectId, cap.submit),
       });
       if (r.status !== 'proposal_captured')
         return { ok: false, code: 'NOTHING_TO_DO', reason: 'message' in r ? r.message : 'not planned' };
@@ -2131,8 +2324,8 @@ export class AutomationService {
   // ---------------------------------------------------------------------------------------------- apply
 
   /**
-   * One page applied: the captured job submitted as the Automation principal at P3 (every guard and rail judging it),
-   * settled, and read back. `ok`, `stopCode` (the code was switched off or paused), or a reason to end the run.
+   * One page applied: the captured job submitted as the Automation principal at P3 (every guard judging it: it is
+   * direct, so a guard allows or refuses it, R4 A2-09), settled, and read back. `ok`, `stopCode` (the code was switched off or paused), or a reason to end the run.
    */
   private async applyOne(
     projectId: string,
@@ -2164,29 +2357,7 @@ export class AutomationService {
       await this.fail(projectId, runId, e, c, 'UNEXPECTED_ERROR', `the job was refused: ${errMessage(err)}`);
       return 'stopCode';
     }
-    if (typeof r.proposalId === 'string') {
-      const because =
-        typeof r.proposedBecause === 'string'
-          ? r.proposedBecause
-          : isObj(r.canonical)
-            ? `the canon guard: ${String(r.canonical.reason)}`
-            : 'a guard made it a proposal';
-      this.item(projectId, runId, e.code, c, 'guarded', {
-        reasonCode: 'GUARDED',
-        reason: because,
-        proposalId: r.proposalId,
-      });
-      this.store.pause(
-        projectId,
-        e.code,
-        `a guard caught a change (${because}); it became proposal ${r.proposalId}. Paused for the owner’s review: the code was not as mechanical as assumed`,
-      );
-      this.d.audit('system', 'automation.paused', `${projectId}:${e.code}`, null, {
-        reason: 'GUARDED',
-        proposalId: r.proposalId,
-      });
-      return 'stopCode';
-    }
+    if (typeof r.proposalId === 'string') return this.cameBackProposed(projectId, runId, e, c, r.proposalId);
     const jobId = String(r.jobId);
     const job = await this.settle(projectId, jobId, this.d.settleMs ?? 600_000);
     return this.judgeJob(projectId, runId, e, c, job, p.expect, p.pre);
@@ -2194,9 +2365,9 @@ export class AutomationService {
 
   /**
    * v3 F6d (ADR 0082; F12's division): a batch code's Apply of one page: the captured job submitted as the Automation
-   * principal at P3, never forced into a proposal. A guard that makes it the owner's canonical proposal (an Authoritative
-   * page's rename) is recorded as guarded and the run goes on; a guard's refusal is a skip; otherwise the job is settled
-   * and read back as every Apply is.
+   * principal at P3, never forced into a proposal (it is direct, an Authoritative page's rename included: a guard allows
+   * or refuses it). A guard's refusal pauses the code (R4 A1-15, as every Apply's); otherwise the job is settled and
+   * read back as every Apply is.
    */
   private async applyBatchOne(
     projectId: string,
@@ -2221,28 +2392,14 @@ export class AutomationService {
     } catch (err) {
       const why = this.blocked(projectId);
       if (why) return { why };
-      if (GUARD_CODES.has(errCode(err))) {
-        if (this.skipped(projectId, runId, e, c, errCode(err), `a guard refused it: ${errMessage(err)}`))
-          return 'stopCode';
-        return 'skip';
-      }
+      // R4 A1-15 (ADR 0082 amendment 1): a guard's refusal pauses the code for the owner's review, as every Apply's.
+      if (GUARD_CODES.has(errCode(err))) return this.guarded(projectId, runId, e, c, errMessage(err));
       await this.fail(projectId, runId, e, c, 'UNEXPECTED_ERROR', `the job was refused: ${errMessage(err)}`);
       return 'stopCode';
     }
     if (typeof r.proposalId === 'string') {
-      const because =
-        typeof r.proposedBecause === 'string'
-          ? r.proposedBecause
-          : isObj(r.canonical)
-            ? `the canon guard: ${String(r.canonical.reason)}`
-            : 'a guard made it a proposal';
-      this.item(projectId, runId, e.code, c, 'guarded', {
-        reasonCode: 'GUARDED',
-        reason: because.slice(0, 1500),
-        proposalId: r.proposalId,
-      });
       this.tellBatch(projectId, p.req, { proposalId: r.proposalId });
-      return 'ok';
+      return this.cameBackProposed(projectId, runId, e, c, r.proposalId);
     }
     const jobId = String(r.jobId);
     this.tellBatch(projectId, p.req, { jobId });
@@ -2270,8 +2427,33 @@ export class AutomationService {
       projectId,
       e.code,
       `${because}. Paused for the owner’s review: the code was not as mechanical as assumed`,
+      this.modeOf(projectId, e),
     );
     this.d.audit('system', 'automation.paused', `${projectId}:${e.code}`, null, { reason: 'GUARDED' });
+    return 'stopCode';
+  }
+
+  /**
+   * R4 A2-09: a direct Apply that came back as a proposal. The Apply origin makes the request direct, and the engine
+   * turns any propose verdict on a direct request into a denial (`combineGuards`), so this cannot happen: if it does it
+   * is a bridge fault (ADR 0081 D1: "a guard that still says propose is a bridge fault, reported, never a silent
+   * proposal"): logged, recorded with the proposal, and the code switched off with the reason.
+   */
+  private async cameBackProposed(
+    projectId: string,
+    runId: string,
+    e: CodeEntry,
+    c: Candidate,
+    proposalId: string,
+  ): Promise<'stopCode'> {
+    const reason = `the direct Apply came back as proposal ${proposalId}: a bridge fault (ADR 0081 D1: a guard that still says propose is reported, never a silent proposal)`;
+    this.d.log?.warn({ project: projectId, code: e.code, proposalId }, `automation: ${reason}`);
+    this.item(projectId, runId, e.code, c, 'failed', {
+      reasonCode: 'UNEXPECTED_PROPOSAL',
+      reason,
+      proposalId,
+    });
+    await this.stopCode(projectId, e, `UNEXPECTED_PROPOSAL on “${c.pageName}”: ${reason}`.slice(0, 1000));
     return 'stopCode';
   }
 
@@ -2284,95 +2466,9 @@ export class AutomationService {
     expect: Expectation,
     pre: Obj,
   ): Promise<'ok' | 'skip' | 'stopCode' | { why: string }> {
-    let job = submitted;
-    let budgetWhy: string | null = null;
-    if (job.status === 'waiting_budget') {
-      // v3 F5b.1: waited for (up to AUTOMATION_BUDGET_MAX_WAIT_SECONDS), not a reason to stop the run.
-      const w = await this.awaitJob(projectId, runId, job);
-      job = w.job;
-      budgetWhy = w.why;
-    }
-    if (!TERMINAL_JOB_STATUSES.has(job.status)) {
-      this.item(projectId, runId, e.code, c, 'stopped', {
-        reasonCode: job.status === 'waiting_budget' ? 'BUDGET' : 'NOT_FINISHED',
-        reason: `the job is ${job.status}; it finishes by itself and is judged on the Review page`,
-        jobId: job.id,
-      });
-      return {
-        why:
-          budgetWhy ??
-          (job.status === 'waiting_budget' ? 'the P3 budget says wait' : `a job is ${job.status}`),
-      };
-    }
-    const unknown = this.d.engine.queries
-      .journalLookup(projectId, { jobId: job.id, limit: 100 })
-      .some((j) => (j as { outcome?: string }).outcome === 'unknown');
-    if (unknown) {
-      await this.fail(
-        projectId,
-        runId,
-        e,
-        c,
-        'UNKNOWN_OUTCOME',
-        'a write’s outcome is unknown (it is being reconciled)',
-        job.id,
-      );
-      return 'stopCode';
-    }
-    if (job.status === 'cancelled') {
-      this.item(projectId, runId, e.code, c, 'stopped', {
-        reasonCode: 'CANCELLED',
-        reason: 'the job was cancelled',
-        jobId: job.id,
-      });
-      return { why: 'a job was cancelled' };
-    }
-    if (job.status === 'failed') {
-      const err = job.lastError;
-      const step = (this.d.engine.stepRecords(projectId, job.id) ?? []).find((s) => s.stepNo === err?.stepNo);
-      const verifyStep =
-        step?.opId === VERIFY_STEP || step?.opId === 'retag.verify' || err?.code === 'VERIFY_MISMATCH';
-      if (verifyStep) {
-        await this.fail(
-          projectId,
-          runId,
-          e,
-          c,
-          'VERIFICATION_FAILED',
-          `the job’s read-back differs from the plan: ${err?.message ?? ''}`,
-          job.id,
-        );
-        return 'stopCode';
-      }
-      if (err?.code === 'UNCERTAIN_OUTCOME') {
-        await this.fail(projectId, runId, e, c, 'UNKNOWN_OUTCOME', err.message, job.id);
-        return 'stopCode';
-      }
-      if (err?.code === 'VERSION_CONFLICT') {
-        if (
-          this.skipped(
-            projectId,
-            runId,
-            e,
-            c,
-            'FIX_STALE',
-            `changed between the fresh read and the write: ${err.message}`,
-          )
-        )
-          return 'stopCode';
-        return 'skip';
-      }
-      await this.fail(
-        projectId,
-        runId,
-        e,
-        c,
-        'UNEXPECTED_ERROR',
-        `${err?.code ?? 'error'}: ${err?.message ?? 'the job failed'}`,
-        job.id,
-      );
-      return 'stopCode';
-    }
+    const v = await this.jobVerdict(projectId, runId, e, c, submitted);
+    if (v.verdict !== null) return v.verdict;
+    const job = v.job;
     // Succeeded: the automation's own read-back, against the read before it.
     let diff: string[];
     try {
@@ -2408,6 +2504,116 @@ export class AutomationService {
     return 'ok';
   }
 
+  /**
+   * What every Apply path decides of a submitted job before any read-back (F5b.1 and F5b.2: ADR 0068 amendments 2 and
+   * 4; R4 A1-01: the proposal path and the chronology's too): a job in `waiting_budget` is waited for, up to
+   * AUTOMATION_BUDGET_MAX_WAIT_SECONDS; one that has not finished when the run judges it (still running, queued by a
+   * restart, paused) is recorded as stopped and ends the run, never a failure (it finishes by itself and is judged on
+   * the Review page); a write whose outcome is unknown, a failed verification or any other failure switches the code
+   * off; a stale in-lock check (VERSION_CONFLICT) is a FIX_STALE skip; a cancelled job ends the run. `verdict` is null
+   * when the job succeeded (the caller reads it back, or records it applied).
+   */
+  private async jobVerdict(
+    projectId: string,
+    runId: string,
+    e: CodeEntry,
+    c: Candidate,
+    submitted: JobView,
+  ): Promise<
+    | { readonly job: JobView; readonly verdict: null }
+    | { readonly verdict: 'skip' | 'stopCode' | { why: string } }
+  > {
+    let job = submitted;
+    let budgetWhy: string | null = null;
+    if (job.status === 'waiting_budget') {
+      // v3 F5b.1: waited for (up to AUTOMATION_BUDGET_MAX_WAIT_SECONDS), not a reason to stop the run.
+      const w = await this.awaitJob(projectId, runId, job);
+      job = w.job;
+      budgetWhy = w.why;
+    }
+    if (!TERMINAL_JOB_STATUSES.has(job.status)) {
+      this.item(projectId, runId, e.code, c, 'stopped', {
+        reasonCode: job.status === 'waiting_budget' ? 'BUDGET' : 'NOT_FINISHED',
+        reason: `the job is ${job.status}; it finishes by itself and is judged on the Review page`,
+        jobId: job.id,
+      });
+      return {
+        verdict: {
+          why:
+            budgetWhy ??
+            (job.status === 'waiting_budget' ? 'the P3 budget says wait' : `a job is ${job.status}`),
+        },
+      };
+    }
+    const unknown = this.d.engine.queries
+      .journalLookup(projectId, { jobId: job.id, limit: 100 })
+      .some((j) => (j as { outcome?: string }).outcome === 'unknown');
+    if (unknown) {
+      await this.fail(
+        projectId,
+        runId,
+        e,
+        c,
+        'UNKNOWN_OUTCOME',
+        'a write’s outcome is unknown (it is being reconciled)',
+        job.id,
+      );
+      return { verdict: 'stopCode' };
+    }
+    if (job.status === 'cancelled') {
+      this.item(projectId, runId, e.code, c, 'stopped', {
+        reasonCode: 'CANCELLED',
+        reason: 'the job was cancelled',
+        jobId: job.id,
+      });
+      return { verdict: { why: 'a job was cancelled' } };
+    }
+    if (job.status === 'failed') {
+      const err = job.lastError;
+      const step = (this.d.engine.stepRecords(projectId, job.id) ?? []).find((s) => s.stepNo === err?.stepNo);
+      const verifyStep =
+        step?.opId === VERIFY_STEP || step?.opId === 'retag.verify' || err?.code === 'VERIFY_MISMATCH';
+      if (verifyStep) {
+        await this.fail(
+          projectId,
+          runId,
+          e,
+          c,
+          'VERIFICATION_FAILED',
+          `the job’s read-back differs from the plan: ${err?.message ?? ''}`,
+          job.id,
+        );
+        return { verdict: 'stopCode' };
+      }
+      if (err?.code === 'UNCERTAIN_OUTCOME') {
+        await this.fail(projectId, runId, e, c, 'UNKNOWN_OUTCOME', err.message, job.id);
+        return { verdict: 'stopCode' };
+      }
+      if (err?.code === 'VERSION_CONFLICT') {
+        const paused = this.skipped(
+          projectId,
+          runId,
+          e,
+          c,
+          'FIX_STALE',
+          `changed between the fresh read and the write: ${err.message}`,
+        );
+        return { verdict: paused ? 'stopCode' : 'skip' };
+      }
+      await this.fail(
+        projectId,
+        runId,
+        e,
+        c,
+        'UNEXPECTED_ERROR',
+        `${err?.code ?? 'error'}: ${err?.message ?? 'the job failed'}`,
+        job.id,
+      );
+      return { verdict: 'stopCode' };
+    }
+    return { job, verdict: null };
+  }
+
   private async fail(
     projectId: string,
     runId: string,
@@ -2425,8 +2631,19 @@ export class AutomationService {
     await this.stopCode(projectId, e, `${code} on “${c.pageName}”: ${reason}`.slice(0, 1000));
   }
 
+  /**
+   * R4 A7-01: the fields of API drift a block comparison set aside (`<schema>.<field>`: `ParagraphBlock.pos`), each
+   * recorded as `apiDrift` records a resource's.
+   */
+  private blockDrift(projectId: string, fields: readonly string[]): void {
+    for (const f of fields) {
+      const at = f.lastIndexOf('.');
+      this.apiDrift(projectId, f.slice(0, at), f.slice(at + 1));
+    }
+  }
+
   /** API drift (a field the spec lacks changed on a read-back): the engine's warning, and the log's, once a day. */
-  private apiDrift(projectId: string, objectType: SpecObjectType, field: string): void {
+  private apiDrift(projectId: string, objectType: string, field: string): void {
     try {
       if (this.d.engine.recordApiDrift?.(projectId, objectType, field))
         this.d.log?.warn(
@@ -2493,6 +2710,8 @@ export class AutomationService {
         });
         if (!isObj(doc) || !Array.isArray(doc.blocks)) return [...out, 'the document is gone'];
         const cmp = compareStoredBlocks(x.blocks, doc.blocks);
+        // R4 A7-01: a block, run or mention field the spec does not define never fails a page by itself either.
+        this.blockDrift(projectId, cmp.apiDrift);
         if (!cmp.ok) out.push(...cmp.differences.slice(0, 5).map((d) => `the document differs at ${d.path}`));
       } else compare(resBefore, res, 'Resource');
     } catch (err) {
@@ -2597,9 +2816,11 @@ export class AutomationService {
       } as unknown as SubmitRequest)) as unknown as Obj;
     } catch (err) {
       if (err instanceof RunBudgetStop) throw err; // v3 F5b.2: a budget stop is the run's, never a page's
+      // R4 A1-08 (ADR 0068 amendment 4): a budget refusal of the proposal is a stop (the next run plans them again).
+      const budget = isBudgetError(err);
       for (const { c } of list)
-        this.item(projectId, runId, e.code, c, 'skipped', {
-          reasonCode: errCode(err),
+        this.item(projectId, runId, e.code, c, budget ? 'stopped' : 'skipped', {
+          reasonCode: budget ? 'BUDGET' : errCode(err),
           reason: `not proposed: ${errMessage(err)}`,
         });
       return;
@@ -2616,6 +2837,7 @@ export class AutomationService {
         projectId,
         e.code,
         `a guard caught a change in proposal ${proposalId} (${typeof r.proposedBecause === 'string' ? r.proposedBecause : 'canonical'}): paused for the owner’s review`,
+        this.modeOf(projectId, e),
       );
     }
   }
@@ -2642,10 +2864,20 @@ export class AutomationService {
       return { kind: 'done', attempted: 0 };
     }
     const { reader } = await this.d.appraisal.reader(projectId);
+    // R4 B9: a correction that takes an outdated identity token off is the code identity_token_outdated's (Off by
+    // default), never retag_correction's: nothing removes an identity token until the owner has switched that code on.
+    const outdated = new Set(
+      audit.verdicts
+        .filter((v) => v.removals.some((r) => r.outdatedIdentity !== undefined))
+        .map((v) => v.pageId),
+    );
     const ids = this.d.retag
       .correctionBatches(projectId, audit.run.id)
       .flat()
-      .filter((id) => reader.page(id) !== null && reader.labels(id).area === null && ctx.allows(id));
+      .filter(
+        (id) =>
+          !outdated.has(id) && reader.page(id) !== null && reader.labels(id).area === null && ctx.allows(id),
+      );
     const name = (id: string) => audit.verdicts.find((v) => v.pageId === id)?.name ?? id;
     const origin = this.origin(e, mode);
     if (mode === 'propose') {
@@ -2701,7 +2933,9 @@ export class AutomationService {
           { path: { resourceId: id } },
           { priority: 'P3', notFoundIsAnswer: true },
         ),
-      );
+      ).catch((err: unknown) => {
+        throw err instanceof RunBudgetStop ? err.at(attempted, c) : err; // R4 A1-08: with the count and this page
+      });
       if (!isObj(pre)) {
         if (this.skipped(projectId, runId, e, c, 'FIX_STALE', 'the page is gone'))
           return { kind: 'done', attempted };
@@ -2719,22 +2953,18 @@ export class AutomationService {
           mode: 'direct',
         });
       } catch (err) {
-        if (err instanceof RunBudgetStop) throw err; // v3 F5b.2: a budget stop is the run's, never a page's
+        if (err instanceof RunBudgetStop) throw err.at(attempted, c); // v3 F5b.2 (R4 A1-08: with its page)
+        // R4 A1-15 (ADR 0057 amendment 1): a guard's refusal pauses the code for the owner's review, as every Apply's.
+        if (GUARD_CODES.has(errCode(err))) {
+          this.guarded(projectId, runId, e, c, errMessage(err));
+          return { kind: 'done', attempted };
+        }
         if (this.skipped(projectId, runId, e, c, errCode(err), errMessage(err)))
           return { kind: 'done', attempted };
         continue;
       }
       if (sub.proposalId) {
-        this.item(projectId, runId, e.code, c, 'guarded', {
-          reasonCode: 'GUARDED',
-          reason: 'a guard made it a proposal',
-          proposalId: sub.proposalId,
-        });
-        this.store.pause(
-          projectId,
-          e.code,
-          `a guard caught a change; it became proposal ${sub.proposalId}. Paused for the owner’s review`,
-        );
+        await this.cameBackProposed(projectId, runId, e, c, sub.proposalId);
         return { kind: 'done', attempted };
       }
       const job = await this.settle(projectId, sub.jobId!, this.d.settleMs ?? 600_000);

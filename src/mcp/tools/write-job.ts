@@ -3,8 +3,8 @@
  * on C2a's groundwork (ADR 0032):
  *
  * - the expansion is submitted with the bridge's own steps allowed (`internal`) and the high-level operations, summary
- *   and page-level summary for a proposal; the policy gate and the write guard decide: a job (scope `write`) or ONE
- *   proposal (scope `propose`, or a protected canonical change whatever the scope);
+ *   and page-level summary for a proposal; the policy gate and the write guard decide: a job (scope `write`, canon and
+ *   lifecycle changes included since v3 F12, ADR 0081) or ONE proposal (scope `propose`);
  * - a job is waited for (at most 25 s): `written` with `verified` from the job's verify step, or `queued` /
  *   `waiting_budget` (never resubmitted);
  * - a failed job is NEVER replayed (PLAN-v2 4.13): its result says which writes were made and which were not, with the
@@ -67,9 +67,13 @@ export interface WriteJobOutcome {
   readonly proposalId?: string;
 }
 
+/**
+ * R4 A2-03: shown only with a canonical proposal, which is made only at scope `propose` (v3 F12, ADR 0081 D1: at scope
+ * `write` the guards allow or refuse canon, never propose it).
+ */
 const CANON_HINT =
-  'This touches protected canon, so it was NOT done: it waits for the owner, who alone can accept it as canon. This happens ' +
-  'whatever your scope. Never retry it or work around it; tell the user, and follow it with bridge_proposal_status.';
+  'This touches protected canon and your connection’s scope is "propose", so it was NOT done: it waits for the owner, ' +
+  'who alone can accept it as canon. Never retry it or work around it; tell the user, and follow it with bridge_proposal_status.';
 const PROPOSAL_HINT =
   'This needs the owner’s approval and was NOT done. The owner sees the plan; ids of new pages are fixed now and kept at ' +
   'approval. Never retry it; follow it with bridge_proposal_status.';
@@ -220,7 +224,7 @@ export function describeJob(
     const res = (view.result ?? {}) as { verified?: unknown; verification?: Record<string, unknown> };
     const verified = typeof res.verified === 'boolean' ? res.verified : null;
     const ver = res.verification ?? {};
-    const art = (view.result ?? {}) as { artGroups?: unknown; withdrawn?: unknown };
+    const art = (view.result ?? {}) as { artGroups?: unknown; withdrawn?: unknown; kept?: unknown };
     const body = {
       ...head,
       status: typeof writtenStatus === 'string' ? writtenStatus : 'written',
@@ -229,6 +233,8 @@ export function describeJob(
       // v3 F7d (ADR 0077, A4): an art set's per-group report, and what was withdrawn with why.
       ...(Array.isArray(art.artGroups) ? { artGroups: art.artGroups } : {}),
       ...(Array.isArray(art.withdrawn) && art.withdrawn.length > 0 ? { withdrawn: art.withdrawn } : {}),
+      // R4 (A1-07): what the job kept against the plan because a page changed (a Core image the Art page lost), with why.
+      ...(Array.isArray(art.kept) && art.kept.length > 0 ? { kept: art.kept } : {}),
       ...(factsVersions(ver) ?? {}),
       ...(verified === false
         ? {

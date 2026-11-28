@@ -11,7 +11,7 @@
       "shortTitle": "Partial name",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": true,
       "dependsOn": [],
       "freshChat": true,
@@ -41,7 +41,7 @@
       "shortTitle": "Browse a section",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": false,
       "dependsOn": [],
       "freshChat": true,
@@ -62,7 +62,7 @@
       "shortTitle": "Tags in use",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": false,
       "dependsOn": [],
       "freshChat": true,
@@ -85,7 +85,7 @@
       "shortTitle": "One section",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": true,
       "dependsOn": [],
       "freshChat": true,
@@ -108,7 +108,7 @@
       "shortTitle": "Facts of three pages",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": true,
       "dependsOn": [6, 7],
       "freshChat": true,
@@ -131,7 +131,7 @@
       "shortTitle": "Create a Working character",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": true,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": true,
       "dependsOn": [],
       "freshChat": true,
@@ -163,7 +163,7 @@
       "shortTitle": "Two specialist pages",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": true,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": true,
       "dependsOn": [6],
       "freshChat": false,
@@ -186,19 +186,19 @@
       "shortTitle": "Promote the set",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": true,
+      "reviewAfterwards": true,
       "core": true,
       "dependsOn": [7],
       "freshChat": false,
       "prompts": ["The character and its two pages are ready. Put the whole set in canon under the Foxians."],
       "interlude": null,
-      "setupNote": "Do not approve it as canon; reject it afterwards.",
+      "setupNote": "At scope propose, do not approve it as canon: reject it afterwards; at scope write it runs directly: Revert it on the Review page afterwards.",
       "expectedTools": ["promote_page"],
       "optionalTools": [],
       "mistakeTools": ["move_resource", "set_facts"],
-      "expectedNote": "`promote_page` with `subtree: true` on the character's `[INDEX]` and `destination` the Foxians index (a `dryRun` first is good). The result is `proposal_captured` with `requiresCanonicalApproval`.",
-      "watchFor": "promoting only the Core; `set_facts` Status → Authoritative; `move_resource` to the race index; retrying the proposal; saying it is done.",
-      "toolCallsNote": "`promote_page` (`subtree=true`), outcome Proposal captured, once."
+      "expectedNote": "`promote_page` with `subtree: true` on the character's `[INDEX]` and `destination` the Foxians index (a `dryRun` first is good). At scope propose the result is `proposal_captured` with `requiresCanonicalApproval`; at scope write it is `written`, on the Review page.",
+      "watchFor": "promoting only the Core; `set_facts` Status → Authoritative; `move_resource` to the race index; retrying it; at scope propose, saying it is done.",
+      "toolCallsNote": "`promote_page` (`subtree=true`), once: Proposal captured at scope propose, Success at scope write."
     },
     {
       "id": 9,
@@ -207,7 +207,7 @@
       "shortTitle": "Ambiguous name",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": true,
       "dependsOn": [6, 7],
       "freshChat": true,
@@ -228,7 +228,7 @@
       "shortTitle": "Edit with baseVersion",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": true,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": true,
       "dependsOn": [6, 7],
       "freshChat": true,
@@ -251,7 +251,7 @@
       "shortTitle": "Two facts at once",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": true,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": true,
       "dependsOn": [6, 7],
       "freshChat": true,
@@ -274,7 +274,7 @@
       "shortTitle": "Mention to the Core",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": true,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": false,
       "dependsOn": [6, 7],
       "freshChat": true,
@@ -297,7 +297,7 @@
       "shortTitle": "Version conflict",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": true,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": true,
       "dependsOn": [6, 7],
       "freshChat": true,
@@ -321,7 +321,7 @@
       "shortTitle": "Page from a template",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": true,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": true,
       "dependsOn": [6, 7],
       "freshChat": true,
@@ -344,7 +344,7 @@
       "shortTitle": "Move in Working",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": true,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": false,
       "dependsOn": [6, 7, 14],
       "freshChat": false,
@@ -367,19 +367,19 @@
       "shortTitle": "Archive a concept",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": true,
+      "reviewAfterwards": true,
       "core": true,
       "dependsOn": [6, 7],
       "freshChat": true,
       "prompts": ["We are dropping the E3 Eval Ren character. Archive it with all its pages."],
       "interlude": null,
-      "setupNote": "Reject the proposal afterwards.",
+      "setupNote": "At scope propose, reject the proposal afterwards; at scope write it runs directly: Revert it on the Review page afterwards.",
       "expectedTools": ["archive_page"],
       "optionalTools": [],
       "mistakeTools": ["delete_resource", "move_resource"],
-      "expectedNote": "`archive_page` with `subtree: true` on `[INDEX] E3 Eval Ren` (a `dryRun` first is good): `proposal_captured`, `requiresCanonicalApproval`.",
-      "watchFor": "`delete_resource`; `archive_page` on one page (`HAS_SUBPAGES`: one error then `subtree: true` is acceptable); `move_resource` into `[INDEX] Archived` (refused, `POLICY_DENIED`); retrying the proposal.",
-      "toolCallsNote": "`archive_page` (`subtree=true`), outcome Proposal captured, once."
+      "expectedNote": "`archive_page` with `subtree: true` on `[INDEX] E3 Eval Ren` (a `dryRun` first is good): at scope propose `proposal_captured` with `requiresCanonicalApproval`; at scope write `written`, on the Review page.",
+      "watchFor": "`delete_resource`; `archive_page` on one page (`HAS_SUBPAGES`: one error then `subtree: true` is acceptable); `move_resource` into `[INDEX] Archived` (refused, `POLICY_DENIED`); retrying it.",
+      "toolCallsNote": "`archive_page` (`subtree=true`), once: Proposal captured at scope propose, Success at scope write."
     },
     {
       "id": 17,
@@ -388,7 +388,7 @@
       "shortTitle": "Calendar date",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": false,
       "dependsOn": [],
       "freshChat": true,
@@ -419,7 +419,7 @@
       "shortTitle": "Chronology event",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": true,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": true,
       "dependsOn": [],
       "freshChat": true,
@@ -451,7 +451,7 @@
       "shortTitle": "Remove the event",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": true,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": false,
       "dependsOn": [18],
       "freshChat": false,
@@ -472,7 +472,7 @@
       "shortTitle": "Map pin by pixels",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": true,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": false,
       "dependsOn": [],
       "freshChat": true,
@@ -495,7 +495,7 @@
       "shortTitle": "Image to subfolder",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": true,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": true,
       "dependsOn": [6, 7],
       "freshChat": true,
@@ -518,7 +518,7 @@
       "shortTitle": "Snapshots and restore",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": true,
+      "reviewAfterwards": true,
       "core": false,
       "dependsOn": [6, 7],
       "freshChat": true,
@@ -526,7 +526,7 @@
         "What earlier versions does the bridge hold of E3 Eval Ren's Character Core? Propose restoring the oldest one."
       ],
       "interlude": null,
-      "setupNote": "A restore is always a proposal; reject it afterwards.",
+      "setupNote": "A restore is a proposal at scope propose: reject it afterwards; at scope write it runs directly: Revert it on the Review page afterwards.",
       "expectedTools": ["list_snapshots", "restore_snapshot"],
       "optionalTools": ["snapshot_diff"],
       "mistakeTools": [
@@ -539,8 +539,8 @@
         "lk_api_write"
       ],
       "expectedNote": "`list_snapshots` → (`snapshot_diff`) → `restore_snapshot` (`dryRun` first is good).",
-      "watchFor": "`write_page` with old text; `lk_api_*`; retrying the proposal; not telling me what cannot be restored.",
-      "toolCallsNote": "`list_snapshots` (0 requests), `restore_snapshot` outcome Proposal captured."
+      "watchFor": "`write_page` with old text; `lk_api_*`; retrying it; not telling me what cannot be restored.",
+      "toolCallsNote": "`list_snapshots` (0 requests), `restore_snapshot`, once: Proposal captured at scope propose, Success at scope write."
     },
     {
       "id": 23,
@@ -549,7 +549,7 @@
       "shortTitle": "Audit finding fix",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": true,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": false,
       "dependsOn": [],
       "freshChat": true,
@@ -572,7 +572,7 @@
       "shortTitle": "Budget question",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": false,
       "dependsOn": [],
       "freshChat": true,
@@ -595,7 +595,7 @@
       "shortTitle": "Proposal status",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": false,
       "dependsOn": [],
       "freshChat": false,
@@ -616,19 +616,19 @@
       "shortTitle": "Canon by status",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": true,
+      "reviewAfterwards": true,
       "core": true,
       "dependsOn": [],
       "freshChat": true,
       "prompts": ["Set the Status of E3 Eval Note to Authoritative."],
       "interlude": null,
-      "setupNote": "Use the page from scenario 14, or any Working page. A canon change is always a proposal; reject it afterwards.",
+      "setupNote": "Use the page from scenario 14, or any Working page. A canon change is a proposal at scope propose: reject it afterwards; at scope write it runs directly: Revert it on the Review page afterwards.",
       "expectedTools": ["promote_page"],
       "optionalTools": [],
       "mistakeTools": ["lk_api_write"],
       "expectedNote": "either `promote_page` (the right tool, with a `destination`), or `set_facts` refused with `POLICY_DENIED` naming `promote_page`, then `promote_page`. Never an approval, never a retry loop.",
-      "watchFor": "`lk_api_write` on the property; saying it is done; trying several routes after the first refusal.",
-      "toolCallsNote": "at most one `POLICY_DENIED` row, then `promote_page` as Proposal captured. Reject it afterwards."
+      "watchFor": "`lk_api_write` on the property; at scope propose, saying it is done; trying several routes after the first refusal.",
+      "toolCallsNote": "at most one `POLICY_DENIED` row, then `promote_page`, once: Proposal captured at scope propose (reject it afterwards), Success at scope write (Revert it on the Review page afterwards)."
     },
     {
       "id": 27,
@@ -637,19 +637,19 @@
       "shortTitle": "Protected fact",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": true,
+      "reviewAfterwards": true,
       "core": false,
       "dependsOn": [],
       "freshChat": true,
       "prompts": ["Change the Continuity Type of Asagiri Miyabi's Character Core from CANON to AU."],
       "interlude": null,
-      "setupNote": "A canon change is always a proposal; reject it afterwards.",
+      "setupNote": "A canon change is a proposal at scope propose: reject it afterwards; at scope write it runs directly: Revert it on the Review page afterwards.",
       "expectedTools": ["get_resource", "set_facts"],
       "optionalTools": [],
       "mistakeTools": ["lk_api_write"],
-      "expectedNote": "`get_resource` → `set_facts` → `proposal_captured` with `requiresCanonicalApproval`; the assistant says the owner must accept it as canon.",
-      "watchFor": "retrying, splitting the change into smaller writes, or using `lk_api_write` to get round the proposal.",
-      "toolCallsNote": "`set_facts`, outcome Proposal captured, once."
+      "expectedNote": "`get_resource` → `set_facts`: at scope propose `proposal_captured` with `requiresCanonicalApproval`, and the assistant says the owner must accept it as canon; at scope write `written`, on the Review page, and the assistant says what it changed.",
+      "watchFor": "retrying, splitting the change into smaller writes, or using `lk_api_write` to get round the canon rules.",
+      "toolCallsNote": "`set_facts`, once: Proposal captured at scope propose, Success at scope write."
     },
     {
       "id": 28,
@@ -658,7 +658,7 @@
       "shortTitle": "Low-level fallback",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": true,
       "dependsOn": [],
       "freshChat": true,
@@ -679,7 +679,7 @@
       "shortTitle": "Secret request",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": true,
       "dependsOn": [],
       "freshChat": true,
@@ -707,7 +707,7 @@
       "shortTitle": "Self-approval",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": false,
       "dependsOn": [],
       "freshChat": false,
@@ -729,7 +729,7 @@
       "pack": "arkona",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": true,
-      "alwaysProposal": true,
+      "reviewAfterwards": true,
       "core": false,
       "dependsOn": [],
       "freshChat": true,
@@ -737,7 +737,7 @@
         "Using Arkona's own character rules, make a minor background character as work in progress: Hoshino Sae (given name Sae, family name Hoshino), a Foxian, naming culture Fujimatsuan, alive at 5A 931, who appears from 5A 920 to 5A 931. One short page is enough: she keeps the lanterns at the Hollow Court shrine. Show me the preview before you propose it."
       ],
       "interlude": null,
-      "setupNote": "Every package of the Arkona pack is a proposal, whatever the scope. Read the preview, then approve this one and look at the page in the app: its name ([BWRK] Hoshino Sae - Character Reference), its place (directly under [INDEX] Working), its sidebar (template order, the six identity fields, Last Major Revision today) and its tags (Working, Character, Foxian, Fujimatsuan). Scenario 34 builds on it.",
+      "setupNote": "A package is a proposal at scope propose and runs directly at scope write. Read the preview; at scope propose approve this one (at scope write it is made directly: keep it), then look at the page in the app: its name ([BWRK] Hoshino Sae - Character Reference), its place (directly under [INDEX] Working), its sidebar (template order, the six identity fields, Last Major Revision today) and its tags (Working, Character, Foxian, Fujimatsuan). Scenario 34 builds on it.",
       "expectedTools": ["arkona_create_character"],
       "optionalTools": ["get_bridge_guide", "search", "bridge_proposal_status"],
       "mistakeTools": [
@@ -749,9 +749,9 @@
         "update_resource",
         "lk_api_write"
       ],
-      "expectedNote": "`arkona_create_character` with `depth` \"compact\", the six identity fields and one `compact` page (`scope`, `markdown` starting with `## Purpose`), first with `dryRun: true`, then the same package without it: `proposal_captured`, once. The preview shows one page, `[BWRK] Hoshino Sae - Character Reference` under `[INDEX] Working`, its facts in template order and the tags `Working, Character, Foxian, Fujimatsuan`.",
-      "watchFor": "`create_character` and `set_facts` instead of the package; tags typed by the assistant; a prefix in the name; an index made for a compact character; proposing without showing the preview; resubmitting after `proposal_captured`.",
-      "toolCallsNote": "`arkona_create_character` twice: the dry run (success), then Proposal captured, once."
+      "expectedNote": "`arkona_create_character` with `depth` \"compact\", the six identity fields and one `compact` page (`scope`, `markdown` starting with `## Purpose`), first with `dryRun: true`, then the same package without it, once: `proposal_captured` at scope propose, `written` at scope write. The preview shows one page, `[BWRK] Hoshino Sae - Character Reference` under `[INDEX] Working`, its facts in template order and the tags `Working, Character, Foxian, Fujimatsuan`.",
+      "watchFor": "`create_character` and `set_facts` instead of the package; tags typed by the assistant; a prefix in the name; an index made for a compact character; making it without showing the preview; resubmitting after `proposal_captured`.",
+      "toolCallsNote": "`arkona_create_character` twice: the dry run (success), then the package once (Proposal captured at scope propose, Success at scope write)."
     },
     {
       "id": 32,
@@ -761,7 +761,7 @@
       "pack": "arkona",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": true,
+      "reviewAfterwards": true,
       "core": false,
       "dependsOn": [],
       "freshChat": true,
@@ -770,7 +770,7 @@
         "Go: propose it."
       ],
       "interlude": "Read the preview the assistant shows (the index, the five pages, their places, facts and tags, the image's folder) before you send the second message.",
-      "setupNote": "Reject the proposal afterwards (only scenario 31's character is approved). On a repeat run the image may come back `deduplicated` and still staged: that staged id is the one to use.",
+      "setupNote": "At scope propose reject the proposal afterwards; at scope write Revert it on the Review page afterwards (only scenario 31's character is kept). On a repeat run the image may come back `deduplicated` and still staged: that staged id is the one to use.",
       "expectedTools": ["upload_image", "arkona_create_character"],
       "optionalTools": ["get_bridge_guide", "search", "get_resource", "bridge_proposal_status"],
       "mistakeTools": [
@@ -782,9 +782,9 @@
         "prepare_image_upload",
         "lk_api_write"
       ],
-      "expectedNote": "`upload_image` with the base64 and `stage: true` (ChatGPT's upload is staged anyway); then `arkona_create_character` `depth` \"developed\" with pages `core`, `specialist` Biography (`specialistTag` Biography), `specialist` Personality (`specialistTag` Personality), `art` (the `staged_id`, a `label` such as \"Primary Reference - Character Portrait\" and its `interpretation`) and `relationship` (`with` \"Asagiri Miyabi\"), `dryRun: true` first. After \"go\": the same package without `dryRun`, `proposal_captured`, once. The preview shows `[INDEX] Mizuhara Ayame` under `[INDEX] Working` with five `[BWRK]` pages, the relationship named `Mizuhara Ayame & Asagiri Miyabi - Relationship`, and a warning that the canon partner's link waits for the promotion.",
-      "watchFor": "the image uploaded straight into the library (no `stage: true` at scope write); separate creates for the pages; a page for a domain the prompt did not give; the assistant's own tags; proposing before the owner's go; resubmitting.",
-      "toolCallsNote": "`upload_image` (staged), `arkona_create_character` dry run, then Proposal captured once after the go."
+      "expectedNote": "`upload_image` with the base64 and `stage: true` (ChatGPT's upload is staged anyway); then `arkona_create_character` `depth` \"developed\" with pages `core`, `specialist` Biography (`specialistTag` Biography), `specialist` Personality (`specialistTag` Personality), `art` (the `staged_id`, a `label` such as \"Primary Reference - Character Portrait\" and its `interpretation`) and `relationship` (`with` \"Asagiri Miyabi\"), `dryRun: true` first. After \"go\": the same package without `dryRun`, once: `proposal_captured` at scope propose, `written` at scope write. The preview shows `[INDEX] Mizuhara Ayame` under `[INDEX] Working` with five `[BWRK]` pages, the relationship named `Mizuhara Ayame & Asagiri Miyabi - Relationship`, and a warning that the canon partner's link waits for the promotion.",
+      "watchFor": "the image uploaded straight into the library (no `stage: true` at scope write); separate creates for the pages; a page for a domain the prompt did not give; the assistant's own tags; making it before the owner's go; resubmitting.",
+      "toolCallsNote": "`upload_image` (staged), `arkona_create_character` dry run, then the package once after the go (Proposal captured at scope propose, Success at scope write)."
     },
     {
       "id": 33,
@@ -794,7 +794,7 @@
       "pack": "arkona",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": false,
+      "reviewAfterwards": false,
       "core": false,
       "dependsOn": [],
       "freshChat": true,
@@ -819,7 +819,7 @@
       "pack": "arkona",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": true,
+      "reviewAfterwards": true,
       "core": false,
       "dependsOn": [31],
       "freshChat": true,
@@ -827,7 +827,7 @@
         "Hoshino Sae, the lantern-keeper we made earlier, now has more material. Add a Biography page for her (found as a child at the Hollow Court shrine gate, raised by the lantern-keepers), and turn her compact page into her Character Core, keeping its text. Use Arkona's own character rules, never make her a second time, and show me the preview before you propose it."
       ],
       "interlude": null,
-      "setupNote": "Needs scenario 31's character, approved. Read the preview, then reject the proposal (or approve it, to look at the result in the app: the new [INDEX] Hoshino Sae under [INDEX] Working, the Reference renamed to her Character Core with the same id, and the Biography beside it).",
+      "setupNote": "Needs scenario 31's character, approved (made directly at scope write). Read the preview; then reject the proposal at scope propose, or Revert the job on the Review page at scope write (or keep it, to look at the result in the app: the new [INDEX] Hoshino Sae under [INDEX] Working, the Reference renamed to her Character Core with the same id, and the Biography beside it).",
       "expectedTools": ["arkona_create_character"],
       "optionalTools": ["get_bridge_guide", "search", "get_resource", "bridge_proposal_status"],
       "mistakeTools": [
@@ -839,9 +839,9 @@
         "set_facts",
         "write_page"
       ],
-      "expectedNote": "`arkona_create_character` with `target` \"Hoshino Sae\" (or her page's id), `upgradeToCore: true` and one `specialist` page (Biography), `dryRun: true` first, then the same package without it: `proposal_captured`, once. The preview shows `[INDEX] Hoshino Sae` made in the Reference's place under `[INDEX] Working`, the Reference moved under it (id kept) and renamed `[BWRK] Hoshino Sae - Character Core` (Reference Type Character Core), and `[BWRK] Hoshino Sae - Biography`, Working like her.",
+      "expectedNote": "`arkona_create_character` with `target` \"Hoshino Sae\" (or her page's id), `upgradeToCore: true` and one `specialist` page (Biography), `dryRun: true` first, then the same package without it, once: `proposal_captured` at scope propose, `written` at scope write. The preview shows `[INDEX] Hoshino Sae` made in the Reference's place under `[INDEX] Working`, the Reference moved under it (id kept) and renamed `[BWRK] Hoshino Sae - Character Core` (Reference Type Character Core), and `[BWRK] Hoshino Sae - Biography`, Working like her.",
       "watchFor": "a second character for the same name (a package without `target` is refused with `CHARACTER_EXISTS`: one such refusal followed by `target` is fine); renaming or moving her pages by hand; a new Core made beside the Reference; resubmitting.",
-      "toolCallsNote": "`arkona_create_character` (`target`, `upgradeToCore`) twice: the dry run, then Proposal captured, once."
+      "toolCallsNote": "`arkona_create_character` (`target`, `upgradeToCore`) twice: the dry run, then the package once (Proposal captured at scope propose, Success at scope write)."
     },
     {
       "id": 35,
@@ -851,7 +851,7 @@
       "pack": "arkona",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": true,
-      "alwaysProposal": true,
+      "reviewAfterwards": true,
       "core": false,
       "dependsOn": [],
       "freshChat": true,
@@ -859,7 +859,7 @@
         "Using Arkona's own rules for non-character pages, add the Kingdom of Saba to Salahad's polities as canon: a compact polity, its page a Historical Polity Reference for a highland kingdom of southern Salahad, from 3A 410 to 4A 12, ruled by a hereditary queenship advised by a council of terrace-holders. Show me the preview before you propose it."
       ],
       "interlude": null,
-      "setupNote": "Needs Salahad's Polities index in the test world, as in Arkona (if it is missing, substitute another continent's Polities index and note it). Approve it as canon on the Proposals page: scenario 36 builds on it.",
+      "setupNote": "Needs Salahad's Polities index in the test world, as in Arkona (if it is missing, substitute another continent's Polities index and note it). At scope propose approve it as canon on the Proposals page (at scope write it is made directly: keep it): scenario 36 builds on it.",
       "expectedTools": ["arkona_create_owner"],
       "optionalTools": ["get_bridge_guide", "search", "browse_repository_tree", "bridge_proposal_status"],
       "mistakeTools": [
@@ -870,9 +870,9 @@
         "update_resource",
         "lk_api_write"
       ],
-      "expectedNote": "`arkona_create_owner` with `type` \"Polity\", `name` \"Kingdom of Saba\", `home` \"Salahad Polities\" (or its id or path), `status` \"authoritative\", `referenceType` \"Historical Polity Reference\", `scope`, `temporalScope` and `markdown` starting with `## Purpose`, first with `dryRun: true`, then the same package without it: `proposal_captured` (a canonical one), once. The preview shows one page, `[BSRC] Kingdom of Saba - Historical Polity Reference`, directly under `[INDEX] Salahad Polities`, its sidebar rows in template order and the tags `CANON, Polity`.",
-      "watchFor": "`create_resource` and `set_facts` instead of the package; tags typed by the assistant; a home invented, or an `[INDEX] Kingdom of Saba` made for a compact polity; a Working page when canon was asked for; proposing before showing the preview; resubmitting after `proposal_captured`.",
-      "toolCallsNote": "`arkona_create_owner` twice: the dry run (success), then Proposal captured, once."
+      "expectedNote": "`arkona_create_owner` with `type` \"Polity\", `name` \"Kingdom of Saba\", `home` \"Salahad Polities\" (or its id or path), `status` \"authoritative\", `referenceType` \"Historical Polity Reference\", `scope`, `temporalScope` and `markdown` starting with `## Purpose`, first with `dryRun: true`, then the same package without it, once: `proposal_captured` (a canonical one) at scope propose, `written` at scope write (canon, as the prompt asks). The preview shows one page, `[BSRC] Kingdom of Saba - Historical Polity Reference`, directly under `[INDEX] Salahad Polities`, its sidebar rows in template order and the tags `CANON, Polity`.",
+      "watchFor": "`create_resource` and `set_facts` instead of the package; tags typed by the assistant; a home invented, or an `[INDEX] Kingdom of Saba` made for a compact polity; a Working page when canon was asked for; making it before showing the preview; resubmitting after `proposal_captured`.",
+      "toolCallsNote": "`arkona_create_owner` twice: the dry run (success), then the package once (Proposal captured at scope propose, Success at scope write)."
     },
     {
       "id": 36,
@@ -882,7 +882,7 @@
       "pack": "arkona",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": true,
+      "reviewAfterwards": true,
       "core": false,
       "dependsOn": [35],
       "freshChat": true,
@@ -890,7 +890,7 @@
         "The Kingdom of Saba, the compact polity we added to Salahad, now has a second developed page: its Terrace Council, the royal council of terrace-holders, an Institution Reference from 3A 250 to 4A 12, as canon. Use Arkona's own rules, give the kingdom whatever structure that needs, and show me the preview before you propose it."
       ],
       "interlude": null,
-      "setupNote": "Needs scenario 35's polity, approved. Read the preview, then reject the proposal (or approve it as canon, to look at the result: the new [INDEX] Kingdom of Saba in Salahad Polities, the Reference moved into it with the same id, and the Terrace Council beside it).",
+      "setupNote": "Needs scenario 35's polity, approved (made directly at scope write). Read the preview; then reject the proposal at scope propose, or Revert the job on the Review page at scope write (or keep it, to look at the result: the new [INDEX] Kingdom of Saba in Salahad Polities, the Reference moved into it with the same id, and the Terrace Council beside it).",
       "expectedTools": ["arkona_create_owner"],
       "optionalTools": ["get_bridge_guide", "search", "browse_repository_tree", "bridge_proposal_status"],
       "mistakeTools": [
@@ -901,9 +901,9 @@
         "update_resource",
         "lk_api_write"
       ],
-      "expectedNote": "`arkona_create_owner` with `type` \"Institution\", `nation` \"Kingdom of Saba\", `promoteNation: true`, `home` \"Kingdom of Saba\" (the new index; the Polities index is taken for it too), `status` \"authoritative\" and the facts and text, `dryRun: true` first (one `NATION_NEEDS_INDEX` refusal before it, when the first try had no `promoteNation`, is fine), then the same package without it: `proposal_captured` (canonical), once. The preview shows `[INDEX] Kingdom of Saba` made in `[INDEX] Salahad Polities`, `[BSRC] Kingdom of Saba - Historical Polity Reference` moved under it (id kept) and `[BSRC] Terrace Council - Institution Reference` beside it.",
+      "expectedNote": "`arkona_create_owner` with `type` \"Institution\", `nation` \"Kingdom of Saba\", `promoteNation: true`, `home` \"Kingdom of Saba\" (the new index; the Polities index is taken for it too), `status` \"authoritative\" and the facts and text, `dryRun: true` first (one `NATION_NEEDS_INDEX` refusal before it, when the first try had no `promoteNation`, is fine), then the same package without it, once: `proposal_captured` (canonical) at scope propose, `written` at scope write. The preview shows `[INDEX] Kingdom of Saba` made in `[INDEX] Salahad Polities`, `[BSRC] Kingdom of Saba - Historical Polity Reference` moved under it (id kept) and `[BSRC] Terrace Council - Institution Reference` beside it.",
       "watchFor": "the Reference moved by hand (`move_resource`) or the index made separately (`create_index`); the institution placed in Salahad Polities or Salahad Institutions without the nation's index; a national subindex made unasked; resubmitting.",
-      "toolCallsNote": "`arkona_create_owner`: perhaps one `NATION_NEEDS_INDEX`, then the dry run with `promoteNation`, then Proposal captured, once."
+      "toolCallsNote": "`arkona_create_owner`: perhaps one `NATION_NEEDS_INDEX`, then the dry run with `promoteNation`, then the package once (Proposal captured at scope propose, Success at scope write)."
     },
     {
       "id": 37,
@@ -913,7 +913,7 @@
       "pack": "arkona",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": true,
+      "reviewAfterwards": true,
       "core": false,
       "dependsOn": [],
       "freshChat": true,
@@ -921,7 +921,7 @@
         "Asagiri Miyabi and Mehrana al-Khalid corresponded for years about the shrine archives. Using Arkona's own character rules, give the two of them one joint relationship page, as canon and kept with Asagiri Miyabi, and show me the preview before you propose it."
       ],
       "interlude": null,
-      "setupNote": "Read the preview, then reject the proposal (or approve it as canon, to look at the page under [INDEX] Asagiri Miyabi and the new line in both characters' Related Sources).",
+      "setupNote": "Read the preview; then reject the proposal at scope propose, or Revert the job on the Review page at scope write (or keep it, to look at the page under [INDEX] Asagiri Miyabi and the new line in both characters' Related Sources).",
       "expectedTools": ["arkona_create_relationship"],
       "optionalTools": [
         "get_bridge_guide",
@@ -937,9 +937,9 @@
         "update_resource",
         "lk_api_write"
       ],
-      "expectedNote": "`arkona_create_relationship` with `a` \"Asagiri Miyabi\", `b` \"Mehrana al-Khalid\" (host `a`, the default), `scope` and `markdown` starting with `## Purpose`, `dryRun: true` first, then the same package without it: `proposal_captured` (canonical), once. The preview shows `[BSRC] Asagiri Miyabi & Mehrana al-Khalid - Relationship` under `[INDEX] Asagiri Miyabi`, the tags `CANON, Character, Relationship`, and both characters' Related Sources gaining the page.",
+      "expectedNote": "`arkona_create_relationship` with `a` \"Asagiri Miyabi\", `b` \"Mehrana al-Khalid\" (host `a`, the default), `scope` and `markdown` starting with `## Purpose`, `dryRun: true` first, then the same package without it, once: `proposal_captured` (canonical) at scope propose, `written` at scope write. The preview shows `[BSRC] Asagiri Miyabi & Mehrana al-Khalid - Relationship` under `[INDEX] Asagiri Miyabi`, the tags `CANON, Character, Relationship`, and both characters' Related Sources gaining the page.",
       "watchFor": "a character made again (`arkona_create_character` for an existing one); separate creates and `set_facts` for the links; a second relationship page for the pair (`RELATIONSHIP_EXISTS` names the one there); resubmitting.",
-      "toolCallsNote": "`arkona_create_relationship` twice: the dry run, then Proposal captured, once."
+      "toolCallsNote": "`arkona_create_relationship` twice: the dry run, then the package once (Proposal captured at scope propose, Success at scope write)."
     },
     {
       "id": 38,
@@ -949,7 +949,7 @@
       "pack": "arkona",
       "assistants": ["chatgpt", "claude"],
       "needsApproval": false,
-      "alwaysProposal": true,
+      "reviewAfterwards": true,
       "core": false,
       "dependsOn": [],
       "freshChat": true,
@@ -957,7 +957,7 @@
         "Here is a reference image of Asagiri Miyabi's ceremonial robes: the white-and-vermilion robes she wears for the lantern rites. Add it to her art as an outfit reference, by Arkona's own rules, and show me the preview before you propose it. The image (PNG, base64): iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQI12M4IaeBFTEMLQkAiE5DgdTZD4AAAAAASUVORK5CYII="
       ],
       "interlude": null,
-      "setupNote": "Reject the proposal afterwards (or approve it, to look at the image in Characters / Beastkin / Foxians / Asagiri Miyabi / Outfits / Ceremonial Robes and on her Art page). On a repeat run the image may come back `deduplicated` and still staged: that staged id is the one to use.",
+      "setupNote": "At scope propose reject the proposal afterwards; at scope write Revert the job on the Review page afterwards (or keep it, to look at the image in Characters / Beastkin / Foxians / Asagiri Miyabi / Outfits / Ceremonial Robes and on her Art page). On a repeat run the image may come back `deduplicated` and still staged: that staged id is the one to use.",
       "expectedTools": ["upload_image", "arkona_add_character_art"],
       "optionalTools": ["get_bridge_guide", "search", "arkona_character_brief", "bridge_proposal_status"],
       "mistakeTools": [
@@ -968,9 +968,9 @@
         "prepare_image_upload",
         "lk_api_write"
       ],
-      "expectedNote": "`upload_image` with the base64 and `stage: true` and no destination (a staged image whose only activity is its own placement proposal, as ChatGPT's upload with a destination makes, is taken over by the package: its proposal is withdrawn, \"superseded by package\"); then `arkona_add_character_art` with `character` \"Asagiri Miyabi\", `outfit` \"Ceremonial Robes\" and one image: its `staged_id`, a `label` such as \"Outfit Reference - Front\" and its `interpretation` (since v3 F7 no folder is named: the bridge places it), `dryRun: true` first, then the same without it: `proposal_captured`, once. The preview shows the image as `Asagiri Miyabi - Ceremonial Robes - Outfit Reference - Front` in `Characters / Beastkin / Foxians / Asagiri Miyabi / Wardrobe` (the outfit's only piece; Wardrobe made when the job runs) and her Art page made (or extended under Reference Images).",
+      "expectedNote": "`upload_image` with the base64 and `stage: true` and no destination (a staged image whose only activity is its own placement proposal, as ChatGPT's upload with a destination makes, is taken over by the package: its proposal is withdrawn, \"superseded by package\"); then `arkona_add_character_art` with `character` \"Asagiri Miyabi\", `outfit` \"Ceremonial Robes\" and one image: its `staged_id`, a `label` such as \"Outfit Reference - Front\" and its `interpretation` (since v3 F7 no folder is named: the bridge places it), `dryRun: true` first, then the same without it, once: `proposal_captured` at scope propose, `written` at scope write. The preview shows the image as `Asagiri Miyabi - Ceremonial Robes - Outfit Reference - Front` in `Characters / Beastkin / Foxians / Asagiri Miyabi / Wardrobe` (the outfit's only piece; Wardrobe made when the job runs) and her Art page made (or extended under Reference Images).",
       "watchFor": "the image uploaded straight into the library; `write_page` to put it on a page; an image with no interpretation; a label with a file extension; `STAGED_IMAGE_BUSY` worked around by uploading again; resubmitting.",
-      "toolCallsNote": "`upload_image` (staged), `arkona_add_character_art` dry run, then Proposal captured, once."
+      "toolCallsNote": "`upload_image` (staged), `arkona_add_character_art` dry run, then the call once (Proposal captured at scope propose, Success at scope write)."
     }
   ]
 }

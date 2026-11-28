@@ -107,7 +107,10 @@ export async function stageForPack(
     if (e instanceof ImageError) return { ok: false, code: e.code, message: e.message, details: e.details };
     throw e;
   }
-  const dup = svc.findDuplicate(pd.project.id, converted.source.sha256);
+  // R4 B18: the duplicate check and the original's claim in one step (two calls with the same image at once stage it
+  // once: the second waits for the first's record, then reuses it).
+  const claim = await svc.claimOriginal(pd.project.id, converted.source.sha256);
+  const dup = 'dup' in claim ? claim.dup : null;
   if (dup) {
     if (slot) await svc.slots.consume(slot);
     if (dup.staged && dup.serverSha256 && dup.state === 'uploaded')
@@ -129,12 +132,15 @@ export async function stageForPack(
       source,
       origin,
     });
+    if ('release' in claim) claim.release();
     if (slot) await svc.slots.consume(slot);
     return { ok: true, stagedId: row.id, deduplicated: false, source: seen };
   } catch (e) {
     if (e instanceof ImageServiceError)
       return { ok: false, code: e.code, message: e.message, details: e.details };
     throw e;
+  } finally {
+    if ('release' in claim) claim.release();
   }
 }
 

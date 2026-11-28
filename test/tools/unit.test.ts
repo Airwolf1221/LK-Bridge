@@ -40,6 +40,10 @@ describe('tools configuration', () => {
       artCallMaxImages: 120,
       // v3 F10 (ADR 0078): CHRONOLOGY_CHECK_DELAY_MS.
       chronologyCheckDelayMs: 600000,
+      // R4 A6-02: DELETE_COPY_MAX_PAGES, LIFECYCLE_SET_MAX_PAGES, ASSET_URL_RELIST_MS.
+      deleteCopyMaxPages: 1000,
+      lifecycleSetMaxPages: 100,
+      assetUrlRelistMs: 300000,
       automationBudgetMaxWaitSeconds: 600,
       automationRunMaxMinutes: 120,
       automationCapPerCode: 25,
@@ -53,6 +57,7 @@ describe('tools configuration', () => {
     // v2 E1a (ADR 0042): the snapshot store's defaults (10 GiB minimum free space; every full snapshot for 30 days, then 8 weekly; 30 days of change snapshots), spelled out.
     expect(DEFAULT_SNAPSHOT_SETTINGS).toEqual({
       dataDir: null,
+      backupDir: null, // R4 A6-01: BACKUP_DIR (unset: backups/ next to the database)
       minFreeBytes: 10 * 1024 ** 3,
       keepFullDays: 30,
       keepWeekly: 8,

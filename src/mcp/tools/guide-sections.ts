@@ -133,6 +133,8 @@ export const SECTION_ALIASES: Readonly<Record<string, Readonly<Record<string, re
     ],
     'Find and read a page': [
       'Find a page when you know part of its name or a tag',
+      // R4 B1: the label as the trimmed table has it (the earlier one kept: agents copy labels from a guide they read).
+      'Find a page by part of its name, or by a tag',
       'See how a part of the repository is laid out',
       "Look at one page's facts, links, tags",
       "Read a page's text (or one section)",
@@ -166,6 +168,8 @@ export const SECTION_ALIASES: Readonly<Record<string, Readonly<Record<string, re
     ],
     'Arkona owners': [
       'Make any other Arkona owner page (polity, race…)',
+      'Make another Arkona owner page (polity, race…)',
+      'Make another Arkona owner page',
       'Make any other Arkona owner page',
       'arkona_create_owner',
       'Arkona owner',
@@ -206,6 +210,7 @@ export const SECTION_ALIASES: Readonly<Record<string, Readonly<Record<string, re
       'Brief on any Arkona subject (or a character)',
       'Brief on any Arkona subject',
       "Check a character's name before an intake or rename",
+      'Check a name before an intake or a rename',
       'Know a subject first (free, no read)',
       'Check a name: namesakes, naming culture (free)',
       'arkona_brief',
@@ -261,6 +266,7 @@ export const SECTION_ALIASES: Readonly<Record<string, Readonly<Record<string, re
     // v3 F3c (ADR 0054): the appraisal part (read-only reports, fixes are proposals).
     'Arkona appraisal': [
       'Appraise Arkona pages, or see what a change breaks',
+      'Appraise Arkona pages; see what a change breaks',
       'Appraise pages against Source Formatting (free)',
       'See what depends on a page, a rename, a proposal',
       'See what is in progress (Working pages and more)',
@@ -281,6 +287,7 @@ export const SECTION_ALIASES: Readonly<Record<string, Readonly<Record<string, re
     // v3 F3e (ADR 0059): the splits part (the appraisal of the Split Triggers, and the split itself).
     'Arkona splits': [
       'Split an Arkona owner into several owners',
+      'Split an Arkona owner, when the owner asks',
       'See whether an owner page should be split (free)',
       'Split an owner page into owners',
       'arkona_split_appraisal',
@@ -308,6 +315,8 @@ export const SECTION_ALIASES: Readonly<Record<string, Readonly<Record<string, re
     'Dates and the chronology': [
       'Check or convert a date',
       'Add, change, remove a chronology event',
+      'Edit many chronology rows, or restructure a table',
+      "Edit many chronology rows, or a table's shape",
       'calendar',
       'timeline',
     ],

@@ -57,6 +57,11 @@ export type FixKind =
   /** v3 F6b: the index's tags set to the rule's, through the retag engine's own write path (checked, rebased, read back). */
   | 'index_tags'
   /**
+   * R4 B9 (ADR 0069, the owner's answer 1): a page's tags set to the retag engine's correction where an identity token
+   * is outdated, through the retag engine's own write path (the facts, place and classification checked in the job).
+   */
+  | 'identity_token'
+  /**
    * v3 F6c (ADR 0080): a nation subindex's display name set to `<Nation> <Role>` (`updateResource` name; the prefix, id
    * and links kept); stale when the owner's decision or the page's name changed since the finding.
    */
@@ -258,6 +263,13 @@ export const CODES = {
     fix: 'add_tags',
   },
   tags_outside_definition: { category: 'tags', severity: 'warning', title: 'Tags outside the allowed list' },
+  // R4 B9 (ADR 0069, the owner's answer 1): from the retag engine, with the correction as its fix.
+  identity_token_outdated: {
+    category: 'tags',
+    severity: 'warning',
+    title: 'An identity tag the page’s facts no longer give',
+    fix: 'identity_token',
+  },
   duplicate_tags: { category: 'tags', severity: 'info', title: 'The same tag twice' },
   // v3 F3f (ADR 0060): on a project whose approved pack has retag rules, from the retag engine.
   tags_out_of_order: {

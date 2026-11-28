@@ -74,11 +74,13 @@ describe('H4: Reject all conflicted', () => {
     expect(page.json.proposals).toHaveLength(50);
     expect(page.json.total).toBe(60);
     notSteppedUp();
-    // The set changed since the owner's count: refused, nothing decided.
+    // The set changed since the owner's count: refused, nothing decided. (R4 A1-12: the list's digest of the set is
+    // sent back too; a set of the same count but other members is refused as well, r4-a1-12-matching-digest.test.ts.)
     const stale = await stack.post('/api/admin/proposals/bulk-matching', {
       action: 'reject',
       filter: { group: 'conflicted' },
       expect: 59,
+      digest: page.json.digest,
       confirm: true,
     });
     expect(stale.status).toBe(409);
@@ -87,6 +89,7 @@ describe('H4: Reject all conflicted', () => {
       action: 'reject',
       filter: { group: 'conflicted' },
       expect: 60,
+      digest: page.json.digest,
       reason: 'conflicted',
       confirm: true,
     });
@@ -128,10 +131,12 @@ describe('H4: Approve selected', () => {
     expect(both.json.results[0]).toMatchObject({ id: plain, ok: true });
     // Over a filter too: approving everything a filter matches, a delete among them, needs none.
     await propose('Approver', 'delete');
+    const listed = (await stack.get('/api/admin/proposals?group=pending&tool=delete_resource')).json;
     const viaFilter = await stack.post('/api/admin/proposals/bulk-matching', {
       action: 'approve',
       filter: { group: 'pending', tool: 'delete_resource' },
-      expect: (await stack.get('/api/admin/proposals?group=pending&tool=delete_resource')).json.total,
+      expect: listed.total,
+      digest: listed.digest,
       confirm: true,
     });
     expect(viaFilter.status, JSON.stringify(viaFilter.json)).toBe(200);

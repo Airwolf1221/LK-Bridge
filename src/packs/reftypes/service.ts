@@ -31,7 +31,7 @@ import type { TreeQueries } from '../../tree/index.js';
 import { categoryFromTags, vocabularyOf } from '../retag/engine.js';
 import type { Packs } from '../service.js';
 import type { Pack, PackRules, ReferenceTypeRules } from '../types.js';
-import { ReferenceTypeStore, type ReferenceTypeDecision } from './store.js';
+import { ReferenceTypeStore, statedBySection, type ReferenceTypeDecision } from './store.js';
 import { suggest, type Suggestion } from './suggest.js';
 import { sectionLines, spliceSection, typeKey, type VocabularyLists } from './vocabulary.js';
 
@@ -1118,7 +1118,10 @@ export class ReferenceTypeService {
     };
   }
 
-  /** Undoes a decision that has not been applied (no fix written with it) nor published. */
+  /**
+   * Undoes a decision that has not been applied (no fix written with it) nor published (a new canonical value or a
+   * specialist type the published section states: a plain mapping is never published, R4 A1-05).
+   */
   undo(actor: string, projectId: string, id: string): ReferenceTypeDecision {
     if (actor !== 'owner') throw new ReferenceTypeError('NOT_OWNER', 'Only the owner undoes a decision.');
     const d = this.store.decision(projectId, id);
@@ -1192,9 +1195,10 @@ export class ReferenceTypeService {
     const lines = sectionLines(eff.lists, rt.section);
     const confirmation = `This writes the section “${rt.section}” ${splice.replaced ? 'in place of the one there now' : `under “${rt.under}”`} in ${src.name} (${lines.length - 1} paragraphs). The governance page changes, so the Packs page will ask you to approve the ${pack.name} pack again; until you do, the pack's tools wait, as for any governance change. Once approved, the section is the vocabulary's authority.`;
     const page = { id: src.resourceId, documentId: src.documentId, name: src.name };
-    const carried = decisions
-      .filter((x) => !eff.conflicts.has(x.id) && x.action !== 'reject')
-      .map((x) => x.id);
+    // R4 A1-05 (ADR 0076 D4): the decisions the section states (a new canonical value, a specialist type), marked
+    // published once the job has succeeded. A plain mapping onto an existing type is not in the section, so it is not
+    // carried: it stays undoable until a fix applies it.
+    const carried = decisions.filter((x) => !eff.conflicts.has(x.id) && statedBySection(x)).map((x) => x.id);
     if (o.dryRun === true)
       return {
         dryRun: true,

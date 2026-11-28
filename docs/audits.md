@@ -13,6 +13,25 @@ and once confirmed it runs at once as ONE job, every guard judging it (no propos
 is that job. The automation still makes ONE proposal per finding for a code at Propose, and an agent's handed-over fix
 follows its connection's scope.
 
+## The audit and the event loop (R4 B12)
+
+A run never holds the bridge's event loop for long: it gives the loop a turn between its phases and, inside its long
+checks (rules, taxonomy, reference types, governance, the consistency check and its facts index, the findings' rows),
+every 20 ms, so a request made during an audit waits a slice at most (ADR 0076 amendment 2). The findings' commit stays
+one transaction (all or nothing); at Arkona's scale it is the longest stretch left, about 0.15 s.
+
+## Sibling order: what "in its place" means (`out_of_order`; R4 B27)
+
+A page's place is where LegendKeeper shows it: its siblings by **rank**, compared code unit by code unit (digits, then
+capitals, then lower case: `PT2` before `PTW`, `PTW` before `PTa`), equal ranks by id, a page without a rank last. The
+audit judges that order (from the snapshot), and the ordering fix reads the same order live: a listing of a parent's
+children comes in **id** order, so the fix sorts it by rank before it works out where the page is and where it goes.
+Before R4 B27 it did not: under "[NAV] Mehranan Empire Institutions", "[BSRC] Governance Cultivation - Education" (rank
+PT2) shows before "General Imperial Cultivation - Education" (rank PTW), and the audit said so, but **Apply fix…**
+answered "The page is already in its [NAV]-first place" because the listing has gicult31 before govcul31, and a move
+it did make could be read back as "written but not as planned" (the neighbours it expected were the listing's). One comparator
+does this everywhere (`src/tree/rank.ts`; ADR 0044 amendment 1), and ranks are never compared by locale.
+
 ## Reference Types (`unknown_reference_type`, category Facts)
 
 A Reference Type is **known** when it is a registry value (a character type's Core and Compact values, such as
@@ -102,7 +121,10 @@ sidebar has (its template's rows), each reported with both values. Never Tempora
 (not copies). The motivating case: Iuno - Character Art, made by the bridge before F7d with every copy empty. "Apply
 fix" is ONE governed `set_facts` per page copying the identity page's values, both pages read live first (`FIX_STALE`
 when either changed since the audit). In the automation the code defaults to **Propose**; the owner may switch it to
-Apply, which submits the same job with every guard judging it (ADR 0077).
+Apply, which submits the same job with every guard judging it (ADR 0077). A page that differs on purpose (a second
+incarnation that carries its own name, say) gets **Keeps its own identity…** on the Audits page, beside "Apply fix":
+with a reason, it silences the finding until either page's identity rows change (R4 B8; migration `5100`, the ruling
+keeps a hash of both pages' rows; audited `audits.keep_identity`).
 
 ## A Character Core still called compact (`core_compact_wording`, category Taxonomy; v3 F7.1)
 
@@ -252,6 +274,17 @@ current Authoritative page (Main CANON, or AU) the engine's verdict becomes:
 - `tags_out_of_order` (Tags, warning; new): the same tags in another order than the grammar's (the status tag first).
 - `tags_held` (Tags, info; new): the engine holds the page (an uncertain category, a specialist, an identity value, a
   status tag), with each reason. The owner classifies on the Tagging page.
+- `identity_token_outdated` (Tags, warning; R4 B9, ADR 0069's queued answer 1): a Character Core's (or Compact
+  Reference's) race or culture tag the page's facts no longer give: the previous value's own token, after a rename of
+  the race or culture or a changed Race / Species or Naming Culture. The engine removes it, the token the facts now give
+  in its place (a deterministic correction, no longer an owner exception), and the finding's **Apply fix** sets the
+  tags to that correction through the retag engine's own write path (the page read live first, `FIX_STALE` when its
+  tags changed; in the job its facts, place and classification checked again, the write judged inside the lock, the
+  array read back). Its tags are not repeated in `tags_outside_definition` or `missing_required_tags`. A held page (or
+  one with an exception) is reported without a fix. In the automation the code is eligible (Off, Propose or Apply) and
+  **Off** by default; `retag_correction` leaves such pages to it, so nothing removes an identity token until the owner
+  has switched it on. A race or culture token on a page that is no identity page stays an owner exception, and an
+  Approved Supplementary Tag or a "Keep this tag here" ruling still keeps it.
 
 Each finding's evidence names the disposition, the current and proposed arrays and the policy (version and digest).
 Working and Archived pages stay the lifecycle check's (`lifecycle_tag_not_leading`); excluded pages (indexes, the Legacy
@@ -349,8 +382,8 @@ Map not first is this category's own finding. Stable codes:
 | `narrative_placeholder` (a field still holding template placeholder text: pack data's patterns, or its template's default, R4.1)                                | info          | none                                                   |
 | `narrative_lifecycle_page` (a page in Narratives with a lifecycle prefix, a CANON, Working or Archived tag, or Status Authoritative or Archived)                | warning       | none                                                   |
 
-**Apply fix** is offered only where the fix is mechanical, and is always ONE job the owner confirms (ONE proposal in
-the automation): re-read live and
+**Apply fix** is offered only where the fix is mechanical, and is always ONE job the owner confirms (in the automation,
+ONE proposal at Propose and ONE direct job at Apply, ADR 0081 amendment 2): re-read live and
 compared with what the audit saw (`FIX_STALE` otherwise). A dateline fix replaces the chapter's first block only when its
 text before the separator reads whole as a calendar date, and otherwise puts the dateline before it (an epigraph is
 kept), echoing every other block exactly as read. Never the prose. The tags fix only adds the narrative tags: every tag
@@ -374,12 +407,15 @@ Category `taxonomy`, from the snapshots ([ADR 0076](adr/0076-v3-f6a-reference-ty
 Archive, Design References, Working, Archived and Narratives pages are out of scope.
 
 - `reference_type_noncanonical` (info): the Reference Type is not in the vocabulary in force. With the owner's mapping
-  (the Reference Types page) the fix `reference_type` sets that one field through set_facts' path; without one it is a
-  judgement linked to the value's row; rejected values and approved specialist types give no finding. Automation:
-  proposal-only with Apply allowed, default Off.
+  (the Reference Types page) the fix `reference_type` sets that one field through set_facts' path (stale when the
+  mapping, the value or the page's primary category tag changed since the audit; the page's tags are checked again
+  inside the lock, so a mapping is never written onto another category's page); without one it is a judgement linked to
+  the value's row; rejected values and approved specialist types give no finding. Automation: proposal-only with Apply
+  allowed, default Off.
 - `reference_type_category_mismatch` (info): the value is another primary category's type; no fix.
 - v3 F6b ([ADR 0079](adr/0079-v3-f6b-navigation-and-subject-indexes.md)), only for indexes the owner approved on the
-  Index Classification page: `index_prefix` (warning): the prefix disagrees with the approved role; the fix renames the
+  Index Classification page (each fix is stale once the owner's decision on the page no longer gives the role, or the
+  subject, it acted on): `index_prefix` (warning): the prefix disagrees with the approved role; the fix renames the
   prefix only (`[INDEX] X` ↔ `[NAV] X`; display name, id and links kept). `index_tags` (warning): the tags differ from
   T11 (a `[NAV]` exactly Navigation; an `[INDEX]` exactly its subject's primary category; never CANON), once the Tagging
   Standard's "Navigation and Subject Index Tags" is published and approved; not under Narratives (the narrative tag grammar

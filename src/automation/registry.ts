@@ -244,6 +244,22 @@ export const CATALOGUE: readonly CodeEntry[] = [
     changes: ['tags'],
     automatable: 'mechanical',
   }),
+  // R4 B9 (ADR 0069, the owner's answer 1): an outdated identity token, the audit's finding with the retag engine's
+  // correction as its fix. Off by default (no defaultMode): the owner switches it on; retag_correction leaves these pages
+  // to it, so nothing removes an identity token until the owner has.
+  defineCode({
+    code: 'identity_token_outdated',
+    source: 'audit',
+    name: 'Outdated identity tags',
+    example:
+      'A Character Core whose Naming Culture is now Canthan, still tagged “Menkheti”: “CANON, Character, Human, Menkheti” becomes “CANON, Character, Human, Canthan”.',
+    transformation:
+      'one updateResource setting the page’s tags to the retag engine’s correction under the approved policy, in grammar order: the race or culture token the page’s facts no longer give removed and the token they now give in its place; no hold, no exception, and no status or lifecycle tag added or removed',
+    traits: ['tags'],
+    target: 'resource',
+    changes: ['tags'],
+    automatable: 'mechanical',
+  }),
   defineCode({
     code: 'em_dash_name',
     source: 'appraisal',
@@ -639,7 +655,7 @@ export const CATALOGUE: readonly CodeEntry[] = [
     example:
       '“[NAV] High Humans” tagged “Species, Navigation” is tagged “Navigation”; “[INDEX] Miyubi Sakura” tagged “CANON, Character” is tagged “Character”.',
     transformation:
-      'ONE proposal per index the owner approved: one updateResource setting its tags to T11’s rule (a [NAV] exactly the navigation tag; an [INDEX] exactly its subject’s primary category; never CANON), through the retag engine’s own write path: a fresh read (a renamed or moved page, or tags changed since, is skipped and recorded), the write judged again inside the lock (never rebased onto a newer array), and the retag read-back (the exact array; name, aliases, parentage, sidebar and every document’s body unchanged). Tags never date a page; taking CANON (or AU) off an index is always the owner’s canonical approval, whatever the mode. Only once the Tagging Standard’s “Navigation and Subject Index Tags” section is published and approved. Apply (only when the owner switches it) submits the same job directly, canon included (your Apply setting is the approval; F6d follow-up), on the Review page with Revert; a guard’s refusal still refuses',
+      'ONE proposal per index the owner approved: one updateResource setting its tags to T11’s rule (a [NAV] exactly the navigation tag; an [INDEX] exactly its subject’s primary category; never CANON), through the retag engine’s own write path: a fresh read (a renamed or moved page, or tags changed since, is skipped and recorded), the write judged again inside the lock (never rebased onto a newer array), and the retag read-back (the exact array; name, aliases, parentage, sidebar and every document’s body unchanged). Tags never date a page; at Propose, taking CANON (or AU) off an index is a canonical proposal the owner accepts as canon. Only once the Tagging Standard’s “Navigation and Subject Index Tags” section is published and approved. Apply (only when the owner switches it) submits the same job directly, canon included (your Apply setting is the approval; F6d follow-up), on the Review page with Revert; a guard’s refusal still refuses',
     traits: ['tags', 'canon'],
     target: 'resource',
     changes: ['tags'],

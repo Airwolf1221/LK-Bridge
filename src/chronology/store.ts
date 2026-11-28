@@ -249,7 +249,12 @@ export interface ChronologyTarget {
     /** v3 F2 (ADR 0049): the tail the bridge wrote in the event's name ('' for none; absent when unknown). */
     readonly nameTail?: string;
   } | null;
-  readonly unlink?: { readonly tableDocumentId: string; readonly rowId: string } | null;
+  /** The link the change takes off; R4 A1-27: with `eventId`, only while it still names that event. */
+  readonly unlink?: {
+    readonly tableDocumentId: string;
+    readonly rowId: string;
+    readonly eventId?: string;
+  } | null;
 }
 
 export interface ChronologyRecord {
@@ -605,10 +610,21 @@ export class ChronologyStore {
       );
   }
 
-  unlink(projectId: string, tableDocumentId: string, rowId: string): void {
-    this.db
-      .prepare('DELETE FROM chronology_links WHERE project_id = ? AND table_document_id = ? AND row_id = ?')
-      .run(projectId, tableDocumentId, rowId);
+  /**
+   * Takes a row's link off. R4 A1-27: with `eventId`, only while the link still pairs the row with that event (a link made
+   * since, to another event, stays).
+   */
+  unlink(projectId: string, tableDocumentId: string, rowId: string, eventId?: string): void {
+    if (eventId !== undefined)
+      this.db
+        .prepare(
+          'DELETE FROM chronology_links WHERE project_id = ? AND table_document_id = ? AND row_id = ? AND event_id = ?',
+        )
+        .run(projectId, tableDocumentId, rowId, eventId);
+    else
+      this.db
+        .prepare('DELETE FROM chronology_links WHERE project_id = ? AND table_document_id = ? AND row_id = ?')
+        .run(projectId, tableDocumentId, rowId);
   }
 
   links(projectId: string, tableDocumentId?: string): ChronologyLink[] {
@@ -797,9 +813,23 @@ export class ChronologyStore {
     return r ? checkOf(r) : null;
   }
 
+  /** The newest check, whatever its state (the Chronology page shows it with its state). */
   lastCheck(projectId: string): CheckRun | null {
     const r = this.db
       .prepare('SELECT * FROM chronology_checks WHERE project_id = ? ORDER BY id DESC LIMIT 1')
+      .get(projectId) as CheckRow | undefined;
+    return r ? checkOf(r) : null;
+  }
+
+  /**
+   * R4 A5-05: the newest check that succeeded, which the audit folds in: a check running now, or one that failed, does
+   * not take the chronology's findings away (they would be marked gone, then reopen "as new").
+   */
+  lastSucceededCheck(projectId: string): CheckRun | null {
+    const r = this.db
+      .prepare(
+        "SELECT * FROM chronology_checks WHERE project_id = ? AND state = 'succeeded' ORDER BY id DESC LIMIT 1",
+      )
       .get(projectId) as CheckRow | undefined;
     return r ? checkOf(r) : null;
   }
@@ -813,12 +843,15 @@ export class ChronologyStore {
     return r ? checkOf(r) : null;
   }
 
-  /** A check left running by a restart is closed as failed. */
-  closeStaleChecks(projectId: string): void {
+  /**
+   * A check left running by a restart is closed as failed: the project's (before a new check), or (R4 A5-05) every
+   * project's when the bridge starts, so "Check now" is not refused as already running.
+   */
+  closeStaleChecks(projectId?: string): void {
     this.db
       .prepare(
-        "UPDATE chronology_checks SET state = 'failed', error = 'interrupted (the bridge stopped)', finished_at = ? WHERE project_id = ? AND state = 'running'",
+        `UPDATE chronology_checks SET state = 'failed', error = 'interrupted (the bridge stopped)', finished_at = ? WHERE state = 'running'${projectId === undefined ? '' : ' AND project_id = ?'}`,
       )
-      .run(this.now(), projectId);
+      .run(this.now(), ...(projectId === undefined ? [] : [projectId]));
   }
 }

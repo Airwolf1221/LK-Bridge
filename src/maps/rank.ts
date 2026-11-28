@@ -7,6 +7,7 @@
  * indexing (the algorithm of the `fractional-indexing` package: an integer part whose first letter gives its length,
  * then a fraction with no trailing zero), and the bridge never sorts a map alphabetically.
  */
+import { compareCodeUnits } from '../tree/rank.js';
 
 const DIGITS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const ZERO = DIGITS[0]!;
@@ -158,8 +159,8 @@ export type RankResult =
     }
   | { readonly ok: false; readonly code: 'SIBLING_NOT_FOUND' | 'RANK_UNUSABLE'; readonly message: string };
 
-const byRank = (a: Sibling, b: Sibling): number =>
-  (a.rank ?? '') < (b.rank ?? '') ? -1 : (a.rank ?? '') > (b.rank ?? '') ? 1 : 0;
+// R4 B27: code units, never locale (src/tree/rank.ts).
+const byRank = (a: Sibling, b: Sibling): number => compareCodeUnits(a.rank ?? '', b.rank ?? '');
 
 /**
  * The rank for a feature placed among `siblings` (the other features under the same parent, in any order; the feature

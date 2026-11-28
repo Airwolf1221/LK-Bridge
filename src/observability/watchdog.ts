@@ -16,8 +16,9 @@
  *    `memory.high` of the bridge's own cgroup, else `/sys/fs/cgroup/memory.high`), naming the running tasks; again every
  *    five minutes while it stays above. A report only: nothing is stopped or killed.
  *
- * What is running comes from {@link Activities}: the HTTP server registers each request (src/server.ts), the MCP layer
- * each tool call, and `loggedTask` each background task (src/maintenance/task-log.ts).
+ * What is running comes from {@link Activities}: the HTTP server registers each request until its response, its client
+ * gone or not (src/server.ts), the MCP layer each tool call, `loggedTask` each background task
+ * (src/maintenance/task-log.ts) and the runtime's background runner each run (src/background.ts; R4 A1-16).
  */
 import { readFileSync } from 'node:fs';
 import { monitorEventLoopDelay } from 'node:perf_hooks';

@@ -384,9 +384,20 @@ function setUpAutomation(): Promise<void> {
       'Assign Block IDs Sweep (owner approval, 17 November 2026): enabling it is the activation, and this approval establishes no wider repair whitelist.';
     const supplementary =
       'Under the Exact Tag Grammar’s provision for a deliberately approved exception, the author has approved these existing tags as permitted supplementary tags on any eligible owner (author ruling, 23 November 2026): Cosmology, Chronology and Setting Framework.';
-    const headings = [...new Set(pack.governance.flatMap((g) => g.sections ?? []))].filter(
-      (h) => h !== 'Approved Narrow Automations',
+    // R4 B19: a section the bridge parses is left out while its rule is a draft, as the sandbox's page does
+    // (test/sandbox/governance-blocks.ts): the Reference Type Vocabulary and the index tag rule are "unpublished" then,
+    // never refusing the approval, where a placeholder paragraph under their headings could not be read and the pack's
+    // approval failed (the F5b browser test's setup since F6a). The section the vocabulary is published under stays.
+    const parsed = new Set(
+      [pack.rules.referenceTypes?.section, pack.rules.indexTaxonomy?.section].filter(
+        (h): h is string => typeof h === 'string',
+      ),
     );
+    const headings = [...new Set(pack.governance.flatMap((g) => g.sections ?? []))].filter(
+      (h) => h !== 'Approved Narrow Automations' && !parsed.has(h),
+    );
+    const under = pack.rules.referenceTypes?.under;
+    if (under && !headings.includes(under)) headings.push(under);
     let n = 0;
     const blocks: { id: string; kind: string; level?: number; content: { text: string }[] }[] = [
       { id: `gv${n++}`, kind: 'heading', level: 1, content: [{ text: 'e2e governance' }] },

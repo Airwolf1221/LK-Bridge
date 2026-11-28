@@ -6,9 +6,9 @@
  *   Every page's resource ID, current and proposed arrays, a rationale per slot, the policy version and digest, and its
  *   disposition (compliant, deterministic correction, hold, exception). Stored as a run. A named `reconciliation` keeps
  *   the record across batches. An agent may `suggest` a classification for a hold (kept for the owner; never used).
- * - `arkona_retag_apply`: deterministic corrections of a stored run only, at most the pack's batch size, ONE proposal
- *   (each page an item the owner can leave out), always a proposal by default. Or `reconciliation`: a fresh audit of
- *   what remains, then its next batch.
+ * - `arkona_retag_apply`: deterministic corrections of a stored run only, at most the pack's batch size: ONE job at
+ *   scope `write` (v3 F12, ADR 0081: direct, on the owner's Review page with Revert), ONE proposal at scope `propose`
+ *   (each page an item the owner can leave out). Or `reconciliation`: a fresh audit of what remains, then its next batch.
  */
 import * as z from 'zod';
 import type { RetagVerdict } from '../../packs/retag/engine.js';
@@ -313,13 +313,13 @@ export function retagTools(deps: ToolDeps): McpToolProvider[] {
     }),
     defineTool({
       name: 'arkona_retag_apply',
-      title: 'Apply deterministic tag corrections (Arkona pack, a proposal)',
+      title: 'Apply deterministic tag corrections (Arkona pack)',
       access: 'write',
       description:
         'The Arkona pack: the Tagging Standard’s separately approved, guarded apply. Takes ONLY deterministic corrections from a stored arkona_retag_audit run (`runId` and the page ids, `pages`), at most the pack’s batch size (25): ONE job at scope write (on the owner’s Review page, with Revert), ONE proposal at scope propose, each page an item the owner can leave out. Holds and exceptions can never be applied (RETAG_NOT_DETERMINISTIC). Status and lifecycle tags are never added or removed: an existing status tag may only move to the front. ' +
-        'When the owner approves, the job first compares the policy (pack version and digest, and its governance) with the audit’s: changed, the whole job stops (“policy changed since the audit; audit again”). Then per page: a fresh read (a page whose tags differ in any way from the audit’s current array is conflicted, skipped and recorded, never rebased onto the newer array; facts changed since: held; already the proposed array: already compliant; gone: inaccessible), the write inside the page’s lock, and an independent read-back (the exact array in order; name, aliases, parentage and sidebar unchanged; each page document’s body at the same version, and each board, map and timeline document’s content, read before and after). Last Major Revision is never set (tags are not a major revision). Resume and Revert work as for any package. ' +
-        '`reconciliation: "<name>"` instead: a fresh audit of what remains of that reconciliation, then its next batch proposed. Never resubmit a captured proposal: follow it with bridge_proposal_status. ' +
-        'Cost: none to propose (the run is stored); the job, when approved: 3 reads for the governance, then per page 3 reads (the fresh read, the in-lock read, the read-back), 2 more for each page or board document, 4 for each map and 6 or more for each timeline (its content before and after) and 1 write.',
+        'When its job runs (at once at scope write; at scope propose once the owner approves), it first compares the policy (pack version and digest, and its governance) with the audit’s: changed, the whole job stops (“policy changed since the audit; audit again”). Then per page: a fresh read (a page whose tags differ in any way from the audit’s current array is conflicted, skipped and recorded, never rebased onto the newer array; facts changed since: held; already the proposed array: already compliant; gone: inaccessible), the write inside the page’s lock, and an independent read-back (the exact array in order; name, aliases, parentage and sidebar unchanged; each page document’s body at the same version, and each board, map and timeline document’s content, read before and after). Last Major Revision is never set (tags are not a major revision). Resume and Revert work as for any package. ' +
+        '`reconciliation: "<name>"` instead: a fresh audit of what remains of that reconciliation, then its next batch (a job at scope write, a proposal at scope propose). Never resubmit a captured proposal: follow it with bridge_proposal_status. ' +
+        'Cost: none to plan (the run is stored); the job: 3 reads for the governance, then per page 3 reads (the fresh read, the in-lock read, the read-back), 2 more for each page or board document, 4 for each map and 6 or more for each timeline (its content before and after) and 1 write.',
       inputSchema: z.object({
         runId: z
           .string()

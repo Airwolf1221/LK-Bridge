@@ -478,9 +478,12 @@ describe('arkona_split_owner: phase 1 on a character monolith (the source surviv
 
   it('the costs, measured: the proposal’s capture and the job', () => {
     expect(cost).toEqual(COSTS.zahra);
-    // The preview's estimate: the job's writes exactly; its reads 175 estimated, 209 made (159 before v3 F12's
-    // pre-image reads, which the estimate does not count).
-    expect(proposal.cost).toMatchObject({ planReads: 10, job: { reads: 175, writes: cost.writes } });
+    // The preview's estimate: the job's writes exactly. R4 B14: its reads by the step executor's own rule (the pre-images
+    // included, one read of a property's rows serving its later row writes, the verify step's reads as it makes them):
+    // 124, where the job's own steps read 131 (the first row write on each page it made reads that page's sidebar again,
+    // its rows not yet the plan's) and 28 more reads come with the job (the tree's re-reads of the pages it touched). It
+    // was 175 estimated, 209 made.
+    expect(proposal.cost).toMatchObject({ planReads: 10, job: { reads: 124, writes: cost.writes } });
   });
 
   it('Revert of phase 1: the moved content back in the source; the pages it made to ONE deletion proposal', async () => {
@@ -528,11 +531,12 @@ describe('arkona_split_owner: phase 1 on a character monolith (the source surviv
 /** The costs, measured (pinned: a change is a cost change to state). */
 const COSTS = {
   // CR-2026-11-R3 (R3-66): + the Core upgrade (her rename and Reference Type; the two templates read at the capture).
-  // v3 F12 (ADR 0081): the pre-image Revert needs: every sidebar row write (updatePropertyRow) now reads its property's
-  // rows first, inside the lock, where a row write chained on the previous one's version read nothing (248 → 298 and
-  // 84 → 97 requests; the writes are the same).
-  zahra: { capture: 26, requests: 298, writes: 89 },
-  statutes: { capture: 12, requests: 97, writes: 22 },
+  // v3 F12 (ADR 0081): the pre-image Revert needs: every sidebar row write (updatePropertyRow) read its property's rows
+  // first, inside the lock, where a row write chained on the previous one's version read nothing (248 → 298 and 84 → 97
+  // requests; the writes the same). R4 B14: one read of a property's rows now serves the job's later row writes to it
+  // (and the Last Major Revision write, its decision's read): back to 248 and 84, the pre-images kept.
+  zahra: { capture: 26, requests: 248, writes: 89 },
+  statutes: { capture: 12, requests: 84, writes: 22 },
 };
 
 describe('arkona_split_owner: phase 2 on an owner with two domains (the source retired)', () => {
@@ -615,9 +619,9 @@ describe('arkona_split_owner: phase 2 on an owner with two domains (the source r
 
   it('the costs, measured', () => {
     expect(cost).toEqual(COSTS.statutes);
-    // 58 reads estimated, 75 made (62 before v3 F12's pre-image reads, which the estimate does not count); the writes
-    // exactly.
-    expect(proposal.cost).toMatchObject({ planReads: 6, job: { reads: 58, writes: cost.writes } });
+    // R4 B14: 48 reads estimated by the step executor's own rule (pre-images included), 62 made with the tree's re-reads
+    // of the pages the job touched (58 estimated and 75 made before); the writes exactly.
+    expect(proposal.cost).toMatchObject({ planReads: 6, job: { reads: 48, writes: cost.writes } });
   });
 });
 

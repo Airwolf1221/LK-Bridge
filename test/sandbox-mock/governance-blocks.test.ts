@@ -4,18 +4,29 @@
  * pack could not be approved ("the section lists no category"). The page's blocks are now built by a pure function
  * (test/sandbox/governance-blocks.ts); a published rule is written in its real form, a draft is left out as before, and a
  * parsed section it cannot write fails at once, naming the heading.
+ *
+ * R4 A4-01: the Approved Supplementary Tags paragraph states the version's own list (the owner's, as copied), never the
+ * seed's of 23 November, and reads back exactly as the governance check reads it.
+ * R4 A4-02: the index tag section is written in the form the rule has (the Narratives line, or the older story line),
+ * and read back as the same rule: navigation tag, subject tags and Narratives line.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ARKONA_PACK } from '../../src/packs/arkona.js';
-import { indexTagSectionText, parseIndexTagSection } from '../../src/packs/indextax/rules.js';
+import {
+  indexTagSectionText,
+  NARRATIVE_EXCLUSION_LINE,
+  parseIndexTagSection,
+} from '../../src/packs/indextax/rules.js';
 import { effectiveVocabulary } from '../../src/packs/reftypes/service.js';
 import { parseSection, sameVocabulary } from '../../src/packs/reftypes/vocabulary.js';
-import { sectionBlocksOf } from '../../src/packs/sections.js';
+import { parseSupplementaryTags, sectionBlocksOf } from '../../src/packs/sections.js';
 import {
   buildGovernanceBlocks,
   indexTagSectionMatches,
   pinnedRuleSections,
+  SUPPLEMENTARY_SENTENCE,
+  supplementarySentence,
   type GovernanceBlocksInput,
 } from '../sandbox/governance-blocks.js';
 
@@ -24,13 +35,15 @@ type Obj = Record<string, unknown>;
 const base = ARKONA_PACK.rules;
 const VOCAB = base.referenceTypes!;
 const TAGS = base.indexTaxonomy!;
-const SUPP = 'SUPPLEMENTARY';
+const SUPPLEMENTARY = base.retag!.supplementary!;
 const SWEEP = 'SWEEP';
 
 const input = (
   over: {
     vocab?: 'draft' | 'published';
     tags?: 'draft' | 'published';
+    /** The index tag rule records the Narratives line (`narrativeGrammar`). */
+    narrative?: boolean;
     rules?: Obj;
   } = {},
 ): GovernanceBlocksInput => ({
@@ -39,11 +52,14 @@ const input = (
   rules: {
     ...base,
     referenceTypes: { ...VOCAB, status: over.vocab ?? 'draft' },
-    indexTaxonomy: { ...TAGS, status: over.tags ?? 'draft' },
+    indexTaxonomy: {
+      ...TAGS,
+      status: over.tags ?? 'draft',
+      ...(over.narrative === true ? { narrativeGrammar: true } : {}),
+    },
     ...over.rules,
   },
   vocabulary: effectiveVocabulary({ ...VOCAB, status: 'published' }, []).lists,
-  supplementarySentence: SUPP,
   sweepSentence: SWEEP,
   fallbackSweepSection: base.automation?.section,
 });
@@ -103,23 +119,94 @@ describe('the throwaway governance page’s blocks', () => {
     expect(sectionBlocksOf(r.blocks, TAGS.section)).toBeNull();
   });
 
-  it('the index tags rule published: the section as the pack holds it (N4’s text), which reads back exactly', () => {
-    const r = buildGovernanceBlocks(input({ tags: 'published' }));
+  it('the index tags rule published with the Narratives line: N4’s text, which reads back exactly', () => {
+    const r = buildGovernanceBlocks(input({ tags: 'published', narrative: true }));
     const section = sectionBlocksOf(r.blocks, TAGS.section);
     expect(section).not.toBeNull();
     expect(section!.slice(1).map(text)).toEqual(indexTagSectionText(TAGS));
     const parsed = parseIndexTagSection(section);
     expect(parsed.ok && parsed.navTag).toBe(TAGS.navTag);
-    expect(indexTagSectionMatches(r.blocks, { ...TAGS, status: 'published' })).toEqual({ ok: true });
+    expect(parsed.ok && parsed.narrativeGrammar).toBe(true);
+    const rule = { ...TAGS, status: 'published' as const, narrativeGrammar: true };
+    expect(indexTagSectionMatches(r.blocks, rule)).toEqual({ ok: true });
     expect(r.published[0]).toContain(TAGS.section);
+  });
+
+  // R4 A4-02: a live section in the older form ("Story index: …", no Narratives line) is a rule without
+  // `narrativeGrammar`; N4's text would read as another rule (the line recorded), offered as a new version.
+  it('the index tags rule published in the older form: the story’s line in place of the Narratives line', () => {
+    const r = buildGovernanceBlocks(input({ tags: 'published' }));
+    const lines = sectionBlocksOf(r.blocks, TAGS.section)!.slice(1).map(text);
+    expect(lines).toContain(`Story index: ${TAGS.subjectTags.story}.`);
+    expect(lines).not.toContain(NARRATIVE_EXCLUSION_LINE);
+    expect(lines.filter((l) => l !== `Story index: ${TAGS.subjectTags.story}.`)).toEqual(
+      indexTagSectionText(TAGS).filter((l) => l !== NARRATIVE_EXCLUSION_LINE),
+    );
+    const parsed = parseIndexTagSection(sectionBlocksOf(r.blocks, TAGS.section));
+    expect(parsed).toMatchObject({
+      ok: true,
+      navTag: TAGS.navTag,
+      narrativeGrammar: false,
+      subjectTags: { story: TAGS.subjectTags.story },
+    });
+    expect(indexTagSectionMatches(r.blocks, { ...TAGS, status: 'published' })).toEqual({ ok: true });
+    expect(r.published[0]).toMatch(/the older form/);
+  });
+
+  it('the read-back compares the Narratives line too: either form against the other rule is reported', () => {
+    const older = buildGovernanceBlocks(input({ tags: 'published' }));
+    const withLine = buildGovernanceBlocks(input({ tags: 'published', narrative: true }));
+    const rule = { ...TAGS, status: 'published' as const };
+    const a = indexTagSectionMatches(older.blocks, { ...rule, narrativeGrammar: true });
+    const b = indexTagSectionMatches(withLine.blocks, rule);
+    expect(a.ok || a.reason).toMatch(/does not state the Narratives line/);
+    expect(b.ok || b.reason).toMatch(/^the section states the Narratives line/);
   });
 
   it('both published at once: both sections read, the other headings keep their sentences', () => {
     const r = buildGovernanceBlocks(input({ vocab: 'published', tags: 'published' }));
     expect(parseSection(sectionBlocksOf(r.blocks, VOCAB.section)).ok).toBe(true);
     expect(parseIndexTagSection(sectionBlocksOf(r.blocks, TAGS.section)).ok).toBe(true);
-    const supp = base.retag?.supplementary?.section;
-    if (supp) expect(JSON.stringify(r.blocks)).toContain(SUPP);
+    expect(parseSupplementaryTags(sectionBlocksOf(r.blocks, SUPPLEMENTARY.section))).toMatchObject({
+      ok: true,
+      tags: SUPPLEMENTARY.tags,
+    });
+    expect(JSON.stringify(r.blocks)).toContain(SWEEP);
+  });
+
+  // R4 A4-01: the owner changed the list (Cosmology off, Prehistory on): the page states the version's list, never the
+  // seed's 23 November sentence (which the governance check would read as a change, refusing the approval).
+  const OWNERS = ['Chronology', 'Setting Framework', 'Prehistory'];
+  const withList = (tags: string[]): GovernanceBlocksInput => ({
+    ...input(),
+    rules: { ...input().rules, retag: { ...base.retag!, supplementary: { ...SUPPLEMENTARY, tags } } },
+  });
+
+  it('the Approved Supplementary Tags: the version’s own list, in the page’s words, read back exactly', () => {
+    const r = buildGovernanceBlocks(withList(OWNERS));
+    const section = sectionBlocksOf(r.blocks, SUPPLEMENTARY.section)!;
+    expect(section.slice(1).map(text)).toEqual([supplementarySentence(OWNERS)]);
+    expect(parseSupplementaryTags(section)).toMatchObject({ ok: true, tags: OWNERS });
+    expect(JSON.stringify(r.blocks)).not.toContain('Cosmology');
+    expect(r.supplementary).toEqual(OWNERS);
+    // The seed's list gives the 23 November sentence word for word.
+    const seed = buildGovernanceBlocks(input());
+    expect(sectionBlocksOf(seed.blocks, SUPPLEMENTARY.section)!.slice(1).map(text)).toEqual([
+      SUPPLEMENTARY_SENTENCE,
+    ]);
+    expect(SUPPLEMENTARY_SENTENCE).toContain(
+      '(author ruling, 23 November 2026): Cosmology, Chronology and Setting Framework.',
+    );
+  });
+
+  it('a list the sentence cannot state exactly is an error naming the heading, never a page that reads otherwise', () => {
+    // A comma inside a tag would read back as two tags; an empty list does not read at all.
+    expect(() => buildGovernanceBlocks(withList(['Myth, Legend', 'Chronology']))).toThrow(
+      /“Approved Supplementary Tags”.*reads back as Myth, Legend and Chronology/s,
+    );
+    expect(() => buildGovernanceBlocks(withList([]))).toThrow(
+      /“Approved Supplementary Tags”.*\(no tag\) does not read back/s,
+    );
   });
 
   it('a read-back that differs from the pack is reported (N4)', () => {

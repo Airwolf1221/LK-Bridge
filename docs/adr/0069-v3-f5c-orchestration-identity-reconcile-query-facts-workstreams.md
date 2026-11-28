@@ -243,3 +243,19 @@ paging, the age; stale and missing flagged; `live` with its estimate; no read wi
 its expiry; a mixed workstream's report, group by group; free; the dashboard's list), `test/packs/identity-memory.test.ts`
 (repeated reconciles, queries and reports back to their baseline), `test/sandbox-mock/identity-f5c.test.ts`, and the
 browser test in `test/e2e/dashboard.spec.ts` ("v3 F5c": the Workstreams page and a report).
+
+## Amendment 1 (27 November 2026, the R4 review, item B9): stale identity tokens are corrections
+
+- Status: **Proposed**, the owner's R4 list (the owner's answer 1 above, queued then). Built and tested against the mock
+  only.
+- The retag engine (`src/packs/retag/engine.ts`) removes an **outdated identity token**: on an identity page (a Character
+  Core or Compact Character Reference) whose race or culture slot gave a token, a tag of that slot's token map (the race
+  map with the exceptional kinds, or the culture map) that is not the token the facts give. The removal is marked
+  (`outdatedIdentity`: the slot and the token the facts now give), so the verdict is a deterministic correction, never
+  an owner exception. A held slot's tokens are removed as before; a race or culture token on any other page stays the
+  owner's exception; an Approved Supplementary Tag or a "Keep this tag here" ruling still keeps it.
+- The audit reports it as `identity_token_outdated` (category Tags), with the correction as its fix (`identity_token`:
+  the retag engine's write path, as `arkona_retag_apply` writes a page). Its automation code is eligible and Off by
+  default; `retag_correction` skips such pages, so the owner switches the removal of identity tokens on by itself.
+- Tests: `test/packs/r4-b9-identity-token.test.ts` (the engine's cases, the finding, its fix end to end, the code Off),
+  and `test/automation/mechanical.test.ts` (its Apply changes only the page's tags).

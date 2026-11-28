@@ -123,7 +123,11 @@ export async function planChronology(
     const built = buildJob({
       tool: 'job_revert',
       config,
-      target: { writes: [], unlink: { tableDocumentId: l.tableDocumentId, rowId: l.rowId } },
+      // R4 A1-27: inside the job too, only while the row's link still names that event.
+      target: {
+        writes: [],
+        unlink: { tableDocumentId: l.tableDocumentId, rowId: l.rowId, eventId: l.eventId },
+      },
       writes: [],
       ctx: {
         rowBlocks: {},
@@ -384,7 +388,7 @@ export async function planChronology(
     ...(unlinks &&
     link &&
     !(relink && relink.tableDocumentId === link.tableDocumentId && relink.rowId === link.rowId)
-      ? { unlink: { tableDocumentId: link.tableDocumentId, rowId: link.rowId } }
+      ? { unlink: { tableDocumentId: link.tableDocumentId, rowId: link.rowId, eventId: link.eventId } }
       : {}),
     ...(relink ? { link: relink } : {}),
   };

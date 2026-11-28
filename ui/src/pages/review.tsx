@@ -8,6 +8,10 @@
  * v3 F12 (ADR 0081, D2): every direct write is here, canon and lifecycle changes and deletes included. The items are
  * grouped by workstream, then by connection (Claude or ChatGPT), each group with its own "Mark reviewed"; Revert shows
  * only on an item something of which can be put back; a page the job made lists each sidebar row on its own line.
+ *
+ * R4 A1-21: what a revert brings back after its job (a page made again from its copy, a document restored, an asset
+ * uploaded again) is on the card: running, then the ids that changed; "reverted, incomplete" with what is not back, and
+ * "Bring back the rest" to run those follow-ups again.
  */
 import { useState } from 'react';
 import { api, qs } from '../api';
@@ -32,6 +36,7 @@ import type {
   ResumeView,
   ReviewChange,
   ReviewDetail,
+  ReviewFollowUps,
   ReviewItem,
   ReviewResponse,
   RevertPreview,
@@ -266,6 +271,14 @@ function ChangeBody({ c }: { c: ReviewChange }) {
           ))}
         </dl>
       )}
+      {/* R4 B21: the page the job made, in one line with everything the job wrote to it. */}
+      {c.covers && c.covers.writes > 0 && (
+        <p className="muted small-text" data-covers>
+          With the job’s {c.covers.writes} {c.covers.writes === 1 ? 'write' : 'writes'} to it (
+          {c.covers.what.join(', ')}
+          ): they go with the page, which Revert deletes again while nobody has touched it.
+        </p>
+      )}
       {c.coveredBy && <p className="muted small-text">{c.coveredBy}.</p>}
       {c.notRevertible && (
         <p className="note small-text">
@@ -312,6 +325,72 @@ function ItemDetail({ jobId }: { jobId: string }) {
   );
 }
 
+/**
+ * R4 A1-21: what a revert's follow-ups came to (a page made again from its copy, a document restored, an asset uploaded
+ * again): still running, or not all back (what, and why, with "Bring back the rest", which runs them again), and the ids
+ * that changed (a page made again from its copy), with the pages that linked to the old ones, to relink by hand.
+ */
+function FollowUpsNote({
+  jobId,
+  followUps,
+  onDone,
+}: {
+  jobId: string;
+  followUps: ReviewFollowUps;
+  onDone: () => void;
+}) {
+  const { run, busy } = useAction();
+  const { selected, withProject } = useProject();
+  const again = () =>
+    void run(
+      () =>
+        api.post(withProject(`/jobs/${encodeURIComponent(jobId)}/revert/follow-ups`, selected), {
+          confirm: true,
+        }),
+      'Bringing back the rest.',
+    ).then(onDone);
+  return (
+    <div className="review-follow-ups small-text" data-state={followUps.state}>
+      {followUps.state === 'running' && (
+        <p className="muted">Bringing back what LegendKeeper could not undo itself (from the copies kept)…</p>
+      )}
+      {followUps.state === 'incomplete' && (
+        <>
+          <p className="note">
+            Not back yet: <strong>{followUps.notBack.join(', ')}</strong>.
+          </p>
+          {followUps.problems.length > 0 && (
+            <ul>
+              {followUps.problems.slice(0, 5).map((p, i) => (
+                <li key={i}>{p}</li>
+              ))}
+            </ul>
+          )}
+          <Button className="small" busy={busy} onClick={again}>
+            Bring back the rest
+          </Button>
+        </>
+      )}
+      {followUps.idsChanged.length > 0 && (
+        <p>
+          Made again with a new id:{' '}
+          {followUps.idsChanged.map((x) => `${x.name ?? x.oldId} (${x.oldId} → ${x.newId})`).join(', ')}.
+        </p>
+      )}
+      {followUps.linkedFrom.length > 0 && (
+        <ul>
+          {followUps.linkedFrom.map((l) => (
+            <li key={l.oldId}>
+              Linked to the old {l.oldId} (relink to {l.newId}):{' '}
+              {l.pages.map((p) => p.name ?? p.id).join(', ')}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function ItemRow({ item, onChanged }: { item: ReviewItem; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
   const { run, busy } = useAction();
@@ -353,6 +432,13 @@ function ItemRow({ item, onChanged }: { item: ReviewItem; onChanged: () => void 
               revert {item.revert.state}
             </Badge>
           )}
+          {/* R4 A1-21: a revert whose follow-ups have not brought everything back (yet). */}
+          {item.revert?.state === 'succeeded' && item.revert.followUps?.state === 'incomplete' && (
+            <Badge tone="bad">reverted, incomplete</Badge>
+          )}
+          {item.revert?.state === 'succeeded' && item.revert.followUps?.state === 'running' && (
+            <Badge tone="warn">reverted, bringing back</Badge>
+          )}
         </div>
       </div>
       <div className="row">
@@ -378,6 +464,13 @@ function ItemRow({ item, onChanged }: { item: ReviewItem; onChanged: () => void 
             <RevertButton jobId={item.jobId} project={selected} onDone={onChanged} />
           )}
       </div>
+      {item.revert?.state === 'succeeded' &&
+        item.revert.followUps &&
+        (item.revert.followUps.state !== 'done' ||
+          item.revert.followUps.idsChanged.length > 0 ||
+          item.revert.followUps.linkedFrom.length > 0) && (
+          <FollowUpsNote jobId={item.jobId} followUps={item.revert.followUps} onDone={onChanged} />
+        )}
       {open && <ItemDetail jobId={item.jobId} />}
     </li>
   );

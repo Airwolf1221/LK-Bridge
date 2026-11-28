@@ -42,6 +42,8 @@ const ROUTES: Record<string, Route> = {
     params: { id: 'job_r4x' },
     body: { confirm: true },
   },
+  // R4 A1-21: a revert's follow-ups run again (the Review card's "Bring back the rest"); never a credential change.
+  'POST /api/admin/jobs/:id/revert/follow-ups': { kind: 'no' },
   // ---- budgets and writers
   'PUT /api/admin/budgets/reserve-floors': { kind: 'was-asked', body: { reset: true, confirm: true } },
   // v3 F9 amendment 1 (ADR 0074): the daily tier's floors, a setting.
@@ -270,10 +272,6 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/automation/pause': { kind: 'no' }, // a brake
   'POST /api/admin/automation/resume': { kind: 'was-asked', body: { confirm: true } },
   'POST /api/admin/automation/run': { kind: 'was-asked', body: { confirm: true } },
-  'POST /api/admin/tagging/approve-batches': {
-    kind: 'was-asked',
-    body: { proposalIds: ['prop_r4x'], confirm: true },
-  },
   'POST /api/admin/tagging/reconciliations': { kind: 'no' }, // an audit (free) only
   'POST /api/admin/tagging/reconciliations/:id/resume': {
     kind: 'was-asked',
@@ -319,6 +317,8 @@ const ROUTES: Record<string, Route> = {
     kind: 'was-asked',
     body: { reason: 'here', confirm: true },
   },
+  // R4 B8: "Keeps its own identity" (never asked: after ADR 0081).
+  'POST /api/admin/audits/findings/:id/keep-identity': { kind: 'no' },
   // v3 F6d (ADR 0082): "Keep this name" and its undo (never asked: after ADR 0081).
   'POST /api/admin/templated-names/keep': { kind: 'no' },
   'POST /api/admin/templated-names/undo': { kind: 'no' },

@@ -22,13 +22,13 @@
  */
 import type { McpToolContext, McpToolResult } from '../mcp/server.js';
 import { errorResult, type ProjectDeps } from '../mcp/tools/shape.js';
-import { liveRead } from '../mcp/tools/repo.js';
+import { errorWith, liveRead } from '../mcp/tools/repo.js';
 import type { FromMarkdownContext, LkBlock } from '../markdown/index.js';
 import { pageConverterContext } from '../pages/index.js';
 import { factKey, sidebarFrom, valueText, type SidebarProperty } from '../facts/index.js';
 import type { LinkTarget } from '../facts/plan.js';
 import { decidePlacement, type Placement } from '../art/placement.js';
-import { outfitKey } from '../art/names.js';
+import { nearReason, outfitKey } from '../art/names.js';
 import { DEFAULT_ART_CALL_MAX_GROUPS, DEFAULT_ART_CALL_MAX_IMAGES } from '../config/tools.js';
 import type { LmrMode } from '../jobs/lmr-hook.js';
 import { resolveArchiveImages, stageForPack, type ChatGptFile } from './intake.js';
@@ -284,7 +284,7 @@ async function sourceSingle(
     notes:
       pending > 0
         ? [
-            `${pending} archive entr${pending === 1 ? 'y is' : 'ies are'} not staged yet: planned from ${pending === 1 ? 'its' : 'their'} header; the approved job waits for ${pending === 1 ? 'it' : 'them'} (waiting_staging) and runs once staged. Never upload ${pending === 1 ? 'it' : 'them'} again; follow bridge_archive_status.`,
+            `${pending} archive entr${pending === 1 ? 'y is' : 'ies are'} not staged yet: planned from ${pending === 1 ? 'its' : 'their'} header; the job waits for ${pending === 1 ? 'it' : 'them'} (waiting_staging) and runs once staged. Never upload ${pending === 1 ? 'it' : 'them'} again; follow bridge_archive_status.`,
           ]
         : [],
   };
@@ -435,7 +435,15 @@ export async function runArtGroups(
   const notes: string[] = [];
   const merged = new Map<
     string,
-    { label: string; from: number[]; images: PackageImage[]; given: string | null; newOutfit: boolean }
+    {
+      label: string;
+      from: number[];
+      images: PackageImage[];
+      given: string | null;
+      newOutfit: boolean;
+      /** R4 (A1-18): an outfit that neither the record nor the folders know: new with this call, by this name. */
+      fresh?: string;
+    }
   >();
   if (single) {
     // The single-target form: its one group, its placement's refusal answered as its own error (as before F7d).
@@ -485,6 +493,7 @@ export async function runArtGroups(
       images: [],
       given: g.outfit,
       newOutfit: false,
+      ...(p.outfit.source === 'new' ? { fresh: p.outfit.name } : {}),
     };
     m.from.push(gi);
     m.images.push(...imgs);
@@ -496,6 +505,27 @@ export async function runArtGroups(
       notes.push(
         `groups ${m.from.map((i) => `[${i}]`).join(', ')} all name ${key === 'design' ? 'the design pieces' : `“${m.label.replace(/^Outfit /, '')}”`}: merged into one group (${m.images.length} images).`,
       );
+  // R4 (A1-18; ADR 0070 D3, ADR 0077 A2): the call's NEW outfits compared with each other by the near-match rule (an
+  // outfit the record or the folders know is matched by `decidePlacement`): a near pair is one of the call's problems,
+  // unless either group says newOutfit.
+  const fresh = [...merged.values()].filter((m) => m.fresh !== undefined);
+  const groupsOf = (m: (typeof fresh)[number]) =>
+    `${m.from.map((i) => `groups[${i}]`).join(', ')} (outfit “${m.fresh!}”)`;
+  for (let i = 0; i < fresh.length; i++)
+    for (let j = i + 1; j < fresh.length; j++) {
+      const a = fresh[i]!;
+      const b = fresh[j]!;
+      if (a.newOutfit || b.newOutfit) continue;
+      const why = nearReason(a.fresh!, b.fresh!);
+      if (why)
+        problems.push(
+          problem(
+            'OUTFIT_NEAR_MATCH',
+            `${groupsOf(a)} and ${groupsOf(b)}: the new outfit “${b.fresh!}” is close to the new outfit “${a.fresh!}” (${why}) but is not the same. Give both groups one name if they are one outfit, or newOutfit: true on the group that really is another outfit.`,
+            { candidates: [{ name: a.fresh!, via: a.fresh!, why }] },
+          ),
+        );
+    }
   // Placement per merged group, counting the outfit's recorded pieces plus everything this call brings (G2).
   const planned: PlannedGroup[] = [];
   const design = merged.get('design');
@@ -521,6 +551,17 @@ export async function runArtGroups(
   const idRead = await liveRead(pd, mctx, o.tool, 'getResource', {
     path: { resourceId: ch.hit.identity.id },
   });
+  // The uploads this call staged, for an answer that stops here (calling again, the agent gives their staged_id).
+  const stagedHere =
+    stagedNow.length > 0
+      ? {
+          stagedNow,
+          stagedNote:
+            'These uploads were staged on the bridge’s server; calling again, give their staged_id.',
+        }
+      : {};
+  // R4 (A5-02): the rate budget's answer is the call's answer, as it is (its retry time included).
+  if (!idRead.ok && idRead.budget) return errorWith(pd, idRead.result, stagedHere);
   if (!idRead.ok)
     problems.push(
       problem(
@@ -545,13 +586,7 @@ export async function runArtGroups(
             ? `${problems[0]!.message} Nothing was planned or proposed.`
             : `${problems.length} problems in this call; nothing was planned or proposed. Fix them all and call again: ${problems.map((p, i) => `(${i + 1}) ${p.code}: ${p.message}`).join(' ')}`,
         problems,
-        ...(stagedNow.length > 0
-          ? {
-              stagedNow,
-              stagedNote:
-                'These uploads were staged on the bridge’s server; calling again, give their staged_id.',
-            }
-          : {}),
+        ...stagedHere,
       },
       pd,
     );
@@ -745,7 +780,7 @@ export async function runArtGroups(
           ? {
               stagedNow,
               stagedNote:
-                'These images were staged on the bridge’s server for this package (nothing is in LegendKeeper until the owner approves it). Calling again, give their staged_id.',
+                'These images were staged on the bridge’s server for this package (nothing is in LegendKeeper until its job runs: at once at scope write, once the owner approves it at scope propose). Calling again, give their staged_id.',
             }
           : {}),
         ...(fromArchives.length > 0 ? { fromArchives } : {}),
@@ -772,10 +807,10 @@ export async function runArtGroups(
         : []),
       ...(pendingCount > 0
         ? [
-            `${pendingCount} archive entr${pendingCount === 1 ? 'y is' : 'ies are'} not staged yet: planned from the header; the approved job waits for them (waiting_staging). Never upload them again; follow bridge_archive_status.`,
+            `${pendingCount} archive entr${pendingCount === 1 ? 'y is' : 'ies are'} not staged yet: planned from the header; the job waits for them (waiting_staging). Never upload them again; follow bridge_archive_status.`,
           ]
         : []),
-      'Approve item by item: an outfit or the design pieces left out are not placed (their images stay staged for a later call); an item needs the Art page’s item when the page is new.',
+      'At scope propose the owner approves item by item: an outfit or the design pieces left out are not placed (their images stay staged for a later call); an item needs the Art page’s item when the page is new.',
     ],
     extra: {
       ...(plan.extra ?? {}),
@@ -789,7 +824,7 @@ export async function runArtGroups(
         ? {
             stagedNow,
             stagedNote:
-              'These images were staged on the bridge’s server for this package (nothing is in LegendKeeper until the owner approves it). Calling again, give their staged_id.',
+              'These images were staged on the bridge’s server for this package (nothing is in LegendKeeper until its job runs: at once at scope write, once the owner approves it at scope propose). Calling again, give their staged_id.',
           }
         : {}),
       ...(fromArchives.length > 0 ? { fromArchives } : {}),
@@ -892,7 +927,7 @@ async function extendArtPage(
   if (art.kind === 'barc')
     refuse(
       'TARGET_ARCHIVED',
-      `${art.rawName} is Archived: unarchive it first (unarchive_page, the owner's approval).`,
+      `${art.rawName} is Archived: unarchive it first (unarchive_page, when the owner asks for it).`,
     );
   const status: 'working' | 'authoritative' = art.kind === 'bwrk' ? 'working' : 'authoritative';
   const doc =
@@ -970,6 +1005,8 @@ async function extendArtPage(
   const props = pack.rules.sidebar.property;
   const read = await liveRead(pd, env.mctx, env.tool, 'getResource', { path: { resourceId: art.id } });
   if (!read.ok) refuse('ART_PAGE_UNREADABLE', `${art.rawName}: its sidebar could not be read now.`);
+  // R4 (A5-02): the rate budget's answer is the call's answer, as it is (finishPackage answers `delayed`).
+  const delayed = !read.ok && read.budget ? read.result : undefined;
   const sidebar = read.ok ? sidebarFrom(read.value) : [];
   const kv = factsProperty(sidebar, props);
   const facts: { key: string; value: string }[] = [];
@@ -1102,6 +1139,7 @@ async function extendArtPage(
         : `${art.rawName} exists: one write adds every group, in the order given: the design pieces at the end of its “${type.assets.section}” section, each outfit under its heading (found anywhere on the page when the job runs; else made under the page’s first heading holding “Wardrobe”; else under a new “Wardrobe” section). Nothing else on the page changes.`,
     ],
     extra: { artPage: { extend: art.rawName, id: art.id } },
+    ...(delayed ? { delayed } : {}),
     ...(all.some((i) => i.takeover)
       ? {
           takeovers: all

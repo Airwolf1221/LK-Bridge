@@ -3,7 +3,8 @@
  * v3 F6d (ADR 0082) at Arkona's scale (1,500 sources), against the mock LegendKeeper:
  *
  * - **the 10% rule**: an audit run with templated names (the report built once and stored, and `name_nontemplated`) takes
- *   at most 10% more than the same run without them (the median of seven interleaved runs each, as F6c's);
+ *   at most 10% more than the same run without them (the median of seven interleaved runs each, as F6c's; since R4 B18
+ *   the main thread's CPU time, pair by pair, with more pairs while too close to call: test/f6a1/overhead.ts);
  * - **the report** at 1,500 pages: the Templated Names page driven as the dashboard drives it (load, a status filter, a
  *   category filter, ten reloads), each GET under 500 ms, the event loop never held for 100 ms, memory flat;
  * - **the status mix** of a world shaped like Arkona (its names mostly `<Subject> - <Reference Type>`; some Subjects
@@ -15,6 +16,7 @@ import { PINNED } from '../packs/owners-world.js';
 import { PROJECT, retagWorld, type RetagWorld } from '../packs/retag-world.js';
 import { ownerHttp, type OwnerHttp } from '../automation/helpers.js';
 import { measure, type Sample } from '../f6a1/world.js';
+import { overhead, runCost } from '../f6a1/overhead.js';
 import { STATUSES } from '../../src/packs/names/template.js';
 
 const PAGES = 1500;
@@ -116,11 +118,9 @@ beforeAll(async () => {
 }, 900_000);
 afterAll(async () => w?.close());
 
-const auditMs = async (): Promise<number> => {
-  const t0 = performance.now();
+const audit = async (): Promise<void> => {
   const r = await rt().audits.run(PROJECT, 'manual');
   expect(r.state).toBe('succeeded');
-  return performance.now() - t0;
 };
 
 describe('templated names at Arkona’s scale', () => {
@@ -151,32 +151,30 @@ describe('templated names at Arkona’s scale', () => {
     const audits = rt().audits as unknown as { d: Record<string, unknown> };
     const withNames = audits.d;
     const without = { ...withNames, templatedNames: undefined, templatedNamesSink: undefined };
-    const off: number[] = [];
-    const on: number[] = [];
     // Diagnostics (printed): the check alone, without storing the report.
     audits.d = { ...withNames, templatedNamesSink: undefined };
-    const checkOnly = await auditMs();
+    const checkOnly = await runCost(audit);
     audits.d = withNames;
-    await auditMs(); // warm
-    try {
-      for (let i = 0; i < 7; i++) {
+    await audit(); // warm
+    // R4 B18: the main thread's CPU time, pair by pair over interleaved runs, more pairs while the result is within two
+    // standard errors of the limit (test/f6a1/overhead.ts): what the machine's load does to wall time (0.2% over in the
+    // full suite) does not decide it. The limit is the rule's: 10%.
+    const r = await overhead({
+      label: 'f6d templated names',
+      limit: 1.1,
+      setOff: () => {
         audits.d = without;
-        off.push(await auditMs());
+      },
+      setOn: () => {
         audits.d = withNames;
-        on.push(await auditMs());
-      }
-    } finally {
-      audits.d = withNames;
-    }
-    const mid = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
+      },
+      run: audit,
+    });
     console.log(
-      `audit run: with ${Math.round(mid(on))} ms, without ${Math.round(mid(off))} ms (check only, once: ${Math.round(checkOnly)} ms)`,
+      `audit run (CPU): with ${Math.round(r.on)} ms, without ${Math.round(r.off)} ms, ${r.pairs} pairs (check only, once: ${Math.round(checkOnly.cpuMs)} ms)`,
     );
-    expect(
-      mid(on),
-      `on ${on.map(Math.round).join(', ')} ms; off ${off.map(Math.round).join(', ')} ms`,
-    ).toBeLessThanOrEqual(mid(off) * 1.1);
-  }, 600_000);
+    expect(r.ratio, r.detail).toBeLessThanOrEqual(1.1);
+  }, 900_000);
 
   it('the Templated Names page: each GET under 500 ms, the loop never held for 100 ms, memory flat', async () => {
     const samples: (Sample & { json: any })[] = [];

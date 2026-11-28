@@ -6,17 +6,25 @@
  * - the automation's chronology codes run on the check's findings straight after it (with the edit's workstream);
  * - one run at a time per project (an edit during a run gives exactly one more run after it), and a stop awaits it;
  * - the scheduled check is nightly at 05:00, chained after the night's full snapshot and its audit; a stored next run
- *   from the old weekly default is brought forward at start.
+ *   from the old weekly default is brought forward at start;
+ * - R4 A1-02: a stop reaches the check (its signal) and the automation does not run after it; a check owed when the
+ *   bridge stopped (its debounce dropped) is kept (`runtime_settings`) and made again after the next start.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BackgroundRunner } from '../../src/background.js';
-import { createAfterEdit, chronologyDocumentsTouched } from '../../src/chronology/after-edit.js';
+import {
+  createAfterEdit,
+  chronologyDocumentsTouched,
+  pendingChecksIn,
+} from '../../src/chronology/after-edit.js';
 import { DEFAULT_CHRONOLOGY, type ChronologyConfig } from '../../src/chronology/settings.js';
 import { FakeClock } from '../../src/lk/governor/clock.js';
 import { builtinJobs, nightChainBusy } from '../../src/maintenance/jobs.js';
 import { MaintenanceScheduler } from '../../src/maintenance/scheduler.js';
 import type { MaintenanceContext, MaintenanceJobDef, RunTrigger } from '../../src/maintenance/types.js';
 import { defaultMaintenanceSettings } from '../../src/config/index.js';
+import { runMigrations } from '../../src/db/migrate.js';
+import { openDatabase } from '../../src/db/open.js';
 import type { ChangeTaken } from '../../src/snapshots/service.js';
 import { maintenanceRig, type MaintenanceRig } from '../maintenance/helpers.js';
 
@@ -198,6 +206,138 @@ describe('the check after an edit (C3)', () => {
     await vi.advanceTimersByTimeAsync(10 * MIN);
     expect(r.seen).toEqual(['fourth-age-cleanup']);
     await r.background.stop();
+  });
+});
+
+describe('R4 A1-02: the check after an edit honours a stop, and one owed at a stop is made after the start', () => {
+  /** An owed-checks store in memory (the runtime keeps them in `runtime_settings`: `pendingChecksIn`). */
+  const memoryPending = () => {
+    const rows = new Map<string, { editedAt: number; dueAt: number }>();
+    return {
+      save: (projectId: string, due: { editedAt: number; dueAt: number }) => void rows.set(projectId, due),
+      done: (projectId: string, startedAt: number) => {
+        const r = rows.get(projectId);
+        if (r && r.editedAt < startedAt) rows.delete(projectId);
+      },
+      all: () => [...rows].map(([projectId, r]) => ({ projectId, ...r })),
+    };
+  };
+  function stoppableRig(pending: ReturnType<typeof memoryPending>) {
+    const background = new BackgroundRunner();
+    const calls: string[] = [];
+    const signals: (AbortSignal | undefined)[] = [];
+    const gates: (() => void)[] = [];
+    let hold = false;
+    const hook = createAfterEdit({
+      chronology: {
+        readiness: () => ({ ok: true as const, config }),
+        check: async (_p: string, trigger: string, _priority?: 'P3', o?: { signal?: AbortSignal }) => {
+          calls.push(`check ${trigger}`);
+          signals.push(o?.signal);
+          if (hold) await new Promise<void>((r) => gates.push(r));
+          return { summary: 'ok' };
+        },
+      },
+      automation: {
+        runChronology: () => {
+          calls.push('automation');
+          return Promise.resolve();
+        },
+      },
+      background,
+      delayMs: () => 10 * MIN,
+      pending,
+      now: () => Date.now(),
+    });
+    return {
+      background,
+      calls,
+      signals,
+      hook,
+      hold: () => (hold = true),
+      release: () => gates.splice(0).forEach((g) => g()),
+    };
+  }
+
+  it('a stop while the check runs: the check has the stop’s signal, and the automation does not run after it', async () => {
+    vi.useFakeTimers();
+    const r = stoppableRig(memoryPending());
+    r.hold();
+    r.hook(PROJECT, change(['table004']));
+    await vi.advanceTimersByTimeAsync(10 * MIN);
+    expect(r.calls).toEqual(['check after-edit']); // running, held
+    const stopping = r.background.stop(5_000);
+    r.release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await stopping).toBe(true);
+    expect(r.signals[0]?.aborted).toBe(true);
+    expect(r.calls).toEqual(['check after-edit']);
+  });
+
+  it('a check owed when the bridge stopped is scheduled again at the start, at its due time; done, it is forgotten', async () => {
+    vi.useFakeTimers();
+    const pending = memoryPending();
+    const first = stoppableRig(pending);
+    first.hook(PROJECT, change(['table004']));
+    await vi.advanceTimersByTimeAsync(4 * MIN);
+    await first.background.stop(); // the debounce is dropped: the check never ran
+    expect(first.calls).toEqual([]);
+    expect(pending.all()).toEqual([expect.objectContaining({ projectId: PROJECT })]);
+    // The next start: the owed check is made when it was due (six minutes on), then the automation.
+    const second = stoppableRig(pending);
+    expect(second.hook.resume()).toBe(1);
+    await vi.advanceTimersByTimeAsync(6 * MIN - 1_000);
+    expect(second.calls).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(second.calls).toEqual(['check after-edit', 'automation']);
+    expect(pending.all()).toEqual([]);
+    await second.background.stop();
+    // Nothing is owed any more: a third start schedules nothing.
+    const third = stoppableRig(pending);
+    expect(third.hook.resume()).toBe(0);
+    await third.background.stop();
+  });
+
+  it('a check overdue at the start runs soon after it; an edit during the check keeps the next one owed', async () => {
+    vi.useFakeTimers();
+    const pending = memoryPending();
+    pending.save(PROJECT, { editedAt: Date.now() - 60 * MIN, dueAt: Date.now() - 50 * MIN });
+    const r = stoppableRig(pending);
+    r.hold();
+    expect(r.hook.resume()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(r.calls).toEqual(['check after-edit']); // running, held
+    r.hook(PROJECT, change(['table004'])); // an edit while it runs: one more check is owed
+    await vi.advanceTimersByTimeAsync(10);
+    r.release();
+    await vi.advanceTimersByTimeAsync(0);
+    // The first run is done; the edit made during it keeps a check owed, and the runner makes that one next (held).
+    expect(r.calls).toEqual(['check after-edit', 'automation', 'check after-edit']);
+    expect(pending.all()).toEqual([expect.objectContaining({ projectId: PROJECT })]);
+    r.release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(r.calls).toEqual(['check after-edit', 'automation', 'check after-edit', 'automation']);
+    expect(pending.all()).toEqual([]);
+    await r.background.stop();
+  });
+});
+
+describe('R4 A1-02: the owed checks are kept in runtime_settings', () => {
+  it('saved, listed, and forgotten only when no edit since the run’s start owes another', () => {
+    const db = openDatabase(':memory:');
+    runMigrations(db);
+    const p = pendingChecksIn(db);
+    expect(p.all()).toEqual([]);
+    p.save('proj_a', { editedAt: 100, dueAt: 700 });
+    p.save('proj_b', { editedAt: 200, dueAt: 800 });
+    expect(p.all()).toEqual([
+      { projectId: 'proj_a', editedAt: 100, dueAt: 700 },
+      { projectId: 'proj_b', editedAt: 200, dueAt: 800 },
+    ]);
+    p.done('proj_a', 100); // an edit at the run's start owes another
+    p.done('proj_b', 201);
+    expect(p.all()).toEqual([{ projectId: 'proj_a', editedAt: 100, dueAt: 700 }]);
+    db.close();
   });
 });
 

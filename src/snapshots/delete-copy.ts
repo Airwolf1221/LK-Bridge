@@ -7,27 +7,42 @@
  * LegendKeeper's own restore while it still holds the page, otherwise by recreating them from the copy.
  *
  * Whose deletes: an agent's (its own principal), and Revert's (`job.revert`: a page a job made, deleted again by the
- * owner's Revert). The bridge's own deletes (its maintenance, the rehearsal's throwaway root) keep none.
+ * owner's Revert; R4 A1-29: and a split's Revert, which deletes the pages the split made with the split's own tool on an
+ * owner-confirmed `revert:` origin). The bridge's own deletes (its maintenance, the rehearsal's throwaway root) keep
+ * none.
  *
- * A copy that cannot be taken (a read refused by the budget, a page that cannot be read, a cascade larger than the bridge
- * copies) refuses the delete: nothing is sent, and the job stops with `DELETE_COPY_FAILED` naming why. Never a delete
- * without the copy. The copy is kept for DELETE_COPY_RETENTION_DAYS (the snapshot pruner keeps it), then goes.
+ * A copy that cannot be taken (a page that cannot be read, a cascade larger than the bridge copies) refuses the delete:
+ * nothing is sent, and the job stops with `DELETE_COPY_FAILED` naming why. Never a delete without the copy. R4 A5-01: a
+ * read the budget refuses (or a restart's wait) is no reason to refuse: it is thrown as the budget wait it is, and the
+ * step waits for the budget as any step does (the job `waiting_budget`), then runs again; the copy's snapshot reads take
+ * no sleep of their own (`wait: false`) and end with the step's signal. The copy is kept for DELETE_COPY_RETENTION_DAYS
+ * (the snapshot pruner keeps it), then goes.
  *
  * Cost: per page, one `getResource` (to list it), its sidebar (one `listProperties`), and one read per document (its
  * blocks, features, lanes and events, or board); a cascade adds one `listResources` per page with children. A document's
  * delete reads only the page and that document. All at P1, in the job's name.
  */
 import type { Db } from '../db/open.js';
-import { JobsError, SYSTEM_PRINCIPAL, type DeleteCopier, type OpParams } from '../jobs/index.js';
+import {
+  BudgetExhaustedError,
+  JobsError,
+  SYSTEM_PRINCIPAL,
+  type DeleteCopier,
+  type OpParams,
+} from '../jobs/index.js';
+import { BudgetWaitError } from '../lk/errors.js';
 import { classifyName } from '../tree/index.js';
 import type { PageNode } from './capture.js';
-import type { SnapshotService } from './service.js';
+import { StopError, type SnapshotService } from './service.js';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 
-/** The most pages one cascade's copy holds; a larger cascade is refused (delete it in smaller parts). */
+/**
+ * The most pages one cascade's copy holds by default; a larger cascade is refused (delete it in smaller parts). R4
+ * A6-02: the owner's setting DELETE_COPY_MAX_PAGES (`DeleteCopierDeps.maxPages`) holds the value in force.
+ */
 export const DELETE_COPY_MAX_PAGES = 1000;
 
 /** The tool of Revert's own jobs (src/review/revert-plan.ts `REVERT_TOOL`; a literal here to avoid a cycle). */
@@ -56,6 +71,20 @@ export interface DeleteCopy {
   readonly at: number;
 }
 
+/**
+ * R4 A5-01: what a copy's read throws that is not the copy's failure: a budget wait (a restart's included) or the step
+ * stopped (a cancel, a pause, a restart). Thrown as it is: the step parks, or runs again from its start.
+ */
+function passesThrough(e: unknown, signal: AbortSignal | undefined): Error | null {
+  if (e instanceof BudgetExhaustedError)
+    return e.cause instanceof BudgetWaitError
+      ? e.cause
+      : new BudgetWaitError({ tier: e.tier, retryAtMs: e.retryAtMs, opId: e.opId });
+  if (e instanceof BudgetWaitError || e instanceof StopError) return e;
+  if (signal?.aborted === true) return e instanceof Error ? e : new StopError();
+  return null;
+}
+
 class CopyFailed extends JobsError {
   constructor(message: string) {
     super(
@@ -81,14 +110,18 @@ export interface DeleteCopierDeps {
   readonly db: Db;
   readonly snapshots: () => SnapshotService | undefined;
   readonly now: () => number;
+  /** R4 A6-02: DELETE_COPY_MAX_PAGES, read on each delete (default {@link DELETE_COPY_MAX_PAGES}). */
+  readonly maxPages?: () => number | undefined;
 }
 
 /** Whether a job's deletes keep a copy (an agent's, and Revert's). */
 export function copiesFor(job: {
   readonly principalId: string;
-  readonly origin: { readonly tool?: string };
+  readonly origin: { readonly tool?: string; readonly detail?: string; readonly ownerConfirmed?: boolean };
 }): boolean {
   if (job.origin.tool === REVERT_TOOL) return true;
+  // R4 A1-29: part of the owner's Revert, whatever tool runs it (a split's Revert deletes the pages the split made).
+  if (job.origin.ownerConfirmed === true && job.origin.detail?.startsWith('revert:') === true) return true;
   return job.principalId !== SYSTEM_PRINCIPAL.principalId && job.principalId !== 'automation';
 }
 
@@ -108,6 +141,8 @@ export function createDeleteCopier(d: DeleteCopierDeps): DeleteCopier {
       try {
         return await ctx.read(op, params);
       } catch (e) {
+        const through = passesThrough(e, ctx.signal);
+        if (through) throw through;
         throw new CopyFailed(`${op} could not be read: ${e instanceof Error ? e.message : String(e)}`);
       }
     };
@@ -117,6 +152,7 @@ export function createDeleteCopier(d: DeleteCopierDeps): DeleteCopier {
     if (!isObj(root)) throw new CopyFailed(`the page ${rid} could not be read`);
     const nodes: PageNode[] = [pageNodeOf(root, { id: rid, parentId: null })];
     const cascade = ctx.params.query?.cascade === true || ctx.params.query?.cascade === 'true';
+    const maxPages = d.maxPages?.() ?? DELETE_COPY_MAX_PAGES;
     if (ctx.opId === 'deleteResource' && cascade) {
       // Breadth first, so every parent comes before its children (a recreate makes them in this order).
       let level = [rid];
@@ -134,9 +170,9 @@ export function createDeleteCopier(d: DeleteCopierDeps): DeleteCopier {
               if (!isObj(r) || typeof r.id !== 'string' || r.id === rid) continue;
               nodes.push(pageNodeOf(r, { id: r.id, parentId }));
               next.push(r.id);
-              if (nodes.length > DELETE_COPY_MAX_PAGES)
+              if (nodes.length > maxPages)
                 throw new CopyFailed(
-                  `the cascade holds more than ${DELETE_COPY_MAX_PAGES} pages, more than the bridge copies before one delete; delete it in smaller parts`,
+                  `the cascade holds more than ${maxPages} pages, more than the bridge copies before one delete (DELETE_COPY_MAX_PAGES); delete it in smaller parts`,
                 );
             }
             if (!isObj(body) || body.hasMore !== true || typeof body.nextCursor !== 'string') break;
@@ -151,12 +187,17 @@ export function createDeleteCopier(d: DeleteCopierDeps): DeleteCopier {
       taken = await svc.captureNodes(projectId, nodes, {
         trigger: { kind: 'delete_copy', jobId: ctx.job.id, stepNo: ctx.step.stepNo, op: ctx.opId },
         priority: 'P1',
+        // R4 A5-01: no sleep inside the step (it holds the page's locks): a refusal is the step's budget wait.
+        wait: false,
+        ...(ctx.signal ? { signal: ctx.signal } : {}),
         // A document's delete: that document and the page's settings, not every document of the page.
         ...(ctx.opId === 'deleteDocument' && typeof ctx.params.path?.documentId === 'string'
           ? { pieces: { resource: true, sidebar: false, documents: [ctx.params.path.documentId] } }
           : {}),
       });
     } catch (e) {
+      const through = passesThrough(e, ctx.signal);
+      if (through) throw through;
       throw new CopyFailed(e instanceof Error ? e.message : String(e));
     }
     if (!taken.snapshotId) throw new CopyFailed(taken.summary);

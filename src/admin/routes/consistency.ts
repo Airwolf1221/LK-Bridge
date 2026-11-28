@@ -5,12 +5,12 @@
  *   each restatement's, with page, lifecycle, section, excerpt and precision), the agents' suggestions and the owner's
  *   earlier picks. Reads the bridge's own data only.
  * - `POST /api/admin/audits/findings/:id/consistency-pick` `{ side? (with shown?) | value?, confirm: true }`: the owner
- *   picks one side's value or types one; the bridge builds ONE proposal editing every page that disagrees
- *   (src/consistency/fix.ts). ADR 0081: no fresh code (ADR 0062 had asked one). Audited `consistency.pick`. Agents
+ *   picks one side's value or types one; the bridge edits every page that disagrees at once, as ONE job (v3 F12,
+ *   ADR 0081: the owner's confirmed action; src/consistency/fix.ts). ADR 0081: no fresh code (ADR 0062 had asked one). Audited `consistency.pick`. Agents
  *   can never pick: they suggest (`arkona_consistency_suggest`).
  *   CR-2026-11-R4 (PK-51): a side is one of the values the dashboard showed (the audit's stored values,
  *   `SIDE_NOT_FOUND` otherwise), `shown` is its value as shown (the dashboard sends it; the stored value when absent),
- *   and the pick is refused with `SIDE_CHANGED` when the side reads otherwise now: the bridge proposes only a value the
+ *   and the pick is refused with `SIDE_CHANGED` when the side reads otherwise now: the bridge writes only a value the
  *   owner saw.
  */
 import * as z from 'zod';
@@ -85,7 +85,7 @@ export const registerConsistency: Register = (api, ctx) => {
       values: [f.evidence.reference, ...((f.evidence.restatements as unknown[] | undefined) ?? [])],
       suggestions: service().suggestions(p.id, cid),
       picks: service().picks(p.id, cid),
-      rule: 'The check never decides which value is right: pick one (or type the right one), and the bridge proposes edits to every page that disagrees. Nothing is written until you approve the proposal.',
+      rule: 'The check never decides which value is right: pick one (or type the right one) and confirm it, and the bridge edits every page that disagrees at once, as one job (on the Review page, with Revert).',
     };
   });
 
@@ -130,7 +130,7 @@ export const registerConsistency: Register = (api, ctx) => {
         throw new AdminHttpError(
           409,
           'SIDE_CHANGED',
-          `The finding has changed since the page showed it (“${b.shown}” was shown; it holds “${value}” now). Nothing was proposed: reload the finding and pick again.`,
+          `The finding has changed since the page showed it (“${b.shown}” was shown; it holds “${value}” now). Nothing was written: reload the finding and pick again.`,
         );
       shown = value;
     }

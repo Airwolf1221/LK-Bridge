@@ -72,6 +72,8 @@ export interface AssetServiceOptions {
   readonly paceMs?: number;
   /** The repository tree's queries, for placement planning (a character page's ancestry). */
   readonly tree?: PlanDeps['tree'];
+  /** R4 A6-02: ASSET_URL_RELIST_MS, read on each URL check (default {@link URL_REFRESH_MS}, five minutes). */
+  readonly urlRelistMs?: () => number | undefined;
   /**
    * The project's character type from the type registry (A3): its asset root folder, Characters index page, unknown-race
    * index and Core Reference Type. Without it (or without a character type) the old bridge's literals are used.
@@ -101,6 +103,9 @@ class PassError extends Error {}
 
 const RETRY_FIRST_MS = 60_000;
 const RETRY_MAX_MS = 3_600_000;
+
+/** R4 (A1-06): why a live read dropped an item from its old place (its new folder's chain could not be read). */
+const MOVED_TO_UNREAD_FOLDER = 'moved into a folder that could not be read live';
 
 export interface AssetPassOutcome {
   readonly summary: string;
@@ -822,12 +827,14 @@ export class AssetService {
 
   /**
    * The folders above an observation that the model does not hold, read one by one (getAsset) until a stored folder or
-   * the root is reached; top first. `unknown` when the chain is too deep or a folder cannot be found.
+   * the root is reached; top first. `unknown` when the chain is too deep or a folder cannot be found. Each read is
+   * counted in `counter` when one is given.
    */
   private async ancestry(
     projectId: string,
     obs: AssetObservation,
     o: ReadOptions,
+    counter?: { reads: number },
   ): Promise<{ verdict: 'known' | 'unknown'; ancestors: { obs: AssetObservation; t: number }[] }> {
     const chain: { obs: AssetObservation; t: number }[] = [];
     let parent = obs.folderId;
@@ -838,6 +845,7 @@ export class AssetService {
       }
       if (seen.has(parent)) break;
       seen.add(parent);
+      if (counter) counter.reads++;
       const r = await this.read(projectId, 'getAsset', { path: { assetId: parent } }, o);
       const p = r.gone ? null : observationFromAsset(r.value);
       if (!p || p.type !== FOLDER_TYPE) break;
@@ -1147,8 +1155,10 @@ export class AssetService {
    * v3 F7 (ADR 0070, G9): a folder and its subfolders (to `depth` levels; default 3) read LIVE, at the caller's priority
    * (P1 by default: an agent's own request), before anything is decided from them. Every item listed is applied; an item
    * the model holds under a listed folder that the listing no longer shows is confirmed with a getAsset (a 404 removes
-   * it; an answer is applied where it now is). A folder whose listing answers 404 is confirmed the same way. Returns the
-   * requests made, and `ok: false` with the error when a read failed (the model is then left as it was for that folder).
+   * it; an answer is applied where it now is, the chain of a folder the model does not hold read first: R4, A1-06). A
+   * folder whose listing answers 404 is confirmed the same way. Returns the requests made, and `ok: false` with the error
+   * when a read failed (the model is then left as it was for that folder, except that an item confirmed moved is never
+   * left in its old place).
    */
   async refreshFolder(
     projectId: string,
@@ -1212,14 +1222,36 @@ export class AssetService {
         for (const m of missing) {
           const r = await this.read(projectId, 'getAsset', { path: { assetId: m } }, ro);
           requests++;
+          const obs = r.gone ? null : observationFromAsset(r.value);
+          // R4 (A1-06, G9): an item now in a folder the model does not hold (made in the app since it was last listed)
+          // is never left in its old place: that folder's chain is read (up to a folder the model holds, or the root)
+          // and the item is applied where it is now; when the chain cannot be found, or a read of it fails, the item is
+          // dropped from its old place (a later listing finds it where it is).
+          let chain: { obs: AssetObservation; t: number }[] = [];
+          let lost = false;
+          if (obs && obs.folderId !== null && !this.store.folder(projectId, obs.folderId)) {
+            const counter = { reads: 0 };
+            try {
+              const a = await this.ancestry(projectId, obs, ro, counter);
+              chain = a.ancestors;
+              lost = a.verdict === 'unknown';
+            } catch (e) {
+              await this.serial(projectId, () => {
+                this.store.applyGone(ctx, m, r.t, MOVED_TO_UNREAD_FOLDER);
+              });
+              throw e;
+            } finally {
+              requests += counter.reads;
+            }
+          }
           await this.serial(projectId, () => {
-            if (r.gone) {
-              this.store.applyGone(ctx, m, r.t, 'not found when read live');
+            if (r.gone || lost) {
+              this.store.applyGone(ctx, m, r.t, r.gone ? 'not found when read live' : MOVED_TO_UNREAD_FOLDER);
               return;
             }
-            const obs = observationFromAsset(r.value);
-            if (obs && (obs.folderId === null || this.store.folder(projectId, obs.folderId)))
-              this.store.applyObservation(ctx, obs, r.t);
+            for (const a of chain) this.store.applyObservation(ctx, a.obs, a.t);
+            if (obs && this.store.applyObservation(ctx, obs, r.t) === 'orphan')
+              this.store.applyGone(ctx, m, r.t, MOVED_TO_UNREAD_FOLDER);
           });
         }
         if (gone) continue;
@@ -1232,15 +1264,22 @@ export class AssetService {
     }
   }
 
-  /** v3 F7 (G11): when each project's asset listing was last read live in full for a URL check. */
+  /** v3 F7 (G11): when each project's asset listing was last read live in full for a URL check (and succeeded). */
   private readonly urlListedAt = new Map<string, number>();
+  /** R4 (A5-03): the listing under way for a URL check, per project: a check arriving meanwhile waits for it. */
+  private readonly urlListing = new Map<
+    string,
+    { readonly at: number; readonly done: Promise<{ ok: boolean; requests: number; error?: string }> }
+  >();
 
   /**
    * v3 F7 (ADR 0070, G11): image URLs checked against the model. An asset's id cannot be derived from its URL (the
    * file name's uuid is another value: live evidence, 23 November 2026), so for URLs the model does not hold, the
    * project's whole asset listing is read LIVE once (`listAssets`, every folder, every page: the re-reads owed after
-   * the bridge's own writes first), at most once every five minutes per project (`URL_REFRESH_MS`). Within that window
-   * nothing is read: the answer says when the listing was read and when a retry can read it again.
+   * the bridge's own writes first), at most once a window per project (ASSET_URL_RELIST_MS, R4 A6-02; five minutes by
+   * default, `URL_REFRESH_MS`). Within that window nothing is read: the answer says when the listing was read and when a
+   * retry can read it again. R4 (A5-03): only a listing that succeeded starts the window (one the rate budget refused
+   * leaves the next check free to read), and a check arriving while a listing runs waits for it rather than list again.
    */
   async checkUrls(
     projectId: string,
@@ -1256,25 +1295,48 @@ export class AssetService {
     if (misses.length === 0)
       return { known, refreshed: false, refreshedAt: null, retryAfter: null, requests: 0 };
     const now = this.o.clock.now();
+    const window = this.o.urlRelistMs?.() ?? URL_REFRESH_MS;
     const last = this.urlListedAt.get(projectId);
-    if (last !== undefined && now - last < URL_REFRESH_MS)
-      return { known, refreshed: false, refreshedAt: last, retryAfter: last + URL_REFRESH_MS, requests: 0 };
-    this.urlListedAt.set(projectId, now); // set first: calls arriving meanwhile do not list again
+    if (last !== undefined && now - last < window)
+      return { known, refreshed: false, refreshedAt: last, retryAfter: last + window, requests: 0 };
+    // One listing at a time per project: a check arriving meanwhile waits for the one under way.
+    const running = this.urlListing.get(projectId);
+    const run = running ?? { at: now, done: this.listForUrls(projectId, now, o.priority ?? 'P1') };
+    if (!running) this.urlListing.set(projectId, run);
+    let r: { ok: boolean; requests: number; error?: string };
+    try {
+      r = await run.done;
+    } finally {
+      if (!running) this.urlListing.delete(projectId);
+    }
+    for (const u of misses) if (this.queries.assetByUrl(projectId, u).data) known.add(u);
+    return {
+      known,
+      refreshed: true,
+      refreshedAt: run.at,
+      retryAfter: r.ok ? run.at + window : null,
+      requests: running ? 0 : r.requests,
+      ...(r.ok ? {} : { error: r.error ?? 'a read failed' }),
+    };
+  }
+
+  /**
+   * v3 F7 (G11): the project's whole asset listing read live for a URL check (the re-reads owed after the bridge's own
+   * writes first). R4 (A5-03): the listing time is set only when it succeeded.
+   */
+  private async listForUrls(
+    projectId: string,
+    at: number,
+    priority: PriorityClass,
+  ): Promise<{ ok: boolean; requests: number; error?: string }> {
     try {
       await this.processPending();
     } catch {
       // owed re-reads are retried by their own loop; the listing below still runs
     }
-    const r = await this.refreshFolder(projectId, null, { depth: 64, priority: o.priority ?? 'P1' });
-    for (const u of misses) if (this.queries.assetByUrl(projectId, u).data) known.add(u);
-    return {
-      known,
-      refreshed: true,
-      refreshedAt: now,
-      retryAfter: now + URL_REFRESH_MS,
-      requests: r.requests,
-      ...(r.ok ? {} : { error: r.error ?? 'a read failed' }),
-    };
+    const r = await this.refreshFolder(projectId, null, { depth: 64, priority });
+    if (r.ok) this.urlListedAt.set(projectId, at);
+    return r;
   }
 
   // ============================================================================================ retries
@@ -1448,18 +1510,21 @@ export class AssetService {
   }
 }
 
-/** v3 F7 (ADR 0070, G11): the least time between two full live listings for image URL checks, per project. */
+/**
+ * v3 F7 (ADR 0070, G11): the least time between two full live listings for image URL checks, per project, by default.
+ * R4 A6-02: the owner's setting ASSET_URL_RELIST_MS holds the value in force.
+ */
 export const URL_REFRESH_MS = 5 * 60_000;
 
 /** v3 F7 (G11): what an image URL check found. */
 export interface UrlCheck {
   /** The URLs that are image assets of the project. */
   readonly known: Set<string>;
-  /** Whether this check read the whole listing live. */
+  /** Whether this check read the whole listing live (or waited for the one under way); `error` when a read failed. */
   readonly refreshed: boolean;
   /** When the listing was last read live for a URL check (null: never needed). */
   readonly refreshedAt: number | null;
-  /** When a check may read it live again. */
+  /** When a check may read it live again (null: at once, the listing having failed). */
   readonly retryAfter: number | null;
   readonly requests: number;
   readonly error?: string;

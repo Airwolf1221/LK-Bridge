@@ -168,3 +168,37 @@ describe('A4: a failed image never fails the rest', () => {
     }
   });
 });
+
+describe('R4 A1-06: the in-job art layout check follows the approval', () => {
+  it('an outfit left out of the approval is not checked: the owner moving its loose piece does not stop the rest', async () => {
+    const [shawl, cloakBack, shawlBack] = await Promise.all([1, 2, 3].map(() => stage(w)));
+    const first = await call({
+      groups: [{ outfit: 'Lantern Shawl', images: [img(shawl!, 'Outfit Reference - Front')] }],
+    });
+    expect(first.body.status, first.text).toBe('proposal_captured');
+    expect((await approveItems(w, String(first.body.proposalId))).job?.status).toBe('succeeded');
+    const cloak = w.assets.byName(`${CHAR} - Velvet Cloak - Outfit Reference - Front`)[0]!;
+    const loose = w.assets.byName(`${CHAR} - Lantern Shawl - Outfit Reference - Front`)[0]!;
+    expect(loose.folderId).toBe(cloak.folderId); // both loose in Wardrobe
+    // Each outfit's second piece: each loose piece is moved into its outfit's new folder.
+    const p = await call({
+      groups: [
+        { outfit: 'Velvet Cloak', images: [img(cloakBack!, 'Outfit Reference - Back')] },
+        { outfit: 'Lantern Shawl', images: [img(shawlBack!, 'Outfit Reference - Back')] },
+      ],
+    });
+    expect(p.body.status, p.text).toBe('proposal_captured');
+    // The owner moves the shawl's loose piece into the character's own folder, then approves the cloak only.
+    const charFolder = w.assets.assets.get(cloak.folderId!)!.folderId!;
+    w.assets.outsideMove(loose.id, charFolder);
+    const done = await approveItems(w, String(p.body.proposalId), ['art:outfit:velvet cloak']);
+    expect(done.job?.status, JSON.stringify(done.job?.lastError)).toBe('succeeded');
+    const folder = w.assets.byName('Velvet Cloak').find((a) => a.type === 'FOLDER')!;
+    expect(w.assets.assets.get(cloak.id)!.folderId).toBe(folder.id);
+    expect(w.assets.byName(`${CHAR} - Velvet Cloak - Outfit Reference - Back`)[0]!.folderId).toBe(folder.id);
+    // The shawl's piece is where the owner put it; its outfit was not approved, so nothing of it was made.
+    expect(w.assets.assets.get(loose.id)!.folderId).toBe(charFolder);
+    expect(w.assets.byName('Lantern Shawl').filter((a) => a.type === 'FOLDER')).toEqual([]);
+    expect(staged(shawlBack!).staged).toBe(true);
+  });
+});

@@ -3,8 +3,9 @@
  * `move_to_working` and `promote_page` with `subtree: true`. A set is a page and every page beneath it; the main case is a
  * character (`[INDEX] {name}` with its Core and specialist pages).
  *
- * - ONE canonical proposal for the whole set, listing every page with its own plan (move, name, facts, tags, note) and a
- *   set summary; at every scope the only approval is "Approve and accept as canon".
+ * - ONE job for the whole set (v3 F12, ADR 0081: direct at scope `write`, on the owner's Review page with Revert), or at
+ *   scope `propose` ONE canonical proposal, listing every page with its own plan (move, name, facts, tags, note) and a
+ *   set summary, whose only approval is "Approve and accept as canon".
  * - The set stays together: its root moves as a group (placed alphabetically among the destination's children) and the
  *   structure beneath it is unchanged. Content pages get exactly C2c's single-page treatment, each by its own previous
  *   state; an index stays `[INDEX]`, gets no Status and keeps its facts, its status tag changes, and on archiving it gets
@@ -90,14 +91,17 @@ import { runWriteJob } from './write-job.js';
 type Obj = Record<string, unknown>;
 type SetState = 'authoritative' | 'working' | 'archived';
 
-/** At most this many pages in a set, the root included (the owner's cap). */
+/**
+ * At most this many pages in a set by default, the root included (the owner's cap). R4 A6-02: the owner's setting
+ * LIFECYCLE_SET_MAX_PAGES (`ToolsSettings.lifecycleSetMaxPages`) holds the value in force, read on each call.
+ */
 export const MAX_SET_PAGES = 100;
 
 export const subtreeArg = z
   .boolean()
   .optional()
   .describe(
-    'true: the page and every page beneath it (a character: its [INDEX], Core and specialist pages) as ONE canonical proposal, kept together; at most 100 pages. Default: this page alone.',
+    'true: the page and every page beneath it (a character: its [INDEX], Core and specialist pages) as ONE job (ONE proposal at scope propose), kept together; at most 100 pages (the owner’s LIFECYCLE_SET_MAX_PAGES may set another cap; SET_TOO_LARGE says it). Default: this page alone.',
   );
 
 export interface SetArgs {
@@ -222,24 +226,31 @@ async function planSet(
   }
 
   // --- the set, as LegendKeeper holds it now (listed level by level), at most 100 pages.
+  // R4 (A5-02): a read the rate budget answered is the call's answer, as it is (its retry time included).
+  let delayed: McpToolResult | null = null;
   const read = async (opId: string, params: OpParams): Promise<unknown> => {
     const x = await liveRead(pd, mctx, tool, opId, params as Obj);
-    if (!x.ok) throw new Error('read failed');
+    if (!x.ok) {
+      if (x.budget) delayed ??= x.result;
+      throw new Error('read failed');
+    }
     return x.value;
   };
-  const below = await listSubtree(read, root.id, MAX_SET_PAGES - 1);
+  const cap = pd.settings.lifecycleSetMaxPages ?? MAX_SET_PAGES;
+  const below = await listSubtree(read, root.id, cap - 1);
+  if (below === null && delayed) return { kind: 'answer', result: delayed };
   if (below === null)
     return refuse(
       pd,
       'SET_UNREADABLE',
       `The pages under “${root.rawName}” could not be listed; nothing was done.`,
     );
-  if (below.length + 1 > MAX_SET_PAGES) {
+  if (below.length + 1 > cap) {
     return refuse(
       pd,
       'SET_TOO_LARGE',
-      `The set under “${root.rawName}” has more than ${MAX_SET_PAGES} pages (the cap for one set change); nothing was done. Change it in parts.`,
-      { cap: MAX_SET_PAGES, pagesAtLeast: below.length + 1 },
+      `The set under “${root.rawName}” has more than ${cap} pages (the cap for one set change, LIFECYCLE_SET_MAX_PAGES); nothing was done. Change it in parts.`,
+      { cap, pagesAtLeast: below.length + 1 },
     );
   }
   const unknown = below.filter((p) => !ctx.tree.node(pid, p.id).data);

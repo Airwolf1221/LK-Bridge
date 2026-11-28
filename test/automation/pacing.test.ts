@@ -73,7 +73,10 @@ describe('a short budget wait is slept through', () => {
     const run = await a().run(PROJECT, 'manual');
     expect(run.state, run.summary ?? '').toBe('succeeded');
     expect(slept).toEqual([20_000, 20_000]);
-    expect(run.summary).toMatch(/paused 20 s for the minute tier; paused 20 s for the minute tier/);
+    // R4 B24: the code's pauses summed on its own line (each pause is in the run's log).
+    expect(run.summary).toMatch(
+      /out_of_order: \d+ pages? (\([^)]*\) )?\(paused 2 times for the minute tier, 40 s in all; longest 20 s\)/,
+    );
     expect(items(run.id).some((i) => i.outcome === 'applied')).toBe(true);
     expect(items(run.id).every((i) => i.outcome !== 'stopped')).toBe(true);
   });
@@ -187,11 +190,21 @@ describe('a read the budget refuses is never a verification failure (F5b.2)', ()
     });
     return refused;
   };
+  /**
+   * R4 B27: an out_of_order page put out of its place again, so the run has a move to make and to read back. The runs
+   * above moved the world's out-of-order pages into their places (Apple Reach after the desk's index, which is last);
+   * before B27 a page already in its place could be "moved" again, as the fix read the parent's listing (in id order)
+   * for the order shown. Rank `0` puts Apple Reach first, before the index it belongs after.
+   */
+  const misplace = () => {
+    w.repo.live('apapple1')!.rank = '0';
+  };
 
   it('pauses for the minute tier (33 s), reads again and verifies; the code is not switched off', async () => {
     const slept: number[] = [];
     seams({ sleep: (ms) => (slept.push(ms), Promise.resolve()) });
     fakeGovernor([null]);
+    misplace();
     const refused = refuseReadBack(1, 'key-min', 33_000);
     await on('out_of_order', 'apply');
     const run = await a().run(PROJECT, 'manual');
@@ -215,6 +228,7 @@ describe('a read the budget refuses is never a verification failure (F5b.2)', ()
   it('a refusal that frees past the limit stops the run with a budget reason, never VERIFICATION_FAILED', async () => {
     seams({ sleep: () => Promise.resolve() });
     fakeGovernor([null]);
+    misplace();
     refuseReadBack(1_000, 'key-hour', 2 * 3_600_000);
     await on('out_of_order', 'apply');
     const run = await a().run(PROJECT, 'manual');

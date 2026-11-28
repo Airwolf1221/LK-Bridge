@@ -206,7 +206,11 @@ function ScenarioCard({
           {scenario?.needsApproval && run.assistant === 'chatgpt' && (
             <Badge tone="info">needs your approval</Badge>
           )}
-          {scenario?.alwaysProposal && <Badge tone="info">always a proposal</Badge>}
+          {scenario?.reviewAfterwards && (
+            <Badge tone="info">
+              a proposal at scope propose; direct at scope write: Revert it afterwards
+            </Badge>
+          )}
           {scenario?.pack && <Badge tone="info">{scenario.pack} pack</Badge>}
           <Badge tone={result.state === 'done' ? 'ok' : result.state === 'recording' ? 'warn' : 'neutral'}>
             {result.state === 'done'

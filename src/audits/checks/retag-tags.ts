@@ -10,6 +10,10 @@
  * - `duplicate_tags`: the same tag twice.
  * - `tags_out_of_order` (new): the same tags in another order than the grammar's (the status tag first).
  * - `tags_held` (new): the engine holds the page (an uncertain category, a specialist, an identity or a status slot).
+ * - `identity_token_outdated` (R4 B9; ADR 0069, the owner's answer 1): a race or culture token the page's facts no
+ *   longer give (the previous value's own token, after a rename or a changed fact), with the engine's correction as its
+ *   fix, through the retag engine's own write path (fix `identity_token`). Its tags are not repeated in
+ *   `tags_outside_definition` or `missing_required_tags`.
  *
  * Working and Archived pages are the lifecycle check's (`lifecycle_tag_not_leading`); excluded pages get nothing.
  */
@@ -18,9 +22,15 @@ import { retagPage, type RetagVerdict } from '../../packs/retag/engine.js';
 import { sameTag } from '../../lifecycle/tags.js';
 import { ownedPages, type AuditContext } from '../context.js';
 import type { FindingDraft } from '../types.js';
+import { drain, type Steps } from '../../observability/slices.js';
 
 /** The engine's verdict for every content page of the audit's model (free: the snapshots). */
 export function retagVerdicts(ctx: AuditContext): RetagVerdict[] {
+  return drain(retagVerdictSteps(ctx));
+}
+
+/** {@link retagVerdicts} as steps, one a page (R4 B12: the audit gives the event loop a turn between them). */
+export function* retagVerdictSteps(ctx: AuditContext): Steps<RetagVerdict[]> {
   const hook = ctx.retag;
   if (!hook) return [];
   const lc = ctx.lifecycle;
@@ -28,6 +38,7 @@ export function retagVerdicts(ctx: AuditContext): RetagVerdict[] {
   const out: RetagVerdict[] = [];
   // v3 F4c: the tagging grammar leaves Narratives alone (E2: the tools set narrative tags).
   for (const p of ownedPages(ctx)) {
+    yield;
     const node = ctx.snapshotTree.node(p.id);
     if (!node) continue;
     const area = areaOf(node, ids);
@@ -56,9 +67,14 @@ export function retagVerdicts(ctx: AuditContext): RetagVerdict[] {
 }
 
 export function retagTagFindings(ctx: AuditContext): FindingDraft[] {
+  return drain(retagTagSteps(ctx));
+}
+
+/** {@link retagTagFindings} as steps (R4 B12). */
+export function* retagTagSteps(ctx: AuditContext): Steps<FindingDraft[]> {
   const out: FindingDraft[] = [];
   const policy = ctx.retag?.policy;
-  for (const v of retagVerdicts(ctx)) {
+  for (const v of yield* retagVerdictSteps(ctx)) {
     if (v.scope !== 'grammar') continue;
     const evidence = {
       engine: 'retag',
@@ -76,6 +92,50 @@ export function retagTagFindings(ctx: AuditContext): FindingDraft[] {
       });
       continue;
     }
+    // R4 B9: the outdated identity tokens, and the tokens the facts now give in their slots (reported together, below).
+    const outdated = v.removals.filter((r) => r.outdatedIdentity !== undefined);
+    const replacing = outdated.map((r) => r.outdatedIdentity!.now);
+    if (outdated.length > 0) {
+      const node = ctx.snapshotTree.node(v.pageId);
+      const was = outdated.map((r) => `“${r.tag}”`).join(', ');
+      const now = outdated
+        .map((r) => `“${r.outdatedIdentity!.now}” (${r.outdatedIdentity!.slot})`)
+        .join(', ');
+      out.push({
+        code: 'identity_token_outdated',
+        key: 'retag',
+        pageId: v.pageId,
+        message: `${was} ${outdated.length > 1 ? 'are' : 'is'} the previous value's identity tag: the page's facts now give ${now}. The fix sets the tags to ${v.proposed.join(', ')}${v.disposition === 'correction' ? '' : ' once the page is no longer held'}.`,
+        evidence: {
+          ...evidence,
+          outdated: outdated.map((r) => ({ tag: r.tag, ...r.outdatedIdentity! })),
+          tags: v.current,
+        },
+        // Only a correction (no hold, no exception) is fixed: the engine's whole array, as arkona_retag_apply writes it.
+        fix:
+          v.disposition === 'correction'
+            ? {
+                kind: 'identity_token',
+                args: {
+                  pageId: v.pageId,
+                  name: v.name,
+                  current: [...v.current],
+                  proposed: [...v.proposed],
+                  // The facts the verdict was computed from (as arkona_retag_apply checks them in the job).
+                  facts: Object.fromEntries(
+                    Object.entries(v.inputs).filter(
+                      ([k]) => !['Subject', 'Scope', 'Inheritance'].includes(k),
+                    ),
+                  ),
+                  parentId: node?.parentId ?? null,
+                  owner: v.basis.owner ?? null,
+                  packRecord: v.basis.packRecord ?? null,
+                },
+                summary: `Set the tags of ${v.name}: ${v.current.join(', ')} → ${v.proposed.join(', ')}.`,
+              }
+            : null,
+      });
+    }
     const dupes = v.removals.filter((r) => r.why.startsWith('a duplicate')).map((r) => r.tag);
     if (dupes.length > 0)
       out.push({
@@ -84,7 +144,9 @@ export function retagTagFindings(ctx: AuditContext): FindingDraft[] {
         message: `The page carries ${dupes.map((d) => `“${d}”`).join(', ')} more than once.`,
         evidence: { ...evidence, duplicates: dupes, tags: v.current },
       });
-    const missing = v.proposed.filter((t) => !v.current.some((c) => sameTag(c, t)));
+    const missing = v.proposed.filter(
+      (t) => !v.current.some((c) => sameTag(c, t)) && !replacing.some((r) => sameTag(r, t)),
+    );
     if (missing.length > 0)
       out.push({
         code: 'missing_required_tags',
@@ -96,7 +158,9 @@ export function retagTagFindings(ctx: AuditContext): FindingDraft[] {
           .join('; ')}). The guarded apply is arkona_retag_apply.`,
         evidence: { ...evidence, missing, tags: v.current },
       });
-    const removed = v.removals.filter((r) => !r.why.startsWith('a duplicate'));
+    const removed = v.removals.filter(
+      (r) => !r.why.startsWith('a duplicate') && r.outdatedIdentity === undefined,
+    );
     const outside = [
       ...removed.map((r) => ({ tag: r.tag, why: r.why })),
       ...v.exceptions.map((e) => ({ tag: e.tag, why: e.reason })),
@@ -110,6 +174,7 @@ export function retagTagFindings(ctx: AuditContext): FindingDraft[] {
         evidence: { ...evidence, outside: outside.map((o) => o.tag), reasons: outside },
       });
     const sameSet =
+      outdated.length === 0 &&
       missing.length === 0 &&
       outside.length === 0 &&
       dupes.length === 0 &&

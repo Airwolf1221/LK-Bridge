@@ -147,6 +147,9 @@ export const registerLifecycle: Register = (api, ctx) => {
         setId: r.setId ?? null,
         createdAt: r.createdAt,
         completedAt: r.completedAt,
+        // R4 B16: Revert of the change's job succeeded (the record stays; the tools pass it over).
+        revertedAt: r.revertedAt,
+        revertedBy: r.revertedBy,
       })),
       // C2d: the newest whole-set changes (the root, the action, how many pages, complete or not).
       sets: store.recentSets(p.id, { limit: 20 }).map((x) => ({
@@ -160,6 +163,7 @@ export const registerLifecycle: Register = (api, ctx) => {
         previousState: x.previousState,
         jobs: x.jobs,
         proposalId: x.proposalId,
+        revertedAt: x.revertedAt,
       })),
       principals: ctx.principals(rows.map((r) => r.principalId)),
       links: {

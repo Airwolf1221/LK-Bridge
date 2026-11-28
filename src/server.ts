@@ -39,7 +39,7 @@ import {
 import { InstanceLockError } from './projects/index.js';
 import { RESTART_EXIT_CODE } from './admin/restart.js';
 import { loadEffectiveConfiguration } from './config/effective.js';
-import { type Db, openDatabase } from './db/open.js';
+import { type Db, openDatabase, optimizeDatabase, type OptimizeResult } from './db/open.js';
 import {
   type BridgeInfo,
   type McpResourceProvider,
@@ -48,6 +48,7 @@ import {
   bridgeInfoStub,
 } from './mcp/server.js';
 import { mcpMaxBodyBytes, mcpTransportPlugin } from './mcp/transport.js';
+import { buildIdOf, ToolListStore } from './mcp/tools-version.js';
 import { type Policy, createPolicy } from './policy/index.js';
 import {
   createRuntime,
@@ -66,6 +67,8 @@ import { processActivities } from './observability/watchdog.js';
 
 const pkg = createRequire(import.meta.url)('../package.json') as { version: string };
 export const BRIDGE_VERSION = pkg.version;
+/** R4 B3: the package version and, when the checkout can be read, its commit (`1.0.2+a87504b`). */
+export const BRIDGE_BUILD = buildIdOf(BRIDGE_VERSION);
 
 export interface BuildServerOptions {
   readonly authConfig: AuthConfig;
@@ -232,28 +235,40 @@ export async function buildServer(
   // running (src/observability/watchdog.ts: method and path only, never a query string, header or body). MCP requests
   // are registered per tool call instead (`activityObserver`), with the tool's name. A dashboard action (a POST, PUT or
   // DELETE under /api/admin) is also logged when it starts, at debug: the journal logs a request when it completes.
-  const activityEnds = new WeakMap<FastifyRequest, () => void>();
-  const endActivity = (req: FastifyRequest) => {
-    activityEnds.get(req)?.();
-    activityEnds.delete(req);
-  };
-  app.addHook('onRequest', (req, _reply, done) => {
+  // R4 A1-16: a request runs until its response, whether its client waited or not. A client that goes away does not
+  // stop its handler (amendment 2's pile-up: nine `GET /snapshots` still running, their clients long gone), so the
+  // abort ends nothing: the request ends when its response has been sent (`onResponse`) or, once its connection has
+  // closed, when the bridge has answered it (`onSend`, which still runs; `onResponse` then never does). A hijacked
+  // reply (the live stream) ends with its connection.
+  const activities = new WeakMap<FastifyRequest, { end: () => void; answered: boolean; closed: boolean }>();
+  app.addHook('onRequest', (req, reply, done) => {
     const url = pathOnly(req.url);
-    if (url !== '/mcp' && !url.startsWith('/mcp/'))
-      activityEnds.set(
-        req,
-        processActivities.begin('request', `${req.method} ${url}`, { method: req.method, url }),
-      );
+    if (url !== '/mcp' && !url.startsWith('/mcp/')) {
+      const a = {
+        end: processActivities.begin('request', `${req.method} ${url}`, { method: req.method, url }),
+        answered: false,
+        closed: false,
+      };
+      activities.set(req, a);
+      reply.raw.once('close', () => {
+        a.closed = true;
+        if (a.answered || reply.sent) a.end();
+      });
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD' && url.startsWith('/api/admin/'))
       req.log.debug({ method: req.method, url }, 'request started');
     done();
   });
-  app.addHook('onResponse', (req, _reply, done) => {
-    endActivity(req);
-    done();
+  app.addHook('onSend', (req, _reply, payload, done) => {
+    const a = activities.get(req);
+    if (a) {
+      a.answered = true;
+      if (a.closed) a.end();
+    }
+    done(null, payload);
   });
-  app.addHook('onRequestAbort', (req, done) => {
-    endActivity(req);
+  app.addHook('onResponse', (req, _reply, done) => {
+    activities.get(req)?.end();
     done();
   });
 
@@ -330,6 +345,9 @@ export async function buildServer(
     ...(o.toolsChanged ? { toolsChanged: o.toolsChanged } : {}),
     ...(o.resources ? { resources: o.resources } : {}),
     ...(o.mcpMaxBodyBytes !== undefined ? { maxBodyBytes: o.mcpMaxBodyBytes } : {}),
+    // R4 B3: the tools version (its hash beside the build), and each connection's last listed version, kept across a
+    // restart so a list given before a deploy is known to be older.
+    versioning: { build: BRIDGE_BUILD, store: new ToolListStore(o.db) },
   });
 
   // Chunk 5: the owner dashboard (/ui), its admin API and the live stream (/api/admin), behind the owner session.
@@ -493,6 +511,8 @@ const SHUTDOWN_WATCHDOG_MS = 25_000;
 export interface BridgeStopReport extends RestartStopReport {
   /** True when HTTP had to cut connections still open after its own limit. */
   readonly connectionsCut: boolean;
+  /** R4 B13: SQLite's `PRAGMA optimize`, run just before the database closes. */
+  readonly optimised: OptimizeResult;
 }
 
 /**
@@ -518,11 +538,14 @@ export async function stopBridgeForRestart(
   ]);
   clearTimeout(timer);
   if (!closed) b.app.server.closeAllConnections();
+  // R4 B13: SQLite's advice for a connection about to close: refresh the statistics the query planner uses.
+  const optimised = optimizeDatabase(b.db);
   b.db.close();
   return {
     ...report,
     ms: Date.now() - started,
     connectionsCut: !closed,
+    optimised,
     overran: closed ? report.overran : [...report.overran, 'HTTP'],
   };
 }

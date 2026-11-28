@@ -1,11 +1,11 @@
 /**
  * v3 F3e (ADR 0059): `arkona_split_owner`'s run. The pack and project checked (as every pack tool), the plan made
- * (src/packs/split/plan.ts), then a preview (a dry run, or the refusals with everything the plan found) or ONE proposal:
- * always a CANONICAL proposal, whatever the caller's scope (D7: a split creates and changes several owners, often canon,
- * as a rename does). The bulk rail does not apply: it is already a proposal the owner reads item by item.
+ * (src/packs/split/plan.ts), then a preview (a dry run, or the refusals with everything the plan found), ONE job at
+ * scope `write` (v3 F12, ADR 0081: direct, on the owner's Review page with Revert) or ONE CANONICAL proposal at scope
+ * `propose` (D7: a split creates and changes several owners, often canon, as a rename does).
  *
  * `report` (a split's id, its proposal or its job) answers what became of a split: its phase 1, its verification,
- * and its phase 2 (the archive proposal the bridge made, or why there is none). Free.
+ * and its phase 2 (the source's archive, or why there is none). Free.
  */
 import { AppraisalError } from '../../appraisal/types.js';
 import type { McpToolContext, McpToolResult } from '../../mcp/server.js';
@@ -35,7 +35,7 @@ export function splitPreview(plan: SplitPlan): Obj {
     source: plan.source,
     retire: plan.retire,
     phase2: plan.retire
-      ? 'once phase 1 verifies, the bridge proposes archiving the source (archive_page): a separate canonical proposal; the split never deletes it'
+      ? 'once phase 1 verifies, the source is archived (archive_page’s own plan) with no second approval: directly at scope write (on the owner’s Review page, with Revert), as the owner’s confirmed action once the owner approves the split at scope propose; the split never deletes it'
       : 'none: the source survives, with an interface summary for each section that left it',
     sections: plan.sections,
     destinations: plan.destinations.map((d) => ({
@@ -88,7 +88,7 @@ export function splitPreview(plan: SplitPlan): Obj {
         note: 'phase 1, with every item approved',
       },
       ...(plan.retire
-        ? { phase2: 'archive_page’s own cost (about 6 reads to propose, then about 15 reads and 8 writes)' }
+        ? { phase2: 'archive_page’s own cost (about 6 reads to plan, then about 15 reads and 8 writes)' }
         : {}),
     },
   };
@@ -280,7 +280,11 @@ export function splitReport(pd: ProjectDeps, mctx: McpToolContext, ref: string):
       proposalId: rec.proposalId,
       jobId: rec.jobId,
       destinations: rec.plan.destinations,
-      phase2: rec.phase2 ?? (rec.retire ? 'proposed once phase 1 has verified' : 'none: the source survives'),
+      phase2:
+        rec.phase2 ??
+        (rec.retire
+          ? 'archived once phase 1 has verified, with no second approval'
+          : 'none: the source survives'),
       ...(rec.plan.nextSteps?.length ? { nextSteps: rec.plan.nextSteps } : {}),
       ...(rec.revert ? { revert: rec.revert } : {}),
     },

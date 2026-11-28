@@ -152,6 +152,8 @@ export const registerChronology: Register = (api, ctx) => {
     const q = parseInput(z.object({ project: projectParam }), req.query);
     const p = ctx.project(q.project);
     const store = chronology().store;
+    // R4 A5-05: the page shows the newest check with its state (running, failed with its error); the audit folds in the
+    // newest that succeeded. A check a stop left running was closed when the bridge started.
     return { project: p, last: store.lastCheck(p.id), running: store.runningCheck(p.id) !== null };
   });
 

@@ -23,6 +23,8 @@ describe('the eligible codes (ADR 0068, for the owner to confirm)', () => {
       'out_of_order',
       'lifecycle_tag_not_leading',
       'retag_correction',
+      // R4 B9: an outdated identity tag, Off by default.
+      'identity_token_outdated',
       'em_dash_name',
       'em_dash_text',
       'blank_paragraphs',

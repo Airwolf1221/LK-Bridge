@@ -6,6 +6,7 @@ import type { LkClient } from '../lk/client.js';
 import { BridgeLkError, BudgetWaitError } from '../lk/errors.js';
 import type { VerifyResult } from '../lk/governor/types.js';
 import { requireOperation } from '../lk/registry.js';
+import { RowsCarry } from './rows-carry.js';
 import type { OperationDef } from '../lk/registry-types.js';
 import type { JobsSettings } from '../config/jobs.js';
 import { matchesIntent } from './compare.js';
@@ -32,6 +33,7 @@ import {
 } from './errors.js';
 import {
   EXPECT_STEP,
+  LISTING_FIELDS,
   RECORD_STEP,
   LMR_STEP,
   londonDate,
@@ -67,7 +69,7 @@ import {
   type RowState,
   type StateDifference,
 } from './sidebar-state.js';
-import { inRankOrder } from '../lk/row-order.js';
+import { inSiblingOrder } from '../tree/rank.js';
 import type { WriteGuard } from './write-guard.js';
 import { assertNoUnsupportedLoss, unsupportedGuardSides } from './guards.js';
 import type { WriteJournal } from './journal.js';
@@ -83,7 +85,14 @@ import { callOp, isNotFound, newCallStats, type CallStats } from './lk-call.js';
 import type { LockManager } from './locks.js';
 import { READERS, opMeta, type OpMeta, type ReaderDef } from './op-meta.js';
 import type { JobsRepo } from './repo.js';
-import type { JobView, OpParams, ReadInfo, SkippedItem, StepView } from './types.js';
+import {
+  SYSTEM_PRINCIPAL,
+  type JobView,
+  type OpParams,
+  type ReadInfo,
+  type SkippedItem,
+  type StepView,
+} from './types.js';
 import type { WriterPool } from './writers.js';
 
 export type StepOutcome =
@@ -140,6 +149,11 @@ export interface StepExecDeps {
   readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /** v2 C1: a page write that did not land as planned (recorded in the errors table, with the job). */
   readonly recordVerifyMismatch?: (job: JobView, step: StepView, verification: WriteVerification) => void;
+  /**
+   * R4 A7-01: a read-back saw a field LegendKeeper stores that the vendored spec does not define (API drift, by its
+   * schema and field: `ParagraphBlock`, `pos`), which did not count: a warning on the Errors page, once a day.
+   */
+  readonly recordApiDrift?: (job: JobView, objectType: string, field: string) => void;
   /** v2 C2a: the write guard (protected canonical facts), asked before each write is sent, inside its lock. */
   readonly writeGuard?: () => WriteGuard | undefined;
   /** v2 C2c: the lifecycle record's handler (`bridge.record`), registered by the lifecycle module. */
@@ -183,7 +197,8 @@ export type AssetDeleteKeeper = (ctx: {
  * It keeps a restorable copy of what the delete takes (the page, every page under it for a cascade, read live) and
  * returns what the journal's pre-image records about it (`{ copy: { snapshotId, pages, reads } }`), or `{}` when the job
  * needs none (the bridge's own work). It throws (a `JobsError`, `DELETE_COPY_FAILED`) to refuse the delete: nothing is
- * sent then, and the job stops there.
+ * sent then, and the job stops there. R4 A5-01: a budget wait (`BudgetWaitError`, a restart's included) it throws parks
+ * the step as any budget wait does.
  */
 export type DeleteCopier = (ctx: {
   readonly job: JobView;
@@ -192,6 +207,11 @@ export type DeleteCopier = (ctx: {
   readonly params: OpParams;
   /** A governed read in the job's name. */
   readonly read: (opId: string, params: OpParams) => Promise<unknown>;
+  /**
+   * R4 A5-01: the step's signal (a cancel, a pause, a restart). A budget refusal, a restart's or an abort is thrown as it
+   * is (the step waits for the budget, or runs again), never turned into `DELETE_COPY_FAILED`.
+   */
+  readonly signal?: AbortSignal;
 }) => Promise<Record<string, unknown>>;
 
 /**
@@ -225,6 +245,11 @@ export interface WriteVerification {
    * otherwise `stored_differently` (LegendKeeper may have changed what was written on save).
    */
   readonly cause?: MismatchCause;
+  /**
+   * R4 A7-01: fields LegendKeeper stored that neither the write nor the vendored spec has (`ParagraphBlock.pos`), which
+   * did not count (API drift); absent when there were none.
+   */
+  readonly apiDrift?: readonly string[];
 }
 
 /** The value of a verified page-write step (instead of LegendKeeper's whole answer, which the verify read repeats). */
@@ -320,6 +345,9 @@ function isDeleted(entity: unknown): boolean {
 
 export class StepExecutor {
   constructor(private readonly d: StepExecDeps) {}
+
+  /** R4 B14: what each job has just read of a sidebar property's rows, for its next row writes' pre-images. */
+  private readonly rowsCarry = new RowsCarry();
 
   /** The job's project client, or a typed refusal when the project is not served now (the step is not sent). */
   private lk(job: JobView): LkClient {
@@ -431,7 +459,7 @@ export class StepExecutor {
     try {
       const hold = step.status === 'running' ? null : this.d.writeHold(job.projectId);
       if (hold) return { kind: 'held', reason: hold };
-      const out = await this.runWrite(job, step, op, params, ref, store);
+      const out = await this.runWrite(job, step, op, params, ref, store, signal);
       if (findOrCreate && out.kind === 'succeeded') {
         const entry = this.d.journal.entryIdForStep(job.id, step.stepNo);
         if (entry !== undefined && entry !== null)
@@ -837,6 +865,7 @@ export class StepExecutor {
         stats,
       );
       if (!r.exists) return { skip: 'the sidebar property is gone', date: today };
+      // R4 B14: the row write this decision makes takes its pre-image from this read (readOp carries it).
       const body = (r.body ?? {}) as { data?: unknown; version?: unknown };
       const key = b.key.normalize('NFKC').trim().toLowerCase();
       const row = (Array.isArray(body.data) ? (body.data as Record<string, unknown>[]) : []).find(
@@ -1402,6 +1431,8 @@ export class StepExecutor {
     const targets = ((params.body ?? {}) as { targets?: VerifyTarget[] }).targets ?? [];
     const results: TargetVerification[] = [];
     const all: StateDifference[] = [];
+    // R4 A7-01: the fields of API drift the block comparisons set aside.
+    const drifted = new Set<string>();
     let count = 0;
     const resources = new Map<string, { exists: boolean; body: unknown }>();
     const siblings = new Map<string, SiblingItem[] | null>();
@@ -1437,6 +1468,7 @@ export class StepExecutor {
             );
             for (const d of cmp.differences)
               diffs.push({ path: `${t.label} blocks${d.path}`, expected: d.expected, actual: d.actual });
+            for (const f of cmp.apiDrift) drifted.add(f);
             n = cmp.count;
           }
         } else if (t.kind === 'block') {
@@ -1782,6 +1814,7 @@ export class StepExecutor {
       ignored: targets.some((t) => t.kind === 'blocks')
         ? [...VERIFY_IGNORED_FIELDS, ...SIDEBAR_IGNORED_FIELDS]
         : SIDEBAR_IGNORED_FIELDS,
+      ...this.noteApiDrift(job, [...drifted].sort()),
     };
   }
 
@@ -1812,13 +1845,14 @@ export class StepExecutor {
       const body = (r.body ?? {}) as { data?: unknown; hasMore?: unknown; nextCursor?: unknown };
       for (const x of Array.isArray(body.data) ? (body.data as Record<string, unknown>[]) : []) {
         if (x && typeof x.id === 'string')
-          all.push({ id: x.id, rank: typeof x.rank === 'string' ? x.rank : '', raw: x });
+          all.push({ id: x.id, rank: typeof x.rank === 'string' ? x.rank : null, raw: x });
       }
       if (body.hasMore !== true || typeof body.nextCursor !== 'string') break;
       cursor = body.nextCursor;
       if (page === 19) list = null;
     }
-    if (list !== null) list = inRankOrder(all);
+    // R4 B27: LegendKeeper's sibling order, the one comparator (src/tree/rank.ts); a listing comes in id order.
+    if (list !== null) list = inSiblingOrder(all);
     siblings.set(parentId, list);
     return list;
   }
@@ -1850,6 +1884,10 @@ export class StepExecutor {
         },
       });
       this.tapRead(job, opId, params, body);
+      // R4 B14: a property's rows read inside the job (its check, a Last Major Revision decision) stand for its next
+      // row writes' pre-images.
+      if (opId === 'listPropertyRows' && params.path?.resourceId && params.path.propertyId)
+        this.rowsCarry.read(job.id, params.path.resourceId, params.path.propertyId, body);
       return { exists: true, body };
     } catch (e) {
       if (isNotFound(e)) {
@@ -1922,6 +1960,8 @@ export class StepExecutor {
     plannedParams: OpParams,
     ref: JobRef,
     store: boolean,
+    /** R4 A5-01: the step's signal (a cancel, a pause, a restart), for the delete's copy, which reads before it. */
+    signal?: AbortSignal,
   ): Promise<StepOutcome> {
     let params = plannedParams;
     let replanned: Readonly<Record<string, unknown>> | undefined;
@@ -2055,6 +2095,23 @@ export class StepExecutor {
         let callerVersion = str(params.ifMatch);
         const journalled = this.d.journal.hasEntry(job.id, step.stepNo);
         const resend = forcedIfMatch !== undefined;
+        // R4 B14: a row write that sends a version, to a row of a property the job has just read (a row write's read, its
+        // Last Major Revision decision's) and not written since: that read is its pre-image (src/jobs/rows-carry.ts).
+        const carriedPre =
+          op.operationId === 'updatePropertyRow' &&
+          callerVersion !== undefined &&
+          !journalled &&
+          step.options.journalPreImage === undefined &&
+          params.path?.resourceId !== undefined &&
+          params.path.propertyId !== undefined &&
+          params.path.rowId !== undefined
+            ? this.rowsCarry.preImage(
+                job.id,
+                params.path.resourceId,
+                params.path.propertyId,
+                params.path.rowId,
+              )
+            : undefined;
         const needRead =
           !resend &&
           meta.reader !== undefined &&
@@ -2063,8 +2120,11 @@ export class StepExecutor {
             (op.versioned && !callerVersion) ||
             meta.guard !== undefined ||
             (step.options.expectCurrent !== undefined && !callerVersion) ||
-            // v2 E4: a step whose pre-image the tool supplied needs no read for it.
-            (meta.journal === 'pre-image' && !journalled && step.options.journalPreImage === undefined));
+            // v2 E4: a step whose pre-image the tool supplied needs no read for it; R4 B14: nor one a read carries.
+            (meta.journal === 'pre-image' &&
+              !journalled &&
+              step.options.journalPreImage === undefined &&
+              carriedPre === undefined));
 
         // v3 F12 (ADR 0081): the pre-image these writes keep since F12 (for Revert) is not a reason to compare the target
         // with the plan: a write that carries a version (the caller's, or one the engine chained) is refused by
@@ -2323,21 +2383,36 @@ export class StepExecutor {
         if (!journalled && (op.operationId === 'deleteResource' || op.operationId === 'deleteDocument')) {
           const copier = this.d.deleteCopier?.();
           if (copier)
-            copy = await copier({
-              job,
-              step,
-              opId: op.operationId,
-              params,
-              read: async (opId, p) => (await this.readOp(job, step, opId, p)).body,
-            });
+            try {
+              copy = await copier({
+                job,
+                step,
+                opId: op.operationId,
+                params,
+                read: async (opId, p) => (await this.readOp(job, step, opId, p)).body,
+                ...(signal ? { signal } : {}),
+              });
+            } catch (e) {
+              // R4 A5-01: a budget refusal (or a restart's) parks the step as any read's does (below); a cancel, a pause
+              // or a restart that ended the copy's wait ends the step as a lock wait does: nothing was sent, and it runs
+              // again from its start (a copy already taken is found again by its record).
+              if (signal?.aborted && !(e instanceof BudgetWaitError)) {
+                this.d.repo.updateStep(job.id, step.stepNo, { status: 'pending' });
+                return { kind: 'aborted' };
+              }
+              throw e;
+            }
         }
-        // v3 F12 (ADR 0081, D2): a block deleted through the low-level tools keeps the document's blocks as they were (one
-        // read), so Review's Revert puts the page text back block by block, where the block stood. The high-level tools'
-        // block writes carry their own check of the document before, which serves the same.
+        // v3 F12 (ADR 0081, D2): a block deleted keeps the document's blocks as they were (one read), so Review's Revert
+        // puts the page text back block by block, where the block stood. R4 A1-22: a block moved too, and on every route
+        // of an agent's (or the automation's) job, whatever else the job wrote before it (an insert, then a delete), and a
+        // high-level tool's (the archive note unarchive_page removes). Not read again: a block-by-block job's writes
+        // (their check of the document before serves), a chronology change's rows (put back from their own pre-images),
+        // the bridge's own work and a revert (neither is ever reverted).
         if (
           !journalled &&
-          op.operationId === 'deleteBlock' &&
-          LOW_LEVEL_TOOL.test(job.origin.tool ?? '') &&
+          (op.operationId === 'deleteBlock' || op.operationId === 'moveBlock') &&
+          keepsDocumentBlocks(job, step) &&
           params.path?.resourceId &&
           params.path.documentId
         ) {
@@ -2388,14 +2463,18 @@ export class StepExecutor {
                   : (current.entity ?? current.body)
                 : step.options.journalPreImage !== undefined
                   ? step.options.journalPreImage
-                  : step.options.readBefore === true && current?.exists
-                    ? (current.entity ?? current.body)
-                    : undefined,
+                  : carriedPre !== undefined
+                    ? carriedPre
+                    : step.options.readBefore === true && current?.exists
+                      ? (current.entity ?? current.body)
+                      : undefined,
               copy,
             ),
           });
         }
 
+        // R4 B14: what the job read of this page's rows no longer stands for what this write changes.
+        this.rowsCarry.wrote(job.id, op.operationId, params.path);
         // Durable "running" marker before the request leaves: a restart from here verifies before re-sending.
         const now = this.d.now();
         this.d.repo.updateStep(job.id, step.stepNo, {
@@ -2418,7 +2497,12 @@ export class StepExecutor {
           } catch (first) {
             // v2 E1a (ADR 0042 decision 9): a field LegendKeeper refuses although the rest is sound (an icon name) is dropped
             // and the write sent once more; the result says what was dropped. Any other refusal fails the step as before.
-            const refused = refusedFields(step.options.dropIfRefused, params, first);
+            // R4 A7-03: so is a field of API drift a whole-entity write carried (`apiDrift`).
+            const refused = refusedFields(
+              [...(step.options.dropIfRefused ?? []), ...(step.options.apiDrift ?? [])],
+              params,
+              first,
+            );
             if (!refused) throw first;
             const body = { ...(params.body as Record<string, unknown>) };
             const droppedFields: Record<string, unknown> = {};
@@ -2567,8 +2651,16 @@ export class StepExecutor {
       if (after.read) this.tapRead(job, after.read.op, { path: after.read.path }, after.body, step.stepNo);
       const stored = (after.body as { blocks?: unknown } | undefined)?.blocks;
       const cmp = compareStoredBlocks(planned, stored);
+      // R4 A7-01: a field the spec does not define never fails the write; it is named, and recorded once a day.
+      const drift = this.noteApiDrift(job, cmp.apiDrift);
       return cmp.ok
-        ? { status: 'verified', version: after.version, journalId: entry, ignored: VERIFY_IGNORED_FIELDS }
+        ? {
+            status: 'verified',
+            version: after.version,
+            journalId: entry,
+            ignored: VERIFY_IGNORED_FIELDS,
+            ...drift,
+          }
         : {
             status: 'mismatch',
             version: after.version,
@@ -2581,6 +2673,7 @@ export class StepExecutor {
               written: context.writtenVersion,
               stored: after.version,
             }),
+            ...drift,
           };
     } catch (e) {
       return {
@@ -2590,6 +2683,23 @@ export class StepExecutor {
         ignored: VERIFY_IGNORED_FIELDS,
       };
     }
+  }
+
+  /**
+   * R4 A7-01: the fields of API drift a comparison set aside (`<schema>.<field>`), each recorded (once a day, by the
+   * engine), and the part of a verification that names them (none: nothing).
+   */
+  private noteApiDrift(job: JobView, fields: readonly string[]): { apiDrift?: readonly string[] } {
+    if (fields.length === 0) return {};
+    for (const f of fields) {
+      const at = f.lastIndexOf('.');
+      try {
+        this.d.recordApiDrift?.(job, f.slice(0, at), f.slice(at + 1));
+      } catch {
+        /* a warning never fails a read-back */
+      }
+    }
+    return { apiDrift: fields.slice(0, 50) };
   }
 
   // ------------------------------------------------------------------------------------------ verify
@@ -2874,6 +2984,9 @@ export class StepExecutor {
     }
     // v2 E1a: the in-step verify of a page write reads here; the snapshot service reuses what it read.
     this.tapRead(job, readOp.operationId, { path }, body);
+    // R4 B14: a property's rows, as read inside the job, stand for its next row writes' pre-images.
+    if (readOp.operationId === 'listPropertyRows' && path.resourceId && path.propertyId)
+      this.rowsCarry.read(job.id, path.resourceId, path.propertyId, body);
     const read = { op: readOp.operationId, path };
     let entity: unknown = body;
     if (reader.list) {
@@ -3224,12 +3337,11 @@ function compareFacts(t: Extract<VerifyTarget, { kind: 'facts' }>, res: Obj, dif
 /** A child as a parent's listing shows it (v2 C2b's placement check). */
 interface SiblingItem {
   readonly id: string;
-  readonly rank: string;
+  readonly rank: string | null;
   readonly raw: Record<string, unknown>;
 }
 
 /** The fields a `listResources` item carries, so a resource target with only these is checked from the listing. */
-const LISTING_FIELDS: ReadonlySet<string> = new Set(['name', 'parentId', 'tags', 'aliases', 'isHidden']);
 
 /** A resource's fields as planned (tags and aliases compared as sets: LegendKeeper may keep another order). */
 function compareFields(
@@ -3344,8 +3456,19 @@ const F12_PRE_IMAGE_OPS = new Set([
   'updateBoardShapes',
 ]);
 
-/** The low-level tools, whose block deletes keep the document before (above). */
-const LOW_LEVEL_TOOL = /^(lk_api_write|lk_api_batch|lk_op_)/;
+/** The tool of Revert's own jobs (src/review/revert-plan.ts `REVERT_TOOL`; a literal here, as delete-copy.ts keeps it). */
+const REVERT_TOOL = 'job.revert';
+
+/**
+ * R4 A1-22: whether a block delete or move keeps its document's blocks (above): an agent's or the automation's job that
+ * Review may revert, unless the write is a block-by-block job's (its check holds the document before) or a chronology
+ * change's (its rows have their own pre-images).
+ */
+function keepsDocumentBlocks(job: JobView, step: StepView): boolean {
+  if (job.principalId === SYSTEM_PRINCIPAL.principalId || job.origin.tool === REVERT_TOOL) return false;
+  const op = step.options.journalOperation;
+  return op?.blockwise !== true && (op?.chronology === undefined || op.chronology === null);
+}
 
 function withCopy(pre: unknown, copy: Record<string, unknown>): { preImage?: unknown } {
   const hasCopy = Object.keys(copy).length > 0;

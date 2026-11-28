@@ -4,7 +4,8 @@
  *
  * - `nation_subindex_nonstandard` (warning): a nation subindex the owner ACCEPTED or MAPPED on the Nation Subindexes
  *   page whose name differs from the unified name `<Nation> <Role>` (the short name first). Undecided rows are not
- *   reported: they wait on the report page. Two subindexes of one nation with one role (a collision) are never renamed.
+ *   reported: they wait on the report page. Two subindexes of one nation with one role (a collision, as the report
+ *   counts it: every child holding the role, undecided matched ones included; R4 A1-04) are never renamed.
  *   The fix renames the display name only: the prefix ([NAV]), the id and every link stay.
  * - `territory_category_missing` (warning): a Territory entry with one of the governance's REQUIRED categories (the
  *   pack's `requiredTerritoryCategories`; Religions is recognised but never required) unbound and no index of the
@@ -111,7 +112,8 @@ export function nationTaxonomyCheck(ctx: AuditContext): FindingDraft[] {
 
 function subindexNames(ctx: AuditContext, input: NationAuditInput): FindingDraft[] {
   const out: FindingDraft[] = [];
-  // A collision (two children of one nation with one role): neither is renamed.
+  // A collision (two children of one nation with one role): neither is renamed. Among the decisions, and (R4 A1-04) as
+  // the Nation Subindexes report counts it: every child holding the role, undecided matched ones included.
   const groups = new Map<string, number>();
   for (const d of input.decisions) {
     const k = `${d.nationId}\u0000${roleKey(d.role!)}`;
@@ -121,6 +123,7 @@ function subindexNames(ctx: AuditContext, input: NationAuditInput): FindingDraft
     const page = ctx.model.pages.get(d.pageId);
     if (!page || page.kind !== 'index' || page.parentId !== d.nationId) continue;
     if ((groups.get(`${d.nationId}\u0000${roleKey(d.role!)}`) ?? 0) > 1) continue;
+    if (input.collisions.has(d.pageId)) continue;
     const nation = ctx.model.pages.get(d.nationId);
     if (!nation || !inTerritoryScope(ctx, page.id)) continue;
     const proposed = unifiedName(

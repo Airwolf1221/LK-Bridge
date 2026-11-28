@@ -8,6 +8,7 @@ import { formatNarrativeReport, runNarrativeCheck } from '../sandbox/narrative-f
 import { N, narrativeWorld, NT, type NarrativeWorld } from '../narrative/world.js';
 import { makeFaithful } from './faithful.js';
 import { expectEveryItemPasses, sandboxOnMock, type OnMock } from './harness.js';
+import { LIVE, makeLiveLike } from './live-like.js';
 
 vi.setConfig({ testTimeout: 600_000, hookTimeout: 300_000 });
 
@@ -46,6 +47,43 @@ describe.each([
     if (!main)
       expect(w.repo.children(N.narratives).filter((r) => r.name === '[INDEX] Main CANON')).toEqual([]);
     // R4.1: N5 snapshots the story's own pages, never the test world: the only full snapshot is the empty base.
+    expect(
+      on.sb.runtime.snapshots.index
+        .snapshots(on.sb.projectId, { kind: 'full', limit: 10 })
+        .map((x) => x.pages),
+    ).toEqual([0]);
+  });
+});
+
+/**
+ * R4 A4-07: the same run on a LIVE-LIKE copy: the owner's whole state, not the seed's (test/sandbox-mock/live-like.ts,
+ * `LIVE`: the supplementary list changed, the vocabulary and the index tag rule published, Territory and Nation seeded,
+ * the switches set, the governance read from `arkona`).
+ */
+describe('narrative-f4c on the mock, a live-like copy (Main CANON found)', () => {
+  let w: NarrativeWorld;
+  let on: OnMock;
+  beforeAll(async () => {
+    w = await narrativeWorld({ main: true });
+    makeFaithful(w);
+    w.repo.outside.addDocument(NT.chapter, 'Draft Notes', 'page');
+    w.repo.copyTemplateDocuments = 'reversed';
+    await makeLiveLike(w, LIVE);
+    on = await sandboxOnMock(w.stack);
+  });
+  afterAll(async () => {
+    await on?.close();
+    await w?.close();
+  });
+
+  it('every item passes (C1, N1 to N5) on the owner’s state, and the throwaway story is gone', async () => {
+    const items = await runNarrativeCheck(on.sb, on.raw, 'test', { bridgeDbPath: on.bridgeDbPath });
+    const report = formatNarrativeReport(items);
+    expectEveryItemPasses(items, report);
+    expect(
+      [...w.repo.res.values()].filter((r) => r.deletedAt === null && /lk-bridge f4c check/.test(r.name)),
+      report,
+    ).toEqual([]);
     expect(
       on.sb.runtime.snapshots.index
         .snapshots(on.sb.projectId, { kind: 'full', limit: 10 })

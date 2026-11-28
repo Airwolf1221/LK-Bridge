@@ -115,7 +115,7 @@ describe('docs/reviews/scenarios.json', () => {
       expect(byId(id).dependsOn, `scenario ${id}`).toEqual(expect.arrayContaining([6, 7]));
     expect(byId(10).needsApproval).toBe(true);
     expect(byId(1).needsApproval).toBe(false);
-    expect(byId(8).alwaysProposal).toBe(true);
+    expect(byId(8).reviewAfterwards).toBe(true);
     // The core set holds everything its scenarios depend on.
     const core = new Set(file.scenarios.filter((s) => s.core).map((s) => s.id));
     for (const s of file.scenarios.filter((x) => x.core))
@@ -178,7 +178,7 @@ describe('docs/reviews/scenarios.json', () => {
     }
     // The developed character stages its image first; the missing culture proposes nothing; the extension needs 31.
     expect(byId(32).expectedTools).toEqual(['upload_image', 'arkona_create_character']);
-    expect(byId(33).alwaysProposal).toBe(false);
+    expect(byId(33).reviewAfterwards).toBe(false);
     expect(byId(34).dependsOn).toEqual([31]);
     // The human copy lists them too, with the same prompts.
     const md = readFileSync(new URL('../../docs/reviews/E3-evaluation.md', import.meta.url), 'utf8');
@@ -195,7 +195,7 @@ describe('docs/reviews/scenarios.json', () => {
     ]);
     for (const s of pack) {
       expect(s.core, `scenario ${s.id}`).toBe(false);
-      expect(s.alwaysProposal, `scenario ${s.id}`).toBe(true);
+      expect(s.reviewAfterwards, `scenario ${s.id}`).toBe(true);
       expect(s.mistakeTools, `scenario ${s.id}`).toContain('create_resource');
     }
     expect(byId(36).dependsOn).toEqual([35]);
@@ -205,6 +205,25 @@ describe('docs/reviews/scenarios.json', () => {
     expect(png(byId(38).prompts[0]!)).not.toBe(png(byId(32).prompts[0]!));
     const md = readFileSync(new URL('../../docs/reviews/E3-evaluation.md', import.meta.url), 'utf8');
     for (const s of pack) for (const p of s.prompts) expect(md, `scenario ${s.id}`).toContain(p);
+  });
+
+  it('R4 A2-07: says what happens at each scope, never that a change is a proposal for every assistant', () => {
+    const flagged = file.scenarios.filter((s) => s.reviewAfterwards);
+    expect(flagged.map((s) => s.id)).toEqual([8, 16, 22, 26, 27, 31, 32, 34, 35, 36, 37, 38]);
+    for (const s of file.scenarios) {
+      const notes = [s.expectedNote, s.watchFor, s.toolCallsNote, s.setupNote ?? ''].join(' ');
+      expect(notes, `scenario ${s.id}`).not.toMatch(
+        /always a proposal|whatever the scope|proposals for everyone/i,
+      );
+    }
+    // Each flagged scenario says what to do afterwards at scope write: Revert it on the Review page, or keep it.
+    for (const s of flagged) {
+      expect(s.setupNote, `scenario ${s.id}`).toMatch(/at scope write/);
+      expect(s.setupNote, `scenario ${s.id}`).toMatch(/Revert|keep it/);
+      expect(s.toolCallsNote, `scenario ${s.id}`).toMatch(/Success at scope write/);
+    }
+    const md = readFileSync(new URL('../../docs/reviews/E3-evaluation.md', import.meta.url), 'utf8');
+    expect(md).not.toMatch(/always a proposal|whatever the\s+assistant's scope|proposals for everyone/);
   });
 
   it('is pointed to from the human copy', () => {

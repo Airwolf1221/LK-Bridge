@@ -148,7 +148,8 @@ bridge for about a minute per click on Arkona.
   `write`, on the owner's Review page with Revert; a proposal at `propose`. The admin routes need `confirm: true` unless
   the call is a dry run.
 - **A copy before every agent delete.** Before `deleteResource` or `deleteDocument` runs for an agent's job (or a
-  Revert's), the page and, for a cascade, its whole subtree (at most 1,000 pages) are read live at P1 and kept as a
+  Revert's), the page and, for a cascade, its whole subtree (at most `DELETE_COPY_MAX_PAGES`, 1,000 by default, 1 to
+  10,000; R4 A6-02) are read live at P1 and kept as a
   change snapshot, recorded in `delete_copies`. If the copy cannot be taken, the delete is refused
   (`DELETE_COPY_FAILED`). The pruner keeps such a copy for `DELETE_COPY_RETENTION_DAYS` (default 90, 1 to 3,650), then
   forgets it; the last full snapshot holds the pages as a second copy.

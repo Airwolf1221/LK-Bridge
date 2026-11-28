@@ -154,3 +154,14 @@ copies and the Core in its Dependencies; cleaned up. Runs on the mock in the ord
    `write` is direct. The owner can set the tool to "always propose" on the Packs page. The tool's description and the
    guide say exactly this; "one proposal" in this ADR means the package when it is a proposal. `arkona_create_character`
    was right for its own switch (default "always propose"); its description now names the switch too.
+
+   _Note (27 November 2026, R4 A2-08):_ superseded by [ADR 0081](0081-v3-f12-direct-writes-review-safety-net.md) (v3
+   F12): the pack's switches and the owner's rails are gone. Both tools follow their connection's scope: at `write` a
+   job, a new Authoritative Art page or a Core upgrade included (canon: on the Review page with Revert, only when the
+   owner asked for it), at `propose` ONE proposal (a canonical one for those). This item is kept as it was decided.
+
+## Amendment (27 November 2026, R4 A1-18): new outfits near each other in one call
+
+Decision 2's matching also compares the call's new outfits with each other by ADR 0070's near-match test (decision 3):
+a near pair ("Moonflower Yukata" and "Moonflower Yukta") is one of the call's problems (`OUTFIT_NEAR_MATCH`, listed under
+`ART_GROUPS_REFUSED` when there are others), unless either of its groups says `newOutfit`.

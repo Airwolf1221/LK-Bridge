@@ -153,6 +153,10 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   SNAPSHOT_KEEP_WEEKLY: ['snapshots', 'keepWeekly'],
   SNAPSHOT_KEEP_DAYS: ['snapshots', 'keepDays'],
   DELETE_COPY_RETENTION_DAYS: ['snapshots', 'deleteCopyDays'],
+  // R4 A6-02: read on each use (the delete copier, the set tools and the restore guards, the image URL check).
+  DELETE_COPY_MAX_PAGES: [null, 'deleteCopyMaxPages'],
+  LIFECYCLE_SET_MAX_PAGES: [null, 'lifecycleSetMaxPages'],
+  ASSET_URL_RELIST_MS: [null, 'assetUrlRelistMs'],
   SNAPSHOT_SOFT_DELETE_DAYS: ['snapshots', 'softDeleteDays'],
   MCP_RESULT_MAX_CHARS: [null, 'resultMaxChars'],
   // v3 F6a.1 (ADR 0076 amendment 1): read on each use by the Reference Type service and the watchdog.

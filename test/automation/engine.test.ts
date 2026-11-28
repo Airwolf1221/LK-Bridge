@@ -14,6 +14,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { P } from '../appraisal/world.js';
 import { R } from '../packs/retag-world.js';
+import { LIVE_DRIFT } from '../tree/model.js';
 import {
   automationWorld,
   DASH_ROLE,
@@ -27,7 +28,8 @@ vi.setConfig({ testTimeout: 180_000 });
 
 let w: AutomationWorld;
 beforeAll(async () => {
-  w = await automationWorld();
+  // R4 A7-04: the mock answers as live LegendKeeper does, with `pos` beside `rank` on a resource (#108).
+  w = await automationWorld({ drift: LIVE_DRIFT });
   await w.snapshot();
 });
 afterAll(async () => w?.close());
@@ -131,7 +133,7 @@ describe('Apply automatically', () => {
   });
 
   it('out_of_order at Apply moves a page, the read-back sees rank and pos change, and the code stays on', async () => {
-    // Live LegendKeeper reports `pos` beside `rank` on a resource; the mock now does too (both move with the page).
+    // Live LegendKeeper reports `pos` beside `rank` on a resource; so does the mock here (LIVE_DRIFT: both move).
     const drift = (field: string) =>
       w.stack.runtime.engine.queries
         .listErrors(PROJECT, { limit: 100 })

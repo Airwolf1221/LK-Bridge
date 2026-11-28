@@ -15,10 +15,14 @@
  * `deletedAt`, `permissions`, a row's derived `text` (its runs are kept), a resource's documents and properties (they
  * are pieces of their own) and its parent and rank (they are the manifest's tree). Ids of the page and its documents are
  * the manifest's, not the pieces', so identical pieces of different pages (template copies' sidebars, which LegendKeeper
- * gives the same ids: ADR 0037) are stored once. Mention names are kept: they are what the page showed.
+ * gives the same ids: ADR 0037) are stored once. Mention names are kept: they are what the page showed. R4 A7-03: the
+ * fields a resource or a document holds beyond the vendored spec (API drift) are kept beside its piece in the manifest
+ * (`PieceRef.extra`), outside the hash, so a field LegendKeeper adds neither makes every piece new nor is lost.
  */
+import { compareCodeUnits } from '../tree/rank.js';
 import { createHash } from 'node:crypto';
 import { stableJson } from '../jobs/sidebar-state.js';
+import { runForWrite, unknownFields } from '../lk/spec-fields.js';
 import { validateAgainstSpec } from '../markdown/index.js';
 
 type Obj = Record<string, unknown>;
@@ -46,14 +50,10 @@ export function pieceHash(piece: unknown): { sha256: string; size: number; bytes
   return { sha256: sha256(bytes), size: bytes.length, bytes };
 }
 
-const byRankThenId = (a: Obj, b: Obj): number => {
-  const ra = str(a.rank) ?? '';
-  const rb = str(b.rank) ?? '';
-  if (ra !== rb) return ra < rb ? -1 : 1;
-  const ia = str(a.id) ?? '';
-  const ib = str(b.id) ?? '';
-  return ia < ib ? -1 : ia > ib ? 1 : 0;
-};
+// R4 B27: code units, never locale (src/tree/rank.ts); a piece without a rank sorts first, as the stored pieces have it.
+const byRankThenId = (a: Obj, b: Obj): number =>
+  compareCodeUnits(str(a.rank) ?? '', str(b.rank) ?? '') ||
+  compareCodeUnits(str(a.id) ?? '', str(b.id) ?? '');
 const byId = (a: Obj, b: Obj): number => {
   const ia = str(a.id) ?? '';
   const ib = str(b.id) ?? '';
@@ -109,6 +109,14 @@ export function resourcePiece(res: unknown): ResourcePiece {
   const out: Obj = {};
   for (const k of RESOURCE_FIELDS) if (r[k] !== undefined) out[k] = r[k];
   return out;
+}
+
+/**
+ * R4 A7-03: what `getResource`'s answer holds beyond the vendored spec's `Resource` (API drift), kept beside the
+ * resource piece (`PieceRef.extra`), outside its hash; undefined when there is nothing.
+ */
+export function resourceExtra(res: unknown): Obj | undefined {
+  return unknownFields(res, 'Resource');
 }
 
 // ============================================================================================ the sidebar
@@ -185,6 +193,14 @@ export function documentSettings(doc: unknown): Obj {
   const out: Obj = {};
   for (const k of DOCUMENT_FIELDS) if (d[k] !== undefined) out[k] = d[k];
   return out;
+}
+
+/**
+ * R4 A7-03: what a document holds beyond the vendored spec's `Document` (API drift), kept beside the document piece
+ * (`PieceRef.extra`), outside its hash; undefined when there is nothing.
+ */
+export function documentExtra(doc: unknown): Obj | undefined {
+  return unknownFields(doc, 'Document');
 }
 
 export interface DocumentPiece {
@@ -347,8 +363,22 @@ export function replaceUrls<T>(piece: T, map: ReadonlyMap<string, string>): T {
 /**
  * Whether a run is one LegendKeeper's write schema has no form for (B1 models an inline icon as an `icon` run): judged by
  * the converter's own schema check against the spec's `Run`, so it is the same rule the engine applies before sending.
+ * R4 A7-02: judged on the run in the write shape (`runForWrite`): a run with text, a mention or a break whose only
+ * unknown part is a mark LegendKeeper added since the spec was vendored is written without the mark, keeping its text;
+ * only a run with none of them (an inline icon) cannot be written.
  */
 export function isUnwritableRun(run: unknown): boolean {
+  if (!isObj(run)) return false;
+  return validateAgainstSpec(runForWrite(stripVersions(run)), 'Run').length > 0;
+}
+
+/**
+ * R4 A7-02 (with SP-39): whether a run carries anything the write format cannot carry AS IT IS: an inline icon, or a
+ * field the vendored spec's `Run` lacks. A writer that sends a page back whole (a split's source edits) must refuse such
+ * a block before anything is made: sent as it is, LegendKeeper refuses the write part-way; sent in the write shape, the
+ * field is lost.
+ */
+export function runLosesOnWrite(run: unknown): boolean {
   if (!isObj(run)) return false;
   return validateAgainstSpec(stripVersions(run), 'Run').length > 0;
 }
@@ -359,16 +389,23 @@ export interface BlockFinding {
   readonly what: 'unsupported' | 'inline-icon';
 }
 
-/** The `unsupported` blocks and blocks holding inline icons (any depth), in document order. */
-export function unwritableBlocks(blocks: readonly unknown[]): BlockFinding[] {
+/**
+ * The `unsupported` blocks and blocks holding inline icons (any depth), in document order. `whole`: for a writer that
+ * sends the page back whole, a block with any run the write format cannot carry as it is ({@link runLosesOnWrite}).
+ */
+export function unwritableBlocks(
+  blocks: readonly unknown[],
+  o: { readonly whole?: boolean } = {},
+): BlockFinding[] {
   const out: BlockFinding[] = [];
+  const unwritable = o.whole === true ? runLosesOnWrite : isUnwritableRun;
   const walk = (list: readonly unknown[]): void => {
     for (const b of list) {
       if (!isObj(b)) continue;
       const id = str(b.id);
       const kind = str(b.kind) ?? '?';
       if (kind === 'unsupported') out.push({ blockId: id, kind, what: 'unsupported' });
-      else if (Array.isArray(b.content) && (b.content as unknown[]).some(isUnwritableRun))
+      else if (Array.isArray(b.content) && (b.content as unknown[]).some(unwritable))
         out.push({ blockId: id, kind, what: 'inline-icon' });
       if (Array.isArray(b.children)) walk(b.children as unknown[]);
     }

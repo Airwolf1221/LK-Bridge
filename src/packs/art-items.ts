@@ -15,7 +15,7 @@
 import { RECORD_STEP, VERIFY_STEP, EXPECT_STEP } from '../jobs/internal-steps.js';
 import { withStepDependencies, type PlanItem } from '../jobs/items.js';
 import type { StepSpec } from '../jobs/index.js';
-import type { PackJob } from './engine/job.js';
+import { PACK_CHECKS, type PackJob } from './engine/job.js';
 import type { PackPlan } from './engine/plan.js';
 import { coreTextChanges, coreTextWords } from './engine/core.js';
 import { textChangeEntry } from '../jobs/items.js';
@@ -116,8 +116,26 @@ export function itemizeArtGroups(
       return;
     }
     if (s.op === EXPECT_STEP) {
-      if (i === 0 || !pageItem) return;
       const checks = Array.isArray(body?.checks) ? (body.checks as Obj[]) : [];
+      if (i === 0) {
+        // R4 (A1-06): the shared first check's art layout moves, each with its outfit's item: an outfit left out of the
+        // approval moves nothing, so its pieces are not checked.
+        const at = checks.findIndex((c) => c.checker === PACK_CHECKS.art);
+        const input = at >= 0 && isObj(checks[at]!.input) ? checks[at]!.input : null;
+        const moves = input && Array.isArray(input.moves) ? (input.moves as unknown[]) : [];
+        if (moves.length > 0)
+          parts[i] = [
+            {
+              path: `body.checks.${at}.input.moves`,
+              items: moves.map((m) => {
+                const g = isObj(m) ? str(m.group) : null;
+                return g ? [artItemOf(g)] : [];
+              }),
+            },
+          ];
+        return;
+      }
+      if (!pageItem) return;
       // The new page's identity check, and the upgrade's own checks, go with the "Art page" item.
       if (
         checks.some(

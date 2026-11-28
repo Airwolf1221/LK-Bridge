@@ -31,7 +31,7 @@ import { AuthStore } from '../../src/auth/store.js';
 import type { Principal } from '../../src/jobs/index.js';
 import type { McpToolContext } from '../../src/mcp/server.js';
 import { ProjectStore } from '../../src/projects/index.js';
-import type { RawLk } from './f4b-probe.js';
+import { alreadyGone, type RawLk } from './f4b-probe.js';
 import type { SoakRuntime } from './soak.js';
 import { sandboxRun, type SandboxRun } from './steps.js';
 import { waitForJob, type WaitOptions } from './wait.js';
@@ -136,7 +136,7 @@ export async function runArtViewCheck(
         await raw.request('deleteAsset', 'DELETE', `/assets/${f.id}`);
       } catch (e) {
         const m = (e as Error).message;
-        if (!/404|NOT_FOUND|ALREADY_DELETED/i.test(m)) left.push(`${folder} (${f.id}): ${m}`);
+        if (!alreadyGone(e)) left.push(`${folder} (${f.id}): ${m}`);
       }
     }
     if (made.page)

@@ -6,6 +6,7 @@
  * from the maintenance job. Findings are never fixed here: "Propose a fix" and "Re-check now" (src/audits/fixes.ts) are
  * the only two things that read LegendKeeper live, each on the owner's request.
  */
+import { IdentityRulings, type IdentityRuling } from './identity-rulings.js';
 import { indexTaxonomyCheck } from './checks/index-taxonomy.js';
 import { compareSiblingsNav } from '../registry/ordering.js';
 import type { IndexTaxonomyAuditInput } from '../packs/indextax/service.js';
@@ -26,14 +27,15 @@ import { artLayoutCheck, auditLibraryView, characterFolders, type ArtPageText } 
 import type { OutfitRecord } from '../art/store.js';
 import {
   governanceCheck,
+  governanceSteps,
   type GovernanceAuditInput,
   type GovernanceDocument,
   type KnownNames,
 } from './checks/governance.js';
 import type { GovernanceAuditRules } from '../packs/types.js';
 import { orderingCheck, referencesCheck, unclassifiedCheck } from './checks/references.js';
-import { rulesCheck, tagDefinitionOf } from './checks/rules.js';
-import { factsCheck, taxonomyCheck } from './checks/taxonomy.js';
+import { rulesCheck, rulesSteps, tagDefinitionOf } from './checks/rules.js';
+import { factsCheck, taxonomyCheck, taxonomySteps } from './checks/taxonomy.js';
 import {
   makeContext,
   pathOf,
@@ -77,7 +79,12 @@ import { AuditStore, evidenceHashOf, fingerprintOf, type FindingFilter, type Sto
 import { consistencyCheck } from './checks/consistency.js';
 import { narrativeCheck } from './checks/narrative.js';
 import { writesCheck } from './checks/writes.js';
-import { referenceTypesCheck } from './checks/reference-types.js';
+import {
+  referenceTypeCategoryOf,
+  referenceTypesCheck,
+  referenceTypesSteps,
+} from './checks/reference-types.js';
+import { runSliced, Slicer, type Steps } from '../observability/slices.js';
 import type { ReferenceTypeAuditInput } from '../packs/reftypes/service.js';
 import type { UnknownWriteItem } from '../jobs/reconcile.js';
 import type { ConsistencyAuditItem } from './context.js';
@@ -94,14 +101,23 @@ import {
 const CORE_OR_ART_PAGE = /\s-\sCharacter (Core|Art)\s*$/i;
 
 /** The checks, in the order the dashboard lists their categories. */
-export const CHECKS: readonly { readonly id: string; readonly run: Check }[] = [
-  { id: 'rules', run: rulesCheck },
+/**
+ * The checks, in order. R4 B12 (A8-01): a long one also comes as `steps` (a generator yielding once a page or so),
+ * which the run drives in slices (src/observability/slices.ts), giving the event loop a turn every few milliseconds;
+ * `run` is the same check run through without a turn (the tests, a re-check).
+ */
+export const CHECKS: readonly {
+  readonly id: string;
+  readonly run: Check;
+  readonly steps?: (ctx: AuditContext) => Steps<FindingDraft[]>;
+}[] = [
+  { id: 'rules', run: rulesCheck, steps: rulesSteps },
   { id: 'references', run: referencesCheck },
   { id: 'unclassified', run: unclassifiedCheck },
   { id: 'ordering', run: orderingCheck },
-  { id: 'taxonomy', run: taxonomyCheck },
+  { id: 'taxonomy', run: taxonomyCheck, steps: taxonomySteps },
   // v3 F6a (ADR 0076): the Reference Type vocabulary (category taxonomy; the noncanonical fix is the owner's mapping).
-  { id: 'reference-types', run: referenceTypesCheck },
+  { id: 'reference-types', run: referenceTypesCheck, steps: referenceTypesSteps },
   // v3 F6b (ADR 0079): approved index classifications not yet carried out (index_prefix, index_tags).
   { id: 'index-taxonomy', run: indexTaxonomyCheck },
   // v3 F6c (ADR 0080): territories, nations and their subindexes (each of the three switchable per project).
@@ -116,7 +132,7 @@ export const CHECKS: readonly { readonly id: string; readonly run: Check }[] = [
   // v3 F7 (ADR 0070, G7): the art layout (read-only; every fix a proposal).
   { id: 'art-layout', run: artLayoutCheck },
   // v3 F4a (ADR 0063): the governance documents against the bridge (report only).
-  { id: 'governance', run: governanceCheck },
+  { id: 'governance', run: governanceCheck, steps: governanceSteps },
   // v3 F4b (ADR 0064): dates and identity facts restated differently on Authoritative pages (Contradictory only).
   { id: 'consistency', run: consistencyCheck },
   // v3 F4c (ADR 0065): Narratives' layout, numbering, plans and chapters, datelines (report only; mechanical fixes).
@@ -200,6 +216,11 @@ export interface AuditDeps {
     projectId: string,
     pageId: string,
   ) => { readonly id: string; readonly action: string; readonly role: string | null } | null;
+  /** R4 A1-14: the owner's Index Classification decision as it stands now, for the index fixes (null: none). */
+  readonly indexClassification?: (
+    projectId: string,
+    pageId: string,
+  ) => { readonly role: string; readonly subject: string | null } | null;
   /** v3 F6a: a decision as it stands now, for the `reference_type` fix (null: undone). */
   readonly referenceTypeDecision?: (
     projectId: string,
@@ -251,8 +272,11 @@ export class Audits {
   private readonly running = new Set<string>();
   private readonly background = new Set<Promise<void>>();
 
+  /** R4 B8: the owner's "Keeps its own identity" rulings (owner_identity_copy_drift). */
+  readonly identityRulings: IdentityRulings;
   constructor(readonly d: AuditDeps) {
     this.store = new AuditStore(d.db, d.now);
+    this.identityRulings = new IdentityRulings(d.db, d.now);
   }
 
   /** v3 F7.1 (ADR 0072): the `core_upgrade` fix's planner, set by the runtime once the tool layer exists. */
@@ -365,6 +389,46 @@ export class Audits {
     return { finding: this.store.get(projectId, findingId), name, allowed };
   }
 
+  /**
+   * R4 B8: "Keeps its own identity" on an `owner_identity_copy_drift` finding: the page differs from its identity page on
+   * purpose (Mehrana al-Khalid's two incarnations). The finding goes now, and the check is silent for the page while both
+   * pages' copyable identity rows are as the finding saw them (its `state`); once either changes, it reports the page
+   * again. Owner only; a reason is required. Audited `audits.keep_identity`. Changes nothing in LegendKeeper.
+   */
+  keepIdentity(
+    actor: string,
+    projectId: string,
+    findingId: number,
+    reason: string,
+  ): { readonly finding: Finding | null; readonly ruling: IdentityRuling } {
+    if (actor !== 'owner')
+      throw new AuditError('NOT_OWNER', 'Only the owner rules that a page keeps its own identity.');
+    const why = reason.trim();
+    if (why === '') throw new AuditError('REASON_REQUIRED', '“Keeps its own identity” needs a reason.');
+    const f = this.store.get(projectId, findingId);
+    if (!f) throw new AuditError('NOT_FOUND', `No finding ${findingId}.`);
+    const ev = f.evidence as { state?: unknown; identity?: { id?: unknown } };
+    if (f.code !== 'owner_identity_copy_drift' || !f.pageId || typeof ev.state !== 'string')
+      throw new AuditError(
+        'NOT_KEEPABLE',
+        'Only a page whose identity copies differ from its identity page (owner_identity_copy_drift, from an audit since R4) can keep its own identity; acknowledge any other finding instead.',
+      );
+    const ruling = this.identityRulings.keep(projectId, actor, {
+      pageId: f.pageId,
+      pageName: f.pageName ?? f.pageId,
+      identityId: typeof ev.identity?.id === 'string' ? ev.identity.id : '',
+      stateHash: ev.state,
+      reason: why,
+    });
+    this.store.markGone(projectId, findingId, `keep-identity:${this.d.now()}`);
+    this.d.audit(actor, 'audits.keep_identity', projectId, null, {
+      finding: findingId,
+      page: { id: f.pageId, name: f.pageName },
+      reason: why.slice(0, 200),
+    });
+    return { finding: this.store.get(projectId, findingId), ruling };
+  }
+
   // ============================================================================================ reading
 
   list(projectId: string, f: FindingFilter = {}) {
@@ -395,7 +459,7 @@ export class Audits {
    * v3 F7 (ADR 0070, G7): the pages whose blocks the art layout check reads: every page under each character's
    * repository index (an index named as a character folder of the asset library), the index included.
    */
-  private characterPageIds(projectId: string): Set<string> {
+  private async characterPageIds(projectId: string, slicer: Slicer = new Slicer()): Promise<Set<string>> {
     const out = new Set<string>();
     const q = this.d.tree.queries;
     let lib: AssetLibrary | null;
@@ -407,6 +471,8 @@ export class Audits {
     if (!lib || !q.findByDisplayName || !q.subtree) return out;
     const view = auditLibraryView(lib);
     for (const id of characterFolders(lib, view)) {
+      // R4 B12: a character folder at a time (one tree query each), with a turn every slice.
+      if (slicer.due()) await slicer.turn();
       const name = view.folder(id)?.name;
       if (!name) continue;
       for (const m of q.findByDisplayName(projectId, name).data) {
@@ -440,6 +506,9 @@ export class Audits {
       };
     this.running.add(projectId);
     const run = this.store.startRun(projectId, trigger);
+    // R4 B12 (A8-01): the run gives the event loop a turn every slice, between its phases and inside the long ones, so a
+    // request made during an audit waits a slice at most, not a phase.
+    const slicer = new Slicer();
     try {
       const startedAt = run.startedAt;
       const settings = this.d.projectSettings(projectId);
@@ -450,7 +519,9 @@ export class Audits {
       const source = this.d.source ? this.d.source(projectId) : sourceOf(this.d.snapshots);
       // v3 F4a (ADR 0063): the governance root's tabs are kept whole for the governance check (only those pages).
       const governance = this.governanceHook(projectId);
-      const characterPages = this.characterPageIds(projectId);
+      await slicer.turn();
+      const characterPages = await this.characterPageIds(projectId, slicer);
+      await slicer.turn();
       const built = await buildModel(source, projectId, {
         propertiesName: treeSettings.propertiesName,
         tagSource: cfg.tagSource,
@@ -465,6 +536,15 @@ export class Audits {
         return { runId: run.id, state: 'skipped', summary, changed: false, skipped: true };
       }
       const model = built.model;
+      await slicer.turn();
+      const governanceIn = governance ? governanceInput(governance, model, cfg) : null;
+      await slicer.turn();
+      const consistency = await this.consistencyItems(projectId);
+      await slicer.turn();
+      const nations = await this.nationTaxonomyInput(projectId);
+      await slicer.turn();
+      const templated = this.templatedNamesInput(projectId, characterPages);
+      await slicer.turn();
       const ctx = this.context(
         projectId,
         model,
@@ -472,18 +552,18 @@ export class Audits {
         types,
         treeSettings,
         settings,
-        governance ? governanceInput(governance, model, cfg) : null,
-        await this.consistencyItems(projectId),
-        await this.nationTaxonomyInput(projectId),
-        this.templatedNamesInput(projectId, characterPages),
+        governanceIn,
+        consistency,
+        nations,
+        templated,
       );
       const drafts: FindingDraft[] = [];
       for (const c of CHECKS) {
-        // v3 F6a.1 (ADR 0076 amendment 1): each check is a synchronous pass over every page; the run yields to the event
-        // loop between them, so a whole-repository audit cannot hold every request and the scheduler for its length.
-        await new Promise<void>((resolve) => setImmediate(resolve));
+        // v3 F6a.1 (ADR 0076 amendment 1): the run yields to the event loop between the checks; R4 B12 (A8-01): and
+        // inside a long one, which comes as steps, every slice.
+        await slicer.turn();
         try {
-          drafts.push(...c.run(ctx));
+          drafts.push(...(c.steps ? await runSliced(c.steps(ctx), slicer) : c.run(ctx)));
         } catch (e) {
           throw new AuditError(
             'CHECK_FAILED',
@@ -504,8 +584,18 @@ export class Audits {
           },
           sourceKind: 'bridge',
         });
-      const stored = drafts.map((d) => this.stored(ctx, d));
-      const counts: RunCounts = this.store.commit(projectId, run.id, stored);
+      await slicer.turn();
+      const stored: StoredDraft[] = [];
+      for (const d of drafts) {
+        if (slicer.due()) await slicer.turn();
+        stored.push(this.stored(ctx, d));
+      }
+      // R4 B12 (A8-01): each finding's row (its serialised evidence and hash) is made in slices before the commit, whose
+      // transaction then only writes (a transaction is never split by a turn: it stays all or nothing).
+      const rows = await runSliced(this.store.commitRows(projectId, run.id, stored), slicer);
+      await slicer.turn();
+      const counts: RunCounts = this.store.commitPrepared(projectId, run.id, rows);
+      await slicer.turn();
       // v3 F6d (ADR 0082): the Templated Names report the run worked out (once, memoised), for the dashboard.
       const names = this.d.templatedNamesSink ? templatedNamesReport(ctx) : null;
       if (names)
@@ -670,7 +760,11 @@ export class Audits {
           ...(this.coreUpgrader ? { coreUpgrade: this.coreUpgrader } : {}),
           ...(opts.direct === true ? { direct: true } : {}),
           ...(this.d.referenceTypeDecision ? { referenceTypeDecision: this.d.referenceTypeDecision } : {}),
+          // R4 A1-13: the page's live primary category, read as the reference type checks read it.
+          referenceTypeCategory: (pid: string, tags: readonly string[]) =>
+            this.referenceTypeCategory(pid, tags),
           ...(this.d.nationSubindexDecision ? { nationSubindexDecision: this.d.nationSubindexDecision } : {}),
+          ...(this.d.indexClassification ? { indexClassification: this.d.indexClassification } : {}),
           ...(this.territoryCreator ? { territoryCategory: this.territoryCreator } : {}),
           ...(this.templatedRenamer ? { templatedRename: this.templatedRenamer } : {}),
           // v3 F6b (ADR 0079): T11's order where the approved pack carries it (and as the narrative order's fallback).
@@ -895,6 +989,20 @@ export class Audits {
     }
   }
 
+  /**
+   * R4 A1-13: a page's primary category as the `reference_type_*` checks read it from its tags (the approved pack's
+   * retag vocabulary), for the `reference_type` fix's live check; null when no vocabulary is approved (or unreadable).
+   */
+  private referenceTypeCategory(projectId: string, tags: readonly string[]): string | null {
+    let input: ReferenceTypeAuditInput | null;
+    try {
+      input = this.d.referenceTypes?.(projectId) ?? null;
+    } catch {
+      input = null;
+    }
+    return input ? referenceTypeCategoryOf(tags, input.rules) : null;
+  }
+
   /** v3 F6d (ADR 0082): templated names' input (null: none, or it could not be read: logged). */
   templatedNamesInput(
     projectId: string,
@@ -964,13 +1072,13 @@ export class Audits {
     const registry = this.d.registry.forProject(projectId).store;
     const chron = this.d.chronology;
     const ready = chron.readiness(projectId);
-    const lastChecks = chron.store.lastCheck(projectId);
-    const lastGood = lastChecks && lastChecks.state === 'succeeded' ? lastChecks : null;
+    // R4 A5-05: the newest check that succeeded, even while another runs or after one failed.
+    const lastGood = chron.store.lastSucceededCheck(projectId);
     const db = this.d.db;
     const recs = db
       .prepare(
         `SELECT id, page_id, page_name, action, created_at, job_id FROM lifecycle_records
-         WHERE project_id = ? AND state = 'incomplete' AND set_id IS NULL ORDER BY id`,
+         WHERE project_id = ? AND state = 'incomplete' AND set_id IS NULL AND reverted_at IS NULL ORDER BY id`,
       )
       .all(projectId) as {
       id: number;
@@ -983,7 +1091,7 @@ export class Audits {
     const sets = db
       .prepare(
         `SELECT id, root_id, root_name, action, created_at, job_id, pages FROM lifecycle_sets
-         WHERE project_id = ? AND state = 'incomplete' ORDER BY id`,
+         WHERE project_id = ? AND state = 'incomplete' AND reverted_at IS NULL ORDER BY id`,
       )
       .all(projectId) as {
       id: number;
@@ -1126,6 +1234,7 @@ export class Audits {
       ...(this.d.indexTaxonomy ? { indexTaxonomy: this.indexTaxonomyInput(projectId) } : {}),
       ...(nationTaxonomy ? { nationTaxonomy } : {}),
       ...(templatedNames ? { templatedNames } : {}),
+      identityRulings: this.identityRulings.hashes(projectId),
     });
   }
 

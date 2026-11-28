@@ -19,6 +19,35 @@ export function openDatabase(path: string): Db {
   return db;
 }
 
+/** What `optimizeDatabase` did. */
+export interface OptimizeResult {
+  readonly ok: boolean;
+  /** How long it took, in milliseconds. */
+  readonly ms: number;
+  readonly error?: string;
+}
+
+/**
+ * R4 B13: SQLite's statistics upkeep, `PRAGMA optimize`. It runs ANALYZE only on the tables whose statistics have gone
+ * stale, with a bounded analysis (SQLite 3.46 and later), so it takes milliseconds, and it keeps the query planner
+ * choosing the right indexes as the tables grow. The bridge runs it on a schedule (the `sqlite-optimise` maintenance
+ * job), at shutdown (SQLite's advice: just before a connection closes), and after a full snapshot's big writes. Never
+ * throws: a failure is returned for the caller to log.
+ */
+export function optimizeDatabase(db: Db): OptimizeResult {
+  const t0 = performance.now();
+  try {
+    db.pragma('optimize');
+    return { ok: true, ms: Math.round(performance.now() - t0) };
+  } catch (e) {
+    return {
+      ok: false,
+      ms: Math.round(performance.now() - t0),
+      error: e instanceof Error ? e.message : String(e),
+    };
+  }
+}
+
 /**
  * The absolute path of the file a database was actually opened from, or null for an in-memory or temporary one. Read from
  * SQLite itself (`PRAGMA database_list`), so it is the database the handle really is, whatever configuration said.

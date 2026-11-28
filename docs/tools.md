@@ -23,6 +23,13 @@ The text is `BRIDGE_INSTRUCTIONS` in `src/mcp/tools/index.ts`; a test checks it 
 ## How results look
 
 Every result is one text block: compact JSON naming the project, then that project's budget footer on the last line.
+Since R4 B3 the footer ends with the tools version, `· tools 3f9a2c1b`: a hash of the tools the connection is shown
+(each one's name, title, description, input schema, annotations and `_meta`; src/mcp/tools-version.ts), so it moves
+when a deploy changes a tool, the connection's scope changes or a pack's tools are listed. When the connection's last
+`tools/list` gave it an older version (kept in the `mcp_tool_lists` table, migration 5110, so a list from before a
+deploy counts), the footer goes on: `· YOUR TOOL LIST IS OLDER (<its version>): ask the person to refresh this
+connector’s tools in their app (…)`, on every result until the connection lists its tools again; a client listening
+for it is also sent `notifications/tools/list_changed` once. A deploy that changes no tool leaves the version as it was.
 
 ```
 {"project":"arkona","status":"succeeded","operationId":"getDocumentBlocks","result":{"id":"d1","version":"v3","blockCount":12,"outline":[…]},"requestIds":["lkb.r….1"]}
@@ -43,8 +50,8 @@ A refused `project` argument (below) carries the default project's footer, since
   allow or refuse; they never turn a write into a proposal. The per-profile safety rails (and their `proposedBecause`)
   and the packs' per-tool "always propose" switches were removed in F12. A proposal comes only from a connection at
   scope `propose` (every write: `proposal_captured`, never resubmit it, follow it with `bridge_proposal_status`) or from
-  the owner's automation for a code at Propose; the exception is a chronology change that only adds a link, still a
-  proposal at every scope.
+  the owner's automation for a code at Propose. A chronology change that only adds a link is direct at scope `write`
+  too (ADR 0081 amendment 1: on the Review page, whose Revert takes the link off).
 
 ## How the tools are described (v2 E3)
 
@@ -123,7 +130,7 @@ budget (arkona): writes 0/120·min …
 | `list_assets`               | read   | true / false / true / false                                     | none (the asset tree)                                                                                                                     |
 | `read_document`             | read   | true / false / true / false                                     | 1 read (a map: 2; a timeline: 2 + 1 per 100 events)                                                                                       |
 | `write_page`                | write  | false / **true** / false / false                                | 2 reads + 1 write + 1 verify read                                                                                                         |
-| `set_facts`                 | write  | false / **true** / false / false                                | see below (typically 5 reads + 2 writes for two facts, the pre-image read Revert needs included)                                          |
+| `set_facts`                 | write  | false / **true** / false / false                                | see below (typically 4 reads + 2 writes for two facts, Revert's pre-images included)                                                      |
 | `create_index`              | write  | false / false / false / false                                   | see [C2b](#resources-documents-and-characters-v2-c2b)                                                                                     |
 | `create_resource`           | write  | false / false / false / false                                   | see C2b                                                                                                                                   |
 | `create_bare_resource`      | write  | false / false / false / false                                   | 1 write + 1 listing + the tree’s re-read                                                                                                  |
@@ -229,7 +236,10 @@ on the page, in the same job or proposal, measured when the job runs; `lastMajor
 
 ### Bridge awareness
 
-**`bridge_info`** `{ project? }`: version; the asked project (`projectInfo`: name, id, display name, default, read-only, available) and every project (`projects`); the project's LegendKeeper name and the key's role (`ADMIN`, `MEMBER` or `unknown`; inferred from `listMembers`, because LK shows member emails to ADMIN keys only); read-only flag (`effective`; `bridge`, the bridge-wide flag; `project`, the project's own flag; configured, overridden); whether writes are paused or draining, and `canWrite`; writer pool; the calling connection, its profile and its live scope (`read`, `propose` or `write`), and `canWriteAs` (`direct`, `proposal (the owner approves)` or `no (read-only)`); since v3 F5b, `automation`: the finding codes the bridge's automation handles in the project (`code`, `name`, `setting`: `propose automatically` or `apply automatically`, `paused`), `pausedAll`, and a note: the bridge fixes these after the nightly audit (or proposes the fix), so do not propose or apply the same fixes; only the owner changes these settings ([ADR 0068](adr/0068-v3-f5b-automatic-actions-for-audits.md)). The project name and role come from one lookup per project shared by every caller and cached for 10 minutes; it runs as the bridge's own work (`system` principal, v1.0.1), so a failure there shows on the dashboard's Errors page under `system`, not in a caller's `bridge_errors_recent`.
+**`bridge_info`** `{ project? }`: version; since R4 B3 `tools`, the tools version: `version` (8 hex digits, the hash
+the budget line ends with), `build` (the package version and, when the checkout can be read, its commit:
+`1.0.2+a87504b`), `tools` (how many this connection is shown), `yourList` (the version its last `tools/list` gave it;
+null when none is recorded), `current` and a note saying what to do when it is false; the asked project (`projectInfo`: name, id, display name, default, read-only, available) and every project (`projects`); the project's LegendKeeper name and the key's role (`ADMIN`, `MEMBER` or `unknown`; inferred from `listMembers`, because LK shows member emails to ADMIN keys only); read-only flag (`effective`; `bridge`, the bridge-wide flag; `project`, the project's own flag; configured, overridden); whether writes are paused or draining, and `canWrite`; writer pool; the calling connection, its profile and its live scope (`read`, `propose` or `write`), and `canWriteAs` (`direct`, `proposal (the owner approves)` or `no (read-only)`); since v3 F5b, `automation`: the finding codes the bridge's automation handles in the project (`code`, `name`, `setting`: `propose automatically` or `apply automatically`, `paused`), `pausedAll`, and a note: the bridge fixes these after the nightly audit (or proposes the fix), so do not propose or apply the same fixes; only the owner changes these settings ([ADR 0068](adr/0068-v3-f5b-automatic-actions-for-audits.md)). The project name and role come from one lookup per project shared by every caller and cached for 10 minutes; it runs as the bridge's own work (`system` principal, v1.0.1), so a failure there shows on the dashboard's Errors page under `system`, not in a caller's `bridge_errors_recent`.
 
 **`bridge_budget`** `{ project?, allProjects? }`: one project's tiers (used, limit, remaining, seconds to reset, any block after a 429, drift), queue depth per priority, write pacing. `allProjects: true` lists every project's budget side by side. v2 E5.5: `learnedOperationLimits` (only when there are any) lists the limits LegendKeeper reported for an operation group that match no documented tier (the asset routes' about 20 a minute): group, operations, limit, window, remaining, seconds since last seen, seconds to expiry, any block.
 
@@ -372,7 +382,8 @@ result is a handle.
 
 **`get_bridge_guide`** and **`get_markdown_guide`** `{ section? }` return [bridge-guide.md](bridge-guide.md) and
 [markdown.md](markdown.md), whole or one section by heading (`"Keep regions"`, or `"A > B"`). Both are also MCP resources: `lk-bridge://guides/bridge` and `lk-bridge://guides/markdown`
-(`text/markdown`). Cost: none.
+(`text/markdown`). The bridge guide's answer starts with `tools`, the tools version as `bridge_info` states it (R4
+B3). Cost: none.
 
 **Forgiving sections (v2 E3b).** A heading is matched exactly first (case does not matter). A miss is matched loosely, and the evaluation showed why: agents guess names such as "find pages", "Promote" or a label copied from the which-tool table, and six exact-match misses wasted calls. The loose match ignores case, punctuation and spacing; counts the key words of a heading (a word found in few headings counts for more than "page" or "text"); knows a few synonyms ("promote", "promotion" and "lifecycle" lead to the page lifecycle; "find", "search" and "read" to finding and reading; "canon" and "approval", "image" and "upload", "date" and "timeline", and so on); and takes the labels of the "Which tool?" table as aliases of the section they point to. One clear match returns that section with `matched` naming the exact name to ask for next time; several return `SECTION_AMBIGUOUS` with the `candidates`; none returns `SECTION_NOT_FOUND` with `sections`, every exact section name. The bridge guide's "How to decide" lists the exact names. The code is `src/mcp/tools/guide-sections.ts`.
 
@@ -671,20 +682,23 @@ every kept item exactly as read (`id`, `rank`, `resourceId`, `documentId`), then
 
 **Cost.** Planning: 1 read (plus 1 the first time a template's order is needed). The job: 1 read to check (plus 1 per
 collection changed), 1 write per fact changed, added or removed, 1 read and 1 write per collection changed, 1 read to
-verify and 1 for the tree; since v3 F12 each row change after the first reads its row for the journal pre-image Revert
-needs (that read also gives the next write its version). Changing two facts: 5 reads and 2 writes (4 before F12). Two
-facts and one link: 6 reads and 3 writes. A
+verify and 1 for the tree. Each row change keeps a journal pre-image for Revert (v3 F12): since R4 B14 it is the row as
+the job's check read it, when the job has not written that row since and the change chains its version, so it costs no
+read; a change with no version to chain reads its row inside the lock (for its version and its pre-image at once).
+Changing two facts: 4 reads and 2 writes (5 from F12 to R4 B14, 4 before F12). Two facts and one link: 6 reads and 3
+writes. A
 dry run, or a proposal: the planning read (a proposal adds 1 read per property to capture it, and runs the job when
 approved).
 
 **Versions from the ETag (v2 D1.1, [ADR 0039](adr/0039-date-styles-timeline-repair-and-etag-versions.md)).** LegendKeeper
 answers a row write with no version in its body but with an `ETag` header (a delete answering 204 sends one too), so
 the bridge uses that ETag as the write's new version for the next chained If-Match, and a chained row write no longer
-reads the property inside the lock. Measured since v3 F12 (test/facts/etag.test.ts): changing two facts costs 5 reads
-and 2 writes with a version in the body, an ETag or neither, since the second change's pre-image read (the one Revert
-needs) gives it its version anyway (before F12: 4 with it, 6 without); a change, a change, an addition and a removal 6
-reads against 7, with the same 4 writes (before F12: 6 against 10): the ETag now saves only the in-lock read of a
-chained addition. A removal reads its row for the journal pre-image either way. With neither a body version nor an ETag the bridge re-reads (the safe fallback). The
+reads the property inside the lock. Measured since R4 B14 (test/facts/etag.test.ts): changing two facts costs 4 reads
+and 2 writes with a version in the body or an ETag, 5 with neither (the second change then reads its row for its
+version, and that read is its pre-image too; 5 in every case from F12 to B14; before F12: 4 with it, 6 without); a
+change, a change, an addition and a removal 5 reads against 7, with the same 4 writes (6 against 7 from F12 to B14;
+before F12: 6 against 10). A removal reads its row for the journal pre-image either way (after an addition, which is
+another write to the property, the check's read no longer stands for the rows). With neither a body version nor an ETag the bridge re-reads (the safe fallback). The
 project setting `useEtagVersions` (default on; Projects page) switches it off without a deploy if the sandbox's B12
 check ever fails.
 
@@ -952,10 +966,10 @@ reads, the job's checks, the canon guard's in-lock read, the verify step and the
 
 | Call                                                    | Reads | Writes |
 | ------------------------------------------------------- | ----- | ------ |
-| `create_character` core with a new index, 1 caller fact | 19    | 9      |
-| `create_character` compact, no caller facts             | 13    | 7      |
+| `create_character` core with a new index, 1 caller fact | 13    | 9      |
+| `create_character` compact, no caller facts             | 8     | 7      |
 | `create_character` that returns an existing page        | 1     | 0      |
-| `create_resource` with 2 facts and 1 link               | 12    | 6      |
+| `create_resource` with 2 facts and 1 link               | 10    | 6      |
 | `create_bare_resource`                                  | 3     | 1      |
 | `update_resource` rename (re-placed among its siblings) | 4     | 1      |
 | `move_resource`                                         | 3     | 1      |
@@ -964,18 +978,22 @@ reads, the job's checks, the canon guard's in-lock read, the verify step and the
 | `create_document`                                       | 4     | 1      |
 | `update_document`                                       | 6     | 1      |
 | `delete_document`                                       | 7     | 1      |
-| `set_facts`, 2 facts                                    | 5     | 2      |
+| `set_facts`, 2 facts                                    | 4     | 2      |
 
 The creates are Working by default (v2 C2c), so an index gets no Status (fewer reads and writes) and a page from a
 template gets its status tag in one more write; the measured rename is of the only page under `[INDEX] Working` (no
 re-placing); a document delete reads the page's facts and the document for the delete-document canon rule. The numbers
 include each write's change snapshot (v2 E1a: a new page's document, a map's settings and features) and, since v3 F12
-([ADR 0081](adr/0081-v3-f12-direct-writes-review-safety-net.md)), the pre-image reads Revert needs (each property row
-update after the first: the Core +5, the Compact Reference +4, `create_resource` +1, `set_facts` +1) and the copy kept
-before a delete (`delete_resource` +2: the page and its document; `delete_document` +3: the page's settings and that
-document only). Before, the table left the change snapshot's reads out (the Core 11, the Compact Reference 8,
-`create_resource` 10, `create_bare_resource` 2, `restore_resource` 3, `create_document` 2, `update_document` 4) and
-`delete_resource`, `delete_document` and `set_facts` were 4.
+([ADR 0081](adr/0081-v3-f12-direct-writes-review-safety-net.md)), the copy kept before a delete (`delete_resource` +2:
+the page and its document; `delete_document` +3: the page's settings and that document only). The pre-images Revert
+needs for the property row updates cost nothing more since R4 B14 (ADR 0081 amendment 3): the rows the job's check read
+stand for them, the updates chaining their versions. From F12 to B14 each update after the first read its rows (the
+Core 19 reads, the Compact Reference 13, `create_resource` 12, `set_facts` 5), and that read also made the lifecycle
+guard judge a chained Status update again on the whole sidebar (one more read for the Core and the Compact Reference),
+which CR-08 leaves out: the update's If-Match already proves the rows are as the job's check saw them. Before E1a and
+F12 the table left the change snapshot's reads out (the Core 11, the Compact Reference 8, `create_resource` 10,
+`create_bare_resource` 2, `restore_resource` 3, `create_document` 2, `update_document` 4) and `delete_resource`,
+`delete_document` and `set_facts` were 4.
 
 Where they go, for a Working Core with a new index: 2 template sidebars (planning), 2 creates; for the Core, 1 copy
 check, 1 in-lock read of the rows and 1 canon check of the sidebar, then 1 write per fact (Status included) and 1 for
@@ -1181,15 +1199,16 @@ the move as well. **D1.1** (the ETag as the next write's version, above) took a 
 updates now keep the journal pre-image Revert needs, which costs `archive_page` and `unarchive_page` 3 more job reads
 (4 for archiving a Working page, whose five facts are all updates: 15 → 18 or 19); that read also gives the next write
 its version, so the ETag now saves 1 read off `archive_page` from Authoritative, 2 off `promote_page` and none off the
-others. The numbers below are measured with it (test/lifecycle/etag-costs.test.ts compares the three ways a version
-can arrive).
+others. R4 A1-22 keeps the note's document before its removal (`unarchive_page` 1 more), and R4 B14 lets the rows the
+job's check reads serve the fact updates' pre-images (3 or 4 fewer). The numbers below are measured with them
+(test/lifecycle/costs.test.ts; test/lifecycle/etag-costs.test.ts compares the three ways a version can arrive).
 
 | Call                               | Capture reads | Job reads | Job writes |
 | ---------------------------------- | ------------- | --------- | ---------- |
-| `archive_page`, from Authoritative | 6             | 18        | 8          |
-| `archive_page`, from Working       | 5             | 19        | 8          |
-| `unarchive_page`, to Authoritative | 4             | 18        | 7          |
-| `unarchive_page`, to Working       | 4             | 18        | 7          |
+| `archive_page`, from Authoritative | 6             | 15        | 8          |
+| `archive_page`, from Working       | 5             | 15        | 8          |
+| `unarchive_page`, to Authoritative | 4             | 16        | 7          |
+| `unarchive_page`, to Working       | 4             | 16        | 7          |
 | `move_to_working`                  | 3             | 11        | 3          |
 | `promote_page`                     | 2             | 11        | 5          |
 
@@ -1242,7 +1261,8 @@ expected state (`[BSRC]` or `[BWRK]` for `archive_page`, one state for the whole
 `[BWRK]` for `promote_page`; `[BARC]` archived with this set for `unarchive_page`) and `[INDEX]` pages. Refused: an
 unclassified page, a lifecycle-inconsistent page, either lifecycle index, a page in another state, a set mixing
 Authoritative and Working pages, a page whose own change stopped part-way, a page with no page document (archiving), a
-set not where its state says. At most **100 pages** (`SET_TOO_LARGE`). A page the tree has not seen yet:
+set not where its state says. At most **100 pages** (`SET_TOO_LARGE`; since R4 A6-02 the owner's
+`LIFECYCLE_SET_MAX_PAGES`, 1 to 1,000, which also bounds the pages under a restored page the restore guards judge). A page the tree has not seen yet:
 `SET_NOT_IN_TREE` (try after the next sweep).
 
 **The result** (and the dry run): `set` (root, pages, content pages, indexes, from, to, new parent, place), `pages`
@@ -1427,7 +1447,7 @@ Measured against the mock LegendKeeper (test/packs/costs.test.ts), every request
 | Compact, Working, a dry run                            | 4          | 0         | 0          |
 | Compact, Working                                       | 4          | 20        | 19         |
 | Developed, Working: Core, Biography and a Relationship | 8          | 57        | 46         |
-| An Art page with one image for an existing character   | 7          | 28        | 16         |
+| An Art page with one image for an existing character   | 7          | 29        | 16         |
 
 Three of the planning reads are the pack's governance pages (read again in the job's first check). Since v3 F7d an art
 call also reads the identity page (and an existing Art page's sidebar) to plan; a new Art page's job checks the identity
@@ -1481,7 +1501,10 @@ listed in [packs.md](packs.md#the-owner-table-v3-f3b)).
   Polities index) is `NATION_NEEDS_INDEX`; `promoteNation: true` makes `[INDEX] <Nation>` from AI Index there (its
   routing text drafted), moves the Reference into it (id, links and tags kept) and places the owner beside it, in the
   same proposal; the move of canon makes it canonical. `createSubindex: "<Nation> <Category>"` makes one national
-  subindex, its own step, for a category the type lives in.
+  subindex, its own step, for a category the type lives in. Once the Nation type is seeded it is `<Nation> <Role>` (the
+  nation's short name first), and the job binds it as that nation's role when it succeeds, as `create_index`'s role form
+  does (R4 B15); a role bound to another index already is refused with `ROLE_BOUND`, naming that index (give it as
+  `home`).
 - **The race roster.** `type: "Species"` with `kind`: `racialGroup` (home Races of Arkona, `<Group> - Racial Group
 Reference`, tag Racial Group), `race` (home its group's Racial Group Reference or Races of Arkona, `<Race> - Core
 Information`, Reference Type Race Core Reference) or `subrace` (home its race's Core Information, `<Subrace> -
@@ -1537,7 +1560,8 @@ before. **Proposal or job**: the connection's scope (v3 F12; the pack's switch a
 `propose` one proposal (canonical for a new Authoritative Art page or an Authoritative Compact Reference's upgrade); at
 scope `write` a direct job, canon included, on the Review page with Revert. A group without `outfit` holds the design pieces; a
 group with `outfit`, that outfit's. Planned once, together: the folders read live once, the outfit record once, each
-group matched (a near match refused unless `newOutfit`), groups naming the same outfit merged (a note), placement as
+group matched (a near match refused unless `newOutfit`; the call's new outfits are compared with each other too),
+groups naming the same outfit merged (a note), placement as
 below counting the outfit's recorded pieces plus this call's; ANY problem in any group refuses the whole call with every
 problem listed (`ART_GROUPS_REFUSED`, `problems`). Limits `ART_CALL_MAX_GROUPS` (40) and `ART_CALL_MAX_IMAGES` (120):
 `ART_CALL_TOO_LARGE`. One form or the other: `ART_FORMS_MIXED`. The proposal's items, in order: "Art page" (when the call
@@ -1593,7 +1617,8 @@ F6a, [ADR 0076](adr/0076-v3-f6a-reference-type-vocabulary.md)): every Reference 
 REPOSITORY (the Legacy Canon Archive, Design References, Working, Archived and Narratives pages left out and counted in
 `excluded`), from the tree's stored sidebars, free. One row per value and primary category: `count`, `pages` (id, name,
 path, category, lifecycle, coverage when not ok, `specialist`), `status` (`canonical`, `mapped`, `specialist`,
-`rejected`, `open`), the `suggestion` and its `reason` (synonyms, time words moved to Temporal Scope, scope words moved
+`rejected`, `open`), a canonical row's `roleWord` once the vocabulary is published (from the approved version, free: the
+word a templated source name takes; R4 A3-02), the `suggestion` and its `reason` (synonyms, time words moved to Temporal Scope, scope words moved
 to placement or Scope), or no confident suggestion with `candidates`; the owner's `decision` and any `conflict` with the
 published section. `coverage` as `query_facts`: pages read recently, stale and never read (listed in `unread`), the
 oldest read, the tree's confirmation. Paged (limit up to 200). Listed while the approved pack version has a vocabulary.
@@ -1613,7 +1638,7 @@ approved pack version carries the rules. The owner decides on the dashboard's In
 (read; v3 F7b, [ADR 0071](adr/0071-v3-f7b-seeing-character-art.md)): lets an agent SEE a character's art. Exactly one
 selector: `asset` (1 to 6 asset ids or file URLs, both forms `https://assets.legendkeeper.com/<projectId>_<uuid>.webp` and
 the older `…/<uuid>.webp`; a URL the asset tree lacks is checked as `write_page`'s images are, one live listing at most
-every five minutes); `character` (its folders read live first, F7's G9: design pieces, then Wardrobe's loose pieces, its
+every five minutes, the owner's `ASSET_URL_RELIST_MS` since R4 A6-02); `character` (its folders read live first, F7's G9: design pieces, then Wardrobe's loose pieces, its
 outfit folders and any legacy folder), with `outfit` (its name or an alias through F7's outfit record and matcher; a near
 miss is `OUTFIT_NEAR_MATCH` with the candidates, an unknown one `OUTFIT_NOT_FOUND` listing the outfits) or `design: true`
 (the pieces in its own folder only); `page` (every image block on the page, in document order, each page document read
@@ -1636,7 +1661,10 @@ orientation applied, metadata dropped, long edge at most 1,568 px (never enlarge
 source has no alpha and is smaller so), quality stepped down to 60 then the size shrunk until under 1 MB; `inline` reports
 the delivered format, size and dimensions. At most 6 MB of image data a result: the rest `inlineSkipped: "result size"`.
 A failed download or resize: `inline: { ok: false, reason }`, the link and authority kept. `howToView` on every result
-that includes links: "Open each url with your web browsing tool, not with code: code sandboxes cannot reach this host."
+that includes links (R4 B2, the owner's order of routes): look at the inline images first; if you cannot see them, the
+likely cause is a stale chat or connector, so ask the person to refresh or reconnect the bridge's connector in their
+app; opening each url with a web browsing tool is a last resort (ChatGPT's browser cannot open these urls, and code
+cannot reach the asset host); never describe a character from an image you could not see.
 
 Bytes come only through `downloadAsset` (the governor and the guarded transport), each download counted as one read;
 the resized image is kept in the art cache (`ART_CACHE_DIR`, default `art-cache/` beside the database; `ART_CACHE_MAX_MB`,
@@ -1667,8 +1695,8 @@ Measured against the mock LegendKeeper (test/packs/owner-costs.test.ts), every r
 | -------------------------------------------- | ---------- | --------- | ---------- |
 | Compact owner, a dry run                     | 4          | 0         | 0          |
 | Compact owner, Working                       | 4          | 20        | 13         |
-| Compact owner, Authoritative                 | 4          | 18        | 13         |
-| promoteNation: index, Reference moved, owner | 7          | 31        | 16         |
+| Compact owner, Authoritative                 | 5          | 18        | 13         |
+| promoteNation: index, Reference moved, owner | 8          | 31        | 16         |
 | Relationship of two canon characters         | 14         | 40        | 15         |
 | Art: a new Art page with one image           | 9          | 29        | 17         |
 | Art: one image on an existing Art page       | 7          | 11        | 3          |
@@ -1823,14 +1851,14 @@ and for A3 `PROPOSAL_NOT_FOUND` and `PROPOSAL_NOT_PENDING` (only a pending propo
 
 ### Costs (reads and writes)
 
-| Call                                             | Reads                                                                                                                | Writes                                  |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| `search` with `content: true`                    | 0                                                                                                                    | 0                                       |
-| `search` with `content: "live"`                  | 1                                                                                                                    | 0                                       |
-| `arkona_appraise_owner`                          | 0 (`live: true`: 2 a page, at most 25 pages)                                                                         | 0                                       |
-| `arkona_change_impact`                           | 0 (`live: true`: 1)                                                                                                  | 0                                       |
-| `arkona_working_digest`, `arkona_visual_hygiene` | 0                                                                                                                    | 0                                       |
-| `arkona_appraisal_fix`                           | 1 (the re-read); then the fix's own (at once at scope `write` when the switch follows the scope, else once approved) | the fix's own, at once or once approved |
+| Call                                             | Reads                                                                                            | Writes                                  |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------ | --------------------------------------- |
+| `search` with `content: true`                    | 0                                                                                                | 0                                       |
+| `search` with `content: "live"`                  | 1                                                                                                | 0                                       |
+| `arkona_appraise_owner`                          | 0 (`live: true`: 2 a page, at most 25 pages)                                                     | 0                                       |
+| `arkona_change_impact`                           | 0 (`live: true`: 1)                                                                              | 0                                       |
+| `arkona_working_digest`, `arkona_visual_hygiene` | 0                                                                                                | 0                                       |
+| `arkona_appraisal_fix`                           | 1 (the re-read); then the fix's own (at once at scope `write`; once approved at scope `propose`) | the fix's own, at once or once approved |
 
 The full-text index is built and updated from the snapshot store (no LegendKeeper read). On a fixture of Arkona's size
 (1,500 pages) it builds in about 2 seconds, takes a five-page change snapshot in about 40 ms, answers a phrase in about
@@ -1928,13 +1956,14 @@ has the new name; only what is left is planned). `report` (a rename's id, its pr
 state and that list, free.
 
 **Costs (measured against the mock).** Planning reads each page of the set and each document holding the name once, plus
-the pack's three governance reads: 22 reads for the test character (seven pages, six other pages naming her, two
-chronology rows); its approved job (the plan's ticks: 7 items left out) 185 requests, 46 of them writes, its check,
-read-back and change snapshot included (CR-2026-11-R3: history is judged again when the job runs, one read of each page
-with restatements; 177 before that, and 185 with 49 writes before the amendment, which no longer writes the two custom
-labels; R3-56's moves in sequence send one move fewer, 47 writes before, and two of the moves read their page and send
-nothing). The culture with six characters: 13 reads to plan, its job 95 requests, 20 of them writes (93 before R3; 98
-before the amendment). `dryRun` states the plan's own estimate (`cost`). A plan whose check or read-back would hold more
+the pack's three governance reads: 27 requests for the test character (seven pages, six other pages naming her, two
+chronology rows); its job (the plan's ticks: 7 items left out) 185 requests, 46 of them writes, its check, read-back and
+change snapshot included (R4 B14: one read of a page's rows serves its row writes' pre-images, 194 before; v3 F12: each
+sidebar row write read its rows first, for Revert, 185 before; CR-2026-11-R3:
+history is judged again when the job runs, one read of each page with restatements; 177 before that, and 185 with 49
+writes before the amendment, which no longer writes the two custom labels; R3-56's moves in sequence send one move
+fewer, 47 writes before, and two of the moves read their page and send nothing). The culture with six characters: 13
+reads to plan, its job 96 requests, 20 of them writes (95 before F12; 93 before R3; 98 before the amendment). `dryRun` states the plan's own estimate (`cost`). A plan whose check or read-back would hold more
 than 5,000 entries in one step is refused before anything is proposed (`STEP_TOO_LARGE`).
 
 ### Selective approval (every proposal made of items)
@@ -2102,10 +2131,10 @@ proposal. `arkona_create_character`'s `split` is refused with the same code.
 | `arkona_split_appraisal`                                                            | 0 (`live: true`: 2 a page, at most 25)                                         | 0      |
 | `arkona_split_owner`, a character monolith: plan (dry run)                          | 13 (10 the plan's own, 3 the pack's governance)                                | 0      |
 | the same, proposed                                                                  | 26                                                                             | 0      |
-| its job (six new owners and a new index, the Core upgrade, one remapped Dependency) | 248 (estimated 175 reads)                                                      | 89     |
+| its job (six new owners and a new index, the Core upgrade, one remapped Dependency) | 248 (estimated 124 reads; the job's steps read 131, the tree's re-reads 28)    | 89     |
 | `arkona_split_owner`, an owner with two domains: proposed                           | 12                                                                             | 0      |
-| its job (one new owner, one existing owner, two remapped Dependencies)              | 84 (estimated 58 reads)                                                        | 22     |
-| phase 2                                                                             | `archive_page`'s own (about 6 reads to plan, then about 18 reads and 8 writes) | 8      |
+| its job (one new owner, one existing owner, two remapped Dependencies)              | 84 (estimated 48 reads)                                                        | 22     |
+| phase 2                                                                             | `archive_page`'s own (about 6 reads to plan, then about 15 reads and 8 writes) | 8      |
 | a conflict on an existing owner's append (LegendKeeper answers 412)                 | one more read, and the write again                                             | 1      |
 
 ## Setting packs: retagging (v3 F3f)
@@ -2428,7 +2457,7 @@ revision: 3 reads and one write per changed field plus the text; a renumbering: 
 | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `arkona_chapter_context { chapter \| plan \| story + number, live? }`         | Free (the snapshots, the tree, the calendar): the smallest sufficient canon for drafting one chapter, as of its In-world Date (or its plan's Planned Date): `arkona_as_of` and `arkona_brief` for its POV, Characters Present and Locations, the chronology rows around the date and open contradictions (from the as-of answers), the plan's Canon Constraints and Question Gate, the previous chapter's closing state (its last section, or its last paragraphs) and its plan's Closing State; every part labelled by its evidence class (the plan and earlier chapters: narrative, never canon).                                                                                                                                                                                                                                                                                                                                                        |
 | `arkona_chapter_check { chapter \| story + number, live? }`                   | Read-only (2 reads: the chapter, live; `live: false` reads the snapshots): people (not yet born, recorded deceased, nothing recording them alive at the date); `presence` (listed but not in the prose, in the prose but not listed); ages (`rules.consistency.ages`, when the pack has them) and births or deaths in the prose (the pack's prose phrasings, by name only) against the as-of values; new-lore candidates (capitalised names, never a sentence's first word, resolving to no page outside Narratives, or a page there whose name carries a lifecycle prefix; capped, `candidateCap`) and names resolving only to Archived or Legacy pages; Locations gone or only Archived. An AU chapter is read in its continuity. Each item: `Contradicts canon`, `Not in canon (candidate)` or `Unestablished in canon`. Never edits. Without a full snapshot yet (a new bridge), it and `arkona_chapter_context` refuse `NO_SNAPSHOT` (CR-2026-11-R4). |
-| `arkona_promote_from_chapter { chapter, candidates: [{ candidate, as, … }] }` | Canon changes through the existing tools, by the connection's scope (v3 F12: direct at `write`, on the Review page with Revert, only when the owner asked; proposals at `propose`): `character` (`arkona_create_character`, status authoritative: its namesake warning carried), `page` (`create_resource`, authoritative), `fact` and `text` on an existing owner page (`set_facts`' and `write_page`'s plans, ONE package of items: a job at `write`, a proposal approvable item by item at `propose`). The agent supplies the content. The chapter is cited in each change's note (its summary) only: never a Dependency or a Related Source. Nothing is ever applied by itself.                                                                                                                                                                                                                                                                        |
+| `arkona_promote_from_chapter { chapter, candidates: [{ candidate, as, … }] }` | Canon changes through the existing tools, by the connection's scope (v3 F12: direct at `write`, on the Review page with Revert, only when the owner asked; proposals at `propose`): `character` (`arkona_create_character`, status authoritative: its namesake warning carried), `page` (`create_resource`, authoritative), `fact` and `text` on an existing owner page (`set_facts`' and `write_page`'s plans, ONE package of items: a job at `write`, a proposal approvable item by item at `propose`). The agent supplies the content. The answer lists every outcome under `results` (facts and texts under `edits`), the proposals alone under `proposals`, and a `rule` saying what happened. The chapter is cited in the answer, a proposal's note and the facts and texts' summary: never a Dependency or a Related Source. Nothing is ever applied by itself.                                                                                     |
 
 ## Orchestration (v3 F5c)
 
@@ -2708,7 +2737,8 @@ single-day event, another year, a missing `uri`). This tool repairs ONE such row
 - It is an ordinary edit (not canon); a job at scope `write`, ONE proposal at `propose`. The dashboard's **Apply fix…**
   (named **Propose a fix** before v3 F12) on each such finding runs the same plan at once as the owner's confirmed
   action ([dashboard.md](dashboard.md#chronology-v2-d1)). A sync that only adds the bridge's link between a row and an
-  event (no LegendKeeper write) stays a proposal at every scope (F12, deferred: Revert cannot take a link off yet).
+  event (no LegendKeeper write) is direct at scope `write` (ADR 0081 amendment 1: on the Review page, whose Revert takes
+  the link off) and a proposal at scope `propose`.
 - **Chronology II** (v2 E6, [ADR 0048](adr/0048-chronology-ii.md)). A **qualified** row (`c. 4A 563; exact date
 unresolved`, `After Isar 6th and before Zarzakh 29th, 4A 610; …`) is read by its anchor
   ([chronology.md](chronology.md)): its event takes the anchor's minutes and precision (a year, a month, a range, or
@@ -2982,7 +3012,8 @@ owner approves it). A `staged_id` placed at `propose` is a proposal too. Staged 
 copy (they are unapproved). An unplaced staged image older than `IMAGE_STAGING_MAX_DAYS` (90; per project:
 `imageStagingMaxDays`) is first shown on the Staging page with the date it goes, and removed from the server a week
 later; one older than `IMAGE_STAGING_REPORT_DAYS` (30) is reported. Images staged in LegendKeeper before F2 still place
-(moved and unhidden) until `npm run images -- migrate-staging --project <name>` moves them to the server; the image
+(moved and unhidden) until `npm run images -- migrate-staging --project <name>` moves them to the server (R4 B16: its
+deletes run at once, as one job, at the owner's request); the image
 restore of E1a still stages in LegendKeeper (its proposal names the new asset's URL).
 
 Answers: `status` (`uploaded`, `staged`, `placed`, `proposal_captured`, `deduplicated` with the earlier asset, `queued`,

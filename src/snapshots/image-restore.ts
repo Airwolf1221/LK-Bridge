@@ -23,6 +23,7 @@ import { ImageServiceError, type ImageService } from '../images/service.js';
 import type { ImageUploadRow } from '../images/store.js';
 import type { TreeService } from '../tree/index.js';
 import { SYSTEM_PRINCIPAL, type JobEngine, type JobOrigin, type StepSpec } from '../jobs/index.js';
+import { blocksForWrite } from '../lk/spec-fields.js';
 import { replaceUrls, stripVersions, type LibraryPiece } from './canonical.js';
 import type { Reader } from './capture.js';
 import { RestoreError, type PlanNote } from './restore.js';
@@ -447,7 +448,8 @@ async function proposeRestore(
         if (doc.what === 'image blocks') {
           const b = (await d.read('getDocumentBlocks', { path: docPath })) as Obj | undefined;
           if (!b) continue;
-          const blocks = replaceUrls(stripVersions(b.blocks ?? []) as unknown[], map);
+          // R4 A7-02: in the write shape (a field LegendKeeper returns that the vendored spec does not define is left out).
+          const blocks = blocksForWrite(replaceUrls(stripVersions(b.blocks ?? []) as unknown[], map)).blocks;
           steps.push({
             op: 'replaceDocumentBlocks',
             params: { path: docPath, ifMatch: str(b.version) ?? '', body: { blocks } },

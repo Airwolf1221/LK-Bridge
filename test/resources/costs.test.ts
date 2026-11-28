@@ -68,13 +68,16 @@ it('reads and writes per typical call', async () => {
   // v2 E1a (ADR 0042): every write is followed, inside its job, by the change snapshot of what it changed; it reuses the
   // reads the job made after its writes (the verify step, the tree's re-read) and reads the rest. Its extra reads are in
   // the second comment column (set_facts, rename, move and delete need none). v3 F12 (ADR 0081): each property row
-  // update after the first reads the rows for its journal pre-image (op-meta), and a delete first takes
-  // a recoverable copy of the page (D3: its resource and documents).
+  // update keeps a journal pre-image (op-meta), and a delete first takes a recoverable copy of the page (D3: its
+  // resource and documents). R4 B14 (ADR 0081 amendment 3): the rows the job's check read stand for the pre-images of
+  // its chained row updates (the Core 5 reads fewer, the Compact Reference 4, create_resource 2, set_facts 1), and a
+  // chained Status update is not judged again in the lock (CR-08), as before F12 (the Core and the Compact Reference 1
+  // sidebar read fewer each).
   expect(got).toEqual({
-    'core, new index, 1 fact': [19, 9], // +3: both new pages' documents, and one page's resource; +5 pre-images
-    'compact, no facts': [13, 7], // +1: the new page's document; +4 pre-images
+    'core, new index, 1 fact': [13, 9], // +3: both new pages' documents, and one page's resource (19 from F12 to B14)
+    'compact, no facts': [8, 7], // +1: the new page's document (13 from F12 to B14)
     existing: [1, 0],
-    'create_resource, 2 facts, 1 link': [12, 6], // +1: the new page's document; +1 pre-image
+    'create_resource, 2 facts, 1 link': [10, 6], // +1: the new page's document (12 from F12 to B14)
     bare: [3, 1], // +1: the new page's document
     'rename, re-placed': [4, 1],
     move: [3, 1],
@@ -83,6 +86,6 @@ it('reads and writes per typical call', async () => {
     create_document: [4, 1], // +2: the new map (its settings and features)
     update_document: [6, 1], // +2: the map read whole (its settings and features)
     delete_document: [7, 1], // +3: the copy (the page's settings and that document only)
-    'set_facts, 2 facts': [5, 2], // +1 pre-image
+    'set_facts, 2 facts': [4, 2], // (5 from F12 to B14)
   });
 });

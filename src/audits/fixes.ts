@@ -22,6 +22,7 @@
  *
  * D1.1's `sync_timeline_event` fix goes through the chronology module's own "Propose a fix".
  */
+import { inSiblingOrder } from '../tree/rank.js';
 import { textChangeEntry, type PlanItem } from '../jobs/items.js';
 import { stateHash } from '../jobs/sidebar-state.js';
 import { RETAG_CHECKS, RETAG_REBASER } from '../packs/retag/checks.js';
@@ -34,6 +35,7 @@ import { SYSTEM_PRINCIPAL, type JobOrigin, type LifecycleMarker, type StepSpec }
 import { EXPECT_STEP, VERIFY_STEP, type DocumentChecker, type VerifyTarget } from '../jobs/internal-steps.js';
 import { stableJson } from '../jobs/sidebar-state.js';
 import { compareSiblingsNav, slotAmong, type SiblingCompare } from '../registry/ordering.js';
+import { typeKey } from '../packs/reftypes/vocabulary.js';
 import { classifyName, nameKey as treeNameKey, roleOfClassified } from '../tree/classify.js';
 import { isKnownRun, runsHashOf, runsText, splitRunsAtBreaks } from './model.js';
 import { AuditError } from './errors.js';
@@ -105,6 +107,21 @@ export interface FixDeps {
     projectId: string,
     id: string,
   ) => { readonly action: string; readonly target: string | null; readonly conflict: string | null } | null;
+  /**
+   * R4 A1-13 (ADR 0076 D4): a page's primary category as the `reference_type_*` checks read it from these tags ('' when
+   * they name none), or null when it cannot be read (no vocabulary approved), so a `reference_type` fix is planned only
+   * while the page's live category is the finding's: a mapping is never written across categories.
+   */
+  readonly referenceTypeCategory?: (projectId: string, tags: readonly string[]) => string | null;
+  /**
+   * R4 A1-14 (ADR 0079 D4): the owner's Index Classification decision on a page as it stands now, its role and subject
+   * (null: none, or left undecided), so an `index_prefix` or `index_tags` fix is planned only while the approved role it
+   * acted on holds.
+   */
+  readonly indexClassification?: (
+    projectId: string,
+    pageId: string,
+  ) => { readonly role: string; readonly subject: string | null } | null;
   /** v3 F6c (ADR 0080): the owner's Nation Subindexes decision on a page as it stands now (null: undone). */
   readonly nationSubindexDecision?: (
     projectId: string,
@@ -280,7 +297,9 @@ async function listChildren(
     if (r?.hasMore !== true || typeof r.nextCursor !== 'string') break;
     cursor = r.nextCursor;
   }
-  return out;
+  // R4 B27: a listing comes in id order; what the dashboard shows (and the audit judged) is the rank order. The fixes
+  // read the page's place and its new neighbours from this list, so it is put in that order first.
+  return inSiblingOrder(out);
 }
 
 async function fixMove(d: FixDeps, projectId: string, f: Finding): Promise<FixResult> {
@@ -883,6 +902,8 @@ export async function proposeFix(
       return fixIndexPrefix(d, projectId, f);
     case 'index_tags':
       return fixIndexTags(d, projectId, f, c.propertiesName);
+    case 'identity_token':
+      return fixIdentityToken(d, projectId, f, c.propertiesName);
     case 'nation_subindex_name':
       return fixNationSubindexName(d, projectId, f);
     case 'territory_category': {
@@ -1268,10 +1289,12 @@ async function fixIdentityCopy(
 
 /**
  * v3 F6a (ADR 0076): the `reference_type_noncanonical` fix. The owner's mapping must still hold (undone or conflicting:
- * FIX_STALE, nothing proposed); the page's Reference Type is read LIVE and must still be the value the finding saw. Then
- * ONE field is set through the governed facts path (`planFacts` and `expandFacts`: the row checked inside the lock, the
- * write's If-Match chained from that check, journalled with the decision, read back). A proposal; with the automation's
- * Apply (`direct`), a direct job (the owner's ruling, F6d follow-up: canon included; a guard's refusal still refuses).
+ * FIX_STALE, nothing proposed); the page is read LIVE: its Reference Type must still be the value the finding saw, and
+ * (R4 A1-13) its primary category tag the category the finding saw (the mapping is that category's: never a
+ * cross-category write). Then ONE field is set through the governed facts path (`planFacts` and `expandFacts`: the row,
+ * and the page's tags, checked inside the lock, the write's If-Match chained from that check, journalled with the
+ * decision, read back). A proposal; with the automation's Apply (`direct`), a direct job (the owner's ruling, F6d
+ * follow-up: canon included; a guard's refusal still refuses).
  */
 async function fixReferenceType(
   d: FixDeps,
@@ -1294,6 +1317,18 @@ async function fixReferenceType(
   const expected = a.expectedCurrent as Record<string, string>;
   const res = (await read(d, projectId, 'getResource', { path: { resourceId: pageId } })) as Obj | undefined;
   if (!isObj(res)) throw stale(`The page ${pageId} is gone.`);
+  // R4 A1-13 (ADR 0076 D4, TARGET_OTHER_CATEGORY): the mapping is its category's, so the page's live primary category tag
+  // must still be the finding's; the tags are checked again inside the lock (below).
+  const tags = tagList(res.tags);
+  const found = typeof a.category === 'string' ? a.category : '';
+  const category = d.referenceTypeCategory?.(projectId, tags) ?? null;
+  if (category === null)
+    throw stale('The page’s primary category cannot be read now (no Reference Type vocabulary is approved).');
+  if (typeKey(category) !== typeKey(found))
+    throw stale(
+      `The page’s primary category tag is now ${category || 'none'}, not ${found || 'none'}: the owner’s mapping is for ${found || 'pages with no primary category'}, and a Reference Type is never written across categories.`,
+      { category, tags },
+    );
   const path = { resourceId: pageId };
   const body = await read(d, projectId, 'listProperties', { path });
   const sidebar = sidebarFrom(body);
@@ -1324,12 +1359,15 @@ async function fixReferenceType(
   }
   if (plan.empty) return { status: 'nothing_to_do', message: `“${key}” already holds “${target}”.` };
   const job = expandFacts(plan, { id: pageId, name }, sidebar, { facts, links: {} });
-  // Every write carries the decision, so the decision knows it has been applied (it then cannot be undone).
-  const steps = job.steps.map((st) =>
-    st.journalOperation
+  // Every write carries the decision, so the decision knows it has been applied (it then cannot be undone). R4 A1-13: the
+  // job's first step, the row's check inside the lock, checks the page's tags as planned too: a page retagged meanwhile
+  // is a conflict, and nothing is written.
+  const steps = job.steps.map((st, i) => {
+    const s = st.journalOperation
       ? { ...st, journalOperation: { ...st.journalOperation, referenceTypeDecision: decisionId } }
-      : st,
-  );
+      : st;
+    return i === 0 ? withTagsCheck(s, pageId, tags) : s;
+  });
   const operation = {
     ...job.operation,
     fromAudit: f.code,
@@ -1379,6 +1417,22 @@ async function fixReferenceType(
   if (typeof r.jobId === 'string')
     return { status: 'job_submitted', jobId: r.jobId, summary: title, fix: 'reference_type' };
   throw new AuditError('NOT_PROPOSED', 'The fix was neither proposed nor submitted; nothing was done.');
+}
+
+/**
+ * R4 A1-13: a facts job's first step (its `bridge.expect`, the row's check inside the lock) with the page's tags as the
+ * plan read them checked as well. Its other checks, and the version the write's If-Match chains from, are unchanged.
+ */
+function withTagsCheck(st: StepSpec, pageId: string, tags: readonly string[]): StepSpec {
+  const body = st.params?.body as { readonly checks?: readonly unknown[] } | undefined;
+  const checks: readonly unknown[] | undefined = body?.checks;
+  if (st.op !== EXPECT_STEP || checks === undefined)
+    throw new AuditError(
+      'NOT_PROPOSED',
+      'The fix could not check the page in the lock; nothing was proposed.',
+    );
+  const check = { label: 'page', kind: 'resource', resourceId: pageId, tags: [...tags] };
+  return { ...st, params: { ...st.params, body: { ...body, checks: [...checks, check] } } };
 }
 
 // ============================================================================================ v3 F7.1: Core wording
@@ -2152,10 +2206,41 @@ async function submitIndexFix(
 const tagList = (v: unknown): string[] =>
   Array.isArray(v) ? v.filter((t): t is string => typeof t === 'string') : [];
 
+/** R4 A1-14: an index role in words, for the index fixes' stale messages. */
+const roleWords = (role: string): string =>
+  role === 'nav' ? 'a navigation index ([NAV])' : 'a subject index ([INDEX])';
+
 /**
- * v3 F6b (ADR 0079): the `index_prefix` fix. The page is read LIVE and must still carry the name the finding saw (else
- * FIX_STALE, nothing proposed). ONE `updateResource` of its name: the prefix only, the display name kept; the id, the
- * parent, the tags and every link stay. Checked inside the lock, read back.
+ * R4 A1-14 (ADR 0079 D4): the owner's classification of the page as it stands now must still be the one the finding acted
+ * on: the role (and, for `index_tags`, the subject, which gives a subject index its tag). Changed, left undecided or
+ * undone since: FIX_STALE, nothing proposed (as F6a's and F6c's fixes check their decisions live).
+ */
+function classificationHolds(
+  d: FixDeps,
+  projectId: string,
+  pageId: string,
+  seen: { readonly role: unknown; readonly subject?: unknown },
+): void {
+  const now = d.indexClassification?.(projectId, pageId) ?? null;
+  if (!now)
+    throw stale('The owner’s classification of this page was left undecided (or undone) since the finding.');
+  if (now.role !== seen.role)
+    throw stale(
+      `The owner’s classification of this page changed since the finding: it is ${roleWords(now.role)} now.`,
+      { role: now.role },
+    );
+  if ('subject' in seen && now.role === 'subject' && now.subject !== (seen.subject ?? null))
+    throw stale(
+      `The owner’s classification of this page changed since the finding: its subject is ${now.subject ?? 'not given'} now.`,
+      { subject: now.subject },
+    );
+}
+
+/**
+ * v3 F6b (ADR 0079): the `index_prefix` fix. The owner's classification must still give the role the finding acted on
+ * (R4 A1-14), and the page is read LIVE and must still carry the name the finding saw (else FIX_STALE, nothing
+ * proposed). ONE `updateResource` of its name: the prefix only, the display name kept; the id, the parent, the tags and
+ * every link stay. Checked inside the lock, read back.
  */
 async function fixIndexPrefix(d: FixDeps, projectId: string, f: Finding): Promise<FixResult> {
   const a = f.fix!.args as Obj;
@@ -2169,6 +2254,7 @@ async function fixIndexPrefix(d: FixDeps, projectId: string, f: Finding): Promis
       'FIX_NOT_APPLICABLE',
       'Only an index’s prefix is renamed here; nothing was proposed.',
     );
+  classificationHolds(d, projectId, pageId, { role: a.role });
   const res = (await read(d, projectId, 'getResource', { path: { resourceId: pageId } })) as Obj | undefined;
   if (!isObj(res)) throw stale(`The page ${pageId} is gone.`);
   const name = String(res.name);
@@ -2249,11 +2335,140 @@ async function fixIndexPrefix(d: FixDeps, projectId: string, f: Finding): Promis
 }
 
 /**
- * v3 F6b (ADR 0079): the `index_tags` fix, through the retag engine's own write path: the page read LIVE (its tags must
- * still be the finding's, else FIX_STALE); in the job, the retag page check (a fresh read; a renamed or moved page, or
- * tags changed since, is skipped and recorded), the write with the retag rebaser (judged again inside the lock, never
- * rebased onto a newer array), and the retag read-back (the exact array in order; name, aliases, parentage, sidebar and
- * every document's body unchanged).
+ * R4 B9 (ADR 0069, the owner's answer 1): the `identity_token_outdated` fix: the page's tags set to the retag engine's
+ * correction (the outdated race or culture token off, the token the facts now give in its slot, grammar order), through
+ * the retag engine's own write path exactly as arkona_retag_apply writes a page: the page read LIVE first (its tags must
+ * still be the finding's, else FIX_STALE); in the job, the retag page check (a renamed or moved page, facts changed
+ * since, or a changed classification or pack record is skipped and recorded), the write with the retag rebaser (judged
+ * again inside the lock), and the retag read-back.
+ */
+async function fixIdentityToken(
+  d: FixDeps,
+  projectId: string,
+  f: Finding,
+  propertiesName: string,
+): Promise<FixResult> {
+  const a = f.fix!.args as Obj;
+  const pageId = String(a.pageId);
+  const current = tagList(a.current);
+  const proposed = tagList(a.proposed);
+  if (proposed.length === 0)
+    throw new AuditError('FIX_NOT_APPLICABLE', 'The correction gives no tags; nothing was proposed.');
+  const res = (await read(d, projectId, 'getResource', { path: { resourceId: pageId } })) as Obj | undefined;
+  if (!isObj(res)) throw stale(`The page ${pageId} is gone.`);
+  const name = String(res.name);
+  const live = tagList(res.tags);
+  if (live.join('\u0000') === proposed.join('\u0000'))
+    return { status: 'nothing_to_do', message: `${name} already carries ${proposed.join(', ')}.` };
+  if (live.join('\u0000') !== current.join('\u0000'))
+    throw stale(
+      `The page's tags are now ${live.join(', ') || '(none)'}, not ${current.join(', ') || '(none)'}.`,
+      { tags: live },
+    );
+  const print = (x: unknown): readonly [string, string | null] | null =>
+    Array.isArray(x) && typeof x[0] === 'string' ? [x[0], typeof x[1] === 'string' ? x[1] : null] : null;
+  const facts = isObj(a.facts)
+    ? Object.fromEntries(
+        Object.entries(a.facts).map(([k, v]) => [k, typeof v === 'string' ? v : null] as const),
+      )
+    : {};
+  const itemId = `tags:${pageId}`;
+  const checkLabel = `page ${pageId}`;
+  const pageInput = {
+    pageId,
+    name,
+    item: itemId,
+    current: live,
+    proposed,
+    propertiesName,
+    facts,
+    parentId: typeof a.parentId === 'string' ? a.parentId : null,
+    owner: print(a.owner),
+    packRecord: print(a.packRecord),
+  };
+  const before = live.join(', ') || '(none)';
+  const after = proposed.join(', ');
+  const change = textChange({ page: name, pageId, what: 'tags', before, after });
+  const title = `Correct the identity tags of ${classifyName(name).displayName}: ${before} → ${after}`;
+  const item: PlanItem = {
+    id: itemId,
+    kind: 'identity_token',
+    group: 'Identity tags',
+    label: `${name}: ${before} → ${after}`,
+    page: { id: pageId, name },
+    diff: { before, after, ...(change ? { changes: [textChangeEntry(change)] } : {}) },
+    dependsOn: [],
+    selected: true,
+  };
+  const steps: StepSpec[] = [
+    {
+      op: EXPECT_STEP,
+      params: {
+        body: {
+          checks: [{ label: checkLabel, kind: 'registered', checker: RETAG_CHECKS.page, input: pageInput }],
+        },
+      },
+      items: [itemId],
+    },
+    {
+      op: 'updateResource',
+      params: { path: { resourceId: pageId }, body: { tags: [...proposed] } },
+      expectCurrent: { state: 'resource', hash: stateHash({ name, tags: live }), label: name },
+      judgedInLock: true,
+      deferTreeReread: true,
+      items: [itemId],
+      rebase: { rebaser: RETAG_REBASER, input: pageInput, always: true },
+      journalOperation: {
+        tool: 'audits.identity_token',
+        page: { id: pageId, name },
+        from: 'audits.propose_fix',
+        write: 'tags',
+        to: proposed,
+      },
+    },
+    {
+      op: VERIFY_STEP,
+      params: {
+        body: {
+          targets: [
+            {
+              kind: 'registered',
+              label: `${name}: read-back`,
+              checker: RETAG_CHECKS.verify,
+              resourceId: pageId,
+              input: { pageId, name, proposed, beforeLabel: checkLabel },
+              inputFrom: [{ step: 1, as: 'before' }],
+            },
+          ],
+        },
+      },
+      items: [itemId],
+    },
+  ];
+  return submitIndexFix(d, projectId, {
+    steps,
+    title,
+    pageId,
+    name,
+    operation: {
+      tool: 'audits.identity_token',
+      fromAudit: f.code,
+      changes: { tags: { before: live, after: proposed } },
+      ...(change ? { textChanges: [change] } : {}),
+    },
+    pageParts: [`tags ${before} → ${after}`],
+    item,
+    fix: 'identity_token',
+  });
+}
+
+/**
+ * v3 F6b (ADR 0079): the `index_tags` fix, through the retag engine's own write path: the owner's classification must
+ * still give the role and subject the finding acted on (R4 A1-14), and the page is read LIVE (its tags must still be the
+ * finding's, else FIX_STALE); in the job, the retag page check (a fresh read; a renamed or moved page, or tags changed
+ * since, is skipped and recorded), the write with the retag rebaser (judged again inside the lock, never rebased onto a
+ * newer array), and the retag read-back (the exact array in order; name, aliases, parentage, sidebar and every
+ * document's body unchanged).
  */
 async function fixIndexTags(
   d: FixDeps,
@@ -2270,6 +2485,8 @@ async function fixIndexTags(
       'FIX_NOT_APPLICABLE',
       'The rule gives no tags for this index; nothing was proposed.',
     );
+  // The role and subject the finding's tags were worked out from (its evidence).
+  classificationHolds(d, projectId, pageId, { role: f.evidence.role, subject: f.evidence.subject });
   const res = (await read(d, projectId, 'getResource', { path: { resourceId: pageId } })) as Obj | undefined;
   if (!isObj(res)) throw stale(`The page ${pageId} is gone.`);
   const name = String(res.name);

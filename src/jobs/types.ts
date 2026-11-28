@@ -197,6 +197,14 @@ export interface StepOptions {
    */
   readonly dropIfRefused?: readonly string[];
   /**
+   * R4 A7-03, set by bridge code only: body fields LegendKeeper returned that the vendored spec does not define (API
+   * drift), carried from what an entity was into a write that replaces it whole (Revert's `updateCalendar` and
+   * `replaceBoardContent`), so the write does not reset them. The registry checks the write without them (it would refuse
+   * them); if LegendKeeper refuses one (400 VALIDATION_ERROR naming it), the step is sent once more without it, as
+   * `dropIfRefused` does, and the step's result says what was dropped.
+   */
+  readonly apiDrift?: readonly string[];
+  /**
    * v2 D3 (ADR 0041), set by bridge code only: just before it runs, this step takes the `id` of what an earlier step of
    * the same job created (a folder `createAssetFolder` made, an asset `createImageAsset` made) into `body.folderId` or
    * `path.assetId`. Done once, before anything is sent, and stored; a step being recovered keeps what it was sent with.

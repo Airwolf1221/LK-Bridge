@@ -84,8 +84,8 @@ describe('set_facts on Rheashira: no false conflict', () => {
       `GET /resources/${PAGE}/properties/${RHEASHIRA.property}/rows`, // the check in the lock (rank order)
       `PATCH /resources/${PAGE}/properties/${RHEASHIRA.property}/rows/rhea0012`,
       `GET /resources/${PAGE}`, // verify (stored order)
-      // v3 F2 (ADR 0049): Last Major Revision; v3 F12 (ADR 0081, op-meta): its row read for the journal pre-image
-      `GET /resources/${PAGE}/properties/${RHEASHIRA.property}/rows`,
+      // v3 F2 (ADR 0049): Last Major Revision. Its journal pre-image (v3 F12) is the row as the check read it, the job
+      // not having written it since: no read of its own (R4 B14, ADR 0081 amendment 3; before, it read the rows again).
       `PATCH /resources/${PAGE}/properties/${RHEASHIRA.property}/rows/rhea0013`,
       `GET /resources/${PAGE}`, // the tree's re-read
     ]);

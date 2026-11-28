@@ -224,3 +224,46 @@ Arkona's first audit (1,609 findings) showed decisions 17 and 18 needed a tighte
   beneath an index the owner lists as "Authoritative without CANON" (Arkona's `[INDEX] Design References`), a `[BSRC]`
   page is consistent with Status Authoritative and no CANON tag; CANON there is the problem, and the evidence names the
   area (`canonExemptArea`). Pages inside the Working and Archived areas keep their own rules.
+
+## Amendment 1 (R4 B27, 28 November 2026): the live siblings in LegendKeeper's order
+
+Decision 22's `move_resource` takes "the neighbour from the live siblings". A parent's children read live come from
+`listResources`, which lists them by **id**; LegendKeeper shows them by **rank** (code units: digits before capitals
+before lower case; equal ranks by id; no rank last). The fix took the listing's order for the visible one, so where the
+two differ it worked out the page's place wrongly: the owner's live case, "[BSRC] Governance Cultivation - Education"
+(govcul31, rank PT2) before "General Imperial Cultivation - Education" (gicult31, rank PTW) under "[NAV] Mehranan Empire
+Institutions", reported correctly by the audit (from the snapshot, by rank), was answered "The page is already in its
+[NAV]-first place". And a move it did make took its expected neighbours from the listing too, so where the next
+sibling by id was not the next by rank, the verify step read the page back as "written but not as planned" (a
+`VERIFY_MISMATCH` row on the Errors page; the job still succeeds): the alphabetical test's own Cherry did so (Many Lines
+expected next, Kamigawa Miyuki there).
+
+- **One comparator.** `src/tree/rank.ts` holds LegendKeeper's sibling order: `compareRank` (rank by code units, then id,
+  no rank last; an empty rank is a rank, the lowest), `inSiblingOrder`, `compareCodeUnits`, and the same order as SQL
+  for the tree's queries (`SIBLING_ORDER_SQL`). Every place that orders siblings or compares ranks uses it; ranks are
+  never compared with `localeCompare`.
+- **The live side sorts.** The fixes' `listChildren` (the ordering fix, the home move, the create-index fix) returns the
+  children in sibling order; so does the verify step's sibling list.
+- **One table.** `test/tree/rank-cases.ts` is run through the comparator, the tree's SQL and the snapshot side's
+  `childrenByRank` (test/tree/r4-b27-rank-order.test.ts), and, for every case LegendKeeper can hold, through a world:
+  LegendKeeper's order, the snapshot's, the tree's and the live listing sorted agree (test/f6b/r4-b27-rank-order.test.ts,
+  which also applies the owner's case and verifies the move; test/audits/fixes.test.ts the same under the alphabetical
+  rule).
+
+The live-order consumers audited (every `listResources` caller that reads a parent's children, and every rank sort):
+
+| Where                                                                                                                                                                                       | What it does with the order                                 | Result                              |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | ----------------------------------- |
+| `src/audits/fixes.ts` `listChildren` (ordering fix, home move, create-index fix)                                                                                                            | the page's place, its new neighbours, the slot among equals | **fixed**: sorted by rank           |
+| `src/jobs/step-exec.ts` verify sibling list                                                                                                                                                 | the neighbours a placement check expects                    | sorted (now `inSiblingOrder`)       |
+| `src/review/revert-plan.ts` `anchorFor`                                                                                                                                                     | Revert's place for a moved page                             | sorted (now `compareRank`)          |
+| `src/audits/snapshot-tree.ts`, `src/appraisal/reader.ts`                                                                                                                                    | the snapshot's sibling order (the audit, the appraisal)     | sorted (now `compareRank`)          |
+| `src/tree/queries.ts` (children, nodeScan); registry `placementFor`, creation placement, T11, F6c/F6d placement                                                                             | the tree's SQL order, read by every creation and move tool  | sorted (now `SIBLING_ORDER_SQL`)    |
+| `src/snapshots/restore.ts`                                                                                                                                                                  | a recreated page's anchor, from the tree's children         | sorted (code units)                 |
+| `src/resources/plan.ts` `SiblingSim`                                                                                                                                                        | a batch's placements simulated on the tree's order          | sorted (the tree's order)           |
+| `src/audits/service.ts` ordering re-check                                                                                                                                                   | ranks updated, then the model sorts                         | sorted (the snapshot side)          |
+| `src/jobs/step-exec.ts` children and subtree checks; `src/facts/canonical.ts`; `src/packs/engine/checks.ts`; `src/review/entity-undo.ts`; `src/snapshots/delete-copy.ts`; the tree's builds | sets of ids, names, counts                                  | order-insensitive                   |
+| `src/maps/rank.ts`, `src/markdown/documents.ts`, `src/snapshots/canonical.ts`, `src/tree/classify.ts` (documents), `src/mcp/tools/query-facts.ts`, `src/lk/row-order.ts` (rows)             | features, documents, pieces and rows by rank                | code units (now `compareCodeUnits`) |
+
+`slotAmong` depends on its input's order only for ties (the latest equal sibling in the current order), which is now the
+visible order everywhere. `src/offsite/runner.ts` compares backup names, not ranks.

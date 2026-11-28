@@ -24,7 +24,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
-import type { RawLk } from './f4b-probe.js';
+import { alreadyGone, type RawLk } from './f4b-probe.js';
 import type { SoakRuntime } from './soak.js';
 import { sandboxRun, type SandboxRun } from './steps.js';
 import { waitForJob, type WaitOptions } from './wait.js';
@@ -80,7 +80,7 @@ export async function runArchiveCheck(
         );
       } catch (e) {
         const m = (e as Error).message;
-        if (!/404|NOT_FOUND|ALREADY_DELETED/i.test(m)) left.push(`${root} (${f.id}): ${m}`);
+        if (!alreadyGone(e)) left.push(`${root} (${f.id}): ${m}`);
       }
     }
     if (ids.archive && archives.store.archive(ids.archive)?.serverFile)

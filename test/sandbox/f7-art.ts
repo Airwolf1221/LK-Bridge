@@ -28,7 +28,7 @@ import { readLayout } from '../../src/art/layout.js';
 import { decidePlacement } from '../../src/art/placement.js';
 import { queriesView } from '../../src/art/seed.js';
 import { TITLED_BLOCK_KINDS } from '../../src/jobs/verify-blocks.js';
-import type { RawLk } from './f4b-probe.js';
+import { alreadyGone, type RawLk } from './f4b-probe.js';
 import type { SoakRuntime } from './soak.js';
 import { sandboxRun, type SandboxRun } from './steps.js';
 import { runSettled, waitForJob, type WaitOptions } from './wait.js';
@@ -135,7 +135,7 @@ export async function runArtCheck(
         await run('deleteAsset', { path: { assetId: f.id } });
       } catch (e) {
         const m = (e as Error).message;
-        if (!/404|NOT_FOUND|ALREADY_DELETED/i.test(m)) left.push(`${root} (${f.id}): ${m}`);
+        if (!alreadyGone(e)) left.push(`${root} (${f.id}): ${m}`);
       }
     }
     if (made.page)

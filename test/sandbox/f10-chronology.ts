@@ -35,7 +35,7 @@ import { PROPOSE_ONLY, ELIGIBLE } from '../../src/automation/registry.js';
 import { mintClientId } from '../../src/jobs/ids.js';
 import type { OpParams, Principal } from '../../src/jobs/index.js';
 import type { McpToolContext } from '../../src/mcp/server.js';
-import type { RawLk } from './f4b-probe.js';
+import { alreadyGone, type RawLk } from './f4b-probe.js';
 import { ensureSandboxGovernance } from './governance.js';
 import type { SoakRuntime } from './soak.js';
 import { sandboxRun, type SandboxRun } from './steps.js';
@@ -144,7 +144,7 @@ export async function runChronologyRepairCheck(
         await raw.request('deleteResource', 'DELETE', `/resources/${id}?cascade=true`);
       } catch (e) {
         const m = (e as Error).message;
-        if (!/404|NOT_FOUND|ALREADY_DELETED/i.test(m)) left.push(`${what} ${id}: ${m}`);
+        if (!alreadyGone(e)) left.push(`${what} ${id}: ${m}`);
       }
     }
     items.push({

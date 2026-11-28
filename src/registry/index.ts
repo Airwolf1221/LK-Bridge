@@ -105,15 +105,22 @@ export interface RegistryOptions {
   readonly now?: () => number;
   readonly log?: { warn(obj: Record<string, unknown>, msg: string): void };
   /** Replaces the templates read (tests). */
-  readonly readTemplates?: (projectId: string) => Promise<TemplateInfo[]>;
+  readonly readTemplates?: (projectId: string, priority?: TemplatesPriority) => Promise<TemplateInfo[]>;
 }
+
+/** R4 B5: who waits for a templates read: an owner or agent (P1), or the daily refresh (P3, maintenance). */
+export type TemplatesPriority = 'P1' | 'P3';
 
 const TEMPLATE_PAGES_MAX = 50;
 
-/** Every page of listTemplates for a project, through the governor (P1: the owner is waiting). */
+/**
+ * Every page of listTemplates for a project, through the governor: P1 when the owner or an agent is waiting, P3 for the
+ * daily refresh (R4 B5).
+ */
 async function readTemplatesVia(
   engine: Pick<JobEngine, 'internalRead'>,
   projectId: string,
+  priority: TemplatesPriority = 'P1',
 ): Promise<TemplateInfo[]> {
   const out: TemplateInfo[] = [];
   let cursor: string | undefined;
@@ -122,7 +129,7 @@ async function readTemplatesVia(
       projectId,
       'listTemplates',
       { query: { limit: 100, ...(cursor ? { cursor } : {}) } },
-      { priority: 'P1' },
+      { priority },
     )) as { data?: unknown; hasMore?: unknown; nextCursor?: unknown } | null;
     for (const t of Array.isArray(r?.data) ? (r.data as unknown[]) : []) {
       if (!t || typeof t !== 'object') continue;
@@ -144,9 +151,9 @@ export function createRegistry(o: RegistryOptions): Registry {
   let siblingOrder: ((projectId: string, parentId: string) => SiblingCompare | null) | null = null;
   const readTemplates =
     o.readTemplates ??
-    ((projectId: string) => {
+    ((projectId: string, priority?: TemplatesPriority) => {
       if (!o.engine) return Promise.reject(new Error('Templates cannot be read here (no job engine).'));
-      return readTemplatesVia(o.engine, projectId);
+      return readTemplatesVia(o.engine, projectId, priority);
     });
 
   const forProject = (projectId: string): ProjectTypes => {
@@ -163,7 +170,8 @@ export function createRegistry(o: RegistryOptions): Registry {
         tree,
         audit: o.audit,
         settings: () => settingsOf(projectId),
-        readTemplates: () => readTemplates(projectId),
+        readTemplates: (priority?: TemplatesPriority) => readTemplates(projectId, priority),
+        now,
       }),
       resolve: (q: string, ro?: ResolveOptions) => resolver().resolve(q, ro),
       resolveOne: (q: string, ro?: ResolveOptions) => resolver().resolveOne(q, ro),

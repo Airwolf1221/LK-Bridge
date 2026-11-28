@@ -23,6 +23,7 @@ import { parseInput, projectParam, type Register, type RouteProject, projectFor 
 
 const STATUS: Readonly<Record<string, number>> = {
   PACK_NOT_ATTACHED: 409,
+  PACK_NOT_APPROVED: 409,
   NO_SNAPSHOT: 409,
   FINDING_NOT_FOUND: 404,
   NO_FIX: 409,

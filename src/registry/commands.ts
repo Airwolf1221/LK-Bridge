@@ -57,9 +57,20 @@ export interface RegistryCommandsDeps {
   readonly tree: () => ProjectTree;
   readonly audit: AuditSink;
   readonly settings: () => ProjectSettings;
-  /** Reads the project's templates (every page of listTemplates, through the governor). */
-  readonly readTemplates: () => Promise<TemplateInfo[]>;
+  /**
+   * Reads the project's templates (every page of listTemplates, through the governor), at P1 unless asked for P3 (R4 B5:
+   * the daily refresh is maintenance).
+   */
+  readonly readTemplates: (priority?: 'P1' | 'P3') => Promise<TemplateInfo[]>;
+  /** The clock (R4 B5: how long ago the templates were read). Default `Date.now`. */
+  readonly now?: () => number;
 }
+
+/**
+ * R4 B5: a template list read this recently is fresh: a template asked for and missing from it is missing indeed, so
+ * a refusal does not read the list again (an agent repeating a call with a wrong name costs one read, not one a call).
+ */
+export const TEMPLATES_FRESH_MS = 60_000;
 
 function assertOwner(actor: unknown): asserts actor is 'owner' {
   if (actor !== 'owner') throw new RegistryError('NOT_OWNER', 'Only the owner can do this.');
@@ -103,6 +114,23 @@ export function createRegistryCommands(d: RegistryCommandsDeps) {
   const typeView = (t: RegistryType): TypeView => {
     const checks: ReviewReason[] = [];
     const root = t.rootIndexId ? tree().node(t.rootIndexId) : null;
+    // R4 B11: the five structural types (v3 F6c, ADR 0080 C1) are built from the approved Index Classification and have,
+    // by design, no root index and no index template: their entries sit wherever the tree has them. "No root index is
+    // set" and "Index template: none is set" were meaningless on their cards; one line says where the entries come from.
+    if (t.taxonomyKind !== null) {
+      checks.push({
+        code: 'from_classification',
+        message: 'Entries come from the approved Index Classification.',
+      });
+      const entries = store.entries(t.id);
+      return {
+        ...t,
+        rootIndex: root ? tree().ref(root) : null,
+        checks,
+        entries: entries.length,
+        entriesNeedingReview: entries.filter((e) => e.status === 'needs_review').length,
+      };
+    }
     if (!t.rootIndexId) checks.push({ code: 'no_root', message: 'No root index is set.' });
     else if (!root)
       checks.push({
@@ -144,14 +172,37 @@ export function createRegistryCommands(d: RegistryCommandsDeps) {
     }
   };
 
-  const refreshTemplates = async (): Promise<TemplatesSnapshot> => {
+  const refreshTemplates = async (priority?: 'P1' | 'P3'): Promise<TemplatesSnapshot> => {
     try {
-      const templates = await d.readTemplates();
+      const templates = await d.readTemplates(priority);
       store.saveTemplates({ templates, error: null });
     } catch (e) {
       store.saveTemplates({ error: e instanceof Error ? e.message : String(e) });
     }
     return store.templates();
+  };
+
+  /** R4 B5: see `refreshTemplatesNow` below. */
+  const refreshTemplatesNow = async (o: {
+    readonly priority: 'P1' | 'P3';
+    readonly reason: string;
+  }): Promise<TemplatesSnapshot> => {
+    const before = store.templates();
+    const s = await refreshTemplates(o.priority);
+    const had = new Set(before.templates.map((t) => t.id));
+    const added = s.templates.filter((t) => !had.has(t.id)).map((t) => t.name);
+    const now = new Set(s.templates.map((t) => t.id));
+    const gone = before.templates.filter((t) => !now.has(t.id)).map((t) => t.name);
+    d.audit.audit('system', 'registry.templates_refresh', null, undefined, {
+      project: store.projectId,
+      templates: s.templates.length,
+      error: s.error,
+      reason: o.reason.slice(0, 200),
+      priority: o.priority,
+      ...(added.length > 0 ? { added: added.slice(0, 50) } : {}),
+      ...(gone.length > 0 ? { gone: gone.slice(0, 50) } : {}),
+    });
+    return s;
   };
 
   const entryView = (e: TaxonomyEntry): EntryView => {
@@ -287,6 +338,45 @@ export function createRegistryCommands(d: RegistryCommandsDeps) {
       return s;
     },
 
+    /**
+     * R4 B5: the templates read again by the bridge itself (audited as the system's, with why): the daily refresh at P3,
+     * or once at P1 before a template an agent asked for is refused as missing. Every page, saved, as the owner's
+     * refresh.
+     */
+    refreshTemplatesNow(o: {
+      readonly priority: 'P1' | 'P3';
+      readonly reason: string;
+    }): Promise<TemplatesSnapshot> {
+      return refreshTemplatesNow(o);
+    },
+
+    /**
+     * R4 B5: makes sure the templates asked for (by id, or by name through `nameKey`) are in the list as last read: when
+     * the list was never read, or one is missing and the list was read more than TEMPLATES_FRESH_MS ago, it is read again
+     * now, once (P1: an agent waits). The caller then judges against `store.templates()` as usual, so a template that
+     * is missing still is refused, after one live read, never on a list days old (the owner's report: 10 days old, two
+     * templates missing).
+     */
+    async ensureTemplates(want: {
+      readonly ids?: readonly string[];
+      readonly names?: readonly string[];
+      readonly nameKey?: (name: string) => string;
+      readonly reason: string;
+    }): Promise<TemplatesSnapshot> {
+      const snap = store.templates();
+      const key = want.nameKey ?? ((n: string) => n);
+      const ids = new Set(snap.templates.map((t) => t.id));
+      const names = new Set(snap.templates.map((t) => key(t.name)));
+      const missing =
+        snap.readAt === null ||
+        (want.ids ?? []).some((id) => !ids.has(id)) ||
+        (want.names ?? []).some((n) => !names.has(key(n)));
+      if (!missing) return snap;
+      const now = (d.now ?? Date.now)();
+      if (snap.readAt !== null && now - snap.readAt < TEMPLATES_FRESH_MS) return snap;
+      return refreshTemplatesNow({ priority: 'P1', reason: want.reason });
+    },
+
     taxonomy(actor: 'owner', typeId: string): TaxonomyView {
       assertOwner(actor);
       const type = store.requireType(typeId);
@@ -301,14 +391,18 @@ export function createRegistryCommands(d: RegistryCommandsDeps) {
 
     seedTaxonomy(actor: 'owner', typeId: string): TaxonomySeedResult {
       assertOwner(actor);
-      const r = seedTaxonomy(tree(), store, store.requireType(typeId), 'seed');
+      const type = store.requireType(typeId);
+      refuseStructural(type, 'seed');
+      const r = seedTaxonomy(tree(), store, type, 'seed');
       audit('registry.taxonomy_seed', typeId, undefined, summary(r));
       return r;
     },
 
     addMissing(actor: 'owner', typeId: string): TaxonomySeedResult {
       assertOwner(actor);
-      const r = seedTaxonomy(tree(), store, store.requireType(typeId), 'add_missing');
+      const type = store.requireType(typeId);
+      refuseStructural(type, 'add-missing');
+      const r = seedTaxonomy(tree(), store, type, 'add_missing');
       audit('registry.taxonomy_add_missing', typeId, undefined, summary(r));
       return r;
     },
@@ -387,6 +481,24 @@ export function createRegistryCommands(d: RegistryCommandsDeps) {
 }
 
 export type RegistryCommands = ReturnType<typeof createRegistryCommands>;
+
+/**
+ * R4 B11: the ordinary taxonomy seed walks a type's root index (the Character type's path); the five structural types
+ * have none (v3 F6c, ADR 0080 C1): their entries come from the approved Index Classification, seeded on their own card.
+ * Asked of one, the ordinary seed and add-missing refuse, naming that card and its route, rather than "set a root first".
+ */
+export function refuseStructural(type: RegistryType, mode: 'seed' | 'add-missing'): void {
+  if (type.taxonomyKind === null) return;
+  throw new RegistryError(
+    'STRUCTURAL_TYPE',
+    `${type.plural} come from the approved Index Classification, not from a root index: ${mode === 'seed' ? 'seed them' : 'add the missing ones'} on the Territories and nations card of Repository Mappings.`,
+    {
+      typeId: type.id,
+      kind: type.taxonomyKind,
+      use: `POST /registry/structural/${type.taxonomyKind}/${mode}`,
+    },
+  );
+}
 
 function summary(r: TaxonomySeedResult) {
   return {

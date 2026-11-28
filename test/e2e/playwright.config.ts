@@ -3,9 +3,10 @@ import { defineConfig } from '@playwright/test';
 const PORT = Number(process.env.E2E_PORT ?? 8799);
 
 /**
- * A small browser smoke test of the real dashboard against the real bridge (`npm run test:e2e`). It is not part of
- * `npm run ci`, which must not need a browser; run it when the dashboard changes. Since v3 F3c (ADR 0051 decision 4)
- * the GitHub workflow runs one of its tests, the canon approval ("v2 C2a"), in a step of its own.
+ * The browser tests of the real dashboard against the real bridge on a mock LegendKeeper (`npm run test:e2e`). Since R4
+ * B19 they are part of `npm run ci` and the GitHub workflow runs all of them (before, only the canon approval, "v2 C2a",
+ * since v3 F3c), so a broken one is seen. They need Chromium: `npx playwright install chromium` once, or
+ * `CHROMIUM_PATH=/path/to/chrome`.
  */
 export default defineConfig({
   testDir: '.',

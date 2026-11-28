@@ -385,7 +385,7 @@ const runCorrections = (o: Overview, runId: string): number =>
 
 /**
  * v3 F5a (ADR 0067, H4): "Apply all corrections" of the run shown: the usual bounded batches (the pack's batch size,
- * each page an item), then "Approve all these batches" (a bulk approval).
+ * each page an item), each one job at once since F12 (ADR 0081: the owner's confirmed action).
  */
 function ApplyAll({
   runId,
@@ -399,10 +399,7 @@ function ApplyAll({
   const api = useProjectApi();
   const confirm = useConfirm();
   const { run, busy } = useAction();
-  const [made, setMade] = useState<{ proposalId: string | null; pages: number }[] | null>(null);
-  const [approved, setApproved] = useState<{ id: string; ok: boolean; error?: { message: string } }[] | null>(
-    null,
-  );
+  const [made, setMade] = useState<{ pages: number }[] | null>(null);
   const applyAll = () =>
     void confirm({
       title: `Apply all ${corrections} correction${corrections === 1 ? '' : 's'} of this run?`,
@@ -417,41 +414,14 @@ function ApplyAll({
       if (!ok) return;
       void run(
         () =>
-          api.post<{ pages: number; batches: { proposalId: string | null; pages: number }[] }>(
-            '/tagging/apply-all',
-            { runId, confirm: true },
-          ),
+          api.post<{ pages: number; batches: { pages: number }[] }>('/tagging/apply-all', {
+            runId,
+            confirm: true,
+          }),
         'Batches made.',
       ).then((x) => {
         if (!x) return;
         setMade(x.batches);
-        setApproved(null);
-        onChanged();
-      });
-    });
-  const ids = (made ?? []).map((b) => b.proposalId).filter((x): x is string => x !== null);
-  const approveAll = () =>
-    void confirm({
-      title: `Approve all ${ids.length} batch${ids.length === 1 ? '' : 'es'}?`,
-      message: (
-        <p>
-          Each batch is approved whole and runs on its own: its job checks the policy, reads each page fresh
-          (a page changed since the audit is skipped as conflicted) and reads it back.
-        </p>
-      ),
-      confirmLabel: 'Approve all these batches',
-    }).then((ok) => {
-      if (!ok) return;
-      void run(
-        () =>
-          api.post<{ results: { id: string; ok: boolean; error?: { message: string } }[] }>(
-            '/tagging/approve-batches',
-            { proposalIds: ids, confirm: true },
-          ),
-        'Batches approved.',
-      ).then((x) => {
-        if (!x) return;
-        setApproved(x.results);
         onChanged();
       });
     });
@@ -461,29 +431,11 @@ function ApplyAll({
         Apply all corrections ({corrections})
       </Button>
       {made && (
-        <>
-          <p className="small-text">
-            {made.length === 0
-              ? 'No correction is left to apply (each is in an open batch already).'
-              : `${made.length} batch${made.length === 1 ? '' : 'es'} made: ${made.map((b) => b.pages).join(', ')} pages.`}
-          </p>
-          {ids.length > 0 && !approved && (
-            <Button variant="primary" busy={busy} onClick={approveAll}>
-              Approve all these batches ({ids.length})
-            </Button>
-          )}
-        </>
-      )}
-      {approved && (
-        <ul className="plain small-text" aria-label="Batch approvals">
-          {approved.map((a) => (
-            <li key={a.id}>
-              <Badge tone={a.ok ? 'ok' : 'bad'}>{a.ok ? 'approved' : 'refused'}</Badge>{' '}
-              <Link to={`/proposals?id=${encodeURIComponent(a.id)}`}>{a.id}</Link>
-              {a.ok ? '' : `: ${a.error?.message ?? 'refused'}`}
-            </li>
-          ))}
-        </ul>
+        <p className="small-text">
+          {made.length === 0
+            ? 'No correction is left to apply (each is in an open batch already).'
+            : `${made.length} batch${made.length === 1 ? '' : 'es'} made: ${made.map((b) => b.pages).join(', ')} pages.`}
+        </p>
       )}
     </div>
   );
@@ -850,7 +802,7 @@ function BatchesTab({ batches }: { batches: Batch[] }) {
     <section className="card table-wrap" aria-labelledby="tagging-batches-h">
       <h2 id="tagging-batches-h">Batches ({batches.length})</h2>
       {batches.length === 0 ? (
-        <Empty>No batch proposed yet.</Empty>
+        <Empty>No batch yet.</Empty>
       ) : (
         <table>
           <thead>
@@ -997,7 +949,7 @@ function ReconciliationTab({ overview, onChanged }: { overview: Overview; onChan
             ))}
           </dl>
           <Button variant="primary" busy={busy} disabled={view.data.counts.remaining === 0} onClick={resume}>
-            Resume: audit what remains, propose the next batch
+            Resume: audit what remains, apply the next batch
           </Button>
           <div className="table-wrap">
             <table>

@@ -41,6 +41,7 @@ import { WriteJournal, journalLookup, type JournalFilter } from './journal.js';
 import { callOp, isNotFound, newCallStats } from './lk-call.js';
 import { LockManager } from './locks.js';
 import { opMeta } from './op-meta.js';
+import { writeReads } from './rows-carry.js';
 import {
   EXPECT_STEP,
   internalPolicyMeta,
@@ -353,6 +354,11 @@ export class JobEngine {
       rebaser: (name) => this.rebasers.get(name),
       sleep: (ms, signal) => sleep(this.clock, ms, signal),
       recordVerifyMismatch: (job, step, v) => this.recordVerifyMismatch(job, step, v),
+      recordApiDrift: (job, objectType, field) =>
+        void this.recordApiDrift(job.projectId, objectType, field, {
+          principalId: job.principalId,
+          profile: job.profile,
+        }),
       writeGuard: () => this.writeGuard,
       recordHandler: (store) => this.recordHandlers.get(store),
       checker: (name) => this.checkers.get(name),
@@ -497,7 +503,7 @@ export class JobEngine {
       const o = stepOptions(s);
       return isInternalStep(s.op)
         ? { opId: s.op, def: null, meta: internalPolicyMeta(s.op, o), params: p, options: o }
-        : authItem(this.validate(s.op, p), p, o);
+        : authItem(this.validate(s.op, p, o), p, o);
     });
     const proposal = await this.authorize(
       [authItem(def, params, options), ...lmrItems],
@@ -526,7 +532,10 @@ export class JobEngine {
     const runOptions: StepOptions = readFirst ? { ...options, readBefore: true } : options;
     const estimate = this.estimateFor(
       project,
-      [{ def, params }, ...lmrItems.flatMap((it) => (it.def ? [{ def: it.def, params: it.params }] : []))],
+      [
+        { def, params, options },
+        ...lmrItems.map((it) => ({ def: it.def, params: it.params, opId: it.opId, options: it.options })),
+      ],
       priority,
     );
     const slow = estimate.wallClockMs > this.settings.inlineMaxEstimateMs;
@@ -1117,7 +1126,7 @@ export class JobEngine {
         return { opId: s.op, def: null, meta: internalPolicyMeta(s.op, options), params, options };
       }
       try {
-        return authItem(this.validate(s.op, params), params, options);
+        return authItem(this.validate(s.op, params, options), params, options);
       } catch (e) {
         if (e instanceof InvalidParamsError) {
           const issues = e.issues.map((x) => ({ path: `steps[${i}].${x.path}`, message: x.message }));
@@ -1266,7 +1275,12 @@ export class JobEngine {
     );
     const estimate = this.estimateFor(
       project,
-      prepared.map((p) => ({ def: p.def, params: p.step.params, opId: p.step.opId })),
+      prepared.map((p) => ({
+        def: p.def,
+        params: p.step.params,
+        opId: p.step.opId,
+        options: p.step.options,
+      })),
       priority,
     );
     this.pump();
@@ -3224,6 +3238,29 @@ export class JobEngine {
             ...(s.resultSummary as { withdrawn: Record<string, unknown> }).withdrawn,
           })),
         };
+      // R4 (A1-07): what a filler kept as it was against the plan, because a page changed meanwhile (a Core image the
+      // Art page no longer holds stays on the Core: ADR 0072 D3), on the job itself.
+      const kept = all7d.flatMap((s) => {
+        if (s.status !== 'succeeded' || !s.options.fill) return [];
+        const summary = (s.resultSummary ?? {}) as { replanned?: { kept?: unknown }; truncated?: unknown };
+        const whole =
+          summary.replanned === undefined && summary.truncated === true
+            ? ((this.repo.stepResult(s) ?? {}) as { replanned?: { kept?: unknown } })
+            : summary;
+        const k = whole.replanned?.kept;
+        return Array.isArray(k)
+          ? k
+              .filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)
+              .map((x) => ({
+                stepNo: s.stepNo,
+                ...(typeof s.params?.path?.resourceId === 'string'
+                  ? { pageId: s.params.path.resourceId }
+                  : {}),
+                ...x,
+              }))
+          : [];
+      });
+      if (kept.length > 0) result = { ...result, kept };
       // v2 C1: what the read after each verified page write found, on the job itself. v2 C2a: and what every generic
       // verify step found (`bridge.verify`), the same way.
       const verifications = this.repo
@@ -3343,7 +3380,7 @@ export class JobEngine {
 
   // ============================================================================================ helpers
 
-  private validate(opId: string, params: OpParams): OperationDef {
+  private validate(opId: string, params: OpParams, options?: StepOptions): OperationDef {
     const def = getOperation(opId);
     if (!def) throw new UnknownOperationError(opId);
     // v2 E5.4: the backstop for LABEL_SIZE_WRITABLE: no feature write carries a label size, whoever built it (a written
@@ -3355,7 +3392,18 @@ export class JobEngine {
           { path: 'body.labelSize', message: `${LABEL_SIZE_UNSUPPORTED}: ${LABEL_SIZE_REFUSAL}` },
         ]);
     }
-    const parsed = operationInputSchema(opId).safeParse(params);
+    // R4 A7-03: the fields of API drift a whole-entity write carries are LegendKeeper's, which the spec lacks: the
+    // registry checks the write without them.
+    const carried = options?.apiDrift ?? [];
+    const body = params.body;
+    const checked =
+      carried.length > 0 && body !== null && typeof body === 'object' && !Array.isArray(body)
+        ? {
+            ...params,
+            body: Object.fromEntries(Object.entries(body).filter(([k]) => !carried.includes(k))),
+          }
+        : params;
+    const parsed = operationInputSchema(opId).safeParse(checked);
     if (!parsed.success) {
       throw new InvalidParamsError(
         opId,
@@ -3468,7 +3516,12 @@ export class JobEngine {
 
   private estimateFor(
     projectId: string,
-    items: readonly { def: OperationDef | null; params: OpParams | undefined; opId?: string }[],
+    items: readonly {
+      def: OperationDef | null;
+      params: OpParams | undefined;
+      opId?: string;
+      options?: StepOptions | undefined;
+    }[],
     priority: PriorityClass,
   ) {
     let reads = 0;
@@ -3476,24 +3529,32 @@ export class JobEngine {
     let createManyItems = 0;
     // v2 E5.5: the operations by id, so a learned operation limit paces the ones in its group.
     const ops: Record<string, number> = {};
-    for (const { def, params, opId } of items) {
+    // R4 B14: the reads each write makes before it sends, by the step executor's own rule (a guard, a missing version, a
+    // pre-image no earlier read of the job carries: src/jobs/rows-carry.ts).
+    const before = writeReads(
+      items.map((it) => ({
+        op: it.def?.operationId ?? it.opId ?? '',
+        params: it.params,
+        options: it.options,
+      })),
+    );
+    items.forEach(({ def, params, opId }, i) => {
       const id = def?.operationId ?? opId;
       if (id) ops[id] = (ops[id] ?? 0) + 1;
       if (!def) {
         reads += internalReads(opId ?? '', params); // the bridge's own check and verify steps read only
-        continue;
+        return;
       }
       if (def.kind === 'read') {
         reads++;
-        continue;
+        return;
       }
-      const meta = opMeta(def.operationId);
-      if (meta.reader && (def.versioned || meta.guard || meta.journal === 'pre-image')) reads++;
+      reads += before[i] ?? 0;
       if (def.itemsFrom) {
         const list = (params?.body as { resources?: unknown[] } | undefined)?.resources;
         createManyItems += Array.isArray(list) ? list.length : 0;
       } else writes++;
-    }
+    });
     return this.clientOf(projectId).governor.estimate({ reads, writes, createManyItems, priority, ops });
   }
 
@@ -3945,9 +4006,15 @@ export class JobEngine {
   /**
    * API drift: LegendKeeper reported a field the vendored spec does not define for an object type (a read-back saw it
    * change). A warning on the Errors page (`bridge_errors_recent`), once per project, object type and field per day.
-   * Returns whether it was recorded now (false: already recorded today, or it could not be recorded).
+   * Returns whether it was recorded now (false: already recorded today, or it could not be recorded). R4 A7-01: also for
+   * a page's blocks, runs and mentions (`ParagraphBlock`, `Run`, `Run.mention`), recorded for the job's principal.
    */
-  recordApiDrift(projectId: string, objectType: string, field: string): boolean {
+  recordApiDrift(
+    projectId: string,
+    objectType: string,
+    field: string,
+    by: { readonly principalId: string; readonly profile: string } = AUTOMATION_PRINCIPAL,
+  ): boolean {
     const path = `${objectType}.${field}`;
     try {
       const now = this.clock.now();
@@ -3964,8 +4031,8 @@ export class JobEngine {
         retryable: false,
         classification: 'upstream',
         detail: { objectType, field },
-        principalId: AUTOMATION_PRINCIPAL.principalId,
-        profile: AUTOMATION_PRINCIPAL.profile,
+        principalId: by.principalId,
+        profile: by.profile,
       });
       return true;
     } catch {
@@ -4155,6 +4222,10 @@ function stepOptions(o: StepOptions): StepOptions {
     // v2 E1a: set by bridge code only.
     ...(Array.isArray(o.dropIfRefused) && o.dropIfRefused.every((k) => typeof k === 'string')
       ? { dropIfRefused: [...o.dropIfRefused] }
+      : {}),
+    // R4 A7-03: set by bridge code only.
+    ...(Array.isArray(o.apiDrift) && o.apiDrift.length > 0 && o.apiDrift.every((k) => typeof k === 'string')
+      ? { apiDrift: [...o.apiDrift] }
       : {}),
     // v3 F2: set by bridge code only.
     ...(o.decisionFrom && Number.isInteger(o.decisionFrom.step)

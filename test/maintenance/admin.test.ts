@@ -80,6 +80,7 @@ describe('the registry', () => {
       'proposal-expiry',
       'proposal-prune',
       'connection-removal',
+      'templates-refresh', // R4 B5
       'sqlite-optimise',
       'tree-sweep',
       'tree-check',
@@ -101,9 +102,9 @@ describe('the registry', () => {
       scheduleText: 'Every 10 seconds',
       lastRun: null,
     });
-    expect(r.json.jobs[6]).toMatchObject({ id: 'tree-sweep', implemented: true, scope: 'project' });
+    expect(r.json.jobs[7]).toMatchObject({ id: 'tree-sweep', implemented: true, scope: 'project' }); // R4 B5: one more before it
     // v3 F3.5 (ADR 0056): the last placeholder became the block-id sweep (off by default, writes).
-    expect(r.json.jobs[8]).toMatchObject({
+    expect(r.json.jobs[9]).toMatchObject({
       id: 'assign-block-ids-sweep',
       implemented: true,
       enabled: false,
