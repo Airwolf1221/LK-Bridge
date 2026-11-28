@@ -285,6 +285,7 @@ describe('the registry’s own rules', () => {
       [
         'ART_CACHE_DIR',
         'AUTH_MCP_ALLOWED_ORIGINS',
+        'BACKUP_DIR', // R4 A6-01
         'BRIDGE_PUBLIC_URL',
         'DB_PATH',
         'HOST',

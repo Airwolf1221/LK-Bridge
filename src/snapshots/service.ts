@@ -1812,14 +1812,15 @@ export class SnapshotService {
 
   /**
    * The nightly database copies (`deploy/backup.sh`): `nightly-*.db.gz` and `pre-deploy-*.db.gz` in the backup
-   * directory next to the database (BACKUP_DIR), newest first, with their size and age.
+   * directory (BACKUP_DIR, a bootstrap setting since R4 A6-01; unset: `backups/` next to the database, as backup.sh's
+   * own), newest first, with their size and age.
    */
   async databaseBackups(): Promise<{
     dir: string;
     files: { name: string; label: string; size: number; at: number }[];
     error?: string;
   }> {
-    const dir = process.env.BACKUP_DIR ?? join(dirname(this.o.dbPath), 'backups');
+    const dir = this.o.settings.backupDir ?? join(dirname(this.o.dbPath), 'backups');
     try {
       const files: { name: string; label: string; size: number; at: number }[] = [];
       for (const f of await readdir(dir)) {

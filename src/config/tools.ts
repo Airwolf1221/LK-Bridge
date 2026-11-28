@@ -90,6 +90,11 @@ export const TOOLS_ENV_SCHEMA = z.object({
   // ---- v2 E1a (ADR 0042): the snapshot store
   /** The snapshot store's directory (objects, manifests). Default: `snapshots/` next to the database. */
   SNAPSHOT_DIR: z.string().min(1).optional(),
+  /**
+   * R4 A6-01: the database copies' directory (deploy/backup.sh writes them; deploy/offsite.sh and the Snapshots page read
+   * them). Default: `backups/` next to the database, as backup.sh's own.
+   */
+  BACKUP_DIR: z.string().min(1).optional(),
   /** A full snapshot is refused rather than leave less than this much free space (GiB, as `df -h` shows it). */
   SNAPSHOT_MIN_FREE_GB: numberFrom(10, 0, 100_000),
   /** Days every full snapshot is kept (they are nightly). */
@@ -227,6 +232,8 @@ export const DEFAULT_ART_CACHE_SETTINGS: ArtCacheSettings = { dir: null, maxByte
 export interface SnapshotStoreSettings {
   /** SNAPSHOT_DIR, or null for `snapshots/` next to the database. */
   readonly dataDir: string | null;
+  /** R4 A6-01: BACKUP_DIR, or null for `backups/` next to the database (the database copies the Snapshots page lists). */
+  readonly backupDir: string | null;
   /** SNAPSHOT_MIN_FREE_GB in bytes (GiB). */
   readonly minFreeBytes: number;
   /** SNAPSHOT_KEEP_FULL_DAYS: every full snapshot is kept this many days. */
@@ -247,6 +254,7 @@ export const GIB = 1024 ** 3;
 
 export const DEFAULT_SNAPSHOT_SETTINGS: SnapshotStoreSettings = {
   dataDir: null,
+  backupDir: null,
   minFreeBytes: 10 * GIB,
   keepFullDays: 30,
   keepWeekly: 8,
@@ -365,6 +373,7 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     },
     snapshots: {
       dataDir: e.SNAPSHOT_DIR ?? null,
+      backupDir: e.BACKUP_DIR ?? null,
       minFreeBytes: Math.round(e.SNAPSHOT_MIN_FREE_GB * GIB),
       keepFullDays: e.SNAPSHOT_KEEP_FULL_DAYS,
       keepWeekly: e.SNAPSHOT_KEEP_WEEKLY,

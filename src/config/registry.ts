@@ -1124,6 +1124,18 @@ const SPECS: readonly Spec[] = [
     ...B(DIR_REASON),
   },
   {
+    // R4 A6-01: read straight from the environment before; now a setting like the other directories.
+    key: 'BACKUP_DIR',
+    schema: 'tools',
+    group: 'server',
+    label: 'Database copies directory',
+    description:
+      'Where deploy/backup.sh writes the database copies (nightly, pre-deploy, off-site), which the off-site copy and the Snapshots page read. Unset: backups/ next to the database.',
+    ...B(
+      'Read from the env file by deploy/backup.sh and deploy/offsite.sh as well as by the bridge (a value stored by the dashboard would not reach them); and a directory: systemd lets the service write only under /var/lib/lk-bridge.',
+    ),
+  },
+  {
     key: 'LK_ASSET_HOSTS',
     schema: 'tools',
     group: 'server',
