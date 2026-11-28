@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased: chronology, a calendar migration is not drift for a call that sets the date
+
+[ADR 0038 amendment 1](adr/0038-calendar-engine-and-chronology-sync.md): after the owner shortened the early ages of the
+calendar (eras edited, ids kept) and confirmed the chronology again, `update_timeline_event` refused every later event
+with `CHRONOLOGY_DRIFT`, a dry run included. Now a call that gives the row a new date goes ahead when the row and its
+event differ only in the date (minutes, end, detail): row, KCY, event and counts are set from it, the event keeps its
+id, and the answer says so (`dateDrift`). The consistency check's pick shares the plan. An event whose name or link was
+edited in the app still refuses; a call that does not change the row's date keeps the old rule. A wrong KCY is
+recomputed from the call's date, never refused, and a row whose old date the calendar no longer reads (an Archon Age
+year now before the calendar begins) no longer blocks a readable new date. No migration, no new setting.
+
 ## Unreleased: v3 F13, the pack's tools for creation, and agents choosing a plan's items
 
 [ADR 0083](adr/0083-v3-f13-batches-creation-steering-territories-item-selection.md). New setting `PACK_CREATE_OWNER_BATCH_MAX`

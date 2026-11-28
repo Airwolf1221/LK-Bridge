@@ -692,6 +692,31 @@ export class ChronologyStore {
     return tail;
   }
 
+  /**
+   * The name the bridge last wrote to a timeline event (its create, or an update that set the name), from the completed
+   * chronology records; null when no record of the bridge's names it (an event made in the app, or a record that never
+   * finished). `update_timeline_event` compares it with the event now: a name the bridge did not write is an edit made
+   * in the app, and a date drift is only forgiven when nothing else has drifted.
+   */
+  lastEventName(projectId: string, eventId: string): string | null {
+    const recs = this.db
+      .prepare(
+        `SELECT target FROM chronology_records WHERE project_id = ? AND state = 'complete' AND instr(target, ?) > 0 ORDER BY id DESC`,
+      )
+      .all(projectId, eventId) as { target: string }[];
+    for (const r of recs) {
+      const t = parse<ChronologyTarget>(r.target, { writes: [] });
+      for (let i = t.writes.length - 1; i >= 0; i--) {
+        const w = t.writes[i]!;
+        if (w.kind === 'event.create' && w.eventId === eventId && typeof w.body.name === 'string')
+          return w.body.name;
+        if (w.kind === 'event.update' && w.eventId === eventId && typeof w.fields.name === 'string')
+          return w.fields.name;
+      }
+    }
+    return null;
+  }
+
   // ------------------------------------------------------------------------------------------ table-only marks
 
   /** v2 E6 (ADR 0048): marks a row table-only, with its cells as they are now (replacing an earlier mark). */

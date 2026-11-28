@@ -695,7 +695,9 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
           .min(1)
           .max(500)
           .optional()
-          .describe('continent, realmship: the continents (or Realmships) index, only when there are several (its id).'),
+          .describe(
+            'continent, realmship: the continents (or Realmships) index, only when there are several (its id).',
+          ),
         subindexes: z
           .array(z.string().min(1).max(100))
           .max(10)
