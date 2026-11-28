@@ -190,7 +190,8 @@ export type AssetDeleteKeeper = (ctx: {
  * It keeps a restorable copy of what the delete takes (the page, every page under it for a cascade, read live) and
  * returns what the journal's pre-image records about it (`{ copy: { snapshotId, pages, reads } }`), or `{}` when the job
  * needs none (the bridge's own work). It throws (a `JobsError`, `DELETE_COPY_FAILED`) to refuse the delete: nothing is
- * sent then, and the job stops there.
+ * sent then, and the job stops there. R4 A5-01: a budget wait (`BudgetWaitError`, a restart's included) it throws parks
+ * the step as any budget wait does.
  */
 export type DeleteCopier = (ctx: {
   readonly job: JobView;
@@ -199,6 +200,11 @@ export type DeleteCopier = (ctx: {
   readonly params: OpParams;
   /** A governed read in the job's name. */
   readonly read: (opId: string, params: OpParams) => Promise<unknown>;
+  /**
+   * R4 A5-01: the step's signal (a cancel, a pause, a restart). A budget refusal, a restart's or an abort is thrown as it
+   * is (the step waits for the budget, or runs again), never turned into `DELETE_COPY_FAILED`.
+   */
+  readonly signal?: AbortSignal;
 }) => Promise<Record<string, unknown>>;
 
 /**
@@ -438,7 +444,7 @@ export class StepExecutor {
     try {
       const hold = step.status === 'running' ? null : this.d.writeHold(job.projectId);
       if (hold) return { kind: 'held', reason: hold };
-      const out = await this.runWrite(job, step, op, params, ref, store);
+      const out = await this.runWrite(job, step, op, params, ref, store, signal);
       if (findOrCreate && out.kind === 'succeeded') {
         const entry = this.d.journal.entryIdForStep(job.id, step.stepNo);
         if (entry !== undefined && entry !== null)
@@ -1929,6 +1935,8 @@ export class StepExecutor {
     plannedParams: OpParams,
     ref: JobRef,
     store: boolean,
+    /** R4 A5-01: the step's signal (a cancel, a pause, a restart), for the delete's copy, which reads before it. */
+    signal?: AbortSignal,
   ): Promise<StepOutcome> {
     let params = plannedParams;
     let replanned: Readonly<Record<string, unknown>> | undefined;
@@ -2330,13 +2338,25 @@ export class StepExecutor {
         if (!journalled && (op.operationId === 'deleteResource' || op.operationId === 'deleteDocument')) {
           const copier = this.d.deleteCopier?.();
           if (copier)
-            copy = await copier({
-              job,
-              step,
-              opId: op.operationId,
-              params,
-              read: async (opId, p) => (await this.readOp(job, step, opId, p)).body,
-            });
+            try {
+              copy = await copier({
+                job,
+                step,
+                opId: op.operationId,
+                params,
+                read: async (opId, p) => (await this.readOp(job, step, opId, p)).body,
+                ...(signal ? { signal } : {}),
+              });
+            } catch (e) {
+              // R4 A5-01: a budget refusal (or a restart's) parks the step as any read's does (below); a cancel, a pause
+              // or a restart that ended the copy's wait ends the step as a lock wait does: nothing was sent, and it runs
+              // again from its start (a copy already taken is found again by its record).
+              if (signal?.aborted && !(e instanceof BudgetWaitError)) {
+                this.d.repo.updateStep(job.id, step.stepNo, { status: 'pending' });
+                return { kind: 'aborted' };
+              }
+              throw e;
+            }
         }
         // v3 F12 (ADR 0081, D2): a block deleted keeps the document's blocks as they were (one read), so Review's Revert
         // puts the page text back block by block, where the block stood. R4 A1-22: a block moved too, and on every route

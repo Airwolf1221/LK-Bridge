@@ -1315,6 +1315,11 @@ export class SnapshotService {
       readonly trigger: Record<string, unknown>;
       readonly priority?: PriorityClass;
       readonly signal?: AbortSignal;
+      /**
+       * R4 A5-01: `false`: a budget refusal is thrown (`BudgetExhaustedError`), never slept through here (the delete's
+       * copy, inside its step, turns it into the step's budget wait).
+       */
+      readonly wait?: boolean;
       /** The pieces of each page (default: everything); a document's delete copies that document and the page's settings. */
       readonly pieces?: PieceSelection;
     },
@@ -1322,7 +1327,10 @@ export class SnapshotService {
     const startedAt = this.o.now();
     const priority = o.priority ?? 'P1';
     const deps = this.captureDeps(projectId, priority, undefined, { download: false });
-    const read = this.reader(projectId, priority, o.signal ? { signal: o.signal } : {});
+    const read = this.reader(projectId, priority, {
+      ...(o.signal ? { signal: o.signal } : {}),
+      ...(o.wait === false ? { wait: false } : {}),
+    });
     const c = newCounters();
     const pages: PageEntry[] = [];
     for (const n of nodes) pages.push(await capturePage(deps, read, n, o.pieces ?? EVERYTHING, c));

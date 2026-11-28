@@ -2161,6 +2161,20 @@ function deleteResourceTool(deps: ToolDeps): McpToolProvider {
           head,
           preview: () => ({ page, removed: removed.length }),
         });
+        // R4 A5-01: a delete refused before anything was deleted (its copy could not be taken, a conflict) lists no page
+        // as removed; one whose outcome is unknown still lists them.
+        const failed = out.body as { written?: unknown; uncertain?: unknown; removed?: unknown };
+        if (
+          out.result.isError === true &&
+          'removed' in failed &&
+          Array.isArray(failed.written) &&
+          failed.written.length === 0 &&
+          !(Array.isArray(failed.uncertain) && failed.uncertain.length > 0)
+        ) {
+          const { removed: _none, ...rest } = failed;
+          void _none;
+          return errorResult(rest as never, pd);
+        }
         return out.result;
       }),
   });
