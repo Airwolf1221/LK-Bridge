@@ -98,7 +98,8 @@ the page only. Its fix, `templated_name` (`src/packs/names/rename-fix.ts`):
   earlier run proposed (approved or left out) or applied is not taken again. Not paused for being canonical.
 - **Apply**: ONE direct job per page, submitted as the Automation principal and never forced into a proposal (no forced
   proposal path), settled and read back (the page identical but for its name and rank), on the Review page with Revert.
-  An Authoritative page's rename included: see amendment 1. A guard's refusal is a skip.
+  An Authoritative page's rename included: see amendment 1. A guard's refusal pauses the code for the owner's review,
+  nothing proposed in its place (corrected 28 November 2026, R4 A1-15: this said "a skip", against amendment 1).
 - Order: primary category, then name (the finding's `order`). A rename colliding with another of the run is held by the
   report (N2), naming the other page. The caps (`AUTOMATION_CAP_PER_CODE`, `_PER_RUN`) apply.
 

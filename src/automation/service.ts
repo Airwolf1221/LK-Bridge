@@ -1833,6 +1833,12 @@ export class AutomationService {
           });
           return { kind: 'stopRun', why: 'the P3 budget says wait', attempted };
         }
+        // R4 A1-15 (ADR 0057 and ADR 0082 amendment 1): at Apply a guard's refusal pauses the code for the owner's
+        // review, nothing proposed in its place, as on every Apply path; at Propose it is a skip.
+        if (direct && GUARD_CODES.has(errCode(err))) {
+          this.guarded(projectId, runId, e, c, errMessage(err));
+          return { kind: 'done', attempted };
+        }
         if (this.skipped(projectId, runId, e, c, errCode(err), errMessage(err)))
           return { kind: 'done', attempted };
       }
@@ -2318,8 +2324,8 @@ export class AutomationService {
   /**
    * v3 F6d (ADR 0082; F12's division): a batch code's Apply of one page: the captured job submitted as the Automation
    * principal at P3, never forced into a proposal. A guard that makes it the owner's canonical proposal (an Authoritative
-   * page's rename) is recorded as guarded and the run goes on; a guard's refusal is a skip; otherwise the job is settled
-   * and read back as every Apply is.
+   * page's rename) is recorded as guarded and the run goes on; a guard's refusal pauses the code (R4 A1-15, as every
+   * Apply's); otherwise the job is settled and read back as every Apply is.
    */
   private async applyBatchOne(
     projectId: string,
@@ -2344,11 +2350,8 @@ export class AutomationService {
     } catch (err) {
       const why = this.blocked(projectId);
       if (why) return { why };
-      if (GUARD_CODES.has(errCode(err))) {
-        if (this.skipped(projectId, runId, e, c, errCode(err), `a guard refused it: ${errMessage(err)}`))
-          return 'stopCode';
-        return 'skip';
-      }
+      // R4 A1-15 (ADR 0082 amendment 1): a guard's refusal pauses the code for the owner's review, as every Apply's.
+      if (GUARD_CODES.has(errCode(err))) return this.guarded(projectId, runId, e, c, errMessage(err));
       await this.fail(projectId, runId, e, c, 'UNEXPECTED_ERROR', `the job was refused: ${errMessage(err)}`);
       return 'stopCode';
     }
@@ -2873,6 +2876,11 @@ export class AutomationService {
         });
       } catch (err) {
         if (err instanceof RunBudgetStop) throw err.at(attempted, c); // v3 F5b.2 (R4 A1-08: with its page)
+        // R4 A1-15 (ADR 0057 amendment 1): a guard's refusal pauses the code for the owner's review, as every Apply's.
+        if (GUARD_CODES.has(errCode(err))) {
+          this.guarded(projectId, runId, e, c, errMessage(err));
+          return { kind: 'done', attempted };
+        }
         if (this.skipped(projectId, runId, e, c, errCode(err), errMessage(err)))
           return { kind: 'done', attempted };
         continue;
