@@ -13,6 +13,7 @@
 import { mkdtempSync, openSync, readFileSync, closeSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Worker } from 'node:worker_threads';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   Activities,
@@ -216,7 +217,11 @@ describe('event-loop lag', () => {
       });
       stopped.push(w);
       w.start();
-      await new Promise((r) => setTimeout(r, 300)); // the thread is up and has the first heartbeat
+      // R4 B18: the thread is running before the block, however long a loaded machine takes to start it (a fixed wait
+      // alone was a guess); then the first heartbeat.
+      const thread = (w as unknown as { worker: Worker | null }).worker!;
+      await new Promise((r) => thread.once('online', r));
+      await new Promise((r) => setTimeout(r, 300));
       activities.begin('request', 'POST /api/admin/reference-types/bulk-accept', {
         method: 'POST',
         url: '/api/admin/reference-types/bulk-accept',

@@ -36,3 +36,16 @@ date. Twice two sessions picked the same PLAN or ADR amendment number because ea
 from. Before you merge, merge `main` in again and take the next free number then. Renumber your own additions (and
 every reference to them) if another branch merged first. A seed is named by the rule in
 [`docs/packs.md`](docs/packs.md) ("Naming a new seed").
+
+### Timing tests
+
+A test that compares durations or watches the event loop must hold on a loaded machine (the full suite runs four files
+at once) without loosening its limit:
+
+- Files that measure time run in the `timing` project (`vitest.config.ts`): one file at a time, after the others.
+- A rule about how much one thing adds to another (F6c's and F6d's 10%) compares the main thread's CPU time, not wall
+  time, pair by pair over interleaved runs, and takes more pairs while the result is within two standard errors of the
+  limit (`test/f6a1/overhead.ts`). The limit itself never moves.
+- A test waits for the state it needs (an archive marked done, a poll armed, a thread started), never for a fixed time
+  and then checks.
+- R4 B18 measured the flaky ones 20 times each, before and after, under three busy CPUs: the pull request has the rates.

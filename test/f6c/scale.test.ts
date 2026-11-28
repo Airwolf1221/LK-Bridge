@@ -6,7 +6,9 @@
  * - **"Accept all matched"** at 60 rows: ONE request, batched with yields, one rebuild at the end; under 500 ms, the loop
  *   never held for 100 ms, the heap and RSS back near where they started after ten reloads (F6a.1's lesson);
  * - **the 10% rule**: an audit run with the three territory and nation checks on takes at most 10% more than the same run
- *   with them switched off (the median of seven interleaved runs each, so one slow or fast run of the machine does not decide it);
+ *   with them switched off (the median of seven interleaved runs each, so one slow or fast run of the machine does not decide it;
+ *   since R4 B18 the main thread's CPU time, pair by pair, with more pairs while too close to call:
+ *   test/f6a1/overhead.ts);
  * - **the report**: the Nation Subindexes page driven as the dashboard drives it (load, a filter, ten reloads), each GET
  *   under 500 ms and the event loop never held for 100 ms (F11's limits); the base built in chunks that yield.
  */
@@ -15,6 +17,7 @@ import { ROOT } from '../discover/world.js';
 import { PROJECT, retagWorld, type RetagWorld } from '../packs/retag-world.js';
 import { ownerHttp, type OwnerHttp } from '../automation/helpers.js';
 import { measure, type Sample } from '../f6a1/world.js';
+import { overhead } from '../f6a1/overhead.js';
 
 const NATIONS = 15;
 const CHILDREN = [
@@ -121,10 +124,9 @@ beforeAll(async () => {
 }, 900_000);
 afterAll(async () => w?.close());
 
-const auditMs = async (): Promise<number> => {
-  const t0 = performance.now();
-  await rt().audits.run(PROJECT, 'manual');
-  return performance.now() - t0;
+const audit = async (): Promise<void> => {
+  const r = await rt().audits.run(PROJECT, 'manual');
+  expect(r.state).toBe('succeeded');
 };
 
 describe('territories and nations at Arkona’s scale', () => {
@@ -154,29 +156,33 @@ describe('territories and nations at Arkona’s scale', () => {
   }, 300_000);
 
   it('the three checks add at most 10% to an audit run', async () => {
-    const off: number[] = [];
-    const on: number[] = [];
     // Warm both paths once (the model's first build, the caches).
     for (const k of SWITCHES) rt().projects.setSetting(PROJECT, k, true);
-    await auditMs();
-    for (let i = 0; i < 7; i++) {
-      for (const k of SWITCHES) rt().projects.setSetting(PROJECT, k, false);
-      off.push(await auditMs());
-      for (const k of SWITCHES) rt().projects.setSetting(PROJECT, k, true);
-      on.push(await auditMs());
-    }
+    await audit();
+    // R4 B18: the main thread's CPU time, pair by pair over interleaved runs, more pairs while the result is within two
+    // standard errors of the limit (test/f6a1/overhead.ts). The limit is the rule's: 10%.
+    const r = await overhead({
+      label: 'f6c territory checks',
+      limit: 1.1,
+      setOff: () => {
+        for (const k of SWITCHES) rt().projects.setSetting(PROJECT, k, false);
+      },
+      setOn: () => {
+        for (const k of SWITCHES) rt().projects.setSetting(PROJECT, k, true);
+      },
+      run: audit,
+    });
     const f = rt().audits.store.list(PROJECT, {
       code: ['nation_subindex_nonstandard'],
       state: 'open',
       limit: 5,
     });
     expect(f.findings.length).toBeGreaterThan(0);
-    const best = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
-    expect(
-      best(on),
-      `on ${on.map(Math.round).join(', ')} ms; off ${off.map(Math.round).join(', ')} ms`,
-    ).toBeLessThanOrEqual(best(off) * 1.1);
-  }, 600_000);
+    console.log(
+      `audit run (CPU): with the checks ${Math.round(r.on)} ms, without ${Math.round(r.off)} ms, ${r.pairs} pairs`,
+    );
+    expect(r.ratio, r.detail).toBeLessThanOrEqual(1.1);
+  }, 900_000);
 
   it('the Nation Subindexes page: each GET under 500 ms, the loop never held for 100 ms', async () => {
     const samples: (Sample & { json: any })[] = [];

@@ -830,8 +830,51 @@ export class ImageService {
   }
 
   /**
+   * R4 B18 (CR2 E5 under load): the originals a call is taking in right now, between its duplicate check and the
+   * record it then writes, by project and hash. The check reads the records, and the record is written only after
+   * awaited work (the destination's planning, the bytes' copy and the job's submission, or the server's staging), so
+   * two calls with the same image at once could both find nothing and both upload it (the gate's full run saw it once:
+   * two assets). A call that finds the original claimed waits for that call, then checks again.
+   */
+  private readonly claims = new Map<string, Promise<void>>();
+
+  /**
+   * The duplicate check, and the original claimed for this call when there is no duplicate: `{ dup }` (an earlier
+   * upload of it, or the record a call taking it in at the same time has written), or `{ release }`, called once this
+   * call's own record is written or it ends without one (idempotent).
+   */
+  async claimOriginal(
+    projectId: string,
+    originalSha256: string,
+  ): Promise<{ readonly dup: ImageUploadRow } | { readonly release: () => void }> {
+    const key = `${projectId}\u0000${originalSha256}`;
+    for (;;) {
+      const dup = this.findDuplicate(projectId, originalSha256);
+      if (dup) return { dup };
+      const held = this.claims.get(key);
+      if (!held) break;
+      await held;
+    }
+    let free!: () => void;
+    const mine = new Promise<void>((r) => {
+      free = r;
+    });
+    this.claims.set(key, mine);
+    let released = false;
+    return {
+      release: () => {
+        if (released) return;
+        released = true;
+        if (this.claims.get(key) === mine) this.claims.delete(key);
+        free();
+      },
+    };
+  }
+
+  /**
    * An earlier upload of the same original in this project that still stands (uploaded, its asset not known to be
-   * deleted) or is still under way; null when there is none.
+   * deleted) or is still under way; null when there is none. An intake path uses `claimOriginal`, which also covers a
+   * call taking the same original in at this moment.
    */
   findDuplicate(projectId: string, originalSha256: string): ImageUploadRow | null {
     for (const r0 of this.store.byOriginal(projectId, originalSha256)) {

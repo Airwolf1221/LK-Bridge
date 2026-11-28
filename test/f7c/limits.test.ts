@@ -133,8 +133,11 @@ describe('Z3: limits', () => {
     await w.stack.restart();
     // A new bridge (its brake starts empty): the held entries were in the database, and the worker stages them.
     const after = w.stack.runtime.images.archives;
-    await until(() => after.store.entries(r.body.archive_id).every((e) => e.status === 'staged'));
-    expect(after.store.archive(r.body.archive_id)!.state).toBe('done');
+    await until(() => after.store.entries(r.body.archive_id).every((e) => e.status === 'staged'), 30_000);
+    // R4 B18: the worker marks the archive done in a step of its own, once its server copy is removed, after the last
+    // entry is staged: waited for, not raced (checked at once, it was still `open` about once in 20 runs under load).
+    await until(() => after.store.archive(r.body.archive_id)!.state === 'done', 30_000);
+    expect(after.store.archive(r.body.archive_id)).toMatchObject({ state: 'done', serverFile: null });
   });
 
   it('a zip through the binary endpoint; the per-address counter ignores authenticated requests', async () => {

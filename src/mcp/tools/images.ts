@@ -414,7 +414,7 @@ async function uploadBytesOnce(
   args: UploadArgs,
 ): Promise<CreateOutcome> {
   const id = args.upload_id;
-  if (id === undefined) return uploadBytes(pd, mctx, svc, args);
+  if (id === undefined) return uploadAndRelease(pd, mctx, svc, args);
   if (!svc.slots.hold(id)) {
     return {
       kind: 'answer',
@@ -428,9 +428,24 @@ async function uploadBytesOnce(
     };
   }
   try {
-    return await uploadBytes(pd, mctx, svc, args);
+    return await uploadAndRelease(pd, mctx, svc, args);
   } finally {
     svc.slots.release(id);
+  }
+}
+
+/** R4 B18: the original's claim (taken at the duplicate check) is released however the call ends. */
+async function uploadAndRelease(
+  pd: ProjectDeps,
+  mctx: McpToolContext,
+  svc: ImageService,
+  args: UploadArgs,
+): Promise<CreateOutcome> {
+  const claims: (() => void)[] = [];
+  try {
+    return await uploadBytes(pd, mctx, svc, args, claims);
+  } finally {
+    for (const release of claims) release();
   }
 }
 
@@ -439,7 +454,12 @@ async function uploadBytes(
   mctx: McpToolContext,
   svc: ImageService,
   args: UploadArgs,
+  /** R4 B18: where the original's claim's release goes (called once the record is written, or the call ends). */
+  claims: (() => void)[],
 ): Promise<CreateOutcome> {
+  const released = () => {
+    for (const release of claims.splice(0)) release();
+  };
   const answer = (result: McpToolResult, final?: Record<string, unknown>): CreateOutcome => ({
     kind: 'answer',
     result,
@@ -536,9 +556,12 @@ async function uploadBytes(
     throw e;
   }
 
-  // ---- deduplication, by the original's hash
+  // ---- deduplication, by the original's hash. R4 B18: the check and the claim are one step, so two calls with the same
+  // image at once make one upload: the second waits for the first's record, then answers with it.
   if (args.deduplicate !== false) {
-    const dup = svc.findDuplicate(pd.project.id, img.source.sha256);
+    const claim = await svc.claimOriginal(pd.project.id, img.source.sha256);
+    if ('release' in claim) claims.push(claim.release);
+    const dup = 'dup' in claim ? claim.dup : null;
     if (dup) {
       if (slot && !args.dryRun) await svc.slots.consume(slot);
       const job = dup.jobId ? pd.engine.queries.getJob(pd.project.id, dup.jobId) : undefined;
@@ -613,6 +636,7 @@ async function uploadBytes(
       if (e instanceof ImageServiceError) return fail(e.code, e.message, e.details);
       throw e;
     }
+    released(); // its record is written: a call with the same image finds it now
     if (slot) await svc.slots.consume(slot);
     const stagedHead = { ...head, destination: { path: [], createsFolders: [], onServer: true } };
     let body: Record<string, unknown> = { ...stagedHead, ...rowAnswer(pd, staged, undefined) };
@@ -664,6 +688,7 @@ async function uploadBytes(
     source,
     origin: mcpOrigin(mctx, TOOL),
   });
+  released(); // its record is written (or none will be: a proposal): a call with the same image finds it now
   if (!started.row) {
     // A proposal or a refusal for the upload itself (the gate refuses uploads at scope propose unless staging).
     const s = started.submitted as { proposalId?: string };
