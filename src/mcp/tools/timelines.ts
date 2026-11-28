@@ -49,9 +49,11 @@ import {
 } from '../../chronology/index.js';
 import {
   matchRowsAndEvents,
+  namesMatch,
   tableUri,
   uriPointsAt,
   eventOf,
+  eventText,
   type TimelineEvent,
 } from '../../chronology/check.js';
 import { buildJob, replaceCells, rowKey, type WriteContext } from '../../chronology/plan.js';
@@ -1089,15 +1091,33 @@ const eventRefArg = z
     'The chronology event: its date with its description or name, or its row id or event id (with its age when no date is given).',
   );
 
+/**
+ * The row and its event, found, disagreeing only about the date (its minutes, shape or detail), or a row whose Date cell
+ * the calendar no longer reads: what a calendar migration leaves (eras edited, the chronology confirmed again).
+ */
+interface DateDrift {
+  /** The refusal the call gets unless it gives the row a new date (CHRONOLOGY_DRIFT, as before). */
+  readonly refusal: McpToolResult;
+  readonly rowDate: string;
+  readonly eventDate: string;
+}
+
 interface Found {
   readonly age: AgeConfig;
   readonly table: TableNow;
   readonly row: AgeRow;
   readonly event: TimelineEvent;
   readonly events: TimelineEvent[];
+  /** Only with `dateDrift: 'report'`: the date-only drift between the row and its event, or null when they agree. */
+  readonly dateDrift: DateDrift | null;
 }
 
-/** Finds a chronology event's row and timeline event, refusing when they have drifted apart. */
+/**
+ * Finds a chronology event's row and timeline event, refusing when they have drifted apart. With `dateDrift: 'report'`
+ * (update_timeline_event's plan), a row and event that are still identified as each other's (a link, the pairing's
+ * date mismatch, or one name on each side for a row the calendar no longer reads) and disagree only about the date are
+ * answered with `dateDrift` set: the caller decides (a call that sets the row's date sets the event's from it too).
+ */
 async function findEvent(
   pd: ProjectDeps,
   mctx: McpToolContext,
@@ -1105,7 +1125,9 @@ async function findEvent(
   ch: Chrono,
   cal: Calendar,
   ref: z.infer<typeof eventRefArg>,
+  opts: { readonly dateDrift?: 'refuse' | 'report' } = {},
 ): Promise<{ ok: true; value: Found } | { ok: false; result: McpToolResult }> {
+  const report = opts.dateDrift === 'report';
   const store = pd.services!.chronology!.store;
   const bad = (code: string, message: string, more: Obj = {}) => ({
     ok: false as const,
@@ -1212,46 +1234,127 @@ async function findEvent(
         'sync_timeline_event repairs it, with the table as the authority.',
       more,
     );
+  let dateDrift: DateDrift | null = null;
+  /** A date-only drift: refused here, or (report) kept for the caller with the refusal it would otherwise get. */
+  const dated = (r: AgeRow, e: TimelineEvent, message: string, more: Obj) => {
+    const refusal = drift(message, more);
+    if (!report) return refusal;
+    dateDrift ??= { refusal: refusal.result, rowDate: r.dateText, eventDate: eventText(e) };
+    return null;
+  };
   if (row) {
     const p = pairs.find((x) => x.row === row);
     const m = paired.mismatches.find((x) => x.row === row);
-    if (!p && m)
-      return drift(
+    // A row the calendar no longer reads and no link pairs: its event only by one name on each side (report only).
+    const named =
+      !p &&
+      !m &&
+      report &&
+      !row.eventDate &&
+      !(row.id !== null && marks.current.has(row.id)) &&
+      (event === null || paired.events.includes(event))
+        ? unreadPartner(row, rows, paired.events, event)
+        : null;
+    if (!p && m) {
+      const d = dated(
+        row,
+        m.event,
         `The row says “${row.dateText}” but its event is at ${m.event.formattedStart ?? m.event.start}.`,
         { rowId: row.id, eventId: m.event.id },
       );
-    if (!p)
+      if (d) return d;
+      if (event && m.event !== event)
+        return drift(`The row ${row.id} and the event ${event.id} are not the same chronology event.`);
+      event = m.event;
+    } else if (named) event = named;
+    else if (!p)
       return drift(
         `The row “${row.dateText}” (${row.description.slice(0, 80)}) has no matching timeline event.`,
         { rowId: row.id },
       );
-    if (event && p.event !== event)
-      return drift(`The row ${row.id} and the event ${event.id} are not the same chronology event.`);
-    event = p.event;
+    else {
+      if (event && p.event !== event)
+        return drift(`The row ${row.id} and the event ${event.id} are not the same chronology event.`);
+      event = p.event;
+    }
   } else if (event) {
     const p = pairs.find((x) => x.event === event);
     const m = paired.mismatches.find((x) => x.event === event);
-    if (!p && m)
-      return drift(
+    if (!p && m) {
+      const d = dated(
+        m.row,
+        event,
         `The row “${m.row.dateText}” says one date but the event is at ${event.formattedStart ?? event.start}.`,
         { rowId: m.row.id, eventId: event.id },
       );
-    if (!p)
+      if (d) return d;
+      row = m.row;
+    } else if (!p)
       return drift(`The event “${event.name.slice(0, 80)}” has no matching table row.`, {
         eventId: event.id,
       });
-    row = p.row;
+    else row = p.row;
   }
   if (!row || !event) return bad('EVENT_NOT_FOUND', 'The event was not found.');
   if (
     !row.eventDate ||
     !sameDate(row.eventDate, { start: event.start, end: event.end, detail: event.detail as 1 | 2 | 3 })
-  )
-    return drift(
+  ) {
+    const d = dated(
+      row,
+      event,
       `The row says “${row.dateText}” but the event is at ${event.formattedStart ?? event.start}.`,
       { rowId: row.id, eventId: event.id },
     );
-  return { ok: true, value: { age, table: tr.value, row, event, events } };
+    if (d) return d;
+  }
+  return { ok: true, value: { age, table: tr.value, row, event, events, dateDrift } };
+}
+
+/**
+ * The event of a row whose Date cell the calendar no longer reads (an era shortened under it) when no link pairs them:
+ * the one unpaired event whose name names the row, and no other row it names; null otherwise. `chosen`: the
+ * event the caller named, which must be that one.
+ */
+function unreadPartner(
+  row: AgeRow,
+  rows: readonly AgeRow[],
+  free: readonly TimelineEvent[],
+  chosen: TimelineEvent | null,
+): TimelineEvent | null {
+  const hits = free.filter((e) => namesMatch(e.name, row.description));
+  if (hits.length !== 1) return null;
+  const hit = hits[0]!;
+  if (chosen && chosen !== hit) return null;
+  const rivals = rows.filter((r) => r !== row && namesMatch(hit.name, r.description));
+  return rivals.length === 0 ? hit : null;
+}
+
+/**
+ * What else differs between a row and its event than the date: the event's link (its `uri`, which must point at the age
+ * table) and its name (the one the bridge last wrote, else one that names the row). These are edits made in the app;
+ * the bridge keeps no other copy of the event to compare with.
+ */
+function otherDrift(
+  pd: ProjectDeps,
+  ch: Chrono,
+  age: AgeConfig,
+  row: AgeRow,
+  event: TimelineEvent,
+): { field: string; detail: string }[] {
+  const out: { field: string; detail: string }[] = [];
+  if (!uriPointsAt(event.uri, ch.resource.id, age.tableDocumentId))
+    out.push({
+      field: 'link',
+      detail: `it points at ${event.uri ?? 'nothing'}, not the ${age.name} table`,
+    });
+  const known = pd.services!.chronology!.store.lastEventName(ch.ctx.projectId, event.id);
+  if (event.name !== known && !namesMatch(event.name, row.description))
+    out.push({
+      field: 'name',
+      detail: `it reads “${event.name.slice(0, 80)}”${known !== null ? `, the bridge wrote “${known.slice(0, 80)}”` : ', which does not name the row'}`,
+    });
+  return out;
 }
 
 /**
@@ -1277,9 +1380,12 @@ export async function planEventChange(
 ): Promise<
   { readonly ok: true; readonly submit: Submit } | { readonly ok: false; readonly outcome: CreateOutcome }
 > {
-  const f = await findEvent(pd, mctx, tool, ch, cal, args.event);
+  const f = await findEvent(pd, mctx, tool, ch, cal, args.event, { dateDrift: 'report' });
   if (!f.ok) return { ok: false, outcome: { kind: 'answer', result: f.result } };
-  const { age, row, event, table } = f.value;
+  const { age, row, event, table, dateDrift } = f.value;
+  // A call that gives the row no new date keeps the rule: a drifted row and event are refused (sync_timeline_event).
+  if (dateDrift && args.date === undefined)
+    return { ok: false, outcome: { kind: 'answer', result: dateDrift.refusal } };
   // A qualified row keeps its own Date cell unless a new date is given (ADR 0048: never rewritten).
   let newDate: ParsedDate = row.date ?? row.eventDate!;
   if (args.date !== undefined) {
@@ -1306,8 +1412,34 @@ export async function planEventChange(
     desc = { runs: d.runs, text: d.text };
   }
   const name = args.name?.trim() ?? event.name;
+  const kcyText = formatKcy(newDate.kcy, ch.config.style.kcy);
+  // The row's date is written when the call gives one that differs from the row in its date, its text or its KCY: a
+  // KCY the calendar no longer gives that date (eras edited since) is recomputed from it, never refused.
   const dateChanged =
-    args.date !== undefined && !(sameDate(newDate, row.eventDate!) && newDate.text === row.dateText.trim());
+    args.date !== undefined &&
+    !(
+      row.eventDate !== null &&
+      sameDate(newDate, row.eventDate) &&
+      newDate.text === row.dateText.trim() &&
+      kcyText === row.kcyText.trim()
+    );
+  if (dateDrift) {
+    // The same date as the row's: no new date for the event to take; the drift is sync_timeline_event's to repair.
+    if (!dateChanged) return { ok: false, outcome: { kind: 'answer', result: dateDrift.refusal } };
+    // A date-only drift is forgiven because the call sets both from the new date. Anything else that differs is an
+    // edit made in the app, which this call must not overwrite: refused as before.
+    const other = otherDrift(pd, ch, age, row, event);
+    if (other.length > 0)
+      return {
+        ok: false,
+        outcome: refuse(
+          pd,
+          'CHRONOLOGY_DRIFT',
+          `The row says “${row.dateText}” but its event is at ${dateDrift.eventDate}, and the event’s ${other.map((o) => o.field).join(' and ')} ${other.length === 1 ? 'differs' : 'differ'} from what the bridge knows (${other.map((o) => o.detail).join('; ')}): an edit made in the app, which this call does not overwrite. The table and the timeline have drifted apart here; nothing was done. The chronology check reports it; sync_timeline_event repairs it, with the table as the authority.`,
+          { rowId: row.id, eventId: event.id, fields: other.map((o) => o.field) },
+        ),
+      };
+  }
   const descChanged = args.description !== undefined && !sameText(desc.text, row.description);
   const nameChanged = name !== event.name;
   if (!dateChanged && !descChanged && !nameChanged)
@@ -1344,7 +1476,6 @@ export async function planEventChange(
         `The ${newAge.name} table already has “${twin.dateText}”, ${twin.description.slice(0, 120)}. Nothing was done.`,
       ),
     };
-  const kcyText = formatKcy(newDate.kcy, ch.config.style.kcy);
   const texts = {
     description: desc.text,
     // The cell as it stands unless the date changes (it is only written then).
@@ -1555,6 +1686,15 @@ export async function planEventChange(
       name: event.name,
       description: row.description.slice(0, 200),
     },
+    ...(dateDrift
+      ? {
+          dateDrift: {
+            rowDate: dateDrift.rowDate,
+            eventDate: dateDrift.eventDate,
+            note: `The event’s earlier date (${dateDrift.eventDate}) differed from its row (${dateDrift.rowDate}); both are now set from the new date.`,
+          },
+        }
+      : {}),
     changes: {
       ...(dateChanged ? { date: { from: row.dateText, to: dateView(newDate, ch) } } : {}),
       ...(nameChanged ? { name: { from: event.name, to: name } } : {}),
@@ -1622,7 +1762,7 @@ function updateTimelineEventTool(deps: ToolDeps): McpToolProvider {
     title: 'Change an event of the chronology',
     access: 'write',
     description:
-      'Changes a chronology event’s `date`, `name` (timeline) or `description` (table) as ONE job, keeping its table row, timeline event and the Main counts in step; a date in another age moves it there. Before changing the date of a birth or a death on Arkona, run arkona_consistency: other pages may restate it. Name it with `event`: its date plus its description or name, or its row_id or event_id. Refused when its row and event have drifted apart (CHRONOLOGY_DRIFT): repair that with sync_timeline_event. A job that stopped part-way finishes on the same request. At scope propose it becomes a proposal: nothing is written, never resubmit it, follow it with bridge_proposal_status. Cost: about 9 reads and 3 writes (into another age 18 and 6).',
+      'Changes a chronology event’s `date`, `name` (timeline) or `description` (table) as ONE job, keeping its table row, timeline event and the Main counts in step; a date in another age moves it there. Before changing the date of a birth or a death on Arkona, run arkona_consistency: other pages may restate it. Name it with `event`: its date plus its description or name, or its row_id or event_id. Refused when its row and event have drifted apart (CHRONOLOGY_DRIFT): repair that with sync_timeline_event. Except: a call that gives a new date goes ahead when they differ only in the date (after the calendar’s eras were edited, or a row date the calendar no longer reads), setting row, KCY and event from it (the answer’s dateDrift says so); a name or link edited in the app still refuses. A job that stopped part-way finishes on the same request. At scope propose it becomes a proposal: nothing is written, never resubmit it, follow it with bridge_proposal_status. Cost: about 9 reads and 3 writes (into another age 18 and 6).',
     inputSchema: z.object({
       event: eventRefArg,
       date: z
