@@ -6,6 +6,7 @@
 import * as z from 'zod';
 import type { JobView, JobWithSteps, StepView } from '../../jobs/index.js';
 import type { McpToolContext } from '../server.js';
+import { versionReport } from '../tools-version.js';
 import { TERMINAL_JOB_STATUSES } from '../../jobs/index.js';
 import type { BudgetSnapshot, OperationTierSnapshot, TierSnapshot } from '../../lk/index.js';
 import { defineTool, READ_ANNOTATIONS, renamedTool } from './define.js';
@@ -130,7 +131,7 @@ function infoTool(deps: ToolDeps) {
     title: 'Bridge information',
     access: 'read',
     description:
-      'Shows the bridge version, the project’s name and your key’s role, the read-only and paused flags, the writer pool, and who YOU are: your profile, your live scope (read, propose or write) and whether your writes are direct or proposals. Use it to learn what you may do; for the budget use bridge_budget. Cost: usually none (cached for 10 minutes).',
+      'Shows the bridge version, the tools version (a hash of the tools you are shown, with the build; `tools.current` false means your tool list is older than the bridge’s: ask the person to refresh this connector’s tools), the project’s name and your key’s role, the read-only and paused flags, the writer pool, and who YOU are: your profile, your live scope (read, propose or write) and whether your writes are direct or proposals. Use it to learn what you may do; for the budget use bridge_budget. Cost: usually none (cached for 10 minutes).',
     inputSchema: z.object({ project: projectArg }),
     annotations: READ_ANNOTATIONS,
     handler: ({ project: asked }, ctx) =>
@@ -147,6 +148,8 @@ function infoTool(deps: ToolDeps) {
           {
             bridge: 'LK-Bridge',
             version: deps.version,
+            // R4 B3: the tools version of the tools this connection is shown, and the one its last list gave it.
+            tools: ctx.toolsVersion ? versionReport(ctx.toolsVersion.version, ctx.toolsVersion.listed) : null,
             project: pd.project.name,
             // `project` (the name) is on every result; the details of the project asked for are here.
             projectInfo: {

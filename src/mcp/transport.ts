@@ -11,6 +11,7 @@ import {
   type McpResourceProvider,
   type McpToolCallObserver,
   type McpToolProvider,
+  type McpVersioning,
   createMcpServerFactory,
 } from './server.js';
 
@@ -60,6 +61,8 @@ export interface McpTransportOptions {
    * listening for it gets `notifications/tools/list_changed` and asks for its list again (src/mcp/tool-list.ts).
    */
   readonly toolsChanged?: { subscribe(fn: () => void): () => void };
+  /** R4 B3: the tools version's build and the store of each connection's last listed version. */
+  readonly versioning?: McpVersioning;
 }
 
 const LOOPBACK_ORIGIN = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/;
@@ -80,6 +83,7 @@ export function mcpTransportPlugin(app: FastifyInstance, opts: McpTransportOptio
     opts.access,
     opts.resources ?? [],
     opts.observer,
+    opts.versioning ?? { build: opts.serverInfo.version },
   );
   const onerror = (err: Error) => app.log.warn({ err }, 'MCP transport error');
   const maxRequestBodySize = opts.maxBodyBytes ?? MCP_DEFAULT_MAX_BODY_BYTES;

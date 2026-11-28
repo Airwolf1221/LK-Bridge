@@ -3,6 +3,13 @@ import type { FastifyBaseLogger } from 'fastify';
 import * as z from 'zod';
 import type { CallerIdentity } from '../auth/bearer.js';
 import type { Principal } from '../jobs/types.js';
+import {
+  stampResult,
+  toolsVersionOf,
+  versionStamp,
+  type ToolListStore,
+  type ToolsVersion,
+} from './tools-version.js';
 
 /**
  * The tool-registration seam (requirement 14).
@@ -40,6 +47,11 @@ export interface McpToolContext {
    * read live. Tool hints name those tools only when this is true (ADR 0033).
    */
   readonly showLowLevelTools?: boolean;
+  /**
+   * R4 B3: the tools version of this connection's tools (src/mcp/tools-version.ts), and the one its last `tools/list`
+   * gave it (null: none recorded). `bridge_info` and the bridge guide state them.
+   */
+  readonly toolsVersion?: { readonly version: ToolsVersion; readonly listed: string | null };
 }
 
 /** Whether a tool only reads (`read`) or may write (`write`). Tools without it count as `write` unless read-only. */
@@ -167,6 +179,11 @@ export interface RegisterToolsDeps {
     readonly scope: string;
     readonly showLowLevelTools?: boolean;
   } | null;
+  /**
+   * R4 B3: this request's tools version and the version the connection last listed (read at call time). Every result's
+   * budget line then ends with the short form, and with the notice when the connection's list is older.
+   */
+  readonly toolsVersion?: { readonly version: ToolsVersion; readonly listed: () => string | null };
 }
 
 const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
@@ -231,6 +248,8 @@ export function registerTools(server: McpServerLike, deps: RegisterToolsDeps): v
           };
         }
         try {
+          const tv = deps.toolsVersion;
+          const listed = tv ? tv.listed() : null;
           const result = await tool.handler(args, {
             caller,
             signal: ctx.mcpReq.signal,
@@ -242,8 +261,9 @@ export function registerTools(server: McpServerLike, deps: RegisterToolsDeps): v
                   showLowLevelTools: policy.showLowLevelTools === true,
                 }
               : {}),
+            ...(tv ? { toolsVersion: { version: tv.version, listed } } : {}),
           });
-          return result as CallToolResult;
+          return (tv ? stampResult(result, versionStamp(tv.version, listed)) : result) as CallToolResult;
         } catch (err) {
           deps.log.error({ err, tool: tool.name }, 'MCP tool failed');
           return {
@@ -262,6 +282,14 @@ export interface McpServerInfo {
   readonly instructions?: string;
 }
 
+/** R4 B3: the tools version's inputs (src/mcp/tools-version.ts). */
+export interface McpVersioning {
+  /** The build the version states beside its hash (`buildIdOf`). */
+  readonly build: string;
+  /** Where each connection's last listed version is kept (absent: nothing is recorded, nobody is called stale). */
+  readonly store?: ToolListStore;
+}
+
 /** Builds the per-request server factory used by the Streamable HTTP transport. */
 export function createMcpServerFactory(
   info: McpServerInfo,
@@ -270,6 +298,7 @@ export function createMcpServerFactory(
   access?: McpAccessControl,
   resources: readonly McpResourceProvider[] = [],
   observer?: McpToolCallObserver,
+  versioning: McpVersioning = { build: info.version },
 ): McpServerFactory {
   // Validate names once at start-up rather than on the first request.
   registerTools({ registerTool: () => undefined as never }, { tools, log });
@@ -305,7 +334,11 @@ export function createMcpServerFactory(
     };
     addResources(server);
     if (!access) {
-      registerTools(server, { tools, log });
+      const version = toolsVersionOf(
+        tools.filter((t) => t.retired !== true),
+        versioning.build,
+      );
+      registerTools(server, { tools, log, toolsVersion: { version, listed: () => null } });
       observe(server, callerOf(null));
       return server;
     }
@@ -324,18 +357,25 @@ export function createMcpServerFactory(
         )
         .map((t) => t.name),
     );
+    // R4 B3: this connection's tools version, and the one it last listed (kept across restarts).
+    const version = toolsVersionOf(
+      tools.filter((t) => visible.has(t.name)),
+      versioning.build,
+    );
+    const who = policy?.principal.principalId ?? `anonymous:${caller?.clientId ?? ''}`;
+    const store = versioning.store;
+    const listed = () => store?.listed(who) ?? null;
+    const toolsVersion = { version, listed };
     // Every tool is registered, so a direct call to a hidden write tool gets the clear read-only refusal (from
     // registerTools) rather than "not found"; tools/list then shows only the visible ones.
-    if (hideFromList(server, visible, () => registerTools(server, { tools, log, policy }))) {
+    if (hideFromList(server, visible, () => registerTools(server, { tools, log, policy, toolsVersion }))) {
       // The tool-call log records at the SDK's own tools/call handler, so a call the SDK refuses (an unknown tool,
       // arguments that do not validate: an assistant inventing arguments) is in the log too.
       observe(server, callerOf(policy));
-      tellListChanged(
-        server,
-        lastListed,
-        policy?.principal.principalId ?? `anonymous:${caller?.clientId ?? ''}`,
-        visible,
-      );
+      tellListChanged(server, lastListed, who, version.id, {
+        listed,
+        onListed: () => store?.record(who, version),
+      });
       return server;
     }
     // Fallback (the SDK internals moved): register only the visible tools, as strict as before. Said once in the log
@@ -354,7 +394,7 @@ export function createMcpServerFactory(
         ...(info.instructions ? { instructions: info.instructions } : {}),
       },
     );
-    registerTools(strict, { tools: tools.filter((t) => visible.has(t.name)), log, policy });
+    registerTools(strict, { tools: tools.filter((t) => visible.has(t.name)), log, policy, toolsVersion });
     addResources(strict);
     observe(strict, callerOf(policy));
     return strict;
@@ -371,16 +411,20 @@ const LAST_LISTED_MAX = 1_000;
  * that caller finds its list different (a pack approved, its scope changed), the notification goes out on that
  * request's own response stream, before its answer: the client then asks for its list again, which is worked out
  * afresh. Best effort: a client that ignores it simply keeps calling as before. Same SDK internals as `hideFromList`.
+ *
+ * R4 B3: `now` is the connection's tools version (its tools' names, descriptions and schemas, src/mcp/tools-version.ts),
+ * so a changed description counts too; `persisted.listed` is the version its last `tools/list` gave it, kept across a
+ * restart (then the first request after a deploy that changed a tool is told), and `onListed` records a list.
  */
 export function tellListChanged(
   server: McpServer,
   lastListed: Map<string, string>,
   who: string,
-  visible: ReadonlySet<string>,
+  now: string,
+  persisted: { readonly listed?: () => string | null; readonly onListed?: () => void } = {},
 ): boolean {
   const handlers = (server.server as unknown as { _requestHandlers?: unknown })._requestHandlers;
   if (!(handlers instanceof Map)) return false;
-  const now = [...visible].sort().join('\u0000');
   const remember = () => {
     lastListed.delete(who);
     lastListed.set(who, now);
@@ -394,9 +438,14 @@ export function tellListChanged(
       if (method === 'tools/list') {
         const result = await inner(request, ctx);
         remember();
+        try {
+          persisted.onListed?.();
+        } catch {
+          // Best effort: the list is answered as ever.
+        }
         return result;
       }
-      const had = lastListed.get(who);
+      const had = lastListed.get(who) ?? persisted.listed?.() ?? undefined;
       if (had !== undefined && had !== now) {
         remember();
         const notify = (ctx as { mcpReq?: { notify?: (n: { method: string }) => Promise<void> } } | undefined)

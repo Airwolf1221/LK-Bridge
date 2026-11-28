@@ -1630,7 +1630,10 @@ audit), and page with `limit` and `offset`; `detail: "full"` adds each finding's
 
 ## Budgets, jobs and proposals
 
-- Each project has its own request budget, shared by everyone using it. Every result ends with that budget line.
+- Each project has its own request budget, shared by everyone using it. Every result ends with that budget line, and
+  the line ends with the bridge's tools version (`· tools 3f9a2c1b`; `bridge_info` and this guide's head state it with
+  the build). When it goes on `YOUR TOOL LIST IS OLDER`, your tool list is from before a change to the bridge's tools:
+  ask the person to refresh this connector's tools in their app, then use the new list; never guess a tool's arguments.
 - Reads from the tree cost nothing. A live read costs one request. A tool says what it costs.
 - Before a workload of hundreds of calls, ask `bridge_estimate`; do not read pages to find out. Run multi-step low-level
   work as one `lk_api_batch` job rather than a loop of single calls. Several pages at once: `get_resource` with `resources`.

@@ -48,6 +48,7 @@ import {
   bridgeInfoStub,
 } from './mcp/server.js';
 import { mcpMaxBodyBytes, mcpTransportPlugin } from './mcp/transport.js';
+import { buildIdOf, ToolListStore } from './mcp/tools-version.js';
 import { type Policy, createPolicy } from './policy/index.js';
 import {
   createRuntime,
@@ -66,6 +67,8 @@ import { processActivities } from './observability/watchdog.js';
 
 const pkg = createRequire(import.meta.url)('../package.json') as { version: string };
 export const BRIDGE_VERSION = pkg.version;
+/** R4 B3: the package version and, when the checkout can be read, its commit (`1.0.2+a87504b`). */
+export const BRIDGE_BUILD = buildIdOf(BRIDGE_VERSION);
 
 export interface BuildServerOptions {
   readonly authConfig: AuthConfig;
@@ -342,6 +345,9 @@ export async function buildServer(
     ...(o.toolsChanged ? { toolsChanged: o.toolsChanged } : {}),
     ...(o.resources ? { resources: o.resources } : {}),
     ...(o.mcpMaxBodyBytes !== undefined ? { maxBodyBytes: o.mcpMaxBodyBytes } : {}),
+    // R4 B3: the tools version (its hash beside the build), and each connection's last listed version, kept across a
+    // restart so a list given before a deploy is known to be older.
+    versioning: { build: BRIDGE_BUILD, store: new ToolListStore(o.db) },
   });
 
   // Chunk 5: the owner dashboard (/ui), its admin API and the live stream (/api/admin), behind the owner session.

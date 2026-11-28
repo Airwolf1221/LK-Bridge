@@ -23,6 +23,13 @@ The text is `BRIDGE_INSTRUCTIONS` in `src/mcp/tools/index.ts`; a test checks it 
 ## How results look
 
 Every result is one text block: compact JSON naming the project, then that project's budget footer on the last line.
+Since R4 B3 the footer ends with the tools version, `· tools 3f9a2c1b`: a hash of the tools the connection is shown
+(each one's name, title, description, input schema, annotations and `_meta`; src/mcp/tools-version.ts), so it moves
+when a deploy changes a tool, the connection's scope changes or a pack's tools are listed. When the connection's last
+`tools/list` gave it an older version (kept in the `mcp_tool_lists` table, migration 5110, so a list from before a
+deploy counts), the footer goes on: `· YOUR TOOL LIST IS OLDER (<its version>): ask the person to refresh this
+connector’s tools in their app (…)`, on every result until the connection lists its tools again; a client listening
+for it is also sent `notifications/tools/list_changed` once. A deploy that changes no tool leaves the version as it was.
 
 ```
 {"project":"arkona","status":"succeeded","operationId":"getDocumentBlocks","result":{"id":"d1","version":"v3","blockCount":12,"outline":[…]},"requestIds":["lkb.r….1"]}
@@ -229,7 +236,10 @@ on the page, in the same job or proposal, measured when the job runs; `lastMajor
 
 ### Bridge awareness
 
-**`bridge_info`** `{ project? }`: version; the asked project (`projectInfo`: name, id, display name, default, read-only, available) and every project (`projects`); the project's LegendKeeper name and the key's role (`ADMIN`, `MEMBER` or `unknown`; inferred from `listMembers`, because LK shows member emails to ADMIN keys only); read-only flag (`effective`; `bridge`, the bridge-wide flag; `project`, the project's own flag; configured, overridden); whether writes are paused or draining, and `canWrite`; writer pool; the calling connection, its profile and its live scope (`read`, `propose` or `write`), and `canWriteAs` (`direct`, `proposal (the owner approves)` or `no (read-only)`); since v3 F5b, `automation`: the finding codes the bridge's automation handles in the project (`code`, `name`, `setting`: `propose automatically` or `apply automatically`, `paused`), `pausedAll`, and a note: the bridge fixes these after the nightly audit (or proposes the fix), so do not propose or apply the same fixes; only the owner changes these settings ([ADR 0068](adr/0068-v3-f5b-automatic-actions-for-audits.md)). The project name and role come from one lookup per project shared by every caller and cached for 10 minutes; it runs as the bridge's own work (`system` principal, v1.0.1), so a failure there shows on the dashboard's Errors page under `system`, not in a caller's `bridge_errors_recent`.
+**`bridge_info`** `{ project? }`: version; since R4 B3 `tools`, the tools version: `version` (8 hex digits, the hash
+the budget line ends with), `build` (the package version and, when the checkout can be read, its commit:
+`1.0.2+a87504b`), `tools` (how many this connection is shown), `yourList` (the version its last `tools/list` gave it;
+null when none is recorded), `current` and a note saying what to do when it is false; the asked project (`projectInfo`: name, id, display name, default, read-only, available) and every project (`projects`); the project's LegendKeeper name and the key's role (`ADMIN`, `MEMBER` or `unknown`; inferred from `listMembers`, because LK shows member emails to ADMIN keys only); read-only flag (`effective`; `bridge`, the bridge-wide flag; `project`, the project's own flag; configured, overridden); whether writes are paused or draining, and `canWrite`; writer pool; the calling connection, its profile and its live scope (`read`, `propose` or `write`), and `canWriteAs` (`direct`, `proposal (the owner approves)` or `no (read-only)`); since v3 F5b, `automation`: the finding codes the bridge's automation handles in the project (`code`, `name`, `setting`: `propose automatically` or `apply automatically`, `paused`), `pausedAll`, and a note: the bridge fixes these after the nightly audit (or proposes the fix), so do not propose or apply the same fixes; only the owner changes these settings ([ADR 0068](adr/0068-v3-f5b-automatic-actions-for-audits.md)). The project name and role come from one lookup per project shared by every caller and cached for 10 minutes; it runs as the bridge's own work (`system` principal, v1.0.1), so a failure there shows on the dashboard's Errors page under `system`, not in a caller's `bridge_errors_recent`.
 
 **`bridge_budget`** `{ project?, allProjects? }`: one project's tiers (used, limit, remaining, seconds to reset, any block after a 429, drift), queue depth per priority, write pacing. `allProjects: true` lists every project's budget side by side. v2 E5.5: `learnedOperationLimits` (only when there are any) lists the limits LegendKeeper reported for an operation group that match no documented tier (the asset routes' about 20 a minute): group, operations, limit, window, remaining, seconds since last seen, seconds to expiry, any block.
 
@@ -372,7 +382,8 @@ result is a handle.
 
 **`get_bridge_guide`** and **`get_markdown_guide`** `{ section? }` return [bridge-guide.md](bridge-guide.md) and
 [markdown.md](markdown.md), whole or one section by heading (`"Keep regions"`, or `"A > B"`). Both are also MCP resources: `lk-bridge://guides/bridge` and `lk-bridge://guides/markdown`
-(`text/markdown`). Cost: none.
+(`text/markdown`). The bridge guide's answer starts with `tools`, the tools version as `bridge_info` states it (R4
+B3). Cost: none.
 
 **Forgiving sections (v2 E3b).** A heading is matched exactly first (case does not matter). A miss is matched loosely, and the evaluation showed why: agents guess names such as "find pages", "Promote" or a label copied from the which-tool table, and six exact-match misses wasted calls. The loose match ignores case, punctuation and spacing; counts the key words of a heading (a word found in few headings counts for more than "page" or "text"); knows a few synonyms ("promote", "promotion" and "lifecycle" lead to the page lifecycle; "find", "search" and "read" to finding and reading; "canon" and "approval", "image" and "upload", "date" and "timeline", and so on); and takes the labels of the "Which tool?" table as aliases of the section they point to. One clear match returns that section with `matched` naming the exact name to ask for next time; several return `SECTION_AMBIGUOUS` with the `candidates`; none returns `SECTION_NOT_FOUND` with `sections`, every exact section name. The bridge guide's "How to decide" lists the exact names. The code is `src/mcp/tools/guide-sections.ts`.
 
