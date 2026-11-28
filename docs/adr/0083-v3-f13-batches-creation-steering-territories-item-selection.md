@@ -161,5 +161,8 @@ sandbox check `f13-batch` (opt-in, the owner's).
 - `arkona_add_character_art` and `arkona_create_relationship` take no `only`/`exclude` (the agent passes exactly the groups,
   or one page).
 - A territory's `aliases` go on its Reference, not its index (**chosen**).
+- `arkona_promote_from_chapter`'s new pages (F4c E7) are made by `create_resource` as designed, carrying the chapter as
+  their `plainCreate` reason (shown on Review) (**chosen**: the steering would refuse them); routing them through
+  `arkona_create_owner` is a follow-up.
 - `create_character` (the generic character tool) is not steered on a pack project (the brief names the creation tools
   `create_resource` and `create_many_resources`).

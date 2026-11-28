@@ -257,6 +257,10 @@ export function steerCreate(c: SteerContext, item: SteerItem): SteerVerdict | nu
     ...(related.length ? { related } : {}),
   };
   const missing = [
+    // Only the template says it, and several types share it: the type is the agent's to choose (ask the owner).
+    ...(!byCategory && byTemplate.length > 1
+      ? [`type (one of ${byTemplate.map((t) => t.name).join(', ')})`]
+      : []),
     ...(home ? [] : ['home (the index it goes in)']),
     ...(referenceType ? [] : ['referenceType (from the vocabulary: arkona_reference_types)']),
     ...(scope ? [] : ['scope']),
@@ -266,7 +270,11 @@ export function steerCreate(c: SteerContext, item: SteerItem): SteerVerdict | nu
   return {
     code: USE_ARKONA_CREATE_OWNER,
     useTool: `${c.prefix}create_owner`,
-    why: `a ${type.name} owner (${byCategory ? `its Reference Type is in the ${category} category` : `its template is the pack’s ${role} template`})`,
+    why: byCategory
+      ? `a ${type.name} owner (its Reference Type is in the ${category} category)`
+      : byTemplate.length > 1
+        ? `an owner page (its template is the pack’s ${role} template, which ${byTemplate.map((t) => t.name).join(', ')} pages share)`
+        : `a ${type.name} owner (its template is the pack’s ${role} template)`,
     call: { tool: `${c.prefix}create_owner`, args: { owners: [entry] } },
     missing,
   };

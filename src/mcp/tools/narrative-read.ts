@@ -851,7 +851,19 @@ function promoteTool(
                 });
                 continue;
               }
-              const r = await t.handler({ ...input, status: 'authoritative', project: args.project }, mctx);
+              // v3 F13 (ADR 0083, C2): E7's new page is made by create_resource as designed; on a pack project the steering
+              // would refuse an owner there, so the page carries the chapter as its plain-create reason (shown on Review).
+              const r = await t.handler(
+                {
+                  ...input,
+                  status: 'authoritative',
+                  ...(c.as === 'page' && input.plainCreate === undefined
+                    ? { plainCreate: { reason: `arkona_promote_from_chapter: ${cite}`.slice(0, 500) } }
+                    : {}),
+                  project: args.project,
+                },
+                mctx,
+              );
               const b = bodyOf(r);
               const proposalId = typeof b.proposalId === 'string' ? b.proposalId : null;
               if (proposalId) pd.services?.proposals?.annotate(proposalId, cite);
