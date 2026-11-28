@@ -275,8 +275,13 @@ export interface EntityUndo {
   readonly left: Obj | null;
   /** What it was before (an update: those fields; a delete: the whole entity). */
   readonly before: Obj | null;
-  /** Board shapes: the shapes' ids the job created, changed or deleted. */
+  /**
+   * Board shapes: the shapes' ids the job created, changed or deleted (R4 A1-24: a delete's, every shape LegendKeeper
+   * deleted, the contained ones too).
+   */
   readonly shapeIds?: readonly string[];
+  /** R4 A1-24: board shapes deleted: the bindings that went with them, as they were (the board's pre-image). */
+  readonly bindings?: readonly Obj[];
   /** A deleted page or document: the copy kept before the delete (D3). */
   readonly copy?: { readonly snapshotId: string; readonly pages: number } | null;
   /** A page the job made: the documents it wrote and their versions as the job left them. */
@@ -336,6 +341,112 @@ async function live(
   const id = def.idParam ? u.path[def.idParam] : undefined;
   const hit = data.find((x) => isObj(x) && x.id === id);
   return isObj(hit) ? { state: 'present', entity: hit } : { state: 'gone', entity: null };
+}
+
+/** R4 A1-24: what LegendKeeper sets on a board record itself (a shape patch refuses it). */
+const BOARD_SERVER = ['typeName'];
+
+/**
+ * R4 A1-24: a shape after a patch (BoardShapePatch): the top-level fields it sends replace the stored ones; `props` and
+ * `meta` merge one level deep, as LegendKeeper (and tldraw's `updateShapes`) merges them.
+ */
+function patched(shape: Obj, patch: Obj): Obj {
+  const out: Obj = { ...shape, ...patch };
+  for (const k of ['props', 'meta'])
+    if (isObj(patch[k])) out[k] = { ...(isObj(shape[k]) ? shape[k] : {}), ...patch[k] };
+  return out;
+}
+
+/** R4 A1-24: a shape as a patch sends it back: its fields, but those LegendKeeper sets itself. */
+function asShapePatch(shape: Obj): Obj {
+  const out: Obj = {};
+  for (const [k, v] of Object.entries(shape))
+    if (!BOARD_SERVER.includes(k) && (k === 'id' || !SERVER.includes(k))) out[k] = v;
+  return out;
+}
+
+/** R4 A1-24: where a live shape does not hold what was expected of it (the fields given, `props` and `meta` by key). */
+function shapeDiffs(path: string, expected: Obj, live: Obj | undefined): Difference[] {
+  if (!live) return [{ path, expected: 'present', actual: '(gone)' }];
+  const out: Difference[] = [];
+  for (const [k, v] of Object.entries(expected)) {
+    if (SERVER.includes(k) && k !== 'id') continue;
+    if ((k === 'props' || k === 'meta') && isObj(v) && isObj(live[k])) {
+      const have = live[k];
+      for (const [pk, pv] of Object.entries(v))
+        if (comparable(pv) !== comparable(have[pk]))
+          out.push({ path: `${path}: ${k}.${pk}`, expected: pv, actual: have[pk] });
+    } else if (comparable(v) !== comparable(live[k]))
+      out.push({ path: `${path}: ${k}`, expected: v, actual: live[k] });
+  }
+  return out;
+}
+
+/** R4 A1-24: shapes in an order a create takes: a frame or group before the shapes it contains. */
+function containersFirst(shapes: readonly Obj[]): Obj[] {
+  const byId = new Map(shapes.map((x) => [x.id, x]));
+  const depth = (x: Obj): number => {
+    let n = 0;
+    for (let at = byId.get(x.parentId); at && n < 50; at = byId.get(at.parentId)) n++;
+    return n;
+  };
+  return [...shapes].sort((a, b) => depth(a) - depth(b));
+}
+
+/**
+ * R4 A1-24: board shapes an `updateBoardShapes` changed, back to their pre-image. Each is as the job left it when the
+ * patch it sent, merged over its pre-image, is what the board holds now; then the pre-image is sent back as a patch
+ * (without the fields LegendKeeper sets). A key the patch added to `props` or `meta` cannot be taken off by a patch
+ * (they merge): not revertible, with why.
+ */
+function planShapesBack(
+  u: EntityUndo,
+  board: Obj | null,
+  label: string,
+  w: (op: string, params: OpParams, what: string) => StepSpec,
+): Outcome {
+  const ids = u.shapeIds ?? [];
+  const have = shapesOf(board, ids);
+  const d: Difference[] = [];
+  const back: Obj[] = [];
+  const added: string[] = [];
+  let asBefore = true;
+  for (const id of ids) {
+    const before = u.before?.[id];
+    const sent = u.left?.[id];
+    if (!isObj(before) || !isObj(sent))
+      return { state: 'not_revertible', detail: `${label}: the journal holds no pre-image of ${id}` };
+    const live = have.get(id);
+    if (!live || comparable(asShapePatch(live)) !== comparable(asShapePatch(before))) asBefore = false;
+    if (!live || comparable(asShapePatch(live)) !== comparable(asShapePatch(patched(before, sent))))
+      d.push({ path: `${label}: ${id}`, expected: patched(before, sent), actual: live ?? '(gone)' });
+    for (const k of ['props', 'meta']) {
+      const was = isObj(before[k]) ? before[k] : {};
+      if (isObj(sent[k]))
+        for (const pk of Object.keys(sent[k])) if (!(pk in was)) added.push(`${id} ${k}.${pk}`);
+    }
+    back.push(asShapePatch(before));
+  }
+  if (asBefore) return { state: 'nothing_to_do', detail: `${label} are already as they were before the job` };
+  if (d.length > 0) return { state: 'changed', detail: `${label} changed since the job`, differences: d };
+  if (added.length > 0)
+    return {
+      state: 'not_revertible',
+      detail: `${label}: the job added ${added.join(', ')}, which a shape patch cannot take off (change it in the LegendKeeper app)`,
+    };
+  const def = ENTITIES.boardShapes;
+  const params: OpParams = { path: pathOf(def, u.path, false), body: { shapes: back } };
+  const why = invalid(def.update!, params);
+  if (why)
+    return {
+      state: 'not_revertible',
+      detail: `${label}: its old content is not one LegendKeeper takes (${why})`,
+    };
+  return {
+    state: 'ready',
+    detail: `${label} back as they were`,
+    writes: [w(def.update!, params, `${label} back`)],
+  };
 }
 
 /** Board shapes by id, as a board's content holds them. */
@@ -449,21 +560,15 @@ export async function planEntityUndo(u: EntityUndo, io: PlanIo, journalOperation
         state: 'not_revertible',
         detail: `${label} was changed, but the journal holds no pre-image of it`,
       };
-    if (u.entity === 'boardShapes' || u.entity === 'board') {
-      const ids = u.shapeIds ?? [];
-      const have = u.entity === 'board' ? (now.entity ?? {}) : Object.fromEntries(shapesOf(now.entity, ids));
-      const left = u.entity === 'board' ? u.left : u.left;
+    if (u.entity === 'boardShapes') return planShapesBack(u, now.entity, label, w);
+    if (u.entity === 'board') {
+      const have = now.entity ?? {};
       const d =
-        u.entity === 'board'
-          ? comparable(have.shapes) === comparable(left.shapes)
-            ? []
-            : [{ path: label, expected: 'as the job left it', actual: 'changed since' }]
-          : fieldDiffs(label, left, have);
+        comparable(have.shapes) === comparable(u.left.shapes)
+          ? []
+          : [{ path: label, expected: 'as the job left it', actual: 'changed since' }];
       if (d.length > 0) return { state: 'changed', detail: `${label} changed since the job`, differences: d };
-      const params: OpParams =
-        u.entity === 'board'
-          ? { path: pathOf(def, u.path, false), body: boardBody(u.before) }
-          : { path: pathOf(def, u.path, false), body: { shapes: Object.values(u.before) } };
+      const params: OpParams = { path: pathOf(def, u.path, false), body: boardBody(u.before) };
       const why = invalid(def.update!, params);
       if (why)
         return {
@@ -507,7 +612,10 @@ export async function planEntityUndo(u: EntityUndo, io: PlanIo, journalOperation
       const ids = u.shapeIds ?? [];
       const have = shapesOf(now.entity, ids);
       if (have.size === 0) return { state: 'gone', detail: `${label} are gone` };
-      const d = u.left ? fieldDiffs(label, u.left, Object.fromEntries(have)) : [];
+      // R4 A1-24: each shape holds what the job made it with (the fields it sent, `props` and `meta` key by key).
+      const d: Difference[] = [];
+      for (const [id, made] of Object.entries(u.left ?? {}))
+        if (isObj(made)) d.push(...shapeDiffs(`${label}: ${id}`, made, have.get(id)));
       if (d.length > 0) return { state: 'changed', detail: `${label} changed since the job`, differences: d };
       return {
         state: 'ready',
@@ -575,14 +683,26 @@ export async function planEntityUndo(u: EntityUndo, io: PlanIo, journalOperation
   }
   // ---- a deletion (D3): back from LegendKeeper's own restore, the pre-image, or the copy
   if (u.entity === 'boardShapes') {
+    // R4 A1-24: every shape and binding the delete took (LegendKeeper's answer lists the shapes the named ones
+    // contained, and the bindings to any of them), made again from the board's pre-image, containers first.
     const ids = u.shapeIds ?? [];
     const have = shapesOf(now.entity, ids);
     if (have.size > 0)
       return { state: 'changed', detail: `${label}: some are back already`, differences: [] };
-    const was = u.before ? Object.values(u.before).filter(isObj) : [];
+    // A binding the board still holds (one LegendKeeper's answer did not list as deleted) stays as it is.
+    const liveBindings = new Set(
+      (isObj(now.entity) && Array.isArray(now.entity.bindings) ? now.entity.bindings : [])
+        .filter(isObj)
+        .map((b) => b.id),
+    );
+    const bindings = (u.bindings ?? []).filter((b) => !liveBindings.has(b.id));
+    const was = containersFirst(u.before ? Object.values(u.before).filter(isObj) : []);
     if (was.length === 0)
       return { state: 'not_revertible', detail: `${label}: the journal holds no copy of them` };
-    const params: OpParams = { path: pathOf(def, u.path, false), body: { shapes: was } };
+    const params: OpParams = {
+      path: pathOf(def, u.path, false),
+      body: { shapes: was, ...(bindings.length > 0 ? { bindings: [...bindings] } : {}) },
+    };
     const why = invalid('createBoardShapes', params);
     if (why)
       return {

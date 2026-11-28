@@ -1083,23 +1083,39 @@ function entityUndoOf(
     path[def.idParam] = id;
   }
   if (ent.entity === 'boardShapes') {
+    const strings = (v: unknown): string[] =>
+      Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+    // R4 A1-24: a delete also takes the shapes the named ones contained and the bindings to any of them; LegendKeeper's
+    // answer (BoardShapesDeleted) lists them all, and Revert makes them all again.
     const ids =
       ent.action === 'delete'
-        ? Array.isArray(body.ids)
-          ? body.ids.filter((x): x is string => typeof x === 'string')
-          : []
+        ? [...new Set([...strings(body.ids), ...strings(res?.shapeIds)])]
         : shapesSent.map((x) => str(x.id)).filter((x): x is string => !!x);
     const board = isObj(pre) && Array.isArray(pre.shapes) ? pre.shapes.filter(isObj) : [];
     const byId = (list: readonly Obj[]) =>
       Object.fromEntries(list.filter((x) => ids.includes(String(x.id))).map((x) => [String(x.id), x]));
+    const answered = Array.isArray(res?.bindingIds) ? new Set(strings(res.bindingIds)) : null;
+    const bindings =
+      ent.action === 'delete' && isObj(pre) && Array.isArray(pre.bindings)
+        ? pre.bindings
+            .filter(isObj)
+            .filter((b) =>
+              answered
+                ? answered.has(String(b.id))
+                : ids.includes(String(b.fromId)) || ids.includes(String(b.toId)),
+            )
+        : [];
+    // A create: the shapes as LegendKeeper answered them (every field stored), else as sent.
+    const made = Array.isArray(res?.shapes) ? res.shapes.filter(isObj) : shapesSent;
     return {
       entity: 'boardShapes',
       action: ent.action,
       op: s.opId,
       path,
       shapeIds: ids,
-      left: ent.action === 'delete' ? null : byId(shapesSent),
+      left: ent.action === 'delete' ? null : byId(ent.action === 'create' ? made : shapesSent),
       before: ent.action === 'create' ? null : byId(board),
+      ...(bindings.length > 0 ? { bindings } : {}),
     };
   }
   if (ent.entity === 'board')
