@@ -19,8 +19,9 @@
  *   (the index among its siblings, its children among theirs). Nothing that exists is made again.
  */
 import { mintClientId } from '../../jobs/ids.js';
-import { compareSiblings, outOfOrderAmong } from '../../registry/ordering.js';
+import { compareSiblings, outOfOrderAmong, slotAmong } from '../../registry/ordering.js';
 import { cleanPrefixes, key as nameKey, templateBaseKey } from '../../registry/names.js';
+import type { ResolveKind } from '../../registry/index.js';
 import type { TreeNode } from '../../tree/index.js';
 import { roleForCategory } from '../nations/roles.js';
 import { templateIdByName, templateMissingMessage } from '../indextax/rules.js';
@@ -425,7 +426,13 @@ export async function planTerritory(
       );
     const owner = plan.pages.find((p) => p.key === 'owner');
     if (owner) {
-      reference = { ...owner, key: 'reference', parent: indexRef(), parentName: indexRaw };
+      reference = {
+        ...owner,
+        key: 'reference',
+        parent: indexRef(),
+        parentName: twin?.rawName ?? indexRaw,
+        ...(input.aliases?.length ? { aliases: [...input.aliases] } : {}),
+      };
       pages.push(reference);
       // Its routing line in an existing index (repair); a new index's text lists it.
       existing.push(...plan.existing);
@@ -539,21 +546,36 @@ export async function planTerritory(
 
   // ---------------------------------------------------------------------------------- repair: re-placing
   if (twin) {
-    const placeIn = (parentNode: TreeNode) => {
-      const cmp = ctx.types.orderFor?.(parentNode.id) ?? compareSiblings;
-      const sibs = children(parentNode.id);
-      for (const o of outOfOrderAmong(sibs, cmp))
-        if (o.node.id === twin.id || parentNode.id === twin.id || parentNode.parentId === twin.id)
-          existing.push({
-            kind: 'place',
-            page: ctx.types.resolveOne(o.node.id),
-            parentId: parentNode.id,
-            parentName: parentNode.rawName,
-          });
+    const cmpOf = (id: string) => ctx.types.orderFor?.(id) ?? compareSiblings;
+    const place = (n: TreeNode, parentNode: TreeNode) =>
+      existing.push({
+        kind: 'place',
+        page: ctx.types.resolveOne(n.id),
+        parentId: parentNode.id,
+        parentName: parentNode.rawName,
+      });
+    // The territory's own index among its parent's siblings: only it is moved (never another territory's page).
+    const sibs = children(parent.id);
+    const at = sibs.findIndex((x) => x.id === twin.id);
+    const slot = slotAmong(
+      sibs.filter((x) => x.id !== twin.id),
+      twin.displayName,
+      twin.kind as ResolveKind,
+      cmpOf(parent.id),
+      twin.indexRole ?? 'subject',
+    );
+    const inSlot =
+      (slot.after !== undefined && sibs[at - 1]?.id === slot.after) ||
+      (slot.before !== undefined && sibs[at + 1]?.id === slot.before) ||
+      (slot.after === undefined && slot.before === undefined);
+    if (!inSlot) place(twin, parent);
+    // Its own pages among theirs: the fewest moves.
+    const within = (parentNode: TreeNode) => {
+      for (const o of outOfOrderAmong(children(parentNode.id), cmpOf(parentNode.id)))
+        place(nodeOf(o.node.id) ?? twin, parentNode);
     };
-    placeIn(parent);
-    placeIn(twin);
-    for (const c of children(twin.id)) if (c.kind === 'index') placeIn(c);
+    within(twin);
+    for (const c of children(twin.id)) if (c.kind === 'index') within(c);
   }
 
   // ---------------------------------------------------------------------------------- the registry

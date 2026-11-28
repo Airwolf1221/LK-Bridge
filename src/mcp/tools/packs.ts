@@ -11,7 +11,7 @@ import { characterBrief } from '../../packs/brief.js';
 import { COST_LINE, getArt, MAX_IMAGES } from '../../art/view/get-art.js';
 import { runRelationship } from '../../packs/character-tools.js';
 import { runArtGroups, runArtSingle } from '../../packs/art-groups.js';
-import { runOwner, runOwnerBatch, runPackage } from '../../packs/run.js';
+import { runOwner, runOwnerBatch, runPackage, runTerritory } from '../../packs/run.js';
 import { DEFAULT_PACK_CREATE_OWNER_BATCH_MAX, PACK_CREATE_OWNER_BATCH_CEILING } from '../../config/tools.js';
 import { renameReport, runRename } from '../../packs/rename/run.js';
 import { runSplit, splitReport } from '../../packs/split/run.js';
@@ -266,6 +266,7 @@ export function genericPackToolNames(
 export const EXPLICIT_PACK_TOOLS: ReadonlySet<string> = new Set([
   'arkona_create_character',
   'arkona_create_owner',
+  'arkona_create_territory',
   'arkona_create_relationship',
   'arkona_add_character_art',
   'arkona_character_brief',
@@ -652,6 +653,92 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
             lastMajorRevision: args.lastMajorRevision,
           });
         }),
+    }),
+    // ---------------------------------------------------------------------------------- v3 F13 (ADR 0083, C4)
+    defineTool({
+      name: 'arkona_create_territory',
+      title: 'Create an Arkona territory, nation or Divine Realm (pack)',
+      access: 'write',
+      description:
+        'The Arkona pack: makes a whole territorial subject in ONE call, every page in its ordered place. `kind` "continent" (under [NAV] Arkona’s Continents) or "realmship" (under [NAV] Arkona’s Realmships; a lost Realmship is refused): its [INDEX] <Name>, its <Name> - Continent (or - Realmship) Reference by arkona_create_owner’s rules (Place, the vocabulary’s type, the templated name, required Scope and Temporal Scope, Dependencies), its required categories (Conflicts inside Historical Events) as [NAV] <Name> <Category> from the “[NAV] AI Navigation” template, and its Territory registry entry with every category bound as its role. "nation" (`territory`: the territory whose Polities holds it): its [INDEX] <Nation> and Polity Reference (an existing compact Polity Reference is moved in instead, its Polities line pointed to the new index), its Nation entry (with `shortName`), and optional `subindexes` from the ten nation roles, named <Nation> <Role> and bound. "divineRealm" (`category`: its Divine Realm category): its [INDEX] and Divine Realm Reference, and its Divine Realm entry. Scope and Temporal Scope are required: if unknown, ASK THE OWNER. Refused: a duplicate name, a lost Realmship, a nation not inside a territory’s Polities. ' +
+        '`repair: true` makes an existing one whole: only what is missing is made (its Reference, its categories, its registry entry and role bindings) and its existing pages are re-placed in order; nothing that exists is made again. ' +
+        'Territories, nations and realms come from this tool; the pages inside them from arkona_create_owner. dryRun shows every page with its role and writes nothing; otherwise ONE job at scope write (resumable; Revert removes the whole territory), ONE proposal at scope propose. Never resubmit it: follow it with bridge_proposal_status. ' +
+        'Example: { "kind": "continent", "name": "Valdrath", "scope": "A northern continent", "temporalScope": "1A - present", "dryRun": true, "project": "test" }. ' +
+        'Cost, planning and job together: a new continent (its index, Reference and eight categories, its entry and roles) about 71 reads and 31 writes; a repair only what it makes or moves.',
+      inputSchema: z.object({
+        kind: z
+          .enum(['continent', 'realmship', 'nation', 'divineRealm'])
+          .describe('continent, realmship (surviving only), nation or divineRealm.'),
+        name: z.string().min(1).max(200).describe('Its name, no prefix (Valdrath).'),
+        territory: z
+          .string()
+          .min(1)
+          .max(500)
+          .optional()
+          .describe('nation: the territory whose Polities holds it (name or id).'),
+        category: z
+          .string()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe('divineRealm: its Divine Realm category (Upper Realms, Lunar Realms, …).'),
+        shortName: z.string().min(1).max(100).optional().describe('nation: its short name (Cantha).'),
+        subindexes: z
+          .array(z.string().min(1).max(100))
+          .max(10)
+          .optional()
+          .describe('nation: the subindexes to make, by nation role (Institutions, Military, …).'),
+        scope: identityValue.optional().describe('Required: one line of what the Reference covers.'),
+        temporalScope: identityValue.optional().describe('Required: the period it covers.'),
+        aliases: z.array(z.string().max(200)).max(20).optional().describe('Other names it goes by.'),
+        dependencies: linkList('Current Authoritative owners its Reference depends on'),
+        related: linkList('Related Sources of its Reference'),
+        markdown: z
+          .string()
+          .max(200_000)
+          .optional()
+          .describe(
+            'The Reference’s text, “## Purpose” first; absent, a short one is drafted (see the preview).',
+          ),
+        repair: z
+          .boolean()
+          .optional()
+          .describe(
+            'An existing one made whole: only what is missing is made, its pages re-placed in order.',
+          ),
+        dryRun: z.boolean().optional().describe('The full preview; nothing written or proposed.'),
+        preview: z.boolean().optional().describe('The same as dryRun.'),
+        operation_id: operationIdArg,
+        project: projectArg,
+      }),
+      annotations: CREATE_ANNOTATIONS,
+      listed: () =>
+        (packs()?.toolListed('arkona') ?? false) && (arkona()?.rules.indexTaxonomy ?? null) !== null,
+      handler: (args, mctx) =>
+        withProject(deps, args.project, 'write', (pd) =>
+          runTerritory(pd, mctx, {
+            packId: 'arkona',
+            tool: 'arkona_create_territory',
+            input: {
+              kind: args.kind,
+              name: args.name,
+              ...(args.territory !== undefined ? { territory: args.territory } : {}),
+              ...(args.category !== undefined ? { category: args.category } : {}),
+              ...(args.shortName !== undefined ? { shortName: args.shortName } : {}),
+              ...(args.subindexes !== undefined ? { subindexes: args.subindexes } : {}),
+              ...(args.scope !== undefined ? { scope: args.scope } : {}),
+              ...(args.temporalScope !== undefined ? { temporalScope: args.temporalScope } : {}),
+              ...(args.aliases !== undefined ? { aliases: args.aliases } : {}),
+              ...(args.dependencies !== undefined ? { dependencies: args.dependencies } : {}),
+              ...(args.related !== undefined ? { related: args.related } : {}),
+              ...(args.markdown !== undefined ? { markdown: args.markdown } : {}),
+              ...(args.repair !== undefined ? { repair: args.repair } : {}),
+            },
+            dryRun: args.dryRun === true || args.preview === true,
+            operationId: args.operation_id,
+            args,
+          }),
+        ),
     }),
     defineTool({
       name: 'arkona_create_relationship',

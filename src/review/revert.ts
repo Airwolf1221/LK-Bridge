@@ -208,6 +208,12 @@ export interface RevertDeps {
     } | null>;
   };
   /**
+   * v3 F13 (ADR 0083, C4): once a revert has succeeded, the registry entries and role bindings the reverted job recorded
+   * (a territory's, a nation's, a promoted nation's) are taken out again where their index is gone, so Revert removes a
+   * whole territory. What it took out, for the log.
+   */
+  readonly registry?: { afterRevert(projectId: string, jobId: string): Record<string, unknown> };
+  /**
    * v3 F3f (ADR 0060): other owner-approved jobs Revert applies to (a retag apply batch: its tags restored exactly, each
    * page only while it is as the job left it).
    */
@@ -1051,6 +1057,17 @@ export class RevertService {
       return;
     }
     if (followUps.length === 0) this.d.review.markReverted(row.project_id, row.job_id);
+    // v3 F13 (ADR 0083, C4): the registry entries and role bindings the job recorded, taken out with its pages.
+    try {
+      const out = this.d.registry?.afterRevert(row.project_id, row.job_id);
+      if (out && Object.keys(out).length > 0)
+        this.d.policy.audit('system', 'registry.revert', row.job_id, undefined, out);
+    } catch (err) {
+      this.d.log?.warn(
+        { err, jobId: row.job_id },
+        'the reverted job’s registry records could not be taken out',
+      );
+    }
     // R4 B16: the change's lifecycle record (a lifecycle job's) is reset with the page: marked reverted by this job.
     try {
       this.d.lifecycle?.markReverted(row.project_id, row.job_id, job.id);

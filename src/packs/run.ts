@@ -22,6 +22,7 @@ import { artJobCost, itemizeArtGroups } from './art-items.js';
 import { lmrSummary } from './engine/lmr.js';
 import { planOwner, type OwnerInput } from './engine/owner.js';
 import { planOwnerBatch, type OwnerBatchEntry, type OwnerBatchReport } from './engine/owner-batch.js';
+import { planTerritory, type TerritoryInput } from './engine/territory.js';
 import { planPackage, type PackageInput, type PackPlan, type PlanEnv } from './engine/plan.js';
 import { textKey } from './engine/text.js';
 import { coreNeed, coreTextWords, isOwnerRole, ownersInIndex } from './engine/core.js';
@@ -277,6 +278,35 @@ export async function runOwnerBatch(
   return finishPackage(pd, mctx, o, { ...base, type: plan.type, hook: GENERIC_HOOK }, plan);
 }
 
+/**
+ * v3 F13 (ADR 0083, C4): `arkona_create_territory`'s run: the territory planned as ONE package plan
+ * (src/packs/engine/territory.ts), then finished as every package: ONE job at `write` (resumable, read back, Revert
+ * covers it), ONE proposal at `propose`.
+ */
+export async function runTerritory(
+  pd: ProjectDeps,
+  mctx: McpToolContext,
+  o: {
+    readonly packId: string;
+    readonly tool: string;
+    readonly input: TerritoryInput;
+    readonly dryRun: boolean;
+    readonly operationId?: string | undefined;
+    readonly args: Obj;
+  },
+): Promise<McpToolResult> {
+  const b = await packBasis(pd, mctx, o.packId, o.tool);
+  if (!b.ok) return b.result;
+  if (!b.value.pack.rules.owners)
+    return errorResult(
+      { code: 'PACK_TYPE_NOT_FOUND', message: `The ${b.value.pack.name} pack has no owner types.` },
+      pd,
+    );
+  const base = envOf(pd, mctx, o.tool, b.value);
+  const { plan } = await planTerritory(base, o.input);
+  return finishPackage(pd, mctx, o, { ...base, type: plan.type, hook: GENERIC_HOOK }, plan);
+}
+
 /** v3 F13 (C1): the batch's owners as the result lists them (each with its home, placement level and name). */
 function batchOwners(plan: PackPlan): readonly OwnerBatchReport[] | null {
   const b = plan.extra?.batch;
@@ -506,6 +536,8 @@ export async function finishPackage(
         ...(plan.notes.length ? { notes: plan.notes } : {}),
         // v3 F13 (C1): the batch form's owners, each with its home, the placement level used and its name.
         ...(batchOwners(plan) ? { owners: batchOwners(plan) } : {}),
+        // v3 F13 (C4): every page a territory made, with its role, and what was re-placed and recorded.
+        ...(plan.extra?.territory ? { territory: plan.extra.territory } : {}),
         lastMajorRevision: lmrView(j),
       };
       // v3 F3d (ADR 0058): the package as items the owner can approve one by one (everything ticked: as before).
