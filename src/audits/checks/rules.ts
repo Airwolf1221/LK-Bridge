@@ -22,7 +22,8 @@ import type { AuditRule } from '../config.js';
 import { ownedPages, fact, factAmbiguous, pathOf, type AuditContext } from '../context.js';
 import { nameKey, type AuditPage, type PropertySummary } from '../model.js';
 import type { FindingDraft } from '../types.js';
-import { retagTagFindings } from './retag-tags.js';
+import { retagTagSteps } from './retag-tags.js';
+import { drain, type Steps } from '../../observability/slices.js';
 
 const key = (s: string | null | undefined): string => nameKey((s ?? '').replace(/\s+/g, ' '));
 
@@ -393,6 +394,11 @@ export function tagDefinitionOf(ctx: AuditContext): TagDefinition | null {
 // ============================================================================================ the check
 
 export function rulesCheck(ctx: AuditContext): FindingDraft[] {
+  return drain(rulesSteps(ctx));
+}
+
+/** {@link rulesCheck} as steps, one a page (R4 B12: the audit gives the event loop a turn between them). */
+export function* rulesSteps(ctx: AuditContext): Steps<FindingDraft[]> {
   const out: FindingDraft[] = [];
   const rules = ctx.rules.filter((r) => r.enabled);
   // v3 F4c: narrative pages follow no owner rule (E2).
@@ -420,6 +426,7 @@ export function rulesCheck(ctx: AuditContext): FindingDraft[] {
   // Which rule owns which page.
   const owner = new Map<string, AuditRule>();
   for (const p of pages) {
+    yield;
     const yes: AuditRule[] = [];
     let incomplete: AuditRule | null = null;
     let ambiguousAncestor: AuditRule | null = null;
@@ -493,6 +500,7 @@ export function rulesCheck(ctx: AuditContext): FindingDraft[] {
       if (!t.ok) out.push(t.draft);
     }
     for (const p of pages) {
+      yield;
       const r = owner.get(p.id);
       if (!r) continue;
       const t = resolved.get(r.id);
@@ -504,7 +512,7 @@ export function rulesCheck(ctx: AuditContext): FindingDraft[] {
   // Tag rules. v3 F3f (ADR 0060): on a project whose approved pack has retag rules, the retag engine's verdicts (the
   // same as arkona_retag_audit's), never the tag-definition document's.
   if (ctx.retag) {
-    out.push(...retagTagFindings(ctx));
+    out.push(...(yield* retagTagSteps(ctx)));
     return out;
   }
   const def = tagDefinitionOf(ctx);
@@ -531,6 +539,7 @@ export function rulesCheck(ctx: AuditContext): FindingDraft[] {
           });
       const byId = new Map(def.rules.map((x) => [x.id, x]));
       for (const p of pages) {
+        yield;
         const r = owner.get(p.id);
         const tr = r ? byId.get(r.id) : undefined;
         if (!r || !tr) continue;

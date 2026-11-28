@@ -277,3 +277,33 @@ An aborted run is logged at debug, never as an error.
 transaction, bounded, idempotent, the rows returned, a decide without a tree read, the cache's hits and invalidations,
 paging, the debug start line), `background.test.ts`, `publish-race.test.ts` (fails on the old code with the sandbox's
 error), `watchdog.test.ts` (ADR 0061 amendment 1).
+
+## Amendment 2 (28 November 2026, the R4 review, item B12): the audit gives the event loop a turn inside its checks
+
+- Status: **Proposed**, the owner's R4 list (finding A8-01). Built and tested against the mock only; the live
+  watchdog's log is the owner's to check after deploy.
+- **What held the loop.** Amendment 1 made the audit yield between its checks, but each check, the consistency input,
+  the facts index's rebuild and the findings' commit still ran to its end in one stretch. At Arkona's scale (1,500
+  sources and 400 characters) the longest was 1.35–1.63 s (the consistency check's per-character pass), then the rules
+  check (0.57–0.76 s) and the commit, taxonomy, reference types and governance (0.17–0.25 s each); a dashboard GET made
+  during a run waited up to 0.84 s.
+- **The slices** (`src/observability/slices.ts`): a long pass is written as steps (a generator that yields once a page or
+  so) and run by `runSliced`, which gives the loop a turn whenever 20 ms (`SLICE_MS`) has passed; `drain` runs the same
+  steps with no turn (the tests, a re-check). An `async` pass keeps a `Slicer`. Never inside a transaction or an open
+  statement iterator: a turn lets other code use the connection.
+- **Where.** The run turns between its phases (the governance hook, the character pages, the model, each input, the
+  context, each check, the rows, the commit). The rules (with the retag engine's verdicts), taxonomy (its drift walk, the
+  character checks and the identity copies), reference-types and governance checks come as steps. The consistency
+  check's per-character pass, its Core lookup and its scan, and the facts index (its rebuild now reads page by page by
+  the primary key, where one cursor over every unit could give no turn; its re-read of changed pages too) turn every
+  slice. The findings' rows (their serialised evidence and hash) are made in slices before the commit, whose transaction
+  then only writes, still all or nothing; a finding still open and unchanged is marked seen in one statement.
+- **Cheaper too**: a Reference Type's suggestion is worked out once for each value and category (about 200 at 1,500
+  pages, not 1,500); the taxonomy check counts the pages under each index once, not once a type; the children lists of
+  two checks are built in place (a copy per child was quadratic in a big index).
+- **After**: the longest stretch 0.14–0.19 s (the commit's one transaction, which a turn must never split; then the scan
+  of every character, about 0.1 s); requests during the run 0.07–0.21 s; the watchdog silent.
+- **Tests**: `test/audits/scale.test.ts` (the timing project): at 1,500 pages and 400 characters, a dashboard GET every
+  25 ms through a run, each answered within the watchdog's threshold (EVENT_LOOP_LAG_WARN_MS as the runtime reads it),
+  no "event loop blocked" warning, and no stretch of 500 ms or more; the same for the first run after a new full
+  snapshot (the facts index rebuilt). On the code before, the stretches were 1.57 s and 1.83 s, and it fails.

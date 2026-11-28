@@ -13,6 +13,13 @@ and once confirmed it runs at once as ONE job, every guard judging it (no propos
 is that job. The automation still makes ONE proposal per finding for a code at Propose, and an agent's handed-over fix
 follows its connection's scope.
 
+## The audit and the event loop (R4 B12)
+
+A run never holds the bridge's event loop for long: it gives the loop a turn between its phases and, inside its long
+checks (rules, taxonomy, reference types, governance, the consistency check and its facts index, the findings' rows),
+every 20 ms, so a request made during an audit waits a slice at most (ADR 0076 amendment 2). The findings' commit stays
+one transaction (all or nothing); at Arkona's scale it is the longest stretch left, about 0.15 s.
+
 ## Reference Types (`unknown_reference_type`, category Facts)
 
 A Reference Type is **known** when it is a registry value (a character type's Core and Compact values, such as

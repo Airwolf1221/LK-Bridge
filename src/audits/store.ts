@@ -25,6 +25,7 @@ import {
   type AuditRule,
 } from './config.js';
 import { sha1 } from './model.js';
+import { drain, type Steps } from '../observability/slices.js';
 import {
   CATEGORIES,
   type AuditRun,
@@ -48,6 +49,67 @@ const parse = <T>(s: unknown, fallback: T): T => {
 };
 
 /** A finding ready to be stored (the runner has added the page, the source and the fingerprint). */
+/** R4 B12: a stored finding as the commit compares it. */
+interface ExistingFinding {
+  readonly id: number;
+  readonly fingerprint: string;
+  readonly state: string;
+  readonly code: string;
+  readonly category: string;
+  readonly severity: string;
+  readonly page_id: string | null;
+  readonly page_name: string | null;
+  readonly page_path: string | null;
+  readonly document_id: string | null;
+  readonly block_id: string | null;
+  readonly message: string;
+  readonly evidence_hash: string;
+  readonly source: string;
+  readonly fix: string | null;
+}
+
+/** Whether a stored finding already says what the row says (its evidence by hash; nothing to rewrite). */
+const sameFinding = (a: ExistingFinding, r: CommitRow): boolean =>
+  a.code === r.code &&
+  a.category === r.category &&
+  a.severity === r.severity &&
+  a.page_id === r.pageId &&
+  a.page_name === r.pageName &&
+  a.page_path === r.pagePath &&
+  a.document_id === r.documentId &&
+  a.block_id === r.blockId &&
+  a.message === r.message &&
+  a.evidence_hash === r.evidenceHash &&
+  a.source === r.source &&
+  a.fix === r.fix;
+
+/** R4 B12: one finding's row as the commit writes it (see `AuditStore.commitRows`). */
+export interface CommitRow {
+  readonly projectId: string;
+  readonly fingerprint: string;
+  readonly code: FindingCode;
+  readonly category: Category;
+  readonly severity: Severity;
+  readonly pageId: string | null;
+  readonly pageName: string | null;
+  readonly pagePath: string | null;
+  readonly documentId: string | null;
+  readonly blockId: string | null;
+  readonly message: string;
+  readonly evidence: string;
+  readonly evidenceHash: string;
+  readonly source: string;
+  readonly fix: string | null;
+  readonly run: string;
+  readonly t: number;
+}
+
+/** R4 B12: a commit's rows, with the time they are stamped. */
+export interface CommitRows {
+  readonly t: number;
+  readonly rows: readonly CommitRow[];
+}
+
 export interface StoredDraft {
   readonly fingerprint: string;
   readonly code: FindingCode;
@@ -364,7 +426,49 @@ export class AuditStore {
    * returns reopened as new, and open ones not seen marked gone. Returns the run's counts.
    */
   commit(projectId: string, runId: string, drafts: readonly StoredDraft[]): RunCounts {
+    return this.commitPrepared(projectId, runId, drain(this.commitRows(projectId, runId, drafts)));
+  }
+
+  /**
+   * R4 B12 (A8-01): the rows a commit writes, made as steps, one a finding (the run drives them in slices, so the
+   * serialising and hashing of thousands of findings never holds the event loop): a fingerprint once (the first of a
+   * check that reports the same finding twice), each with its serialised evidence, source and fix and the evidence
+   * hash. Pure: nothing is read or written.
+   */
+  *commitRows(projectId: string, runId: string, drafts: readonly StoredDraft[]): Steps<CommitRows> {
     const t = this.now();
+    const seen = new Set<string>();
+    const rows: CommitRow[] = [];
+    for (const d of drafts) {
+      yield;
+      if (seen.has(d.fingerprint)) continue; // a check that reports the same finding twice counts once
+      seen.add(d.fingerprint);
+      rows.push({
+        projectId,
+        fingerprint: d.fingerprint,
+        code: d.code,
+        category: d.category,
+        severity: d.severity,
+        pageId: d.pageId,
+        pageName: d.pageName,
+        pagePath: d.pagePath,
+        documentId: d.documentId,
+        blockId: d.blockId,
+        message: d.message,
+        evidence: JSON.stringify(d.evidence),
+        evidenceHash: evidenceHashOf(d.evidence),
+        source: JSON.stringify(d.source),
+        fix: d.fix ? JSON.stringify(d.fix) : null,
+        run: runId,
+        t,
+      });
+    }
+    return { t, rows };
+  }
+
+  /** Commits rows {@link commitRows} made: one transaction, all or nothing (see `commit`). */
+  commitPrepared(projectId: string, runId: string, prepared: CommitRows): RunCounts {
+    const { t, rows } = prepared;
     const byCategory: Record<string, Record<Severity, number>> = {};
     let fresh = 0;
     let still = 0;
@@ -373,8 +477,12 @@ export class AuditStore {
       const existing = new Map(
         (
           this.db
-            .prepare('SELECT id, fingerprint, state FROM audit_findings WHERE project_id = ?')
-            .all(projectId) as { id: number; fingerprint: string; state: string }[]
+            .prepare(
+              `SELECT id, fingerprint, state, code, category, severity, page_id, page_name, page_path, document_id,
+                 block_id, message, evidence_hash, source, fix
+               FROM audit_findings WHERE project_id = ?`,
+            )
+            .all(projectId) as ExistingFinding[]
         ).map((r) => [r.fingerprint, r]),
       );
       const ins = this.db.prepare(
@@ -394,43 +502,31 @@ export class AuditStore {
            evidence_hash = @evidenceHash, source = @source, fix = @fix, state = 'open', first_seen_run = @run, first_seen_at = @t,
            last_seen_run = @run, last_seen_at = @t, resolved_run = NULL, resolved_at = NULL WHERE id = @id`,
       );
+      // R4 B12 (A8-01): a finding still open and unchanged is only marked seen, all of them in one statement; the full
+      // update (every column rewritten) is for one whose content moved.
+      const seenAgain = this.db.prepare(
+        'UPDATE audit_findings SET last_seen_run = ?, last_seen_at = ? WHERE id IN (SELECT value FROM json_each(?))',
+      );
+      const unchanged: number[] = [];
       const seen = new Set<string>();
-      for (const d of drafts) {
-        if (seen.has(d.fingerprint)) continue; // a check that reports the same finding twice counts once
-        seen.add(d.fingerprint);
-        const row = {
-          projectId,
-          fingerprint: d.fingerprint,
-          code: d.code,
-          category: d.category,
-          severity: d.severity,
-          pageId: d.pageId,
-          pageName: d.pageName,
-          pagePath: d.pagePath,
-          documentId: d.documentId,
-          blockId: d.blockId,
-          message: d.message,
-          evidence: JSON.stringify(d.evidence),
-          evidenceHash: evidenceHashOf(d.evidence),
-          source: JSON.stringify(d.source),
-          fix: d.fix ? JSON.stringify(d.fix) : null,
-          run: runId,
-          t,
-        };
-        const prev = existing.get(d.fingerprint);
+      for (const row of rows) {
+        seen.add(row.fingerprint);
+        const prev = existing.get(row.fingerprint);
         if (!prev) {
           ins.run(row);
           fresh++;
         } else if (prev.state === 'open') {
-          upd.run({ ...row, id: prev.id });
+          if (sameFinding(prev, row)) unchanged.push(prev.id);
+          else upd.run({ ...row, id: prev.id });
           still++;
         } else {
           reopen.run({ ...row, id: prev.id });
           fresh++;
         }
-        const c = (byCategory[d.category] ??= { error: 0, warning: 0, info: 0 });
-        c[d.severity]++;
+        const c = (byCategory[row.category] ??= { error: 0, warning: 0, info: 0 });
+        c[row.severity]++;
       }
+      if (unchanged.length > 0) seenAgain.run(runId, t, JSON.stringify(unchanged));
       const goneStmt = this.db.prepare(
         `UPDATE audit_findings SET state = 'gone', resolved_run = ?, resolved_at = ? WHERE id = ?`,
       );

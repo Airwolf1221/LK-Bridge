@@ -22,7 +22,8 @@ import type { AuditPage } from '../model.js';
 import type { FindingCode, FindingDraft } from '../types.js';
 import { coreNeed, nameWord, reword, wordingLeft, type WordingNames } from '../../packs/engine/core.js';
 import type { LkBlock } from '../../markdown/index.js';
-import { identityCopyDrift } from './identity-copies.js';
+import { identityCopySteps } from './identity-copies.js';
+import { drain, type Steps } from '../../observability/slices.js';
 
 const DRIFT_CODE: Record<DriftCode, FindingCode> = {
   type_root_missing: 'taxonomy_type_root_missing',
@@ -71,13 +72,21 @@ function characterRole(ctx: AuditContext, type: RegistryType, p: AuditPage): 'co
 }
 
 export function taxonomyCheck(ctx: AuditContext): FindingDraft[] {
+  return drain(taxonomySteps(ctx));
+}
+
+/** {@link taxonomyCheck} as steps, one a page (R4 B12: the audit gives the event loop a turn between them). */
+export function* taxonomySteps(ctx: AuditContext): Steps<FindingDraft[]> {
   const out: FindingDraft[] = [];
   // The registry's own drift walk, on the snapshot's tree.
   const store = {
     listTypes: () => [...ctx.types],
     entries: (typeId: string) => [...ctx.entries(typeId)],
   } as unknown as RegistryStore;
-  for (const f of computeDrift(ctx.tree, store)) {
+  yield;
+  const drift = computeDrift(ctx.tree, store);
+  yield;
+  for (const f of drift) {
     const inModel = ctx.model.pages.has(f.nodeId);
     out.push({
       code: DRIFT_CODE[f.code],
@@ -95,7 +104,23 @@ export function taxonomyCheck(ctx: AuditContext): FindingDraft[] {
     });
   }
 
+  // How many pages sit under each index: worked out once for every type (R4 B12, A8-01: it was once a type).
+  let kids: Map<string, number> | null = null;
+  const pagesUnder = function* (): Steps<Map<string, number>> {
+    if (kids) return kids;
+    const m = new Map<string, number>();
+    for (const p of ctx.model.pages.values()) {
+      yield;
+      if (!isPageKind(p.kind)) continue;
+      const n = ctx.snapshotTree.node(p.id);
+      for (const id of n?.path.ids ?? []) m.set(id, (m.get(id) ?? 0) + 1);
+    }
+    kids = m;
+    return m;
+  };
+
   for (const type of ctx.types) {
+    yield;
     if (type.taxonomySeededAt === null) continue;
     const entries = ctx.entries(type.id);
     const bySource = new Map<string, TaxonomyEntry>(entries.map((e) => [e.sourceNodeId, e]));
@@ -121,16 +146,11 @@ export function taxonomyCheck(ctx: AuditContext): FindingDraft[] {
     }
 
     // Entries whose index holds no pages.
-    const kids = new Map<string, number>();
-    for (const p of ctx.model.pages.values()) {
-      if (!isPageKind(p.kind)) continue;
-      const n = ctx.snapshotTree.node(p.id);
-      for (const id of n?.path.ids ?? []) kids.set(id, (kids.get(id) ?? 0) + 1);
-    }
+    const under = yield* pagesUnder();
     for (const e of entries) {
       const src = ctx.model.pages.get(e.sourceNodeId);
       if (!src) continue; // reported by the drift walk
-      if ((kids.get(e.sourceNodeId) ?? 0) === 0)
+      if ((under.get(e.sourceNodeId) ?? 0) === 0)
         out.push({
           code: 'taxonomy_entry_without_pages',
           key: e.id,
@@ -152,6 +172,7 @@ export function taxonomyCheck(ctx: AuditContext): FindingDraft[] {
         names.set(k, [...(names.get(k) ?? []), e]);
       }
     for (const p of contentPages(ctx)) {
+      yield;
       const role = characterRole(ctx, type, p);
       if (role === null) continue;
       const n = ctx.snapshotTree.node(p.id);
@@ -212,10 +233,10 @@ export function taxonomyCheck(ctx: AuditContext): FindingDraft[] {
         });
     }
   }
-  out.push(...coreMissing(ctx));
-  out.push(...coreWording(ctx));
+  out.push(...(yield* coreMissing(ctx)));
+  out.push(...(yield* coreWording(ctx)));
   // v3 F7d (ADR 0077, A10): a page of a character's set whose identity copies are empty or differ.
-  out.push(...identityCopyDrift(ctx));
+  out.push(...(yield* identityCopySteps(ctx)));
   return out;
 }
 
@@ -226,7 +247,7 @@ export function taxonomyCheck(ctx: AuditContext): FindingDraft[] {
  * replace something; any other sentence still saying "compact" is listed in the finding, never edited. The fix applies
  * the same replacements: one proposal per character, the Art page first.
  */
-function coreWording(ctx: AuditContext): FindingDraft[] {
+function* coreWording(ctx: AuditContext): Steps<FindingDraft[]> {
   const out: FindingDraft[] = [];
   if (!ctx.mainBlocks) return out;
   for (const type of ctx.types) {
@@ -234,6 +255,7 @@ function coreWording(ctx: AuditContext): FindingDraft[] {
     // Amendment 1 to ADR 0072: every character of this type, by its name (a sentence naming another is never edited).
     const characters = new Map<string, string>();
     for (const c of contentPages(ctx)) {
+      yield;
       if (c.kind !== 'bsrc' && c.kind !== 'bwrk') continue;
       if (characterRole(ctx, type, c) === null) continue;
       const who =
@@ -242,6 +264,7 @@ function coreWording(ctx: AuditContext): FindingDraft[] {
     }
     const artType = nkey('Character Art');
     for (const p of contentPages(ctx)) {
+      yield;
       if (p.kind !== 'bsrc' && p.kind !== 'bwrk') continue;
       if (characterRole(ctx, type, p) !== 'core') continue;
       const core = ctx.mainBlocks(p.id);
@@ -370,14 +393,20 @@ function wordingNamesOf(
  * counting is the planners' (src/packs/engine/core.ts: an owner page is a `[BSRC]` or `[BWRK]` page directly under the
  * character's index). The fix is the same upgrade the planners make: one proposal per character, read live first.
  */
-function coreMissing(ctx: AuditContext): FindingDraft[] {
+function* coreMissing(ctx: AuditContext): Steps<FindingDraft[]> {
   const out: FindingDraft[] = [];
   const children = new Map<string, AuditPage[]>();
-  for (const p of ctx.model.pages.values())
-    if (p.parentId) children.set(p.parentId, [...(children.get(p.parentId) ?? []), p]);
+  // R4 B12 (A8-01): appended in place (a copy of the list at each child made a big index's children quadratic).
+  for (const p of ctx.model.pages.values()) {
+    if (!p.parentId) continue;
+    const list = children.get(p.parentId);
+    if (list) list.push(p);
+    else children.set(p.parentId, [p]);
+  }
   for (const type of ctx.types) {
     if (!type.placement) continue;
     for (const p of contentPages(ctx)) {
+      yield;
       if (p.kind !== 'bsrc' && p.kind !== 'bwrk') continue;
       if (characterRole(ctx, type, p) !== 'compact') continue;
       const parent = p.parentId ? ctx.model.pages.get(p.parentId) : undefined;

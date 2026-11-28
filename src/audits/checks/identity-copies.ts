@@ -18,6 +18,7 @@
  * "Keeps its own identity" ruling silences the finding for that page while both pages' copyable identity rows are as
  * they were when the ruling was made (the finding's `state`, `identityStateHash`); a change to either lapses it.
  */
+import { drain, type Steps } from '../../observability/slices.js';
 import { key as nkey, subjectOf } from '../../registry/names.js';
 import { identityStateHash } from '../identity-rulings.js';
 import { contentPages, fact, factAmbiguous, type AuditContext } from '../context.js';
@@ -37,10 +38,20 @@ export const IDENTITY_COPY_FIELDS: readonly string[] = [
 const isPage = (p: AuditPage) => p.kind === 'bsrc' || p.kind === 'bwrk';
 
 export function identityCopyDrift(ctx: AuditContext): FindingDraft[] {
+  return drain(identityCopySteps(ctx));
+}
+
+/** {@link identityCopyDrift} as steps, one a page (R4 B12). */
+export function* identityCopySteps(ctx: AuditContext): Steps<FindingDraft[]> {
   const out: FindingDraft[] = [];
   const children = new Map<string, AuditPage[]>();
-  for (const p of ctx.model.pages.values())
-    if (p.parentId) children.set(p.parentId, [...(children.get(p.parentId) ?? []), p]);
+  // R4 B12 (A8-01): appended in place (a copy of the list at each child made a big index's children quadratic).
+  for (const p of ctx.model.pages.values()) {
+    if (!p.parentId) continue;
+    const list = children.get(p.parentId);
+    if (list) list.push(p);
+    else children.set(p.parentId, [p]);
+  }
   const rtRow = ctx.treeSettings.referenceTypeRow;
   const kinds = new Set<string>();
   const relationshipTypes = new Set<string>();
@@ -52,6 +63,7 @@ export function identityCopyDrift(ctx: AuditContext): FindingDraft[] {
   relationshipTypes.add(nkey('Joint Character Relationship Reference'));
   if (kinds.size === 0) return out;
   for (const id of contentPages(ctx)) {
+    yield;
     if (!isPage(id)) continue;
     const rt = fact(ctx, id, rtRow);
     if (rt === null || !kinds.has(nkey(rt))) continue;

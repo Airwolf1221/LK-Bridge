@@ -22,9 +22,15 @@ import { retagPage, type RetagVerdict } from '../../packs/retag/engine.js';
 import { sameTag } from '../../lifecycle/tags.js';
 import { ownedPages, type AuditContext } from '../context.js';
 import type { FindingDraft } from '../types.js';
+import { drain, type Steps } from '../../observability/slices.js';
 
 /** The engine's verdict for every content page of the audit's model (free: the snapshots). */
 export function retagVerdicts(ctx: AuditContext): RetagVerdict[] {
+  return drain(retagVerdictSteps(ctx));
+}
+
+/** {@link retagVerdicts} as steps, one a page (R4 B12: the audit gives the event loop a turn between them). */
+export function* retagVerdictSteps(ctx: AuditContext): Steps<RetagVerdict[]> {
   const hook = ctx.retag;
   if (!hook) return [];
   const lc = ctx.lifecycle;
@@ -32,6 +38,7 @@ export function retagVerdicts(ctx: AuditContext): RetagVerdict[] {
   const out: RetagVerdict[] = [];
   // v3 F4c: the tagging grammar leaves Narratives alone (E2: the tools set narrative tags).
   for (const p of ownedPages(ctx)) {
+    yield;
     const node = ctx.snapshotTree.node(p.id);
     if (!node) continue;
     const area = areaOf(node, ids);
@@ -60,9 +67,14 @@ export function retagVerdicts(ctx: AuditContext): RetagVerdict[] {
 }
 
 export function retagTagFindings(ctx: AuditContext): FindingDraft[] {
+  return drain(retagTagSteps(ctx));
+}
+
+/** {@link retagTagFindings} as steps (R4 B12). */
+export function* retagTagSteps(ctx: AuditContext): Steps<FindingDraft[]> {
   const out: FindingDraft[] = [];
   const policy = ctx.retag?.policy;
-  for (const v of retagVerdicts(ctx)) {
+  for (const v of yield* retagVerdictSteps(ctx)) {
     if (v.scope !== 'grammar') continue;
     const evidence = {
       engine: 'retag',

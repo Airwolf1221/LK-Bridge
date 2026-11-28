@@ -29,6 +29,7 @@ import { cleanPrefixes } from '../../registry/names.js';
 import type { GovernanceAuditRules, GovernanceEquivalent } from '../../packs/types.js';
 import { headingKey } from '../../packs/sections.js';
 import { govRun } from '../../packs/govtext.js';
+import { drain, type Steps } from '../../observability/slices.js';
 import type { AuditContext, Check } from '../context.js';
 import type { FindingDraft } from '../types.js';
 
@@ -444,10 +445,19 @@ export function resolvableNames(
   names: Iterable<string>,
   genericWords: Iterable<string> = GENERIC_WORDS,
 ): Resolvable {
+  return drain(resolvableNameSteps(names, genericWords));
+}
+
+/** {@link resolvableNames} as steps, one a name (R4 B12). */
+export function* resolvableNameSteps(
+  names: Iterable<string>,
+  genericWords: Iterable<string> = GENERIC_WORDS,
+): Steps<Resolvable> {
   const generic = new Set([...genericWords].map(nameNorm).filter((g) => g !== ''));
   const whole = new Set<string>();
   const parts = new Set<string>();
   for (const n of names) {
+    yield;
     const k = nameNorm(n);
     if (k === '') continue;
     for (const v of [k, withoutArticle(k)]) {
@@ -713,7 +723,10 @@ function equivalentWords(e: GovernanceEquivalent | null, retiredTo: string | nul
   return ` The bridge’s ${e.partial ? 'nearest equivalent' : 'equivalent'}: ${e.use}${note}.`;
 }
 
-export const governanceCheck: Check = (ctx: AuditContext): FindingDraft[] => {
+export const governanceCheck: Check = (ctx: AuditContext): FindingDraft[] => drain(governanceSteps(ctx));
+
+/** {@link governanceCheck} as steps: a page, a name, a block at a time (R4 B12). */
+export function* governanceSteps(ctx: AuditContext): Steps<FindingDraft[]> {
   const g = ctx.governance;
   if (!g) return [];
   const out: FindingDraft[] = [];
@@ -736,6 +749,7 @@ export const governanceCheck: Check = (ctx: AuditContext): FindingDraft[] => {
     if (n !== '') entries.push({ name: n, kind, ...(page ? { page } : {}) });
   };
   for (const p of ctx.model.pages.values()) {
+    yield;
     const ref = { id: p.id, name: p.rawName };
     const clean = cleanPrefixes(p.rawName).name;
     const [subject, ...rest] = clean.split(/\s+[-–—]\s+/);
@@ -766,18 +780,22 @@ export const governanceCheck: Check = (ctx: AuditContext): FindingDraft[] => {
     blocks: d.blocks ? governanceBlocks(d.blocks, g.rules.referenceSections) : null,
   }));
   for (const d of docBlocks) for (const b of d.blocks ?? []) if (b.heading) add(b.text, 'heading');
-  const resolvable = resolvableNames(
+  const resolvable = yield* resolvableNameSteps(
     entries.map((e) => e.name),
     generic,
   );
   // Every known name by its compared form: a name that is only a run inside one is a near miss naming it.
-  const knownKeys: KnownKey[] = entries
-    .map((c) => ({ key: nameNorm(c.name), c }))
-    .filter((x) => x.key !== '');
+  const knownKeys: KnownKey[] = [];
+  for (const c of entries) {
+    yield;
+    const key = nameNorm(c.name);
+    if (key !== '') knownKeys.push({ key, c });
+  }
   // The near-miss candidates: every known name of two words or more, as written, and without its generic word.
   const candidates = new Map<string, KnownName>();
   for (const e of entries)
     for (const name of [e.name, e.name.replace(genericTail, '')]) {
+      yield;
       const k = nameNorm(name);
       if (!k.includes(' ')) continue;
       const had = candidates.get(k);
@@ -891,6 +909,7 @@ export const governanceCheck: Check = (ctx: AuditContext): FindingDraft[] => {
     // ---------------------------------------------------------------------------------- missing references
     const missing = new Map<string, { name: string; section: string; snippet: string; count: number }>();
     for (const b of blocks) {
+      yield;
       if (b.heading || !b.inReferenceSection) continue;
       for (const piece of b.prose)
         for (const run of capitalisedRuns(piece))
@@ -908,6 +927,7 @@ export const governanceCheck: Check = (ctx: AuditContext): FindingDraft[] => {
           }
     }
     for (const [key, m] of missing) {
+      yield;
       // A near miss names its closest match, in the evidence too (so an acknowledgement covers that match): first a
       // known name the name is only a run inside (the owner's decision: never resolved silently), then one near it in
       // spelling or words. A name with nothing near says what to do instead.
@@ -948,4 +968,4 @@ export const governanceCheck: Check = (ctx: AuditContext): FindingDraft[] => {
     }
   }
   return out;
-};
+}

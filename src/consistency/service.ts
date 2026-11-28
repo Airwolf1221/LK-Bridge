@@ -7,6 +7,7 @@
  * on (one read each). Neither ever writes, repairs or picks a winner (Repository Automation's Default Boundary: report,
  * never repair); the only write is the owner's own pick (design D6, ./fix.ts), made into one ordinary proposal.
  */
+import { Slicer, yieldToLoop } from '../observability/slices.js';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Appraisal } from '../appraisal/service.js';
 import type { PageReader } from '../appraisal/reader.js';
@@ -349,7 +350,10 @@ export class Consistency {
     const { reader, state } = opened;
     const ctx = this.repo(projectId);
     const lifecycle = lifecycleFrom(this.d.projectSettings(projectId));
+    // R4 B12 (A8-01): a turn of the event loop before and after the scan of every character.
+    await yieldToLoop();
     const scan = currentCharacters({ ctx, rules: pack, lifecycle, include: new Set(['legacy', 'design']) });
+    await yieldToLoop();
     const usable = usableName(pack);
     const names = new Map<string, Set<string>>();
     const given = new Map<string, Set<string>>();
@@ -399,6 +403,7 @@ export class Consistency {
         chronologyPageId,
       },
     );
+    await yieldToLoop();
     const byIdentity = new Map(scan.characters.map((c) => [c.identity.id, c]));
     const auType = pack.tags.au?.continuityType ?? 'AU';
     const continuity = new Map<string, string>();
@@ -420,7 +425,10 @@ export class Consistency {
       return r.ok ? r.value.core.id : null;
     };
     const identityOfCore = new Map<string, string>();
+    // R4 B12: each character's Core is resolved through the registry, with a turn of the event loop every slice.
+    const slicer = new Slicer();
     for (const c of scan.characters) {
+      if (slicer.due()) await slicer.turn();
       const core = coreOf(c.identity.id);
       if (core) identityOfCore.set(core, c.identity.id);
     }
@@ -931,7 +939,11 @@ export class Consistency {
   async contradictions(projectId: string): Promise<AppraisalFinding[]> {
     const w = await this.world(projectId);
     const out: AppraisalFinding[] = [];
+    // R4 B12 (A8-01): every character's facts, one at a time, with a turn of the event loop every slice (431 characters
+    // took over a second in one stretch, every request waiting).
+    const slicer = new Slicer();
     for (const c of w.characters) {
+      if (slicer.due()) await slicer.turn();
       const cf = this.characterFacts(w, c);
       for (const x of this.disagreements(w, cf))
         if (x.d.label === 'contradictory') out.push(this.toFinding(w, cf, x));
