@@ -126,7 +126,8 @@ describe('the governance record (Repository Automation’s "Approved Narrow Auto
       'Stop conditions: the first failed verification, an unexpected error or a write whose outcome is unknown',
       'three findings skipped in a row for the same reason pause it',
       'when the budget runs out the run ends cleanly',
-      'the canon guard, the lifecycle guard and the safety rails are never bypassed',
+      // R4 A2-01: no rails since F12; a refused change pauses the code, with no proposal in its place.
+      'the canon guard and the lifecycle guard are never bypassed: a change a guard refuses pauses the code for the owner’s review, and no proposal is made in its place',
       'Repository Automation has drifted',
       `History: Propose automatically from ${today}`,
     ])

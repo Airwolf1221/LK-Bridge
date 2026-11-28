@@ -194,6 +194,13 @@ const OLD_CAPS_WORDING = /at most \d+ pages a run for this code and \d+ for ever
  */
 const OLD_CANON_WORDING =
   /what the canon guard decides|stays a canonical proposal|always the owner’s canonical approval, whatever the mode|nothing is forced into a proposal: every guard judges each job/;
+/**
+ * R4 A2-01: the old wording of every paragraph's stop conditions (before F12 removed the safety rails and the owner's
+ * ruling made a refusal pause the code with no proposal in its place), amended once to the new.
+ */
+const OLD_STOP_WORDING = /the safety rails are never bypassed|becomes an ordinary proposal/;
+/** Every wording the bridge once wrote into a paragraph and amends, once, at the start of the next run. */
+export const OLD_WORDINGS: readonly RegExp[] = [OLD_CAPS_WORDING, OLD_CANON_WORDING, OLD_STOP_WORDING];
 
 /** One code as the dashboard shows it. */
 export interface CodeView {
@@ -1176,16 +1183,15 @@ export class AutomationService {
 
   /**
    * v3 F5b.1 (ADR 0068 amendment 1): a paragraph that still states the caps in numbers (and, since the F6d follow-up, one
-   * that still says an Apply of canon is a proposal) is amended ONCE, through the
-   * ordinary paragraph path (a block-by-block job, the pack's approval carried over it), to "within the automation caps
-   * set on the Settings page". Only while Repository Automation reads as approved (an edited paragraph is the owner's
+   * that still says an Apply of canon is a proposal; since R4 A2-01, one whose stop conditions still name the safety
+   * rails or a proposal in a refused change's place: `OLD_WORDINGS`) is amended ONCE, through the
+   * ordinary paragraph path (a block-by-block job, the pack's approval carried over it), to the paragraph as the bridge
+   * writes it now ("within the automation caps set on the Settings page"). Only while Repository Automation reads as approved (an edited paragraph is the owner's
    * to set right first); a failure is recorded as the code's pending governance and tried again.
    */
   private async amendCapsWording(projectId: string): Promise<void> {
-    // F6d follow-up: also a paragraph that still says an Apply of canon is a proposal.
-    const old = this.store
-      .paragraphs(projectId)
-      .filter((p) => OLD_CAPS_WORDING.test(p.text) || OLD_CANON_WORDING.test(p.text));
+    // F6d follow-up: also a paragraph that still says an Apply of canon is a proposal; R4 A2-01: or names the rails.
+    const old = this.store.paragraphs(projectId).filter((p) => OLD_WORDINGS.some((w) => w.test(p.text)));
     if (old.length === 0) return;
     const gov = await this.governanceState(projectId, 'P3');
     if (!gov.ok) return;
