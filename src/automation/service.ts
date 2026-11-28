@@ -363,7 +363,18 @@ export class AutomationService {
     string,
     { startedAt: number; runId: string; pauses: string[]; pausing: Pausing | null }
   >();
-  private readonly running = new Map<string, Promise<RunRow>>();
+  /**
+   * Per project, the run in progress and what it covers: its codes and its pages (null: every one). R4 A1-09: a request
+   * it does not cover is not joined to it.
+   */
+  private readonly running = new Map<
+    string,
+    {
+      readonly p: Promise<RunRow>;
+      readonly codes: ReadonlySet<string> | null;
+      readonly only: ReadonlySet<string> | null;
+    }
+  >();
   private offs: (() => void)[] = [];
   /** Whether each recent governance write had the pack's approval carried over it (false: the pack now drifts). */
   private readonly carried = new Map<string, boolean>();
@@ -404,7 +415,7 @@ export class AutomationService {
     this.abort.abort(); // a run pausing for budget wakes at once
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
-      Promise.allSettled([...this.running.values()]),
+      Promise.allSettled([...this.running.values()].map((r) => r.p)),
       new Promise((r) => {
         timer = setTimeout(r, ms);
       }),
@@ -1359,7 +1370,12 @@ export class AutomationService {
     return { job: await this.settle(projectId, j.id, this.d.settleMs ?? 600_000), why: null };
   }
 
-  /** One run in a project (the nightly job, or "Run automation now"). A run already in progress is joined. */
+  /**
+   * One run in a project (the nightly job, or "Run automation now"). A run already in progress is joined when it covers
+   * the request (every code and page asked for); otherwise (R4 A1-09: the nightly run, or "Run automation now", during
+   * the chronology-only run an edit started) the request runs once the current run ends, and requests arriving
+   * meanwhile share that run.
+   */
   run(
     projectId: string,
     trigger: 'nightly' | 'manual' | 'chronology',
@@ -1374,11 +1390,19 @@ export class AutomationService {
     } = {},
   ): Promise<RunRow> {
     const busy = this.running.get(projectId);
-    if (busy) return busy;
+    if (busy) {
+      const within = (outer: ReadonlySet<string> | null, inner: ReadonlySet<string> | undefined): boolean =>
+        outer === null || (inner !== undefined && [...inner].every((x) => outer.has(x)));
+      if (within(busy.codes, o.codes) && within(busy.only, o.onlyPages)) return busy.p;
+      return busy.p.then(
+        () => this.run(projectId, trigger, o),
+        () => this.run(projectId, trigger, o),
+      );
+    }
     const p = loggedTask(this.d.log, 'automation:run', { project: projectId, trigger }, () =>
       this.runOnce(projectId, trigger, o.onlyPages ?? null, o.codes ?? null),
     ).finally(() => this.running.delete(projectId));
-    this.running.set(projectId, p);
+    this.running.set(projectId, { p, codes: o.codes ?? null, only: o.onlyPages ?? null });
     return p;
   }
 
