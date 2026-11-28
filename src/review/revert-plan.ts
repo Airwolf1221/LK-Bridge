@@ -18,6 +18,7 @@
  *   checks, inside its lock, that the asset is still as the placement left it. Nothing is written to LegendKeeper's
  *   staging folder, and Revert itself never deletes an asset. An ordinary asset move goes back where it was.
  */
+import { compareCodeUnits, compareRank } from '../tree/rank.js';
 import { planFacts, FactsPlanError, type FactRequest, type LinkRequest } from '../facts/plan.js';
 import { expandFacts } from '../facts/expand.js';
 import { sidebarFrom } from '../facts/sidebar.js';
@@ -751,10 +752,11 @@ async function anchorFor(
     if (b.hasMore !== true || typeof b.nextCursor !== 'string') break;
     cursor = b.nextCursor;
   }
-  siblings.sort((a, b) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0));
-  const prev = [...siblings].reverse().find((s) => s.rank < rank);
+  // R4 B27: LegendKeeper's sibling order (code units, then id), the one comparator.
+  siblings.sort(compareRank);
+  const prev = [...siblings].reverse().find((s) => compareCodeUnits(s.rank, rank) < 0);
   if (prev) return { after: prev.id };
-  const next = siblings.find((s) => s.rank > rank);
+  const next = siblings.find((s) => compareCodeUnits(s.rank, rank) > 0);
   return next ? { before: next.id } : {};
 }
 

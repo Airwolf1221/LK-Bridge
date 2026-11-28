@@ -22,6 +22,7 @@
  *
  * D1.1's `sync_timeline_event` fix goes through the chronology module's own "Propose a fix".
  */
+import { inSiblingOrder } from '../tree/rank.js';
 import { textChangeEntry, type PlanItem } from '../jobs/items.js';
 import { stateHash } from '../jobs/sidebar-state.js';
 import { RETAG_CHECKS, RETAG_REBASER } from '../packs/retag/checks.js';
@@ -296,7 +297,9 @@ async function listChildren(
     if (r?.hasMore !== true || typeof r.nextCursor !== 'string') break;
     cursor = r.nextCursor;
   }
-  return out;
+  // R4 B27: a listing comes in id order; what the dashboard shows (and the audit judged) is the rank order. The fixes
+  // read the page's place and its new neighbours from this list, so it is put in that order first.
+  return inSiblingOrder(out);
 }
 
 async function fixMove(d: FixDeps, projectId: string, f: Finding): Promise<FixResult> {

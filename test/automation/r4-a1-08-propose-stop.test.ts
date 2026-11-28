@@ -71,10 +71,11 @@ const refusePlanningAfter = (n: number) => {
 };
 
 /**
- * The world's out_of_order findings in the order a run takes them (by name): Apple Reach (planned), Harrow Pact (in its
- * place already: ALREADY_DONE), Kamigawa Miyuki (planned), then Kumi the Elder, the fourth page, where the runs stop.
+ * The world's out_of_order findings in the order a run takes them (by name): Apple Reach, Harrow Pact and Kamigawa
+ * Miyuki (planned), then Kumi the Elder, the fourth page, where the runs stop. (Before R4 B27 the fix took Harrow Pact
+ * for "in its place already": it read the parent's listing, which is in id order, for the order LegendKeeper shows.)
  */
-const PLANNED = ['apapple1', 'miyukref'];
+const PLANNED = ['apapple1', 'miyukref', 'rttwo001'];
 const FOURTH = 'kumi0001';
 
 describe('R4 A1-08: Propose stopped part-way proposes what it planned', () => {

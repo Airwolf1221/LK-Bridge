@@ -10,6 +10,7 @@
  * page of rows asked for (one `getResource` each, as ONE job), with the estimate first when that is more than 10 reads
  * (`confirm: true` runs it), and only then is `factsVersion` known.
  */
+import { compareCodeUnits } from '../../tree/rank.js';
 import { createHash } from 'node:crypto';
 import * as z from 'zod';
 import { lifecycleFrom } from '../../lifecycle/settings.js';
@@ -84,7 +85,8 @@ function liveFactMap(res: unknown, property: string): Map<string, string> {
   );
   const rows = Array.isArray(kv?.rows) ? (kv.rows as Record<string, unknown>[]) : [];
   const rk = (r: Record<string, unknown>) => (typeof r.rank === 'string' ? r.rank : '');
-  const sorted = [...rows].sort((a, b) => (rk(a) < rk(b) ? -1 : rk(a) > rk(b) ? 1 : 0));
+  // R4 B27: code units, never locale (src/tree/rank.ts).
+  const sorted = [...rows].sort((a, b) => compareCodeUnits(rk(a), rk(b)));
   for (const r of sorted) {
     const key = typeof r.key === 'string' ? r.key : '';
     if (key === '' || out.has(textKey(key))) continue;

@@ -3,6 +3,7 @@
  * the tree settings with their defaults, and what a listResources item or a getResource response says about a
  * resource (an `Observation`), including the catalogue fields read from the key-value property.
  */
+import { compareCodeUnits } from './rank.js';
 import type { ProjectSettings } from '../projects/settings.js';
 import type {
   CatalogueFields,
@@ -173,7 +174,8 @@ function documentsOf(v: unknown): TreeDocument[] {
     out.push({ doc: { id: o.id, name: str(o.name), type: str(o.type) }, rank: str(o.rank), at: out.length });
   }
   if (out.length > 1 && out.every((x) => x.rank !== null)) {
-    out.sort((a, b) => (a.rank! < b.rank! ? -1 : a.rank! > b.rank! ? 1 : a.at - b.at));
+    // R4 B27: code units, never locale (src/tree/rank.ts); equal ranks keep the response's order.
+    out.sort((a, b) => compareCodeUnits(a.rank!, b.rank!) || a.at - b.at);
   }
   return out.map((x) => x.doc);
 }

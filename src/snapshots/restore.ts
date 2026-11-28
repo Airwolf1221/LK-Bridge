@@ -20,6 +20,7 @@
  * the link collections.
  */
 import type { LmrMode } from '../jobs/lmr-hook.js';
+import { compareCodeUnits } from '../tree/rank.js';
 import { ICON_FIELDS, withWriteIcon } from '../lk/icons.js';
 import {
   comparableFeature,
@@ -1643,7 +1644,10 @@ async function planDeleted(
   // Placement: after the live sibling that ranked just before it at the snapshot.
   const siblings = d.children(input.projectId, parentId);
   const rank = entry?.rank ?? null;
-  const prev = rank ? [...siblings].filter((s) => s.rank !== null && s.rank < rank).at(-1) : siblings.at(-1);
+  // The tree's children come in LegendKeeper's sibling order; ranks compare by code units (R4 B27: src/tree/rank.ts).
+  const prev = rank
+    ? [...siblings].filter((s) => s.rank !== null && compareCodeUnits(s.rank, rank) < 0).at(-1)
+    : siblings.at(-1);
   const placement = prev ? { after: prev.id } : siblings[0] ? { before: siblings[0].id } : {};
   const createFields = bodyFields('createResource');
   const body: Obj = {

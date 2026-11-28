@@ -19,6 +19,7 @@
  * fields a resource or a document holds beyond the vendored spec (API drift) are kept beside its piece in the manifest
  * (`PieceRef.extra`), outside the hash, so a field LegendKeeper adds neither makes every piece new nor is lost.
  */
+import { compareCodeUnits } from '../tree/rank.js';
 import { createHash } from 'node:crypto';
 import { stableJson } from '../jobs/sidebar-state.js';
 import { runForWrite, unknownFields } from '../lk/spec-fields.js';
@@ -49,14 +50,10 @@ export function pieceHash(piece: unknown): { sha256: string; size: number; bytes
   return { sha256: sha256(bytes), size: bytes.length, bytes };
 }
 
-const byRankThenId = (a: Obj, b: Obj): number => {
-  const ra = str(a.rank) ?? '';
-  const rb = str(b.rank) ?? '';
-  if (ra !== rb) return ra < rb ? -1 : 1;
-  const ia = str(a.id) ?? '';
-  const ib = str(b.id) ?? '';
-  return ia < ib ? -1 : ia > ib ? 1 : 0;
-};
+// R4 B27: code units, never locale (src/tree/rank.ts); a piece without a rank sorts first, as the stored pieces have it.
+const byRankThenId = (a: Obj, b: Obj): number =>
+  compareCodeUnits(str(a.rank) ?? '', str(b.rank) ?? '') ||
+  compareCodeUnits(str(a.id) ?? '', str(b.id) ?? '');
 const byId = (a: Obj, b: Obj): number => {
   const ia = str(a.id) ?? '';
   const ib = str(b.id) ?? '';

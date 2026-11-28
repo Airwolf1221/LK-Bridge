@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PROJECT } from '../tools/helpers.js';
 import { approveTagRules } from '../packs/tag-rules.js';
 import { A, auditsWorld, type AuditsWorld, type MockBlock } from './world.js';
+import { ROOT } from '../discover/world.js';
 
 vi.setConfig({ testTimeout: 120_000 });
 
@@ -268,6 +269,11 @@ describe('Propose a fix: move_resource', () => {
     if (r.status !== 'proposal_captured') throw new Error('not captured');
     expect(order()).toEqual(before);
     expect(await approve(r.proposalId)).toEqual({ state: 'executed', jobStatus: 'succeeded' });
+    // R4 B27: the place read back is the planned one. Before, the plan took its neighbours from the listing's id order
+    // (Cherry before Many Lines) and the verify step recorded a mismatch (Kamigawa Miyuki is next, by rank).
+    expect(
+      w.stack.runtime.engine.queries.getJob(PROJECT, pol().proposals.get(r.proposalId)!.jobId!)!.result,
+    ).toMatchObject({ verified: true });
     const after = order();
     expect(after.indexOf('[BSRC] Banana')).toBeLessThan(after.indexOf('[BSRC] Cherry'));
     expect(w.repo.live(A.cherry)!.parentId).toBe(A.zoo); // the same parent
@@ -300,6 +306,37 @@ describe('Propose a fix: move_resource', () => {
     const f = finding('out_of_order', A.cherry);
     w.repo.live(A.cherry)!.parentId = A.apple;
     await expect(audits().proposeFix('owner', PROJECT, f.id)).rejects.toMatchObject({ code: 'FIX_STALE' });
+  });
+
+  it('R4 B27: siblings whose id order is not their rank order (gicult31/govcul31, ranks PTW/PT2): moved and verified', async () => {
+    // The owner's live case, under an alphabetical parent: the listing gives gicult31 first (id order); LegendKeeper
+    // shows govcul31 first (PT2 before PTW: a digit before a letter). The audit judges the visible order.
+    w = await auditsWorld({
+      seed: (x) => {
+        x.repo.seed({ id: 'b27par01', name: '[INDEX] B27 Institutions', parentId: ROOT });
+        for (const [id, name, rank] of [
+          ['gicult31', '[BSRC] General Imperial Cultivation - Education', 'PTW'],
+          ['govcul31', '[BSRC] Governance Cultivation - Education', 'PT2'],
+        ] as const) {
+          x.repo.seed({ id, name, parentId: 'b27par01', referenceType: 'General Source' });
+          x.repo.live(id)!.rank = rank;
+        }
+      },
+    });
+    await w.snapshotAndAudit();
+    const f = finding('out_of_order', 'govcul31');
+    const r = await audits().proposeFix('owner', PROJECT, f.id);
+    // Before R4 B27: nothing_to_do, "The page is already in its alphabetical place." (it read the listing's order).
+    expect(r).toMatchObject({ status: 'proposal_captured', fix: 'move_resource' });
+    if (r.status !== 'proposal_captured') return;
+    expect(await approve(r.proposalId)).toEqual({ state: 'executed', jobStatus: 'succeeded' });
+    // The place read back is the planned one (a mismatch does not fail the job: it is an error row of its own).
+    expect(
+      w.stack.runtime.engine.queries.getJob(PROJECT, pol().proposals.get(r.proposalId)!.jobId!)!.result,
+    ).toMatchObject({ verified: true });
+    expect(w.repo.children('b27par01').map((x) => x.id)).toEqual(['gicult31', 'govcul31']);
+    await w.snapshotAndAudit();
+    expect(stillThere('out_of_order', 'govcul31')).toBe(false);
   });
 
   it('is nothing to do when the page is already in its place', async () => {

@@ -20,6 +20,18 @@ checks (rules, taxonomy, reference types, governance, the consistency check and 
 every 20 ms, so a request made during an audit waits a slice at most (ADR 0076 amendment 2). The findings' commit stays
 one transaction (all or nothing); at Arkona's scale it is the longest stretch left, about 0.15 s.
 
+## Sibling order: what "in its place" means (`out_of_order`; R4 B27)
+
+A page's place is where LegendKeeper shows it: its siblings by **rank**, compared code unit by code unit (digits, then
+capitals, then lower case: `PT2` before `PTW`, `PTW` before `PTa`), equal ranks by id, a page without a rank last. The
+audit judges that order (from the snapshot), and the ordering fix reads the same order live: a listing of a parent's
+children comes in **id** order, so the fix sorts it by rank before it works out where the page is and where it goes.
+Before R4 B27 it did not: under "[NAV] Mehranan Empire Institutions", "[BSRC] Governance Cultivation - Education" (rank
+PT2) shows before "General Imperial Cultivation - Education" (rank PTW), and the audit said so, but **Apply fix…**
+answered "The page is already in its [NAV]-first place" because the listing has gicult31 before govcul31, and a move
+it did make could be read back as "written but not as planned" (the neighbours it expected were the listing's). One comparator
+does this everywhere (`src/tree/rank.ts`; ADR 0044 amendment 1), and ranks are never compared by locale.
+
 ## Reference Types (`unknown_reference_type`, category Facts)
 
 A Reference Type is **known** when it is a registry value (a character type's Core and Compact values, such as

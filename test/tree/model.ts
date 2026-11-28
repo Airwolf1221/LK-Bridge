@@ -240,9 +240,12 @@ export class TreeModel {
   }
 
   children(parentId: string | null): Res[] {
-    return [...this.res.values()]
-      .filter((r) => r.deletedAt === null && r.parentId === parentId)
-      .sort((a, b) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : a.id.localeCompare(b.id)));
+    return (
+      [...this.res.values()]
+        .filter((r) => r.deletedAt === null && r.parentId === parentId)
+        // LegendKeeper's sibling order: rank, then id, both by code units (R4 B27: src/tree/rank.ts), never by locale.
+        .sort((a, b) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    );
   }
 
   /** Every live resource under `rootId` (the root included), parents first. */

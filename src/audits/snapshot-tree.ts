@@ -7,6 +7,7 @@
  * Only what those functions use is implemented: `status`, `node`, `root`, `children`, `subtree`, `findByName`,
  * `findByRawName` and `sidebars`. Anything else throws, so a later use cannot silently get an empty answer.
  */
+import { compareRank } from '../tree/rank.js';
 import { catalogueFrom, type TreeSettings } from '../tree/classify.js';
 import type {
   NameField,
@@ -21,16 +22,8 @@ import type { RegistryTree } from '../registry/tree-view.js';
 import { nameKey, type AuditPage } from './model.js';
 import type { AuditModel } from './reader.js';
 
-const byRank = (a: AuditPage, b: AuditPage): number => {
-  const ra = a.rank;
-  const rb = b.rank;
-  if (ra !== rb) {
-    if (ra === null) return 1;
-    if (rb === null) return -1;
-    return ra < rb ? -1 : 1;
-  }
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-};
+/** R4 B27: LegendKeeper's sibling order, the one comparator (src/tree/rank.ts). */
+const byRank = (a: AuditPage, b: AuditPage): number => compareRank(a, b);
 
 /** Pages in sibling order (rank, then id): LegendKeeper's own order. */
 export function childrenByRank(model: AuditModel): Map<string, AuditPage[]> {

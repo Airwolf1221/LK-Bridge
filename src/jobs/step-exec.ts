@@ -69,7 +69,7 @@ import {
   type RowState,
   type StateDifference,
 } from './sidebar-state.js';
-import { inRankOrder } from '../lk/row-order.js';
+import { inSiblingOrder } from '../tree/rank.js';
 import type { WriteGuard } from './write-guard.js';
 import { assertNoUnsupportedLoss, unsupportedGuardSides } from './guards.js';
 import type { WriteJournal } from './journal.js';
@@ -1845,13 +1845,14 @@ export class StepExecutor {
       const body = (r.body ?? {}) as { data?: unknown; hasMore?: unknown; nextCursor?: unknown };
       for (const x of Array.isArray(body.data) ? (body.data as Record<string, unknown>[]) : []) {
         if (x && typeof x.id === 'string')
-          all.push({ id: x.id, rank: typeof x.rank === 'string' ? x.rank : '', raw: x });
+          all.push({ id: x.id, rank: typeof x.rank === 'string' ? x.rank : null, raw: x });
       }
       if (body.hasMore !== true || typeof body.nextCursor !== 'string') break;
       cursor = body.nextCursor;
       if (page === 19) list = null;
     }
-    if (list !== null) list = inRankOrder(all);
+    // R4 B27: LegendKeeper's sibling order, the one comparator (src/tree/rank.ts); a listing comes in id order.
+    if (list !== null) list = inSiblingOrder(all);
     siblings.set(parentId, list);
     return list;
   }
@@ -3336,7 +3337,7 @@ function compareFacts(t: Extract<VerifyTarget, { kind: 'facts' }>, res: Obj, dif
 /** A child as a parent's listing shows it (v2 C2b's placement check). */
 interface SiblingItem {
   readonly id: string;
-  readonly rank: string;
+  readonly rank: string | null;
   readonly raw: Record<string, unknown>;
 }
 
