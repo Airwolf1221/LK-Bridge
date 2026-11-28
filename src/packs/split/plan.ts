@@ -1555,6 +1555,9 @@ export async function planSplit(
     if (e instanceof PlanReadError) return { ok: false, result: e.result };
     throw e;
   }
+  // R4 (A5-02): a live read the rate budget answered is the split's answer, as it is (its retry time included).
+  const delayed = packPlans.find((pp) => pp.plan.delayed)?.plan.delayed;
+  if (delayed) return { ok: false, result: delayed };
   for (const pp of packPlans) {
     for (const x of pp.plan.refusals) refusals.push({ ...x, code: x.code, message: x.message });
     for (const x of pp.plan.warnings) warnings.push({ ...x });

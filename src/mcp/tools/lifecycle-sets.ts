@@ -223,12 +223,18 @@ async function planSet(
   }
 
   // --- the set, as LegendKeeper holds it now (listed level by level), at most 100 pages.
+  // R4 (A5-02): a read the rate budget answered is the call's answer, as it is (its retry time included).
+  let delayed: McpToolResult | null = null;
   const read = async (opId: string, params: OpParams): Promise<unknown> => {
     const x = await liveRead(pd, mctx, tool, opId, params as Obj);
-    if (!x.ok) throw new Error('read failed');
+    if (!x.ok) {
+      if (x.budget) delayed ??= x.result;
+      throw new Error('read failed');
+    }
     return x.value;
   };
   const below = await listSubtree(read, root.id, MAX_SET_PAGES - 1);
+  if (below === null && delayed) return { kind: 'answer', result: delayed };
   if (below === null)
     return refuse(
       pd,

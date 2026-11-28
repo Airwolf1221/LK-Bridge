@@ -40,7 +40,7 @@ import type { NodeRef } from '../../registry/index.js';
 import { RegistryError } from '../../registry/index.js';
 import { classifyName } from '../../tree/classify.js';
 import type { TreeNode } from '../../tree/index.js';
-import type { McpToolContext } from '../../mcp/server.js';
+import type { McpToolContext, McpToolResult } from '../../mcp/server.js';
 import { liveRead, type RepoCtx } from '../../mcp/tools/repo.js';
 import type { ProjectDeps } from '../../mcp/tools/shape.js';
 import type { CreateCtx, NewPage, NewPageFactsPlan } from '../../mcp/tools/create-support.js';
@@ -582,6 +582,12 @@ export interface PackPlan {
   /** v3 F7 (ADR 0070): a guided art call's moves and outfit record (arkona_add_character_art). */
   readonly art?: ArtPlan;
   /**
+   * R4 (A5-02): a live read the rate budget answered (`READ_DELAYED`, or `BUDGET_EXHAUSTED` with its retry time). The
+   * call is answered with exactly that answer (finishPackage), never as an unreadable page; the plan also carries its
+   * refusal, so nothing is proposed by a caller that answers refusals itself.
+   */
+  delayed?: McpToolResult;
+  /**
    * v3 F3b (design 1.1a): a character navigation index the package makes, recorded in the Character taxonomy when the
    * job runs, so the character tool can place a character of that race.
    */
@@ -656,6 +662,7 @@ export async function planPackage(env: PlanEnv, input: PackageInput): Promise<Pa
   const { pd, ctx, type, pack, hook } = env;
   const rules = pack.rules;
   const refusals: Issue[] = [];
+  let delayed: McpToolResult | undefined;
   const warnings: Issue[] = [];
   const replacements: Replacement[] = [];
   const held: HeldSlot[] = [];
@@ -822,8 +829,11 @@ export async function planPackage(env: PlanEnv, input: PackageInput): Promise<Pa
       const read = await liveRead(pd, env.mctx, env.tool, 'getResource', {
         path: { resourceId: s.identity.id },
       });
-      if (!read.ok) refuse('TARGET_UNREADABLE', `The target ${s.identity.rawName} could not be read now.`);
-      else targetSidebar = sidebarFrom(read.value);
+      if (!read.ok) {
+        // R4 (A5-02): the budget's answer is the call's answer, as it is (its retry time included).
+        if (read.budget) delayed = read.result;
+        refuse('TARGET_UNREADABLE', `The target ${s.identity.rawName} could not be read now.`);
+      } else targetSidebar = sidebarFrom(read.value);
       if (targetSidebar) {
         const f = env.lifecycle.fields;
         standing = {
@@ -2137,6 +2147,7 @@ export async function planPackage(env: PlanEnv, input: PackageInput): Promise<Pa
     },
     target,
     notes,
+    ...(delayed ? { delayed } : {}),
     ...(namesakeExtra ? { extra: namesakeExtra } : {}),
     ...(namesakeSummary ? { summaryNote: namesakeSummary } : {}),
     ...(images.some((i) => i.takeover)

@@ -22,7 +22,7 @@
  */
 import type { McpToolContext, McpToolResult } from '../mcp/server.js';
 import { errorResult, type ProjectDeps } from '../mcp/tools/shape.js';
-import { liveRead } from '../mcp/tools/repo.js';
+import { errorWith, liveRead } from '../mcp/tools/repo.js';
 import type { FromMarkdownContext, LkBlock } from '../markdown/index.js';
 import { pageConverterContext } from '../pages/index.js';
 import { factKey, sidebarFrom, valueText, type SidebarProperty } from '../facts/index.js';
@@ -551,6 +551,17 @@ export async function runArtGroups(
   const idRead = await liveRead(pd, mctx, o.tool, 'getResource', {
     path: { resourceId: ch.hit.identity.id },
   });
+  // The uploads this call staged, for an answer that stops here (calling again, the agent gives their staged_id).
+  const stagedHere =
+    stagedNow.length > 0
+      ? {
+          stagedNow,
+          stagedNote:
+            'These uploads were staged on the bridge’s server; calling again, give their staged_id.',
+        }
+      : {};
+  // R4 (A5-02): the rate budget's answer is the call's answer, as it is (its retry time included).
+  if (!idRead.ok && idRead.budget) return errorWith(pd, idRead.result, stagedHere);
   if (!idRead.ok)
     problems.push(
       problem(
@@ -575,13 +586,7 @@ export async function runArtGroups(
             ? `${problems[0]!.message} Nothing was planned or proposed.`
             : `${problems.length} problems in this call; nothing was planned or proposed. Fix them all and call again: ${problems.map((p, i) => `(${i + 1}) ${p.code}: ${p.message}`).join(' ')}`,
         problems,
-        ...(stagedNow.length > 0
-          ? {
-              stagedNow,
-              stagedNote:
-                'These uploads were staged on the bridge’s server; calling again, give their staged_id.',
-            }
-          : {}),
+        ...stagedHere,
       },
       pd,
     );
@@ -1000,6 +1005,8 @@ async function extendArtPage(
   const props = pack.rules.sidebar.property;
   const read = await liveRead(pd, env.mctx, env.tool, 'getResource', { path: { resourceId: art.id } });
   if (!read.ok) refuse('ART_PAGE_UNREADABLE', `${art.rawName}: its sidebar could not be read now.`);
+  // R4 (A5-02): the rate budget's answer is the call's answer, as it is (finishPackage answers `delayed`).
+  const delayed = !read.ok && read.budget ? read.result : undefined;
   const sidebar = read.ok ? sidebarFrom(read.value) : [];
   const kv = factsProperty(sidebar, props);
   const facts: { key: string; value: string }[] = [];
@@ -1132,6 +1139,7 @@ async function extendArtPage(
         : `${art.rawName} exists: one write adds every group, in the order given: the design pieces at the end of its “${type.assets.section}” section, each outfit under its heading (found anywhere on the page when the job runs; else made under the page’s first heading holding “Wardrobe”; else under a new “Wardrobe” section). Nothing else on the page changes.`,
     ],
     extra: { artPage: { extend: art.rawName, id: art.id } },
+    ...(delayed ? { delayed } : {}),
     ...(all.some((i) => i.takeover)
       ? {
           takeovers: all
