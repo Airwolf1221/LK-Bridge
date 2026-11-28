@@ -1639,7 +1639,10 @@ orientation applied, metadata dropped, long edge at most 1,568 px (never enlarge
 source has no alpha and is smaller so), quality stepped down to 60 then the size shrunk until under 1 MB; `inline` reports
 the delivered format, size and dimensions. At most 6 MB of image data a result: the rest `inlineSkipped: "result size"`.
 A failed download or resize: `inline: { ok: false, reason }`, the link and authority kept. `howToView` on every result
-that includes links: "Open each url with your web browsing tool, not with code: code sandboxes cannot reach this host."
+that includes links (R4 B2, the owner's order of routes): look at the inline images first; if you cannot see them, the
+likely cause is a stale chat or connector, so ask the person to refresh or reconnect the bridge's connector in their
+app; opening each url with a web browsing tool is a last resort (ChatGPT's browser cannot open these urls, and code
+cannot reach the asset host); never describe a character from an image you could not see.
 
 Bytes come only through `downloadAsset` (the governor and the guarded transport), each download counted as one read;
 the resized image is kept in the art cache (`ART_CACHE_DIR`, default `art-cache/` beside the database; `ART_CACHE_MAX_MB`,

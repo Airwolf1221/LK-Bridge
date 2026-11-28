@@ -9,7 +9,8 @@
  *   `nextCursor`.
  * - **D2, authority**: each image with the paragraphs the owner wrote under it, on every page that embeds it
  *   (src/art/view/authority.ts); `none` with a warning when nothing does.
- * - **D3, link**: the asset's own `url`, exactly as LegendKeeper gives it, and `howToView` (browse it, never code).
+ * - **D3, link**: the asset's own `url`, exactly as LegendKeeper gives it, and `howToView` (R4 B2: the inline images
+ *   first; a stale chat or connector refreshed by the person; browsing the url a last resort; never code).
  * - **D4, inline**: one MCP `image` block per image after the JSON, in order, resized (src/art/view/derive.ts), at most
  *   6 MB of image data a result (the rest `inlineSkipped: "result size"`); a failed download or resize keeps the link
  *   and the authority, with `inline: { ok: false, reason }`.
@@ -51,8 +52,13 @@ export const ART_VIEW_LIMITS: { resultImageCap: number; maxBytes: number | undef
   resultImageCap: RESULT_IMAGE_CAP,
   maxBytes: undefined,
 };
+/**
+ * R4 B2: the routes to see the art, in the owner's order. The inline images first; when an agent cannot see them, the
+ * likely cause is a stale chat or connector (the person refreshes or reconnects it); browsing the urls is a last resort,
+ * which ChatGPT's browser cannot do; and never a description of an image the agent did not see.
+ */
 export const HOW_TO_VIEW =
-  'Open each url with your web browsing tool, not with code: code sandboxes cannot reach this host.';
+  'Look at the inline images first (delivery "both" or "inline"). If you cannot see them, the likely cause is a stale chat or connector: ask the person to refresh or reconnect the bridge’s connector in their app, then call again. Opening each url with a web browsing tool is a last resort: ChatGPT’s browser cannot open these urls, and code cannot reach this host. Never describe a character from an image you could not see.';
 export const COST_LINE = 'Cost: none for links; 1 read per image downloaded for inline (cached).';
 const DOWNLOAD_OP = 'arkona_get_art.download';
 

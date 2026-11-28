@@ -49,7 +49,7 @@ tasks come first and the reference after. The last section, **Operations**, list
 | Make an Arkona character, or add pages to one   | `arkona_create_character` (one package)                  | `create_character`, `create_resource` |
 | Make another Arkona owner page (polity, race…)  | `arkona_create_owner` (one package; its home checked)    | `create_resource`, `set_facts` calls  |
 | Relate two Arkona characters, or add art to one | `arkona_create_relationship`, `arkona_add_character_art` | creates; a placed `upload_image`      |
-| See a character's art (before describing it)    | `arkona_get_art` (inline, or the url to browse)          | web or image search; code on the url  |
+| See a character's art (before describing it)    | `arkona_get_art` (the inline images first)               | web or image search; code on the url  |
 | Brief on any Arkona subject (or a character)    | `arkona_brief` (free; a character: delegated)            | many `read_document` calls            |
 | Check a name before an intake or a rename       | `arkona_name_check` (free; never infers)                 | guessing a culture from the name      |
 | Choose or check a Reference Type                | `arkona_reference_types` (the vocabulary; free)          | inventing a type                      |
@@ -944,13 +944,16 @@ establishes, its precedence and its limits. **The authority text governs**: wher
 Authoritative pages come first. `authority: "none"` means no owner page embeds the image: it establishes nothing about
 canon, so say so before you rely on it.
 
-**How to see it.** `delivery: "both"` (the default) gives each image's `url` and the image itself, resized, after the
-JSON. If the images did not arrive inline (some clients drop them), open each `url` with your **web browsing tool**,
-never with code: code sandboxes cannot reach the asset host. `delivery: "link"` gives the urls alone (no download, no
-budget).
+**How to see it: the inline images first.** `delivery: "both"` (the default) gives each image's `url` and the image
+itself, resized, after the JSON. **If you cannot see the images**, the most likely cause is a stale chat or connector:
+tell the person to refresh or reconnect the bridge's connector in their app (or start a new chat), then call again.
+Opening each `url` with your **web browsing tool** is a **last resort**, never with code (code sandboxes cannot reach
+the asset host), and ChatGPT's browser cannot open these urls at all. `delivery: "link"` gives the urls alone (no
+download, no budget).
 
-**Never substitute.** Never use an image found elsewhere (a web or image search, an image you made) as if it were the
-character. If neither the inline image nor the url reaches you, say that you could not see the art; do not describe it.
+**Never describe what you did not see, never substitute.** Never describe a character from an image you could not see,
+and never use an image found elsewhere (a web or image search, an image you made) as if it were the character. If
+neither the inline image nor the url reaches you, say that you could not see the art; do not describe it.
 
 Cost: none for links; 1 read per image downloaded for inline (cached), plus the live reads that select (a character's
 folders, a page's documents).
