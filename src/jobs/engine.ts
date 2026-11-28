@@ -4090,6 +4090,17 @@ function reviewNote(
     ...(extras?.lmrNote ? { lmrNote: extras.lmrNote.slice(0, 500) } : {}),
     ...(pages.length > 0 ? { pages } : {}),
     ...(textChanges.length > 0 ? { textChanges } : {}),
+    // v3 F13 (ADR 0083, C3): what the agent left out of the plan, for the Review card.
+    ...(extras?.leftOut?.length
+      ? {
+          leftOut: extras.leftOut.slice(0, 200).map((x) => ({
+            id: x.id.slice(0, 200),
+            label: x.label.slice(0, 300),
+            ...(x.because ? { because: x.because.slice(0, 300) } : {}),
+          })),
+          leftOutCount: extras.leftOut.length,
+        }
+      : {}),
   };
 }
 

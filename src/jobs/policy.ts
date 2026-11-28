@@ -175,6 +175,11 @@ export interface ProposalExtras {
    * (`StepOptions.items`). Absent: an ordinary proposal, approved whole.
    */
   readonly items?: readonly PlanItem[];
+  /**
+   * v3 F13 (ADR 0083, C3): the items the agent left out of the plan (`only` or `exclude`), and their dependants: on the
+   * job's Review card ("left out by the agent: n items", with the list).
+   */
+  readonly leftOut?: readonly { readonly id: string; readonly label: string; readonly because?: string }[];
 }
 
 export interface ProposalSink {

@@ -795,6 +795,12 @@ export class RetagService {
        */
       readonly priority?: 'P1' | 'P3';
       readonly mode?: 'propose' | 'direct';
+      /** v3 F13 (ADR 0083, C3): the pages the agent left out of the batch (only or exclude), for the Review card. */
+      readonly leftOut?: readonly {
+        readonly id: string;
+        readonly label: string;
+        readonly because?: string;
+      }[];
     },
   ): Promise<{ batch: Batch; proposalId: string | null; jobId: string | null; summary: string | null }> {
     const propose = o.mode === 'propose';
@@ -814,6 +820,7 @@ export class RetagService {
       proposal: {
         summary: plan.title,
         items: plan.items,
+        ...(o.leftOut?.length ? { leftOut: o.leftOut } : {}),
         operation: {
           tool: APPLY_TOOL,
           run: plan.runId,

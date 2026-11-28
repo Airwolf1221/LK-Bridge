@@ -17,6 +17,7 @@ import type { ProposalExtras } from '../../jobs/policy.js';
 import type { McpToolContext, McpToolResult } from '../server.js';
 import { finish } from './repo.js';
 import { errorFromThrown, errorResult, mcpOrigin, reasonBody, render, type ProjectDeps } from './shape.js';
+import { applySelection, chooses, leftOutWords, type ItemSelection } from '../../jobs/selection.js';
 
 const WAIT_MS = 25_000;
 
@@ -57,6 +58,12 @@ export interface WriteJobSpec {
   /** The plan, as every answer shows it. */
   readonly head: Record<string, unknown>;
   readonly preview: () => unknown;
+  /**
+   * v3 F13 (ADR 0083, C3): the agent's choice of the plan's items (`only` or `exclude`, with the dry run's
+   * `planVersion`): only the chosen items run (or are proposed), what was left out recorded on the job and its Review
+   * card. Absent, or neither `only` nor `exclude`: the whole plan, as before.
+   */
+  readonly selection?: ItemSelection | undefined;
 }
 
 export interface WriteJobOutcome {
@@ -83,8 +90,31 @@ export async function runWriteJob(
   pd: ProjectDeps,
   mctx: McpToolContext,
   tool: string,
-  spec: WriteJobSpec,
+  spec0: WriteJobSpec,
 ): Promise<WriteJobOutcome> {
+  // v3 F13 (ADR 0083, C3): the agent's choice of items, checked against the plan it was made from.
+  let spec = spec0;
+  if (chooses(spec0.selection)) {
+    const sel = applySelection(tool, spec0.proposal.items, spec0.steps, spec0.selection);
+    if (!sel.ok) return { result: errorResult(sel.error, pd), body: { error: sel.error } };
+    const words = leftOutWords(sel.leftOut);
+    spec = {
+      ...spec0,
+      steps: sel.steps,
+      labels: sel.from.map((n) => spec0.labels[n - 1] ?? spec0.steps[n - 1]?.op ?? 'step'),
+      title: `${spec0.title} (${words})`.slice(0, 300),
+      proposal: {
+        ...spec0.proposal,
+        items: sel.items,
+        ...(spec0.proposal.summary ? { summary: `${spec0.proposal.summary} (${words})`.slice(0, 500) } : {}),
+        leftOut: sel.leftOut,
+        ...(spec0.proposal.operation
+          ? { operation: { ...spec0.proposal.operation, leftOut: sel.leftOut } }
+          : {}),
+      },
+      head: { ...spec0.head, leftOut: { count: sel.leftOut.length, items: sel.leftOut } },
+    };
+  }
   // CR-2026-11-R3 (R3-01): one check or read-back step holds at most MAX_STEP_CHECKS entries. A plan beyond it (a subject
   // referred to on more pages than one job can check) is refused here, plainly, before anything is submitted or
   // proposed, rather than with the engine's internal INVALID_PARAMS.

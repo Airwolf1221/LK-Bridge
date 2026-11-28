@@ -20,7 +20,7 @@ import { resolveArchiveImages } from '../../packs/intake.js';
 import type { ProjectDeps } from './shape.js';
 import type { McpToolProvider } from '../server.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
-import { lastMajorRevisionArg } from './schemas.js';
+import { lastMajorRevisionArg, selectionArgs, selectionFrom } from './schemas.js';
 import { CREATE_ANNOTATIONS, operationIdArg } from './resources.js';
 import { errorResult, projectArg, withProject, type ToolDeps } from './shape.js';
 
@@ -438,6 +438,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
         'dryRun shows the full preview (pages, facts, tags, links, folders, every dash replaced, refusals and warnings) and writes nothing: preview first. Otherwise ONE job at scope write (on the owner’s Review page, with Revert; status "authoritative" is canon: only when the owner asked for it in this conversation), ONE proposal at scope propose (a canonical one for status "authoritative"); never resubmit a proposal, follow it with bridge_proposal_status. For a character’s art beyond its first Art page (outfits included), use arkona_add_character_art. A refusal names the fix. ' +
         'Example: { "name": "Asagiri Ren", "depth": "compact", "identity": { "givenName": "Ren", "surname": "Asagiri", "race": "Foxian", "namingCulture": "Fujimatsuan", "lifeState": "Alive", "temporalScope": "5A 931" }, "pages": [{ "role": "compact", "scope": "Shrine guard", "markdown": "## Purpose\\n…" }], "dryRun": true, "project": "test" }. ' +
         `${STAGE_HINT} ` +
+        'To run only part of the plan: dry run first, then run with `only` or `exclude` (item ids from the dry run’s `selection`) and its `planVersion`; excluding an item takes what needs it, a changed plan is refused (PLAN_CHANGED), and what was left out is on the Review card. Bring a choice that matters to the owner first. ' +
         'Cost: 4 to 8 reads to plan (3 of them the pack’s governance); the job about 20 reads and 19 writes for a compact character (one write per sidebar row), about 57 and 46 for a Core with a Biography and a Relationship, about 29 and 16 for an Art page with one image.',
       inputSchema: z.object({
         name: z.string().min(1).max(200).describe('The character’s Canonical Display Name (no prefix).'),
@@ -488,6 +489,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
           .optional()
           .describe('Not supported: splitting an existing page is refused (a later tool).'),
         lastMajorRevision: packLmrArg,
+        ...selectionArgs,
         dryRun: z.boolean().optional().describe('The full preview; nothing written or proposed.'),
         preview: z.boolean().optional().describe('The same as dryRun.'),
         operation_id: operationIdArg,
@@ -527,6 +529,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
             dryRun: args.dryRun === true || args.preview === true,
             operationId: args.operation_id,
             args: args,
+            selection: selectionFrom(args),
             lastMajorRevision: args.lastMajorRevision,
             ...(resolved.notUsed.length > 0 ? { notUsed: resolved.notUsed } : {}),
           });
@@ -546,6 +549,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
         'Example: { "type": "Polity", "name": "Sultanate of Tarim", "descriptor": "Historical Polity Reference", "home": "Salahad Polities", "referenceType": "Polity Reference", "scope": "A coastal sultanate", "temporalScope": "4A 100 - 4A 400", "markdown": "## Purpose\\n…", "dryRun": true, "project": "test" }. ' +
         'An Authoritative owner gets one routing line in its home index’s routing section (as characters do); with promoteNation the Polities index’s line for the nation is pointed to the new index. ' +
         'Several owners: the batch form `owners: [ … ]` (at most PACK_CREATE_OWNER_BATCH_MAX, default 25), each entry exactly the single form’s fields plus `key`; `homeKey` names another entry as its home (the subindex it makes, else the nation index it makes, else its page), `dependencyKeys` and `relatedKeys` its Dependencies and Related Sources. Every entry is checked first and the refusals come back together, each naming its entry, with nothing written; entries are made in dependency order (a cycle is refused), a nation index or subindex two entries need is made once, and owners in the same index get one routing write. ONE job at scope write (resumable; Revert covers it), ONE proposal at propose with an item per owner; the result lists each owner with its home, the placement level used and its name. Never use create_many_resources for owners. ' +
+        'To run only part of the plan: dry run first, then run with `only` or `exclude` (item ids from the dry run’s `selection`) and its `planVersion`; excluding an item takes what needs it, a changed plan is refused (PLAN_CHANGED), and what was left out is on the Review card. Bring a choice that matters to the owner first. ' +
         'Cost: 4 reads to plan (5 for an Authoritative owner: the home’s routing text; 3 of them the pack’s governance); the job about 20 reads and 13 writes for a Working page (one write per sidebar row), about 18 and 13 for an Authoritative one; with promoteNation 8 reads to plan, the job about 31 and 16. The batch form, planning and job together, for Authoritative owners in an existing index: 5 owners about 73 reads and 65 writes, 25 owners about 333 reads and 325 writes.',
       inputSchema: z.object({
         ...ownerFields,
@@ -561,6 +565,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
             'The batch form: several owners in ONE call (at most PACK_CREATE_OWNER_BATCH_MAX, default 25), each entry with exactly the single form’s fields plus `key`, `homeKey`, `dependencyKeys` and `relatedKeys`. Leave the single form’s fields out.',
           ),
         lastMajorRevision: packLmrArg,
+        ...selectionArgs,
         dryRun: z.boolean().optional().describe('The full preview; nothing written or proposed.'),
         preview: z.boolean().optional().describe('The same as dryRun.'),
         operation_id: operationIdArg,
@@ -603,6 +608,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
               operationId: args.operation_id,
               args,
               lastMajorRevision: args.lastMajorRevision,
+              selection: selectionFrom(args),
             });
           }
           if (args.type === undefined || args.name === undefined || args.home === undefined)
@@ -651,6 +657,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
             operationId: args.operation_id,
             args,
             lastMajorRevision: args.lastMajorRevision,
+            selection: selectionFrom(args),
           });
         }),
     }),
@@ -1017,6 +1024,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
         'Name parts are never inferred: when the old name’s given or family part changes, give given and/or family or it is NAME_PARTS_REQUIRED. A token that is not the culture’s or race’s own name needs token. A character’s new name is checked for namesakes (arkona_name_check, the subject left out): an exact full-name match is a NAMESAKE warning in the preview and the proposal’s summary, never a refusal; tell the person. ' +
         'When its job meets another writer part-way, each item is rebased on the fresh content (at most 3 tries); an item whose exact text changed meanwhile is skipped and listed (a follow-up rename can take it), and the job carries on; only the subject’s own page names and identity facts stop it (resumable). ' +
         'A rename of canon: direct at scope write, on the owner’s Review page with Revert (make it only when the owner asked for it in this conversation, and say what you changed); a proposal at scope propose; never resubmit a proposal: follow it with bridge_proposal_status. Once its job has ended, report (the rename’s id, proposal or job) lists what is still left of the old name on current pages, the items skipped and the review-only occurrences (free), and gives the follow-up call (from: the old name) that renames exactly what is left. dryRun shows every item first. ' +
+        'To run only part of the plan: dry run first, then run with `only` or `exclude` (item ids from the dry run’s `selection`) and its `planVersion`; excluding an item takes what needs it, a changed plan is refused (PLAN_CHANGED), and what was left out is on the Review card. Bring a choice that matters to the owner first. ' +
         'Cost (measured on the test fixtures): planning reads one page per page of the set and one per document holding the name, plus 3 for the pack’s governance: 27 requests to plan for a character with seven pages, mentions on six other pages and two chronology rows; its job 185 requests and 46 writes (its check, the writes, the read-back and the change snapshot). A culture with six characters: 13 reads to plan; its job 95 requests and 20 writes. A conflict met inside a write costs no extra read when the bridge sees it before sending, and one read when LegendKeeper refuses the write (412). dryRun states the plan’s own figures.',
       inputSchema: z.object({
         subject: z
@@ -1067,6 +1075,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
         lastMajorRevision: lastMajorRevisionArg.describe(
           'Last Major Revision of the pages the rename changes: "auto" (default: ADR 0051’s rule, measured when the job runs from what was approved: a name, an alias, a tag or a fact that only swaps the name never counts; 8+ words of restated text, a heading or a chronology row does), "set" or "skip".',
         ),
+        ...selectionArgs,
         dryRun: z.boolean().optional().describe('The full preview; nothing written or proposed.'),
         preview: z.boolean().optional().describe('The same as dryRun.'),
         operation_id: operationIdArg,
@@ -1102,6 +1111,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
             dryRun: args.dryRun === true || args.preview === true,
             operationId: args.operation_id,
             args,
+            selection: selectionFrom(args),
           });
         });
       },
@@ -1116,6 +1126,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
         'Refused before anything is proposed: a block unassigned or assigned twice (SPLIT_COVERAGE, with the list), a section listed twice (SPLIT_DUPLICATED_AUTHORITY), images going to a page that is not an Art or visual owner (SPLIT_VISUAL), content LegendKeeper cannot create (unsupported blocks only stay), a missing interface summary for a moved section when the source survives (SPLIT_SUMMARY_REQUIRED), when the source is to be retired, any page depending on it not remapped (`dependencies`: each page to the new owner it actually needs; SPLIT_DEPENDENCIES_UNMAPPED), and a map that would leave a character with an index and several owners but no Character Core (SPLIT_CORE_REQUIRED: upgrade its Compact Character Reference first with arkona_create_character, target and upgradeToCore). A Compact Character Reference split into several owners becomes the character’s Character Core in the same job (renamed “<Name> - Character Core”, Reference Type Character Core; its id, text and identity facts kept). A section about one other character not going to a relationship owner is a warning for the owner. ' +
         'Completeness (each NEW owner): when the source has Source Boundaries or Unresolved Material, each new owner the pack expects to carry them (a Core, a Compact Reference, a relationship owner, any other owner; not an Art or specialist page, unless the pack names its Reference Type) addresses each, by items of it moved there (they go under that heading), by your text (sourceBoundaries, unresolvedMaterial), or notApplicable { section: reason }; otherwise SPLIT_SECTIONS_UNADDRESSED. The bridge never writes these sections itself. Its Dependencies start from the source’s own (suggested in the plan; keep those it relies on); an empty list needs noDependencies { reason } (SPLIT_DEPENDENCIES_UNADDRESSED). The owner reads every reason in the proposal, and nextSteps lists what is still owed afterwards, each with its tool. ' +
         'ONE job at scope write (on the owner’s Review page with Revert (make it only when the owner asked for it in this conversation, and say what you changed)), ONE canonical proposal at scope propose; never resubmit a proposal, follow it with bridge_proposal_status. At scope propose the owner approves it whole or destination by destination: a destination left out keeps its sections in the source. Phase 1 (one job) makes and extends the owners with the blocks moved verbatim (ids kept), checks every destination holds them BEFORE anything leaves the source, writes the interface summaries, index lines and remapped Dependencies, and verifies (a re-read of every page touched); a failure stops it before phase 2 (Resume and Revert stay available). With `retire: true`, once phase 1 has verified the source is archived (archive_page’s own plan) with no second approval: directly at scope write (on the owner’s Review page, with Revert), as the owner’s confirmed action once the owner approves the split at scope propose. The split never deletes the source. `report` (the split’s id, proposal or job) says what became of it (free), and `verified` is its job’s own verification (a job that ran to its end but read back a difference is `unverified`, and nothing is retired). dryRun shows the whole plan first. ' +
+        'To run only part of the plan: dry run first, then run with `only` or `exclude` (item ids from the dry run’s `selection`) and its `planVersion`; excluding an item takes what needs it, a changed plan is refused (PLAN_CHANGED), and what was left out is on the Review card. Bring a choice that matters to the owner first. ' +
         'Cost, measured on the test fixtures: a character monolith (a Compact Character Reference, upgraded to its Core) split into six new owners (and a new index for them) with one remapped Dependency: 26 requests to plan (10 of them the plan’s reads), then a job of 248 requests (89 writes); an owner split into one new owner and one existing owner with two remapped Dependencies: 12 to plan, then 84 (22 writes), then phase 2 is archive_page’s own cost. A conflict on an existing owner’s append costs one more read and the write again. dryRun states the plan’s reads as made and its estimate of the job (the writes exactly; the reads its steps make, within about a tenth; the tree’s re-reads of the pages it touched come on top).',
       inputSchema: z.object({
         source: z
@@ -1301,6 +1312,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
         lastMajorRevision: lastMajorRevisionArg.describe(
           'Last Major Revision of the existing pages the split changes: "auto" (default: ADR 0051’s rule per page, measured when the job runs; moved material counts on the source and on an owner it is appended to), "set" or "skip". New pages are always dated.',
         ),
+        ...selectionArgs,
         dryRun: z.boolean().optional().describe('The full plan; nothing written or proposed.'),
         preview: z.boolean().optional().describe('The same as dryRun.'),
         operation_id: operationIdArg,
@@ -1333,6 +1345,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
             dryRun: args.dryRun === true || args.preview === true,
             operationId: args.operation_id,
             args,
+            selection: selectionFrom(args),
           });
         });
       },

@@ -11,6 +11,8 @@
  *   (each page an item the owner can leave out). Or `reconciliation`: a fresh audit of what remains, then its next batch.
  */
 import * as z from 'zod';
+import { selectionArgs, selectionFrom } from './schemas.js';
+import { applySelection, leftOutWords, selectionOf } from '../../jobs/selection.js';
 import type { RetagVerdict } from '../../packs/retag/engine.js';
 import { RetagError, type RetagService } from '../../packs/retag/service.js';
 import type { McpToolContext, McpToolProvider, McpToolResult } from '../server.js';
@@ -319,6 +321,7 @@ export function retagTools(deps: ToolDeps): McpToolProvider[] {
         'The Arkona pack: the Tagging Standard’s separately approved, guarded apply. Takes ONLY deterministic corrections from a stored arkona_retag_audit run (`runId` and the page ids, `pages`), at most the pack’s batch size (25): ONE job at scope write (on the owner’s Review page, with Revert), ONE proposal at scope propose, each page an item the owner can leave out. Holds and exceptions can never be applied (RETAG_NOT_DETERMINISTIC). Status and lifecycle tags are never added or removed: an existing status tag may only move to the front. ' +
         'When its job runs (at once at scope write; at scope propose once the owner approves), it first compares the policy (pack version and digest, and its governance) with the audit’s: changed, the whole job stops (“policy changed since the audit; audit again”). Then per page: a fresh read (a page whose tags differ in any way from the audit’s current array is conflicted, skipped and recorded, never rebased onto the newer array; facts changed since: held; already the proposed array: already compliant; gone: inaccessible), the write inside the page’s lock, and an independent read-back (the exact array in order; name, aliases, parentage and sidebar unchanged; each page document’s body at the same version, and each board, map and timeline document’s content, read before and after). Last Major Revision is never set (tags are not a major revision). Resume and Revert work as for any package. ' +
         '`reconciliation: "<name>"` instead: a fresh audit of what remains of that reconciliation, then its next batch (a job at scope write, a proposal at scope propose). Never resubmit a captured proposal: follow it with bridge_proposal_status. ' +
+        'To run only part of the batch: dry run first (runId, pages, dryRun), then run with `only` or `exclude` (item ids from the dry run’s `selection`) and its `planVersion`; excluding an item takes what needs it, a changed plan is refused (PLAN_CHANGED), and what was left out is on the Review card. Bring a choice that matters to the owner first. ' +
         'Cost: none to plan (the run is stored); the job: 3 reads for the governance, then per page 3 reads (the fresh read, the in-lock read, the read-back), 2 more for each page or board document, 4 for each map and 6 or more for each timeline (its content before and after) and 1 write.',
       inputSchema: z.object({
         runId: z
@@ -340,6 +343,11 @@ export function retagTools(deps: ToolDeps): McpToolProvider[] {
           .max(80)
           .optional()
           .describe('Resume a named reconciliation: a fresh audit of what remains, then its next batch.'),
+        ...selectionArgs,
+        dryRun: z
+          .boolean()
+          .optional()
+          .describe('With runId and pages: the batch’s items and planVersion; nothing written or proposed.'),
         project: projectArg,
       }),
       annotations: CREATE_ANNOTATIONS,
@@ -417,8 +425,44 @@ export function retagTools(deps: ToolDeps): McpToolProvider[] {
                 },
                 pd,
               );
-            const plan = s.r.planApply({ projectId: pd.project.id, runId: args.runId, pageIds: args.pages });
-            const sub = await s.r.submitApply(plan, { projectId: pd.project.id, origin, actor });
+            const plan0 = s.r.planApply({ projectId: pd.project.id, runId: args.runId, pageIds: args.pages });
+            // v3 F13 (ADR 0083, C3): the batch's pages as items, by stable id, with the plan's version.
+            if (args.dryRun === true)
+              return render(
+                {
+                  status: 'dry_run',
+                  runId: plan0.runId,
+                  pages: plan0.pages.map((p) => ({
+                    id: p.pageId,
+                    name: p.name,
+                    from: p.current,
+                    to: p.proposed,
+                  })),
+                  selection: selectionOf(plan0.items, plan0.steps).view,
+                  message: 'Dry run: nothing was written and nothing was proposed.',
+                },
+                pd,
+              );
+            const sel = selectionFrom(args);
+            const chosen = sel ? applySelection('arkona_retag_apply', plan0.items, plan0.steps, sel) : null;
+            if (chosen && !chosen.ok) return errorResult(chosen.error, pd);
+            const kept = chosen?.ok ? new Set(chosen.items.map((i) => i.id)) : null;
+            const plan = chosen?.ok
+              ? {
+                  ...plan0,
+                  steps: chosen.steps,
+                  labels: chosen.from.map((n) => plan0.labels[n - 1] ?? 'step'),
+                  items: chosen.items,
+                  pages: plan0.pages.filter((p) => kept!.has(`page:${p.pageId}`)),
+                  title: `${plan0.title} (${leftOutWords(chosen.leftOut)})`,
+                }
+              : plan0;
+            const sub = await s.r.submitApply(plan, {
+              projectId: pd.project.id,
+              origin,
+              actor,
+              ...(chosen?.ok && chosen.leftOut.length ? { leftOut: chosen.leftOut } : {}),
+            });
             if (sub.proposalId)
               return render(
                 {

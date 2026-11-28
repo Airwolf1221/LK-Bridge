@@ -33,6 +33,7 @@ import { creationCheck } from './reftypes/service.js';
 import { categoryFromTags, vocabularyOf } from './retag/engine.js';
 import { templatedNameFor } from './names/template.js';
 import { classifyName } from '../tree/classify.js';
+import { selectionOf, type ItemSelection } from '../jobs/selection.js';
 
 type Obj = Record<string, unknown>;
 
@@ -51,6 +52,8 @@ export interface RunPackageOptions {
   readonly lastMajorRevision?: LmrMode | undefined;
   /** v3 F7c (ADR 0075, Z4): images left out before planning (an archive entry that cannot be used), with why. */
   readonly notUsed?: readonly { readonly label: string; readonly code: string; readonly reason: string }[];
+  /** v3 F13 (ADR 0083, C3): the agent's choice of the package's items. */
+  readonly selection?: ItemSelection | undefined;
 }
 
 /** What every pack tool needs before it plans: the pack, its attachment, the tree, the settings, the governance. */
@@ -211,6 +214,7 @@ export async function runOwner(
     readonly operationId?: string | undefined;
     readonly args: Obj;
     readonly lastMajorRevision?: LmrMode | undefined;
+    readonly selection?: ItemSelection | undefined;
   },
 ): Promise<McpToolResult> {
   const b = await packBasis(pd, mctx, o.packId, o.tool);
@@ -248,6 +252,7 @@ export async function runOwnerBatch(
     readonly operationId?: string | undefined;
     readonly args: Obj;
     readonly lastMajorRevision?: LmrMode | undefined;
+    readonly selection?: ItemSelection | undefined;
   },
 ): Promise<McpToolResult> {
   const b = await packBasis(pd, mctx, o.packId, o.tool);
@@ -397,6 +402,8 @@ export async function finishPackage(
     readonly operationId?: string | undefined;
     readonly args: Obj;
     readonly lastMajorRevision?: LmrMode | undefined;
+    /** v3 F13 (ADR 0083, C3): the agent's choice of the package's items. */
+    readonly selection?: ItemSelection | undefined;
   },
   env: PlanEnv,
   plan: PackPlan,
@@ -495,9 +502,16 @@ export async function finishPackage(
     );
   }
   if (o.dryRun) {
+    // v3 F13 (ADR 0083, C3): the package's items by their stable ids and the plan's version, to choose from.
+    const itemized = job
+      ? plan.art?.groupOf
+        ? itemizeArtGroups(plan, job)
+        : itemizePackage(plan, job)
+      : null;
     const body = {
       status: 'dry_run',
       ...preview,
+      ...(itemized?.items ? { selection: selectionOf(itemized.items, itemized.steps).view } : {}),
       // v3 F12 follow-up (ADR 0081 amendment 1, decision 4): what it will be at the caller's scope.
       message:
         mctx.scope === 'propose'
@@ -593,6 +607,7 @@ export async function finishPackage(
         },
         head,
         preview: () => ({ pages: plan.pages.length, summary: j.summary }),
+        ...(o.selection ? { selection: o.selection } : {}),
       });
       // v3 F3f (ADR 0060): the pack's own record of the pages it makes, the retag's first evidence of their category.
       if (pd.services?.retag && (out.proposalId || out.jobId))
