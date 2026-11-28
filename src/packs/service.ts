@@ -11,7 +11,7 @@
 import { parseIndexTagSection, SUBJECT_KINDS, type SubjectKind } from './indextax/rules.js';
 import { createHash } from 'node:crypto';
 import type { Db } from '../db/open.js';
-import type { JobEngine } from '../jobs/index.js';
+import { BudgetExhaustedError, type JobEngine } from '../jobs/index.js';
 import { stableJson } from '../jobs/sidebar-state.js';
 import type { ProjectView } from '../projects/types.js';
 import type { Registry } from '../registry/index.js';
@@ -283,9 +283,14 @@ export interface Packs {
   /** Reads every governance source's current version (one read each) and records any drift. */
   /**
    * v3 F6a.1: `signal` aborts it (a background check stopped with the bridge writes nothing); `priority` is the reads'
-   * class (default P1, the owner waiting; a check started in the background after a publication reads at P3).
+   * class (default P1, the owner waiting; a check started in the background after a publication reads at P3). R4 A1-10:
+   * `budget: 'throw'` (the automation's run, which paces its reads): a budget refusal of a source's read is thrown, not
+   * recorded as the source unreadable.
    */
-  governance(packId: string, o?: { signal?: AbortSignal; priority?: 'P1' | 'P3' }): Promise<GovernanceStatus>;
+  governance(
+    packId: string,
+    o?: { signal?: AbortSignal; priority?: 'P1' | 'P3'; budget?: 'throw' },
+  ): Promise<GovernanceStatus>;
   /**
    * v3 F5b (ADR 0068): carries the owner's approval of one governance source over a write the bridge itself made to it
    * (a bridge-managed paragraph of Repository Automation, written as the owner's action). Only the document written is
@@ -584,6 +589,7 @@ export function createPacks(d: PacksDeps): Packs {
     src: GovernanceSource,
     signal?: AbortSignal,
     priority: 'P1' | 'P3' = 'P1',
+    budget?: 'throw',
   ): Promise<{
     version: string | null;
     digest: string | null;
@@ -641,6 +647,8 @@ export function createPacks(d: PacksDeps): Packs {
         blocks: r.blocks,
       };
     } catch (e) {
+      // R4 A1-10: a budget refusal is the caller's to pace (the automation's run), when it asks.
+      if (budget === 'throw' && e instanceof BudgetExhaustedError) throw e;
       return { version: null, digest: null, reason: e instanceof Error ? e.message : String(e), ...none };
     }
   };
@@ -650,7 +658,7 @@ export function createPacks(d: PacksDeps): Packs {
 
   const governance = async (
     packId: string,
-    o: { signal?: AbortSignal; priority?: 'P1' | 'P3' } = {},
+    o: { signal?: AbortSignal; priority?: 'P1' | 'P3'; budget?: 'throw' } = {},
   ): Promise<GovernanceStatus> => {
     let pack = store.get(packId);
     if (!pack) throw new PackError('PACK_NOT_FOUND', `No pack ${packId}.`);
@@ -658,7 +666,7 @@ export function createPacks(d: PacksDeps): Packs {
     const sources: SourceStatus[] = [];
     const blocksBySource = new Map<string, unknown>();
     for (const src of pack.governance) {
-      const read = await readSource(src, o.signal, o.priority ?? 'P1');
+      const read = await readSource(src, o.signal, o.priority ?? 'P1', o.budget);
       if (read.version !== null) blocksBySource.set(src.key, read.blocks);
       lastSections.set(src.key, { sections: read.sections, headings: read.headings });
       const approvedSource = approved?.sources.find((x) => x.key === src.key);

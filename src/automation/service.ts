@@ -607,7 +607,10 @@ export class AutomationService {
   /**
    * Whether the governance lets automation run: the pack approved and current (every source as approved, Repository
    * Automation included: drift fails closed), and every bridge-managed paragraph exactly as the bridge left it. Reads
-   * each governance source once.
+   * each governance source once. R4 A1-10: a run's check (`priority` P3: routine, ADR 0074 decision 4) is paced (ADR
+   * 0068 amendment 4): a budget refusal of a read is slept through under F5b.1's rules, or stops the run past the limit
+   * (RunBudgetStop, thrown on); the owner's own check stays interactive (P1). A source that cannot be read now is said
+   * so: it is not a pack to approve again.
    */
   async governanceState(projectId: string, priority: 'P1' | 'P3' = 'P1'): Promise<GovernanceView> {
     let src: GovSource;
@@ -616,7 +619,17 @@ export class AutomationService {
     } catch (e) {
       return { ok: false, code: errCode(e), message: errMessage(e), problems: [] };
     }
-    const g = await this.d.packs.governance(PACK_ID);
+    const inRun = priority === 'P3';
+    const g = inRun
+      ? await this.paced(projectId, () => this.d.packs.governance(PACK_ID, { priority, budget: 'throw' }))
+      : await this.d.packs.governance(PACK_ID, { priority });
+    if (g.state === 'unreadable')
+      return {
+        ok: false,
+        code: 'GOVERNANCE_UNREADABLE',
+        message: `No automation runs while a governance source cannot be read; the next run reads it again: ${g.message}`,
+        problems: [],
+      };
     if (g.state !== 'current')
       return {
         ok: false,
@@ -626,8 +639,11 @@ export class AutomationService {
       };
     let doc: { version: string; blocks: unknown[] };
     try {
-      doc = await this.readDoc(projectId, src, priority);
+      doc = inRun
+        ? await this.paced(projectId, () => this.readDoc(projectId, src, priority))
+        : await this.readDoc(projectId, src, priority);
     } catch (e) {
+      if (e instanceof RunBudgetStop) throw e; // a run's budget stop is the run's
       return { ok: false, code: errCode(e), message: errMessage(e), problems: [] };
     }
     const seen = inspect(doc.blocks, this.store.paragraphs(projectId), {
@@ -671,7 +687,12 @@ export class AutomationService {
     },
   ): Promise<string> {
     const src = this.source(projectId);
-    const doc = await this.readDoc(projectId, src, 'P1');
+    // R4 A1-10: the automation's own amendments (inside a run: a stop, the once-only wording, one owed) read at P3,
+    // paced; the owner's at P1. The write itself is one small job at P1 either way: the record must not lag the page.
+    const byRun = o.by === 'automation';
+    const doc = byRun
+      ? await this.paced(projectId, () => this.readDoc(projectId, src, 'P3'))
+      : await this.readDoc(projectId, src, 'P1');
     const text = paragraphText(e, o.changes);
     const recorded = this.store.paragraph(projectId, e.code);
     const plan = planParagraph(doc.blocks, {
@@ -777,6 +798,7 @@ export class AutomationService {
       { version: doc.version, blocks: doc.blocks },
       plan.planned,
       `the bridge-managed paragraph of ${e.code} (job ${jobId})`,
+      byRun,
     );
     this.carried.set(jobId, carried);
     if (this.carried.size > 100) this.carried.delete(this.carried.keys().next().value!);
@@ -793,8 +815,11 @@ export class AutomationService {
     before: { readonly version: string; readonly blocks: readonly unknown[] },
     planned: readonly unknown[],
     reason: string,
+    byRun = false,
   ): Promise<boolean> {
-    const now = await this.readDoc(projectId, src, 'P1');
+    const now = byRun
+      ? await this.paced(projectId, () => this.readDoc(projectId, src, 'P3'))
+      : await this.readDoc(projectId, src, 'P1');
     const cmp = compareStoredBlocks(planned, now.blocks);
     if (!cmp.ok) {
       this.d.log?.warn(
@@ -810,7 +835,12 @@ export class AutomationService {
       actor: 'system',
       reason,
     });
-    if (ok) await this.d.packs.governance(PACK_ID).catch(() => undefined);
+    if (ok)
+      await (
+        byRun
+          ? this.paced(projectId, () => this.d.packs.governance(PACK_ID, { priority: 'P3', budget: 'throw' }))
+          : this.d.packs.governance(PACK_ID)
+      ).catch(() => undefined);
     return ok;
   }
 
@@ -1507,6 +1537,9 @@ export class AutomationService {
       }
       return finish('succeeded', done.join('; ') || 'Nothing to do.', null);
     } catch (e) {
+      // R4 A1-10: the governance reads the budget held past the limit stop the run (nothing was done).
+      if (e instanceof RunBudgetStop)
+        return finish('stopped', `Stopped: ${e.message}; the rest waits for the next run.`, e.message);
       return finish('failed', `The run failed: ${errMessage(e)}`, errCode(e));
     }
   }
