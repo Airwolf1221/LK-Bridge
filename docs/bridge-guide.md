@@ -274,7 +274,8 @@ first) in the same write, never move or reclassify anything else, verify what th
 plan (pages, names, parents, places, facts) without writing. Under scope `propose` each call is one proposal; the ids of its
 new pages are fixed in the proposal.
 
-**New pages are Working by default.** Every page create takes `status`: `"working"` (the default) makes a `[BWRK]`
+**New pages are Working by default.** Every page create outside Narratives takes `status` (a narrative page has none:
+leave it out there): `"working"` (the default) makes a `[BWRK]`
 page under `[INDEX] Working` (leave `parent` out) or, with `parent`, under an `[INDEX]` page inside a Working set (a
 Working character's own index, below), with Status `Working` and the `Working` tag; `"authoritative"` makes a `[BSRC]`
 page in its normal place (give `parent`), with Status `Authoritative` and the `CANON` tag: canon, so at scope `write` it is made directly (on the owner's Review page, with Revert: only when the owner asked for it in this conversation), at scope `propose` it is a proposal. Write new material as Working unless the owner asks for canon.
@@ -505,6 +506,12 @@ Narratives pages are ordered Story Map first, then by number (Act 10 after Act 9
 [BWRK] prefix and no lifecycle** (the lifecycle tools refuse them: `NARRATIVE_NO_LIFECYCLE`); they are tagged
 `Narrative`, their kind, and `AU` in an AU's story. They are **never canon evidence**: the briefs and the consistency
 check never read them.
+
+**A continuity's Life or Chronology Map** is no story, act, chapter or plan, so no narrative tool makes it: make it with
+`create_resource` under that continuity (`parent`: Main CANON or the AU's index, inside Narratives), with **no prefix
+and no `status`**, from a narrative template (the Story Map's, "AI Narrative Story Map", is fine). It is tagged
+`Narrative` and `Chronology Map` and goes first in its continuity. Directly under Narratives go only the continuity
+indexes (`NARRATIVE_INDEX`), and a `status` there is refused (`NARRATIVE_NO_LIFECYCLE`).
 
 **Moving a page into or out of Narratives** (by `move_resource`, the low-level tools, or a create, copy or restore there
 by any tool but the narrative ones) is the owner's decision: at scope `write` it is made directly (on the owner's Review page, with Revert: only when the owner asked for it in this conversation), at scope `propose` it is a proposal (canonical when a page of it carries a lifecycle

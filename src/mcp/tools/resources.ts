@@ -12,6 +12,7 @@
  */
 import {
   inNarratives,
+  NARRATIVE_MAP_HINT,
   NARRATIVE_NO_LIFECYCLE,
   NARRATIVE_NO_LIFECYCLE_MESSAGE,
   narrativeScope,
@@ -845,7 +846,7 @@ function createResourceTool(deps: ToolDeps): McpToolProvider {
     title: 'Create a page from a template',
     access: 'write',
     description:
-      'Creates a page from a template (`template` is required: a name or id, see list_templates), in its alphabetical place. `status` "working" (default): a [BWRK] page under [INDEX] Working (leave `parent` out) or, to build a Working character one page at a time, under that character’s own [INDEX] (`parent` = the index create_character made); any other parent is refused (WORKING_PARENT). "authoritative": a [BSRC] page under `parent`: canon, direct at scope write, on the owner’s Review page with Revert (make it only when the owner asked for it in this conversation, and say what you changed); a proposal at scope propose. Optional `facts` and `links` (as in set_facts) are written in the same job. Characters are create_character, indexes create_index; a page with no template is rare (create_bare_resource, which the owner lists with “Show low-level and rarely used tools”). A page of the same name under the same parent is refused. On a pack project a source is named <Subject> - <Role> once the vocabulary is published: when `facts` give its Subject and Reference Type and the name differs, the result says `templatedName` (never a refusal). dryRun shows the plan. At scope propose it becomes a proposal: nothing is written, never resubmit it, follow it with bridge_proposal_status. Cost: about 10 reads and 6 writes with a few facts.',
+      'Creates a page from a template (`template` is required: a name or id, see list_templates), in its alphabetical place. `status` "working" (default): a [BWRK] page under [INDEX] Working (leave `parent` out) or, to build a Working character one page at a time, under that character’s own [INDEX] (`parent` = the index create_character made); any other parent is refused (WORKING_PARENT). "authoritative": a [BSRC] page under `parent`: canon, direct at scope write, on the owner’s Review page with Revert (make it only when the owner asked for it in this conversation, and say what you changed); a proposal at scope propose. Optional `facts` and `links` (as in set_facts) are written in the same job. Under Narratives a page has no prefix and no status (leave `status` out): a continuity’s Life or Chronology Map is made here, `parent` the continuity (Main CANON or the AU’s index), from a narrative template (the Story Map’s, “AI Narrative Story Map”, is fine); stories, acts, chapters and their plans are the narrative tools’ (arkona_story_create, arkona_chapter_plan, arkona_chapter_save). Characters are create_character, indexes create_index; a page with no template is rare (create_bare_resource, which the owner lists with “Show low-level and rarely used tools”). A page of the same name under the same parent is refused. On a pack project a source is named <Subject> - <Role> once the vocabulary is published: when `facts` give its Subject and Reference Type and the name differs, the result says `templatedName` (never a refusal). dryRun shows the plan. At scope propose it becomes a proposal: nothing is written, never resubmit it, follow it with bridge_proposal_status. Cost: about 10 reads and 6 writes with a few facts.',
     inputSchema: z.object({
       name: z
         .string()
@@ -1008,7 +1009,7 @@ async function narrativeCreate(
     return refusal(
       pd,
       'NARRATIVE_INDEX',
-      `Directly under ${parent.displayName} go only the continuity indexes (Main CANON and one per AU): the narrative audit’s “Propose a fix” proposes a missing one, and arkona_story_create makes a story in one.`,
+      `Directly under ${parent.displayName} go only the continuity indexes (Main CANON and one per AU): the narrative audit’s “Propose a fix” proposes a missing one, and arkona_story_create makes a story in one. ${NARRATIVE_MAP_HINT}`,
     );
   if (args.status !== undefined)
     return refusal(pd, NARRATIVE_NO_LIFECYCLE, `${NARRATIVE_NO_LIFECYCLE_MESSAGE} Leave status out.`);

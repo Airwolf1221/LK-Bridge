@@ -180,6 +180,13 @@ export function underNarratives(view: Pick<NView, 'node'>, narrativesId: string,
   return false;
 }
 
+/**
+ * R4 B4: how a continuity's Life or Chronology Map is made. The narrative tools make stories, acts, chapters and their
+ * plans; the map is an ordinary narrative page of the continuity (src/narrative/names.ts `chronologyMap`), made with
+ * create_resource: no prefix and no status (narrative pages have no lifecycle), from a narrative template.
+ */
+export const NARRATIVE_MAP_HINT =
+  'A continuity’s Life or Chronology Map is made with create_resource under that continuity (parent: Main CANON or the AU’s index, inside Narratives), with no prefix and no status, from a narrative template (the Story Map’s, “AI Narrative Story Map”, is fine).';
+
 export const NARRATIVE_NO_LIFECYCLE = 'NARRATIVE_NO_LIFECYCLE';
-export const NARRATIVE_NO_LIFECYCLE_MESSAGE =
-  'Narrative pages have no lifecycle (the F4c design, E2): a page under Narratives is never promoted, archived or moved to Working. Nothing was written or proposed. Narrative pages are organised with the narrative tools (arkona_story_create, arkona_chapter_save…); lore a story invents reaches canon only through arkona_promote_from_chapter, as a proposal.';
+export const NARRATIVE_NO_LIFECYCLE_MESSAGE = `Narrative pages have no lifecycle (the F4c design, E2): a page under Narratives is never promoted, archived or moved to Working. Nothing was written or proposed. Narrative pages are organised with the narrative tools (arkona_story_create, arkona_chapter_save…). ${NARRATIVE_MAP_HINT} Lore a story invents reaches canon only through arkona_promote_from_chapter.`;

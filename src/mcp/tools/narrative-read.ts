@@ -20,6 +20,7 @@ import { lifecycleFrom } from '../../lifecycle/settings.js';
 import { narrativeCalendar } from '../../narrative/calendar.js';
 import { nkey, subjectOf, type StoryLayout } from '../../narrative/layout.js';
 import { lifecyclePrefix } from '../../narrative/signals.js';
+import { NARRATIVE_MAP_HINT } from '../../narrative/scope.js';
 import { currentCharacters } from '../../packs/naming/namesakes.js';
 import { sectionMarkdown, sectionsWhere } from '../../packs/read-support.js';
 import { topicBrief } from '../../packs/topic-brief.js';
@@ -737,7 +738,9 @@ export function narrativeReadTools(
       title: 'The canon a chapter needs, as of its date (Arkona pack, read-only)',
       access: 'read',
       description:
-        'The Arkona pack (design F4c, E6), read-only and free: the SMALLEST SUFFICIENT CANON for drafting one chapter, as of its In-world Date (or its plan’s Planned Date): arkona_as_of and arkona_brief for its POV, Characters Present and Locations, the chronology rows around the date, open contradictions, the plan’s Canon Constraints and Question Gate, and the previous chapter’s closing state; every part labelled by its evidence class (the plan and earlier chapters are narrative, never canon). Call it first; then the Question Gate (ask, close it), the draft, arkona_chapter_save, arkona_chapter_check. Cost: none from the snapshots; live: true reads the chapter, its plan and the previous chapter now.',
+        'The Arkona pack (design F4c, E6), read-only and free: the SMALLEST SUFFICIENT CANON for drafting one chapter, as of its In-world Date (or its plan’s Planned Date): arkona_as_of and arkona_brief for its POV, Characters Present and Locations, the chronology rows around the date, open contradictions, the plan’s Canon Constraints and Question Gate, and the previous chapter’s closing state; every part labelled by its evidence class (the plan and earlier chapters are narrative, never canon). Call it first; then the Question Gate (ask, close it), the draft, arkona_chapter_save, arkona_chapter_check. ' +
+        NARRATIVE_MAP_HINT +
+        ' Cost: none from the snapshots; live: true reads the chapter, its plan and the previous chapter now.',
       inputSchema: z.object({
         ...chapterArgs,
         live: z.boolean().optional().describe('Read the pages now instead of the snapshots.'),
@@ -752,7 +755,9 @@ export function narrativeReadTools(
       title: 'Check a saved chapter against canon at its date (Arkona pack, read-only)',
       access: 'read',
       description:
-        'The Arkona pack (design F4c, E6), read-only: what a SAVED chapter says against canon at its In-world Date. People: a character not yet born, recorded deceased, or with nothing recording them alive at the date (the as-of states); Characters Present missing from the prose, and characters in the prose missing from Characters Present. Ages and birth or death dates written in the prose, by the pack’s phrasings and by name only, against the as-of values. Names in the prose that resolve to no page (new-lore candidates, capped; never a sentence’s first word) or only to Archived or Legacy pages; Locations that are gone or only Archived. An AU chapter is read with the AU’s facts first. Each item is labelled Contradicts canon, Not in canon (candidate) or Unestablished in canon. It NEVER edits anything: offer candidates with arkona_promote_from_chapter. Cost: 2 reads (the chapter, live; live: false reads the snapshots instead).',
+        'The Arkona pack (design F4c, E6), read-only: what a SAVED chapter says against canon at its In-world Date. People: a character not yet born, recorded deceased, or with nothing recording them alive at the date (the as-of states); Characters Present missing from the prose, and characters in the prose missing from Characters Present. Ages and birth or death dates written in the prose, by the pack’s phrasings and by name only, against the as-of values. Names in the prose that resolve to no page (new-lore candidates, capped; never a sentence’s first word) or only to Archived or Legacy pages; Locations that are gone or only Archived. An AU chapter is read with the AU’s facts first. Each item is labelled Contradicts canon, Not in canon (candidate) or Unestablished in canon. It NEVER edits anything: offer candidates with arkona_promote_from_chapter. ' +
+        NARRATIVE_MAP_HINT +
+        ' Cost: 2 reads (the chapter, live; live: false reads the snapshots instead).',
       inputSchema: z.object({
         ...chapterArgs,
         live: z.boolean().optional().describe('false: read the snapshots instead of the chapter now.'),

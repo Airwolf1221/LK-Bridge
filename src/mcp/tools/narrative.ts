@@ -31,6 +31,7 @@ import {
 import { datelineOf, formatName, holdsReservedWord, narrativeCompare } from '../../narrative/names.js';
 import { nkey, type StoryLayout } from '../../narrative/layout.js';
 import { narrativeTags } from '../../narrative/tags.js';
+import { NARRATIVE_MAP_HINT } from '../../narrative/scope.js';
 import type { McpToolContext, McpToolProvider, McpToolResult } from '../server.js';
 import { newPage, planCreateJob, prefetchedTemplates, type NewPage } from './create-support.js';
 import { defineTool } from './define.js';
@@ -152,7 +153,9 @@ function storyCreateTool(deps: ToolDeps, listed: () => boolean): McpToolProvider
     description:
       'The Arkona pack (design F4c, E5): makes a STORY under Narratives, in Main CANON or an AU’s continuity index: the story index ([INDEX] <title>: a story is a subject), its Story Map as its first child, and (with acts) one act index “Act <n> - <Title>” ([NAV]: an act only routes, once the approved pack carries the navigation and subject index rules; [INDEX] before) and one “Act <n> Map” under the Story Map per act, from the narrative templates, tagged Narrative + kind (+ AU), with no [BSRC] or [BWRK] prefix (narrative pages have no lifecycle). Without acts, chapters and plans later go straight under the story and its Story Map. ' +
       'A continuity index that does not exist yet is refused (the narrative audit proposes it); a story of that name in that continuity is refused. span: the Story Span (a date or range the calendar reads); principalCharacters: pages for the Principal Characters collection (a field the template lacks is refused as a template mismatch). ' +
-      'At scope write it is written directly (Review page, Revertible); at scope propose, a proposal. dryRun shows the plan. Next: arkona_chapter_plan for each chapter. Cost: 1 to 2 template reads, then about 3 writes per page.',
+      'At scope write it is written directly (Review page, Revertible); at scope propose, a proposal. dryRun shows the plan. Next: arkona_chapter_plan for each chapter. ' +
+      NARRATIVE_MAP_HINT +
+      ' Cost: 1 to 2 template reads, then about 3 writes per page.',
     inputSchema: z.object({
       continuity: z
         .string()
@@ -1714,7 +1717,9 @@ function chapterTools(deps: ToolDeps, listed: () => boolean): McpToolProvider[] 
       title: 'Create or update a Chapter Plan (Arkona pack)',
       access: 'write',
       description:
-        'The Arkona pack (design F4c, E5): makes “Chapter <n> Plan” under the right map (the act’s Act Map, or the Story Map of a story without acts), from the Chapter Plan template (its body is the Workflow’s chapter-plan format: write the planning text with write_page), or updates the plan of that number: Story, Act, Chapter Number, the Chapter link, Planned Date (read by the calendar), POV, Question Gate and Planning Status, and a new plan’s Continuity Type and Continuity (its story’s), each only where the template has the field. A new plan’s Question Gate starts Open: arkona_chapter_save refuses the chapter until it is Closed (the Workflow’s Drafting Gate); close it with questionGate "closed" once the plan’s questions are answered. act: needed when the story has acts and the number does not say which. At scope write it is written directly; at scope propose, a proposal. Cost: 1 to 2 reads and about 4 writes.',
+        'The Arkona pack (design F4c, E5): makes “Chapter <n> Plan” under the right map (the act’s Act Map, or the Story Map of a story without acts), from the Chapter Plan template (its body is the Workflow’s chapter-plan format: write the planning text with write_page), or updates the plan of that number: Story, Act, Chapter Number, the Chapter link, Planned Date (read by the calendar), POV, Question Gate and Planning Status, and a new plan’s Continuity Type and Continuity (its story’s), each only where the template has the field. A new plan’s Question Gate starts Open: arkona_chapter_save refuses the chapter until it is Closed (the Workflow’s Drafting Gate); close it with questionGate "closed" once the plan’s questions are answered. act: needed when the story has acts and the number does not say which. At scope write it is written directly; at scope propose, a proposal. ' +
+        NARRATIVE_MAP_HINT +
+        ' Cost: 1 to 2 reads and about 4 writes.',
       inputSchema: z.object({
         story: storyArg,
         continuity: continuityArg,
@@ -1747,7 +1752,9 @@ function chapterTools(deps: ToolDeps, listed: () => boolean): McpToolProvider[] 
       access: 'write',
       description:
         'The Arkona pack (design F4c, E5; the Fiction Writing Reference, 32B): SAVES a chapter. A new number makes “Chapter <n> - <Title>” in its act (or the story) from the Chapter template, with its fields, and links it with its Chapter Plan both ways; an existing chapter is revised IN PLACE (same page, same document): read it first and pass the version as baseVersion (else NUMBER_TAKEN). The tool writes the DATELINE itself as the first line, from inWorldDate (and place): “Isar 27th, 4A 645 · <Place>”; a dateline you put first is replaced. inWorldDate must be readable by the calendar (exact, or approximate: “c. 4A 640-645”). ' +
-        'The Drafting Gate: when the chapter’s plan has a Question Gate field and it is Open, the save is refused unless overrideGate: { reason } (the reason goes on the Review page entry). The prose is read back word for word (readBack). Refused: an act that does not hold the number’s position; a field the Chapter template lacks. At scope write it is written directly (Review page, Revertible); at scope propose, a proposal. Next: arkona_chapter_check. Cost: 2 to 4 reads, about 12 writes, 2 reads to verify.',
+        'The Drafting Gate: when the chapter’s plan has a Question Gate field and it is Open, the save is refused unless overrideGate: { reason } (the reason goes on the Review page entry). The prose is read back word for word (readBack). Refused: an act that does not hold the number’s position; a field the Chapter template lacks. At scope write it is written directly (Review page, Revertible); at scope propose, a proposal. Next: arkona_chapter_check. ' +
+        NARRATIVE_MAP_HINT +
+        ' Cost: 2 to 4 reads, about 12 writes, 2 reads to verify.',
       inputSchema: z.object({
         story: storyArg,
         continuity: continuityArg,
@@ -1804,7 +1811,9 @@ function chapterTools(deps: ToolDeps, listed: () => boolean): McpToolProvider[] 
       title: 'Insert a chapter and renumber the rest (Arkona pack)',
       access: 'write',
       description:
-        'The Arkona pack (design F4c, E5): makes room for a chapter at position `at`: every chapter and Chapter Plan numbered `at` or more moves up by one (names and Chapter Number fields; mentions point at pages, so they follow; prose is never changed), and the new chapter’s Chapter Plan is made at `at` (Question Gate Open; write the chapter with arkona_chapter_save). One job of items at scope write (on the owner’s Review page, with Revert); at scope propose a proposal the owner can approve item by item. Cost: 1 read per page renumbered, about 2 writes each.',
+        'The Arkona pack (design F4c, E5): makes room for a chapter at position `at`: every chapter and Chapter Plan numbered `at` or more moves up by one (names and Chapter Number fields; mentions point at pages, so they follow; prose is never changed), and the new chapter’s Chapter Plan is made at `at` (Question Gate Open; write the chapter with arkona_chapter_save). One job of items at scope write (on the owner’s Review page, with Revert); at scope propose a proposal the owner can approve item by item. ' +
+        NARRATIVE_MAP_HINT +
+        ' Cost: 1 read per page renumbered, about 2 writes each.',
       inputSchema: z.object({
         story: storyArg,
         continuity: continuityArg,
@@ -1825,7 +1834,9 @@ function chapterTools(deps: ToolDeps, listed: () => boolean): McpToolProvider[] 
       title: 'Move a chapter to another position or act (Arkona pack)',
       access: 'write',
       description:
-        'The Arkona pack (design F4c, E5): moves chapter `from` (and its Chapter Plan) to position `to`, renumbering every chapter and plan in between (names and Chapter Number fields; mentions follow; prose never changes), and into another act when its new position (or `act`) says so (its plan to that act’s Act Map). One job of items at scope write (on the owner’s Review page, with Revert); a proposal at scope propose. Cost: 1 read per page renumbered, about 2 writes each.',
+        'The Arkona pack (design F4c, E5): moves chapter `from` (and its Chapter Plan) to position `to`, renumbering every chapter and plan in between (names and Chapter Number fields; mentions follow; prose never changes), and into another act when its new position (or `act`) says so (its plan to that act’s Act Map). One job of items at scope write (on the owner’s Review page, with Revert); a proposal at scope propose. ' +
+        NARRATIVE_MAP_HINT +
+        ' Cost: 1 read per page renumbered, about 2 writes each.',
       inputSchema: z.object({
         story: storyArg,
         continuity: continuityArg,
