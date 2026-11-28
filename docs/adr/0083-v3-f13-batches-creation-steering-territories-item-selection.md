@@ -137,6 +137,26 @@ Continent`; Scope and Temporal Scope required), homed in the new index by the ba
 8. **Guidance.** Each tool's description: dry run first, then `only` or `exclude` with the `planVersion`; one guide line
    in "How to decide" (bring a choice that matters to the owner first).
 
+## C5: the narrative check no longer holds the event loop
+
+1. **The case.** The owner's live narrative-f4c run of 28 November 2026: step N5 (a snapshot of a throwaway story of
+   about 109 KiB, `arkona_chapter_check`, then the audit's narrative findings) blocked the event loop twice for about 4 s
+   (lagMs 3,978 and 3,993; heap 210 to 260 MB). R4 B12 had already sliced the audit.
+2. **Found** with a profile on the mock (`test/narrative/scale.test.ts`: a 13-page story, two chapters of 106 KiB
+   together naming a dozen characters, 800 characters in the tree as Arkona has 778): the chapter check's own passes over
+   every character, in one stretch: each character's names matched against the whole chapter, the map of every
+   character's owner (one registry walk each, through the tree's queries), and the character scan
+   (`currentCharacters`); and, inside the as-of reading it calls, every listed character answered at once. The snapshot
+   and the audit stayed within B12's bound.
+3. **Sliced as B12 slices** (a turn about every 20 ms, `Slicer`; no change to results): `currentCharacters` is now steps
+   (`currentCharacterSteps`, one a page; `currentCharactersSliced` for async callers: the chapter check and the
+   consistency world); the chapter check takes a turn in its per-character and per-sentence loops, builds its owners'
+   map in slices and resolves each page's owner once (a memo: the same answers); `asOf` answers one character a slice.
+4. **Figures** (the development machine, the same story): the chapter check's longest stretch 1.35 s before (1.23 to
+   1.52 s over the runs), 0.21 to 0.27 s after; the snapshot 0.18 to 0.28 s and the audit 0.19 to 0.31 s, before and
+   after. The test, in the serial timing project beside B12's, bounds every stretch at 500 ms and a request made meanwhile
+   within the watchdog's threshold. The live watchdog's log is the owner's to check after deploy.
+
 ## Guidance
 
 "How to decide" gains two lines (on Arkona: owners from `arkona_create_owner`, one or many; characters from
@@ -153,7 +173,8 @@ refused then the suggested batch; index items allowed; `plainCreate` on Review; 
 `territory` (a continent in one job, alphabetical, its entry and roles, Revert removing them; Valdrath repaired; a
 Realmship's plan; a nation with a compact Reference; a Divine Realm; the refusals; propose), `selection` (pure: stable ids,
 `planVersion`, `PLAN_CHANGED`, `only` and `exclude`, dependants), `selection-rename` (`exclude` of two restatements and a
-chronology row, Review, the report and its follow-up), `selection-split` (`only` one destination; retire refused). The
+chronology row, Review, the report and its follow-up), `selection-split` (`only` one destination; retire refused);
+`test/narrative/scale.test.ts` (C5, the timing project). The
 sandbox check `f13-batch` (opt-in, the owner's).
 
 ## Deferred

@@ -25,6 +25,10 @@ was touched.
   on the job's title and Review card ("Left out by the agent"), and in a rename's report with its follow-up call.
   `arkona_rename`, `arkona_split_owner`, `arkona_create_owner`, `arkona_create_character`, `arkona_retag_apply` (which
   gains a dry run).
+- **C5** The narrative check no longer holds the event loop (the owner's narrative-f4c run: two blocks of about 4 s):
+  `arkona_chapter_check`'s passes over every character, the character scan and the as-of reading give the loop a turn
+  every slice, as R4 B12's audit does. On the mock (a 106 KiB story, 800 characters) its longest stretch went from 1.35 s
+  to 0.21 to 0.27 s; a timing test bounds it at 500 ms.
 - The guide: two lines in "How to decide", and the creation, owners, territories, renames and splits sections.
 
 ## Unreleased: R4, the independent review that closes v5
