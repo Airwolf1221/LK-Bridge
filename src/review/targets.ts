@@ -1065,6 +1065,9 @@ const pickResource = (b: Obj): Obj => {
   return out;
 };
 
+/** R4 A1-25: the rows the generic undo puts back (a sidebar row, a key-value block's row, an infobox row). */
+const ROW_ENTITIES = new Set<EntityUndo['entity']>(['propertyRow', 'blockRow', 'blockPropertyRow']);
+
 /** v3 F12: the generic undo of one write, from its step and its journal entry; null when there is nothing to work from. */
 function entityUndoOf(
   s: StepRecord,
@@ -1140,6 +1143,21 @@ function entityUndoOf(
     for (const k of keys) {
       left[k] = res && res[k] !== undefined ? res[k] : body[k];
       before[k] = preObj ? (preObj[k] ?? null) : undefined;
+    }
+    // R4 A1-25: a row written as plain `text` goes back as its runs (`content`: its mentions, links and marks), never as
+    // the pre-image's plain text, which would drop them; and it is judged by its runs as LegendKeeper answered them.
+    if (
+      ROW_ENTITIES.has(ent.entity) &&
+      'text' in body &&
+      !('content' in body) &&
+      Array.isArray(preObj?.content)
+    ) {
+      delete before.text;
+      before.content = preObj.content;
+      if (Array.isArray(res?.content)) {
+        delete left.text;
+        left.content = res.content;
+      }
     }
     return {
       entity: ent.entity,
