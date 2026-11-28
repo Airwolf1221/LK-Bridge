@@ -690,6 +690,12 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
           .optional()
           .describe('divineRealm: its Divine Realm category (Upper Realms, Lunar Realms, …).'),
         shortName: z.string().min(1).max(100).optional().describe('nation: its short name (Cantha).'),
+        parent: z
+          .string()
+          .min(1)
+          .max(500)
+          .optional()
+          .describe('continent, realmship: the continents (or Realmships) index, only when there are several (its id).'),
         subindexes: z
           .array(z.string().min(1).max(100))
           .max(10)
@@ -731,6 +737,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
               name: args.name,
               ...(args.territory !== undefined ? { territory: args.territory } : {}),
               ...(args.category !== undefined ? { category: args.category } : {}),
+              ...(args.parent !== undefined ? { parent: args.parent } : {}),
               ...(args.shortName !== undefined ? { shortName: args.shortName } : {}),
               ...(args.subindexes !== undefined ? { subindexes: args.subindexes } : {}),
               ...(args.scope !== undefined ? { scope: args.scope } : {}),

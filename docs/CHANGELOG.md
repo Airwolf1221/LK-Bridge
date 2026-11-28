@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased: v3 F13, the pack's tools for creation, and agents choosing a plan's items
+
+[ADR 0083](adr/0083-v3-f13-batches-creation-steering-territories-item-selection.md). New setting `PACK_CREATE_OWNER_BATCH_MAX`
+(default 25, group MCP tools, applies now). No migration, no pack seed. Built and tested against the mock; nothing live
+was touched.
+
+- **C1** `arkona_create_owner`'s batch form, `owners: [ … ]`: the single form's fields per entry with `key`, `homeKey`,
+  `dependencyKeys` and `relatedKeys`; validation first (every entry's refusals together, naming it; nothing written);
+  dependency order (`HOME_KEY_CYCLE`); a nation index or subindex two entries need made once; one routing write per
+  index; ONE job at `write` (resumable, Revert covers it), ONE proposal at `propose` (an item per owner). The result
+  lists each owner's home, placement level and name. 25 owners: about 333 reads and 325 writes.
+- **C2, C2b** On a pack project the generic and low-level creates are steered: `USE_ARKONA_CREATE_OWNER` (with a
+  ready-made `owners` entry; one batch for several), `USE_ARKONA_CREATE_CHARACTER`, `USE_ARKONA_CREATE_TERRITORY` and,
+  from `lk_api_write` and `lk_api_batch`, `USE_CREATE_INDEX`; narrative pages, `create_many_resources`' index items and
+  `plainCreate: { reason }` (shown on Review) are allowed; an allowed low-level create is placed in its parent's order.
+- **C4** `arkona_create_territory`: a continent, a surviving Realmship, a nation or a Divine Realm in one job, every page in
+  order (its index, its Reference by the owner rules, its required categories with Conflicts inside Historical Events,
+  its registry entry with every role bound; a nation's compact Reference moved in; a nation's subindexes by role);
+  `repair: true` makes only what is missing and re-places; refused: a duplicate name, a lost Realmship, a nation outside
+  a territory's Polities. Revert now also takes out the registry entries and role bindings a reverted job recorded.
+- **C3** Agents choose what a multi-item plan executes: dry runs give `selection` (stable item ids, `planVersion`); the
+  real call takes `only` or `exclude` (`PLAN_CHANGED`, `ITEM_UNKNOWN`, `ITEM_NEEDS`; dependants listed); left-out items
+  on the job's title and Review card ("Left out by the agent"), and in a rename's report with its follow-up call.
+  `arkona_rename`, `arkona_split_owner`, `arkona_create_owner`, `arkona_create_character`, `arkona_retag_apply` (which
+  gains a dry run).
+- The guide: two lines in "How to decide", and the creation, owners, territories, renames and splits sections.
+
 ## Unreleased: R4, the independent review that closes v5
 
 [The R4 report](reviews/r4.md) (Part A): eight independent reviewers, 24 must fixes, 39 should fixes and 18 notes over

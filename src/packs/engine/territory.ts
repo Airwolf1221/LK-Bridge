@@ -47,6 +47,8 @@ export interface TerritoryInput {
   readonly territory?: string | undefined;
   /** divineRealm: the Divine Realm category it goes in (name or id). */
   readonly category?: string | undefined;
+  /** continent, realmship: the continents (or Realmships) parent, when the project has more than one (name or id). */
+  readonly parent?: string | undefined;
   /** nation: its short name (`Cantha`), on its entry; subindexes are named with it. */
   readonly shortName?: string | undefined;
   /** nation: the subindexes to make, by nation role (`Institutions`). */
@@ -161,7 +163,8 @@ export async function planTerritory(
   let territoryNode: TreeNode | null = null;
   if (input.kind === 'continent' || input.kind === 'realmship') {
     const want = input.kind === 'continent' ? s.continentParents : s.realmshipParents;
-    const hits = byName(want).filter((n) => !lost.includes(k(n.displayName)));
+    const all = byName(want).filter((n) => !lost.includes(k(n.displayName)));
+    const hits = input.parent ? all.filter((n) => n.id === input.parent!.trim() || k(n.rawName) === k(input.parent!)) : all;
     if (input.kind === 'realmship') {
       const lostHere = byName(tax.lostRealmshipParents ?? []).flatMap((p) =>
         children(p.id).filter((c) => c.kind === 'index' && k(c.displayName) === k(name)),
@@ -179,7 +182,7 @@ export async function planTerritory(
         hits.length === 0 ? 'PARENT_NOT_FOUND' : 'PARENT_AMBIGUOUS',
         hits.length === 0
           ? `No ${want.join(' or ')} index in the repository: a ${input.kind} goes directly in it.`
-          : `${hits.length} indexes are named ${want.join(' or ')}; the owner keeps one.`,
+          : `${hits.length} indexes are named ${want.join(' or ')}: give the one meant as parent (its id).`,
       );
   } else if (input.kind === 'nation') {
     if (!input.territory || input.territory.trim() === '')
