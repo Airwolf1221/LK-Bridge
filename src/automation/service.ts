@@ -179,6 +179,37 @@ const sleepFor = (ms: number, signal: AbortSignal): Promise<void> =>
     const t = setTimeout(done, ms);
     signal.addEventListener('abort', done, { once: true });
   });
+/** A pause of a run, for its summary: the code running then (null: none, the run's start), why, and how long. */
+interface PauseNote {
+  readonly code: string | null;
+  readonly what: string;
+  readonly ms: number;
+}
+/** "40 s", "3 min 40 s", "1 h 5 min": a total, to the second. */
+export const fmtSpan = (ms: number): string => {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s} s`;
+  if (s < 3600) return s % 60 === 0 ? `${s / 60} min` : `${Math.floor(s / 60)} min ${s % 60} s`;
+  const m = Math.round((s % 3600) / 60);
+  return m === 0 ? `${Math.floor(s / 3600)} h` : `${Math.floor(s / 3600)} h ${m} min`;
+};
+/**
+ * R4 B24: a code's pauses for its line of the run's summary, one note per cause: "paused 42 s for the minute tier", or
+ * "paused 104 times for the minute tier, 3 min 40 s in all; longest 4 s". Each pause is in the run's log.
+ */
+export function pauseNotes(pauses: readonly { readonly what: string; readonly ms: number }[]): string[] {
+  const by = new Map<string, number[]>();
+  for (const p of pauses) {
+    const list = by.get(p.what);
+    if (list) list.push(p.ms);
+    else by.set(p.what, [p.ms]);
+  }
+  return [...by].map(([what, list]) =>
+    list.length === 1
+      ? `paused ${fmtWait(list[0]!)} for ${what}`
+      : `paused ${list.length} times for ${what}, ${fmtSpan(list.reduce((a, b) => a + b, 0))} in all; longest ${fmtWait(Math.max(...list))}`,
+  );
+}
 /** "42 s", "5 min", "2 h". */
 export const fmtWait = (ms: number): string => {
   const s = Math.ceil(ms / 1000);
@@ -367,10 +398,13 @@ export class AutomationService {
   readonly store: AutomationStore;
   private stopping = false;
   private abort = new AbortController();
-  /** Per project, the run in progress: when it started, what it paused for, and what it is pausing for now. */
+  /**
+   * Per project, the run in progress: when it started, what it paused for (R4 B24: with the code running then, `code`),
+   * and what it is pausing for now.
+   */
   private readonly runInfo = new Map<
     string,
-    { startedAt: number; runId: string; pauses: string[]; pausing: Pausing | null }
+    { startedAt: number; runId: string; pauses: PauseNote[]; pausing: Pausing | null; code: string | null }
   >();
   /**
    * Per project, the run in progress and what it covers: its codes and its pages (null: every one). R4 A1-09: a request
@@ -1278,11 +1312,17 @@ export class AutomationService {
     return !!info && this.d.now() - info.startedAt >= this.settings().runMaxMinutes * 60_000;
   }
 
-  /** Notes a pause in the run's log and its summary: "paused 42 s for the minute tier". */
+  /**
+   * Notes a pause: each one in the run's log ("paused 42 s for the minute tier"); for the summary, kept with the code
+   * running when it happened (R4 B24: summed on that code's own line, `pauseNotes`).
+   */
   private notePause(projectId: string, runId: string, what: string, ms: number): void {
-    const note = `paused ${fmtWait(ms)} for ${what}`;
-    this.runInfo.get(projectId)?.pauses.push(note);
-    this.d.log?.info({ project: projectId, run: runId, pausedMs: ms }, `automation: ${note}`);
+    const info = this.runInfo.get(projectId);
+    info?.pauses.push({ code: info.code, what, ms });
+    this.d.log?.info(
+      { project: projectId, run: runId, code: info?.code ?? null, pausedMs: ms },
+      `automation: paused ${fmtWait(ms)} for ${what}`,
+    );
   }
 
   /**
@@ -1502,16 +1542,19 @@ export class AutomationService {
     const info = {
       startedAt: this.d.now(),
       runId,
-      pauses: [] as string[],
+      pauses: [] as PauseNote[],
       pausing: null as Pausing | null,
+      code: null as string | null,
     };
     this.runInfo.set(projectId, info);
     const finish = (state: RunRow['state'], summary: string, stop: string | null): RunRow => {
       this.runInfo.delete(projectId);
+      // R4 B24: the codes' pauses are on their own lines; those outside every code (the run's start) follow.
+      const rest = pauseNotes(info.pauses.filter((x) => x.code === null));
       this.store.finishRun(
         runId,
         state,
-        info.pauses.length > 0 ? `${summary} (${info.pauses.join('; ')}.)` : summary,
+        rest.length > 0 ? `${summary} (${rest.join('; ')}.)` : summary,
         stop,
       );
       return this.store.run(runId)!;
@@ -1548,11 +1591,15 @@ export class AutomationService {
             `${done.join('; ') || 'nothing done'}. Stopped: the run’s time limit was reached; the rest waits for the next run.`,
             'the run’s time limit was reached',
           );
+        info.code = e.code;
         const out = await this.runCode(projectId, runId, e, mode, Math.min(caps.perCode, left), ctx);
+        info.code = null;
         left -= out.attempted;
         const capped = out.kind === 'done' && out.capped === true;
+        // R4 B24: the code's own pauses, summed, on its own line.
+        const paused = pauseNotes(info.pauses.filter((x) => x.code === e.code));
         done.push(
-          `${e.code}: ${out.attempted} page${out.attempted === 1 ? '' : 's'}${capped ? ` (its cap reached; the rest next run)` : ''}`,
+          `${e.code}: ${out.attempted} page${out.attempted === 1 ? '' : 's'}${capped ? ` (its cap reached; the rest next run)` : ''}${paused.length > 0 ? ` (${paused.join('; ')})` : ''}`,
         );
         if (out.kind === 'stopRun')
           return finish(

@@ -3,13 +3,14 @@ import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction, useCon
 import { fmtAgo } from '../format';
 import { useNow } from '../hooks';
 import { useProject, useProjectApi, useProjectReloadOn, useScopedApi } from '../project';
-import { Link } from '../router';
+import { Link, useRoute } from '../router';
 import type {
   AutomationCode,
   AutomationGovernance,
   AutomationItem,
   AutomationMode,
   AutomationPayload,
+  AutomationRun,
 } from '../types';
 
 /**
@@ -44,6 +45,7 @@ export function AutomationPage() {
   const confirm = useConfirm();
   const now = useNow(30_000);
   const [governance, setGovernance] = useState<AutomationGovernance | null>(null);
+  const shown = useRoute().query.get('run');
 
   if (data.error) return <ErrorNote error={data.error} onRetry={data.reload} />;
   if (!data.data) return <Loading />;
@@ -202,11 +204,12 @@ export function AutomationPage() {
                 >
                   {r.state}
                 </Badge>{' '}
-                {fmtAgo(r.startedAt, now)} ({r.trigger}): {r.summary ?? 'running'}
+                {fmtAgo(r.startedAt, now)} ({r.trigger}): <RunSummary run={r} />
               </li>
             ))}
           </ul>
         )}
+        {shown && <RunView id={shown} now={now} />}
       </section>
 
       <details className="card mt">
@@ -349,5 +352,50 @@ function CodeRow({ code: c, now, onChanged }: { code: AutomationCode; now: numbe
         )}
       </td>
     </tr>
+  );
+}
+
+/** R4 B24: how much of a run's summary its line shows; the rest is on the run's own view. */
+const RUN_LINE_MAX = 300;
+
+/** A run's line: its summary, capped, with a link to the full run (`?run=`) when it is longer. */
+function RunSummary({ run }: { run: AutomationRun }) {
+  const s = run.summary ?? 'running';
+  if (s.length <= RUN_LINE_MAX) return <>{s}</>;
+  return (
+    <>
+      {s.slice(0, RUN_LINE_MAX).trimEnd()}…{' '}
+      <Link to={`/automation?run=${encodeURIComponent(run.id)}`}>full run</Link>
+    </>
+  );
+}
+
+/** R4 B24: one run in full (`GET /automation/runs/:id`): its whole summary and what it did with each finding. */
+function RunView({ id, now }: { id: string; now: number }) {
+  const r = useScopedApi<{ run: AutomationRun; items: AutomationItem[] }>(
+    `/automation/runs/${encodeURIComponent(id)}`,
+  );
+  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (!r.data) return <Loading />;
+  const { run, items } = r.data;
+  return (
+    <div className="mt" role="region" aria-label="The full run">
+      <h3>
+        The run {fmtAgo(run.startedAt, now)} ({run.trigger}): {run.state}
+      </h3>
+      <p>{run.summary ?? 'running'}</p>
+      {items.length > 0 && (
+        <ul className="plain small-text" aria-label="What the run did">
+          {items.map((i) => (
+            <li key={i.id}>
+              <Badge tone={OUTCOME_TONE[i.outcome]}>{i.outcome}</Badge> <span className="mono">{i.code}</span>{' '}
+              {i.pageName ?? i.pageId ?? ''}
+              {i.reason ? `: ${i.reason}` : ''}
+            </li>
+          ))}
+        </ul>
+      )}
+      <Link to="/automation">Close the run</Link>
+    </div>
   );
 }

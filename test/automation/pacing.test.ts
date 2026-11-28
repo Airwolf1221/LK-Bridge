@@ -73,7 +73,10 @@ describe('a short budget wait is slept through', () => {
     const run = await a().run(PROJECT, 'manual');
     expect(run.state, run.summary ?? '').toBe('succeeded');
     expect(slept).toEqual([20_000, 20_000]);
-    expect(run.summary).toMatch(/paused 20 s for the minute tier; paused 20 s for the minute tier/);
+    // R4 B24: the code's pauses summed on its own line (each pause is in the run's log).
+    expect(run.summary).toMatch(
+      /out_of_order: \d+ pages? (\([^)]*\) )?\(paused 2 times for the minute tier, 40 s in all; longest 20 s\)/,
+    );
     expect(items(run.id).some((i) => i.outcome === 'applied')).toBe(true);
     expect(items(run.id).every((i) => i.outcome !== 'stopped')).toBe(true);
   });
