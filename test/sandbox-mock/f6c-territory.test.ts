@@ -9,7 +9,7 @@ import { formatTerritoryReport, runTerritoryCheck } from '../sandbox/f6c-territo
 import { retagWorld, type RetagWorld } from '../packs/retag-world.js';
 import { makeFaithful } from './faithful.js';
 import { expectEveryItemPasses, sandboxOnMock, type OnMock } from './harness.js';
-import { LIVE_SWITCHES, LIVE_TREE, makeLiveLike, roleRows } from './live-like.js';
+import { LIVE, LIVE_SWITCHES, LIVE_TREE, makeLiveLike, roleRows } from './live-like.js';
 import { ProjectStore } from '../../src/projects/index.js';
 import { PROJECT } from '../tools/helpers.js';
 
@@ -120,5 +120,45 @@ describe('f6c-territory on the mock, Territory and Nation seeded with roles', ()
     const bridge = roleRows(w.stack.db);
     expect(bridge.length).toBe(Object.keys(LIVE_TREE.categories).length + 2);
     expect(roleRows(on.sb.db), report).toEqual(expect.arrayContaining(bridge));
+  });
+});
+
+/**
+ * R4 A4-07: the same run on a LIVE-LIKE copy: the owner's whole state, not the seed's (test/sandbox-mock/live-like.ts,
+ * `LIVE`: the supplementary list changed, the vocabulary and the index tag rule published, Territory and Nation seeded,
+ * the switches set, the governance read from `arkona`).
+ */
+describe('f6c-territory on the mock, a live-like copy', () => {
+  let w: RetagWorld;
+  let on: OnMock;
+  beforeAll(async () => {
+    w = makeFaithful(await retagWorld());
+    await makeLiveLike(w, LIVE);
+    on = await sandboxOnMock(w.stack);
+  });
+  afterAll(async () => {
+    await on?.close();
+    await w?.close();
+  });
+
+  it('every item passes (T0 to T5) on the owner’s state; governance untouched; the bindings kept; the index gone', async () => {
+    const governance = w.stack.runtime.packs.get('arkona')!.governance;
+    const before = governance.map((g) => JSON.stringify(w.repo.blocks.get(g.documentId)?.blocks ?? null));
+    const items = await runTerritoryCheck(on.sb, on.raw, 'test', { bridgeDbPath: on.bridgeDbPath });
+    const report = formatTerritoryReport(items);
+    expectEveryItemPasses(items, report);
+    expect(
+      items.map((i) => `${i.id} ${i.verdict}`),
+      report,
+    ).toEqual(['T0 pass', 'T1 pass', 'T2 pass', 'T3 pass', 'T4 pass', 'T5 pass']);
+    expect(items.find((i) => i.id === 'T5')?.detail, report).toMatch(/Military & Technology/);
+    expect(governance.map((g) => JSON.stringify(w.repo.blocks.get(g.documentId)?.blocks ?? null))).toEqual(
+      before,
+    );
+    expect(roleRows(on.sb.db), report).toEqual(expect.arrayContaining(roleRows(w.stack.db)));
+    expect(
+      [...w.repo.res.values()].filter((r) => r.deletedAt === null && /lk-bridge f6c/.test(r.name)),
+      report,
+    ).toEqual([]);
   });
 });

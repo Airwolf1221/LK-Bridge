@@ -14,6 +14,7 @@ import { SidebarModel } from '../resources/world.js';
 import { ART_KEYS } from '../f7d/world.js';
 import { makeFaithful } from './faithful.js';
 import { expectEveryItemPasses, type OnMock } from './harness.js';
+import { LIVE, makeLiveLike } from './live-like.js';
 import { sandboxOnMockWithHosts } from './hosts.js';
 
 vi.setConfig({ testTimeout: 300_000, hookTimeout: 300_000 });
@@ -61,6 +62,52 @@ describe('f7d-art-set on the mock', () => {
     expect(items.find((i) => i.id === 'D4')?.detail, report).toMatch(
       /^F7D SET index=\[INDEX\] Probe \w+ core=\[BWRK\] Probe \w+ - Character Core referenceType=Character Core folders=Wardrobe, Wardrobe \/ Probe Gala \(2\) looseInWardrobe=2 designPieces=1 art=\[BWRK\] Probe \w+ - Character Art headings=.*Reference Images.*Probe Gala.*Probe Hunt.*Probe Ride.* images=5 copies=.* dependsOnCore=true$/,
     );
+    expect(
+      [...w.repo.res.values()].filter((r) => r.deletedAt === null && /^\[(BWRK|INDEX)\] Probe /.test(r.name)),
+      report,
+    ).toEqual([]);
+  });
+});
+
+/**
+ * R4 A4-07: the same run on a LIVE-LIKE copy: the owner's whole state, not the seed's (test/sandbox-mock/live-like.ts,
+ * `LIVE`: the supplementary list changed, the vocabulary and the index tag rule published, Territory and Nation seeded,
+ * the switches set, the governance read from `arkona`).
+ */
+describe('f7d-art-set on the mock, a live-like copy', () => {
+  let w: OwnersWorld;
+  let on: OnMock;
+  beforeAll(async () => {
+    w = makeFaithful(await ownersWorld({ toolModes: 'seed' }));
+    w.sidebars.page(TPL.art, [
+      SidebarModel.kv(
+        'kvtart0',
+        'PROPERTIES',
+        ART_KEYS.map((k) => [k, ''] as [string, string]),
+      ),
+      SidebarModel.links('dptart0', 'Dependencies', []),
+      SidebarModel.links('rltart0', 'Related Sources', []),
+      { id: 'tgtart0', kind: 'unsupported' as const, title: 'TAGS' },
+    ]);
+    await makeLiveLike(w, LIVE);
+    on = await sandboxOnMockWithHosts(w.stack, { uploadGuard: w.guard, assetHosts: ['assets.test'] });
+  });
+  afterAll(async () => {
+    await on?.close();
+    await w?.close();
+  });
+
+  it('every item passes (D0 to D4 with D3b) on the owner’s state, and the throwaway character is gone', async () => {
+    const items = await runArtSetCheck(on.sb, on.raw, 'test', {
+      bridgeDbPath: on.bridgeDbPath,
+      wait: { waitMs: 2_000, maxWaits: 30 },
+    });
+    const report = formatArtSetReport(items);
+    expectEveryItemPasses(items, report);
+    expect(
+      items.map((i) => `${i.id} ${i.verdict}`),
+      report,
+    ).toEqual(['D0 pass', 'D1 pass', 'D2 pass', 'D3 pass', 'D3b pass', 'D4 pass', 'cleanup pass']);
     expect(
       [...w.repo.res.values()].filter((r) => r.deletedAt === null && /^\[(BWRK|INDEX)\] Probe /.test(r.name)),
       report,

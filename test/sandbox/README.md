@@ -643,6 +643,18 @@ these runs turn on and nothing else does): each behaviour there names the owner'
 from, and one no real run has established yet is modelled as the bridge assumes it and says so. A failing item's detail
 carries the whole answer (`whole.ts`), never a slice of it.
 
+**On a live-like copy too (R4 A4).** On the server the state a check copies (`copyBridgeState`) is the owner's, not the
+seed's: the pack approved with its governance sections published. Every check that copies it (tagging-f5a,
+automation-f5b, identity-f5c, f6a-reftypes, f6b-nav, f6c-territory, f6d-names, f7-1-core, f7b-art, f7d-art-set,
+f10-chronology, f12-direct, narrative-f4c and consistency-f4b) also runs, beside its fresh-world run, on a LIVE-LIKE
+copy (`test/sandbox-mock/live-like.ts`, `LIVE`): the Approved Supplementary Tags changed from the seed's, the Reference
+Type Vocabulary published, the index tag rule published in the owner's words and in the older form (a story line),
+Territory and Nation seeded with roles (one bound by the owner's own mapping), the per-project switches set (some off),
+and the governance read from `arkona`, each approved as the owner would. So a check never assumes the seed: it reads
+the copied, approved state (the throwaway governance page writes the copied rules in their own form, f6b takes its tag
+words from the approved rule, f6c and f6d switch their codes on in the temporary database, and the copy keeps the
+registry's role bindings).
+
 ## Steps, timeouts and the clean-up (R4.1)
 
 The owner's run of 21 November 2026: consistency-f4b hung for its whole 30-minute timeout with no output, and left its

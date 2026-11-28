@@ -4,8 +4,8 @@
  * check copies from the bridge's database (`copyBridgeState`) is the owner's, as normal use leaves it, not the seed's:
  * the fresh worlds of the ordinary dry runs hid every A4 finding. This makes a mock world (any world built on the owners
  * world, its governance documents in `test`) look like the owner's, in the WORLD's database, which is what a check
- * copies. Each part is asked for by name (a dry run proving one finding takes only its own); each step is one the owner
- * takes, in the world:
+ * copies. Each part is asked for by name (a dry run proving one finding takes only its own; `LIVE` takes them all, and
+ * every check that copies the bridge's state runs on it, R4 A4-07); each step is one the owner takes, in the world:
  *
  * - **the Approved Supplementary Tags changed** from the seed's (Cosmology taken off, Prehistory added): the Tagging
  *   Standard's sentence edited, and the version the governance check then offers approved (skipped where the world's
@@ -108,6 +108,20 @@ export interface LiveLikeOptions {
   /** Point the governance sources at project `arkona`, as on the server (default true). */
   readonly arkona?: boolean;
 }
+
+/**
+ * R4 A4-07: the whole live-like state, every part at once, as the owner's normal use leaves it: the list changed, the
+ * vocabulary published, the index tag rule published in the owner's words and in the older form, Territory and Nation
+ * seeded with roles, the switches set (some off), the governance read from `arkona`. Every check that copies the
+ * bridge's state runs on it (each check's dry run, beside its fresh-world one).
+ */
+export const LIVE: LiveLikeOptions = {
+  supplementary: LIVE_SUPPLEMENTARY,
+  vocabulary: true,
+  indexTags: { ...LIVE_WORDS, narrativeGrammar: false },
+  registry: true,
+  switches: LIVE_SWITCHES,
+};
 
 export interface LiveLike {
   /** The approved rules' Approved Supplementary Tags afterwards (what the checks copy); null: no such rule. */
