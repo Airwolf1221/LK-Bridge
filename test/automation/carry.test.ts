@@ -212,7 +212,12 @@ describe('carryApproval itself: identical content only, all or nothing', () => {
       .approved!.sources.find((x) => x.key === 'repository-automation')!;
     expect(s.version).toMatch(/-next$/);
     expect(s.sections).toEqual(
-      pinnedSections(after, AUTOMATION_SECTIONS).map((x) => ({ heading: x.heading, digest: x.digest })),
+      // R4 B10: each with its words digest too.
+      pinnedSections(after, AUTOMATION_SECTIONS).map((x) => ({
+        heading: x.heading,
+        digest: x.digest,
+        textDigest: x.textDigest,
+      })),
     );
   });
 });

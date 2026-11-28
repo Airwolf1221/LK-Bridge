@@ -15,6 +15,7 @@ import type { IndexRole } from '../../tree/classify.js';
 import type { IndexTaxonomyRules, Pack, PackRules } from '../types.js';
 import { approvedRulesOf } from '../governance-audit.js';
 import { runsText } from '../sections.js';
+import { govText, nearMiss } from '../govtext.js';
 
 type Obj = Record<string, unknown>;
 
@@ -117,9 +118,12 @@ export function parseIndexTagSection(section: readonly Obj[] | null): IndexTagSe
   if (!section) return { ok: false, reason: 'the section is not in the document exactly once' };
   const found = new Map<string, string>();
   let narrativeGrammar = false;
+  /** R4 B10: every line as read (escapes, quotes and spaces folded), for the near-miss hint when a kind is missing. */
+  const lines: string[] = [];
   for (const b of section) {
     if (b.kind === 'heading') continue;
-    for (const line of runsText(b).split(/\n/)) {
+    for (const line of govText(runsText(b), { quotes: false }).split(/\n/)) {
+      lines.push(line);
       if (NARRATIVE_LINE.test(line)) {
         if (narrativeGrammar)
           return {
@@ -151,11 +155,25 @@ export function parseIndexTagSection(section: readonly Obj[] | null): IndexTagSe
     };
   const need = ['navigation', ...SUBJECT_KINDS.filter((k) => k !== 'story')];
   const missing = need.filter((k) => !found.has(k));
-  if (missing.length > 0)
+  if (missing.length > 0) {
+    // R4 B10: a line one character or one word away from a missing kind's label is named, with the expected form.
+    const hints = missing.flatMap((k) => {
+      const label = `${k.charAt(0).toUpperCase()}${k.slice(1)} index`;
+      const near = nearMiss(
+        label,
+        // Only the lines the parser read as nothing: a line it read is another kind's, never this one's slip.
+        lines
+          .filter((l) => l.includes(':') && !LINE.test(l) && !NARRATIVE_LINE.test(l))
+          .map((l) => l.slice(0, l.indexOf(':')).replace(/\s*\([^)]*\)\s*$/, '')),
+      );
+      const line = near ? lines.find((l) => l.startsWith(near)) : undefined;
+      return line ? [`did you mean the line “${line.trim()}”? The expected form: “${label}: <tag>.”`] : [];
+    });
     return {
       ok: false,
-      reason: `the section does not state the tag of: ${missing.join(', ')} (one paragraph each, “Character index: Character.”); the bridge reads nothing it cannot read exactly`,
+      reason: `the section does not state the tag of: ${missing.join(', ')} (one paragraph each, “Character index: Character.”)${hints.length ? `; ${hints.join('; ')}` : ''}; the bridge reads nothing it cannot read exactly`,
     };
+  }
   const story = found.get('story');
   return {
     ok: true,

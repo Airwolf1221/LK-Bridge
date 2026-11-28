@@ -38,6 +38,7 @@ import {
   type Pack,
   type PackApproval,
   type PackAttachment,
+  type PinnedSection,
   type PackDrift,
   type PackRules,
   type PackSeed,
@@ -92,6 +93,8 @@ export interface SourceStatus {
   readonly sections?: readonly {
     readonly heading: string;
     readonly found: string | null;
+    /** R4 B10: a heading one character or word away from a missing pin. */
+    readonly didYouMean?: string;
     /**
      * CR-2026-11-R2 (R2-33): `ambiguous`: two or more headings of the page match the pin (no section is chosen). v3 F6a
      * (ADR 0076): `unpublished`: the Reference Type Vocabulary's section, not written yet while the vocabulary is a draft
@@ -363,6 +366,16 @@ export interface Packs {
       },
     ): Pack;
   };
+}
+
+/**
+ * R4 B10: whether a pinned section as read now is the one the approval recorded: the same blocks, or the same words
+ * (escapes, quotes, stray spaces and heading levels aside: src/packs/sections.ts) when the approval recorded them (an
+ * approval made before R4 compares the blocks alone). The source's own state is still its document's version.
+ */
+export function samePin(pin: PinnedSection, s: FoundSection): boolean {
+  if (s.digest === null) return false;
+  return pin.digest === s.digest || (pin.textDigest !== undefined && pin.textDigest === s.textDigest);
 }
 
 /** The digest of a document's blocks (stable JSON, SHA-256). */
@@ -688,10 +701,11 @@ export function createPacks(d: PacksDeps): Packs {
         (src.sections ?? []).length === 0 || read.version === null
           ? undefined
           : read.sections.map((s) => {
-              const had = approvedSource?.sections?.find((x) => x.heading === s.heading)?.digest ?? null;
+              const pin = approvedSource?.sections?.find((x) => x.heading === s.heading);
               return {
                 heading: s.heading,
                 found: s.found,
+                ...(s.didYouMean ? { didYouMean: s.didYouMean } : {}),
                 state:
                   s.matches > 1
                     ? ('ambiguous' as const)
@@ -699,9 +713,9 @@ export function createPacks(d: PacksDeps): Packs {
                       ? ('unpublished' as const)
                       : s.digest === null
                         ? ('missing' as const)
-                        : had === null
+                        : pin === undefined
                           ? ('unapproved' as const)
-                          : had === s.digest
+                          : samePin(pin, s)
                             ? ('same' as const)
                             : ('changed' as const),
               };
@@ -736,7 +750,13 @@ export function createPacks(d: PacksDeps): Packs {
       return `${s.name} (pinned section${moved.length === 1 ? '' : 's'} ${moved
         .map(
           (x) =>
-            `“${x.heading}”${x.state === 'missing' ? ' gone' : x.state === 'ambiguous' ? ' now appears more than once' : ''}`,
+            `“${x.heading}”${
+              x.state === 'missing'
+                ? ` gone${x.didYouMean ? ` (did you mean “${x.didYouMean}”? The pin expects “${x.heading}”)` : ''}`
+                : x.state === 'ambiguous'
+                  ? ' now appears more than once'
+                  : ''
+            }`,
         )
         .join(', ')})`;
     };
@@ -1038,7 +1058,11 @@ export function createPacks(d: PacksDeps): Packs {
             ? {
                 sections: now
                   .filter((x) => x.digest !== null)
-                  .map((x) => ({ heading: x.heading, digest: x.digest! })),
+                  .map((x) => ({
+                    heading: x.heading,
+                    digest: x.digest!,
+                    ...(x.textDigest ? { textDigest: x.textDigest } : {}),
+                  })),
               }
             : {}),
         });
@@ -1149,12 +1173,24 @@ export function createPacks(d: PacksDeps): Packs {
         const missing = status.sources.flatMap((s) =>
           (s.sections ?? [])
             .filter((x) => x.state === 'missing')
-            .map((x) => ({ source: s.name, key: s.key, heading: x.heading })),
+            .map((x) => ({
+              source: s.name,
+              key: s.key,
+              heading: x.heading,
+              ...(x.didYouMean ? { didYouMean: x.didYouMean } : {}),
+            })),
         );
         if (missing.length > 0) {
           throw new PackError(
             'GOVERNANCE_SECTION_MISSING',
-            `The pack cannot be approved: ${missing.map((m) => `${m.source} has no section “${m.heading}”`).join('; ')}. The pack's rules were derived from these sections; check the governance page, or pick the section's heading as the page has it now (Packs page: re-map the pinned heading).`,
+            `The pack cannot be approved: ${missing
+              .map(
+                (m) =>
+                  `${m.source} has no section “${m.heading}”${m.didYouMean ? ` (did you mean “${m.didYouMean}”? The pin expects “${m.heading}”)` : ''}`,
+              )
+              .join(
+                '; ',
+              )}. The pack's rules were derived from these sections; check the governance page, or pick the section's heading as the page has it now (Packs page: re-map the pinned heading).`,
             {
               missing,
               headings: Object.fromEntries(
@@ -1223,7 +1259,13 @@ export function createPacks(d: PacksDeps): Packs {
               key: s.key,
               version: s.current!,
               ...(pinned.length > 0
-                ? { sections: pinned.map((x) => ({ heading: x.heading, digest: x.digest })) }
+                ? {
+                    sections: pinned.map((x) => ({
+                      heading: x.heading,
+                      digest: x.digest,
+                      ...(x.textDigest ? { textDigest: x.textDigest } : {}),
+                    })),
+                  }
                 : {}),
             };
           }),

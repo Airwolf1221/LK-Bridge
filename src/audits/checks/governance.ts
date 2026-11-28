@@ -28,6 +28,7 @@
 import { cleanPrefixes } from '../../registry/names.js';
 import type { GovernanceAuditRules, GovernanceEquivalent } from '../../packs/types.js';
 import { headingKey } from '../../packs/sections.js';
+import { govRun } from '../../packs/govtext.js';
 import type { AuditContext, Check } from '../context.js';
 import type { FindingDraft } from '../types.js';
 
@@ -118,13 +119,15 @@ export function governanceBlocks(
     for (const r of runs) {
       if (!isObj(r)) continue;
       if (typeof r.text === 'string') {
-        text += r.text;
+        // R4 B10: read with escapes, no-break and invisible spaces folded (`write\_lk` is `write_lk`; the quotes as written).
+        const t = govRun(r.text, { quotes: false });
+        text += t;
         if (r.code === true) {
           flushProse();
-          c += r.text;
+          c += t;
         } else {
           flushCode();
-          p += r.text;
+          p += t;
         }
       } else if (isObj(r.mention)) {
         flushCode();
@@ -162,7 +165,7 @@ export function governanceBlocks(
       const section = stack.map((s) => s.title).join(' › ');
       const inReferenceSection = stack.some((s) => s.ref);
       if (kind === 'code' || (typeof raw.text === 'string' && !Array.isArray(raw.content))) {
-        const t = str(raw.text);
+        const t = govRun(str(raw.text), { quotes: false });
         out.push({ blockId, heading: false, section, inReferenceSection, text: t, code: [t], prose: [] });
       } else if (Array.isArray(raw.content)) {
         out.push({ blockId, heading: false, section, inReferenceSection, ...runsOf(raw.content) });

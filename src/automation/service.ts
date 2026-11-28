@@ -671,7 +671,16 @@ export class AutomationService {
         ok: false,
         code: 'GOVERNANCE_EDITED',
         message: `A bridge-managed paragraph of “${src.section}” was changed outside the bridge (${seen.problems
-          .map((p) => `${p.code}: ${p.state}`)
+          .map(
+            (p) =>
+              `${p.code}: ${p.state}${
+                p.didYouMean
+                  ? p.state === 'missing'
+                    ? `; did you mean the paragraph opening “${p.didYouMean.found}”? It should open “${p.didYouMean.expected}”`
+                    : `, one word or character from the bridge’s text: did you mean “${p.didYouMean.expected}”? The page has “${p.didYouMean.found}”`
+                  : ''
+              }`,
+          )
           .join(
             '; ',
           )}). No automation runs until the owner sets it right: changing the code’s setting rewrites its paragraph.`,

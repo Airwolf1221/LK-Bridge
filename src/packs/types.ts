@@ -1260,6 +1260,11 @@ export interface PinnedSection {
   readonly heading: string;
   /** SHA-256 of the section's blocks (its heading and everything up to the next heading of its level or higher). */
   readonly digest: string;
+  /**
+   * R4 B10: the digest of the section's words (escapes, quotes, stray spaces and heading levels left out:
+   * src/packs/sections.ts). Absent in an approval made before R4: that approval compares by `digest` alone.
+   */
+  readonly textDigest?: string;
 }
 
 /** What an approval records. */

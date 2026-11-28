@@ -2562,6 +2562,8 @@ export interface PackSourceStatus {
     found: string | null;
     /** v3 F6a: `unpublished`: the Reference Type Vocabulary's section while the vocabulary is a draft. */
     state: 'same' | 'changed' | 'missing' | 'unapproved' | 'ambiguous' | 'unpublished';
+    /** R4 B10: a heading of the page one character or word from a missing pin. */
+    didYouMean?: string;
   }[];
   /** ADR 0052 amendment: the page's headings in order, with their levels, when a pinned section is missing. */
   outline?: { heading: string; level: number }[];

@@ -18,6 +18,7 @@
  * A paragraph shaped `Label: …` whose items do not all read is unreadable, and so is the whole section (fail closed).
  */
 import { headingKey, sectionBlocksOf } from '../sections.js';
+import { govText } from '../govtext.js';
 import type { ReferenceTypeRules } from '../types.js';
 
 type Obj = Record<string, unknown>;
@@ -190,7 +191,8 @@ export function parseSection(section: readonly Obj[] | null): SectionParse {
   let rule: string | null = null;
   for (const b of section.slice(1)) {
     if (b.kind === 'heading') continue;
-    const text = blockText(b).trim();
+    // R4 B10: escapes and stray spaces folded (names keep their own quotes; the comparison folds those).
+    const text = govText(blockText(b), { quotes: false }).trim();
     if (text === '') continue;
     if (/^\s*Specialist type\s*:/i.test(text)) {
       const s = parseSpecialist(b, text);
@@ -207,7 +209,7 @@ export function parseSection(section: readonly Obj[] | null): SectionParse {
       categories.push(c);
       continue;
     }
-    if (text === INTRO_TYPES || text === INTRO_SPECIALIST) continue;
+    if (govText(text) === govText(INTRO_TYPES) || govText(text) === govText(INTRO_SPECIALIST)) continue;
     if (rule === null) rule = text;
   }
   if (rule === null) return { ok: false, reason: 'the section states no rule (its first paragraph)' };
@@ -230,17 +232,21 @@ export function sameVocabulary(a: VocabularyLists, b: VocabularyLists): boolean 
 }
 
 function canonical(v: VocabularyLists): string {
+  // R4 B10: a name differing only in its quotes (curly or straight) or an escape is the same name.
+  const g = (s: string) => govText(s);
   const cats = v.categories
     .filter((c) => c.types.length > 0)
     .map((c) => ({
-      c: c.category,
-      t: c.types.map((x) => `${x.name}|${x.role}|${[...(x.aliases ?? [])].sort().join(',')}`).sort(),
+      c: g(c.category),
+      t: c.types
+        .map((x) => `${g(x.name)}|${g(x.role)}|${[...(x.aliases ?? [])].map(g).sort().join(',')}`)
+        .sort(),
     }))
     .sort((x, y) => (x.c < y.c ? -1 : x.c > y.c ? 1 : 0));
   const spec = v.specialist
     .map(
       (s) =>
-        `${s.type}|${s.category}|${
+        `${g(s.type)}|${g(s.category)}|${
           s.pages === null
             ? '*'
             : s.pages
@@ -250,7 +256,7 @@ function canonical(v: VocabularyLists): string {
         }`,
     )
     .sort();
-  return JSON.stringify({ r: v.rule, cats, spec });
+  return JSON.stringify({ r: g(v.rule), cats, spec });
 }
 
 // ============================================================================================ writing into a document

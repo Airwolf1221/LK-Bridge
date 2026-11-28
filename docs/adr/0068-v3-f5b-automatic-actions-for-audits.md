@@ -147,7 +147,8 @@ blocks (`unsupported_blocks`), and, **chosen**, any code that makes a page (`nar
      runs until the owner approves it again; the setting's answer says so (`approvalCarried: false`). Unpinning was not
      chosen because it would let an edit of the approvals themselves go unseen.
 5. **The bridge-managed paragraphs** are recorded with their exact text (`automation_paragraphs`). A paragraph that no
-   longer reads so (edited in the app), is gone, or carries the marker without a record is reported
+   longer reads so (edited in the app; since R4 B10 compared with escapes, quotes and stray spaces folded, and a near
+   miss named: ADR 0052's R4 amendment), is gone, or carries the marker without a record is reported
    (`GOVERNANCE_EDITED`, with each problem) even after the owner has approved the pack again; no automation runs until
    it is set right, which a setting change of the code does (it rewrites the paragraph from the record).
 6. **On the Review page, and Revertible.** Each governance write is journalled and listed on the Review page as the

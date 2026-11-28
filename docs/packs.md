@@ -93,6 +93,14 @@ A pinned heading matches a page heading **as a whole**: case, spacing, punctuati
 Hierarchy and Standardised Navigation". A pinned section must be unambiguous. (F3b's seed, `arkona-2026-11-16-f3b`,
 pinned three of them abbreviated, so its version could not be approved; the seed `arkona-2026-11-16-f3b1` replaces it.)
 
+Since R4 (B10, ADR 0052 amendment) a heading of the page one character or one word from a missing pin is named ("did you
+mean “Approved Suplementary Tags”? The pin expects “Approved Supplementary Tags”"), in the refusal and on the Packs page,
+whose picker starts on it. The approval also records each section's **words digest**: an edit that changes no words (a
+Markdown escape, curly or straight quotes, a trailing or no-break space, a heading's level) leaves the section `same`.
+The source itself is still `changed` by any edit of its page (its version decides, fail closed), so the owner approves
+again, now seeing that no pinned words moved. The parsed sections (the index tag rule, the supplementary sentence, the
+Reference Type Vocabulary) and the automation's managed paragraphs read through the same fold.
+
 ### Re-mapping a pinned heading
 
 When a pinned heading is not on its page (an approval refused with `GOVERNANCE_SECTION_MISSING`, or a governance check
