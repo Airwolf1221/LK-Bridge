@@ -98,7 +98,7 @@ function stateAnchors(steps: readonly StepSpec[], tokens: ReadonlyMap<string, st
   const out: string[] = [];
   const walkCheck = (c: Obj) => {
     for (const key of ['version', 'hash', 'sectionHash', 'rowsHash', 'state'])
-      if (typeof c[key] === 'string') out.push(`${key}:${c[key] as string}`);
+      if (typeof c[key] === 'string') out.push(`${key}:${c[key]}`);
     if (Array.isArray(c.rows)) out.push(`rows:${JSON.stringify(c.rows)}`);
     if (typeof c.resourceId === 'string') out.push(`at:${c.resourceId}`);
   };

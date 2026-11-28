@@ -81,7 +81,7 @@ export function steeringContext(
   const attachment = packs.attachment(pack.id, projectId);
   const roleOf = new Map<string, string>();
   for (const [role, id] of Object.entries(attachment?.templates ?? {})) if (id) roleOf.set(id, role);
-  let narratives: NarrativeScope | null = null;
+  let narratives: NarrativeScope | null;
   try {
     narratives = narrativeScope(packs as never, queries, projectId);
   } catch {
@@ -233,7 +233,11 @@ export function steerCreate(c: SteerContext, item: SteerItem): SteerVerdict | nu
     const l = Object.entries(item.links ?? {}).find(([t]) => factKey(t) === factKey(title))?.[1];
     return (l?.add ?? [])
       .map((x) =>
-        typeof x === 'string' ? x : x && typeof x === 'object' ? String((x as Obj).page ?? '') : '',
+        typeof x === 'string'
+          ? x
+          : x && typeof x === 'object' && typeof (x as Obj).page === 'string'
+            ? ((x as Obj).page as string)
+            : '',
       )
       .filter((x) => x !== '');
   };

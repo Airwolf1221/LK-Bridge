@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment -- parsed JSON tool results */
+/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument -- parsed JSON tool results */
 /**
  * v3 F13 (ADR 0083, C3) against the mock LegendKeeper (the rename world, never fetched): `arkona_rename` at scope
  * `write` with `exclude`. The dry run's items have stable ids and a `planVersion` (the same in two dry runs on the
@@ -92,7 +92,7 @@ describe('arkona_rename with exclude (C3)', () => {
     expect(card?.leftOut?.count).toBe(left.length);
     expect(card?.leftOut?.items.map((i) => i.id)).toEqual(expect.arrayContaining(exclude));
     // The rename's report: the left-out items, and the follow-up call that plans exactly what is left.
-    const rec = w.stack.runtime.renames!.find(PROJECT, String(r.body.jobId))!;
+    const rec = w.stack.runtime.renames.find(PROJECT, String(r.body.jobId))!;
     const rep = await w.stack.call(writer, 'arkona_rename', { report: rec.id, project: 'test' });
     expect(rep.body.leftOutByAgent.count).toBe(left.length);
     expect(rep.body.leftOutByAgent.followUp).toEqual({

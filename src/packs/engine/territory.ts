@@ -159,12 +159,13 @@ export async function planTerritory(
     return among.filter((n) => k(n.displayName) === k(q));
   };
   let parent: TreeNode | null = null;
-  let polities: TreeNode | null = null;
   let territoryNode: TreeNode | null = null;
   if (input.kind === 'continent' || input.kind === 'realmship') {
     const want = input.kind === 'continent' ? s.continentParents : s.realmshipParents;
     const all = byName(want).filter((n) => !lost.includes(k(n.displayName)));
-    const hits = input.parent ? all.filter((n) => n.id === input.parent!.trim() || k(n.rawName) === k(input.parent!)) : all;
+    const hits = input.parent
+      ? all.filter((n) => n.id === input.parent!.trim() || k(n.rawName) === k(input.parent!))
+      : all;
     if (input.kind === 'realmship') {
       const lostHere = byName(tax.lostRealmshipParents ?? []).flatMap((p) =>
         children(p.id).filter((c) => c.kind === 'index' && k(c.displayName) === k(name)),
@@ -208,7 +209,7 @@ export async function planTerritory(
       else {
         territoryNode = hits[0]!;
         const bound = roles?.bindings.get(territoryNode.id)?.get(owners.nations);
-        polities =
+        const polities =
           (bound ? nodeOf(bound) : null) ??
           children(territoryNode.id).find(
             (c) =>
@@ -370,7 +371,6 @@ export async function planTerritory(
             k(c.displayName).startsWith(`${k(name)} - `)),
       )
     : null;
-  let reference: PlannedPage | null = null;
   if (compact) {
     // An existing compact Polity Reference: moved into the new index, as promoteNation does.
     existing.push({
@@ -429,7 +429,7 @@ export async function planTerritory(
       );
     const owner = plan.pages.find((p) => p.key === 'owner');
     if (owner) {
-      reference = {
+      const reference: PlannedPage = {
         ...owner,
         key: 'reference',
         parent: indexRef(),

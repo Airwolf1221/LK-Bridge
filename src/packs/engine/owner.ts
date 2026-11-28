@@ -148,7 +148,7 @@ export function virtualNode(
     id: page.id,
     rawName: page.rawName,
     displayName: page.displayName,
-    kind: page.kind as TreeNode['kind'],
+    kind: page.kind,
     indexRole: page.kind === 'index' ? (page.rawName.startsWith('[NAV]') ? 'nav' : 'subject') : null,
     parentId: parent.id,
     rank: null,

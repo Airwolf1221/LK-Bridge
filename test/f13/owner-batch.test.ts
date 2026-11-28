@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-member-access -- parsed JSON tool results */
 /**
  * v3 F13 (ADR 0083, C1): `arkona_create_owner`'s batch form against the mock LegendKeeper (the owners world, never
  * fetched): five owners in ONE call at scope `write`, two of them in a nation index the batch makes once, as ONE job

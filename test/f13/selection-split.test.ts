@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment -- parsed JSON tool results */
+/* eslint-disable @typescript-eslint/no-unsafe-member-access -- parsed JSON tool results */
 /**
  * v3 F13 (ADR 0083, C3) against the mock LegendKeeper (the split world, never fetched): `arkona_split_owner` (its
  * agent at scope `propose`: the proposal holds only the chosen items) with `only`: one destination (with the items it needs) of the plan's several. The chosen destination is made
@@ -26,7 +26,12 @@ const closure = (sel: Sel, id: string): string[] => {
   for (let changed = true; changed;) {
     changed = false;
     for (const i of sel.items)
-      if (out.has(i.id)) for (const d of i.dependsOn) if (!out.has(d)) (out.add(d), (changed = true));
+      if (out.has(i.id))
+        for (const d of i.dependsOn)
+          if (!out.has(d)) {
+            out.add(d);
+            changed = true;
+          }
   }
   return [...out];
 };

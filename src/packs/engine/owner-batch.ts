@@ -402,7 +402,7 @@ export async function planOwnerBatch(
       return {
         key,
         entry: i,
-        type: String(plan.extra?.ownerType ?? entries[i]!.type),
+        type: typeof plan.extra?.ownerType === 'string' ? plan.extra.ownerType : entries[i]!.type,
         name: owner?.rawName ?? null,
         id: owner?.id ?? null,
         home: homeName,

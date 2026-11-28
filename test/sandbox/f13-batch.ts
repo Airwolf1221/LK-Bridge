@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-explicit-any -- LK results and tool results are untyped JSON */
+/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any -- LK results and tool results are untyped JSON */
 /**
  * v3 F13 (ADR 0083), opt-in, WRITES then cleans up: the pack's creation tools and an agent's choice of a plan's items,
  * through the bridge's own tools at scope `write`, read back live. Written for the owner; never run by an agent or in

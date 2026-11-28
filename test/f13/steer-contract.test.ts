@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-member-access -- parsed JSON tool results */
 /**
  * v3 F13 (ADR 0083, C2, C2b) against the mock LegendKeeper (the owners world, never fetched): on a project with the
  * approved Arkona pack, `create_many_resources` and `create_resource` refuse substantive owners (USE_ARKONA_CREATE_OWNER)

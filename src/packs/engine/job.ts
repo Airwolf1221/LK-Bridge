@@ -869,7 +869,7 @@ export function buildPackJob(env: PlanEnv, plan: PackPlan): Result<PackJob> {
         .map((p) => ({
           id: p.id,
           displayName: p.displayName,
-          kind: p.kind as ResolveKind,
+          kind: p.kind,
           rawName: p.rawName,
         })),
     ].sort((a, b) => cmp(a, b));
