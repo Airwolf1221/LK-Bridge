@@ -261,7 +261,9 @@ export async function getArt(
             input: s,
             code: 'ASSET_NOT_FOUND',
             message: urlCheck?.refreshed
-              ? 'No image asset of this project has exactly this URL (the asset listing was read live just now).'
+              ? urlCheck.error
+                ? `No image asset of this project in the asset tree has exactly this URL; the asset listing could not be read live now (${urlCheck.error}): try again shortly.`
+                : 'No image asset of this project has exactly this URL (the asset listing was read live just now).'
               : urlCheck?.retryAfter
                 ? `No image asset of this project in the asset tree has exactly this URL; the listing was read live at ${new Date(urlCheck.refreshedAt ?? 0).toISOString()}, and can be read again after ${new Date(urlCheck.retryAfter).toISOString()}.`
                 : 'No image asset of this project in the asset tree has exactly this URL.',

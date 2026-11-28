@@ -1262,15 +1262,22 @@ export class AssetService {
     }
   }
 
-  /** v3 F7 (G11): when each project's asset listing was last read live in full for a URL check. */
+  /** v3 F7 (G11): when each project's asset listing was last read live in full for a URL check (and succeeded). */
   private readonly urlListedAt = new Map<string, number>();
+  /** R4 (A5-03): the listing under way for a URL check, per project: a check arriving meanwhile waits for it. */
+  private readonly urlListing = new Map<
+    string,
+    { readonly at: number; readonly done: Promise<{ ok: boolean; requests: number; error?: string }> }
+  >();
 
   /**
    * v3 F7 (ADR 0070, G11): image URLs checked against the model. An asset's id cannot be derived from its URL (the
    * file name's uuid is another value: live evidence, 23 November 2026), so for URLs the model does not hold, the
    * project's whole asset listing is read LIVE once (`listAssets`, every folder, every page: the re-reads owed after
    * the bridge's own writes first), at most once every five minutes per project (`URL_REFRESH_MS`). Within that window
-   * nothing is read: the answer says when the listing was read and when a retry can read it again.
+   * nothing is read: the answer says when the listing was read and when a retry can read it again. R4 (A5-03): only a
+   * listing that succeeded starts the five minutes (one the rate budget refused leaves the next check free to read), and
+   * a check arriving while a listing runs waits for it rather than list again.
    */
   async checkUrls(
     projectId: string,
@@ -1289,22 +1296,44 @@ export class AssetService {
     const last = this.urlListedAt.get(projectId);
     if (last !== undefined && now - last < URL_REFRESH_MS)
       return { known, refreshed: false, refreshedAt: last, retryAfter: last + URL_REFRESH_MS, requests: 0 };
-    this.urlListedAt.set(projectId, now); // set first: calls arriving meanwhile do not list again
+    // One listing at a time per project: a check arriving meanwhile waits for the one under way.
+    const running = this.urlListing.get(projectId);
+    const run = running ?? { at: now, done: this.listForUrls(projectId, now, o.priority ?? 'P1') };
+    if (!running) this.urlListing.set(projectId, run);
+    let r: { ok: boolean; requests: number; error?: string };
+    try {
+      r = await run.done;
+    } finally {
+      if (!running) this.urlListing.delete(projectId);
+    }
+    for (const u of misses) if (this.queries.assetByUrl(projectId, u).data) known.add(u);
+    return {
+      known,
+      refreshed: true,
+      refreshedAt: run.at,
+      retryAfter: r.ok ? run.at + URL_REFRESH_MS : null,
+      requests: running ? 0 : r.requests,
+      ...(r.ok ? {} : { error: r.error ?? 'a read failed' }),
+    };
+  }
+
+  /**
+   * v3 F7 (G11): the project's whole asset listing read live for a URL check (the re-reads owed after the bridge's own
+   * writes first). R4 (A5-03): the listing time is set only when it succeeded.
+   */
+  private async listForUrls(
+    projectId: string,
+    at: number,
+    priority: PriorityClass,
+  ): Promise<{ ok: boolean; requests: number; error?: string }> {
     try {
       await this.processPending();
     } catch {
       // owed re-reads are retried by their own loop; the listing below still runs
     }
-    const r = await this.refreshFolder(projectId, null, { depth: 64, priority: o.priority ?? 'P1' });
-    for (const u of misses) if (this.queries.assetByUrl(projectId, u).data) known.add(u);
-    return {
-      known,
-      refreshed: true,
-      refreshedAt: now,
-      retryAfter: now + URL_REFRESH_MS,
-      requests: r.requests,
-      ...(r.ok ? {} : { error: r.error ?? 'a read failed' }),
-    };
+    const r = await this.refreshFolder(projectId, null, { depth: 64, priority });
+    if (r.ok) this.urlListedAt.set(projectId, at);
+    return r;
   }
 
   // ============================================================================================ retries
@@ -1485,11 +1514,11 @@ export const URL_REFRESH_MS = 5 * 60_000;
 export interface UrlCheck {
   /** The URLs that are image assets of the project. */
   readonly known: Set<string>;
-  /** Whether this check read the whole listing live. */
+  /** Whether this check read the whole listing live (or waited for the one under way); `error` when a read failed. */
   readonly refreshed: boolean;
   /** When the listing was last read live for a URL check (null: never needed). */
   readonly refreshedAt: number | null;
-  /** When a check may read it live again. */
+  /** When a check may read it live again (null: at once, the listing having failed). */
   readonly retryAfter: number | null;
   readonly requests: number;
   readonly error?: string;

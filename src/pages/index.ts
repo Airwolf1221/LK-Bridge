@@ -174,8 +174,11 @@ export async function prepareImageUrls(
   if (c.refreshedAt === null) return { known: c.known };
   const at = new Date(c.refreshedAt).toISOString();
   const again = new Date(c.retryAfter ?? c.refreshedAt).toISOString();
+  // R4 (A5-03): a listing that failed (the rate budget refused it) was not read: the next call reads it again.
   const note = c.refreshed
-    ? `The project's asset listing was read live just now (${at})${c.error ? `, but a read failed (${c.error})` : ''}.`
+    ? c.error
+      ? `The project's asset listing could not be read live now (${c.error}); the next call reads it again.`
+      : `The project's asset listing was read live just now (${at}).`
     : `The project's asset listing was read live at ${at}; it is read again at most once every five minutes: retry after ${again} if the image was uploaded since.`;
   return { known: c.known, note };
 }

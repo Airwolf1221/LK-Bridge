@@ -6,6 +6,7 @@
  * was read and when to retry.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { MockRequest, MockResponse } from '../contract/mock-lk.js';
 import { C, packWorld, type PackWorld } from '../packs/world.js';
 import { PROJECT } from '../tools/helpers.js';
 import { URL_REFRESH_MS } from '../../src/assets/service.js';
@@ -107,5 +108,64 @@ describe('G11: the image URL check', () => {
     // A URL off LegendKeeper's hosts is refused the same way.
     const elsewhere = await append('https://images.example.org/portrait.webp');
     expect(codeOf(elsewhere)).toBe('IMAGE_URL_REFUSED');
+  });
+});
+
+describe('R4 A5-03: a listing the rate budget refuses starts no five minutes', () => {
+  /** The root listings the mock answered (one per full live listing). */
+  const roots = () => w.seen.filter((l) => /^GET \/assets\?/.test(l) && !/folderId=/.test(l)).length;
+
+  it('the miss says the listing could not be read now; the next check reads it live and accepts the image', async () => {
+    const id = w.assets.image('R4 A5-03 refused', null);
+    const url = w.assets.assets.get(id)!.url!;
+    expireThrottle();
+    const retry = w.stack.runtime.projects.client(PROJECT)!.governor.settings.retry as {
+      maxShortWaitMs: number;
+    };
+    const short = retry.maxShortWaitMs;
+    retry.maxShortWaitMs = 200;
+    // The listing's root answered by LegendKeeper's 429, its Retry-After longer than an agent's read waits; answered
+    // ahead of the world's own routes.
+    let hit = false;
+    const every = /./;
+    const routes = [...w.overrides.entries()];
+    w.overrides.clear();
+    w.overrides.set(every, (req: MockRequest): MockResponse | undefined => {
+      if (hit || req.method !== 'GET' || !/\/assets$/.test(req.path.replace(/\/$/, ''))) return undefined;
+      if (req.query.folderId !== undefined) return undefined;
+      hit = true;
+      return {
+        status: 429,
+        body: { code: 'RATE_LIMITED', message: 'Too many requests', requestId: 'r-a503' },
+        headers: { 'retry-after': '1' },
+      };
+    });
+    for (const [re, fn] of routes) w.overrides.set(re, fn);
+    try {
+      const r = await append(url);
+      expect(hit).toBe(true);
+      expect(r.isError).toBe(true);
+      expect(codeOf(r), r.text).toBe('IMAGE_URL_REFUSED');
+      expect(r.text).toMatch(/asset listing could not be read live now/);
+    } finally {
+      w.overrides.delete(every);
+      retry.maxShortWaitMs = short;
+    }
+    await new Promise((res) => setTimeout(res, 1_200)); // the Retry-After is over
+    const before = roots();
+    const again = await append(url);
+    expect(again.isError, again.text).toBe(false);
+    expect(roots()).toBe(before + 1); // read live, not refused for five minutes
+  });
+
+  it('two checks at once make one listing: the second waits for it, and neither is refused', async () => {
+    const id = w.assets.image('R4 A5-03 together', null);
+    const url = w.assets.assets.get(id)!.url!;
+    expireThrottle();
+    const before = roots();
+    const [a, b] = await Promise.all([append(url), append(url)]);
+    expect(a.isError, a.text).toBe(false);
+    expect(b.isError, b.text).toBe(false);
+    expect(roots()).toBe(before + 1);
   });
 });
