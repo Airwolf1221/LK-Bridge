@@ -40,6 +40,7 @@ import {
   describeHome,
   findNation,
   homeTree,
+  type RoleView,
   isPolities,
   homeMatchAmong,
   nationOf,
@@ -108,6 +109,96 @@ export interface OwnerInput {
 }
 
 export type OwnerEnv = Omit<PlanEnv, 'type' | 'hook'>;
+
+/**
+ * v3 F13 (ADR 0083, C1): what one entry of `arkona_create_owner`'s batch form sees of the entries planned before it.
+ * Their pages are shown to the planner as if they were in the tree (`virtual`: a nation index, a subindex, an owner page
+ * on the race roster), so the entry's home, its nation and its subindex are found and checked by exactly the single
+ * form's rules; the batch planner (src/packs/engine/owner-batch.ts) turns a virtual parent into the page's item.
+ */
+export interface OwnerBatchView {
+  /** Pages earlier entries plan, as tree nodes (parents first). */
+  readonly virtual: readonly TreeNode[];
+  /** A promoted nation's index among them: its id, as a Nation entry (once the Nation type is seeded). */
+  readonly nations?: readonly { readonly id: string; readonly name: string }[];
+  /** The entry's home given by `homeKey` (or a shared nation index or subindex): a virtual page's id. */
+  readonly homeId?: string;
+  /** The id the entry's owner page gets (minted by the batch, so other entries can link to it). */
+  readonly ownerId: string;
+  /** Every owner page of the batch by id, for Dependencies and Related Sources given by key. */
+  readonly owners: ReadonlyMap<string, { readonly kind: 'bsrc' | 'bwrk'; readonly name: string }>;
+  /**
+   * v3 F13 (C4): the home `homeId` names is this page's by the pack's own structure (a territory's Reference in the
+   * territory's new index): why, in words, instead of the type's home rules.
+   */
+  readonly homeAllowed?: string;
+}
+
+/** v3 F13: a page an earlier entry of the batch plans, as a tree node beneath `parent` (a node, virtual or not). */
+export function virtualNode(
+  page: Pick<
+    PlannedPage,
+    'id' | 'rawName' | 'displayName' | 'kind' | 'referenceType' | 'scope' | 'templateId'
+  > & {
+    readonly tags?: readonly string[] | undefined;
+  },
+  parent: TreeNode,
+): TreeNode {
+  return {
+    id: page.id,
+    rawName: page.rawName,
+    displayName: page.displayName,
+    kind: page.kind as TreeNode['kind'],
+    indexRole: page.kind === 'index' ? (page.rawName.startsWith('[NAV]') ? 'nav' : 'subject') : null,
+    parentId: parent.id,
+    rank: null,
+    depth: parent.depth + 1,
+    path: { ids: [...parent.path.ids, page.id], names: [...parent.path.names, page.displayName] },
+    tags: page.tags ?? [],
+    aliases: [],
+    documents: [],
+    isHidden: false,
+    isLocked: null,
+    referenceType: page.referenceType,
+    scope: page.scope,
+    indexScope: null,
+    canonicalDisplayName: null,
+    propertiesFound: null,
+    templateId: page.templateId,
+    lastReadAt: 0,
+    lastReadBy: 'build',
+    propertiesPending: false,
+    stale: false,
+    staleReason: null,
+  };
+}
+
+/** v3 F13: the home tree with the batch's virtual pages in it (and its promoted nations as Nation entries). */
+function overlay(base: HomeTree, batch: OwnerBatchView): HomeTree {
+  const byId = new Map(batch.virtual.map((n) => [n.id, n]));
+  const kidsOf = (id: string) => batch.virtual.filter((n) => n.parentId === id);
+  const roles = base.roles;
+  const nations = batch.nations ?? [];
+  const wrapped: RoleView | null =
+    roles && nations.length > 0 && roles.nationSeeded
+      ? {
+          ...roles,
+          roleForCategory: (c: string) => roles.roleForCategory(c),
+          nations: new Map([
+            ...roles.nations,
+            ...nations.map((n) => [n.id, { entryId: 'planned', name: n.name, shortName: null }] as const),
+          ]),
+        }
+      : (roles ?? null);
+  return {
+    ...base,
+    roles: wrapped,
+    node: (id) => byId.get(id) ?? base.node(id),
+    children: (id) => [...base.children(id), ...kidsOf(id)],
+    indexes: () => [...base.indexes(), ...batch.virtual.filter((n) => n.kind === 'index')],
+    racesRoot: () => base.racesRoot(),
+  };
+}
 
 /** The owner type as the shared engine reads a type (in memory only; the pack stores the owner table). */
 export function ownerTypeRules(rules: PackRules, otype: OwnerType): TypeRules {
@@ -189,14 +280,18 @@ const FIELD_OF: Readonly<Record<string, 'referenceType' | 'scope' | 'temporalSco
   'temporal scope': 'temporalScope',
 };
 
-export async function planOwner(env: OwnerEnv, input: OwnerInput): Promise<PackPlan> {
+export async function planOwner(env: OwnerEnv, input: OwnerInput, batch?: OwnerBatchView): Promise<PackPlan> {
   const { pd, ctx, pack } = env;
   const rules = pack.rules;
   const owners = rules.owners!;
   const otype = owners.types.find((x) => textKey(x.name) === textKey(input.type))!;
   const type = ownerTypeRules(rules, otype);
   // v3 F6c (ADR 0080, C5): placement by role once the registry's Territory or Nation type is seeded.
-  const t = homeTree(ctx, owners, pd.services?.nationTaxonomy?.roleView(ctx.projectId) ?? null);
+  const t0 = homeTree(ctx, owners, pd.services?.nationTaxonomy?.roleView(ctx.projectId) ?? null);
+  // v3 F13 (ADR 0083, C1): a batch entry also sees the pages the entries before it plan.
+  const t = batch ? overlay(t0, batch) : t0;
+  const virtualIds = new Set(batch?.virtual.map((n) => n.id) ?? []);
+  const isVirtual = (id: string) => virtualIds.has(id);
   const refusals: Issue[] = [];
   const warnings: Issue[] = [];
   const replacements: Replacement[] = [];
@@ -406,7 +501,10 @@ export async function planOwner(env: OwnerEnv, input: OwnerInput): Promise<PackP
   const homeText = input.home.trim();
   const homeQuery = tidy(cleanPrefixes(homeText).name);
   let home: { kind: 'node'; node: TreeNode } | { kind: 'planned'; key: 'nation' | 'subindex' } | null = null;
-  if (promote && k(homeQuery) === k(nationName!)) home = { kind: 'planned', key: 'nation' };
+  // v3 F13 (C1): the home another entry of the batch makes (homeKey, or a nation index or subindex it shares).
+  const batchHome = batch?.homeId ? t.node(batch.homeId) : null;
+  if (batchHome) home = { kind: 'node', node: batchHome };
+  else if (promote && k(homeQuery) === k(nationName!)) home = { kind: 'planned', key: 'nation' };
   else if (subName && k(homeQuery) === k(subName)) home = { kind: 'planned', key: 'subindex' };
   else {
     const byPath = nodesByPath(ctx, homeText);
@@ -422,7 +520,10 @@ export async function planOwner(env: OwnerEnv, input: OwnerInput): Promise<PackP
         });
     } else {
       const r = ctx.types.resolve(homeQuery, {});
-      if (r.status === 'resolved') {
+      // v3 F13 (C1): a page another entry of the batch makes, by its name, when the repository has none of it.
+      const planned = batch ? batch.virtual.filter((n) => k(n.displayName) === k(homeQuery)) : [];
+      if (r.status !== 'resolved' && planned.length === 1) home = { kind: 'node', node: planned[0]! };
+      else if (r.status === 'resolved') {
         const n = t.node(r.node.id);
         if (n) home = { kind: 'node', node: n };
       } else if (r.status === 'ambiguous')
@@ -496,6 +597,9 @@ export async function planOwner(env: OwnerEnv, input: OwnerInput): Promise<PackP
           { allowed: [subName, ...(nat ? [nat.rawName] : [])] },
         );
       else home = { kind: 'planned', key: 'subindex' };
+    } else if (batch?.homeAllowed && batch.homeId === n.id) {
+      homeFits = batch.homeAllowed;
+      homeLevel = { level: 'name', why: batch.homeAllowed };
     } else {
       const m = homeMatchAmong(t, n, homeRules);
       const rule = m?.rule;
@@ -732,7 +836,7 @@ export async function planOwner(env: OwnerEnv, input: OwnerInput): Promise<PackP
   // ---------------------------------------------------------------------------------- the pages, their places
   const prefix = working ? '[BWRK] ' : '[BSRC] ';
   const rawPage = `${prefix}${display}`;
-  const ownerId = mintClientId();
+  const ownerId = batch?.ownerId ?? mintClientId();
   const nationRaw = promote ? `[INDEX] ${nationName}` : null;
   const subRaw = subName ? `${navPrefix}${subName}` : null;
   const ids = { nation: mintClientId(), subindex: mintClientId(), navigation: mintClientId() };
@@ -869,6 +973,26 @@ export async function planOwner(env: OwnerEnv, input: OwnerInput): Promise<PackP
       );
       return null;
     }
+    // v3 F13 (C1): another owner of the batch, by the id the batch gave it (its key), checked as a page of its kind.
+    const mate = batch?.owners.get(ref);
+    if (mate && ref !== ownerId) {
+      const kindOf = mate.kind;
+      if (which === 'dependency' && kindOf !== 'bsrc') {
+        refuse(
+          'DEPENDENCY_NOT_AUTHORITATIVE',
+          `${display}: “${mate.name}” is a Working page of this batch. Dependencies name Authoritative owners only (Source Formatting).`,
+        );
+        return null;
+      }
+      if (status === 'authoritative' && kindOf !== 'bsrc') {
+        refuse(
+          'LINK_TARGET_NOT_CURRENT',
+          `${display}: “${mate.name}” is a Working page of this batch; a CANON page links only [BSRC] pages.`,
+        );
+        return null;
+      }
+      return { resourceId: ref, name: mate.name };
+    }
     const r = ctx.types.resolve(cleanPrefixes(ref).name.trim() || ref, {});
     if (r.status !== 'resolved') {
       refuse(
@@ -924,6 +1048,9 @@ export async function planOwner(env: OwnerEnv, input: OwnerInput): Promise<PackP
         resolveMention: (n: string) => {
           const hit = own.get(k(n));
           if (hit) return { status: 'resolved', resourceId: hit.id };
+          // v3 F13 (C1): a page another entry of the batch makes.
+          const mate = batch?.virtual.filter((x) => k(x.displayName) === k(n) || k(x.rawName) === k(n)) ?? [];
+          if (mate.length === 1) return { status: 'resolved', resourceId: mate[0]!.id };
           return base.resolveMention ? base.resolveMention(n) : { status: 'not_found' };
         },
       }
@@ -1141,7 +1268,13 @@ export async function planOwner(env: OwnerEnv, input: OwnerInput): Promise<PackP
   const sayNote = (_code: string, message: string) => notes.push(message);
   // An Authoritative owner filed directly into an existing home: one line in the home's routing section. A Working
   // owner sits under [INDEX] Working (no line until it is promoted); a new nation index or subindex has drafted text.
-  if (!working && home?.kind === 'node' && ownerParent && 'existing' in ownerParent) {
+  if (
+    !working &&
+    home?.kind === 'node' &&
+    ownerParent &&
+    'existing' in ownerParent &&
+    !isVirtual(ownerParent.existing)
+  ) {
     const r = await routingChange(routingEnv, home.node, [ownerPage], refuse, sayNote);
     if (r) existing.push(r);
   }
@@ -1279,6 +1412,40 @@ export async function planOwner(env: OwnerEnv, input: OwnerInput): Promise<PackP
     ...(overridden && override ? { summaryNote: `home override: ${override}` } : {}),
     ...(subRole && subPage ? { roles: [{ ...subRole, nodeId: subPage.id, name: subPage.rawName }] } : {}),
   };
+}
+
+/**
+ * v3 F13 (ADR 0083, C1): an index a package makes, its text drafted again for `children` (the batch form: every owner
+ * and subindex the batch files in it, not only the first entry's). The single form's drafting, as `planOwner` does it.
+ */
+export function redraftOwnerIndex(
+  env: OwnerEnv,
+  page: PlannedPage,
+  children: readonly { readonly id: string; readonly name: string; readonly scope: string | null }[],
+  navigation = false,
+): PlannedPage {
+  const owners = env.pack.rules.owners!;
+  const text = draftIndexText(
+    { ...owners.index, purpose: navigation ? owners.index.navigationPurpose : owners.index.purpose },
+    page.displayName,
+    [...children].sort((a, b) => (a.name < b.name ? -1 : 1)),
+    owners.index.emptyRouting,
+  );
+  const converter = env.pd.services ? pageConverterContext(env.pd.services, env.ctx.projectId) : undefined;
+  if (!converter) return page;
+  try {
+    const b = fromMarkdown(text, { blocks: [] }, converter).blocks;
+    return {
+      ...page,
+      markdown: text,
+      blocks: b,
+      headings: sectionsOf(b)
+        .filter((s) => s.heading)
+        .map((s) => s.title),
+    };
+  } catch {
+    return page;
+  }
 }
 
 /** The owner types a pack's tool makes (for its refusal and its description). */

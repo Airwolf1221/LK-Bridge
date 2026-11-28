@@ -500,6 +500,11 @@ export function planCreateJob(
     readonly tool: string;
     /** v3 F4c (ADR 0065): a parent's own order, for parents the plan itself makes (a new story's acts). */
     readonly orderFor?: (parentId: string) => SiblingCompare | null;
+    /**
+     * v3 F13 (ADR 0083, C1): every page is made before any page's tags and facts are written, so a page's links may name
+     * another page the same job makes later (arkona_create_owner's batch form, whose owners link to each other).
+     */
+    readonly factsLast?: boolean;
   },
 ): Result<{ readonly plan: CreatePlan<NewPage>; readonly job: CreateJob }> {
   const sim = new SiblingSim(
@@ -520,7 +525,12 @@ export function planCreateJob(
   const operations: Obj[] = [];
   const pagesOut: Obj[] = [];
   const journalOperation = (p: NewPage) => ({ tool: o.tool, page: { id: p.id, name: p.rawName } });
+  const later: NewPage[] = [];
   const afterCreate = (p: NewPage) => {
+    if (o.factsLast === true) later.push(p);
+    else writeAfter(p);
+  };
+  const writeAfter = (p: NewPage) => {
     if (p.templateId !== null && (p.tags !== undefined || (p.aliases?.length ?? 0) > 0)) {
       steps.push({
         op: 'updateResource',
@@ -599,6 +609,7 @@ export function planCreateJob(
       );
     }
   }
+  for (const p of later) writeAfter(p);
   for (const p of pages) {
     const where = plan.placement.get(p.id)!;
     targets.push({

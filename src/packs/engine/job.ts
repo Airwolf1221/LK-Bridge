@@ -276,7 +276,11 @@ export function buildPackJob(env: PlanEnv, plan: PackPlan): Result<PackJob> {
   const created = plan.pages;
   let placement: PackJob['placement'] = new Map();
   if (created.length > 0) {
-    const cj = planCreateJob(ctx, created, { batch: false, tool });
+    const cj = planCreateJob(ctx, created, {
+      batch: false,
+      tool,
+      ...(plan.factsLast === true ? { factsLast: true } : {}),
+    });
     if (!cj.ok) return cj;
     placement = cj.value.plan.placement;
     const base = steps.length;
@@ -827,20 +831,72 @@ export function buildPackJob(env: PlanEnv, plan: PackPlan): Result<PackJob> {
             resourceId: t.resourceId,
             plural: t.plural,
             parentNodeId: t.parentNodeId,
-            ...(t.kind === 'nation' ? { taxonomyKind: 'nation' } : {}),
+            ...(t.kind ? { taxonomyKind: t.kind } : {}),
+            ...(t.shortName ? { shortName: t.shortName } : {}),
           },
         },
       },
     });
-    labels.push(`add ${t.plural} to the ${t.kind === 'nation' ? 'Nation type' : 'Character taxonomy'}`);
+    const typeName = (k: string | undefined) =>
+      k === undefined
+        ? 'Character taxonomy'
+        : `${k === 'divine_realm' ? 'Divine Realm' : k.charAt(0).toUpperCase() + k.slice(1).replace('_', ' ')} type`;
+    labels.push(`add ${t.plural} to the ${typeName(t.kind)}`);
     operations.push({
       tool,
       pack: pack.id,
       kind: 'taxonomy_entry',
-      summaryLabel:
-        t.kind === 'nation'
-          ? `${t.plural}: added to the Nation type (Repository Mappings), so placement finds it by its entry`
-          : `${t.plural}: added to the Character taxonomy (Repository Mappings), so characters of it can be placed`,
+      summaryLabel: t.kind
+        ? `${t.plural}: added to the ${typeName(t.kind)} (Repository Mappings), so placement finds it by its entry`
+        : `${t.plural}: added to the Character taxonomy (Repository Mappings), so characters of it can be placed`,
+    });
+  }
+
+  // 5b. v3 F13 (ADR 0083, C4): existing pages re-placed in their parents' order, after every create, each in sorted order
+  // after its sorted predecessor (so the pages left in place and those moved end up in order).
+  const places = plan.existing.filter((c): c is Extract<typeof c, { kind: 'place' }> => c.kind === 'place');
+  for (const parentId of [...new Set(places.map((c) => c.parentId))]) {
+    const cmp = ctx.types.orderFor?.(parentId) ?? compareSiblings;
+    const all = [
+      ...ctx.tree.children(ctx.projectId, parentId).data.map((n) => ({
+        id: n.id,
+        displayName: n.displayName,
+        kind: n.kind as ResolveKind,
+        rawName: n.rawName,
+      })),
+      ...created
+        .filter((p) => 'existing' in p.parent && p.parent.existing === parentId)
+        .map((p) => ({
+          id: p.id,
+          displayName: p.displayName,
+          kind: p.kind as ResolveKind,
+          rawName: p.rawName,
+        })),
+    ].sort((a, b) => cmp(a, b));
+    const moving = new Set(places.filter((c) => c.parentId === parentId).map((c) => c.page.id));
+    all.forEach((sib, i) => {
+      if (!moving.has(sib.id)) return;
+      const c = places.find((x) => x.page.id === sib.id)!;
+      const prev = i > 0 ? all[i - 1]!.id : null;
+      const next = all[i + 1]?.id ?? null;
+      steps.push({
+        op: 'moveResource',
+        params: {
+          path: { resourceId: sib.id },
+          body: { parentId, ...(prev ? { after: prev } : next ? { before: next } : {}) },
+        },
+        deferTreeReread: true,
+        journalOperation: journal({ id: sib.id, name: c.page.rawName }, `re-placed in ${c.parentName}`),
+      });
+      labels.push(`re-place ${c.page.rawName} in ${c.parentName}’s order`);
+      targets.push(pageTarget(`${c.page.rawName}: place`, sib.id, { check: 'parent', parentId }));
+      operations.push({
+        tool,
+        pack: pack.id,
+        page: { id: sib.id, name: c.page.rawName },
+        pageParts: ['place'],
+        summaryLabel: `${c.page.rawName}: re-placed in ${c.parentName}’s order`,
+      });
     });
   }
 

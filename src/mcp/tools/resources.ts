@@ -101,6 +101,14 @@ import { subjectRenameRefusal } from '../../packs/rename/guard.js';
 import { creationCheck } from '../../packs/reftypes/service.js';
 import { categoryFromTags, vocabularyOf } from '../../packs/retag/engine.js';
 import { templatedNameFor } from '../../packs/names/template.js';
+import {
+  steerCreate,
+  steeringContext,
+  steerRefusal,
+  steerRefusals,
+  type SteerItem,
+  type SteerVerdict,
+} from '../../packs/steer-create.js';
 
 export const CREATE_ANNOTATIONS = {
   readOnlyHint: false,
@@ -138,6 +146,27 @@ export const plainRenameArg = z
   .describe(
     'Only to rename a subject’s page plainly on a pack project (a typo fix, say): why. Without it such a rename is refused with USE_ARKONA_RENAME (arkona_rename renames it everywhere). The reason is shown to the owner.',
   );
+
+/** v3 F13 (ADR 0083, C2): the owner's own exception to the creation steering on a pack project, shown on Review. */
+export const plainCreateArg = z
+  .object({ reason: z.string().trim().min(3).max(500) })
+  .strict()
+  .optional()
+  .describe(
+    'Only when the owner has decided to make this page plainly on a pack project (an exception to the pack’s tools): why. Without it a substantive owner, a character, a territory or (low-level) an index is refused with the pack tool to use and a ready-made call. The reason is shown on the Review page.',
+  );
+
+/**
+ * v3 F13 (ADR 0083, C2): the creation steering for one page of a generic tool, or null (allowed). A Working page's
+ * parent is [INDEX] Working, which is never an owner's home, so the ready-made call leaves its home to be asked.
+ */
+function steerPage(pd: ProjectDeps, cc: CreateCtx, item: Omit<SteerItem, 'low'>): SteerVerdict | null {
+  const sc = steeringContext(pd.services?.packs, pd.services?.tree.queries, cc.ctx.projectId);
+  if (!sc) return null;
+  const working = cc.lifecycle.workingIndexId;
+  const parent = item.parent && working && item.parent.id === working ? null : item.parent;
+  return steerCreate(sc, { ...item, parent, low: false });
+}
 
 /** Whether a page belongs to a character's set (its Core or Reference, its index, a specialist page). */
 function characterOfPage(ctx: RepoCtx, id: string): boolean {
@@ -846,7 +875,7 @@ function createResourceTool(deps: ToolDeps): McpToolProvider {
     title: 'Create a page from a template',
     access: 'write',
     description:
-      'Creates a page from a template (`template` is required: a name or id, see list_templates), in its alphabetical place. `status` "working" (default): a [BWRK] page under [INDEX] Working (leave `parent` out) or, to build a Working character one page at a time, under that character’s own [INDEX] (`parent` = the index create_character made); any other parent is refused (WORKING_PARENT). "authoritative": a [BSRC] page under `parent`: canon, direct at scope write, on the owner’s Review page with Revert (make it only when the owner asked for it in this conversation, and say what you changed); a proposal at scope propose. Optional `facts` and `links` (as in set_facts) are written in the same job. Under Narratives a page has no prefix and no status (leave `status` out): a continuity’s Life or Chronology Map is made here, `parent` the continuity (Main CANON or the AU’s index), from a narrative template (the Story Map’s, “AI Narrative Story Map”, is fine); stories, acts, chapters and their plans are the narrative tools’ (arkona_story_create, arkona_chapter_plan, arkona_chapter_save). Characters are create_character, indexes create_index; a page with no template is rare (create_bare_resource, which the owner lists with “Show low-level and rarely used tools”). A page of the same name under the same parent is refused. On a pack project a source is named <Subject> - <Role> once the vocabulary is published: when `facts` give its Subject and Reference Type and the name differs, the result says `templatedName` (never a refusal). dryRun shows the plan. At scope propose it becomes a proposal: nothing is written, never resubmit it, follow it with bridge_proposal_status. Cost: about 10 reads and 6 writes with a few facts.',
+      'Creates a page from a template (`template` is required: a name or id, see list_templates), in its alphabetical place. `status` "working" (default): a [BWRK] page under [INDEX] Working (leave `parent` out) or, to build a Working character one page at a time, under that character’s own [INDEX] (`parent` = the index create_character made); any other parent is refused (WORKING_PARENT). "authoritative": a [BSRC] page under `parent`: canon, direct at scope write, on the owner’s Review page with Revert (make it only when the owner asked for it in this conversation, and say what you changed); a proposal at scope propose. Optional `facts` and `links` (as in set_facts) are written in the same job. Under Narratives a page has no prefix and no status (leave `status` out): a continuity’s Life or Chronology Map is made here, `parent` the continuity (Main CANON or the AU’s index), from a narrative template (the Story Map’s, “AI Narrative Story Map”, is fine); stories, acts, chapters and their plans are the narrative tools’ (arkona_story_create, arkona_chapter_plan, arkona_chapter_save). Characters are create_character, indexes create_index; on a pack project an owner, a character or a territory page is refused (USE_ARKONA_CREATE_OWNER, USE_ARKONA_CREATE_CHARACTER, USE_ARKONA_CREATE_TERRITORY) with the ready-made pack call, unless plainCreate { reason } gives the owner’s exception (shown on Review); a page with no template is rare (create_bare_resource, which the owner lists with “Show low-level and rarely used tools”). A page of the same name under the same parent is refused. On a pack project a source is named <Subject> - <Role> once the vocabulary is published: when `facts` give its Subject and Reference Type and the name differs, the result says `templatedName` (never a refusal). dryRun shows the plan. At scope propose it becomes a proposal: nothing is written, never resubmit it, follow it with bridge_proposal_status. Cost: about 10 reads and 6 writes with a few facts.',
     inputSchema: z.object({
       name: z
         .string()
@@ -864,6 +893,7 @@ function createResourceTool(deps: ToolDeps): McpToolProvider {
       links: linksArg,
       tags: tagsArg,
       aliases: aliasesArg,
+      plainCreate: plainCreateArg,
       dryRun: dryRunArg,
       operation_id: operationIdArg,
       project: projectArg,
@@ -907,6 +937,21 @@ function createResourceTool(deps: ToolDeps): McpToolProvider {
                 existing: nodeView(twin),
               },
             );
+          }
+          // v3 F13 (ADR 0083, C2): on a pack project a substantive owner, a character or a territory is the pack's.
+          if (!args.plainCreate) {
+            const steered = steerPage(pd, cc, {
+              rawName: `${status === 'working' ? BWRK_PREFIX : BSRC_PREFIX}${display}`,
+              templateId: tpl.id,
+              parent: parent.value,
+              facts: args.facts,
+              links: args.links,
+            });
+            if (steered)
+              return {
+                kind: 'answer',
+                result: errorResult(steerRefusal(steered, `“${display}”`), pd),
+              };
           }
           const page = newPage({
             key: 'page',
@@ -970,7 +1015,7 @@ function createResourceTool(deps: ToolDeps): McpToolProvider {
                   }
                 : {}),
             },
-            summary: `create_resource: ${page.rawName} under ${parent.value.rawName}`,
+            summary: `create_resource: ${page.rawName} under ${parent.value.rawName}${args.plainCreate ? ` (plain create: ${args.plainCreate.reason})` : ''}`,
           });
         });
       }),
@@ -1265,6 +1310,7 @@ const manyItem = z
     links: linksArg,
     tags: tagsArg,
     aliases: aliasesArg,
+    plainCreate: plainCreateArg,
   })
   .strict();
 
@@ -1274,6 +1320,7 @@ function createManyResourcesTool(deps: ToolDeps): McpToolProvider {
     title: 'Create up to 100 pages',
     access: 'write',
     description:
+      'On a project with a setting pack (Arkona): owners come from arkona_create_owner (one or many: its `owners` batch), characters from arkona_create_character, territories, nations and Divine Realms from arkona_create_territory, indexes from create_index, and narrative pages from create_resource under Narratives; an owner, character or territory item here is refused (USE_ARKONA_CREATE_OWNER and the like) with the ready-made call, nothing written, unless the item has plainCreate { reason } (the owner’s exception, shown on Review). ' +
       'Creates up to 100 pages in ONE request, nested with `key` and `parent_key` (a parent made in the same request works), each in its alphabetical place. Each item follows create_resource (with `template`) or create_bare_resource (without) and has its own `status` (default "working": Working pages are flat, so never nest one under another item). An Authoritative page is canon: direct at scope write (on the owner’s Review page, with Revert; only when the owner asked for it in this conversation), a proposal at scope propose. For one page use create_resource; for characters create_character. A bad parent_key, a loop or more than 100 items is refused before anything is sent. Under propose the whole batch is ONE proposal. Cost: 1 write per run of untemplated pages, 1 write plus its facts per templated page, and 1 read per page to verify.',
     inputSchema: z.object({
       items: z.array(manyItem).min(1).max(100, 'At most 100 items in one request.'),
@@ -1461,6 +1508,31 @@ function createManyResourcesTool(deps: ToolDeps): McpToolProvider {
           const named = pages.map((p) =>
             'item' in p.parent ? { ...p, parentName: byKey.get(p.parent.item)!.rawName } : p,
           );
+          // v3 F13 (ADR 0083, C2): on a pack project, every substantive owner, character or territory is refused, with
+          // one ready-made arkona_create_owner batch for the owners; narrative pages and index items stay allowed.
+          const steered: { key: string; what: string; verdict: SteerVerdict }[] = [];
+          for (const p of named) {
+            const it = args.items.find((x) => x.key === p.key)!;
+            if (it.plainCreate) continue;
+            const v = steerPage(pd, cc, {
+              key: p.key,
+              rawName: p.rawName,
+              templateId: p.templateId,
+              parent: 'existing' in p.parent ? (parents.get(p.key) ?? null) : null,
+              ...('item' in p.parent ? { parentLabel: `(item ${p.parent.item})` } : {}),
+              facts: it.facts,
+              links: it.links,
+            });
+            if (v) steered.push({ key: p.key, what: `item “${p.key}” (${p.displayName})`, verdict: v });
+          }
+          if (steered.length > 0)
+            return {
+              kind: 'answer',
+              result: errorResult(steerRefusals(steered, 'create_many_resources'), pd),
+            };
+          const plainReasons = args.items
+            .filter((x) => x.plainCreate)
+            .map((x) => `${x.key}: ${x.plainCreate!.reason}`);
           // 2. Facts of the template pages (one read per template), Status Working where the template has a Status row.
           const withFacts: NewPage[] = [];
           for (const p of named) {
@@ -1516,7 +1588,9 @@ function createManyResourcesTool(deps: ToolDeps): McpToolProvider {
             summary: `create_many_resources: ${plural(withFacts.length, 'page')} (${withFacts
               .slice(0, 3)
               .map((p) => p.rawName)
-              .join(', ')}${withFacts.length > 3 ? ', …' : ''})`,
+              .join(
+                ', ',
+              )}${withFacts.length > 3 ? ', …' : ''})${plainReasons.length ? ` (plain create: ${plainReasons.join('; ')})` : ''}`,
           });
         });
       }),

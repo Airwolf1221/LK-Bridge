@@ -87,6 +87,9 @@ export const TOOLS_ENV_SCHEMA = z.object({
   ART_CALL_MAX_IMAGES: intFrom(120, 1, 1000),
   /** The most groups (design pieces, outfits) one groups call may carry. */
   ART_CALL_MAX_GROUPS: intFrom(40, 1, 200),
+  // ---- v3 F13 (ADR 0083, C1): arkona_create_owner's batch form
+  /** The most owners one arkona_create_owner call with `owners` may make. */
+  PACK_CREATE_OWNER_BATCH_MAX: intFrom(25, 1, 100),
   // ---- v2 E1a (ADR 0042): the snapshot store
   /** The snapshot store's directory (objects, manifests). Default: `snapshots/` next to the database. */
   SNAPSHOT_DIR: z.string().min(1).optional(),
@@ -224,11 +227,16 @@ export interface ToolsSettings {
   readonly artCallMaxImages?: number;
   /** v3 F7d (A1): ART_CALL_MAX_GROUPS. Optional: the default (40) applies. */
   readonly artCallMaxGroups?: number;
+  /** v3 F13 (ADR 0083, C1): PACK_CREATE_OWNER_BATCH_MAX. Optional: the default (25) applies. */
+  readonly packCreateOwnerBatchMax?: number;
 }
 
 /** v3 F7d (ADR 0077, A1): the defaults of ART_CALL_MAX_IMAGES and ART_CALL_MAX_GROUPS. */
 export const DEFAULT_ART_CALL_MAX_IMAGES = 120;
 export const DEFAULT_ART_CALL_MAX_GROUPS = 40;
+/** v3 F13 (ADR 0083, C1): the default of PACK_CREATE_OWNER_BATCH_MAX (and the schema's hard ceiling). */
+export const DEFAULT_PACK_CREATE_OWNER_BATCH_MAX = 25;
+export const PACK_CREATE_OWNER_BATCH_CEILING = 100;
 
 /** v3 F7b (ADR 0071, D6): the art cache's settings. */
 export interface ArtCacheSettings {
@@ -343,6 +351,7 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   ...DEFAULT_WATCHDOG_SETTINGS,
   artCallMaxImages: DEFAULT_ART_CALL_MAX_IMAGES,
   artCallMaxGroups: DEFAULT_ART_CALL_MAX_GROUPS,
+  packCreateOwnerBatchMax: DEFAULT_PACK_CREATE_OWNER_BATCH_MAX,
 };
 
 /** Parses and validates the tool-layer environment variables. Never echoes values, only names. */
@@ -414,6 +423,7 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     memoryWarnFraction: e.MEMORY_WARN_FRACTION,
     artCallMaxImages: e.ART_CALL_MAX_IMAGES,
     artCallMaxGroups: e.ART_CALL_MAX_GROUPS,
+    packCreateOwnerBatchMax: e.PACK_CREATE_OWNER_BATCH_MAX,
   };
 }
 

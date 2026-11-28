@@ -488,6 +488,16 @@ const SPECS: readonly Spec[] = [
     unit: UNITS.count,
     applies: 'now',
   },
+  {
+    key: 'PACK_CREATE_OWNER_BATCH_MAX',
+    schema: 'tools',
+    group: 'mcp',
+    label: 'Owners per batch call',
+    description:
+      'The most owners one arkona_create_owner call with `owners` may make (one job, or one proposal with an item per owner). A larger call is refused before anything is planned.',
+    unit: UNITS.count,
+    applies: 'now',
+  },
 
   // ---------------------------------------------------------------- Jobs and engine
   {

@@ -149,7 +149,8 @@ export function itemizePackage(
     byPage.set(id, e);
   };
   for (const c of plan.existing) {
-    if (c.kind === 'move') note(c.page.id, c.page.rawName, `moved under ${c.toName} (id kept)`);
+    if (c.kind === 'place') note(c.page.id, c.page.rawName, `re-placed in ${c.parentName}’s order`);
+    else if (c.kind === 'move') note(c.page.id, c.page.rawName, `moved under ${c.toName} (id kept)`);
     else if (c.kind === 'rename')
       note(c.page.id, c.from, `renamed to ${c.to} (its Character Core)`, [
         { what: 'name', before: c.from, after: c.to },

@@ -11,7 +11,8 @@ import { characterBrief } from '../../packs/brief.js';
 import { COST_LINE, getArt, MAX_IMAGES } from '../../art/view/get-art.js';
 import { runRelationship } from '../../packs/character-tools.js';
 import { runArtGroups, runArtSingle } from '../../packs/art-groups.js';
-import { runOwner, runPackage } from '../../packs/run.js';
+import { runOwner, runOwnerBatch, runPackage } from '../../packs/run.js';
+import { DEFAULT_PACK_CREATE_OWNER_BATCH_MAX, PACK_CREATE_OWNER_BATCH_CEILING } from '../../config/tools.js';
 import { renameReport, runRename } from '../../packs/rename/run.js';
 import { runSplit, splitReport } from '../../packs/split/run.js';
 import type { PackageInput, PackagePage } from '../../packs/engine/plan.js';
@@ -312,6 +313,112 @@ function resolvePages(
   return { ok: true, pages: out, notUsed };
 }
 
+/** v3 F13 (ADR 0083, C1): the single form's fields, which every entry of the batch form takes too. */
+const ownerFields = {
+  type: z
+    .string()
+    .min(1)
+    .max(100)
+    .describe(
+      'Polity, Institution, Military, Culture, Event, Place, Technology, Magic, Material, Equipment, Species, Creature, Religion, Law, Programme, Education, Ceremony, Condition or Relationship.',
+    ),
+  kind: z
+    .enum(['race', 'racialGroup', 'subrace'])
+    .optional()
+    .describe(
+      'Species on the race roster only (Races of Arkona); without it a Species goes to the Bestiary.',
+    ),
+  name: z.string().min(1).max(200).describe('The Subject, no prefix: the page is “{name} - {descriptor}”.'),
+  descriptor: z
+    .string()
+    .max(200)
+    .optional()
+    .describe('The name’s second part, e.g. "Historical Polity Reference" (default: the Reference Type).'),
+  status: z
+    .enum(['working', 'authoritative'])
+    .optional()
+    .describe('working (default): [BWRK] under [INDEX] Working, to promote into home; authoritative: canon.'),
+  continuity: z
+    .string()
+    .max(200)
+    .optional()
+    .describe('"Main" (default: CANON) or an alternate universe’s name (an AU page, tagged AU).'),
+  home: z.string().min(1).max(500).describe('REQUIRED: the index it goes in (name, id or path).'),
+  homeOverride: z
+    .object({ reason: z.string().min(1).max(1000) })
+    .strict()
+    .optional()
+    .describe('Only when the owner decided on a home the rules do not list; the reason is in the proposal.'),
+  nation: z.string().max(200).optional().describe('The nation it belongs to.'),
+  promoteNation: z
+    .boolean()
+    .optional()
+    .describe(
+      'With nation: give a compact polity its own [INDEX] in this proposal (its Reference moved in).',
+    ),
+  createSubindex: z
+    .string()
+    .max(200)
+    .optional()
+    .describe('A national subindex to make for it, e.g. "Menkhet Institutions" (its own step).'),
+  createCharacterNavigation: z
+    .boolean()
+    .optional()
+    .describe('A new race or racial group: also make its Characters navigation index.'),
+  referenceType: identityValue
+    .optional()
+    .describe(
+      'Required: from the vocabulary (arkona_reference_types), e.g. "Polity Reference"; never an invented type.',
+    ),
+  scope: identityValue.optional().describe('Required: one line of what the page covers.'),
+  temporalScope: identityValue.optional().describe('Required: the period it covers.'),
+  supersedes: z.string().max(500).optional().describe('Default "None".'),
+  specialistTag: z.string().max(100).optional().describe('At most one of the type’s specialist tags.'),
+  markdown: z
+    .string()
+    .max(200_000)
+    .optional()
+    .describe(
+      'The text: “## Purpose” first, then its sections, then Source Boundaries and Unresolved Material.',
+    ),
+  dependencies: linkList('Current Authoritative owners it depends on'),
+  related: linkList('Related Sources'),
+};
+
+/** v3 F13 (C1): one entry of `owners`: the single form's fields, its key, and the entries it names by key. */
+const ownerEntry = z
+  .object({
+    ...ownerFields,
+    home: ownerFields.home
+      .optional()
+      .describe('The index it goes in (name, id or path); or give homeKey instead.'),
+    key: z
+      .string()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe('Your key for this entry (unique in the call; default owner1, owner2, … by position).'),
+    homeKey: z
+      .string()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe(
+        'Another entry whose page is this one’s home: the subindex it makes (createSubindex), else the nation index it makes (promoteNation), else its own page (a race on its racial group).',
+      ),
+    dependencyKeys: z
+      .array(z.string().min(1).max(100))
+      .max(50)
+      .optional()
+      .describe('Entries whose owner pages are this one’s Dependencies (they must be authoritative).'),
+    relatedKeys: z
+      .array(z.string().min(1).max(100))
+      .max(50)
+      .optional()
+      .describe('Entries whose owner pages are this one’s Related Sources.'),
+  })
+  .strict();
+
 export function packTools(deps: ToolDeps): McpToolProvider[] {
   const packs = () => deps.services?.packs;
   // CR-2026-11-R4 (LD-07): the tool lists read the pack through `peek` (kept until it changes), not a parse a tool.
@@ -430,93 +537,28 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
       title: 'Create an Arkona owner page (pack)',
       access: 'write',
       description:
-        'The Arkona pack: makes ONE non-character owner page by Arkona’s rules: a polity, institution, military, culture, event, place, technology, magic, material, equipment, species (a race, racial group or subrace with `kind`, or a Bestiary species), creature, religion, law, programme, education, ceremony, condition or inter-polity relationship (`type`). Its template, name “{name} - {descriptor}”, sidebar (template order), tags (COMPUTED: CANON, AU or Working, the primary, one optional specialist) and links follow the pack; the text starts with “## Purpose”. ' +
+        'The Arkona pack: makes a non-character owner page (or several: `owners`) by Arkona’s rules: a polity, institution, military, culture, event, place, technology, magic, material, equipment, species (a race, racial group or subrace with `kind`, or a Bestiary species), creature, religion, law, programme, education, ceremony, condition or inter-polity relationship (`type`). Its template, name “{name} - {descriptor}”, sidebar (template order), tags (COMPUTED: CANON, AU or Working, the primary, one optional specialist) and links follow the pack; the text starts with “## Purpose”. ' +
         '`home` is REQUIRED: the index it goes in (name, id or path), checked against the type’s allowed homes (HOME_NOT_ALLOWED lists suitable ones nearby; homeOverride { reason } only when the owner decided otherwise). Once the owner has seeded the Territory and Nation types, homes are found by role: a territory’s bound category, a nation’s bound role (its short name works), else the nation index, else its territory’s category; the answer says which level and why, and a nation subindex made here is named <Nation> <Role>. A nation that is only a compact Reference needs its own index first: `nation` + `promoteNation: true` makes it in the same package (a nation’s index is a subject index: [INDEX]); `createSubindex` names one national subindex to make ([NAV]: it only routes; so is a race’s or racial group’s navigation from createCharacterNavigation; both from the “[NAV] AI Navigation” template, refused with TEMPLATE_MISSING while it does not exist; [INDEX] while the approved pack has no navigation and subject index rules). Reference Type, Scope and Temporal Scope are required: if one is unknown, ASK THE OWNER. A Compact Reference becomes the Character Core automatically, in the same package, when its character gains an index with several owners (a page homed in its index counts). ' +
         'Once the vocabulary is published, a source is named <Subject> - <Role> (its Reference Type’s role word): when the name differs, `notes` say its `templatedName` (never a refusal). ' +
         'Once the Nation type is seeded, a subindex `createSubindex` makes in an existing nation is bound as that nation’s role when the job succeeds; a role bound to another index already is refused with ROLE_BOUND, naming the index to give as home. ' +
         'dryRun shows the full preview and writes nothing; otherwise ONE job at scope write (on the owner’s Review page, with Revert), ONE proposal at scope propose (canonical for status "authoritative" or a move of canon). Never resubmit it: follow it with bridge_proposal_status. ' +
         'Example: { "type": "Polity", "name": "Sultanate of Tarim", "descriptor": "Historical Polity Reference", "home": "Salahad Polities", "referenceType": "Polity Reference", "scope": "A coastal sultanate", "temporalScope": "4A 100 - 4A 400", "markdown": "## Purpose\\n…", "dryRun": true, "project": "test" }. ' +
         'An Authoritative owner gets one routing line in its home index’s routing section (as characters do); with promoteNation the Polities index’s line for the nation is pointed to the new index. ' +
-        'Cost: 4 reads to plan (5 for an Authoritative owner: the home’s routing text; 3 of them the pack’s governance); the job about 20 reads and 13 writes for a Working page (one write per sidebar row), about 18 and 13 for an Authoritative one; with promoteNation 8 reads to plan, the job about 31 and 16.',
+        'Several owners: the batch form `owners: [ … ]` (at most PACK_CREATE_OWNER_BATCH_MAX, default 25), each entry exactly the single form’s fields plus `key`; `homeKey` names another entry as its home (the subindex it makes, else the nation index it makes, else its page), `dependencyKeys` and `relatedKeys` its Dependencies and Related Sources. Every entry is checked first and the refusals come back together, each naming its entry, with nothing written; entries are made in dependency order (a cycle is refused), a nation index or subindex two entries need is made once, and owners in the same index get one routing write. ONE job at scope write (resumable; Revert covers it), ONE proposal at propose with an item per owner; the result lists each owner with its home, the placement level used and its name. Never use create_many_resources for owners. ' +
+        'Cost: 4 reads to plan (5 for an Authoritative owner: the home’s routing text; 3 of them the pack’s governance); the job about 20 reads and 13 writes for a Working page (one write per sidebar row), about 18 and 13 for an Authoritative one; with promoteNation 8 reads to plan, the job about 31 and 16. The batch form, planning and job together, for Authoritative owners in an existing index: 5 owners about 73 reads and 65 writes, 25 owners about 333 reads and 325 writes.',
       inputSchema: z.object({
-        type: z
-          .string()
+        ...ownerFields,
+        type: ownerFields.type.optional(),
+        name: ownerFields.name.optional(),
+        home: ownerFields.home.optional(),
+        owners: z
+          .array(ownerEntry)
           .min(1)
-          .max(100)
-          .describe(
-            'Polity, Institution, Military, Culture, Event, Place, Technology, Magic, Material, Equipment, Species, Creature, Religion, Law, Programme, Education, Ceremony, Condition or Relationship.',
-          ),
-        kind: z
-          .enum(['race', 'racialGroup', 'subrace'])
+          .max(PACK_CREATE_OWNER_BATCH_CEILING)
           .optional()
           .describe(
-            'Species on the race roster only (Races of Arkona); without it a Species goes to the Bestiary.',
+            'The batch form: several owners in ONE call (at most PACK_CREATE_OWNER_BATCH_MAX, default 25), each entry with exactly the single form’s fields plus `key`, `homeKey`, `dependencyKeys` and `relatedKeys`. Leave the single form’s fields out.',
           ),
-        name: z
-          .string()
-          .min(1)
-          .max(200)
-          .describe('The Subject, no prefix: the page is “{name} - {descriptor}”.'),
-        descriptor: z
-          .string()
-          .max(200)
-          .optional()
-          .describe(
-            'The name’s second part, e.g. "Historical Polity Reference" (default: the Reference Type).',
-          ),
-        status: z
-          .enum(['working', 'authoritative'])
-          .optional()
-          .describe(
-            'working (default): [BWRK] under [INDEX] Working, to promote into home; authoritative: canon.',
-          ),
-        continuity: z
-          .string()
-          .max(200)
-          .optional()
-          .describe('"Main" (default: CANON) or an alternate universe’s name (an AU page, tagged AU).'),
-        home: z.string().min(1).max(500).describe('REQUIRED: the index it goes in (name, id or path).'),
-        homeOverride: z
-          .object({ reason: z.string().min(1).max(1000) })
-          .strict()
-          .optional()
-          .describe(
-            'Only when the owner decided on a home the rules do not list; the reason is in the proposal.',
-          ),
-        nation: z.string().max(200).optional().describe('The nation it belongs to.'),
-        promoteNation: z
-          .boolean()
-          .optional()
-          .describe(
-            'With nation: give a compact polity its own [INDEX] in this proposal (its Reference moved in).',
-          ),
-        createSubindex: z
-          .string()
-          .max(200)
-          .optional()
-          .describe('A national subindex to make for it, e.g. "Menkhet Institutions" (its own step).'),
-        createCharacterNavigation: z
-          .boolean()
-          .optional()
-          .describe('A new race or racial group: also make its Characters navigation index.'),
-        referenceType: identityValue
-          .optional()
-          .describe(
-            'Required: from the vocabulary (arkona_reference_types), e.g. "Polity Reference"; never an invented type.',
-          ),
-        scope: identityValue.optional().describe('Required: one line of what the page covers.'),
-        temporalScope: identityValue.optional().describe('Required: the period it covers.'),
-        supersedes: z.string().max(500).optional().describe('Default "None".'),
-        specialistTag: z.string().max(100).optional().describe('At most one of the type’s specialist tags.'),
-        markdown: z
-          .string()
-          .max(200_000)
-          .optional()
-          .describe(
-            'The text: “## Purpose” first, then its sections, then Source Boundaries and Unresolved Material.',
-          ),
-        dependencies: linkList('Current Authoritative owners it depends on'),
-        related: linkList('Related Sources'),
         lastMajorRevision: packLmrArg,
         dryRun: z.boolean().optional().describe('The full preview; nothing written or proposed.'),
         preview: z.boolean().optional().describe('The same as dryRun.'),
@@ -527,18 +569,67 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
       listed: () =>
         (packs()?.toolListed('arkona') ?? false) && (arkona()?.rules.owners?.types.length ?? 0) > 0,
       handler: (args, mctx) =>
-        withProject(deps, args.project, 'write', (pd) =>
-          runOwner(pd, mctx, {
+        withProject(deps, args.project, 'write', (pd) => {
+          // v3 F13 (ADR 0083, C1): the batch form.
+          if (args.owners !== undefined) {
+            const single = (
+              ['type', 'name', 'home', 'kind', 'descriptor', 'nation', 'markdown'] as const
+            ).filter((f) => args[f] !== undefined);
+            if (single.length > 0)
+              return errorResult(
+                {
+                  code: 'INVALID_PARAMS',
+                  message: `Give owners OR the single form, not both: ${single.join(', ')} ${single.length === 1 ? 'is' : 'are'} the single form's (put ${single.length === 1 ? 'it' : 'them'} in an entry of owners).`,
+                },
+                pd,
+              );
+            const max = pd.settings.packCreateOwnerBatchMax ?? DEFAULT_PACK_CREATE_OWNER_BATCH_MAX;
+            if (args.owners.length > max)
+              return errorResult(
+                {
+                  code: 'BATCH_TOO_LARGE',
+                  message: `${args.owners.length} owners in one call; at most ${max} (PACK_CREATE_OWNER_BATCH_MAX). Nothing was planned: split it into calls of ${max} or fewer.`,
+                  max,
+                  given: args.owners.length,
+                },
+                pd,
+              );
+            return runOwnerBatch(pd, mctx, {
+              packId: 'arkona',
+              tool: 'arkona_create_owner',
+              entries: args.owners,
+              dryRun: args.dryRun === true || args.preview === true,
+              operationId: args.operation_id,
+              args,
+              lastMajorRevision: args.lastMajorRevision,
+            });
+          }
+          if (args.type === undefined || args.name === undefined || args.home === undefined)
+            return errorResult(
+              {
+                code: 'INVALID_PARAMS',
+                message: `arkona_create_owner needs ${[
+                  args.type === undefined ? 'type' : null,
+                  args.name === undefined ? 'name' : null,
+                  args.home === undefined ? 'home (REQUIRED: the index it goes in)' : null,
+                ]
+                  .filter(Boolean)
+                  .join(', ')}; or owners (the batch form).`,
+              },
+              pd,
+            );
+          const { type, name, home } = args;
+          return runOwner(pd, mctx, {
             packId: 'arkona',
             tool: 'arkona_create_owner',
             input: {
-              type: args.type,
+              type,
               ...(args.kind !== undefined ? { kind: args.kind } : {}),
-              name: args.name,
+              name,
               ...(args.descriptor !== undefined ? { descriptor: args.descriptor } : {}),
               ...(args.status !== undefined ? { status: args.status } : {}),
               ...(args.continuity !== undefined ? { continuity: args.continuity } : {}),
-              home: args.home,
+              home,
               ...(args.homeOverride !== undefined ? { homeOverride: args.homeOverride } : {}),
               ...(args.nation !== undefined ? { nation: args.nation } : {}),
               ...(args.promoteNation !== undefined ? { promoteNation: args.promoteNation } : {}),
@@ -559,8 +650,8 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
             operationId: args.operation_id,
             args,
             lastMajorRevision: args.lastMajorRevision,
-          }),
-        ),
+          });
+        }),
     }),
     defineTool({
       name: 'arkona_create_relationship',

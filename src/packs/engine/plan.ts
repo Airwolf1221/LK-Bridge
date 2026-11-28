@@ -353,6 +353,17 @@ export interface PresentCheck {
 /** A change to a page that exists (an extension). */
 export type ExistingChange =
   | {
+      /**
+       * v3 F13 (ADR 0083, C4): an existing page re-placed in its parent's order (T11, or the narrative order) by one
+       * moveResource after the package's creates, among its siblings as the job leaves them (arkona_create_territory's
+       * repair: a territory at LegendKeeper's default place, its categories out of order).
+       */
+      readonly kind: 'place';
+      readonly page: NodeRef;
+      readonly parentId: string;
+      readonly parentName: string;
+    }
+  | {
       readonly kind: 'move';
       readonly page: NodeRef;
       readonly to: { readonly item: string };
@@ -595,8 +606,13 @@ export interface PackPlan {
     readonly resourceId: string;
     readonly plural: string;
     readonly parentNodeId: string;
-    /** v3 F6c (ADR 0080): `nation`: a promoted nation's index, recorded in the Nation type (absent: Character). */
-    readonly kind?: 'nation';
+    /**
+     * v3 F6c (ADR 0080): `nation`: a promoted nation's index, recorded in the Nation type (absent: Character). v3 F13
+     * (ADR 0083, C4): `territory` and `divine_realm` too (arkona_create_territory).
+     */
+    readonly kind?: 'nation' | 'territory' | 'divine_realm';
+    /** v3 F13 (C4): a nation's short name, on its entry. */
+    readonly shortName?: string | null;
   }[];
   /**
    * R4 B15 (ADR 0080's deferred item): a national subindex the package makes (`createSubindex`, once the Nation type is
@@ -609,6 +625,11 @@ export interface PackPlan {
     readonly nodeId: string;
     readonly name: string;
   }[];
+  /**
+   * v3 F13 (ADR 0083, C1): every page is made before any page's facts are written (the batch form's owners link to each
+   * other by key).
+   */
+  readonly factsLast?: boolean;
 }
 
 export interface PlanEnv {
