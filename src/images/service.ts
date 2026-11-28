@@ -1420,10 +1420,6 @@ export class ImageService {
     });
     labels.push('verify');
     const summary = `${p.tool}: place staged image “${name}” in ${plan.destination.path.join(' / ')}${creates.length ? ` (creating ${creates.map((c) => c.name).join(' / ')})` : ''}`;
-    // CR-2026-11-R2 (R2-07): the exemption covers moving a staged image OUT OF THE STAGING FOLDER only. The asset is read
-    // live right before submitting; one the owner has filed elsewhere since (or that cannot be read) is moved as any
-    // asset is, so the asset rail decides (a proposal at the default rails).
-    const fromStaging = await this.assetInStagingFolder(p.projectId, row.assetId!, p.origin);
     const submitted = await this.o.engine.submit({
       kind: 'batch_ops',
       project: p.projectId,
@@ -1433,9 +1429,6 @@ export class ImageService {
       origin: p.origin,
       title: summary.slice(0, 300),
       internal: true,
-      // v3 F3.4 (ADR 0055): a placement, so the safety rails do not count the move out of the staging folder as an
-      // asset move (an image a revert put back in the staging folder is placed this way too).
-      ...(fromStaging ? { stagedPlacement: true } : {}),
       proposal: {
         summary,
         operations: [
@@ -1469,37 +1462,6 @@ export class ImageService {
       error: null,
     });
     return { submitted, labels };
-  }
-
-  /**
-   * CR-2026-11-R2 (R2-07): whether an old-style staged image's asset is in the project's staging folder (the library's
-   * root folder of the `imageStagingFolder` name) now, by one live read. False when it is elsewhere, or when the folder
-   * or the asset cannot be read: the placement is then an ordinary asset move, judged by the asset rail.
-   */
-  private async assetInStagingFolder(
-    projectId: string,
-    assetId: string,
-    origin: JobOrigin,
-  ): Promise<boolean> {
-    const name = this.stagingFolderName(projectId);
-    let folderId: string | undefined;
-    try {
-      folderId = this.o.assets.store.children(projectId, null).folders.find((f) => f.name === name)?.id;
-    } catch {
-      return false;
-    }
-    if (!folderId) return false;
-    try {
-      const r = await this.o.engine.run(
-        'getAsset',
-        { path: { assetId } },
-        { project: projectId, origin, priority: 'P1' },
-      );
-      if (r.status !== 'succeeded') return false;
-      return (r.result as { folderId?: unknown } | null)?.folderId === folderId;
-    } catch {
-      return false;
-    }
   }
 
   /**

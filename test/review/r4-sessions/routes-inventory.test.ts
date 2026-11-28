@@ -272,10 +272,6 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/automation/pause': { kind: 'no' }, // a brake
   'POST /api/admin/automation/resume': { kind: 'was-asked', body: { confirm: true } },
   'POST /api/admin/automation/run': { kind: 'was-asked', body: { confirm: true } },
-  'POST /api/admin/tagging/approve-batches': {
-    kind: 'was-asked',
-    body: { proposalIds: ['prop_r4x'], confirm: true },
-  },
   'POST /api/admin/tagging/reconciliations': { kind: 'no' }, // an audit (free) only
   'POST /api/admin/tagging/reconciliations/:id/resume': {
     kind: 'was-asked',

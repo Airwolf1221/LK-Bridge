@@ -143,11 +143,6 @@ const TAGGING: readonly { path: string; body: Record<string, unknown>; method: s
   },
   { path: '/tagging/batches', body: { runId: RUN, pageIds: ['pg1'], confirm: true }, method: 'planApply' },
   { path: '/tagging/apply-all', body: { runId: RUN, confirm: true }, method: 'correctionBatches' },
-  {
-    path: '/tagging/approve-batches',
-    body: { proposalIds: ['prop_x'], confirm: true },
-    method: 'isBatchProposal',
-  },
   { path: '/tagging/reconciliations', body: { name: 'r', all: true, confirm: true }, method: 'reconcile' },
   { path: `/tagging/reconciliations/${REC}/resume`, body: { confirm: true }, method: 'resume' },
 ];
@@ -165,7 +160,6 @@ function spyRetag(): { calls: { method: string; projectId: string }[]; restore: 
             ? args[1]
             : String(args[0]?.projectId);
       calls.push({ method, projectId });
-      if (method === 'isBatchProposal') return false;
       throw new RetagError('STUBBED', 'stopped by the test after recording the project');
     }),
   );

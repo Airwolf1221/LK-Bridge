@@ -1,8 +1,9 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access -- parsed JSON replies */
 /**
  * v3 F5a (ADR 0067, H2 and H4): the Tagging page's new routes. ADR 0081: none asks for a fresh authenticator code
- * ("Keep this tag here", "Approve all these batches", "Allow this tag everywhere" and withdrawing a ruling); agents have
- * no route to any of them (their tool only suggests).
+ * ("Keep this tag here", "Allow this tag everywhere" and withdrawing a ruling); agents have no route to any of them
+ * (their tool only suggests). R4 A2-09: "Approve all these batches" is gone ("Apply all corrections" runs each batch as
+ * a job at once since F12, so there is no batch proposal to approve).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { MockRequest, MockResponse } from '../contract/mock-lk.js';
@@ -76,17 +77,6 @@ describe('the F5a Tagging routes', () => {
     expect(asked(edit), JSON.stringify(edit.json)).toBe(false);
     const unconfirmed = await s.post('/api/admin/tagging/allow-everywhere', { tag: 'Lore' });
     expect(unconfirmed.json.error.code).toBe('CONFIRM_REQUIRED');
-  });
-
-  it('"Approve all these batches" needs no step-up, and takes retag batches only', async () => {
-    expire();
-    const notBatch = await s.post('/api/admin/tagging/approve-batches', {
-      proposalIds: ['prop_x'],
-      confirm: true,
-    });
-    expect(notBatch.status).toBe(400);
-    expect(notBatch.json.error.code).toBe('NOT_A_RETAG_BATCH');
-    stepUp();
   });
 
   it('"Apply all corrections" of a run that is not there is refused before anything is proposed', async () => {

@@ -299,7 +299,7 @@ The owner's two requests on the pull request.
    Registry, Mappings, Assets, Settings' project form), act bridge-wide (writes, settings, packs, security, off-site,
    evaluation, projects), name the project in the path (lifecycle), or address an id unique across projects
    (proposals). Tests (`test/admin/project-address.test.ts`, a two-project bridge, `arkona` the default and `test`):
-   each of the eleven Tagging POST routes reaches the retag service with the project in the address and never the
+   each of the eleven Tagging POST routes (ten since R4 A2-09 removed "Approve all these batches") reaches the retag service with the project in the address and never the
    other; a mismatching body is refused before the service is reached; "Allow this tag everywhere" from `test`'s page is
    refused (`SOURCE_ELSEWHERE`) with Arkona's Tagging Standard untouched, and from Arkona's page edits Arkona's and
    writes nothing to `test`; the other routes refuse a mismatch; and an automation setting from `test`'s page is refused

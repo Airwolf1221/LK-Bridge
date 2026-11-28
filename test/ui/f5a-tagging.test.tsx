@@ -2,7 +2,8 @@
 /**
  * v3 F5a (ADR 0067, H2 and H4) on the Tagging page: an exception's two owner actions ("Keep this tag here", after a
  * confirmation and the step-up; "Allow this tag everywhere", a dry run shown first, then the step-up), agents'
- * suggestions beside them; "Apply all corrections" makes the batches, then "Approve all these batches" (the step-up).
+ * suggestions beside them; "Apply all corrections" makes the batches, each one job at once (R4 A2-09: there is no batch
+ * proposal left to approve, so no "Approve all these batches").
  * Keyboard and screen-reader reachable: every control is a labelled button, select or input.
  */
 import { screen, waitFor, within } from '@testing-library/react';
@@ -200,45 +201,5 @@ describe('H4: Apply all corrections', () => {
     await screen.findByText('2 batches made: 25, 5 pages.');
     expect(api.find('POST', '/tagging/apply-all')[0]!.body).toEqual({ runId: RUN.id, confirm: true });
     expect(screen.queryByRole('button', { name: /Approve all these batches/ })).toBeNull();
-  });
-
-  it('batches answered as proposals: approves all of them together (no fresh code, ADR 0081)', async () => {
-    const gate = answersAtOnce(() => ({
-      results: [
-        { id: 'prop_b1', ok: true, state: 'executing' },
-        { id: 'prop_b2', ok: false, state: 'conflicted', error: { message: 'a target changed' } },
-      ],
-    }));
-    const api = installApi(
-      routes({
-        'POST /tagging/apply-all': {
-          pages: 30,
-          batches: [
-            { proposalId: 'prop_b1', pages: 25 },
-            { proposalId: 'prop_b2', pages: 5 },
-          ],
-        },
-        'POST /tagging/approve-batches': gate.route,
-        'POST /security/reauth': gate.reauth,
-      }),
-    );
-    const user = userEvent.setup();
-    renderApp('/ui/tagging');
-    await user.click(await screen.findByRole('button', { name: 'Apply all corrections (30)' }));
-    const c1 = await screen.findByRole('alertdialog');
-    await user.click(within(c1).getByRole('button', { name: 'Apply the batches' }));
-    await screen.findByText('2 batches made: 25, 5 pages.');
-    expect(api.find('POST', '/tagging/apply-all')[0]!.body).toEqual({ runId: RUN.id, confirm: true });
-    await user.click(screen.getByRole('button', { name: 'Approve all these batches (2)' }));
-    const c2 = await screen.findByRole('alertdialog');
-    await user.click(within(c2).getByRole('button', { name: 'Approve all these batches' }));
-    await passwordDialog(user);
-    const list = await screen.findByRole('list', { name: 'Batch approvals' });
-    expect(list).toHaveTextContent('approved prop_b1');
-    expect(list).toHaveTextContent('refused prop_b2: a target changed');
-    expect(api.find('POST', '/tagging/approve-batches').at(-1)!.body).toEqual({
-      proposalIds: ['prop_b1', 'prop_b2'],
-      confirm: true,
-    });
   });
 });

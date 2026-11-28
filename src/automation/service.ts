@@ -2265,8 +2265,8 @@ export class AutomationService {
   // ---------------------------------------------------------------------------------------------- apply
 
   /**
-   * One page applied: the captured job submitted as the Automation principal at P3 (every guard and rail judging it),
-   * settled, and read back. `ok`, `stopCode` (the code was switched off or paused), or a reason to end the run.
+   * One page applied: the captured job submitted as the Automation principal at P3 (every guard judging it: it is
+   * direct, so a guard allows or refuses it, R4 A2-09), settled, and read back. `ok`, `stopCode` (the code was switched off or paused), or a reason to end the run.
    */
   private async applyOne(
     projectId: string,
@@ -2298,30 +2298,7 @@ export class AutomationService {
       await this.fail(projectId, runId, e, c, 'UNEXPECTED_ERROR', `the job was refused: ${errMessage(err)}`);
       return 'stopCode';
     }
-    if (typeof r.proposalId === 'string') {
-      const because =
-        typeof r.proposedBecause === 'string'
-          ? r.proposedBecause
-          : isObj(r.canonical)
-            ? `the canon guard: ${String(r.canonical.reason)}`
-            : 'a guard made it a proposal';
-      this.item(projectId, runId, e.code, c, 'guarded', {
-        reasonCode: 'GUARDED',
-        reason: because,
-        proposalId: r.proposalId,
-      });
-      this.store.pause(
-        projectId,
-        e.code,
-        `a guard caught a change (${because}); it became proposal ${r.proposalId}. Paused for the owner’s review: the code was not as mechanical as assumed`,
-        this.modeOf(projectId, e),
-      );
-      this.d.audit('system', 'automation.paused', `${projectId}:${e.code}`, null, {
-        reason: 'GUARDED',
-        proposalId: r.proposalId,
-      });
-      return 'stopCode';
-    }
+    if (typeof r.proposalId === 'string') return this.cameBackProposed(projectId, runId, e, c, r.proposalId);
     const jobId = String(r.jobId);
     const job = await this.settle(projectId, jobId, this.d.settleMs ?? 600_000);
     return this.judgeJob(projectId, runId, e, c, job, p.expect, p.pre);
@@ -2329,9 +2306,9 @@ export class AutomationService {
 
   /**
    * v3 F6d (ADR 0082; F12's division): a batch code's Apply of one page: the captured job submitted as the Automation
-   * principal at P3, never forced into a proposal. A guard that makes it the owner's canonical proposal (an Authoritative
-   * page's rename) is recorded as guarded and the run goes on; a guard's refusal pauses the code (R4 A1-15, as every
-   * Apply's); otherwise the job is settled and read back as every Apply is.
+   * principal at P3, never forced into a proposal (it is direct, an Authoritative page's rename included: a guard allows
+   * or refuses it). A guard's refusal pauses the code (R4 A1-15, as every Apply's); otherwise the job is settled and
+   * read back as every Apply is.
    */
   private async applyBatchOne(
     projectId: string,
@@ -2362,19 +2339,8 @@ export class AutomationService {
       return 'stopCode';
     }
     if (typeof r.proposalId === 'string') {
-      const because =
-        typeof r.proposedBecause === 'string'
-          ? r.proposedBecause
-          : isObj(r.canonical)
-            ? `the canon guard: ${String(r.canonical.reason)}`
-            : 'a guard made it a proposal';
-      this.item(projectId, runId, e.code, c, 'guarded', {
-        reasonCode: 'GUARDED',
-        reason: because.slice(0, 1500),
-        proposalId: r.proposalId,
-      });
       this.tellBatch(projectId, p.req, { proposalId: r.proposalId });
-      return 'ok';
+      return this.cameBackProposed(projectId, runId, e, c, r.proposalId);
     }
     const jobId = String(r.jobId);
     this.tellBatch(projectId, p.req, { jobId });
@@ -2405,6 +2371,30 @@ export class AutomationService {
       this.modeOf(projectId, e),
     );
     this.d.audit('system', 'automation.paused', `${projectId}:${e.code}`, null, { reason: 'GUARDED' });
+    return 'stopCode';
+  }
+
+  /**
+   * R4 A2-09: a direct Apply that came back as a proposal. The Apply origin makes the request direct, and the engine
+   * turns any propose verdict on a direct request into a denial (`combineGuards`), so this cannot happen: if it does it
+   * is a bridge fault (ADR 0081 D1: "a guard that still says propose is a bridge fault, reported, never a silent
+   * proposal"): logged, recorded with the proposal, and the code switched off with the reason.
+   */
+  private async cameBackProposed(
+    projectId: string,
+    runId: string,
+    e: CodeEntry,
+    c: Candidate,
+    proposalId: string,
+  ): Promise<'stopCode'> {
+    const reason = `the direct Apply came back as proposal ${proposalId}: a bridge fault (ADR 0081 D1: a guard that still says propose is reported, never a silent proposal)`;
+    this.d.log?.warn({ project: projectId, code: e.code, proposalId }, `automation: ${reason}`);
+    this.item(projectId, runId, e.code, c, 'failed', {
+      reasonCode: 'UNEXPECTED_PROPOSAL',
+      reason,
+      proposalId,
+    });
+    await this.stopCode(projectId, e, `UNEXPECTED_PROPOSAL on “${c.pageName}”: ${reason}`.slice(0, 1000));
     return 'stopCode';
   }
 
@@ -2892,17 +2882,7 @@ export class AutomationService {
         continue;
       }
       if (sub.proposalId) {
-        this.item(projectId, runId, e.code, c, 'guarded', {
-          reasonCode: 'GUARDED',
-          reason: 'a guard made it a proposal',
-          proposalId: sub.proposalId,
-        });
-        this.store.pause(
-          projectId,
-          e.code,
-          `a guard caught a change; it became proposal ${sub.proposalId}. Paused for the owner’s review`,
-          this.modeOf(projectId, e),
-        );
+        await this.cameBackProposed(projectId, runId, e, c, sub.proposalId);
         return { kind: 'done', attempted };
       }
       const job = await this.settle(projectId, sub.jobId!, this.d.settleMs ?? 600_000);

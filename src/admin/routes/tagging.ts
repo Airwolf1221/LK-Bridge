@@ -388,33 +388,6 @@ export const registerTagging: Register = (api, ctx) => {
     });
   });
 
-  /**
-   * v3 F5a (ADR 0067, H4): "Approve all these batches": the retag batches' proposals approved together, each whole, one
-   * at a time (ADR 0081: no fresh code). Only retag batch proposals of this project are taken.
-   */
-  api.post('/tagging/approve-batches', async (req) => {
-    const b = parseInput(
-      z
-        .object({
-          project: projectParam,
-          proposalIds: z.array(z.string().min(1).max(100)).min(1).max(200),
-          confirm: z.literal(true),
-        })
-        .strict(),
-      req.body,
-    );
-    const p = projectFor(ctx, req, b.project);
-    const r = retag();
-    const notBatches = b.proposalIds.filter((id) => !r.isBatchProposal(p.id, id));
-    if (notBatches.length > 0)
-      throw new AdminHttpError(
-        400,
-        'NOT_A_RETAG_BATCH',
-        `Not retag batches of this project: ${notBatches.join(', ')}. Approve other proposals on the Proposals page.`,
-      );
-    return { results: await ctx.actions.bulkApprove(p.id, b.proposalIds) };
-  });
-
   api.post('/tagging/reconciliations', async (req) => {
     const b = parseInput(
       z

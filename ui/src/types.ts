@@ -2516,8 +2516,6 @@ export interface PackOwners {
 
 export interface PackRules {
   schema: 1;
-  /** v3 F12 (ADR 0081): the retired switches may still be in a version stored before F12 (ignored). */
-  settings: { alwaysPropose?: boolean };
   tags: {
     authoritative: string;
     working: string;
