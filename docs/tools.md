@@ -3012,7 +3012,8 @@ owner approves it). A `staged_id` placed at `propose` is a proposal too. Staged 
 copy (they are unapproved). An unplaced staged image older than `IMAGE_STAGING_MAX_DAYS` (90; per project:
 `imageStagingMaxDays`) is first shown on the Staging page with the date it goes, and removed from the server a week
 later; one older than `IMAGE_STAGING_REPORT_DAYS` (30) is reported. Images staged in LegendKeeper before F2 still place
-(moved and unhidden) until `npm run images -- migrate-staging --project <name>` moves them to the server; the image
+(moved and unhidden) until `npm run images -- migrate-staging --project <name>` moves them to the server (R4 B16: its
+deletes run at once, as one job, at the owner's request); the image
 restore of E1a still stages in LegendKeeper (its proposal names the new asset's URL).
 
 Answers: `status` (`uploaded`, `staged`, `placed`, `proposal_captured`, `deduplicated` with the earlier asset, `queued`,

@@ -1315,6 +1315,9 @@ export interface LifecycleRecordView {
   detail: Record<string, unknown>;
   createdAt: number;
   completedAt: number | null;
+  /** R4 B16: when Revert of the change's job succeeded, and the revert's job. */
+  revertedAt?: number | null;
+  revertedBy?: string | null;
 }
 
 export interface LinkSweepView {

@@ -41,7 +41,8 @@ export function LifecyclePage() {
       <p className="muted">
         Every lifecycle change of a page, newest first: archived, unarchived, moved to Working or promoted.
         The record is kept for good; unarchive_page and promote_page read it. An incomplete change is finished
-        by calling the same tool on the page again.
+        by calling the same tool on the page again. A change undone by Revert on the Review page is marked
+        reverted, and the tools no longer read it.
       </p>
       <section className="card table-wrap" aria-labelledby="lifecycle-records-h">
         <h2 id="lifecycle-records-h">Changes ({d.total})</h2>
@@ -80,6 +81,13 @@ export function LifecyclePage() {
                       <Badge tone="warn">incomplete</Badge>
                     )}
                     {x.detail.verified === false && <Badge tone="warn">not as planned</Badge>}
+                    {/* R4 B16: Revert of the change's job succeeded; the tools pass the record over. */}
+                    {x.revertedAt ? (
+                      <Badge tone="neutral">
+                        reverted
+                        {x.revertedBy ? ` (job ${x.revertedBy})` : ''}
+                      </Badge>
+                    ) : null}
                   </td>
                   <td>
                     {x.jobs.map((j) => (

@@ -213,6 +213,11 @@ export interface RevertDeps {
    */
   readonly approvedRevertible?: (projectId: string, jobId: string) => boolean;
   /**
+   * R4 B16 (ADR 0081's deferred item): the bridge's own lifecycle record, reset alongside the page: a lifecycle job's
+   * records marked reverted once its revert has succeeded.
+   */
+  readonly lifecycle?: { markReverted(projectId: string, jobId: string, revertJobId: string): number };
+  /**
    * v3 F5b (ADR 0068): a job Revert refuses although it is on the Review page, with its code and message (a governance
    * amendment recording that an automation was switched off: switching the code on again is the way back).
    */
@@ -1046,6 +1051,15 @@ export class RevertService {
       return;
     }
     if (followUps.length === 0) this.d.review.markReverted(row.project_id, row.job_id);
+    // R4 B16: the change's lifecycle record (a lifecycle job's) is reset with the page: marked reverted by this job.
+    try {
+      this.d.lifecycle?.markReverted(row.project_id, row.job_id, job.id);
+    } catch (err) {
+      this.d.log?.warn(
+        { err, jobId: row.job_id },
+        'the reverted job’s lifecycle record could not be marked reverted',
+      );
+    }
     if (notes.length > 0)
       this.follow(
         'putting a revert’s images back on the Staging page',

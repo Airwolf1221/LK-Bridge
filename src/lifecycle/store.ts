@@ -78,6 +78,9 @@ export interface LifecycleRecord extends LifecycleRecordInput {
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly completedAt: number | null;
+  /** R4 B16: when Revert of the job that made this change succeeded, and the revert's own job (null: not reverted). */
+  readonly revertedAt: number | null;
+  readonly revertedBy: string | null;
 }
 
 interface RecordRow {
@@ -109,6 +112,8 @@ interface RecordRow {
   updated_at: number;
   completed_at: number | null;
   set_id?: number | null;
+  reverted_at?: number | null;
+  reverted_by?: string | null;
 }
 
 function parse<T>(text: string | null, fallback: T): T {
@@ -164,6 +169,8 @@ function toRecord(r: RecordRow): LifecycleRecord {
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     completedAt: r.completed_at,
+    revertedAt: r.reverted_at ?? null,
+    revertedBy: r.reverted_by ?? null,
   };
 }
 
@@ -211,6 +218,8 @@ export interface LifecycleSet extends LifecycleSetInput {
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly completedAt: number | null;
+  /** R4 B16: when Revert of the set's job succeeded (null: not reverted). */
+  readonly revertedAt: number | null;
 }
 
 interface SetRow {
@@ -236,6 +245,7 @@ interface SetRow {
   created_at: number;
   updated_at: number;
   completed_at: number | null;
+  reverted_at?: number | null;
 }
 
 function toSet(r: SetRow): LifecycleSet {
@@ -262,6 +272,7 @@ function toSet(r: SetRow): LifecycleSet {
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     completedAt: r.completed_at,
+    revertedAt: r.reverted_at ?? null,
   };
 }
 
@@ -595,19 +606,46 @@ export class LifecycleStore {
     ).map(toRecord);
   }
 
-  /** The page's newest record of these actions (complete or not). */
+  /**
+   * The page's newest record of these actions (complete or not). R4 B16: a change Revert undid is not the page's last
+   * change: its record is passed over.
+   */
   latest(projectId: string, pageId: string, actions: readonly LifecycleAction[]): LifecycleRecord | null {
-    return this.forPage(projectId, pageId).find((r) => actions.includes(r.action)) ?? null;
+    return (
+      this.forPage(projectId, pageId).find((r) => actions.includes(r.action) && r.revertedAt === null) ?? null
+    );
   }
 
-  /** The page's newest record that is still incomplete, if any. */
+  /** The page's newest record that is still incomplete, if any (R4 B16: never one whose job was reverted). */
   incomplete(projectId: string, pageId: string): LifecycleRecord | null {
     const r = this.db
       .prepare(
-        "SELECT * FROM lifecycle_records WHERE project_id = ? AND page_id = ? AND state = 'incomplete' ORDER BY id DESC LIMIT 1",
+        "SELECT * FROM lifecycle_records WHERE project_id = ? AND page_id = ? AND state = 'incomplete' AND reverted_at IS NULL ORDER BY id DESC LIMIT 1",
       )
       .get(projectId, pageId) as RecordRow | undefined;
     return r ? toRecord(r) : null;
+  }
+
+  /**
+   * R4 B16 (ADR 0081's deferred item): Revert of a lifecycle job succeeded: the records (and the whole-set record) that
+   * job worked on are marked reverted by the revert's own job. The rows stay (the history is never pruned); the tools
+   * no longer take them as the page's last change. Returns how many page records were marked.
+   */
+  markReverted(projectId: string, jobId: string, revertJobId: string): number {
+    const at = this.now();
+    const mine =
+      'AND reverted_at IS NULL AND (job_id = ? OR EXISTS (SELECT 1 FROM json_each(jobs) WHERE value = ?))';
+    const n = this.db
+      .prepare(
+        `UPDATE lifecycle_records SET reverted_at = ?, reverted_by = ?, updated_at = ? WHERE project_id = ? ${mine}`,
+      )
+      .run(at, revertJobId, at, projectId, jobId, jobId).changes;
+    this.db
+      .prepare(
+        `UPDATE lifecycle_sets SET reverted_at = ?, reverted_by = ?, updated_at = ? WHERE project_id = ? ${mine}`,
+      )
+      .run(at, revertJobId, at, projectId, jobId, jobId);
+    return n;
   }
 
   /** The newest records of a project (the dashboard's "Archive and lifecycle" list). */

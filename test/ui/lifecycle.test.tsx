@@ -435,4 +435,48 @@ describe('the Archive and lifecycle page', () => {
       screen.getByRole('heading', { name: 'Archive and lifecycle' }).closest('main') ?? document.body;
     expect(within(main).queryByRole('button', { name: /archive|unarchive|promote|delete/i })).toBeNull();
   });
+
+  it('R4 B16: a change Revert undid is marked reverted, with the revert’s job', async () => {
+    const record = {
+      id: 2,
+      pageId: 'harbour1',
+      pageName: '[BSRC] Old Harbour',
+      action: 'archive',
+      date: '2026-11-28',
+      state: 'complete',
+      previousState: 'authoritative',
+      previousName: '[BSRC] Old Harbour',
+      previousParentId: 'locs0001',
+      target: { name: '[BARC] Old Harbour', parentId: 'archive1' },
+      tagsRemoved: ['CANON'],
+      tagsAdded: ['Archived'],
+      principalId: 'pat_abc',
+      approver: null,
+      jobId: 'job_2',
+      jobs: ['job_2'],
+      proposalId: null,
+      detail: { verified: true },
+      createdAt: Date.now(),
+      completedAt: Date.now(),
+      revertedAt: Date.now(),
+      revertedBy: 'job_back',
+    };
+    installApi({
+      ...baseRoutes(),
+      'GET /lifecycle/records': {
+        project: { id: 'p', name: 'baisheng' },
+        total: 1,
+        records: [record],
+        principals: {},
+        links: { total: 0, lastSweep: null, running: null },
+      },
+    });
+    renderApp('/ui/lifecycle');
+    const tr = (await screen.findByText('Archived')).closest('tr')!;
+    expect(tr).toHaveTextContent('complete');
+    expect(tr).toHaveTextContent('reverted (job job_back)');
+    expect(
+      screen.getByText(/A change undone by Revert on the Review page is marked reverted/),
+    ).toBeInTheDocument();
+  });
 });

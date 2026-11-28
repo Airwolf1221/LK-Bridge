@@ -7,9 +7,10 @@
  * `migrate-staging` moves the images of the old LegendKeeper staging folder (D3's hidden `LK-Bridge staging`) to the
  * bridge's server staging. The command holds no LegendKeeper key and sends nothing itself: it writes a request into the
  * bridge's database; the RUNNING bridge (which holds the project's key and governor) carries it out within a minute and
- * writes what it did, which the command prints. The bridge copies each staged record's bytes to the server and makes
- * ONE proposal deleting the hidden assets and then the empty folder; it never deletes without the owner's approval, and
- * running the command again is safe.
+ * writes what it did, which the command prints. The bridge copies each staged record's bytes to the server and runs
+ * ONE job deleting the hidden assets and then the empty folder. R4 B16 (ADR 0081's deferred item): the owner ran the
+ * command, so the job runs directly, the owner's own action (it was a proposal); the dashboard's Jobs page shows it.
+ * Running the command again is safe.
  */
 import { pathToFileURL } from 'node:url';
 import { defaultMigrationsDir, migrationContextFromEnv, runMigrations } from '../db/migrate.js';
@@ -71,6 +72,8 @@ export async function runImagesCommand(
         );
         for (const x of list('leftAlone') as { id: string; name: string; why: string }[])
           out(`Left alone: ${x.name} (${x.id}): ${x.why}`);
+        if (typeof r.jobId === 'string')
+          out(`Job: ${r.jobId} (deleting them now; the dashboard's Jobs page shows it).`);
         if (m.proposalId) out(`Proposal: ${m.proposalId} (approve it on the dashboard's Proposals page).`);
         return 0;
       }

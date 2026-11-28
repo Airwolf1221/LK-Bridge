@@ -459,6 +459,18 @@ export class ImageStore {
   }
 
   /** The proposal ids earlier migrations of this project made (newest first). */
+  /** R4 B16: the delete jobs the migrations ran directly (newest first), as their results name them. */
+  migrationJobs(projectId: string): string[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT json_extract(result, '$.jobId') AS job FROM image_staging_migrations
+           WHERE project_id = ? AND json_extract(result, '$.jobId') IS NOT NULL ORDER BY id DESC LIMIT 20`,
+        )
+        .all(projectId) as { job: string }[]
+    ).map((r) => r.job);
+  }
+
   migrationProposals(projectId: string): string[] {
     return (
       this.db

@@ -1,8 +1,9 @@
 /**
  * v3 F2 (ADR 0049 decision 10): `npm run images -- migrate-staging --project <name>` moves the old LegendKeeper staging
  * folder to server staging. An image staged the D3 way (hidden in `LK-Bridge staging`) is copied to the server, its
- * record keeps its staged id, and ONE proposal deletes the hidden asset and then the empty folder. Nothing is deleted
- * without the proposal; running it again is safe.
+ * record keeps its staged id, and ONE job deletes the hidden asset and then the empty folder. R4 B16 (ADR 0081's
+ * deferred item): the owner asked for it, so the job runs directly, the owner's own action (it was a proposal); running
+ * it again is safe, and while its job is under way nothing new is sent.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { runImagesCommand } from '../../src/images/cli.js';
@@ -33,33 +34,23 @@ async function stageTheOldWay(world: ImagesWorld, name: string) {
   return svc.settle(svc.store.upload(PROJECT, started.row!.id)!);
 }
 
-const approve = async (world: ImagesWorld, id: string) => {
-  const pol = world.stack.runtime.policy;
-  await pol.commands.approve('owner', id);
-  for (
-    let i = 0;
-    i < 300 && !['executed', 'failed', 'conflicted'].includes(pol.proposals.get(id)!.state);
-    i++
-  )
-    await new Promise((r) => setTimeout(r, 20));
-  return pol.proposals.get(id)!.state;
-};
-
 describe('migrate-staging', () => {
-  it('copies to the server, proposes the deletes (never deletes itself), is idempotent, and the folder goes on approval', async () => {
+  it('copies to the server, deletes the hidden asset and the folder by ONE direct job, no proposal, is idempotent', async () => {
     w = await imagesWorld();
     const svc = w.stack.runtime.images;
+    const engine = w.stack.runtime.engine;
     const old = await stageTheOldWay(w, 'Old staged');
     expect(old).toMatchObject({ staged: true, state: 'uploaded' });
     const assetId = old.assetId!;
     const folder = w.assets.at('LK-Bridge staging');
 
+    // Writes paused, so the job waits: while it does, running the command again sends nothing new.
+    engine.controls.pauseWrites('test');
     const first = await svc.migrateStaging(PROJECT, 'owner');
-    expect(first).toMatchObject({ folder, copied: [old.id], leftAlone: [] });
-    expect(first.proposalId).toMatch(/^prop_/);
-    // Nothing deleted yet: only proposed.
-    expect(w.assets.assets.has(assetId)).toBe(true);
-    expect(w.assets.assets.has(folder)).toBe(true);
+    expect(first).toMatchObject({ folder, copied: [old.id], leftAlone: [], proposalId: null });
+    expect(first.jobId).toMatch(/^j/);
+    expect(first.message).toMatch(/now \(your request; the dashboard’s Jobs page shows it\)/);
+    expect(w.stack.runtime.policy.proposals.list({ project: PROJECT })).toEqual([]);
     const row = svc.store.upload(PROJECT, old.id)!;
     expect(row).toMatchObject({
       staged: true,
@@ -68,16 +59,22 @@ describe('migrate-staging', () => {
       serverSha256: old.webp.sha256,
     });
     expect(await svc.stagedImage(PROJECT, old.id)).not.toBeNull();
-    expect(w.stack.runtime.policy.proposals.get(first.proposalId!)!.summary).toMatch(/then the empty folder/);
-
-    // Again: nothing copied twice, nothing proposed twice.
     const again = await svc.migrateStaging(PROJECT, 'owner');
-    expect(again).toMatchObject({ copied: [], alreadyOnServer: [old.id], proposalId: null });
-    expect(again.pendingProposalId).toBe(first.proposalId);
+    expect(again).toMatchObject({
+      copied: [],
+      alreadyOnServer: [old.id],
+      jobId: null,
+      pendingJobId: first.jobId,
+    });
 
-    expect(await approve(w, first.proposalId!)).toBe('executed');
+    engine.controls.resumeWrites('test');
+    const done = await engine.wait(PROJECT, first.jobId!, 20_000);
+    expect(done?.status, JSON.stringify(done?.lastError)).toBe('succeeded');
+    expect(done?.title).toMatch(/then the empty folder/);
     expect(w.assets.assets.has(assetId)).toBe(false);
     expect(w.assets.assets.has(folder)).toBe(false);
+    // The owner's own action, as the dashboard's confirmed ones: not an agent's write for the Review page.
+    expect(done?.origin).toMatchObject({ kind: 'ui', client: 'owner', tool: 'images.migrate_staging' });
     const third = await svc.migrateStaging(PROJECT, 'owner');
     expect(third).toMatchObject({ folder: null, proposalId: null });
     expect(third.message).toMatch(/nothing to migrate/);
@@ -113,6 +110,7 @@ describe('migrate-staging', () => {
       clearInterval(tick);
     }
     expect(lines.join('\n')).toMatch(/Copied to the server: 1/);
-    expect(lines.join('\n')).toMatch(/Proposal: prop_/);
+    expect(lines.join('\n')).toMatch(/Job: j\S+ \(deleting them now; the dashboard's Jobs page shows it\)/);
+    expect(lines.join('\n')).not.toMatch(/Proposal:/);
   });
 });

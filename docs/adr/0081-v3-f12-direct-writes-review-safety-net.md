@@ -163,8 +163,10 @@ edit there is drift until it is approved).
 
 - **A document LegendKeeper has purged** is not recreated by Revert: the result names the copy's snapshot for a restore
   from the Snapshots page.
-- **The lifecycle record** (the bridge's own lifecycle history) is not reset by Revert; the page is.
-- **The CLI's `migrate-staging`** keeps making a proposal (the owner's own tool, run by hand).
+- **The lifecycle record** (the bridge's own lifecycle history) is not reset by Revert; the page is. (Done by
+  [amendment 4](#amendment-4-28-november-2026-the-r4-review-item-b16-two-deferred-items-done).)
+- **The CLI's `migrate-staging`** keeps making a proposal (the owner's own tool, run by hand). (Done by
+  [amendment 4](#amendment-4-28-november-2026-the-r4-review-item-b16-two-deferred-items-done).)
 - **Re-proposing a proposal's left-out items** keeps its proposal (it is the owner's proposal page).
 - **The pre-image's cost** (done by [amendment 3](#amendment-3-28-november-2026-the-r4-review-item-b14-the-pre-images-cost-carried)):
   a sidebar row update after the first now reads its rows for its pre-image (inside the lock).
@@ -288,3 +290,26 @@ confirmation, not a canon or lifecycle guard's verdict, so they still become pro
   (four rows changed on one page: the rows read once, each pre-image the row as it was, Revert puts them all back),
   and the pinned costs in `test/packs/costs.test.ts`, `test/packs/split.test.ts`, `test/resources/costs.test.ts`,
   `test/facts/etag.test.ts` and `test/facts/rank-order.test.ts`.
+
+## Amendment 4 (28 November 2026, the R4 review, item B16): two deferred items done
+
+- Status: **Proposed**, the owner's R4 list. Built and tested against the mock only.
+- **Revert resets the lifecycle record alongside the page.** When Revert of a lifecycle job (`archive_page`,
+  `unarchive_page`, `move_to_working`, `promote_page`, a whole set) succeeds, the records that job worked on, and its
+  set record, are marked reverted by the revert's own job (migration 5120: `reverted_at`, `reverted_by`). The rows stay
+  (the history is never pruned) and the dashboard's Archive and lifecycle page shows them as reverted; the tools pass
+  them over: the page's last archiving or Working move is the one before (`unarchive_page` and `promote_page` no longer
+  restore or suggest from a reverted one), an incomplete record of a reverted job no longer asks for a resume, and the
+  lifecycle audit no longer reports it.
+- **The CLI's `migrate-staging` runs directly at the owner's request.** The owner ran the command, so the job that
+  deletes the old staging folder's hidden assets (their bytes already on the server, and kept by the delete keeper as
+  usual) and then the empty folder runs at once, the owner's own action as the dashboard's confirmed ones are (an
+  owner-confirmed origin; on the Jobs page and in the journal, not on the Review page, which lists agents' work); it was a
+  proposal. While its job is under way, running the command again sends nothing new; a migration proposal made before
+  is still honoured.
+- **Kept as a documented limit**: a document LegendKeeper has purged is not recreated by Revert (the result names the
+  copy's snapshot for a restore from the Snapshots page).
+- Tests: `test/lifecycle/r4-b16-revert-resets-record.test.ts` (an archive at scope `write` reverted: the record marked
+  reverted by the revert's job, passed over by `latest` and `unarchive_page`, shown on the dashboard's list; an
+  incomplete record of a reverted job asks for no resume, and is marked once) and `test/images/migrate-staging.test.ts`
+  (one direct job, no proposal, nothing sent again while it waits; the command prints the job).

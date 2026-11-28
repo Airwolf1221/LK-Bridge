@@ -26,6 +26,7 @@ import type { LkClient } from '../lk/client.js';
 import { downloadAsset } from './download.js';
 import { createHash } from 'node:crypto';
 import {
+  SYSTEM_PRINCIPAL,
   TERMINAL_JOB_STATUSES,
   type JobEngine,
   type JobEngineEvents,
@@ -497,10 +498,12 @@ export class ImageService {
   /**
    * v3 F2 (ADR 0049 decision 10): moves the old LegendKeeper staging folder's images to server staging. For each staged
    * record whose hidden asset is in that folder, its bytes are downloaded (checked against the record's SHA-256) and
-   * kept on the server, and the record becomes a server-staged image (same staged id). Then ONE proposal deletes those
-   * hidden assets (the delete keeper keeps their bytes as usual) and, when nothing else is in it, the folder. Anything it
-   * does not know is listed and left alone. Never deletes without a proposal; idempotent: copied records are not copied
-   * again, and while its proposal is pending nothing new is proposed.
+   * kept on the server, and the record becomes a server-staged image (same staged id). Then ONE job deletes those hidden
+   * assets (the delete keeper keeps their bytes as usual) and, when nothing else is in it, the folder. R4 B16 (ADR 0081's
+   * deferred item): the owner asked for it (the CLI, run by hand), so the job runs directly, the owner's own action as
+   * the dashboard's confirmed ones are (on the Jobs page and in the journal); it was a proposal. Anything it does not
+   * know is listed and left alone. Idempotent: copied records are not copied again, and while its job (or an older
+   * migration's proposal) is under way nothing new is sent.
    */
   async migrateStaging(
     projectId: string,
@@ -512,8 +515,12 @@ export class ImageService {
     copied: string[];
     alreadyOnServer: string[];
     leftAlone: { id: string; name: string; why: string }[];
+    /** R4 B16: the job deleting the hidden assets (and the folder), run directly; null when none was submitted. */
+    jobId: string | null;
+    /** A migration proposal made before R4 B16 (always null now). */
     proposalId: string | null;
     pendingProposalId?: string;
+    pendingJobId?: string;
     message: string;
   }> {
     const name = this.stagingFolderName(projectId);
@@ -527,12 +534,18 @@ export class ImageService {
         copied,
         alreadyOnServer,
         leftAlone,
+        jobId: null,
         proposalId: null,
         message: `There is no “${name}” folder in the asset library: nothing to migrate. The imageStagingFolder setting can be cleared.`,
       };
     const pending = this.store
       .migrationProposals(projectId)
       .find((id) => ['pending', 'approved'].includes(this.o.proposals?.get(id)?.state ?? ''));
+    // R4 B16: a migration's delete job not finished yet (queued, waiting for budget, running).
+    const running = this.store.migrationJobs(projectId).find((id) => {
+      const j = this.o.engine.queries.getJob(projectId, id);
+      return j != null && !TERMINAL_JOB_STATUSES.has(j.status);
+    });
     const inside = this.o.assets.store.children(projectId, folder.id);
     for (const f of inside.folders) leftAlone.push({ id: f.id, name: f.name, why: 'a folder inside it' });
     const toDelete: string[] = [];
@@ -588,13 +601,27 @@ export class ImageService {
     if (pending)
       return {
         ...base,
+        jobId: null,
         proposalId: null,
         pendingProposalId: pending,
-        message: `A migration proposal (${pending}) is already waiting for the owner; nothing new was proposed.`,
+        message: `A migration proposal (${pending}) is already waiting for the owner; nothing new was done.`,
+      };
+    if (running)
+      return {
+        ...base,
+        jobId: null,
+        proposalId: null,
+        pendingJobId: running,
+        message: `A migration job (${running}) is already under way; nothing new was sent.`,
       };
     const empties = leftAlone.length === 0;
     if (toDelete.length === 0 && !empties)
-      return { ...base, proposalId: null, message: 'Nothing the bridge can remove: see leftAlone.' };
+      return {
+        ...base,
+        jobId: null,
+        proposalId: null,
+        message: 'Nothing the bridge can remove: see leftAlone.',
+      };
     const steps: StepSpec[] = [
       ...toDelete.map((id) => ({
         op: 'deleteAsset',
@@ -612,29 +639,39 @@ export class ImageService {
         : []),
     ];
     const summary = `migrate-staging: delete ${toDelete.length} hidden staged image(s) from “${name}” (now kept on the bridge’s server)${empties ? `, then the empty folder “${name}”` : `; the folder stays (${leftAlone.length} item(s) the bridge does not know)`}`;
+    // R4 B16: at the owner's request, directly: the owner's confirmed action (as the dashboard's are), one job.
     const submitted = await this.o.engine.submit({
       kind: 'batch_ops',
       project: projectId,
       steps,
       onError: 'stop',
       priority: 'P2',
-      origin: { kind: 'ui', client: 'owner', tool: 'images.migrate_staging', detail: by },
+      origin: {
+        kind: 'ui',
+        client: 'owner',
+        tool: 'images.migrate_staging',
+        detail: by,
+        principal: SYSTEM_PRINCIPAL,
+        ownerConfirmed: true,
+      },
       title: summary.slice(0, 300),
-      forceProposal: true,
-      proposal: { summary },
     });
+    const jobId = 'jobId' in submitted && typeof submitted.jobId === 'string' ? submitted.jobId : null;
     const proposalId = 'proposalId' in submitted ? submitted.proposalId : null;
-    if (record && proposalId) {
+    if (record && (jobId || proposalId)) {
       const mid = this.store.requestMigration(projectId, by);
       this.store.claimMigration(mid);
-      this.store.finishMigration(mid, 'done', { copied, direct: true }, proposalId);
+      this.store.finishMigration(mid, 'done', { copied, direct: true, jobId }, proposalId);
     }
     return {
       ...base,
+      jobId,
       proposalId,
-      message: proposalId
-        ? `Proposal ${proposalId} deletes them${empties ? ' and the folder' : ''}; approve it on the Proposals page.`
-        : 'Submitted.',
+      message: jobId
+        ? `Job ${jobId} deletes them${empties ? ' and the folder' : ''}, now (your request; the dashboard’s Jobs page shows it).`
+        : proposalId
+          ? `Proposal ${proposalId} deletes them${empties ? ' and the folder' : ''}; approve it on the Proposals page.`
+          : 'Submitted.',
     };
   }
 

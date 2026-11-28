@@ -1291,6 +1291,11 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     review,
     policy: policy.store,
     now: () => (o.clock ?? systemClock).now(),
+    // R4 B16: the bridge's own lifecycle record, reset with the page.
+    lifecycle: {
+      markReverted: (projectId, jobId, revertJobId) =>
+        lifecycle.store.markReverted(projectId, jobId, revertJobId),
+    },
     // v3 F12 (ADR 0081, D3): a deletion LegendKeeper can no longer undo itself, brought back from its copy.
     recreatePages: (projectId, snapshotId, rootId) =>
       recreatePagesFromCopy(

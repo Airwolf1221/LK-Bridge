@@ -1078,7 +1078,7 @@ export class Audits {
     const recs = db
       .prepare(
         `SELECT id, page_id, page_name, action, created_at, job_id FROM lifecycle_records
-         WHERE project_id = ? AND state = 'incomplete' AND set_id IS NULL ORDER BY id`,
+         WHERE project_id = ? AND state = 'incomplete' AND set_id IS NULL AND reverted_at IS NULL ORDER BY id`,
       )
       .all(projectId) as {
       id: number;
@@ -1091,7 +1091,7 @@ export class Audits {
     const sets = db
       .prepare(
         `SELECT id, root_id, root_name, action, created_at, job_id, pages FROM lifecycle_sets
-         WHERE project_id = ? AND state = 'incomplete' ORDER BY id`,
+         WHERE project_id = ? AND state = 'incomplete' AND reverted_at IS NULL ORDER BY id`,
       )
       .all(projectId) as {
       id: number;
