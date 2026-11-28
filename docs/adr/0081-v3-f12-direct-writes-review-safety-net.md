@@ -313,3 +313,21 @@ confirmation, not a canon or lifecycle guard's verdict, so they still become pro
   reverted by the revert's job, passed over by `latest` and `unarchive_page`, shown on the dashboard's list; an
   incomplete record of a reverted job asks for no resume, and is marked once) and `test/images/migrate-staging.test.ts`
   (one direct job, no proposal, nothing sent again while it waits; the command prints the job).
+
+## Amendment 5 (28 November 2026, the R4 review, item B21): the card fixes, verified
+
+- Status: **Proposed**, the owner's R4 list. Built and tested against the mock only.
+- **Checked on the real review data** of a direct create at scope `write` (the compact character package: a Working
+  page made from its template, its sidebar rows written one request each), then on the card:
+  - **A created page's sidebar rows collapse into one line: it was not so.** The card listed every other write of the
+    job to the page it made as a line of its own ("part of a page the job made (updatePropertyRow)", seventeen of them
+    and more), and the page's own line listed none of its rows (a row update's body holds no key). Now the page's line
+    folds them in (`covers`: "With the job's 18 writes to it (name and tags, sidebar rows, page text): they go with the
+    page, which Revert deletes again while nobody has touched it") and lists the rows it set, one line each, by their
+    keys (the fact the tool named, or the row's key in the journal's pre-image).
+  - **Revert is hidden when there is nothing to revert**: so (`revertible: false`).
+  - **Revert of a create deletes the Working pages it made that nobody has touched since**: so; the preview says "a
+    page the job made, untouched since: deleted (a copy is kept first)", and the revert deletes it.
+- Tests: `test/review/r4-b21-card-fixes.test.ts` (the real data: one line for the page, its rows under it, Revert shown
+  on it, the preview and the revert of the create) and `test/ui/review.test.tsx` (the card with those shapes: one change
+  for the page with its rows, Revert hidden where nothing can be put back, the create's preview and what Revert sends).

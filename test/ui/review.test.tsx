@@ -283,6 +283,133 @@ describe('the Review page, v3 F12 (ADR 0081, D2)', () => {
   });
 });
 
+// R4 B21: the three card fixes F12 reported, on the shapes the server gives for a direct create
+// (test/review/r4-b21-card-fixes.test.ts checks those shapes against the real review data).
+describe('the Review card fixes, R4 B21', () => {
+  const made = item({
+    jobId: 'job_made1',
+    tool: 'arkona_create_character',
+    summary: 'arkona_create_character: Card Fixes (Working): 1 new page',
+    pages: [{ id: 'cardfix1', name: 'Card Fixes - Character Reference' }],
+    revertible: true,
+  });
+  const madeDetail = {
+    ...made,
+    pageChanges: [
+      {
+        page: { id: 'cardfix1', name: 'Card Fixes - Character Reference' },
+        changes: [
+          {
+            key: 'entity:resource:cardfix1',
+            kind: 'entity',
+            what: 'a page the job made ([BWRK] Card Fixes - Character Reference)',
+            steps: [3],
+            uncertain: false,
+            fields: [
+              { field: 'name', before: null, after: '[BWRK] Card Fixes - Character Reference' },
+              { field: 'parent', before: null, after: '[INDEX] Working' },
+            ],
+            facts: [
+              { key: 'Reference Type', before: null, after: 'Compact Character Reference' },
+              { key: 'Status', before: null, after: 'Working' },
+              { key: 'Race / Species', before: null, after: 'Human' },
+            ],
+            covers: { writes: 18, what: ['name and tags', 'sidebar rows', 'page text'] },
+          },
+        ],
+      },
+    ],
+    revertable: { ok: true, reason: null },
+  };
+
+  it('a created page’s sidebar rows collapse into one line: the page’s own, its rows listed under it', async () => {
+    const user = userEvent.setup();
+    installApi({
+      ...baseRoutes(),
+      ...reviewRoutes([made]),
+      'GET /review/job_made1': { item: madeDetail },
+    });
+    renderApp('/ui/review');
+    const card = (await screen.findByText(made.summary)).closest('li')!;
+    await user.click(within(card).getByRole('button', { name: 'Show the changes' }));
+    const page = await within(card).findByRole('heading', { name: 'Card Fixes - Character Reference' });
+    const section = page.closest('section')!;
+    // ONE change for the page, the job's writes to it folded into its line.
+    expect(section.querySelectorAll('.review-change')).toHaveLength(1);
+    expect(
+      within(section).getByText(/With the job’s 18 writes to it \(name and tags, sidebar rows, page text\)/),
+    ).toBeInTheDocument();
+    expect(within(section).queryByText(/part of a page the job made/)).toBeNull();
+    // Its rows, one line each under it.
+    const rows = within(section).getAllByRole('row').slice(1);
+    expect(rows.map((r) => r.textContent)).toEqual([
+      'Reference Type(none)Compact Character Reference',
+      'Status(none)Working',
+      'Race / Species(none)Human',
+    ]);
+  });
+
+  it('Revert is hidden where there is nothing to revert, and shown where there is', async () => {
+    installApi({
+      ...baseRoutes(),
+      ...reviewRoutes([
+        made,
+        item({ jobId: 'job_nothing', summary: 'set_facts: nothing changed', revertible: false }),
+      ]),
+    });
+    renderApp('/ui/review');
+    const withRevert = (await screen.findByText(made.summary)).closest('li')!;
+    const nothing = screen.getByText('set_facts: nothing changed').closest('li')!;
+    expect(within(withRevert).getByRole('button', { name: 'Revert…' })).toBeInTheDocument();
+    expect(within(nothing).queryByRole('button', { name: 'Revert…' })).toBeNull();
+  });
+
+  it('Revert of a create: the preview says the untouched Working page it made is deleted, and the revert sends that', async () => {
+    const user = userEvent.setup();
+    const gate = answersAtOnce(() => ({ revert: { revertJobId: 'job_revert9', message: 'submitted' } }));
+    const api = installApi({
+      ...baseRoutes(),
+      ...reviewRoutes([made]),
+      'GET /review/job_made1': { item: madeDetail },
+      'GET /jobs/job_made1/revert': {
+        preview: {
+          jobId: 'job_made1',
+          projectId: 'lkp_baisheng',
+          eligible: { ok: true },
+          ready: 1,
+          notReverted: 0,
+          targets: [
+            {
+              key: 'entity:resource:cardfix1',
+              kind: 'entity',
+              page: { id: 'cardfix1', name: 'Card Fixes - Character Reference' },
+              what: 'a page the job made ([BWRK] Card Fixes - Character Reference)',
+              state: 'ready',
+              // The server's own words (src/review/entity-undo.ts), as test/review/r4-b21-card-fixes.test.ts reads them.
+              detail: 'a page the job made, untouched since: deleted (a copy is kept first)',
+            },
+          ],
+        },
+      },
+      'POST /jobs/job_made1/revert': gate.route,
+      'POST /security/reauth': gate.reauth,
+    });
+    renderApp('/ui/review');
+    const card = (await screen.findByText(made.summary)).closest('li')!;
+    await user.click(within(card).getByRole('button', { name: 'Revert…' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(/untouched since: deleted \(a copy is kept first\)/)).toBeInTheDocument();
+    expect(within(dialog).getByText('will be put back')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: /^Revert/ }));
+    await reauthenticate(user);
+    await screen.findByText('Revert submitted.');
+    expect(api.find('POST', '/jobs/job_made1/revert').at(-1)!.body).toEqual({
+      confirm: true,
+      confirmPartial: false,
+    });
+  });
+});
+
 // v3 F12 (ADR 0081): the safety rails (Clients & Access) and the pack tools' "always propose" switches (Packs) are
 // gone: an agent's scope alone decides. Their tests went with them; these check that neither is offered.
 describe('the safety rails and the tools’ switches are gone (v3 F12)', () => {

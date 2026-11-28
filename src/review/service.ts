@@ -493,7 +493,7 @@ export class ReviewService {
     }
     const pageChanges = [...groups.entries()]
       .sort(([a], [b]) => (a === '' ? 1 : 0) - (b === '' ? 1 : 0))
-      .map(([, g]) => g);
+      .map(([, g]) => ({ ...g, changes: foldIntoCreation(g.changes, targets) }));
     const job = this.d.engine.queries.getJob(projectId, jobId)!;
     const revertable = !TERMINAL_JOB_STATUSES.has(job.status)
       ? { ok: false, reason: 'the job is still running' }
@@ -549,4 +549,48 @@ export class ReviewService {
   markReverted(projectId: string, jobId: string): void {
     this.store.markReviewed(projectId, [jobId], 'owner', 'revert');
   }
+}
+
+/** The words a covered write is shown in, folded into its page's creation (R4 B21). */
+const COVERED_WORDS: Readonly<Record<string, string>> = {
+  updatePropertyRow: 'sidebar rows',
+  createPropertyRow: 'sidebar rows',
+  deletePropertyRow: 'sidebar rows',
+  updateProperty: 'sidebar properties',
+  createProperty: 'sidebar properties',
+  replaceDocumentBlocks: 'page text',
+  updateBlock: 'page text',
+  insertBlock: 'page text',
+  replaceBlock: 'page text',
+  updateResource: 'name and tags',
+  moveResource: 'its place',
+};
+
+/**
+ * R4 B21 (ADR 0081 D2, "a created page's sidebar rows collapse into one line"): on a page the job made, every other write
+ * of the job to it (each sidebar row, its text, its name and tags) was a line of its own ("part of a page the job made
+ * (updatePropertyRow)", seventeen of them for a compact character). They are folded into the page's own line, which says
+ * how many and what, and lists the rows it set.
+ */
+export function foldIntoCreation(changes: readonly ChangeView[], targets: readonly Target[]): ChangeView[] {
+  const covered = new Map<string, Target[]>();
+  for (const t of targets)
+    if (t.kind === 'none' && t.coveredBy?.startsWith('entity:resource:'))
+      covered.set(t.coveredBy, [...(covered.get(t.coveredBy) ?? []), t]);
+  if (covered.size === 0) return [...changes];
+  const folded = new Set<string>();
+  const out: ChangeView[] = [];
+  for (const c of changes) {
+    const mine = c.kind === 'entity' ? covered.get(c.key) : undefined;
+    if (!mine) {
+      out.push(c);
+      continue;
+    }
+    for (const t of mine) folded.add(t.key);
+    const ops = mine.map((t) => /\(([A-Za-z]+)\)$/.exec(t.what)?.[1] ?? '');
+    const what = [...new Set(ops.map((o) => COVERED_WORDS[o] ?? 'other writes'))];
+    out.push({ ...c, covers: { writes: mine.length, what } });
+  }
+  // The folded writes' own lines go; anything else stays.
+  return out.filter((c) => !folded.has(c.key));
 }

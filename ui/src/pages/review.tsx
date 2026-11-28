@@ -271,6 +271,14 @@ function ChangeBody({ c }: { c: ReviewChange }) {
           ))}
         </dl>
       )}
+      {/* R4 B21: the page the job made, in one line with everything the job wrote to it. */}
+      {c.covers && c.covers.writes > 0 && (
+        <p className="muted small-text" data-covers>
+          With the job’s {c.covers.writes} {c.covers.writes === 1 ? 'write' : 'writes'} to it (
+          {c.covers.what.join(', ')}
+          ): they go with the page, which Revert deletes again while nobody has touched it.
+        </p>
+      )}
       {c.coveredBy && <p className="muted small-text">{c.coveredBy}.</p>}
       {c.notRevertible && (
         <p className="note small-text">

@@ -2805,6 +2805,8 @@ export interface ReviewChange {
   facts?: { key: string; before: string | null; after: string | null }[];
   /** v3 F12: what reverts this with something else (a page the job made), in words. */
   coveredBy?: string;
+  /** R4 B21: on a page the job made, its other writes to it folded into the page's line: how many, and what. */
+  covers?: { writes: number; what: string[] };
   links?: {
     title: string;
     added: { id: string; name: string | null }[];

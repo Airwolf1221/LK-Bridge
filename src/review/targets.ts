@@ -1038,12 +1038,27 @@ function createdPageTarget(
   };
   const documents = new Map<string, string>();
   const sidebar = new Map<string, string>();
+  // R4 B21: a row update's body holds no key: it is the fact the tool named, or the row's key in the journal's pre-image
+  // (the row itself, or the property with its rows).
+  const keyOf = (w: StepRecord, b: Obj): string | undefined => {
+    if (typeof b.key === 'string') return b.key;
+    const fact = (w.options.journalOperation as { factKey?: unknown } | undefined)?.factKey;
+    if (typeof fact === 'string') return fact;
+    const rowId = w.params.path?.rowId;
+    const pre = rec.journal.find((e) => e.stepNo === w.stepNo)?.preImage;
+    if (!isObj(pre) || rowId === undefined) return undefined;
+    if (pre.id === rowId && typeof pre.key === 'string') return pre.key;
+    const rows = Array.isArray(pre.rows) ? pre.rows : Array.isArray(pre.data) ? pre.data : [];
+    const row = (rows as unknown[]).find((x) => isObj(x) && x.id === rowId);
+    return isObj(row) && typeof row.key === 'string' ? row.key : undefined;
+  };
   for (const w of writes) {
     if (w.stepNo <= s.stepNo || w.params.path?.resourceId !== id) continue;
     if (w.opId === 'createPropertyRow' || w.opId === 'updatePropertyRow') {
       const b = bodyOf(w.params);
       const content = Array.isArray(b.content) ? runsText(b.content as unknown[]) : str(b.text);
-      if (typeof b.key === 'string') sidebar.set(b.key, content ?? '');
+      const key = keyOf(w, b);
+      if (key !== undefined) sidebar.set(key, content ?? '');
     }
     if (w.opId === 'updateResource') left = { ...left, ...pickResource(bodyOf(w.params)) };
     if (w.opId === 'moveResource' && bodyOf(w.params).parentId !== undefined)
@@ -1052,7 +1067,6 @@ function createdPageTarget(
     const v = isObj(w.result) ? str(w.result.version) : undefined;
     if (docId && v) documents.set(docId, v);
   }
-  void rec;
   return {
     key: `entity:resource:${id}`,
     kind: 'entity',
