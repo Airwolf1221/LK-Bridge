@@ -598,6 +598,17 @@ export interface PackPlan {
     /** v3 F6c (ADR 0080): `nation`: a promoted nation's index, recorded in the Nation type (absent: Character). */
     readonly kind?: 'nation';
   }[];
+  /**
+   * R4 B15 (ADR 0080's deferred item): a national subindex the package makes (`createSubindex`, once the Nation type is
+   * seeded), bound as its nation's role when the job succeeds, as create_index's role form binds one.
+   */
+  readonly roles?: readonly {
+    readonly ownerNodeId: string;
+    readonly ownerName: string;
+    readonly role: string;
+    readonly nodeId: string;
+    readonly name: string;
+  }[];
 }
 
 export interface PlanEnv {

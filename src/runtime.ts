@@ -967,6 +967,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     bulkMax: () => toolsSettings.indexClassifyBulkMax,
     // v3 F6c (ADR 0080): the owner's Nation Subindexes mappings feed the nation subindex rule (the two reports agree).
     nationSubindex: (projectId) => nationRef.current?.classifierInput(projectId) ?? null,
+    // R4 B15: once the Nation type is seeded, a nation is found by its entry (the two reports agree after a move too).
+    nations: (projectId) => nationRef.current?.classifierNations(projectId) ?? null,
   });
   // v3 F6c (ADR 0080): territories, nations and their subindexes: the five structural types' seeding, the role
   // bindings placement reads, the Nation Subindexes report and decisions, and the three checks' input.

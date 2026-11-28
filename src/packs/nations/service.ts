@@ -407,6 +407,18 @@ export class NationTaxonomyService {
     };
   }
 
+  /**
+   * R4 B15 (ADR 0080's deferred item): the Nation entries' index ids, for F6b's classifier once the Nation type is
+   * seeded (null before), with a key that moves when the entries change.
+   */
+  classifierNations(projectId: string): { readonly key: string; readonly ids: ReadonlySet<string> } | null {
+    const store = this.store(projectId);
+    const nt = store.typeByKind('nation');
+    if (!nt || nt.taxonomySeededAt === null) return null;
+    const ids = new Set(store.entries(nt.id).map((e) => e.sourceNodeId));
+    return { key: `nations:${[...ids].sort().join(',')}`, ids };
+  }
+
   /** The Nation entries' short names, by the nation index's id. */
   shortNames(projectId: string): Map<string, string> {
     const store = this.store(projectId);

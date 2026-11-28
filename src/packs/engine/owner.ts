@@ -538,6 +538,8 @@ export async function planOwner(env: OwnerEnv, input: OwnerInput): Promise<PackP
 
   // ---------------------------------------------------------------------------------- the national subindex
   let subParent: { existing: TreeNode } | { planned: true } | null = null;
+  /** R4 B15: the nation's role the new subindex is, bound once the job succeeds (null: none to record). */
+  let subRole: { ownerNodeId: string; ownerName: string; role: string } | null = null;
   if (subName) {
     const natNode = promote
       ? null
@@ -586,6 +588,23 @@ export async function planOwner(env: OwnerEnv, input: OwnerInput): Promise<PackP
             },
           );
         subParent = { existing: natNode };
+        // R4 B15 (ADR 0080's deferred item): once the Nation type is seeded, the subindex is the nation's role its name
+        // says (`<Nation> <Role>`), and the job binds it when it succeeds, as create_index's role form does. A role
+        // bound to another index already is refused: that index is the home.
+        if (t.roles?.nationSeeded && nat && fits) {
+          const role =
+            cats
+              .map((c) => t.roles!.roleForCategory(c))
+              .find((r) => r !== null && k(`${nat.shortName ?? natName} ${r}`) === k(subName)) ?? null;
+          const bound = role ? t.roles.bindings.get(natNode.id)?.get(role) : undefined;
+          if (role && bound)
+            refuse(
+              'ROLE_BOUND',
+              `${nat.name}’s ${role} is bound already, to ${t.node(bound)?.rawName ?? bound}: give it as home instead of createSubindex.`,
+              { bound: { id: bound, name: t.node(bound)?.rawName ?? null } },
+            );
+          else if (role) subRole = { ownerNodeId: natNode.id, ownerName: nat.name, role };
+        }
       } else if (promote) subParent = { planned: true };
       if (home === null || home.kind !== 'planned' || home.key !== 'subindex')
         refuse(
@@ -1226,6 +1245,7 @@ export async function planOwner(env: OwnerEnv, input: OwnerInput): Promise<PackP
           }
         : {}),
       ...(subRaw ? { createSubindex: subRaw } : {}),
+      ...(subRole ? { subindexRole: { nation: subRole.ownerName, role: subRole.role } } : {}),
       ...(navPlan ? { createCharacterNavigation: navPlan.path } : {}),
       continuity: { type: continuityType, name: continuity },
     },
@@ -1257,6 +1277,7 @@ export async function planOwner(env: OwnerEnv, input: OwnerInput): Promise<PackP
         }
       : {}),
     ...(overridden && override ? { summaryNote: `home override: ${override}` } : {}),
+    ...(subRole && subPage ? { roles: [{ ...subRole, nodeId: subPage.id, name: subPage.rawName }] } : {}),
   };
 }
 

@@ -1501,7 +1501,10 @@ listed in [packs.md](packs.md#the-owner-table-v3-f3b)).
   Polities index) is `NATION_NEEDS_INDEX`; `promoteNation: true` makes `[INDEX] <Nation>` from AI Index there (its
   routing text drafted), moves the Reference into it (id, links and tags kept) and places the owner beside it, in the
   same proposal; the move of canon makes it canonical. `createSubindex: "<Nation> <Category>"` makes one national
-  subindex, its own step, for a category the type lives in.
+  subindex, its own step, for a category the type lives in. Once the Nation type is seeded it is `<Nation> <Role>` (the
+  nation's short name first), and the job binds it as that nation's role when it succeeds, as `create_index`'s role form
+  does (R4 B15); a role bound to another index already is refused with `ROLE_BOUND`, naming that index (give it as
+  `home`).
 - **The race roster.** `type: "Species"` with `kind`: `racialGroup` (home Races of Arkona, `<Group> - Racial Group
 Reference`, tag Racial Group), `race` (home its group's Racial Group Reference or Races of Arkona, `<Race> - Core
 Information`, Reference Type Race Core Reference) or `subrace` (home its race's Core Information, `<Subrace> -

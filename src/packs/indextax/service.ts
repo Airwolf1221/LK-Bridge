@@ -78,6 +78,13 @@ export interface IndexClassifyDeps {
     readonly specialists: readonly string[];
     readonly shortNames: ReadonlyMap<string, string>;
   } | null;
+  /**
+   * R4 B15 (ADR 0080's deferred item): the Nation entries' index ids once the Nation type is seeded (null before), for the
+   * nation rule, with a key that moves when they change.
+   */
+  readonly nations?: (
+    projectId: string,
+  ) => { readonly key: string; readonly ids: ReadonlySet<string> } | null;
 }
 
 export interface ReportRow {
@@ -239,7 +246,8 @@ export class IndexClassifyService {
       .map((c) => `${c.rootIndexId}:${c.unknownIndexName}:${[...c.entryIds].sort().join(',')}`)
       .join(';');
     const ns = this.d.nationSubindex?.(projectId)?.key ?? '';
-    return [this.d.tree.queries.version(projectId), r.pack.id, rulesVersion, charKey, ns].join('|');
+    const nations = this.d.nations?.(projectId)?.key ?? '';
+    return [this.d.tree.queries.version(projectId), r.pack.id, rulesVersion, charKey, ns, nations].join('|');
   }
 
   private *baseSteps(projectId: string, key: string, chars: CharacterTaxonomy[]): Generator<void, Base> {
@@ -263,6 +271,10 @@ export class IndexClassifyService {
         ...(() => {
           const ns = this.d.nationSubindex?.(projectId);
           return ns ? { nationSubindex: ns } : {};
+        })(),
+        ...(() => {
+          const nations = this.d.nations?.(projectId);
+          return nations ? { nations: nations.ids } : {};
         })(),
       },
       IndexClassifyService.CHUNK,

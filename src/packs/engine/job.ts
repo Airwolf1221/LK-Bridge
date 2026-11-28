@@ -47,6 +47,7 @@ import {
 import type { PackPlan, PlannedImage, PlannedPage } from './plan.js';
 import { CORE_TEXT_FILLER, coreTextChanges, coreTextWords, type CoreTextInput } from './core.js';
 import { mapArtRecordSteps } from '../../jobs/items.js';
+import { roleBindingStep } from '../nations/records.js';
 import type { PlanEnv } from './plan.js';
 
 type Obj = Record<string, unknown>;
@@ -1103,6 +1104,18 @@ export function buildPackJob(env: PlanEnv, plan: PackPlan): Result<PackJob> {
       },
     });
     labels.push('record what each group placed');
+  }
+  // R4 B15 (ADR 0080's deferred item): a national subindex the package made, bound as its nation's role once every step
+  // before succeeded (the last steps, as create_index's role form records it).
+  for (const r of plan.roles ?? []) {
+    steps.push(roleBindingStep({ ownerNodeId: r.ownerNodeId, role: r.role, nodeId: r.nodeId }));
+    labels.push(`bind ${r.name} as ${r.ownerName}’s ${r.role}`);
+    operations.push({
+      tool,
+      pack: pack.id,
+      kind: 'role_binding',
+      summaryLabel: `${r.name}: bound as ${r.ownerName}’s ${r.role} (Repository Mappings) once it is made`,
+    });
   }
 
   // The proposal's page-level summary: one operation per new page, in creation order.
