@@ -1425,9 +1425,9 @@ Measured against the mock LegendKeeper (test/packs/costs.test.ts), every request
 | Package                                                | Plan reads | Job reads | Job writes |
 | ------------------------------------------------------ | ---------- | --------- | ---------- |
 | Compact, Working, a dry run                            | 4          | 0         | 0          |
-| Compact, Working                                       | 4          | 20        | 19         |
-| Developed, Working: Core, Biography and a Relationship | 8          | 57        | 46         |
-| An Art page with one image for an existing character   | 7          | 28        | 16         |
+| Compact, Working                                       | 4          | 35        | 19         |
+| Developed, Working: Core, Biography and a Relationship | 8          | 88        | 46         |
+| An Art page with one image for an existing character   | 7          | 37        | 16         |
 
 Three of the planning reads are the pack's governance pages (read again in the job's first check). Since v3 F7d an art
 call also reads the identity page (and an existing Art page's sidebar) to plan; a new Art page's job checks the identity
@@ -1668,11 +1668,11 @@ Measured against the mock LegendKeeper (test/packs/owner-costs.test.ts), every r
 | Package                                      | Plan reads | Job reads | Job writes |
 | -------------------------------------------- | ---------- | --------- | ---------- |
 | Compact owner, a dry run                     | 4          | 0         | 0          |
-| Compact owner, Working                       | 4          | 20        | 13         |
-| Compact owner, Authoritative                 | 4          | 18        | 13         |
-| promoteNation: index, Reference moved, owner | 7          | 31        | 16         |
-| Relationship of two canon characters         | 14         | 40        | 15         |
-| Art: a new Art page with one image           | 9          | 29        | 17         |
+| Compact owner, Working                       | 4          | 29        | 13         |
+| Compact owner, Authoritative                 | 5          | 27        | 13         |
+| promoteNation: index, Reference moved, owner | 8          | 40        | 16         |
+| Relationship of two canon characters         | 14         | 48        | 15         |
+| Art: a new Art page with one image           | 9          | 37        | 17         |
 | Art: one image on an existing Art page       | 7          | 11        | 3          |
 | Brief                                        | 0          | -         | -          |
 | Brief, `live: true`                          | 1          | -         | -          |
@@ -1930,13 +1930,13 @@ has the new name; only what is left is planned). `report` (a rename's id, its pr
 state and that list, free.
 
 **Costs (measured against the mock).** Planning reads each page of the set and each document holding the name once, plus
-the pack's three governance reads: 22 reads for the test character (seven pages, six other pages naming her, two
-chronology rows); its approved job (the plan's ticks: 7 items left out) 185 requests, 46 of them writes, its check,
-read-back and change snapshot included (CR-2026-11-R3: history is judged again when the job runs, one read of each page
-with restatements; 177 before that, and 185 with 49 writes before the amendment, which no longer writes the two custom
-labels; R3-56's moves in sequence send one move fewer, 47 writes before, and two of the moves read their page and send
-nothing). The culture with six characters: 13 reads to plan, its job 95 requests, 20 of them writes (93 before R3; 98
-before the amendment). `dryRun` states the plan's own estimate (`cost`). A plan whose check or read-back would hold more
+the pack's three governance reads: 27 requests for the test character (seven pages, six other pages naming her, two
+chronology rows); its job (the plan's ticks: 7 items left out) 194 requests, 46 of them writes, its check, read-back and
+change snapshot included (v3 F12: each sidebar row write reads its rows first, for Revert, 185 before; CR-2026-11-R3:
+history is judged again when the job runs, one read of each page with restatements; 177 before that, and 185 with 49
+writes before the amendment, which no longer writes the two custom labels; R3-56's moves in sequence send one move
+fewer, 47 writes before, and two of the moves read their page and send nothing). The culture with six characters: 13
+reads to plan, its job 96 requests, 20 of them writes (95 before F12; 93 before R3; 98 before the amendment). `dryRun` states the plan's own estimate (`cost`). A plan whose check or read-back would hold more
 than 5,000 entries in one step is refused before anything is proposed (`STEP_TOO_LARGE`).
 
 ### Selective approval (every proposal made of items)
@@ -2104,9 +2104,9 @@ proposal. `arkona_create_character`'s `split` is refused with the same code.
 | `arkona_split_appraisal`                                                            | 0 (`live: true`: 2 a page, at most 25)                                         | 0      |
 | `arkona_split_owner`, a character monolith: plan (dry run)                          | 13 (10 the plan's own, 3 the pack's governance)                                | 0      |
 | the same, proposed                                                                  | 26                                                                             | 0      |
-| its job (six new owners and a new index, the Core upgrade, one remapped Dependency) | 248 (estimated 175 reads)                                                      | 89     |
+| its job (six new owners and a new index, the Core upgrade, one remapped Dependency) | 298 (estimated 175 reads: the pre-image reads not counted yet)                 | 89     |
 | `arkona_split_owner`, an owner with two domains: proposed                           | 12                                                                             | 0      |
-| its job (one new owner, one existing owner, two remapped Dependencies)              | 84 (estimated 58 reads)                                                        | 22     |
+| its job (one new owner, one existing owner, two remapped Dependencies)              | 97 (estimated 58 reads: the pre-image reads not counted yet)                   | 22     |
 | phase 2                                                                             | `archive_page`'s own (about 6 reads to plan, then about 18 reads and 8 writes) | 8      |
 | a conflict on an existing owner's append (LegendKeeper answers 412)                 | one more read, and the write again                                             | 1      |
 
