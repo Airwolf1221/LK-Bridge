@@ -249,7 +249,12 @@ export interface ChronologyTarget {
     /** v3 F2 (ADR 0049): the tail the bridge wrote in the event's name ('' for none; absent when unknown). */
     readonly nameTail?: string;
   } | null;
-  readonly unlink?: { readonly tableDocumentId: string; readonly rowId: string } | null;
+  /** The link the change takes off; R4 A1-27: with `eventId`, only while it still names that event. */
+  readonly unlink?: {
+    readonly tableDocumentId: string;
+    readonly rowId: string;
+    readonly eventId?: string;
+  } | null;
 }
 
 export interface ChronologyRecord {
@@ -605,10 +610,21 @@ export class ChronologyStore {
       );
   }
 
-  unlink(projectId: string, tableDocumentId: string, rowId: string): void {
-    this.db
-      .prepare('DELETE FROM chronology_links WHERE project_id = ? AND table_document_id = ? AND row_id = ?')
-      .run(projectId, tableDocumentId, rowId);
+  /**
+   * Takes a row's link off. R4 A1-27: with `eventId`, only while the link still pairs the row with that event (a link made
+   * since, to another event, stays).
+   */
+  unlink(projectId: string, tableDocumentId: string, rowId: string, eventId?: string): void {
+    if (eventId !== undefined)
+      this.db
+        .prepare(
+          'DELETE FROM chronology_links WHERE project_id = ? AND table_document_id = ? AND row_id = ? AND event_id = ?',
+        )
+        .run(projectId, tableDocumentId, rowId, eventId);
+    else
+      this.db
+        .prepare('DELETE FROM chronology_links WHERE project_id = ? AND table_document_id = ? AND row_id = ?')
+        .run(projectId, tableDocumentId, rowId);
   }
 
   links(projectId: string, tableDocumentId?: string): ChronologyLink[] {

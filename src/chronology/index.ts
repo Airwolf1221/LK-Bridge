@@ -869,7 +869,12 @@ export function createChronology(d: ChronologyDeps): Chronology {
         .map((s) => (s.value as { verification?: { status?: unknown } } | null)?.verification)
         .find((v) => v !== undefined);
       if (rec.target.unlink)
-        store.unlink(job.projectId, rec.target.unlink.tableDocumentId, rec.target.unlink.rowId);
+        store.unlink(
+          job.projectId,
+          rec.target.unlink.tableDocumentId,
+          rec.target.unlink.rowId,
+          rec.target.unlink.eventId,
+        );
       if (rec.target.link) store.link(job.projectId, rec.target.link);
       const done = store.complete(job.projectId, rec.id, {
         ...(verification
