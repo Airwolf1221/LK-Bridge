@@ -802,10 +802,14 @@ export function createPacks(d: PacksDeps): Packs {
     const indexTags = deriveIndexTaxonomy(pack, blocksBySource);
     if (indexTags?.state === 'differs' && indexTags.parsed) {
       const before = pack.rules.indexTaxonomy!;
+      // R4 A4-08: the section is the authority for all three parts, the narrative grammar too. Spreading `before` kept
+      // `narrativeGrammar: true` when the section went back to its older form (a story's tag, no Narratives line), so
+      // every later check found it different and offered yet another version: the pack could never be approved again.
+      const { narrativeGrammar: _was, ...rest } = before;
       const rules = packRulesSchema.parse({
         ...pack.rules,
         indexTaxonomy: {
-          ...before,
+          ...rest,
           status: 'published',
           navTag: indexTags.parsed.navTag,
           subjectTags: indexTags.parsed.subjectTags,
