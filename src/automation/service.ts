@@ -2808,10 +2808,20 @@ export class AutomationService {
       return { kind: 'done', attempted: 0 };
     }
     const { reader } = await this.d.appraisal.reader(projectId);
+    // R4 B9: a correction that takes an outdated identity token off is the code identity_token_outdated's (Off by
+    // default), never retag_correction's: nothing removes an identity token until the owner has switched that code on.
+    const outdated = new Set(
+      audit.verdicts
+        .filter((v) => v.removals.some((r) => r.outdatedIdentity !== undefined))
+        .map((v) => v.pageId),
+    );
     const ids = this.d.retag
       .correctionBatches(projectId, audit.run.id)
       .flat()
-      .filter((id) => reader.page(id) !== null && reader.labels(id).area === null && ctx.allows(id));
+      .filter(
+        (id) =>
+          !outdated.has(id) && reader.page(id) !== null && reader.labels(id).area === null && ctx.allows(id),
+      );
     const name = (id: string) => audit.verdicts.find((v) => v.pageId === id)?.name ?? id;
     const origin = this.origin(e, mode);
     if (mode === 'propose') {

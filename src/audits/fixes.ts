@@ -899,6 +899,8 @@ export async function proposeFix(
       return fixIndexPrefix(d, projectId, f);
     case 'index_tags':
       return fixIndexTags(d, projectId, f, c.propertiesName);
+    case 'identity_token':
+      return fixIdentityToken(d, projectId, f, c.propertiesName);
     case 'nation_subindex_name':
       return fixNationSubindexName(d, projectId, f);
     case 'territory_category': {
@@ -2326,6 +2328,134 @@ async function fixIndexPrefix(d: FixDeps, projectId: string, f: Finding): Promis
     pageParts: [change ? `name: ${textChangeWords({ ...change, page: '' })}` : `name → ${to}`],
     item,
     fix: 'index_prefix',
+  });
+}
+
+/**
+ * R4 B9 (ADR 0069, the owner's answer 1): the `identity_token_outdated` fix: the page's tags set to the retag engine's
+ * correction (the outdated race or culture token off, the token the facts now give in its slot, grammar order), through
+ * the retag engine's own write path exactly as arkona_retag_apply writes a page: the page read LIVE first (its tags must
+ * still be the finding's, else FIX_STALE); in the job, the retag page check (a renamed or moved page, facts changed
+ * since, or a changed classification or pack record is skipped and recorded), the write with the retag rebaser (judged
+ * again inside the lock), and the retag read-back.
+ */
+async function fixIdentityToken(
+  d: FixDeps,
+  projectId: string,
+  f: Finding,
+  propertiesName: string,
+): Promise<FixResult> {
+  const a = f.fix!.args as Obj;
+  const pageId = String(a.pageId);
+  const current = tagList(a.current);
+  const proposed = tagList(a.proposed);
+  if (proposed.length === 0)
+    throw new AuditError('FIX_NOT_APPLICABLE', 'The correction gives no tags; nothing was proposed.');
+  const res = (await read(d, projectId, 'getResource', { path: { resourceId: pageId } })) as Obj | undefined;
+  if (!isObj(res)) throw stale(`The page ${pageId} is gone.`);
+  const name = String(res.name);
+  const live = tagList(res.tags);
+  if (live.join('\u0000') === proposed.join('\u0000'))
+    return { status: 'nothing_to_do', message: `${name} already carries ${proposed.join(', ')}.` };
+  if (live.join('\u0000') !== current.join('\u0000'))
+    throw stale(
+      `The page's tags are now ${live.join(', ') || '(none)'}, not ${current.join(', ') || '(none)'}.`,
+      { tags: live },
+    );
+  const print = (x: unknown): readonly [string, string | null] | null =>
+    Array.isArray(x) && typeof x[0] === 'string' ? [x[0], typeof x[1] === 'string' ? x[1] : null] : null;
+  const facts = isObj(a.facts)
+    ? Object.fromEntries(
+        Object.entries(a.facts).map(([k, v]) => [k, typeof v === 'string' ? v : null] as const),
+      )
+    : {};
+  const itemId = `tags:${pageId}`;
+  const checkLabel = `page ${pageId}`;
+  const pageInput = {
+    pageId,
+    name,
+    item: itemId,
+    current: live,
+    proposed,
+    propertiesName,
+    facts,
+    parentId: typeof a.parentId === 'string' ? a.parentId : null,
+    owner: print(a.owner),
+    packRecord: print(a.packRecord),
+  };
+  const before = live.join(', ') || '(none)';
+  const after = proposed.join(', ');
+  const change = textChange({ page: name, pageId, what: 'tags', before, after });
+  const title = `Correct the identity tags of ${classifyName(name).displayName}: ${before} → ${after}`;
+  const item: PlanItem = {
+    id: itemId,
+    kind: 'identity_token',
+    group: 'Identity tags',
+    label: `${name}: ${before} → ${after}`,
+    page: { id: pageId, name },
+    diff: { before, after, ...(change ? { changes: [textChangeEntry(change)] } : {}) },
+    dependsOn: [],
+    selected: true,
+  };
+  const steps: StepSpec[] = [
+    {
+      op: EXPECT_STEP,
+      params: {
+        body: {
+          checks: [{ label: checkLabel, kind: 'registered', checker: RETAG_CHECKS.page, input: pageInput }],
+        },
+      },
+      items: [itemId],
+    },
+    {
+      op: 'updateResource',
+      params: { path: { resourceId: pageId }, body: { tags: [...proposed] } },
+      expectCurrent: { state: 'resource', hash: stateHash({ name, tags: live }), label: name },
+      judgedInLock: true,
+      deferTreeReread: true,
+      items: [itemId],
+      rebase: { rebaser: RETAG_REBASER, input: pageInput, always: true },
+      journalOperation: {
+        tool: 'audits.identity_token',
+        page: { id: pageId, name },
+        from: 'audits.propose_fix',
+        write: 'tags',
+        to: proposed,
+      },
+    },
+    {
+      op: VERIFY_STEP,
+      params: {
+        body: {
+          targets: [
+            {
+              kind: 'registered',
+              label: `${name}: read-back`,
+              checker: RETAG_CHECKS.verify,
+              resourceId: pageId,
+              input: { pageId, name, proposed, beforeLabel: checkLabel },
+              inputFrom: [{ step: 1, as: 'before' }],
+            },
+          ],
+        },
+      },
+      items: [itemId],
+    },
+  ];
+  return submitIndexFix(d, projectId, {
+    steps,
+    title,
+    pageId,
+    name,
+    operation: {
+      tool: 'audits.identity_token',
+      fromAudit: f.code,
+      changes: { tags: { before: live, after: proposed } },
+      ...(change ? { textChanges: [change] } : {}),
+    },
+    pageParts: [`tags ${before} → ${after}`],
+    item,
+    fix: 'identity_token',
   });
 }
 

@@ -10,6 +10,7 @@ import { ELIGIBLE } from '../../src/automation/registry.js';
 import { replaceRunDashes } from '../../src/appraisal/fixes.js';
 import { automationWorld, DASH_ROLE, DASH_WORKING, PROJECT, type AutomationWorld } from './world.js';
 import { narrativeAutomationWorld, type NarrativeAutomationWorld } from './narrative-world.js';
+import { ROOT } from '../discover/world.js';
 
 vi.setConfig({ testTimeout: 180_000, hookTimeout: 300_000 });
 
@@ -88,6 +89,13 @@ const CHECK: Record<string, (key: string, b: any, a: any) => void> = {
   retag_correction: (k, b, a) => {
     expect(k).toMatch(/^res:/);
     expect({ ...a, tags: 0 }).toEqual({ ...b, tags: 0 });
+  },
+  // R4 B9: the outdated culture token off, the facts' token in its place; nothing else of the page changes.
+  identity_token_outdated: (k, b, a) => {
+    expect(k).toMatch(/^res:/);
+    expect({ ...a, tags: 0 }).toEqual({ ...b, tags: 0 });
+    expect(b.tags).toContain('Menkheti');
+    expect(a.tags).toEqual(['CANON', 'Character', 'Human', 'Canthan']);
   },
   em_dash_name: (k, b, a) => {
     expect(k).toMatch(/^res:/);
@@ -169,7 +177,27 @@ const CHECK: Record<string, (key: string, b: any, a: any) => void> = {
 describe('every flagged code’s fix is mechanical: the diff holds only its transformation', () => {
   let w: AutomationWorld;
   beforeAll(async () => {
-    w = await automationWorld();
+    w = await automationWorld({
+      // R4 B9: a Character Core whose Naming Culture now gives Canthan, still tagged with the previous value's token.
+      seed: (world) => {
+        world.repo.seed({
+          id: 'autidtk1',
+          name: '[BSRC] Odile Marr - Character Core',
+          parentId: ROOT,
+          tags: ['CANON', 'Character', 'Human', 'Menkheti'],
+          referenceType: 'Character Core',
+        });
+        for (const [k, v] of [
+          ['Status', 'Authoritative'],
+          ['Continuity Type', 'CANON'],
+          ['Continuity', 'Main'],
+          ['Inheritance', 'None'],
+          ['Race / Species', 'Human'],
+          ['Naming Culture', 'Canthan'],
+        ] as const)
+          world.repo.outside.setRow('autidtk1', k, v);
+      },
+    });
     await w.snapshot();
   });
   afterAll(async () => w?.close());

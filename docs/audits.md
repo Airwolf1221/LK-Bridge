@@ -255,6 +255,17 @@ current Authoritative page (Main CANON, or AU) the engine's verdict becomes:
 - `tags_out_of_order` (Tags, warning; new): the same tags in another order than the grammar's (the status tag first).
 - `tags_held` (Tags, info; new): the engine holds the page (an uncertain category, a specialist, an identity value, a
   status tag), with each reason. The owner classifies on the Tagging page.
+- `identity_token_outdated` (Tags, warning; R4 B9, ADR 0069's queued answer 1): a Character Core's (or Compact
+  Reference's) race or culture tag the page's facts no longer give: the previous value's own token, after a rename of
+  the race or culture or a changed Race / Species or Naming Culture. The engine removes it, the token the facts now give
+  in its place (a deterministic correction, no longer an owner exception), and the finding's **Apply fix** sets the
+  tags to that correction through the retag engine's own write path (the page read live first, `FIX_STALE` when its
+  tags changed; in the job its facts, place and classification checked again, the write judged inside the lock, the
+  array read back). Its tags are not repeated in `tags_outside_definition` or `missing_required_tags`. A held page (or
+  one with an exception) is reported without a fix. In the automation the code is eligible (Off, Propose or Apply) and
+  **Off** by default; `retag_correction` leaves such pages to it, so nothing removes an identity token until the owner
+  has switched it on. A race or culture token on a page that is no identity page stays an owner exception, and an
+  Approved Supplementary Tag or a "Keep this tag here" ruling still keeps it.
 
 Each finding's evidence names the disposition, the current and proposed arrays and the policy (version and digest).
 Working and Archived pages stay the lifecycle check's (`lifecycle_tag_not_leading`); excluded pages (indexes, the Legacy
