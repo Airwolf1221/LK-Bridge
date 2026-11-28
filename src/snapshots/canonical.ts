@@ -15,11 +15,13 @@
  * `deletedAt`, `permissions`, a row's derived `text` (its runs are kept), a resource's documents and properties (they
  * are pieces of their own) and its parent and rank (they are the manifest's tree). Ids of the page and its documents are
  * the manifest's, not the pieces', so identical pieces of different pages (template copies' sidebars, which LegendKeeper
- * gives the same ids: ADR 0037) are stored once. Mention names are kept: they are what the page showed.
+ * gives the same ids: ADR 0037) are stored once. Mention names are kept: they are what the page showed. R4 A7-03: the
+ * fields a resource or a document holds beyond the vendored spec (API drift) are kept beside its piece in the manifest
+ * (`PieceRef.extra`), outside the hash, so a field LegendKeeper adds neither makes every piece new nor is lost.
  */
 import { createHash } from 'node:crypto';
 import { stableJson } from '../jobs/sidebar-state.js';
-import { runForWrite } from '../lk/spec-fields.js';
+import { runForWrite, unknownFields } from '../lk/spec-fields.js';
 import { validateAgainstSpec } from '../markdown/index.js';
 
 type Obj = Record<string, unknown>;
@@ -112,6 +114,14 @@ export function resourcePiece(res: unknown): ResourcePiece {
   return out;
 }
 
+/**
+ * R4 A7-03: what `getResource`'s answer holds beyond the vendored spec's `Resource` (API drift), kept beside the
+ * resource piece (`PieceRef.extra`), outside its hash; undefined when there is nothing.
+ */
+export function resourceExtra(res: unknown): Obj | undefined {
+  return unknownFields(res, 'Resource');
+}
+
 // ============================================================================================ the sidebar
 
 export interface SidebarPiece {
@@ -186,6 +196,14 @@ export function documentSettings(doc: unknown): Obj {
   const out: Obj = {};
   for (const k of DOCUMENT_FIELDS) if (d[k] !== undefined) out[k] = d[k];
   return out;
+}
+
+/**
+ * R4 A7-03: what a document holds beyond the vendored spec's `Document` (API drift), kept beside the document piece
+ * (`PieceRef.extra`), outside its hash; undefined when there is nothing.
+ */
+export function documentExtra(doc: unknown): Obj | undefined {
+  return unknownFields(doc, 'Document');
 }
 
 export interface DocumentPiece {

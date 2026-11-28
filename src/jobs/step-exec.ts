@@ -2462,7 +2462,12 @@ export class StepExecutor {
           } catch (first) {
             // v2 E1a (ADR 0042 decision 9): a field LegendKeeper refuses although the rest is sound (an icon name) is dropped
             // and the write sent once more; the result says what was dropped. Any other refusal fails the step as before.
-            const refused = refusedFields(step.options.dropIfRefused, params, first);
+            // R4 A7-03: so is a field of API drift a whole-entity write carried (`apiDrift`).
+            const refused = refusedFields(
+              [...(step.options.dropIfRefused ?? []), ...(step.options.apiDrift ?? [])],
+              params,
+              first,
+            );
             if (!refused) throw first;
             const body = { ...(params.body as Record<string, unknown>) };
             const droppedFields: Record<string, unknown> = {};

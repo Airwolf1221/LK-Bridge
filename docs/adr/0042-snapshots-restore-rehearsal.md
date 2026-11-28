@@ -396,3 +396,11 @@ Repeated browsing (15 rounds of the three routes) leaves the heap where it start
   snapshot of 1,500 pages applies in about 60 chunks.
 - The store's usage between walks is an approximation (puts and removals by this process, counted as they happen); the
   dashboard says when it was measured.
+
+## Amendment 3 (R4 A7-03, 27 November 2026): API drift beside a piece
+
+A resource's piece and a document's settings take the spec's fields only (an allow-list), so a field LegendKeeper adds
+that the vendored spec does not define (API drift) was never recorded, and putting it in the piece would make every
+piece new at once. The manifest now keeps such fields beside the piece, outside its hash: `extra` on the page's
+`resource` and on each `documents[]` entry (additive: older manifests have none). A restore does not write them (the
+write format does not take them); they are there so the backup does not lose them.

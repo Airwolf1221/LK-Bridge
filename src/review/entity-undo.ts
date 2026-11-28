@@ -29,6 +29,7 @@ import { mintClientId } from '../jobs/ids.js';
 import { stableJson } from '../jobs/sidebar-state.js';
 import type { OpParams, StepSpec } from '../jobs/types.js';
 import { operationInputSchema } from '../lk/registry.js';
+import { unknownFields, type SpecObjectType } from '../lk/spec-fields.js';
 import { bodyFields } from '../snapshots/restore.js';
 import type { PlanIo, TargetPlan, Difference } from './revert-plan.js';
 
@@ -562,7 +563,27 @@ function fieldDiffs(label: string, want: Obj, have: Obj): Difference[] {
   return out;
 }
 
-/** The body a create takes, from what the entity was (its schema's fields; a union body: all but the server's). */
+/**
+ * R4 A7-03: the writes that replace an entity whole, by the spec type of what they replace: a field LegendKeeper returns
+ * that the spec does not define (API drift) is carried into them, or the write would reset it.
+ */
+const WHOLE: Readonly<Record<string, SpecObjectType>> = {
+  updateCalendar: 'Calendar',
+  replaceBoardContent: 'BoardContent',
+};
+
+/** R4 A7-03: the fields of API drift a whole-entity write's body carries (its own body's fields aside). */
+function carried(opId: string, params: OpParams): string[] {
+  const body = params.body;
+  if (!WHOLE[opId] || !isObj(body)) return [];
+  const fields = bodyFields(opId);
+  return fields.size > 0 ? Object.keys(body).filter((k) => !fields.has(k)) : [];
+}
+
+/**
+ * The body a create takes, from what the entity was (its schema's fields; a union body: all but the server's). R4 A7-03:
+ * a write that replaces the entity whole (`updateCalendar`) also carries what it holds that the spec does not define.
+ */
 function createBody(def: EntityDef, opId: string, was: Obj): Obj {
   const fields = bodyFields(opId);
   const drop = new Set([...SERVER.filter((k) => k !== 'id'), ...(def.serverFields ?? [])]);
@@ -571,21 +592,32 @@ function createBody(def: EntityDef, opId: string, was: Obj): Obj {
     if (v === undefined || v === null || drop.has(k)) continue;
     if (fields.size > 0 ? fields.has(k) : k !== 'id') out[k] = v;
   }
-  return out;
+  const whole = WHOLE[opId];
+  return whole ? { ...out, ...unknownFields(was, whole) } : out;
 }
 
-/** A board's content as `replaceBoardContent` takes it: its body's fields of the content read (no version, no pages). */
+/**
+ * A board's content as `replaceBoardContent` takes it: its body's fields of the content read (no version, no pages).
+ * R4 A7-03: and what the content held that the spec does not define (API drift), so the replace keeps it.
+ */
 function boardBody(was: Obj): Obj {
   const fields = bodyFields('replaceBoardContent');
   const out: Obj = {};
   for (const [k, v] of Object.entries(was))
     if (v !== undefined && v !== null && (fields.size > 0 ? fields.has(k) : k !== 'version' && k !== 'pages'))
       out[k] = v;
-  return out;
+  return { ...out, ...unknownFields(was, 'BoardContent') };
 }
 
 /** Whether the registry takes these params for the operation (null), or why not. */
 function invalid(opId: string, params: OpParams): string | null {
+  // R4 A7-03: the fields of API drift a whole-entity write carries are checked by LegendKeeper, not the vendored spec.
+  const drift = carried(opId, params);
+  if (drift.length > 0 && isObj(params.body))
+    params = {
+      ...params,
+      body: Object.fromEntries(Object.entries(params.body).filter(([k]) => !drift.includes(k))),
+    };
   // A versioned write takes the If-Match the job adds when it runs; an unversioned one takes none.
   const schema = operationInputSchema(opId);
   const r = schema.safeParse({ ...params, ifMatch: 'v' });
@@ -640,11 +672,16 @@ export async function planEntityUndo(u: EntityUndo, io: PlanIo, journalOperation
   const def = ENTITIES[u.entity];
   const now = await live(u, io);
   const label = def.label;
-  const w = (op: string, params: OpParams, what: string): StepSpec => ({
-    op,
-    params,
-    journalOperation: { ...journalOperation, write: what },
-  });
+  const w = (op: string, params: OpParams, what: string): StepSpec => {
+    // R4 A7-03: the fields of API drift a whole-entity write carries (the engine checks the write without them).
+    const drift = carried(op, params);
+    return {
+      op,
+      params,
+      journalOperation: { ...journalOperation, write: what },
+      ...(drift.length > 0 ? { apiDrift: drift } : {}),
+    };
+  };
   // ---- an update: back to the pre-image, only while it holds what the job wrote
   if (u.action === 'update') {
     if (now.state !== 'present') return { state: 'gone', detail: `${label} is gone` };

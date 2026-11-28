@@ -19,6 +19,8 @@ import {
   mapDocumentPiece,
   pageDocumentPiece,
   resourcePiece,
+  resourceExtra,
+  documentExtra,
   sidebarPiece,
   timelineDocumentPiece,
   type LibraryAsset,
@@ -252,7 +254,9 @@ export async function capturePage(
   };
   if (select.resource) {
     const r = await keep(resourcePiece(res), 'resource');
-    if (r) entry.resource = r;
+    // R4 A7-03: what LegendKeeper returns beyond the vendored spec, beside the piece (outside its hash).
+    const extra = resourceExtra(res);
+    if (r) entry.resource = extra ? { ...r, extra } : r;
   }
   if (select.sidebar) {
     // getResource carries the sidebar; a cached listProperties (the verify step's) is the same piece.
@@ -294,7 +298,15 @@ export async function capturePage(
       continue;
     }
     const r = await keep(piece, 'document', id);
-    if (r) documents.push({ id, type: str(d.type) ?? 'blank', name: str(d.name), ...r });
+    const extra = documentExtra(d);
+    if (r)
+      documents.push({
+        id,
+        type: str(d.type) ?? 'blank',
+        name: str(d.name),
+        ...r,
+        ...(extra ? { extra } : {}),
+      });
   }
   if (documents.length > 0 || select.documents === 'all') entry.documents = documents;
   const images: ImageEntry[] = [];

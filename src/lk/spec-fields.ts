@@ -9,13 +9,26 @@
  */
 import { defs } from './registry.defs.generated.js';
 
-export type SpecObjectType = 'Resource' | 'Asset';
+/** R4 A7-03: also a calendar, a board's content and a document (the whole-entity writes and the snapshot pieces). */
+export type SpecObjectType = 'Resource' | 'Asset' | 'Calendar' | 'BoardContent' | 'Document';
 
 type Schema = Record<string, unknown>;
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 const cache = new Map<string, ReadonlySet<string>>();
+
+/**
+ * R4 A7-03: the fields of `o` the spec does not define for its object type (API drift), with their values; undefined
+ * when there are none.
+ */
+export function unknownFields(o: unknown, objectType: SpecObjectType): Record<string, unknown> | undefined {
+  if (!isObj(o)) return undefined;
+  const known = specFields(objectType);
+  let out: Record<string, unknown> | undefined;
+  for (const [k, v] of Object.entries(o)) if (v !== undefined && !known.has(k)) (out ??= {})[k] = v;
+  return out;
+}
 
 export function specFields(objectType: SpecObjectType): ReadonlySet<string> {
   let f = cache.get(objectType);

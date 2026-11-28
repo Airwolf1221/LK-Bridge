@@ -502,7 +502,7 @@ export class JobEngine {
       const o = stepOptions(s);
       return isInternalStep(s.op)
         ? { opId: s.op, def: null, meta: internalPolicyMeta(s.op, o), params: p, options: o }
-        : authItem(this.validate(s.op, p), p, o);
+        : authItem(this.validate(s.op, p, o), p, o);
     });
     const proposal = await this.authorize(
       [authItem(def, params, options), ...lmrItems],
@@ -1122,7 +1122,7 @@ export class JobEngine {
         return { opId: s.op, def: null, meta: internalPolicyMeta(s.op, options), params, options };
       }
       try {
-        return authItem(this.validate(s.op, params), params, options);
+        return authItem(this.validate(s.op, params, options), params, options);
       } catch (e) {
         if (e instanceof InvalidParamsError) {
           const issues = e.issues.map((x) => ({ path: `steps[${i}].${x.path}`, message: x.message }));
@@ -3371,7 +3371,7 @@ export class JobEngine {
 
   // ============================================================================================ helpers
 
-  private validate(opId: string, params: OpParams): OperationDef {
+  private validate(opId: string, params: OpParams, options?: StepOptions): OperationDef {
     const def = getOperation(opId);
     if (!def) throw new UnknownOperationError(opId);
     // v2 E5.4: the backstop for LABEL_SIZE_WRITABLE: no feature write carries a label size, whoever built it (a written
@@ -3383,7 +3383,18 @@ export class JobEngine {
           { path: 'body.labelSize', message: `${LABEL_SIZE_UNSUPPORTED}: ${LABEL_SIZE_REFUSAL}` },
         ]);
     }
-    const parsed = operationInputSchema(opId).safeParse(params);
+    // R4 A7-03: the fields of API drift a whole-entity write carries are LegendKeeper's, which the spec lacks: the
+    // registry checks the write without them.
+    const carried = options?.apiDrift ?? [];
+    const body = params.body;
+    const checked =
+      carried.length > 0 && body !== null && typeof body === 'object' && !Array.isArray(body)
+        ? {
+            ...params,
+            body: Object.fromEntries(Object.entries(body).filter(([k]) => !carried.includes(k))),
+          }
+        : params;
+    const parsed = operationInputSchema(opId).safeParse(checked);
     if (!parsed.success) {
       throw new InvalidParamsError(
         opId,
@@ -4189,6 +4200,10 @@ function stepOptions(o: StepOptions): StepOptions {
     // v2 E1a: set by bridge code only.
     ...(Array.isArray(o.dropIfRefused) && o.dropIfRefused.every((k) => typeof k === 'string')
       ? { dropIfRefused: [...o.dropIfRefused] }
+      : {}),
+    // R4 A7-03: set by bridge code only.
+    ...(Array.isArray(o.apiDrift) && o.apiDrift.length > 0 && o.apiDrift.every((k) => typeof k === 'string')
+      ? { apiDrift: [...o.apiDrift] }
       : {}),
     // v3 F2: set by bridge code only.
     ...(o.decisionFrom && Number.isInteger(o.decisionFrom.step)

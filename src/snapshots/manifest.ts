@@ -17,6 +17,12 @@ export type SnapshotKind = 'full' | 'change';
 export interface PieceRef {
   readonly sha256: string;
   readonly size: number;
+  /**
+   * R4 A7-03 (a resource's and a document's settings): the fields LegendKeeper returned that the vendored spec does not
+   * define (API drift), with their values. Kept here, outside the piece and so outside its hash: a field LegendKeeper
+   * adds neither makes every piece new nor is lost. Absent: none.
+   */
+  readonly extra?: Readonly<Record<string, unknown>>;
 }
 
 export interface DocumentEntry extends PieceRef {
