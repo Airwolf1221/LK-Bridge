@@ -7,13 +7,13 @@ only. Code: `src/admin/` (API, stream, static files), `ui/` (the React app), `sr
 
 ## Running it
 
-| What                  | How                                                                                                                                                                                          |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Build (server and UI) | `npm run build` (also runs `npm run build:ui`, which writes `ui/dist`)                                                                                                                       |
-| Serve                 | `npm start`; the bridge serves `ui/dist` at `/ui`. Without a build, `/ui` says so (503) and the API still works                                                                              |
-| UI development        | `npm run dev` (bridge on 8787), then `npm run dev:ui` (Vite on 5173, proxying `/api/admin` and `/oauth`); sign in on 8787 first                                                              |
-| Unit, component, API  | `npm test` (part of `npm run ci`)                                                                                                                                                            |
-| Browser smoke test    | `npm run test:e2e` (builds the UI, starts a real bridge on a mock LegendKeeper, drives Chromium). Not in CI. If Playwright cannot find its browser, set `CHROMIUM_PATH` to a Chromium binary |
+| What                  | How                                                                                                                                                                                                                                                       |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Build (server and UI) | `npm run build` (also runs `npm run build:ui`, which writes `ui/dist`)                                                                                                                                                                                    |
+| Serve                 | `npm start`; the bridge serves `ui/dist` at `/ui`. Without a build, `/ui` says so (503) and the API still works                                                                                                                                           |
+| UI development        | `npm run dev` (bridge on 8787), then `npm run dev:ui` (Vite on 5173, proxying `/api/admin` and `/oauth`); sign in on 8787 first                                                                                                                           |
+| Unit, component, API  | `npm test` (part of `npm run ci`)                                                                                                                                                                                                                         |
+| Browser tests         | `npm run test:e2e` (builds the UI, starts a real bridge on a mock LegendKeeper, drives Chromium). The last step of `npm run ci`, and the workflow runs them all (R4 B19). If Playwright cannot find its browser, set `CHROMIUM_PATH` to a Chromium binary |
 
 ## The sidebar (v3 F3c)
 

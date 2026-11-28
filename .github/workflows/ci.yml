@@ -14,7 +14,7 @@ concurrency:
 permissions:
   contents: read
 # 23 November 2026 (v3 F5b): one job had grown past its 30-minute timeout (GitHub cancelled the run), so the work runs as
-# parallel jobs: the static checks and the build; the test suite in four shards; the canon browser test. `check`, the
+# parallel jobs: the static checks and the build; the test suite in four shards; the browser tests. `check`, the
 # job a required status names, waits for all three and fails unless every one succeeded.
 jobs:
   static:
@@ -91,11 +91,11 @@ jobs:
       - name: Install Chromium's system libraries only (cache hit)
         if: steps.playwright-cache.outputs.cache-hit == 'true'
         run: npx playwright install-deps chromium
-      # v3 F3c (ADR 0051 decision 4): the one browser test made stable (5 of 5 fresh runs): a canon proposal, made by
-      # promote_page, approved only with "Approve and accept as canon". The rest of the browser suite stays manual. The
-      # test's web server builds the dashboard itself (`npm run build:ui`).
-      - name: Browser test of canon approval (mock LegendKeeper)
-        run: npm run test:e2e -- -g "v2 C2a" --trace off
+      # R4 B19 (27 November 2026): the whole browser suite, as `npm run ci` runs it (before, only the canon approval,
+      # "v2 C2a", ran here since v3 F3c; the F5b automation test had been failing unnoticed since F6a). The tests' web
+      # server builds the dashboard itself (`npm run build:ui`).
+      - name: Browser tests of the dashboard (mock LegendKeeper)
+        run: npm run test:e2e -- --trace off
 
   # The status a branch rule requires: green only when every job above succeeded (a failed, cancelled or skipped one
   # fails it).

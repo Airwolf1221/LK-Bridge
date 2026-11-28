@@ -10,14 +10,14 @@ Requires Node 24.
 
 ```bash
 npm ci
-npm run ci          # typecheck, lint, format, registry + drift checks, tests
+npm run ci          # typecheck, lint, format, registry + drift checks, tests, browser tests (needs Chromium: see below)
 npm run gen:registry  # regenerate the operation registry after changing the vendored spec
 npm run test:sandbox  # opt-in; needs a sandbox LegendKeeper project (see test/sandbox/README.md)
 npm run build && npm run setup:owner   # owner password hash (and optional TOTP) for the env file
 npm start             # runs dist/server.js; needs the variables in .env.example
 ```
 
-The owner dashboard (`/ui`), its admin API and live stream are described in [`docs/dashboard.md`](docs/dashboard.md). `npm run build` builds the UI as well; `npm run test:e2e` runs the opt-in browser smoke test.
+The owner dashboard (`/ui`), its admin API and live stream are described in [`docs/dashboard.md`](docs/dashboard.md). `npm run build` builds the UI as well; `npm run test:e2e` runs the dashboard's browser tests, which `npm run ci` runs last (they need Chromium: `npx playwright install chromium` once, or `CHROMIUM_PATH=/path/to/chrome`; see [the runbook](docs/runbook-deploy.md#browser-tests)).
 
 Connecting Claude, the OAuth endpoints and personal access tokens are described in [`docs/auth.md`](docs/auth.md).
 
