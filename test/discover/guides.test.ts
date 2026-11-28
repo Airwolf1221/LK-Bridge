@@ -65,6 +65,8 @@ describe('docs/bridge-guide.md', () => {
     // cap raised by exactly what it needs (9,450 → 9,613). The five rules are unchanged.
     // v3 F6b (ADR 0079): one row more ("Make an index, or tell [NAV] from [INDEX]", 166 characters): 9,778, the cap
     // raised by exactly what it needs (9,613 → 9,779). The five rules are unchanged.
+    // R4 B1: trimmed to 8,552 (from 9,774 after R4 A3-05), a comfortable margin under the cap, by moving detail into
+    // the task sections the section points to; no rule lost (the commit lists what moved where). The cap stays.
     expect(decide.markdown.length).toBeLessThan(9779);
   });
   it('names only tools that exist', () => {

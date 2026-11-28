@@ -8,78 +8,72 @@ tasks come first and the reference after. The last section, **Operations**, list
 
 **Five rules**
 
-1. **Use the high-level tool, not `lk_api_*`.** Every common job has a tool that knows the repository. The `lk_api_*`
-   tools are the fallback for the rare job none of them does ([When the low-level tools are right](#when-the-low-level-tools-are-right)).
+1. **Use the high-level tool, not `lk_api_*`.** The `lk_api_*` tools are the fallback for the rare job none of them
+   does (`When the low-level tools are right`).
 2. **Read, then write, and pass the version you read back.** `write_page` takes `baseVersion` (from `read_document`);
-   `set_facts` takes `baseFactsVersion` (from `get_resource`). A stale version writes nothing. Never write a page you have not read.
-3. **Never retry a write that came back `proposal_captured`, `queued` or `waiting_budget`.** It is not lost. Follow a job
-   with `bridge_job_status`. At scope `propose`, every write becomes a proposal: follow it with `bridge_proposal_status`,
-   never resubmit. After a refusal, do the one step the message names, once.
-4. **Write directly at your connection's scope.** Canon and lifecycle changes (`promote_page`, `archive_page`, CANON,
-   deleting pages) are direct too, and every change is on the owner's Review page with Revert: make them only when the
-   owner has asked for them in this conversation, and say what you changed.
+   `set_facts` takes `baseFactsVersion` (from `get_resource`). A stale version writes nothing.
+3. **Never retry a write that came back `proposal_captured`, `queued` or `waiting_budget`.** It is not lost: follow a
+   job with `bridge_job_status`, a proposal (every write at scope `propose`) with `bridge_proposal_status`. After a
+   refusal, do the one step the message names, once.
+4. **Write directly at your connection's scope** (`bridge_info` says which). Canon and lifecycle changes
+   (`promote_page`, `archive_page`, CANON, deleting pages) are direct too, and every change is on the owner's Review page
+   with Revert: make them only when the owner has asked for them in this conversation, and say what you changed.
 5. **Do not invent.** Names and ids come from `search`, `browse_repository_tree` and `get_resource`; dates from
    `calendar_date`; operation ids from the Operations list. A name that matches several pages is never guessed: pass the id.
 
 **A question about a subject → `arkona_brief` first** (free); then `search` and `read_document` only for what it points to.
 
-**Every character intake and rename → `arkona_name_check`** (namesakes; never a guessed culture).
+**Every character intake and rename → `arkona_name_check`** (free).
 
-**A character at a date → `arkona_as_of`; changing a date → `arkona_consistency` first** (free; never picks a value).
+**A character at a date → `arkona_as_of`; changing a date → `arkona_consistency` first** (both free).
 
 **A story or chapter → part `Arkona fiction`** (save prose with `arkona_chapter_save`).
 
-**Rename a subject → `arkona_rename` (never `update_resource`).** It renames a pack's character, culture, race or other
-subject everywhere; `update_resource` refuses it (`USE_ARKONA_RENAME`).
-
-**Split an owner → `arkona_split_appraisal`, then `arkona_split_owner` (never by hand).** Only when the owner asks (`write_page` refuses it: `USE_ARKONA_SPLIT`).
+**Rename a subject → `arkona_rename` (never `update_resource`).**
 
 **Many characters' identity facts → `arkona_identity_reconcile`, dry run first; one field of many pages →
 `query_facts`; label an objective's writes `workstream`, then `bridge_workstream_report`.**
 
 **Which tool?**
 
-| You want to…                                        | Use                                                         | Not                                           |
-| --------------------------------------------------- | ----------------------------------------------------------- | --------------------------------------------- |
-| Find a page when you know part of its name or a tag | `search`                                                    | `browse_repository_tree` of the whole root    |
-| See how a part of the repository is laid out        | `browse_repository_tree`                                    | many `get_resource` calls                     |
-| Look at one page's facts, links, tags               | `get_resource` (`resources` for several, up to 25)          | `read_document`, `lk_api_read`                |
-| Read a page's text (or one section)                 | `read_document` (`outline`, `section`)                      | `lk_api_read` `getDocumentBlocks`             |
-| Change a page's text                                | `write_page`, section modes                                 | `replace` of the whole page, `lk_api_write`   |
-| Change facts or links                               | `set_facts` (all changes in one call)                       | `lk_api_write` on properties                  |
-| Rename, tag, alias, hide, lock                      | `update_resource` (a subject's rename: `arkona_rename`)     | `lk_api_write`                                |
-| Make a character                                    | `create_character`, then `create_resource` (Working)        | `create_many_resources`                       |
-| Make an Arkona character, or add pages to one       | `arkona_create_character` (one package)                     | `create_character`, `create_resource` calls   |
-| Make any other Arkona owner page (polity, race…)    | `arkona_create_owner` (one package; its home checked)       | `create_resource` and `set_facts` calls       |
-| Relate two Arkona characters, or add art to one     | `arkona_create_relationship`, `arkona_add_character_art`    | separate creates; a placed `upload_image`     |
-| See a character's art (before describing it)        | `arkona_get_art` (inline, or the url to browse)             | a web or image search; code on the url        |
-| Brief on any Arkona subject (or a character)        | `arkona_brief` (free; a character: delegated)               | many `get_resource` and `read_document` calls |
-| Check a character's name before an intake or rename | `arkona_name_check` (free; never infers)                    | guessing a culture from the name              |
-| Choose or check a Reference Type                    | `arkona_reference_types` (the vocabulary; free)             | inventing a type                              |
-| Make an index, or tell [NAV] from [INDEX]           | `create_index` `role`; `arkona_index_classify` (free)       | guessing a role from the name                 |
-| Rename an Arkona character or owner everywhere      | `arkona_rename` (one job, item by item)                     | `update_resource`, `write_page` page by page  |
-| Split an Arkona owner into several owners           | `arkona_split_appraisal`, `arkona_split_owner`              | `write_page` and the create tools by hand     |
-| Appraise Arkona pages, or see what a change breaks  | `arkona_appraise_owner`, `arkona_change_impact`             | reading every page yourself                   |
-| Make any other page                                 | `create_resource` (template), `create_index` for a category | `create_bare_resource` (rare)                 |
-| Move a page                                         | `move_resource`                                             | `lk_api_write` `moveResource`                 |
-| Retire a page or a whole character                  | `archive_page` (`subtree: true` for a set)                  | `delete_resource`; a move to the archive      |
-| Make Working work canon                             | `promote_page` (`subtree: true` for a set)                  | `set_facts` Status                            |
-| Delete (and undo)                                   | `delete_resource`, `restore_resource`                       | `lk_api_write`                                |
-| Check or convert a date                             | `calendar_date`                                             | working it out yourself                       |
-| Add, change, remove a chronology event              | `create_`, `update_`, `delete_timeline_event`               | `lk_api_*` on a table or timeline             |
-| Edit many chronology rows, or restructure a table   | `write_page` on the table (the bridge syncs the timeline)   | editing the timeline by hand                  |
-| Add or move a map pin, region, path                 | `create_map_feature`, `update_map_feature`                  | `lk_api_write` `createFeature`                |
-| Put an image in the library                         | `upload_image` (staged first at `propose`)                  | `lk_upload_image` (older; usually not shown)  |
-| See older states of a page and bring one back       | `list_snapshots`, `snapshot_diff`, `restore_snapshot`       | rewriting the text with `write_page`          |
-| See what the audits found                           | `audit_findings`                                            | scanning pages yourself                       |
-| Know how much budget is left, or if work fits       | `bridge_budget`, `bridge_estimate`                          | reading pages to find out                     |
-| Know what happened to a proposal or job             | `bridge_proposal_status`, `bridge_job_status`               | repeating the write                           |
-| Do something none of the above does                 | the `lk_api_*` tools, with an id from Operations            |                                               |
+| You want to…                                    | Use                                                      | Not                                   |
+| ----------------------------------------------- | -------------------------------------------------------- | ------------------------------------- |
+| Find a page by part of its name, or by a tag    | `search`                                                 | `browse_repository_tree` of the root  |
+| See how a part of the repository is laid out    | `browse_repository_tree`                                 | many `get_resource` calls             |
+| Look at one page's facts, links, tags           | `get_resource` (`resources` for several, up to 25)       | `read_document`, `lk_api_read`        |
+| Read a page's text (or one section)             | `read_document` (`outline`, `section`)                   | `lk_api_read` `getDocumentBlocks`     |
+| Change a page's text                            | `write_page`, section modes                              | whole-page `replace`; `lk_api_write`  |
+| Change facts or links                           | `set_facts` (all changes in one call)                    | `lk_api_write` on properties          |
+| Rename, tag, alias, hide, lock                  | `update_resource` (a subject: `arkona_rename`)           | `lk_api_write`                        |
+| Make a character                                | `create_character`, then `create_resource` (Working)     | `create_many_resources`               |
+| Make an Arkona character, or add pages to one   | `arkona_create_character` (one package)                  | `create_character`, `create_resource` |
+| Make another Arkona owner page (polity, race…)  | `arkona_create_owner` (one package; its home checked)    | `create_resource`, `set_facts` calls  |
+| Relate two Arkona characters, or add art to one | `arkona_create_relationship`, `arkona_add_character_art` | creates; a placed `upload_image`      |
+| See a character's art (before describing it)    | `arkona_get_art` (inline, or the url to browse)          | web or image search; code on the url  |
+| Brief on any Arkona subject (or a character)    | `arkona_brief` (free; a character: delegated)            | many `read_document` calls            |
+| Check a name before an intake or a rename       | `arkona_name_check` (free; never infers)                 | guessing a culture from the name      |
+| Choose or check a Reference Type                | `arkona_reference_types` (the vocabulary; free)          | inventing a type                      |
+| Make an index, or tell [NAV] from [INDEX]       | `create_index` `role`; `arkona_index_classify` (free)    | guessing a role from the name         |
+| Rename an Arkona character or owner everywhere  | `arkona_rename` (one job, item by item)                  | `update_resource`; page by page       |
+| Split an Arkona owner, when the owner asks      | `arkona_split_appraisal`, `arkona_split_owner`           | `write_page`, create tools, by hand   |
+| Appraise Arkona pages; see what a change breaks | `arkona_appraise_owner`, `arkona_change_impact`          | reading every page yourself           |
+| Make any other page                             | `create_resource` (template); an index: `create_index`   | `create_bare_resource` (rare)         |
+| Move a page                                     | `move_resource`                                          | `lk_api_write` `moveResource`         |
+| Retire a page or a whole character              | `archive_page` (`subtree: true` for a set)               | `delete_resource`; a move by hand     |
+| Make Working work canon                         | `promote_page` (`subtree: true` for a set)               | `set_facts` Status                    |
+| Delete (and undo)                               | `delete_resource`, `restore_resource`                    | `lk_api_write`                        |
+| Check or convert a date                         | `calendar_date`                                          | working it out yourself               |
+| Add, change, remove a chronology event          | `create_`, `update_`, `delete_timeline_event`            | `lk_api_*` on a table or timeline     |
+| Edit many chronology rows, or a table's shape   | `write_page` on the table (the timeline follows)         | editing the timeline by hand          |
+| Add or move a map pin, region, path             | `create_map_feature`, `update_map_feature`               | `lk_api_write` `createFeature`        |
+| Put an image in the library                     | `upload_image` (staged first at `propose`)               | `lk_upload_image` (older; hidden)     |
+| See older states of a page and bring one back   | `list_snapshots`, `snapshot_diff`, `restore_snapshot`    | rewriting the text with `write_page`  |
+| See what the audits found                       | `audit_findings`                                         | scanning pages yourself               |
+| Know how much budget is left, or if work fits   | `bridge_budget`, `bridge_estimate`                       | reading pages to find out             |
+| Know what happened to a proposal or job         | `bridge_proposal_status`, `bridge_job_status`            | repeating the write                   |
+| Do something none of the above does             | the `lk_api_*` tools, with an id from Operations         |                                       |
 
-**What your scope means.** `read`: read tools only. `propose`: every write is a **proposal** the owner decides on.
-`write`: every write is direct, on the owner's Review page. `bridge_info` says which.
-
-**Sections to ask for** (`get_bridge_guide` with `section`; a near miss is matched loosely when the match is clear):
+**Sections to ask for** (`get_bridge_guide` with `section`; a near miss is matched when the match is clear):
 
 - `How to decide`
 - `Find and read a page`
@@ -1001,7 +995,8 @@ page, at most 25 pages): use it only when the person needs what changed since th
 `arkona_rename` renames an Arkona **character** (name any page of its set) or **owner** (a culture, a polity, a place, a
 race) **everywhere it is named**, as ONE job at scope `write` (on the owner's Review page, with Revert) or ONE
 **canonical proposal** at scope `propose`, which the owner approves whole or item by item. A rename changes how canon
-names its subject: make it only when the owner asked for it in this conversation, and never route round the tool.
+names its subject: make it only when the owner asked for it in this conversation, and never route round the tool:
+`update_resource` refuses a subject's rename (`USE_ARKONA_RENAME`).
 
 **What you supply.**
 
@@ -1692,8 +1687,9 @@ refuses the delete (`DELETE_COPY_FAILED`): nothing is deleted; tell the person.
 undo; the owner does it in the LegendKeeper app. A chronology link you choose on its own (`sync_timeline_event` with
 `event_id` on an event that already agrees) is direct too, and its Revert takes the link off.
 
-**At scope `propose`** every write becomes a proposal: `proposal_captured`. Follow it with `bridge_proposal_status`,
-and never resubmit it.
+**At scope `propose`** every write becomes a proposal the owner decides on: `proposal_captured`. Follow it with
+`bridge_proposal_status`, and never resubmit it. **At scope `read`** you are shown the read tools only. `bridge_info`
+says which scope your connection has.
 
 The owner's emergency brake is your scope: lowered, your queued jobs stop before their next write. A page is never
 moved under `templates` (`TEMPLATES_DESTINATION`), whatever your scope.
