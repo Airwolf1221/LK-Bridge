@@ -1242,7 +1242,8 @@ expected state (`[BSRC]` or `[BWRK]` for `archive_page`, one state for the whole
 `[BWRK]` for `promote_page`; `[BARC]` archived with this set for `unarchive_page`) and `[INDEX]` pages. Refused: an
 unclassified page, a lifecycle-inconsistent page, either lifecycle index, a page in another state, a set mixing
 Authoritative and Working pages, a page whose own change stopped part-way, a page with no page document (archiving), a
-set not where its state says. At most **100 pages** (`SET_TOO_LARGE`). A page the tree has not seen yet:
+set not where its state says. At most **100 pages** (`SET_TOO_LARGE`; since R4 A6-02 the owner's
+`LIFECYCLE_SET_MAX_PAGES`, 1 to 1,000, which also bounds the pages under a restored page the restore guards judge). A page the tree has not seen yet:
 `SET_NOT_IN_TREE` (try after the next sweep).
 
 **The result** (and the dry run): `set` (root, pages, content pages, indexes, from, to, new parent, place), `pages`
@@ -1615,7 +1616,7 @@ approved pack version carries the rules. The owner decides on the dashboard's In
 (read; v3 F7b, [ADR 0071](adr/0071-v3-f7b-seeing-character-art.md)): lets an agent SEE a character's art. Exactly one
 selector: `asset` (1 to 6 asset ids or file URLs, both forms `https://assets.legendkeeper.com/<projectId>_<uuid>.webp` and
 the older `…/<uuid>.webp`; a URL the asset tree lacks is checked as `write_page`'s images are, one live listing at most
-every five minutes); `character` (its folders read live first, F7's G9: design pieces, then Wardrobe's loose pieces, its
+every five minutes, the owner's `ASSET_URL_RELIST_MS` since R4 A6-02); `character` (its folders read live first, F7's G9: design pieces, then Wardrobe's loose pieces, its
 outfit folders and any legacy folder), with `outfit` (its name or an alias through F7's outfit record and matcher; a near
 miss is `OUTFIT_NEAR_MATCH` with the candidates, an unknown one `OUTFIT_NOT_FOUND` listing the outfits) or `design: true`
 (the pieces in its own folder only); `page` (every image block on the page, in document order, each page document read

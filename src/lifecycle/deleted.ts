@@ -40,11 +40,14 @@ export interface RestoreSet {
    * fail closed (a canonical proposal).
    */
   readonly known: boolean;
-  /** The pages under it that may come back with it (not the page itself), at most `RESTORE_SET_LIMIT`. */
+  /** The pages under it that may come back with it (not the page itself), at most the limit (`RESTORE_SET_LIMIT`). */
   readonly pages: readonly RestoredWith[];
 }
 
-/** At most this many pages under a restored page are judged; more count as unknown. */
+/**
+ * At most this many pages under a restored page are judged by default; more count as unknown. R4 A6-02: the owner's
+ * setting LIFECYCLE_SET_MAX_PAGES (`RestoreSetDeps.limit`) holds the value in force.
+ */
 export const RESTORE_SET_LIMIT = 100;
 
 export interface RestoreSetDeps {
@@ -55,19 +58,22 @@ export interface RestoreSetDeps {
   readonly node: (projectId: string, id: string) => TreeNode | null;
   /** The pages under a page in the repository tree (not the page itself), or null when it cannot answer. */
   readonly subtree: (projectId: string, id: string) => readonly TreeNode[] | null;
+  /** R4 A6-02: LIFECYCLE_SET_MAX_PAGES, read on each restore (default {@link RESTORE_SET_LIMIT}). */
+  readonly limit?: () => number | undefined;
 }
 
 /** Every entry of `list` whose parent chain within the list runs through `root` (not `root` itself). */
 function under<T extends { readonly id: string; readonly parentId: string | null }>(
   list: readonly T[],
   root: string,
+  limit: number,
 ): T[] {
   const kids = new Map<string, T[]>();
   for (const x of list)
     if (x.parentId !== null && x.id !== root) kids.set(x.parentId, [...(kids.get(x.parentId) ?? []), x]);
   const out: T[] = [];
   const seen = new Set([root]);
-  for (let level = [root]; level.length > 0 && out.length <= RESTORE_SET_LIMIT;) {
+  for (let level = [root]; level.length > 0 && out.length <= limit;) {
     const next: string[] = [];
     for (const p of level)
       for (const k of kids.get(p) ?? [])
@@ -138,6 +144,7 @@ export function restoreSetReader(d: RestoreSetDeps): (projectId: string, id: str
 }
 
 async function readRestoreSet(d: RestoreSetDeps, projectId: string, id: string): Promise<RestoreSet> {
+  const limit = d.limit?.() ?? RESTORE_SET_LIMIT;
   const found = new Map<
     string,
     { name: string | null; parentId: string | null; tags?: string[]; recorded: boolean }
@@ -185,7 +192,7 @@ async function readRestoreSet(d: RestoreSetDeps, projectId: string, id: string):
       if (aliveAt !== null && aliveAt > e.at) break;
       if (listed) {
         known = true;
-        for (const x of under(sub, id)) add(x, true);
+        for (const x of under(sub, id, limit)) add(x, true);
       } else {
         const query = isObj(e.params) && isObj(e.params.query) ? e.params.query : undefined;
         // Without cascade LegendKeeper deletes a page only when nothing is under it: nothing came with it.
@@ -206,7 +213,7 @@ async function readRestoreSet(d: RestoreSetDeps, projectId: string, id: string):
       const m = await svc.manifest(r.snapshotId).catch(() => null);
       const self = m?.pages.find((p) => p.id === id);
       if (!m || !self) continue;
-      for (const p of under(m.pages, id))
+      for (const p of under(m.pages, id, limit))
         add({ id: p.id, name: p.name, parentId: p.parentId }, p.deleted === true);
       if (m.kind === 'full' || self.deleted === true) {
         known = true;
@@ -224,7 +231,7 @@ async function readRestoreSet(d: RestoreSetDeps, projectId: string, id: string):
     }
   }
   const pages: RestoredWith[] = [];
-  for (const [pid, x] of [...found].slice(0, RESTORE_SET_LIMIT)) {
+  for (const [pid, x] of [...found].slice(0, limit)) {
     const last = svc ? await lastState(svc, projectId, pid, x.tags === undefined).catch(() => null) : null;
     const tags = x.tags ?? last?.tags;
     pages.push({
@@ -237,7 +244,7 @@ async function readRestoreSet(d: RestoreSetDeps, projectId: string, id: string):
       inTree: d.node(projectId, pid) !== null,
     });
   }
-  return { known: known && found.size <= RESTORE_SET_LIMIT, pages };
+  return { known: known && found.size <= limit, pages };
 }
 
 export function deletedPageRecord(

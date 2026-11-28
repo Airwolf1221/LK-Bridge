@@ -196,6 +196,10 @@ describe('the registry agrees with the schemas', () => {
       SNAPSHOT_KEEP_DAYS: [30, 1, 3650],
       // v3 F12 (ADR 0081): added after F8.
       DELETE_COPY_RETENTION_DAYS: [90, 1, 3650],
+      // R4 A6-02: limits an owner can meet, made settings.
+      DELETE_COPY_MAX_PAGES: [1000, 1, 10000],
+      LIFECYCLE_SET_MAX_PAGES: [100, 1, 1000],
+      ASSET_URL_RELIST_MS: [300000, 60000, 3600000],
       SNAPSHOT_SOFT_DELETE_DAYS: [30, 1, 3650],
       JOURNAL_RETENTION_DAYS: [30, 1, 3650],
       JOURNAL_MAX_BYTES: [2147483648, 1048576, null],

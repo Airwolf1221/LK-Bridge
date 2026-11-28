@@ -91,14 +91,17 @@ import { runWriteJob } from './write-job.js';
 type Obj = Record<string, unknown>;
 type SetState = 'authoritative' | 'working' | 'archived';
 
-/** At most this many pages in a set, the root included (the owner's cap). */
+/**
+ * At most this many pages in a set by default, the root included (the owner's cap). R4 A6-02: the owner's setting
+ * LIFECYCLE_SET_MAX_PAGES (`ToolsSettings.lifecycleSetMaxPages`) holds the value in force, read on each call.
+ */
 export const MAX_SET_PAGES = 100;
 
 export const subtreeArg = z
   .boolean()
   .optional()
   .describe(
-    'true: the page and every page beneath it (a character: its [INDEX], Core and specialist pages) as ONE job (ONE proposal at scope propose), kept together; at most 100 pages. Default: this page alone.',
+    'true: the page and every page beneath it (a character: its [INDEX], Core and specialist pages) as ONE job (ONE proposal at scope propose), kept together; at most 100 pages (the owner’s LIFECYCLE_SET_MAX_PAGES may set another cap; SET_TOO_LARGE says it). Default: this page alone.',
   );
 
 export interface SetArgs {
@@ -233,7 +236,8 @@ async function planSet(
     }
     return x.value;
   };
-  const below = await listSubtree(read, root.id, MAX_SET_PAGES - 1);
+  const cap = pd.settings.lifecycleSetMaxPages ?? MAX_SET_PAGES;
+  const below = await listSubtree(read, root.id, cap - 1);
   if (below === null && delayed) return { kind: 'answer', result: delayed };
   if (below === null)
     return refuse(
@@ -241,12 +245,12 @@ async function planSet(
       'SET_UNREADABLE',
       `The pages under “${root.rawName}” could not be listed; nothing was done.`,
     );
-  if (below.length + 1 > MAX_SET_PAGES) {
+  if (below.length + 1 > cap) {
     return refuse(
       pd,
       'SET_TOO_LARGE',
-      `The set under “${root.rawName}” has more than ${MAX_SET_PAGES} pages (the cap for one set change); nothing was done. Change it in parts.`,
-      { cap: MAX_SET_PAGES, pagesAtLeast: below.length + 1 },
+      `The set under “${root.rawName}” has more than ${cap} pages (the cap for one set change, LIFECYCLE_SET_MAX_PAGES); nothing was done. Change it in parts.`,
+      { cap, pagesAtLeast: below.length + 1 },
     );
   }
   const unknown = below.filter((p) => !ctx.tree.node(pid, p.id).data);

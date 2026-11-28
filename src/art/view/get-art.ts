@@ -464,7 +464,7 @@ export async function getArt(
           }
         : {
             ...t,
-            note: 'not an image asset of this project in the asset tree (F7’s URL check: the listing is read live at most every five minutes)',
+            note: 'not an image asset of this project in the asset tree (F7’s URL check: the listing is read live at most once a window, ASSET_URL_RELIST_MS, five minutes by default)',
           };
     }
   }

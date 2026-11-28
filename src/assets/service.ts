@@ -72,6 +72,8 @@ export interface AssetServiceOptions {
   readonly paceMs?: number;
   /** The repository tree's queries, for placement planning (a character page's ancestry). */
   readonly tree?: PlanDeps['tree'];
+  /** R4 A6-02: ASSET_URL_RELIST_MS, read on each URL check (default {@link URL_REFRESH_MS}, five minutes). */
+  readonly urlRelistMs?: () => number | undefined;
   /**
    * The project's character type from the type registry (A3): its asset root folder, Characters index page, unknown-race
    * index and Core Reference Type. Without it (or without a character type) the old bridge's literals are used.
@@ -1274,10 +1276,10 @@ export class AssetService {
    * v3 F7 (ADR 0070, G11): image URLs checked against the model. An asset's id cannot be derived from its URL (the
    * file name's uuid is another value: live evidence, 23 November 2026), so for URLs the model does not hold, the
    * project's whole asset listing is read LIVE once (`listAssets`, every folder, every page: the re-reads owed after
-   * the bridge's own writes first), at most once every five minutes per project (`URL_REFRESH_MS`). Within that window
-   * nothing is read: the answer says when the listing was read and when a retry can read it again. R4 (A5-03): only a
-   * listing that succeeded starts the five minutes (one the rate budget refused leaves the next check free to read), and
-   * a check arriving while a listing runs waits for it rather than list again.
+   * the bridge's own writes first), at most once a window per project (ASSET_URL_RELIST_MS, R4 A6-02; five minutes by
+   * default, `URL_REFRESH_MS`). Within that window nothing is read: the answer says when the listing was read and when a
+   * retry can read it again. R4 (A5-03): only a listing that succeeded starts the window (one the rate budget refused
+   * leaves the next check free to read), and a check arriving while a listing runs waits for it rather than list again.
    */
   async checkUrls(
     projectId: string,
@@ -1293,9 +1295,10 @@ export class AssetService {
     if (misses.length === 0)
       return { known, refreshed: false, refreshedAt: null, retryAfter: null, requests: 0 };
     const now = this.o.clock.now();
+    const window = this.o.urlRelistMs?.() ?? URL_REFRESH_MS;
     const last = this.urlListedAt.get(projectId);
-    if (last !== undefined && now - last < URL_REFRESH_MS)
-      return { known, refreshed: false, refreshedAt: last, retryAfter: last + URL_REFRESH_MS, requests: 0 };
+    if (last !== undefined && now - last < window)
+      return { known, refreshed: false, refreshedAt: last, retryAfter: last + window, requests: 0 };
     // One listing at a time per project: a check arriving meanwhile waits for the one under way.
     const running = this.urlListing.get(projectId);
     const run = running ?? { at: now, done: this.listForUrls(projectId, now, o.priority ?? 'P1') };
@@ -1311,7 +1314,7 @@ export class AssetService {
       known,
       refreshed: true,
       refreshedAt: run.at,
-      retryAfter: r.ok ? run.at + URL_REFRESH_MS : null,
+      retryAfter: r.ok ? run.at + window : null,
       requests: running ? 0 : r.requests,
       ...(r.ok ? {} : { error: r.error ?? 'a read failed' }),
     };
@@ -1507,7 +1510,10 @@ export class AssetService {
   }
 }
 
-/** v3 F7 (ADR 0070, G11): the least time between two full live listings for image URL checks, per project. */
+/**
+ * v3 F7 (ADR 0070, G11): the least time between two full live listings for image URL checks, per project, by default.
+ * R4 A6-02: the owner's setting ASSET_URL_RELIST_MS holds the value in force.
+ */
 export const URL_REFRESH_MS = 5 * 60_000;
 
 /** v3 F7 (G11): what an image URL check found. */

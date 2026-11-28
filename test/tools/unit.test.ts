@@ -40,6 +40,10 @@ describe('tools configuration', () => {
       artCallMaxImages: 120,
       // v3 F10 (ADR 0078): CHRONOLOGY_CHECK_DELAY_MS.
       chronologyCheckDelayMs: 600000,
+      // R4 A6-02: DELETE_COPY_MAX_PAGES, LIFECYCLE_SET_MAX_PAGES, ASSET_URL_RELIST_MS.
+      deleteCopyMaxPages: 1000,
+      lifecycleSetMaxPages: 100,
+      assetUrlRelistMs: 300000,
       automationBudgetMaxWaitSeconds: 600,
       automationRunMaxMinutes: 120,
       automationCapPerCode: 25,

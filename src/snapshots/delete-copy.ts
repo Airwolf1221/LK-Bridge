@@ -39,7 +39,10 @@ type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 
-/** The most pages one cascade's copy holds; a larger cascade is refused (delete it in smaller parts). */
+/**
+ * The most pages one cascade's copy holds by default; a larger cascade is refused (delete it in smaller parts). R4
+ * A6-02: the owner's setting DELETE_COPY_MAX_PAGES (`DeleteCopierDeps.maxPages`) holds the value in force.
+ */
 export const DELETE_COPY_MAX_PAGES = 1000;
 
 /** The tool of Revert's own jobs (src/review/revert-plan.ts `REVERT_TOOL`; a literal here to avoid a cycle). */
@@ -107,6 +110,8 @@ export interface DeleteCopierDeps {
   readonly db: Db;
   readonly snapshots: () => SnapshotService | undefined;
   readonly now: () => number;
+  /** R4 A6-02: DELETE_COPY_MAX_PAGES, read on each delete (default {@link DELETE_COPY_MAX_PAGES}). */
+  readonly maxPages?: () => number | undefined;
 }
 
 /** Whether a job's deletes keep a copy (an agent's, and Revert's). */
@@ -147,6 +152,7 @@ export function createDeleteCopier(d: DeleteCopierDeps): DeleteCopier {
     if (!isObj(root)) throw new CopyFailed(`the page ${rid} could not be read`);
     const nodes: PageNode[] = [pageNodeOf(root, { id: rid, parentId: null })];
     const cascade = ctx.params.query?.cascade === true || ctx.params.query?.cascade === 'true';
+    const maxPages = d.maxPages?.() ?? DELETE_COPY_MAX_PAGES;
     if (ctx.opId === 'deleteResource' && cascade) {
       // Breadth first, so every parent comes before its children (a recreate makes them in this order).
       let level = [rid];
@@ -164,9 +170,9 @@ export function createDeleteCopier(d: DeleteCopierDeps): DeleteCopier {
               if (!isObj(r) || typeof r.id !== 'string' || r.id === rid) continue;
               nodes.push(pageNodeOf(r, { id: r.id, parentId }));
               next.push(r.id);
-              if (nodes.length > DELETE_COPY_MAX_PAGES)
+              if (nodes.length > maxPages)
                 throw new CopyFailed(
-                  `the cascade holds more than ${DELETE_COPY_MAX_PAGES} pages, more than the bridge copies before one delete; delete it in smaller parts`,
+                  `the cascade holds more than ${maxPages} pages, more than the bridge copies before one delete (DELETE_COPY_MAX_PAGES); delete it in smaller parts`,
                 );
             }
             if (!isObj(body) || body.hasMore !== true || typeof body.nextCursor !== 'string') break;

@@ -105,6 +105,12 @@ export const TOOLS_ENV_SCHEMA = z.object({
   SNAPSHOT_KEEP_DAYS: intFrom(30, 1, 3650),
   // v3 F12 (ADR 0081): the copy kept before an agent's delete (a change snapshot of the pages) is kept this many days.
   DELETE_COPY_RETENTION_DAYS: intFrom(90, 1, 3650),
+  // R4 A6-02: limits an owner can meet, as settings. The most pages one cascade's delete copy holds (a larger cascade is
+  // refused: delete it in parts); the most pages one set change (subtree: true) or one restored set handles; how long a
+  // successful image URL listing stands before the next one.
+  DELETE_COPY_MAX_PAGES: intFrom(1000, 1, 10000),
+  LIFECYCLE_SET_MAX_PAGES: intFrom(100, 1, 1000),
+  ASSET_URL_RELIST_MS: intFrom(5 * 60_000, 60_000, 60 * 60_000),
   /**
    * How long LegendKeeper is taken to keep a deleted page restorable (its soft delete): a restore of a page deleted more
    * recently than this undeletes it; an older one is recreated from the snapshot. LegendKeeper does not publish it.
@@ -192,6 +198,12 @@ export interface ToolsSettings {
   readonly nationSubindexBulkMax?: number;
   /** v3 F10 (ADR 0078): CHRONOLOGY_CHECK_DELAY_MS. Optional: the default (10 minutes) applies. */
   readonly chronologyCheckDelayMs?: number;
+  /** R4 A6-02: DELETE_COPY_MAX_PAGES. Optional: the default (1,000) applies. */
+  readonly deleteCopyMaxPages?: number;
+  /** R4 A6-02: LIFECYCLE_SET_MAX_PAGES. Optional: the default (100) applies. */
+  readonly lifecycleSetMaxPages?: number;
+  /** R4 A6-02: ASSET_URL_RELIST_MS. Optional: the default (five minutes) applies. */
+  readonly assetUrlRelistMs?: number;
   /** v3 F5b.1: AUTOMATION_BUDGET_MAX_WAIT_SECONDS. Optional: the default (600) applies. */
   readonly automationBudgetMaxWaitSeconds?: number;
   /** v3 F5b.1: AUTOMATION_RUN_MAX_MINUTES. Optional: the default (120) applies. */
@@ -321,6 +333,9 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   indexClassifyBulkMax: DEFAULT_INDEX_CLASSIFY_BULK_MAX,
   nationSubindexBulkMax: DEFAULT_NATION_SUBINDEX_BULK_MAX,
   chronologyCheckDelayMs: DEFAULT_CHRONOLOGY_CHECK_DELAY_MS,
+  deleteCopyMaxPages: 1000,
+  lifecycleSetMaxPages: 100,
+  assetUrlRelistMs: 5 * 60_000,
   automationBudgetMaxWaitSeconds: DEFAULT_AUTOMATION_BUDGET_MAX_WAIT_SECONDS,
   automationRunMaxMinutes: DEFAULT_AUTOMATION_RUN_MAX_MINUTES,
   automationCapPerCode: 25,
@@ -386,6 +401,9 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     indexClassifyBulkMax: e.INDEX_CLASSIFY_BULK_MAX,
     nationSubindexBulkMax: e.NATION_SUBINDEX_BULK_MAX,
     chronologyCheckDelayMs: e.CHRONOLOGY_CHECK_DELAY_MS,
+    deleteCopyMaxPages: e.DELETE_COPY_MAX_PAGES,
+    lifecycleSetMaxPages: e.LIFECYCLE_SET_MAX_PAGES,
+    assetUrlRelistMs: e.ASSET_URL_RELIST_MS,
     automationBudgetMaxWaitSeconds: e.AUTOMATION_BUDGET_MAX_WAIT_SECONDS,
     automationRunMaxMinutes: e.AUTOMATION_RUN_MAX_MINUTES,
     automationCapPerCode: e.AUTOMATION_CAP_PER_CODE,

@@ -670,6 +670,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     engine,
     snapshots: () => snapshots,
     node: treeNode,
+    // R4 A6-02: LIFECYCLE_SET_MAX_PAGES, the most pages under a restored page the guards judge (read on each restore).
+    limit: () => toolsSettings.lifecycleSetMaxPages,
     subtree: (projectId, id) => {
       try {
         return tree.queries.subtree(projectId, id, { limit: 1_000 }).data.entries.map((e) => e.node);
@@ -828,6 +830,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     engine,
     projects,
     clock: o.clock ?? systemClock,
+    // R4 A6-02: ASSET_URL_RELIST_MS, how long a successful image URL listing stands (read on each check).
+    urlRelistMs: () => toolsSettings.assetUrlRelistMs,
     log: { info: (obj, msg) => log.info(obj, msg), warn: (obj, msg) => log.warn(obj, msg) },
     tree: tree.queries,
     // The type registry (A3) says where characters live: their asset root folder and their Characters index page.
@@ -913,7 +917,13 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   });
   // v3 F12 (ADR 0081, D3): a restorable copy before every agent's (and Revert's) page or document delete.
   const detachDeleteCopier = engine.setDeleteCopier(
-    createDeleteCopier({ db: o.db, snapshots: () => snapshots, now: () => (o.clock ?? systemClock).now() }),
+    createDeleteCopier({
+      db: o.db,
+      snapshots: () => snapshots,
+      now: () => (o.clock ?? systemClock).now(),
+      // R4 A6-02: the owner's limit, read on each delete.
+      maxPages: () => toolsSettings.deleteCopyMaxPages,
+    }),
   );
   void snapshots.start();
   // v2 E2 (ADR 0044): the audits, over the snapshots, the registry, the lifecycle records and the chronology check. Its
