@@ -856,6 +856,28 @@ export function jobTargets(rec: JobRecord, d: TargetDeps = {}): Target[] {
     .filter((s) => s.opId === 'createAssetFolder' || s.opId === 'createImageAsset')
     .map((s) => (isObj(s.result) ? str(s.result.id) : undefined))
     .filter((x): x is string => !!x);
+  // R4 A1-26: everything the job made (by id), and the version the job's last write of an entity it made answered.
+  const madeIds = writes
+    .filter((s) => s.opId.startsWith('create'))
+    .flatMap((s) => [
+      str(isObj(s.result) ? s.result.id : undefined),
+      str(bodyOf(s.params).id),
+      str(entriesOf(s.stepNo)[0]?.targetId),
+    ])
+    .filter((x): x is string => !!x);
+  const withLeftAt = (u: EntityUndo, made: StepRecord): EntityUndo => {
+    const param = ENTITIES[u.entity].idParam;
+    const id = param ? u.path[param] : undefined;
+    let version = isObj(made.result) ? str(made.result.version) : undefined;
+    for (const x of writes)
+      if (x.stepNo > made.stepNo && param && id && x.params.path?.[param] === id && isObj(x.result))
+        version = str(x.result.version) ?? version;
+    return {
+      ...u,
+      madeWith: [...new Set(madeIds.filter((x) => x !== id))],
+      ...(version !== undefined ? { version } : {}),
+    };
+  };
   for (const s of writes) {
     if (handled.has(s.stepNo)) continue;
     const rid = s.params.path?.resourceId ?? null;
@@ -906,10 +928,14 @@ export function jobTargets(rec: JobRecord, d: TargetDeps = {}): Target[] {
     if (ent) {
       const found = entityUndoOf(s, ent, preOf(s.stepNo), entriesOf(s.stepNo)[0]?.targetId ?? null);
       // R4 A1-22: an asset the job made: what else the job made is no stranger inside it (a folder and its images).
+      // R4 A1-26: any other creation: what the job made (its events, rows, features are not a stranger's) and the
+      // version it left it at.
       const undo =
         found && found.entity === 'asset' && found.action === 'create'
           ? { ...found, madeWith: madeAssets.filter((id) => id !== found.path.assetId) }
-          : found;
+          : found && found.action === 'create'
+            ? withLeftAt(found, s)
+            : found;
       if (undo) {
         targets.push({
           key: `entity:${s.opId}:${s.stepNo}`,

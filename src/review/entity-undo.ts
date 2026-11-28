@@ -288,9 +288,12 @@ export interface EntityUndo {
   readonly documents?: readonly { readonly id: string; readonly version: string }[];
   /**
    * A page the job made: the pages the same job made (put under it by the job itself). R4 A1-22: an asset the job made,
-   * the assets the same job made (what it put in a folder it made is no stranger there).
+   * the assets the same job made (what it put in a folder it made is no stranger there). R4 A1-26: any other creation,
+   * everything the job made (its own events, rows and features are no stranger's).
    */
   readonly madeWith?: readonly string[];
+  /** R4 A1-26: a creation: the version the job left it at (the last its writes of it answered), when one answered it. */
+  readonly version?: string;
   /** A page the job made: each sidebar row the job wrote on it (shown one line each on the Review card). */
   readonly sidebar?: readonly { readonly key: string; readonly value: string }[];
 }
@@ -341,6 +344,96 @@ async function live(
   const id = def.idParam ? u.path[def.idParam] : undefined;
   const hit = data.find((x) => isObj(x) && x.id === id);
   return isObj(hit) ? { state: 'present', entity: hit } : { state: 'gone', entity: null };
+}
+
+/** R4 A1-26: a page document as it is made: no block, or empty paragraphs only. */
+const emptyPage = (blocks: readonly unknown[]): boolean =>
+  blocks.every(
+    (b) =>
+      isObj(b) &&
+      b.kind === 'paragraph' &&
+      !(Array.isArray(b.children) && b.children.length > 0) &&
+      (Array.isArray(b.content) ? b.content : []).every((r) => isObj(r) && r.text === ''),
+  );
+
+/**
+ * R4 A1-26: where a creation is no longer as the job left it beyond its own fields: its version (a document's content, a
+ * calendar), and what depends on it, which its delete would take with it or leave behind (a document's blocks, shapes,
+ * features or lanes; a lane's events; a property's rows; a map folder's features), unless the job made them itself.
+ */
+async function dependantDiffs(
+  u: EntityUndo,
+  live: Obj | null,
+  io: PlanIo,
+  label: string,
+): Promise<Difference[]> {
+  const out: Difference[] = [];
+  const mine = new Set(u.madeWith ?? []);
+  const where = { resourceId: u.path.resourceId!, documentId: u.path.documentId! };
+  const strangers = (what: string, items: readonly unknown[], keep: (x: Obj) => boolean = () => true) => {
+    for (const x of items)
+      if (isObj(x) && keep(x) && !mine.has(String(x.id)))
+        out.push({
+          path: `${label}: ${what}`,
+          expected: '(only what the job made)',
+          actual: str(x.name) ?? x.id,
+        });
+  };
+  const data = (body: unknown): unknown[] => (isObj(body) && Array.isArray(body.data) ? body.data : []);
+  if (u.entity === 'document') {
+    const type = str(live?.type) ?? str(u.left?.type);
+    if (type === 'page' || type === 'board') {
+      const r = await io.read(type === 'page' ? 'getDocumentBlocks' : 'getBoardContent', { path: where });
+      const body = isObj(r.body) ? r.body : {};
+      const v = str(body.version);
+      const items = type === 'page' ? body.blocks : body.shapes;
+      if (u.version !== undefined) {
+        if (v !== undefined && v !== u.version)
+          out.push({
+            path: `${label}: its content`,
+            expected: `version ${u.version}`,
+            actual: `version ${v}`,
+          });
+      } else if (Array.isArray(items) && (type === 'page' ? !emptyPage(items) : items.length > 0))
+        out.push({
+          path: `${label}: its content`,
+          expected: 'empty, as the job made it',
+          actual: 'written since',
+        });
+    }
+    if (type === 'map')
+      strangers('a feature in it', data((await io.read('listFeatures', { path: where })).body));
+    if (type === 'time') strangers('a lane in it', data((await io.read('listLanes', { path: where })).body));
+  }
+  if (u.entity === 'calendar' && u.version !== undefined) {
+    const v = str(live?.version);
+    if (v !== undefined && v !== u.version)
+      out.push({ path: `${label}: version`, expected: u.version, actual: v });
+  }
+  if (u.entity === 'lane') {
+    const events: unknown[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 50; page++) {
+      const r = await io.read('listEvents', {
+        path: where,
+        query: { limit: 100, ...(cursor ? { cursor } : {}) },
+      });
+      events.push(...data(r.body));
+      const b = isObj(r.body) ? r.body : {};
+      if (b.hasMore !== true || typeof b.nextCursor !== 'string') break;
+      cursor = b.nextCursor;
+    }
+    strangers('an event in it', events, (e) => e.laneId === u.path.laneId);
+  }
+  if (u.entity === 'property' || u.entity === 'blockProperty')
+    strangers('a row in it', Array.isArray(live?.rows) ? live.rows : []);
+  if (u.entity === 'feature' && str(live?.type) === 'folder')
+    strangers(
+      'a feature in it',
+      data((await io.read('listFeatures', { path: where })).body),
+      (f) => f.parentId === u.path.featureId,
+    );
+  return out;
 }
 
 /** R4 A1-24: what LegendKeeper sets on a board record itself (a shape patch refuses it). */
@@ -651,6 +744,8 @@ export async function planEntityUndo(u: EntityUndo, io: PlanIo, journalOperation
         if (isObj(k) && typeof k.id === 'string' && !madeWith.has(k.id))
           d.push({ path: `${label}: a page under it`, expected: '(none)', actual: str(k.name) ?? k.id });
     }
+    // R4 A1-26: untouched since also means its version and what depends on it, as the job left them.
+    d.push(...(await dependantDiffs(u, now.entity, io, label)));
     // R4 A1-22: an asset folder the job made goes only while nothing but what the job itself put in it is in it (the
     // job's own are deleted first); its delete is judged again when it runs (`onlyIfEmpty`: anything in it then, and it
     // stays). An image the job uploaded goes with its bytes kept first, as before every asset delete.
