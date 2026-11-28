@@ -1,5 +1,52 @@
 # Changelog
 
+## Unreleased: R4, the independent review that closes v5
+
+[The R4 report](reviews/r4.md) (Part A): eight independent reviewers, 24 must fixes, 39 should fixes and 18 notes over
+F5a to F12. Every must and should fix is one commit on the branch, with a regression test where the finding is
+behaviour; the notes stay notes. Migrations `5005`, `5100`, `5110` and `5120`. No new pack seed. New settings (all in
+the registry, so on the Settings page): `BACKUP_DIR` (bootstrap, default `backups/` next to the database),
+`DELETE_COPY_MAX_PAGES` (1,000), `LIFECYCLE_SET_MAX_PAGES` (100) and `ASSET_URL_RELIST_MS` (five minutes). Built and
+tested against the mock; nothing live was touched.
+
+The owner's items (Part B):
+
+- **B1** "How to decide" trimmed from 9,774 characters (its cap 9,779) to 8,552; its detail moved into the sections it
+  points to, no rule lost.
+- **B2** Seeing character art: the inline images first, a stale connector refreshed, the URLs a last resort.
+- **B3** A tools version on `bridge_info`, the guide's head and every budget line; an agent with a stale tool list is
+  told to refresh it.
+- **B4** The narrative tools and `create_resource` say how to make a Life or Chronology Map (also A3-03).
+- **B5** The template list is read again daily, and once before a template is refused as missing.
+- **B6** `art_stale_folder_ref` ends a folder path at a code span, sentence punctuation or a word that cannot be in a
+  path.
+- **B7** `browse_asset_tree`'s refresh no longer crashes; a contract test reads a nested folder live.
+- **B8** "Keeps its own identity" silences an identity copy that differs on purpose, until either page's identity
+  changes.
+- **B9** An outdated identity tag is a correction with its own fix, automation-eligible and Off by default.
+- **B10** Governance words read the same whatever an editor did to their characters, and a near miss is named.
+- **B11** The F6c types on Repository Mappings say where their entries come from, and never take the root-based path.
+- **B12** The audit gives the event loop a turn inside its long checks (A8-01): its longest stretch 1.35–1.63 s →
+  0.14–0.19 s.
+- **B13** `PRAGMA optimize` at shutdown and after the full snapshot; the hottest queries' plans tested.
+- **B14** One read of a page's rows serves the job's row writes as their pre-images; the estimates count the reads made.
+- **B15** `createSubindex` binds its role when the job succeeds; the classifier finds a seeded nation by its entry.
+- **B16** Revert resets the lifecycle record with the page; `migrate-staging` runs directly at the owner's request.
+- **B17** The governor-restart test passes on Node 22.
+- **B18** The four flaky tests made robust under load, never a real limit loosened: F6c's and F6d's 10% rules compare
+  CPU time over interleaved runs, with more runs when too close to call; the tests wait for the state they need. And a
+  race the gate found: two uploads of one original at once make one upload (a claim on the original with the
+  duplicate check). The flake rates are in the pull request.
+- **B19** The browser tests run in `npm run ci` and in the workflow; the F5b automation test passes again.
+- **B20** A sandbox clean-up counts LegendKeeper's "already deleted" as cleaned, like a 404.
+- **B21** The Review card fixes F12 reported, verified: a page the job made is one line again, with its rows.
+- **B22** The rule for naming a new seed, and a test that a new seed never sorts before the newest.
+- **B23** Contributor docs: in parallel sessions, take the next number when you merge.
+- **B24** The run summary's pauses are summed per code, on that code's own line.
+- **B25**, **B26** Already merged (#108, #107), verified.
+- **B27** Siblings in LegendKeeper's order everywhere: the ordering fix sorts the live listing by rank (the owner's
+  "already in its [NAV]-first place" case), one comparator for every rank sort.
+
 ## Unreleased: v3 F6d, templated source names
 
 **Follow-up (29 November 2026, the owner's ruling; [ADR 0057 amendment 1](adr/0057-cr-2026-11-r2-owner-decisions.md),
