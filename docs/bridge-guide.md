@@ -1475,7 +1475,10 @@ The full list of forms is in docs/chronology.md.
 
 If a table row and its event no longer agree, the other tools refuse (`CHRONOLOGY_DRIFT`): repair it with
 `sync_timeline_event` (the nightly chronology check, and the check a few minutes after a table edit, report it; the
-owner's automation proposes or makes the repair, and the dashboard offers "Apply fix"). If a
+owner's automation proposes or makes the repair, and the dashboard offers "Apply fix"). One exception: an
+`update_timeline_event` that gives the row a new date goes ahead when the two disagree only about the date (as after the
+owner edits the calendar's eras), and sets both from the new date; it still refuses if the event's name or link was
+edited in the app. If a
 change stops part-way, send **the same request again**: it does only what is left; other changes of that age wait for it
 (`CHRONOLOGY_INCOMPLETE`). Before the owner has confirmed the chronology, the tools refuse
 (`CHRONOLOGY_NOT_CONFIGURED`): tell the person. These are ordinary edits, not canon, even on an Authoritative page.

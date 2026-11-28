@@ -161,6 +161,27 @@ Measured against the mock (`test/chronology/tools.test.ts`, `check.test.ts`, `sa
 - **The Costs table** is unchanged for the three event tools; `sync_timeline_event` costs 7 reads and 1 write to create
   an event, 6 and 1 to correct one.
 
+## Amendment 1 (28 November 2026): a calendar migration is not drift for a call that sets the date
+
+The owner shortened the early ages of the calendar (the eras edited, their ids kept) and confirmed the chronology
+again. Every event after the first changed age then reads at another date than its row, and decision 13's refusal
+stopped `update_timeline_event` on every one of them, a dry run included, although the call was about to set the
+event's date from the row's new date anyway.
+
+- **When the call gives the row a new date**, a row and an event still identified as each other's (a link, the
+  pairing's date mismatch, or, for a row whose Date cell the calendar no longer reads, the one unpaired event that names
+  it and no other row) that disagree **only about the date** (the minutes, the end, the detail) are not refused: both
+  are set from the new date, and the answer says so (`dateDrift`: "the event's earlier date (…) differed from its row
+  (…); both are now set from the new date"). The same plan serves the consistency check's pick (ADR 0064, D6).
+- **Anything else that differs still refuses** (`CHRONOLOGY_DRIFT`): the event's link (its `uri` not the age table's),
+  or its name when it is neither the name the bridge last wrote (the completed chronology records) nor one that names
+  the row. That is an edit made in the app, which the call does not overwrite. The bridge keeps no other copy of an
+  event to compare with.
+- **The KCY cell** is written whenever the call's date is written, and a date is written when it differs from the row
+  in its minutes, its text or its KCY: a KCY the calendar no longer gives is recomputed, never refused.
+- **A call that does not change the row's date** (no date, or the row's own date with its right KCY) keeps decision
+  13: a drifted pair is refused, and `sync_timeline_event` repairs it. `delete_timeline_event` is unchanged.
+
 ## Open for the owner
 
 - The sandbox test's report confirms or corrects the learned style and the year-range end (decision 2); anything it
