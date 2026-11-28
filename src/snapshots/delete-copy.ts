@@ -7,7 +7,9 @@
  * LegendKeeper's own restore while it still holds the page, otherwise by recreating them from the copy.
  *
  * Whose deletes: an agent's (its own principal), and Revert's (`job.revert`: a page a job made, deleted again by the
- * owner's Revert). The bridge's own deletes (its maintenance, the rehearsal's throwaway root) keep none.
+ * owner's Revert; R4 A1-29: and a split's Revert, which deletes the pages the split made with the split's own tool on an
+ * owner-confirmed `revert:` origin). The bridge's own deletes (its maintenance, the rehearsal's throwaway root) keep
+ * none.
  *
  * A copy that cannot be taken (a read refused by the budget, a page that cannot be read, a cascade larger than the bridge
  * copies) refuses the delete: nothing is sent, and the job stops with `DELETE_COPY_FAILED` naming why. Never a delete
@@ -86,9 +88,11 @@ export interface DeleteCopierDeps {
 /** Whether a job's deletes keep a copy (an agent's, and Revert's). */
 export function copiesFor(job: {
   readonly principalId: string;
-  readonly origin: { readonly tool?: string };
+  readonly origin: { readonly tool?: string; readonly detail?: string; readonly ownerConfirmed?: boolean };
 }): boolean {
   if (job.origin.tool === REVERT_TOOL) return true;
+  // R4 A1-29: part of the owner's Revert, whatever tool runs it (a split's Revert deletes the pages the split made).
+  if (job.origin.ownerConfirmed === true && job.origin.detail?.startsWith('revert:') === true) return true;
   return job.principalId !== SYSTEM_PRINCIPAL.principalId && job.principalId !== 'automation';
 }
 
