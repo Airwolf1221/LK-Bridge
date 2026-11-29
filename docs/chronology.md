@@ -307,11 +307,22 @@ non-current continuities, or sections and rows marked non-current) is read for d
 | `chronology_prose_kcy`        | a KCY the date beside it contradicts (the engine), or an old KCY outside the calendar's range that the map moves to one value                                                                   | the new KCY, written alike    |
 | `chronology_prose_old_date`   | a date every row of which moved to ONE new date, and no current row holds                                                                                                                       | the new date, in its own form |
 | `chronology_prose_review`     | rows moved to several dates; held by an old and a current row; between two moved rows (interpolated); outside the calendar; a duration of 1,000 years or more; a quotation; a narrative chapter | none: suggestions, as text    |
-| `chronology_prose_unreadable` | date-shaped text no reader reads, or a mention split by formatting, a mention or a line break                                                                                                   | none: by hand                 |
+| `chronology_prose_unreadable` | date-shaped text with a year or an era that no reader reads, or a mention split by formatting, a mention or a line break                                                                        | none: by hand                 |
 
 Dates the map shows unchanged (the Third, Fourth and Fifth Ages') are never findings, and nothing is ever converted by
-arithmetic: an interpolated date is only a suggestion. Each run records what it covered (the snapshot and its age, the
-map, the pages in scope and excluded by reason, any page not fully in the index), and its summary always says so.
+arithmetic: an interpolated date is only a suggestion. Since v3 F14.1 every comparison is at the mention's own
+precision:
+
+- A month and day with **no year** ("Sarias 25th of the same year", "On Camue 1st the…") is no finding: the migration
+  changed years only. A legacy era ("Pahan 1st, 3E 139") and a year missing its era ("Selaphos 636") stay unreadable; a
+  date with its comma left out ("Camue 20th 4A 90") is read and judged as any other.
+- **Held by an old and a current row** only when an old row of that date moved to another date at the mention's
+  precision and a current row holds it: a row refined within its year ("Isar - Selaphos, 4A 566" to "Isar 15th -
+  Selaphos 10th, 4A 566"), or a row deleted beside a kept one, makes nothing ambiguous.
+- **Interpolated** only between two rows that both moved at the mention's precision.
+- **A duration** only on a page that mentions a date of a compressed age (one with a row whose year moved: on Arkona
+  AA, 1A and 2A), or whose Temporal Scope reaches into one; the run's notes say how many were left out. Each run records what it covered (the snapshot and its age, the
+  map, the pages in scope and excluded by reason, any page not fully in the index), and its summary always says so.
 
 **The fix.** "Apply fix…" (or "Propose a fix") on a page applies all of its open fixable findings as one job: each
 mention found again where the audit found it (a mention changed since is skipped, never searched for), replaced in its

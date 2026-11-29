@@ -1554,8 +1554,13 @@ budget on what the bridge already knows, and loses the work if the conversation 
   old and a current row hold, a date between two moved rows (`suggestions`: their new dates, "interpolated; check"), a
   date or KCY outside the calendar that no row maps, a duration of 1,000 years or more, and a fixable case inside a
   quotation or on a narrative chapter. Its evidence has `suggestions` as text: never an edit.
-- `chronology_prose_unreadable` (by hand): date-shaped text no reader reads, or a mention split by formatting, a mention
-  or a line break.
+- `chronology_prose_unreadable` (by hand): date-shaped text with a year or an era that no reader reads (a legacy era, a
+  year missing its era), or a mention split by formatting, a mention or a line break. A month and day with no year is
+  never a finding (the migration changed years only).
+
+Every rule compares at the mention's own precision: a row refined within its year, or deleted beside a kept row, makes
+no date ambiguous; an interpolation needs both bounding rows to have moved; a duration is listed only on a page that
+mentions a date of a compressed age, or whose Temporal Scope reaches into one.
 
 **The workflow.**
 

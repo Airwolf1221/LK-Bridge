@@ -46,6 +46,11 @@ export interface DateShape {
   readonly end: ShapeEnd | null;
   /** The qualifier words before the date (`c.`, `approximately`), lower case; empty for none. */
   readonly qualifiers: readonly string[];
+  /**
+   * v3 F14.1: the date as the calendar writes it when the text left out a comma of its form (`Camue 20th 4A 90` reads
+   * as `Camue 20th, 4A 90`): what the engine reads. Absent when the text is in the form.
+   */
+  readonly canonical?: string;
   /** @internal where each end's tokens stand in `text`, for {@link rewriteShape}. */
   readonly tokens: { readonly start: Tokens; readonly end: Tokens | null };
 }
@@ -112,7 +117,8 @@ export function readDateShape(parser: DateParser, input: string): DateShape | nu
   const q = QUALIFIER.exec(input);
   const lead = q ? q[0].length : 0;
   const body = input.slice(lead);
-  const m = parser.matchPrefix(body);
+  // v3 F14.1: a comma of the form left out (`Camue 20th 4A 90`) is read as written, never guessed further.
+  const m = parser.matchPrefix(body) ?? parser.matchPrefix(body, { lax: true });
   if (!m) return null;
   const g = m.groups;
   const at = (k: string): readonly [number, number] | undefined => {
@@ -186,9 +192,16 @@ export function readDateShape(parser: DateParser, input: string): DateShape | nu
       form = 'bare-year-range';
     }
   }
+  let canonical: string | undefined;
+  if (m.omitted.length > 0) {
+    canonical = text;
+    for (const at of [...m.omitted].reverse())
+      canonical = `${canonical.slice(0, at + lead)},${canonical.slice(at + lead)}`;
+  }
   return {
     text,
     form,
+    ...(canonical !== undefined ? { canonical } : {}),
     precision: PRECISION[detail],
     start: end1,
     end: end2,

@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased: v3 F14.1, the prose check's first live run
+
+[ADR 0084 amendment 1](adr/0084-v3-f14-chronology-prose-clean-up.md#amendment-1-29-november-2026-v3-f141-the-first-live-run-three-rules-that-over-reported).
+No migration, no new setting. Every rule compares at the mention's own precision:
+
+- A month and day with no year is no finding; a legacy era and a year missing its era stay unreadable; a date with its
+  comma left out (`Camue 20th 4A 90`) is read and classified.
+- "Held by an old and a current row" only when an old row moved at that precision and a current row holds the date (a
+  refinement within the year, or a deleted row, makes nothing ambiguous).
+- An interpolation only between two rows that both moved.
+- A duration only on a page that mentions a date of a compressed age, or whose Temporal Scope reaches into one.
+- The map panel lists the old dates its structural reader could not read.
+- After deploying, rebuild the map from the same snapshot, then run the prose check again.
+
 ## Unreleased: v3 F14, the chronology prose clean-up
 
 [ADR 0084](adr/0084-v3-f14-chronology-prose-clean-up.md). Migration `5200`. New setting

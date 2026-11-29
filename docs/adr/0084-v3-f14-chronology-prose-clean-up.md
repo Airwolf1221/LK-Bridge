@@ -262,6 +262,43 @@ at Apply), `cost.test.ts` (decision 5), `migration-fixes.test.ts` (E1 to E5). Th
 a throwaway chronology migrated between two snapshots of its own pages, a prose page with old dates in a link, in bold
 and beside a mention, the map, the check, the fix, read back live) runs on the mock in test/sandbox-mock/.
 
+## Amendment 1 (29 November 2026, v3 F14.1): the first live run, three rules that over-reported
+
+The first live prose check on Arkona (map from `20261128T150853Z-full-607841`, newest snapshot
+`20261129T190349Z-full-c76de4`, 1,563 pages): `chronology_prose_kcy` 12 and `chronology_prose_old_date` 34, both right on
+spot checks; `chronology_prose_review` 397 and `chronology_prose_unreadable` 914, most of them noise. The migration
+changed years only, and only in the Archon, First and Second Ages; the rules compared more than that.
+
+1. **A date with no year is no finding.** A month and day (or day range) with no year or era after it ("Sarias 25th of
+   the same year", "On Camue 1st the…", "approximately Azah 24th") can never be obsolete (`yearlessLength`). A legacy
+   era ("Pahan 1st, 3E 139") and a year missing its era ("Selaphos 636": a number too large for a day) stay
+   `chronology_prose_unreadable`. The structural reader accepts a comma of the form left out (`Camue 20th 4A 90`,
+   `DateParser.matchPrefix(…, { lax: true })`, the shape's `canonical` text for the engine) and the date is classified
+   as any other; a fix keeps the form as written. When the engine refuses a date in its sentence that the structural
+   reader read ("Kumikas 19th–25th, 3A 246."), it reads the structural reader's exact text once more, so a date of the
+   current calendar is never "outside the calendar" for its punctuation.
+2. **"Held by an old and a current row" at the mention's precision** (`movedAt`): an old row of the key counts only when
+   its end moved to another key at the coarsest of the mention's precision and the precisions its old and new ends are
+   written at. A refinement within the year (`Isar - Selaphos, 4A 566` to `Isar 15th - Selaphos 10th, 4A 566`) has not
+   moved; a deleted (or unreadable) row has not moved. The finding fires only when such a row moved AND a current row
+   holds the key; otherwise the current row's reading stands.
+3. **Interpolation only between two rows that both moved** at the mention's precision; a date of the current calendar
+   between unmoved rows is no finding (the "or the engine cannot read it" alternative is gone).
+4. **Durations only where the compressed ages are in view**: on a page that mentions a date of a compressed age (an era
+   with a map row whose year moved: on Arkona AA, 1A and 2A, derived from the map, never listed), or whose Temporal
+   Scope names one, or names eras either side of one. With no map, every page, as before.
+   `CHRONOLOGY_PROSE_DURATION_MIN_YEARS` is kept; the run's notes say how many durations were left out.
+5. **The map names its unreadable old dates**: `GET /chronology/migration-map` gives `oldUnreadable` (row id, age, the
+   old Date and KCY cells, at most 100), and the panel lists them under the count.
+
+Tests: test/f14/live-rules.test.ts, an Arkona-shaped migration in the F14 world (only AA, 1A and 2A compressed; the Third
+Age untouched; Fourth Age rows refined within their year and one deleted beside a kept row; a legacy-era row), each
+rule's negative case (failing before this amendment) and its positive case; test/f14/pure.test.ts for the comma. The
+cost (1,400 requests for 400 fixes on 150 pages) and discovery (no request) are unchanged.
+
+The stored map keeps each row's structure as read when it was built: rebuild it from the same snapshot after deploying,
+so an old row whose comma was left out is read.
+
 ## Deferred
 
 - An age split across several tables (the roughly 500 KB rule): its own design.
