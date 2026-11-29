@@ -209,3 +209,23 @@ describe('E6: Last Major Revision measured per block, with its stated exemptions
     ).toBe(true);
   });
 });
+
+describe('v3 F14: one read of a page for its own check and its whole-sidebar check', () => {
+  it('counts a sidebar check beside its page’s check as no read of its own', async () => {
+    const { internalReads, EXPECT_STEP } = await import('../../src/jobs/internal-steps.js');
+    const page = { label: 'page', kind: 'resource', resourceId: 'p1', parentId: null };
+    const sidebar = {
+      label: 'sidebar',
+      kind: 'sidebar',
+      resourceId: 'p1',
+      factsVersion: 'f',
+      properties: [],
+    };
+    const rows = { label: 'kv', kind: 'propertyRows', resourceId: 'p1', propertyId: 'k', rows: [] };
+    expect(internalReads(EXPECT_STEP, { body: { checks: [page, sidebar, rows] } })).toBe(2);
+    expect(internalReads(EXPECT_STEP, { body: { checks: [sidebar, rows] } })).toBe(2);
+    expect(internalReads(EXPECT_STEP, { body: { checks: [{ ...page, resourceId: 'p2' }, sidebar] } })).toBe(
+      2,
+    );
+  });
+});

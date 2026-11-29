@@ -87,10 +87,21 @@ describe('the tool: chronology_prose_fix', () => {
     const main = w.mainOf(K14.twoDocs);
     const beforeMain = structuredClone(blocksOf(main));
     const jobsBefore = w.stack.runtime.engine.queries.listJobs(PROJECT, { limit: 100 }).length;
+    const n = w.mockCalls();
     const r = await w.call('chronology_prose_fix', { project: 'test', page: K14.twoDocs });
     expect(r.isError, r.text).toBe(false);
     expect((r.body as Obj).status).toBe('written');
     expect((r.body as Obj).verified).toBe(true);
+    // One read of the page in the lock serves the page check and the whole-sidebar check (no listProperties): the
+    // page is read by the plan and in the lock before the field's write, and the rows once (their version, If-Match).
+    const calls = w.stack.mock.calls.slice(n);
+    const patch = calls.findIndex((c) => c.method === 'PATCH');
+    const beforeWrite = calls
+      .slice(0, patch)
+      .map((c) => `${c.method} ${c.path.replace(/^.*\/resources\//, '')}`);
+    expect(beforeWrite.filter((c) => /^GET [^/]+\/$/.test(c))).toHaveLength(2);
+    expect(beforeWrite.filter((c) => /\/properties\/$/.test(c))).toHaveLength(0);
+    expect(beforeWrite.filter((c) => /\/rows\/$/.test(c))).toHaveLength(1);
     const jobs = w.stack.runtime.engine.queries.listJobs(PROJECT, { limit: 100 });
     expect(jobs.length - jobsBefore).toBe(1);
     expect(block(main, 'td2').content).toEqual([

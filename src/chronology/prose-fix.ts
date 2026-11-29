@@ -21,6 +21,7 @@
 import { textChange, type TextChange } from '../jobs/text-change.js';
 import type { PlanItem } from '../jobs/items.js';
 import type { StepSpec } from '../jobs/index.js';
+import { EXPECT_STEP } from '../jobs/internal-steps.js';
 import { unwritableIds } from '../appraisal/fixes.js';
 import { expandFacts } from '../facts/expand.js';
 import { FactsPlanError, planFacts } from '../facts/plan.js';
@@ -349,10 +350,23 @@ export function planProseFix(
             { facts: shown, links: {} },
             { wholeSidebar: { factsVersion: fv.version, state: fv.state } },
           );
-          add(
-            job.steps,
-            job.steps.map((s) => s.op),
-          );
+          // The page check joins the sidebar's own check (one read of the page serves both, step-exec.ts): the
+          // facts job's steps keep their numbers, its first step being the page's first.
+          const [first, ...rest] = job.steps;
+          const own = (s: StepSpec | undefined) => ((s?.params?.body ?? {}) as { checks?: unknown[] }).checks;
+          if (steps.length === 1 && first?.op === EXPECT_STEP && own(first) && own(steps[0])) {
+            steps[0] = {
+              ...first,
+              params: { ...first.params, body: { checks: [...own(steps[0])!, ...own(first)!] } },
+            };
+            labels[0] = 'check the page and its sidebar';
+            for (const s of rest) steps.push(shiftStep(s, 0));
+            labels.push(...rest.map((s) => s.op));
+          } else
+            add(
+              job.steps,
+              job.steps.map((s) => s.op),
+            );
           parts.push(...job.pageParts);
           writes += plan.writes.length;
           readBacks += 1;

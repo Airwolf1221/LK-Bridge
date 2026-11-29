@@ -17,6 +17,8 @@
   of "has no table"; "This is row N's event"; `updateEvent` with `end: null` refused with the supported way
   (`EVENT_END_NOT_CLEARABLE`); a same-day range event made a single day; Last Major Revision's exemptions per block.
 - Cost: discovery none; 400 fixes on 150 pages: 150 jobs, 1,400 requests (1,150 reads, 250 writes).
+- A job's check of a page and of its whole sidebar, in one step, share one read of the page (`bridge.expect`): a prose
+  fix that edits a sidebar field reads the page once in its lock, not twice (a typical page: 15 reads to 14).
 
 ## Unreleased: chronology, a calendar migration is not drift for a call that sets the date
 

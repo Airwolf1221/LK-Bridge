@@ -175,6 +175,27 @@ audits route's new `propose: true`) and "Apply fix…" go through the same plan 
 plan's two reads, the job's page and document checks, each block write's pre-image read, the version reads between
 writes and the read-back. The dry run reports a page's figures, with `bridge_estimate`'s for them.
 
+**Where a page's reads go** (29 November 2026, measured on the mock, a page with two documents, one edited block in
+each, and one sidebar field): 14 reads and 3 writes.
+
+| Reads              | What                                                                                     | Why it stays                                                                                               |
+| ------------------ | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| 3                  | The plan: the page (name, place, tags, sidebar, factsVersion) and each document's blocks | Outside the lock, to know what to write; the dry run stops here                                            |
+| 1                  | In the lock: the page, for the page check and the whole-sidebar check together           | The plan may be days old (Propose): a renamed, moved or retagged page, or a changed sidebar, stops the job |
+| 1                  | In the lock: the key-value rows                                                          | The rows' version, which the field's write sends as its If-Match; the page read does not carry it          |
+| 1                  | The sidebar read back                                                                    | Verification: "written but not as planned" is told apart from "written"                                    |
+| 2 per document     | Each document in the lock, then read back                                                | The compare-and-swap of the whole document, and its verification                                           |
+| 1 per edited block | The block, just before its write                                                         | The engine's unsupported-block guard and the write's pre-image for Revert, made for every block write      |
+| 2                  | The change snapshot when the job ends (the page and a document)                          | The engine's ordinary snapshot after a job, not the fix's                                                  |
+
+The page check and the whole-sidebar check were two steps and two reads of the same page (`getResource`, then
+`listProperties`): they are one step now, and a whole-sidebar check beside a check of its page's own fields in one
+`bridge.expect` step is judged on that one read (`step-exec.ts`; `internalReads` counts it so), which saves a read on
+every page with an edited field (15 to 14 here). The 150-page cost fixture edits no field, so its figures are as above.
+The block read before each block write is the one read that the document's lock check could in principle serve (the
+write's If-Match would catch a change between them); sharing it would change the engine's unsupported-block guard for
+every block write, which is outside this narrow change and would need its own ADR.
+
 ## Decision 6 (Part D, D7): agents
 
 `audit_findings` names the four codes and gives review findings' `suggestions` with `detail: "full"`. One new tool,
