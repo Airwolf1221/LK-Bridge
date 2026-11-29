@@ -72,7 +72,7 @@ export const registerChronology: Register = (api, ctx) => {
    * CR-2026-11-R4 (SE-16) had them ask for the step-up as a project's settings; ADR 0081: neither confirming nor a
    * reset (which makes the tools refuse until the owner confirms again) asks for a fresh code.
    */
-  api.put('/projects/:name/chronology', (req) => {
+  api.put('/projects/:name/chronology', async (req) => {
     const p = projectByName(parseInput(nameParam, req.params).name);
     const body = parseInput(
       z
@@ -86,7 +86,24 @@ export const registerChronology: Register = (api, ctx) => {
     );
     if (body.reset === true) wrap(() => chronology().update('owner', p.id, null));
     else if (body.settings) {
-      wrap(() => chronology().update('owner', p.id, body.settings!));
+      // v3 F14 (ADR 0084, E1): an age whose table document changed: the new document's row ids (one read each), so its
+      // links and table-only marks follow it in the confirmation's transaction; the screen says how many moved.
+      const was = chronology().config(p.id);
+      const changed = (body.settings.ages ?? [])
+        .filter((a) => was.ages.some((x) => x.name.toLowerCase() === a.name.toLowerCase() && x.tableDocumentId !== a.tableDocumentId))
+        .map((a) => a.tableDocumentId);
+      const read = changed.length > 0 ? await chronology().tableRowIds(p.id, changed) : new Map();
+      const rowIds = new Map([...read].filter(([, v]) => v !== null) as [string, ReadonlySet<string>][]);
+      let moved: unknown[] = [];
+      wrap(() =>
+        chronology().update('owner', p.id, body.settings!, {
+          rowIds,
+          moved: (m) => {
+            moved = [...m];
+          },
+        }),
+      );
+      return { ...view(p.id, p.name), ...(moved.length > 0 ? { moved } : {}) };
     } else throw new AdminHttpError(400, 'INVALID_INPUT', 'Send settings to confirm, or reset: true.');
     return view(p.id, p.name);
   });
@@ -300,6 +317,46 @@ export const registerChronology: Register = (api, ctx) => {
   });
 
   // ============================================================================================ v3 F14 (ADR 0084)
+
+  /** E3: "This is row N's event": the rows an event without a row could be, nearest first (two reads, P1). */
+  api.get('/chronology/event-rows', async (req) => {
+    const q = parseInput(
+      z.object({ project: projectParam, age: z.string().min(1).max(200), eventId: z.string().min(1).max(64) }),
+      req.query,
+    );
+    const p = ctx.project(q.project);
+    try {
+      return { project: p, ...(await chronology().eventRowCandidates(p.id, { age: q.age, eventId: q.eventId })) };
+    } catch (e) {
+      if (e instanceof ChronologyError) throw chronologyHttpError(e);
+      throw e;
+    }
+  });
+
+  /** E3: the owner confirms "This is row N's event": the link is recorded; the date-mismatch fix then does the rest. */
+  api.post('/chronology/event-row', async (req) => {
+    const b = parseInput(
+      z.object({
+        confirm: z.literal(true),
+        project: projectParam,
+        age: z.string().min(1).max(200),
+        eventId: z.string().min(1).max(64),
+        rowId: z.string().min(1).max(64),
+      }),
+      req.body,
+    );
+    const p = projectFor(ctx, req, b.project);
+    try {
+      await chronology().linkEventToRow('owner', p.id, { age: b.age, eventId: b.eventId, rowId: b.rowId });
+    } catch (e) {
+      if (e instanceof ChronologyError) throw chronologyHttpError(e);
+      throw e;
+    }
+    return {
+      ok: true,
+      hint: 'Linked. Run the chronology check: the pair is then one event, and a date that differs is the date-mismatch fix’s.',
+    };
+  });
 
   const maps = () => {
     const m = ctx.deps.runtime.migrationMaps;

@@ -6,6 +6,7 @@ import { useApi, useNow, type Resource } from '../hooks';
 import { useProject, useScopedApi } from '../project';
 import { Link } from '../router';
 import { rowCandidates, tieFromError, TieChoices, type TieCandidate } from './chronology-ties';
+import { EventRowChoice, MigrationMapCard, ProseCard } from './chronology-prose';
 import type {
   ChronologyAutomationResponse,
   ChronologyAgeSummary,
@@ -70,6 +71,9 @@ export function ChronologyPage() {
       <CheckCard project={selected} r={check} onMarked={tableOnly.reload} />
       <TableOnlyCard project={selected} r={tableOnly} check={check.data?.last ?? null} />
       <AutomationCard r={automation} />
+      {/* v3 F14 (ADR 0084): the migration map and the chronology prose check. */}
+      <MigrationMapCard project={selected} />
+      <ProseCard project={selected} />
       <RecordsCard project={selected} r={records} />
     </>
   );
@@ -144,9 +148,22 @@ function SettingsCard({ project, v }: { project: string; v: Resource<ChronologyV
       },
     );
 
+  // v3 F14 (ADR 0084, E1): an age whose table document changed: how many links and table-only marks moved with it.
+  const [moved, setMoved] = useState<
+    readonly { age: string; links: number; tableOnly: number; noRow: number; unread?: boolean }[]
+  >([]);
   const put = (body: Record<string, unknown>, ok: string) =>
-    void run(() => api.put<ChronologyView>(path, { ...body, confirm: true }), ok).then((r) => {
+    void run(
+      () =>
+        api.put<
+          ChronologyView & {
+            moved?: { age: string; links: number; tableOnly: number; noRow: number; unread?: boolean }[];
+          }
+        >(path, { ...body, confirm: true }),
+      ok,
+    ).then((r) => {
       if (!r) return;
+      setMoved(r.moved ?? []);
       v.set(() => r);
       setLookup(null);
       setStyle(null);
@@ -206,6 +223,17 @@ function SettingsCard({ project, v }: { project: string; v: Resource<ChronologyV
         timeline is a derived view.
       </p>
       {c.problem && <p className="note note-warn small-text">{c.problem}</p>}
+      {moved.length > 0 && (
+        <p className="note small-text" data-records-moved>
+          {moved
+            .map((m) =>
+              m.unread
+                ? `${m.age}: its new table could not be read, so its links stayed where they were.`
+                : `${m.age}: ${m.links} link${m.links === 1 ? '' : 's'} and ${m.tableOnly} table-only mark${m.tableOnly === 1 ? '' : 's'} moved to the new table; ${m.noRow} had no row there.`,
+            )
+            .join(' ')}
+        </p>
+      )}
       {!d.ready.ok && (
         <p className="note note-warn small-text" data-testid="chronology-ready">
           {d.ready.code && <span className="mono">{d.ready.code}</span>} {d.ready.message}
@@ -963,6 +991,18 @@ function CheckCard({
                         )}
                       </td>
                       <td>
+                        {/* v3 F14 (E3): an event without a row is first offered to a row; deleting it is the second choice. */}
+                        {f.kind === 'event_without_row' &&
+                          typeof f.detail?.eventId === 'string' &&
+                          project &&
+                          !proposed[key] && (
+                            <EventRowChoice
+                              project={project}
+                              age={f.age}
+                              eventId={f.detail.eventId}
+                              onLinked={reload}
+                            />
+                          )}
                         {fixable && !proposed[key] && (
                           <Button
                             busy={busy && proposing === key}

@@ -30,7 +30,7 @@ import { readEvents, tableUri, uriPointsAt, type CheckReader } from './check.js'
 import { replaceCells, rowKey, type WriteContext } from './plan.js';
 import type { AgeConfig, ChronologyConfig } from './settings.js';
 import type { ChronologyTarget, TargetWrite } from './store.js';
-import { compareKeys, kcyTargetOf, readAgeTable, sortKey, type AgeRow, type AgeTable } from './table.js';
+import { compareKeys, kcyTargetOf, noTableMessage, readAgeTable, sortKey, type AgeRow, type AgeTable } from './table.js';
 
 type Obj = Record<string, unknown>;
 
@@ -101,7 +101,7 @@ async function readTable(o: {
   if (!t || t.table.id === null)
     return refuse(
       'CHRONOLOGY_CHANGED',
-      `The ${o.age.name} table document has no table with the columns ${c.columns.event} | ${c.columns.date} | ${c.columns.kcy}; nothing was proposed.`,
+      `${noTableMessage(o.age.name, o.age.tableDocumentId, b, c.columns)} Nothing was proposed.`,
     );
   return t;
 }

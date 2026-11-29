@@ -277,8 +277,8 @@ function dateMentions(cal: Calendar, text: string, style: DateTextStyle): DateMe
     const reading = r.ok ? r.reading : null;
     const t = shape?.text ?? reading?.text ?? null;
     if (t === null) {
-      // The date-shaped text up to its first number (`4A 1,23`), never the words after it.
-      const clip = (/^.{0,40}?\d(?:[\d,.]*\d)?(?:st|nd|rd|th)?/u.exec(rest)?.[0] ?? rest.slice(0, 40)).trim();
+      // The date-shaped text: its first word and the number after it (`4A 1,23`), never the words after them.
+      const clip = (/^\S+\s+\d(?:[\d,.]*\d)?(?:st|nd|rd|th)?/u.exec(rest)?.[0] ?? rest.slice(0, 40)).trim();
       out.push({
         kind: 'date',
         at,

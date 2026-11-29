@@ -40,7 +40,7 @@ import {
   type TargetWrite,
 } from './store.js';
 import type { SyncRefusal } from './sync.js';
-import { readAgeTable, type AgeRow, type AgeTable } from './table.js';
+import { noTableMessage, readAgeTable, type AgeRow, type AgeTable } from './table.js';
 
 type Obj = Record<string, unknown>;
 
@@ -142,7 +142,7 @@ export async function planOrphanDelete(o: {
   if (!table)
     return refuse(
       'CHRONOLOGY_CHANGED',
-      `The ${age.name} table document has no table with the columns ${c.columns.event} | ${c.columns.date} | ${c.columns.kcy}.`,
+      noTableMessage(age.name, age.tableDocumentId, blocks, c.columns),
     );
   const marks = currentTableOnly(
     table.rows,
