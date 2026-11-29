@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument -- the dashboard's answers are untyped JSON */
 /**
  * v3 F14 (ADR 0084): discovery. The migration map built from two snapshots with no LegendKeeper request; every
  * classification rule's positive and negative cases on the fixture's prose; scope and coverage; re-runs (identical
@@ -12,7 +13,7 @@ vi.setConfig({ testTimeout: 240_000, hookTimeout: 240_000 });
 let w: F14World;
 let before: string;
 let buildCalls = 0;
-let built: Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+let built: Record<string, any>;
 beforeAll(async () => {
   w = await f14World();
   ({ before } = await w.migrate());

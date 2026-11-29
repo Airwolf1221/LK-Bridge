@@ -26,7 +26,6 @@
 import type { Db } from '../db/open.js';
 import {
   formatKcy,
-  precisionsOf,
   readDateShape,
   rewriteShape,
   shapeKey,
@@ -541,7 +540,7 @@ export class ChronologyProse {
       const why = this.exclusion(page, reader, state.rootId, config);
       const units = (unitsOf.all(projectId, page.id) as Obj[]).map((r) => ({
         unit: String(r.unit),
-        text: String(r.text ?? ''),
+        text: typeof r.text === 'string' ? r.text : '',
         documentId: (r.document_id as string | null) ?? null,
         blockId: (r.block_id as string | null) ?? null,
         field: (r.field as string | null) ?? null,
@@ -583,7 +582,7 @@ export class ChronologyProse {
           documentId: u.documentId,
           blockId: u.blockId,
           field: u.unit === 'fact' ? u.field : null,
-          kind: u.unit as ProseUnit['kind'],
+          kind: u.unit,
           section: u.section,
         };
         items.push(

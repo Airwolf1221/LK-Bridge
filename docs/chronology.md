@@ -281,3 +281,39 @@ change a table.
   `bridge_workstream_report` puts each repair in the workstream of the table edit that caused it.
 - **Agents.** A `write_page` (or a low-level write) that changes an age table carries `chronologyNote`; the guide's
   "Dates and the chronology" says when a direct table edit is right (several rows, or restructuring).
+
+## After a calendar migration: the migration map and the prose (v3 F14)
+
+[ADR 0084](adr/0084-v3-f14-chronology-prose-clean-up.md). When the owner changes the calendar's ages (the 28 to 29
+November 2026 compression of the Archon, First and Second Arkonan Ages), the tables are migrated and checked as above;
+the prose across Main CANON is cleaned up as follows, with no LegendKeeper request until a fix is applied.
+
+**The migration map** (the Chronology page's "Migration map"). Pick the last full snapshot before the migration; the
+bridge builds the map from it ("before") and the newest snapshot with its change overlays ("now"), joining the rows by
+their id (a copied table keeps its row ids). It shows the rows mapped, those whose date changed, those whose only change
+was their KCY, those only before (deleted or replaced), those only now (added), and those whose description changed;
+it warns when the snapshot is the oldest still kept or within 7 days of expiry. Once built, the map is stored: the
+snapshot's expiry no longer matters. Old dates are read by the calendar's own grammar without its era bounds
+(`Kumikas 1st, AA 1,988,119` before the Archon Age was compressed), so they can be compared; the current engine decides
+every new date and KCY. Rebuild after the next nightly snapshot if the tables were edited in the app since the newest
+one.
+
+**The prose check** (the "Chronology prose" card, and with every audit). Every block and sidebar field of current Main
+CANON (not the chronology page, the Legacy Canon Archive, the Design References, Working or Archived pages, AU or
+non-current continuities, or sections and rows marked non-current) is read for dates, KCYs and long durations:
+
+| Code                          | When                                                                                                                                                                                            | Fix                           |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| `chronology_prose_kcy`        | a KCY the date beside it contradicts (the engine), or an old KCY outside the calendar's range that the map moves to one value                                                                   | the new KCY, written alike    |
+| `chronology_prose_old_date`   | a date every row of which moved to ONE new date, and no current row holds                                                                                                                       | the new date, in its own form |
+| `chronology_prose_review`     | rows moved to several dates; held by an old and a current row; between two moved rows (interpolated); outside the calendar; a duration of 1,000 years or more; a quotation; a narrative chapter | none: suggestions, as text    |
+| `chronology_prose_unreadable` | date-shaped text no reader reads, or a mention split by formatting, a mention or a line break                                                                                                   | none: by hand                 |
+
+Dates the map shows unchanged (the Third, Fourth and Fifth Ages') are never findings, and nothing is ever converted by
+arithmetic: an interpolated date is only a suggestion. Each run records what it covered (the snapshot and its age, the
+map, the pages in scope and excluded by reason, any page not fully in the index), and its summary always says so.
+
+**The fix.** "Apply fix…" (or "Propose a fix") on a page applies all of its open fixable findings as one job: each
+mention found again where the audit found it (a mention changed since is skipped, never searched for), replaced in its
+one text run, every other run, mark, link and mention kept, read back. The automation codes `chronology_prose_kcy` and
+`chronology_prose_old_date` do the same, one proposal (or, at Apply, one job) per page. Agents use `chronology_prose_fix`.

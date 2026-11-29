@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment -- tool results and LK blocks are untyped JSON */
 /**
  * v3 F14 (ADR 0084, Part E): the small chronology fixes from the 28 to 29 November migration, each on the chronology
  * world (the real stack, the Universal Chronology against the mock LegendKeeper):
@@ -111,7 +111,7 @@ describe('E3: “This is row N’s event”', () => {
       (x) => x.kind === 'event_without_row' && (x.detail as Obj)?.eventId === 'orphan01',
     );
     expect(f).toBeDefined();
-    const owner = ownerClient(w as any);
+    const owner = ownerClient(w);
     const c = await owner.get(
       `/chronology/event-rows?project=${PROJECT}&age=${encodeURIComponent(FOURTH)}&eventId=orphan01`,
     );
@@ -197,7 +197,7 @@ describe('E1 and E2: a replaced table document', () => {
     // As the confirm route does: the new document's row ids (one read), then the confirmation.
     const ids = await ch().tableRowIds(PROJECT, [copy.id]);
     expect(ids.get(copy.id)?.has(r0)).toBe(true);
-    ch().update('owner', PROJECT, found.proposed!, {
+    ch().update('owner', PROJECT, found.proposed, {
       rowIds: ids as Map<string, ReadonlySet<string>>,
       moved: (m) => {
         moved = [...m];

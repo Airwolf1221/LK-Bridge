@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access -- tool results and LK blocks are untyped JSON */
 /**
  * v3 F14 (ADR 0084): the cost. On a fixture of 150 pages holding 400 fixable mentions: discovery (the map and the
  * prose check) takes no LegendKeeper request; the fixes, one job per page through chronology_prose_fix, take the

@@ -170,6 +170,11 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/chronology/check': { kind: 'no' },
   'POST /api/admin/chronology/propose-fix': { kind: 'no' }, // makes a proposal
   'POST /api/admin/chronology/table-only': { kind: 'no' },
+  // v3 F14 (ADR 0084): the migration map (built from snapshots, discarded), the prose check run now, and E3's pairing.
+  'POST /api/admin/chronology/migration-map': { kind: 'no' },
+  'POST /api/admin/chronology/migration-map/discard': { kind: 'no' },
+  'POST /api/admin/chronology/prose/run': { kind: 'no' },
+  'POST /api/admin/chronology/event-row': { kind: 'no' },
   // ---- staging
   'POST /api/admin/staging/upload': { kind: 'no' },
   'POST /api/admin/staging/preview': { kind: 'no' },

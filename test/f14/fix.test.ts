@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return -- tool results and LK blocks are untyped JSON */
 /**
  * v3 F14 (ADR 0084, Parts C and D): the fix. One job per page (three findings across two documents and the sidebar);
  * a dry run writes nothing; only the mentions change (every other run, mark, link, mention and block byte for byte);

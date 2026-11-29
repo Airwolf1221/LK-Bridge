@@ -209,7 +209,7 @@ function sideRows(
     for (const r of t.rows) {
       if (!r.id) continue;
       let reading: SideRow['reading'] = null;
-      let kcy: KcyValue | null = null;
+      let kcy: KcyValue | null;
       if (now) {
         const c = readCell(cal, r.dateText, config.style.date);
         if (c.ok) {

@@ -319,6 +319,23 @@ export const SECTION_ALIASES: Readonly<Record<string, Readonly<Record<string, re
       "Edit many chronology rows, or a table's shape",
       'calendar',
       'timeline',
+      // v3 F14 (ADR 0084): the one-word asks stay here, beside the new "Chronology prose clean-up".
+      'chronology',
+      'date',
+      'dates',
+      'event',
+      'events',
+    ],
+    // v3 F14 (ADR 0084): old dates and KCYs in prose after a calendar migration.
+    'Chronology prose clean-up': [
+      'Fix old dates and KCYs in prose (a migration)',
+      'chronology_prose_fix',
+      'chronology prose',
+      'prose dates',
+      'old dates',
+      'old KCYs',
+      'migration map',
+      'calendar migration',
     ],
     Maps: ['Add or move a map pin, region, path'],
     Images: ['Put an image in the library', 'upload an image'],

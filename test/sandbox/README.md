@@ -605,6 +605,22 @@ it, the character's new name. What to look for: every line PASS, B1's ten pages 
 the throwaway index with everything under it and the character's set; a page already deleted counts as cleaned. On the
 mock: `test/sandbox-mock/f13-batch.test.ts` (a fresh world and a live-like copy).
 
+## The chronology prose clean-up (v3 F14)
+
+`sudo -u lkbridge /opt/lk-bridge/app/deploy/sandbox-test.sh --project test -- f14-prose` (`f14-prose.ts`; ADR 0084).
+WRITES, then cleans up (about 20 writes and 50 reads), through the bridge's own engine and `chronology_prose_fix` as a
+temporary AGENT at scope `write` (in the TEMPORARY database only); it never touches test's own chronology. P1 a throwaway
+index holding a throwaway chronology (a Main table, the calendar's last two eras, each a table of two rows and a
+timeline), confirmed in the temporary database, a full snapshot of its own pages ("before"), then two rows re-dated in
+place (the "migration"), printed as `F14 CHRONOLOGY …`; P2 a prose page beside it: an old date in a link, an old date in
+bold, a KCY of the old calendar beside the first, and a current date after a mention; a second full snapshot ("now");
+P3 the migration map built from the two snapshots with no LegendKeeper request and the prose check, printed as `F14 MAP …
+F14 PROSE …` (two old dates and one KCY, fixable); P4 `chronology_prose_fix` on the prose page: ONE job, verified; P5 read
+back LIVE: the link's and the bold run's text are the new dates with their link and bold kept, the KCY follows the new
+date, the mention and the current date are exactly as they were. What to look for: every line PASS, P3's map counts
+(`"dateChanged":2`) and its three fixable findings, and P5's `LIVE` line. Clean-up: the throwaway index with everything
+under it. On the mock: `test/sandbox-mock/f14-prose.test.ts`.
+
 ## The bulk class P4 (v3 F9)
 
 `sudo -u lkbridge /opt/lk-bridge/app/deploy/sandbox-test.sh --project test -- bulk-f9` (`bulk-f9.ts`; ADR 0074).

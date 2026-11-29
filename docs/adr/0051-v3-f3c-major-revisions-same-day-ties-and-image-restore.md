@@ -182,3 +182,12 @@ while the first promotion's record closes: that is the product working, not the 
 3. Re-run the Arkona chronology check: days with two or more rows and as many events now show as ties until paired.
 4. Restore a deleted test image with "update references": nothing appears in LegendKeeper until approved, and
    `LK-Bridge staging` is not used.
+
+## Amendment (29 November 2026, v3 F14, ADR 0084 E6): the exemptions measured per block
+
+A batch of 245 KCY-only cell edits was measured as "522 words of page text changed": each block's one-number change
+counted a word, summed across blocks. The rule's exemptions now apply per block before anything is summed: a
+number-only substitution (a KCY alone, a year, a day: the same words, every differing word a number on both sides,
+grouping and ordinal suffixes aside) and a restyle (the same date written in another style) count no words; a batch made
+only of exempt changes is not a major revision. A fact's number-only change is minor too; a chronology row's date change
+still counts.

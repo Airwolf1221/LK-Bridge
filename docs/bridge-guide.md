@@ -38,6 +38,9 @@ narrative pages → `create_resource` under Narratives. Never `create_many_resou
 **A plan of many items (a rename, a split, a batch): dry run, then `only` or `exclude` with its `planVersion`;** bring a
 choice that matters (which restatements, whether a chronology row follows) to the owner first.
 
+**Old dates and KCYs in prose after a calendar migration → `audit_findings` (codes `chronology_prose_*`), then
+`chronology_prose_fix` a page at a time; never scan pages live to find dates.**
+
 **Many characters' identity facts → `arkona_identity_reconcile`, dry run first; one field of many pages →
 `query_facts`; label an objective's writes `workstream`, then `bridge_workstream_report`.**
 
@@ -77,6 +80,7 @@ choice that matters (which restatements, whether a chronology row follows) to th
 | Put an image in the library                     | `upload_image` (staged first at `propose`)               | `lk_upload_image` (older; hidden)     |
 | See older states of a page and bring one back   | `list_snapshots`, `snapshot_diff`, `restore_snapshot`    | rewriting the text with `write_page`  |
 | See what the audits found                       | `audit_findings`                                         | scanning pages yourself               |
+| Fix old dates and KCYs in prose (a migration)   | `chronology_prose_fix` (one page, one job)               | reading every page for dates          |
 | Know how much budget is left, or if work fits   | `bridge_budget`, `bridge_estimate`                       | reading pages to find out             |
 | Know what happened to a proposal or job         | `bridge_proposal_status`, `bridge_job_status`            | repeating the write                   |
 | Do something none of the above does             | the `lk_api_*` tools, with an id from Operations         |                                       |
@@ -95,7 +99,7 @@ choice that matters (which restatements, whether a chronology row follows) to th
   `Templated names`; `Many pages at once: query_facts and workstreams`
 - `Rename, move, delete and restore`
 - `The page lifecycle` (promote, archive, unarchive, move to Working)
-- `Dates and the chronology`
+- `Dates and the chronology`, and under it `Chronology prose clean-up`
 - `Maps`
 - `Images`
 - `Snapshots and restores`
@@ -1530,6 +1534,43 @@ edited in the app. If a
 change stops part-way, send **the same request again**: it does only what is left; other changes of that age wait for it
 (`CHRONOLOGY_INCOMPLETE`). Before the owner has confirmed the chronology, the tools refuse
 (`CHRONOLOGY_NOT_CONFIGURED`): tell the person. These are ordinary edits, not canon, even on an Authoritative page.
+
+## Chronology prose clean-up
+
+After a calendar migration (the owner compressed the Archon, First and Second Arkonan Ages), the chronology's tables
+are right but the prose across Main CANON may still hold old KCYs, old Age-relative dates and durations. **Discovery is
+the bridge's job, and it is free**: the bridge reads every block and sidebar field of the snapshots, checks each date and
+KCY against the calendar engine and the owner's **migration map** (each chronology row's date and KCY before the
+migration and now), and keeps the findings in the audits. **Never scan pages live to find dates**: that spends the
+budget on what the bridge already knows, and loses the work if the conversation ends.
+
+**The four codes** (`audit_findings` with `code` and `page`; `detail: "full"` for the evidence):
+
+- `chronology_prose_kcy` (fixable): a KCY the calendar engine contradicts (the date beside it says otherwise), or an old
+  KCY outside the calendar's range that the map moves to one new value.
+- `chronology_prose_old_date` (fixable): a date every chronology row of which moved to ONE new date, and no current row
+  holds; the fix writes the new date in the original's own form.
+- `chronology_prose_review` (for the author, never fixed): an old date whose rows moved to different dates, a date both an
+  old and a current row hold, a date between two moved rows (`suggestions`: their new dates, "interpolated; check"), a
+  date or KCY outside the calendar that no row maps, a duration of 1,000 years or more, and a fixable case inside a
+  quotation or on a narrative chapter. Its evidence has `suggestions` as text: never an edit.
+- `chronology_prose_unreadable` (by hand): date-shaped text no reader reads, or a mention split by formatting, a mention
+  or a line break.
+
+**The workflow.**
+
+1. Read the findings by page: `audit_findings` with `code: "chronology_prose_kcy,chronology_prose_old_date"` (and
+   `chronology_prose_review`), `page`, `limit` and `offset`.
+2. Apply a page's fixable findings with **`chronology_prose_fix { page }`** (or `findingIds`, all on one page): one job,
+   each mention found again where the audit found it and replaced in its one text run, everything else as it was, read
+   back. A dry run (`dryRun: true`) shows the plan, its text changes, the `selection` (`only` or `exclude` with its
+   `planVersion`) and the cost. A mention changed since the audit is skipped, never searched for elsewhere. Or leave the
+   fixable codes to the owner's automation (Propose by default, one proposal per page).
+3. Handle review findings with the ordinary write tools, one page at a time (`read_document`, then `write_page` with
+   `baseVersion`), only where the person agrees: they are judgements. `chronology_prose_fix` refuses them
+   (`PROSE_FINDING_NOT_FIXABLE`).
+4. Report which review findings look intentional (an in-world quotation, a deliberate old reckoning): only the owner
+   acknowledges a finding, on the dashboard.
 
 ## Maps
 

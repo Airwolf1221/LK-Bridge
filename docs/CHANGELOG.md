@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased: v3 F14, the chronology prose clean-up
+
+[ADR 0084](adr/0084-v3-f14-chronology-prose-clean-up.md). Migration `5200`. New setting
+`CHRONOLOGY_PROSE_DURATION_MIN_YEARS` (default 1,000, the new group Chronology, applies now). New tool
+`chronology_prose_fix`. Built and tested against the mock; nothing live was touched.
+
+- **The migration map** (the Chronology page): built from a full snapshot the owner picks and the newest snapshot with
+  its change overlays, no LegendKeeper request; its counts, expiry warnings, rebuild and discard.
+- **The prose check** with every audit and "Run the prose check now": `chronology_prose_kcy`,
+  `chronology_prose_old_date` (fixable), `chronology_prose_review` (suggestions), `chronology_prose_unreadable`; coverage
+  per run in the summary.
+- **The fix**: one job per page (`planProseFix`), each mention re-located and edited in its one text run, read back; two
+  automation codes, Propose by default; "Propose a fix" and "Apply fix…" on the Audits and Chronology pages.
+- **E1 to E6**: a replaced table's links and table-only marks follow it; "the table document could not be read" instead
+  of "has no table"; "This is row N's event"; `updateEvent` with `end: null` refused with the supported way
+  (`EVENT_END_NOT_CLEARABLE`); a same-day range event made a single day; Last Major Revision's exemptions per block.
+- Cost: discovery none; 400 fixes on 150 pages: 150 jobs, 1,400 requests (1,150 reads, 250 writes).
+
 ## Unreleased: chronology, a calendar migration is not drift for a call that sets the date
 
 [ADR 0038 amendment 1](adr/0038-calendar-engine-and-chronology-sync.md): after the owner shortened the early ages of the

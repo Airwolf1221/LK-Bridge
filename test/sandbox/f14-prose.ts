@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return -- LK results are untyped JSON */
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-assignment -- LK results are untyped JSON */
 /**
  * v3 F14 (ADR 0084), opt-in, WRITES then cleans up, on the test world only: the chronology prose clean-up end to end. A
  * throwaway chronology re-dated as a migration is, a prose page holding its old dates and KCYs in a link, in bold and
