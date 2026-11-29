@@ -40,6 +40,10 @@ was touched.
   `arkona_chapter_check`'s passes over every character, the character scan and the as-of reading give the loop a turn
   every slice, as R4 B12's audit does. On the mock (a 106 KiB story, 800 characters) its longest stretch went from 1.35 s
   to 0.21 to 0.27 s; a timing test bounds it at 500 ms.
+- **C7** `wrong_kcy` fixes every row the check flags (owner-reported: about a third of 201 findings of Arkona's
+  chronology compression migration were refused): one shared decision, `kcyTargetOf`, for the finding and the fix (a
+  plain date of any precision, a certain qualified reading by its years; never an open bound or an unclear KCY cell); a
+  KCY cell's words are kept, only its number replaced; the Date cell is never rewritten (ADR 0078 amendment 1).
 - The guide: two lines in "How to decide", and the creation, owners, territories, renames and splits sections.
 
 ## Unreleased: R4, the independent review that closes v5

@@ -4,7 +4,8 @@
  * (each finding made "in the app", the check run, the fix proposed through the chronology's "Propose a fix", the
  * proposal approved, the check run again):
  *
- * - the KCY from the calendar engine for a complete date; a partial date's has no fix (`KCY_NOT_DETERMINED`);
+ * - the KCY from the calendar engine for a complete date (v3 F13 C7: every date the check computes one for,
+ *   test/f13/kcy-fix.test.ts);
  * - the event's link set to its age's table;
  * - the rows moved into calendar order only when the order is strict; a partial date that could fall either side stays
  *   a judgement (`ORDER_NOT_STRICT`);
@@ -71,30 +72,8 @@ describe('the KCY fix (wrong_kcy)', () => {
     expect(await findingsOf('wrong_kcy')).toEqual([]);
   });
 
-  it('a partial date (a year alone): no fix, nothing proposed', async () => {
-    const row = rowByDate(w, FOURTH, 'Unknown, 4A 101');
-    const before = cellText(row, 2);
-    const date = CAL.parser.parse('Unknown, 4A 101');
-    setCellInApp(
-      w,
-      FOURTH,
-      row,
-      2,
-      formatKcy({ start: date.kcy.start + 3, end: null }, chronology().config(PROJECT).style.kcy),
-    );
-    const [f] = await findingsOf('wrong_kcy');
-    expect(f).toBeDefined();
-    const open = w.stack.runtime.policy.proposals.list({ project: PROJECT, state: 'pending' }).length;
-    await expect(
-      chronology().proposeFix('owner', PROJECT, {
-        kind: 'kcy',
-        age: FOURTH,
-        rowId: String(f!.detail!.rowId),
-      }),
-    ).rejects.toMatchObject({ code: 'KCY_NOT_DETERMINED' });
-    expect(w.stack.runtime.policy.proposals.list({ project: PROJECT, state: 'pending' })).toHaveLength(open);
-    setCellInApp(w, FOURTH, row, 2, before);
-  });
+  // v3 F13 C7 (ADR 0078 amendment 1): a partial date's KCY is determined (a year count), so it is fixed now: the
+  // cases are in test/f13/kcy-fix.test.ts.
 });
 
 describe('the link fix (wrong_uri)', () => {

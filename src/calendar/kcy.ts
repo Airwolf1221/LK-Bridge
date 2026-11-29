@@ -121,6 +121,25 @@ export function readQualifiedKcy(text: string): QualifiedKcy {
   };
 }
 
+/**
+ * v3 F13 C7 (ADR 0078 amendment): the KCY cell rewritten for `v`. A bare value or range (or a cell with no number) is
+ * written `formatKcy(v, s)`, kept as it is when already written alike (`kcyWrittenAlike`: a range inside one year either
+ * way). A cell with words around its number (`1,250,870 (approximate)`, `1,250,937 onward`) has only its numeric core
+ * (the {@link readQualifiedKcy} match) replaced, every other character as written. Null: the cell holds more numbers
+ * than one value or range (`unclear`), which is never rewritten.
+ */
+export function kcyCellFor(cell: string, v: KcyValue, s: KcyStyle): string | null {
+  if (parseKcyCell(cell) !== null || !/\d/.test(cell))
+    return kcyWrittenAlike(cell, v, s) ? cell : formatKcy(v, s);
+  const q = readQualifiedKcy(cell);
+  if (q.kind !== 'value') return null;
+  const m = Q_CORE.exec(cell);
+  if (!m) return null;
+  const core = m[0];
+  if (kcyWrittenAlike(core, v, s)) return cell;
+  return `${cell.slice(0, m.index)}${formatKcy(v, s)}${cell.slice(m.index + core.length)}`;
+}
+
 /** Reads a KCY cell (`1,250,308`, `-1,988,119`, `1,250,407 - 1,250,409`), or null when it is not one. */
 export function parseKcyCell(text: string): KcyCell | null {
   const m = CELL.exec(text.normalize('NFKC'));

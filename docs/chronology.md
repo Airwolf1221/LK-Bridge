@@ -265,12 +265,12 @@ change a table.
   default, Apply when the owner switches a code): `chronology_row_without_event`, `chronology_date_mismatch`,
   `chronology_name_drift` (the sync), `chronology_count_mismatch` (the count), and four deterministic repairs:
 
-  | Code                           | Repair                                                          | Only when                                                  |
-  | ------------------------------ | --------------------------------------------------------------- | ---------------------------------------------------------- |
-  | `chronology_wrong_kcy`         | the KCY cell set to the engine's value, in the confirmed style  | the date is complete (a day) and readable                  |
-  | `chronology_wrong_uri`         | the event's link set to its age's table                         | always (the age is the finding's)                          |
-  | `chronology_row_out_of_order`  | the fewest rows moved into calendar order                       | strict: plain dates, no ties, no partial date either side  |
-  | `chronology_date_text_differs` | the Date cell as the engine writes it; a right KCY in the style | a plain readable date (a qualified one is never rewritten) |
+  | Code                           | Repair                                                                          | Only when                                                   |
+  | ------------------------------ | ------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+  | `chronology_wrong_kcy`         | the KCY cell set to the engine's value, in the confirmed style (its words kept) | every date the check computes a KCY for (not an open bound) |
+  | `chronology_wrong_uri`         | the event's link set to its age's table                                         | always (the age is the finding's)                           |
+  | `chronology_row_out_of_order`  | the fewest rows moved into calendar order                                       | strict: plain dates, no ties, no partial date either side   |
+  | `chronology_date_text_differs` | the Date cell as the engine writes it; a right KCY in the style                 | a plain readable date (a qualified one is never rewritten)  |
 
 - **Always a proposal, even at Apply**, with the reason: a sync that changes the event's shape, a row whose date is
   qualified, a row whose table-only mark has lapsed. **Left for the owner**: an ambiguous pairing, a date the engine

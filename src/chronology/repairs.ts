@@ -5,9 +5,9 @@
  * record). The table stays the authority (PLAN-v2 4.12): these change only what the calendar engine or the chronology's
  * own layout decides, never a row's words or its date.
  *
- * - `kcy` (`wrong_kcy`): the row's KCY cell set to the calendar engine's KCY for the row's date, in the confirmed style.
- *   Only for a complete, readable date (a day, not a year or a month alone, and not a qualified date): anything else
- *   has no fix (`KCY_NOT_DETERMINED`).
+ * - `kcy` (`wrong_kcy`): the row's KCY cell set to the KCY the check computes for the row's date (v3 F13 C7,
+ *   `kcyTargetOf`: a plain date of any precision, a certain qualified reading), in the confirmed style, the cell's words
+ *   kept; an open bound or an unclear KCY cell has no fix (`KCY_NOT_DETERMINED`), and the check flags neither.
  * - `uri` (`wrong_uri`): the event's link set to its age's table (the age is the finding's: known by construction).
  * - `order` (`row_out_of_order`): the rows moved into calendar order, only when the order is strict: every row
  *   involved has a plain readable date, and no two neighbours tie or are a partial date that could fall either side of
@@ -23,14 +23,14 @@
  * card.
  */
 import { createHash } from 'node:crypto';
-import { formatKcy, kcyWrittenAlike, parseKcyCell, type Calendar } from '../calendar/index.js';
+import { formatKcy, kcyCellFor, kcyWrittenAlike, parseKcyCell, type Calendar } from '../calendar/index.js';
 import { mintClientId } from '../jobs/ids.js';
 import { textChange, type TextChange } from '../jobs/text-change.js';
 import { readEvents, tableUri, uriPointsAt, type CheckReader } from './check.js';
 import { replaceCells, rowKey, type WriteContext } from './plan.js';
 import type { AgeConfig, ChronologyConfig } from './settings.js';
 import type { ChronologyTarget, TargetWrite } from './store.js';
-import { compareKeys, readAgeTable, sortKey, type AgeRow, type AgeTable } from './table.js';
+import { compareKeys, kcyTargetOf, readAgeTable, sortKey, type AgeRow, type AgeTable } from './table.js';
 
 type Obj = Record<string, unknown>;
 
@@ -149,7 +149,8 @@ function cellRepair(o: {
       block,
     },
   ];
-  const date = row.date!;
+  // v3 F13 C7: a qualified row's place is its reading's anchor (the date its event has).
+  const date = (row.date ?? row.eventDate)!;
   const ctx: WriteContext = {
     tableIds: { [age.tableDocumentId]: table.table.id! },
     mainTableId: '',
@@ -222,7 +223,13 @@ function cellRepair(o: {
   };
 }
 
-/** `wrong_kcy`: the KCY cell set to the engine's KCY of a complete, readable date. */
+/**
+ * `wrong_kcy`: the KCY cell set to the KCY the check computes for the row's date (v3 F13 C7, ADR 0078 amendment 1:
+ * `kcyTargetOf`, the check's own decision): a plain date of any precision, or a certain qualified reading (approximate
+ * included) by its start and end years. A bare value or range is written in the confirmed style; a cell with words
+ * around its number keeps them, only the number replaced. The Date cell is never rewritten. Refused only where the check
+ * flags nothing: an open bound, an unclear KCY cell, a date the engine cannot read.
+ */
 export async function planKcyFix(o: {
   readonly config: ChronologyConfig;
   readonly calendar: Calendar;
@@ -235,20 +242,27 @@ export async function planKcyFix(o: {
   if (isRefusal(t)) return t;
   const row = t.rows.find((r) => r.id === o.rowId);
   if (!row) return refuse('ROW_NOT_FOUND', `The ${o.age.name} table has no row ${o.rowId}.`);
-  if (!row.date || row.reading || row.date.detail !== 3)
+  const target = kcyTargetOf(row);
+  const kcy = target.ok ? kcyCellFor(row.kcyText, target.value, o.config.style.kcy) : null;
+  if (!target.ok || kcy === null)
     return refuse(
       'KCY_NOT_DETERMINED',
-      `The ${o.age.name} row “${row.dateText}” is ${row.reading ? 'a qualified date' : !row.date ? 'a date the engine cannot read' : 'a partial date (no day)'}: its KCY is not set automatically. Correct it by hand.`,
+      `The ${o.age.name} row “${row.dateText}” has ${
+        !target.ok && target.why === 'open_bound'
+          ? 'an open bound (its KCY is not determined)'
+          : !target.ok && target.why === 'unreadable'
+            ? 'a date the engine cannot read'
+            : `a KCY cell (“${row.kcyText}”) holding more numbers than one value or range`
+      }: its KCY is not set automatically. Correct it by hand.`,
       { rowId: o.rowId, date: row.dateText },
     );
-  const want = formatKcy(row.date.kcy, o.config.style.kcy);
   return cellRepair({
     tool: KCY_FIX_TOOL,
     config: o.config,
     age: o.age,
     table: t,
     row,
-    kcy: kcyWrittenAlike(row.kcyText, row.date.kcy, o.config.style.kcy) ? row.kcyText : want,
+    kcy,
     pageName: o.pageName,
   });
 }

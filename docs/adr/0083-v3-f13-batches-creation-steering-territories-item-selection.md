@@ -157,6 +157,12 @@ Continent`; Scope and Temporal Scope required), homed in the new index by the ba
    after. The test, in the serial timing project beside B12's, bounds every stretch at 500 ms and a request made meanwhile
    within the watchdog's threshold. The live watchdog's log is the owner's to check after deploy.
 
+## C7: `wrong_kcy` fixes every row the check flags
+
+[ADR 0078 amendment 1](0078-v3-f10-chronology-repair.md#amendment-1-29-november-2026-v3-f13-c7-wrong_kcy-fixes-every-row-the-check-flags):
+one decision (`kcyTargetOf`) for the finding and the fix (a plain date of any precision, a certain qualified reading by
+its years; never an open bound or an unclear cell), and the KCY cell's words kept (only its number replaced).
+
 ## Guidance
 
 "How to decide" gains two lines (on Arkona: owners from `arkona_create_owner`, one or many; characters from
