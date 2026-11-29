@@ -185,12 +185,24 @@ const overlaps = (
 const itemOf = (f: ProseFixFinding) => `finding:${f.id}`;
 
 /** The plan of these findings on the page as read (see the module comment). */
+/** v3 F14.2: whether a page is the confirmed chronology's page, and its age tables' document ids. */
+function chronologyTableRefusal(pd: ProjectDeps, pageId: string): { page: boolean; tables: Set<string> } {
+  try {
+    const c = pd.services?.chronology?.config(pd.project.id);
+    if (!c) return { page: false, tables: new Set() };
+    return { page: c.resourceId === pageId, tables: new Set(c.ages.map((a) => a.tableDocumentId)) };
+  } catch {
+    return { page: false, tables: new Set() };
+  }
+}
+
 export function planProseFix(
   pd: ProjectDeps,
   page: LiveProsePage,
-  findings: readonly ProseFixFinding[],
+  findingsIn: readonly ProseFixFinding[],
   o: { readonly tool: string; readonly left?: readonly { readonly id: number; readonly message: string }[] },
 ): ProsePlan {
+  let findings = findingsIn;
   const outcomes: ProseOutcome[] = [];
   const items: PlanItem[] = [];
   const changes: TextChange[] = [];
@@ -249,6 +261,22 @@ export function planProseFix(
   if (page.history) {
     for (const f of findings) skip(f, page.history, 'refused');
     return empty();
+  }
+  // v3 F14.2 (D1): the age tables' description cells are for review only: the prose fix never writes into a table (nor
+  // anywhere on the chronology page; the chronology's own tools change it).
+  const tableWhy = chronologyTableRefusal(pd, page.pageId);
+  const tableFindings = findings.filter(
+    (f) => tableWhy.page || (f.documentId !== null && tableWhy.tables.has(f.documentId)),
+  );
+  if (tableFindings.length > 0) {
+    for (const f of tableFindings)
+      skip(
+        f,
+        'it is on the chronology page (an age table): the prose fix never writes into a table; change it there by hand.',
+        'refused',
+      );
+    if (tableFindings.length === findings.length) return empty();
+    findings = findings.filter((f) => !tableFindings.includes(f));
   }
   const steps: StepSpec[] = [pageCheck(page.pageId, page.now)];
   const labels: string[] = ['check the page'];

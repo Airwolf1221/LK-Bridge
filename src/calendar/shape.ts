@@ -35,12 +35,18 @@ interface Tokens {
   readonly year?: readonly [number, number];
   readonly month?: readonly [number, number];
   readonly day?: readonly [number, number];
+  /** v3 F14.2: the year is written abbreviated (`74,488–493`): the number of its digits as written. */
+  readonly abbreviated?: number;
 }
 
 export interface DateShape {
   /** The date's text exactly as written (the qualifier words before it included). */
   readonly text: string;
-  readonly form: DateForm | 'bare-year-range';
+  /**
+   * The calendar's form, or (v3 F14.2) `bare-year-range` (`4A 640–645`, `2A 74,488–493`: the second end a bare year of
+   * the same era, abbreviated or not) or `decade` (`4A 130s`: the years 4A 130 to 4A 139, a year range).
+   */
+  readonly form: DateForm | 'bare-year-range' | 'decade';
   readonly precision: ShapePrecision;
   readonly start: ShapeEnd;
   readonly end: ShapeEnd | null;
@@ -48,9 +54,13 @@ export interface DateShape {
   readonly qualifiers: readonly string[];
   /**
    * v3 F14.1: the date as the calendar writes it when the text left out a comma of its form (`Camue 20th 4A 90` reads
-   * as `Camue 20th, 4A 90`): what the engine reads. Absent when the text is in the form.
+   * as `Camue 20th, 4A 90`): what the engine reads. Absent when the text is in the form. v3 F14.2: also a range joined
+   * by a word (`Azah 23rd to Malakh 28th, 4A 182` → `Azah 23rd - Malakh 28th, 4A 182`), an abbreviated end
+   * (`2A 74,488–493` → `2A 74,488–74,493`) and a decade (`4A 130s` → `4A 130–139`).
    */
   readonly canonical?: string;
+  /** v3 F14.2: the second end's year was written abbreviated and read with the start's leading digits. */
+  readonly abbreviated?: boolean;
   /** @internal where each end's tokens stand in `text`, for {@link rewriteShape}. */
   readonly tokens: { readonly start: Tokens; readonly end: Tokens | null };
 }
@@ -107,18 +117,52 @@ const yearOf = (t: string | undefined): number | null => {
   return Number.isSafeInteger(n) ? n : null;
 };
 
+/** v3 F14.2: why a date-shaped text the structural reader matched cannot be read (said by hand, never guessed). */
+export const RANGE_REVERSED = 'range ends before it starts';
+export const DECADE_OR_CENTURY = 'a year ending in 00 with an “s” may be a decade or a century';
+
+/** A year's digits (its thousands separators aside). */
+const digitsOf = (t: string) => t.replace(/,/g, '');
+
 /**
- * The structure of the date a text BEGINS with (an optional qualifier word, then one of the calendar's forms, or a year
- * range whose second end is a bare year of the same era: `4A 640–645`), or null when no date of the calendar's grammar
- * starts the text, or a word of it is not the calendar's (an unknown month or era, an era abbreviation several eras
- * share, a year that is not a number). Never validated against the eras' bounds.
+ * v3 F14.2: an abbreviated range end (`74,488–493`, `1,239–45`): an end written with fewer digits than its start, which
+ * as written would come before it, shares the start's leading digits. Thousands separators may stand on either side
+ * or be missing. Null when the end is not abbreviated (it is read as written).
  */
-export function readDateShape(parser: DateParser, input: string): DateShape | null {
+function expandYear(start: ShapeEnd, startText: string, endText: string): number | null {
+  const a = digitsOf(startText);
+  const b = digitsOf(endText);
+  if (b.length >= a.length) return null;
+  const asWritten: ShapeEnd = { ...start, year: Number(b) };
+  if (compareShapeEnds(asWritten, start) >= 0) return null;
+  const n = Number(`${a.slice(0, a.length - b.length)}${b}`);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
+/** The structure, or why a matched text cannot be read, or null (no date of the calendar's grammar starts the text). */
+type ShapeRead = DateShape | { readonly problem: string; readonly text: string } | null;
+
+function readShape(parser: DateParser, input: string): ShapeRead {
   const q = QUALIFIER.exec(input);
   const lead = q ? q[0].length : 0;
   const body = input.slice(lead);
   // v3 F14.1: a comma of the form left out (`Camue 20th 4A 90`) is read as written, never guessed further.
-  const m = parser.matchPrefix(body) ?? parser.matchPrefix(body, { lax: true });
+  let m = parser.matchPrefix(body) ?? parser.matchPrefix(body, { lax: true });
+  // v3 F14.2: a decade (`4A 130s`): a year form, then an `s` ending the word.
+  let decade = false;
+  if (!m) {
+    const d = /^.*?\d[\d,]*s(?![\p{L}\p{N}])/u.exec(body);
+    const y = d ? parser.matchPrefix(body.slice(0, d[0].length - 1)) : null;
+    if (d && y && y.form === 'year' && y.match.length === d[0].length - 1) {
+      const digits = digitsOf(y.groups.year1 ?? '');
+      if (digits.endsWith('00'))
+        return { problem: DECADE_OR_CENTURY, text: input.slice(0, lead + d[0].length) };
+      if (digits.endsWith('0')) {
+        m = y;
+        decade = true;
+      }
+    }
+  }
   if (!m) return null;
   const g = m.groups;
   const at = (k: string): readonly [number, number] | undefined => {
@@ -162,7 +206,17 @@ export function readDateShape(parser: DateParser, input: string): DateShape | nu
   let form: DateShape['form'] = m.form;
   let end2: ShapeEnd | null = null;
   let tok2: Tokens | null = null;
-  if (isRange) {
+  // The canonical text's edits ([start, end) in `text`, and what stands there instead), for the engine.
+  const edits: { a: number; b: number; text: string }[] = [];
+  let abbreviated = false;
+  if (decade) {
+    end2 = { ...end1, year: year1 + 9 };
+    tok2 = {};
+    const grouping = (g.year1 ?? '').includes(',') ? ',' : '';
+    edits.push({ a: text.length, b: text.length + 1, text: `–${groupDigits(year1 + 9, grouping)}` });
+    text = input.slice(0, text.length + 1);
+    form = 'decade';
+  } else if (isRange) {
     end2 = {
       era: era2.abbr,
       eraIndex: era2.index,
@@ -179,35 +233,76 @@ export function readDateShape(parser: DateParser, input: string): DateShape | nu
         : {}),
       ...(at('day2') ? { day: at('day2')! } : {}),
     };
+    // v3 F14.2: a range joined by a word reads as the dash form (the engine reads ` - `).
+    if (m.rangeWord) edits.push({ a: m.rangeWord[0] + lead, b: m.rangeWord[1] + lead, text: ' - ' });
   } else if (m.form === 'year') {
-    // `4A 640–645`: the second end a bare year of the same era.
+    // `4A 640–645`: the second end a bare year of the same era (v3 F14.2: or joined by a word, or abbreviated).
     const rest = input.slice(text.length);
-    const bare = /^(\s*[-–—]\s*)(\d{1,3}(?:,\d{3})+|\d+)(?![\p{L}\p{N}]|[,.]\d)/u.exec(rest);
+    const bare =
+      /^(\s*[-–—]\s*|\s+(?:to|until|through)\s+)(\d{1,3}(?:,\d{3})+|\d+)(?![\p{L}\p{N}]|[,.]\d)/iu.exec(rest);
     const y = bare ? yearOf(bare[2]) : null;
     if (bare && y !== null) {
       const s = text.length + bare[1]!.length;
-      end2 = { ...end1, year: y };
-      tok2 = { year: [s, s + bare[2]!.length] };
-      text = input.slice(0, s + bare[2]!.length);
+      const full = expandYear(end1, g.year1 ?? '', bare[2]!);
+      end2 = { ...end1, year: full ?? y };
+      tok2 = {
+        year: [s, s + bare[2]!.length],
+        ...(full !== null ? { abbreviated: digitsOf(bare[2]!).length } : {}),
+      };
+      const whole = input.slice(0, s + bare[2]!.length);
+      if (compareShapeEnds(end2, end1) < 0) return { problem: RANGE_REVERSED, text: whole };
+      if (/^\s+\p{L}/u.test(bare[1]!)) edits.push({ a: text.length, b: s, text: '–' });
+      if (full !== null) {
+        abbreviated = true;
+        const grouped = (g.year1 ?? '').includes(',') || bare[2]!.includes(',');
+        edits.push({ a: s, b: s + bare[2]!.length, text: groupDigits(full, grouped ? ',' : '') });
+      }
+      text = whole;
       form = 'bare-year-range';
     }
   }
+  for (const o of m.omitted) edits.push({ a: o + lead, b: o + lead, text: ',' });
   let canonical: string | undefined;
-  if (m.omitted.length > 0) {
+  if (edits.length > 0) {
     canonical = text;
-    for (const at of [...m.omitted].reverse())
-      canonical = `${canonical.slice(0, at + lead)},${canonical.slice(at + lead)}`;
+    for (const e of edits.sort((x, y) => y.a - x.a))
+      canonical = `${canonical.slice(0, e.a)}${e.text}${canonical.slice(e.b)}`;
   }
   return {
     text,
     form,
     ...(canonical !== undefined ? { canonical } : {}),
+    ...(abbreviated ? { abbreviated: true } : {}),
     precision: PRECISION[detail],
     start: end1,
     end: end2,
     qualifiers: q ? [q[1]!.toLowerCase()] : [],
     tokens: { start: tok1, end: tok2 },
   };
+}
+
+/**
+ * The structure of the date a text BEGINS with (an optional qualifier word, then one of the calendar's forms, or a year
+ * range whose second end is a bare year of the same era: `4A 640–645`), or null when no date of the calendar's grammar
+ * starts the text, or a word of it is not the calendar's (an unknown month or era, an era abbreviation several eras
+ * share, a year that is not a number). Never validated against the eras' bounds. v3 F14.2: a range joined by `to`,
+ * `until` or `through` reads as the dash form; an abbreviated end (`2A 74,488–493`) shares the start's leading digits;
+ * a decade (`4A 130s`) is the year range 4A 130 to 4A 139; a range that still ends before it starts is unreadable
+ * ({@link readDateShapeWhy} says so).
+ */
+export function readDateShape(parser: DateParser, input: string): DateShape | null {
+  const r = readShape(parser, input);
+  return r && !('problem' in r) ? r : null;
+}
+
+/** v3 F14.2: as {@link readDateShape}, and when a matched text cannot be read, why (with the text it covers). */
+export function readDateShapeWhy(
+  parser: DateParser,
+  input: string,
+): { readonly shape: DateShape } | { readonly problem: string; readonly text: string } | null {
+  const r = readShape(parser, input);
+  if (!r) return null;
+  return 'problem' in r ? r : { shape: r };
 }
 
 /** An end's structural key at a precision (never finer than it is written). */
@@ -245,6 +340,30 @@ export const sameAt = (a: ShapeEnd, b: ShapeEnd, p: ShapePrecision): boolean =>
  * month names (full or abbreviated), its word order, separators and qualifier words. Null when a token the new end needs
  * has nowhere to go (a compressed range whose ends now fall in different years, a part the original does not write).
  */
+/**
+ * v3 F14.2: a new year written as the old one was: its grouping, and an abbreviated end (`74,488–493`) abbreviated the
+ * same way when the new start shares the new end's leading digits and the short end still reads back to it; written
+ * whole otherwise.
+ */
+function abbreviate(
+  year: number,
+  grouping: string,
+  digits: number | undefined,
+  start: { readonly year: number; readonly negative: boolean },
+): string {
+  if (digits === undefined || start.negative) return groupDigits(year, grouping);
+  const a = String(start.year);
+  const b = String(year);
+  const tail = b.slice(b.length - digits);
+  const reads =
+    a.length === b.length &&
+    digits < b.length &&
+    !tail.startsWith('0') &&
+    a.slice(0, a.length - digits) === b.slice(0, b.length - digits) &&
+    Number(tail) < start.year;
+  return reads ? tail : groupDigits(year, grouping);
+}
+
 export function rewriteShape(
   parser: DateParser,
   shape: DateShape,
@@ -260,7 +379,18 @@ export function rewriteShape(
     if (from.year !== want.year) {
       if (!t.year) return false;
       const old = shape.text.slice(t.year[0], t.year[1]);
-      edits.push({ a: t.year[0], b: t.year[1], text: groupDigits(want.year, old.includes(',') ? ',' : '') });
+      // An abbreviated end follows its start's grouping when it is written whole.
+      const startYear = shape.tokens.start.year;
+      const grouped =
+        old.includes(',') ||
+        (t.abbreviated !== undefined &&
+          startYear !== undefined &&
+          shape.text.slice(startYear[0], startYear[1]).includes(','));
+      edits.push({
+        a: t.year[0],
+        b: t.year[1],
+        text: abbreviate(want.year, grouped ? ',' : '', t.abbreviated, to.start),
+      });
     }
     if (from.month !== null && want.month !== null && from.month !== want.month) {
       if (!t.month) return false;
@@ -286,6 +416,15 @@ export function rewriteShape(
     }
     return true;
   };
+  // v3 F14.2: a decade moves as a decade (its start year a multiple of ten, its end nine years on), else not at all.
+  if (shape.form === 'decade') {
+    if (!to.end || to.start.year % 10 !== 0 || to.end.year !== to.start.year + 9) return null;
+    if (to.start.year % 100 === 0) return null;
+    if (!plan(shape.start, to.start, shape.tokens.start)) return null;
+    let out = shape.text;
+    for (const e of edits.sort((x, y) => y.a - x.a)) out = `${out.slice(0, e.a)}${e.text}${out.slice(e.b)}`;
+    return out;
+  }
   if (!plan(shape.start, to.start, shape.tokens.start)) return null;
   if (shape.end && to.end) {
     // A compressed form writes some parts once, for both ends: they must still agree.

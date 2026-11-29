@@ -220,9 +220,11 @@ export class DateParser {
       const src = this.source(f.segments, false);
       f.strict = new RegExp(`^${src}$`, 'iu');
       f.loose = new RegExp(`^${this.source(f.segments, true)}$`, 'iu');
-      f.prefix = new RegExp(`^(?:${src})`, 'iud');
+      // v3 F14.2: the structural reader also takes a range joined by a word (`Azah 23rd to Malakh 28th, 4A 182`).
+      const words = this.source(f.segments, false, true);
+      f.prefix = new RegExp(`^(?:${words})`, 'iud');
       let omitted = 0;
-      const lax = src.replace(/\\s\*,\\s\+/g, () => `\\s*(?:,|(?<omit${omitted++}>))\\s+`);
+      const lax = words.replace(/\\s\*,\\s\+/g, () => `\\s*(?:,|(?<omit${omitted++}>))\\s+`);
       if (omitted > 0) f.prefixLax = new RegExp(`^(?:${lax})`, 'iud');
       if (SINGLE_FORMS.has(f.form)) {
         f.lead = new RegExp(`^(?:${src})`, 'iu');
@@ -300,6 +302,8 @@ export class DateParser {
     readonly indices: Readonly<Record<string, readonly [number, number] | undefined>>;
     /** v3 F14.1 (`lax`): where a comma of the form was left out (`Camue 20th 4A 90`: after `20th`), ascending. */
     readonly omitted: readonly number[];
+    /** v3 F14.2: where a range's ends are joined by a word (`to`, `until`, `through`, with its spaces), or null. */
+    readonly rangeWord: readonly [number, number] | null;
   } | null {
     let best: {
       form: DateForm;
@@ -307,6 +311,7 @@ export class DateParser {
       groups: Record<string, string | undefined>;
       indices: Record<string, readonly [number, number] | undefined>;
       omitted: number[];
+      rangeWord: readonly [number, number] | null;
     } | null = null;
     for (const f of this.forms) {
       const re = opts.lax ? f.prefixLax : f.prefix;
@@ -332,6 +337,9 @@ export class DateParser {
           groups[k] = text.slice(v[0], raw.length);
         }
       }
+      const rangeWord = groups.rword !== undefined && indices.rword ? indices.rword : null;
+      delete groups.rword;
+      delete indices.rword;
       const omitted: number[] = [];
       for (const k of Object.keys(groups)) {
         if (!k.startsWith('omit')) continue;
@@ -340,7 +348,7 @@ export class DateParser {
         delete groups[k];
         delete indices[k];
       }
-      best = { form: f.form, match: raw, groups, indices, omitted: omitted.sort((a, b) => a - b) };
+      best = { form: f.form, match: raw, groups, indices, omitted: omitted.sort((a, b) => a - b), rangeWord };
     }
     return best;
   }
@@ -403,10 +411,11 @@ export class DateParser {
     }
   }
 
-  private source(segments: readonly Segment[], loose: boolean): string {
+  private source(segments: readonly Segment[], loose: boolean, rangeWords = false): string {
     let s = '';
     for (const seg of segments) {
-      if ('range' in seg) s += `\\s*[-–—−]\\s*`;
+      if ('range' in seg)
+        s += rangeWords ? `(?:\\s*[-–—−]\\s*|(?<rword>\\s+(?:to|until|through)\\s+))` : `\\s*[-–—−]\\s*`;
       else if ('lit' in seg) s += seg.re;
       else for (const t of seg.tokens) s += this.tokenPattern(t, seg.end, loose);
     }

@@ -190,11 +190,13 @@ describe('rule 2: held by an old and a current row, compared at the mention’s 
   it('the Fourth Age’s refinements within the year and its deleted rows make nothing ambiguous', () => {
     for (const b of ['r2a', 'r2b', 'r2c', 'r2d', 'r2e']) expect(brief(onBlock(b)), b).toEqual([]);
   });
-  it('still fires when an old row of the key moved away and a current row holds it', () => {
-    const f = onBlock('o2');
-    expect(brief(f)).toEqual(['chronology_prose_review:2A 6,000']);
-    expect(f[0]!.evidence.why).toBe('both');
-    expect((f[0]!.evidence.oldRows as { rowId: string }[]).map((r) => r.rowId)).toEqual(['a3']);
+  it('an old row of the key moved away and a current row holds it: settled by the year rule (v3 F14.2, A2)', () => {
+    // F14.1 reported this as "could be either". v3 F14.2 (A2): a year that still holds a current row stands as current
+    // unless the event's words clearly choose a moved old row; here they do not ("war" is both rows' word), so it is no
+    // finding, counted as resolved. The day-precision "could be either" is test/f14/event-words.test.ts's.
+    expect(brief(onBlock('o2'))).toEqual([]);
+    const run = w.stack.runtime.chronologyProse.lastRun(PROJECT);
+    expect(run?.coverage.resolvedAsCurrent).toBeGreaterThanOrEqual(1);
   });
 });
 

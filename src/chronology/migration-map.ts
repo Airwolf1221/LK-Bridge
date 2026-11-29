@@ -107,6 +107,8 @@ export interface MapLookups {
   readonly byOldKcy: ReadonlyMap<number, readonly KeyHit[]>;
   /** Every row with a readable old date, in old calendar order (for bounding rows). */
   readonly oldOrder: readonly KeyHit[];
+  /** v3 F14.2: every row with a readable NEW date (a current row), in the map's order (for a span holding one). */
+  readonly newRows: readonly KeyHit[];
 }
 
 export const shapeOf = (s: DateShape | null): StoredShape | null =>
@@ -294,6 +296,7 @@ export function lookupsOf(rows: readonly MapRow[]): MapLookups {
   const byNewKey = new Map<string, KeyHit[]>();
   const byOldKcy = new Map<number, KeyHit[]>();
   const order: KeyHit[] = [];
+  const newRows: KeyHit[] = [];
   const index = (m: Map<string, KeyHit[]>, row: MapRow, s: StoredShape) => {
     for (const [end, e] of [
       ['start', s.start],
@@ -315,7 +318,10 @@ export function lookupsOf(rows: readonly MapRow[]): MapLookups {
       index(byOldKey, r, r.oldShape);
       order.push({ row: r, end: 'start' });
     }
-    if (r.newDateText !== null && r.newShape) index(byNewKey, r, r.newShape);
+    if (r.newDateText !== null && r.newShape) {
+      index(byNewKey, r, r.newShape);
+      newRows.push({ row: r, end: 'start' });
+    }
     if (r.oldKcy) {
       push(byOldKcy, r.oldKcy.start, { row: r, end: 'start' });
       if (r.oldKcy.end !== null && r.oldKcy.end !== r.oldKcy.start)
@@ -323,7 +329,7 @@ export function lookupsOf(rows: readonly MapRow[]): MapLookups {
     }
   }
   order.sort((a, b) => compareShapeEnds(a.row.oldShape!.start, b.row.oldShape!.start));
-  return { byOldKey, byNewKey, byOldKcy, oldOrder: order };
+  return { byOldKey, byNewKey, byOldKcy, oldOrder: order, newRows };
 }
 
 // ============================================================================================ the store

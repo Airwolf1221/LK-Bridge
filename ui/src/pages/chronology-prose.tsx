@@ -84,6 +84,10 @@ export interface ProseResponse {
       }[];
       readonly counts: Readonly<Record<string, number>>;
       readonly notes: readonly string[];
+      /** v3 F14.2: absent on a run before it. */
+      readonly tableDescriptionCells?: number;
+      readonly resolvedAsCurrent?: number;
+      readonly abbreviatedRanges?: number;
     };
   } | null;
   readonly running: boolean;
@@ -307,6 +311,10 @@ export function ProseCard({ project }: { project: string | null }) {
       {c && (
         <p className="muted small-text" data-prose-coverage>
           {fmtInt(c.pagesInScope)} pages in scope, {fmtInt(c.units)} units scanned
+          {c.tableDescriptionCells !== undefined &&
+            `, ${fmtInt(c.tableDescriptionCells)} table description cells`}
+          {c.resolvedAsCurrent !== undefined && `; resolved as current ${fmtInt(c.resolvedAsCurrent)}`}
+          {c.abbreviatedRanges !== undefined && `; abbreviated ranges read ${fmtInt(c.abbreviatedRanges)}`}
           {Object.keys(c.unitsExcluded).length > 0 &&
             `; left out inside them: ${Object.entries(c.unitsExcluded)
               .map(([k, v]) => `${k} ${fmtInt(v)}`)

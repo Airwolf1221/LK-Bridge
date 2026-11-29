@@ -41,6 +41,9 @@ export {
 } from './qualified.js';
 export {
   readDateShape,
+  readDateShapeWhy,
+  RANGE_REVERSED,
+  DECADE_OR_CENTURY,
   rewriteShape,
   shapeKey,
   shapeOrder,

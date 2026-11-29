@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased: v3 F14.2, the prose check's false findings for the author
+
+[ADR 0084 amendment 2](adr/0084-v3-f14-chronology-prose-clean-up.md#amendment-2-29-november-2026-v3-f142-the-second-live-run-the-false-findings-for-the-author).
+No migration, no new setting.
+
+- "Could be either" is settled from the event's words: the row whose event shares the mention's rarer words wins when
+  it scores at least twice the other; a current win is no finding, an old win is an old date (fixable as before); a
+  year holding a current row stands as current unless a moved row clearly wins. The review message names both events.
+- An abbreviated range end (`2A 74,488–493`) is read with its start's leading digits (it was read as the year 2A 493);
+  a range that still ends before it starts is by hand; a range holding a current row is never "interpolated".
+- The reader takes ranges with `to`, `until` and `through`, a day list with no year (`Umbaeos 1st, 17th and 35th`) and
+  a decade (`4A 130s`); a date in an era the calendar does not have says so (“‘3E’ is not one of the calendar’s eras”).
+- The age tables' description cells are checked ("row N, description"), for review only: the prose fix never writes
+  into a table.
+- Coverage: "N table description cells", "resolved as current N", "abbreviated ranges read N".
+- After deploying: nothing to rebuild (the map stays); run the prose check again.
+
 ## Unreleased: v3 F14.1, the prose check's first live run
 
 [ADR 0084 amendment 1](adr/0084-v3-f14-chronology-prose-clean-up.md#amendment-1-29-november-2026-v3-f141-the-first-live-run-three-rules-that-over-reported).

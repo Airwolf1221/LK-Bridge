@@ -1560,7 +1560,11 @@ budget on what the bridge already knows, and loses the work if the conversation 
 
 Every rule compares at the mention's own precision: a row refined within its year, or deleted beside a kept row, makes
 no date ambiguous; an interpolation needs both bounding rows to have moved; a duration is listed only on a page that
-mentions a date of a compressed age, or whose Temporal Scope reaches into one.
+mentions a date of a compressed age, or whose Temporal Scope reaches into one. A date an old and a current row both hold
+is settled by the event's words where they clearly point to one row (a year that still holds a current row stands as
+current otherwise); a review finding that remains names both events. A range holding a current row is never
+"interpolated". The age tables' description cells are checked too ("row N, description"): their findings are review
+only; change a table with the chronology's tools, never with `chronology_prose_fix`.
 
 **The workflow.**
 
