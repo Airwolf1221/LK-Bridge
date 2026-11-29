@@ -39,6 +39,7 @@ export const SETTING_GROUPS = [
   { id: 'governor', label: 'Governor and budgets' },
   { id: 'proposals', label: 'Proposals and policy' },
   { id: 'automation', label: 'Audits and automation' },
+  { id: 'chronology', label: 'Chronology' },
   { id: 'snapshots', label: 'Snapshots, backups and the journal' },
   { id: 'mcp', label: 'MCP and tools' },
   { id: 'dashboard', label: 'Dashboard and auth' },
@@ -880,6 +881,16 @@ const SPECS: readonly Spec[] = [
     description:
       'How long after the last change to a chronology document (the Main table, an age table or an age timeline) the project’s chronology check runs. A burst of edits gives one check; the automation’s chronology codes then act on its findings.',
     unit: UNITS.msAsMinutes,
+    applies: 'now',
+  },
+  {
+    key: 'CHRONOLOGY_PROSE_DURATION_MIN_YEARS',
+    schema: 'tools',
+    group: 'chronology',
+    label: 'Chronology prose: durations to review',
+    description:
+      'The chronology prose check lists every duration or age in Main CANON prose of at least this many years (“2,000 years”, “a 3,000-year reign”) for review after a calendar migration. Report only: durations are never fixed automatically.',
+    unit: UNITS.years,
     applies: 'now',
   },
   {

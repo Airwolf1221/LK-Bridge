@@ -136,6 +136,9 @@ import { assetLibraryOf } from './assets/library.js';
 import { snapshotPageState } from './snapshots/restore.js';
 import { createLifecycle, type Lifecycle } from './lifecycle/index.js';
 import { createChronology, type Chronology } from './chronology/index.js';
+import { MigrationMaps } from './chronology/migration-map.js';
+import { ChronologyProse, DEFAULT_PROSE_DURATION_MIN_YEARS } from './chronology/prose.js';
+import { bridgeProseFixer } from './chronology/prose-bridge.js';
 import { createAfterEdit, pendingChecksIn } from './chronology/after-edit.js';
 import type { ChangeTaken } from './snapshots/service.js';
 import { mapCheckers } from './maps/index.js';
@@ -217,6 +220,9 @@ export interface Runtime {
   readonly appraisal: Appraisal;
   /** v3 F4b (ADR 0064): the consistency check and "as of a date" (read-only; the owner's pick is a proposal). */
   readonly consistency: Consistency;
+  /** v3 F14 (ADR 0084): the chronology's migration maps (built from snapshots) and the prose check over them. */
+  readonly migrationMaps: MigrationMaps;
+  readonly chronologyProse: ChronologyProse;
   /** v2 E1a: restore proposals (always proposals) and their follow-ups. */
   readonly restores: Restores;
   /** v2 E1a: restore rehearsals into a throwaway root of a sandbox project. */
@@ -937,6 +943,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   const toolsRef: { current: readonly McpToolProvider[] } = { current: [] };
   // v3 F4b (ADR 0064): the consistency check (made below, over the appraisal's overlay) feeds the audits' category.
   const consistencyRef: { current: Consistency | null } = { current: null };
+  // v3 F14 (ADR 0084): the chronology prose check (made below, over the appraisal's full-text index) feeds its category.
+  const proseRef: { current: ChronologyProse | null } = { current: null };
   // v3 F6a (ADR 0076): the Reference Type vocabulary: the report, the owner's decisions, the publication, and the two
   // checks' input (from the approved pack and the decisions).
   const referenceTypes = new ReferenceTypeService({
@@ -1052,6 +1060,12 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     // v3 F4b (ADR 0064): the Contradictory pairs of the consistency check (its facts index over the same snapshots).
     consistency: async (projectId) =>
       consistencyRef.current ? consistencyRef.current.auditItems(projectId) : null,
+    // v3 F14 (ADR 0084): the chronology prose check, where the chronology is confirmed (free: the index and the map).
+    chronologyProse: async (projectId) => {
+      if (!proseRef.current || !chronology.config(projectId).confirmed) return null;
+      const r = await proseRef.current.run(projectId, 'audit');
+      return { items: r.items, summary: r.summary };
+    },
     // v3 F4c (ADR 0065): the narrative audit (the `narrative` category) and the narrative pages' exemptions.
     narrative: (projectId) => {
       const rules = narrativeRulesOf(packs, projectId);
@@ -1134,6 +1148,28 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     jobOfProposal: (proposalId) => policy.proposals.get(proposalId)?.jobId ?? null,
   });
   consistencyRef.current = consistency;
+  // v3 F14 (ADR 0084): the migration maps and the chronology prose check (free: snapshots, the index and the map).
+  const migrationMaps = new MigrationMaps(o.db, () => (o.clock ?? systemClock).now());
+  const chronologyProse = new ChronologyProse({
+    db: o.db,
+    maps: migrationMaps,
+    // Narratives are scanned (never fixed), so the appraisal's own reader, not the narrative-blind one.
+    reader: async (projectId) => appraisal.reader(projectId),
+    chronology,
+    projectSettings: (projectId) => projectStore.byId(projectId)?.settings ?? {},
+    nonCurrentMarkers: (projectId) => {
+      try {
+        return consistency.rules(projectId).rules.nonCurrent?.markers ?? null;
+      } catch {
+        return null;
+      }
+    },
+    narrativeRoots: (projectId) => narrativeAuthorityRoots(packs, tree.queries, projectId),
+    durationMinYears: () => toolsSettings.chronologyProseDurationMinYears ?? DEFAULT_PROSE_DURATION_MIN_YEARS,
+    piece: (sha) => snapshots.store.getJson(sha),
+    now: () => (o.clock ?? systemClock).now(),
+  });
+  proseRef.current = chronologyProse;
   // v3 F3.5 (ADR 0056): the block-id sweep, an approved narrow automation. Its candidates come from the appraisal's
   // snapshot overlay (no LegendKeeper read); each document is one P3 job with its own check and verify (two checkers).
   const blockIds = new BlockIdSweep({
@@ -1787,6 +1823,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   audits.setTerritoryCategoryCreator(bridgeTerritoryCategoryCreator(toolDeps));
   // v3 F6d (ADR 0082): the audit's templated_name fix, through the rename engine's page mode (arkona_rename's path).
   audits.setTemplatedRenamer(bridgeTemplatedRenamer(toolDeps));
+  // v3 F14 (ADR 0084): the audit's chronology_prose fix (planProseFix: one job per page), with the tool layer.
+  audits.setProseFixer(bridgeProseFixer(toolDeps));
   // v3 F4b (ADR 0064, D6): the owner's pick is one proposal, planned with the tool layer (the chronology's row tools).
   consistency.setPicker(bridgePicker(toolDeps));
   const bridgeTools = createBridgeTools(toolDeps, { exposePerOpTools: config.mcp.exposePerOpTools });
@@ -1900,6 +1938,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     audits,
     appraisal,
     consistency,
+    migrationMaps,
+    chronologyProse,
     restores,
     rehearsals,
     offsite,

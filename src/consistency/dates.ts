@@ -251,6 +251,16 @@ function shapeOf(cal: Calendar): RegExp {
   return re;
 }
 
+/**
+ * v3 F14 (ADR 0084): every place a date-shaped substring starts in a text (`readScan`'s own shape: a month name or an
+ * era abbreviation followed by a number, with an optional "c." or "approximately"), in order. The chronology prose
+ * check reads each one, by the engine (`readLeading`) and structurally (`readDateShape`).
+ */
+export function dateShapedStarts(cal: Calendar, text: string): number[] {
+  const re = new RegExp(shapeOf(cal).source, 'giu');
+  return [...text.matchAll(re)].map((m) => m.index);
+}
+
 /** CR-2026-11-R4 (RC-2): how narrowly a scan reads the date of its clause (all off: ADR 0064 amendment 1's scan). */
 export interface ScanOptions {
   /** Bracketed parentheticals are skipped: "(born Malakh 33rd, 4A 280)", "(1,250,391 KCY)". */

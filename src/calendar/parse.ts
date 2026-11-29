@@ -129,6 +129,8 @@ interface FormDef {
   /** v2 E6 (ADR 0048): a single date (day, month, year) at the start, and at the end, of a longer text. */
   lead?: RegExp;
   tail?: RegExp;
+  /** v3 F14 (ADR 0084): any form at the start of a text, with its groups' indices (the structural reader's). */
+  prefix?: RegExp;
 }
 
 /** The single-date forms: what a qualified cell's anchor, or one end of its range, is read as (ADR 0048). */
@@ -216,6 +218,7 @@ export class DateParser {
       const src = this.source(f.segments, false);
       f.strict = new RegExp(`^${src}$`, 'iu');
       f.loose = new RegExp(`^${this.source(f.segments, true)}$`, 'iu');
+      f.prefix = new RegExp(`^(?:${src})`, 'iud');
       if (SINGLE_FORMS.has(f.form)) {
         f.lead = new RegExp(`^(?:${src})`, 'iu');
         f.tail = new RegExp(`(?:${src})$`, 'iu');
@@ -271,6 +274,52 @@ export class DateParser {
       if (date.end !== null) continue;
       if (!best || raw.length > best.match.length)
         best = { date, match: raw, rest: edge === 'lead' ? after : before };
+    }
+    return best;
+  }
+
+  /**
+   * v3 F14 (ADR 0084): the longest date of ANY form a text begins with, matched by the calendar's own grammar (its month
+   * names, era abbreviations, ordinals, thousands separators and range forms) and never validated against the eras: the
+   * structural reader (`readDateShape`, src/calendar/shape.ts) reads dates the current calendar no longer holds
+   * (`Kumikas 1st, AA 1,988,119` after the Archon Age was compressed). The match must end at a word boundary. Null when
+   * no form matches. `groups` are the named groups (`month1`, `year2`…), `indices` their [start, end) in the text.
+   */
+  matchPrefix(text: string): {
+    readonly form: DateForm;
+    readonly match: string;
+    readonly groups: Readonly<Record<string, string | undefined>>;
+    readonly indices: Readonly<Record<string, readonly [number, number] | undefined>>;
+  } | null {
+    let best: {
+      form: DateForm;
+      match: string;
+      groups: Record<string, string | undefined>;
+      indices: Record<string, readonly [number, number] | undefined>;
+    } | null = null;
+    for (const f of this.forms) {
+      const m = f.prefix!.exec(text);
+      if (!m) continue;
+      // A year written with grouping commas may swallow a comma that ends the date (`4A 624, departure`).
+      let raw = m[0];
+      while (/[\s,]$/.test(raw)) raw = raw.slice(0, -1);
+      if (/^[\p{L}\p{N}]/u.test(text.slice(raw.length))) continue;
+      if (best && raw.length <= best.match.length) continue;
+      const indices: Record<string, readonly [number, number] | undefined> = {};
+      for (const [k, v] of Object.entries(m.indices?.groups ?? {})) if (v) indices[k] = [v[0], v[1]];
+      const groups: Record<string, string | undefined> = { ...(m.groups ?? {}) };
+      // A group the trimmed comma ran into keeps only what is left of it.
+      for (const [k, v] of Object.entries(indices)) {
+        if (!v || v[1] <= raw.length) continue;
+        if (v[0] >= raw.length) {
+          delete indices[k];
+          delete groups[k];
+        } else {
+          indices[k] = [v[0], raw.length];
+          groups[k] = text.slice(v[0], raw.length);
+        }
+      }
+      best = { form: f.form, match: raw, groups, indices };
     }
     return best;
   }

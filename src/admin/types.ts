@@ -70,6 +70,9 @@ export interface AdminRuntime {
   readonly lifecycle?: Lifecycle;
   /** v2 D1: chronology sync (settings, records, the check); optional for tests' runtimes. */
   readonly chronology?: Chronology;
+  /** v3 F14 (ADR 0084): the migration maps and the chronology prose check; optional for tests' runtimes. */
+  readonly migrationMaps?: import('../chronology/migration-map.js').MigrationMaps;
+  readonly chronologyProse?: import('../chronology/prose.js').ChronologyProse;
   /** v2 D3: the image pipeline (the Staging page); optional for tests' runtimes. */
   readonly images?: ImageService;
   /** v2 E1a: snapshots, restores and the rehearsal (the Snapshots page); optional for tests' runtimes. */

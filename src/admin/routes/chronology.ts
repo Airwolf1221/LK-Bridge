@@ -16,6 +16,8 @@ import * as z from 'zod';
 import { ChronologyError, chronologySchema } from '../../chronology/index.js';
 import { AdminHttpError } from '../http.js';
 import { limitSchema, parseInput, projectParam, type Register, projectFor } from './util.js';
+import { buildMigrationMap, mapCandidates, MapBuildError } from '../../chronology/map-build.js';
+import { PROSE_CODES } from '../../chronology/prose.js';
 
 const nameParam = z.object({ name: z.string().min(1).max(64) });
 
@@ -295,6 +297,164 @@ export const registerChronology: Register = (api, ctx) => {
       if (e instanceof ChronologyError) throw chronologyHttpError(e);
       throw e;
     }
+  });
+
+  // ============================================================================================ v3 F14 (ADR 0084)
+
+  const maps = () => {
+    const m = ctx.deps.runtime.migrationMaps;
+    if (!m) throw new AdminHttpError(503, 'MAPS_UNAVAILABLE', 'The migration maps are not running.');
+    return m;
+  };
+  const snapshotsSource = () => {
+    const s = ctx.deps.runtime.snapshots;
+    if (!s) throw new AdminHttpError(503, 'SNAPSHOTS_UNAVAILABLE', 'Snapshots are not running.');
+    return {
+      index: s.index,
+      piece: (sha: string) => s.store.getJson<unknown>(sha),
+      retention: { keepFullDays: s.settings.keepFullDays, keepWeekly: s.settings.keepWeekly },
+    };
+  };
+
+  /**
+   * The Migration map panel: the active map (its counts and notes), the full snapshots holding the chronology page
+   * (newest first, with their expiry: the oldest still kept and those within 7 days of expiry are flagged), and the
+   * maps built before. Free: the bridge's own database.
+   */
+  api.get('/chronology/migration-map', (req) => {
+    const q = parseInput(z.object({ project: projectParam }), req.query);
+    const p = ctx.project(q.project);
+    const config = chronology().config(p.id);
+    const now = Date.now();
+    const candidates = config.resourceId ? mapCandidates(snapshotsSource(), p.id, config, now) : [];
+    const active = maps().active(p.id);
+    const chosen = active ? candidates.find((c) => c.snapshotId === active.before.snapshotId) : undefined;
+    return {
+      project: p,
+      confirmed: config.confirmed,
+      active,
+      ...(active && !chosen
+        ? {
+            activeNote:
+              'The snapshot this map was built from is no longer kept; the map is stored, so it still holds.',
+          }
+        : {}),
+      candidates,
+      history: maps().list(p.id, 10),
+    };
+  });
+
+  /**
+   * "Build the map" (or rebuild it) from the full snapshot the owner picked: snapshots only, no LegendKeeper request.
+   * The previous active map is kept (replaced). Audited `chronology.migration_map`.
+   */
+  api.post('/chronology/migration-map', async (req) => {
+    const b = parseInput(
+      z.object({ confirm: z.literal(true), project: projectParam, snapshotId: z.string().min(1).max(200) }),
+      req.body,
+    );
+    const p = projectFor(ctx, req, b.project);
+    const c = chronology();
+    const config = c.config(p.id);
+    const cal = c.calendar(p.id);
+    if (!config.confirmed || !cal)
+      throw new AdminHttpError(
+        409,
+        'CHRONOLOGY_NOT_CONFIGURED',
+        'Confirm the chronology (and let its check read the calendar once) before building the map.',
+      );
+    try {
+      const built = await buildMigrationMap(snapshotsSource(), {
+        lastWrite: (ids) => maps().lastWrite(p.id, ids),
+        projectId: p.id,
+        config,
+        calendar: cal,
+        beforeSnapshotId: b.snapshotId,
+      });
+      const map = maps().save(p.id, { ...built, actor: 'owner' });
+      ctx.deps.runtime.policy.store.audit('owner', 'chronology.migration_map', p.id, null, {
+        map: map.id,
+        before: map.before.snapshotId,
+        now: map.now.snapshotId,
+        counts: map.counts,
+        previous: map.previousMapId,
+      });
+      return { ok: true, map };
+    } catch (e) {
+      if (e instanceof MapBuildError) throw new AdminHttpError(409, e.code, e.message);
+      throw e;
+    }
+  });
+
+  /** "Discard the map": the active map ends (kept, discarded). Audited. */
+  api.post('/chronology/migration-map/discard', (req) => {
+    const b = parseInput(
+      z.object({ confirm: z.literal(true), project: projectParam, mapId: z.string().min(1).max(100) }),
+      req.body,
+    );
+    const p = projectFor(ctx, req, b.project);
+    if (!maps().discard(p.id, b.mapId))
+      throw new AdminHttpError(404, 'NOT_FOUND', 'No active map with that id.');
+    ctx.deps.runtime.policy.store.audit(
+      'owner',
+      'chronology.migration_map_discard',
+      p.id,
+      { map: b.mapId },
+      null,
+    );
+    return { ok: true };
+  });
+
+  /** The prose check's newest run (coverage and counts) and its open findings by page. Free. */
+  api.get('/chronology/prose', (req) => {
+    const q = parseInput(z.object({ project: projectParam }), req.query);
+    const p = ctx.project(q.project);
+    const prose = ctx.deps.runtime.chronologyProse;
+    const audits = ctx.deps.runtime.audits;
+    const open = audits
+      ? audits.store.list(p.id, { code: [...PROSE_CODES], state: 'open', limit: 500 }).findings
+      : [];
+    const byPage = new Map<string, { page: { id: string; name: string | null }; findings: unknown[] }>();
+    for (const f of open) {
+      const k = f.pageId ?? '';
+      const e = byPage.get(k) ?? { page: { id: k, name: f.pageName }, findings: [] };
+      e.findings.push({
+        id: f.id,
+        code: f.code,
+        message: f.message,
+        fix: f.fix ? f.fix.summary : null,
+        old: f.evidence.old ?? f.evidence.mention ?? null,
+        new: f.evidence.new ?? null,
+        suggestions: f.evidence.suggestions ?? null,
+      });
+      byPage.set(k, e);
+    }
+    return {
+      project: p,
+      last: prose?.lastRun(p.id) ?? null,
+      running: (prose?.isRunning(p.id) ?? false) || (audits?.isRunning(p.id) ?? false),
+      pages: [...byPage.values()],
+    };
+  });
+
+  /**
+   * "Run the prose check now": the audit runs now (in the background), the prose check with it: free, seconds. One run
+   * at a time: a second press while one runs is refused.
+   */
+  api.post('/chronology/prose/run', (req) => {
+    const b = parseInput(z.object({ confirm: z.literal(true), project: projectParam }), req.body);
+    const p = projectFor(ctx, req, b.project);
+    const audits = ctx.deps.runtime.audits;
+    const prose = ctx.deps.runtime.chronologyProse;
+    if (!audits || !prose)
+      throw new AdminHttpError(503, 'PROSE_UNAVAILABLE', 'The prose check is not running.');
+    if (audits.isRunning(p.id) || prose.isRunning(p.id))
+      throw new AdminHttpError(409, 'CHECK_RUNNING', 'An audit (and its prose check) is already running.');
+    const run = audits.run(p.id, 'manual');
+    if (ctx.deps.runtime.background)
+      void ctx.deps.runtime.background.track('the chronology prose check (Run now)', run);
+    else void run.catch(() => undefined);
+    return { started: true };
   });
 };
 

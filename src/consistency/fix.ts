@@ -56,6 +56,7 @@ import type { ProjectDeps, ToolDeps } from '../mcp/tools/shape.js';
 import { chrono, freshCalendar, planEventChange } from '../mcp/tools/timelines.js';
 import { classifyName, treeSettingsFrom } from '../tree/classify.js';
 import { placeSha, principalValue, sentenceSpans, standsWhole, type FactPlace } from './extract.js';
+import { applyRunEdits, oneRun, placedText, type RunEdit } from '../text/runs.js';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -172,98 +173,6 @@ const clip = (s: string, n = 200) => (s.length > n ? `${s.slice(0, n - 1)}…` :
 
 // ============================================================================================ text, placed
 
-/** Where a character of a block's (or a field's) text came from: a run, and the offset in its own text (-1: not text). */
-interface Origin {
-  readonly run: number;
-  readonly off: number;
-}
-
-/**
- * Runs' text as the full-text index reads it (a text run's own, a line break as a new line, a mention by its label),
- * whitespace collapsed and trimmed, as the check read it, with the origin of every character kept (the pick edits the
- * run a date stands in, there, and nothing else).
- */
-export function placedText(runs: readonly unknown[]): { text: string; origin: Origin[] } {
-  const raw: string[] = [];
-  const from: Origin[] = [];
-  runs.forEach((r, run) => {
-    if (!isObj(r)) return;
-    if (typeof r.text === 'string') {
-      for (let k = 0; k < r.text.length; k++) {
-        raw.push(r.text[k]!);
-        from.push({ run, off: k });
-      }
-    } else if (r.break === true) {
-      raw.push('\n');
-      from.push({ run, off: -1 });
-    } else if (isObj(r.mention)) {
-      const m = r.mention;
-      const label = typeof m.text === 'string' ? m.text : typeof m.name === 'string' ? m.name : '';
-      for (let k = 0; k < label.length; k++) {
-        raw.push(label[k]!);
-        from.push({ run, off: -1 });
-      }
-    }
-  });
-  let text = '';
-  const origin: Origin[] = [];
-  let space = false;
-  for (let i = 0; i < raw.length; i++) {
-    if (/\s/u.test(raw[i]!)) {
-      if (!space) {
-        text += ' ';
-        origin.push(from[i]!);
-      }
-      space = true;
-      continue;
-    }
-    space = false;
-    text += raw[i]!;
-    origin.push(from[i]!);
-  }
-  let s = 0;
-  let e = text.length;
-  while (s < e && text[s] === ' ') s++;
-  while (e > s && text[e - 1] === ' ') e--;
-  return { text: text.slice(s, e), origin: origin.slice(s, e) };
-}
-
-/** The one text run `len` characters at `p` stand in, and their place in its own text; null when they cross runs. */
-function oneRun(
-  origin: readonly Origin[],
-  p: number,
-  len: number,
-): { run: number; a: number; b: number } | null {
-  if (len <= 0 || p < 0 || p + len > origin.length) return null;
-  const first = origin[p]!;
-  for (let i = p; i < p + len; i++) {
-    const o = origin[i]!;
-    if (o.off < 0 || o.run !== first.run) return null;
-  }
-  return { run: first.run, a: first.off, b: origin[p + len - 1]!.off + 1 };
-}
-
-interface RunEdit {
-  readonly run: number;
-  readonly a: number;
-  readonly b: number;
-  readonly to: string;
-}
-
-/**
- * The runs with these edits made (each in its run's own text, at its place); every other run, and every mark, exactly
- * as it was (the array is copied, never filtered).
- */
-function applyRunEdits(runs: readonly unknown[], edits: readonly RunEdit[]): unknown[] {
-  const out = [...runs];
-  for (const e of [...edits].sort((x, y) => x.run - y.run || y.a - x.a)) {
-    const r = out[e.run];
-    if (!isObj(r) || typeof r.text !== 'string') continue; // never: an edit is placed in a text run
-    out[e.run] = { ...r, text: `${r.text.slice(0, e.a)}${e.to}${r.text.slice(e.b)}` };
-  }
-  return out;
-}
-
 /** Whether a new edit overlaps one already planned in the same runs. */
 const overlaps = (list: readonly RunEdit[], e: RunEdit) =>
   list.some((x) => x.run === e.run && x.a < e.b && e.a < x.b);
@@ -311,7 +220,7 @@ function withContent(list: readonly unknown[], id: string, content: unknown[]): 
 
 // ============================================================================================ the page, now
 
-interface PageNow {
+export interface PageNow {
   readonly name: string;
   readonly parentId: string | null;
   readonly tags: readonly string[];
@@ -322,7 +231,7 @@ interface PageNow {
  * status tag), or under the Archived index, the Legacy Canon Archive or the Design References (its parent's place in the
  * repository tree). ADR 0064 D3/D4 decision 7 leaves history out of the comparison; the pick never edits it.
  */
-function historyNow(pd: ProjectDeps, projectId: string, pageId: string, now: PageNow): string | null {
+export function historyNow(pd: ProjectDeps, projectId: string, pageId: string, now: PageNow): string | null {
   const lifecycle = lifecycleFrom(pd.services?.projectSettings?.(projectId) ?? {});
   const { kind, displayName } = classifyName(now.name);
   if (kind === 'barc') return `it is Archived now (“${now.name}”): history is left as it is`;
@@ -349,7 +258,7 @@ function historyNow(pd: ProjectDeps, projectId: string, pageId: string, now: Pag
 }
 
 /** The in-lock check of a page's name, parent and tags as the pick read them (a lifecycle change stops the job). */
-function pageCheck(pageId: string, now: PageNow): StepSpec {
+export function pageCheck(pageId: string, now: PageNow): StepSpec {
   return {
     op: EXPECT_STEP,
     params: {

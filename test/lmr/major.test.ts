@@ -120,7 +120,8 @@ describe('the Arkona cases (16 November 2026) are not major revisions', () => {
     expect(r.body.status, r.text).toBe('succeeded');
     expect(lmr()).toBe(OLD);
     expect(r.body.lastMajorRevision).toBe(
-      'Last Major Revision not set: 1 word of page text changed (fewer than 8), not a major revision',
+      // v3 F14 (ADR 0084, E6): a number-only substitution is exempt, measured per block.
+      'Last Major Revision not set: 1 number-only substitution (a KCY, a year or a day), not a major revision',
     );
   });
 });

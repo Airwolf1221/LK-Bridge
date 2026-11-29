@@ -10,6 +10,7 @@ import type { Finding } from '../../audits/types.js';
 import type { McpToolProvider } from '../server.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
 import { errorResult, projectArg, render, withProject, type ToolDeps } from './shape.js';
+import { chronologyProseFixTool } from './chronology-prose.js';
 
 const ID_ONLY = /^(lk:\/\/resources\/)?([a-z][0-9a-z]{5,31})$/;
 
@@ -52,11 +53,11 @@ function auditFindingsTool(deps: ToolDeps): McpToolProvider {
     title: 'Read the audit findings',
     access: 'read',
     description:
-      'Reads the findings of the bridge’s audits (findings only: an audit changes nothing). They come from the nightly snapshot and say how old it is, so they may not show later edits: read the page (get_resource, read_document) before acting. Filters: category, code, severity, page (a name, a path fragment or an id), `new`, `acknowledged` (hidden by default) and `state`; page with `limit` and `offset`; detail "full" adds evidence. Fix with the ordinary tools (set_facts, move_resource, write_page, update_resource: proposals as usual). Leave lifecycle and canon findings to the owner: never edit a prefix, Status or status tag to make a finding go away. You cannot run, edit or acknowledge an audit. Cost: none.',
+      'Reads the findings of the bridge’s audits (findings only: an audit changes nothing). They come from the nightly snapshot and say how old it is, so they may not show later edits: read the page (get_resource, read_document) before acting. Filters: category, code, severity, page (a name, a path fragment or an id), `new`, `acknowledged` (hidden by default) and `state`; page with `limit` and `offset`; detail "full" adds evidence. Fix with the ordinary tools (set_facts, move_resource, write_page, update_resource: proposals as usual). Chronology prose (v3 F14): chronology_prose_kcy and chronology_prose_old_date (fixable: chronology_prose_fix, one job per page), chronology_prose_review (for the author: detail "full" gives evidence.suggestions, as text) and chronology_prose_unreadable (by hand); filter by code and page. Leave lifecycle and canon findings to the owner: never edit a prefix, Status or status tag to make a finding go away. You cannot run, edit or acknowledge an audit. Cost: none.',
     inputSchema: z.object({
       category: csvArg(`One or more of: ${CATEGORIES.join(', ')}.`),
       code: csvArg(
-        `One or more finding codes, for example line_break_paragraph, out_of_order, deleted_target.`,
+        `One or more finding codes, for example line_break_paragraph, out_of_order, deleted_target, chronology_prose_kcy, chronology_prose_old_date, chronology_prose_review, chronology_prose_unreadable.`,
       ),
       severity: csvArg(`One or more of: ${SEVERITIES.join(', ')}.`),
       page: z
@@ -167,5 +168,6 @@ function auditFindingsTool(deps: ToolDeps): McpToolProvider {
 }
 
 export function auditTools(deps: ToolDeps): McpToolProvider[] {
-  return [auditFindingsTool(deps)];
+  // v3 F14 (ADR 0084): a page's fixable chronology prose findings, applied as one job.
+  return [auditFindingsTool(deps), chronologyProseFixTool(deps)];
 }

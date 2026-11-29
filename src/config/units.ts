@@ -20,7 +20,8 @@ export type BaseUnit =
   | 'count'
   | 'characters'
   | 'pixels'
-  | 'frames';
+  | 'frames'
+  | 'years';
 
 export interface UnitSpec {
   /** What the variable itself is written in. */
@@ -54,6 +55,8 @@ export const UNITS = {
   characters: unit('characters', 'characters', 1),
   pixels: unit('pixels', 'pixels', 1),
   frames: unit('frames', 'frames', 1),
+  /** v3 F14 (ADR 0084): calendar years (the chronology prose check's durations). */
+  years: unit('years', 'years', 1),
 } as const;
 
 /** A base value in the display unit (for showing it). */

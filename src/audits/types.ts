@@ -28,6 +28,7 @@ export type Category =
   | 'consistency' // v3 F4b: dates and identity facts restated differently on Authoritative pages (Contradictory only)
   | 'narrative' // v3 F4c: Narratives' layout, numbering, plans and chapters, datelines (the Narrative Integrity audit)
   | 'writes' // v3 F5a (H10): the bridge's own writes whose outcome could not be settled (the reconciler's)
+  | 'chronology_prose' // v3 F14: dates and KCYs in Main CANON prose against the calendar and the migration map
   | 'audit'; // about the run itself (a stale snapshot, a missing template read)
 
 export const CATEGORIES: readonly Category[] = [
@@ -47,6 +48,7 @@ export const CATEGORIES: readonly Category[] = [
   'consistency',
   'narrative',
   'writes',
+  'chronology_prose',
   'audit',
 ];
 
@@ -97,6 +99,12 @@ export type FixKind =
    * `sync_timeline_event` with that row and the event, through the chronology module likewise. Never a delete.
    */
   | 'chronology_pair'
+  /**
+   * v3 F14 (ADR 0084): a page's open fixable chronology prose findings (`chronology_prose_kcy`, `chronology_prose_old_date`)
+   * applied as ONE job per page (`planProseFix`): each mention re-located in the live block or field, replaced in its one
+   * text run, read back. The findings' own replacement; never a review or unreadable finding.
+   */
+  | 'chronology_prose'
   /** v3 F10 (ADR 0078, C2): the four deterministic repairs, through the chronology module likewise. */
   | 'chronology_kcy'
   | 'chronology_style'
@@ -638,6 +646,29 @@ export const CODES = {
     category: 'chronology',
     severity: 'error',
     title: 'A chronology document was not found',
+  },
+  // ---- chronology prose (v3 F14, ADR 0084): Main CANON prose against the calendar engine and the migration map
+  chronology_prose_kcy: {
+    category: 'chronology_prose',
+    severity: 'warning',
+    title: 'A KCY in prose the calendar engine (or the migration map) contradicts',
+    fix: 'chronology_prose',
+  },
+  chronology_prose_old_date: {
+    category: 'chronology_prose',
+    severity: 'warning',
+    title: 'A date in prose from before the calendar migration (the map gives its new date)',
+    fix: 'chronology_prose',
+  },
+  chronology_prose_review: {
+    category: 'chronology_prose',
+    severity: 'info',
+    title: 'A date, KCY or duration in prose for the author’s judgement (a suggestion, never an edit)',
+  },
+  chronology_prose_unreadable: {
+    category: 'chronology_prose',
+    severity: 'info',
+    title: 'A date-shaped mention that cannot be read, or cannot be edited safely',
   },
   chronology_not_checked: {
     category: 'audit',

@@ -28,6 +28,7 @@ import { childrenByRank, SnapshotTree } from './snapshot-tree.js';
 import type { UnknownWriteItem } from '../jobs/reconcile.js';
 import type { ReferenceTypeAuditInput } from '../packs/reftypes/service.js';
 import type { TemplatedNamesAuditInput } from './checks/templated-names.js';
+import type { ProseItem } from '../chronology/prose.js';
 
 /** A lifecycle record or set record that stopped part-way (the audit reports it with its pages). */
 export interface IncompleteRecord {
@@ -143,6 +144,11 @@ export interface AuditContext {
    * `owner_identity_copy_drift` is silent for a page while its state is still that.
    */
   readonly identityRulings?: ReadonlyMap<string, string>;
+  /**
+   * v3 F14 (ADR 0084): the chronology prose check's findings (computed from the full-text index and the active
+   * migration map by the prose service, free); null or absent: no prose check here.
+   */
+  readonly chronologyProse?: readonly ProseItem[] | null;
   /** v3 F4c: every page under Narratives (narrative pages: E2's exemptions), worked out by `makeContext`. */
   readonly narrativeIds?: ReadonlySet<string>;
 }
