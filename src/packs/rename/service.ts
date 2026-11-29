@@ -78,6 +78,8 @@ export interface LeftoverReport {
 export interface RenameReview {
   readonly parts: readonly ReviewPart[];
   readonly customLabels: readonly ReviewOccurrence[];
+  /** v3 F13 (ADR 0083, C3): the items the agent left out (`only` or `exclude`), for the report's follow-up. */
+  readonly leftOut?: readonly { readonly id: string; readonly label: string; readonly because?: string }[];
 }
 
 export interface RenameRecord {

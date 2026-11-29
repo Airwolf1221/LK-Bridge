@@ -13,6 +13,7 @@ import { withRequest, type CreateOutcome } from '../../mcp/tools/create-support.
 import { finish } from '../../mcp/tools/repo.js';
 import { errorResult, render, type ProjectDeps } from '../../mcp/tools/shape.js';
 import { runWriteJob } from '../../mcp/tools/write-job.js';
+import { applySelection, chooses, selectionOf, type ItemSelection } from '../../jobs/selection.js';
 import { packBasis } from '../run.js';
 import { planSplit, SPLIT_TOOL, type Issue, type SplitInput, type SplitPlan } from './plan.js';
 import { SPLIT_CHECKS } from './checks.js';
@@ -26,6 +27,8 @@ export interface RunSplitOptions {
   readonly dryRun: boolean;
   readonly operationId?: string | undefined;
   readonly args: Obj;
+  /** v3 F13 (ADR 0083, C3): the agent's choice of destinations (`only` or `exclude`, with the dry run's planVersion). */
+  readonly selection?: ItemSelection | undefined;
 }
 
 /** The plan as the agent and the owner read it: the map, every destination, the audits, the dependencies, the cost. */
@@ -167,12 +170,27 @@ export async function runSplit(
       {
         status: 'dry_run',
         ...preview,
+        // v3 F13 (ADR 0083, C3): the destinations by their stable ids and the plan's version, to choose from.
+        selection: selectionOf(plan.items, plan.steps).view,
         message:
           mctx.scope === 'propose'
             ? 'Dry run: nothing was written and nothing was proposed. Bring the map, the warnings and the Anti-Fragmentation note to the owner; call again without dryRun only when the owner wants the split: at your connection’s scope (propose) ONE canonical proposal, approved whole or destination by destination.'
             : 'Dry run: nothing was written. Bring the map, the warnings and the Anti-Fragmentation note to the owner; call again without dryRun only when the owner wants the split: at your connection’s scope (write) ONE job that runs directly and appears on the owner’s Review page, with Revert.',
       },
       () => ({ items: plan.items.length, summary: plan.summary }),
+    );
+  // v3 F13 (C3): a split that leaves destinations out keeps their sections in the source, so it never retires it.
+  const chosen = chooses(o.selection)
+    ? applySelection(SPLIT_TOOL, plan.items, plan.steps, o.selection)
+    : null;
+  if (chosen && !chosen.ok) return errorResult(chosen.error, pd);
+  if (chosen?.ok && plan.retire && chosen.leftOut.length > 0)
+    return errorResult(
+      {
+        code: 'SELECTION_WITH_RETIRE',
+        message: `${SPLIT_TOOL}: leaving destinations out keeps their sections in the source, so the source cannot be archived (retire). Call again without retire, or run every destination. Nothing was run.`,
+      },
+      pd,
     );
   return withRequest(
     pd,
@@ -219,6 +237,7 @@ export async function runSplit(
         },
         head,
         preview: () => ({ items: plan.items.length, summary: plan.summary }),
+        ...(o.selection ? { selection: o.selection } : {}),
       });
       const splits = pd.services?.splits;
       if (splits && (out.proposalId || out.jobId))
@@ -240,7 +259,7 @@ export async function runSplit(
               isNew: d.isNew,
               sections: d.sections,
             })),
-            items: plan.items.map((i) => i.id),
+            items: chosen?.ok ? chosen.items.map((i) => i.id) : plan.items.map((i) => i.id),
             newPages: plan.destinations.filter((d) => d.isNew && d.page).map((d) => d.page!),
             unmapped: plan.dependencies.unmapped,
             upgrade: plan.upgrade,

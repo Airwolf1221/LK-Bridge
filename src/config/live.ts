@@ -178,6 +178,8 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   MEMORY_WARN_FRACTION: [null, 'memoryWarnFraction'],
   ART_CALL_MAX_IMAGES: [null, 'artCallMaxImages'],
   ART_CALL_MAX_GROUPS: [null, 'artCallMaxGroups'],
+  // v3 F13 (ADR 0083, C1): read on each arkona_create_owner call with `owners`.
+  PACK_CREATE_OWNER_BATCH_MAX: [null, 'packCreateOwnerBatchMax'],
 };
 
 /** The registry's `now` settings that are read through {@link liveToolsSettings} (the rest are the pre-F8 ones). */

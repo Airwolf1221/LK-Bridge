@@ -25,7 +25,15 @@ import {
 import { QUALIFIED_NAME_SEPARATOR, renameFor, renameLine } from './names.js';
 import type { AgeConfig, ChronologyConfig } from './settings.js';
 import { currentTableOnly, type CheckFinding, type ChronologyLink, type TableOnlyMark } from './store.js';
-import { outOfOrder, readAgeTable, readMainTable, sameDate, type AgeRow, type AgeTable } from './table.js';
+import {
+  kcyTargetOf,
+  outOfOrder,
+  readAgeTable,
+  readMainTable,
+  sameDate,
+  type AgeRow,
+  type AgeTable,
+} from './table.js';
 
 type Obj = Record<string, unknown>;
 
@@ -553,9 +561,11 @@ export async function runCheck(o: {
         // A qualified date: read by its anchor, never rewritten. Its qualifier words (in the Date and KCY cells) are
         // text, not errors; the KCY is checked where one is computable (not for an open bound).
         qualified++;
-        if (r.reading.openStart || r.reading.openEnd) continue;
+        // v3 F13 C7: the target KCY is the one the fix writes (kcyTargetOf, shared with planKcyFix).
+        const target = kcyTargetOf(r);
+        if (!target.ok) continue;
         const k = readQualifiedKcy(r.kcyText);
-        const want = r.reading.date.kcy;
+        const want = target.value;
         if (k.kind === 'value' && (k.start !== want.start || (k.end ?? k.start) !== (want.end ?? want.start)))
           add({
             kind: 'wrong_kcy',
@@ -583,13 +593,15 @@ export async function runCheck(o: {
           detail: { rowId: r.id, cell: r.dateText, engine: r.date.text },
         });
       }
-      const want = formatKcy(r.date.kcy, c.style.kcy);
-      if (!kcyWrittenAlike(r.kcyText, r.date.kcy, c.style.kcy)) {
+      const target = kcyTargetOf(r);
+      if (!target.ok) continue;
+      const want = formatKcy(target.value, c.style.kcy);
+      if (!kcyWrittenAlike(r.kcyText, target.value, c.style.kcy)) {
         const k = parseKcyCell(r.kcyText);
         const valueOk =
           k !== null &&
-          k.start === r.date.kcy.start &&
-          (k.end ?? k.start) === (r.date.kcy.end ?? r.date.kcy.start);
+          k.start === target.value.start &&
+          (k.end ?? k.start) === (target.value.end ?? target.value.start);
         add({
           kind: valueOk ? 'date_text_differs' : 'wrong_kcy',
           age: age.name,

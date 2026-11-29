@@ -21,7 +21,8 @@ import { narrativeCalendar } from '../../narrative/calendar.js';
 import { nkey, subjectOf, type StoryLayout } from '../../narrative/layout.js';
 import { lifecyclePrefix } from '../../narrative/signals.js';
 import { NARRATIVE_MAP_HINT } from '../../narrative/scope.js';
-import { currentCharacters } from '../../packs/naming/namesakes.js';
+import { currentCharactersSliced } from '../../packs/naming/namesakes.js';
+import { Slicer } from '../../observability/slices.js';
 import { sectionMarkdown, sectionsWhere } from '../../packs/read-support.js';
 import { topicBrief } from '../../packs/topic-brief.js';
 import type { PackRules } from '../../packs/types.js';
@@ -402,16 +403,34 @@ async function chapterCheck(
   // ---- people: the as-of states.
   const pov = rowMention(ch, f.pov);
   const listed = [...new Set([...(pov ? [pov] : []), ...collection(ch, f.charactersPresent)])];
-  const scan = currentCharacters({
-    ctx: env.ctx,
-    rules: pack,
-    lifecycle: lifecycleFrom(env.pd.services?.projectSettings?.(env.ctx.projectId) ?? {}),
-  });
+  // v3 F13 C5 (ADR 0083): the check gives the event loop a turn every slice (R4 B12's rule): at Arkona's scale (778
+  // characters, a chapter of about 9,000 words) its character scan and its pass over every character's names held the
+  // loop for seconds (the owner's narrative-f4c run of 28 November 2026: two blocks of about 4 s).
+  const slicer = new Slicer();
+  const scan = await currentCharactersSliced(
+    {
+      ctx: env.ctx,
+      rules: pack,
+      lifecycle: lifecycleFrom(env.pd.services?.projectSettings?.(env.ctx.projectId) ?? {}),
+    },
+    slicer,
+  );
+  // v3 F13 C5: each page's owner resolved once (a registry walk each), the map of every character built in slices.
+  const owners = new Map<string, string>();
   const ownerOf = (id: string) => {
-    const r = env.ctx.types.characterOfPage(id);
-    return r.ok ? r.value.core.id : id;
+    let o = owners.get(id);
+    if (o === undefined) {
+      const r = env.ctx.types.characterOfPage(id);
+      o = r.ok ? r.value.core.id : id;
+      owners.set(id, o);
+    }
+    return o;
   };
-  const byOwner = new Map(scan.characters.map((c) => [ownerOf(c.identity.id), c]));
+  const byOwner = new Map<string, (typeof scan.characters)[number]>();
+  for (const c of scan.characters) {
+    await slicer.maybe();
+    byOwner.set(ownerOf(c.identity.id), c);
+  }
   const recordOf = (id: string) =>
     byOwner.get(ownerOf(id)) ?? scan.characters.find((c) => c.identity.id === id) ?? null;
   const consistency = env.pd.services?.consistency;
@@ -471,9 +490,12 @@ async function chapterCheck(
     [...rec.names.full, ...rec.names.aliases, ...(rec.names.given ? [rec.names.given] : [])].some((n) =>
       wholeWord(prose, n),
     );
+  // The owners of the pages the chapter mentions, once (each character's test was a pass over every mention).
+  const mentionedOwners = new Set([...mentioned].map(ownerOf));
   for (const id of listed) {
+    await slicer.maybe();
     const rec = recordOf(id);
-    const inProse = [...mentioned].some((m) => ownerOf(m) === ownerOf(id)) || (rec ? named(rec) : false);
+    const inProse = mentionedOwners.has(ownerOf(id)) || (rec ? named(rec) : false);
     if (!inProse)
       presence.push({
         issue: 'listed in Characters Present but not in the prose',
@@ -482,16 +504,17 @@ async function chapterCheck(
   }
   const listedOwners = new Set(listed.map(ownerOf));
   for (const rec of scan.characters) {
-    if (listedOwners.has(ownerOf(rec.identity.id))) continue;
-    const inProse =
-      [...mentioned].some((m) => ownerOf(m) === ownerOf(rec.identity.id)) ||
-      rec.names.full.some((n) => wholeWord(prose, n));
+    await slicer.maybe();
+    const owner = ownerOf(rec.identity.id);
+    if (listedOwners.has(owner)) continue;
+    const inProse = mentionedOwners.has(owner) || rec.names.full.some((n) => wholeWord(prose, n));
     if (inProse)
       presence.push({ issue: 'in the prose but not in Characters Present', character: rec.subject });
   }
   // ---- ages and dates written in the prose (the pack's phrasings; by name only, never a pronoun).
   const cons = pack.consistency;
   for (const id of listed) {
+    await slicer.maybe();
     const rec = recordOf(id);
     const c = asOf.get(id);
     if (!rec) continue;
@@ -506,6 +529,7 @@ async function chapterCheck(
         continue;
       }
       for (const s of sentences) {
+        await slicer.maybe();
         const m = re.exec(s);
         if (!m?.groups?.age) continue;
         const age = Number(m.groups.age);
@@ -543,6 +567,7 @@ async function chapterCheck(
         continue;
       }
       for (const s of sentences) {
+        await slicer.maybe();
         const m = re.exec(s);
         const t = m?.groups?.date;
         if (!t || !calendar) continue;
@@ -616,7 +641,9 @@ async function chapterCheck(
   const historical = resolvableNames(nodes.filter((n) => archivedOnly(n.id)).flatMap(namesOf));
   const seen = new Set<string>();
   const candidates: Item[] = [];
+  await slicer.maybe();
   for (const s of sentences) {
+    await slicer.maybe();
     const runs = capitalisedRuns(s);
     const firstWord =
       s
@@ -851,7 +878,19 @@ function promoteTool(
                 });
                 continue;
               }
-              const r = await t.handler({ ...input, status: 'authoritative', project: args.project }, mctx);
+              // v3 F13 (ADR 0083, C2): E7's new page is made by create_resource as designed; on a pack project the steering
+              // would refuse an owner there, so the page carries the chapter as its plain-create reason (shown on Review).
+              const r = await t.handler(
+                {
+                  ...input,
+                  status: 'authoritative',
+                  ...(c.as === 'page' && input.plainCreate === undefined
+                    ? { plainCreate: { reason: `arkona_promote_from_chapter: ${cite}`.slice(0, 500) } }
+                    : {}),
+                  project: args.project,
+                },
+                mctx,
+              );
               const b = bodyOf(r);
               const proposalId = typeof b.proposalId === 'string' ? b.proposalId : null;
               if (proposalId) pd.services?.proposals?.annotate(proposalId, cite);

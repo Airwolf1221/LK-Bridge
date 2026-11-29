@@ -41,10 +41,10 @@ describe('the guide’s lists (R4 A3-05)', () => {
     })
       .map((t) => t.name)
       .filter((n) => n.startsWith('arkona_'));
-    expect(tools).toHaveLength(33);
+    expect(tools).toHaveLength(34); // v3 F13: arkona_create_territory
     const packs = getSection(guide, 'Setting packs (Arkona)').markdown;
     const table = packs.slice(packs.indexOf('| You want'), packs.indexOf('**What every pack tool'));
     for (const n of tools) expect(table, n).toContain(`\`${n}\``);
-    expect(packs).toContain('The Arkona pack has thirty-three tools.');
+    expect(packs).toContain('The Arkona pack has thirty-four tools.');
   });
 });

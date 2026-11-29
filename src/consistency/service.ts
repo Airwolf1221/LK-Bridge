@@ -25,7 +25,7 @@ import type { RepoCtx } from '../mcp/tools/repo.js';
 import { textKey } from '../packs/engine/text.js';
 import {
   characterTypeOf,
-  currentCharacters,
+  currentCharactersSliced,
   nameKeyOf,
   splitAliases,
   subjectPart,
@@ -351,9 +351,13 @@ export class Consistency {
     const ctx = this.repo(projectId);
     const lifecycle = lifecycleFrom(this.d.projectSettings(projectId));
     // R4 B12 (A8-01): a turn of the event loop before and after the scan of every character.
-    await yieldToLoop();
-    const scan = currentCharacters({ ctx, rules: pack, lifecycle, include: new Set(['legacy', 'design']) });
-    await yieldToLoop();
+    // v3 F13 C5 (ADR 0083): the scan itself sliced (Arkona's characters held the loop for about 0.3 s in one stretch).
+    const scan = await currentCharactersSliced({
+      ctx,
+      rules: pack,
+      lifecycle,
+      include: new Set(['legacy', 'design']),
+    });
     const usable = usableName(pack);
     const names = new Map<string, Set<string>>();
     const given = new Map<string, Set<string>>();
@@ -1059,9 +1063,16 @@ export class Consistency {
       );
     const rows = await this.timeline(w);
     const window = o.window ?? 3;
-    const answers = resolved.map((r) =>
-      r.c ? this.oneAsOf(w, r.c, at, continuity, rows, window) : { asked: r.asked, refused: r.error },
-    );
+    // v3 F13 C5 (ADR 0083): a turn of the event loop between characters (each answer reads every fact naming them: a
+    // chapter of a few thousand words made it about 0.1 s a character on the development machine).
+    const answers: Obj[] = [];
+    const slicer = new Slicer();
+    for (const r of resolved) {
+      await slicer.maybe();
+      answers.push(
+        r.c ? this.oneAsOf(w, r.c, at, continuity, rows, window) : { asked: r.asked, refused: r.error },
+      );
+    }
     return {
       date: {
         asked: o.date,

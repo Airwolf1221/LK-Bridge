@@ -96,6 +96,14 @@ export interface ReviewItem {
   readonly revert: RevertSummary | null;
   /** v3 F12 (ADR 0081, D2): the workstream the job belongs to (its origin's), for the page's grouping; null: none. */
   readonly workstream: string | null;
+  /**
+   * v3 F13 (ADR 0083, C3): the items of the plan the agent left out (`only` or `exclude`), shown as "left out by the
+   * agent: n items" with the list; absent: the whole plan ran.
+   */
+  readonly leftOut?: {
+    readonly count: number;
+    readonly items: readonly { readonly id: string; readonly label: string; readonly because?: string }[];
+  };
   /** v3 F12 (ADR 0081, D2): which assistant's connection made it (`Claude`, `ChatGPT`, else the connection's name). */
   readonly connection: string;
   /**
@@ -420,6 +428,20 @@ export class ReviewService {
           null,
       })),
       ...(textChanges.length > 0 ? { textChanges } : {}),
+      ...(Array.isArray(note.leftOut) && note.leftOut.length > 0
+        ? {
+            leftOut: {
+              count: typeof note.leftOutCount === 'number' ? note.leftOutCount : note.leftOut.length,
+              items: (note.leftOut as Obj[])
+                .filter((x) => typeof x.id === 'string' && typeof x.label === 'string')
+                .map((x) => ({
+                  id: x.id as string,
+                  label: x.label as string,
+                  ...(typeof x.because === 'string' ? { because: x.because } : {}),
+                })),
+            },
+          }
+        : {}),
       reviewed:
         row.reviewedAt !== null
           ? { at: row.reviewedAt, by: row.reviewedBy ?? 'owner', via: row.reviewedVia ?? 'review' }

@@ -204,7 +204,8 @@ describe('the tool list', () => {
     // arkona_promote_from_chapter, and v3 F5c's arkona_identity_reconcile, query_facts, bridge_workstream and
     // bridge_workstream_report, and v3 F7b's arkona_get_art, and v3 F7c's upload_image_archive and bridge_archive_status, and v3 F6a's arkona_reference_types.
     // v3 F6b (ADR 0079): one more, arkona_index_classify (read).
-    expect(tools).toHaveLength(103);
+    // v3 F13 (ADR 0083): one more, arkona_create_territory (write).
+    expect(tools).toHaveLength(104);
     for (const t of tools) {
       expect(['read', 'write'], t.name).toContain(t.access);
       expect(t.annotations?.readOnlyHint, t.name).toBe(t.access === 'read');
@@ -225,7 +226,8 @@ describe('the tool list', () => {
       // CR-2026-11-R4 (LD-01): the 12 consistency and narrative tools are not listed while the pack is not approved.
       // v3 F5c: query_facts, bridge_workstream, bridge_workstream_report and arkona_identity_reconcile.
       // v3 F7b: arkona_get_art.
-      expect(tools).toHaveLength(86 - 12 + 3 + 2 + 4 + 1 + 2 + 89);
+      // v3 F13: arkona_create_territory.
+      expect(tools).toHaveLength(86 - 12 + 3 + 2 + 4 + 1 + 2 + 1 + 89);
       const perOp = tools.filter((t) => t.name.startsWith('lk_op_'));
       expect(perOp).toHaveLength(89);
       const by = Object.fromEntries(tools.map((t) => [t.name, t]));

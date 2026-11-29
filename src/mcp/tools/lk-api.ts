@@ -42,6 +42,17 @@ import {
   type ToolDeps,
 } from './shape.js';
 import { chronologyTableNote } from './chronology-note.js';
+import { mintClientId } from '../../jobs/ids.js';
+import { SiblingSim } from '../../resources/plan.js';
+import { classifyName } from '../../tree/classify.js';
+import { plainCreateArg } from './resources.js';
+import {
+  steerCreate,
+  steeringContext,
+  steerRefusal,
+  steerRefusals,
+  type SteerVerdict,
+} from '../../packs/steer-create.js';
 
 const TAGS = [...new Set(operations.map((o) => o.tag))];
 
@@ -63,6 +74,105 @@ export interface ExecuteInput {
   readonly lastMajorRevision?: LmrMode | undefined;
   /** ADR 0058 amendment (C): why a subject is renamed plainly (an `updateResource` on a pack project). */
   readonly plainRename?: { readonly reason: string } | undefined;
+  /** v3 F13 (ADR 0083, C2b): why a page is created plainly on a pack project (the owner's exception). */
+  readonly plainCreate?: { readonly reason: string } | undefined;
+}
+
+const CREATE_OPS = new Set(['createResource', 'createResourceFromTemplate', 'createManyResources']);
+
+/**
+ * v3 F13 (ADR 0083, C2b): the low-level creates of one call (lk_api_write) or one batch (lk_api_batch) on a pack
+ * project. A substantive owner, a character, a territory or an index is refused (USE_ARKONA_CREATE_OWNER,
+ * USE_ARKONA_CREATE_CHARACTER, USE_ARKONA_CREATE_TERRITORY, USE_CREATE_INDEX) with the ready-made call, unless
+ * `plainCreate` gives the owner's reason; every create that is still allowed is placed in its parent's order (T11, or
+ * the narrative order) by its own write: `after` or `before` its correct neighbour, worked out over the siblings as the
+ * batch leaves them (a page made earlier in it included, its id minted when the call gave none), so nothing lands at
+ * LegendKeeper's default place. Off a pack project nothing changes.
+ */
+export function lowLevelCreates(
+  pd: ProjectDeps,
+  calls: readonly {
+    readonly operationId: string;
+    readonly params: OpParams;
+    readonly plainCreate?: { readonly reason: string } | undefined;
+  }[],
+):
+  | { readonly ok: true; readonly params: OpParams[] }
+  | { readonly ok: false; readonly refusal: Record<string, unknown> & { code: string; message: string } } {
+  const out = calls.map((c) => c.params);
+  if (!calls.some((c) => CREATE_OPS.has(c.operationId))) return { ok: true, params: out };
+  const services = pd.services;
+  const projectId = pd.project.id;
+  const sc = steeringContext(services?.packs, services?.tree.queries, projectId);
+  if (!sc || !services) return { ok: true, params: out };
+  const tree = services.tree.queries;
+  const types = services.registry.forProject(projectId);
+  const templates = types.store.templates().templates;
+  const made = new Set<string>();
+  const sim = new SiblingSim(
+    (parentId) => (made.has(parentId) ? [] : tree.children(projectId, parentId).data),
+    (parentId) => types.orderFor(parentId),
+  );
+  const refused: { key: string; what: string; verdict: SteerVerdict }[] = [];
+  const nameOf = (body: Record<string, unknown>): string | null => {
+    if (typeof body.name === 'string' && body.name.trim() !== '') return body.name;
+    const t =
+      typeof body.templateId === 'string' ? templates.find((x) => x.id === body.templateId) : undefined;
+    return t?.name
+      ? t.name
+          .replace(/\s*\bTemplate\b\s*/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+      : null;
+  };
+  calls.forEach((c, i) => {
+    if (!CREATE_OPS.has(c.operationId)) return;
+    const body = { ...((c.params.body ?? {}) as Record<string, unknown>) };
+    const resources =
+      c.operationId === 'createManyResources' && Array.isArray(body.resources)
+        ? (body.resources as Record<string, unknown>[])
+        : [body];
+    resources.forEach((r, j) => {
+      const name = nameOf(r);
+      if (!name) return;
+      const parentId = typeof r.parentId === 'string' ? r.parentId : null;
+      const parent = parentId && !made.has(parentId) ? (tree.node(projectId, parentId).data ?? null) : null;
+      const what = `call ${i + 1}${resources.length > 1 ? `, resource ${j + 1}` : ''} (${classifyName(name).displayName})`;
+      if (!c.plainCreate) {
+        const v = steerCreate(sc, {
+          key: `${i}${resources.length > 1 ? `.${j}` : ''}`,
+          rawName: name,
+          templateId: typeof r.templateId === 'string' ? r.templateId : null,
+          parent,
+          ...(parentId && !parent ? { parentLabel: parentId } : {}),
+          low: true,
+        });
+        if (v) refused.push({ key: `${i}${resources.length > 1 ? `.${j}` : ''}`, what, verdict: v });
+      }
+      if (typeof r.id === 'string') made.add(r.id);
+    });
+    if (c.operationId === 'createManyResources' || !body.parentId || body.after || body.before) return;
+    // The place: after or before the correct neighbour, among the siblings as the batch leaves them.
+    const name = nameOf(body);
+    if (!name || typeof body.parentId !== 'string') return;
+    const cls = classifyName(name);
+    const id = typeof body.id === 'string' ? body.id : mintClientId();
+    const page = {
+      id,
+      displayName: cls.displayName,
+      kind: cls.kind,
+      rawName: name,
+      ...(cls.kind === 'index' ? { indexRole: cls.role ?? ('subject' as const) } : {}),
+    };
+    const slot = sim.slot(body.parentId, page);
+    sim.insert(body.parentId, { ...page, isNew: true }, slot);
+    made.add(id);
+    out[i] = { ...c.params, body: { ...body, id, ...slot } };
+  });
+  if (refused.length === 0) return { ok: true, params: out };
+  if (refused.length === 1 && calls.length === 1)
+    return { ok: false, refusal: steerRefusal(refused[0]!.verdict, refused[0]!.what) };
+  return { ok: false, refusal: steerRefusals(refused, calls.length === 1 ? 'lk_api_write' : 'lk_api_batch') };
 }
 
 /** CR-2026-11-R3 (R3-58): a page read live (`getResource`) by the steering, handed on so no guard reads it again. */
@@ -199,6 +309,18 @@ export async function executeOne(
   }
   const legacy = legacyFolderRefusal(op.operationId, input.params);
   if (legacy) return errorResult(legacy, deps);
+  // v3 F13 (ADR 0083, C2b): a create on a pack project is steered to the pack's tools, or placed in its parent's order.
+  if (op.kind !== 'read') {
+    const lc = lowLevelCreates(deps, [
+      {
+        operationId: op.operationId,
+        params: input.params,
+        ...(input.plainCreate ? { plainCreate: input.plainCreate } : {}),
+      },
+    ]);
+    if (!lc.ok) return errorResult(lc.refusal, deps);
+    input = { ...input, params: lc.params[0]! };
+  }
   let steeringRead: SteeringRead | undefined;
   if (!input.plainRename) {
     const v = await subjectRenameIn(deps, op.operationId, input.params, { ctx, tool });
@@ -229,7 +351,12 @@ export async function executeOne(
             title: `${op.operationId} (plain rename: ${input.plainRename.reason})`.slice(0, 300),
             journalOperation: { tool, plainRename: input.plainRename.reason },
           }
-        : {}),
+        : input.plainCreate && CREATE_OPS.has(op.operationId)
+          ? {
+              title: `${op.operationId} (plain create: ${input.plainCreate.reason})`.slice(0, 300),
+              journalOperation: { tool, plainCreate: input.plainCreate.reason },
+            }
+          : {}),
       ...(input.allowUnsupportedLoss === true ? { allowUnsupportedLoss: true } : {}),
       ...(input.confirm ? { confirm: input.confirm } : {}),
       ...(input.lastMajorRevision ? { lastMajorRevision: input.lastMajorRevision } : {}),
@@ -424,7 +551,7 @@ export function lkApiTools(deps: ToolDeps): McpToolProvider[] {
     title: 'Run a LegendKeeper write',
     access: 'write',
     description:
-      'Runs ONE operation that changes data, by `operationId`. The low-level fallback, for what no high-level tool does: pages, facts, creates, moves, deletes, documents, timelines and maps all have their own tools, which keep the repository’s ordering, canon and lifecycle rules (this tool applies only the engine’s guards). Read first and pass the version as params.ifMatch; a stale one is refused. A read operation is refused (use lk_api_read). A replace or block delete that would lose "unsupported" blocks is refused (allowUnsupportedLoss overrides: ask the person first), and so is deleteResource with cascade unless confirm is "cascade". At scope propose it becomes a proposal; at scope write it is direct, protected canon included (on the owner’s Review page, with Revert; only when the owner asked for it in this conversation). If the result is queued, waiting_budget or proposal_captured the write is NOT lost: never retry it, follow it with bridge_job_status or bridge_proposal_status. Cost: 1 write (an updateResource rename on a pack project may first read the page, 1 read, to see whether it renames a subject).',
+      'Runs ONE operation that changes data, by `operationId`. The low-level fallback, for what no high-level tool does: pages, facts, creates, moves, deletes, documents, timelines and maps all have their own tools, which keep the repository’s ordering, canon and lifecycle rules (this tool applies only the engine’s guards). Read first and pass the version as params.ifMatch; a stale one is refused. A read operation is refused (use lk_api_read). On a pack project createResource and createResourceFromTemplate of an owner, a character, a territory or an index are refused with the ready-made pack call (plainCreate { reason }: the owner’s exception), and an allowed create is placed in its parent’s order. A replace or block delete that would lose "unsupported" blocks is refused (allowUnsupportedLoss overrides: ask the person first), and so is deleteResource with cascade unless confirm is "cascade". At scope propose it becomes a proposal; at scope write it is direct, protected canon included (on the owner’s Review page, with Revert; only when the owner asked for it in this conversation). If the result is queued, waiting_budget or proposal_captured the write is NOT lost: never retry it, follow it with bridge_job_status or bridge_proposal_status. Cost: 1 write (an updateResource rename on a pack project may first read the page, 1 read, to see whether it renames a subject).',
     inputSchema: z.object({
       operationId: z.string().describe('For example "updateResource".'),
       params: paramsSchema.optional(),
@@ -441,11 +568,22 @@ export function lkApiTools(deps: ToolDeps): McpToolProvider[] {
       detail: detailSchema,
       lastMajorRevision: lastMajorRevisionArg,
       plainRename: plainRenameArg,
+      plainCreate: plainCreateArg,
       project: projectArg,
     }),
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     handler: (
-      { operationId, params, allowUnsupportedLoss, confirm, detail, lastMajorRevision, plainRename, project },
+      {
+        operationId,
+        params,
+        allowUnsupportedLoss,
+        confirm,
+        detail,
+        lastMajorRevision,
+        plainRename,
+        plainCreate,
+        project,
+      },
       ctx,
     ) =>
       withProject(deps, project, 'write', (pd) =>
@@ -461,6 +599,7 @@ export function lkApiTools(deps: ToolDeps): McpToolProvider[] {
             confirm,
             lastMajorRevision,
             plainRename,
+            plainCreate,
           },
           ctx,
         ),
@@ -482,6 +621,7 @@ export function lkApiTools(deps: ToolDeps): McpToolProvider[] {
             allowUnsupportedLoss: z.boolean().optional(),
             confirm: z.literal('cascade').optional(),
             plainRename: plainRenameArg,
+            plainCreate: plainCreateArg,
           }),
         )
         .min(1)
@@ -531,21 +671,42 @@ export function lkApiTools(deps: ToolDeps): McpToolProvider[] {
               pd,
             );
         }
+        // v3 F13 (ADR 0083, C2b): the batch's creates on a pack project, steered or placed in their parents' order.
+        const lc = lowLevelCreates(
+          pd,
+          calls.map((c) => ({
+            operationId: c.operationId,
+            params: (c.params ?? {}) as OpParams,
+            ...(c.plainCreate ? { plainCreate: c.plainCreate } : {}),
+          })),
+        );
+        if (!lc.ok)
+          return errorResult({ ...lc.refusal, message: `${lc.refusal.message} (nothing was queued)` }, pd);
+        const plainCreates = calls
+          .filter((c) => c.plainCreate && CREATE_OPS.has(c.operationId))
+          .map((c) => c.plainCreate!.reason);
         const batchTitle =
-          plain.length > 0 ? `${title ?? 'batch'} (plain rename: ${plain.join('; ')})`.slice(0, 300) : title;
+          plain.length > 0 || plainCreates.length > 0
+            ? `${title ?? 'batch'}${plain.length > 0 ? ` (plain rename: ${plain.join('; ')})` : ''}${plainCreates.length > 0 ? ` (plain create: ${plainCreates.join('; ')})` : ''}`.slice(
+                0,
+                300,
+              )
+            : title;
         try {
           const r = await deps.engine.submit({
             kind: 'batch_ops',
             project: pd.project.id,
-            steps: calls.map((c) => ({
+            steps: calls.map((c, i) => ({
               op: c.operationId,
-              params: (c.params ?? {}) as OpParams,
+              params: lc.params[i]!,
               ...(c.allowUnsupportedLoss === true ? { allowUnsupportedLoss: true } : {}),
               ...(c.confirm ? { confirm: c.confirm } : {}),
               // CR-2026-11-R3 (R3-49): a plain rename's reason in its write's journal entry too.
               ...(c.plainRename && c.operationId === 'updateResource'
                 ? { journalOperation: { tool: 'lk_api_batch', plainRename: c.plainRename.reason } }
-                : {}),
+                : c.plainCreate && CREATE_OPS.has(c.operationId)
+                  ? { journalOperation: { tool: 'lk_api_batch', plainCreate: c.plainCreate.reason } }
+                  : {}),
             })),
             onError: onError === 'continue' ? 'continue' : 'stop',
             origin: mcpOrigin(ctx, 'lk_api_batch'),

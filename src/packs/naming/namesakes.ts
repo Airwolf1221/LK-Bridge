@@ -20,6 +20,7 @@
  * reports what the bridge's records say, and the agent asks the owner.
  */
 import { labelContext, labelsOf, type AreaKey, type LabelPath } from '../../appraisal/scope.js';
+import { drain, runSliced, type Slicer, type Steps } from '../../observability/slices.js';
 import type { LifecycleConfig } from '../../lifecycle/settings.js';
 import type { RepoCtx } from '../../mcp/tools/repo.js';
 import { cleanPrefixes } from '../../registry/names.js';
@@ -445,13 +446,28 @@ export function treeLabeller(ctx: RepoCtx, lifecycle: LifecycleConfig) {
 }
 
 /** Every current character (free: the tree and its stored sidebars). */
-export function currentCharacters(o: {
+export interface CurrentCharactersInput {
   readonly ctx: RepoCtx;
   readonly rules: PackRules;
   readonly lifecycle: LifecycleConfig;
   /** Areas brought in (`legacy`, `design`); default none. */
   readonly include?: ReadonlySet<string>;
-}): CharacterScan {
+}
+
+export function currentCharacters(o: CurrentCharactersInput): CharacterScan {
+  return drain(currentCharacterSteps(o));
+}
+
+/**
+ * v3 F13 C5 (ADR 0083): the scan given the event loop a turn every slice (as R4 B12's audit passes): Arkona's 778
+ * characters held the loop for about 0.3 s in one stretch on the development machine.
+ */
+export function currentCharactersSliced(o: CurrentCharactersInput, slicer?: Slicer): Promise<CharacterScan> {
+  return runSliced(currentCharacterSteps(o), slicer);
+}
+
+/** {@link currentCharacters} as steps, one a page (v3 F13 C5). */
+export function* currentCharacterSteps(o: CurrentCharactersInput): Steps<CharacterScan> {
   const { ctx, rules } = o;
   const type = characterTypeOf(rules);
   if (!type) return { characters: [], leftOut: { archived: 0, areas: {} }, unread: 0 };
@@ -478,6 +494,7 @@ export function currentCharacters(o: {
   const areas: Partial<Record<AreaKey, number>> = {};
   for (const kind of ['bsrc', 'bwrk', 'barc'] as const)
     for (const n of ctx.tree.byKind(ctx.projectId, kind).data) {
+      yield;
       if (!n.referenceType || !roleOf.has(textKey(n.referenceType))) continue;
       if (kind === 'barc') {
         archived++;
@@ -501,6 +518,7 @@ export function currentCharacters(o: {
   let unread = 0;
   const characters: CharacterRecord[] = [];
   for (const n of nodes) {
+    yield;
     const sb = sidebars.get(n.id) ?? null;
     if (!sb) unread++;
     const row = (k: string) => rowOf(sb, property, k);

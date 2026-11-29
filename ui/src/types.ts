@@ -2781,6 +2781,8 @@ export interface ReviewItem {
   summary: string;
   /** CR-2026-11-R2 (R2-06): the title the agent gave a low-level job (a secondary label, never the summary). */
   agentTitle?: string;
+  /** v3 F13 (ADR 0083, C3): the items of the plan the agent left out (only or exclude). */
+  leftOut?: { count: number; items: { id: string; label: string; because?: string }[] };
   pages: { id: string; name: string | null }[];
   /** Amendment 1 to ADR 0072: the words the job changed, sentence by sentence. */
   textChanges?: TextChange[];

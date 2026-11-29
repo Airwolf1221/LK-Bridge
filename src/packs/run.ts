@@ -21,6 +21,8 @@ import { itemizePackage } from './engine/items.js';
 import { artJobCost, itemizeArtGroups } from './art-items.js';
 import { lmrSummary } from './engine/lmr.js';
 import { planOwner, type OwnerInput } from './engine/owner.js';
+import { planOwnerBatch, type OwnerBatchEntry, type OwnerBatchReport } from './engine/owner-batch.js';
+import { planTerritory, type TerritoryInput } from './engine/territory.js';
 import { planPackage, type PackageInput, type PackPlan, type PlanEnv } from './engine/plan.js';
 import { textKey } from './engine/text.js';
 import { coreNeed, coreTextWords, isOwnerRole, ownersInIndex } from './engine/core.js';
@@ -31,6 +33,7 @@ import { creationCheck } from './reftypes/service.js';
 import { categoryFromTags, vocabularyOf } from './retag/engine.js';
 import { templatedNameFor } from './names/template.js';
 import { classifyName } from '../tree/classify.js';
+import { selectionOf, type ItemSelection } from '../jobs/selection.js';
 
 type Obj = Record<string, unknown>;
 
@@ -49,6 +52,8 @@ export interface RunPackageOptions {
   readonly lastMajorRevision?: LmrMode | undefined;
   /** v3 F7c (ADR 0075, Z4): images left out before planning (an archive entry that cannot be used), with why. */
   readonly notUsed?: readonly { readonly label: string; readonly code: string; readonly reason: string }[];
+  /** v3 F13 (ADR 0083, C3): the agent's choice of the package's items. */
+  readonly selection?: ItemSelection | undefined;
 }
 
 /** What every pack tool needs before it plans: the pack, its attachment, the tree, the settings, the governance. */
@@ -209,6 +214,7 @@ export async function runOwner(
     readonly operationId?: string | undefined;
     readonly args: Obj;
     readonly lastMajorRevision?: LmrMode | undefined;
+    readonly selection?: ItemSelection | undefined;
   },
 ): Promise<McpToolResult> {
   const b = await packBasis(pd, mctx, o.packId, o.tool);
@@ -228,6 +234,88 @@ export async function runOwner(
   const plan = await planOwner(base, o.input);
   await withCharacterCore(pd, mctx, o.tool, b.value, plan, o.lastMajorRevision);
   return finishPackage(pd, mctx, o, { ...base, type: plan.type, hook: GENERIC_HOOK }, plan);
+}
+
+/**
+ * v3 F13 (ADR 0083, C1): `arkona_create_owner`'s batch form: every entry's type looked up, the batch planned as ONE
+ * plan (src/packs/engine/owner-batch.ts), then finished as every package: ONE job at `write`, ONE proposal at
+ * `propose` (an item per page, so per owner), the refusals of every entry together with nothing written.
+ */
+export async function runOwnerBatch(
+  pd: ProjectDeps,
+  mctx: McpToolContext,
+  o: {
+    readonly packId: string;
+    readonly tool: string;
+    readonly entries: readonly OwnerBatchEntry[];
+    readonly dryRun: boolean;
+    readonly operationId?: string | undefined;
+    readonly args: Obj;
+    readonly lastMajorRevision?: LmrMode | undefined;
+    readonly selection?: ItemSelection | undefined;
+  },
+): Promise<McpToolResult> {
+  const b = await packBasis(pd, mctx, o.packId, o.tool);
+  if (!b.ok) return b.result;
+  const owners = b.value.pack.rules.owners;
+  const types = owners?.types.map((t) => t.name) ?? [];
+  const unknown = o.entries
+    .map((e, i) => ({ e, i }))
+    .filter(({ e }) => !owners || !owners.types.some((t) => textKey(t.name) === textKey(e.type)));
+  if (unknown.length > 0)
+    return errorResult(
+      {
+        code: 'PACK_TYPE_NOT_FOUND',
+        message: `${o.tool} makes ${types.join(', ') || 'no type now'}; not ${unknown.map(({ e, i }) => `“${e.type}” (owners[${i}])`).join(', ')}. Nothing was planned.`,
+        types,
+        refusals: unknown.map(({ e, i }) => ({
+          code: 'PACK_TYPE_NOT_FOUND',
+          entry: i,
+          key: e.key ?? `owner${i + 1}`,
+          message: `owners[${i}]: ${o.tool} makes no “${e.type}”.`,
+        })),
+      },
+      pd,
+    );
+  const base = envOf(pd, mctx, o.tool, b.value, o.lastMajorRevision);
+  const { plan } = await planOwnerBatch(base, o.entries);
+  await withCharacterCore(pd, mctx, o.tool, b.value, plan, o.lastMajorRevision);
+  return finishPackage(pd, mctx, o, { ...base, type: plan.type, hook: GENERIC_HOOK }, plan);
+}
+
+/**
+ * v3 F13 (ADR 0083, C4): `arkona_create_territory`'s run: the territory planned as ONE package plan
+ * (src/packs/engine/territory.ts), then finished as every package: ONE job at `write` (resumable, read back, Revert
+ * covers it), ONE proposal at `propose`.
+ */
+export async function runTerritory(
+  pd: ProjectDeps,
+  mctx: McpToolContext,
+  o: {
+    readonly packId: string;
+    readonly tool: string;
+    readonly input: TerritoryInput;
+    readonly dryRun: boolean;
+    readonly operationId?: string | undefined;
+    readonly args: Obj;
+  },
+): Promise<McpToolResult> {
+  const b = await packBasis(pd, mctx, o.packId, o.tool);
+  if (!b.ok) return b.result;
+  if (!b.value.pack.rules.owners)
+    return errorResult(
+      { code: 'PACK_TYPE_NOT_FOUND', message: `The ${b.value.pack.name} pack has no owner types.` },
+      pd,
+    );
+  const base = envOf(pd, mctx, o.tool, b.value);
+  const { plan } = await planTerritory(base, o.input);
+  return finishPackage(pd, mctx, o, { ...base, type: plan.type, hook: GENERIC_HOOK }, plan);
+}
+
+/** v3 F13 (C1): the batch's owners as the result lists them (each with its home, placement level and name). */
+function batchOwners(plan: PackPlan): readonly OwnerBatchReport[] | null {
+  const b = plan.extra?.batch;
+  return Array.isArray(b) ? (b as OwnerBatchReport[]) : null;
 }
 
 /**
@@ -314,6 +402,8 @@ export async function finishPackage(
     readonly operationId?: string | undefined;
     readonly args: Obj;
     readonly lastMajorRevision?: LmrMode | undefined;
+    /** v3 F13 (ADR 0083, C3): the agent's choice of the package's items. */
+    readonly selection?: ItemSelection | undefined;
   },
   env: PlanEnv,
   plan: PackPlan,
@@ -412,9 +502,16 @@ export async function finishPackage(
     );
   }
   if (o.dryRun) {
+    // v3 F13 (ADR 0083, C3): the package's items by their stable ids and the plan's version, to choose from.
+    const itemized = job
+      ? plan.art?.groupOf
+        ? itemizeArtGroups(plan, job)
+        : itemizePackage(plan, job)
+      : null;
     const body = {
       status: 'dry_run',
       ...preview,
+      ...(itemized?.items ? { selection: selectionOf(itemized.items, itemized.steps).view } : {}),
       // v3 F12 follow-up (ADR 0081 amendment 1, decision 4): what it will be at the caller's scope.
       message:
         mctx.scope === 'propose'
@@ -451,11 +548,28 @@ export async function finishPackage(
         ...(plan.replacements.length ? { replacements: plan.replacements } : {}),
         ...(plan.held.length ? { heldTags: plan.held } : {}),
         ...(plan.notes.length ? { notes: plan.notes } : {}),
+        // v3 F13 (C1): the batch form's owners, each with its home, the placement level used and its name.
+        ...(batchOwners(plan) ? { owners: batchOwners(plan) } : {}),
+        // v3 F13 (C4): every page a territory made, with its role, and what was re-placed and recorded.
+        ...(plan.extra?.territory ? { territory: plan.extra.territory } : {}),
         lastMajorRevision: lmrView(j),
       };
       // v3 F3d (ADR 0058): the package as items the owner can approve one by one (everything ticked: as before).
       // v3 F7d (ADR 0077, A3): a groups call's items: "Art page", "Design pieces", one per outfit.
-      const itemized = plan.art?.groupOf ? itemizeArtGroups(plan, j) : itemizePackage(plan, j);
+      const itemized0 = plan.art?.groupOf ? itemizeArtGroups(plan, j) : itemizePackage(plan, j);
+      // v3 F13 (C1): in the batch form an owner page's item names its entry.
+      const keyOf = new Map((batchOwners(plan) ?? []).map((x) => [`page:${x.id ?? ''}`, x.key]));
+      const itemized =
+        keyOf.size > 0 && itemized0.items
+          ? {
+              ...itemized0,
+              items: itemized0.items.map((it) =>
+                keyOf.has(it.id)
+                  ? { ...it, kind: 'new_owner', label: `${keyOf.get(it.id)!}: ${it.label}` }
+                  : it,
+              ),
+            }
+          : itemized0;
       const out = await runWriteJob(pd, mctx, o.tool, {
         steps: itemized.steps,
         labels: j.labels,
@@ -493,6 +607,7 @@ export async function finishPackage(
         },
         head,
         preview: () => ({ pages: plan.pages.length, summary: j.summary }),
+        ...(o.selection ? { selection: o.selection } : {}),
       });
       // v3 F3f (ADR 0060): the pack's own record of the pages it makes, the retag's first evidence of their category.
       if (pd.services?.retag && (out.proposalId || out.jobId))
@@ -672,34 +787,36 @@ export function previewOf(
       ...(p.notes?.length ? { notes: p.notes } : {}),
     })),
     existing: plan.existing.map((c) =>
-      c.kind === 'move'
-        ? { page: c.page.rawName, change: `moved under ${c.toName} (id kept)` }
-        : c.kind === 'rename'
-          ? {
-              page: c.from,
-              change: `renamed to ${c.to}; Reference Type Character Core; the Core template recorded`,
-            }
-          : c.kind === 'facts'
-            ? { page: c.page.rawName, change: c.why.join('; ') }
-            : c.kind === 'images'
-              ? {
-                  page: c.page.rawName,
-                  change: `${c.section}: +${c.images.length} image(s), each with its label and interpretation`,
-                  images: c.images.map((i) => i.name),
-                }
-              : c.kind === 'core_text'
+      c.kind === 'place'
+        ? { page: c.page.rawName, change: `re-placed in ${c.parentName}’s order` }
+        : c.kind === 'move'
+          ? { page: c.page.rawName, change: `moved under ${c.toName} (id kept)` }
+          : c.kind === 'rename'
+            ? {
+                page: c.from,
+                change: `renamed to ${c.to}; Reference Type Character Core; the Core template recorded`,
+              }
+            : c.kind === 'facts'
+              ? { page: c.page.rawName, change: c.why.join('; ') }
+              : c.kind === 'images'
                 ? {
                     page: c.page.rawName,
-                    change: coreTextWords(c),
-                    ...(c.replacements.length
-                      ? { replacements: c.replacements.map((r) => ({ before: r.before, after: r.after })) }
-                      : {}),
+                    change: `${c.section}: +${c.images.length} image(s), each with its label and interpretation`,
+                    images: c.images.map((i) => i.name),
                   }
-                : {
-                    page: c.page.rawName,
-                    change: c.what ? `${c.section}: ${c.what}` : `${c.section}: +${c.lines.length} line(s)`,
-                    lines: c.lines,
-                  },
+                : c.kind === 'core_text'
+                  ? {
+                      page: c.page.rawName,
+                      change: coreTextWords(c),
+                      ...(c.replacements.length
+                        ? { replacements: c.replacements.map((r) => ({ before: r.before, after: r.after })) }
+                        : {}),
+                    }
+                  : {
+                      page: c.page.rawName,
+                      change: c.what ? `${c.section}: ${c.what}` : `${c.section}: +${c.lines.length} line(s)`,
+                      lines: c.lines,
+                    },
     ),
     assets: plan.images.map((i) => ({
       staged_id: i.stagedId,

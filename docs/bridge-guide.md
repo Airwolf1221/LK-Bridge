@@ -31,6 +31,13 @@ tasks come first and the reference after. The last section, **Operations**, list
 
 **Rename a subject → `arkona_rename` (never `update_resource`).**
 
+**On Arkona, make pages with the pack's tools:** owners → `arkona_create_owner` (one or many: `owners`), characters →
+`arkona_create_character`, territories, nations and Divine Realms → `arkona_create_territory`, indexes → `create_index`,
+narrative pages → `create_resource` under Narratives. Never `create_many_resources` or `lk_api_*` creates for these.
+
+**A plan of many items (a rename, a split, a batch): dry run, then `only` or `exclude` with its `planVersion`;** bring a
+choice that matters (which restatements, whether a chronology row follows) to the owner first.
+
 **Many characters' identity facts → `arkona_identity_reconcile`, dry run first; one field of many pages →
 `query_facts`; label an objective's writes `workstream`, then `bridge_workstream_report`.**
 
@@ -47,7 +54,8 @@ tasks come first and the reference after. The last section, **Operations**, list
 | Rename, tag, alias, hide, lock                  | `update_resource` (a subject: `arkona_rename`)           | `lk_api_write`                        |
 | Make a character                                | `create_character`, then `create_resource` (Working)     | `create_many_resources`               |
 | Make an Arkona character, or add pages to one   | `arkona_create_character` (one package)                  | `create_character`, `create_resource` |
-| Make another Arkona owner page (polity, race…)  | `arkona_create_owner` (one package; its home checked)    | `create_resource`, `set_facts` calls  |
+| Make another Arkona owner page (polity, race…)  | `arkona_create_owner` (one, or many with `owners`)       | `create_many_resources`, `set_facts`  |
+| Make an Arkona continent, nation or realm       | `arkona_create_territory` (one job; `repair: true`)      | `lk_api_write` creates, by hand       |
 | Relate two Arkona characters, or add art to one | `arkona_create_relationship`, `arkona_add_character_art` | creates; a placed `upload_image`      |
 | See a character's art (before describing it)    | `arkona_get_art` (the inline images first)               | web or image search; code on the url  |
 | Brief on any Arkona subject (or a character)    | `arkona_brief` (free; a character: delegated)            | many `read_document` calls            |
@@ -269,6 +277,13 @@ rows with that key: tell the owner), `LINK_COLLECTION_NOT_FOUND` (the page's col
 
 ## Create a page or a character (Working first)
 
+**On a pack project (Arkona) the pack's tools make the pages:** owners come from `arkona_create_owner` (one or many),
+characters from `arkona_create_character`, territories, nations and Divine Realms from `arkona_create_territory`, indexes
+from `create_index`, and narrative pages from `create_resource` under Narratives. `create_resource`,
+`create_many_resources`, `create_character` and the low-level creates refuse the others (`USE_ARKONA_CREATE_OWNER`,
+`USE_ARKONA_CREATE_CHARACTER`, `USE_ARKONA_CREATE_TERRITORY`, `USE_CREATE_INDEX`) with a ready-made call to switch to; only
+the owner's own exception passes (`plainCreate: { reason }`, shown on the Review page).
+
 All the creation tools work inside the AI REPOSITORY only, put a new or moved page in its alphabetical place (indexes
 first) in the same write, never move or reclassify anything else, verify what they did, and take `dryRun: true` to show the
 plan (pages, names, parents, places, facts) without writing. Under scope `propose` each call is one proposal; the ids of its
@@ -330,43 +345,44 @@ whose answer was lost: it may have been made, so read the pages before anything 
 A **setting pack** is one world's own rules, held by the bridge as data: its page sets, names, templates, homes and tags,
 taken from the world's governance pages and approved by the owner. A pack's tools carry its prefix and are in your list
 only when the bridge serves a project the pack is attached to; on any other project they refuse (`PACK_NOT_ATTACHED`,
-naming the projects they work on). The Arkona pack has thirty-three tools. Ask for the part you need:
+naming the projects they work on). The Arkona pack has thirty-four tools. Ask for the part you need:
 
-| You want                                           | Use                           | Part to ask for                           |
-| -------------------------------------------------- | ----------------------------- | ----------------------------------------- |
-| Know a subject first (free, no read)               | `arkona_brief`                | `Arkona briefs and names`                 |
-| Check a name: namesakes, naming culture (free)     | `arkona_name_check`           | `Arkona briefs and names`                 |
-| A character at a date (free)                       | `arkona_as_of`                | `Arkona consistency checks`               |
-| Dates and identity facts that disagree (free)      | `arkona_consistency`          | `Arkona consistency checks`               |
-| Which characters have readable dates (free)        | `arkona_as_of_coverage`       | `Arkona consistency checks`               |
-| Suggest the right value to the owner               | `arkona_consistency_suggest`  | `Arkona consistency checks`               |
-| Make a story under Narratives (its maps and acts)  | `arkona_story_create`         | `Arkona fiction`                          |
-| Plan a chapter (its Question Gate)                 | `arkona_chapter_plan`         | `Arkona fiction`                          |
-| The canon a chapter needs, as of its date (free)   | `arkona_chapter_context`      | `Arkona fiction`                          |
-| Save a chapter's prose                             | `arkona_chapter_save`         | `Arkona fiction`                          |
-| Check a saved chapter against canon at its date    | `arkona_chapter_check`        | `Arkona fiction`                          |
-| Insert a chapter, renumbering the rest             | `arkona_chapter_insert`       | `Arkona fiction`                          |
-| Move a chapter to another position or act          | `arkona_chapter_move`         | `Arkona fiction`                          |
-| Offer what a chapter invents to the owner as canon | `arkona_promote_from_chapter` | `Arkona fiction`                          |
-| Make an Arkona character, or add pages to one      | `arkona_create_character`     | `Arkona characters`                       |
-| Make any other Arkona owner page                   | `arkona_create_owner`         | `Arkona owners`                           |
-| Relate two existing Arkona characters              | `arkona_create_relationship`  | `Arkona relationships, art and the brief` |
-| Add art to an existing Arkona character            | `arkona_add_character_art`    | `Arkona relationships, art and the brief` |
-| See a character's art, with what it establishes    | `arkona_get_art`              | `Seeing character art`                    |
-| Recall who an Arkona character is (free, no read)  | `arkona_character_brief`      | `Arkona relationships, art and the brief` |
-| Appraise pages against Source Formatting (free)    | `arkona_appraise_owner`       | `Arkona appraisal`                        |
-| See what depends on a page, a rename, a proposal   | `arkona_change_impact`        | `Arkona appraisal`                        |
-| See what is in progress (Working pages and more)   | `arkona_working_digest`       | `Arkona appraisal`                        |
-| Check the images and the asset library             | `arkona_visual_hygiene`       | `Arkona appraisal`                        |
-| Make the fix an appraisal finding offers           | `arkona_appraisal_fix`        | `Arkona appraisal`                        |
-| Rename a character or owner everywhere it is named | `arkona_rename`               | `Arkona renames`                          |
-| See whether an owner page should be split (free)   | `arkona_split_appraisal`      | `Arkona splits`                           |
-| Split an owner page into owners                    | `arkona_split_owner`          | `Arkona splits`                           |
-| Audit pages' native tags (free)                    | `arkona_retag_audit`          | `Arkona retagging`                        |
-| Apply deterministic tag corrections                | `arkona_retag_apply`          | `Arkona retagging`                        |
-| Set many characters' identity facts in one job     | `arkona_identity_reconcile`   | `Arkona identity facts in bulk`           |
-| Reference Types in use, with suggestions (free)    | `arkona_reference_types`      | `Arkona Reference Types`                  |
-| Tell a [NAV] from an [INDEX] (free)                | `arkona_index_classify`       | `Navigation and subject indexes`          |
+| You want                                           | Use                           | Part to ask for                             |
+| -------------------------------------------------- | ----------------------------- | ------------------------------------------- |
+| Know a subject first (free, no read)               | `arkona_brief`                | `Arkona briefs and names`                   |
+| Check a name: namesakes, naming culture (free)     | `arkona_name_check`           | `Arkona briefs and names`                   |
+| A character at a date (free)                       | `arkona_as_of`                | `Arkona consistency checks`                 |
+| Dates and identity facts that disagree (free)      | `arkona_consistency`          | `Arkona consistency checks`                 |
+| Which characters have readable dates (free)        | `arkona_as_of_coverage`       | `Arkona consistency checks`                 |
+| Suggest the right value to the owner               | `arkona_consistency_suggest`  | `Arkona consistency checks`                 |
+| Make a story under Narratives (its maps and acts)  | `arkona_story_create`         | `Arkona fiction`                            |
+| Plan a chapter (its Question Gate)                 | `arkona_chapter_plan`         | `Arkona fiction`                            |
+| The canon a chapter needs, as of its date (free)   | `arkona_chapter_context`      | `Arkona fiction`                            |
+| Save a chapter's prose                             | `arkona_chapter_save`         | `Arkona fiction`                            |
+| Check a saved chapter against canon at its date    | `arkona_chapter_check`        | `Arkona fiction`                            |
+| Insert a chapter, renumbering the rest             | `arkona_chapter_insert`       | `Arkona fiction`                            |
+| Move a chapter to another position or act          | `arkona_chapter_move`         | `Arkona fiction`                            |
+| Offer what a chapter invents to the owner as canon | `arkona_promote_from_chapter` | `Arkona fiction`                            |
+| Make an Arkona character, or add pages to one      | `arkona_create_character`     | `Arkona characters`                         |
+| Make any other Arkona owner page                   | `arkona_create_owner`         | `Arkona owners`                             |
+| Make a continent, Realmship, nation or realm       | `arkona_create_territory`     | `Territories, nations and their subindexes` |
+| Relate two existing Arkona characters              | `arkona_create_relationship`  | `Arkona relationships, art and the brief`   |
+| Add art to an existing Arkona character            | `arkona_add_character_art`    | `Arkona relationships, art and the brief`   |
+| See a character's art, with what it establishes    | `arkona_get_art`              | `Seeing character art`                      |
+| Recall who an Arkona character is (free, no read)  | `arkona_character_brief`      | `Arkona relationships, art and the brief`   |
+| Appraise pages against Source Formatting (free)    | `arkona_appraise_owner`       | `Arkona appraisal`                          |
+| See what depends on a page, a rename, a proposal   | `arkona_change_impact`        | `Arkona appraisal`                          |
+| See what is in progress (Working pages and more)   | `arkona_working_digest`       | `Arkona appraisal`                          |
+| Check the images and the asset library             | `arkona_visual_hygiene`       | `Arkona appraisal`                          |
+| Make the fix an appraisal finding offers           | `arkona_appraisal_fix`        | `Arkona appraisal`                          |
+| Rename a character or owner everywhere it is named | `arkona_rename`               | `Arkona renames`                            |
+| See whether an owner page should be split (free)   | `arkona_split_appraisal`      | `Arkona splits`                             |
+| Split an owner page into owners                    | `arkona_split_owner`          | `Arkona splits`                             |
+| Audit pages' native tags (free)                    | `arkona_retag_audit`          | `Arkona retagging`                          |
+| Apply deterministic tag corrections                | `arkona_retag_apply`          | `Arkona retagging`                          |
+| Set many characters' identity facts in one job     | `arkona_identity_reconcile`   | `Arkona identity facts in bulk`             |
+| Reference Types in use, with suggestions (free)    | `arkona_reference_types`      | `Arkona Reference Types`                    |
+| Tell a [NAV] from an [INDEX] (free)                | `arkona_index_classify`       | `Navigation and subject indexes`            |
 
 **What every pack tool that makes pages does the same way** (the appraisal tools only read: see `Arkona appraisal`).
 
@@ -719,6 +735,16 @@ template, name, home, sidebar (in template order), computed tags and links by Ar
 `create_resource` followed by `set_facts` does part of this and none of the checks. The tool never rewrites a page that
 exists: edit those with `write_page` and `set_facts`.
 
+**Several owners: one call.** `owners: [ … ]` (at most 25, `PACK_CREATE_OWNER_BATCH_MAX`) takes entries with exactly the
+fields below, plus `key` (default `owner1`, `owner2`, …). `homeKey` names another entry as the home: the subindex it
+makes, else the nation index it makes, else its own page (a race on its racial group); `dependencyKeys` and
+`relatedKeys` link to other entries' pages. Every entry is checked first: the refusals come back together, each naming
+its entry, and nothing is written. Entries are made in dependency order (a `homeKey` cycle is refused); a nation index
+(`promoteNation`) or subindex (`createSubindex`) two entries need is made once; owners filed in one index get one
+routing write. ONE job at scope `write` (resumable; Revert covers it all), ONE proposal at `propose` with an item per
+owner; the result lists each owner with its home, the placement level used and its name. Never make owners with
+`create_many_resources`.
+
 **The package.**
 
 - `type`: one of the types below. `kind` is for the race roster only (below).
@@ -1020,6 +1046,13 @@ names its subject: make it only when the owner asked for it in this conversation
   tag, as the person decided. Never invent one (`TOKEN_REQUIRED`).
 - `dryRun: true` first: the plan, item by item, with what each changes, and the cost.
 
+**Choosing items.** At scope `write` every item runs, so the choice is yours: the dry run's `selection` lists each item by
+a stable id with the plan's `planVersion`; call again with `only: [ids]` or `exclude: [ids]` (never both) and that
+`planVersion`. Excluding an item takes the items that need it (its result lists them); a plan changed since the dry run is
+refused (`PLAN_CHANGED`, with the new items and version); an unknown id is refused. Bring a choice that matters (which
+restatements to rename, whether a chronology row should follow) to the owner first. What you left out is on the Review
+card and in the `report`, with the follow-up call (`from`: the old name) that renames exactly what is left.
+
 **What it plans, each as an item** (ids are kept: nothing is recreated): the subject's page names (its index, Core or
 Reference, every `<Old> - …` child, every relationship naming it, either way round), its identity facts, the old name as
 an alias, index routing lines, chronology rows naming it (their timeline events kept in step), the art folder and asset
@@ -1075,6 +1108,10 @@ owner-approved decision**: "do not split merely because a character has many fac
 the reason is shown to the owner. The low-level tools are no way round it: `lk_api_write` and `lk_api_batch` do not
 check for a split, so the same text taken off a pack page through them is a split by hand, written directly at scope
 `write` (the owner sees it on the Review page and reverts it). Never do it.
+
+**Choosing destinations.** The dry run's `selection` lists the destinations (and what they need) by stable ids with a
+`planVersion`; `only` or `exclude` with that `planVersion` makes just those, the rest of the source staying where it is.
+A split with `retire: true` runs whole (`SELECTION_WITH_RETIRE`). Bring the choice to the owner first.
 
 **1. Appraise: `arkona_split_appraisal { "page": "…" }`** (or `under` for a branch). Read-only and free (the snapshots;
 `live: true` re-reads each page, 2 reads a page). It measures Character Architecture's Split Triggers with the pack's own
@@ -1256,8 +1293,19 @@ Technology, Unique Magic & Technologies, Cultures, Settlements & Locations, Reli
 Household & Court, Historical Polities. A subindex is named **`<Nation> <Role>`**, the nation's short name first when it
 has one ("Cantha Settlements & Locations", "Jabal al-Noor Military & Technology"), and is `[NAV]`.
 
-- **Making one:** `create_index` with `roleFor` { nation, role } or { territory, category }: the bridge names it, places
-  it and records the role. Never invent a role or a variant of one; a role already bound is refused (`ROLE_BOUND`).
+- **A whole territory, nation or Divine Realm: `arkona_create_territory`.** `kind` `continent` or `realmship` makes its
+  `[INDEX]`, its `<Name> - Continent` (or `- Realmship`) Reference by `arkona_create_owner`'s rules, its required
+  categories as `[NAV]` (Conflicts inside Historical Events) and its Territory entry with every category bound; `nation`
+  (`territory`: whose Polities) its index and Polity Reference (a compact one is moved in), its Nation entry
+  (`shortName`) and optional `subindexes` by role; `divineRealm` (`category`) its index, Reference and entry. Scope and
+  Temporal Scope are required: ask the owner. Every page lands in its ordered place, in ONE job (Revert removes the whole
+  territory). Refused: a duplicate name, a lost Realmship, a nation outside a territory's Polities.
+- **An incomplete one:** the same call with `repair: true` makes only what is missing (its Reference, categories, entry
+  and role bindings) and re-places its pages in order; nothing that exists is made again. The pages inside a territory
+  come from `arkona_create_owner`.
+- **One subindex or category:** `create_index` with `roleFor` { nation, role } or { territory, category }: the bridge names
+  it, places it and records the role. Never invent a role or a variant of one; a role already bound is refused
+  (`ROLE_BOUND`).
 - **Placement is by role** once the owner has seeded the Territory and Nation types (Repository Mappings):
   `arkona_create_owner`'s home check finds a nation's subindex by its bound role, so a short name works; its answer says
   which level it used (the nation's role, the nation index, or the territory's category) and why.

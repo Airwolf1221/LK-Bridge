@@ -49,6 +49,7 @@ describe('tools configuration', () => {
       automationCapPerCode: 25,
       automationCapPerRun: 100,
       artCallMaxGroups: 40,
+      packCreateOwnerBatchMax: 25,
     });
     expect(loadToolsConfig({ ART_CACHE_DIR: '/srv/art', ART_CACHE_MAX_MB: '20' }).artCache).toEqual({
       dir: '/srv/art',

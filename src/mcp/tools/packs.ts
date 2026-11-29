@@ -11,7 +11,8 @@ import { characterBrief } from '../../packs/brief.js';
 import { COST_LINE, getArt, MAX_IMAGES } from '../../art/view/get-art.js';
 import { runRelationship } from '../../packs/character-tools.js';
 import { runArtGroups, runArtSingle } from '../../packs/art-groups.js';
-import { runOwner, runPackage } from '../../packs/run.js';
+import { runOwner, runOwnerBatch, runPackage, runTerritory } from '../../packs/run.js';
+import { DEFAULT_PACK_CREATE_OWNER_BATCH_MAX, PACK_CREATE_OWNER_BATCH_CEILING } from '../../config/tools.js';
 import { renameReport, runRename } from '../../packs/rename/run.js';
 import { runSplit, splitReport } from '../../packs/split/run.js';
 import type { PackageInput, PackagePage } from '../../packs/engine/plan.js';
@@ -19,7 +20,7 @@ import { resolveArchiveImages } from '../../packs/intake.js';
 import type { ProjectDeps } from './shape.js';
 import type { McpToolProvider } from '../server.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
-import { lastMajorRevisionArg } from './schemas.js';
+import { lastMajorRevisionArg, selectionArgs, selectionFrom } from './schemas.js';
 import { CREATE_ANNOTATIONS, operationIdArg } from './resources.js';
 import { errorResult, projectArg, withProject, type ToolDeps } from './shape.js';
 
@@ -265,6 +266,7 @@ export function genericPackToolNames(
 export const EXPLICIT_PACK_TOOLS: ReadonlySet<string> = new Set([
   'arkona_create_character',
   'arkona_create_owner',
+  'arkona_create_territory',
   'arkona_create_relationship',
   'arkona_add_character_art',
   'arkona_character_brief',
@@ -312,6 +314,112 @@ function resolvePages(
   return { ok: true, pages: out, notUsed };
 }
 
+/** v3 F13 (ADR 0083, C1): the single form's fields, which every entry of the batch form takes too. */
+const ownerFields = {
+  type: z
+    .string()
+    .min(1)
+    .max(100)
+    .describe(
+      'Polity, Institution, Military, Culture, Event, Place, Technology, Magic, Material, Equipment, Species, Creature, Religion, Law, Programme, Education, Ceremony, Condition or Relationship.',
+    ),
+  kind: z
+    .enum(['race', 'racialGroup', 'subrace'])
+    .optional()
+    .describe(
+      'Species on the race roster only (Races of Arkona); without it a Species goes to the Bestiary.',
+    ),
+  name: z.string().min(1).max(200).describe('The Subject, no prefix: the page is “{name} - {descriptor}”.'),
+  descriptor: z
+    .string()
+    .max(200)
+    .optional()
+    .describe('The name’s second part, e.g. "Historical Polity Reference" (default: the Reference Type).'),
+  status: z
+    .enum(['working', 'authoritative'])
+    .optional()
+    .describe('working (default): [BWRK] under [INDEX] Working, to promote into home; authoritative: canon.'),
+  continuity: z
+    .string()
+    .max(200)
+    .optional()
+    .describe('"Main" (default: CANON) or an alternate universe’s name (an AU page, tagged AU).'),
+  home: z.string().min(1).max(500).describe('REQUIRED: the index it goes in (name, id or path).'),
+  homeOverride: z
+    .object({ reason: z.string().min(1).max(1000) })
+    .strict()
+    .optional()
+    .describe('Only when the owner decided on a home the rules do not list; the reason is in the proposal.'),
+  nation: z.string().max(200).optional().describe('The nation it belongs to.'),
+  promoteNation: z
+    .boolean()
+    .optional()
+    .describe(
+      'With nation: give a compact polity its own [INDEX] in this proposal (its Reference moved in).',
+    ),
+  createSubindex: z
+    .string()
+    .max(200)
+    .optional()
+    .describe('A national subindex to make for it, e.g. "Menkhet Institutions" (its own step).'),
+  createCharacterNavigation: z
+    .boolean()
+    .optional()
+    .describe('A new race or racial group: also make its Characters navigation index.'),
+  referenceType: identityValue
+    .optional()
+    .describe(
+      'Required: from the vocabulary (arkona_reference_types), e.g. "Polity Reference"; never an invented type.',
+    ),
+  scope: identityValue.optional().describe('Required: one line of what the page covers.'),
+  temporalScope: identityValue.optional().describe('Required: the period it covers.'),
+  supersedes: z.string().max(500).optional().describe('Default "None".'),
+  specialistTag: z.string().max(100).optional().describe('At most one of the type’s specialist tags.'),
+  markdown: z
+    .string()
+    .max(200_000)
+    .optional()
+    .describe(
+      'The text: “## Purpose” first, then its sections, then Source Boundaries and Unresolved Material.',
+    ),
+  dependencies: linkList('Current Authoritative owners it depends on'),
+  related: linkList('Related Sources'),
+};
+
+/** v3 F13 (C1): one entry of `owners`: the single form's fields, its key, and the entries it names by key. */
+const ownerEntry = z
+  .object({
+    ...ownerFields,
+    home: ownerFields.home
+      .optional()
+      .describe('The index it goes in (name, id or path); or give homeKey instead.'),
+    key: z
+      .string()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe('Your key for this entry (unique in the call; default owner1, owner2, … by position).'),
+    homeKey: z
+      .string()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe(
+        'Another entry whose page is this one’s home: the subindex it makes (createSubindex), else the nation index it makes (promoteNation), else its own page (a race on its racial group).',
+      ),
+    dependencyKeys: z
+      .array(z.string().min(1).max(100))
+      .max(50)
+      .optional()
+      .describe('Entries whose owner pages are this one’s Dependencies (they must be authoritative).'),
+    relatedKeys: z
+      .array(z.string().min(1).max(100))
+      .max(50)
+      .optional()
+      .describe('Entries whose owner pages are this one’s Related Sources.'),
+  })
+  .strict();
+
 export function packTools(deps: ToolDeps): McpToolProvider[] {
   const packs = () => deps.services?.packs;
   // CR-2026-11-R4 (LD-07): the tool lists read the pack through `peek` (kept until it changes), not a parse a tool.
@@ -330,6 +438,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
         'dryRun shows the full preview (pages, facts, tags, links, folders, every dash replaced, refusals and warnings) and writes nothing: preview first. Otherwise ONE job at scope write (on the owner’s Review page, with Revert; status "authoritative" is canon: only when the owner asked for it in this conversation), ONE proposal at scope propose (a canonical one for status "authoritative"); never resubmit a proposal, follow it with bridge_proposal_status. For a character’s art beyond its first Art page (outfits included), use arkona_add_character_art. A refusal names the fix. ' +
         'Example: { "name": "Asagiri Ren", "depth": "compact", "identity": { "givenName": "Ren", "surname": "Asagiri", "race": "Foxian", "namingCulture": "Fujimatsuan", "lifeState": "Alive", "temporalScope": "5A 931" }, "pages": [{ "role": "compact", "scope": "Shrine guard", "markdown": "## Purpose\\n…" }], "dryRun": true, "project": "test" }. ' +
         `${STAGE_HINT} ` +
+        'To run only part of the plan: dry run first, then run with `only` or `exclude` (item ids from the dry run’s `selection`) and its `planVersion`; excluding an item takes what needs it, a changed plan is refused (PLAN_CHANGED), and what was left out is on the Review card. Bring a choice that matters to the owner first. ' +
         'Cost: 4 to 8 reads to plan (3 of them the pack’s governance); the job about 20 reads and 19 writes for a compact character (one write per sidebar row), about 57 and 46 for a Core with a Biography and a Relationship, about 29 and 16 for an Art page with one image.',
       inputSchema: z.object({
         name: z.string().min(1).max(200).describe('The character’s Canonical Display Name (no prefix).'),
@@ -380,6 +489,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
           .optional()
           .describe('Not supported: splitting an existing page is refused (a later tool).'),
         lastMajorRevision: packLmrArg,
+        ...selectionArgs,
         dryRun: z.boolean().optional().describe('The full preview; nothing written or proposed.'),
         preview: z.boolean().optional().describe('The same as dryRun.'),
         operation_id: operationIdArg,
@@ -419,6 +529,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
             dryRun: args.dryRun === true || args.preview === true,
             operationId: args.operation_id,
             args: args,
+            selection: selectionFrom(args),
             lastMajorRevision: args.lastMajorRevision,
             ...(resolved.notUsed.length > 0 ? { notUsed: resolved.notUsed } : {}),
           });
@@ -430,94 +541,31 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
       title: 'Create an Arkona owner page (pack)',
       access: 'write',
       description:
-        'The Arkona pack: makes ONE non-character owner page by Arkona’s rules: a polity, institution, military, culture, event, place, technology, magic, material, equipment, species (a race, racial group or subrace with `kind`, or a Bestiary species), creature, religion, law, programme, education, ceremony, condition or inter-polity relationship (`type`). Its template, name “{name} - {descriptor}”, sidebar (template order), tags (COMPUTED: CANON, AU or Working, the primary, one optional specialist) and links follow the pack; the text starts with “## Purpose”. ' +
+        'The Arkona pack: makes a non-character owner page (or several: `owners`) by Arkona’s rules: a polity, institution, military, culture, event, place, technology, magic, material, equipment, species (a race, racial group or subrace with `kind`, or a Bestiary species), creature, religion, law, programme, education, ceremony, condition or inter-polity relationship (`type`). Its template, name “{name} - {descriptor}”, sidebar (template order), tags (COMPUTED: CANON, AU or Working, the primary, one optional specialist) and links follow the pack; the text starts with “## Purpose”. ' +
         '`home` is REQUIRED: the index it goes in (name, id or path), checked against the type’s allowed homes (HOME_NOT_ALLOWED lists suitable ones nearby; homeOverride { reason } only when the owner decided otherwise). Once the owner has seeded the Territory and Nation types, homes are found by role: a territory’s bound category, a nation’s bound role (its short name works), else the nation index, else its territory’s category; the answer says which level and why, and a nation subindex made here is named <Nation> <Role>. A nation that is only a compact Reference needs its own index first: `nation` + `promoteNation: true` makes it in the same package (a nation’s index is a subject index: [INDEX]); `createSubindex` names one national subindex to make ([NAV]: it only routes; so is a race’s or racial group’s navigation from createCharacterNavigation; both from the “[NAV] AI Navigation” template, refused with TEMPLATE_MISSING while it does not exist; [INDEX] while the approved pack has no navigation and subject index rules). Reference Type, Scope and Temporal Scope are required: if one is unknown, ASK THE OWNER. A Compact Reference becomes the Character Core automatically, in the same package, when its character gains an index with several owners (a page homed in its index counts). ' +
         'Once the vocabulary is published, a source is named <Subject> - <Role> (its Reference Type’s role word): when the name differs, `notes` say its `templatedName` (never a refusal). ' +
         'Once the Nation type is seeded, a subindex `createSubindex` makes in an existing nation is bound as that nation’s role when the job succeeds; a role bound to another index already is refused with ROLE_BOUND, naming the index to give as home. ' +
         'dryRun shows the full preview and writes nothing; otherwise ONE job at scope write (on the owner’s Review page, with Revert), ONE proposal at scope propose (canonical for status "authoritative" or a move of canon). Never resubmit it: follow it with bridge_proposal_status. ' +
         'Example: { "type": "Polity", "name": "Sultanate of Tarim", "descriptor": "Historical Polity Reference", "home": "Salahad Polities", "referenceType": "Polity Reference", "scope": "A coastal sultanate", "temporalScope": "4A 100 - 4A 400", "markdown": "## Purpose\\n…", "dryRun": true, "project": "test" }. ' +
         'An Authoritative owner gets one routing line in its home index’s routing section (as characters do); with promoteNation the Polities index’s line for the nation is pointed to the new index. ' +
-        'Cost: 4 reads to plan (5 for an Authoritative owner: the home’s routing text; 3 of them the pack’s governance); the job about 20 reads and 13 writes for a Working page (one write per sidebar row), about 18 and 13 for an Authoritative one; with promoteNation 8 reads to plan, the job about 31 and 16.',
+        'Several owners: the batch form `owners: [ … ]` (at most PACK_CREATE_OWNER_BATCH_MAX, default 25), each entry exactly the single form’s fields plus `key`; `homeKey` names another entry as its home (the subindex it makes, else the nation index it makes, else its page), `dependencyKeys` and `relatedKeys` its Dependencies and Related Sources. Every entry is checked first and the refusals come back together, each naming its entry, with nothing written; entries are made in dependency order (a cycle is refused), a nation index or subindex two entries need is made once, and owners in the same index get one routing write. ONE job at scope write (resumable; Revert covers it), ONE proposal at propose with an item per owner; the result lists each owner with its home, the placement level used and its name. Never use create_many_resources for owners. ' +
+        'To run only part of the plan: dry run first, then run with `only` or `exclude` (item ids from the dry run’s `selection`) and its `planVersion`; excluding an item takes what needs it, a changed plan is refused (PLAN_CHANGED), and what was left out is on the Review card. Bring a choice that matters to the owner first. ' +
+        'Cost: 4 reads to plan (5 for an Authoritative owner: the home’s routing text; 3 of them the pack’s governance); the job about 20 reads and 13 writes for a Working page (one write per sidebar row), about 18 and 13 for an Authoritative one; with promoteNation 8 reads to plan, the job about 31 and 16. The batch form, planning and job together, for Authoritative owners in an existing index: 5 owners about 73 reads and 65 writes, 25 owners about 333 reads and 325 writes.',
       inputSchema: z.object({
-        type: z
-          .string()
+        ...ownerFields,
+        type: ownerFields.type.optional(),
+        name: ownerFields.name.optional(),
+        home: ownerFields.home.optional(),
+        owners: z
+          .array(ownerEntry)
           .min(1)
-          .max(100)
-          .describe(
-            'Polity, Institution, Military, Culture, Event, Place, Technology, Magic, Material, Equipment, Species, Creature, Religion, Law, Programme, Education, Ceremony, Condition or Relationship.',
-          ),
-        kind: z
-          .enum(['race', 'racialGroup', 'subrace'])
+          .max(PACK_CREATE_OWNER_BATCH_CEILING)
           .optional()
           .describe(
-            'Species on the race roster only (Races of Arkona); without it a Species goes to the Bestiary.',
+            'The batch form: several owners in ONE call (at most PACK_CREATE_OWNER_BATCH_MAX, default 25), each entry with exactly the single form’s fields plus `key`, `homeKey`, `dependencyKeys` and `relatedKeys`. Leave the single form’s fields out.',
           ),
-        name: z
-          .string()
-          .min(1)
-          .max(200)
-          .describe('The Subject, no prefix: the page is “{name} - {descriptor}”.'),
-        descriptor: z
-          .string()
-          .max(200)
-          .optional()
-          .describe(
-            'The name’s second part, e.g. "Historical Polity Reference" (default: the Reference Type).',
-          ),
-        status: z
-          .enum(['working', 'authoritative'])
-          .optional()
-          .describe(
-            'working (default): [BWRK] under [INDEX] Working, to promote into home; authoritative: canon.',
-          ),
-        continuity: z
-          .string()
-          .max(200)
-          .optional()
-          .describe('"Main" (default: CANON) or an alternate universe’s name (an AU page, tagged AU).'),
-        home: z.string().min(1).max(500).describe('REQUIRED: the index it goes in (name, id or path).'),
-        homeOverride: z
-          .object({ reason: z.string().min(1).max(1000) })
-          .strict()
-          .optional()
-          .describe(
-            'Only when the owner decided on a home the rules do not list; the reason is in the proposal.',
-          ),
-        nation: z.string().max(200).optional().describe('The nation it belongs to.'),
-        promoteNation: z
-          .boolean()
-          .optional()
-          .describe(
-            'With nation: give a compact polity its own [INDEX] in this proposal (its Reference moved in).',
-          ),
-        createSubindex: z
-          .string()
-          .max(200)
-          .optional()
-          .describe('A national subindex to make for it, e.g. "Menkhet Institutions" (its own step).'),
-        createCharacterNavigation: z
-          .boolean()
-          .optional()
-          .describe('A new race or racial group: also make its Characters navigation index.'),
-        referenceType: identityValue
-          .optional()
-          .describe(
-            'Required: from the vocabulary (arkona_reference_types), e.g. "Polity Reference"; never an invented type.',
-          ),
-        scope: identityValue.optional().describe('Required: one line of what the page covers.'),
-        temporalScope: identityValue.optional().describe('Required: the period it covers.'),
-        supersedes: z.string().max(500).optional().describe('Default "None".'),
-        specialistTag: z.string().max(100).optional().describe('At most one of the type’s specialist tags.'),
-        markdown: z
-          .string()
-          .max(200_000)
-          .optional()
-          .describe(
-            'The text: “## Purpose” first, then its sections, then Source Boundaries and Unresolved Material.',
-          ),
-        dependencies: linkList('Current Authoritative owners it depends on'),
-        related: linkList('Related Sources'),
         lastMajorRevision: packLmrArg,
+        ...selectionArgs,
         dryRun: z.boolean().optional().describe('The full preview; nothing written or proposed.'),
         preview: z.boolean().optional().describe('The same as dryRun.'),
         operation_id: operationIdArg,
@@ -527,18 +575,68 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
       listed: () =>
         (packs()?.toolListed('arkona') ?? false) && (arkona()?.rules.owners?.types.length ?? 0) > 0,
       handler: (args, mctx) =>
-        withProject(deps, args.project, 'write', (pd) =>
-          runOwner(pd, mctx, {
+        withProject(deps, args.project, 'write', (pd) => {
+          // v3 F13 (ADR 0083, C1): the batch form.
+          if (args.owners !== undefined) {
+            const single = (
+              ['type', 'name', 'home', 'kind', 'descriptor', 'nation', 'markdown'] as const
+            ).filter((f) => args[f] !== undefined);
+            if (single.length > 0)
+              return errorResult(
+                {
+                  code: 'INVALID_PARAMS',
+                  message: `Give owners OR the single form, not both: ${single.join(', ')} ${single.length === 1 ? 'is' : 'are'} the single form's (put ${single.length === 1 ? 'it' : 'them'} in an entry of owners).`,
+                },
+                pd,
+              );
+            const max = pd.settings.packCreateOwnerBatchMax ?? DEFAULT_PACK_CREATE_OWNER_BATCH_MAX;
+            if (args.owners.length > max)
+              return errorResult(
+                {
+                  code: 'BATCH_TOO_LARGE',
+                  message: `${args.owners.length} owners in one call; at most ${max} (PACK_CREATE_OWNER_BATCH_MAX). Nothing was planned: split it into calls of ${max} or fewer.`,
+                  max,
+                  given: args.owners.length,
+                },
+                pd,
+              );
+            return runOwnerBatch(pd, mctx, {
+              packId: 'arkona',
+              tool: 'arkona_create_owner',
+              entries: args.owners,
+              dryRun: args.dryRun === true || args.preview === true,
+              operationId: args.operation_id,
+              args,
+              lastMajorRevision: args.lastMajorRevision,
+              selection: selectionFrom(args),
+            });
+          }
+          if (args.type === undefined || args.name === undefined || args.home === undefined)
+            return errorResult(
+              {
+                code: 'INVALID_PARAMS',
+                message: `arkona_create_owner needs ${[
+                  args.type === undefined ? 'type' : null,
+                  args.name === undefined ? 'name' : null,
+                  args.home === undefined ? 'home (REQUIRED: the index it goes in)' : null,
+                ]
+                  .filter(Boolean)
+                  .join(', ')}; or owners (the batch form).`,
+              },
+              pd,
+            );
+          const { type, name, home } = args;
+          return runOwner(pd, mctx, {
             packId: 'arkona',
             tool: 'arkona_create_owner',
             input: {
-              type: args.type,
+              type,
               ...(args.kind !== undefined ? { kind: args.kind } : {}),
-              name: args.name,
+              name,
               ...(args.descriptor !== undefined ? { descriptor: args.descriptor } : {}),
               ...(args.status !== undefined ? { status: args.status } : {}),
               ...(args.continuity !== undefined ? { continuity: args.continuity } : {}),
-              home: args.home,
+              home,
               ...(args.homeOverride !== undefined ? { homeOverride: args.homeOverride } : {}),
               ...(args.nation !== undefined ? { nation: args.nation } : {}),
               ...(args.promoteNation !== undefined ? { promoteNation: args.promoteNation } : {}),
@@ -559,6 +657,102 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
             operationId: args.operation_id,
             args,
             lastMajorRevision: args.lastMajorRevision,
+            selection: selectionFrom(args),
+          });
+        }),
+    }),
+    // ---------------------------------------------------------------------------------- v3 F13 (ADR 0083, C4)
+    defineTool({
+      name: 'arkona_create_territory',
+      title: 'Create an Arkona territory, nation or Divine Realm (pack)',
+      access: 'write',
+      description:
+        'The Arkona pack: makes a whole territorial subject in ONE call, every page in its ordered place. `kind` "continent" (under [NAV] Arkona’s Continents) or "realmship" (under [NAV] Arkona’s Realmships; a lost Realmship is refused): its [INDEX] <Name>, its <Name> - Continent (or - Realmship) Reference by arkona_create_owner’s rules (Place, the vocabulary’s type, the templated name, required Scope and Temporal Scope, Dependencies), its required categories (Conflicts inside Historical Events) as [NAV] <Name> <Category> from the “[NAV] AI Navigation” template, and its Territory registry entry with every category bound as its role. "nation" (`territory`: the territory whose Polities holds it): its [INDEX] <Nation> and Polity Reference (an existing compact Polity Reference is moved in instead, its Polities line pointed to the new index), its Nation entry (with `shortName`), and optional `subindexes` from the ten nation roles, named <Nation> <Role> and bound. "divineRealm" (`category`: its Divine Realm category): its [INDEX] and Divine Realm Reference, and its Divine Realm entry. Scope and Temporal Scope are required: if unknown, ASK THE OWNER. Refused: a duplicate name, a lost Realmship, a nation not inside a territory’s Polities. ' +
+        '`repair: true` makes an existing one whole: only what is missing is made (its Reference, its categories, its registry entry and role bindings) and its existing pages are re-placed in order; nothing that exists is made again. ' +
+        'Territories, nations and realms come from this tool; the pages inside them from arkona_create_owner. dryRun shows every page with its role and writes nothing; otherwise ONE job at scope write (resumable; Revert removes the whole territory), ONE proposal at scope propose. Never resubmit it: follow it with bridge_proposal_status. ' +
+        'Example: { "kind": "continent", "name": "Valdrath", "scope": "A northern continent", "temporalScope": "1A - present", "dryRun": true, "project": "test" }. ' +
+        'Cost, planning and job together: a new continent (its index, Reference and eight categories, its entry and roles) about 71 reads and 31 writes; a repair only what it makes or moves.',
+      inputSchema: z.object({
+        kind: z
+          .enum(['continent', 'realmship', 'nation', 'divineRealm'])
+          .describe('continent, realmship (surviving only), nation or divineRealm.'),
+        name: z.string().min(1).max(200).describe('Its name, no prefix (Valdrath).'),
+        territory: z
+          .string()
+          .min(1)
+          .max(500)
+          .optional()
+          .describe('nation: the territory whose Polities holds it (name or id).'),
+        category: z
+          .string()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe('divineRealm: its Divine Realm category (Upper Realms, Lunar Realms, …).'),
+        shortName: z.string().min(1).max(100).optional().describe('nation: its short name (Cantha).'),
+        parent: z
+          .string()
+          .min(1)
+          .max(500)
+          .optional()
+          .describe(
+            'continent, realmship: the continents (or Realmships) index, only when there are several (its id).',
+          ),
+        subindexes: z
+          .array(z.string().min(1).max(100))
+          .max(10)
+          .optional()
+          .describe('nation: the subindexes to make, by nation role (Institutions, Military, …).'),
+        scope: identityValue.optional().describe('Required: one line of what the Reference covers.'),
+        temporalScope: identityValue.optional().describe('Required: the period it covers.'),
+        aliases: z.array(z.string().max(200)).max(20).optional().describe('Other names it goes by.'),
+        dependencies: linkList('Current Authoritative owners its Reference depends on'),
+        related: linkList('Related Sources of its Reference'),
+        markdown: z
+          .string()
+          .max(200_000)
+          .optional()
+          .describe(
+            'The Reference’s text, “## Purpose” first; absent, a short one is drafted (see the preview).',
+          ),
+        repair: z
+          .boolean()
+          .optional()
+          .describe(
+            'An existing one made whole: only what is missing is made, its pages re-placed in order.',
+          ),
+        dryRun: z.boolean().optional().describe('The full preview; nothing written or proposed.'),
+        preview: z.boolean().optional().describe('The same as dryRun.'),
+        operation_id: operationIdArg,
+        project: projectArg,
+      }),
+      annotations: CREATE_ANNOTATIONS,
+      listed: () =>
+        (packs()?.toolListed('arkona') ?? false) && (arkona()?.rules.indexTaxonomy ?? null) !== null,
+      handler: (args, mctx) =>
+        withProject(deps, args.project, 'write', (pd) =>
+          runTerritory(pd, mctx, {
+            packId: 'arkona',
+            tool: 'arkona_create_territory',
+            input: {
+              kind: args.kind,
+              name: args.name,
+              ...(args.territory !== undefined ? { territory: args.territory } : {}),
+              ...(args.category !== undefined ? { category: args.category } : {}),
+              ...(args.parent !== undefined ? { parent: args.parent } : {}),
+              ...(args.shortName !== undefined ? { shortName: args.shortName } : {}),
+              ...(args.subindexes !== undefined ? { subindexes: args.subindexes } : {}),
+              ...(args.scope !== undefined ? { scope: args.scope } : {}),
+              ...(args.temporalScope !== undefined ? { temporalScope: args.temporalScope } : {}),
+              ...(args.aliases !== undefined ? { aliases: args.aliases } : {}),
+              ...(args.dependencies !== undefined ? { dependencies: args.dependencies } : {}),
+              ...(args.related !== undefined ? { related: args.related } : {}),
+              ...(args.markdown !== undefined ? { markdown: args.markdown } : {}),
+              ...(args.repair !== undefined ? { repair: args.repair } : {}),
+            },
+            dryRun: args.dryRun === true || args.preview === true,
+            operationId: args.operation_id,
+            args,
           }),
         ),
     }),
@@ -839,6 +1033,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
         'Name parts are never inferred: when the old name’s given or family part changes, give given and/or family or it is NAME_PARTS_REQUIRED. A token that is not the culture’s or race’s own name needs token. A character’s new name is checked for namesakes (arkona_name_check, the subject left out): an exact full-name match is a NAMESAKE warning in the preview and the proposal’s summary, never a refusal; tell the person. ' +
         'When its job meets another writer part-way, each item is rebased on the fresh content (at most 3 tries); an item whose exact text changed meanwhile is skipped and listed (a follow-up rename can take it), and the job carries on; only the subject’s own page names and identity facts stop it (resumable). ' +
         'A rename of canon: direct at scope write, on the owner’s Review page with Revert (make it only when the owner asked for it in this conversation, and say what you changed); a proposal at scope propose; never resubmit a proposal: follow it with bridge_proposal_status. Once its job has ended, report (the rename’s id, proposal or job) lists what is still left of the old name on current pages, the items skipped and the review-only occurrences (free), and gives the follow-up call (from: the old name) that renames exactly what is left. dryRun shows every item first. ' +
+        'To run only part of the plan: dry run first, then run with `only` or `exclude` (item ids from the dry run’s `selection`) and its `planVersion`; excluding an item takes what needs it, a changed plan is refused (PLAN_CHANGED), and what was left out is on the Review card. Bring a choice that matters to the owner first. ' +
         'Cost (measured on the test fixtures): planning reads one page per page of the set and one per document holding the name, plus 3 for the pack’s governance: 27 requests to plan for a character with seven pages, mentions on six other pages and two chronology rows; its job 185 requests and 46 writes (its check, the writes, the read-back and the change snapshot). A culture with six characters: 13 reads to plan; its job 95 requests and 20 writes. A conflict met inside a write costs no extra read when the bridge sees it before sending, and one read when LegendKeeper refuses the write (412). dryRun states the plan’s own figures.',
       inputSchema: z.object({
         subject: z
@@ -889,6 +1084,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
         lastMajorRevision: lastMajorRevisionArg.describe(
           'Last Major Revision of the pages the rename changes: "auto" (default: ADR 0051’s rule, measured when the job runs from what was approved: a name, an alias, a tag or a fact that only swaps the name never counts; 8+ words of restated text, a heading or a chronology row does), "set" or "skip".',
         ),
+        ...selectionArgs,
         dryRun: z.boolean().optional().describe('The full preview; nothing written or proposed.'),
         preview: z.boolean().optional().describe('The same as dryRun.'),
         operation_id: operationIdArg,
@@ -924,6 +1120,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
             dryRun: args.dryRun === true || args.preview === true,
             operationId: args.operation_id,
             args,
+            selection: selectionFrom(args),
           });
         });
       },
@@ -938,6 +1135,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
         'Refused before anything is proposed: a block unassigned or assigned twice (SPLIT_COVERAGE, with the list), a section listed twice (SPLIT_DUPLICATED_AUTHORITY), images going to a page that is not an Art or visual owner (SPLIT_VISUAL), content LegendKeeper cannot create (unsupported blocks only stay), a missing interface summary for a moved section when the source survives (SPLIT_SUMMARY_REQUIRED), when the source is to be retired, any page depending on it not remapped (`dependencies`: each page to the new owner it actually needs; SPLIT_DEPENDENCIES_UNMAPPED), and a map that would leave a character with an index and several owners but no Character Core (SPLIT_CORE_REQUIRED: upgrade its Compact Character Reference first with arkona_create_character, target and upgradeToCore). A Compact Character Reference split into several owners becomes the character’s Character Core in the same job (renamed “<Name> - Character Core”, Reference Type Character Core; its id, text and identity facts kept). A section about one other character not going to a relationship owner is a warning for the owner. ' +
         'Completeness (each NEW owner): when the source has Source Boundaries or Unresolved Material, each new owner the pack expects to carry them (a Core, a Compact Reference, a relationship owner, any other owner; not an Art or specialist page, unless the pack names its Reference Type) addresses each, by items of it moved there (they go under that heading), by your text (sourceBoundaries, unresolvedMaterial), or notApplicable { section: reason }; otherwise SPLIT_SECTIONS_UNADDRESSED. The bridge never writes these sections itself. Its Dependencies start from the source’s own (suggested in the plan; keep those it relies on); an empty list needs noDependencies { reason } (SPLIT_DEPENDENCIES_UNADDRESSED). The owner reads every reason in the proposal, and nextSteps lists what is still owed afterwards, each with its tool. ' +
         'ONE job at scope write (on the owner’s Review page with Revert (make it only when the owner asked for it in this conversation, and say what you changed)), ONE canonical proposal at scope propose; never resubmit a proposal, follow it with bridge_proposal_status. At scope propose the owner approves it whole or destination by destination: a destination left out keeps its sections in the source. Phase 1 (one job) makes and extends the owners with the blocks moved verbatim (ids kept), checks every destination holds them BEFORE anything leaves the source, writes the interface summaries, index lines and remapped Dependencies, and verifies (a re-read of every page touched); a failure stops it before phase 2 (Resume and Revert stay available). With `retire: true`, once phase 1 has verified the source is archived (archive_page’s own plan) with no second approval: directly at scope write (on the owner’s Review page, with Revert), as the owner’s confirmed action once the owner approves the split at scope propose. The split never deletes the source. `report` (the split’s id, proposal or job) says what became of it (free), and `verified` is its job’s own verification (a job that ran to its end but read back a difference is `unverified`, and nothing is retired). dryRun shows the whole plan first. ' +
+        'To run only part of the plan: dry run first, then run with `only` or `exclude` (item ids from the dry run’s `selection`) and its `planVersion`; excluding an item takes what needs it, a changed plan is refused (PLAN_CHANGED), and what was left out is on the Review card. Bring a choice that matters to the owner first. ' +
         'Cost, measured on the test fixtures: a character monolith (a Compact Character Reference, upgraded to its Core) split into six new owners (and a new index for them) with one remapped Dependency: 26 requests to plan (10 of them the plan’s reads), then a job of 248 requests (89 writes); an owner split into one new owner and one existing owner with two remapped Dependencies: 12 to plan, then 84 (22 writes), then phase 2 is archive_page’s own cost. A conflict on an existing owner’s append costs one more read and the write again. dryRun states the plan’s reads as made and its estimate of the job (the writes exactly; the reads its steps make, within about a tenth; the tree’s re-reads of the pages it touched come on top).',
       inputSchema: z.object({
         source: z
@@ -1123,6 +1321,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
         lastMajorRevision: lastMajorRevisionArg.describe(
           'Last Major Revision of the existing pages the split changes: "auto" (default: ADR 0051’s rule per page, measured when the job runs; moved material counts on the source and on an owner it is appended to), "set" or "skip". New pages are always dated.',
         ),
+        ...selectionArgs,
         dryRun: z.boolean().optional().describe('The full plan; nothing written or proposed.'),
         preview: z.boolean().optional().describe('The same as dryRun.'),
         operation_id: operationIdArg,
@@ -1155,6 +1354,7 @@ export function packTools(deps: ToolDeps): McpToolProvider[] {
             dryRun: args.dryRun === true || args.preview === true,
             operationId: args.operation_id,
             args,
+            selection: selectionFrom(args),
           });
         });
       },

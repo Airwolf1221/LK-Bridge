@@ -445,6 +445,9 @@ describe('the creation tools while the vocabulary is a draft', () => {
       template: 'AI General Source',
       tags: ['Culture'],
       facts: { 'Reference Type': 'Historical Cultural Reference' },
+      // v3 F13 (ADR 0083, C2): an owner from create_resource is steered to arkona_create_owner; the vocabulary's check
+      // is the one tested here, behind the owner's exception.
+      plainCreate: { reason: 'the vocabulary check under test' },
       dryRun: true,
     });
     if (r.isError) expect(r.body.error.code).not.toBe('REFERENCE_TYPE_NOT_IN_VOCABULARY');
@@ -547,6 +550,8 @@ describe('publishing the vocabulary', () => {
       template: 'AI General Source',
       tags: ['Culture'],
       facts: { 'Reference Type': 'Historical Cultural Reference' },
+      // v3 F13 (ADR 0083, C2): the vocabulary's check behind the owner's exception (an owner is steered otherwise).
+      plainCreate: { reason: 'the vocabulary check under test' },
       dryRun: true,
     });
     expect(bad.isError).toBe(true);
@@ -558,6 +563,7 @@ describe('publishing the vocabulary', () => {
       template: 'AI General Source',
       tags: ['Event'],
       facts: { 'Reference Type': 'Arkonan Calendar Reference' },
+      plainCreate: { reason: 'the vocabulary check under test' },
       dryRun: true,
     });
     if (good.isError) expect(good.body.error.code).not.toBe('REFERENCE_TYPE_NOT_IN_VOCABULARY');

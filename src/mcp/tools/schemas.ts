@@ -159,3 +159,46 @@ export const lastMajorRevisionArg = z
   .describe(
     'Last Major Revision: "auto" (default: set to today only for a major revision by the owner’s rule: 8+ words of page text, a heading’s wording, a real fact change, a Dependency, a chronology row’s date or description; not trims, punctuation, typos, a KCY alone), "set" (set it anyway) or "skip" (leave it). The answer and any proposal say which applied and why.',
   );
+
+/**
+ * v3 F13 (ADR 0083, C3): the agent's choice of a multi-item plan's items. The dry run lists every item by a stable id
+ * with the plan's `planVersion`; the real call takes `only` or `exclude` (never both) with that `planVersion`.
+ */
+export const selectionArgs = {
+  only: z
+    .array(z.string().min(1).max(300))
+    .min(1)
+    .max(2000)
+    .optional()
+    .describe('Run only these items (ids from the dry run’s selection), with planVersion. Not with exclude.'),
+  exclude: z
+    .array(z.string().min(1).max(300))
+    .min(1)
+    .max(2000)
+    .optional()
+    .describe(
+      'Run every item but these (ids from the dry run’s selection; the items that need them go too), with planVersion. Not with only.',
+    ),
+  planVersion: z
+    .string()
+    .min(1)
+    .max(100)
+    .optional()
+    .describe(
+      'The dry run’s selection.planVersion: required with only or exclude (a changed plan is refused, PLAN_CHANGED).',
+    ),
+};
+
+/** The selection a call gave, or undefined. */
+export function selectionFrom(args: {
+  readonly only?: readonly string[] | undefined;
+  readonly exclude?: readonly string[] | undefined;
+  readonly planVersion?: string | undefined;
+}): { only?: readonly string[]; exclude?: readonly string[]; planVersion?: string } | undefined {
+  if (args.only === undefined && args.exclude === undefined) return undefined;
+  return {
+    ...(args.only !== undefined ? { only: args.only } : {}),
+    ...(args.exclude !== undefined ? { exclude: args.exclude } : {}),
+    ...(args.planVersion !== undefined ? { planVersion: args.planVersion } : {}),
+  };
+}

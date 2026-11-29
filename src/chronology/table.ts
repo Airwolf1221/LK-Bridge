@@ -12,6 +12,8 @@ import {
   DEFAULT_KCY_STYLE,
   parseKcyCell,
   QualifiedReader,
+  readQualifiedKcy,
+  type KcyValue,
   type DateParser,
   type DateTextStyle,
   type KcyStyle,
@@ -151,6 +153,28 @@ export const MAIN_COLUMNS = {
   table: 'Complete dated table',
   timeline: 'Interactive timeline',
 } as const;
+
+/**
+ * v3 F13 C7 (ADR 0078 amendment 1): the KCY a row's KCY cell should hold, the ONE decision the chronology check's
+ * `wrong_kcy` and its fix both take, so every row the check flags is fixable and the fix writes exactly the value the
+ * finding shows. Every date the check computes a KCY for (ADR 0048 decision 2): a plain date of any precision (a day, a
+ * month, a year, a range), and a qualified reading that is certain (approximate ones included), by its start and end
+ * years. Never: an open bound (`openStart`, `openEnd`), a KCY cell holding more numbers than one value or range
+ * (`unclear`), or a date the engine cannot read.
+ */
+export type KcyTarget =
+  | { readonly ok: true; readonly value: KcyValue; readonly qualified: boolean }
+  | { readonly ok: false; readonly why: 'unreadable' | 'open_bound' | 'unclear_cell' };
+
+export function kcyTargetOf(row: Pick<AgeRow, 'date' | 'reading' | 'kcyText'>): KcyTarget {
+  if (row.reading) {
+    if (row.reading.openStart || row.reading.openEnd) return { ok: false, why: 'open_bound' };
+    if (readQualifiedKcy(row.kcyText).kind === 'unclear') return { ok: false, why: 'unclear_cell' };
+    return { ok: true, value: row.reading.date.kcy, qualified: true };
+  }
+  if (row.date) return { ok: true, value: row.date.kcy, qualified: false };
+  return { ok: false, why: 'unreadable' };
+}
 
 export interface AgeRow {
   readonly id: string | null;

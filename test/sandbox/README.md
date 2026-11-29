@@ -589,6 +589,22 @@ the new row's date, linked to the table, printed as `F10 EVENTS 2: …`. What to
 change snapshot did not schedule it (the report gives the last check). Clean-up: the throwaway chronology and the
 governance page. On the mock: `test/sandbox-mock/f10-chronology.test.ts`.
 
+## Batches, creation steering, territories and item selection (v3 F13)
+
+`sudo -u lkbridge /opt/lk-bridge/app/deploy/sandbox-test.sh --project test -- f13-batch` (`f13-batch.ts`; ADR 0083).
+WRITES, then cleans up (about 120 writes and 260 reads), through the bridge's own tools as a temporary AGENT at scope
+`write` (in the TEMPORARY database only). B0 a throwaway index with its governance page (the pack approved there) and a
+throwaway continents parent `[NAV] Arkona’s Continents` inside it; B1 `arkona_create_territory` makes a throwaway
+continent under that parent (its index, Reference and required categories) as ONE job; B2 a compact Polity in its
+Polities, then ONE `arkona_create_owner` batch of three owners: an Institution promoting that nation, a second homed on
+it with `homeKey`, an Event depending on the first; B3 `create_many_resources` of two owners is refused
+(`USE_ARKONA_CREATE_OWNER`) with ONE suggested batch of both, nothing written; B4 a throwaway Working compact character is
+renamed with `exclude` on one restatement (the dry run's `planVersion`); B5 read back LIVE: the continent in its parent and
+its categories in order (by `rank`), Conflicts in Historical Events, the nation index made once with both Institutions in
+it, the character's new name. What to look for: every line PASS, B1's ten pages and B4's left-out restatement. Clean-up:
+the throwaway index with everything under it and the character's set; a page already deleted counts as cleaned. On the
+mock: `test/sandbox-mock/f13-batch.test.ts` (a fresh world and a live-like copy).
+
 ## The bulk class P4 (v3 F9)
 
 `sudo -u lkbridge /opt/lk-bridge/app/deploy/sandbox-test.sh --project test -- bulk-f9` (`bulk-f9.ts`; ADR 0074).
@@ -646,7 +662,7 @@ carries the whole answer (`whole.ts`), never a slice of it.
 **On a live-like copy too (R4 A4).** On the server the state a check copies (`copyBridgeState`) is the owner's, not the
 seed's: the pack approved with its governance sections published. Every check that copies it (tagging-f5a,
 automation-f5b, identity-f5c, f6a-reftypes, f6b-nav, f6c-territory, f6d-names, f7-1-core, f7b-art, f7d-art-set,
-f10-chronology, f12-direct, narrative-f4c and consistency-f4b) also runs, beside its fresh-world run, on a LIVE-LIKE
+f10-chronology, f12-direct, f13-batch, narrative-f4c and consistency-f4b) also runs, beside its fresh-world run, on a LIVE-LIKE
 copy (`test/sandbox-mock/live-like.ts`, `LIVE`): the Approved Supplementary Tags changed from the seed's, the Reference
 Type Vocabulary published, the index tag rule published in the owner's words and in the older form (a story line),
 Territory and Nation seeded with roles (one bound by the owner's own mapping), the per-project switches set (some off),

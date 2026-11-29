@@ -166,8 +166,8 @@ describe('all 24 sandbox checks run through the harness', () => {
   const dir = join(import.meta.dirname, '..', 'sandbox');
   const files = readdirSync(dir).filter((f) => f.endsWith('.test.ts'));
 
-  it('there are 32 (v3 F7c: f7c-archive; v3 F6a: f6a-reftypes; v3 F7d: f7d-art-set; v3 F10: f10-chronology; v3 F6b: f6b-nav; v3 F6c: f6c-territory; v3 F12: f12-direct; v3 F6d: f6d-names), and each has the step frame and an afterAll that runs what is left of the clean-up', () => {
-    expect(files).toHaveLength(32);
+  it('there are 33 (v3 F7c: f7c-archive; v3 F6a: f6a-reftypes; v3 F7d: f7d-art-set; v3 F10: f10-chronology; v3 F6b: f6b-nav; v3 F6c: f6c-territory; v3 F12: f12-direct; v3 F6d: f6d-names; v3 F13: f13-batch), and each has the step frame and an afterAll that runs what is left of the clean-up', () => {
+    expect(files).toHaveLength(33);
     for (const f of files) {
       const s = readFileSync(join(dir, f), 'utf8');
       expect(s, f).toMatch(/sandboxRun\(\{ name: '[a-z0-9-]+'/);
@@ -203,6 +203,7 @@ describe('all 24 sandbox checks run through the harness', () => {
       'f6c-territory.ts', // v3 F6c (ADR 0080)
       'f12-direct.ts', // v3 F12 (ADR 0081)
       'f6d-names.ts', // v3 F6d (ADR 0082)
+      'f13-batch.ts', // v3 F13 (ADR 0083)
     ];
     expect(runners.every((f) => files.includes(f.replace(/\.ts$/, '.test.ts')))).toBe(true);
     for (const f of runners) {

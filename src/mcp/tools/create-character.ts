@@ -35,8 +35,16 @@ import {
 import { factsVersionOfRead } from './discover.js';
 import { defineTool } from './define.js';
 import { liveRead, registryError, repoContext } from './repo.js';
-import { CREATE_ANNOTATIONS, factsArg, finishCreate, linksArg, operationIdArg } from './resources.js';
-import { projectArg, render, withProject, type ToolDeps } from './shape.js';
+import {
+  CREATE_ANNOTATIONS,
+  factsArg,
+  finishCreate,
+  linksArg,
+  operationIdArg,
+  plainCreateArg,
+} from './resources.js';
+import { errorResult, projectArg, render, withProject, type ToolDeps } from './shape.js';
+import { steeringContext, USE_ARKONA_CREATE_CHARACTER } from '../../packs/steer-create.js';
 
 export function createCharacterTool(deps: ToolDeps): McpToolProvider {
   return defineTool({
@@ -44,7 +52,7 @@ export function createCharacterTool(deps: ToolDeps): McpToolProvider {
     title: 'Create a character',
     access: 'write',
     description:
-      'Creates a character’s pages by fixed rules: kind "core" (an [INDEX] {name} with a Character Core under it) or "compact" (one Character Reference page, no index). `status` "working" (default): under [INDEX] Working as [BWRK]; the character goes under its race only when promoted. "authoritative": under its race as [BSRC]: canon, direct at scope write, on the owner’s Review page with Revert (make it only when the owner asked for it in this conversation, and say what you changed); a proposal at scope propose. TO BUILD A WORKING CHARACTER: create_character (core, Working) first, then create_resource (Working) for each specialist page (Art, Relationship, …) with `parent` = the character’s [INDEX]; promote_page with subtree: true later promotes the whole set as ONE job (ONE proposal at scope propose). An existing Core or Reference is returned, not duplicated. The bridge sets Reference Type, Subject, Canonical Display Name, Race / Species (as you give it) and Status, then your `facts` and `links`. A `race` that is unknown or omitted goes to Undetermined / Unknown; a race that does not resolve is refused (never created or guessed): ask the person. Two requests for the same character at once are refused (DUPLICATE_REQUEST: follow the first). dryRun shows the plan. At scope propose it becomes a proposal: nothing is written, never resubmit it, follow it with bridge_proposal_status. Example: { "kind": "core", "name": "Asagiri Ren", "race": "Foxian", "facts": { "Scope": "Shrine guard" }, "project": "test" }. Cost: about 11 reads and 9 writes (a compact page 8 and 7; an existing page 1 and 0).',
+      'Creates a character’s pages by fixed rules: kind "core" (an [INDEX] {name} with a Character Core under it) or "compact" (one Character Reference page, no index). `status` "working" (default): under [INDEX] Working as [BWRK]; the character goes under its race only when promoted. "authoritative": under its race as [BSRC]: canon, direct at scope write, on the owner’s Review page with Revert (make it only when the owner asked for it in this conversation, and say what you changed); a proposal at scope propose. TO BUILD A WORKING CHARACTER: create_character (core, Working) first, then create_resource (Working) for each specialist page (Art, Relationship, …) with `parent` = the character’s [INDEX]; promote_page with subtree: true later promotes the whole set as ONE job (ONE proposal at scope propose). An existing Core or Reference is returned, not duplicated. The bridge sets Reference Type, Subject, Canonical Display Name, Race / Species (as you give it) and Status, then your `facts` and `links`. A `race` that is unknown or omitted goes to Undetermined / Unknown; a race that does not resolve is refused (never created or guessed): ask the person. Two requests for the same character at once are refused (DUPLICATE_REQUEST: follow the first). dryRun shows the plan. At scope propose it becomes a proposal: nothing is written, never resubmit it, follow it with bridge_proposal_status. Example: { "kind": "core", "name": "Asagiri Ren", "race": "Foxian", "facts": { "Scope": "Shrine guard" }, "project": "test" }. On a project with a setting pack (Arkona) it is refused with USE_ARKONA_CREATE_CHARACTER and the ready-made pack call (arkona_create_character), unless plainCreate { reason } gives the owner’s exception (shown on Review). Cost: about 11 reads and 9 writes (a compact page 8 and 7; an existing page 1 and 0).',
     inputSchema: z.object({
       kind: z
         .enum(['core', 'compact'])
@@ -67,6 +75,7 @@ export function createCharacterTool(deps: ToolDeps): McpToolProvider {
       status: z.enum(['working', 'authoritative']).optional().describe(STATUS_DESCRIPTION),
       facts: factsArg,
       links: linksArg,
+      plainCreate: plainCreateArg,
       dryRun: z.boolean().optional().describe('Show the plan; write nothing.'),
       operation_id: operationIdArg,
       project: projectArg,
@@ -78,6 +87,37 @@ export function createCharacterTool(deps: ToolDeps): McpToolProvider {
         if (!rc.ok) return rc.result;
         const ctx = rc.ctx;
         const name = args.name.trim();
+        // v3 F13 (ADR 0083, C2): on a project with a setting pack a character is the pack's character tool's (its name
+        // parts, naming culture, life state, computed tags and the Core upgrade), unless the owner's exception says why.
+        const steer = args.plainCreate
+          ? null
+          : steeringContext(pd.services?.packs, pd.services?.tree.queries, ctx.projectId);
+        if (steer) {
+          const scope = typeof args.facts?.Scope === 'string' ? args.facts.Scope : undefined;
+          return errorResult(
+            {
+              code: USE_ARKONA_CREATE_CHARACTER,
+              message: `“${name}” is a character: on a project with a setting pack it is made with ${steer.prefix}create_character, which keeps the pack’s rules (the identity fields, the naming culture, computed tags, its place under its race, the Core upgrade). Nothing was written. Call ${steer.prefix}create_character with the ready-made call (it still needs: the six identity fields, ask the owner for any unknown; the page’s markdown). Only when the owner has decided otherwise, pass plainCreate: { reason } (the reason is shown on the Review page).`,
+              useTool: `${steer.prefix}create_character`,
+              suggestion: {
+                tool: `${steer.prefix}create_character`,
+                args: {
+                  name,
+                  depth: args.kind === 'core' ? 'developed' : 'compact',
+                  status: args.status ?? 'working',
+                  identity: args.race ? { race: args.race } : {},
+                  pages: [{ role: args.kind === 'core' ? 'core' : 'compact', ...(scope ? { scope } : {}) }],
+                  dryRun: true,
+                },
+              },
+              missing: [
+                'identity (givenName, surname, race, namingCulture, lifeState, temporalScope: ask the owner)',
+                'pages[0].markdown',
+              ],
+            },
+            pd,
+          );
+        }
         return withRequest(
           pd,
           mctx,
@@ -242,7 +282,7 @@ export function createCharacterTool(deps: ToolDeps): McpToolProvider {
               },
               // v2 C2c: a Working character's own index under [INDEX] Working is part of the lifecycle change.
               ...(indexPage && plan.working ? { markerPages: [{ id: indexPage.id, to: null }] } : {}),
-              summary: `create_character: ${page.rawName}${indexPage ? ` (with ${indexPage.rawName})` : ''} under ${plan.home.rawName}`,
+              summary: `create_character: ${page.rawName}${indexPage ? ` (with ${indexPage.rawName})` : ''} under ${plan.home.rawName}${args.plainCreate ? ` (plain create: ${args.plainCreate.reason})` : ''}`,
             });
           },
         );

@@ -232,7 +232,7 @@ on the page, in the same job or proposal, measured when the job runs; `lastMajor
 
 **`lk_upload_image`** `{ name, base64 | url, contentType?, description?, folderId?, waitSeconds? }`: see [Image upload](#image-upload-v1-lk_upload_image). For converted, verified and placed images use `upload_image` ([Images](#images-v2-d3)).
 
-**Per-operation tools.** With `MCP_EXPOSE_PER_OP_TOOLS=true` the bridge also registers `lk_op_<operationId>` for all 89 operations (190 tools in all with the Arkona pack's thirty-two tools, v3 F6a's `arkona_reference_types`, v3 F6b's `arkona_index_classify`, v3 F7c's `upload_image_archive` and `bridge_archive_status`, v3 F3a's `arkona_create_character`, v3 F3b's four, v3 F3c's five, v3 F3d's `arkona_rename`, v3 F3e's `arkona_split_appraisal` and `arkona_split_owner`, v3 F3f's `arkona_retag_audit` and `arkona_retag_apply` and v3 F4a's `arkona_name_check` and `arkona_brief`, v3 F4b's `arkona_consistency`, `arkona_as_of`, `arkona_as_of_coverage` and `arkona_consistency_suggest`, v3 F4c's `arkona_story_create`, `arkona_chapter_plan`, `arkona_chapter_save`, `arkona_chapter_insert`, `arkona_chapter_move`, `arkona_chapter_context`, `arkona_chapter_check` and `arkona_promote_from_chapter`, v3 F5c's `arkona_identity_reconcile`, v3 F7b's `arkona_get_art`, and v3 F3d's `bridge_job_resume` and v3 F5c's `bridge_workstream`, `bridge_workstream_report` and `query_facts`; 192 with the policy layer’s two proposal tools; a generic pack tool for a data-only type, below, adds one more). Each takes the operation's own input (`path`, `query`, `ifMatch`, `body`) plus `detail` (and `allowUnsupportedLoss` / `confirm` on writes), runs through exactly the same path, and records its own name as the job's tool. `access` equals the operation's kind. Annotations come from the operation: reads are read-only and idempotent; writes are `destructiveHint: true` when the operation's risk is `destructive` or `admin`, and `idempotentHint: true` for PUT, DELETE, move, restore, assign-block-ids and delete-shapes. This lists about 600 KB of schemas, which is why it is off by default.
+**Per-operation tools.** With `MCP_EXPOSE_PER_OP_TOOLS=true` the bridge also registers `lk_op_<operationId>` for all 89 operations (191 tools in all with the Arkona pack's thirty-three tools, v3 F13's `arkona_create_territory`, v3 F6a's `arkona_reference_types`, v3 F6b's `arkona_index_classify`, v3 F7c's `upload_image_archive` and `bridge_archive_status`, v3 F3a's `arkona_create_character`, v3 F3b's four, v3 F3c's five, v3 F3d's `arkona_rename`, v3 F3e's `arkona_split_appraisal` and `arkona_split_owner`, v3 F3f's `arkona_retag_audit` and `arkona_retag_apply` and v3 F4a's `arkona_name_check` and `arkona_brief`, v3 F4b's `arkona_consistency`, `arkona_as_of`, `arkona_as_of_coverage` and `arkona_consistency_suggest`, v3 F4c's `arkona_story_create`, `arkona_chapter_plan`, `arkona_chapter_save`, `arkona_chapter_insert`, `arkona_chapter_move`, `arkona_chapter_context`, `arkona_chapter_check` and `arkona_promote_from_chapter`, v3 F5c's `arkona_identity_reconcile`, v3 F7b's `arkona_get_art`, and v3 F3d's `bridge_job_resume` and v3 F5c's `bridge_workstream`, `bridge_workstream_report` and `query_facts`; 193 with the policy layer’s two proposal tools; a generic pack tool for a data-only type, below, adds one more). Each takes the operation's own input (`path`, `query`, `ifMatch`, `body`) plus `detail` (and `allowUnsupportedLoss` / `confirm` on writes), runs through exactly the same path, and records its own name as the job's tool. `access` equals the operation's kind. Annotations come from the operation: reads are read-only and idempotent; writes are `destructiveHint: true` when the operation's risk is `destructive` or `admin`, and `idempotentHint: true` for PUT, DELETE, move, restore, assign-block-ids and delete-shapes. This lists about 600 KB of schemas, which is why it is off by default.
 
 ### Bridge awareness
 
@@ -2668,6 +2668,112 @@ findings on the pages touched, consistency follow-ups), and a "still to do" list
   ]
 }
 ```
+
+## Setting packs: batches, creation steering, territories and item selection (v3 F13)
+
+[ADR 0083](adr/0083-v3-f13-batches-creation-steering-territories-item-selection.md). Agents bypassed the pack: several
+owners made with `create_many_resources` (one call, none of the pack's checks), a continent made with a series of
+`lk_api_write createResourceFromTemplate` calls (every page at LegendKeeper's default place, no Conflicts, no Territory
+entry). And since F12 a multi-item plan runs whole at scope `write`, so the agent now chooses its items.
+
+### `arkona_create_owner`'s batch form (C1)
+
+`owners: [ … ]`, at most `PACK_CREATE_OWNER_BATCH_MAX` (25, a setting; refused whole beyond it, `BATCH_TOO_LARGE`). Each
+entry takes exactly the single form's fields, plus:
+
+- `key` (default `owner1`, `owner2`, … by position; `DUPLICATE_KEY` for two the same);
+- `homeKey`: another entry whose page is its home: the subindex that entry makes, else the nation index it makes, else its
+  own page (a race on its racial group); a Working entry's page is never a home (`HOME_KEY_WORKING`);
+- `dependencyKeys`, `relatedKeys`: entries whose owner pages are its Dependencies and Related Sources (a Dependency must
+  be authoritative).
+
+**Validation first.** Every entry gets the single form's checks; the refusals come back together, each with its `entry`
+and `key` and its message starting `owners[i] (key):`, and nothing is written. An unknown key is `UNKNOWN_KEY`, a cycle of
+`homeKey`s `HOME_KEY_CYCLE`; both before any read of a page.
+
+**One plan.** Entries are planned in dependency order, each seeing the pages earlier entries plan as if they were in the
+tree; a nation index (`promoteNation`) or subindex (`createSubindex`) two entries need is made once (the result's
+`shares` says which entry made it); owners filed directly in one existing index get ONE routing change to it; every page
+is made before any page's facts, so links by key resolve. ONE job at `write` (resumable; Revert covers it), ONE proposal
+at `propose` with an item per page (an owner's item named by its key). The result's `owners` lists each owner with its
+`home`, `placement` (the level and why) and `name`.
+
+**Cost** (planning and job, measured on the mock, Authoritative owners in an existing index): 5 owners about 73 reads
+and 65 writes; 25 owners about 333 reads and 325 writes.
+
+### Creation steered to the pack's tools (C2, C2b)
+
+On a project with an approved setting pack:
+
+| A create of                                                                        | is refused with               | the ready-made call                           |
+| ---------------------------------------------------------------------------------- | ----------------------------- | --------------------------------------------- |
+| a `[BSRC]`/`[BWRK]` owner (an owner template, or a Reference Type in its category) | `USE_ARKONA_CREATE_OWNER`     | `arkona_create_owner` `{ owners: [entry] }`   |
+| a character's page (a character template, or the Character category)               | `USE_ARKONA_CREATE_CHARACTER` | `arkona_create_character`                     |
+| a territory, nation or Divine Realm index; a Continent or Realmship Reference      | `USE_ARKONA_CREATE_TERRITORY` | `arkona_create_territory` `{ kind, name, … }` |
+| any other index, from `lk_api_write` or `lk_api_batch` only                        | `USE_CREATE_INDEX`            | `create_index` `{ name, role, parent }`       |
+
+- The tools: `create_resource`, `create_character` (always a character's: `USE_ARKONA_CREATE_CHARACTER`),
+  `create_many_resources` (every refused item listed in `refused`, the owners in ONE
+  batch call in `suggestion`), and `createResource`, `createResourceFromTemplate` and `createManyResources`' items
+  through `lk_api_write` and `lk_api_batch` (nothing queued). Each ready-made call says what it still `missing` (the
+  text, and any required fact not given: ask the owner).
+- Still allowed: pages under Narratives (a continuity's Life Map), index items of `create_many_resources`, and anything
+  with `plainCreate: { reason }` (per item, per call): the owner's own exception, its reason on the job's title, journal
+  and Review card.
+- A low-level create that is allowed is placed in its parent's order (T11, or the narrative order) by its own write: the
+  bridge adds `after` or `before` its correct neighbour (an id minted when the call gave none, so a later create in the
+  batch can follow it). Off a pack project nothing changes.
+
+### `arkona_create_territory` (C4)
+
+`kind`: `continent` (under `[NAV] Arkona’s Continents`), `realmship` (under `[NAV] Arkona’s Realmships`; a lost
+Realmship is `REALMSHIP_LOST`), `nation` (`territory`: the territory whose Polities holds it; none: `NATION_NOT_IN_POLITIES`)
+or `divineRealm` (`category`: its Divine Realm category). `name`, `scope` and `temporalScope` (required for the
+Reference: ask the owner), optional `aliases`, `dependencies`, `related`, `markdown` (the Reference's text; drafted when
+absent), a nation's `shortName` and `subindexes` (nation roles).
+
+| Kind                 | Pages, each in its ordered place                                                                                                                               | Registry                                           |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| continent, realmship | `[INDEX] <Name>`; `<Name> - Continent` / `- Realmship`; the required categories as `[NAV] <Name> <Category>` (Conflicts in Historical Events)                  | its Territory entry, every category bound          |
+| nation               | `[INDEX] <Nation>` in the Polities; its Polity Reference (an existing compact one moved in, its Polities line repointed); `[NAV] <Nation> <Role>` per subindex | its Nation entry (parent, short name), roles bound |
+| divineRealm          | `[INDEX] <Realm>`; its Divine Realm Reference (no category template)                                                                                           | its Divine Realm entry                             |
+
+The Reference is planned by `arkona_create_owner`'s own rules (its type, the vocabulary, the templated name, Scope and
+Temporal Scope, Dependencies), homed in the new index. A type not seeded yet records no entry (the result says so).
+`TERRITORY_EXISTS` for a duplicate name. ONE job at `write` (resumable; Revert removes the whole territory, its registry
+entry and bindings with it), ONE proposal at `propose`; the result's `territory.made` names every page with its role.
+
+**`repair: true`**: an existing one made whole: only what is missing is made (its Reference, categories, entry and role
+bindings; existing categories bound by name), and its pages are re-placed in order (its own index among its parent's
+siblings, never another territory's; its pages among theirs, the fewest moves). Nothing that exists is made again.
+
+**Cost** (planning and job, on the mock): a new continent (index, Reference, eight categories, its entry and roles) about
+71 reads and 31 writes.
+
+### Choosing a plan's items (C3)
+
+A dry run of an itemised plan answers `selection`: every item with a **stable id** (a minted page id replaced by a token
+from the page's name, `page:new:moravia-continent`), its kind, group, label and `dependsOn`, and the plan's
+**`planVersion`** (a digest of the items and every If-Match version and state hash the steps check). The real call takes
+`only: [ids]` or `exclude: [ids]` (never both) with that `planVersion`:
+
+- `PLAN_CHANGED`: the plan changed since the dry run (other items, or the pages changed): nothing runs; the new items and
+  `planVersion` come with it. `PLAN_VERSION_REQUIRED` without one.
+- `ITEM_UNKNOWN` names an id that is not an item; `ITEM_NEEDS` names what a chosen item needs that `only` lacks;
+  `exclude` takes the dependants with it and the result's `leftOut` lists them (with why). `NOTHING_SELECTED` when
+  nothing is left.
+- Review-only occurrences are never items and never executed.
+- What was left out is recorded: the job's title and its Review card ("Left out by the agent: n items", with the list);
+  a rename's `report` lists it under `leftOutByAgent` with the follow-up call (`from`: the old name) that plans what is
+  left. At `propose` only the chosen items are proposed, and the owner still approves item by item.
+
+**The tools with item selection**: `arkona_rename` (pages, facts, aliases, routing lines, chronology rows, art, token,
+restatements), `arkona_split_owner` (destination by destination; never with `retire`: `SELECTION_WITH_RETIRE`),
+`arkona_create_owner` (both forms), `arkona_create_character`, `arkona_retag_apply` (which gains `dryRun`). The rest of
+the inventory: `arkona_identity_reconcile`, `arkona_promote_from_chapter` and `arkona_add_character_art` (groups) plan
+exactly the list the agent passes (choose by what you pass); `arkona_chapter_insert` and `arkona_chapter_move` are one
+renumbering whose items all need each other; `arkona_appraisal_fix` is one finding a call; the consistency fix ("Pick the
+right value") and the automation's fixes are the owner's.
 
 ## The calendar and the timelines (v2 D1)
 

@@ -421,6 +421,22 @@ function ItemRow({ item, onChanged }: { item: ReviewItem; onChanged: () => void 
           {item.textChanges && item.textChanges.length > 0 && (
             <TextChangesList changes={item.textChanges} label="Words this job changed" max={10} />
           )}
+          {/* v3 F13 (ADR 0083, C3): what the agent left out of the plan (only or exclude). */}
+          {item.leftOut && item.leftOut.count > 0 && (
+            <details className="small-text review-left-out">
+              <summary>
+                Left out by the agent: {item.leftOut.count} item{item.leftOut.count === 1 ? '' : 's'}
+              </summary>
+              <ul>
+                {item.leftOut.items.map((x) => (
+                  <li key={x.id}>
+                    {x.label}
+                    {x.because && <span className="muted"> ({x.because})</span>}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </div>
         <div className="row">
           {item.status !== 'succeeded' && <StatusBadge status={item.status} />}

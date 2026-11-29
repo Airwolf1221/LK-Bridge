@@ -359,7 +359,7 @@ const KEYWORDS: Readonly<Record<string, string>> = {
   'Navigation and subject indexes': 'nav index prefix classify classification role routing',
   // v3 F6c (ADR 0080): "nation" also names Arkona owners, so the subindex words lead here.
   'Territories, nations and their subindexes':
-    'territory territories subindex subindexes continent realmship short',
+    'territory territories subindex subindexes continent realmship short arkona_create_territory repair',
   // v3 F6d (ADR 0082): the template words lead here.
   'Templated names': 'template templated naming role word subject',
   // Not "finding": it stands for "audit" (a synonym group), which must keep leading to "Audit findings".

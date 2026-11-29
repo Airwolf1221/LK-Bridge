@@ -15,6 +15,7 @@ import { errorResult, render, type ProjectDeps } from '../../mcp/tools/shape.js'
 import { runWriteJob } from '../../mcp/tools/write-job.js';
 import type { LifecycleMarker } from '../../jobs/types.js';
 import { packBasis } from '../run.js';
+import { applySelection, chooses, selectionOf, type ItemSelection } from '../../jobs/selection.js';
 import {
   GROUPS,
   planRename,
@@ -35,6 +36,8 @@ export interface RunRenameOptions {
   readonly dryRun: boolean;
   readonly operationId?: string | undefined;
   readonly args: Obj;
+  /** v3 F13 (ADR 0083, C3): the agent's choice of items (`only` or `exclude`, with the dry run's planVersion). */
+  readonly selection?: ItemSelection | undefined;
 }
 
 /** The preview: the items by group (ticked or not, and why), what is left as historical or not planned, the cost. */
@@ -169,6 +172,8 @@ export async function runRename(
       {
         status: 'dry_run',
         ...preview,
+        // v3 F13 (ADR 0083, C3): the items by their stable ids and the plan's version, to choose from.
+        selection: selectionOf(plan.items, plan.steps).view,
         message: `Dry run: nothing was written and nothing was proposed. ${
           mctx.scope === 'propose'
             ? 'Call again without dryRun to make it: at your connection’s scope (propose) ONE canonical proposal for the owner, who approves it whole or item by item.'
@@ -178,6 +183,11 @@ export async function runRename(
       () => ({ items: plan.items.length, summary: plan.summary }),
     );
   }
+  // v3 F13 (C3): what the agent leaves out, for the rename's record (its report gives the follow-up call).
+  const chosen = chooses(o.selection)
+    ? applySelection(RENAME_TOOL, plan.items, plan.steps, o.selection)
+    : null;
+  if (chosen && !chosen.ok) return errorResult(chosen.error, pd);
   const marker: LifecycleMarker = {
     tool: RENAME_TOOL,
     canonical: true,
@@ -236,6 +246,7 @@ export async function runRename(
         },
         head,
         preview: () => ({ items: plan.items.length, summary: plan.summary }),
+        ...(o.selection ? { selection: o.selection } : {}),
       });
       const renames = pd.services?.renames;
       if (renames && (out.proposalId || out.jobId))
@@ -253,6 +264,7 @@ export async function runRename(
           review: {
             parts: plan.review.parts,
             customLabels: plan.review.occurrences.filter((o) => o.kind === 'custom label'),
+            ...(chosen?.ok && chosen.leftOut.length > 0 ? { leftOut: chosen.leftOut } : {}),
           },
         });
       return { kind: 'job', head, labels: plan.labels, ...out };
@@ -295,6 +307,20 @@ export async function renameReport(
     proposalId: rec.proposalId,
     jobId: rec.jobId,
     ...(rec.token ? { token: rec.token } : {}),
+    // v3 F13 (ADR 0083, C3): what the agent left out of the rename, and the follow-up call that would do exactly that.
+    ...(rec.review?.leftOut?.length
+      ? {
+          leftOutByAgent: {
+            count: rec.review.leftOut.length,
+            items: rec.review.leftOut,
+            followUp: {
+              tool: 'arkona_rename',
+              args: { subject: rec.subjectId, newName: rec.newName, from: rec.oldName, dryRun: true },
+            },
+            note: 'These items were left out by the agent (only or exclude). The follow-up call (from: the old name) plans what is left of the old name, these included: dry-run it, then run it, or choose from it again.',
+          },
+        }
+      : {}),
     leftovers:
       leftovers ??
       (rec.state === 'proposed' || rec.state === 'running'

@@ -48,7 +48,7 @@ the record), as "Propose a fix" (Chronology and Audits pages) and as automation 
 
 | Code                           | Fix                                                                                | Only when                                                                                |
 | ------------------------------ | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `chronology_wrong_kcy`         | the row's KCY cell set to the engine's value for its date, in the confirmed style  | the date is complete and readable (a day; else `KCY_NOT_DETERMINED`)                     |
+| `chronology_wrong_kcy`         | the row's KCY cell set to the engine's value for its date, in the confirmed style  | every date the check computes a KCY for (ADR 0048 decision 2; amendment 1)               |
 | `chronology_wrong_uri`         | the event's `uri` set to its age's table                                           | the age is known (always: the finding's)                                                 |
 | `chronology_row_out_of_order`  | the fewest rows moved into calendar order                                          | strict (below); else `ORDER_NOT_STRICT`, a judgement as before                           |
 | `chronology_date_text_differs` | the Date cell written as the engine writes the same date; a right KCY in the style | a plain readable date (a qualified one is never rewritten); a wrong KCY is `wrong_kcy`'s |
@@ -101,3 +101,25 @@ of that age (its table or timeline, else the Main table) carries it on its origi
 
 `chronology_event_without_row`, `chronology_event_in_tie`, `chronology_unreadable_date` and `chronology_not_found` are in
 the catalogue as never eligible; their proposal and report flows are unchanged.
+
+## Amendment 1 (29 November 2026, v3 F13 C7): `wrong_kcy` fixes every row the check flags
+
+Owner-reported, live: the check computes a KCY for every computable date (ADR 0048 decision 2: a day, a month, a year or a
+range; a certain qualified reading; not an open bound) and reports `wrong_kcy` with its target, but the fix refused
+every row whose date was not a plain day: a qualified date ("Isar 30th, 4A 607 (start of first MSO investigator
+period)", "Approximately 4A 606; exact lessons undated", "Across 4A 614-617; precise dates unassigned") and every
+month-only or year-only date ("Meshaph 4A 607", "Zahras 4A 623"). On Arkona's chronology compression migration about a
+third of 201 findings were left for hand-editing. KCY is a year count: such a date determines it.
+
+1. **One decision.** `kcyTargetOf(row)` (src/chronology/table.ts) gives the KCY a row's cell should hold, and both the
+   check's `wrong_kcy` and its fix (`planKcyFix`) use it, so every row the check flags is fixable and the fix writes
+   exactly the "should be" value the finding shows: a plain date of any precision (detail 1, 2 or 3), and a certain
+   qualified reading (approximate ones included) by its start and end years. Never an open bound (`openStart`,
+   `openEnd`) or a KCY cell `readQualifiedKcy` calls `unclear` (more numbers than one value or range): the check flags
+   neither, and the fix refuses them (`KCY_NOT_DETERMINED`), with a date the engine cannot read.
+2. **The cell keeps its words.** A bare value or range is written `formatKcy(target, confirmed style)` (kept as it is when
+   written alike: a range inside one year either way, `kcyWrittenAlike`). A cell with words around its number
+   (`1,250,870 (approximate)`, `1,250,937 onward`) has only its numeric core (the `Q_CORE` match) replaced, every other
+   character as written (`kcyCellFor`, src/calendar/kcy.ts). The Date cell is never rewritten.
+3. **Tests**: test/f13/kcy-fix.test.ts (a year alone, a month range, a qualified date with words in both cells; the
+   shared decision and the cell writer, pure); test/f10/repairs.test.ts's "a partial date: no fix" case is now fixed.

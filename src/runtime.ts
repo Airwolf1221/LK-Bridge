@@ -27,7 +27,7 @@ import { addPackTaxonomyEntry, renamePackTaxonomyEntry } from './packs/taxonomy.
 import { NationTaxonomyService } from './packs/nations/service.js';
 import { TemplatedNamesService } from './packs/names/service.js';
 import { bridgeTemplatedRenamer, recordTemplatedRename } from './packs/names/rename-fix.js';
-import { ROLE_RECORD_STORE } from './packs/nations/records.js';
+import { ROLE_RECORD_STORE, revertRegistryRecords } from './packs/nations/records.js';
 import { bridgeTerritoryCategoryCreator } from './packs/nations/category-fix.js';
 import { deletedPageRecord, restoreSetReader } from './lifecycle/deleted.js';
 import { BLOCKWISE_CHECK, blockwiseChecker } from './pages/blockwise.js';
@@ -1290,6 +1290,11 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     engine,
     review,
     policy: policy.store,
+    // v3 F13 (ADR 0083, C4): the registry entries and role bindings a reverted job recorded, taken out with its pages.
+    registry: {
+      afterRevert: (projectId, jobId) =>
+        revertRegistryRecords(o.db, engine, registry, tree.queries, projectId, jobId),
+    },
     now: () => (o.clock ?? systemClock).now(),
     // R4 B16: the bridge's own lifecycle record, reset with the page.
     lifecycle: {

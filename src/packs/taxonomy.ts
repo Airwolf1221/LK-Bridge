@@ -22,6 +22,8 @@ export interface TaxonomyRecord {
    * Character taxonomy (a race or racial group), as before.
    */
   readonly kind?: TaxonomyKind;
+  /** v3 F13 (ADR 0083, C4): a nation's short name (`Cantha`), recorded on its Nation entry. */
+  readonly shortName?: string | null;
 }
 
 /**
@@ -95,21 +97,26 @@ function addStructuralEntry(
     return { recorded: null, why: `the ${type.singular} type is not seeded yet (Repository Mappings)` };
   const had = store.entryBySource(r.resourceId);
   if (had) return { recorded: null, why: 'the index already has a taxonomy entry', entryId: had.id };
-  // A nation's parent: the Territory entry whose bound Polities holds it (else the entry of the index it is in).
-  const terr =
-    store.bindingByNode(r.parentNodeId)?.entryId ?? store.entryBySource(r.parentNodeId)?.id ?? null;
+  // A nation's parent: the Territory entry whose bound Polities holds it (else the entry of the index it is in). v3 F13
+  // (ADR 0083, C4): a territory or a Divine Realm has no parent entry.
+  const needsParent = kind === 'nation';
+  const terr = needsParent
+    ? (store.bindingByNode(r.parentNodeId)?.entryId ?? store.entryBySource(r.parentNodeId)?.id ?? null)
+    : null;
   const parent = terr ? store.entry(terr) : undefined;
-  const parentOk = parent !== undefined && store.type(parent.typeId)?.taxonomyKind === 'territory';
+  const parentOk =
+    !needsParent || (parent !== undefined && store.type(parent.typeId)?.taxonomyKind === 'territory');
   const entry = store.insertEntry({
     typeId: type.id,
     plural: r.plural,
     singular: r.plural,
     singularSource: 'list',
-    parentId: parentOk ? parent.id : null,
+    parentId: parentOk && parent ? parent.id : null,
     aliases: [],
     sourceNodeId: r.resourceId,
     sourceParentNodeId: r.parentNodeId,
     assetFolder: r.plural,
+    ...(r.shortName ? { shortName: r.shortName } : {}),
     status: parentOk ? 'ok' : 'needs_review',
     review: parentOk
       ? []
@@ -125,7 +132,7 @@ function addStructuralEntry(
     entryId: entry.id,
     plural: entry.plural,
     sourceNodeId: r.resourceId,
-    by: 'pack nation index',
+    by: kind === 'nation' ? 'pack nation index' : `pack ${kind.replace('_', ' ')} index`,
   });
   return { recorded: 'taxonomy_entry', entryId: entry.id, plural: entry.plural, kind };
 }

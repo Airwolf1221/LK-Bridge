@@ -228,7 +228,10 @@ describe('one page, one open batch', () => {
       .filter((t) => t.annotations?.readOnlyHint !== true)
       .filter((t) => {
         const props = Object.keys((t.inputSchema as { properties?: object }).properties ?? {});
-        return /classif/i.test(t.name) || props.some((k) => /classif|owner/i.test(k));
+        // v3 F13 (ADR 0083, C1): arkona_create_owner's `owners` is its batch form (the pages it makes), not a decision.
+        const decides = (k: string) =>
+          /classif/i.test(k) || (/owner/i.test(k) && !(t.name === 'arkona_create_owner' && k === 'owners'));
+        return /classif/i.test(t.name) || props.some(decides);
       })
       .map((t) => t.name);
     expect(offenders).toEqual([]);

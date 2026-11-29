@@ -16,6 +16,7 @@
  * - `pack.core_images` (expect, R4 A1-07): just before a Core upgrade's write removes images an existing Art page holds,
  *   that page's images read again; the Core's filler (`pack.core_text`) keeps any whose file the page no longer holds.
  */
+import { TAXONOMY_KINDS, type TaxonomyKind } from '../../registry/types.js';
 import { factKey } from '../../facts/index.js';
 import type { JobEngine } from '../../jobs/index.js';
 import type {
@@ -84,8 +85,12 @@ export interface PackEngineDeps {
       readonly resourceId: string;
       readonly plural: string;
       readonly parentNodeId: string;
-      /** v3 F6c (ADR 0080): `nation` for a promoted nation's index (absent: the Character taxonomy). */
-      readonly kind?: 'nation';
+      /**
+       * v3 F6c (ADR 0080): `nation` for a promoted nation's index (absent: the Character taxonomy). v3 F13 (ADR 0083,
+       * C4): any structural kind (a territory, a Divine Realm), and a nation's short name.
+       */
+      readonly kind?: TaxonomyKind;
+      readonly shortName?: string;
     },
     actor: string,
   ) => Record<string, unknown>;
@@ -135,7 +140,11 @@ export function registerPackEngine(
             resourceId: r.resourceId,
             plural: r.plural,
             parentNodeId: r.parentNodeId,
-            ...(r.taxonomyKind === 'nation' ? { kind: 'nation' as const } : {}),
+            ...(typeof r.taxonomyKind === 'string' &&
+            (TAXONOMY_KINDS as readonly string[]).includes(r.taxonomyKind)
+              ? { kind: r.taxonomyKind as TaxonomyKind }
+              : {}),
+            ...(typeof r.shortName === 'string' && r.shortName !== '' ? { shortName: r.shortName } : {}),
           },
           job.approvedBy ?? job.principalId,
         );

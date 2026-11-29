@@ -315,7 +315,8 @@ const yieldToLoop = (): Promise<void> => new Promise((r) => setImmediate(r));
 /**
  * v3 F10 (ADR 0078): the chronology's refusals that leave a finding to the owner's judgement (recorded as `guarded`,
  * never a skip that pauses the code): an ambiguous pairing (the Chronology page offers the choices), a date the engine
- * cannot read, a KCY or style a partial or qualified date does not decide, an order that is not strict.
+ * cannot read, a KCY an open bound or an unclear KCY cell does not decide (v3 F13 C7: a partial or qualified date's is
+ * fixed), a style a qualified date does not decide, an order that is not strict.
  */
 const CHRONOLOGY_JUDGEMENTS = new Set([
   'PAIRING_AMBIGUOUS',
