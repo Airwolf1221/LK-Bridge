@@ -217,8 +217,8 @@ describe('every wrong_kcy the check reports has a fix, to its value (v3 F13 C7, 
         setCellInApp(w, age.name, row, 2, i % 2 === 0 ? `${7 + i}` : `${7 + i} (approximate)`);
     const findings = await findingsOf('wrong_kcy');
     expect(findings.length).toBeGreaterThan(10);
-    const read = async (_op: string, p: { path?: Record<string, string> }) =>
-      w.repo.blocks.get(String(p.path?.documentId)) as unknown;
+    const read = (_op: string, p: { path?: Record<string, string> }) =>
+      Promise.resolve(w.repo.blocks.get(String(p.path?.documentId)) as unknown);
     for (const f of findings) {
       const age = config.ages.find((a) => a.name === f.age)!;
       const plan = await planKcyFix({

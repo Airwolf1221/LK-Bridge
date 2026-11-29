@@ -148,3 +148,31 @@ describe('the low-level route (C2b)', () => {
     expect(job.title).toMatch(/plain create/);
   });
 });
+
+describe('the generic create_character (C2)', () => {
+  it('is refused with USE_ARKONA_CREATE_CHARACTER and a ready-made call; plainCreate lets it through', async () => {
+    const before = w.seen.length;
+    const r = await w.call('create_character', {
+      kind: 'compact',
+      name: 'Asagiri Kaede',
+      race: 'Foxian',
+      project: 'test',
+    });
+    expect(r.isError).toBe(true);
+    expect(r.body.error.code).toBe('USE_ARKONA_CREATE_CHARACTER');
+    expect(r.body.error.suggestion).toMatchObject({
+      tool: 'arkona_create_character',
+      args: { name: 'Asagiri Kaede', depth: 'compact', identity: { race: 'Foxian' }, dryRun: true },
+    });
+    expect(writes(before)).toEqual([]);
+    const plain = await w.call('create_character', {
+      kind: 'compact',
+      name: 'Asagiri Kaede',
+      race: 'Foxian',
+      plainCreate: { reason: 'The owner wants a bare character page.' },
+      dryRun: true,
+      project: 'test',
+    });
+    expect(plain.isError, plain.text).toBe(false);
+  });
+});

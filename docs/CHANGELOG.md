@@ -24,7 +24,8 @@ was touched.
   lists each owner's home, placement level and name. 25 owners: about 333 reads and 325 writes.
 - **C2, C2b** On a pack project the generic and low-level creates are steered: `USE_ARKONA_CREATE_OWNER` (with a
   ready-made `owners` entry; one batch for several), `USE_ARKONA_CREATE_CHARACTER`, `USE_ARKONA_CREATE_TERRITORY` and,
-  from `lk_api_write` and `lk_api_batch`, `USE_CREATE_INDEX`; narrative pages, `create_many_resources`' index items and
+  from `lk_api_write` and `lk_api_batch`, `USE_CREATE_INDEX`; the generic `create_character` is refused with
+  `USE_ARKONA_CREATE_CHARACTER`; narrative pages, `create_many_resources`' index items and
   `plainCreate: { reason }` (shown on Review) are allowed; an allowed low-level create is placed in its parent's order.
 - **C4** `arkona_create_territory`: a continent, a surviving Realmship, a nation or a Divine Realm in one job, every page in
   order (its index, its Reference by the owner rules, its required categories with Conflicts inside Historical Events,

@@ -62,7 +62,9 @@
    - an index directly in a continents or (surviving) Realmships parent, in a `<Territory> Polities` index or in a Divine
      Realm category, and a Continent or Realmship Reference: `USE_ARKONA_CREATE_TERRITORY`;
    - any other index, from the low-level tools only: `USE_CREATE_INDEX`.
-2. **The tools.** `create_resource` and `create_many_resources` (C2); `createResource`, `createResourceFromTemplate` and
+2. **The tools.** `create_resource`, `create_many_resources` and (the owner's follow-up of 29 November 2026) the generic
+   `create_character`, whose every call is a character's (`USE_ARKONA_CREATE_CHARACTER`, its ready-made
+   `arkona_create_character` call; `plainCreate` the exception) (C2); `createResource`, `createResourceFromTemplate` and
    (**chosen**, the obvious way round) `createManyResources`' items through `lk_api_write` and `lk_api_batch` (C2b; a
    batch is refused whole, nothing queued). A territory index made with `create_many_resources` stays allowed with its
    other index items (**chosen**: the brief keeps existing index items working); its Reference does not.
@@ -191,5 +193,3 @@ sandbox check `f13-batch` (opt-in, the owner's).
 - `arkona_promote_from_chapter`'s new pages (F4c E7) are made by `create_resource` as designed, carrying the chapter as
   their `plainCreate` reason (shown on Review) (**chosen**: the steering would refuse them); routing them through
   `arkona_create_owner` is a follow-up.
-- `create_character` (the generic character tool) is not steered on a pack project (the brief names the creation tools
-  `create_resource` and `create_many_resources`).

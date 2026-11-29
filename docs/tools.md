@@ -2712,7 +2712,8 @@ On a project with an approved setting pack:
 | a territory, nation or Divine Realm index; a Continent or Realmship Reference      | `USE_ARKONA_CREATE_TERRITORY` | `arkona_create_territory` `{ kind, name, … }` |
 | any other index, from `lk_api_write` or `lk_api_batch` only                        | `USE_CREATE_INDEX`            | `create_index` `{ name, role, parent }`       |
 
-- The tools: `create_resource`, `create_many_resources` (every refused item listed in `refused`, the owners in ONE
+- The tools: `create_resource`, `create_character` (always a character's: `USE_ARKONA_CREATE_CHARACTER`),
+  `create_many_resources` (every refused item listed in `refused`, the owners in ONE
   batch call in `suggestion`), and `createResource`, `createResourceFromTemplate` and `createManyResources`' items
   through `lk_api_write` and `lk_api_batch` (nothing queued). Each ready-made call says what it still `missing` (the
   text, and any required fact not given: ask the owner).

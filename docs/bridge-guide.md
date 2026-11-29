@@ -280,7 +280,7 @@ rows with that key: tell the owner), `LINK_COLLECTION_NOT_FOUND` (the page's col
 **On a pack project (Arkona) the pack's tools make the pages:** owners come from `arkona_create_owner` (one or many),
 characters from `arkona_create_character`, territories, nations and Divine Realms from `arkona_create_territory`, indexes
 from `create_index`, and narrative pages from `create_resource` under Narratives. `create_resource`,
-`create_many_resources` and the low-level creates refuse the others (`USE_ARKONA_CREATE_OWNER`,
+`create_many_resources`, `create_character` and the low-level creates refuse the others (`USE_ARKONA_CREATE_OWNER`,
 `USE_ARKONA_CREATE_CHARACTER`, `USE_ARKONA_CREATE_TERRITORY`, `USE_CREATE_INDEX`) with a ready-made call to switch to; only
 the owner's own exception passes (`plainCreate: { reason }`, shown on the Review page).
 
