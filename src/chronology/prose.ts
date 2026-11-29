@@ -26,7 +26,8 @@
 import type { Db } from '../db/open.js';
 import {
   formatKcy,
-  readDateShape,
+  RANGE_REVERSED,
+  readDateShapeWhy,
   rewriteShape,
   shapeKey,
   compareShapeEnds,
@@ -46,11 +47,24 @@ import { locate, occurrences, oneRun, partsOf, type RunsPart } from '../text/run
 import type { PageReader } from '../appraisal/reader.js';
 import type { OverlayPage } from '../appraisal/overlay.js';
 import { lifecycleFrom } from '../lifecycle/settings.js';
+import {
+  contentWords,
+  eventScore,
+  eventVerdict,
+  EVENT_WORDS_MARGIN,
+  MIN_CONTEXT_WORDS,
+  shortEvent,
+  WordWeights,
+  type EventVerdict,
+} from './event-words.js';
+import { readAgeTable } from './table.js';
 import { nameKey } from '../tree/classify.js';
 import {
+  blocksOfPiece,
   dateChanged,
   type KeyHit,
   type MapLookups,
+  type MapRow,
   type MigrationMaps,
   type StoredMap,
 } from './migration-map.js';
@@ -82,6 +96,11 @@ export interface ProseUnit {
   readonly field: string | null;
   readonly kind: 'text' | 'heading' | 'row' | 'fact';
   readonly section: string | null;
+  /**
+   * v3 F14.2 (D1): a description cell of an age table: "row N, description" (its row's place, 1 is the first data row).
+   * Such a finding is for review only: the prose fix never writes into a table.
+   */
+  readonly label?: string;
 }
 
 /** One finding of the prose check, as the audits receive it. */
@@ -136,6 +155,15 @@ export interface ProseCoverage {
   readonly durationMinYears: number;
   /** Rules that did not run, in words (no map: the old-date rules). */
   readonly notes: readonly string[];
+  /**
+   * v3 F14.2: mentions an old and a current row shared that were settled as the current row's (by their words, A1, or
+   * at year precision with no clear old winner, A2), so not reported.
+   */
+  readonly resolvedAsCurrent?: number;
+  /** v3 F14.2 (B1): ranges with an abbreviated end (`2A 74,488–493`) read with the start's leading digits. */
+  readonly abbreviatedRanges?: number;
+  /** v3 F14.2 (D2): the age tables' description cells scanned (their Date and KCY cells never are). */
+  readonly tableDescriptionCells?: number;
 }
 
 export interface ProseResult {
@@ -186,6 +214,8 @@ interface DateMention {
   readonly shape: DateShape | null;
   readonly reading: DateReading | null;
   readonly reason: string | null;
+  /** v3 F14.2: why it is unreadable in the bridge's words (an era the calendar does not have, a reversed range). */
+  readonly why?: 'unknown_era' | 'reversed' | 'decade_or_century';
 }
 
 interface KcyMention {
@@ -294,10 +324,41 @@ function yearlessLength(cal: Calendar, rest: string): number | null {
   if (!m) return null;
   const maxDays = Math.max(...cal.engine.definition.months.map((x) => x.length));
   if (Number(m[2]) > maxDays || (m[4] !== undefined && Number(m[4]) > maxDays)) return null;
-  // A year (grouped or not), or an era-like word and a number, after the day: the date has a year.
-  if (/^\s*,?\s*(?:(?:of|in)\s+)?(?:[\p{Lu}\d][\p{L}\d]{0,3}\s+)?\d/u.test(rest.slice(m[0].length)))
+  // A year (grouped or not), or an era-like word and a number, after the day: the date has a year. v3 F14.2 (C2): a
+  // number with an ordinal suffix is another day of a list (`Umbaeos 1st, 17th and 35th`), never a year.
+  if (
+    /^\s*,?\s*(?:(?:of|in)\s+)?(?:[\p{Lu}\d][\p{L}\d]{0,3}\s+)?\d[\d,]*(?![\d,]|(?:st|nd|rd|th)(?![\p{L}]))/u.test(
+      rest.slice(m[0].length),
+    )
+  )
     return null;
   return m[0].length;
+}
+
+/**
+ * v3 F14.2 (C4): the era word of a month-and-day date the calendar does not have (`Pahan 1st, 3E 139`,
+ * `Selyros 4th, 1E 13,519`: former-source provenance), or null. An era-like word is a short word of digits and capitals
+ * (`3E`, `1E`, `BE`); a word such as `Year` is not one.
+ */
+function unknownEra(cal: Calendar, rest: string): string | null {
+  const months = cal.engine.definition.months
+    .map((m) => m.name)
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRe)
+    .join('|');
+  const m = new RegExp(
+    String.raw`^(?:(?:c\.|ca\.|circa|approx\.|approximately|about|around)\s*)?(?:${months})\s+\d{1,3}(?:st|nd|rd|th)?\s*,?\s*([\p{L}\p{N}]{1,4})\s+\d`,
+    'iu',
+  ).exec(rest);
+  const w = m?.[1];
+  if (!w || !/^(?:\d+\p{Lu}+|\p{Lu}{1,3}\d*)$/u.test(w)) return null;
+  return cal.engine.eras.some((e) => e.abbr.toLowerCase() === w.toLowerCase()) ? null : w;
+}
+
+/** The calendar's eras as a message names them: `AA, 1A … 5A` (all of them when there are three or fewer). */
+function erasNamed(cal: Calendar): string {
+  const a = cal.engine.eras.filter((e) => !e.hideAbbr).map((e) => e.abbr);
+  return a.length <= 3 ? a.join(', ') : `${a[0]}, ${a[1]} … ${a[a.length - 1]}`;
 }
 
 function dateMentions(cal: Calendar, text: string, style: DateTextStyle): DateMention[] {
@@ -306,7 +367,22 @@ function dateMentions(cal: Calendar, text: string, style: DateTextStyle): DateMe
   for (const at of dateShapedStarts(cal, text)) {
     if (at < until) continue;
     const rest = text.slice(at);
-    const shape = readDateShape(cal.parser, rest);
+    const read = readDateShapeWhy(cal.parser, rest);
+    // v3 F14.2 (B1): a range that ends before it starts, even with an abbreviated end read in full: by hand.
+    if (read && 'problem' in read) {
+      out.push({
+        kind: 'date',
+        at,
+        text: read.text,
+        shape: null,
+        reading: null,
+        reason: read.problem,
+        why: read.problem === RANGE_REVERSED ? 'reversed' : 'decade_or_century',
+      });
+      until = at + read.text.length;
+      continue;
+    }
+    const shape = read ? read.shape : null;
     // v3 F14.1: a comma the form needs, left out (`Camue 20th 4A 90`): the engine reads the date with it put back. A
     // compressed range in a sentence (`Kumikas 19th–25th, 3A 246.`) the engine reads only on its own: the structural
     // reader's text is read once more, exactly.
@@ -322,13 +398,19 @@ function dateMentions(cal: Calendar, text: string, style: DateTextStyle): DateMe
       }
       // The date-shaped text: its first word and the number after it (`4A 1,23`), never the words after them.
       const clip = (/^\S+\s+\d(?:[\d,.]*\d)?(?:st|nd|rd|th)?/u.exec(rest)?.[0] ?? rest.slice(0, 40)).trim();
+      const era = unknownEra(cal, rest);
       out.push({
         kind: 'date',
         at,
         text: clip,
         shape: null,
         reading: null,
-        reason: r.ok ? 'not a date of the calendar' : r.reason,
+        reason: era
+          ? `‘${era}’ is not one of the calendar’s eras (${erasNamed(cal)})`
+          : r.ok
+            ? 'not a date of the calendar'
+            : r.reason,
+        ...(era ? { why: 'unknown_era' as const } : {}),
       });
       until = at + Math.max(1, clip.length);
       continue;
@@ -362,12 +444,37 @@ const truncate = (e: ShapeEnd, p: ShapePrecision): ShapeEnd => ({
   day: p === 'day' ? e.day : null,
 });
 
+/** v3 F14.2 (A1): how the event's words weighed an old and a current row of the same date. */
+interface EventJudgement {
+  readonly verdict: EventVerdict;
+  readonly oldBest: KeyHit;
+  readonly nowBest: KeyHit;
+  readonly oldScore: number;
+  readonly nowScore: number;
+  /** The old rows the best old row does not clearly beat (the old row the words point to, or the ones they cannot tell). */
+  readonly oldWinners: readonly KeyHit[];
+}
+
+/** Weighs the moved old rows against the current rows of a key, by the mention's words. */
+type EventJudge = (old: readonly KeyHit[], now: readonly KeyHit[]) => EventJudgement;
+
 type EndVerdict =
-  | { readonly kind: 'unchanged' }
+  | { readonly kind: 'unchanged'; readonly resolved?: 'words' | 'year' }
   | { readonly kind: 'none' }
-  | { readonly kind: 'obsolete'; readonly to: ShapeEnd; readonly rows: readonly KeyHit[] }
+  | {
+      readonly kind: 'obsolete';
+      readonly to: ShapeEnd;
+      readonly rows: readonly KeyHit[];
+      /** v3 F14.2: an old and a current row held it; the event's words chose the old row. */
+      readonly byWords?: EventJudgement;
+    }
   | { readonly kind: 'several'; readonly rows: readonly KeyHit[]; readonly targets: readonly string[] }
-  | { readonly kind: 'both'; readonly old: readonly KeyHit[]; readonly now: readonly KeyHit[] };
+  | {
+      readonly kind: 'both';
+      readonly old: readonly KeyHit[];
+      readonly now: readonly KeyHit[];
+      readonly judged: EventJudgement | null;
+    };
 
 const newEndOf = (h: KeyHit): ShapeEnd | null => {
   const s = h.row.newShape;
@@ -401,7 +508,31 @@ function movedAt(h: KeyHit, p: ShapePrecision): boolean {
   return shapeKey(o, q) !== shapeKey(n, q);
 }
 
-function judgeEnd(e: ShapeEnd, p: ShapePrecision, look: MapLookups): EndVerdict {
+/** Old rows that all land on one new key at a precision (and all changed): that key's end, else null. */
+function oneTarget(
+  rows: readonly KeyHit[],
+  p: ShapePrecision,
+): { to: ShapeEnd | null; targets: Map<string, ShapeEnd | null> } {
+  const targets = new Map<string, ShapeEnd | null>();
+  for (const h of rows) {
+    const n = newEndOf(h);
+    targets.set(n ? keyAt(n, p) : `(row ${h.row.rowId} is gone)`, n ? truncate(n, p) : null);
+  }
+  const to =
+    targets.size === 1 && rows.every((h) => dateChanged(h.row)) ? ([...targets.values()][0] ?? null) : null;
+  return { to, targets };
+}
+
+/**
+ * One end of a mention against the map at its precision; `judge` weighs an old and a current row of the key by the
+ * mention's words (v3 F14.2, A1).
+ */
+function judgeEnd(
+  e: ShapeEnd,
+  p: ShapePrecision,
+  look: MapLookups,
+  judge: EventJudge | null = null,
+): EndVerdict {
   const k = keyAt(e, p);
   const old = look.byOldKey.get(k) ?? [];
   const now = look.byNewKey.get(k) ?? [];
@@ -411,18 +542,40 @@ function judgeEnd(e: ShapeEnd, p: ShapePrecision, look: MapLookups): EndVerdict 
     // current row holds it. Rows unchanged at that precision (a refinement within the year), and rows deleted, say
     // nothing: the current row's reading stands (the Third, Fourth and Fifth Ages).
     const moved = old.filter((h) => movedAt(h, p));
-    return moved.length === 0 ? { kind: 'unchanged' } : { kind: 'both', old: moved, now };
+    if (moved.length === 0) return { kind: 'unchanged' };
+    const j = judge ? judge(moved, now) : null;
+    // v3 F14.2 (A1): the current row's event clearly matches the mention's words: it is the current date.
+    if (j?.verdict === 'current') return { kind: 'unchanged', resolved: 'words' };
+    // A1: the old row's event clearly matches: it is an old date, fixable only when that row lands on one new date.
+    if (j?.verdict === 'old') {
+      const t = oneTarget(j.oldWinners, p);
+      if (t.to) return { kind: 'obsolete', to: t.to, rows: j.oldWinners, byWords: j };
+      return { kind: 'several', rows: j.oldWinners, targets: [...t.targets.keys()] };
+    }
+    // v3 F14.2 (A2): a year that still holds a current row stands as current, unless the words chose a moved old row.
+    if (p === 'year') return { kind: 'unchanged', resolved: 'year' };
+    return { kind: 'both', old: moved, now, judged: j };
   }
-  const targets = new Map<string, ShapeEnd | null>();
-  for (const h of old) {
-    const n = newEndOf(h);
-    targets.set(n ? keyAt(n, p) : `(row ${h.row.rowId} is gone)`, n ? truncate(n, p) : null);
+  const t = oneTarget(old, p);
+  if (t.to) return { kind: 'obsolete', to: t.to, rows: old };
+  return { kind: 'several', rows: old, targets: [...t.targets.keys()] };
+}
+
+/** v3 F14.2 (B2): a current row whose date falls inside a range mention's span, at the mention's precision. */
+function currentRowInside(s: DateShape, look: MapLookups): KeyHit | null {
+  if (!s.end) return null;
+  const p = s.precision;
+  for (const h of look.newRows) {
+    if (!h.row.newShape) continue;
+    for (const e of [h.row.newShape.start, h.row.newShape.end]) {
+      if (!e) continue;
+      const q = coarsest(p, endPrecision(e));
+      const x = truncate(e, q);
+      if (compareShapeEnds(x, truncate(s.start, q)) >= 0 && compareShapeEnds(x, truncate(s.end, q)) <= 0)
+        return h;
+    }
   }
-  if (targets.size === 1 && old.every((h) => dateChanged(h.row))) {
-    const to = [...targets.values()][0];
-    if (to) return { kind: 'obsolete', to, rows: old };
-  }
-  return { kind: 'several', rows: old, targets: [...targets.keys()] };
+  return null;
 }
 
 /** The old rows either side of an end that no row holds (the interval it lies in), or null. */
@@ -496,6 +649,76 @@ const rowView = (h: KeyHit) => ({
 });
 
 const clip = (s: string, n = 200) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const round = (n: number) => Math.round(n * 100) / 100;
+
+/** A row's event text on a side: the old row's as it was (its current text when it had none), the current row's now. */
+const eventOf = (h: KeyHit, side: 'old' | 'now') =>
+  (side === 'old'
+    ? (h.row.oldDescription ?? h.row.newDescription)
+    : (h.row.newDescription ?? h.row.oldDescription)) ?? '';
+
+/** v3 F14.2 (A1): a run's word weights (IDF over its in-scope units) and each row's event words, cached. */
+export interface RunWords {
+  readonly weights: WordWeights;
+  rowWords(row: MapRow, side: 'old' | 'now'): ReadonlySet<string>;
+}
+
+function runWords(cal: Calendar, weights: WordWeights): RunWords {
+  const cache = new Map<string, ReadonlySet<string>>();
+  return {
+    weights,
+    rowWords(row, side) {
+      const k = `${side}|${row.rowId}`;
+      let w = cache.get(k);
+      if (!w) {
+        // An old row: its event as it was and as it is (a description edited with the move is still the same event).
+        const text =
+          side === 'old'
+            ? `${row.oldDescription ?? ''} ${row.newDescription ?? ''}`
+            : (row.newDescription ?? '');
+        w = contentWords(text, cal);
+        cache.set(k, w);
+      }
+      return w;
+    },
+  };
+}
+
+/** v3 F14.2 (D1): a description cell's date that is its own row's date (at the coarser precision): not a mention. */
+function ownDate(d: DateMention, own: MapRow | null): boolean {
+  const s = own?.newShape;
+  if (!s || !d.shape) return false;
+  const p = d.shape.precision;
+  const mine = [d.shape.start, d.shape.end].filter((e): e is ShapeEnd => e !== null);
+  const its = [s.start, s.end].filter((e): e is ShapeEnd => e !== null);
+  return mine.every((a) =>
+    its.some((b) => {
+      const q = coarsest(p, endPrecision(b));
+      return shapeKey(a, q) === shapeKey(b, q);
+    }),
+  );
+}
+
+/** v3 F14.2 (D1): an age table's description cell. */
+interface TableCell {
+  readonly documentId: string;
+  readonly rowId: string;
+  /** Its row's place among the table's data rows (1 is the first). */
+  readonly row: number;
+  readonly age: string;
+  readonly text: string;
+}
+
+/** What one unit gave: its findings, its durations (listed or not by page), and the coverage's counts. */
+interface UnitResult {
+  readonly items: ProseItem[];
+  readonly durations: ProseItem[];
+  readonly touches: boolean;
+  /** Mentions settled as the current row's (A1, A2). */
+  readonly resolved: number;
+  /** Ranges read with an abbreviated end (B1). */
+  readonly abbreviated: number;
+}
 const normText = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
 
 /** The KCY style a target is written in: the original's grouping, minus and range separator, the confirmed rest. */
@@ -648,11 +871,17 @@ export class ChronologyProse {
     // page that mentions a date of one of them, or whose Temporal Scope reaches into one; with no map, on every page.
     const compressed = look ? compressedEras(look) : null;
     let durationsWithheld = 0;
-    for (const page of reader.all()) {
-      if (slicer.due()) await slicer.turn();
-      if (page.kind === 'root') continue;
-      const why = this.exclusion(page, reader, state.rootId, config);
-      const units = (unitsOf.all(projectId, page.id) as Obj[]).map((r) => ({
+    // v3 F14.2 (A1): pass one settles the scope and weighs every in-scope unit's words (their IDF); pass two classifies.
+    type IndexUnit = {
+      unit: string;
+      text: string;
+      documentId: string | null;
+      blockId: string | null;
+      field: string | null;
+      section: string | null;
+    };
+    const unitsOfPage = (id: string): IndexUnit[] =>
+      (unitsOf.all(projectId, id) as Obj[]).map((r) => ({
         unit: String(r.unit),
         text: typeof r.text === 'string' ? r.text : '',
         documentId: (r.document_id as string | null) ?? null,
@@ -660,6 +889,30 @@ export class ChronologyProse {
         field: (r.field as string | null) ?? null,
         section: (r.section as string | null) ?? null,
       }));
+    /** The units of an in-scope page the check reads (a unit left out is counted on the first pass only). */
+    const scannedUnits = (units: readonly IndexUnit[], count: boolean): IndexUnit[] =>
+      units.filter((u) => {
+        if (u.unit !== 'text' && u.unit !== 'heading' && u.unit !== 'row' && u.unit !== 'fact') return false;
+        if (u.unit === 'fact' && u.field && nameKey(u.field) === continuityField) return false;
+        if (isNonCurrent(u.section, compiledMarkers)) {
+          if (count) unitsExcluded['non-current section'] = (unitsExcluded['non-current section'] ?? 0) + 1;
+          return false;
+        }
+        if (u.unit === 'row' && isNonCurrent(u.text, compiledMarkers, { row: true })) {
+          if (count) unitsExcluded['non-current row'] = (unitsExcluded['non-current row'] ?? 0) + 1;
+          return false;
+        }
+        return true;
+      });
+    const weights = new WordWeights();
+    const pages: OverlayPage[] = [];
+    let cells: TableCell[] = [];
+    let chronologyPage: OverlayPage | null = null;
+    for (const page of reader.all()) {
+      if (slicer.due()) await slicer.turn();
+      if (page.kind === 'root') continue;
+      const why = this.exclusion(page, reader, state.rootId, config);
+      const units = unitsOfPage(page.id);
       const continuity = units.find(
         (u) => u.unit === 'fact' && u.field && nameKey(u.field) === continuityField,
       );
@@ -672,6 +925,13 @@ export class ChronologyProse {
             : null);
       if (reason) {
         excluded[reason] = (excluded[reason] ?? 0) + 1;
+        // v3 F14.2 (D1): the chronology page stays out, but its age tables' description cells are read (never the Date
+        // or KCY cells), from the snapshot's pieces.
+        if (reason === 'chronology page') {
+          chronologyPage = page;
+          cells = await this.tableCells(page, cal, config, compiledMarkers);
+          for (const c of cells) weights.add(contentWords(c.text, cal));
+        }
         continue;
       }
       inScope++;
@@ -679,53 +939,94 @@ export class ChronologyProse {
         missing.push({ id: page.id, name: page.rawName, pieces: [...page.unreadable] });
       if (units.length === 0) continue;
       scanned++;
+      pages.push(page);
+      for (const u of scannedUnits(units, true)) {
+        unitCount++;
+        weights.add(contentWords(u.text, cal));
+      }
+    }
+    const words = runWords(cal, weights);
+    let resolvedAsCurrent = 0;
+    let abbreviatedRanges = 0;
+    const common = {
+      projectId,
+      reader,
+      cal,
+      style,
+      kcyStyle,
+      look,
+      map,
+      firstKcy,
+      lastKcy,
+      durationMin,
+      compressed,
+      words,
+    };
+    for (const page of pages) {
+      if (slicer.due()) await slicer.turn();
+      const units = unitsOfPage(page.id);
       const isNarrative = narrative.has(page.id);
       const temporal = units.find((u) => u.unit === 'fact' && u.field && nameKey(u.field) === temporalField);
       let touches =
         compressed === null || (temporal !== undefined && scopeReaches(cal, temporal.text, compressed));
       const pageDurations: ProseItem[] = [];
-      for (const u of units) {
-        if (u.unit !== 'text' && u.unit !== 'heading' && u.unit !== 'row' && u.unit !== 'fact') continue;
-        if (u.unit === 'fact' && u.field && nameKey(u.field) === continuityField) continue;
-        if (isNonCurrent(u.section, compiledMarkers)) {
-          unitsExcluded['non-current section'] = (unitsExcluded['non-current section'] ?? 0) + 1;
-          continue;
-        }
-        if (u.unit === 'row' && isNonCurrent(u.text, compiledMarkers, { row: true })) {
-          unitsExcluded['non-current row'] = (unitsExcluded['non-current row'] ?? 0) + 1;
-          continue;
-        }
-        unitCount++;
+      for (const u of scannedUnits(units, false)) {
         const unit: ProseUnit = {
           documentId: u.documentId,
           blockId: u.blockId,
           field: u.unit === 'fact' ? u.field : null,
-          kind: u.unit,
+          kind: u.unit as ProseUnit['kind'],
           section: u.section,
         };
         const c = await this.classifyUnit({
-          projectId,
+          ...common,
           page,
-          reader,
           unit,
           text: u.text,
-          cal,
-          style,
-          kcyStyle,
-          look,
-          map,
-          firstKcy,
-          lastKcy,
-          durationMin,
           isNarrative,
-          compressed,
+          own: null,
         });
         items.push(...c.items);
         pageDurations.push(...c.durations);
+        resolvedAsCurrent += c.resolved;
+        abbreviatedRanges += c.abbreviated;
         if (c.touches) touches = true;
       }
       if (touches) items.push(...pageDurations);
       else durationsWithheld += pageDurations.length;
+    }
+    // v3 F14.2 (D1): the age tables' description cells, "row N, description"; their findings are for review only.
+    const rowsById = new Map((look?.newRows ?? []).map((h) => [h.row.rowId, h.row]));
+    for (const cell of cells) {
+      if (slicer.due()) await slicer.turn();
+      const own = rowsById.get(cell.rowId) ?? null;
+      const c = await this.classifyUnit({
+        ...common,
+        page: chronologyPage!,
+        unit: {
+          documentId: cell.documentId,
+          blockId: cell.rowId,
+          field: null,
+          kind: 'row',
+          section: cell.age,
+          label: `row ${cell.row}, description`,
+        },
+        text: cell.text,
+        isNarrative: false,
+        own,
+      });
+      items.push(...c.items);
+      resolvedAsCurrent += c.resolved;
+      abbreviatedRanges += c.abbreviated;
+      // A duration in a row of a compressed age (or naming a date of one) is listed; others are not.
+      const inCompressed =
+        compressed === null ||
+        c.touches ||
+        (own?.newShape !== null &&
+          own?.newShape !== undefined &&
+          compressed.indexes.has(own.newShape.start.eraIndex));
+      if (inCompressed) items.push(...c.durations);
+      else durationsWithheld += c.durations.length;
     }
     if (durationsWithheld > 0)
       notes.push(
@@ -757,8 +1058,38 @@ export class ChronologyProse {
       counts,
       durationMinYears: durationMin,
       notes,
+      resolvedAsCurrent,
+      abbreviatedRanges,
+      tableDescriptionCells: cells.length,
     };
     return { items, coverage, summary: proseSummary(coverage) };
+  }
+
+  /**
+   * v3 F14.2 (D1): the description cells of the chronology page's age tables, from the snapshot's pieces: each row's
+   * Historical Event cell only (never its Date or KCY cell), with its place ("row N"). A row marked non-current is left
+   * out, as a prose row is.
+   */
+  private async tableCells(
+    page: OverlayPage,
+    cal: Calendar,
+    config: ChronologyConfig,
+    markers: readonly string[] | null,
+  ): Promise<TableCell[]> {
+    const out: TableCell[] = [];
+    for (const a of config.ages) {
+      const doc = page.documents.find((d) => d.id === a.tableDocumentId);
+      if (!doc) continue;
+      const blocks = blocksOfPiece(await this.d.piece(doc.sha256));
+      const t = blocks ? readAgeTable(blocks, cal.parser, config.style.date, config.columns) : null;
+      if (!t) continue;
+      for (const r of t.rows) {
+        const text = r.description.normalize('NFKC').replace(/\s+/g, ' ').trim();
+        if (!r.id || text === '' || isNonCurrent(text, markers, { row: true })) continue;
+        out.push({ documentId: doc.id, rowId: r.id, row: r.index + 1, age: a.name, text });
+      }
+    }
+    return out;
   }
 
   /** Why a page is out of scope, or null (the appraisal's labels; never re-derived). */
@@ -795,16 +1126,25 @@ export class ChronologyProse {
     readonly durationMin: number;
     readonly isNarrative: boolean;
     readonly compressed: CompressedEras | null;
-  }): Promise<{ items: ProseItem[]; durations: ProseItem[]; touches: boolean }> {
+    /** v3 F14.2 (A1): the run's word weights, and each row's event words. */
+    readonly words: RunWords;
+    /**
+     * v3 F14.2 (D1): the row a table description cell belongs to: its own (current) date or KCY written in its
+     * description is never a mention of itself. Its old date there is (a description left behind by the migration).
+     */
+    readonly own: MapRow | null;
+  }): Promise<UnitResult> {
     const { text, cal, look, map } = o;
-    const dates = dateMentions(cal, text, o.style);
+    const dates = dateMentions(cal, text, o.style).filter((d) => !ownDate(d, o.own));
     const kcys = kcyMentions(text);
     const durations = durationMentions(text, [
       ...dates.map((d) => ({ at: d.at, len: d.text.length })),
       ...kcys.map((k) => ({ at: k.at, len: k.whole.length })),
     ]);
     if (dates.length === 0 && kcys.length === 0 && durations.length === 0)
-      return { items: [], durations: [], touches: false };
+      return { items: [], durations: [], touches: false, resolved: 0, abbreviated: 0 };
+    let resolved = 0;
+    const abbreviated = dates.filter((d) => d.shape?.abbreviated === true).length;
     const touches =
       o.compressed !== null &&
       dates.some(
@@ -847,6 +1187,7 @@ export class ChronologyProse {
             ...(o.unit.blockId ? { blockId: o.unit.blockId } : {}),
             ...(o.unit.field ? { field: o.unit.field } : {}),
             ...(o.unit.section ? { section: o.unit.section } : {}),
+            ...(o.unit.label ? { label: o.unit.label } : {}),
           },
           mention: m.text,
           occurrence,
@@ -856,9 +1197,67 @@ export class ChronologyProse {
         },
       };
     };
-    const where = o.unit.field ? `in ${o.unit.field}` : 'in the text';
+    const where = o.unit.label ? `in ${o.unit.label}` : o.unit.field ? `in ${o.unit.field}` : 'in the text';
+    // v3 F14.2 (A1): the words a mention is judged by: its sentence (inside its table cell, for a row), widened to the
+    // whole block when the sentence is short.
+    const cellOf = (at: number): { start: number; end: number } => {
+      if (o.unit.kind !== 'row' || o.unit.label) return { start: 0, end: text.length };
+      let start = 0;
+      for (const m of text.matchAll(/ \| /gu)) {
+        if (m.index >= at) return { start, end: m.index };
+        start = m.index + m[0].length;
+      }
+      return { start, end: text.length };
+    };
+    const contextOf = (at: number): Set<string> => {
+      const c = cellOf(at);
+      const sen = sentenceOf(at);
+      const a = Math.max(c.start, sen.start);
+      const b = Math.min(c.end, sen.end);
+      const w = contentWords(text.slice(a, Math.max(a, b)), cal);
+      return w.size >= MIN_CONTEXT_WORDS ? w : contentWords(text, cal);
+    };
+    const judgeBy = (at: number): EventJudge => {
+      // Built only when an old and a current row of the date compete.
+      let words: Set<string> | null = null;
+      return (old, now) => {
+        const ctx = (words ??= contextOf(at));
+        const ranked = (hs: readonly KeyHit[], side: 'old' | 'now') =>
+          hs
+            .map((h) => ({ h, score: eventScore(ctx, o.words.rowWords(h.row, side), o.words.weights) }))
+            .sort((x, y) => y.score - x.score);
+        const os = ranked(old, 'old');
+        const ns = ranked(now, 'now');
+        const ob = os[0]!;
+        const nb = ns[0]!;
+        return {
+          verdict: eventVerdict(ob.score, nb.score),
+          oldBest: ob.h,
+          nowBest: nb.h,
+          oldScore: ob.score,
+          nowScore: nb.score,
+          oldWinners: os
+            .filter((x) => !(ob.score > 0 && ob.score >= EVENT_WORDS_MARGIN * x.score))
+            .map((x) => x.h),
+        };
+      };
+    };
     // A fixable case is edited only on a Source page, outside a quotation and inside one text run.
     const fixable = async (item: ProseItem): Promise<ProseItem> => {
+      // v3 F14.2 (D1): a table description cell is for review only: the prose fix never writes into a table.
+      if (o.unit.label)
+        return {
+          ...item,
+          code: 'chronology_prose_review',
+          to: null,
+          message: `${item.message} It is in an age table’s description cell: for review only (the prose fix never writes into a table).`,
+          evidence: {
+            ...item.evidence,
+            suggestions: [item.to],
+            why: 'table_description',
+            fixCode: item.code,
+          },
+        };
       if (o.isNarrative)
         return {
           ...item,
@@ -901,9 +1300,13 @@ export class ChronologyProse {
           base(
             'chronology_prose_unreadable',
             d,
-            `“${d.text}” ${where} looks like a date, but neither the calendar nor the structural reader can read it (${d.reason ?? 'not a date'}).`,
+            d.why === 'unknown_era'
+              ? `“${d.text}” ${where} looks like a date of another reckoning (former-source provenance): ${d.reason}. It is not converted; check it by hand.`
+              : d.why === 'reversed'
+                ? `“${d.text}” ${where} cannot be read: the ${d.reason}, even with its end read in full; check it by hand.`
+                : `“${d.text}” ${where} looks like a date, but neither the calendar nor the structural reader can read it (${d.reason ?? 'not a date'}).`,
             null,
-            { why: 'unreadable', reason: d.reason },
+            { why: d.why ?? 'unreadable', reason: d.reason },
           ),
         );
         continue;
@@ -923,9 +1326,14 @@ export class ChronologyProse {
       }
       const s = d.shape;
       const p = s.precision;
-      const v1 = judgeEnd(s.start, p, look);
-      const v2 = s.end ? judgeEnd(s.end, p, look) : null;
+      const judge = judgeBy(d.at);
+      const v1 = judgeEnd(s.start, p, look, judge);
+      const v2 = s.end ? judgeEnd(s.end, p, look, judge) : null;
       const verdicts = v2 ? [v1, v2] : [v1];
+      const before = out.length;
+      const settle = () => {
+        if (out.length === before && verdicts.some((v) => v.kind === 'unchanged' && v.resolved)) resolved++;
+      };
       const obsolete = verdicts.filter((v) => v.kind === 'obsolete');
       const settled = verdicts.every((v) => v.kind === 'obsolete' || v.kind === 'unchanged');
       if (obsolete.length > 0 && settled) {
@@ -934,6 +1342,9 @@ export class ChronologyProse {
           end: s.end ? (v2 && v2.kind === 'obsolete' ? v2.to : s.end) : null,
         };
         const rows = obsolete.flatMap((v) => (v.kind === 'obsolete' ? v.rows : []));
+        const byWords = obsolete
+          .map((v) => (v.kind === 'obsolete' ? (v.byWords ?? null) : null))
+          .find((x) => x !== null);
         const target = rewriteShape(cal.parser, s, to);
         if (target === null) {
           out.push(
@@ -958,9 +1369,23 @@ export class ChronologyProse {
             base(
               'chronology_prose_old_date',
               d,
-              `“${d.text}” ${where} is a date from before the calendar migration: every chronology row that held it now holds ${target} (${rows.length} row${rows.length === 1 ? '' : 's'}).`,
+              byWords
+                ? `“${d.text}” ${where} is a date from before the calendar migration: its words match the old row “${shortEvent(eventOf(byWords.oldBest, 'old'))}”, which now holds ${target}, not the current row “${shortEvent(eventOf(byWords.nowBest, 'now'))}” of that date.`
+                : `“${d.text}” ${where} is a date from before the calendar migration: every chronology row that held it now holds ${target} (${rows.length} row${rows.length === 1 ? '' : 's'}).`,
               target,
-              { old: d.text, new: target, rows: rows.map(rowView), precision: p },
+              {
+                old: d.text,
+                new: target,
+                rows: rows.map(rowView),
+                precision: p,
+                ...(byWords
+                  ? {
+                      decidedBy: 'event words',
+                      currentRows: [rowView(byWords.nowBest)],
+                      scores: { old: round(byWords.oldScore), current: round(byWords.nowScore) },
+                    }
+                  : {}),
+              },
             ),
           ),
         );
@@ -985,17 +1410,23 @@ export class ChronologyProse {
       }
       const both = verdicts.find((v) => v.kind === 'both');
       if (both && both.kind === 'both') {
+        // v3 F14.2 (A3): name the two events that compete, the old row's first.
+        const ob = both.judged?.oldBest ?? both.old[0]!;
+        const nb = both.judged?.nowBest ?? both.now[0]!;
         out.push(
           base(
             'chronology_prose_review',
             d,
-            `“${d.text}” ${where} is held by an old row and by a current row with a different event: it could be either.`,
+            `“${d.text}” ${where} could be either: the old row “${shortEvent(eventOf(ob, 'old'))}” (${ob.row.newDateText ? `now ${ob.row.newDateText}` : 'its row is gone'}) or the current row “${shortEvent(eventOf(nb, 'now'))}” (still ${nb.row.newDateText ?? d.text}).`,
             null,
             {
               why: 'both',
               oldRows: both.old.map(rowView),
               currentRows: both.now.map(rowView),
               suggestions: [...new Set(both.old.map((h) => h.row.newDateText ?? '(row gone)'))],
+              ...(both.judged
+                ? { scores: { old: round(both.judged.oldScore), current: round(both.judged.nowScore) } }
+                : {}),
             },
           ),
         );
@@ -1003,7 +1434,15 @@ export class ChronologyProse {
       }
       // No row holds it (at least one end): an interval, or outside the calendar.
       const free = verdicts.some((v) => v.kind === 'none');
-      if (!free) continue;
+      if (!free) {
+        settle();
+        continue;
+      }
+      // v3 F14.2 (B2): a range holding a current row is never interpolated, whatever its ends.
+      if (currentRowInside(s, look)) {
+        settle();
+        continue;
+      }
       const e = v1.kind === 'none' ? s.start : s.end!;
       const b = bounding(e, look);
       // v3 F14.1: an interval between two rows that both moved at the mention's precision; else no suggestion.
@@ -1036,10 +1475,13 @@ export class ChronologyProse {
             { why: 'outside_calendar' },
           ),
         );
+      settle();
     }
 
     // ---------------------------------------------------------------------------------------- KCYs (rule 1, 3)
     for (const k of kcys) {
+      // v3 F14.2 (D1): a description cell's own row's KCY is never a mention of itself.
+      if (o.own?.newKcy && sameKcy(k.value, o.own.newKcy)) continue;
       const sentence = sentenceOf(k.at);
       const inSentence = dates.filter((d) => d.at >= sentence.start && d.at < sentence.end);
       // The nearest date: the one immediately before the KCY, else the nearest.
@@ -1160,7 +1602,7 @@ export class ChronologyProse {
         ),
       );
     }
-    return { items: out, durations: listed, touches };
+    return { items: out, durations: listed, touches, resolved, abbreviated };
   }
 
   /** Why a fixable mention cannot be edited in one text run (the snapshot's runs), or null. */
@@ -1245,7 +1687,22 @@ export function proseSummary(c: ProseCoverage): string {
           .join(', ')}) in ${c.pagesInScope.toLocaleString('en-GB')} in-scope pages`;
   const map = c.map ? `map ${c.map.id} (from ${c.map.beforeSnapshotId})` : 'no migration map (KCYs only)';
   const missing = c.missing.length > 0 ? `; ${c.missing.length} in-scope page(s) not fully in the index` : '';
-  return `${head}, ${snap}, ${map}; ${excludedTotal.toLocaleString('en-GB')} pages excluded${reasons ? ` (${reasons})` : ''}${missing}.`;
+  const more = coverageExtras(c);
+  return `${head}, ${snap}, ${map}; ${excludedTotal.toLocaleString('en-GB')} pages excluded${reasons ? ` (${reasons})` : ''}${missing}${more.length > 0 ? `; ${more.join('; ')}` : ''}.`;
+}
+
+/**
+ * v3 F14.2 (E): the coverage line's newer counts, in words: the age tables' description cells read (D2), the mentions
+ * settled as the current row's (A), the abbreviated ranges read (B). Empty for a run before F14.2.
+ */
+export function coverageExtras(c: ProseCoverage): string[] {
+  const n = (x: number) => x.toLocaleString('en-GB');
+  const out: string[] = [];
+  if (c.tableDescriptionCells !== undefined)
+    out.push(`${n(c.tableDescriptionCells)} table description cells`);
+  if (c.resolvedAsCurrent !== undefined) out.push(`resolved as current ${n(c.resolvedAsCurrent)}`);
+  if (c.abbreviatedRanges !== undefined) out.push(`abbreviated ranges read ${n(c.abbreviatedRanges)}`);
+  return out;
 }
 
 /** Whether a stored prose finding carries a fix (its code, and a replacement). */

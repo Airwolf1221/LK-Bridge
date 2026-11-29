@@ -299,6 +299,69 @@ cost (1,400 requests for 400 fixes on 150 pages) and discovery (no request) are 
 The stored map keeps each row's structure as read when it was built: rebuild it from the same snapshot after deploying,
 so an old row whose comma was left out is read.
 
+## Amendment 2 (29 November 2026, v3 F14.2): the second live run, the false findings for the author
+
+After F14.1 and a map rebuild the live check reported 188 findings: `chronology_prose_kcy` 4 (all right, checked by hand
+against the table), 165 for the author and 19 by hand. About 130 of the 165 were false, from two causes (A and B); the
+by-hand list showed reader gaps (C); the tables' own description cells were never read (D).
+
+1. **A. "Could be either" settled from the event's words** (src/chronology/event-words.ts). When an old row that moved
+   and a current row share a mention's date at its precision, each candidate row's **content words** (its Historical
+   Event cell before and after the migration, less stop words, numbers, the calendar's month, weekday and era words and
+   the calendar words: day, week, year, age…; each reduced to a short stem, so departed, departs and departure are one
+   word) are compared with the mention's sentence (inside its table cell for a table row, or its sidebar field), widened
+   to the whole block when the sentence has fewer than four content words. A candidate scores the overlap weighted by
+   rarity: the IDF over the run's in-scope units (the full-text index's units, the description cells included), computed
+   on a first pass of the run before any unit is classified. **One side wins clearly when its best score is at least
+   `EVENT_WORDS_MARGIN` (2) times the other's** (and above nothing); a constant of the module, not a setting, tested on
+   each side. **Chosen, 2**: a sentence about an event shares most of its rare words with that event's row, while a
+   coincidental shared word rarely carries half that weight; with IDF weights a common word cannot outweigh one rare
+   name. The current row wins: no finding, counted as "resolved as current". The old row wins: `chronology_prose_old_date`
+   under the existing rule (fixable only when the old rows the words point to land on one new date; otherwise review
+   `several`), with `decidedBy: "event words"` and the scores in its evidence. Otherwise review as before.
+2. **A2. Year precision.** A year mention, or each end of a year range, that still holds a current row stands as current
+   unless the words clearly choose a moved old row: a moved row on its own no longer makes a year doubtful.
+3. **A3. The review message names both events**, each shortened to about 60 characters from its end: “could be either:
+   the old row “household has been told of the impending return” (now Frostmoot 2nd, 4A 604) or the current row “…
+   Sarias 6th, 4A 605” (still Selyros 40th, 4A 605)”.
+4. **B. Abbreviated range ends. The confirmed cause**: the structural reader's bare second year (`4A 640–645`) took the
+   digits as written, so `2A 74,488–493` was read as 2A 74,488 to the year **2A 493**; the end then had no row, and
+   lay between two moved Second Age rows (2A 11 and 2A 94 now), so it was "interpolated". The engine had read the start
+   alone (its own bare-year rule refused an end before the start), so the date was never "outside the calendar".
+   **B1**: an end with fewer digits than its start that, as written, would come before it shares the start's leading
+   digits (`74,488–493` → 74,488–74,493, `1,239–45` → 1,239–1,245; separators on either side or none); the shape's
+   canonical text writes the end whole for the engine, and a rewrite keeps it abbreviated where it still reads back. A
+   range that still ends before it starts is unreadable, by hand: "range ends before it starts" (`readDateShapeWhy`).
+   **B2**: a range mention with a current row inside its span (at its precision) is never interpolated, whatever its
+   ends.
+5. **C. Reader gaps.** C1: a range joined by `to`, `until` or `through` is read exactly as the dash form
+   (`DateParser.matchPrefix` takes the word; the canonical text has `-`), across years too. C2: a number with an
+   ordinal suffix after a month and day (`Umbaeos 1st, 17th and 35th`) is another day, never a year: no year, no
+   finding. C3: `4A 130s` is the year range 4A 130 to 4A 139 (form `decade`, year precision); a year ending in 00 with
+   an "s" may be a decade or a century and is not guessed (by hand). C4: a month and day followed by an era-like word
+   the calendar does not have (`Pahan 1st, 3E 139`, `Selyros 4th, 1E 13,519`) stays by hand with "‘3E’ is not one of
+   the calendar’s eras (AA, 1A … 5A)"; never converted. C5: `Selaphos 636` and `Kumikas 1st, Year 1` unchanged.
+6. **D. The age tables' description cells.** The chronology page stays excluded (and counted so), but each age table's
+   Historical Event cell is read from the snapshot's piece (never the Date or KCY cell), labelled "row N, description",
+   and classified as any unit. **A row's own date never counts as a mention of itself**: its Date and KCY cells are not
+   read, and its current date or KCY written in its own description is no finding (**chosen**: the row stays a
+   candidate for its description's other dates, so a description still holding its row's OLD date is reported with
+   the new one as its suggestion). Every finding there is review (`why: "table_description"`, `fixCode`); `planProseFix`
+   refuses any finding on the chronology page or in an age table document before any step.
+7. **E. Coverage**: "N table description cells", "resolved as current N", "abbreviated ranges read N", on the run's
+   coverage (`tableDescriptionCells`, `resolvedAsCurrent`, `abbreviatedRanges`), its summary and the Chronology page.
+
+Expected changes to the F14 and F14.1 suites (the rules changed, as the brief foresaw): the F14 fixture's “The bells rang
+on Camue 3rd, 4A 200” was "could be either"; its words are the moved row's ("The bells ring"), so it is now
+`chronology_prose_old_date` (Camue 3rd, 4A 150) and the fix test applies it. The F14.1 fixture's “The second war is
+remembered for 2A 6,000” was "could be either" at year precision; under A2 it stands as current (the words do not
+choose the moved row). The "could be either" case is now test/f14/settle.test.ts's.
+
+Tests: test/f14/settle.test.ts (an Arkona-shaped world from the second run's cases: every negative fails on the F14.1
+code), test/f14/settle-pure.test.ts (the reader's new forms, the margin on each side, the fix's refusal). No migration,
+no setting; discovery still makes no request, and the cost of a fix is unchanged. After deploying, the map stays: run
+the prose check again.
+
 ## Deferred
 
 - An age split across several tables (the roughly 500 KB rule): its own design.

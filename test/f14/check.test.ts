@@ -125,7 +125,10 @@ describe('rule 3: for the author’s judgement (chronology_prose_review)', () =>
   const why = (block: string, mention: string) => one(block, mention)?.evidence.why;
   it('several new keys; an old and a current row; interpolated; outside the calendar; a deleted row', () => {
     expect(why('pb8', '4A 600')).toBe('several');
-    expect(why('pb9', 'Camue 3rd, 4A 200')).toBe('both');
+    // v3 F14.2 (A1): an old and a current row share Camue 3rd, 4A 200, and the sentence's words ("bells") are the old
+    // row's ("The bells ring"): an old date, no longer "could be either" (test/f14/event-words.test.ts has that case).
+    expect(one('pb9', 'Camue 3rd, 4A 200')).toMatchObject({ code: 'chronology_prose_old_date' });
+    expect(one('pb9', 'Camue 3rd, 4A 200')!.fix!.args.to).toBe('Camue 3rd, 4A 150');
     expect(why('pb10', 'Isar 5th, 4A 250')).toBe('interpolated');
     expect(one('pb10', 'Isar 5th, 4A 250')!.evidence.suggestions).toEqual([
       'between Camue 3rd, 4A 150 and Camue 3rd, 4A 200 (interpolated; check)',

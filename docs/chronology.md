@@ -324,6 +324,23 @@ precision:
   AA, 1A and 2A), or whose Temporal Scope reaches into one; the run's notes say how many were left out. Each run records what it covered (the snapshot and its age, the
   map, the pages in scope and excluded by reason, any page not fully in the index), and its summary always says so.
 
+Since v3 F14.2:
+
+- **Could be either** is settled by the event's words. When an old row that moved and a current row hold the same date,
+  the words of each row's event (its Historical Event cell) are compared with the mention's sentence, the rarer words
+  weighing more: the side scoring at least twice the other wins. The current row wins: no finding ("resolved as
+  current" in the coverage). The old row wins: an old date, fixable when that row has one new date. Otherwise the
+  review finding names both events. A year (or a range of years) that still holds a current row stands as current
+  unless a moved row clearly wins.
+- **Abbreviated range ends** (`2A 74,488–493`, `1,239–45`) share the start's leading digits; a range that still ends
+  before it starts is by hand ("range ends before it starts"). A range holding a current row is never interpolated.
+- **More forms**: ranges with `to`, `until` or `through`; a day list with no year (`Umbaeos 1st, 17th and 35th`); a
+  decade (`4A 130s`, the years 4A 130 to 4A 139). A date in an era the calendar does not have (`Pahan 1st, 3E 139`)
+  stays by hand and says “‘3E’ is not one of the calendar’s eras (AA, 1A … 5A)”.
+- **The age tables' description cells** are checked ("row N, description"; never the Date or KCY cells; a row's own
+  date in its description is no finding). Their findings are for review only: the fix never writes into a table.
+- The coverage line adds "N table description cells", "resolved as current N" and "abbreviated ranges read N".
+
 **The fix.** "Apply fix…" (or "Propose a fix") on a page applies all of its open fixable findings as one job: each
 mention found again where the audit found it (a mention changed since is skipped, never searched for), replaced in its
 one text run, every other run, mark, link and mention kept, read back. The automation codes `chronology_prose_kcy` and
