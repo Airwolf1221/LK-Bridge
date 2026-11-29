@@ -345,43 +345,44 @@ whose answer was lost: it may have been made, so read the pages before anything 
 A **setting pack** is one world's own rules, held by the bridge as data: its page sets, names, templates, homes and tags,
 taken from the world's governance pages and approved by the owner. A pack's tools carry its prefix and are in your list
 only when the bridge serves a project the pack is attached to; on any other project they refuse (`PACK_NOT_ATTACHED`,
-naming the projects they work on). The Arkona pack has thirty-three tools. Ask for the part you need:
+naming the projects they work on). The Arkona pack has thirty-four tools. Ask for the part you need:
 
-| You want                                           | Use                           | Part to ask for                           |
-| -------------------------------------------------- | ----------------------------- | ----------------------------------------- |
-| Know a subject first (free, no read)               | `arkona_brief`                | `Arkona briefs and names`                 |
-| Check a name: namesakes, naming culture (free)     | `arkona_name_check`           | `Arkona briefs and names`                 |
-| A character at a date (free)                       | `arkona_as_of`                | `Arkona consistency checks`               |
-| Dates and identity facts that disagree (free)      | `arkona_consistency`          | `Arkona consistency checks`               |
-| Which characters have readable dates (free)        | `arkona_as_of_coverage`       | `Arkona consistency checks`               |
-| Suggest the right value to the owner               | `arkona_consistency_suggest`  | `Arkona consistency checks`               |
-| Make a story under Narratives (its maps and acts)  | `arkona_story_create`         | `Arkona fiction`                          |
-| Plan a chapter (its Question Gate)                 | `arkona_chapter_plan`         | `Arkona fiction`                          |
-| The canon a chapter needs, as of its date (free)   | `arkona_chapter_context`      | `Arkona fiction`                          |
-| Save a chapter's prose                             | `arkona_chapter_save`         | `Arkona fiction`                          |
-| Check a saved chapter against canon at its date    | `arkona_chapter_check`        | `Arkona fiction`                          |
-| Insert a chapter, renumbering the rest             | `arkona_chapter_insert`       | `Arkona fiction`                          |
-| Move a chapter to another position or act          | `arkona_chapter_move`         | `Arkona fiction`                          |
-| Offer what a chapter invents to the owner as canon | `arkona_promote_from_chapter` | `Arkona fiction`                          |
-| Make an Arkona character, or add pages to one      | `arkona_create_character`     | `Arkona characters`                       |
-| Make any other Arkona owner page                   | `arkona_create_owner`         | `Arkona owners`                           |
-| Relate two existing Arkona characters              | `arkona_create_relationship`  | `Arkona relationships, art and the brief` |
-| Add art to an existing Arkona character            | `arkona_add_character_art`    | `Arkona relationships, art and the brief` |
-| See a character's art, with what it establishes    | `arkona_get_art`              | `Seeing character art`                    |
-| Recall who an Arkona character is (free, no read)  | `arkona_character_brief`      | `Arkona relationships, art and the brief` |
-| Appraise pages against Source Formatting (free)    | `arkona_appraise_owner`       | `Arkona appraisal`                        |
-| See what depends on a page, a rename, a proposal   | `arkona_change_impact`        | `Arkona appraisal`                        |
-| See what is in progress (Working pages and more)   | `arkona_working_digest`       | `Arkona appraisal`                        |
-| Check the images and the asset library             | `arkona_visual_hygiene`       | `Arkona appraisal`                        |
-| Make the fix an appraisal finding offers           | `arkona_appraisal_fix`        | `Arkona appraisal`                        |
-| Rename a character or owner everywhere it is named | `arkona_rename`               | `Arkona renames`                          |
-| See whether an owner page should be split (free)   | `arkona_split_appraisal`      | `Arkona splits`                           |
-| Split an owner page into owners                    | `arkona_split_owner`          | `Arkona splits`                           |
-| Audit pages' native tags (free)                    | `arkona_retag_audit`          | `Arkona retagging`                        |
-| Apply deterministic tag corrections                | `arkona_retag_apply`          | `Arkona retagging`                        |
-| Set many characters' identity facts in one job     | `arkona_identity_reconcile`   | `Arkona identity facts in bulk`           |
-| Reference Types in use, with suggestions (free)    | `arkona_reference_types`      | `Arkona Reference Types`                  |
-| Tell a [NAV] from an [INDEX] (free)                | `arkona_index_classify`       | `Navigation and subject indexes`          |
+| You want                                           | Use                           | Part to ask for                             |
+| -------------------------------------------------- | ----------------------------- | ------------------------------------------- |
+| Know a subject first (free, no read)               | `arkona_brief`                | `Arkona briefs and names`                   |
+| Check a name: namesakes, naming culture (free)     | `arkona_name_check`           | `Arkona briefs and names`                   |
+| A character at a date (free)                       | `arkona_as_of`                | `Arkona consistency checks`                 |
+| Dates and identity facts that disagree (free)      | `arkona_consistency`          | `Arkona consistency checks`                 |
+| Which characters have readable dates (free)        | `arkona_as_of_coverage`       | `Arkona consistency checks`                 |
+| Suggest the right value to the owner               | `arkona_consistency_suggest`  | `Arkona consistency checks`                 |
+| Make a story under Narratives (its maps and acts)  | `arkona_story_create`         | `Arkona fiction`                            |
+| Plan a chapter (its Question Gate)                 | `arkona_chapter_plan`         | `Arkona fiction`                            |
+| The canon a chapter needs, as of its date (free)   | `arkona_chapter_context`      | `Arkona fiction`                            |
+| Save a chapter's prose                             | `arkona_chapter_save`         | `Arkona fiction`                            |
+| Check a saved chapter against canon at its date    | `arkona_chapter_check`        | `Arkona fiction`                            |
+| Insert a chapter, renumbering the rest             | `arkona_chapter_insert`       | `Arkona fiction`                            |
+| Move a chapter to another position or act          | `arkona_chapter_move`         | `Arkona fiction`                            |
+| Offer what a chapter invents to the owner as canon | `arkona_promote_from_chapter` | `Arkona fiction`                            |
+| Make an Arkona character, or add pages to one      | `arkona_create_character`     | `Arkona characters`                         |
+| Make any other Arkona owner page                   | `arkona_create_owner`         | `Arkona owners`                             |
+| Make a continent, Realmship, nation or realm       | `arkona_create_territory`     | `Territories, nations and their subindexes` |
+| Relate two existing Arkona characters              | `arkona_create_relationship`  | `Arkona relationships, art and the brief`   |
+| Add art to an existing Arkona character            | `arkona_add_character_art`    | `Arkona relationships, art and the brief`   |
+| See a character's art, with what it establishes    | `arkona_get_art`              | `Seeing character art`                      |
+| Recall who an Arkona character is (free, no read)  | `arkona_character_brief`      | `Arkona relationships, art and the brief`   |
+| Appraise pages against Source Formatting (free)    | `arkona_appraise_owner`       | `Arkona appraisal`                          |
+| See what depends on a page, a rename, a proposal   | `arkona_change_impact`        | `Arkona appraisal`                          |
+| See what is in progress (Working pages and more)   | `arkona_working_digest`       | `Arkona appraisal`                          |
+| Check the images and the asset library             | `arkona_visual_hygiene`       | `Arkona appraisal`                          |
+| Make the fix an appraisal finding offers           | `arkona_appraisal_fix`        | `Arkona appraisal`                          |
+| Rename a character or owner everywhere it is named | `arkona_rename`               | `Arkona renames`                            |
+| See whether an owner page should be split (free)   | `arkona_split_appraisal`      | `Arkona splits`                             |
+| Split an owner page into owners                    | `arkona_split_owner`          | `Arkona splits`                             |
+| Audit pages' native tags (free)                    | `arkona_retag_audit`          | `Arkona retagging`                          |
+| Apply deterministic tag corrections                | `arkona_retag_apply`          | `Arkona retagging`                          |
+| Set many characters' identity facts in one job     | `arkona_identity_reconcile`   | `Arkona identity facts in bulk`             |
+| Reference Types in use, with suggestions (free)    | `arkona_reference_types`      | `Arkona Reference Types`                    |
+| Tell a [NAV] from an [INDEX] (free)                | `arkona_index_classify`       | `Navigation and subject indexes`            |
 
 **What every pack tool that makes pages does the same way** (the appraisal tools only read: see `Arkona appraisal`).
 

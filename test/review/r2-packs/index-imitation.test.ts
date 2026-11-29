@@ -83,9 +83,18 @@ describe('ATK-01b: direct at scope write (every pack tool follows the scope, v3 
   });
 
   it('control (HELD): the same decoy through lk_api_write is refused by the lifecycle guard (CR-15)', async () => {
+    // v3 F13 (ADR 0083, C2b): a low-level index is steered to create_index first; behind the owner's exception the
+    // lifecycle guard still refuses it.
+    const steered = await agent('lk_api_write', {
+      operationId: 'createResource',
+      params: { body: { id: 'decoywk2', name: '[INDEX] Working', parentId: LIFECYCLE.working } },
+      project: 'test',
+    });
+    expect(JSON.stringify(steered.body)).toMatch(/USE_CREATE_INDEX/);
     const r = await agent('lk_api_write', {
       operationId: 'createResource',
       params: { body: { id: 'decoywk2', name: '[INDEX] Working', parentId: LIFECYCLE.working } },
+      plainCreate: { reason: 'the control of CR-15' },
       project: 'test',
     });
     expect(JSON.stringify(r.body)).toMatch(/lifecycle index’s name/);

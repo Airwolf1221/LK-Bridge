@@ -66,6 +66,7 @@ describe('the MCP surface with the official client', () => {
         // v3 F3b: the Arkona pack's owner, relationship, art and brief tools
         'arkona_create_owner',
         'arkona_create_relationship',
+        'arkona_create_territory',
         'arkona_identity_reconcile', // v3 F5c (ADR 0069, H6)
         'arkona_add_character_art',
         'arkona_character_brief',
