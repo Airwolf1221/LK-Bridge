@@ -131,6 +131,8 @@ interface FormDef {
   tail?: RegExp;
   /** v3 F14 (ADR 0084): any form at the start of a text, with its groups' indices (the structural reader's). */
   prefix?: RegExp;
+  /** v3 F14.1: the same with each comma before a space optional (`Camue 20th 4A 90`); `omitN` marks where one was left out. */
+  prefixLax?: RegExp;
 }
 
 /** The single-date forms: what a qualified cell's anchor, or one end of its range, is read as (ADR 0048). */
@@ -219,6 +221,9 @@ export class DateParser {
       f.strict = new RegExp(`^${src}$`, 'iu');
       f.loose = new RegExp(`^${this.source(f.segments, true)}$`, 'iu');
       f.prefix = new RegExp(`^(?:${src})`, 'iud');
+      let omitted = 0;
+      const lax = src.replace(/\\s\*,\\s\+/g, () => `\\s*(?:,|(?<omit${omitted++}>))\\s+`);
+      if (omitted > 0) f.prefixLax = new RegExp(`^(?:${lax})`, 'iud');
       if (SINGLE_FORMS.has(f.form)) {
         f.lead = new RegExp(`^(?:${src})`, 'iu');
         f.tail = new RegExp(`(?:${src})$`, 'iu');
@@ -285,20 +290,28 @@ export class DateParser {
    * (`Kumikas 1st, AA 1,988,119` after the Archon Age was compressed). The match must end at a word boundary. Null when
    * no form matches. `groups` are the named groups (`month1`, `year2`…), `indices` their [start, end) in the text.
    */
-  matchPrefix(text: string): {
+  matchPrefix(
+    text: string,
+    opts: { readonly lax?: boolean } = {},
+  ): {
     readonly form: DateForm;
     readonly match: string;
     readonly groups: Readonly<Record<string, string | undefined>>;
     readonly indices: Readonly<Record<string, readonly [number, number] | undefined>>;
+    /** v3 F14.1 (`lax`): where a comma of the form was left out (`Camue 20th 4A 90`: after `20th`), ascending. */
+    readonly omitted: readonly number[];
   } | null {
     let best: {
       form: DateForm;
       match: string;
       groups: Record<string, string | undefined>;
       indices: Record<string, readonly [number, number] | undefined>;
+      omitted: number[];
     } | null = null;
     for (const f of this.forms) {
-      const m = f.prefix!.exec(text);
+      const re = opts.lax ? f.prefixLax : f.prefix;
+      if (!re) continue;
+      const m = re.exec(text);
       if (!m) continue;
       // A year written with grouping commas may swallow a comma that ends the date (`4A 624, departure`).
       let raw = m[0];
@@ -319,7 +332,15 @@ export class DateParser {
           groups[k] = text.slice(v[0], raw.length);
         }
       }
-      best = { form: f.form, match: raw, groups, indices };
+      const omitted: number[] = [];
+      for (const k of Object.keys(groups)) {
+        if (!k.startsWith('omit')) continue;
+        const at = indices[k];
+        if (groups[k] !== undefined && at && at[0] < raw.length) omitted.push(at[0]);
+        delete groups[k];
+        delete indices[k];
+      }
+      best = { form: f.form, match: raw, groups, indices, omitted: omitted.sort((a, b) => a - b) };
     }
     return best;
   }

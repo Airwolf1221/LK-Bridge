@@ -229,3 +229,22 @@ describe('v3 F14: one read of a page for its own check and its whole-sidebar che
     );
   });
 });
+
+describe('v3 F14.1: readDateShape reads a date with its comma left out', () => {
+  it('reads `Camue 20th 4A 90` as the calendar writes it, and keeps the text as written', () => {
+    const s = readDateShape(cal.parser, 'Camue 20th 4A 90 to copy it')!;
+    expect(s.text).toBe('Camue 20th 4A 90');
+    expect(s.canonical).toBe('Camue 20th, 4A 90');
+    expect(s.start).toMatchObject({ era: '4A', year: 90, month: 11, day: 20 });
+    const old = readDateShape(cal.parser, 'Azah 2nd 2A 6,000 at the river')!;
+    expect(rewriteShape(cal.parser, old, { start: { ...old.start, year: 3000 }, end: null })).toBe(
+      'Azah 2nd 2A 3,000',
+    );
+  });
+  it('keeps the comma-written form as it was (no canonical), and still refuses what is no date', () => {
+    expect(readDateShape(cal.parser, 'Camue 20th, 4A 90')!.canonical).toBeUndefined();
+    expect(readDateShape(cal.parser, 'Pahan 1st, 3E 139')).toBeNull();
+    expect(readDateShape(cal.parser, 'Selaphos 636')).toBeNull();
+    expect(readDateShape(cal.parser, 'Sarias 25th of the same year')).toBeNull();
+  });
+});

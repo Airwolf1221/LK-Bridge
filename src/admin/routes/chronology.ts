@@ -409,6 +409,21 @@ export const registerChronology: Register = (api, ctx) => {
         : {}),
       candidates,
       history: maps().list(p.id, 10),
+      // v3 F14.1: which old dates the structural reader could not read (the count's rows), so the owner can see them.
+      ...(active
+        ? {
+            oldUnreadable: maps()
+              .rows(active.id)
+              .filter((r) => r.oldDateText !== null && !r.oldShape)
+              .slice(0, 100)
+              .map((r) => ({
+                rowId: r.rowId,
+                age: r.age,
+                text: r.oldDateText,
+                kcy: r.oldKcyText ? r.oldKcyText : null,
+              })),
+          }
+        : {}),
     };
   });
 

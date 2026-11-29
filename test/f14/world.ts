@@ -48,7 +48,7 @@ export const K14 = {
   au: 'aupage01',
 } as const;
 
-type Row = readonly [id: string, event: string, date: string, kcy: string];
+export type Row = readonly [id: string, event: string, date: string, kcy: string];
 
 /** The Fourth Age table before the migration. */
 export const BEFORE: readonly Row[] = [
@@ -170,6 +170,8 @@ export async function f14World(
     readonly toolModes?: 'propose' | 'seed';
     /** More pages for the world (the cost test's 150), seeded with the rest. */
     readonly seed?: NonNullable<Parameters<typeof f4bWorld>[0]>['seed'];
+    /** v3 F14.1: another migration of the table (the Arkona-shaped one: only AA, 1A and 2A compressed). */
+    readonly rows?: { readonly before: readonly Row[]; readonly after: readonly Row[] };
   } = {},
 ): Promise<F14World> {
   const w = await f4bWorld({
@@ -241,7 +243,7 @@ export async function f14World(
     ]),
   ]);
   // The chronology table: the "before" rows; the chronology confirmed.
-  w.setBody(P.fourthAge, tableBlocks(BEFORE));
+  w.setBody(P.fourthAge, tableBlocks(o.rows?.before ?? BEFORE));
   const store = new ProjectStore(w.stack.db);
   const prev = (store.byId(PROJECT)?.settings as Record<string, unknown> | undefined)?.chronology as Obj;
   store.setSetting(PROJECT, 'chronology', { ...prev, confirmed: true, confirmedAt: Date.now() });
@@ -265,7 +267,7 @@ export async function f14World(
       const before = w.stack.runtime.snapshots.index.snapshots(PROJECT, { kind: 'full', limit: 1 })[0]!.id;
       // Two snapshots in the same millisecond would tie: the "after" one is a moment later.
       await new Promise((res) => setTimeout(res, 5));
-      w.setBody(P.fourthAge, tableBlocks(AFTER));
+      w.setBody(P.fourthAge, tableBlocks(o.rows?.after ?? AFTER));
       await snapshot();
       const after = w.stack.runtime.snapshots.index.snapshots(PROJECT, { kind: 'full', limit: 1 })[0]!.id;
       return { before, after };

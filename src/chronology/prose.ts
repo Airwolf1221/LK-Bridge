@@ -265,6 +265,41 @@ function kcyOf(
   };
 }
 
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const YEARLESS = new WeakMap<Calendar, RegExp>();
+
+/**
+ * v3 F14.1: the length of the month and day (or day range) a text begins with when no year or era follows it
+ * (`Sarias 25th of the same year`, `Camue 1st the`, `approximately Azah 24th`, `Kumikas 19th–25th`), else null. The
+ * migration changed years only, never months or days, so such a date can never be obsolete: it is no finding. A month
+ * with a number too large for a day (`Selaphos 636`: a year missing its era) or a day followed by a year or an era the
+ * calendar does not hold (`Pahan 1st, 3E 139`) is not yearless.
+ */
+function yearlessLength(cal: Calendar, rest: string): number | null {
+  let re = YEARLESS.get(cal);
+  if (!re) {
+    const months = cal.engine.definition.months
+      .map((m) => m.name)
+      .sort((a, b) => b.length - a.length)
+      .map(escapeRe)
+      .join('|');
+    const day = String.raw`(\d{1,3})(?:st|nd|rd|th)?(?![\p{L}\p{N}])`;
+    re = new RegExp(
+      String.raw`^(?:(?:c\.|ca\.|circa|approx\.|approximately|about|around)\s*)?(${months})\s+${day}(?:\s*(?:[-–—]|to)\s*(?:(${months})\s+)?${day})?`,
+      'iu',
+    );
+    YEARLESS.set(cal, re);
+  }
+  const m = re.exec(rest);
+  if (!m) return null;
+  const maxDays = Math.max(...cal.engine.definition.months.map((x) => x.length));
+  if (Number(m[2]) > maxDays || (m[4] !== undefined && Number(m[4]) > maxDays)) return null;
+  // A year (grouped or not), or an era-like word and a number, after the day: the date has a year.
+  if (/^\s*,?\s*(?:(?:of|in)\s+)?(?:[\p{Lu}\d][\p{L}\d]{0,3}\s+)?\d/u.test(rest.slice(m[0].length)))
+    return null;
+  return m[0].length;
+}
+
 function dateMentions(cal: Calendar, text: string, style: DateTextStyle): DateMention[] {
   const out: DateMention[] = [];
   let until = -1;
@@ -272,10 +307,19 @@ function dateMentions(cal: Calendar, text: string, style: DateTextStyle): DateMe
     if (at < until) continue;
     const rest = text.slice(at);
     const shape = readDateShape(cal.parser, rest);
-    const r = readLeading(cal, rest, style);
+    // v3 F14.1: a comma the form needs, left out (`Camue 20th 4A 90`): the engine reads the date with it put back. A
+    // compressed range in a sentence (`Kumikas 19th–25th, 3A 246.`) the engine reads only on its own: the structural
+    // reader's text is read once more, exactly.
+    const r0 = readLeading(cal, shape?.canonical ?? rest, style);
+    const r = !r0.ok && shape ? readLeading(cal, shape.canonical ?? shape.text, style) : r0;
     const reading = r.ok ? r.reading : null;
     const t = shape?.text ?? reading?.text ?? null;
     if (t === null) {
+      const yearless = yearlessLength(cal, rest);
+      if (yearless !== null) {
+        until = at + yearless;
+        continue;
+      }
       // The date-shaped text: its first word and the number after it (`4A 1,23`), never the words after them.
       const clip = (/^\S+\s+\d(?:[\d,.]*\d)?(?:st|nd|rd|th)?/u.exec(rest)?.[0] ?? rest.slice(0, 40)).trim();
       out.push({
@@ -331,18 +375,43 @@ const newEndOf = (h: KeyHit): ShapeEnd | null => {
   return h.end === 'end' ? (s.end ?? s.start) : s.start;
 };
 
+const oldEndOf = (h: KeyHit): ShapeEnd | null => {
+  const s = h.row.oldShape;
+  if (!s || h.row.oldDateText === null) return null;
+  return h.end === 'end' ? (s.end ?? s.start) : s.start;
+};
+
+const FINENESS: Readonly<Record<ShapePrecision, number>> = { year: 1, month: 2, day: 3 };
+const endPrecision = (e: ShapeEnd): ShapePrecision =>
+  e.month === null ? 'year' : e.day === null ? 'month' : 'day';
+const coarsest = (...ps: ShapePrecision[]): ShapePrecision =>
+  ps.reduce((a, b) => (FINENESS[b] < FINENESS[a] ? b : a));
+
+/**
+ * v3 F14.1: a row's end moved at a mention's precision: its old and new end differ at the coarsest of that precision
+ * and the precisions the two ends are written at. A refinement inside the same year (`Isar - Selaphos, 4A 566` →
+ * `Isar 15th - Selaphos 10th, 4A 566`) has not moved at year or month precision; a row deleted (or unreadable) has not
+ * moved.
+ */
+function movedAt(h: KeyHit, p: ShapePrecision): boolean {
+  const o = oldEndOf(h);
+  const n = newEndOf(h);
+  if (!o || !n) return false;
+  const q = coarsest(p, endPrecision(o), endPrecision(n));
+  return shapeKey(o, q) !== shapeKey(n, q);
+}
+
 function judgeEnd(e: ShapeEnd, p: ShapePrecision, look: MapLookups): EndVerdict {
   const k = keyAt(e, p);
   const old = look.byOldKey.get(k) ?? [];
   const now = look.byNewKey.get(k) ?? [];
   if (old.length === 0) return now.length > 0 ? { kind: 'unchanged' } : { kind: 'none' };
-  const oldIds = new Set(old.map((h) => h.row.rowId));
-  const nowIds = new Set(now.map((h) => h.row.rowId));
-  const allUnchanged = old.every((h) => !dateChanged(h.row) && h.row.newDateText !== null);
   if (now.length > 0) {
-    // The same rows, their dates unchanged (the Third, Fourth and Fifth Ages): not a finding.
-    if (allUnchanged && [...nowIds].every((id) => oldIds.has(id))) return { kind: 'unchanged' };
-    return { kind: 'both', old, now };
+    // v3 F14.1: ambiguous only when an old row of the key moved to another key at the mention's precision while a
+    // current row holds it. Rows unchanged at that precision (a refinement within the year), and rows deleted, say
+    // nothing: the current row's reading stands (the Third, Fourth and Fifth Ages).
+    const moved = old.filter((h) => movedAt(h, p));
+    return moved.length === 0 ? { kind: 'unchanged' } : { kind: 'both', old: moved, now };
   }
   const targets = new Map<string, ShapeEnd | null>();
   for (const h of old) {
@@ -376,6 +445,46 @@ function bounding(e: ShapeEnd, look: MapLookups): { before: KeyHit; after: KeyHi
     after.row.oldShape!.start.era === e.era
     ? { before, after }
     : null;
+}
+
+/** v3 F14.1: the eras the migration compressed: those with a map row whose year moved (its start or its end). */
+interface CompressedEras {
+  readonly indexes: ReadonlySet<number>;
+  /** Their abbreviations, in calendar order (for the note). */
+  readonly abbrs: readonly string[];
+}
+
+function compressedEras(look: MapLookups): CompressedEras {
+  const eras = new Map<number, string>();
+  for (const h of look.oldOrder) {
+    for (const end of ['start', 'end'] as const) {
+      const hit: KeyHit = { row: h.row, end };
+      const o = oldEndOf(hit);
+      if (o && movedAt(hit, 'year')) eras.set(o.eraIndex, o.era);
+    }
+  }
+  const order = [...eras.keys()].sort((a, b) => a - b);
+  return { indexes: new Set(order), abbrs: order.map((i) => eras.get(i)!) };
+}
+
+/**
+ * v3 F14.1: a Temporal Scope reaches into a compressed age: the eras it names (by abbreviation or by name, as words),
+ * and every era between the first and the last of them, include one.
+ */
+function scopeReaches(cal: Calendar, text: string, compressed: CompressedEras): boolean {
+  if (compressed.indexes.size === 0) return false;
+  const t = text.normalize('NFKC');
+  const named: number[] = [];
+  for (const e of cal.engine.eras) {
+    const words = [e.abbr, e.name].filter((w) => w.trim() !== '').map(escapeRe);
+    if (words.length === 0) continue;
+    if (new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${words.join('|')})(?![\p{L}\p{N}])`, 'iu').test(t))
+      named.push(e.index);
+  }
+  if (named.length === 0) return false;
+  const lo = Math.min(...named);
+  const hi = Math.max(...named);
+  return [...compressed.indexes].some((i) => i >= lo && i <= hi);
 }
 
 const rowView = (h: KeyHit) => ({
@@ -534,6 +643,11 @@ export class ChronologyProse {
     const au = nameKey(lifecycle.continuityTypes.au);
     const nonCurrentType = nameKey(lifecycle.continuityTypes.nonCurrent);
     const continuityField = nameKey(lifecycle.fields.continuityType);
+    const temporalField = nameKey(lifecycle.fields.temporalScope);
+    // v3 F14.1: the ages the migration compressed (an era with a row whose year moved). A duration is listed only on a
+    // page that mentions a date of one of them, or whose Temporal Scope reaches into one; with no map, on every page.
+    const compressed = look ? compressedEras(look) : null;
+    let durationsWithheld = 0;
     for (const page of reader.all()) {
       if (slicer.due()) await slicer.turn();
       if (page.kind === 'root') continue;
@@ -566,6 +680,10 @@ export class ChronologyProse {
       if (units.length === 0) continue;
       scanned++;
       const isNarrative = narrative.has(page.id);
+      const temporal = units.find((u) => u.unit === 'fact' && u.field && nameKey(u.field) === temporalField);
+      let touches =
+        compressed === null || (temporal !== undefined && scopeReaches(cal, temporal.text, compressed));
+      const pageDurations: ProseItem[] = [];
       for (const u of units) {
         if (u.unit !== 'text' && u.unit !== 'heading' && u.unit !== 'row' && u.unit !== 'fact') continue;
         if (u.unit === 'fact' && u.field && nameKey(u.field) === continuityField) continue;
@@ -585,26 +703,34 @@ export class ChronologyProse {
           kind: u.unit,
           section: u.section,
         };
-        items.push(
-          ...(await this.classifyUnit({
-            projectId,
-            page,
-            reader,
-            unit,
-            text: u.text,
-            cal,
-            style,
-            kcyStyle,
-            look,
-            map,
-            firstKcy,
-            lastKcy,
-            durationMin,
-            isNarrative,
-          })),
-        );
+        const c = await this.classifyUnit({
+          projectId,
+          page,
+          reader,
+          unit,
+          text: u.text,
+          cal,
+          style,
+          kcyStyle,
+          look,
+          map,
+          firstKcy,
+          lastKcy,
+          durationMin,
+          isNarrative,
+          compressed,
+        });
+        items.push(...c.items);
+        pageDurations.push(...c.durations);
+        if (c.touches) touches = true;
       }
+      if (touches) items.push(...pageDurations);
+      else durationsWithheld += pageDurations.length;
     }
+    if (durationsWithheld > 0)
+      notes.push(
+        `${durationsWithheld.toLocaleString('en-GB')} duration${durationsWithheld === 1 ? '' : 's'} not listed: on pages that mention no date of the compressed ages (${[...compressed!.abbrs].join(', ')}), and whose Temporal Scope does not reach into them.`,
+      );
     const counts: Record<string, number> = {};
     for (const i of items) counts[i.code] = (counts[i.code] ?? 0) + 1;
     const snapshot = {
@@ -668,7 +794,8 @@ export class ChronologyProse {
     readonly lastKcy: number;
     readonly durationMin: number;
     readonly isNarrative: boolean;
-  }): Promise<ProseItem[]> {
+    readonly compressed: CompressedEras | null;
+  }): Promise<{ items: ProseItem[]; durations: ProseItem[]; touches: boolean }> {
     const { text, cal, look, map } = o;
     const dates = dateMentions(cal, text, o.style);
     const kcys = kcyMentions(text);
@@ -676,7 +803,16 @@ export class ChronologyProse {
       ...dates.map((d) => ({ at: d.at, len: d.text.length })),
       ...kcys.map((k) => ({ at: k.at, len: k.whole.length })),
     ]);
-    if (dates.length === 0 && kcys.length === 0 && durations.length === 0) return [];
+    if (dates.length === 0 && kcys.length === 0 && durations.length === 0)
+      return { items: [], durations: [], touches: false };
+    const touches =
+      o.compressed !== null &&
+      dates.some(
+        (d) =>
+          d.shape !== null &&
+          (o.compressed!.indexes.has(d.shape.start.eraIndex) ||
+            (d.shape.end !== null && o.compressed!.indexes.has(d.shape.end.eraIndex))),
+      );
     const out: ProseItem[] = [];
     const sentences = sentenceSpans(text);
     const sentenceOf = (at: number) =>
@@ -870,8 +1006,9 @@ export class ChronologyProse {
       if (!free) continue;
       const e = v1.kind === 'none' ? s.start : s.end!;
       const b = bounding(e, look);
-      const moved = b && dateChanged(b.before.row) && dateChanged(b.after.row);
-      if (b && (moved || !d.reading)) {
+      // v3 F14.1: an interval between two rows that both moved at the mention's precision; else no suggestion.
+      const moved = b !== null && movedAt(b.before, p) && movedAt(b.after, p);
+      if (b && moved) {
         out.push(
           base(
             'chronology_prose_review',
@@ -1010,9 +1147,10 @@ export class ChronologyProse {
     }
 
     // ---------------------------------------------------------------------------------------- durations (report only)
+    const listed: ProseItem[] = [];
     for (const m of durations) {
       if (m.years < o.durationMin) continue;
-      out.push(
+      listed.push(
         base(
           'chronology_prose_review',
           m,
@@ -1022,7 +1160,7 @@ export class ChronologyProse {
         ),
       );
     }
-    return out;
+    return { items: out, durations: listed, touches };
   }
 
   /** Why a fixable mention cannot be edited in one text run (the snapshot's runs), or null. */

@@ -51,6 +51,13 @@ export interface MigrationMapResponse {
   readonly activeNote?: string;
   readonly candidates: readonly Candidate[];
   readonly history: readonly StoredMap[];
+  /** v3 F14.1: the rows whose old date the structural reader could not read (at most 100). */
+  readonly oldUnreadable?: readonly {
+    readonly rowId: string;
+    readonly age: string;
+    readonly text: string | null;
+    readonly kcy: string | null;
+  }[];
 }
 interface ProseFindingView {
   readonly id: number;
@@ -169,6 +176,18 @@ export function MigrationMapCard({ project }: { project: string | null }) {
               ))}
             </tbody>
           </table>
+          {d.oldUnreadable && d.oldUnreadable.length > 0 && (
+            <>
+              <p className="small-text">Old dates the structural reader could not read:</p>
+              <ul className="small-text">
+                {d.oldUnreadable.map((u) => (
+                  <li key={u.rowId}>
+                    “{u.text ?? ''}”{u.kcy ? ` (${u.kcy})` : ''}, {u.age}, row {u.rowId}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           {d.active.notes.map((n, i) => (
             <p key={i} className="muted small-text">
               {n}
