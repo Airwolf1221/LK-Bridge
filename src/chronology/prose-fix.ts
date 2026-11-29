@@ -88,6 +88,8 @@ export interface ProseOutcome {
   readonly to: string;
   readonly where: string;
   readonly outcome: 'planned' | 'skipped' | 'refused';
+  /** The finding's evidence, as the Propose card shows it: the map and the chronology rows it came from. */
+  readonly evidence: { readonly mapId: string | null; readonly rows: readonly string[] };
   readonly why?: string;
 }
 
@@ -192,8 +194,23 @@ export function planProseFix(
   const items: PlanItem[] = [];
   const changes: TextChange[] = [];
   const where = (f: ProseFixFinding) => (f.field ? `field ${f.field}` : `block ${f.blockId ?? '?'}`);
+  const evidenceOf = (f: ProseFixFinding) => ({
+    mapId: typeof f.evidence.mapId === 'string' ? f.evidence.mapId : null,
+    rows: (Array.isArray(f.evidence.rows) ? (f.evidence.rows as { rowId?: unknown }[]) : [])
+      .map((r) => (typeof r.rowId === 'string' ? r.rowId : ''))
+      .filter((x) => x !== ''),
+  });
   const skip = (f: ProseFixFinding, why: string, outcome: 'skipped' | 'refused' = 'skipped') =>
-    outcomes.push({ findingId: f.id, code: f.code, from: f.from, to: f.to, where: where(f), outcome, why });
+    outcomes.push({
+      findingId: f.id,
+      code: f.code,
+      from: f.from,
+      to: f.to,
+      where: where(f),
+      outcome,
+      why,
+      evidence: evidenceOf(f),
+    });
   const planned = (f: ProseFixFinding, before: string, after: string, what: string) => {
     outcomes.push({
       findingId: f.id,
@@ -202,6 +219,7 @@ export function planProseFix(
       to: f.to,
       where: where(f),
       outcome: 'planned',
+      evidence: evidenceOf(f),
     });
     const t = textChange({ page: page.pageName, pageId: page.pageId, what, before, after });
     if (t) changes.push(t);

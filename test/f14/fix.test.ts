@@ -51,6 +51,10 @@ describe('the tool: chronology_prose_fix', () => {
     expect(b.selection.items.length).toBe(open(K14.prose).length);
     expect(b.cost).toMatchObject({ reads: 2, readBacks: 2, discovery: expect.stringContaining('none') });
     expect(b.cost.writes).toBeGreaterThan(0);
+    // Each finding carries its evidence: the map and the chronology rows it came from.
+    const oldDate = (b.findings as Obj[]).find((f) => f.code === 'chronology_prose_old_date')!;
+    expect(oldDate.evidence.mapId).toMatch(/^cmm_/);
+    expect(oldDate.evidence.rows.length).toBeGreaterThan(0);
   });
 
   it('refuses review and unreadable findings (PROSE_FINDING_NOT_FIXABLE)', async () => {
