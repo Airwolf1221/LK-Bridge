@@ -6,7 +6,15 @@
  * replaced) and never rewrites the Date cell. Against the mock chronology (the F10 world, never fetched), and pure.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { formatKcy, kcyCellFor, DEFAULT_KCY_STYLE } from '../../src/calendar/index.js';
+import {
+  DEFAULT_KCY_STYLE,
+  formatKcy,
+  kcyCellFor,
+  QualifiedReader,
+  readQualifiedKcy,
+} from '../../src/calendar/index.js';
+import { planKcyFix } from '../../src/chronology/repairs.js';
+import { storedFrom } from '../../src/chronology/settings.js';
 import { kcyTargetOf } from '../../src/chronology/table.js';
 import { CAL } from '../chronology/world.js';
 import {
@@ -18,6 +26,7 @@ import {
   PROJECT,
   rowByDate,
   setCellInApp,
+  tableRows,
   type F10World,
 } from '../f10/world.js';
 
@@ -125,3 +134,119 @@ describe('the shared decision and the cell writer (pure)', () => {
     expect(kcyCellFor('1, 2 and 3', { start: 1250872, end: null }, s)).toBeNull();
   });
 });
+
+/** The owner's own cells (the live chronology compression migration), each read as the check reads it. */
+const OWNER_CELLS = [
+  'Isar 30th, 4A 607 (start of first MSO investigator period)',
+  'Approximately 4A 606; exact lessons undated',
+  'Between Isar 30th and Azah 27th, 4A 607; exact graveyard date unresolved',
+  'Across 4A 614-617; precise dates unassigned',
+  'Camue 4A 624 - Kumikas 25th, 4A 630',
+  'Meshaph 4A 607',
+  'Zahras 4A 623',
+];
+/** A row of the Fourth Age the tests may re-date (a plain day of 4A 881), by its current Date cell. */
+let spare = 'Kumikas 3rd, 4A 881';
+
+describe('the owner’s Date cells (v3 F13 C7): each fixed, its words unchanged byte for byte', () => {
+  for (const date of OWNER_CELLS)
+    it(`“${date}”, with the KCY cell “1,000,000 (approximate)”`, async () => {
+      setCellInApp(w, FOURTH, rowByDate(w, FOURTH, spare), 1, date);
+      spare = date;
+      const t = kcyTargetOf({ kcyText: '', ...readRow(date) });
+      expect(t.ok, JSON.stringify(t)).toBe(true);
+      const want = formatKcy((t as { value: { start: number; end: number | null } }).value, style());
+      const r = await flagAndFix(date, '1,000,000 (approximate)');
+      expect((r.finding.detail as { engine: string }).engine).toBe(want);
+      expect(r.kcy).toBe(`${want} (approximate)`);
+      expect(r.date).toBe(date);
+    });
+
+  it('a KCY cell “1,250,870 (approximate)” whose value is wrong: only its number replaced', async () => {
+    const date = 'Approximately 4A 606; exact lessons undated';
+    setCellInApp(w, FOURTH, rowByDate(w, FOURTH, spare), 1, date);
+    spare = date;
+    const want = formatKcy(CAL.parser.parse('4A 606').kcy, style());
+    expect(want).not.toBe('1,250,870');
+    const r = await flagAndFix(date, '1,250,870 (approximate)');
+    expect(r.kcy).toBe(`${want} (approximate)`);
+  });
+});
+
+describe('a range inside one year, in the confirmed sameYearRange style (v3 F13 C7)', () => {
+  const date = 'Between Isar 30th and Azah 27th, 4A 607; exact graveyard date unresolved';
+  for (const sameYearRange of ['single', 'range'] as const)
+    it(`sameYearRange “${sameYearRange}”`, async () => {
+      const ch = chronology();
+      const before = ch.config(PROJECT);
+      ch.update(
+        'owner',
+        PROJECT,
+        storedFrom({
+          ...before,
+          style: { ...before.style, kcy: { ...before.style.kcy, sameYearRange } },
+        }),
+      );
+      try {
+        setCellInApp(w, FOURTH, rowByDate(w, FOURTH, spare), 1, date);
+        spare = date;
+        const year = CAL.parser.parse('4A 607').kcy.start;
+        const r = await flagAndFix(date, '1');
+        expect(r.kcy).toBe(formatKcy({ start: year, end: year }, style()));
+        expect(r.kcy).toBe(
+          sameYearRange === 'single'
+            ? formatKcy({ start: year, end: null }, style())
+            : `${formatKcy({ start: year, end: null }, style())}${style().rangeSeparator}${formatKcy({ start: year, end: null }, style())}`,
+        );
+      } finally {
+        ch.update('owner', PROJECT, storedFrom(before));
+      }
+    });
+});
+
+describe('every wrong_kcy the check reports has a fix, to its value (v3 F13 C7, over the fixture tables)', () => {
+  it('each age’s every row given a wrong KCY: planKcyFix plans each finding, writing the finding’s target', async () => {
+    const config = chronology().config(PROJECT);
+    // Some of the owner's qualified and partial dates among the plain ones.
+    const fourth = tableRows(w, FOURTH);
+    OWNER_CELLS.slice(0, Math.min(OWNER_CELLS.length, fourth.length - 1)).forEach((d, i) =>
+      setCellInApp(w, FOURTH, fourth[i + 1]!, 1, d),
+    );
+    for (const age of config.ages)
+      for (const [i, row] of tableRows(w, age.name).entries())
+        setCellInApp(w, age.name, row, 2, i % 2 === 0 ? `${7 + i}` : `${7 + i} (approximate)`);
+    const findings = await findingsOf('wrong_kcy');
+    expect(findings.length).toBeGreaterThan(10);
+    const read = async (_op: string, p: { path?: Record<string, string> }) =>
+      w.repo.blocks.get(String(p.path?.documentId)) as unknown;
+    for (const f of findings) {
+      const age = config.ages.find((a) => a.name === f.age)!;
+      const plan = await planKcyFix({
+        config,
+        calendar: CAL,
+        read,
+        age,
+        rowId: String(f.detail!.rowId),
+        pageName: 'Chronology',
+      });
+      expect(plan.ok, `${f.message}: ${JSON.stringify(plan)}`).toBe(true);
+      const after = (plan as unknown as { head: { after: { kcy: string } } }).head.after.kcy;
+      const got = readQualifiedKcy(after);
+      const target = readQualifiedKcy(String(f.detail!.engine));
+      expect(got, f.message).toMatchObject({ kind: 'value', start: (target as { start: number }).start });
+      expect((got as { end: number | null }).end ?? (got as { start: number }).start).toBe(
+        (target as { end: number | null }).end ?? (target as { start: number }).start,
+      );
+    }
+  });
+});
+
+/** The row the check would read for a Date cell: its plain date, else its qualified reading. */
+function readRow(date: string): Pick<Parameters<typeof kcyTargetOf>[0], 'date' | 'reading'> {
+  try {
+    return { date: CAL.parser.parse(date), reading: null };
+  } catch {
+    const q = new QualifiedReader(CAL.parser).read(date);
+    return { date: null, reading: q.ok ? q.reading : null };
+  }
+}

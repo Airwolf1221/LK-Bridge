@@ -274,7 +274,8 @@ change a table.
 
 - **Always a proposal, even at Apply**, with the reason: a sync that changes the event's shape, a row whose date is
   qualified, a row whose table-only mark has lapsed. **Left for the owner**: an ambiguous pairing, a date the engine
-  cannot read, an order that is not strict, a partial date's KCY. A row marked table-only gets nothing. Events without a
+  cannot read, an order that is not strict, the KCY of an open bound or of a KCY cell holding more numbers than one value
+  or range (v3 F13 C7: a partial or qualified date's KCY is fixed, its words kept). A row marked table-only gets nothing. Events without a
   row, events in a tie, unreadable dates and documents not found stay judgements, as before.
 - **Seen.** The Chronology page's "Repairs by the automation"; each proposal shows the text before and after;
   `bridge_workstream_report` puts each repair in the workstream of the table edit that caused it.
