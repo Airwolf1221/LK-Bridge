@@ -154,6 +154,9 @@ describe('G7: the findings', () => {
       'territory_category_missing',
       // v3 F6d (ADR 0082): Apply allowed, default Off; Propose one proposal per run (a batch code).
       'name_nontemplated',
+      // v3 F14 (ADR 0084): chronology prose, Propose by default, Apply the owner's switch, a page at a time.
+      'chronology_prose_kcy',
+      'chronology_prose_old_date',
       // v3 F10 (ADR 0078): the chronology's codes, Propose by default, Apply the owner's switch.
       'chronology_row_without_event',
       'chronology_date_mismatch',
@@ -175,6 +178,9 @@ describe('G7: the findings', () => {
       'territory_category_missing',
       // v3 F6d (ADR 0082): Apply allowed, default Off; Propose one proposal per run (a batch code).
       'name_nontemplated',
+      // v3 F14 (ADR 0084): Apply allowed, Propose by default.
+      'chronology_prose_kcy',
+      'chronology_prose_old_date',
       // v3 F10 (ADR 0078): the chronology's codes, Propose by default, Apply the owner's switch.
       'chronology_row_without_event',
       'chronology_date_mismatch',

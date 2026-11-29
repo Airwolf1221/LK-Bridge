@@ -123,3 +123,13 @@ third of 201 findings were left for hand-editing. KCY is a year count: such a da
    character as written (`kcyCellFor`, src/calendar/kcy.ts). The Date cell is never rewritten.
 3. **Tests**: test/f13/kcy-fix.test.ts (a year alone, a month range, a qualified date with words in both cells; the
    shared decision and the cell writer, pure); test/f10/repairs.test.ts's "a partial date: no fix" case is now fixed.
+
+## Amendment 2 (29 November 2026, v3 F14, ADR 0084 E1 to E3)
+
+1. Confirming the chronology with an age's table document changed moves its links and table-only marks to the new
+   document for every row id it holds, in the confirmation's transaction; the confirm screen says how many moved and
+   how many had no row (E1).
+2. A table document that was not read is "gone, or not yet in the tree" (run a tree sweep, or point the Main row at its
+   replacement), never "has no table with the columns …" (E2).
+3. "This is row N's event" for an event without a row: the candidate rows by name and date; confirming records the
+   link, and the date-mismatch fix does the rest; "Delete the event…" stays the second choice (E3).

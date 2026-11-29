@@ -243,6 +243,8 @@ export const registerAudits: Register = (api, ctx) => {
         eventId: z.string().min(1).max(64).optional(),
         createNew: z.boolean().optional(),
         rowId: z.string().min(1).max(64).optional(),
+        // v3 F14 (ADR 0084): "Propose a fix" (one proposal to approve) rather than "Apply fix…" (one job at once).
+        propose: z.boolean().optional(),
       }),
       req.body,
     );
@@ -251,7 +253,7 @@ export const registerAudits: Register = (api, ctx) => {
       throw new AdminHttpError(400, 'INVALID_INPUT', 'createNew and eventId cannot be given together.');
     return wrap(() =>
       audits().proposeFix('owner', p.id, id, {
-        origin: ownerConfirmedOrigin('audits.apply_fix'),
+        ...(b.propose === true ? {} : { origin: ownerConfirmedOrigin('audits.apply_fix') }),
         ...(b.confirmShapeChange === true ? { confirmShapeChange: true } : {}),
         ...(b.eventId !== undefined ? { eventId: b.eventId } : {}),
         ...(b.createNew === true ? { createNew: true } : {}),

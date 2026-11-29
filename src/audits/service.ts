@@ -54,6 +54,7 @@ import {
   type FixResult,
   type TemplatedRenamer,
   type TerritoryCategoryCreator,
+  type ProseFixer,
 } from './fixes.js';
 import type { NationAuditInput } from '../packs/nations/service.js';
 import { nationTaxonomyCheck } from './checks/nation-taxonomy.js';
@@ -77,6 +78,8 @@ import { sidebarPiece } from '../snapshots/canonical.js';
 import { classifyName } from '../tree/classify.js';
 import { AuditStore, evidenceHashOf, fingerprintOf, type FindingFilter, type StoredDraft } from './store.js';
 import { consistencyCheck } from './checks/consistency.js';
+import { chronologyProseCheck } from './checks/chronology-prose.js';
+import type { ProseItem } from '../chronology/prose.js';
 import { narrativeCheck } from './checks/narrative.js';
 import { writesCheck } from './checks/writes.js';
 import {
@@ -139,6 +142,8 @@ export const CHECKS: readonly {
   { id: 'narrative', run: narrativeCheck },
   // v3 F5a (ADR 0067, H10): the bridge's own writes whose outcome is still unknown (report only).
   { id: 'writes', run: writesCheck },
+  // v3 F14 (ADR 0084): dates and KCYs in Main CANON prose, against the calendar engine and the migration map.
+  { id: 'chronology-prose', run: chronologyProseCheck },
 ];
 
 /**
@@ -198,6 +203,13 @@ export interface AuditDeps {
    * apply here). Free: the consistency service's facts index over the same snapshots.
    */
   readonly consistency?: (projectId: string) => Promise<readonly ConsistencyAuditItem[] | null>;
+  /**
+   * v3 F14 (ADR 0084): the chronology prose check of a project (the prose service's run: its findings and its coverage
+   * summary), or null when it does not apply. Free: the full-text index and the stored migration map.
+   */
+  readonly chronologyProse?: (
+    projectId: string,
+  ) => Promise<{ readonly items: readonly ProseItem[]; readonly summary: string } | null>;
   /** v3 F5a (ADR 0067, H10): the writes whose outcome the reconciler could not settle (the `writes` category). */
   readonly unknownWrites?: (projectId: string) => readonly UnknownWriteItem[];
   /**
@@ -295,6 +307,12 @@ export class Audits {
   private territoryCreator: TerritoryCategoryCreator | null = null;
   setTerritoryCategoryCreator(c: TerritoryCategoryCreator | null): void {
     this.territoryCreator = c;
+  }
+
+  /** v3 F14 (ADR 0084): the `chronology_prose` fix (planProseFix), set by the runtime once the tool layer exists. */
+  private proseFixer: ProseFixer | null = null;
+  setProseFixer(f: ProseFixer | null): void {
+    this.proseFixer = f;
   }
 
   /** Closes a run a restart interrupted. */
@@ -545,7 +563,9 @@ export class Audits {
       await slicer.turn();
       const templated = this.templatedNamesInput(projectId, characterPages);
       await slicer.turn();
-      const ctx = this.context(
+      const prose = await this.proseItems(projectId);
+      await slicer.turn();
+      const ctxBase = this.context(
         projectId,
         model,
         cfg,
@@ -557,6 +577,7 @@ export class Audits {
         nations,
         templated,
       );
+      const ctx: AuditContext = prose ? { ...ctxBase, chronologyProse: prose.items } : ctxBase;
       const drafts: FindingDraft[] = [];
       for (const c of CHECKS) {
         // v3 F6a.1 (ADR 0076 amendment 1): the run yields to the event loop between the checks; R4 B12 (A8-01): and
@@ -617,7 +638,9 @@ export class Audits {
         `${counts.open} open finding${counts.open === 1 ? '' : 's'} (${counts.new} new, ${counts.still} still present, ${counts.gone} gone` +
         `${counts.acknowledged > 0 ? `, ${counts.acknowledged} acknowledged` : ''}) across ${model.pages.size} pages, from ${model.base.id}` +
         `${model.changes.length > 0 ? ` plus ${model.changes.length} change snapshot${model.changes.length === 1 ? '' : 's'}` : ''}` +
-        `, ${Math.round(ageMs / 60_000)} minutes old${stale ? ' (stale)' : ''}.`;
+        `, ${Math.round(ageMs / 60_000)} minutes old${stale ? ' (stale)' : ''}.` +
+        // v3 F14 (ADR 0084, D5): the prose check's coverage, never "clean" without it.
+        (prose ? ` Chronology prose: ${prose.summary}` : '');
       this.store.finishRun(run.id, {
         state: 'succeeded',
         snapshotId: model.base.id,
@@ -680,6 +703,8 @@ export class Audits {
       };
       /** v3 F7.1 (ADR 0072): the automation's Apply of a code allowing it: submitted as a job (guards judging it). */
       readonly direct?: boolean;
+      /** v3 F14 (ADR 0084): a prose fix covers only the page's findings of these codes (the automation's, per code). */
+      readonly codes?: readonly string[];
     } = {},
   ): Promise<FixResult> {
     const f = this.store.get(projectId, findingId);
@@ -767,6 +792,15 @@ export class Audits {
           ...(this.d.indexClassification ? { indexClassification: this.d.indexClassification } : {}),
           ...(this.territoryCreator ? { territoryCategory: this.territoryCreator } : {}),
           ...(this.templatedRenamer ? { templatedRename: this.templatedRenamer } : {}),
+          ...(this.proseFixer
+            ? {
+                proseFix: ((codes) =>
+                  codes
+                    ? (pid: string, x: Finding, o: Parameters<ProseFixer>[2]) =>
+                        this.proseFixer!(pid, x, { ...o, codes })
+                    : this.proseFixer)(opts.codes),
+              }
+            : {}),
           // v3 F6b (ADR 0079): T11's order where the approved pack carries it (and as the narrative order's fallback).
           ...(this.indexTaxonomyInput(projectId)?.navOrdering ? { navOrder: true } : {}),
           narrativeOrder: (() => {
@@ -964,6 +998,19 @@ export class Audits {
   }
 
   // ============================================================================================ context
+
+  /** v3 F14 (ADR 0084): the chronology prose check's run, or null (not configured here, or it could not run). */
+  private async proseItems(
+    projectId: string,
+  ): Promise<{ readonly items: readonly ProseItem[]; readonly summary: string } | null> {
+    if (!this.d.chronologyProse) return null;
+    try {
+      return await this.d.chronologyProse(projectId);
+    } catch (e) {
+      this.d.log?.warn({ err: e, projectId }, 'the chronology prose check could not run; it is skipped');
+      return null;
+    }
+  }
 
   /** v3 F4b (ADR 0064): the consistency check's findings, or null (not configured here, or it could not be read). */
   private async consistencyItems(projectId: string): Promise<readonly ConsistencyAuditItem[] | null> {

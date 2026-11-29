@@ -49,7 +49,7 @@ import {
   type TableOnlyMark,
   type TargetWrite,
 } from './store.js';
-import { readAgeTable, sameDate, sameText, type AgeRow, type AgeTable } from './table.js';
+import { noTableMessage, readAgeTable, sameDate, sameText, type AgeRow, type AgeTable } from './table.js';
 
 type Obj = Record<string, unknown>;
 
@@ -317,10 +317,12 @@ export async function planSync(o: {
   }
 
   // The table, and the row in it.
+  const reads = new Map<string, unknown>();
   const readTable = async (a: AgeConfig): Promise<AgeTable | null> => {
     const b = (await o.read('getDocumentBlocks', {
       path: { resourceId, documentId: a.tableDocumentId },
     })) as { blocks?: unknown[] } | undefined;
+    reads.set(a.tableDocumentId, b);
     return readAgeTable(b?.blocks ?? [], cal.parser, c.style.date, c.columns);
   };
   let table: AgeTable | null = null;
@@ -330,7 +332,7 @@ export async function planSync(o: {
     if (!table)
       return refuse(
         'CHRONOLOGY_CHANGED',
-        `The ${age.name} table document has no table with the columns ${c.columns.event} | ${c.columns.date} | ${c.columns.kcy}.`,
+        noTableMessage(age.name, age.tableDocumentId, reads.get(age.tableDocumentId), c.columns),
       );
   } else {
     // A row id alone: the age whose table holds it.
@@ -504,6 +506,9 @@ export async function planSync(o: {
     if (event.start !== want.start) changes.push({ field: 'start', from: event.start, to: want.start });
     if ((event.end ?? null) !== (want.end ?? null))
       changes.push({ field: 'end', from: event.end, to: want.end });
+    // v3 F14 (ADR 0084, E5): a range from a day to that same day becomes the single day its row says.
+    else if (event.sameDayRange === true && want.end === null)
+      changes.push({ field: 'end', from: event.start, to: null });
     if (event.detail !== want.detail) changes.push({ field: 'detail', from: event.detail, to: want.detail });
     if (!uriPointsAt(event.uri, resourceId, age.tableDocumentId))
       changes.push({ field: 'uri', from: event.uri, to: uri });
@@ -700,7 +705,7 @@ export async function planSync(o: {
     '\n',
   );
   const after = [`## ${age.name} - Table`, line, '', lane, `- ${wantText}: **${eventName}**`].join('\n');
-  if (event.end !== null && want.end === null) {
+  if ((event.end !== null || event.sameDayRange === true) && want.end === null) {
     // LegendKeeper cannot take an end away from an event: it is made again (same lane, link and name).
     const id = mintClientId(24);
     const body: Obj = {

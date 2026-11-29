@@ -125,6 +125,8 @@ describe('showLowLevelTools, per profile', () => {
         'restore_snapshot',
         // v2 E2: the audits' findings
         'audit_findings',
+        // v3 F14 (ADR 0084): a page's fixable chronology prose findings
+        'chronology_prose_fix',
       ].sort(),
     );
   });
@@ -159,9 +161,10 @@ describe('showLowLevelTools, per profile', () => {
     // v3 F5c (ADR 0069): bridge_workstream, bridge_workstream_report, query_facts and arkona_identity_reconcile (+4).
     // v3 F7b (ADR 0071): arkona_get_art (+1).
     // v3 F13 (ADR 0083): arkona_create_territory (+1).
-    expect(await list(t.token)).toHaveLength(86 - 12 + 4 + 1 + 2 + 1);
+    // v3 F14 (ADR 0084): chronology_prose_fix (+1).
+    expect(await list(t.token)).toHaveLength(86 - 12 + 4 + 1 + 2 + 1 + 1);
     w.stack.policy.commands.setShowLowLevelTools('owner', t.profileId, true);
-    expect(await list(t.token)).toHaveLength(86 - 12 + 4 + 1 + 2 + 1 + 3 + 2 + operations.length);
+    expect(await list(t.token)).toHaveLength(86 - 12 + 4 + 1 + 2 + 1 + 1 + 3 + 2 + operations.length);
   });
 
   it('leaves call-time enforcement exactly as it was: a hidden tool is still allowed or refused by policy', async () => {

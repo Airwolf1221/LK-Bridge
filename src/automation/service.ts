@@ -1817,11 +1817,34 @@ export class AutomationService {
     mode: Exclude<Mode, 'off'> = 'propose',
     ctx: RunContext | null = null,
   ): Promise<CodeOutcome> {
-    const list = this.d.audits.store
+    const all = this.d.audits.store
       .list(projectId, { code: [e.code], state: 'open', limit: 5000 })
       // The sandbox check's seam (onlyPages) holds here as on the other paths.
       .findings.filter((f) => f.fix !== null && (ctx === null || ctx.allows(f.pageId ?? '')))
       .sort((a, b) => a.id - b.id);
+    // v3 F14 (ADR 0084): a per-page code acts once per page (its first finding stands for every finding of the page,
+    // which its fix covers), keyed by the page and its set of findings, so a page is taken again only when that changed.
+    const pageKey = new Map<number, string>();
+    const list =
+      e.perPage === true
+        ? (() => {
+            const byPage = new Map<string, typeof all>();
+            for (const f of all) byPage.set(f.pageId ?? '', [...(byPage.get(f.pageId ?? '') ?? []), f]);
+            return [...byPage.values()].map((fs) => {
+              const set = createHash('sha256')
+                .update(
+                  fs
+                    .map((x) => x.fingerprint)
+                    .sort()
+                    .join('|'),
+                )
+                .digest('hex')
+                .slice(0, 16);
+              pageKey.set(fs[0]!.id, `page:${fs[0]!.pageId ?? ''}:${set}`);
+              return fs[0]!;
+            });
+          })()
+        : all;
     const done = new Set(
       this.store
         .codeItems(projectId, e.code, 5000)
@@ -1836,7 +1859,7 @@ export class AutomationService {
     let attempted = 0;
     let capped = false;
     for (const f of list) {
-      const key = `finding:${f.fingerprint}`;
+      const key = pageKey.get(f.id) ?? `finding:${f.fingerprint}`;
       if (done.has(key)) continue;
       if (attempted >= cap) {
         capped = true;
@@ -1846,7 +1869,7 @@ export class AutomationService {
       if (why) return { kind: 'stopRun', why, attempted };
       const c: Candidate = {
         pageId: key,
-        pageName: f.message.slice(0, 200),
+        pageName: (e.perPage === true ? (f.pageName ?? f.message) : f.message).slice(0, 200),
         plan: () =>
           Promise.resolve({ ok: false, code: 'PROPOSE_ONLY', reason: 'proposed through the audit' }),
       };
@@ -1861,6 +1884,7 @@ export class AutomationService {
           // R4 A1-01 (ADR 0068 amendments 2 and 4): the fix's reads are the paced P3 reads, its submissions at P3.
           engine: this.fixEngine(projectId),
           ...(direct ? { direct: true } : {}),
+          ...(e.perPage === true ? { codes: [e.code] } : {}),
         });
         if (r.status === 'proposal_captured') {
           this.item(projectId, runId, e.code, c, 'proposed', {

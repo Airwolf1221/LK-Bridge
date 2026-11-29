@@ -59,6 +59,7 @@ const CATEGORY_LABEL: Record<string, string> = {
   consistency: 'Consistency (dates and identity facts)',
   narrative: 'Narratives (stories, plans and chapters)',
   writes: 'Writes with an unknown outcome',
+  chronology_prose: 'Chronology prose (dates and KCYs after the migration)',
   audit: 'The audit itself',
 };
 

@@ -1074,10 +1074,17 @@ export function internalReads(op: string, params: unknown): number {
   }
   const body = (params as { body?: { checks?: unknown[]; targets?: unknown[] } } | undefined)?.body;
   // A map check reads the map's settings and its features (two reads); every other check one.
-  if (op === EXPECT_STEP)
-    return body?.checks
-      ? (body.checks as { kind?: unknown }[]).reduce((n, c) => n + (c && c.kind === 'map' ? 2 : 1), 0)
-      : 1;
+  // v3 F14: a whole-sidebar check of a page whose own fields the same step checks shares that read (step-exec.ts).
+  if (op === EXPECT_STEP) {
+    if (!body?.checks) return 1;
+    const checks = body.checks as { kind?: unknown; resourceId?: unknown }[];
+    const pages = new Set(checks.filter((c) => c && c.kind === 'resource').map((c) => c.resourceId));
+    return checks.reduce(
+      (n, c) =>
+        n + (c && c.kind === 'map' ? 2 : c && c.kind === 'sidebar' && pages.has(c.resourceId) ? 0 : 1),
+      0,
+    );
+  }
   return verifyReads(body?.targets ?? []);
 }
 

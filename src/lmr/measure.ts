@@ -132,6 +132,47 @@ export function isTypoFix(before: string, after: string): boolean {
   return changed > 0;
 }
 
+/**
+ * v3 F14 (ADR 0084, E6; the rule's own exemptions, measured per block): the words of a text with every number written
+ * as one word whatever its grouping (`1,250,407` is `1250407`, `AA 1,988,119` and `AA 1988119` alike) and its ordinal
+ * suffix taken off (`4th` is `4`).
+ */
+function numberWords(text: string): string[] {
+  return wordsOf(
+    text
+      .normalize('NFKC')
+      .replace(/(?<=\d)[,.](?=\d{3}(?!\d))/g, '')
+      .replace(/(?<=\d)(?:st|nd|rd|th)\b/gi, ''),
+  );
+}
+
+const isNumberWord = (w: string) => /^\d+$/.test(w);
+
+/**
+ * v3 F14 (E6): a number-only substitution: the same words in the same order, every word that differs a number on both
+ * sides (a KCY, a year, a day: `1,250,407 → 1,250,357`, `Camue 3rd, 4A 400 → Camue 3rd, 4A 200`). Exempt.
+ */
+export function isNumberOnly(before: string, after: string): boolean {
+  const a = numberWords(before);
+  const b = numberWords(after);
+  if (a.length !== b.length || a.length === 0) return false;
+  let changed = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === b[i]) continue;
+    if (!isNumberWord(a[i]!) || !isNumberWord(b[i]!)) return false;
+    changed++;
+  }
+  return changed > 0;
+}
+
+/**
+ * v3 F14 (E6): a restyle: the same words once numbers are written alike (a date cell's year grouping, an ordinal
+ * suffix: `Kumikas 1, AA 1988119 → Kumikas 1st, AA 1,988,119`). Exempt.
+ */
+export function isRestyle(before: string, after: string): boolean {
+  return before !== after && numberWords(before).join(' ') === numberWords(after).join(' ');
+}
+
 const squash = (s: string) => s.normalize('NFKC').replace(/\s+/g, ' ').trim();
 /** Separators that begin a descriptive tail: a dash, a colon, a semicolon or a comma. */
 const TAIL = /\s*(?:[–—−]|\s-\s|--|[:;,])\s*/g;
@@ -164,14 +205,21 @@ export function isTrim(before: string, after: string): boolean {
   return false;
 }
 
-export type ValueChange = 'same' | 'punctuation' | 'trim' | 'typo' | 'real';
+export type ValueChange = 'same' | 'punctuation' | 'trim' | 'typo' | 'restyle' | 'numbers' | 'real';
 
 /** How a value (a fact, a table cell) changed, by the rule's minor cases. */
-export function valueChange(before: string, after: string): ValueChange {
+export function valueChange(
+  before: string,
+  after: string,
+  /** v3 F14 (E6): a number-only substitution is minor (a fact; never a chronology row's date, which is its event). */
+  o: { readonly numbers?: boolean } = {},
+): ValueChange {
   if (squash(before) === squash(after)) return 'same';
   if (wordsOf(before).join(' ') === wordsOf(after).join(' ')) return 'punctuation';
   if (isTrim(before, after)) return 'trim';
   if (isTypoFix(before, after)) return 'typo';
+  if (isRestyle(before, after)) return 'restyle';
+  if (o.numbers === true && isNumberOnly(before, after)) return 'numbers';
   return 'real';
 }
 
@@ -180,6 +228,8 @@ export const MINOR_REASON: Readonly<Record<Exclude<ValueChange, 'real'>, string>
   punctuation: 'only punctuation, dashes, whitespace or capitalisation changed',
   trim: 'a trimmed value',
   typo: 'a typo fix',
+  restyle: 'the same date written in another style',
+  numbers: 'a number-only substitution (a KCY, a year or a day)',
 };
 
 // ============================================================================================ page text
@@ -287,6 +337,8 @@ export function measureText(before: readonly TextUnit[], after: readonly TextUni
   let heading: string | null = null;
   let typos = 0;
   let punctuation = 0;
+  let numbers = 0;
+  let restyles = 0;
   const gaps: { b: TextUnit[]; a: TextUnit[] }[] = [];
   let pi = 0;
   let pj = 0;
@@ -312,6 +364,16 @@ export function measureText(before: readonly TextUnit[], after: readonly TextUni
           punctuation++;
           continue;
         }
+        // v3 F14 (E6): the rule's exemptions, measured per block: a restyle of the same date, a number-only substitution
+        // (a KCY alone, a year or a day), never summed across blocks into a "major" count.
+        if (isRestyle(ob.text, oa.text)) {
+          restyles++;
+          continue;
+        }
+        if (kind !== 'heading' && isNumberOnly(ob.text, oa.text)) {
+          numbers++;
+          continue;
+        }
         if (isTypoFix(ob.text, oa.text)) {
           typos++;
           continue;
@@ -333,6 +395,18 @@ export function measureText(before: readonly TextUnit[], after: readonly TextUni
   if (heading !== null) return { major: true, words, reason: heading };
   if (words >= MAJOR_WORDS) return { major: true, words, reason: counted };
   if (words > 0) return { major: false, words, reason: `${counted} (fewer than ${MAJOR_WORDS})` };
+  if (numbers > 0)
+    return {
+      major: false,
+      words,
+      reason: `${numbers} number-only substitution${numbers === 1 ? '' : 's'} (a KCY, a year or a day)${restyles > 0 ? `, ${restyles} restyled` : ''}`,
+    };
+  if (restyles > 0)
+    return {
+      major: false,
+      words,
+      reason: `${restyles} restyled date${restyles === 1 ? '' : 's'} (the same date)`,
+    };
   if (typos > 0) return { major: false, words, reason: 'a typo fix' };
   if (punctuation > 0) return { major: false, words, reason: MINOR_REASON.punctuation };
   return { major: false, words, reason: 'no page text changed' };
@@ -385,7 +459,7 @@ export function measureFact(key: string, before: string | null, after: string | 
   if (before === null) return { major: true, reason: `${key}: a fact added` };
   if (after === null) return { major: true, reason: `${key}: a fact removed` };
   if (squash(b) !== '' && squash(a) === '') return { major: true, reason: `${key}: a fact emptied` };
-  const c = valueChange(b, a);
+  const c = valueChange(b, a, { numbers: true });
   if (c === 'real') return { major: true, reason: `${key}: a fact changed` };
   return { major: false, reason: `${key}: ${MINOR_REASON[c]}` };
 }

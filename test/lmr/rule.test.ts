@@ -115,9 +115,10 @@ describe('page text', () => {
         },
       ],
     });
+    // v3 F14 (ADR 0084, E6): a number-only substitution is exempt (it counts no words).
     expect(measureText(textUnits([row('1,250,870')]), textUnits([row('1,250,872')]))).toMatchObject({
       major: false,
-      words: 1,
+      words: 0,
     });
   });
 });

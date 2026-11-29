@@ -131,7 +131,26 @@ export interface FixDeps {
   readonly territoryCategory?: TerritoryCategoryCreator;
   /** v3 F6d (ADR 0082): the `templated_name` fix's renamer (the rename engine's page mode). */
   readonly templatedRename?: TemplatedRenamer;
+  /** v3 F14 (ADR 0084): the `chronology_prose` fix (planProseFix: the page's open fixable prose findings, one job). */
+  readonly proseFix?: ProseFixer;
 }
+
+/**
+ * v3 F14 (ADR 0084): what plans and submits a `chronology_prose` fix for a finding's page: every open fixable prose
+ * finding of the page (of the finding's code when the automation asks, `codes`), each re-located live inside the lock,
+ * ONE job; a proposal, or with the owner's confirmation or the automation's Apply (`direct`) the job itself.
+ */
+export type ProseFixer = (
+  projectId: string,
+  f: Finding,
+  o: {
+    readonly origin: JobOrigin;
+    readonly engine: FixDeps['engine'];
+    readonly direct?: boolean;
+    /** Only the findings of these codes (the automation runs each code at its own mode). */
+    readonly codes?: readonly string[];
+  },
+) => Promise<FixResult>;
 
 /**
  * v3 F6d (ADR 0082): what plans and submits a `templated_name` fix: the page read live (FIX_STALE when its name, Subject
@@ -868,6 +887,18 @@ export async function proposeFix(
     case 'chronology_uri':
     case 'chronology_order':
       throw new AuditError('USE_CHRONOLOGY', 'This fix goes through the chronology module.');
+    case 'chronology_prose':
+      // v3 F14 (ADR 0084): the page's open fixable prose findings, ONE job (planProseFix), planned with the tool layer.
+      if (!d.proseFix)
+        throw new AuditError(
+          'FIX_UNAVAILABLE',
+          'The chronology prose fix is not available here, so it cannot be planned now. Nothing was proposed.',
+        );
+      return d.proseFix(projectId, f, {
+        origin: d.origin ?? ORIGIN,
+        engine: d.engine,
+        ...(d.direct === true ? { direct: true } : {}),
+      });
     case 'merge_asset_folders':
       return fixMergeFolders(d, projectId, f);
     case 'narrative':

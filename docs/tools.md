@@ -167,6 +167,7 @@ budget (arkona): writes 0/120·min …
 | `snapshot_diff`             | read   | true / false / true / false                                     | none between two snapshots; against now 1 read + the document's own (page 1, map 2, timeline 3+)                                          |
 | `restore_snapshot`          | write  | false / **true** / false / false                                | direct at `write`, a proposal at `propose` (F12); to plan 1–2 reads + the documents' own; see [Snapshots](#snapshots-and-restores-v2-e1a) |
 | `audit_findings`            | read   | true / false / true / false                                     | none (the bridge's own findings); see [Audits](#audits-v2-e2)                                                                             |
+| `chronology_prose_fix`      | write  | false / **true** / false / false                                | discovery none; ~2 reads a page, 1 write a block, read back; see [Chronology prose](#chronology-prose-v3-f14)                             |
 | `bridge_info`               | read   | true / false / true / false                                     | up to 2 cached reads (10 min)                                                                                                             |
 | `bridge_budget`             | read   | true / false / true / false                                     | none                                                                                                                                      |
 | `bridge_estimate`           | read   | true / false / true / false                                     | none                                                                                                                                      |
@@ -232,7 +233,7 @@ on the page, in the same job or proposal, measured when the job runs; `lastMajor
 
 **`lk_upload_image`** `{ name, base64 | url, contentType?, description?, folderId?, waitSeconds? }`: see [Image upload](#image-upload-v1-lk_upload_image). For converted, verified and placed images use `upload_image` ([Images](#images-v2-d3)).
 
-**Per-operation tools.** With `MCP_EXPOSE_PER_OP_TOOLS=true` the bridge also registers `lk_op_<operationId>` for all 89 operations (191 tools in all with the Arkona pack's thirty-three tools, v3 F13's `arkona_create_territory`, v3 F6a's `arkona_reference_types`, v3 F6b's `arkona_index_classify`, v3 F7c's `upload_image_archive` and `bridge_archive_status`, v3 F3a's `arkona_create_character`, v3 F3b's four, v3 F3c's five, v3 F3d's `arkona_rename`, v3 F3e's `arkona_split_appraisal` and `arkona_split_owner`, v3 F3f's `arkona_retag_audit` and `arkona_retag_apply` and v3 F4a's `arkona_name_check` and `arkona_brief`, v3 F4b's `arkona_consistency`, `arkona_as_of`, `arkona_as_of_coverage` and `arkona_consistency_suggest`, v3 F4c's `arkona_story_create`, `arkona_chapter_plan`, `arkona_chapter_save`, `arkona_chapter_insert`, `arkona_chapter_move`, `arkona_chapter_context`, `arkona_chapter_check` and `arkona_promote_from_chapter`, v3 F5c's `arkona_identity_reconcile`, v3 F7b's `arkona_get_art`, and v3 F3d's `bridge_job_resume` and v3 F5c's `bridge_workstream`, `bridge_workstream_report` and `query_facts`; 193 with the policy layer’s two proposal tools; a generic pack tool for a data-only type, below, adds one more). Each takes the operation's own input (`path`, `query`, `ifMatch`, `body`) plus `detail` (and `allowUnsupportedLoss` / `confirm` on writes), runs through exactly the same path, and records its own name as the job's tool. `access` equals the operation's kind. Annotations come from the operation: reads are read-only and idempotent; writes are `destructiveHint: true` when the operation's risk is `destructive` or `admin`, and `idempotentHint: true` for PUT, DELETE, move, restore, assign-block-ids and delete-shapes. This lists about 600 KB of schemas, which is why it is off by default.
+**Per-operation tools.** With `MCP_EXPOSE_PER_OP_TOOLS=true` the bridge also registers `lk_op_<operationId>` for all 89 operations (192 tools in all with the Arkona pack's thirty-three tools, v3 F14's `chronology_prose_fix`, v3 F13's `arkona_create_territory`, v3 F6a's `arkona_reference_types`, v3 F6b's `arkona_index_classify`, v3 F7c's `upload_image_archive` and `bridge_archive_status`, v3 F3a's `arkona_create_character`, v3 F3b's four, v3 F3c's five, v3 F3d's `arkona_rename`, v3 F3e's `arkona_split_appraisal` and `arkona_split_owner`, v3 F3f's `arkona_retag_audit` and `arkona_retag_apply` and v3 F4a's `arkona_name_check` and `arkona_brief`, v3 F4b's `arkona_consistency`, `arkona_as_of`, `arkona_as_of_coverage` and `arkona_consistency_suggest`, v3 F4c's `arkona_story_create`, `arkona_chapter_plan`, `arkona_chapter_save`, `arkona_chapter_insert`, `arkona_chapter_move`, `arkona_chapter_context`, `arkona_chapter_check` and `arkona_promote_from_chapter`, v3 F5c's `arkona_identity_reconcile`, v3 F7b's `arkona_get_art`, and v3 F3d's `bridge_job_resume` and v3 F5c's `bridge_workstream`, `bridge_workstream_report` and `query_facts`; 194 with the policy layer’s two proposal tools; a generic pack tool for a data-only type, below, adds one more). Each takes the operation's own input (`path`, `query`, `ifMatch`, `body`) plus `detail` (and `allowUnsupportedLoss` / `confirm` on writes), runs through exactly the same path, and records its own name as the job's tool. `access` equals the operation's kind. Annotations come from the operation: reads are read-only and idempotent; writes are `destructiveHint: true` when the operation's risk is `destructive` or `admin`, and `idempotentHint: true` for PUT, DELETE, move, restore, assign-block-ids and delete-shapes. This lists about 600 KB of schemas, which is why it is off by default.
 
 ### Bridge awareness
 
@@ -3329,6 +3330,37 @@ snapshot).
 **Costs.** `audit_findings`: none (no request to LegendKeeper). The dashboard's "Apply fix…" re-reads its page first (a
 paragraph split 2 reads, a Reference Type fix 3, a re-placement 2 plus 1 per 100 siblings, a tag fix 1), then runs the
 fix's own writes as one job once the owner confirms it; "Re-check now" reads the page live (1 read plus one per page document).
+
+## Chronology prose (v3 F14)
+
+[ADR 0084](adr/0084-v3-f14-chronology-prose-clean-up.md). After a calendar migration, the prose across Main CANON may
+hold old KCYs and old Age-relative dates. The bridge finds them itself, free (the full-text index of the snapshots, the
+calendar engine, and the owner's stored **migration map**: each chronology row's date and KCY before the migration and
+now), as audit findings in the category `chronology_prose`: `chronology_prose_kcy` and `chronology_prose_old_date`
+(fixable), `chronology_prose_review` (for the author: `evidence.suggestions` as text, with `detail: "full"`) and
+`chronology_prose_unreadable` (by hand). Read them with `audit_findings` (`code`, `page`, paged as usual).
+
+**`chronology_prose_fix`** `{ page? | findingIds?, dryRun?, only?, exclude?, planVersion?, project? }`: applies ONE page's
+open fixable prose findings (`page`: an id or a name fragment matching one page with findings; `findingIds`: all on one
+page) as ONE job at scope `write` (on the owner's Review page, with Revert), ONE proposal at `propose`. Each mention is
+found again in the live block or sidebar field at its occurrence index (a mention changed since the audit is skipped,
+never searched for elsewhere) and replaced in its one text run (`src/text/runs.ts`, shared with the consistency fix):
+every other run, mark, link, mention and block is sent back exactly as it was; blocks are written block by block (the
+document compared inside the lock, If-Match chained, the whole document read back), sidebar fields through `set_facts`'
+plan at the sidebar's factsVersion. Last Major Revision follows the rule (a number-only substitution is not major). A
+review or unreadable finding is refused, `PROSE_FINDING_NOT_FIXABLE`; findings on several pages,
+`FINDINGS_ON_SEVERAL_PAGES`. `dryRun` answers the plan (each finding planned or skipped, with why), the text changes,
+F13's `selection` (`only` or `exclude` with its `planVersion`; `PLAN_CHANGED` when the page changed) and the cost (its
+reads, writes and read-backs, with `bridge_estimate`'s figures), writing nothing. The answer lists the page's review
+findings it left (`leftForReview`).
+
+**Costs** (measured against the mock, test/f14/cost.test.ts): discovery none. 400 fixable mentions on 150 pages: 150
+jobs, 1,400 requests (1,150 reads, 250 writes: one per edited block), about 9 requests a page.
+
+The owner's side (the Chronology page): the **Migration map** panel (build it from the last full snapshot before the
+migration, snapshots only; its counts; rebuild or discard), the **Chronology prose** card (the newest run's coverage,
+"Run the prose check now", each page's findings with "Propose a fix" and "Apply fix…"), and the automation codes
+`chronology_prose_kcy` and `chronology_prose_old_date` (Propose by default: one proposal per page; Apply allowed).
 
 ## Image upload (v1: `lk_upload_image`)
 

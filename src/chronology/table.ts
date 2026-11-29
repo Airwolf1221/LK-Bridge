@@ -146,6 +146,25 @@ export function findTable<K extends string>(
 
 // ============================================================================================ an age table
 
+/**
+ * v3 F14 (ADR 0084, E2): why an age's table could not be used, in words that say what happened. A document that was not
+ * READ (404, or no blocks: the tree is stale or the document was deleted) is never "has no table with the columns …":
+ * it is gone or not yet in the tree, and the owner runs a tree sweep or points the Main row at its replacement (a copied
+ * or replaced table). Only a document that was read and holds no such table has no table.
+ */
+export function noTableMessage(
+  age: string,
+  documentId: string,
+  read: unknown,
+  columns: { readonly event: string; readonly date: string; readonly kcy: string },
+): string {
+  const blocks =
+    read !== null && typeof read === 'object' && Array.isArray((read as { blocks?: unknown }).blocks);
+  if (!blocks)
+    return `The ${age} table document (${documentId}) could not be read: it is gone, or not yet in the repository tree. Run a tree sweep (Tree page), or, if the table was copied or replaced, point the Main row and the chronology settings at its replacement (Chronology page: read and confirm the chronology again).`;
+  return `The ${age} table document has no table with the columns ${columns.event} | ${columns.date} | ${columns.kcy}.`;
+}
+
 export const AGE_COLUMNS = { event: 'Historical Event', date: 'Date', kcy: 'KCY' } as const;
 export const MAIN_COLUMNS = {
   age: 'Age',

@@ -29,6 +29,7 @@ export type Trait =
   | 'dateline' // a chapter's first line written from its own In-world Date
   | 'timeline' // v3 F10: the timeline (an event, a link, a name tail) set from its table, the authority
   | 'chronology_table' // v3 F10: a table cell set from the calendar engine, or rows put in calendar order
+  | 'chronology_prose' // v3 F14: a date or KCY in prose set from the calendar engine or the migration map
   // ---- never eligible
   | 'canon'
   | 'lifecycle'
@@ -113,6 +114,12 @@ export interface CodeEntry {
    */
   readonly batch?: true;
   /**
+   * v3 F14 (ADR 0084): a proposal-first audit code whose fix covers a whole PAGE: its Propose is ONE proposal per page
+   * (every open finding of the code on the page), its Apply ONE job per page. A page is taken again only when its set of
+   * findings changed. Only with `automatable: 'propose'` and an audit source.
+   */
+  readonly perPage?: true;
+  /**
    * v3 F10 (ADR 0078): a chronology code's finding (the chronology check's own kind, read from its newest successful
    * run) and the fix the chronology module plans for it.
    */
@@ -143,6 +150,10 @@ export function defineCode(e: CodeEntry): CodeEntry {
   )
     throw new AutomationFlagError(
       `${e.code}: a batch code is a proposal-first audit code with Apply allowed and a read-back target.`,
+    );
+  if (e.perPage === true && (e.automatable !== 'propose' || e.source !== 'audit' || e.batch === true))
+    throw new AutomationFlagError(
+      `${e.code}: a per-page code is a proposal-first audit code (never a batch code).`,
     );
   if (e.applyDirect === true && e.automatable !== 'propose')
     throw new AutomationFlagError(`${e.code}: only a proposal-only audit code can allow a direct Apply.`);
@@ -182,6 +193,7 @@ const TRAIT_WORDS: Readonly<Record<Trait, string>> = {
   dateline: 'writes a dateline',
   timeline: 'sets the timeline from its table',
   chronology_table: 'sets a chronology table from the calendar',
+  chronology_prose: 'sets a date or KCY in prose from the calendar or the migration map',
   canon: 'changes canon',
   lifecycle: 'changes a lifecycle state',
   hold: 'needs the owner’s classification (a hold)',
@@ -716,6 +728,56 @@ export const CATALOGUE: readonly CodeEntry[] = [
     automatable: 'propose',
     applyDirect: true,
     batch: true,
+  }),
+  // ======================================================================== v3 F14 (ADR 0084): chronology prose, default Propose, Apply allowed
+  defineCode({
+    code: 'chronology_prose_kcy',
+    source: 'audit',
+    name: 'KCY in prose after the calendar migration',
+    example:
+      '“Kumikas 1st, 4A 100 (1,250,446 KCY)” on a Main CANON page becomes “… (1,250,500 KCY)”, the calendar engine’s KCY for that date.',
+    transformation:
+      'Propose: ONE proposal per page; Apply: ONE job per page. Every open chronology_prose_kcy finding of the page (its documents and its sidebar): the page and each document touched read live once, each mention found again at its occurrence in its block or field (not there: skipped, nothing written for it) and its number replaced in its one text run, written as the audit found it (its grouping, range separator and words kept), every other run, mark, link, mention and block exactly as it was; blocks block by block with the document compared inside the lock and If-Match chained, fields through set_facts’ plan at the sidebar’s factsVersion; read back and journalled; Last Major Revision by its rule. Never a review or unreadable finding, a narrative chapter, a quotation, the chronology page, or a Working, Archived, Legacy or Design page. Apply (only when the owner switches it) submits the same job directly (your Apply setting is the approval), on the Review page with Revert',
+    traits: ['chronology_prose'],
+    target: 'document',
+    changes: [],
+    automatable: 'propose',
+    defaultMode: 'propose',
+    applyDirect: true,
+    perPage: true,
+  }),
+  defineCode({
+    code: 'chronology_prose_old_date',
+    source: 'audit',
+    name: 'Old date in prose after the calendar migration',
+    example:
+      '“founded on Kumikas 1st, AA 1,988,119” becomes “founded on Kumikas 1st, AA 198,811” where every chronology row of that date moved there (the migration map).',
+    transformation:
+      'Propose: ONE proposal per page; Apply: ONE job per page. Every open chronology_prose_old_date finding of the page: the date replaced token by token in its own form (only its year, and its month, day or era where they changed; its grouping, ordinals, word order and qualifier words kept), only where every chronology row of the old date’s key moved to ONE new date at the mention’s own precision and no current row holds the old date; found again live at its occurrence, replaced in its one text run, the rest of the page exactly as it was, read back and journalled, as chronology_prose_kcy. Interpolated dates and durations are never edited. Apply (only when the owner switches it) submits the same job directly (your Apply setting is the approval), on the Review page with Revert',
+    traits: ['chronology_prose'],
+    target: 'document',
+    changes: [],
+    automatable: 'propose',
+    defaultMode: 'propose',
+    applyDirect: true,
+    perPage: true,
+  }),
+  defineCode({
+    code: 'chronology_prose_review',
+    source: 'audit',
+    name: 'Chronology prose for the author',
+    example:
+      'An old date whose rows moved to different dates, a duration of 2,000 years, a date in a quotation.',
+    transformation: 'none: a suggestion as text, for the author’s judgement',
+    traits: ['judgement'],
+  }),
+  defineCode({
+    code: 'chronology_prose_unreadable',
+    source: 'audit',
+    name: 'Chronology prose that cannot be edited safely',
+    example: 'A date split by a mention, or date-shaped text neither reader can read.',
+    transformation: 'none: changed by hand',
+    traits: ['judgement'],
   }),
   // ======================================================================== v3 F10 (ADR 0078): the chronology, default Propose, Apply allowed
   defineCode({

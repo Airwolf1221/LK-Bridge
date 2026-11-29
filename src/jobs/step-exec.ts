@@ -944,6 +944,18 @@ export class StepExecutor {
     };
     const bodies: Record<string, unknown> = {};
     const observed: Record<string, unknown> = {};
+    // v3 F14 (ADR 0084): a page's own fields and its whole sidebar, checked in one step, are judged on one read of the
+    // page (`getResource` carries the sidebar; `sidebarState` and `factsVersionOf` read it the same from either).
+    const pagesChecked = new Set(checks.filter((c) => c.kind === 'resource').map((c) => c.resourceId));
+    const pageReads = new Map<string, Promise<{ exists: boolean; body: unknown }>>();
+    const pageRead = (resourceId: string) => {
+      let r = pageReads.get(resourceId);
+      if (!r) {
+        r = this.readOp(job, step, 'getResource', { path: { resourceId } }, stats);
+        pageReads.set(resourceId, r);
+      }
+      return r;
+    };
     for (const c of checks) {
       // v3 F3a (ADR 0050): a setting pack's check, judged by a registered asynchronous checker that reads in the job.
       if (c.kind === 'registered') {
@@ -1108,13 +1120,10 @@ export class StepExecutor {
       }
       // v2 C2b: a page this job created from a template (its ids mapped for `bindIds`), or the whole sidebar.
       if (c.kind === 'copy' || c.kind === 'sidebar') {
-        const r = await this.readOp(
-          job,
-          step,
-          'listProperties',
-          { path: { resourceId: c.resourceId } },
-          stats,
-        );
+        const r =
+          c.kind === 'sidebar' && pagesChecked.has(c.resourceId)
+            ? await pageRead(c.resourceId)
+            : await this.readOp(job, step, 'listProperties', { path: { resourceId: c.resourceId } }, stats);
         if (!r.exists) {
           throw new StateConflictError(
             EXPECT_STEP,
@@ -1148,7 +1157,7 @@ export class StepExecutor {
       }
       // v2 C2c: a page's own fields, the pages under it, or one block of a document, as the plan saw them.
       if (c.kind === 'resource' || c.kind === 'children' || c.kind === 'subtree' || c.kind === 'block') {
-        const diffs = await this.expectStructure(job, step, c, stats);
+        const diffs = await this.expectStructure(job, step, c, stats, pageRead);
         if (diffs.length > 0) throw new StateConflictError(EXPECT_STEP, c.label, diffs, null, null, ref);
         keep(c.resourceId, c.label, null);
         continue;
@@ -1285,10 +1294,13 @@ export class StepExecutor {
     step: StepView,
     c: ResourceCheck | ChildrenCheck | SubtreeCheck | BlockCheck,
     stats: CallStats,
+    pageRead?: (resourceId: string) => Promise<{ exists: boolean; body: unknown }>,
   ): Promise<StateDifference[]> {
     const diffs: StateDifference[] = [];
     if (c.kind === 'resource') {
-      const r = await this.readOp(job, step, 'getResource', { path: { resourceId: c.resourceId } }, stats);
+      const r = pageRead
+        ? await pageRead(c.resourceId)
+        : await this.readOp(job, step, 'getResource', { path: { resourceId: c.resourceId } }, stats);
       if (!r.exists) return [{ path: c.label, expected: 'present', actual: '(gone)' }];
       const b = (r.body ?? {}) as { name?: unknown; parentId?: unknown; tags?: unknown };
       if (c.name !== undefined && b.name !== c.name)

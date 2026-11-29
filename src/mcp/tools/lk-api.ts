@@ -221,6 +221,26 @@ export function legacyFolderRefusal(
 }
 
 /**
+ * v3 F14 (ADR 0084, E4): LegendKeeper cannot take an end away from an event. Its update's `end` is a number (the vendored
+ * spec's EventUpdateParams, `additionalProperties: false`): `null` is refused by the schema, and leaving `end` out keeps
+ * the stored end. The supported way, the one the chronology's own "range → single day" repair takes, is to make the
+ * event again: refused here with the way to do it, before any budget is spent.
+ */
+export function eventEndRefusal(
+  operationId: string,
+  params: unknown,
+): { code: string; message: string } | null {
+  if (operationId !== 'updateEvent') return null;
+  const body = (params as { body?: Record<string, unknown> } | null)?.body;
+  if (!body || !Object.hasOwn(body, 'end') || body.end !== null) return null;
+  return {
+    code: 'EVENT_END_NOT_CLEARABLE',
+    message:
+      'updateEvent cannot take an event’s end away: LegendKeeper’s update has no way to clear `end` (it takes a number; null is refused, and leaving it out keeps the stored end). To make a range a single day the event is made again: for a chronology event, use sync_timeline_event (the row is the authority; a range made a single day is confirmed with confirm_shape_change) or update_timeline_event with the single date; for any other timeline, lk_api_batch with deleteEvent then createEvent (the same laneId, name, uri, detail and start, and no end). No budget was spent.',
+  };
+}
+
+/**
  * ADR 0058 amendment (C): an `updateResource` that changes a subject's name on a project with an approved setting pack
  * is `arkona_rename`'s: the refusal body (`USE_ARKONA_RENAME`), or null.
  *
@@ -309,6 +329,8 @@ export async function executeOne(
   }
   const legacy = legacyFolderRefusal(op.operationId, input.params);
   if (legacy) return errorResult(legacy, deps);
+  const endless = eventEndRefusal(op.operationId, input.params);
+  if (endless) return errorResult(endless, deps);
   // v3 F13 (ADR 0083, C2b): a create on a pack project is steered to the pack's tools, or placed in its parent's order.
   if (op.kind !== 'read') {
     const lc = lowLevelCreates(deps, [
@@ -658,6 +680,16 @@ export function lkApiTools(deps: ToolDeps): McpToolProvider[] {
           }
           const legacy = legacyFolderRefusal(c.operationId, c.params);
           if (legacy) return errorResult(legacy, pd);
+          const endless = eventEndRefusal(c.operationId, c.params);
+          if (endless)
+            return errorResult(
+              {
+                ...endless,
+                callIndex: i,
+                message: `${endless.message} (call ${i + 1} of ${calls.length}; nothing was queued)`,
+              },
+              pd,
+            );
           const v = await subjectRenameIn(pd, c.operationId, (c.params ?? {}) as OpParams, steering);
           if (v.failed) return v.failed;
           const refusal = v.refusal;

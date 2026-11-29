@@ -320,3 +320,11 @@ Re-run the Arkona check. The Selyros 40th row should be paired, and the two "bef
 a new event. Any other open-start refusal should now resolve the same way, or show its candidates with **Use this
 event** and **Make a new event**. If the Fourth Age's confirmed KCY style says a range inside one year is a range,
 confirm the style again to write the single value (both are accepted either way).
+
+## Amendment (29 November 2026, v3 F14, ADR 0084): a same-day range, and the structural reader
+
+An event whose end equals its start is a range from that day to that day: paired with a single-day row, the check
+reports it as a date mismatch (`range → single day`) and the confirm-the-shape fix makes it a single day (E5). The
+qualifier words of decision 2 (`c.`, `approximately`…) before a date are read by the structural reader too
+(`readDateShape`, ADR 0084 decision 1), which reads dates outside the current eras for the migration map; the qualified
+reader itself is unchanged.

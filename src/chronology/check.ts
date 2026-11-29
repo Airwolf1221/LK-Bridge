@@ -27,6 +27,7 @@ import type { AgeConfig, ChronologyConfig } from './settings.js';
 import { currentTableOnly, type CheckFinding, type ChronologyLink, type TableOnlyMark } from './store.js';
 import {
   kcyTargetOf,
+  noTableMessage,
   outOfOrder,
   readAgeTable,
   readMainTable,
@@ -53,6 +54,11 @@ export interface TimelineEvent {
   readonly formattedStart: string | null;
   readonly formattedEnd: string | null;
   readonly type: string | null;
+  /**
+   * v3 F14 (ADR 0084, E5): LegendKeeper holds an end equal to the start: a range from a day to that same day. Its date
+   * is that day (`end` null), but its shape is a range, so a single-day row's fix still makes it a single day.
+   */
+  readonly sameDayRange?: true;
   readonly raw: Obj;
 }
 
@@ -69,6 +75,7 @@ export function eventOf(e: Obj): TimelineEvent {
     formattedStart: typeof e.formattedStart === 'string' ? e.formattedStart : null,
     formattedEnd: typeof e.formattedEnd === 'string' ? e.formattedEnd : null,
     type: typeof e.type === 'string' ? e.type : null,
+    ...(typeof e.end === 'number' && e.end === e.start ? { sameDayRange: true as const } : {}),
     raw: e,
   };
 }
@@ -502,10 +509,11 @@ const unit = (detail: number) => (detail === 1 ? 'year' : detail === 2 ? 'month'
  * `single day → range`), or null when the shape stays.
  */
 export function shapeChange(
-  event: { readonly end: number | null; readonly detail: number },
+  event: { readonly end: number | null; readonly detail: number; readonly sameDayRange?: true },
   row: { readonly end: number | null; readonly detail: number },
 ): string | null {
-  if (event.end !== null && row.end === null) return `range → single ${unit(row.detail)}`;
+  if ((event.end !== null || event.sameDayRange === true) && row.end === null)
+    return `range → single ${unit(row.detail)}`;
   if (event.end === null && row.end !== null) return `single ${unit(event.detail)} → range`;
   return null;
 }
@@ -540,7 +548,12 @@ export async function runCheck(o: {
     })) as { blocks?: unknown[] } | undefined;
     const t: AgeTable | null = readAgeTable(blocks?.blocks ?? [], o.calendar.parser, c.style.date, c.columns);
     if (!t) {
-      add({ kind: 'not_found', age: age.name, message: `The table of ${age.name} was not found.` });
+      // v3 F14 (E2): a document not read is gone or not in the tree, never "has no table".
+      add({
+        kind: 'not_found',
+        age: age.name,
+        message: noTableMessage(age.name, age.tableDocumentId, blocks, c.columns),
+      });
       continue;
     }
     const events = (await readEvents(o.read, resourceId, age.timelineDocumentId)).filter(
@@ -645,6 +658,30 @@ export async function runCheck(o: {
           pairedBy: m.by,
           ...(change ? { shapeChange: change } : {}),
           ...(m.row.reading ? { reading: describeReading(m.row.reading) } : {}),
+        },
+      });
+    }
+    // v3 F14 (ADR 0084, E5): a single-day row paired with an event that is a range from that day to that day: the same
+    // date, another shape. Reported as the shape mismatch it is, so the confirm-the-shape fix makes it a single day.
+    for (const p of paired.pairs) {
+      const rowDate = p.row.eventDate;
+      if (p.event.sameDayRange !== true || !rowDate || rowDate.end !== null) continue;
+      const change = shapeChange(p.event, rowDate)!;
+      add({
+        kind: 'date_mismatch',
+        age: age.name,
+        message:
+          `Row ${p.row.index + 1} (“${p.row.dateText}”, ${p.row.description.slice(0, 80)}) and the timeline event ` +
+          `“${p.event.name.slice(0, 80)}” are the same event (paired by ${p.how}) on the same day, but the event is a ` +
+          `range from that day to that day (${eventText(p.event)} - ${p.event.formattedStart ?? String(p.event.start)}) and the row one date. The table is the authority. A fix would change the event: ${change}.`,
+        detail: {
+          rowId: p.row.id,
+          eventId: p.event.id,
+          rowDate: p.row.dateText,
+          eventDate: `${eventText(p.event)} - ${p.event.formattedStart ?? String(p.event.start)}`,
+          pairedBy: p.how,
+          shapeChange: change,
+          sameDayRange: true,
         },
       });
     }

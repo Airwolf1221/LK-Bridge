@@ -28,8 +28,9 @@ describe('docs/tools.md', () => {
     // arkona_promote_from_chapter, and v3 F5c's arkona_identity_reconcile, query_facts, bridge_workstream and
     // bridge_workstream_report, and v3 F7b's arkona_get_art, and v3 F7c's upload_image_archive and bridge_archive_status, and v3 F6a's arkona_reference_types, and v3 F6b's arkona_index_classify.
     // v3 F13 (ADR 0083): arkona_create_territory.
-    expect(createBridgeTools(deps, { exposePerOpTools: false })).toHaveLength(102);
-    expect(createBridgeTools(deps, { exposePerOpTools: true })).toHaveLength(102 + 89);
-    expect(docs).toContain('191 tools');
+    // v3 F14 (ADR 0084): chronology_prose_fix.
+    expect(createBridgeTools(deps, { exposePerOpTools: false })).toHaveLength(103);
+    expect(createBridgeTools(deps, { exposePerOpTools: true })).toHaveLength(103 + 89);
+    expect(docs).toContain('192 tools');
   });
 });

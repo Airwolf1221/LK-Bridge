@@ -589,6 +589,54 @@ export class ChronologyStore {
 
   // ------------------------------------------------------------------------------------------ links
 
+  /**
+   * v3 F14 (ADR 0084, E1): an age's table document was replaced (a copied table, its row ids kept): its links and
+   * table-only marks move to the new document for every row id the new document holds; the others stay where they are
+   * and are counted. A record already at the new document for a row is kept (the newer one). Run inside the caller's
+   * transaction (the confirmation's).
+   */
+  moveToDocument(
+    projectId: string,
+    from: string,
+    to: string,
+    rowIds: ReadonlySet<string>,
+  ): { readonly links: number; readonly tableOnly: number; readonly noRow: number; readonly kept: number } {
+    let links = 0;
+    let tableOnly = 0;
+    let noRow = 0;
+    let kept = 0;
+    for (const t of ['chronology_links', 'chronology_table_only'] as const) {
+      const rows = (
+        this.db
+          .prepare(`SELECT row_id FROM ${t} WHERE project_id = ? AND table_document_id = ?`)
+          .all(projectId, from) as {
+          row_id: string;
+        }[]
+      ).map((r) => r.row_id);
+      for (const rowId of rows) {
+        if (!rowIds.has(rowId)) {
+          noRow++;
+          continue;
+        }
+        const r = this.db
+          .prepare(
+            `UPDATE OR IGNORE ${t} SET table_document_id = ? WHERE project_id = ? AND table_document_id = ? AND row_id = ?`,
+          )
+          .run(to, projectId, from, rowId);
+        if (r.changes > 0) {
+          if (t === 'chronology_links') links++;
+          else tableOnly++;
+        } else {
+          kept++;
+          this.db
+            .prepare(`DELETE FROM ${t} WHERE project_id = ? AND table_document_id = ? AND row_id = ?`)
+            .run(projectId, from, rowId);
+        }
+      }
+    }
+    return { links, tableOnly, noRow, kept };
+  }
+
   link(projectId: string, l: ChronologyLink): void {
     // An unknown tail (a record made before migration 2800) is stored as NULL, recognised on the next read.
     this.db

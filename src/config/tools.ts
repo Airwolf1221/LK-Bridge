@@ -134,6 +134,9 @@ export const TOOLS_ENV_SCHEMA = z.object({
    * timeline) the project's chronology check runs (debounced: a burst of edits is one check).
    */
   CHRONOLOGY_CHECK_DELAY_MS: intFrom(600_000, 1_000, 86_400_000),
+  // ---- v3 F14 (ADR 0084): the chronology prose check
+  /** Durations and ages in prose at or above this many years are listed for review (report only). */
+  CHRONOLOGY_PROSE_DURATION_MIN_YEARS: intFrom(1_000, 1, 1_000_000),
   // ---- v3 F5b.1 (ADR 0068 amendment): automation paces itself instead of stopping on a short budget wait
   /** The longest budget wait (seconds) a run sleeps through before carrying on; a longer one stops the run. */
   AUTOMATION_BUDGET_MAX_WAIT_SECONDS: intFrom(600, 0, 86_400),
@@ -201,6 +204,8 @@ export interface ToolsSettings {
   readonly nationSubindexBulkMax?: number;
   /** v3 F10 (ADR 0078): CHRONOLOGY_CHECK_DELAY_MS. Optional: the default (10 minutes) applies. */
   readonly chronologyCheckDelayMs?: number;
+  /** v3 F14 (ADR 0084): CHRONOLOGY_PROSE_DURATION_MIN_YEARS. Optional: the default (1,000) applies. */
+  readonly chronologyProseDurationMinYears?: number;
   /** R4 A6-02: DELETE_COPY_MAX_PAGES. Optional: the default (1,000) applies. */
   readonly deleteCopyMaxPages?: number;
   /** R4 A6-02: LIFECYCLE_SET_MAX_PAGES. Optional: the default (100) applies. */
@@ -341,6 +346,7 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   indexClassifyBulkMax: DEFAULT_INDEX_CLASSIFY_BULK_MAX,
   nationSubindexBulkMax: DEFAULT_NATION_SUBINDEX_BULK_MAX,
   chronologyCheckDelayMs: DEFAULT_CHRONOLOGY_CHECK_DELAY_MS,
+  chronologyProseDurationMinYears: 1000,
   deleteCopyMaxPages: 1000,
   lifecycleSetMaxPages: 100,
   assetUrlRelistMs: 5 * 60_000,
@@ -410,6 +416,7 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     indexClassifyBulkMax: e.INDEX_CLASSIFY_BULK_MAX,
     nationSubindexBulkMax: e.NATION_SUBINDEX_BULK_MAX,
     chronologyCheckDelayMs: e.CHRONOLOGY_CHECK_DELAY_MS,
+    chronologyProseDurationMinYears: e.CHRONOLOGY_PROSE_DURATION_MIN_YEARS,
     deleteCopyMaxPages: e.DELETE_COPY_MAX_PAGES,
     lifecycleSetMaxPages: e.LIFECYCLE_SET_MAX_PAGES,
     assetUrlRelistMs: e.ASSET_URL_RELIST_MS,

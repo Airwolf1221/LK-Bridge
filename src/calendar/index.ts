@@ -39,6 +39,18 @@ export {
   type ReadingShape,
   type ReadingPrecision,
 } from './qualified.js';
+export {
+  readDateShape,
+  rewriteShape,
+  shapeKey,
+  shapeOrder,
+  compareShapeEnds,
+  precisionsOf,
+  sameAt,
+  type DateShape,
+  type ShapeEnd,
+  type ShapePrecision,
+} from './shape.js';
 export type { CalendarDefinition, Era, EraRef } from './definition.js';
 export { eraRef } from './definition.js';
 export { ordinal, groupDigits } from './template.js';

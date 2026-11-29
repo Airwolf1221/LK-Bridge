@@ -213,6 +213,8 @@ describe('the registry agrees with the schemas', () => {
       NATION_SUBINDEX_BULK_MAX: [500, 1, 5000],
       // v3 F10 (ADR 0078): the chronology check after an edit (10 minutes).
       CHRONOLOGY_CHECK_DELAY_MS: [600000, 1000, 86400000],
+      // v3 F14 (ADR 0084): the chronology prose check's durations to review.
+      CHRONOLOGY_PROSE_DURATION_MIN_YEARS: [1000, 1, 1000000],
       AUTOMATION_CAP_PER_CODE: [25, 1, 500],
       AUTOMATION_CAP_PER_RUN: [100, 1, 2000],
       AUTOMATION_BUDGET_MAX_WAIT_SECONDS: [600, 0, 86400],

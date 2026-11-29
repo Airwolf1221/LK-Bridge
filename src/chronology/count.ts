@@ -26,7 +26,7 @@ import { readEvents, type CheckReader } from './check.js';
 import type { WriteContext } from './plan.js';
 import type { AgeConfig, ChronologyConfig } from './settings.js';
 import type { ChronologyTarget, TargetWrite } from './store.js';
-import { formatCount, readAgeTable, readMainTable } from './table.js';
+import { formatCount, noTableMessage, readAgeTable, readMainTable } from './table.js';
 
 type Obj = Record<string, unknown>;
 
@@ -109,7 +109,7 @@ export async function planCountFix(o: {
   if (!table || table.table.id === null)
     return refuse(
       'CHRONOLOGY_CHANGED',
-      `The ${age.name} table document has no table with the columns ${c.columns.event} | ${c.columns.date} | ${c.columns.kcy}; nothing was proposed.`,
+      `${noTableMessage(age.name, age.tableDocumentId, tableBlocks, c.columns)} Nothing was proposed.`,
     );
   const events = (await readEvents(o.read, resourceId, age.timelineDocumentId)).filter(
     (e) => e.laneId === age.laneId,

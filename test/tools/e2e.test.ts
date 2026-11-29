@@ -130,6 +130,8 @@ describe('the MCP surface with the official client', () => {
         'restore_snapshot',
         // v2 E2: the audits' findings
         'audit_findings',
+        // v3 F14 (ADR 0084): a page's fixable chronology prose findings
+        'chronology_prose_fix',
       ].sort(),
     );
     const by = Object.fromEntries(tools.map((t) => [t.name, t]));
