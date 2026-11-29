@@ -30,7 +30,15 @@ import { readEvents, tableUri, uriPointsAt, type CheckReader } from './check.js'
 import { replaceCells, rowKey, type WriteContext } from './plan.js';
 import type { AgeConfig, ChronologyConfig } from './settings.js';
 import type { ChronologyTarget, TargetWrite } from './store.js';
-import { compareKeys, kcyTargetOf, noTableMessage, readAgeTable, sortKey, type AgeRow, type AgeTable } from './table.js';
+import {
+  compareKeys,
+  kcyTargetOf,
+  noTableMessage,
+  readAgeTable,
+  sortKey,
+  type AgeRow,
+  type AgeTable,
+} from './table.js';
 
 type Obj = Record<string, unknown>;
 

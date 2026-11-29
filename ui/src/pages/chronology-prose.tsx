@@ -70,7 +70,11 @@ export interface ProseResponse {
       readonly units: number;
       readonly excluded: Readonly<Record<string, number>>;
       readonly unitsExcluded: Readonly<Record<string, number>>;
-      readonly missing: readonly { readonly id: string; readonly name: string; readonly pieces: readonly string[] }[];
+      readonly missing: readonly {
+        readonly id: string;
+        readonly name: string;
+        readonly pieces: readonly string[];
+      }[];
       readonly counts: Readonly<Record<string, number>>;
       readonly notes: readonly string[];
     };
@@ -108,8 +112,8 @@ export function MigrationMapCard({ project }: { project: string | null }) {
       message: (
         <>
           <p>
-            “Before” is the full snapshot of {fmtTime(c.takenAt)}; “now” the newest snapshot and its changes. It
-            reads snapshots only: no request to LegendKeeper.
+            “Before” is the full snapshot of {fmtTime(c.takenAt)}; “now” the newest snapshot and its changes.
+            It reads snapshots only: no request to LegendKeeper.
           </p>
           {d.active && <p>The current map is kept, replaced; findings made from it name it.</p>}
         </>
@@ -127,20 +131,24 @@ export function MigrationMapCard({ project }: { project: string | null }) {
     if (!d.active) return;
     const ok = await confirm({
       title: 'Discard the migration map?',
-      message: <p>The prose check then checks KCYs only, until a map is built again. The map is kept, discarded.</p>,
+      message: (
+        <p>The prose check then checks KCYs only, until a map is built again. The map is kept, discarded.</p>
+      ),
       confirmLabel: 'Discard',
     });
     if (!ok) return;
-    await run(() => api.post('/chronology/migration-map/discard', { confirm: true, project, mapId: d.active!.id }));
+    await run(() =>
+      api.post('/chronology/migration-map/discard', { confirm: true, project, mapId: d.active!.id }),
+    );
     r.reload();
   };
   return (
     <section className="card table-wrap" aria-labelledby="chronology-map-h">
       <h2 id="chronology-map-h">Migration map</h2>
       <p className="muted small-text">
-        After a calendar migration, the map gives each chronology row its date and KCY before and now (rows joined
-        by their id). The prose check uses it to find old dates and KCYs in Main CANON. Build it from the last full
-        snapshot before the migration.
+        After a calendar migration, the map gives each chronology row its date and KCY before and now (rows
+        joined by their id). The prose check uses it to find old dates and KCYs in Main CANON. Build it from
+        the last full snapshot before the migration.
       </p>
       {!d.confirmed && <p className="warn">Confirm the chronology first.</p>}
       {d.active ? (
@@ -234,7 +242,10 @@ export function ProseCard({ project }: { project: string | null }) {
   if (!r.data) return r.error ? <ErrorNote error={r.error} onRetry={r.reload} /> : <Loading />;
   const d = r.data;
   const runNow = async () => {
-    await run(() => api.post('/chronology/prose/run', { confirm: true, project }), 'The prose check is running.');
+    await run(
+      () => api.post('/chronology/prose/run', { confirm: true, project }),
+      'The prose check is running.',
+    );
     r.reload();
   };
   const fix = async (findingId: number, propose: boolean, name: string | null) => {
@@ -243,8 +254,9 @@ export function ProseCard({ project }: { project: string | null }) {
         title: 'Apply this page’s fixes?',
         message: (
           <p>
-            Every open fixable prose finding of {name ?? 'the page'} is applied as one job: each mention found again
-            where the audit found it, replaced in its one text run, read back. Follow it on the Jobs page.
+            Every open fixable prose finding of {name ?? 'the page'} is applied as one job: each mention found
+            again where the audit found it, replaced in its one text run, read back. Follow it on the Jobs
+            page.
           </p>
         ),
         confirmLabel: 'Apply fix',
@@ -265,13 +277,11 @@ export function ProseCard({ project }: { project: string | null }) {
   const c = d.last?.coverage;
   return (
     <section className="card table-wrap" aria-labelledby="chronology-prose-h">
-      <h2 id="chronology-prose-h">
-        Chronology prose {d.running && <Badge tone="info">running</Badge>}
-      </h2>
+      <h2 id="chronology-prose-h">Chronology prose {d.running && <Badge tone="info">running</Badge>}</h2>
       <p className="muted small-text">
-        Dates and KCYs in Main CANON prose, checked against the calendar engine and the migration map, from the
-        snapshots (no request to LegendKeeper). It runs with the nightly audit. Fixable findings are applied one
-        page at a time; the rest are for the author. The automation codes are on the{' '}
+        Dates and KCYs in Main CANON prose, checked against the calendar engine and the migration map, from
+        the snapshots (no request to LegendKeeper). It runs with the nightly audit. Fixable findings are
+        applied one page at a time; the rest are for the author. The automation codes are on the{' '}
         <Link to="/automation">Automation</Link> page.
       </p>
       <p data-prose-summary>{d.last ? d.last.summary : 'The prose check has not run yet.'}</p>
@@ -314,7 +324,9 @@ export function ProseCard({ project }: { project: string | null }) {
                     <ul className="plain">
                       {p.findings.map((f) => (
                         <li key={f.id}>
-                          <Badge tone={CODE[f.code]?.tone ?? 'neutral'}>{CODE[f.code]?.label ?? f.code}</Badge>{' '}
+                          <Badge tone={CODE[f.code]?.tone ?? 'neutral'}>
+                            {CODE[f.code]?.label ?? f.code}
+                          </Badge>{' '}
                           {typeof f.old === 'string' && typeof f.new === 'string' ? (
                             <>
                               <del>{f.old}</del> → <ins>{f.new}</ins>{' '}
@@ -323,7 +335,8 @@ export function ProseCard({ project }: { project: string | null }) {
                           <span className="small-text">{f.message}</span>
                           {Array.isArray(f.suggestions) && f.suggestions.length > 0 && (
                             <div className="muted small-text">
-                              Suggestion: {(f.suggestions as unknown[]).filter((x) => typeof x === 'string').join('; ')}
+                              Suggestion:{' '}
+                              {(f.suggestions as unknown[]).filter((x) => typeof x === 'string').join('; ')}
                             </div>
                           )}
                         </li>
@@ -333,7 +346,11 @@ export function ProseCard({ project }: { project: string | null }) {
                   <td>
                     {fixable && (
                       <>
-                        <Button className="small" disabled={busy} onClick={() => void fix(fixable.id, true, p.page.name)}>
+                        <Button
+                          className="small"
+                          disabled={busy}
+                          onClick={() => void fix(fixable.id, true, p.page.name)}
+                        >
                           Propose a fix
                         </Button>{' '}
                         <Button disabled={busy} onClick={() => void fix(fixable.id, false, p.page.name)}>

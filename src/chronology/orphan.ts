@@ -140,10 +140,7 @@ export async function planOrphanDelete(o: {
   })) as { blocks?: unknown[] } | undefined;
   const table = readAgeTable(blocks?.blocks ?? [], o.calendar.parser, c.style.date, c.columns);
   if (!table)
-    return refuse(
-      'CHRONOLOGY_CHANGED',
-      noTableMessage(age.name, age.tableDocumentId, blocks, c.columns),
-    );
+    return refuse('CHRONOLOGY_CHANGED', noTableMessage(age.name, age.tableDocumentId, blocks, c.columns));
   const marks = currentTableOnly(
     table.rows,
     (o.tableOnly ?? []).filter((m) => m.tableDocumentId === age.tableDocumentId),

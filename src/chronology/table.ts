@@ -158,7 +158,8 @@ export function noTableMessage(
   read: unknown,
   columns: { readonly event: string; readonly date: string; readonly kcy: string },
 ): string {
-  const blocks = read !== null && typeof read === 'object' && Array.isArray((read as { blocks?: unknown }).blocks);
+  const blocks =
+    read !== null && typeof read === 'object' && Array.isArray((read as { blocks?: unknown }).blocks);
   if (!blocks)
     return `The ${age} table document (${documentId}) could not be read: it is gone, or not yet in the repository tree. Run a tree sweep (Tree page), or, if the table was copied or replaced, point the Main row and the chronology settings at its replacement (Chronology page: read and confirm the chronology again).`;
   return `The ${age} table document has no table with the columns ${columns.event} | ${columns.date} | ${columns.kcy}.`;

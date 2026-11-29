@@ -11,7 +11,9 @@ import { locate, oneRun, applyRunEdits, partsOf } from '../../src/text/runs.js';
 import { measureText, textUnits, isNumberOnly, isRestyle, verdictFor } from '../../src/lmr/measure.js';
 import { AFTER, BEFORE, tableBlocks } from './world.js';
 
-const ORACLE = JSON.parse(readFileSync(new URL('../fixtures/calendar/oracle.json', import.meta.url), 'utf8')) as {
+const ORACLE = JSON.parse(
+  readFileSync(new URL('../fixtures/calendar/oracle.json', import.meta.url), 'utf8'),
+) as {
   calendar: Record<string, unknown>;
 };
 const cal = createCalendar(ORACLE.calendar);
@@ -50,12 +52,18 @@ describe('readDateShape: the calendar’s grammar without its era bounds', () =>
       'Kumikas 1st, AA 1,988,119',
     );
     const u = readDateShape(cal.parser, 'Kumikas 1st, AA 2500000')!;
-    expect(rewriteShape(cal.parser, u, { start: { ...u.start, year: 198_811 }, end: null })).toBe('Kumikas 1st, AA 198811');
+    expect(rewriteShape(cal.parser, u, { start: { ...u.start, year: 198_811 }, end: null })).toBe(
+      'Kumikas 1st, AA 198811',
+    );
     const d = readDateShape(cal.parser, 'Camue 3rd, 4A 400')!;
-    expect(rewriteShape(cal.parser, d, { start: { ...d.start, year: 200, day: 2 }, end: null })).toBe('Camue 2nd, 4A 200');
+    expect(rewriteShape(cal.parser, d, { start: { ...d.start, year: 200, day: 2 }, end: null })).toBe(
+      'Camue 2nd, 4A 200',
+    );
     // A compressed range whose ends would fall in different years cannot be written in its form.
     const r = readDateShape(cal.parser, 'Jehet 11th - 18th, 4A 424')!;
-    expect(rewriteShape(cal.parser, r, { start: { ...r.start, year: 10 }, end: { ...r.end!, year: 11 } })).toBeNull();
+    expect(
+      rewriteShape(cal.parser, r, { start: { ...r.start, year: 10 }, end: { ...r.end!, year: 11 } }),
+    ).toBeNull();
   });
 });
 
@@ -85,7 +93,12 @@ describe('the map: rows joined by row id, never by document id', () => {
   });
   it('looks up by old key at each precision, by new key and by old KCY', () => {
     const l = lookupsOf(rows);
-    expect(l.byOldKey.get('4a|600')!.map((h) => h.row.rowId).sort()).toEqual(['m5', 'm6']);
+    expect(
+      l.byOldKey
+        .get('4a|600')!
+        .map((h) => h.row.rowId)
+        .sort(),
+    ).toEqual(['m5', 'm6']);
     expect(l.byOldKey.get('4a|400|m11|d3')!.map((h) => h.row.rowId)).toEqual(['m2']);
     expect(l.byNewKey.get('4a|200|m11|d3')!.map((h) => h.row.rowId)).toEqual(['m2']);
     expect(l.byOldKcy.get(-2_500_000)!.map((h) => h.row.rowId)).toEqual(['m10']);
@@ -96,14 +109,22 @@ describe('the shared run editor (src/text/runs.ts)', () => {
   const block = {
     id: 'b',
     kind: 'paragraph',
-    content: [{ text: 'On ' }, { text: 'Camue 3rd, 4A 400', bold: true }, { text: ' and Camue 3rd, 4A 400.' }],
+    content: [
+      { text: 'On ' },
+      { text: 'Camue 3rd, 4A 400', bold: true },
+      { text: ' and Camue 3rd, 4A 400.' },
+    ],
   };
   it('locates the n-th whole occurrence, in its one run, and edits only it', () => {
     const parts = partsOf(block);
     const hit = locate(parts, 'Camue 3rd, 4A 400', 1)!;
     const one = oneRun(hit.origin, hit.at, 'Camue 3rd, 4A 400'.length)!;
     const out = applyRunEdits(parts[0]!.runs, [{ ...one, to: 'Camue 3rd, 4A 200' }]);
-    expect(out).toEqual([{ text: 'On ' }, { text: 'Camue 3rd, 4A 400', bold: true }, { text: ' and Camue 3rd, 4A 200.' }]);
+    expect(out).toEqual([
+      { text: 'On ' },
+      { text: 'Camue 3rd, 4A 400', bold: true },
+      { text: ' and Camue 3rd, 4A 200.' },
+    ]);
     expect(locate(parts, 'Camue 3rd, 4A 400', 2)).toBeNull();
     // "4A 40" never stands in "4A 400".
     expect(locate(parts, '4A 40', 0)).toBeNull();
@@ -113,8 +134,16 @@ describe('the shared run editor (src/text/runs.ts)', () => {
       id: 'r',
       kind: 'tableRow',
       children: [
-        { id: 'c1', kind: 'tableCell', children: [{ id: 'p1', kind: 'paragraph', content: [{ text: 'A' }] }] },
-        { id: 'c2', kind: 'tableCell', children: [{ id: 'p2', kind: 'paragraph', content: [{ text: '4A 400' }] }] },
+        {
+          id: 'c1',
+          kind: 'tableCell',
+          children: [{ id: 'p1', kind: 'paragraph', content: [{ text: 'A' }] }],
+        },
+        {
+          id: 'c2',
+          kind: 'tableCell',
+          children: [{ id: 'p2', kind: 'paragraph', content: [{ text: '4A 400' }] }],
+        },
       ],
     };
     expect(partsOf(row).map((p) => p.blockId)).toEqual(['p1', 'p2']);
@@ -125,15 +154,24 @@ describe('the shared run editor (src/text/runs.ts)', () => {
 describe('E6: Last Major Revision measured per block, with its stated exemptions', () => {
   const cell = (text: string) => ({ kind: 'paragraph', content: [{ text }] });
   it('245 KCY-only cell edits are not a major revision (the 522-word miscount)', () => {
-    const before = Array.from({ length: 245 }, (_, i) => cell(`1,25${String(i).padStart(1, '0')},${String(100 + i)}`));
-    const after = Array.from({ length: 245 }, (_, i) => cell(`1,25${String(i).padStart(1, '0')},${String(300 + i)}`));
+    const before = Array.from({ length: 245 }, (_, i) =>
+      cell(`1,25${String(i).padStart(1, '0')},${String(100 + i)}`),
+    );
+    const after = Array.from({ length: 245 }, (_, i) =>
+      cell(`1,25${String(i).padStart(1, '0')},${String(300 + i)}`),
+    );
     const m = measureText(textUnits(before), textUnits(after));
     expect(m.major).toBe(false);
     expect(m.words).toBe(0);
     expect(m.reason).toMatch(/245 number-only substitutions/);
   });
   it('a number-only substitution, a KCY alone and a date-cell restyle are exempt; a real change is not', () => {
-    expect(isNumberOnly('founded on Camue 1st, 4A 100 (1,250,407 KCY)', 'founded on Camue 1st, 4A 50 (1,250,357 KCY)')).toBe(true);
+    expect(
+      isNumberOnly(
+        'founded on Camue 1st, 4A 100 (1,250,407 KCY)',
+        'founded on Camue 1st, 4A 50 (1,250,357 KCY)',
+      ),
+    ).toBe(true);
     expect(isNumberOnly('founded on Camue 1st', 'founded on Isar 1st')).toBe(false);
     expect(isRestyle('Kumikas 1, AA 1988119', 'Kumikas 1st, AA 1,988,119')).toBe(true);
     expect(isRestyle('Kumikas 1, AA 1988119', 'Kumikas 2, AA 1988119')).toBe(false);
@@ -146,8 +184,17 @@ describe('E6: Last Major Revision measured per block, with its stated exemptions
   it('a batch made only of exempt changes is not major; a fact’s number-only change is minor too', () => {
     expect(
       verdictFor([
-        { kind: 'text', before: textUnits([cell('KCY 1,300,000')]), after: textUnits([cell('KCY 1,251,212')]) },
-        { kind: 'fact', key: 'Temporal Scope', before: 'Founded Camue 1st, 4A 100', after: 'Founded Camue 1st, 4A 50' },
+        {
+          kind: 'text',
+          before: textUnits([cell('KCY 1,300,000')]),
+          after: textUnits([cell('KCY 1,251,212')]),
+        },
+        {
+          kind: 'fact',
+          key: 'Temporal Scope',
+          before: 'Founded Camue 1st, 4A 100',
+          after: 'Founded Camue 1st, 4A 50',
+        },
       ]).major,
     ).toBe(false);
     // A chronology row's date is its event: a changed date still counts there.

@@ -18,7 +18,9 @@ beforeAll(async () => {
   ({ before } = await w.migrate());
   const owner = ownerClient(w);
   const n0 = w.mockCalls();
-  built = (await owner.post('/chronology/migration-map', { confirm: true, project: PROJECT, snapshotId: before })).json;
+  built = (
+    await owner.post('/chronology/migration-map', { confirm: true, project: PROJECT, snapshotId: before })
+  ).json;
   buildCalls = w.mockCalls() - n0;
   const n1 = w.mockCalls();
   await w.stack.runtime.audits.run(PROJECT, 'manual');
@@ -31,7 +33,12 @@ let discoveryCalls = 0;
 
 const prose = (): Finding[] =>
   w.stack.runtime.audits.store.list(PROJECT, {
-    code: ['chronology_prose_kcy', 'chronology_prose_old_date', 'chronology_prose_review', 'chronology_prose_unreadable'],
+    code: [
+      'chronology_prose_kcy',
+      'chronology_prose_old_date',
+      'chronology_prose_review',
+      'chronology_prose_unreadable',
+    ],
     state: 'open',
     acknowledged: 'include',
     limit: 1000,
@@ -150,7 +157,8 @@ describe('rule 4: cannot be edited safely (chronology_prose_unreadable)', () => 
 describe('scope and coverage', () => {
   it('every exclusion holds', () => {
     const pages = new Set(prose().map((f) => f.pageId));
-    for (const id of [K14.legacyPage, K14.working, K14.archived, K14.au, P.fourthAge]) expect(pages.has(id)).toBe(false);
+    for (const id of [K14.legacyPage, K14.working, K14.archived, K14.au, P.fourthAge])
+      expect(pages.has(id)).toBe(false);
     // The non-current section's old date is left out.
     expect(onBlock('pb18')).toEqual([]);
   });
@@ -178,15 +186,26 @@ describe('scope and coverage', () => {
 
 describe('re-runs', () => {
   it('give identical findings and keys; an acknowledgement sticks', async () => {
-    const a = prose().map((f) => `${f.fingerprint}|${f.evidenceHash}`).sort();
+    const a = prose()
+      .map((f) => `${f.fingerprint}|${f.evidenceHash}`)
+      .sort();
     const target = one('pb8', '4A 600')!;
     w.stack.runtime.audits.acknowledge('owner', PROJECT, target.id, 'intentional: the two councils');
     await w.stack.runtime.audits.run(PROJECT, 'manual');
-    const b = prose().map((f) => `${f.fingerprint}|${f.evidenceHash}`).sort();
+    const b = prose()
+      .map((f) => `${f.fingerprint}|${f.evidenceHash}`)
+      .sort();
     expect(b).toEqual(a);
-    expect(prose().find((f) => f.id === target.id)!.acknowledgement?.reason).toBe('intentional: the two councils');
+    expect(prose().find((f) => f.id === target.id)!.acknowledgement?.reason).toBe(
+      'intentional: the two councils',
+    );
     // Hidden by default from audit_findings.
-    const r = await w.call('audit_findings', { project: 'test', code: 'chronology_prose_review', page: K14.prose, limit: 100 });
+    const r = await w.call('audit_findings', {
+      project: 'test',
+      code: 'chronology_prose_review',
+      page: K14.prose,
+      limit: 100,
+    });
     expect((r.body.findings as { id: number }[]).some((f) => f.id === target.id)).toBe(false);
   });
   it('a mention fixed (in LegendKeeper, then snapshotted) goes "gone" at the next run', async () => {
@@ -197,7 +216,7 @@ describe('re-runs', () => {
       b.id === 'pb13' ? { ...b, content: [{ text: 'The coronation fell on Highsun 4th, 4A 360.' }] } : b,
     );
     w.repo.blocks.set(doc, { version: body.version + 1, blocks });
-    await w.snapshot();
+    await w.snapPages([K14.prose]);
     await w.stack.runtime.audits.run(PROJECT, 'manual');
     expect(w.stack.runtime.audits.store.get(PROJECT, f.id)!.state).toBe('gone');
   });
@@ -213,7 +232,11 @@ describe('audit_findings reads them, the review suggestions with detail full', (
       limit: 100,
     });
     expect(r.isError, r.text).toBe(false);
-    const f = (r.body.findings as { evidence: Record<string, unknown> }[]).find((x) => x.evidence.why === 'interpolated');
-    expect(f!.evidence.suggestions).toEqual(['between Camue 3rd, 4A 150 and Camue 3rd, 4A 200 (interpolated; check)']);
+    const f = (r.body.findings as { evidence: Record<string, unknown> }[]).find(
+      (x) => x.evidence.why === 'interpolated',
+    );
+    expect(f!.evidence.suggestions).toEqual([
+      'between Camue 3rd, 4A 150 and Camue 3rd, 4A 200 (interpolated; check)',
+    ]);
   });
 });

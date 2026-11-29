@@ -45,7 +45,14 @@ import {
   type TableOnlyMark,
   type TargetWrite,
 } from './store.js';
-import { detectStyle, noTableMessage, readAgeTable, readMainTable, type AgeTable, type DetectedStyle } from './table.js';
+import {
+  detectStyle,
+  noTableMessage,
+  readAgeTable,
+  readMainTable,
+  type AgeTable,
+  type DetectedStyle,
+} from './table.js';
 
 export * from './settings.js';
 export * from './store.js';
@@ -199,7 +206,10 @@ export interface Chronology {
     },
   ): ChronologyConfig;
   /** v3 F14 (E1): the row ids of these table documents, read live (P1); null for a document that cannot be read. */
-  tableRowIds(projectId: string, documentIds: readonly string[]): Promise<Map<string, ReadonlySet<string> | null>>;
+  tableRowIds(
+    projectId: string,
+    documentIds: readonly string[],
+  ): Promise<Map<string, ReadonlySet<string> | null>>;
   /**
    * v3 F14 (ADR 0084, E3): "This is row N's event": the rows an event without a row could be (owner only, on the
    * Chronology page), nearest first by date and by name (shared distinctive words; a name that is a prefix of the row's
@@ -213,7 +223,11 @@ export interface Chronology {
    * v3 F14 (E3): the owner's "This is row N's event": the chronology link is recorded (the next check pairs them; a date
    * that differs is then the date-mismatch fix's). Audited `chronology.link_event`.
    */
-  linkEventToRow(actor: string, projectId: string, o: { readonly age: string; readonly eventId: string; readonly rowId: string }): Promise<void>;
+  linkEventToRow(
+    actor: string,
+    projectId: string,
+    o: { readonly age: string; readonly eventId: string; readonly rowId: string },
+  ): Promise<void>;
   readiness(projectId: string): Readiness;
   /** The calendar the bridge last read for a project (no request), or null. */
   calendar(projectId: string, calendarId?: string): Calendar | null;
@@ -862,7 +876,16 @@ export function createChronology(d: ChronologyDeps): Chronology {
         if (!old || old.tableDocumentId === a.tableDocumentId) continue;
         const ids = o.rowIds?.get(a.tableDocumentId);
         if (!ids) {
-          moves.push({ age: a.name, from: old.tableDocumentId, to: a.tableDocumentId, links: 0, tableOnly: 0, noRow: 0, kept: 0, unread: true });
+          moves.push({
+            age: a.name,
+            from: old.tableDocumentId,
+            to: a.tableDocumentId,
+            links: 0,
+            tableOnly: 0,
+            noRow: 0,
+            kept: 0,
+            unread: true,
+          });
           continue;
         }
         moves.push({
@@ -886,9 +909,9 @@ export function createChronology(d: ChronologyDeps): Chronology {
     const read = reader(projectId, 'P1', { n: 0 });
     const out = new Map<string, ReadonlySet<string> | null>();
     for (const id of documentIds) {
-      const b = (await read('getDocumentBlocks', { path: { resourceId: c.resourceId ?? '', documentId: id } })) as
-        | { blocks?: unknown[] }
-        | undefined;
+      const b = (await read('getDocumentBlocks', {
+        path: { resourceId: c.resourceId ?? '', documentId: id },
+      })) as { blocks?: unknown[] } | undefined;
       if (!b || !Array.isArray(b.blocks)) {
         out.set(id, null);
         continue;
@@ -911,7 +934,27 @@ export function createChronology(d: ChronologyDeps): Chronology {
   };
 
   // v3 F14 (ADR 0084, E3): "This is row N's event".
-  const STOP = new Set(['the', 'and', 'of', 'in', 'on', 'at', 'to', 'a', 'an', 'is', 'are', 'by', 'for', 'with', 'from', 'its', 'his', 'her', 'their']);
+  const STOP = new Set([
+    'the',
+    'and',
+    'of',
+    'in',
+    'on',
+    'at',
+    'to',
+    'a',
+    'an',
+    'is',
+    'are',
+    'by',
+    'for',
+    'with',
+    'from',
+    'its',
+    'his',
+    'her',
+    'their',
+  ]);
   const wordsOfText = (s: string) =>
     new Set(
       s
@@ -925,20 +968,32 @@ export function createChronology(d: ChronologyDeps): Chronology {
     const c = config(projectId);
     const read = reader(projectId, 'P1', { n: 0 });
     const cal = calendar(projectId);
-    if (!cal) throw new ChronologyError('CALENDAR_NOT_FOUND', 'The chronology’s calendar is not kept yet: run the check once.');
+    if (!cal)
+      throw new ChronologyError(
+        'CALENDAR_NOT_FOUND',
+        'The chronology’s calendar is not kept yet: run the check once.',
+      );
     const ev = (await read('getEvent', {
       path: { resourceId: c.resourceId!, documentId: age.timelineDocumentId, eventId: o.eventId },
     })) as Obj | undefined;
-    if (!ev) throw new ChronologyError('EVENT_NOT_FOUND', `The ${age.name} timeline has no event ${o.eventId}.`);
+    if (!ev)
+      throw new ChronologyError('EVENT_NOT_FOUND', `The ${age.name} timeline has no event ${o.eventId}.`);
     const b = (await read('getDocumentBlocks', {
       path: { resourceId: c.resourceId!, documentId: age.tableDocumentId },
     })) as { blocks?: unknown[] } | undefined;
     const t = readAgeTable(b?.blocks ?? [], cal.parser, c.style.date, c.columns);
-    if (!t) throw new ChronologyError('CHRONOLOGY_CHANGED', noTableMessage(age.name, age.tableDocumentId, b, c.columns));
+    if (!t)
+      throw new ChronologyError(
+        'CHRONOLOGY_CHANGED',
+        noTableMessage(age.name, age.tableDocumentId, b, c.columns),
+      );
     const name = typeof ev.name === 'string' ? ev.name : '';
     const start = typeof ev.start === 'number' ? ev.start : NaN;
     const evWords = wordsOfText(name);
-    const cut = name.replace(/(\.\.\.|…)\s*$/u, '').trim().toLowerCase();
+    const cut = name
+      .replace(/(\.\.\.|…)\s*$/u, '')
+      .trim()
+      .toLowerCase();
     const linked = new Set(store.links(projectId, age.tableDocumentId).map((l) => l.rowId));
     const day = cal.engine.minutesPerDay;
     const candidates: EventRowCandidate[] = t.rows
@@ -946,7 +1001,10 @@ export function createChronology(d: ChronologyDeps): Chronology {
       .map((r) => {
         const shared = [...wordsOfText(r.description)].filter((w) => evWords.has(w));
         const prefix = cut.length > 0 && r.description.trim().toLowerCase().startsWith(cut);
-        const days = r.eventDate && Number.isFinite(start) ? Math.round(Math.abs(r.eventDate.start - start) / day) : null;
+        const days =
+          r.eventDate && Number.isFinite(start)
+            ? Math.round(Math.abs(r.eventDate.start - start) / day)
+            : null;
         return {
           rowId: r.id!,
           index: r.index,
@@ -971,7 +1029,8 @@ export function createChronology(d: ChronologyDeps): Chronology {
   };
 
   const linkEventToRow: Chronology['linkEventToRow'] = async (actor, projectId, o) => {
-    if (actor !== 'owner') throw new ChronologyError('NOT_OWNER', 'Only the owner pairs an event with a row.');
+    if (actor !== 'owner')
+      throw new ChronologyError('NOT_OWNER', 'Only the owner pairs an event with a row.');
     const age = ageNamed(projectId, o.age);
     const { event, candidates } = await eventRowCandidates(projectId, { age: o.age, eventId: o.eventId });
     const all = await tableRowIds(projectId, [age.tableDocumentId]);

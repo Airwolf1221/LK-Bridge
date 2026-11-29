@@ -226,7 +226,10 @@ export function legacyFolderRefusal(
  * the stored end. The supported way, the one the chronology's own "range → single day" repair takes, is to make the
  * event again: refused here with the way to do it, before any budget is spent.
  */
-export function eventEndRefusal(operationId: string, params: unknown): { code: string; message: string } | null {
+export function eventEndRefusal(
+  operationId: string,
+  params: unknown,
+): { code: string; message: string } | null {
   if (operationId !== 'updateEvent') return null;
   const body = (params as { body?: Record<string, unknown> } | null)?.body;
   if (!body || !Object.hasOwn(body, 'end') || body.end !== null) return null;

@@ -156,6 +156,8 @@ export const PROSE_BLOCKS: readonly Obj[] = [
 export interface F14World extends F4bWorld {
   /** A full snapshot (and the audit and appraisal index after it). */
   snapshot(): Promise<void>;
+  /** A change snapshot of these pages only (cheap: the readers lay it over the newest full snapshot). */
+  snapPages(ids: readonly string[]): Promise<void>;
   /** The "before" snapshot, the migration (the after rows written into the mock), the "after" snapshot. */
   migrate(): Promise<{ readonly before: string; readonly after: string }>;
   mockCalls(): number;
@@ -163,7 +165,13 @@ export interface F14World extends F4bWorld {
   readonly secondDoc: string;
 }
 
-export async function f14World(o: { readonly toolModes?: 'propose' | 'seed' } = {}): Promise<F14World> {
+export async function f14World(
+  o: {
+    readonly toolModes?: 'propose' | 'seed';
+    /** More pages for the world (the cost test's 150), seeded with the rest. */
+    readonly seed?: NonNullable<Parameters<typeof f4bWorld>[0]>['seed'];
+  } = {},
+): Promise<F14World> {
   const w = await f4bWorld({
     toolModes: o.toolModes ?? 'seed',
     seed: (world) => {
@@ -189,6 +197,7 @@ export async function f14World(o: { readonly toolModes?: 'propose' | 'seed' } = 
         tags: ['Archived'],
       });
       src(K14.au, '[BSRC] Gate Archive Moonfall', C.humans, ['AU']);
+      o.seed?.(world);
     },
   });
   const r = w.repo;
@@ -244,6 +253,11 @@ export async function f14World(o: { readonly toolModes?: 'propose' | 'seed' } = 
   };
   return Object.assign(w, {
     snapshot,
+    async snapPages(ids: readonly string[]) {
+      const r = await w.stack.runtime.snapshots.capturePages(PROJECT, ids, { trigger: { test: 'f14' } });
+      if (!r.snapshotId) throw new Error(`no change snapshot: ${r.summary}`);
+      await w.stack.runtime.appraisal.index.settled();
+    },
     secondDoc: second.id,
     mockCalls: () => w.stack.mock.calls.length,
     async migrate() {

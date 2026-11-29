@@ -607,7 +607,9 @@ export class ChronologyStore {
     let kept = 0;
     for (const t of ['chronology_links', 'chronology_table_only'] as const) {
       const rows = (
-        this.db.prepare(`SELECT row_id FROM ${t} WHERE project_id = ? AND table_document_id = ?`).all(projectId, from) as {
+        this.db
+          .prepare(`SELECT row_id FROM ${t} WHERE project_id = ? AND table_document_id = ?`)
+          .all(projectId, from) as {
           row_id: string;
         }[]
       ).map((r) => r.row_id);
@@ -617,7 +619,9 @@ export class ChronologyStore {
           continue;
         }
         const r = this.db
-          .prepare(`UPDATE OR IGNORE ${t} SET table_document_id = ? WHERE project_id = ? AND table_document_id = ? AND row_id = ?`)
+          .prepare(
+            `UPDATE OR IGNORE ${t} SET table_document_id = ? WHERE project_id = ? AND table_document_id = ? AND row_id = ?`,
+          )
           .run(to, projectId, from, rowId);
         if (r.changes > 0) {
           if (t === 'chronology_links') links++;

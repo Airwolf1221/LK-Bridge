@@ -90,7 +90,11 @@ export const registerChronology: Register = (api, ctx) => {
       // links and table-only marks follow it in the confirmation's transaction; the screen says how many moved.
       const was = chronology().config(p.id);
       const changed = (body.settings.ages ?? [])
-        .filter((a) => was.ages.some((x) => x.name.toLowerCase() === a.name.toLowerCase() && x.tableDocumentId !== a.tableDocumentId))
+        .filter((a) =>
+          was.ages.some(
+            (x) => x.name.toLowerCase() === a.name.toLowerCase() && x.tableDocumentId !== a.tableDocumentId,
+          ),
+        )
         .map((a) => a.tableDocumentId);
       const read = changed.length > 0 ? await chronology().tableRowIds(p.id, changed) : new Map();
       const rowIds = new Map([...read].filter(([, v]) => v !== null) as [string, ReadonlySet<string>][]);
@@ -321,12 +325,19 @@ export const registerChronology: Register = (api, ctx) => {
   /** E3: "This is row N's event": the rows an event without a row could be, nearest first (two reads, P1). */
   api.get('/chronology/event-rows', async (req) => {
     const q = parseInput(
-      z.object({ project: projectParam, age: z.string().min(1).max(200), eventId: z.string().min(1).max(64) }),
+      z.object({
+        project: projectParam,
+        age: z.string().min(1).max(200),
+        eventId: z.string().min(1).max(64),
+      }),
       req.query,
     );
     const p = ctx.project(q.project);
     try {
-      return { project: p, ...(await chronology().eventRowCandidates(p.id, { age: q.age, eventId: q.eventId })) };
+      return {
+        project: p,
+        ...(await chronology().eventRowCandidates(p.id, { age: q.age, eventId: q.eventId })),
+      };
     } catch (e) {
       if (e instanceof ChronologyError) throw chronologyHttpError(e);
       throw e;
