@@ -31,8 +31,20 @@ export interface PendingConsent {
   readonly expiresAt: number;
 }
 
+/** Who a consent request that is no longer waiting was for (to name the application on the error page). */
+export interface EndedConsent {
+  readonly sessionHash: string;
+  readonly clientId: string;
+  readonly redirectUri: string;
+  readonly endedAt: number;
+}
+
+/** How long, in seconds, the bridge remembers whom a finished consent request was for. */
+const ENDED_KEEP_SECONDS = 3600;
+
 export class PendingConsents {
   private readonly items = new Map<string, PendingConsent>();
+  private readonly ended = new Map<string, EndedConsent>();
 
   constructor(
     private readonly ttlSeconds: number,
@@ -55,19 +67,48 @@ export class PendingConsents {
     const item = this.items.get(id);
     if (!item) return undefined;
     if (item.expiresAt <= this.now()) {
-      this.items.delete(id);
+      this.finish(item);
       return undefined;
     }
     return item;
   }
 
+  /** The request was answered (or abandoned): it is gone, and only whom it was for is kept, for a while. */
   delete(id: string): void {
-    this.items.delete(id);
+    const item = this.items.get(id);
+    if (item) this.finish(item);
+  }
+
+  /** Whom a request that is no longer waiting was for, if it was this session's and is still remembered. */
+  endedFor(id: string | undefined, sessionHash: string): EndedConsent | undefined {
+    if (!id) return undefined;
+    const e = this.ended.get(id);
+    if (!e) return undefined;
+    if (e.endedAt + ENDED_KEEP_SECONDS <= this.now()) {
+      this.ended.delete(id);
+      return undefined;
+    }
+    return e.sessionHash === sessionHash ? e : undefined;
+  }
+
+  private finish(item: PendingConsent): void {
+    this.items.delete(item.id);
+    if (this.ended.size >= 1000) {
+      const oldest = this.ended.keys().next().value;
+      if (oldest !== undefined) this.ended.delete(oldest);
+    }
+    this.ended.set(item.id, {
+      sessionHash: item.sessionHash,
+      clientId: item.clientId,
+      redirectUri: item.redirectUri,
+      endedAt: this.now(),
+    });
   }
 
   private sweep(): void {
     const now = this.now();
-    for (const [id, item] of this.items) if (item.expiresAt <= now) this.items.delete(id);
+    for (const item of [...this.items.values()]) if (item.expiresAt <= now) this.finish(item);
+    for (const [id, e] of this.ended) if (e.endedAt + ENDED_KEEP_SECONDS <= now) this.ended.delete(id);
   }
 }
 

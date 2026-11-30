@@ -235,8 +235,11 @@ describe('requirement 9: loopback redirects on any port (Claude Code)', () => {
     const html = await res.text();
     expect(html).toContain('<p class="host">127.0.0.1 (this computer)</p>');
     expect(html).toContain('only accepts sign-ins on your own computer');
-    // The form may post to the bridge and its final redirect may go to that origin, nowhere else.
-    expect(res.headers.get('content-security-policy')).toContain("form-action 'self' http://127.0.0.1:5555;");
+    // The form may post to the bridge (its public origin written out beside 'self', ADR 0008 amendment 2) and its final
+    // redirect may go to that origin, nowhere else.
+    expect(res.headers.get('content-security-policy')).toContain(
+      `form-action 'self' ${PUBLIC_URL} http://127.0.0.1:5555;`,
+    );
     expect(res.headers.get('x-frame-options')).toBe('DENY');
     expect(res.headers.get('cache-control')).toBe('no-store');
 
@@ -254,7 +257,9 @@ describe('requirement 9: loopback redirects on any port (Claude Code)', () => {
     expect(hostedHtml).toContain('<p class="host">claude.ai</p>');
     expect(hostedHtml).not.toContain('only accepts sign-ins on your own computer');
     expect(hostedHtml).toContain('has not been verified');
-    expect(page.headers.get('content-security-policy')).toContain("form-action 'self' https://claude.ai;");
+    expect(page.headers.get('content-security-policy')).toContain(
+      `form-action 'self' ${PUBLIC_URL} https://claude.ai;`,
+    );
   });
 
   it('refuses a different path or host on loopback, without redirecting', async () => {

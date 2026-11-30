@@ -140,6 +140,9 @@ one on `oauth-redirect.googleusercontent.com` and drops the rest.
    the URIs from the log into `OAUTH_EXTRA_REDIRECT_URIS`, and report the shape so the pattern can follow it.
 3. **Consent page** shows **oauth-redirect.googleusercontent.com** as the destination and suggests the **Gemini** kind
    (a new profile labelled `gemini`, at the default scope `read`). Approve.
-4. **Authorise and call.** Gemini returns to the kept URI; `token.issued`, then a call of `bridge_info`. A request
+4. **Authorise and call.** After **Approve** the browser shows a short "Returning to Gemini" page and moves on by itself
+   (a hand-off page, not a redirect; log `consent.handoff`, then `consent.granted`). If it does not move, the "Continue
+   to Gemini" link on that page does the same: **record which it was**, and any console message. Gemini then calls
+   `/oauth/token`. Gemini returns to the kept URI; `token.issued`, then a call of `bridge_info`. A request
    naming a dropped URI is refused with `authorize.rejected` (`reason: redirect_uri`) and the error page.
 5. **Record** what Gemini does not do (for example refresh) in the fix list.

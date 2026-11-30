@@ -6,8 +6,13 @@ import { OAuthError } from '../errors.js';
 import { FormBody } from '../form.js';
 import { clientIp, originAllowed, rawQuery, redirectWith, sendErrorPage, sendHtml } from '../http.js';
 import { stepUpWindowInWords } from '../owner.js';
-import { renderConsent, renderConsentStepUp, renderScopeConfirm } from '../pages.js';
-import { findRegisteredRedirect, isAllowedRedirectUri, isLoopbackRedirect } from '../redirect-uris.js';
+import { renderConsent, renderConsentStepUp, renderHandoff, renderScopeConfirm } from '../pages.js';
+import {
+  findRegisteredRedirect,
+  isAllowedRedirectUri,
+  isLoopbackRedirect,
+  redirectsDirectly,
+} from '../redirect-uris.js';
 import { ScopeSyntaxError, grantableScopes, parseScope } from '../scopes.js';
 import type { AuthServices } from '../services.js';
 import type { ClientRecord } from '../store.js';
@@ -47,6 +52,31 @@ class RedirectError extends Error {
 
 export function registerAuthorizeRoutes(app: FastifyInstance, s: AuthServices): void {
   const { config } = s;
+
+  /**
+   * The origins a form on a consent page may be redirected to: the client's own, but only where a `303` answers (Claude,
+   * ChatGPT, loopback). Any other client is answered with a hand-off page, so the page needs none.
+   */
+  const redirectTargets = (redirectUri: string): string[] =>
+    redirectsDirectly(redirectUri) ? [new URL(redirectUri).origin] : [];
+
+  /** The application's registered name, else its redirect host: untrusted, shown as text only. */
+  const clientLabel = (clientId: string, redirectUri: string): string => {
+    const name = s.store.getClient(clientId)?.clientName?.trim();
+    return name ? name.slice(0, 100) : displayHost(redirectUri);
+  };
+
+  /** The page for a consent request that is no longer waiting: names the application when the bridge still knows it. */
+  const consentGone = (reply: FastifyReply, requestId: string | undefined, sessionToken: string) => {
+    const ended = s.consents.endedFor(requestId, s.sessionHash(sessionToken));
+    const who = ended ? clientLabel(ended.clientId, ended.redirectUri) : 'the application';
+    return sendErrorPage(
+      reply,
+      400,
+      'Request expired',
+      `This sign-in has already been completed or has expired. Close this window and start again from ${who}.`,
+    );
+  };
 
   const authorize = async (req: FastifyRequest, reply: FastifyReply) => {
     // ADR 0062: Claude's redirect here is a cross-site navigation, which a SameSite=Strict cookie does not ride on: open
@@ -256,7 +286,7 @@ export function registerAuthorizeRoutes(app: FastifyInstance, s: AuthServices): 
             }
           : {}),
       });
-      return sendHtml(reply, 200, html, [new URL(redirectUri).origin]);
+      return sendHtml(reply, 200, html, redirectTargets(redirectUri));
     } catch (err) {
       if (!(err instanceof RedirectError)) throw err;
       s.event('authorize.rejected', { client_id: clientId, reason: err.error }, 'warn');
@@ -290,12 +320,7 @@ export function registerAuthorizeRoutes(app: FastifyInstance, s: AuthServices): 
     const requestId = form.get('request_id');
     const pending = s.consents.get(requestId);
     if (!pending || !requestId || pending.sessionHash !== s.sessionHash(sessionToken)) {
-      return sendErrorPage(
-        reply,
-        400,
-        'Request expired',
-        'This authorisation request has expired or was already answered. Start the connection again from Claude.',
-      );
+      return consentGone(reply, requestId, sessionToken);
     }
     if (!s.owner.verifyCsrf(sessionToken, `consent:${requestId}`, form.get('csrf_token'))) {
       return sendErrorPage(
@@ -379,7 +404,7 @@ export function registerAuthorizeRoutes(app: FastifyInstance, s: AuthServices): 
               window: stepUpWindowInWords(s.owner.stepUpWindowSeconds),
               ...(error !== undefined ? { error } : {}),
             }),
-            [new URL(pending.redirectUri).origin],
+            redirectTargets(pending.redirectUri),
           );
         const password = form.get('stepup_password');
         const code = form.get('stepup_totp');
@@ -414,12 +439,7 @@ export function registerAuthorizeRoutes(app: FastifyInstance, s: AuthServices): 
         }
         const still = s.consents.get(requestId);
         if (!still || still.sessionHash !== s.sessionHash(sessionToken)) {
-          return sendErrorPage(
-            reply,
-            400,
-            'Request expired',
-            'This authorisation request has expired or was already answered. Start the connection again from Claude.',
-          );
+          return consentGone(reply, requestId, sessionToken);
         }
         applied = s.profiles.apply({ ...asked, steppedUp: true });
       }
@@ -447,20 +467,38 @@ export function registerAuthorizeRoutes(app: FastifyInstance, s: AuthServices): 
             ...applied.confirm,
             replace: replaces,
           }),
-          [new URL(pending.redirectUri).origin],
+          redirectTargets(pending.redirectUri),
         );
       }
       if (!applied.ok) return sendErrorPage(reply, 400, 'Choose a profile', applied.error);
       profileId = applied.profileId;
     }
     s.consents.delete(requestId);
-    const back = (params: Record<string, string | undefined>) =>
-      reply
-        .header('cache-control', 'no-store')
-        .redirect(
-          redirectWith(pending.redirectUri, { ...params, state: pending.state, iss: config.issuer }),
-          303,
-        );
+    const back = (params: Record<string, string | undefined>) => {
+      const target = redirectWith(pending.redirectUri, {
+        ...params,
+        state: pending.state,
+        iss: config.issuer,
+      });
+      if (redirectsDirectly(pending.redirectUri)) {
+        return reply.header('cache-control', 'no-store').redirect(target, 303);
+      }
+      // ADR 0008 amendment 2: Chrome checks every redirect after a form POST against `form-action`, and Gemini's callback
+      // redirects on to another origin. A 200 page whose own navigation (a meta refresh, or its link) is not a form
+      // redirect gets there. The code is the same single-use code, and the page is `no-store`.
+      s.event('consent.handoff', {
+        client_id: pending.clientId,
+        redirect_host: displayHost(pending.redirectUri),
+        outcome: params.error === undefined ? 'code' : 'error',
+      });
+      return sendHtml(
+        reply,
+        200,
+        renderHandoff({ clientName: clientLabel(pending.clientId, pending.redirectUri), target }),
+        [],
+        'none',
+      );
+    };
     if (decision === 'deny') {
       s.event('consent.denied', { client_id: pending.clientId });
       return back({ error: 'access_denied', error_description: 'The owner denied the request' });

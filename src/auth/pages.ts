@@ -58,11 +58,31 @@ export function formatWhen(ms: number): string {
   });
 }
 
-function layout(title: string, body: string): string {
+function layout(title: string, body: string, head = ''): string {
   return `<!doctype html>
 <html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="referrer" content="same-origin"><title>${escapeHtml(title)} · LK-Bridge</title><style>${STYLE}</style></head>
+<meta name="referrer" content="same-origin">${head}<title>${escapeHtml(title)} · LK-Bridge</title><style>${STYLE}</style></head>
 <body><main><div class="card">${body}</div><p class="muted">LK-Bridge</p></main></body></html>`;
+}
+
+/**
+ * The page a granted (or denied) consent answers with when the client's callback is not one a `303` can safely reach
+ * (ADR 0008 amendment 2): a meta refresh to the client's redirect URI, with a plain link to the same URI. The page has
+ * no form and is served with `form-action 'none'`; a navigation the page starts itself is not a form-submission
+ * redirect, so Chrome does not check it against `form-action`. `target` is the redirect URI with `code` (or `error`),
+ * `state` and `iss`; `clientName` is the client's registered name, or its redirect host, and is untrusted.
+ */
+export function renderHandoff(p: { readonly clientName: string; readonly target: string }): string {
+  const name = escapeHtml(p.clientName);
+  const href = escapeHtml(p.target);
+  return layout(
+    'Continue',
+    `<h1>Returning to ${name}</h1>
+<p>You will be taken back to <strong>${name}</strong> in a moment. If nothing happens, use the link below.</p>
+<p><a href="${href}">Continue to ${name}</a></p>
+<p class="muted">This page can be used once. Close it afterwards.</p>`,
+    `<meta http-equiv="refresh" content="0;url=${href}">`,
+  );
 }
 
 export function renderError(title: string, message: string): string {

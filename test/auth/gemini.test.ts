@@ -4,7 +4,7 @@ import { suggestKind } from '../../src/policy/consent.js';
 import {
   Browser,
   type TestBridge,
-  authorizeAndApprove,
+  consentDefaults,
   authorizeUrl,
   logEvents,
   pkcePair,
@@ -141,12 +141,22 @@ describe('Gemini’s dynamic registration', () => {
     );
     if (page instanceof Response) throw new Error(`expected the consent page, got ${page.status}`);
     expect(page.html).toContain('<option value="gemini" selected>Gemini</option>');
-    const done = await authorizeAndApprove(new Browser(bridge), {
-      clientId: reg.client_id,
-      redirectUri: KEPT,
-      challenge,
-      method: 'S256',
+    // Gemini's callback is reached through a hand-off page, not a 303 (ADR 0008 amendment 2; test/auth/handoff.test.ts).
+    const browser = new Browser(bridge);
+    const consent = await reachConsent(
+      browser,
+      authorizeUrl({ clientId: reg.client_id, redirectUri: KEPT, challenge, method: 'S256' }),
+    );
+    if (consent instanceof Response) throw new Error(`expected the consent page, got ${consent.status}`);
+    const res = await browser.post(`${browser.base}/oauth/consent`, {
+      request_id: consent.requestId,
+      csrf_token: consent.csrf,
+      decision: 'approve',
+      ...consentDefaults(consent.html),
     });
+    expect(res.status).toBe(200);
+    const href = /<a href="([^"]+)">/.exec(await res.text())![1]!.replace(/&#38;/g, '&');
+    const done = new URL(href);
     expect(`${done.origin}${done.pathname}`).toBe(KEPT);
     expect(done.searchParams.get('code')).toBeTruthy();
   });

@@ -16,6 +16,8 @@ export type AuthEventName =
   | 'authorize.rejected'
   | 'consent.shown'
   | 'consent.granted'
+  /** ADR 0008 amendment 2: the answer was a hand-off page (a navigation), not a redirect. */
+  | 'consent.handoff'
   | 'consent.scope_change_confirm'
   /** CR-2026-11-R4: the consent page asked for the step-up before a choice that lets the connection do more. */
   | 'consent.step_up_asked'

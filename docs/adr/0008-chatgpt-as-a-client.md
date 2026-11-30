@@ -64,3 +64,48 @@ ChatGPT, through a Developer Mode custom connector, is now a supported client al
 - Tests: `test/auth/gemini.test.ts` (the pattern, the lookalikes, `OAUTH_EXTRA_REDIRECT_URIS`, `suggestKind`, a
   six-URI registration kept to one with five logged, authorisation with the kept URI and the refusal of each dropped
   one, a registration of sandbox and test URIs only refused), with the Claude, ChatGPT and loopback tests unchanged.
+
+## Amendment 2 (30 November 2026): a hand-off page for clients a 303 cannot reach
+
+- Status: **Proposed**, the owner's fix list. Built and tested against the mock only; Gemini itself not yet re-tried.
+- **The live symptom.** Adding the bridge to Gemini got as far as `consent.granted` and `POST /oauth/consent` answering
+  `303` to `https://oauth-redirect.googleusercontent.com/r/…`, and the browser stayed on the consent page. A second click
+  got `400` (the request was used), and Google never called `/oauth/token`. The browser console said: "Sending form data
+  to '…/oauth/consent' violates the following Content Security Policy directive: "form-action 'self'
+  https://oauth-redirect.googleusercontent.com". The request has been blocked."
+- **Cause.** Chrome checks every redirect that follows a form POST against `form-action`. The consent page allowed the
+  client's redirect origin (so Claude's final redirect was not blocked), but Google's callback itself redirects on to
+  another origin, and that hop was blocked. Either that, or Gemini's window has an opaque origin, where `'self'` does
+  not match the bridge's own address; this amendment covers both.
+- **Decision 0: `form-action` names the bridge's public origin as well as `'self'`**, on every HTML page (sign-in,
+  consent, sign-out, the step-up and scope-confirmation pages, errors): `htmlHeaders` takes it from the configured
+  public URL (`authPublicOrigin`, set by the auth plugin), never from the request's Host header.
+- **Decision 1: a hand-off page, not a 303**, when the answer to a consent (granted or denied) goes to a client whose
+  redirect URI is not Claude's, ChatGPT's or loopback (`redirectsDirectly`: the exact hosted callbacks, ChatGPT's
+  per-connector form, any other allowed URI on `claude.ai`, `claude.com` or `chatgpt.com` (a custom GPT's callback from
+  `OAUTH_EXTRA_REDIRECT_URIS`, as before), and loopback keep the `303`, unchanged). Everything else, Gemini's callbacks
+  and any other exact URI in `OAUTH_EXTRA_REDIRECT_URIS`, is answered with `200` and a page holding:
+  - a meta refresh (`<meta http-equiv="refresh" content="0;url=…">`) to the client's redirect URI with `code` (or
+    `error`), `state` and `iss`;
+  - a plain "Continue to <client>" link to the same URI;
+  - the same security headers as every page, with `form-action 'none'`: the page has no form, and a navigation the page
+    starts itself (a meta refresh, a link) is not a form-submission redirect, so `form-action` does not apply to it.
+    The consent page of such a client no longer allows its redirect origin in `form-action` (nothing is redirected to it).
+    A denial gets the same page, with `error=access_denied`. Logged as `consent.handoff` (client, host, `code` or `error`).
+- **Decision 2: nothing about the code changes.** It is the same single-use code with the same lifetime
+  (`AUTH_CODE_TTL_SECONDS`, as before); the hand-off page is `no-store` and its `Referrer-Policy` stays `same-origin`. The client
+  name is the registration's `client_name`, else the redirect host, shown as text only.
+- **Decision 3: the error for a consent request that was already answered or has expired** names the application:
+  "This sign-in has already been completed or has expired. Close this window and start again from <client>." (the
+  registered `client_name`, else the redirect host; "the application" where the bridge no longer knows the request or it
+  was another session's). The bridge remembers whom a finished request was for, in memory, for an hour.
+- **Consequence for the tests.** `flow.test.ts`'s two assertions of the consent page's `form-action` now include the
+  public origin; `gemini.test.ts`'s authorisation test reads the link on the hand-off page. No other existing test changed.
+- **Not verified live.** Whether Chrome accepts the meta refresh from Gemini's window is the live check (§11 of
+  `docs/auth-live-checklist.md`). If Gemini's window still stays on the page, the link on it is the fallback, and
+  `consent.handoff` in the log says the bridge answered.
+- Tests: `test/auth/handoff.test.ts` (a Gemini-shaped client gets the 200 page with the right URI, a meta refresh, a link,
+  `form-action 'none'` and no redirect origin; a denial; a hostile name as text; the redirect host as the name; an extra
+  URI; Claude, both ChatGPT forms and loopback keep the 303; the neutral error naming the application, another session,
+  an unknown request and an expired one; the code single-use and not valid past its lifetime; the public origin in
+  `form-action` on the sign-in, consent and sign-out pages).
