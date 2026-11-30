@@ -23,6 +23,8 @@ export async function authPlugin(app: FastifyInstance, opts: AuthPluginOptions):
   const s = opts.services;
   if (!app.hasDecorator('parseCookie')) await app.register(fastifyCookie);
   registerFormParser(app);
+  // The origin every page's `form-action` names beside 'self' (src/auth/http.ts): from the configured public URL.
+  app.decorate('authPublicOrigin', new URL(s.config.publicUrl).origin);
   // Any other media type reaches the route with no body, so it can answer with a proper OAuth
   // error (for example invalid_request on the token endpoint) instead of a bare 415.
   app.addContentTypeParser('*', { parseAs: 'buffer', bodyLimit: 16 * 1024 }, (_req, _body, done) => {

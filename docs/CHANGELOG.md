@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased: consent hand-off for Gemini (Chrome's form-action on a redirect chain)
+
+[ADR 0008 amendment 2](adr/0008-chatgpt-as-a-client.md). No migration, no new setting.
+
+- **Gemini's consent no longer stalls.** Approving the connection answered `303` to Google's callback, which redirects on
+  to another origin; Chrome blocked that hop against the consent page's `form-action`, so the browser stayed on the
+  page and a second click was refused. A client that is not Claude, ChatGPT or loopback now gets a `200` hand-off page: a
+  meta refresh and a "Continue to <client>" link to its redirect URI, with `form-action 'none'`. The code is unchanged
+  (single use, same lifetime); Claude, ChatGPT and loopback keep the `303`.
+- Every page's `form-action` now names the bridge's public origin beside `'self'`.
+- The error for a consent request already answered or expired names the application instead of "Claude".
+
 ## Unreleased: Gemini's OAuth registration, and deleting a profile
 
 [ADR 0008 amendment 1](adr/0008-chatgpt-as-a-client.md#amendment-1-30-november-2026-geminis-callbacks-and-a-registration-keeps-the-redirect-uris-it-can),

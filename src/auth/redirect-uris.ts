@@ -20,9 +20,12 @@ export const HOSTED_CALLBACKS: readonly string[] = [
   'https://chatgpt.com/connector_platform_oauth_redirect',
 ];
 
+/** ChatGPT's per-connector callbacks. The dots are literal. */
+const CHATGPT_CONNECTOR_CALLBACK = /^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]+$/;
+
 /** Hosted callbacks with a variable final segment. The dots are literal. */
 export const HOSTED_CALLBACK_PATTERNS: readonly RegExp[] = [
-  /^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]+$/,
+  CHATGPT_CONNECTOR_CALLBACK,
   // Gemini: `/r/user_bound_custom-mcp-<digits>-<host_with_underscores>`, and Google documents `/a/` paths too. Production
   // host only; the dots are literal, and the last segment is not only dots (`/r/..`) and holds no slash, query or fragment.
   /^https:\/\/oauth-redirect\.googleusercontent\.com\/(r|a)\/(?!\.+$)[A-Za-z0-9_.-]+$/,
@@ -97,6 +100,29 @@ export function isAllowedRedirectUri(uri: string, extra: readonly string[] = [])
   if (HOSTED_CALLBACK_PATTERNS.some((re) => re.test(uri))) return true;
   if (LOOPBACK_CALLBACKS.some((allowed) => redirectUriMatches(uri, allowed))) return true;
   return extra.some((allowed) => redirectUriMatches(uri, allowed));
+}
+
+/** Hosts whose callbacks a form POST's redirect reaches directly: Claude's and ChatGPT's own (https only). */
+const DIRECT_HOSTS = new Set(['claude.ai', 'claude.com', 'chatgpt.com']);
+
+/**
+ * Whether a granted (or denied) consent may answer with a plain `303` to this redirect URI: Claude's and ChatGPT's
+ * callbacks (the exact ones, ChatGPT's per-connector form, and any other allowed URI on their hosts, such as a custom
+ * GPT's from `OAUTH_EXTRA_REDIRECT_URIS`, which has always been answered that way) and loopback. Chrome checks every
+ * redirect that follows a form POST against the page's `form-action`, so a callback that itself redirects to another
+ * origin (Google's does) is blocked that way. Every other redirect URI (Gemini's, and any other in
+ * `OAUTH_EXTRA_REDIRECT_URIS`) is answered with a hand-off page instead, which the browser leaves by a navigation of its
+ * own (ADR 0008 amendment 2).
+ */
+export function redirectsDirectly(uri: string): boolean {
+  if (HOSTED_CALLBACKS.includes(uri) || CHATGPT_CONNECTOR_CALLBACK.test(uri) || isLoopbackRedirect(uri))
+    return true;
+  try {
+    const u = new URL(uri);
+    return u.protocol === 'https:' && DIRECT_HOSTS.has(u.hostname);
+  } catch {
+    return false;
+  }
 }
 
 /** Finds the registered URI that `requested` matches, or `undefined`. */
