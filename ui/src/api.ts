@@ -249,6 +249,8 @@ export const api = {
     sharedGet<T>(path, o.own === true, o.signal),
   post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body),
+  /** ADR 0081 amendment 6: deleting a profile. */
+  delete: <T>(path: string) => request<T>('DELETE', path),
   /** v2 D3: POSTs a file as the raw body (`application/octet-stream`), with the CSRF token. */
   upload: <T>(path: string, file: Blob) => request<T>('POST', path, undefined, file),
 };

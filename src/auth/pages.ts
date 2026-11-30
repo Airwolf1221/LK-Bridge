@@ -1,3 +1,4 @@
+import { profileKindLabel } from '../policy/types.js';
 import { SCOPE_DESCRIPTIONS } from './scopes.js';
 import { KEEP_SCOPE, type ExistingConnection, type StepUpToConfirm } from './services.js';
 
@@ -166,13 +167,13 @@ function renderProfileChoice(p: ConsentProfileView): string {
   const options = p.options
     .map(
       (o) =>
-        `<option value="${escapeHtml(o.id)}"${existing?.id === o.id ? ' selected' : ''}>${escapeHtml(o.label)} (${escapeHtml(o.kind)}, currently ${escapeHtml(o.scope)})</option>`,
+        `<option value="${escapeHtml(o.id)}"${existing?.id === o.id ? ' selected' : ''}>${escapeHtml(o.label)} (${escapeHtml(profileKindLabel(o.kind))}, currently ${escapeHtml(o.scope)})</option>`,
     )
     .join('');
   const kinds = p.kinds
     .map(
       (k) =>
-        `<option value="${escapeHtml(k)}"${k === p.suggested.kind ? ' selected' : ''}>${escapeHtml(k)}</option>`,
+        `<option value="${escapeHtml(k)}"${k === p.suggested.kind ? ' selected' : ''}>${escapeHtml(profileKindLabel(k))}</option>`,
     )
     .join('');
   const checked = preselectedScope(p);

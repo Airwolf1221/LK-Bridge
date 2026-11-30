@@ -103,6 +103,7 @@ export interface AdminStack {
   get(path: string, o?: CallOptions): Promise<Reply>;
   post(path: string, body?: unknown, o?: CallOptions): Promise<Reply>;
   put(path: string, body?: unknown, o?: CallOptions): Promise<Reply>;
+  delete(path: string, o?: CallOptions): Promise<Reply>;
   /** Audit rows (newest first) and the policy events seen on the engine's emitter. */
   audit(action?: string): ReturnType<Policy['commands']['listAudit']>;
   events: { action: string; actor: string; target: string | null }[];
@@ -300,6 +301,7 @@ export async function startAdminStack(o: AdminStackOptions = {}): Promise<AdminS
     get: (path, c) => call('GET', path, c),
     post: (path, body, c) => call('POST', path, { ...c, body }),
     put: (path, body, c) => call('PUT', path, { ...c, body }),
+    delete: (path, c) => call('DELETE', path, c),
     audit: (action) => policy.commands.listAudit('owner', { limit: 500, ...(action ? { action } : {}) }),
     events,
     logs,

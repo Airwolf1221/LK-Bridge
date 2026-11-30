@@ -21,3 +21,46 @@ ChatGPT, through a Developer Mode custom connector, is now a supported client al
 
 - Tests in `test/auth/chatgpt.test.ts` follow ChatGPT's documented behaviour; ChatGPT itself was not reachable from the build environment, and neither was its documentation site. The live check in `docs/auth-live-checklist.md` §9 records the real callback and client identity.
 - The database keeps every client ever registered until the owner deletes it (dashboard, chunk 5).
+
+## Amendment 1 (30 November 2026): Gemini's callbacks, and a registration keeps the redirect URIs it can
+
+- Status: **Proposed**, the owner's fix list. Built and tested against the mock only; the live check is below.
+- **The live symptom.** Adding the bridge as a custom MCP app in the consumer Gemini app failed with "The Google
+  redirect URL was rejected by the server. Enter your OAuth client ID and client secret to connect." Gemini registers
+  dynamically (RFC 7591) and sends six `redirect_uris`: three hosts, `oauth-redirect.googleusercontent.com`,
+  `oauth-redirect-sandbox.googleusercontent.com` and `oauth-redirect-test.googleusercontent.com`, each of the form
+  `https://<host>/r/user_bound_custom-mcp-<digits>-<host_with_underscores>` (Google also documents `/a/` paths). The
+  bridge refused the whole registration at the first URI it did not accept, so Gemini fell back to asking for a client
+  id and secret.
+- **Decision 1 (supersedes the redirect list of decision 1 above, for Google).** The bridge accepts
+  `^https://oauth-redirect\.googleusercontent\.com/(r|a)/[A-Za-z0-9_.-]+$` (`HOSTED_CALLBACK_PATTERNS`). The one
+  addition to Google's character set is that a segment of dots only (`/r/..`) is refused. The **production host only**:
+  the sandbox and test hosts stay refused, and each can still be added as an exact URI in `OAUTH_EXTRA_REDIRECT_URIS`
+  (decision 2 above, unchanged). The dots are literal; `http`, a `user@` prefix, a port, a lookalike host
+  (`oauth-redirect.googleusercontent.com.evil.example`), an extra path segment, a query and a fragment are refused.
+- **Decision 2: a registration is treated as a client metadata document is** (`src/auth/cimd.ts`). The allowed URIs are
+  kept, the others dropped, and the registration is refused (`invalid_redirect_uri`) only when none is allowed. The
+  response lists the kept URIs, which RFC 7591 §3.2.1 allows (the server may replace what was requested). Each dropped
+  URI is logged as `client.registration_rejected` at `warn`, with `redirect_uri` (its address), `dropped: true` and
+  `registration_refused` (true when none was kept and the registration was refused), so one line each says what to add
+  to `OAUTH_EXTRA_REDIRECT_URIS`. **This is a change for every client, not only Gemini**: a registration that lists an
+  allowed URI beside a disallowed one used to be refused whole, and is now accepted with the disallowed one dropped.
+  The one existing test case that said so (`registration.test.ts`: a Claude URI and `https://evil.example/callback`)
+  moved to `gemini.test.ts` and now expects 201 with the Claude URI kept.
+- **What did not change.** Authorisation still needs an exact match (loopback: any port) against the client's _kept_
+  URIs, and the URI must still be allowed by the policy, so a dropped URI is refused exactly as before: an error page, no
+  redirect, `authorize.rejected` at `warn` with the URI. A request without a `redirect_uri` still falls back only to a
+  single, non-loopback kept URI.
+- **Decision 3: a profile kind `gemini`** (`PROFILE_KINDS`; migration `5300`, which rebuilds `agent_profiles` for the
+  new CHECK). `suggestKind` maps `oauth-redirect.googleusercontent.com` (the production host only) to `gemini`; the
+  consent page and the Clients page show it as "Gemini". The other kinds still show as stored (`claude`,
+  `claude-code`): see the fix list.
+- **Decision 4: the "Redirect URI not accepted. Allowed: …" message** lists the Gemini forms
+  (`ALLOWED_REDIRECTS_TEXT`), and `docs/auth.md`, `docs/policy.md` and PLAN §9.6's amendment list them.
+- **Not verified live.** The real digits and host spelling in Gemini's `user_bound_custom-mcp-…` ids come from the
+  report above and Google's documentation, not from a capture: the tests use a representative id. The live check
+  (`docs/auth-live-checklist.md` §11) records what Gemini really sends; `client.registration_rejected` with
+  `dropped: true` shows any URI the pattern misses.
+- Tests: `test/auth/gemini.test.ts` (the pattern, the lookalikes, `OAUTH_EXTRA_REDIRECT_URIS`, `suggestKind`, a
+  six-URI registration kept to one with five logged, authorisation with the kept URI and the refusal of each dropped
+  one, a registration of sandbox and test URIs only refused), with the Claude, ChatGPT and loopback tests unchanged.

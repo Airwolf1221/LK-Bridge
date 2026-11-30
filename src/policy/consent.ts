@@ -13,6 +13,7 @@ import {
   type ProfileOption,
   type StepUpToConfirm,
 } from '../auth/services.js';
+import { GEMINI_CALLBACK_HOST } from '../auth/redirect-uris.js';
 import type { ConnectionManager } from './connections.js';
 import { PolicyError } from './errors.js';
 import { validateLabel, type PolicyStore } from './store.js';
@@ -20,7 +21,11 @@ import { PROFILE_KINDS, SCOPES, isProfileKind, isScope, type ProfileKind, type S
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 
-/** claude.ai and claude.com → `claude`; chatgpt.com → `chatgpt`; loopback → `claude-code`; anything else → `other`. */
+/**
+ * claude.ai and claude.com → `claude`; chatgpt.com → `chatgpt`; Google's connector redirect host → `gemini`; loopback →
+ * `claude-code`; anything else → `other`. Only the exact production host counts: the sandbox and test hosts are not
+ * accepted as callbacks, so they are never suggested.
+ */
 export function suggestKind(redirectUri: string): ProfileKind {
   let host: string;
   try {
@@ -30,6 +35,7 @@ export function suggestKind(redirectUri: string): ProfileKind {
   }
   if (host === 'claude.ai' || host === 'claude.com') return 'claude';
   if (host === 'chatgpt.com') return 'chatgpt';
+  if (host === GEMINI_CALLBACK_HOST) return 'gemini';
   if (LOOPBACK_HOSTS.has(host)) return 'claude-code';
   return 'other';
 }

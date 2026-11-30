@@ -186,22 +186,67 @@ export class PolicyStore {
 
   // ------------------------------------------------------------------------------------------ profiles
 
+  /**
+   * The live profiles. A deleted one (ADR 0081 amendment 6) is hidden here and from every picker, but its row stays, so
+   * a revoked connection, the audit log and the review queue still name it.
+   */
   listProfiles(): Profile[] {
-    return (this.db.prepare('SELECT * FROM agent_profiles ORDER BY label COLLATE NOCASE').all() as Row[]).map(
-      toProfile,
-    );
+    return (
+      this.db
+        .prepare('SELECT * FROM agent_profiles WHERE deleted_at IS NULL ORDER BY label COLLATE NOCASE')
+        .all() as Row[]
+    ).map(toProfile);
   }
 
+  /** A live profile, or undefined (a deleted one is "no such profile" to every owner action). */
   getProfile(id: string): Profile | undefined {
-    const r = this.db.prepare('SELECT * FROM agent_profiles WHERE id = ?').get(id) as Row | undefined;
+    const r = this.db.prepare('SELECT * FROM agent_profiles WHERE id = ? AND deleted_at IS NULL').get(id) as
+      Row | undefined;
     return r ? toProfile(r) : undefined;
   }
 
+  /** The id's profile whether live or deleted, for history (its label is still the label it had). */
+  getProfileIncludingDeleted(id: string): (Profile & { readonly deletedAt: number | null }) | undefined {
+    const r = this.db.prepare('SELECT * FROM agent_profiles WHERE id = ?').get(id) as Row | undefined;
+    return r
+      ? { ...toProfile(r), deletedAt: r.deleted_at === null ? null : Number(r.deleted_at) }
+      : undefined;
+  }
+
+  /** A live profile by label: a deleted profile's label is free to be made again. */
   getProfileByLabel(label: string): Profile | undefined {
     const r = this.db
-      .prepare('SELECT * FROM agent_profiles WHERE label = ? COLLATE NOCASE')
+      .prepare('SELECT * FROM agent_profiles WHERE label = ? COLLATE NOCASE AND deleted_at IS NULL')
       .get(label.trim()) as Row | undefined;
     return r ? toProfile(r) : undefined;
+  }
+
+  /**
+   * Hides a live profile (ADR 0081 amendment 6): `deleted_at` is set and nothing else changes. The caller has checked
+   * that no active connection uses it. Returns the profile as it was.
+   */
+  softDeleteProfile(id: string): Profile {
+    const before = this.getProfile(id);
+    if (!before) throw new PolicyError('PROFILE_NOT_FOUND', `No profile ${id}`);
+    const now = this.now();
+    this.db
+      .prepare('UPDATE agent_profiles SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL')
+      .run(now, now, id);
+    this.bump();
+    return before;
+  }
+
+  /** Authorisation codes the owner approved on the consent page for this profile that have not been exchanged yet. */
+  pendingCodesForProfile(profileId: string, nowSec: number): number {
+    return Number(
+      (
+        this.db
+          .prepare(
+            'SELECT COUNT(*) AS n FROM auth_codes WHERE profile_id = ? AND used_at IS NULL AND expires_at > ?',
+          )
+          .get(profileId, nowSec) as Row
+      ).n,
+    );
   }
 
   /** Low-level insert; owner commands add the audit row. Scope defaults to the default scope for new connections. */

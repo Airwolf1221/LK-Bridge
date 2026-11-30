@@ -21,14 +21,15 @@ LK-Bridge is its own OAuth 2.1 authorization server and the protected resource a
 
 The bridge sends an authorization result only to these, whatever a client registers:
 
-| Client                         | Redirect URI                                                                                                                                 |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude (web, desktop, mobile)  | `https://claude.ai/api/mcp/auth_callback`, `https://claude.com/api/mcp/auth_callback`                                                        |
-| ChatGPT                        | `https://chatgpt.com/connector_platform_oauth_redirect`, `https://chatgpt.com/connector/oauth/<id>` (`<id>` is letters, digits, `_` and `-`) |
-| Claude Code (and other native) | `http://localhost/callback`, `http://127.0.0.1/callback`, on any port                                                                        |
-| Anything else                  | Exact URIs listed in `OAUTH_EXTRA_REDIRECT_URIS` (comma-separated), checked at start-up                                                      |
+| Client                         | Redirect URI                                                                                                                                               |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude (web, desktop, mobile)  | `https://claude.ai/api/mcp/auth_callback`, `https://claude.com/api/mcp/auth_callback`                                                                      |
+| ChatGPT                        | `https://chatgpt.com/connector_platform_oauth_redirect`, `https://chatgpt.com/connector/oauth/<id>` (`<id>` is letters, digits, `_` and `-`)               |
+| Gemini (consumer app)          | `https://oauth-redirect.googleusercontent.com/r/<id>` and `/a/<id>` (`<id>` is letters, digits, `_`, `.` and `-`, not only dots); the production host only |
+| Claude Code (and other native) | `http://localhost/callback`, `http://127.0.0.1/callback`, on any port                                                                                      |
+| Anything else                  | Exact URIs listed in `OAUTH_EXTRA_REDIRECT_URIS` (comma-separated), checked at start-up                                                                    |
 
-A client's own registered (or CIMD-declared) URIs must also match. The consent page always shows the redirect host in large type. If a client tries a URI outside the list, the log line `client.registration_rejected` (or `authorize.rejected`) carries it in `redirect_uri`, ready to copy into `OAUTH_EXTRA_REDIRECT_URIS`.
+A client's own registered (or CIMD-declared) URIs must also match. **A registration that lists several URIs keeps the allowed ones and drops the rest** (as a CIMD does), and is refused only when none is allowed: Gemini sends six on three Google hosts and one is on the list. Each dropped URI is logged as `client.registration_rejected` (`dropped: true`, `redirect_uri`), and a request naming one is refused at authorisation as before (`authorize.rejected`). Google's sandbox and test hosts (`oauth-redirect-sandbox.googleusercontent.com`, `oauth-redirect-test.googleusercontent.com`) are not on the list; add one as an exact URI in `OAUTH_EXTRA_REDIRECT_URIS` if you need it ([ADR 0008, amendment 1](adr/0008-chatgpt-as-a-client.md#amendment-1-30-november-2026-geminis-callbacks-and-a-registration-keeps-the-redirect-uris-it-can)). The consent page always shows the redirect host in large type. If a client tries a URI outside the list, the log line `client.registration_rejected` (or `authorize.rejected`) carries it in `redirect_uri`, ready to copy into `OAUTH_EXTRA_REDIRECT_URIS`.
 
 Every authorization response, success or error, carries `iss` (RFC 9207), equal to the `issuer` in the metadata. The bridge advertises the scopes `mcp` and `offline_access` only; requests for others, such as `openid` or `email`, are ignored rather than refused.
 
@@ -244,7 +245,7 @@ one's default `read`; an explicit different scope for an existing profile is con
 [ADR 0019](adr/0019-consent-keeps-existing-scope.md), [ADR 0033](adr/0033-removing-connections-replace-on-reconnect-and-operation-discovery.md)).
 The page also offers to **replace** the same application's existing connections, revoked only when the new code is
 exchanged ([policy.md](policy.md#consent-and-pats)). The suggestion comes from the redirect host:
-claude.ai and claude.com → `claude`, chatgpt.com → `chatgpt`, loopback → `claude-code`. The client's self-reported name
+claude.ai and claude.com → `claude`, chatgpt.com → `chatgpt`, oauth-redirect.googleusercontent.com → `gemini` (shown as Gemini), loopback → `claude-code`. The client's self-reported name
 is shown HTML-escaped with an _untrusted name_ badge. The grant, and every refresh and access token issued from it,
 acts under the chosen profile; the scope is evaluated live on every call ([ADR 0012](adr/0012-live-policy-evaluation.md)).
 Grants and PATs from before chunk 2b are on a `legacy` profile at `read`.
