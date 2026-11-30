@@ -39,6 +39,7 @@ const STATUS: Readonly<Record<string, number>> = {
   NOT_ALLOWABLE: 409,
   NOT_KEEPABLE: 409, // R4 B8
   NOT_OWNER: 403,
+  COUNT_CHANGED: 409,
 };
 
 const idParam = z.object({ id: z.coerce.number().int().min(1) });
@@ -186,6 +187,45 @@ export const registerAudits: Register = (api, ctx) => {
     );
     const p = projectFor(ctx, req, b.project);
     return { finding: await wrap(() => audits().acknowledge('owner', p.id, id, b.reason)) };
+  });
+
+  /**
+   * "Acknowledge all shown": the open findings the current filter matches (all of them, not one page), one reason, one
+   * audited entry. `expected` is the count the owner confirmed; another count now refuses with COUNT_CHANGED.
+   */
+  api.post('/audits/acknowledge-shown', async (req) => {
+    const b = parseInput(
+      z
+        .object({
+          confirm: z.literal(true),
+          project: projectParam,
+          reason: z.string().trim().min(1).max(1000),
+          expected: z.number().int().min(1).max(100_000),
+          category: csv.optional(),
+          code: csv.optional(),
+          severity: csv.optional(),
+          page: z.string().max(200).optional(),
+          new: z.boolean().optional(),
+        })
+        .strict(),
+      req.body,
+    );
+    const p = projectFor(ctx, req, b.project);
+    return wrap(() =>
+      audits().acknowledgeShown(
+        'owner',
+        p.id,
+        {
+          ...(b.category ? { category: b.category } : {}),
+          ...(b.code ? { code: b.code } : {}),
+          ...(b.severity ? { severity: b.severity } : {}),
+          ...(b.page ? { page: b.page } : {}),
+          ...(b.new ? { onlyNew: true } : {}),
+        },
+        b.reason,
+        b.expected,
+      ),
+    );
   });
 
   /**

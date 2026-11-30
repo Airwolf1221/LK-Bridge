@@ -221,6 +221,7 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/audits/run': { kind: 'no' },
   'POST /api/admin/audits/findings/:id/acknowledge': { kind: 'no' },
   'POST /api/admin/audits/findings/:id/unacknowledge': { kind: 'no' },
+  'POST /api/admin/audits/acknowledge-shown': { kind: 'no' },
   'POST /api/admin/audits/findings/:id/allow-name': { kind: 'no' }, // ADR 0063 A7: none
   'POST /api/admin/audits/findings/:id/propose-fix': { kind: 'no' }, // makes a proposal
   'POST /api/admin/audits/findings/:id/recheck': { kind: 'no' },

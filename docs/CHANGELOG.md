@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased: category_home_mismatch, the false findings
+
+No migration, no new setting. The pack's new seed `arkona-2026-11-29-homes` is offered as a new version: **approve it on
+the Packs page** (the owner types' homes changed), then run the audit again.
+
+- A source whose parent is an index with no role of its own (a specialist or subject index) counts as in the nearest
+  home above it, at any depth, up to the first index that has a role.
+- A source that is the subject of its own index (`Al-Akkar - Continent`, `Naida - Divine Realm`, the Realmship pages) is
+  judged by that index.
+- Nation role homes added to the owner types (Polity, Law, Institution, Military, Technology, Equipment, Material,
+  Magic, Programme, Education, Ceremony, Religion), the `<Nation> - Cultures` variant, Divine Realms at any depth with
+  their own category indexes, the Setting Framework's world-level homes, and two pages placed by name.
+- The Audits page: **Acknowledge all shown (N)…**, with a reason and a confirmation that states the count.
+
 ## Unreleased: v3 F14.2, the prose check's false findings for the author
 
 [ADR 0084 amendment 2](adr/0084-v3-f14-chronology-prose-clean-up.md#amendment-2-29-november-2026-v3-f142-the-second-live-run-the-false-findings-for-the-author).

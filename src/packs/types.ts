@@ -205,7 +205,8 @@ const roleName = z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/);
  *   `<Nation> <Category>` (beneath a nation index), or `<worldPrefix> <Category>` (`Arkonan Cultures`);
  * - `nation`: a nation index (an index directly in a `<Continent> Polities` index);
  * - `named`: an index of exactly this name (`Divine Realm Cultures`);
- * - `under`: an index directly beneath an index of this name (a Divine Realm index, under `Divine Realms`);
+ * - `under`: an index at ANY depth beneath an index of this name (a Divine Realm index, under `Divine Realms`: Divine
+ *   Realms / Lower Realms / Lunar Realms / Naida), unless it is itself a `<Prefix> <Category>` index;
  * - `index`: one index by id, else by name (the Bestiary);
  * - `races`: the race roster's own pages (owner ruling, design 1.1a): `root` Races of Arkona itself, `group` a Racial
  *   Group Reference in it, `race` a race's Core Information page.
@@ -289,6 +290,19 @@ export const ownersRulesSchema = z
     worldPrefix: text(100),
     /** The category whose indexes hold the nations (`Polities`). */
     nations: text(100),
+    /**
+     * The index whose descendants are Divine Realms (`Divine Realms`). A realm's own `<Realm> <Category>` indexes
+     * (`Baaltor Cultures`) work as a continent's do, although a realm is never a Territory entry. Absent: no such rule.
+     */
+    divineRealms: text(200).optional(),
+    /**
+     * Pages the owner placed by name, whatever their type: the page (its display name without the prefix) is allowed
+     * directly in the index of the other name (`Arkona - Physical Foundations - World` in `Arkona`). Absent: none.
+     */
+    placements: z
+      .array(z.object({ page: text(200), home: text(200) }).strict())
+      .max(40)
+      .optional(),
     text: z
       .object({
         firstHeading: text(200),

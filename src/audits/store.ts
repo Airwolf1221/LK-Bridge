@@ -686,6 +686,15 @@ export class AuditStore {
     return this.get(projectId, findingId);
   }
 
+  /** Acknowledges these findings in one transaction (all or none), with one reason. Returns how many were. */
+  acknowledgeMany(projectId: string, findingIds: readonly number[], reason: string, by: string): number {
+    let n = 0;
+    this.db.transaction(() => {
+      for (const id of findingIds) if (this.acknowledge(projectId, id, reason, by)) n++;
+    })();
+    return n;
+  }
+
   unacknowledge(projectId: string, findingId: number): Finding | null {
     const f = this.get(projectId, findingId);
     if (!f) return null;

@@ -39,18 +39,38 @@ const nationCategory = (category: string): HomeRule => ({ kind: 'category', leve
 const world = (category: string): HomeRule => ({ kind: 'category', level: 'world', category });
 const NATION: HomeRule = { kind: 'nation' };
 const BESTIARY: HomeRule = { kind: 'index', id: 'bb9fa6cf7acf8f62565d0d31', name: 'Bestiary' };
+const named = (name: string): HomeRule => ({ kind: 'named', name });
+/** A Divine Realm index, at any depth under Divine Realms (Divine Realms / Lower Realms / Lunar Realms / Naida). */
+const DIVINE_REALM: HomeRule = { kind: 'under', parent: 'Divine Realms', label: 'a Divine Realm index' };
+// v3 F6c follow-up (the owner's rulings of 29 November 2026, from the live category_home_mismatch findings): the Setting
+// Framework's world-level homes, by name (the pack pins no ids but the Bestiary's). Their children count as the home too
+// (a page in a subindex with no role of its own is in the home above it).
+const EQUIPMENT_AND_ITEMS = named('Equipment & Items');
+const COSMOLOGY = named('Cosmology & Metaphysics');
+const CHRONOLOGY = named('Chronology & Calendar');
+const REALMSHIPS = [named('Arkona’s Realmships'), named("Arkona's Realmships")];
 const MAGIC_AND_TECHNOLOGY: HomeRule[] = [
   continent('Unique Magic & Technologies'),
   nationCategory('Unique Magic & Technologies'),
   NATION,
+  nationCategory('Military & Technology'),
 ];
-/** Religion, Law, Programme, Education, Ceremony and Condition: the matching category index, or a nation index. */
-const primaryOwner = (name: string, category: string, worldToo = false) => ({
+/**
+ * Religion, Law, Programme, Education, Ceremony and Condition: the matching category index, or a nation index, and the
+ * nation roles and world-level homes the owner added (`more`).
+ */
+const primaryOwner = (name: string, category: string, worldToo = false, more: HomeRule[] = []) => ({
   name,
   template: 'general',
   primary: name,
   specialist: [],
-  homes: [continent(category), nationCategory(category), ...(worldToo ? [world(category)] : []), NATION],
+  homes: [
+    continent(category),
+    nationCategory(category),
+    ...(worldToo ? [world(category)] : []),
+    NATION,
+    ...more,
+  ],
 });
 
 const rules: PackRules = packRulesSchema.parse({
@@ -337,6 +357,13 @@ const rules: PackRules = packRulesSchema.parse({
     },
     worldPrefix: 'Arkonan',
     nations: 'Polities',
+    // Divine Realms are never Territory entries: a realm's own category indexes (`Baaltor Cultures`) are recognised by name.
+    divineRealms: 'Divine Realms',
+    // The owner's by-name placements (29 November 2026): two world pages that belong where they are.
+    placements: [
+      { page: 'Arkona - Physical Foundations - World', home: 'Arkona' },
+      { page: 'Races of Arkona - Racial Foundation', home: 'Setting Framework' },
+    ],
     text: {
       firstHeading: 'Purpose',
       unresolved: 'Unresolved Material',
@@ -361,7 +388,12 @@ const rules: PackRules = packRulesSchema.parse({
         template: 'polity',
         primary: 'Polity',
         specialist: ['Government'],
-        homes: [continent('Polities'), NATION],
+        homes: [
+          continent('Polities'),
+          NATION,
+          nationCategory('Historical Polities'),
+          nationCategory('Government & Administration'),
+        ],
       },
       {
         name: 'Institution',
@@ -373,6 +405,11 @@ const rules: PackRules = packRulesSchema.parse({
           NATION,
           nationCategory('Institutions'),
           nationCategory('Government & Administration'),
+          nationCategory('Military & Technology'),
+          nationCategory('Religion & Religious Administration'),
+          nationCategory('Household & Court'),
+          DIVINE_REALM,
+          named('The Divine Order'),
         ],
       },
       {
@@ -380,7 +417,7 @@ const rules: PackRules = packRulesSchema.parse({
         template: 'polity',
         primary: 'Military',
         specialist: [],
-        homes: [NATION, nationCategory('Institutions')],
+        homes: [NATION, nationCategory('Institutions'), nationCategory('Military & Technology')],
         note: 'The owner confirmed (16 November 2026): Military uses AI Polity and Institution.',
       },
       {
@@ -407,6 +444,9 @@ const rules: PackRules = packRulesSchema.parse({
           world('Conflicts'),
           nationCategory('Historical Events'),
           nationCategory('History'),
+          DIVINE_REALM,
+          CHRONOLOGY,
+          named('Elysaria Historical Events and Conflicts'),
         ],
       },
       {
@@ -418,7 +458,8 @@ const rules: PackRules = packRulesSchema.parse({
           continent('Regions'),
           continent('Settlements & Locations'),
           nationCategory('Settlements & Locations'),
-          { kind: 'under', parent: 'Divine Realms', label: 'a Divine Realm index' },
+          DIVINE_REALM,
+          ...REALMSHIPS,
         ],
       },
       {
@@ -426,15 +467,21 @@ const rules: PackRules = packRulesSchema.parse({
         template: 'magictech',
         primary: 'Technology',
         specialist: [],
-        homes: MAGIC_AND_TECHNOLOGY,
+        homes: [...MAGIC_AND_TECHNOLOGY, EQUIPMENT_AND_ITEMS],
       },
-      { name: 'Magic', template: 'magictech', primary: 'Magic', specialist: [], homes: MAGIC_AND_TECHNOLOGY },
+      {
+        name: 'Magic',
+        template: 'magictech',
+        primary: 'Magic',
+        specialist: [],
+        homes: [...MAGIC_AND_TECHNOLOGY, COSMOLOGY, named('Magic in Elysaria')],
+      },
       {
         name: 'Material',
         template: 'magictech',
         primary: 'Material',
         specialist: [],
-        homes: MAGIC_AND_TECHNOLOGY,
+        homes: [...MAGIC_AND_TECHNOLOGY, EQUIPMENT_AND_ITEMS],
         note: 'The owner confirmed (16 November 2026): Material uses AI Magic and Technology.',
       },
       {
@@ -442,7 +489,7 @@ const rules: PackRules = packRulesSchema.parse({
         template: 'magictech',
         primary: 'Equipment',
         specialist: ['Sacred Blade'],
-        homes: MAGIC_AND_TECHNOLOGY,
+        homes: [...MAGIC_AND_TECHNOLOGY, EQUIPMENT_AND_ITEMS],
         note: 'The owner confirmed (16 November 2026): Equipment uses AI Magic and Technology.',
       },
       {
@@ -486,12 +533,26 @@ const rules: PackRules = packRulesSchema.parse({
         specialist: [],
         homes: [BESTIARY],
       },
-      primaryOwner('Religion', 'Religions', true),
-      primaryOwner('Law', 'Laws'),
-      primaryOwner('Programme', 'Programmes'),
-      primaryOwner('Education', 'Education'),
-      primaryOwner('Ceremony', 'Ceremonies'),
-      primaryOwner('Condition', 'Conditions'),
+      primaryOwner('Religion', 'Religions', true, [
+        nationCategory('Religion & Religious Administration'),
+        COSMOLOGY,
+      ]),
+      primaryOwner('Law', 'Laws', false, [
+        nationCategory('Government & Administration'),
+        COSMOLOGY,
+        CHRONOLOGY,
+      ]),
+      primaryOwner('Programme', 'Programmes', false, [
+        nationCategory('Military & Technology'),
+        nationCategory('Institutions'),
+        ...REALMSHIPS,
+      ]),
+      primaryOwner('Education', 'Education', false, [nationCategory('Institutions')]),
+      primaryOwner('Ceremony', 'Ceremonies', false, [
+        nationCategory('Government & Administration'),
+        nationCategory('Household & Court'),
+      ]),
+      primaryOwner('Condition', 'Conditions', false, [named('Conditions')]),
       {
         name: 'Relationship',
         template: 'general',
@@ -1588,8 +1649,13 @@ export const ARKONA_PACK: PackSeed = Object.freeze({
   // <Subject> - <Role>, the Subject row, the vocabulary's specialist types exempt) and the ruling `templated-names`. No
   // new pinned section: Source Formatting's "Page Names and Templates" is pinned already, so the reviewer's paragraph
   // shows as governance drift and the owner approves again.
-  seed: 'arkona-2026-11-29-f6d',
+  // `-homes` (29 November 2026; the owner's rulings from the live category_home_mismatch findings): the nation roles and
+  // world-level Setting Framework homes of the owner types (`owners.types[].homes`), Divine Realms at any depth with
+  // their own category indexes (`owners.divineRealms`), and two pages placed by name (`owners.placements`). Nothing else
+  // changed; the pack waits for the owner's approval.
+  seed: 'arkona-2026-11-29-homes',
   supersedes: [
+    'arkona-2026-11-29-f6d',
     'arkona-2026-11-28-f12',
     'arkona-2026-11-28-f5b1',
     'arkona-2026-11-26-f12', // F12's seed before F5b.1 merged (never released)

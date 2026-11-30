@@ -141,6 +141,40 @@ describe('the dashboard API', () => {
     expect(log.map((l) => l.action)).toEqual(['audits.acknowledge', 'audits.unacknowledge']);
   });
 
+  it('acknowledge all shown: every open finding the filter matches, one reason, the confirmed count, one audit entry', async () => {
+    w = await auditsWorld();
+    await w.snapshotAndAudit();
+    const o = owner(w);
+    const shown = (await o.get(`/audits/findings${q}&code=unclassified_page`)).json.total as number;
+    expect(shown).toBeGreaterThan(0);
+    const body = { confirm: true, code: 'unclassified_page', reason: 'Scratch pages, on purpose.' };
+    // A reason and the confirmed count are required; a count that is not the filter's now acknowledges nothing.
+    expect(
+      (await o.post(`/audits/acknowledge-shown${q}`, { ...body, expected: shown, reason: ' ' })).status,
+    ).toBe(400);
+    expect(
+      (await o.post(`/audits/acknowledge-shown${q}`, { code: 'unclassified_page', expected: shown })).status,
+    ).toBe(400);
+    const stale = await o.post(`/audits/acknowledge-shown${q}`, { ...body, expected: shown + 1 });
+    expect(stale.status).toBe(409);
+    expect(stale.json.error.code).toBe('COUNT_CHANGED');
+    expect((await o.get(`/audits/findings${q}&code=unclassified_page`)).json.total).toBe(shown);
+    // Only the filter's findings: another code is untouched.
+    const others = (await o.get(`/audits/findings${q}`)).json.total - shown;
+    const ok = await o.post(`/audits/acknowledge-shown${q}`, { ...body, expected: shown });
+    expect(ok.status, JSON.stringify(ok.json)).toBe(200);
+    expect(ok.json.acknowledged).toBe(shown);
+    expect((await o.get(`/audits/findings${q}&code=unclassified_page`)).json.total).toBe(0);
+    expect((await o.get(`/audits/findings${q}&code=unclassified_page&acknowledged=only`)).json.total).toBe(
+      shown,
+    );
+    expect((await o.get(`/audits/findings${q}`)).json.total).toBe(others);
+    const log = w.stack.db
+      .prepare("SELECT action FROM audit_log WHERE action LIKE 'audits.%' ORDER BY id")
+      .all() as { action: string }[];
+    expect(log.map((l) => l.action)).toEqual(['audits.acknowledge_shown']);
+  });
+
   it('Apply fix and Re-check now are the owner’s buttons: the fix is one confirmed action (a job at once, no proposal); refusals are typed', async () => {
     w = await auditsWorld();
     await w.snapshotAndAudit();

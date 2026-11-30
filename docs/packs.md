@@ -305,11 +305,24 @@ an index directly in a `<Continent> Polities` index.
 
 **Recognising a home.** By the index's name and place in the tree: `<Continent> <Category>` is an index so named whose
 nearest ancestor index named `<Continent>` is not a nation (so `Salahad Conflicts` beneath `Salahad Historical Events`
-counts); `<Nation> <Category>` the same beneath a nation index; `Arkonan <Category>` the world level; a Divine Realm index
-is an index directly under `[INDEX] Divine Realms`; the Bestiary by its id, else its name. A home that does not match is
+counts); `<Nation> <Category>` the same beneath a nation index (also the dash variant, `Cantha - Cultures`, by the
+nation's name or short name); `Arkonan <Category>` the world level; a Divine Realm index is an index at any depth under
+`[INDEX] Divine Realms` (Divine Realms / Lower Realms / Lunar Realms / Naida), and a realm's own `<Realm> <Category>`
+indexes (`Baaltor Cultures`) work as a continent's do; the Setting Framework's world-level homes by name (Equipment &
+Items, Cosmology & Metaphysics, Chronology & Calendar, Magic in Elysaria, Conditions, the Elysaria System's Divine Order
+and Historical Events and Conflicts, Arkona's Realmships); the Bestiary by its id, else its name. A home that does not match is
 refused (`HOME_NOT_ALLOWED`) with up to five allowed homes nearby; `homeOverride { reason }` places it anyway with the
 reason in the proposal. No category index is ever made; a national subindex only by `createSubindex`; a nation's own
 index only by `promoteNation` (which moves its compact Reference into it).
+
+**Nesting, and a subject in its own index (the owner, 29 November 2026; `category_home_mismatch` only).** A source whose
+parent is an index with no role of its own (a specialist subindex or a subject index: `Palace Education`, `Canthan
+Civilisation`, `Al-Falak`) counts as in the nearest home above it, at any depth. The walk stops at the first index that
+has a role (a territory, a nation, a nation role, or any category index), so a subindex of Cultures never lets an Event
+through. A source whose subject is its index's own name (`Al-Akkar - Continent` in `[INDEX] Al-Akkar`) is judged by that
+index: allowed when it is a Territory or Nation entry, or sits in a home. Two pages are placed by name (`owners.placements`):
+`Arkona - Physical Foundations - World` in `Arkona`, and `Races of Arkona - Racial Foundation` in `Setting Framework`.
+Placement of a NEW page (`HOME_NOT_ALLOWED`) still asks for the home itself, with no walk.
 
 **The race roster (the owner's ruling, 16 November 2026).** Races of Arkona and its racial group and race pages are the
 homes of the roster only, by `kind`:

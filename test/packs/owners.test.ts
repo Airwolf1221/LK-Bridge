@@ -55,6 +55,8 @@ const pkg = (type: string, home: string, over: Record<string, unknown> = {}) => 
   ...over,
 });
 
+const FIXTURE_NAMED = new Set(['Divine Realm Cultures']);
+
 /** A fixture index for a home rule (Salahad first, then Velaria and Ostrand, the world, the realms, the Bestiary). */
 function homeFor(rule: HomeRule): string | null {
   switch (rule.kind) {
@@ -86,7 +88,9 @@ function homeFor(rule: HomeRule): string | null {
     case 'nation':
       return 'Menkhet';
     case 'named':
-      return rule.name;
+      // Only the indexes the owners world has; the Setting Framework's homes are tested on a tree of their own
+      // (test/f6c/category-homes.test.ts: adding them here would change the worlds built on this one).
+      return FIXTURE_NAMED.has(rule.name) ? rule.name : null;
     case 'under':
       return 'Celestine Vault';
     case 'index':

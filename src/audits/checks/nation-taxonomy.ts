@@ -13,7 +13,8 @@
  *   [NAV] index through create_index's role form, as a proposal, and binds the role when the job succeeds. Lost
  *   Realmships and Divine Realms are never Territory entries, so never checked.
  * - `category_home_mismatch` (info, judgement): a source whose primary category tag is not allowed in its current home
- *   by the pack's owner homes, resolved by role (src/packs/engine/homes.ts, C5). The fix is a move proposal to the
+ *   by the pack's owner homes, resolved by role (src/packs/engine/homes.ts, C5). A role-less parent (a specialist or
+ *   subject index) counts as the nearest home above it; a subject in its own index is judged by that index. The fix is a move proposal to the
  *   nearest allowed home; never automatic. The owner's "keep it here" silences it until the page's tags or parent change.
  *
  * None of the three looks under Working, Archive, the Legacy Canon Archive, the Design References or Narratives.
@@ -21,13 +22,7 @@
 import { labelContext, labelsOf } from '../../appraisal/scope.js';
 import { indexRoleOfName, ROLE_PREFIX } from '../../tree/classify.js';
 import type { TreeNode } from '../../tree/index.js';
-import {
-  describeHome,
-  homeMatchAmong,
-  homeTreeOf,
-  suggestHomes,
-  type HomeTree,
-} from '../../packs/engine/homes.js';
+import { describeHome, fitsHome, homeTreeOf, suggestHomes, type HomeTree } from '../../packs/engine/homes.js';
 import {
   categoryParentOf,
   requiredTerritoryCategoriesOf,
@@ -286,9 +281,8 @@ function categoryHomes(ctx: AuditContext, input: NationAuditInput): FindingDraft
     if (!parent) continue;
     if (parent.kind !== 'index' && !rules.some((r) => r.kind === 'races')) continue;
     const pair = `${parent.id}\u0000${type.name}`;
-    let fits = matched.get(pair);
-    if (fits === undefined) matched.set(pair, (fits = homeMatchAmong(ht, parent, rules) !== null));
-    if (fits) continue;
+    // By name, in its own index, or in a home (a role-less parent counts as the nearest home above it).
+    if (fitsHome(ht, node, parent, rules, { map: matched, key: type.name })) continue;
     if (!inTerritoryScope(ctx, p.id)) continue;
     if (input.homeRulings.get(p.id) === homeStateHash(p.tags, p.parentId)) continue;
     let allowed = allowedOf.get(type.name);

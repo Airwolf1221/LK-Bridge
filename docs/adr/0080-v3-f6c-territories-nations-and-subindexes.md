@@ -297,3 +297,28 @@ automation's Apply submits them; everything read back live; clean-up.
   when the entries change. Before seeding, nothing changes.
 - **Tests**: `test/f6c/r4-b15-deferred.test.ts` (the binding recorded by the job, `ROLE_BOUND`, a moved nation still a
   nation with its subindexes, the position fallback).
+
+## Amendment 4 (29 November 2026, the owner's report on the live `category_home_mismatch` findings)
+
+- Status: **Proposed**. Built and tested against the mock only; no live system was touched.
+- **Why.** 238 live findings, about 220 of them false: the check judged a source by its parent alone, and the pack's homes
+  were narrower than the owner's own layout.
+- **Nesting.** A source whose parent is an index with no role of its own (a specialist subindex or a subject index) counts
+  as in the nearest home above it, at any depth. The walk stops at the first index that has a role: a territory, a
+  nation, a bound role, or any index that is a home for some owner type. So a Cultures subindex never lets an Event
+  through. `under` is left out of "has a role" (it would make every index below Divine Realms a role).
+- **A subject in its own index.** `<Subject> - <Role>` in an index named `<Subject>`: the index is checked instead, and is
+  allowed when it is a Territory or Nation entry or sits in a home. Lost Realmships are not Territory entries, so their
+  pages in their own indexes are still reported unless the owner places them.
+- **Pack data** (seed `arkona-2026-11-29-homes`, to be approved): the nation role homes of the owner types; the Setting
+  Framework's world-level homes by name; `owners.divineRealms` (a realm's own `<Realm> <Category>` indexes work as a
+  continent's do, a realm being no Territory entry); `owners.placements` (two pages placed by name). `under` now means
+  any depth, and not a `<Prefix> <Category>` index. `<Nation> - <Category>` (dash) reads as `<Nation> <Category>`, by the
+  nation's name or short name.
+- **Not changed.** Placing a new page (`arkona_create_owner`) still needs the home itself: the nesting is the audit's.
+  The audit itself stays a judgement; "Keep it here" is unchanged.
+- **The Audits page** gains "Acknowledge all shown (N)…": one reason, a confirmation that states the count, every open
+  finding the filter matches in one transaction, one audit entry (`audits.acknowledge_shown`), refused with
+  `COUNT_CHANGED` when the count differs from the confirmed one.
+- **Tests**: `test/f6c/category-homes.test.ts` (each case on a fixture tree; the cases that must stay reported),
+  `test/audits/api.test.ts`, `test/ui/audits.test.tsx`.

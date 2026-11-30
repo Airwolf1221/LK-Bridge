@@ -431,8 +431,9 @@ Archive, Design References, Working, Archived and Narratives pages are out of sc
   Institutions; Polities; Regions; Settlements & Locations; Unique Magic & Technologies: never Religions) unbound and no index of the expected name (Conflicts inside the bound Historical
   Events); the fix makes the empty `[NAV] <Territory> <Category>` through create_index's role form and binds the role
   once the job succeeds. Both: automation proposal-first, Apply allowed, default Off. `category_home_mismatch` (info,
-  judgement): a source whose primary category's owner homes, resolved by role, do not include its home; the fix is a
-  move to the nearest allowed home; **Keep it here…** (with a reason) silences it until the page's
+  judgement): a source whose primary category's owner homes, resolved by role, do not include its home (a role-less
+  subindex or subject index counts as the nearest home above it; a subject in its own index is judged by the index;
+  see docs/packs.md); the fix is a move to the nearest allowed home; **Keep it here…** (with a reason) silences it until the page's
   tags or parent change.
 - v3 F6d ([ADR 0082](adr/0082-v3-f6d-templated-names.md)), under the approved pack's templated names, switchable per
   project on the Projects page (`checkTemplatedNames`, default on): `name_nontemplated` (info): a source ([BSRC],

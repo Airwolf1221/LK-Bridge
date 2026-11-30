@@ -412,6 +412,46 @@ describe('the Audits page', () => {
     await waitFor(() => expect(api.find('POST', '/audits/findings/9/unacknowledge')).toHaveLength(1));
   });
 
+  it('“Acknowledge all shown”: a reason, then a confirmation that states the count; the filter and the count go to the bridge', async () => {
+    const api = installApi(
+      routes({
+        'POST /audits/acknowledge-shown': { acknowledged: 238 },
+        'GET /audits/findings': findings([noFix], { total: 238 }),
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp('/ui/audits');
+    await screen.findByRole('table', { name: 'Findings' });
+    await user.selectOptions(screen.getByLabelText('Severity'), 'info');
+    await user.click(await screen.findByRole('button', { name: 'Acknowledge all shown (238)…' }));
+    expect(screen.getByRole('button', { name: 'Acknowledge all 238' })).toBeDisabled();
+    await user.type(screen.getByLabelText('Reason for all 238'), 'Judged by the owner.');
+    await user.click(screen.getByRole('button', { name: 'Acknowledge all 238' }));
+    // Nothing is sent until the confirmation, which says the count.
+    const dialog = screen.getByRole('alertdialog');
+    expect(dialog).toHaveTextContent('Acknowledge 238 findings?');
+    expect(api.find('POST', '/audits/acknowledge-shown')).toHaveLength(0);
+    await user.click(within(dialog).getByRole('button', { name: 'Acknowledge 238' }));
+    await waitFor(() => expect(api.find('POST', '/audits/acknowledge-shown')).toHaveLength(1));
+    expect(api.find('POST', '/audits/acknowledge-shown')[0]!.body).toEqual({
+      confirm: true,
+      project: 'baisheng',
+      reason: 'Judged by the owner.',
+      expected: 238,
+      severity: 'info',
+    });
+  });
+
+  it('“Acknowledge all shown” is not offered for resolved or already-acknowledged findings', async () => {
+    installApi(routes({ 'GET /audits/findings': findings([noFix], { total: 5 }) }));
+    const user = userEvent.setup();
+    renderApp('/ui/audits');
+    await screen.findByRole('table', { name: 'Findings' });
+    await screen.findByRole('button', { name: 'Acknowledge all shown (5)…' });
+    await user.selectOptions(screen.getByLabelText('Acknowledged'), 'only');
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Acknowledge all shown/ })).toBeNull());
+  });
+
   it('R4 B8: “Keeps its own identity…” on an identity copy finding, with a reason, beside “Keep it here”', async () => {
     const copy = finding({
       id: 11,

@@ -7,7 +7,12 @@
  * - `<Nation> <Category>`: the same beneath a nation index (`Menkhet Institutions`);
  * - `<worldPrefix> <Category>`: a world-level category (`Arkonan Cultures`);
  * - a nation index: an index directly in a `<Continent> Polities` index (`Al-Tibr`);
- * - a named index, an index under a named one, one index by id (the Bestiary), and the race roster's own pages.
+ * - a named index, an index at any depth under a named one, one index by id (the Bestiary), and the race roster's own
+ *   pages;
+ * - nesting: a page whose parent is an index with no role of its own (a specialist subindex or a subject index) counts as
+ *   in the nearest home above it, at any depth; the walk stops at the first index that has a role (`homeFor`);
+ * - a subject in its own index (`Al-Akkar - Continent` in `[INDEX] Al-Akkar`): its index is checked instead
+ *   (`placedByOwnIndex`).
  *
  * It also finds a nation (its index, or the compact Reference that is all it has), resolves a home given as a path, and
  * ranks the suitable homes nearest a refused one. Reads nothing: the repository tree only.
@@ -197,6 +202,13 @@ export function homeMatch(t: HomeTree, n: TreeNode, rule: HomeRule): HomeMatch |
         level: 'role',
         why: `bound as ${t.node(b.owner)?.displayName ?? b.owner}’s ${b.role} (the registry’s Territory roles)`,
       };
+    const realm = realmCategory(t, n, rule.category);
+    if (realm)
+      return {
+        rule,
+        level: 'name',
+        why: `${realm} is a Divine Realm, never a Territory entry: its own ${rule.category} index is recognised by its name`,
+      };
     return null;
   }
   if (rule.kind === 'category' && rule.level === 'nation' && r?.nationSeeded) {
@@ -207,6 +219,13 @@ export function homeMatch(t: HomeTree, n: TreeNode, rule: HomeRule): HomeMatch |
         rule,
         level: 'role',
         why: `bound as ${t.node(b.owner)?.displayName ?? b.owner}’s ${b.role} (the nation’s bound role)`,
+      };
+    const named = namedNationCategory(t, n, rule.category);
+    if (named)
+      return {
+        rule,
+        level: 'nation',
+        why: `${n.displayName} is ${named.displayName}’s ${rule.category} by the variant of its name (<Nation> - <Category>)`,
       };
     const nat = r.nations.get(n.id);
     if (nat && (!role || !r.bindings.get(n.id)?.has(role)))
@@ -288,7 +307,13 @@ function prefixOf(n: TreeNode, category: string): string | null {
   const name = n.displayName.replace(/\s+/g, ' ').trim();
   const c = ` ${category}`;
   if (name.length <= c.length || !nameKey(name).endsWith(nameKey(c))) return null;
-  return name.slice(0, name.length - c.length).trim() || null;
+  // `Cantha - Cultures`: the dash variant of `Cantha Cultures`.
+  return (
+    name
+      .slice(0, name.length - c.length)
+      .replace(/\s+[-–—]$/, '')
+      .trim() || null
+  );
 }
 
 /** The nearest ancestor index named exactly `name` (the continent or nation a category index belongs to). */
@@ -301,24 +326,199 @@ function ancestorNamed(t: HomeTree, n: TreeNode, name: string): TreeNode | null 
   return null;
 }
 
+/** The ancestor an index's `<Prefix> <category>` name points to (the continent, nation or realm), with its level. */
+function categoryAnchor(
+  t: HomeTree,
+  n: TreeNode,
+  category: string,
+): { level: 'continent' | 'nation' | 'world'; owner: string; node: TreeNode | null } | null {
+  if (n.kind !== 'index') return null;
+  const p = prefixOf(n, category);
+  if (!p) return null;
+  if (k(p) === k(t.owners.worldPrefix)) return { level: 'world', owner: p, node: null };
+  const a = ancestorNamed(t, n, p);
+  if (!a) return null;
+  return { level: isNation(t, a) ? 'nation' : 'continent', owner: a.displayName, node: a };
+}
+
 /** The level (`continent` or `nation`) and owner of a `<Prefix> <category>` index, or null when it is neither. */
 export function categoryLevel(
   t: HomeTree,
   n: TreeNode,
   category: string,
 ): { level: 'continent' | 'nation' | 'world'; owner: string } | null {
+  const a = categoryAnchor(t, n, category);
+  return a ? { level: a.level, owner: a.owner } : null;
+}
+
+/** Whether `n` has an ancestor index named `name`, at any depth. */
+function isUnder(t: HomeTree, n: TreeNode, name: string): boolean {
+  return ancestorNamed(t, n, name) !== null;
+}
+
+/** Every home rule of every owner type (and Species kind): what a "role" of an index is read from. */
+const ruleCache = new WeakMap<object, { all: HomeRule[]; categories: string[] }>();
+function allRules(t: HomeTree): { all: HomeRule[]; categories: string[] } {
+  let r = ruleCache.get(t.owners);
+  if (!r) {
+    const all = t.owners.types.flatMap((x) => [
+      ...x.homes,
+      ...Object.values(x.kinds ?? {}).flatMap((kd) => kd.homes),
+    ]);
+    const categories = [...new Set(all.flatMap((h) => (h.kind === 'category' ? [h.category] : [])))];
+    ruleCache.set(t.owners, (r = { all, categories }));
+  }
+  return r;
+}
+
+/** Whether an index is a `<Prefix> <Category>` index of any category the pack's homes know. */
+function isCategoryIndex(t: HomeTree, n: TreeNode): boolean {
+  return allRules(t).categories.some((c) => categoryAnchor(t, n, c) !== null);
+}
+
+/**
+ * A realm's own category index (`Baaltor Cultures`): `<Realm> <Category>` whose realm is an index under the Divine
+ * Realms index. A realm is never a Territory entry, so the registry has no role for it; the name stands (owner, 29
+ * November 2026): it works as a continent's category index does.
+ */
+function realmCategory(t: HomeTree, n: TreeNode, category: string): string | null {
+  const dr = t.owners.divineRealms;
+  if (!dr) return null;
+  const a = categoryAnchor(t, n, category);
+  if (!a || a.level !== 'continent' || !a.node || !isUnder(t, a.node, dr)) return null;
+  return a.owner;
+}
+
+/**
+ * `<Nation> - <Category>` (the dash variant, its `[INDEX]` prefix and all) or `<Short name> <Category>`: a nation-level
+ * category index by its name, found beneath the nation, for a nation whose role is bound to no node.
+ */
+function namedNationCategory(t: HomeTree, n: TreeNode, category: string): TreeNode | null {
   if (n.kind !== 'index') return null;
   const p = prefixOf(n, category);
   if (!p) return null;
-  if (k(p) === k(t.owners.worldPrefix)) return { level: 'world', owner: p };
-  const a = ancestorNamed(t, n, p);
-  if (!a) return null;
-  return { level: isNation(t, a) ? 'nation' : 'continent', owner: a.displayName };
+  const ids = n.path.ids;
+  for (let i = ids.length - 2; i >= 0; i--) {
+    const a = t.node(ids[i]!);
+    if (!a || a.kind !== 'index' || !isNation(t, a)) continue;
+    const short = t.roles?.nations.get(a.id)?.shortName ?? null;
+    if (k(p) === k(a.displayName) || (short !== null && k(p) === k(short))) return a;
+  }
+  return null;
 }
 
 /** Whether a node of the tree is a home this rule allows (v3 F6c: by role once the type is seeded; `homeMatch`). */
 export function matchesHome(t: HomeTree, n: TreeNode, rule: HomeRule): boolean {
   return homeMatch(t, n, rule) !== null;
+}
+
+/**
+ * Whether an index has a role of its own: a territory, a nation, a bound role (a territory's or a nation's category), or
+ * any home some owner type names (a `<Continent|Nation|World> <Category>` index, a named home). A specialist subindex or
+ * a subject index (`Palace Education`, `Canthan Civilisation`, `Al-Falak`) has none. `under` is left out: it would make
+ * every index beneath Divine Realms a role.
+ */
+export function hasOwnRole(t: HomeTree, n: TreeNode): boolean {
+  if (n.kind !== 'index') return false;
+  let memo = roleMemo.get(t);
+  if (!memo) roleMemo.set(t, (memo = new Map<string, boolean>()));
+  const seen = memo.get(n.id);
+  if (seen !== undefined) return seen;
+  const r = t.roles;
+  const has =
+    isNation(t, n) ||
+    (r?.territories.has(n.id) ?? false) ||
+    (r?.bound.has(n.id) ?? false) ||
+    allRules(t).all.some((rule) => rule.kind !== 'under' && homeMatch(t, n, rule) !== null);
+  memo.set(n.id, has);
+  return has;
+}
+const roleMemo = new WeakMap<HomeTree, Map<string, boolean>>();
+
+export interface PlacedHome extends HomeMatch {
+  /** The index that is the home. */
+  readonly home: TreeNode;
+  /** The page's parent was a role-less index and the home is above it. */
+  readonly nested: boolean;
+}
+
+/**
+ * Where a page whose parent is `parent` counts as living, for these rules (owner, 29 November 2026): the parent itself
+ * when it is a home; else, while the index has no role of its own, the index above it, at any depth. The walk stops at
+ * the first index that has a role (a territory, a nation, a nation role, a category), so a Cultures index's subindex
+ * never lets an Event through, and ends at a node that is not an index.
+ */
+export function homeFor(t: HomeTree, parent: TreeNode, rules: readonly HomeRule[]): PlacedHome | null {
+  let cur: TreeNode | null = parent;
+  for (let step = 0; cur && step < 64; step++) {
+    const m = homeMatchAmong(t, cur, rules);
+    if (m) return { ...m, home: cur, nested: step > 0 };
+    if (cur.kind !== 'index' || hasOwnRole(t, cur)) return null;
+    cur = cur.parentId ? t.node(cur.parentId) : null;
+  }
+  return null;
+}
+
+/** The subject of a templated source name: `Al-Akkar - Continent` → `Al-Akkar` (before the first spaced dash). */
+export function subjectOf(displayName: string): string {
+  const i = displayName.search(/\s[-–—]\s/);
+  return (i < 0 ? displayName : displayName.slice(0, i)).trim();
+}
+
+/**
+ * A source that is the subject of its own index (`Naida - Divine Realm` in `[INDEX] Naida`): its index is checked
+ * instead of the source's parent. The index is allowed when it is a Territory or a Nation entry (a continent or a
+ * surviving Realmship, a nation), or when what holds it is a home for these rules.
+ */
+export function placedByOwnIndex(
+  t: HomeTree,
+  page: TreeNode,
+  parent: TreeNode,
+  rules: readonly HomeRule[],
+): PlacedHome | null {
+  if (parent.kind !== 'index' || k(subjectOf(page.displayName)) !== k(parent.displayName)) return null;
+  const why = 'is the subject of its own index, so the index is checked instead';
+  if (t.roles?.territories.has(parent.id) || t.roles?.nations.has(parent.id))
+    return {
+      rule: rules[0]!,
+      level: 'role',
+      why: `${page.displayName} ${why}: ${parent.displayName} is a Territory or Nation entry`,
+      home: parent,
+      nested: false,
+    };
+  const holder = parent.parentId ? t.node(parent.parentId) : null;
+  const h = holder ? homeFor(t, holder, rules) : null;
+  return h ? { ...h, why: `${page.displayName} ${why}: ${h.why}`, nested: true } : null;
+}
+
+/** The owner's by-name placement of a page (`pack.owners.placements`): this page directly in this index. */
+export function placedByName(t: HomeTree, page: TreeNode, parent: TreeNode): boolean {
+  return (t.owners.placements ?? []).some(
+    (p) =>
+      k(p.page) === k(page.displayName) && parent.kind === 'index' && k(p.home) === k(parent.displayName),
+  );
+}
+
+/**
+ * Whether a source is in a home these rules allow (owner, 29 November 2026): placed by name, the subject of its own
+ * index (the index is checked instead), or its parent is a home or a role-less index inside one. `memo` caches the
+ * parent walk for the many sources that share a parent and a type (`key` names the type's rules).
+ */
+export function fitsHome(
+  t: HomeTree,
+  page: TreeNode,
+  parent: TreeNode,
+  rules: readonly HomeRule[],
+  memo?: { readonly map: Map<string, boolean>; readonly key: string },
+): boolean {
+  if (placedByName(t, page, parent) || placedByOwnIndex(t, page, parent, rules) !== null) return true;
+  const at = memo ? `${parent.id}\u0000${memo.key}` : null;
+  let fits = at ? memo!.map.get(at) : undefined;
+  if (fits === undefined) {
+    fits = homeFor(t, parent, rules) !== null;
+    if (at) memo!.map.set(at, fits);
+  }
+  return fits;
 }
 
 /** The name rules (F3b), as they were before F6c: in force while the registry's type is not seeded. */
@@ -332,11 +532,10 @@ function matchesHomeByName(t: HomeTree, n: TreeNode, rule: HomeRule): boolean {
       return isNation(t, n);
     case 'named':
       return n.kind === 'index' && k(n.displayName) === k(rule.name);
-    case 'under': {
-      if (n.kind !== 'index' || !n.parentId) return false;
-      const p = t.node(n.parentId);
-      return p !== null && p.kind === 'index' && k(p.displayName) === k(rule.parent);
-    }
+    case 'under':
+      // At any depth (Divine Realms / Lower Realms / Lunar Realms / Naida); a `<Prefix> <Category>` index is judged by
+      // its category, not as a bare realm.
+      return n.kind === 'index' && isUnder(t, n, rule.parent) && !isCategoryIndex(t, n);
     case 'index': {
       const byId = t.node(rule.id);
       if (byId) return n.id === byId.id;
