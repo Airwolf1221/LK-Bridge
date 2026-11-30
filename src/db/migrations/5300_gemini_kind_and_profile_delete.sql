@@ -7,8 +7,16 @@
 --    unique among live profiles only (a partial unique index), so a deleted profile's label can be made again: the
 --    default personal-access-token profile, `claude-code`, is recreated on demand.
 --
--- Grants and personal access tokens point at agent_profiles (profile_id REFERENCES agent_profiles). The foreign keys
--- are deferred for this transaction and the rows are put back before it commits, so nothing dangles.
+-- Grants and personal access tokens point at agent_profiles (profile_id REFERENCES agent_profiles, no ON DELETE action,
+-- so dropping the table can cascade into nothing). Consent codes (auth_codes.profile_id) and history (the journal, jobs,
+-- proposals, the review queue and the tombstones) hold its ids and labels with no foreign key.
+--
+-- SQLite's usual rebuild turns foreign_keys OFF first, but that pragma does nothing inside a transaction and the runner
+-- runs every migration in one. The same guarantee comes from `defer_foreign_keys`: the table's rows are copied to a
+-- plain table, the old table dropped (the children's references are counted as violations, to be settled at commit),
+-- the new table created under its final name and the rows put back (each one settles its children's references), and
+-- the copy dropped. The runner then runs `foreign_key_check` and rolls the whole migration back on any dangling
+-- reference. test/unit/migration-5300.test.ts checks every row of every table before and after, and the rollback.
 -- hint: the rebuild of agent_profiles keeps every row; a dangling profile_id on a grant or token would roll it back.
 PRAGMA defer_foreign_keys = ON;
 
