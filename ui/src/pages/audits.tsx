@@ -299,6 +299,10 @@ function FindingsCard({
   reloadOverview: () => void;
 }) {
   const [pageText, setPageText] = useState(filters.page);
+  const { run: runAll, busy: busyAll } = useAction();
+  const confirmAll = useConfirm();
+  // "Acknowledge all shown": a reason first, then a confirmation that states the count.
+  const [allReason, setAllReason] = useState<string | null>(null);
   const path = `/audits/findings${qs({
     category: filters.category,
     code: filters.code,
@@ -322,6 +326,44 @@ function FindingsCard({
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     set({ page: pageText.trim() });
+  };
+  const total = r.data?.total ?? 0;
+  // Only open, not-yet-acknowledged findings can be acknowledged: the filter says which of them are shown.
+  const canAckAll = filters.state === 'open' && filters.acknowledged === 'hide' && total > 0;
+  const acknowledgeAll = async () => {
+    const why = (allReason ?? '').trim();
+    if (why === '') return;
+    const ok = await confirmAll({
+      title: `Acknowledge ${fmtInt(total)} findings?`,
+      message: (
+        <p>
+          All {fmtInt(total)} open findings this filter shows (not only this page) are acknowledged with the
+          reason “{why}”. Each stays hidden while its evidence is unchanged and comes back if the evidence
+          changes. This is recorded as one entry in the audit log.
+        </p>
+      ),
+      confirmLabel: `Acknowledge ${fmtInt(total)}`,
+    });
+    if (!ok) return;
+    const done = await runAll(
+      () =>
+        api.post('/audits/acknowledge-shown', {
+          confirm: true,
+          project,
+          reason: why,
+          expected: total,
+          ...(filters.category ? { category: filters.category } : {}),
+          ...(filters.code ? { code: filters.code } : {}),
+          ...(filters.severity ? { severity: filters.severity } : {}),
+          ...(filters.page ? { page: filters.page } : {}),
+          ...(filters.onlyNew ? { new: true } : {}),
+        }),
+      `Acknowledged ${fmtInt(total)} findings.`,
+    );
+    if (done) {
+      setAllReason(null);
+      reload();
+    }
   };
   return (
     <section className="card" aria-labelledby="audit-findings-h">
@@ -413,6 +455,39 @@ function FindingsCard({
           Clear
         </button>
       </form>
+      {canAckAll &&
+        (allReason === null ? (
+          <div className="row mt">
+            <Button className="small" busy={busyAll} onClick={() => setAllReason('')}>
+              Acknowledge all shown ({fmtInt(total)})…
+            </Button>
+          </div>
+        ) : (
+          <form
+            className="row wrap mt"
+            aria-label="Acknowledge all shown"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void acknowledgeAll();
+            }}
+          >
+            <label htmlFor="ack-all-reason">Reason for all {fmtInt(total)}</label>
+            <input
+              id="ack-all-reason"
+              value={allReason}
+              onChange={(e) => setAllReason(e.target.value)}
+              placeholder="Why these are fine as they are"
+              maxLength={1000}
+              required
+            />
+            <Button type="submit" busy={busyAll} disabled={allReason.trim() === ''}>
+              Acknowledge all {fmtInt(total)}
+            </Button>
+            <button type="button" className="small" onClick={() => setAllReason(null)}>
+              Cancel
+            </button>
+          </form>
+        ))}
       {!r.data ? (
         r.error ? (
           <ErrorNote error={r.error} onRetry={r.reload} />

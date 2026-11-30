@@ -359,6 +359,42 @@ export class Audits {
     return f;
   }
 
+  /**
+   * "Acknowledge all shown": every open, unacknowledged finding the filter matches (not just the page the owner is on),
+   * with one reason, in one transaction. `expected` is the count the owner confirmed: if the filter matches another
+   * number now (a run finished meanwhile), nothing is acknowledged and the owner confirms again. Audited as one entry.
+   */
+  acknowledgeShown(
+    actor: string,
+    projectId: string,
+    filter: Omit<FindingFilter, 'acknowledged' | 'state' | 'limit' | 'offset'>,
+    reason: string,
+    expected: number,
+  ): { readonly acknowledged: number } {
+    const why = reason.trim();
+    if (why === '') throw new AuditError('REASON_REQUIRED', 'An acknowledgement needs a reason.');
+    const f: FindingFilter = { ...filter, acknowledged: 'hide', state: 'open' };
+    const ids: number[] = [];
+    for (let offset = 0; ; offset += 1000) {
+      const page = this.store.list(projectId, { ...f, limit: 1000, offset });
+      ids.push(...page.findings.map((x) => x.id));
+      if (page.findings.length < 1000 || ids.length >= page.total) break;
+    }
+    if (ids.length !== expected)
+      throw new AuditError(
+        'COUNT_CHANGED',
+        `${ids.length} findings match now, not the ${expected} you confirmed: nothing was acknowledged. Review the list and confirm again.`,
+        { count: ids.length, expected },
+      );
+    const n = this.store.acknowledgeMany(projectId, ids, why.slice(0, 1000), actor);
+    this.d.audit(actor, 'audits.acknowledge_shown', projectId, null, {
+      count: n,
+      filter: { ...filter },
+      reason: why.slice(0, 200),
+    });
+    return { acknowledged: n };
+  }
+
   unacknowledge(actor: string, projectId: string, findingId: number): Finding {
     const f = this.store.unacknowledge(projectId, findingId);
     if (!f) throw new AuditError('NOT_FOUND', `No finding ${findingId}.`);

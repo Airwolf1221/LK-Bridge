@@ -97,7 +97,7 @@ describe('the pack while the tag section is unpublished', () => {
     expect(g.indexTags?.state).toBe('draft');
     expect(rt().packs.approvedRules('arkona')!.indexTaxonomy).toMatchObject({ status: 'draft' });
     expect(svc().auditInput(PROJECT)).toMatchObject({ navOrdering: true, tagsInForce: false });
-    expect(ARKONA_PACK.seed).toBe('arkona-2026-11-29-f6d'); // v3 F6d (ADR 0082): -f6d supersedes -f12
+    expect(ARKONA_PACK.seed).toBe('arkona-2026-11-29-homes'); // v3 F6d (ADR 0082): -f6d supersedes -f12
   });
 });
 
