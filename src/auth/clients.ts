@@ -17,7 +17,7 @@ import {
 import { hashSecret, randomToken, safeEqual } from './crypto.js';
 import { OAuthError, invalidClient, invalidRequest } from './errors.js';
 import type { AuthEventLogger } from './events.js';
-import { isAllowedRedirectUri } from './redirect-uris.js';
+import { ALLOWED_REDIRECTS_TEXT, isAllowedRedirectUri } from './redirect-uris.js';
 import { SUPPORTED_SCOPES, parseScope } from './scopes.js';
 import type { AuthStore, ClientRecord, TokenEndpointAuthMethod } from './store.js';
 
@@ -104,29 +104,33 @@ export class ClientService {
     }
     const m = parsed.data;
     const name = m.client_name ?? null;
-    const redirectUris = [...new Set(m.redirect_uris)];
-    for (const uri of redirectUris) {
-      if (!isAllowedRedirectUri(uri, this.deps.config.extraRedirectUris)) {
-        // Redirect URIs are not secrets. Logging the refused one tells the owner exactly what to
-        // add to OAUTH_EXTRA_REDIRECT_URIS if a client starts using a new callback.
-        this.deps.event(
-          'client.registration_rejected',
-          {
-            error: 'invalid_redirect_uri',
-            field: 'redirect_uris',
-            redirect_uri: uri.slice(0, 300),
-            client_name: name,
-          },
-          'warn',
-        );
-        throw registrationError(
-          'invalid_redirect_uri',
-          'Redirect URI not accepted. Allowed: https://claude.ai/api/mcp/auth_callback, ' +
-            'https://claude.com/api/mcp/auth_callback, https://chatgpt.com/connector_platform_oauth_redirect, ' +
-            'https://chatgpt.com/connector/oauth/<id>, http://localhost[:port]/callback, ' +
-            'http://127.0.0.1[:port]/callback, and any listed in OAUTH_EXTRA_REDIRECT_URIS',
-        );
-      }
+    // Like a client metadata document (cimd.ts): the allowed URIs are kept and the rest dropped, and the registration is
+    // refused only when none is allowed. Gemini registers six callbacks on three Google hosts, of which the bridge
+    // accepts one. Authorisation still needs an exact match against the kept URIs, so a dropped URI is refused there.
+    const declared = [...new Set(m.redirect_uris)];
+    const redirectUris = declared.filter((u) => isAllowedRedirectUri(u, this.deps.config.extraRedirectUris));
+    for (const uri of declared) {
+      if (redirectUris.includes(uri)) continue;
+      // Redirect URIs are not secrets. Logging each dropped one tells the owner exactly what to add to
+      // OAUTH_EXTRA_REDIRECT_URIS if a client starts using a new callback.
+      this.deps.event(
+        'client.registration_rejected',
+        {
+          error: 'invalid_redirect_uri',
+          field: 'redirect_uris',
+          redirect_uri: uri.slice(0, 300),
+          client_name: name,
+          dropped: true,
+          registration_refused: redirectUris.length === 0,
+        },
+        'warn',
+      );
+    }
+    if (redirectUris.length === 0) {
+      throw registrationError(
+        'invalid_redirect_uri',
+        `Redirect URI not accepted. Allowed: ${ALLOWED_REDIRECTS_TEXT}`,
+      );
     }
     // RFC 7591 §2: the default is client_secret_basic.
     const method = (m.token_endpoint_auth_method ?? 'client_secret_basic') as TokenEndpointAuthMethod;

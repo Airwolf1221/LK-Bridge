@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased: Gemini's OAuth registration, and deleting a profile
+
+[ADR 0008 amendment 1](adr/0008-chatgpt-as-a-client.md#amendment-1-30-november-2026-geminis-callbacks-and-a-registration-keeps-the-redirect-uris-it-can),
+[ADR 0081 amendment 6](adr/0081-v3-f12-direct-writes-review-safety-net.md#amendment-6-30-november-2026-the-owner-deletes-a-profile).
+One migration (`5300`, which rebuilds `agent_profiles`); no new setting.
+
+- **Gemini connects.** The consumer Gemini app's custom MCP apps register dynamically with six redirect URIs on three
+  Google hosts; the bridge refused the whole registration ("The Google redirect URL was rejected by the server"). It now
+  accepts `https://oauth-redirect.googleusercontent.com/(r|a)/<id>` (the production host only; the sandbox and test hosts
+  stay refused, and can be added as exact URIs in `OAUTH_EXTRA_REDIRECT_URIS`), and a registration **keeps the allowed
+  URIs and drops the rest**, refused only when none is allowed. Every dropped URI is logged
+  (`client.registration_rejected`, `dropped: true`). Authorisation still needs an exact match against the kept URIs.
+  **This applies to every client:** a registration of an allowed URI beside a disallowed one used to be refused whole.
+- A profile kind `gemini`, suggested for that host and shown as Gemini.
+- **Delete a profile.** A Delete button on the Clients page (enabled only with no active connection), behind the
+  authenticator code and a confirmation. A soft delete: the profile is hidden, and the journal, the audit log
+  (`profile.delete`) and revoked connections keep its id and label. The default token profile, `claude-code`, can be
+  deleted and is recreated when a new token or local client needs it.
+
 ## Unreleased: category_home_mismatch, the false findings
 
 No migration, no new setting. The pack's new seed `arkona-2026-11-29-homes` is offered as a new version: **approve it on

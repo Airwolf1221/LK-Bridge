@@ -548,28 +548,29 @@ authenticate the owner (session cookie and CSRF) first. Each takes `actor: 'owne
 checked at run time). Every change writes an `audit_log` row (`at`, `actor`, `action`, `target`, `before`, `after`) and
 emits a `policy` event on the engine's event emitter; proposal state changes also emit `proposal` events.
 
-| Command                                                      | What it does                                                                                             | Audit action                                        |
-| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `listProfiles(actor)`                                        | Profiles with their count of active connections                                                          | –                                                   |
-| `createProfile(actor, { label, kind, scope? })`              | New profile (default scope unless given)                                                                 | `profile.create`                                    |
-| `setScope(actor, profileId, scope)`                          | Changes a profile's scope; applies at once to its connections                                            | `profile.set_scope`                                 |
-| `getDefaultScope(actor)`, `setDefaultScope(actor, scope)`    | The scope new profiles get                                                                               | `policy.set_default_scope`                          |
-| `listGrantsAndPats(actor)`                                   | Every grant and PAT with profile, scope, last use, expiry and revocation                                 | –                                                   |
-| `setConnectionProfile(actor, id, profileId)`                 | Moves a grant or PAT to another profile (for example out of `legacy`)                                    | `connection.set_profile`                            |
-| `revoke(actor, id)`                                          | Revokes a grant (its refresh and access tokens) or a PAT                                                 | `connection.revoke`                                 |
-| `listProposals(actor, filter?)`                              | By state, principal, profile, before; newest first                                                       | –                                                   |
-| `getProposal(actor, id)`                                     | With each operation's params, pre-state, proposed state, changes, lost unsupported blocks                | –                                                   |
-| `approve(actor, id)`                                         | As above; resolves with the proposal (`executing` or `conflicted`). Refused for a canonical proposal     | `proposal.approve` (then `proposal.executed`, …)    |
-| `approveAsCanon(actor, id)` (v2 C2a)                         | "Approve and accept as canon": the only approval of a canonical proposal; records `canonicalApprovedBy`  | `proposal.approve_as_canon`                         |
-| `reject(actor, id, reason?)`                                 | A pending or conflicted proposal                                                                         | `proposal.reject`                                   |
-| `removeConnection(actor, id)`                                | Removes a revoked or expired connection (tombstone); an active one: `CONNECTION_ACTIVE`                  | `connection.remove`                                 |
-| `removeInactiveConnections(actor)`                           | Removes every revoked and expired connection, in one transaction                                         | `connection.remove` (each)                          |
-| `revokeStaleConnections(actor, profileId)`                   | Revokes the profile's stale connections                                                                  | `connection.revoke` (`via: 'stale'`)                |
-| `getAutoRemoveDays` / `setAutoRemoveDays(actor, days)`       | Days before the daily sweep removes dead connections (0 = never; default 30)                             | `policy.set_auto_remove_days`                       |
-| `getStaleAfterDays` / `setStaleAfterDays(actor, days)`       | Days of disuse before a connection is stale (0 = never; default 14)                                      | `policy.set_stale_after_days`                       |
-| `bulkApprove(actor, ids)`, `bulkReject(actor, ids, reason?)` | One at a time, in order; a result per id. `bulkApprove` skips a canonical proposal (`skipped: true`)     | as above                                            |
-| `bulkApproveAsCanon(actor, ids)`                             | `approveAsCanon` for each id, one at a time, in order; an ordinary proposal is refused and stays pending | `proposal.approve_as_canon` each, with `bulk: true` |
-| `listAudit(actor, filter?)`                                  | The audit log, newest first                                                                              | –                                                   |
+| Command                                                      | What it does                                                                                                                   | Audit action                                        |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
+| `listProfiles(actor)`                                        | Profiles with their count of active connections                                                                                | –                                                   |
+| `createProfile(actor, { label, kind, scope? })`              | New profile (default scope unless given)                                                                                       | `profile.create`                                    |
+| `setScope(actor, profileId, scope)`                          | Changes a profile's scope; applies at once to its connections                                                                  | `profile.set_scope`                                 |
+| `deleteProfile(actor, profileId)`                            | Hides a profile (soft delete; its id and label stay for history). Refused while it has an active connection (`PROFILE_IN_USE`) | `profile.delete`                                    |
+| `getDefaultScope(actor)`, `setDefaultScope(actor, scope)`    | The scope new profiles get                                                                                                     | `policy.set_default_scope`                          |
+| `listGrantsAndPats(actor)`                                   | Every grant and PAT with profile, scope, last use, expiry and revocation                                                       | –                                                   |
+| `setConnectionProfile(actor, id, profileId)`                 | Moves a grant or PAT to another profile (for example out of `legacy`)                                                          | `connection.set_profile`                            |
+| `revoke(actor, id)`                                          | Revokes a grant (its refresh and access tokens) or a PAT                                                                       | `connection.revoke`                                 |
+| `listProposals(actor, filter?)`                              | By state, principal, profile, before; newest first                                                                             | –                                                   |
+| `getProposal(actor, id)`                                     | With each operation's params, pre-state, proposed state, changes, lost unsupported blocks                                      | –                                                   |
+| `approve(actor, id)`                                         | As above; resolves with the proposal (`executing` or `conflicted`). Refused for a canonical proposal                           | `proposal.approve` (then `proposal.executed`, …)    |
+| `approveAsCanon(actor, id)` (v2 C2a)                         | "Approve and accept as canon": the only approval of a canonical proposal; records `canonicalApprovedBy`                        | `proposal.approve_as_canon`                         |
+| `reject(actor, id, reason?)`                                 | A pending or conflicted proposal                                                                                               | `proposal.reject`                                   |
+| `removeConnection(actor, id)`                                | Removes a revoked or expired connection (tombstone); an active one: `CONNECTION_ACTIVE`                                        | `connection.remove`                                 |
+| `removeInactiveConnections(actor)`                           | Removes every revoked and expired connection, in one transaction                                                               | `connection.remove` (each)                          |
+| `revokeStaleConnections(actor, profileId)`                   | Revokes the profile's stale connections                                                                                        | `connection.revoke` (`via: 'stale'`)                |
+| `getAutoRemoveDays` / `setAutoRemoveDays(actor, days)`       | Days before the daily sweep removes dead connections (0 = never; default 30)                                                   | `policy.set_auto_remove_days`                       |
+| `getStaleAfterDays` / `setStaleAfterDays(actor, days)`       | Days of disuse before a connection is stale (0 = never; default 14)                                                            | `policy.set_stale_after_days`                       |
+| `bulkApprove(actor, ids)`, `bulkReject(actor, ids, reason?)` | One at a time, in order; a result per id. `bulkApprove` skips a canonical proposal (`skipped: true`)                           | as above                                            |
+| `bulkApproveAsCanon(actor, ids)`                             | `approveAsCanon` for each id, one at a time, in order; an ordinary proposal is refused and stays pending                       | `proposal.approve_as_canon` each, with `bulk: true` |
+| `listAudit(actor, filter?)`                                  | The audit log, newest first                                                                                                    | –                                                   |
 
 The system writes its own rows with actor `system`: `proposal.conflicted`, `proposal.executed`, `proposal.failed`,
 `proposal.expired`, `proposal.approval_reverted` and `proposal.approval_interrupted`; since v3 F3.4 also `job.revert`
@@ -584,7 +585,8 @@ Errors are `PolicyError` with a stable `code`: `NOT_OWNER`, `INVALID_INPUT`, `PR
 - **Consent** (chunk 4's screen): after sign-in the owner sees the redirect host in large type, the client's
   self-reported name marked _untrusted name_ (HTML-escaped), and chooses an existing profile or a new one (label and
   kind) and its scope. The suggestion comes from the redirect host only: `claude.ai` and `claude.com` → `claude`,
-  `chatgpt.com` → `chatgpt`, loopback → `claude-code`, anything else → `other`. An existing profile with the
+  `chatgpt.com` → `chatgpt`, `oauth-redirect.googleusercontent.com` → `gemini` (shown as Gemini), loopback →
+  `claude-code`, anything else → `other`. An existing profile with the
   suggested label is preselected; otherwise "New profile" with that label. The new-profile label and kind appear only
   when "New profile…" is selected (CSS `:has()`, no script; a browser without `:has()` shows them all the time under
   "Only for New profile…"). **Preselected scope (v1.0.1, [ADR 0019](adr/0019-consent-keeps-existing-scope.md), changed

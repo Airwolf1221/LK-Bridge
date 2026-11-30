@@ -375,7 +375,7 @@ describe('clients and access view', () => {
   it('lists profiles with their kind and scope, grants and PATs with profile and last use, and the default scope', async () => {
     const c = (await stack.get('/api/admin/clients')).json;
     expect(c.defaultScope).toBe('read');
-    expect(c.kinds).toEqual(['claude', 'chatgpt', 'claude-code', 'other']);
+    expect(c.kinds).toEqual(['claude', 'chatgpt', 'gemini', 'claude-code', 'other']);
     expect(c.scopes).toEqual(['read', 'propose', 'write']);
     const bot = c.profiles.find((p: any) => p.label === 'Writer bot');
     expect(bot).toMatchObject({ kind: 'claude', scope: 'write', connections: 1 });

@@ -126,3 +126,20 @@ LegendKeeper project, with `LK_READ_ONLY=false`. Keep the dashboard (or `sqlite3
     for a made-up id. `bridge_journal_lookup` shows ChatGPT's writes with its principal and profile.
 12. **Claude Code.** `npm run pat -- create --name "Claude Code" --profile claude-code --scope write`; connect
     (§7 above); a write runs at once. `npm run pat -- list` shows `profile claude-code (write)`.
+
+## 11. Gemini (the consumer app, custom MCP apps; ADR 0008 amendment 1)
+
+Not yet done live. Gemini registers dynamically and sends six `redirect_uris` on three Google hosts; the bridge keeps the
+one on `oauth-redirect.googleusercontent.com` and drops the rest.
+
+1. **Add the app** in Gemini with the bridge's `/mcp` URL and choose to register automatically (no client id or secret).
+2. **Registration.** Log: `client.registered` with one `redirect_uris` value, `https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-…`
+   (or `/a/…`), and five `client.registration_rejected` lines at `warn`, each with `dropped: true` and
+   `registration_refused: false`. **Write down the real digits and the host's spelling**, and whether Gemini sends the
+   `/r/` or the `/a/` path first. If no URI was kept, the registration was refused (`registration_refused: true`): copy
+   the URIs from the log into `OAUTH_EXTRA_REDIRECT_URIS`, and report the shape so the pattern can follow it.
+3. **Consent page** shows **oauth-redirect.googleusercontent.com** as the destination and suggests the **Gemini** kind
+   (a new profile labelled `gemini`, at the default scope `read`). Approve.
+4. **Authorise and call.** Gemini returns to the kept URI; `token.issued`, then a call of `bridge_info`. A request
+   naming a dropped URI is refused with `authorize.rejected` (`reason: redirect_uri`) and the error page.
+5. **Record** what Gemini does not do (for example refresh) in the fix list.

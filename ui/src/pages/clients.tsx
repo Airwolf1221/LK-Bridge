@@ -18,6 +18,12 @@ import { useReauth } from '../reauth';
 
 const RANK: Record<Scope, number> = { read: 0, propose: 1, write: 2 };
 
+/** The profile kinds as shown to the owner. Gemini has a proper name; the older kinds still show as stored. */
+const kindLabel = (kind: string): string => (kind === 'gemini' ? 'Gemini' : kind);
+
+/** The label a new personal access token's profile has when the server does not say (ADR 0081 amendment 6). */
+const DEFAULT_PAT_PROFILE = 'claude-code';
+
 const SCOPE_HELP: Record<Scope, string> = {
   read: 'reads only; writes are refused',
   propose: 'writes become proposals you approve',
@@ -37,8 +43,17 @@ export function ClientsPage({ session }: { session?: SessionInfo }) {
     const k = conn.profileId ?? '';
     byProfile.set(k, [...(byProfile.get(k) ?? []), conn]);
   }
-  const groups: { profile: Profile | null; connections: Connection[] }[] = [
+  const live = new Set(d.profiles.map((p) => p.id));
+  const groups: { profile: Profile | null; deletedLabel?: string; connections: Connection[] }[] = [
     ...d.profiles.map((p) => ({ profile: p, connections: byProfile.get(p.id) ?? [] })),
+    // Revoked connections of a deleted profile keep its id and label (ADR 0081 amendment 6): shown under its name.
+    ...[...byProfile.entries()]
+      .filter(([id]) => id !== '' && !live.has(id))
+      .map(([id, connections]) => ({
+        profile: null,
+        deletedLabel: `${connections[0]?.profile ?? id} (deleted)`,
+        connections,
+      })),
     ...(byProfile.has('') ? [{ profile: null, connections: byProfile.get('')! }] : []),
   ];
 
@@ -52,15 +67,20 @@ export function ClientsPage({ session }: { session?: SessionInfo }) {
       </p>
       <DefaultScopeCard value={d.defaultScope} onSaved={c.reload} />
       <ConnectionSettingsCard settings={d.settings} onSaved={c.reload} />
-      <ProfilesCard profiles={d.profiles} kinds={d.kinds} onChanged={c.reload} />
+      <ProfilesCard
+        profiles={d.profiles}
+        kinds={d.kinds}
+        defaultPatProfile={d.defaultPatProfile ?? DEFAULT_PAT_PROFILE}
+        onChanged={c.reload}
+      />
       <section className="card" aria-labelledby="conn-h">
         <h2 id="conn-h">Connections, by profile</h2>
         <RemoveInactive connections={d.connections} onChanged={c.reload} />
         {groups.length === 0 && <Empty>No connections yet.</Empty>}
-        {groups.map(({ profile, connections }) => (
-          <div key={profile?.id ?? 'none'} className="mt">
+        {groups.map(({ profile, deletedLabel, connections }) => (
+          <div key={profile?.id ?? deletedLabel ?? 'none'} className="mt">
             <h3>
-              {profile ? profile.label : 'No profile'}{' '}
+              {profile ? profile.label : (deletedLabel ?? 'No profile')}{' '}
               {profile && (
                 <Badge tone={profile.scope === 'write' ? 'warn' : 'neutral'}>{profile.scope}</Badge>
               )}
@@ -179,6 +199,9 @@ function ConnectionRow({
           }}
         >
           {!conn.profileId && <option value="">(none)</option>}
+          {conn.profileId && !profiles.some((p) => p.id === conn.profileId) && (
+            <option value={conn.profileId}>{conn.profile ?? conn.profileId} (deleted)</option>
+          )}
           {profiles.map((p) => (
             <option key={p.id} value={p.id}>
               {p.label} ({p.scope})
@@ -509,15 +532,18 @@ function DefaultScopeCard({ value, onSaved }: { value: Scope; onSaved: () => voi
 function ProfilesCard({
   profiles,
   kinds,
+  defaultPatProfile,
   onChanged,
 }: {
   profiles: Profile[];
   kinds: string[];
+  defaultPatProfile: string;
   onChanged: () => void;
 }) {
   const { run, busy } = useAction();
   const change = useScopeChange();
   const withReauth = useReauth();
+  const confirm = useConfirm();
   const [label, setLabel] = useState('');
   const [kind, setKind] = useState(kinds[0] ?? 'other');
   return (
@@ -532,13 +558,16 @@ function ProfilesCard({
               <th>Scope</th>
               <th>Low-level and rarely used tools</th>
               <th className="num">Active connections</th>
+              <th>
+                <span className="offscreen">Delete</span>
+              </th>
             </tr>
           </thead>
           <tbody>
             {profiles.map((p) => (
               <tr key={p.id} data-profile={p.id}>
                 <td>{p.label}</td>
-                <td>{p.kind}</td>
+                <td>{kindLabel(p.kind)}</td>
                 <td>
                   <ScopeSelect
                     id={`scope-${p.id}`}
@@ -585,6 +614,48 @@ function ProfilesCard({
                   </label>
                 </td>
                 <td className="num">{p.connections}</td>
+                <td>
+                  <Button
+                    className="small"
+                    variant="danger"
+                    busy={busy}
+                    disabled={p.connections > 0}
+                    title={
+                      p.connections > 0
+                        ? 'Move or revoke this profile’s active connections first.'
+                        : undefined
+                    }
+                    aria-label={`Delete ${p.label}`}
+                    onClick={() => {
+                      void confirm({
+                        title: `Delete the profile “${p.label}”?`,
+                        message: (
+                          <>
+                            <p>
+                              <strong>{p.label}</strong> is hidden from the lists and pickers. The journal,
+                              the audit log and revoked connections keep its name.
+                            </p>
+                            {p.label.toLowerCase() === defaultPatProfile.toLowerCase() && (
+                              <p>
+                                It will be recreated if a new personal access token or local client needs it.
+                              </p>
+                            )}
+                          </>
+                        ),
+                        confirmLabel: 'Delete profile',
+                        danger: true,
+                      }).then((ok) => {
+                        if (ok)
+                          void run(
+                            () => withReauth(() => api.delete(`/clients/profiles/${p.id}`)),
+                            `“${p.label}” deleted.`,
+                          ).then(onChanged);
+                      });
+                    }}
+                  >
+                    Delete
+                  </Button>
+                </td>
               </tr>
             ))}
           </tbody>
@@ -616,7 +687,9 @@ function ProfilesCard({
           <label htmlFor="np-kind">Kind</label>
           <select id="np-kind" value={kind} onChange={(e) => setKind(e.target.value)}>
             {kinds.map((k) => (
-              <option key={k}>{k}</option>
+              <option key={k} value={k}>
+                {kindLabel(k)}
+              </option>
             ))}
           </select>
         </div>

@@ -116,7 +116,6 @@ describe('dynamic client registration', () => {
   it.each([
     [['https://evil.example/callback']],
     [['http://claude.ai/api/mcp/auth_callback']],
-    [[CB, 'https://evil.example/callback']],
     [['http://localhost:3000/oauth/callback']],
     [['https://localhost/callback']],
     [[]],

@@ -807,6 +807,8 @@ export interface ClientsResponse {
   settings: { autoRemoveDays: number; staleAfterDays: number };
   kinds: string[];
   scopes: Scope[];
+  /** The label of the profile a new personal access token gets by default (`claude-code`); older replies omit it. */
+  defaultPatProfile?: string;
 }
 
 /** v3 F5a (ADR 0067, H10): how a write whose outcome was unknown was (or is being) settled. */

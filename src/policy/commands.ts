@@ -51,6 +51,12 @@ export interface OwnerCommands {
     actor: OwnerActor,
     input: { readonly label: string; readonly kind: ProfileKind; readonly scope?: Scope },
   ): Profile;
+  /**
+   * ADR 0081 amendment 6: deletes (hides) a profile. Refused while any active connection uses it (`PROFILE_IN_USE`: the
+   * owner moves or revokes those first) or one is being set up on it. The row, its id and its label stay for history.
+   * Audited `profile.delete`. A profile made again later (the default PAT profile on next use) is a new one.
+   */
+  deleteProfile(actor: OwnerActor, profileId: string): Profile;
   setScope(actor: OwnerActor, profileId: string, scope: Scope): Profile;
   /** v2 B2: shows or hides the low-level tools for a profile's connections. Audited as `profile.set_low_level_tools`. */
   setShowLowLevelTools(actor: OwnerActor, profileId: string, show: boolean): Profile;
@@ -182,6 +188,29 @@ export function createOwnerCommands(d: OwnerCommandDeps): OwnerCommands {
       const p = store.insertProfile(input);
       store.audit('owner', 'profile.create', p.id, undefined, p);
       return p;
+    },
+
+    deleteProfile(actor, profileId) {
+      assertOwner(actor);
+      return store.tx(() => {
+        const profile = store.getProfile(profileId);
+        if (!profile) throw new PolicyError('PROFILE_NOT_FOUND', `No profile ${profileId}`);
+        const active = store.listConnections().filter((c) => c.active && c.profileId === profileId).length;
+        const pending = store.pendingCodesForProfile(profileId, nowSec());
+        if (active > 0 || pending > 0) {
+          const n = active + pending;
+          throw new PolicyError(
+            'PROFILE_IN_USE',
+            `“${profile.label}” still has ${n === 1 ? 'an active connection' : `${String(n)} active connections`}` +
+              `${pending > 0 ? ' (one being set up)' : ''}. Move ${n === 1 ? 'it' : 'them'} to another profile or revoke ` +
+              `${n === 1 ? 'it' : 'them'} first.`,
+            { connections: n },
+          );
+        }
+        store.softDeleteProfile(profileId);
+        store.audit('owner', 'profile.delete', profileId, profile, { deleted: true });
+        return profile;
+      });
     },
 
     setScope(actor, profileId, scope) {

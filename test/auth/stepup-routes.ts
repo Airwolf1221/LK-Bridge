@@ -18,6 +18,8 @@ export const STEP_UP_ROUTES: readonly string[] = [
   // connections' scope), and personal access tokens
   'POST /api/admin/clients/profiles',
   'PUT /api/admin/clients/profiles/:id/scope',
+  // ADR 0081 amendment 6: deleting a profile (hidden; its id and label stay in history).
+  'DELETE /api/admin/clients/profiles/:id',
   'PUT /api/admin/clients/default-scope',
   'PUT /api/admin/clients/connections/:id/profile',
   'POST /api/admin/clients/connections/:id/revoke',

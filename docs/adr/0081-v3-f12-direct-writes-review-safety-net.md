@@ -331,3 +331,40 @@ confirmation, not a canon or lifecycle guard's verdict, so they still become pro
 - Tests: `test/review/r4-b21-card-fixes.test.ts` (the real data: one line for the page, its rows under it, Revert shown
   on it, the preview and the revert of the create) and `test/ui/review.test.tsx` (the card with those shapes: one change
   for the page with its rows, Revert hidden where nothing can be put back, the create's preview and what Revert sends).
+
+## Amendment 6 (30 November 2026): the owner deletes a profile
+
+- Status: **Proposed**, the owner's fix list. Built and tested against the mock only.
+- **The problem.** The owner could not remove a profile they no longer used (the Claude Code profile, for example): the
+  Clients page had a list of profiles and no way to shrink it.
+- **Decision 1: `DELETE /api/admin/clients/profiles/:id`** (command `deleteProfile`, audited `profile.delete`, the label,
+  scope and kind in `before`). It asks for a fresh authenticator code first, as every other change to a profile does
+  (decision D5: a profile holds its connections' scope), so it is a step-up route.
+- **Decision 2: refused while the profile is in use.** Any active connection (a grant or a personal access token not
+  revoked and not expired), or an authorisation code the owner approved for it that has not been exchanged yet (a
+  connection being set up, a minute's window), refuses it: `409 PROFILE_IN_USE`, "“Name” still has an active
+  connection. Move it to another profile or revoke it first." Revoked and expired connections do not block it.
+- **Decision 3: the delete is soft.** `agent_profiles.deleted_at` (migration `5300`) hides the profile from every list
+  and picker (the Clients page, the consent page, the new-token picker) and from every owner action: to those it is
+  "no such profile" (`404 PROFILE_NOT_FOUND`: no scope change, no token, no move onto it). The row stays, so the revoked
+  and removed connections, the journal, the jobs, the proposals, the review queue and the audit log keep its id and label
+  (jobs, the journal, proposals and the review queue hold the label as text; a connection's profile id still joins to
+  it). The Clients page keeps listing a revoked connection of a deleted profile, under "<label> (deleted)".
+- **Decision 4: a label is unique among live profiles only** (a partial unique index, `lower(label)` where
+  `deleted_at IS NULL`), so a deleted profile's label can be made again, as a new profile with a new id. A deleted
+  profile is never brought back.
+- **Decision 5: the default personal-access-token profile can be deleted.** `DEFAULT_PAT_PROFILE` (`claude-code`) is
+  made by `ensureProfile` whenever a token without a profile, the `pat` command or the consent page's token path needs
+  it, and so is made again on the next use, at the default scope, as today. The confirm dialog says so: "It will be
+  recreated if a new personal access token or local client needs it." (`GET /clients` names it, `defaultPatProfile`.)
+  Because it comes back at the default scope, deleting it also resets whatever scope the owner had set on it.
+- **The Clients page.** A **Delete** button per profile, enabled only when the profile has no active connection (the
+  count the table already shows), a confirm dialog naming the profile, the page's own success message
+  ("“Name” deleted.") and a reload. If a connection appears between the page loading and the click, the bridge's
+  refusal is shown instead.
+- **Not changed.** The step-up's window, the other profile routes, the policy gate, and what a connection may do.
+- Tests: `test/admin/profile-delete.test.ts` (the code required; refused with an active connection, with several, and
+  with a code not yet exchanged; allowed with only revoked ones; hidden everywhere, the row, id and label kept, the
+  journal and jobs still showing the label, the audit row; a deleted profile unusable; its label made again; the default
+  profile recreated on demand), `test/ui/profile-delete.test.tsx` (the button's state, the dialog, the success message,
+  the step-up, a refusal) and the step-up route inventories.

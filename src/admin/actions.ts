@@ -804,6 +804,7 @@ export function createAdminActions(d: AdminDeps) {
     // ------------------------------------------------------------------------------------ clients & access
     createProfile: (input: Parameters<typeof cmd.createProfile>[1]): Profile =>
       cmd.createProfile(OWNER, input),
+    deleteProfile: (profileId: string): Profile => cmd.deleteProfile(OWNER, profileId),
     setScope(profileId: string, scope: Scope, confirmRaise: boolean): Profile {
       const current = cmd.listProfiles(OWNER).find((p) => p.id === profileId);
       if (current && SCOPE_RANK[scope] > SCOPE_RANK[current.scope] && !confirmRaise) {

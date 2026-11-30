@@ -6,8 +6,16 @@ export const SCOPES = ['read', 'propose', 'write'] as const;
 /** `read`: reads only. `propose`: writes become proposals. `write`: writes execute (within every guard). */
 export type Scope = (typeof SCOPES)[number];
 
-export const PROFILE_KINDS = ['claude', 'chatgpt', 'claude-code', 'other'] as const;
+export const PROFILE_KINDS = ['claude', 'chatgpt', 'gemini', 'claude-code', 'other'] as const;
 export type ProfileKind = (typeof PROFILE_KINDS)[number];
+
+/**
+ * How a kind is shown to the owner (the Clients page, the consent page). The kinds that existed before `gemini` keep
+ * showing as stored; only Gemini has a proper name, so far (a fix-list item: the others are not yet title-cased).
+ */
+export function profileKindLabel(kind: string): string {
+  return kind === 'gemini' ? 'Gemini' : kind;
+}
 
 export function isScope(v: unknown): v is Scope {
   return typeof v === 'string' && (SCOPES as readonly string[]).includes(v);

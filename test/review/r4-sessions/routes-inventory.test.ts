@@ -64,6 +64,7 @@ const ROUTES: Record<string, Route> = {
   // ---- clients and access
   'POST /api/admin/clients/profiles': { kind: 'asks' },
   'PUT /api/admin/clients/profiles/:id/scope': { kind: 'asks' },
+  'DELETE /api/admin/clients/profiles/:id': { kind: 'asks' },
   'PUT /api/admin/clients/profiles/:id/low-level-tools': { kind: 'was-asked', body: { show: true } },
   'PUT /api/admin/clients/default-scope': { kind: 'asks' },
   'PUT /api/admin/clients/connections/:id/profile': { kind: 'asks' },

@@ -6,6 +6,10 @@
  * - RFC 8252 loopback callbacks where only the port may vary. Claude Code's Client ID Metadata
  *   Document declares `http://localhost/callback` and `http://127.0.0.1/callback` and then uses an
  *   ephemeral port, so both hostnames are matched with the port ignored.
+ * - Gemini's per-connector callbacks on Google's production host,
+ *   `https://oauth-redirect.googleusercontent.com/(r|a)/<id>` (ADR 0008 amendment 1). The sandbox and test hosts
+ *   (`oauth-redirect-sandbox.` and `oauth-redirect-test.googleusercontent.com`) are refused; each stays addable as an
+ *   exact URI in `OAUTH_EXTRA_REDIRECT_URIS`.
  * - Exact URIs from `OAUTH_EXTRA_REDIRECT_URIS`.
  * A client's own registered or declared URIs must also match the requested one exactly.
  */
@@ -19,7 +23,21 @@ export const HOSTED_CALLBACKS: readonly string[] = [
 /** Hosted callbacks with a variable final segment. The dots are literal. */
 export const HOSTED_CALLBACK_PATTERNS: readonly RegExp[] = [
   /^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]+$/,
+  // Gemini: `/r/user_bound_custom-mcp-<digits>-<host_with_underscores>`, and Google documents `/a/` paths too. Production
+  // host only; the dots are literal, and the last segment is not only dots (`/r/..`) and holds no slash, query or fragment.
+  /^https:\/\/oauth-redirect\.googleusercontent\.com\/(r|a)\/(?!\.+$)[A-Za-z0-9_.-]+$/,
 ];
+
+/** Gemini's callback host: the consent page suggests the `gemini` profile kind for it (policy/consent.ts). */
+export const GEMINI_CALLBACK_HOST = 'oauth-redirect.googleusercontent.com';
+
+/** What the bridge accepts, in words, for the "Redirect URI not accepted" message. Keep it in step with the above. */
+export const ALLOWED_REDIRECTS_TEXT =
+  'https://claude.ai/api/mcp/auth_callback, https://claude.com/api/mcp/auth_callback, ' +
+  'https://chatgpt.com/connector_platform_oauth_redirect, https://chatgpt.com/connector/oauth/<id>, ' +
+  `https://${GEMINI_CALLBACK_HOST}/r/<id>, https://${GEMINI_CALLBACK_HOST}/a/<id>, ` +
+  'http://localhost[:port]/callback, http://127.0.0.1[:port]/callback, ' +
+  'and any listed in OAUTH_EXTRA_REDIRECT_URIS';
 
 export const LOOPBACK_CALLBACKS: readonly string[] = [
   'http://localhost/callback',

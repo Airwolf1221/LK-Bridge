@@ -4,6 +4,8 @@ export type PolicyErrorCode =
   | 'INVALID_INPUT'
   | 'PROFILE_EXISTS'
   | 'PROFILE_NOT_FOUND'
+  /** ADR 0081 amendment 6: a profile with an active connection (or one being set up) cannot be deleted. */
+  | 'PROFILE_IN_USE'
   | 'CONNECTION_NOT_FOUND'
   | 'CONNECTION_ACTIVE'
   | 'PROPOSAL_NOT_FOUND'

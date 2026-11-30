@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import * as z from 'zod';
-import { PROFILE_KINDS, PROPOSAL_STATES, SCOPES } from '../../policy/index.js';
+import { DEFAULT_PAT_PROFILE, PROFILE_KINDS, PROPOSAL_STATES, SCOPES } from '../../policy/index.js';
 import { redactDeep } from '../redact.js';
 import { requireReauth } from '../guard.js';
 import { AdminHttpError } from '../http.js';
@@ -299,6 +299,8 @@ export const registerPolicy: Register = (api, ctx) => {
     connections: redactDeep(cmd.listGrantsAndPats('owner')),
     kinds: PROFILE_KINDS,
     scopes: SCOPES,
+    // ADR 0081 amendment 6: the profile a new personal access token gets by default; the dialog says it comes back.
+    defaultPatProfile: DEFAULT_PAT_PROFILE,
     // Hotfix (ADR 0033): the connection settings, in days (0 = never).
     settings: {
       autoRemoveDays: cmd.getAutoRemoveDays('owner'),
@@ -321,6 +323,14 @@ export const registerPolicy: Register = (api, ctx) => {
         ...(b.scope ? { scope: b.scope } : {}),
       }),
     };
+  });
+
+  // ADR 0081 amendment 6: deleting a profile (it is hidden; its history keeps its id and label) asks for a fresh code, as
+  // every other change to a profile does. Refused with 409 PROFILE_IN_USE while any active connection uses it.
+  api.delete('/clients/profiles/:id', (req) => {
+    requireReauth(ctx.deps.services, req);
+    const { id } = parseInput(z.object({ id: idSchema }), req.params);
+    return { deleted: actions.deleteProfile(id) };
   });
 
   api.put('/clients/profiles/:id/scope', (req) => {
