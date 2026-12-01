@@ -108,6 +108,8 @@ export class SidebarModel {
   /** Changes what a write stores (LegendKeeper storing something other than what was sent). */
   mangle: ((req: MockRequest, sidebar: MSidebar) => void) | null = null;
   propertyVersions = false;
+  /** Opt in to the whole-group behaviour that S2's live probe is checking. */
+  preserveGroupRanks = false;
   /**
    * Where a row write (and a delete) tells the new sidebar version (v2 D1.1, ADR 0039): `body` (the default, what the
    * spec says and the older tests assume), `etag` (what the test world's LegendKeeper does, sandbox B12 and B13: no
@@ -378,7 +380,7 @@ export class SidebarModel {
         if (Array.isArray(body.rows) && prop.kind === 'keyValue') {
           prop.rows = (body.rows as Obj[]).map((r, i) => ({
             id: typeof r.id === 'string' ? r.id : mint('w'),
-            rank: typeof r.rank === 'string' ? r.rank : rankAt((i + 1) * 100),
+            rank: this.preserveGroupRanks && typeof r.rank === 'string' ? r.rank : rankAt((i + 1) * 100),
             key: str(r.key),
             content: this.trim(
               Array.isArray(r.content) ? (r.content as Obj[]) : r.text ? [{ text: r.text }] : [],

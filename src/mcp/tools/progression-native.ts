@@ -3,7 +3,6 @@ import { DEFAULT_PROGRESSION_SETTINGS } from '../../config/tools.js';
 import { hiddenDocument } from '../../documents/hidden.js';
 import { FactsPlanError } from '../../facts/plan.js';
 import { sidebarFrom } from '../../facts/sidebar.js';
-import { templateFor } from '../../facts/templates.js';
 import { expectStep, RECORD_STEP, verifyStep } from '../../jobs/internal-steps.js';
 import { stateHash } from '../../jobs/sidebar-state.js';
 import type { StepSpec } from '../../jobs/types.js';
@@ -110,10 +109,10 @@ function meterTool(deps: ToolDeps): McpToolProvider {
         const edit = args.edit;
         try {
           const { items, removedStyle } = await planMeter(property, edit, async (add) => {
-            const template = templateFor(page.node, ctx.types.store.listTypes());
-            if (template) {
+            const templateId = page.node.templateId;
+            if (templateId) {
               const t = await liveRead(pd, mctx, tool, 'listProperties', {
-                path: { resourceId: template.templateId },
+                path: { resourceId: templateId },
               });
               if (t.ok) {
                 const matches = sidebarFrom(t.value).filter(

@@ -1189,15 +1189,14 @@ export class StepExecutor {
       const diffs: StateDifference[] =
         c.kind === 'propertyRows'
           ? compareRows(c.label, c.rows ?? [], rowsState(body.data))
-          : c.kind === 'propertyVersion'
-            ? c.propertyVersion === stateHash(r.body)
-              ? []
-              : [{ path: c.label, expected: c.propertyVersion, actual: stateHash(r.body) }]
-            : compareCollection(
-                c.label,
-                c.collection ?? { items: [], filter: null },
-                collectionState(r.body),
-              );
+          : c.kind === 'collection'
+            ? compareCollection(c.label, c.collection ?? { items: [], filter: null }, collectionState(r.body))
+            : [];
+      if (c.propertyVersion !== undefined) {
+        const actual = stateHash(r.body);
+        if (c.propertyVersion !== actual)
+          diffs.push({ path: `${c.label} propertyVersion`, expected: c.propertyVersion, actual });
+      }
       if (c.version !== undefined && version !== null && c.version !== version) {
         diffs.push({ path: `${c.label} version`, expected: c.version, actual: version });
       }

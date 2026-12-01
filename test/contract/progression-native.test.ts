@@ -358,6 +358,7 @@ it('round-trips the table format through the same ledger tools', async () => {
 it('keeps System Statistics ids, ranks and untouched rows in one optional updateProperty', async () => {
   const live = w.stack.runtime.configSettings.live;
   expect(DEFAULT_PROGRESSION_SETTINGS.groupWrite).toBe(false);
+  w.sidebars.preserveGroupRanks = true;
   live.set('SYSTEM_STATISTICS_GROUP_WRITE', true, 'owner', Date.now());
   try {
     const start = w.sidebars.requests.length;
@@ -376,6 +377,7 @@ it('keeps System Statistics ids, ranks and untouched rows in one optional update
     expect(actual.find((r) => r.key === 'Notes')).toEqual(rows.find((r) => r.key === 'Notes'));
   } finally {
     live.set('SYSTEM_STATISTICS_GROUP_WRITE', null, 'owner', Date.now());
+    w.sidebars.preserveGroupRanks = false;
   }
 });
 

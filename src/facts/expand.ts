@@ -104,7 +104,7 @@ export function expandFacts(
       propertyVersion,
     }),
   );
-  for (const w of [...groupWrites, ...collWrites]) {
+  for (const w of groupWrites) {
     const property = sidebar.find((p) => p.id === w.propertyId)!;
     if (!o.propertyVersions?.[property.id])
       checks.push({
@@ -132,6 +132,21 @@ export function expandFacts(
       resourceId: page.id,
       propertyId: plan.property.id,
       rows: rowStates(plan.rowsBefore),
+    });
+  }
+  for (const w of collWrites) {
+    const property = sidebar.find((p) => p.id === w.propertyId)!;
+    const title = plan.links.find((l) => l.propertyId === w.propertyId)?.title ?? w.propertyId;
+    checks.push({
+      label: title,
+      kind: 'collection',
+      resourceId: page.id,
+      propertyId: w.propertyId,
+      collection: w.collectionBefore!,
+      propertyVersion: property.propertyVersion,
+      ...(typeof property.raw.version === 'string' && property.raw.version !== ''
+        ? { version: property.raw.version }
+        : {}),
     });
   }
   const steps: StepSpec[] = [{ op: EXPECT_STEP, params: { body: { checks } } }];
