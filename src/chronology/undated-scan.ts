@@ -95,7 +95,7 @@ export async function scanSnapshot(
     lifecycleFrom(d.projectSettings(project)),
     d.nonCurrentMarkers(project),
   );
-  const unitsOf = pageUnits(d.db);
+  const unitsOf = pageUnits(d.db, 'source');
   const weights = new WordWeights();
   const rows: ContextRow[] = [];
   const chronology = config.resourceId ? reader.page(config.resourceId) : null;

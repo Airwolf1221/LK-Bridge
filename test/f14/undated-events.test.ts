@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment -- the transport and dashboard return untyped JSON */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { EXPLICIT_PHRASES_V1, explicitPhrase, relativeAnchor } from '../../src/chronology/undated-phrases.js';
+import { AuditStore } from '../../src/audits/store.js';
 import { SidebarModel } from '../resources/world.js';
 import {
   f14World,
@@ -106,6 +107,17 @@ describe('the snapshot queue through the audit, dashboard and MCP', () => {
     const via = await ownerClient(w).get('/chronology/undated?project=test&kind=undated_relative&limit=1');
     expect(via.json).toMatchObject({ ...all, items: expect.any(Array) });
     expect(w.mockCalls()).toBe(n);
+  });
+  it('hides context from a document made hidden since the scan', () => {
+    const finding = w.stack.runtime.audits.store.list(PROJECT, { pageId: page, code: ['undated_relative'] })
+      .findings[0]!;
+    expect(finding.evidence.chronologyRows).not.toEqual([]);
+    const visibility = new AuditStore(
+      w.stack.db,
+      Date.now,
+      (_project, _page, document) => document === w.mainOf(P.fourthAge),
+    );
+    expect(visibility.get(PROJECT, finding.id)?.evidence.chronologyRows).toEqual([]);
   });
   it('refuses absent, whitespace-normalised, dated and hidden quotes and rolls back mixed batches', async () => {
     const n = w.mockCalls();

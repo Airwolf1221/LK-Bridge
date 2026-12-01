@@ -910,7 +910,7 @@ export class ChronologyProse {
     const kcyStyle = config.style.kcy;
     const firstKcy = cal.engine.kcyOf(cal.engine.minMinute);
     const lastKcy = cal.engine.kcyOf(cal.engine.maxMinute);
-    const readUnits = pageUnits(this.d.db);
+    const readUnits = pageUnits(this.d.db, 'indexed');
     const excluded: Record<string, number> = {};
     const unitsExcluded: Record<string, number> = {};
     const missing: { id: string; name: string; pieces: string[] }[] = [];

@@ -638,9 +638,9 @@ export class AuditStore {
       return { ...finding, message: 'Finding in a hidden document.', evidence: {}, fix: null };
     if (finding.category === 'undated_events' && this.hidesDocument) {
       // A neighbouring document can become hidden between scans. Its stored contextual quotes follow the same guard.
-      const visible = (items: unknown) =>
+      const visible = (items: unknown): unknown[] =>
         Array.isArray(items)
-          ? items.filter((item: unknown) => {
+          ? (items as unknown[]).filter((item) => {
               if (
                 !item ||
                 typeof item !== 'object' ||
