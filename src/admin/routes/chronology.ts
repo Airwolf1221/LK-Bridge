@@ -17,6 +17,8 @@ import { ChronologyError, chronologySchema } from '../../chronology/index.js';
 import { AdminHttpError } from '../http.js';
 import { limitSchema, parseInput, projectParam, type Register, projectFor } from './util.js';
 import { buildMigrationMap, mapCandidates, MapBuildError } from '../../chronology/map-build.js';
+import { decisions } from '../../chronology/undated.js';
+import { kinds } from '../../chronology/undated-scan.js';
 import { PROSE_CODES } from '../../chronology/prose.js';
 
 const nameParam = z.object({ name: z.string().min(1).max(64) });
@@ -486,6 +488,42 @@ export const registerChronology: Register = (api, ctx) => {
       null,
     );
     return { ok: true };
+  });
+
+  const undatedQueue = () => {
+    const service = ctx.deps.runtime.undatedEvents;
+    if (!service) throw new AdminHttpError(503, 'UNAVAILABLE', 'The undated-event queue is unavailable.');
+    return service;
+  };
+  api.get('/chronology/undated', (req) => {
+    const q = parseInput(
+      z.object({
+        project: projectParam,
+        page: z.string().optional(),
+        kind: z.enum(kinds).optional(),
+        decision: z.enum([...decisions, 'undecided']).optional(),
+        limit: z.coerce.number().int().min(1).max(100).default(25),
+        offset: z.coerce.number().int().nonnegative().default(0),
+      }),
+      req.query,
+    );
+    const p = ctx.project(q.project);
+    const { decision, ...filter } = q;
+    const queue = undatedQueue();
+    return {
+      ...queue.counts(p.id),
+      ...queue.list(p.id, { ...filter, ...(decision === 'undecided' ? { decided: false } : { decision }) }),
+    };
+  });
+  api.post('/chronology/undated/run', async (req) => {
+    const b = parseInput(z.object({ project: projectParam, confirm: z.literal(true) }), req.body);
+    const p = projectFor(ctx, req, b.project);
+    try {
+      return await undatedQueue().scan(p.id);
+    } catch (e) {
+      if (e instanceof Error && 'code' in e) throw new AdminHttpError(409, String(e.code), e.message);
+      throw e;
+    }
   });
 
   /** The prose check's newest run (coverage and counts) and its open findings by page. Free. */

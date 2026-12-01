@@ -9,6 +9,20 @@
  *   section path and a short snippet.
  */
 import type { Db } from '../db/open.js';
+import type { TextUnit } from './extract.js';
+
+/** Ordered snapshot units for one page, including original wording for literal quotation. */
+export function pageUnits(db: Db, projection: 'indexed' | 'source') {
+  const query = db.prepare(`SELECT f.unit, f.text, f.document_id AS documentId, f.block_id AS blockId,
+    f.field, f.section, ${projection === 'source' ? 'r.source_parts' : 'NULL'} AS sourceParts FROM appraisal_fts_rows r
+    JOIN appraisal_fts f ON f.rowid = r.fts_rowid
+    WHERE r.project_id = ? AND r.page_id = ? ${projection === 'indexed' ? "AND f.text <> ''" : ''} ORDER BY r.fts_rowid`);
+  return (projectId: string, pageId: string): TextUnit[] =>
+    (query.all(projectId, pageId) as (Omit<TextUnit, 'sourceParts'> & { sourceParts: string | null })[]).map(
+      ({ sourceParts, ...unit }) =>
+        sourceParts ? { ...unit, sourceParts: JSON.parse(sourceParts) as string[] } : unit,
+    );
+}
 
 export interface Term {
   readonly value: string;

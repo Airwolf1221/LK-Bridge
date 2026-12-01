@@ -24,6 +24,8 @@ export interface TextUnit {
   readonly text: string;
   readonly documentId: string | null;
   readonly blockId: string | null;
+  /** Original text when the index tidies or clips it, or the separate cells of a row. */
+  readonly sourceParts?: readonly string[];
   /** A fact's key (`Scope`), or the property title of a key-value row outside PROPERTIES (`Infobox / Age`). */
   readonly field: string | null;
   /** The headings above the block (`History > Early Years`), or the sidebar property. */
@@ -83,6 +85,9 @@ export interface ExtractInput {
 
 /** The longest text one unit keeps (a very long paragraph is still searchable by its start). */
 export const MAX_UNIT_CHARS = 20_000;
+function originalParts(text: string) {
+  return text === clip(tidy(text), MAX_UNIT_CHARS) ? {} : { sourceParts: [text] };
+}
 const CONTEXT_CHARS = 300;
 
 const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -231,6 +236,7 @@ function extractDocument(doc: DocumentInput, out: PageExtract): void {
           out.units.push({
             unit: 'heading',
             text: clip(tidy(title), MAX_UNIT_CHARS),
+            ...originalParts(title),
             documentId: doc.id,
             blockId: id,
             field: null,
@@ -259,6 +265,7 @@ function extractDocument(doc: DocumentInput, out: PageExtract): void {
           out.units.push({
             unit: 'text',
             text: clip(tidy(caption), MAX_UNIT_CHARS),
+            ...originalParts(caption),
             documentId: doc.id,
             blockId: id,
             field: 'image',
@@ -269,11 +276,12 @@ function extractDocument(doc: DocumentInput, out: PageExtract): void {
       if (kind === 'tableRow') {
         const cells = (Array.isArray(b.children) ? (b.children as unknown[]) : [])
           .filter(isObj)
-          .map((c) => tidy(deepText(c)));
-        const text = cells.join(' | ');
+          .map((c) => deepText(c));
+        const text = cells.map(tidy).join(' | ');
         if (cells.some((c) => c !== ''))
           out.units.push({
             unit: 'row',
+            sourceParts: cells,
             text: clip(text, MAX_UNIT_CHARS),
             documentId: doc.id,
             blockId: id,
@@ -321,6 +329,7 @@ function extractDocument(doc: DocumentInput, out: PageExtract): void {
           out.units.push({
             unit: 'text',
             text: clip(tidy(text), MAX_UNIT_CHARS),
+            ...originalParts(text),
             documentId: doc.id,
             blockId: id,
             field: null,
@@ -350,10 +359,11 @@ function extractSidebar(sidebar: unknown, propertiesName: string, out: PageExtra
         const key = str(r.key) ?? '';
         const runs = Array.isArray(r.content) ? (r.content as unknown[]) : [];
         const text = runs.length > 0 ? runsText(runs) : (str(r.text) ?? '');
-        if (tidy(text) !== '')
+        if (key.trim() || tidy(text))
           out.units.push({
             unit: 'fact',
             text: clip(tidy(text), MAX_UNIT_CHARS),
+            ...originalParts(text),
             documentId: null,
             blockId: str(r.id),
             field: isFacts ? key : `${title} / ${key}`,

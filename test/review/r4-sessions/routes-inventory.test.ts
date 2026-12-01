@@ -175,6 +175,7 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/chronology/migration-map': { kind: 'no' },
   'POST /api/admin/chronology/migration-map/discard': { kind: 'no' },
   'POST /api/admin/chronology/prose/run': { kind: 'no' },
+  'POST /api/admin/chronology/undated/run': { kind: 'no' },
   'POST /api/admin/chronology/event-row': { kind: 'no' },
   // ---- staging
   'POST /api/admin/staging/upload': { kind: 'no' },

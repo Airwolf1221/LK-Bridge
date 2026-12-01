@@ -684,11 +684,16 @@ export class AppraisalIndex {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const map = db.prepare(
-      'INSERT INTO appraisal_fts_rows (project_id, page_id, fts_rowid) VALUES (?, ?, ?)',
+      'INSERT INTO appraisal_fts_rows (project_id, page_id, fts_rowid, source_parts) VALUES (?, ?, ?, ?)',
     );
     for (const u of x.units) {
       const r = fts.run(u.text, projectId, w.id, u.documentId, u.blockId, u.unit, u.field, u.section);
-      map.run(projectId, w.id, Number(r.lastInsertRowid));
+      map.run(
+        projectId,
+        w.id,
+        Number(r.lastInsertRowid),
+        u.sourceParts ? JSON.stringify(u.sourceParts) : null,
+      );
     }
     const ref = db.prepare(
       `INSERT INTO appraisal_refs (project_id, from_page, from_document, from_block, section, via, property, row_key,
