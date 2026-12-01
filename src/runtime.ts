@@ -539,10 +539,9 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     engine,
     projects,
     clock: o.clock ?? systemClock,
+    narrativeRoots: (projectId, indexes) => narrativeAuthorityRoots(packs, indexes, projectId),
     log: { info: (obj, msg) => log.info(obj, msg), warn: (obj, msg) => log.warn(obj, msg) },
   });
-  tree.attach();
-  tree.start();
   // v2 A3: the type registry and taxonomy. Its drift report follows each completed daily check of the tree.
   const registry = createRegistry({
     db: o.db,
@@ -554,7 +553,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   });
   const detachRegistry = registry.attach();
   // v3 F3a (ADR 0050): the setting packs (rules as data, attachments, governance, approval) and their engine hooks.
-  const packs = createPacks({
+  const packs: Packs = createPacks({
     db: o.db,
     engine,
     projects,
@@ -570,6 +569,9 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   } catch (err) {
     log.warn({ err }, 'the setting packs could not be seeded');
   }
+  tree.attach();
+  tree.start();
+  const detachNarrativeKinds = packs.onChange(() => tree.refreshNarrativeKinds());
   // v3 F4c (ADR 0065, design E1): inside Narratives, the Story Map comes first and acts and chapters follow by number
   // (never alphabetically): every tool that places a page there asks the registry for the parent's order.
   // The 25 November 2026 freeze, step 5 (ADR 0061 amendment 2): the project's narrative scope is worked out once per
@@ -1108,7 +1110,13 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     // v3 F4c (ADR 0065): the narrative audit (the `narrative` category) and the narrative pages' exemptions.
     narrative: (projectId) => {
       const rules = narrativeRulesOf(packs, projectId);
-      return rules ? { rules, ...narrativeCalendar(chronology, projectId) } : null;
+      return rules
+        ? {
+            rules,
+            roots: narrativeAuthorityRoots(packs, tree.queries, projectId),
+            ...narrativeCalendar(chronology, projectId),
+          }
+        : null;
     },
   });
   audits.start();
@@ -2155,6 +2163,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     unregisterPackEngine();
     unregisterRoleRecords();
     detachPackTools();
+    detachNarrativeKinds();
     for (const off of detachToolList) off();
     await run('the repository tree', tree.stop(), w.treesMs);
     detachRegistry();

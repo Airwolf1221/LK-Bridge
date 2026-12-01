@@ -2,11 +2,14 @@
 import type { IndexRole } from './classify.js';
 
 /**
- * `root` is the AI REPOSITORY page itself; every other node is classified by its name's prefix. v2 C2c (ADR 0035): the
+ * `root` is the AI REPOSITORY page itself. An unprefixed page under Narratives is `narrative`; elsewhere it is
+ * `unclassified`. Recognised prefixes take precedence. v2 C2c (ADR 0035): the
  * page lifecycle adds `bwrk` (`[BWRK]`, a Working page) and `barc` (`[BARC]`, an Archived page) beside `bsrc`
  * (`[BSRC]`, an Authoritative page in its normal place).
  */
-export type NodeKind = 'root' | 'index' | 'bsrc' | 'bwrk' | 'barc' | 'unclassified';
+export type NodeKind = 'root' | (typeof CONTENT_KINDS)[number];
+
+export const CONTENT_KINDS = ['index', 'bsrc', 'bwrk', 'barc', 'narrative', 'unclassified'] as const;
 
 /** v2 C2c: the kinds of page (not index, not root, not unclassified): one per lifecycle state. */
 export type PageKind = 'bsrc' | 'bwrk' | 'barc';

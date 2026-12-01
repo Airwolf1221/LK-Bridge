@@ -1177,6 +1177,7 @@ function TryItCard({ types }: { types: TypeView[] }) {
               <option value="bsrc">[BSRC]</option>
               <option value="bwrk">[BWRK]</option>
               <option value="barc">[BARC]</option>
+              <option value="narrative">Narrative</option>
               <option value="unclassified">Unclassified</option>
             </select>
           </div>

@@ -140,20 +140,14 @@ export function narrativeArea(
  */
 export function narrativeAuthorityRoots(
   packs: PacksLike | undefined | null,
-  queries: Pick<TreeQueries, 'node' | 'children' | 'findByName' | 'sidebars'> | undefined | null,
+  queries: Pick<TreeQueries, 'indexIdsNamed'> | undefined | null,
   projectId: string,
 ): readonly string[] | null {
   const rules = narrativeRulesOf(packs, projectId);
   if (!rules) return [];
   if (!queries) return null;
   try {
-    const view = treeView(queries, projectId);
-    const roots = rootsOf(view, rules);
-    if (roots.narratives) return [roots.narratives.id];
-    return view
-      .indexesNamed(rules.indexes.narratives)
-      .filter((n) => n.kind === 'index')
-      .map((n) => n.id);
+    return queries.indexIdsNamed(projectId, rules.indexes.narratives);
   } catch {
     return null;
   }

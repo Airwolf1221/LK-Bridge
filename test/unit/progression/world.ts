@@ -1,6 +1,10 @@
+import { z } from 'zod';
+import { offerAbility } from '../../../src/progression/core/abilities.js';
+import { contribute } from '../../../src/progression/core/mechanics.js';
+import { flat } from '../../../src/progression/core/values.js';
 import { expect } from 'vitest';
-import { classprof, plan, replay } from '../../../src/progression/index.js';
-import type { Ability, Definitions, Json, Option } from '../../../src/progression/index.js';
+import { plan, replay } from '../../../src/progression/index.js';
+import type { Ability, Definitions, Json, AdvancementModel } from '../../../src/progression/index.js';
 export const stats = (STR = 0, AGI = 0, END = 0, INT = 0, MND = 0) => ({
   STR: String(STR),
   AGI: String(AGI),
@@ -10,8 +14,6 @@ export const stats = (STR = 0, AGI = 0, END = 0, INT = 0, MND = 0) => ({
 });
 export const proof = (...requirements: string[]) =>
   requirements.map((requirement) => ({ requirement, decidedBy: 'owner', evidence: ['fixture record'] }));
-export const training = proof('genuine training');
-export const relevant = proof('path relevance');
 export function world<M>(d: Definitions<M>) {
   let snap = replay([], d);
   function attempt(type: string, inputs: Json, attestations = proof(), supersedes?: string) {
@@ -63,77 +65,42 @@ export function ability(
     ...extra,
   };
 }
-export const catalogue: Option[] = [];
-export const abilities: Ability[] = [];
-for (const [index, kind] of (['Class', 'Profession'] as const).entries()) {
-  for (let stage = 0; stage < 3; stage++) {
-    const label = index === 0 ? 'A' : 'B';
-    const id = 'Option ' + label + stage,
-      prefix = 'Ability ' + label + stage + '-';
-    const types = ['PAPA', 'PAPPA', 'APPAAPP'][stage]!.split('');
-    // Across the three fixtures there are nine passive and seven active offers.
-    const ids = types.map((t, n) => {
-      const id = prefix + n;
-      abilities.push(ability(id, t === 'P' ? 'Passive' : 'Active'));
-      return id;
-    });
-    const grants: Record<string, string[]> = { [stage === 0 ? '1' : '0']: ids.slice(0, 2) };
-    ids.slice(2).forEach((v, i) => (grants[String((i + 1) * 10)] = [v]));
-    catalogue.push({
-      id,
-      kind,
-      stage: String(stage),
-      stageLength: String([20, 30, 50][stage]),
-      rarity: index === 1 && stage === 1 ? 'Uncommon' : stage === 2 ? 'Rare' : 'Common',
-      soulRequired: false,
-      requirements: [],
-      growth: index === 0 ? stats(stage === 2 ? 2 : 1, 1, 1) : stats(0, stage === 2 ? 2 : 1, 0, 1, 1),
-      grants,
-      predecessors: stage ? ['Option ' + label + (stage - 1)] : [],
-      successors: stage === 2 ? [] : ['Option ' + label + (stage + 1), ...(stage === 1 ? ['Option B'] : [])],
-    });
-  }
+interface Tree {
+  points: bigint;
+  owned: string[];
+  reset: boolean;
 }
-catalogue.push({
-  ...catalogue[2]!,
-  id: 'Option B',
-  kind: 'Shared',
-  growth: stats(1, 2, 0, 0, 1),
-  predecessors: ['Option A1', 'Option B1'],
-});
-export const defs = { model: classprof(catalogue), abilities };
-export function ordinary() {
-  return world(defs);
-}
-export type World = ReturnType<typeof ordinary>;
-export function resolve(w: World) {
-  while (w.s.pending.length) {
-    const offer = w.s.pending[0]!,
-      ability = abilities.find((b) => b.id === offer.id)!;
-    const old = w.s.holdings.find((h) => h.exempt === offer.exempt && h.type === ability.type)!;
-    w.send('core.replace', { id: offer.id, replace: old.id });
-  }
-}
-export function level(w: World, r: 'primary' | 'secondary', target: number, shared = false) {
-  let p = w.s.model[r]!;
-  while (p.level < BigInt(target)) {
-    const opt = catalogue.find((o) => o.id === p.id)!;
-    if (p.local === BigInt(opt.stageLength)) {
-      const id = shared && opt.stage === '1' ? 'Option B' : opt.successors[0]!;
-      w.send('classprof.offer', { account: r, ids: [id] }, training);
-      w.send('classprof.choose', { account: r, id }, training);
+export const toy: AdvancementModel<Tree> = {
+  id: 'toytree',
+  actions: ['toytree.allocate', 'toytree.respec'],
+  initial: () => ({ points: 2n, owned: [], reset: false }),
+  levelTerm: () => 0n,
+  cap: () => 2n,
+  slots: () => ({ Passive: 2n, Active: 2n, exempt: 0n }),
+  xpCost: () => 1n,
+  gate: () => 'open',
+  collections: (s) => ({ purchased: s.model.owned }),
+  fields: (s) => ({ purchases: s.model.owned }),
+  apply(ctx) {
+    const { state: s, action: a, check } = ctx,
+      t = s.model;
+    if (a.type === 'toytree.respec') {
+      check(!t.reset, 'already reset');
+      s.contributions = s.contributions.filter((c) => c.source !== 'toytree');
+      s.holdings = s.holdings.filter((h) => h.source !== 'toytree');
+      s.model = { points: 2n, owned: [], reset: true };
+      return;
     }
-    resolve(w);
-    const price = defs.model.xpCost(w.s, r);
-    const need = price - w.s.accounts[r]!.balance - w.s.accounts[r]!.bank;
-    if (need > 0n)
-      w.send(
-        'classprof.award',
-        { account: r, amount: { B: String(need), C: '1', S: '1', P: '1' } },
-        relevant,
-      );
-    w.send('classprof.level', { account: r });
-    resolve(w);
-    p = w.s.model[r]!;
-  }
-}
+    check(s.adult, 'fixture allocation requires adulthood');
+    const id = z.object({ id: z.enum(['A', 'B']) }).parse(a.inputs).id;
+    check(t.points >= 1n && !t.owned.includes(id), 'insufficient points or duplicate');
+    check(id === 'A' || t.owned.includes('A'), 'missing prerequisite');
+    t.points--;
+    t.owned.push(id);
+    contribute(ctx, 'toytree', flat(1n));
+    offerAbility(ctx, id, 'toytree', false);
+  },
+};
+
+export const defs = { model: toy, abilities: [ability('A'), ability('B', 'Active')] };
+export const baseWorld = () => world(defs);

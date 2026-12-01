@@ -1,8 +1,8 @@
 import { SCALE, roundRatio } from '../core/fixed.js';
 import type { SkillCharacter } from '../core/skill-character.js';
-import { emptyEffects, fixedInput, maxima, type EffectProvider } from '../core/skill-resources.js';
+import { emptyEffects, fixedInput, type EffectProvider } from '../core/skill-resources.js';
 import type { RuleSet } from '../core/skill-rules.js';
-import { canonicalJson, flat, statKeys } from '../core/values.js';
+import { canonicalJson, flat, requireRule, statKeys } from '../core/values.js';
 import type { Effect, GraphResolver } from './definitions.js';
 import { graphViews } from './state.js';
 
@@ -12,7 +12,7 @@ function decimalString(x: bigint) {
   return (x < 0n ? '-' : '') + (magnitude / SCALE).toString() + (part ? '.' + part : '');
 }
 
-export function skillEffectProvider(s: SkillCharacter, resolve: GraphResolver, r: RuleSet) {
+export function skillEffectProvider(s: SkillCharacter, resolve: GraphResolver, rules: RuleSet) {
   const modifiers: {
     effect: Effect;
     graphId: string;
@@ -71,25 +71,27 @@ export function skillEffectProvider(s: SkillCharacter, resolve: GraphResolver, r
       }
     }
   }
-  function bonus(target: string, base: bigint) {
+  function amountsFor(target: string) {
     let flat = 0n,
       percent = 0n;
     for (const v of groups.get(target)?.values() ?? []) {
       flat += v.flat;
       percent += v.percent;
     }
-    return roundRatio(flat + base * percent, SCALE);
+    return { flat: flat / SCALE, percent };
   }
-  const stats = flat(0n),
-    total = { ...s.stats };
+  requireRule(rules.attributes.percentRounding === 'half-up-once', 'unsupported attribute rounding');
+  const stats = flat(0n);
   for (const k of statKeys) {
-    stats[k] = bonus(k, s.stats[k]);
-    total[k] += stats[k];
+    // The K2 percentage stage uses the underlying attribute. Graph flats
+    // remain independent. Decimal inputs have SCALE as an exact denominator.
+    const { flat: addition, percent } = amountsFor(k);
+    const effective = roundRatio(s.stats[k] * (SCALE + percent), SCALE);
+    stats[k] = effective - s.stats[k] + addition;
   }
-  const base = maxima(total, s.soul, s.effects, r);
   const effects: ReturnType<EffectProvider['effects']> = emptyEffects();
   for (const key of ['hp', 'ap', 'sta'] as const)
-    effects[key] = String(bonus('SKL_' + key.toUpperCase(), base[key]));
+    effects[key] = String(amountsFor('SKL_' + key.toUpperCase()).flat);
   for (const key of ['apRate', 'staRate'] as const) {
     const amounts = [...(groups.get(key)?.values() ?? [])];
     effects[key] = {
