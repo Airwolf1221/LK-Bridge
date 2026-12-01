@@ -77,7 +77,14 @@ import {
 import { buildModel, sourceOf, type AuditModel, type SnapshotSource } from './reader.js';
 import { sidebarPiece } from '../snapshots/canonical.js';
 import { classifyName } from '../tree/classify.js';
-import { AuditStore, evidenceHashOf, fingerprintOf, type FindingFilter, type StoredDraft } from './store.js';
+import {
+  AuditStore,
+  evidenceHashOf,
+  fingerprintOf,
+  type CommitRows,
+  type FindingFilter,
+  type StoredDraft,
+} from './store.js';
 import { consistencyCheck } from './checks/consistency.js';
 import { chronologyProseCheck } from './checks/chronology-prose.js';
 import type { ProseItem } from '../chronology/prose.js';
@@ -210,6 +217,7 @@ export interface AuditDeps {
    * v3 F14 (ADR 0084): the chronology prose check of a project (the prose service's run: its findings and its coverage
    * summary), or null when it does not apply. Free: the full-text index and the stored migration map.
    */
+  readonly commitWithUndated?: (project: string, runId: string, rows: CommitRows) => Promise<RunCounts>;
   readonly chronologyProse?: (
     projectId: string,
   ) => Promise<{ readonly items: readonly ProseItem[]; readonly summary: string } | null>;
@@ -655,7 +663,9 @@ export class Audits {
       // transaction then only writes (a transaction is never split by a turn: it stays all or nothing).
       const rows = await runSliced(this.store.commitRows(projectId, run.id, stored), slicer);
       await slicer.turn();
-      const counts: RunCounts = this.store.commitPrepared(projectId, run.id, rows);
+      const counts = this.d.commitWithUndated
+        ? await this.d.commitWithUndated(projectId, run.id, rows)
+        : this.store.commitPrepared(projectId, run.id, rows);
       await slicer.turn();
       // v3 F6d (ADR 0082): the Templated Names report the run worked out (once, memoised), for the dashboard.
       const names = this.d.templatedNamesSink ? templatedNamesReport(ctx) : null;

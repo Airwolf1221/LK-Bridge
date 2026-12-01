@@ -138,6 +138,9 @@ describe('the MCP surface with the official client', () => {
         'audit_findings',
         // v3 F14 (ADR 0084): a page's fixable chronology prose findings
         'chronology_prose_fix',
+        'undated_events',
+        'undated_event_report',
+        'undated_event_resolve',
       ].sort(),
     );
     const by = Object.fromEntries(tools.map((t) => [t.name, t]));

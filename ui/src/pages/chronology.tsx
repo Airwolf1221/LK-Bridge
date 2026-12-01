@@ -6,6 +6,7 @@ import { useApi, useNow, type Resource } from '../hooks';
 import { useProject, useScopedApi } from '../project';
 import { Link } from '../router';
 import { rowCandidates, tieFromError, TieChoices, type TieCandidate } from './chronology-ties';
+import { UndatedCard } from './undated-events';
 import { EventRowChoice, MigrationMapCard, ProseCard } from './chronology-prose';
 import type {
   ChronologyAutomationResponse,
@@ -74,6 +75,7 @@ export function ChronologyPage() {
       {/* v3 F14 (ADR 0084): the migration map and the chronology prose check. */}
       <MigrationMapCard project={selected} />
       <ProseCard project={selected} />
+      <UndatedCard key={selected} project={selected} />
       <RecordsCard project={selected} r={records} />
     </>
   );

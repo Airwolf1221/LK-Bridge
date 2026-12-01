@@ -149,7 +149,8 @@ import { snapshotPageState } from './snapshots/restore.js';
 import { createLifecycle, type Lifecycle } from './lifecycle/index.js';
 import { createChronology, type Chronology } from './chronology/index.js';
 import { MigrationMaps } from './chronology/migration-map.js';
-import { ChronologyProse, DEFAULT_PROSE_DURATION_MIN_YEARS } from './chronology/prose.js';
+import { UndatedEvents } from './chronology/undated.js';
+import { ChronologyProse, type ProseDeps, DEFAULT_PROSE_DURATION_MIN_YEARS } from './chronology/prose.js';
 import { bridgeProseFixer } from './chronology/prose-bridge.js';
 import { createAfterEdit, pendingChecksIn } from './chronology/after-edit.js';
 import type { ChangeTaken } from './snapshots/service.js';
@@ -236,6 +237,7 @@ export interface Runtime {
   /** v3 F14 (ADR 0084): the chronology's migration maps (built from snapshots) and the prose check over them. */
   readonly migrationMaps: MigrationMaps;
   readonly chronologyProse: ChronologyProse;
+  readonly undatedEvents: UndatedEvents;
   /** v2 E1a: restore proposals (always proposals) and their follow-ups. */
   readonly restores: Restores;
   /** v2 E1a: restore rehearsals into a throwaway root of a sandbox project. */
@@ -1096,6 +1098,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     consistency: async (projectId) =>
       consistencyRef.current ? consistencyRef.current.auditItems(projectId) : null,
     // v3 F14 (ADR 0084): the chronology prose check, where the chronology is confirmed (free: the index and the map).
+    commitWithUndated: async (project, runId, auditRows) =>
+      (await undatedEvents.scan(project, { runId, auditRows })).counts,
     chronologyProse: async (projectId) => {
       if (!proseRef.current || !chronology.config(projectId).confirmed) return null;
       const r = await proseRef.current.run(projectId, 'audit');
@@ -1186,7 +1190,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   consistencyRef.current = consistency;
   // v3 F14 (ADR 0084): the migration maps and the chronology prose check (free: snapshots, the index and the map).
   const migrationMaps = new MigrationMaps(o.db, () => (o.clock ?? systemClock).now());
-  const chronologyProse = new ChronologyProse({
+  const proseDeps = {
     db: o.db,
     maps: migrationMaps,
     // Narratives are scanned (never fixed), so the appraisal's own reader, not the narrative-blind one.
@@ -1204,7 +1208,9 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     durationMinYears: () => toolsSettings.chronologyProseDurationMinYears ?? DEFAULT_PROSE_DURATION_MIN_YEARS,
     piece: (sha) => snapshots.store.getJson(sha),
     now: () => (o.clock ?? systemClock).now(),
-  });
+  } satisfies ProseDeps;
+  const chronologyProse = new ChronologyProse(proseDeps);
+  const undatedEvents = new UndatedEvents(proseDeps, audits.store);
   proseRef.current = chronologyProse;
   // v3 F3.5 (ADR 0056): the block-id sweep, an approved narrow automation. Its candidates come from the appraisal's
   // snapshot overlay (no LegendKeeper read); each document is one P3 job with its own check and verify (two checkers).
@@ -1833,6 +1839,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
       restores,
       // v2 E2: the audits (audit_findings).
       audits,
+      undatedEvents,
       // v2 E4: the undo of a block-by-block write that stopped part-way.
       blockwiseUndo,
       // v3 F3a (ADR 0050): the setting packs.
@@ -1992,6 +1999,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     consistency,
     migrationMaps,
     chronologyProse,
+    undatedEvents,
     restores,
     rehearsals,
     offsite,

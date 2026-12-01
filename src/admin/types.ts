@@ -84,6 +84,7 @@ export interface AdminRuntime {
   readonly rehearsals?: Rehearsals;
   /** v2 E2: the audits (the Audits page); optional for tests' runtimes. */
   readonly audits?: Audits;
+  readonly undatedEvents?: import('../chronology/undated.js').UndatedEvents;
   /** v2 E3: the tool-call log (the Tool calls page); optional for tests' runtimes. */
   readonly toolCalls?: ToolCallLog;
   /** v2 E3: the Evaluation helper (the Tool calls page's Evaluation panel); optional for tests' runtimes. */

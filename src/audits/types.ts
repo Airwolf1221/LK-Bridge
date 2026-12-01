@@ -28,6 +28,7 @@ export type Category =
   | 'consistency' // v3 F4b: dates and identity facts restated differently on Authoritative pages (Contradictory only)
   | 'narrative' // v3 F4c: Narratives' layout, numbering, plans and chapters, datelines (the Narrative Integrity audit)
   | 'writes' // v3 F5a (H10): the bridge's own writes whose outcome could not be settled (the reconciler's)
+  | 'undated_events'
   | 'chronology_prose' // v3 F14: dates and KCYs in Main CANON prose against the calendar and the migration map
   | 'audit'; // about the run itself (a stale snapshot, a missing template read)
 
@@ -49,6 +50,7 @@ export const CATEGORIES: readonly Category[] = [
   'narrative',
   'writes',
   'chronology_prose',
+  'undated_events',
   'audit',
 ];
 
@@ -648,6 +650,21 @@ export const CODES = {
     title: 'A chronology document was not found',
   },
   // ---- chronology prose (v3 F14, ADR 0084): Main CANON prose against the calendar engine and the migration map
+  undated_explicit: {
+    category: 'undated_events',
+    severity: 'info',
+    title: 'An event has an explicitly unknown date',
+  },
+  undated_relative: {
+    category: 'undated_events',
+    severity: 'info',
+    title: 'An event has only a relative time anchor',
+  },
+  undated_agent: {
+    category: 'undated_events',
+    severity: 'info',
+    title: 'An agent reported an undated event',
+  },
   chronology_prose_kcy: {
     category: 'chronology_prose',
     severity: 'warning',
