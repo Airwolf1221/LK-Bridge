@@ -217,6 +217,7 @@ export function classprof(options: readonly Option[]): AdvancementModel<Build> {
     };
     s.accounts = {};
     s.holdings = [];
+    s.sustained = [];
     s.pending = [];
 
     s.raceChange = null;
@@ -269,6 +270,10 @@ export function classprof(options: readonly Option[]): AdvancementModel<Build> {
     slots: () => ({ Passive: 8n, Active: 4n, exempt: 4n }),
     xpCost: cost,
     gate,
+    collections: ({ model: b }) => ({
+      selectedPrimary: b.primary ? [b.primary.id] : [],
+      selectedSecondary: b.secondary ? [b.secondary.id] : [],
+    }),
     fields: (s) => {
       const b = s.model;
       return {
@@ -297,8 +302,6 @@ export function classprof(options: readonly Option[]): AdvancementModel<Build> {
             ];
           }),
         ),
-        selectedPrimary: b.primary ? [b.primary.id] : [],
-        selectedSecondary: b.secondary ? [b.secondary.id] : [],
         primary: String(b.primary?.level ?? 0n),
         secondary: String(b.secondary?.level ?? 0n),
         accounts: Object.fromEntries(

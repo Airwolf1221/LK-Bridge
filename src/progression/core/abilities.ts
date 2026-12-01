@@ -6,6 +6,7 @@ const abilityInput = z.strictObject({
   type: z.enum(['Passive', 'Active']),
   costs: z.strictObject({ ap: nat, stamina: nat }),
   hidden: z.boolean(),
+  sustained: z.boolean().optional(),
   from: z.array(name),
   exclusiveWith: z.array(name),
   requirements: z.array(name),
@@ -41,7 +42,9 @@ export function resolveAbility<M>(
   const b = findAbility(ctx, id);
   const hidden = kind === 'core.accept' || kind === 'core.decline';
   const offer = s.pending.find((o) => o.id === id);
-  const parent = s.holdings.find((h) => b.from.includes(h.id));
+  const parents = s.holdings.filter((h) => b.from.includes(h.id));
+  if (hidden) check(parents.length === 1, 'one held origin required');
+  const parent = parents[0];
   if (hidden) {
     check(b.hidden && parent && !s.closed.includes(id), 'hidden offer requires eligible held parent');
     attest('hidden mastery feat');

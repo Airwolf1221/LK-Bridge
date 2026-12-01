@@ -25,6 +25,7 @@ it('detects stale writes, conflicting ids, bad digests and duplicate delivery', 
   expect(appendCheck(a, a)).toBe('duplicate');
   const before = w.snap.events;
   const stream = [...before, a];
+  expect(appendCheck({ events: stream }, before[0]!)).toBe('duplicate');
   expect(replay([...stream, before[0]!, a], defs)).toEqual(replay(stream, defs));
   expect(() => replay([...stream, { ...a, inputs: {} }], defs)).toThrow('collision');
   expect(() => replay([...before, { ...a, stateDigest: 'wrong' }], defs)).toThrow('digest');
@@ -105,6 +106,7 @@ const toy: AdvancementModel<Tree> = {
   slots: () => ({ Passive: 2n, Active: 2n, exempt: 0n }),
   xpCost: () => 1n,
   gate: () => 'open',
+  collections: (s) => ({ purchased: s.model.owned }),
   fields: (s) => ({ purchases: s.model.owned }),
   apply(ctx) {
     const { state: s, action: a, check } = ctx,

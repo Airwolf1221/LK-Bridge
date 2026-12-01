@@ -141,6 +141,8 @@ it('refuses incomplete definitions and broken projection stamps', () => {
   expect(w.attempt('classprof.entry', { id: 'Option A0' }, training).event).toBeNull();
   const a = project(w.snap, defs);
   expect(diff({ ...a, seq: 'unknown' }, a)).toBe('drift');
+  expect(diff(null, a)).toBe('drift');
+  expect(diff({ seq: '1', hash: 'x' }, a)).toBe('drift');
 });
 
 it('defers E20 on a P90/S0 rebuild, archives XP, and spends deferred credit only on a qualified secondary', () => {
@@ -247,4 +249,108 @@ it('refuses partial simultaneous evidence without crediting either account', () 
       w.attempt('classprof.awardBoth', { primary: amount, secondary: amount }, proof(r + ' relevance')).event,
     ).toBeNull();
   expect(w.s.accounts.primary!.balance).toBe(0n);
+});
+it('opens the next qualified stage at 100 only after the counted cap increases', () => {
+  const id = 'Option C',
+    old = 'Option A2';
+  const chain = catalogue.map((o) => (o.id === old ? { ...o, successors: [id] } : o));
+  const next = {
+    ...catalogue[2]!,
+    id,
+    stage: '3',
+    growth: stats(2, 2, 2),
+    predecessors: [old],
+    successors: [],
+    grants: Object.fromEntries(
+      Object.entries(catalogue[2]!.grants).map(([k, ids]) => [k, ids.map((v) => 'extra ' + v)]),
+    ),
+  };
+  const extra = Object.values(next.grants)
+    .flat()
+    .map((id) => ability(id));
+  const d = { model: classprof([...chain, next]), abilities: [...abilities, ...extra] };
+  const w = world(d);
+  w.send('classprof.entry', { id: 'Option A0' }, training);
+  level(w, 'primary', 100);
+  expect(w.attempt('classprof.offer', { account: 'primary', ids: [id] }, training).event).toBeNull();
+  w.send('classprof.award', { account: 'primary', amount: { B: '2000', C: '1', S: '1', P: '1' } }, relevant);
+  expect(w.s.accounts.primary!.bank).toBe(0n);
+  expect(w.s.accounts.primary!.discarded).toBe(2000n);
+  w.send('core.awaken', {}, proof('Soul awakening'));
+  w.send('classprof.offer', { account: 'primary', ids: [id] }, training);
+  w.send('classprof.choose', { account: 'primary', id }, training);
+  expect(w.s.model.primary?.local).toBe(0n);
+  expect(w.s.hp.max).toBe(7115n);
+});
+it('accumulates earned ordinary growth through all eight comparison milestones', () => {
+  const splits = [
+    [1, 1, 1],
+    [1, 1, 1],
+    [2, 1, 1],
+    [2, 2, 2],
+    [3, 3, 2],
+    [4, 3, 3],
+    [4, 4, 4],
+    [5, 5, 4],
+    [6, 5, 5],
+  ] as const;
+  const totals = [150n, 350n, 650n, 1050n, 1550n, 2150n, 2850n, 3650n];
+  const options = splits.map(([a, b, c], i) => {
+    const template = catalogue[Math.min(i, 2)]!;
+    return {
+      ...template,
+      id: 'Option ' + i,
+      stage: String(i),
+      rarity: 'Common' as const,
+      growth: stats(a, b, c),
+      predecessors: i ? ['Option ' + (i - 1)] : [],
+      successors: ['Option ' + (i + 1)],
+      grants: Object.fromEntries(
+        Object.entries(template.grants).map(([k, ids]) => [
+          k,
+          ids.map((_, j) => ['Ability', i, k, j].join(' ')),
+        ]),
+      ),
+    };
+  });
+  const d = {
+    model: classprof(options),
+    abilities: options.flatMap((o) =>
+      Object.values(o.grants)
+        .flat()
+        .map((id) => ability(id)),
+    ),
+  };
+  const w = world(d);
+  w.send(
+    'core.observe',
+    { key: 'divine completion', value: true, scope: 'person' },
+    proof('observed divine completion'),
+  );
+  w.send('classprof.entry', { id: 'Option 0' }, training);
+  const settle = () => {
+    while (w.s.pending.length) w.send('core.forfeit', { id: w.s.pending[0]!.id });
+  };
+  for (const [i, o] of options.entries()) {
+    if (i) {
+      w.send('classprof.offer', { account: 'primary', ids: [o.id] }, training);
+      w.send('classprof.choose', { account: 'primary', id: o.id }, training);
+      settle();
+    }
+    const start = w.s.model.primary!.level;
+    const end = start + BigInt(o.stageLength) - w.s.model.primary!.local;
+    let budget = 0n;
+    for (let n = start + 1n; n <= end; n++) budget += 10n * n * n;
+    w.send(
+      'classprof.award',
+      { account: 'primary', amount: { B: String(budget), C: '1', S: '1', P: '1' } },
+      relevant,
+    );
+    while (w.s.model.primary!.level < end) {
+      w.send('classprof.level', { account: 'primary' });
+      settle();
+    }
+    if (i) expect(Object.values(w.s.stats).reduce((a, b) => a + b) - 32n).toBe(totals[i - 1]);
+  }
+  expect(w.s.summary.C).toBe('400');
 });

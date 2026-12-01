@@ -8,8 +8,10 @@ export function empty<M>(d: Definitions<M>): Character<M> {
     cap: 0n,
     summary: {},
     staminaAsOf: null,
+    sustained: [],
     race: '',
     facts: {},
+    personalFacts: [],
     adult: false,
     soul: false,
     stats: flat(0n),
@@ -56,7 +58,7 @@ export function mechanics<M>(ctx: Context<M>) {
         check(s.race && s.race !== race, 'race must change');
         attest('genuine race change');
         s.raceChange = a.eventId;
-        s.facts = {};
+        s.facts = Object.fromEntries(s.personalFacts.map((k) => [k, s.facts[k]!]));
       }
       const known = race === 'human' ? flat(5n) : race === 'elven' ? flat(6n) : undefined;
       const values = known ?? spread;
@@ -78,11 +80,17 @@ export function mechanics<M>(ctx: Context<M>) {
       break;
     }
     case 'core.observe': {
-      const { key, value } = z
-        .strictObject({ key: name, value: z.union([z.string(), z.boolean()]) })
+      const { key, value, scope } = z
+        .strictObject({
+          key: name,
+          value: z.union([z.string(), z.boolean()]),
+          scope: z.enum(['person', 'current race']).optional(),
+        })
         .parse(a.inputs);
       attest('observed ' + key);
       s.facts = { ...s.facts, [key]: value };
+      s.personalFacts = s.personalFacts.filter((k) => k !== key);
+      if (scope === 'person') s.personalFacts.push(key);
       break;
     }
     case 'core.adulthood': {
@@ -114,6 +122,15 @@ export function mechanics<M>(ctx: Context<M>) {
       if (circumstances !== 'strenuous') s.stamina.current = min(100n, s.stamina.current + seconds);
       break;
     }
+    case 'core.interrupt': {
+      const { activation } = z.strictObject({ activation: name }).parse(a.inputs);
+      check(
+        s.sustained.some((entry) => entry.eventId === activation),
+        'activation must be ongoing',
+      );
+      s.sustained = s.sustained.filter((entry) => entry.eventId !== activation);
+      break;
+    }
     case 'core.spend': {
       const { id } = z.strictObject({ id: name }).parse(a.inputs);
       const b = findAbility(ctx, id);
@@ -124,6 +141,7 @@ export function mechanics<M>(ctx: Context<M>) {
       check(stamina <= s.stamina.current && ap <= (s.ap?.current ?? 0n), 'insufficient resources');
       if (stamina > 0n) s.staminaAsOf = a.eventId;
       s.stamina.current -= stamina;
+      if (b.sustained) s.sustained.push({ ability: id, eventId: a.eventId });
       if (s.ap) s.ap.current -= ap;
       break;
     }

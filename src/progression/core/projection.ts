@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type { Snapshot, Definitions, Json } from './types.js';
 import { digest, statKeys } from './values.js';
 export function project<M>({ state: s, events }: Snapshot<M>, d: Definitions<M>) {
@@ -27,8 +28,7 @@ export function project<M>({ state: s, events }: Snapshot<M>, d: Definitions<M>)
       meter(k, BigInt(s.holdings.filter((h) => !h.exempt && h.type === k).length), slots[k]),
     ),
     collections: {
-      selectedPrimary: fields.selectedPrimary ?? [],
-      selectedSecondary: fields.selectedSecondary ?? [],
+      ...d.model.collections(s),
       knownAbilities: s.holdings.map((h) => h.id),
     },
     infobox,
@@ -42,8 +42,14 @@ export function project<M>({ state: s, events }: Snapshot<M>, d: Definitions<M>)
     values,
   };
 }
+const readStamp = z.object({
+  seq: z.string().regex(/^(0|[1-9]\d*)$/),
+  eventHash: z.string().nullable(),
+  hash: z.string(),
+  values: z.json(),
+});
 export function diff(
-  read: { seq: string; eventHash: string | null; hash: string; values: unknown },
+  observed: unknown,
   expected: {
     seq: string;
     eventHash: string | null;
@@ -52,7 +58,10 @@ export function diff(
     values: unknown;
   },
 ): 'inSync' | 'behind' | 'drift' {
-  if (!/^(0|[1-9]\d*)$/.test(read.seq) || digest(read.values) !== read.hash) return 'drift';
+  const stamp = readStamp.safeParse(observed);
+  if (!stamp.success) return 'drift';
+  const read = stamp.data;
+  if (digest(read.values) !== read.hash) return 'drift';
   if (BigInt(read.seq) < BigInt(expected.seq)) {
     const ancestor = expected.ancestry[read.seq];
     return (read.seq === '0' ? read.eventHash === null : read.eventHash === ancestor) ? 'behind' : 'drift';

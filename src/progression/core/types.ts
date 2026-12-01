@@ -22,6 +22,7 @@ export interface Ability {
   id: string;
   type: 'Passive' | 'Active';
   costs: { stamina: string; ap: string };
+  sustained?: boolean;
   hidden: boolean;
   from: string[];
   exclusiveWith: string[];
@@ -48,8 +49,10 @@ export interface Character<M> {
   cap: bigint;
   summary: Record<string, Json>;
   staminaAsOf: string | null;
+  sustained: { eventId: string; ability: string }[];
   race: string;
   facts: Record<string, Json>;
+  personalFacts: string[];
   adult: boolean;
   soul: boolean;
   stats: Stats;
@@ -87,6 +90,7 @@ export interface AdvancementModel<M> {
   slots: (state: Character<M>) => { Passive: bigint; Active: bigint; exempt: bigint };
   xpCost: (state: Character<M>, account: string) => bigint;
   gate: (state: Character<M>, account: string) => 'open' | 'temporary' | 'closed';
+  collections: (state: Character<M>) => Record<string, string[]>;
   fields: (state: Character<M>) => Record<string, Json>;
 }
 export interface Definitions<M> {

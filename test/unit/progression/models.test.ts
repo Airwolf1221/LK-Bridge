@@ -83,6 +83,9 @@ describe('ordinary advancement', () => {
     expect(w.s.model.primary?.level).toBe(85n);
     expect(w.s.hp).toEqual({ max: 6040n, current: 4675n });
     expect(w.s.accounts.primary!.balance).toBe(0n);
+    expect(w.s.ap?.max).toBe(300n);
+    expect(w.s.holdings).toHaveLength(16);
+    expect(w.s.holdings.filter((h) => h.exempt)).toHaveLength(4);
     expect(w.attempt('classprof.reconstitute', inputs, training).event).toBeNull();
   });
   it.each([
@@ -121,11 +124,14 @@ describe('cultivation', () => {
     const att = proof('genuine training', 'pillar outcome');
     w.send('xiulian.attempt', { id: opt.id, success: false }, att);
     expect(w.s.model.pillars).toBe(0n);
+    const hp = [4490n, 11090n, 20990n, 35840n, 56465n, 84515n, 122465n, 171965n, 171965n];
     let sum = 0n;
     for (let i = 1; i <= 9; i++) {
       w.send('xiulian.attempt', { id: opt.id, success: true }, att);
       sum += strong[i - 1] ?? 0n;
       expect(w.s.hp.max).toBe(5n * (7n * (7n + (sum * 3n) / 10n) + 3n * (8n + (sum * 4n) / 10n)));
+      expect(w.s.hp.max).toBe(hp[i - 1]);
+      expect(w.s.summary.counted).toBe(String(i < 9 ? 50 * i : 400));
       expect(w.s.ap?.max ?? 0n).toBe(i >= 3 ? 50n : 0n);
       expect(w.s.model.jinDan).toBe(i >= 5);
     }

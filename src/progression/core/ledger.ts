@@ -1,8 +1,13 @@
 import { empty, mechanics, refresh } from './mechanics.js';
 import { digest, name, nat, requireRule } from './values.js';
 import type { Action, Attestation, Character, Check, Definitions, LedgerEvent, Snapshot } from './types.js';
-export function appendCheck(tail: LedgerEvent | null, event: LedgerEvent, seen: readonly LedgerEvent[] = []) {
-  const prior = tail?.eventId === event.eventId ? tail : seen.find((e) => e.eventId === event.eventId);
+export function appendCheck(
+  ledgerTail: LedgerEvent | { events: readonly LedgerEvent[] } | null,
+  event: LedgerEvent,
+) {
+  const history = ledgerTail && 'events' in ledgerTail ? ledgerTail.events : [];
+  const tail = ledgerTail && 'eventId' in ledgerTail ? ledgerTail : (history.at(-1) ?? null);
+  const prior = tail?.eventId === event.eventId ? tail : history.find((e) => e.eventId === event.eventId);
   if (prior) {
     requireRule(digest(prior) === digest(event), 'event id collision');
     return 'duplicate';
@@ -99,7 +104,7 @@ export function plan<M>(snap: Snapshot<M>, action: Action, attestations: Attesta
 export function replay<M>(events: readonly LedgerEvent[], d: Definitions<M>): Snapshot<M> {
   let snap: Snapshot<M> = { state: empty(d), events: [] };
   for (const e of events) {
-    if (appendCheck(snap.events.at(-1) ?? null, e, snap.events) === 'duplicate') continue;
+    if (appendCheck(snap, e) === 'duplicate') continue;
     const result = plan(snap, e, e.attestations, d);
     requireRule(result.event, result.refusals.join(', '));
     requireRule(result.event.stateDigest === e.stateDigest, 'state digest mismatch');

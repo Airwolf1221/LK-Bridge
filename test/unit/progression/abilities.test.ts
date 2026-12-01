@@ -52,7 +52,7 @@ it('charges at initiation and recovers only under the stated circumstances', () 
   const defs = abilities.map((b) => ({
     ...b,
     costs: { stamina: b.id === parent ? '26' : '16', ap: '0' },
-    ...(b.id === parent ? { useRequirements: ['physical initiation'] } : {}),
+    ...(b.id === parent ? { sustained: true, useRequirements: ['physical initiation'] } : {}),
   }));
   const w = world({ model: classprof(catalogue), abilities: defs });
   w.send('classprof.entry', { id: 'Option A0' }, training);
@@ -71,6 +71,11 @@ it('charges at initiation and recovers only under the stated circumstances', () 
   w.send('core.spend', { id: 'Ability A0-3' });
   expect(w.s.stamina.current).toBe(0n);
   expect(w.attempt('core.spend', { id: 'Ability A0-3' }).event).toBeNull();
+  expect(w.s.sustained).toHaveLength(4);
+  const activation = w.s.sustained.at(-1)!.eventId;
+  w.send('core.interrupt', { activation });
+  expect(w.s.sustained.some((x) => x.eventId === activation)).toBe(false);
+  expect(w.s.stamina.current).toBe(0n);
   expect(w.s.holdings).toHaveLength(4);
 });
 it('preserves secondary exemptions at the counted cap', () => {

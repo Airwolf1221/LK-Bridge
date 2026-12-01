@@ -6,3 +6,6 @@ export * from './models/xiulian.js';
 export * from './faculties.js';
 export type { RaceInput } from './core/mechanics.js';
 export type { Stats } from './core/values.js';
+export { contribute } from './core/mechanics.js';
+export { offerAbility, resolveAbility } from './core/abilities.js';
+export { award, awardInput } from './core/values.js';

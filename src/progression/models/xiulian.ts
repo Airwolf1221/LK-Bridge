@@ -26,11 +26,15 @@ export function xiulian(options: readonly Xiaolou[]): AdvancementModel<Cultivati
       throw new Error('no XP levels');
     },
     gate: () => 'closed',
+    collections: (s) => ({
+      selectedPrimary: s.model.xiaolou ? [s.model.xiaolou] : [],
+      selectedSecondary: [],
+    }),
     fields: (s) => ({
       pillars: String(s.model.pillars),
       counted: String((s.model.pillars > 8n ? 8n : s.model.pillars) * 50n),
       jinDan: s.model.jinDan,
-      selectedPrimary: s.model.xiaolou ? [s.model.xiaolou] : [],
+      xiaolou: s.model.xiaolou,
     }),
     apply(ctx) {
       const { state: s, action: a, check, attest } = ctx;
@@ -48,6 +52,8 @@ export function xiulian(options: readonly Xiaolou[]): AdvancementModel<Cultivati
         check(total(split) === packages.get(n), 'incorrect pillar split');
         if (success) contribute(ctx, 'xiulian.' + id, split);
       }
+      if (n === 9n && opt.splits['9'] !== undefined)
+        check(total(statInput.parse(opt.splits['9'])) === 0n, 'ninth package must be zero');
       if (success) {
         s.model.xiaolou = id;
         s.model.pillars = n;
