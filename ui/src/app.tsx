@@ -123,6 +123,7 @@ export const SUB_PAGES: { module: string; parent: string }[] = [
   { module: 'chronology-ties', parent: '/chronology' },
   // v3 F14 (ADR 0084): the Chronology page's migration map and prose cards.
   { module: 'chronology-prose', parent: '/chronology' },
+  { module: 'undated-events', parent: '/chronology' },
   // v3 F4b (ADR 0064): "Pick the right value" on a consistency finding of the Audits page.
   { module: 'consistency-pick', parent: '/audits' },
   { module: 'registry', parent: '/mappings' },
