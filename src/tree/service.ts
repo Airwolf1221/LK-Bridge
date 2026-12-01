@@ -119,6 +119,14 @@ interface RereadFlags {
 /** A pass that cannot go on (the root vanished, the project is gone): ends the pass as failed. */
 class PassError extends Error {}
 
+class MissingResourceRankError extends Error {
+  constructor() {
+    super(
+      "LegendKeeper can't return this page (its rank is missing); move or delete it in the LegendKeeper app",
+    );
+  }
+}
+
 const RETRY_FIRST_MS = 60_000;
 const RETRY_MAX_MS = 3_600_000;
 const READ_BATCH = 25;
@@ -774,6 +782,7 @@ export class TreeService {
     let ancestors: { obs: Observation; t: number }[] = [];
     let placeUnknown = false;
     try {
+      const parentId = id === pass.rootId ? null : this.store.node(projectId, id)?.parent_id;
       const ro: ReadOptions = {
         priority: passPriority(pass.kind, 'read'),
         jobId: pass.id,
@@ -782,7 +791,7 @@ export class TreeService {
         waitForBudget: true,
         waitForProject: pass.kind === 'build',
       };
-      r = await this.read(projectId, 'getResource', { path: { resourceId: id } }, ro);
+      r = await this.read(projectId, 'getResource', { path: { resourceId: id } }, ro, parentId ?? undefined);
       const seen = r.gone ? null : observationFromResource(r.value);
       if (seen && this.parentUnknown(projectId, pass.rootId, seen)) {
         // Moved under a parent the tree does not hold: find out where that is before deciding.
@@ -794,7 +803,11 @@ export class TreeService {
       if (signal.aborted || e instanceof CancelledError) throw e;
       const message = errorText(e);
       await this.serial(projectId, () => {
-        this.store.markStale(projectId, [id], `the ${pass.kind} could not read it: ${message}`);
+        this.store.markStale(
+          projectId,
+          [id],
+          e instanceof MissingResourceRankError ? message : `the ${pass.kind} could not read it: ${message}`,
+        );
         this.store.markPassed(projectId, id, pass.id);
         this.store.insertLog({
           projectId,
@@ -821,7 +834,7 @@ export class TreeService {
         );
       }
       if (r.gone) {
-        const removed = this.store.applyGone(ctx, id, r.t, 'deleted');
+        const removed = this.store.applyGone(ctx, id, r.t, 'deleted', r.goneDetail);
         if (removed > 0) this.store.bumpPass(pass.id, { removed });
         structural = removed > 0;
       } else if (placeUnknown) {
@@ -1267,7 +1280,7 @@ export class TreeService {
         for (const parent of discover) {
           let children: Observation[];
           try {
-            children = await this.listChildren(projectId, parent, ro);
+            ({ children } = await this.listChildren(projectId, parent, ro));
           } catch (e) {
             fail(parent, e, 'its children could not be listed: ');
             break;
@@ -1358,25 +1371,39 @@ export class TreeService {
     );
   }
 
-  private async listChildren(projectId: string, parentId: string, o: ReadOptions): Promise<Observation[]> {
-    const out: Observation[] = [];
+  private async listChildren(
+    projectId: string,
+    parentId: string,
+    o: ReadOptions,
+  ): Promise<{ children: Observation[]; complete: boolean }> {
+    const children: Observation[] = [];
+    const cursors = new Set<string>();
     let cursor: string | null = null;
+    let complete = true;
     for (;;) {
-      const page = (
-        await this.read(
-          projectId,
-          'listResources',
-          { query: { parentId, limit: this.pageSize, ...(cursor ? { cursor } : {}) } },
-          o,
-        )
-      ).value as { data?: unknown; hasMore?: unknown; nextCursor?: unknown } | undefined;
-      for (const item of Array.isArray(page?.data) ? page.data : []) {
+      const r = await this.read(
+        projectId,
+        'listResources',
+        { query: { parentId, limit: this.pageSize, ...(cursor ? { cursor } : {}) } },
+        o,
+      );
+      const page = r.value as { data?: unknown; hasMore?: unknown; nextCursor?: unknown } | undefined;
+      if (r.gone || !Array.isArray(page?.data)) return { children, complete: false };
+      for (const item of page.data) {
         const obs = observationFromListItem(item);
-        if (obs && obs.parentId === parentId) out.push(obs);
+        if (obs && obs.parentId === parentId) children.push(obs);
+        else complete = false;
       }
-      if (page?.hasMore === true && typeof page.nextCursor === 'string' && page.nextCursor !== '') {
-        cursor = page.nextCursor;
-      } else return out;
+      if (page.hasMore === false) return { children, complete };
+      if (
+        page.hasMore !== true ||
+        typeof page.nextCursor !== 'string' ||
+        !page.nextCursor ||
+        cursors.has(page.nextCursor)
+      )
+        return { children, complete: false };
+      cursor = page.nextCursor;
+      cursors.add(cursor);
     }
   }
 
@@ -1542,7 +1569,13 @@ export class TreeService {
    * One governed read (the engine's `internalRead`, the project's governor). A 404 is an answer (`gone`). With
    * `waitForBudget`, an exhausted budget is waited out on the clock instead of failing.
    */
-  private async read(projectId: string, op: string, params: OpParams, o: ReadOptions): Promise<ReadResult> {
+  private async read(
+    projectId: string,
+    op: string,
+    params: OpParams,
+    o: ReadOptions,
+    resourceParentId?: string,
+  ): Promise<ReadResult> {
     for (;;) {
       if (o.signal?.aborted) throw new CancelledError();
       const t = this.stamp(); // the observation time: unique and increasing
@@ -1559,6 +1592,23 @@ export class TreeService {
         if (e instanceof LkOperationError) {
           if (o.passId) this.store.bumpPass(o.passId, { requests: 1 });
           if (e.status === 404 || e.lkCode === 'NOT_FOUND') return { gone: true, value: undefined, t };
+          if (e.lkCode === 'VALIDATION_ERROR' && resourceParentId !== undefined) {
+            // A purged page can still return a resource validation error. Only a complete live listing can confirm it.
+            const listing = await this.listChildren(projectId, resourceParentId, o).catch((err: unknown) => {
+              if (o.signal?.aborted || err instanceof CancelledError) throw err;
+              return null;
+            });
+            if (listing?.children.some((child) => child.id === params.path?.resourceId))
+              throw new MissingResourceRankError();
+            if (listing?.complete) {
+              return {
+                gone: true,
+                value: undefined,
+                t,
+                goneDetail: 'LegendKeeper returned a validation error for a purged page',
+              };
+            }
+          }
         }
         if (e instanceof BudgetExhaustedError && o.waitForBudget) {
           await sleep(this.o.clock, Math.max(1000, e.retryAtMs - this.o.clock.now()), o.signal);
@@ -1595,6 +1645,7 @@ interface ReadOptions {
 
 interface ReadResult {
   readonly gone: boolean;
+  readonly goneDetail?: string;
   readonly value: unknown;
   /** When the request was sent: the observation time. */
   readonly t: number;

@@ -563,7 +563,7 @@ export class TreeStore {
    * A resource observed gone at `t` (404, or deleted): removes it and its stored subtree, unless the node was
    * observed after `t`. Returns how many nodes were removed.
    */
-  applyGone(ctx: ApplyContext, id: string, t: number, reason: string): number {
+  applyGone(ctx: ApplyContext, id: string, t: number, reason: string, detail?: string): number {
     return this.db.transaction(() => {
       if (this.rootChanged(ctx)) return 0;
       const existing = this.node(ctx.projectId, id);
@@ -572,7 +572,7 @@ export class TreeStore {
         return 0;
       }
       if (existing.struct_observed_at > t) return 0;
-      return this.removeSubtree(ctx, id, t, reason);
+      return this.removeSubtree(ctx, id, t, reason, detail);
     })();
   }
 
@@ -587,7 +587,7 @@ export class TreeStore {
   }
 
   /** Removes a node and every stored descendant, each with a tombstone at `t`. */
-  private removeSubtree(ctx: ApplyContext, id: string, t: number, reason: string): number {
+  private removeSubtree(ctx: ApplyContext, id: string, t: number, reason: string, detail?: string): number {
     const ids = this.subtreeIds(ctx.projectId, id);
     const del = this.db.prepare('DELETE FROM tree_nodes WHERE project_id = ? AND id = ?');
     for (const x of ids) {
@@ -603,7 +603,7 @@ export class TreeStore {
           null,
           null,
           null,
-          x === id ? reason : `its ancestor was ${reason}`,
+          x === id ? (detail ? `${reason}: ${detail}` : reason) : `its ancestor was ${reason}`,
         );
       }
     }

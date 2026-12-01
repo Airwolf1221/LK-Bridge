@@ -252,6 +252,7 @@ export interface StepPatch {
   attempts?: number;
   attempt0?: number;
   idempotencyKey?: string | null;
+  options?: StepOptions;
   ifMatch?: string | null;
   maybeSent?: boolean;
   requestIds?: readonly string[];
@@ -685,6 +686,7 @@ export class JobsRepo {
     if (p.attempts !== undefined) add('attempts', p.attempts);
     if (p.attempt0 !== undefined) add('attempt0', p.attempt0);
     if (p.idempotencyKey !== undefined) add('idempotency_key', p.idempotencyKey);
+    if (p.options !== undefined) add('options', json(p.options));
     if (p.ifMatch !== undefined) add('if_match', p.ifMatch);
     if (p.maybeSent !== undefined) add('maybe_sent', p.maybeSent ? 1 : 0);
     if (p.requestIds !== undefined) add('request_ids', JSON.stringify(p.requestIds));
@@ -722,7 +724,12 @@ export class JobsRepo {
   }
 
   /** Replaces a step's stored params (upload_image binds the upload key; the PUT step drops its bytes). */
-  setStepParams(jobId: string, stepNo: number, params: OpParams): void {
+  setStepParams(
+    jobId: string,
+    stepNo: number,
+    params: OpParams,
+    patch?: Pick<StepPatch, 'idempotencyKey' | 'options'>,
+  ): void {
     const paramsJson = JSON.stringify(params);
     const row = this.db
       .prepare('SELECT params_artifact_id FROM steps WHERE job_id = ? AND step_no = ?')
@@ -741,6 +748,7 @@ export class JobsRepo {
           .prepare('UPDATE steps SET params = ?, params_hash = ? WHERE job_id = ? AND step_no = ?')
           .run(paramsJson, sha256(paramsJson), jobId, stepNo);
       }
+      if (patch) this.updateStep(jobId, stepNo, patch);
     })();
   }
 

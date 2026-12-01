@@ -157,6 +157,10 @@ export interface StepOptions {
    * instead of after the step (a multi-write job on one page costs one re-read, not one per write).
    */
   readonly deferTreeReread?: boolean;
+  /** The bridge chose this create's placement and can choose again if LegendKeeper rejects an anchor. */
+  readonly retryPlacement?: boolean;
+  /** Persisted with the revised request, so a parked or restarted write resumes with that request. */
+  readonly replannedParentId?: string;
   /**
    * v2 C2a, set by bridge code only: kept as the journal entry's pre-image when the operation keeps none of its own
    * (row writes): the property as the plan saw it, which the job's `bridge.expect` step confirmed inside the lock.

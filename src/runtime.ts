@@ -598,6 +598,12 @@ export function createRuntime(o: RuntimeOptions): Runtime {
       ? narrativeCompare(scope.rules, base ?? compareSiblings)
       : base;
   });
+  engine.setCreatePlacement({
+    markStale: (projectId, id) =>
+      tree.store.markStale(projectId, [id], 'LegendKeeper could not find it when placing a new page'),
+    isStale: (projectId, id) => tree.store.node(projectId, id)?.stale === 1,
+    orderFor: (projectId, parentId) => registry.forProject(projectId).orderFor(parentId),
+  });
   // v3 F7 (ADR 0070, G3): each character's outfits (the art jobs' record, the owner's seeding and aliases).
   const outfits = new OutfitStore(o.db, () => (o.clock ?? systemClock).now());
   const unregisterPackEngine = registerPackEngine(engine, {

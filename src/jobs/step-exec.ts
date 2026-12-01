@@ -71,6 +71,10 @@ import {
   type StateDifference,
 } from './sidebar-state.js';
 import { inSiblingOrder } from '../tree/rank.js';
+import { classifyName } from '../tree/classify.js';
+import type { SiblingCompare } from '../registry/ordering.js';
+import type { Slot } from '../registry/types.js';
+import { planCreates, SiblingSim } from '../resources/plan.js';
 import type { WriteGuard } from './write-guard.js';
 import { assertNoUnsupportedLoss, unsupportedGuardSides } from './guards.js';
 import type { WriteJournal } from './journal.js';
@@ -110,8 +114,15 @@ export type StepOutcome =
 /** Why a write may not start now (v2 A1 adds `project_unavailable`). */
 export type WriteHold = 'writes_paused' | 'read_only' | 'project_unavailable';
 
+export interface CreatePlacement {
+  readonly markStale: (projectId: string, resourceId: string) => void;
+  readonly isStale: (projectId: string, resourceId: string) => boolean;
+  readonly orderFor: (projectId: string, parentId: string) => SiblingCompare | null;
+}
+
 export interface StepExecDeps {
   readonly protectRead?: ReadProtection;
+  readonly createPlacement?: () => CreatePlacement | undefined;
   /** The LK client of the job's project while it is served; undefined otherwise (v2 A1: one governor per project). */
   readonly lkFor: (projectId: string) => LkClient | undefined;
   readonly repo: JobsRepo;
@@ -286,6 +297,28 @@ type Recovery =
   | { readonly kind: 'partial'; readonly found: readonly unknown[]; readonly missing: readonly string[] };
 
 const RESOURCE_CREATES = new Set(['createResource', 'createManyResources', 'createResourceFromTemplate']);
+
+type CreateBody = { id: string; name: string; parentId: string } & Slot & Record<string, unknown>;
+
+function createBodies(opId: string, params: OpParams): readonly CreateBody[] {
+  if (!RESOURCE_CREATES.has(opId)) return [];
+  return opId === 'createManyResources'
+    ? ((params.body as { resources: CreateBody[] }).resources ?? [])
+    : [params.body as CreateBody];
+}
+
+function missingAnchor(
+  error: unknown,
+  items: readonly CreateBody[],
+): { id: string; parentId: string } | null {
+  if (!(error instanceof BridgeLkError) || (error.status !== 400 && error.status !== 404)) return null;
+  const match = /^Resource (\S+) not found \((after|before)\)\.?$/i.exec(error.message);
+  if (!match) return null;
+  const id = match[1]!;
+  const direction = match[2]!.toLowerCase() as 'after' | 'before';
+  const item = items.find((x) => x[direction] === id);
+  return typeof item?.parentId === 'string' ? { id, parentId: item.parentId } : null;
+}
 /** Operations that add an entity (journal target: the new entity, not its container). */
 const CREATES = /^(create|insert|invite|saveResourceAsTemplate)/;
 
@@ -1457,6 +1490,51 @@ export class StepExecutor {
     let count = 0;
     const resources = new Map<string, { exists: boolean; body: unknown }>();
     const siblings = new Map<string, SiblingItem[] | null>();
+    const earlierSteps = this.d.repo.steps(job.id).filter((s) => s.stepNo < step.stepNo);
+    const replannedParents = new Set(earlierSteps.flatMap((s) => s.options.replannedParentId ?? []));
+    const createSlots = new Map(
+      earlierSteps
+        .filter((s) => replannedParents.size > 0 && s.options.retryPlacement && s.status === 'succeeded')
+        .flatMap((s) => createBodies(s.opId, this.d.repo.stepParams(s)))
+        .filter((item) => replannedParents.has(item.parentId))
+        .map((item) => [item.id, item] as const),
+    );
+    const checkPlacement = (
+      t: Extract<VerifyTarget, { kind: 'resource' }>,
+      list: readonly SiblingItem[],
+      diffs: StateDifference[],
+    ) => {
+      const slot = t.placement?.unconfirmed ? createSlots.get(t.resourceId) : undefined;
+      if (!slot) {
+        const excluded = new Set(t.placement?.unconfirmed);
+        const confirmed = excluded.size
+          ? list.filter((s) => s.id === t.resourceId || !excluded.has(s.id))
+          : list;
+        placementDiffs(t, confirmed, diffs);
+        return undefined;
+      }
+      // More pages in this job can land between the anchor and this page. Check their relative rank after a re-plan.
+      const at = list.findIndex((s) => s.id === t.resourceId);
+      for (const direction of ['after', 'before'] as const) {
+        const anchor = slot[direction];
+        if (!anchor) continue;
+        const anchorAt = list.findIndex((s) => s.id === anchor);
+        if (anchorAt < 0 || at < 0 || (direction === 'after' ? at <= anchorAt : at >= anchorAt)) {
+          diffs.push({
+            path: `${t.label} place (${direction})`,
+            expected: anchor,
+            actual: '(relative order not confirmed)',
+          });
+        }
+      }
+      return at < 0
+        ? undefined
+        : {
+            resourceId: t.resourceId,
+            after: list[at - 1]?.id ?? null,
+            before: list[at + 1]?.id ?? null,
+          };
+    };
     // v3 F3a: the reads registered checkers make, once per verify step.
     const cachedReads = new Map<string, Promise<{ exists: boolean; body: unknown }>>();
     const resource = async (id: string) => {
@@ -1472,6 +1550,7 @@ export class StepExecutor {
         const diffs: StateDifference[] = [];
         let n = 0;
         let factsVersion: string | undefined;
+        let placement: TargetVerification['placement'];
         if (t.kind === 'blocks') {
           const r = await this.readOp(
             job,
@@ -1740,7 +1819,7 @@ export class StepExecutor {
             );
           } else {
             compareFields(t.label, t.fields, item.raw, diffs);
-            placementDiffs(t, list, diffs);
+            placement = checkPlacement(t, list, diffs);
           }
           n = diffs.length;
         } else {
@@ -1790,7 +1869,7 @@ export class StepExecutor {
                   expected: 'checked',
                   actual: '(too many siblings to list)',
                 });
-              else placementDiffs(t, list, diffs);
+              else placement = checkPlacement(t, list, diffs);
             }
           }
           n = diffs.length;
@@ -1802,6 +1881,7 @@ export class StepExecutor {
           kind: t.kind,
           status: diffs.length > 0 ? 'mismatch' : 'verified',
           ...(factsVersion ? { factsVersion } : {}),
+          ...(placement ? { placement } : {}),
           ...(diffs.length > 0
             ? { differences: diffs.slice(0, 10), differenceCount: Math.max(n, diffs.length) }
             : {}),
@@ -1815,9 +1895,8 @@ export class StepExecutor {
         });
       }
     }
-    const journalIds = this.d.repo
-      .steps(job.id)
-      .filter((s) => s.stepNo < step.stepNo && s.opKind !== 'read' && !isInternalStep(s.opId))
+    const journalIds = earlierSteps
+      .filter((s) => s.opKind !== 'read' && !isInternalStep(s.opId))
       .map((s) => this.d.journal.entryIdForStep(job.id, s.stepNo))
       .filter((x): x is number => typeof x === 'number');
     const status = results.some((r) => r.status === 'mismatch')
@@ -1866,11 +1945,24 @@ export class StepExecutor {
         stats,
       );
       const body = (r.body ?? {}) as { data?: unknown; hasMore?: unknown; nextCursor?: unknown };
-      for (const x of Array.isArray(body.data) ? (body.data as Record<string, unknown>[]) : []) {
+      if (!r.exists || !Array.isArray(body.data)) {
+        list = null;
+        break;
+      }
+      for (const x of body.data as Record<string, unknown>[]) {
         if (x && typeof x.id === 'string')
           all.push({ id: x.id, rank: typeof x.rank === 'string' ? x.rank : null, raw: x });
       }
-      if (body.hasMore !== true || typeof body.nextCursor !== 'string') break;
+      if (body.hasMore === false) break;
+      if (
+        body.hasMore !== true ||
+        typeof body.nextCursor !== 'string' ||
+        !body.nextCursor ||
+        body.nextCursor === cursor
+      ) {
+        list = null;
+        break;
+      }
       cursor = body.nextCursor;
       if (page === 19) list = null;
     }
@@ -1878,6 +1970,65 @@ export class StepExecutor {
     if (list !== null) list = inSiblingOrder(all);
     siblings.set(parentId, list);
     return list;
+  }
+
+  /** Re-plan the affected parent's creates from a fresh listing, excluding the anchor refused by LegendKeeper. */
+  private async replanCreatePlacement(
+    job: JobView,
+    step: StepView,
+    params: OpParams,
+    anchor: { id: string; parentId: string },
+    placement: CreatePlacement,
+    stats: CallStats,
+  ): Promise<OpParams | null> {
+    const { parentId } = anchor;
+    const list = await this.siblingList(job, step, parentId, new Map(), stats).catch(() => null);
+    if (list === null) return null;
+    const items = createBodies(step.opId, params);
+    const sim = new SiblingSim(
+      () =>
+        list.flatMap(({ id, rank, raw }) =>
+          id !== anchor.id &&
+          rank &&
+          typeof raw.name === 'string' &&
+          raw.parentId === parentId &&
+          !placement.isStale(job.projectId, id)
+            ? [{ id, rawName: raw.name, ...classifyName(raw.name) }]
+            : [],
+        ),
+      () => placement.orderFor(job.projectId, parentId),
+    );
+    const inParent = items.filter((item) => item.parentId === parentId);
+    const plan = planCreates(
+      inParent.map((item) => ({
+        id: item.id,
+        key: item.id,
+        rawName: item.name,
+        ...classifyName(item.name),
+        parent: { existing: parentId },
+        templateId: null,
+        body: item,
+      })),
+      sim,
+      { batch: true },
+    );
+    const batch = plan.steps[0];
+    if (batch?.kind !== 'batch') return null;
+    const revised = batch.items.map(({ item, slot }) => {
+      const body = { ...item.body };
+      delete body.after;
+      delete body.before;
+      return { ...body, ...slot };
+    });
+    return step.opId === 'createManyResources'
+      ? {
+          ...params,
+          body: {
+            ...(params.body as object),
+            resources: items.map((item) => (item.parentId === parentId ? revised.shift()! : item)),
+          },
+        }
+      : { ...params, body: revised[0] };
   }
 
   /** One governed read for the job's own work (a 404 is an answer, not an error row). */
@@ -2520,9 +2671,10 @@ export class StepExecutor {
         });
 
         try {
+          let writeStep = step;
           const send = (p: OpParams) =>
             callOp(this.lk(job), op, p, {
-              ...this.callOptions(job, step, stats),
+              ...this.callOptions(job, writeStep, stats),
               ifMatch,
               verify: (ctx) => this.verifyHook(job, step, op, meta, p, ctx.error),
             });
@@ -2530,30 +2682,58 @@ export class StepExecutor {
           try {
             value = await send(params);
           } catch (first) {
-            // v2 E1a (ADR 0042 decision 9): a field LegendKeeper refuses although the rest is sound (an icon name) is dropped
-            // and the write sent once more; the result says what was dropped. Any other refusal fails the step as before.
-            // R4 A7-03: so is a field of API drift a whole-entity write carried (`apiDrift`).
-            const refused = refusedFields(
-              [...(step.options.dropIfRefused ?? []), ...(step.options.apiDrift ?? [])],
-              params,
-              first,
-            );
-            if (!refused) throw first;
-            const body = { ...(params.body as Record<string, unknown>) };
-            const droppedFields: Record<string, unknown> = {};
-            const write = step.options.journalOperation?.write;
-            const droppedWhere = typeof write === 'string' ? write : op.operationId;
-            for (const k of refused) {
-              droppedFields[k] = body[k];
-              delete body[k];
+            const placement = step.options.retryPlacement ? this.d.createPlacement?.() : undefined;
+            const anchor = placement ? missingAnchor(first, createBodies(step.opId, params)) : null;
+            if (placement && anchor) {
+              placement.markStale(job.projectId, anchor.id);
+              if (step.options.replannedParentId || stats.maybeSent || ambiguous) throw first;
+              const revised = await this.replanCreatePlacement(job, step, params, anchor, placement, stats);
+              if (!revised) throw first;
+              // The changed POST body gets its own key. Persist both before sending so budget waits and restarts reuse it.
+              this.d.repo.setStepParams(job.id, step.stepNo, revised, {
+                idempotencyKey: `${step.idempotencyKey}.placement`,
+                options: { ...step.options, replannedParentId: anchor.parentId },
+              });
+              params = revised;
+              writeStep = this.d.repo.step(job.id, step.stepNo)!;
+              const entry = journalId ?? this.d.journal.entryIdForStep(job.id, step.stepNo);
+              if (entry != null)
+                this.d.journal.annotate(entry, {
+                  placementReplanned: { parentId: anchor.parentId, rejectedAnchor: anchor.id },
+                });
+              try {
+                value = await send(params);
+              } catch (second) {
+                const rejected = missingAnchor(second, createBodies(step.opId, params));
+                if (rejected) placement.markStale(job.projectId, rejected.id);
+                throw second;
+              }
+            } else {
+              // v2 E1a (ADR 0042 decision 9): a field LegendKeeper refuses although the rest is sound (an icon name) is dropped
+              // and the write sent once more; the result says what was dropped. Any other refusal fails the step as before.
+              // R4 A7-03: so is a field of API drift a whole-entity write carried (`apiDrift`).
+              const refused = refusedFields(
+                [...(step.options.dropIfRefused ?? []), ...(step.options.apiDrift ?? [])],
+                params,
+                first,
+              );
+              if (!refused) throw first;
+              const body = { ...(params.body as Record<string, unknown>) };
+              const droppedFields: Record<string, unknown> = {};
+              const write = step.options.journalOperation?.write;
+              const droppedWhere = typeof write === 'string' ? write : op.operationId;
+              for (const k of refused) {
+                droppedFields[k] = body[k];
+                delete body[k];
+              }
+              params = { ...params, body };
+              this.d.repo.setStepParams(job.id, step.stepNo, params);
+              const retried = await send(params);
+              value =
+                retried !== null && typeof retried === 'object' && !Array.isArray(retried)
+                  ? { ...(retried as Record<string, unknown>), droppedFields, droppedWhere }
+                  : { droppedFields, droppedWhere };
             }
-            params = { ...params, body };
-            this.d.repo.setStepParams(job.id, step.stepNo, params);
-            const retried = await send(params);
-            value =
-              retried !== null && typeof retried === 'object' && !Array.isArray(retried)
-                ? { ...(retried as Record<string, unknown>), droppedFields, droppedWhere }
-                : { droppedFields, droppedWhere };
           }
           if (journalId !== undefined) {
             this.d.journal.setOutcome(journalId, 'applied');

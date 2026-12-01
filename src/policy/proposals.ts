@@ -2413,6 +2413,8 @@ function stepOptions(o: StepOptions): StepOptions {
     ...(o.ifMatchFrom ? { ifMatchFrom: o.ifMatchFrom } : {}),
     ...(o.expectCurrent ? { expectCurrent: o.expectCurrent } : {}),
     ...(o.deferTreeReread === true ? { deferTreeReread: true } : {}),
+    // A replacement sibling changes only the rank of the approved new page within its approved parent.
+    ...(o.retryPlacement === true ? { retryPlacement: true } : {}),
     ...(o.journalPreImage !== undefined ? { journalPreImage: o.journalPreImage } : {}),
     // v2 D2: a folder's cascade delete keeps what it removes in its own journal entry.
     ...(o.journalPreImageWith !== undefined ? { journalPreImageWith: o.journalPreImageWith } : {}),
