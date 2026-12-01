@@ -82,7 +82,7 @@ export function isPageKind(kind: string): kind is PageKind {
 
 /** A name's kind (by its exact prefix) and its display name (the prefix removed, and spaces after it). */
 export function classifyName(raw: string): {
-  kind: Exclude<NodeKind, 'root'>;
+  kind: Exclude<NodeKind, 'root' | 'narrative'>;
   displayName: string;
   /**
    * v3 F6b: `nav` for `[NAV] ` (an index that only groups or routes). Present only then, so every other result reads as

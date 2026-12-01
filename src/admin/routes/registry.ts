@@ -6,9 +6,10 @@
  */
 import type { FastifyRequest } from 'fastify';
 import * as z from 'zod';
+import { CONTENT_KINDS } from '../../tree/types.js';
 import { confirmBody, csv, idSchema, parseInput, projectParam, type Register } from './util.js';
 
-const kindSchema = z.enum(['index', 'bsrc', 'bwrk', 'barc', 'unclassified']);
+const kindSchema = z.enum(CONTENT_KINDS);
 
 export const registerRegistry: Register = (api, ctx) => {
   const projectOf = (req: FastifyRequest) =>
