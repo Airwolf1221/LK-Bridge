@@ -29,6 +29,7 @@
  */
 import { indexRoleOf } from '../tree/classify.js';
 import { inNarratives, narrativeScope } from '../narrative/scope.js';
+import { documentMetadata } from '../documents/hidden.js';
 import { sidebarFrom } from '../facts/index.js';
 import { collectionsOf, type Collection, type PageReader } from '../appraisal/reader.js';
 import type { AreaKey } from '../appraisal/scope.js';
@@ -282,6 +283,7 @@ export async function topicBrief(
       id: n.id,
       name: n.rawName,
       path: n.path.names.join(' / '),
+      documents: documentMetadata(pd.settings, n.documents),
       lifecycle: lifecycleOf(n),
       ...(auType !== null && continuity !== null && textKey(continuity) === textKey(auType)
         ? { au: true }

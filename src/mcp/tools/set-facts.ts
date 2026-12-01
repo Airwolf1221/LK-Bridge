@@ -15,6 +15,7 @@ import * as z from 'zod';
 import { assessFactChange, canonConfigFrom, factRows, sidebarFrom } from '../../facts/index.js';
 import { expandFacts, planCounts } from '../../facts/expand.js';
 import { FactsPlanError, planFacts, type FactsPlan, type LinkTarget } from '../../facts/plan.js';
+import { factKey } from '../../facts/rules.js';
 import { templateFor, templateKeysFrom } from '../../facts/templates.js';
 import { factValueRuns, FactValueError } from '../../facts/values.js';
 import { factsDifferences, factsVersionFrom } from '../../facts/version.js';
@@ -156,7 +157,7 @@ export function setFactsTool(deps: ToolDeps): McpToolProvider {
     title: 'Set facts and links',
     access: 'write',
     description:
-      'Changes a page’s sidebar FACTS (the key-value rows of PROPERTIES) and LINKS (collections such as Dependencies and Related Sources). Page text is write_page; name, tags and aliases are update_resource. `facts` maps a key to a plain string, { "markdown": "…" } (inline Markdown and [[mentions]]) or null to remove the row; keys match without case and keep their place, new template facts go in template order, others at the bottom. `links` maps a collection title to { add, remove }: page names or ids, or { page, document }. Read the page first with get_resource and pass its factsVersion as baseFactsVersion whenever a value rests on what you read: if the sidebar changed since, nothing is written (VERSION_CONFLICT: read again, redo). Change all the facts you need in ONE call. dryRun shows the plan. Protected canon (setting Status to or from Authoritative; changing an existing Continuity Type or Continuity) is direct at scope write, on the owner’s Review page with Revert (make it only when the owner asked for it in this conversation, and say what you changed); a proposal at scope propose; lifecycle changes use promote_page, archive_page and move_to_working. At scope propose it becomes a proposal: nothing is written, never resubmit it, follow it with bridge_proposal_status. Example: { "page": "Asagiri Miyabi", "facts": { "Scope": "Shrine maiden", "Sister": { "markdown": "[[Asagiri Kaede]]" }, "Old Note": null }, "links": { "Dependencies": { "add": ["Fourth Age - Table"] } }, "baseFactsVersion": "fv2_…", "project": "test" }. Cost: about 4 reads, then 1 write per fact and per collection changed.',
+      'Changes a page’s sidebar FACTS (the key-value rows of PROPERTIES) and LINKS (collections such as Dependencies and Related Sources). Page text is write_page; name, tags and aliases are update_resource. `facts` maps a key to a plain string, { "markdown": "…" } (inline Markdown and [[mentions]]) or null to remove the row; existing keys keep their place. With a named property, use the exact row key: a case variant or bracketed abbreviation is refused with the matching row name. Otherwise keys match without case. New template facts go in template order, others at the bottom. `links` maps a collection title to { add, remove }: page names or ids, or { page, document }. Read the page first with get_resource and pass its factsVersion as baseFactsVersion whenever a value rests on what you read: if the sidebar changed since, nothing is written (VERSION_CONFLICT: read again, redo). Change all the facts you need in ONE call. dryRun shows the plan. Protected canon (setting Status to or from Authoritative; changing an existing Continuity Type or Continuity) is direct at scope write, on the owner’s Review page with Revert (make it only when the owner asked for it in this conversation, and say what you changed); a proposal at scope propose; lifecycle changes use promote_page, archive_page and move_to_working. At scope propose it becomes a proposal: nothing is written, never resubmit it, follow it with bridge_proposal_status. Example: { "page": "Asagiri Miyabi", "facts": { "Scope": "Shrine maiden", "Sister": { "markdown": "[[Asagiri Kaede]]" }, "Old Note": null }, "links": { "Dependencies": { "add": ["Fourth Age - Table"] } }, "baseFactsVersion": "fv2_…", "project": "test" }. Cost: about 4 reads, then 1 write per fact and per collection changed.',
     inputSchema: z.object({
       page: pageRef.describe('Page name or id (inside the AI REPOSITORY).'),
       facts: z
@@ -262,6 +263,33 @@ export function setFactsTool(deps: ToolDeps): McpToolProvider {
             );
         }
 
+        const kv = sidebar.filter(
+          (p) => p.kind === 'keyValue' && p.title.trim().toLowerCase() === propertyTitle.trim().toLowerCase(),
+        );
+        const rows = kv.length === 1 ? (kv[0]!.rows ?? []) : [];
+        if (args.property) {
+          for (const { key } of facts) {
+            if (rows.some((row) => row.key === key)) continue;
+            const normalised = factKey(key);
+            const matches = rows.filter((row) => {
+              const short = /\(([^()]+)\)\s*$/u.exec(row.key)?.[1];
+              return (
+                factKey(row.key) === normalised || (short !== undefined && factKey(short) === normalised)
+              );
+            });
+            if (matches.length > 0)
+              return errorResult(
+                {
+                  code: 'UNKNOWN_ROW',
+                  message: `No exact row “${key}” in “${kv[0]!.title}”. Use ${matches.map((row) => `“${row.key}”`).join(' or ')}.`,
+                  key,
+                  matches: matches.map((row) => row.key),
+                },
+                pd,
+              );
+          }
+        }
+
         // 3. Links: every page resolved inside the AI REPOSITORY.
         const links = [];
         for (const [title, edit] of linkEntries) {
@@ -291,19 +319,14 @@ export function setFactsTool(deps: ToolDeps): McpToolProvider {
         }
 
         // 4. The template's order, only when a new fact needs it.
-        const kv = sidebar.filter(
-          (p) => p.kind === 'keyValue' && p.title.trim().toLowerCase() === propertyTitle.trim().toLowerCase(),
-        );
-        const existingKeys = new Set(
-          (kv.length === 1 ? (kv[0]!.rows ?? []) : []).map((r) => r.key.trim().toLowerCase()),
-        );
+        const existingKeys = new Set(rows.map((r) => r.key.trim().toLowerCase()));
         const needsTemplate = facts.some(
           (f) => f.value !== null && !existingKeys.has(f.key.trim().toLowerCase()),
         );
         let templateKeys: readonly string[] | null = null;
         let templateNote: string | null = null;
         if (needsTemplate) {
-          const t = await templateKeysFor(pd, mctx, ctx, node, facts, kv[0]?.rows ?? [], propertyTitle);
+          const t = await templateKeysFor(pd, mctx, ctx, node, facts, rows, propertyTitle);
           if (!t.ok) return t.result;
           templateKeys = t.keys;
           templateNote = t.note;

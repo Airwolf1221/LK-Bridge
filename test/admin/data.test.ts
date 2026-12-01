@@ -90,6 +90,29 @@ describe('overview', () => {
   });
 });
 
+it('paginates filtered audit entries even when timestamps are identical', async () => {
+  const action = 'test.audit';
+  const put = stack.db.prepare('INSERT INTO audit_log (at, actor, action, target) VALUES (?, ?, ?, ?)');
+  const at = Date.now();
+  put.run(at, 'owner', action, 'first');
+  put.run(at, 'owner', 'test.other', 'different action');
+  put.run(at, 'owner', action, 'second');
+
+  const first = await stack.get(`/api/admin/audit?action=${action}&limit=1`);
+  expect(first.status).toBe(200);
+  expect(first.json.entries).toEqual([
+    expect.objectContaining({ at, actor: 'owner', action, target: 'second' }),
+  ]);
+  expect(first.json.nextBeforeId).toBe(first.json.entries[0].id);
+  const second = await stack.get(
+    `/api/admin/audit?action=${action}&limit=1&beforeId=${first.json.nextBeforeId}`,
+  );
+  expect(second.json).toMatchObject({
+    entries: [expect.objectContaining({ at, action, target: 'first' })],
+    nextBeforeId: null,
+  });
+});
+
 describe('jobs', () => {
   it('lists active and history separately and filters by status, origin and principal', async () => {
     await engine()

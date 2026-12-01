@@ -6,7 +6,7 @@
  * Every tool works only inside the project's AI REPOSITORY root, and every answer from the tree states the tree's
  * status and when it was last confirmed.
  */
-import { hiddenDocument } from '../../documents/hidden.js';
+import { documentMetadata, hiddenDocument } from '../../documents/hidden.js';
 import { meterView } from '../../progression/native/meters.js';
 import { stateHash } from '../../jobs/sidebar-state.js';
 import type { ImageUploadRow } from '../../images/store.js';
@@ -1107,7 +1107,7 @@ function nodeBody(ctx: RepoCtx, n: TreeNode): Record<string, unknown> {
     kind: n.kind,
     path: n.path.names.join(' / '),
     ...(n.parentId ? { parent: { id: n.parentId, name: n.path.names.at(-2) } } : {}),
-    documents: documentList(ctx, n.documents),
+    documents: documentMetadata(ctx.pd.settings, n.documents),
     tags: n.tags,
     ...(n.aliases.length > 0 ? { aliases: n.aliases } : {}),
     ...(n.referenceType ? { referenceType: n.referenceType } : {}),
@@ -1124,22 +1124,13 @@ function nodeBody(ctx: RepoCtx, n: TreeNode): Record<string, unknown> {
   };
 }
 
-function documentList(ctx: RepoCtx, docs: readonly { id: unknown; name: unknown; type: unknown }[]) {
-  return docs.map((d) => ({
-    id: d.id,
-    name: d.name,
-    type: d.type,
-    ...(hiddenDocument(ctx.pd.settings, d.name) ? { hidden: true } : {}),
-  }));
-}
-
 function liveDocuments(ctx: RepoCtx, resource: unknown, fallback: TreeNode['documents']) {
   const docs = (
     resource as {
-      documents?: (Parameters<typeof documentList>[1][number] & { deletedAt?: unknown })[];
+      documents?: (Parameters<typeof documentMetadata>[1][number] & { deletedAt?: unknown })[];
     } | null
   )?.documents;
-  return documentList(ctx, Array.isArray(docs) ? docs.filter((d) => !d.deletedAt) : fallback);
+  return documentMetadata(ctx.pd.settings, Array.isArray(docs) ? docs.filter((d) => !d.deletedAt) : fallback);
 }
 
 type Json = Record<string, unknown>;

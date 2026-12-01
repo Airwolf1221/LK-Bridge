@@ -146,15 +146,21 @@ export const registerOverview: Register = (api, ctx) => {
       z.object({
         limit: limitSchema(50, 500),
         before: z.coerce.number().int().optional(),
+        beforeId: z.coerce.number().int().positive().optional(),
         action: z.string().max(100).optional(),
       }),
       req.query,
     );
     const rows = policy.commands.listAudit('owner', {
-      limit: q.limit,
+      limit: q.limit + 1,
       ...(q.before !== undefined ? { before: q.before } : {}),
+      ...(q.beforeId !== undefined ? { beforeId: q.beforeId } : {}),
       ...(q.action ? { action: q.action } : {}),
     });
-    return { entries: redactDeep(rows) };
+    const entries = rows.slice(0, q.limit);
+    return {
+      entries: redactDeep(entries),
+      nextBeforeId: rows.length > q.limit ? entries.at(-1)!.id : null,
+    };
   });
 };

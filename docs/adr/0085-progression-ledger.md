@@ -1,6 +1,6 @@
 # ADR 0085 — The progression ledger document
 
-**Status:** Accepted for the native layer. The default encoding awaits the live round-trip probe.
+**Status:** Accepted for the native layer, as amended below for S2.1.
 
 A System page has one document with the exact name in `PROGRESSION_LEDGER_DOCUMENT` (default **System Ledger**). The document is an ordered sequence of events. Its format is selected by `PROGRESSION_LEDGER_FORMAT`.
 
@@ -14,3 +14,17 @@ The bridge validates the request before queuing it. In the page's resource and d
 Corrections append a new event with `supersedes`. The bridge refuses writes that edit or delete ledger content. LegendKeeper app edits can still alter the document. The checksum and hash chain report inconsistencies and accidental edits. Snapshot backups retain the ledger and the bridge job journal records write outcomes.
 
 [Live probe steps](../progression/live-probe.md)
+
+## Amendment 1 — 1 December 2026, S2.1 stores each event in one code block
+
+The owner's live probe recorded:
+
+> LegendKeeper refuses a callout containing a code block: INVALID_CONTENT, issue "callout cannot contain paragraph, code here".
+>
+> A standalone {kind:"code", language:"json", text} block round-trips exactly, with no unsupported block.
+>
+> insertBlock takes exactly ONE block, so an event must be exactly one block, or the append isn't atomic.
+
+The default `code` codec stores one top-level code block with language `json` per event. Its text is compact canonical JSON with `summary` first, followed by the sorted S1 event keys. The summary is for display. The event hash and `prevHash` chain use only the canonical event. The reader regenerates the summary and reports a mismatch in `warnings`. A summary mismatch leaves the ledger valid and allows appends. Malformed event data and chain errors still appear in `issues` and block appends.
+
+This replaces the callout codec. The `table` fallback retains its one-row, two-cell encoding and reports summary mismatches in the same way. Each append still uses one versioned `insertBlock` and verifies the event by reading it back.

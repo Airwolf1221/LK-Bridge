@@ -59,6 +59,21 @@ it('excludes hidden text from full-text terms and snippets while retaining snaps
   expect(diff.text).not.toContain(marker);
 });
 
+it('lists a hidden document as metadata only in the subject brief', async () => {
+  const result = await world.callRead('arkona_brief', { subject: K14.twoDocs, project: PROJECT });
+  expect(result.isError, result.text).toBe(false);
+  const owner = (result.body as { owners: { id: string; documents: unknown[] }[] }).owners.find(
+    (entry) => entry.id === K14.twoDocs,
+  );
+  expect(owner?.documents).toContainEqual({
+    id: secretDoc,
+    name: 'Hidden - Chronology',
+    type: 'page',
+    hidden: true,
+  });
+  expect(result.text).not.toContain(marker);
+});
+
 it.each([
   ['arkona_brief', { subject: K14.twoDocs }],
   ['arkona_character_brief', { character: 'Yasmin al-Naim' }],

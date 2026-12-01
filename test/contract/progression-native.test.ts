@@ -162,6 +162,8 @@ beforeEach(() => {
       ['Rank', 'A', 'p', 'statsrow1'],
       ['HP', '10', 'b', 'statsrow2'],
       ['Notes', 'Keep me', 'd', 'statsrow3'],
+      ['Strength (STR)', '3', 'x', 'statsrow4'],
+      ['Agility (AGI)', '2', 'y', 'statsrow5'],
     ]),
     { id: 'unknown1', kind: 'unsupported', title: 'Unsupported' },
   ]);
@@ -292,13 +294,27 @@ it('appends ledger events and corrections atomically, and returns the same event
     const result = await append(event);
     expect(result.body, result.text).toMatchObject({ status: 'written', verified: true });
   }
-  expect(ledger().blocks).toHaveLength(3);
+  expect(ledger().blocks).toEqual(
+    [first, adult.event!, correction.event!].map((event) => ({
+      ...eventBlock('code', event),
+      id: expect.any(String),
+    })),
+  );
+  for (const block of ledger().blocks as { text: string }[])
+    expect(block.text.startsWith('{"summary":')).toBe(true);
   const stored = await call('read_system_ledger', { resource });
   expect(stored.body).toMatchObject({
     format: 'code',
     valid: true,
     events: [first, adult.event!, correction.event!],
+    issues: [],
+    warnings: [],
   });
+  const raw = await call('read_document', { resource, document: ledgerId, format: 'json' });
+  expect(raw.body.content.blocks).toEqual(ledger().blocks);
+  const markdown = await call('read_document', { resource, document: ledgerId });
+  expect(markdown.body.markdown).toEqual(expect.any(String));
+  expect((markdown.body.markdown as string).match(/^```json$/gm)).toHaveLength(3);
   expect((await append(first)).body).toMatchObject({ status: 'duplicate', event: first });
   const id = (ledger().blocks[0] as { id: string }).id;
   const del = await call('lk_api_write', {
@@ -308,6 +324,54 @@ it('appends ledger events and corrections atomically, and returns the same event
   expect(del.isError, del.text).toBe(true);
   expect(del.text).toMatch(/append-only/);
   expect(ledger().blocks).toHaveLength(3);
+});
+
+it('rejects the former callout shape at mock LK and round-trips a standalone code block', async () => {
+  const code = eventBlock('code', created.event!);
+  const path = { resourceId: resource, documentId: mainId };
+  const opts = {
+    project: PROJECT,
+    origin: { kind: 'test', client: 'contract', tool: 'ledger-code' },
+  } as const;
+  await expect(
+    w.stack.runtime.engine.run(
+      'insertBlock',
+      {
+        path,
+        ifMatch: 'v1',
+        body: {
+          block: {
+            kind: 'callout',
+            tone: 'note',
+            children: [{ kind: 'paragraph', content: [{ text: 'Summary' }] }, code],
+          },
+        },
+      },
+      opts,
+    ),
+  ).rejects.toMatchObject({
+    lkCode: 'INVALID_CONTENT',
+    message: expect.stringContaining('callout cannot contain paragraph, code here'),
+  });
+  expect(w.repo.blocks.get(mainId)).toEqual({ version: 1, blocks: [infobox, unsupported] });
+  expect((await append(created.event!)).body).toMatchObject({ status: 'written', verified: true });
+  expect(ledger().blocks).toEqual([{ ...code, id: expect.any(String) }]);
+});
+
+it('warns about an edited summary without breaking the hash chain or blocking a subsequent append', async () => {
+  const first = created.event!;
+  const second = adult.event!;
+  const block = eventBlock('code', first);
+  block.text = block.text!.replace('1. core.create', 'Edited summary for core.create');
+  ledger().blocks.push(block);
+  const result = await append(second);
+  expect(result.body, result.text).toMatchObject({ status: 'written', verified: true });
+  expect((await call('read_system_ledger', { resource })).body).toMatchObject({
+    events: [first, second],
+    valid: true,
+    issues: [],
+    warnings: [{ block: 1, eventId: first.eventId, message: expect.stringMatching(/summary/) }],
+  });
 });
 
 it('refuses a 412 after an external edit between the ledger read and send', async () => {
@@ -331,7 +395,7 @@ it('refuses a 412 after an external edit between the ledger read and send', asyn
 
 it('reports each malformed ledger block and refuses to append past it', async () => {
   const edited = eventBlock('code', created.event!);
-  edited.children![1]!.text += ' ';
+  edited.text += ' ';
   ledger().blocks.push(edited, unsupported);
   const result = await call('read_system_ledger', { resource });
   expect(result.body).toMatchObject({ valid: false, issues: [{ block: 1 }, { block: 2 }] });
@@ -355,6 +419,24 @@ it('round-trips the table format through the same ledger tools', async () => {
   }
 });
 
+it.each(['STR', 'strength (str)', 'agi'])(
+  'refuses a near match for the named property row %s',
+  async (key) => {
+    const start = w.sidebars.requests.length;
+    const result = await call('set_facts', {
+      page: resource,
+      property: 'System Statistics',
+      facts: { [key]: '12' },
+      dryRun: true,
+    });
+    const name = key === 'agi' ? 'Agility (AGI)' : 'Strength (STR)';
+    expect(result.body, result.text).toMatchObject({
+      error: { code: 'UNKNOWN_ROW', key, matches: [name], message: expect.stringContaining(name) },
+    });
+    expect(w.sidebars.requests.slice(start).map((r) => r.method)).toEqual(['GET']);
+  },
+);
+
 it('keeps System Statistics ids, ranks and untouched rows in one optional updateProperty', async () => {
   const live = w.stack.runtime.configSettings.live;
   expect(DEFAULT_PROGRESSION_SETTINGS.groupWrite).toBe(false);
@@ -366,7 +448,7 @@ it('keeps System Statistics ids, ranks and untouched rows in one optional update
     const result = await call('set_facts', {
       page: resource,
       property: 'System Statistics',
-      facts: { Rank: 'B', HP: '20' },
+      facts: { 'Strength (STR)': '12', 'Agility (AGI)': '13' },
     });
     expect(result.body, result.text).toMatchObject({ status: 'written', verified: true });
     const patches = w.sidebars.requests.slice(start).filter((r) => r.method === 'PATCH');
@@ -469,7 +551,7 @@ it('keeps the per-row System Statistics writes when the probe setting is off', a
   const result = await call('set_facts', {
     page: resource,
     property: 'System Statistics',
-    facts: { Rank: 'B', HP: '20' },
+    facts: { 'Strength (STR)': '12', 'Agility (AGI)': '13' },
   });
   expect(result.body, result.text).toMatchObject({ status: 'written', verified: true });
   const patches = w.sidebars.requests.slice(start).filter((r) => r.method === 'PATCH');

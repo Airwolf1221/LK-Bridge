@@ -23,6 +23,7 @@ import { ProposalsPage } from './pages/proposals';
 import { ReviewPage } from './pages/review';
 import { SettingsPage } from './pages/settings';
 import { StagingPage } from './pages/staging';
+import { AuditLogPage } from './pages/audit';
 import { AuditsPage } from './pages/audits';
 import { AppraisalPage } from './pages/appraisal';
 import { SnapshotsPage } from './pages/snapshots';
@@ -85,6 +86,7 @@ export const NAV: NavItem[] = [
   { to: '/snapshots', label: 'Snapshots', group: 'Backups & Recovery' },
   { to: '/writers', label: 'Concurrent Writers', group: 'Limits' },
   { to: '/budgets', label: 'Request Budgets', group: 'Limits' },
+  { to: '/audit', label: 'Audit log', group: 'Monitoring' },
   { to: '/errors', label: 'Errors', group: 'Monitoring' },
   { to: '/journal', label: 'Journal', group: 'Monitoring' },
   { to: '/tool-calls', label: 'Tool calls', group: 'Monitoring' },
@@ -136,6 +138,7 @@ export const SUB_PAGES: { module: string; parent: string }[] = [
 export const ROUTES: { path: string; prefix?: boolean; render: (session: SessionInfo) => ReactNode }[] = [
   { path: '/', render: () => <OverviewPage /> },
   { path: '/jobs', prefix: true, render: () => <JobsPage /> },
+  { path: '/audit', render: () => <AuditLogPage /> },
   { path: '/errors', render: () => <ErrorsPage /> },
   { path: '/budgets', render: () => <BudgetsPage /> },
   { path: '/writers', render: () => <WritersPage /> },
