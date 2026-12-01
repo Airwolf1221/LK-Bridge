@@ -17,7 +17,7 @@ export interface SkillSnapshot {
 }
 export const emptyLedger = (): SkillSnapshot => ({ state: null, events: [] });
 
-function command(record: RecordEntry): SkillEvent {
+export function skillCommand(record: RecordEntry): SkillEvent {
   const { eventId, at, source, ruleVersion, expectedHead, orderUnknownWith, body } = record;
   return {
     eventId,
@@ -68,8 +68,8 @@ function checkOrders(
   const start = Math.min(...positions);
   let prefix: SkillCharacter | null = null;
   for (const e of history.slice(0, start))
-    prefix = reduceEvent(prefix, eventSchema.parse(command(e)), resolve, graphs);
-  const suffix = history.slice(start).map(command);
+    prefix = reduceEvent(prefix, eventSchema.parse(skillCommand(e)), resolve, graphs);
+  const suffix = history.slice(start).map(skillCommand);
   const expected = outcome(prefix, [...suffix, event], resolve, graphs);
   // Preserve earlier events' relative order; try every position across the disputed interval.
   for (let i = 0; i < suffix.length; i++) {
@@ -85,7 +85,7 @@ export function appendSkill(
 ): SkillSnapshot {
   const prior = snap.events.find((e) => e.eventId === event.eventId);
   if (prior) {
-    requireRule(digest(command(prior)) === digest(event), 'CONFLICT');
+    requireRule(digest(skillCommand(prior)) === digest(event), 'CONFLICT');
     return snap;
   }
   const parsed = eventSchema.parse(event);
@@ -116,7 +116,7 @@ export function replaySkills(
   for (const e of history) {
     if (appendCheck(snap, e) === 'duplicate') continue;
     requireRule(resolve(e.ruleVersion).digest === e.ruleDigest, 'rule digest mismatch');
-    snap = appendSkill(snap, command(e), resolve, graphs);
+    snap = appendSkill(snap, skillCommand(e), resolve, graphs);
     requireRule(digest(snap.events.at(-1)) === digest(e), 'record digest mismatch');
   }
   return snap;

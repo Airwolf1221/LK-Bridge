@@ -13,11 +13,11 @@ import {
   type Purchase,
 } from './state.js';
 
-function remove(s: SkillCharacter, selected: Purchase[], eventId: string) {
+function remove(s: SkillCharacter, selected: Purchase[], eventId: string, reason?: 'ROOTLESS') {
   const removed = new Set(selected);
   for (const p of removed) {
     requireRule(p.currency !== 'divine', 'DIVINE_PERMANENT');
-    s.investment!.removals.push({ purchase: p, eventId });
+    s.investment!.removals.push({ purchase: p, eventId, ...(reason ? { reason } : {}) });
     if (p.price > 0n) refund(s, p.currency, p.price, eventId);
   }
   s.investment!.purchases = s.investment!.purchases.filter((p) => !removed.has(p));
@@ -36,27 +36,33 @@ export function removeRace(s: SkillCharacter, resolve: GraphResolver, eventId: s
 function removalPaths(s: SkillCharacter, g: Graph) {
   return { valid: purchasePaths(s, g).routes, possible: purchasePaths(s, g, true).routes };
 }
-function prune(s: SkillCharacter, g: Graph, before: ReturnType<typeof removalPaths>, id: string) {
+function prune(
+  s: SkillCharacter,
+  g: Graph,
+  before: ReturnType<typeof removalPaths>,
+  id: string,
+  fullReset = false,
+) {
   // BFS already computes the connectivity fixpoint, including terminal
   // qualifier links. Re-evaluate after each batch of actual removals.
   for (;;) {
     const after = removalPaths(s, g);
     const lost = s.investment!.purchases.filter((p) => {
-      if (p.graphId !== g.graphId || after.valid.has(p.nodeId)) return false;
+      if (p.basis === 'independent' || p.graphId !== g.graphId || after.valid.has(p.nodeId)) return false;
       const possible = after.possible.get(p.nodeId) ?? [];
       if (before.valid.has(p.nodeId)) {
-        requireRule(!possible.length, 'PRUNING_QUALIFICATION_UNKNOWN');
+        requireRule(fullReset || !possible.length, 'PRUNING_QUALIFICATION_UNKNOWN');
         return true;
       }
       const prior = before.possible.get(p.nodeId) ?? [];
       requireRule(
-        prior.every((root) => possible.includes(root)),
+        fullReset || prior.every((root) => possible.includes(root)),
         'PRUNING_QUALIFICATION_UNKNOWN',
       );
       return false;
     });
     if (!lost.length) break;
-    remove(s, lost, id);
+    remove(s, lost, id, 'ROOTLESS');
   }
 }
 function remember(s: SkillCharacter, ref: GraphRef) {
@@ -140,6 +146,22 @@ export function applyGraphEvent(s: SkillCharacter, e: ParsedEvent, resolve: Grap
     case 'reset.mortal': {
       const life = inv.lives.at(-1);
       requireRule(!s.completed && life && !inv.usedLives.includes(life), 'MORTAL_RESET_UNAVAILABLE');
+      // Cut invested entrances first so downstream refunds carry the D13 cause.
+      // A full reset also releases alternate-rooted and already dormant investments.
+      for (const ref of inv.revisions) {
+        const g = resolve(ref);
+        if (g.currency === 'divine') continue;
+        const before = removalPaths(s, g);
+        const entrances = new Set(g.roots.flatMap((root) => [...g.neighbours(root.rootId)]));
+        remove(
+          s,
+          inv.purchases.filter(
+            (p) => p.graphId === g.graphId && entrances.has(p.nodeId) && p.basis !== 'independent',
+          ),
+          id,
+        );
+        prune(s, g, before, id, true);
+      }
       remove(
         s,
         inv.purchases.filter((p) => p.currency !== 'divine' && p.basis !== 'independent'),
