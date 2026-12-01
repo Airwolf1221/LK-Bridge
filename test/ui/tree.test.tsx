@@ -103,7 +103,7 @@ const overview = (over: Record<string, unknown> = {}) => ({
   },
   counts: {
     total: 1453,
-    byKind: { root: 1, index: 376, bsrc: 1074, unclassified: 2 },
+    byKind: { root: 1, index: 376, bsrc: 1074, narrative: 1, unclassified: 1 },
     maxDepth: 9,
     stale: 0,
     propertiesPending: 0,
@@ -192,6 +192,8 @@ describe('Repository Tree page', () => {
     const counts = screen.getByTestId('tree-counts');
     expect(within(counts).getByText('1,453')).toBeInTheDocument();
     expect(within(counts).getByText('376')).toBeInTheDocument();
+    const narrativeCount = within(counts).getByText('Narrative pages').closest('.stat')!;
+    expect(within(narrativeCount as HTMLElement).getByText('1')).toBeInTheDocument();
     expect(within(counts).getByText('9')).toBeInTheDocument();
     expect(within(screen.getByTestId('tree-passes')).getByText(/Sweep: 1 added/)).toBeInTheDocument();
     expect(within(screen.getByTestId('tree-passes')).getByText('Not run yet')).toBeInTheDocument();
@@ -243,7 +245,12 @@ describe('Repository Tree page', () => {
           listed: 1466,
           error: null,
         },
-        counts: { total: 0, byKind: { root: 0, index: 0, bsrc: 0, unclassified: 0 }, maxDepth: 0, stale: 0 },
+        counts: {
+          total: 0,
+          byKind: { root: 0, index: 0, bsrc: 0, narrative: 0, unclassified: 0 },
+          maxDepth: 0,
+          stale: 0,
+        },
       }),
       'PUT /projects/baisheng/settings': { project: project() },
     });

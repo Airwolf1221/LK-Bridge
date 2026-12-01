@@ -10,6 +10,7 @@ import type { Finding } from '../../audits/types.js';
 import type { McpToolProvider } from '../server.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
 import { errorResult, projectArg, render, withProject, type ToolDeps } from './shape.js';
+import { undatedTools } from './undated.js';
 import { chronologyProseFixTool } from './chronology-prose.js';
 
 const ID_ONLY = /^(lk:\/\/resources\/)?([a-z][0-9a-z]{5,31})$/;
@@ -169,5 +170,5 @@ function auditFindingsTool(deps: ToolDeps): McpToolProvider {
 
 export function auditTools(deps: ToolDeps): McpToolProvider[] {
   // v3 F14 (ADR 0084): a page's fixable chronology prose findings, applied as one job.
-  return [auditFindingsTool(deps), chronologyProseFixTool(deps)];
+  return [auditFindingsTool(deps), chronologyProseFixTool(deps), ...undatedTools(deps)];
 }

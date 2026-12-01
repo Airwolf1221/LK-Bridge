@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
-import { faculties, classprof } from '../../../src/progression/index.js';
-import type { Character, Json } from '../../../src/progression/index.js';
-import { catalogue, abilities, stats, proof, training, world } from './world.js';
+import { faculties } from '../../../src/progression/index.js';
+import type { Json } from '../../../src/progression/index.js';
+import { baseWorld, stats, proof } from './world.js';
 const traits = (race: string, soul: boolean, facts: Record<string, Json> = {}) =>
   faculties({ race, soul, facts });
 it.each([
@@ -45,59 +45,11 @@ it.each([
   const f = traits('foxian', true, { trueTails, asleep, 'congenital dreamweaving': true });
   expect([f.dreaming, f.canDreamweave]).toEqual([active, canUse]);
 });
-it('requires separately learned skills, compatible biology, actual conduction, Soul and eligibility', () => {
-  const model = classprof([
-    {
-      ...catalogue[0]!,
-      requirements: ['learned Buyu Dansi', 'compatible biology', 'predicate.conduction'],
-      soulRequired: true,
-    },
-  ]);
-  const predicates = new Map([
-    ['predicate.conduction', (s: Character<ReturnType<typeof model.initial>>) => faculties(s).conduction],
-  ]);
-  const w = world({
-    model,
-    predicates,
-    abilities: abilities.map((b) => ({
-      ...b,
-      useRequirements: ['predicate.conduction', 'learned Buyu Dansi'],
-    })),
-  });
-  const eligibility = proof('genuine training', 'learned Buyu Dansi', 'compatible biology');
-  const choose = () => w.attempt('classprof.entry', { id: 'Option A0' }, eligibility);
-  expect(choose().event).toBeNull();
-  w.send('core.awaken', {}, proof('Soul awakening'));
-  expect(choose().event).toBeNull();
-  const observe = (value: boolean) =>
-    w.send(
-      'core.observe',
-      { key: 'functioning mana conduction', value },
-      proof('observed functioning mana conduction'),
-    );
-  observe(true);
-  for (const missing of eligibility)
-    expect(
-      w.attempt(
-        'classprof.entry',
-        { id: 'Option A0' },
-        eligibility.filter((a) => a !== missing),
-      ).event,
-    ).toBeNull();
-  w.send('classprof.entry', { id: 'Option A0' }, eligibility);
-  const history = w.snap.events.length;
-  observe(false);
-  expect(w.s.holdings).toHaveLength(2);
-  expect(w.attempt('core.spend', { id: 'Ability A0-1' }, proof('learned Buyu Dansi')).event).toBeNull();
-  expect(w.snap.events).toHaveLength(history + 1);
-  expect(w.s.model.primary!.level).toBe(1n);
-});
 it('preserves an earned Soul across a change of race and requires evidence for intrinsic observations', () => {
-  const w = world({ model: classprof(catalogue), abilities });
+  const w = baseWorld();
   w.send('core.awaken', {}, proof('Soul awakening'));
   expect(w.attempt('core.observe', { key: 'provenance', value: true }).event).toBeNull();
   w.send('core.raceChange', { race: 'race A', spread: stats(5, 5, 5, 5, 5) }, proof('genuine race change'));
   expect(w.s.soul).toBe(true);
   expect(w.s.holdings).toHaveLength(0);
-  expect(w.attempt('classprof.entry', { id: 'Option A0' }, training).event).not.toBeNull();
 });

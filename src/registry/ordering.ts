@@ -1,6 +1,6 @@
 /**
  * Sibling order (v2 A3, PLAN-v2 4.5): `[INDEX]` pages first, then `[BSRC]` (with `[BWRK]` and `[BARC]`, v2 C2c), then
- * unclassified ones; alphabetical
+ * unprefixed ones; alphabetical
  * within each group by display name, with `Intl.Collator('en', { sensitivity: 'base', numeric: true })` (case and
  * accents ignored, numbers by value). Pure functions, plus the tree-backed `placementFor` and `outOfOrder`. Nothing
  * here moves anything: it only says where a page belongs.
@@ -18,6 +18,7 @@ const GROUP: Readonly<Record<NodeKind, number>> = {
   bsrc: 1,
   bwrk: 1,
   barc: 1,
+  narrative: 2,
   unclassified: 2,
   root: 3,
 };
@@ -43,12 +44,13 @@ function roleOf(x: OrderKey): IndexRole {
   return x.indexRole ?? (x.rawName !== undefined ? indexRoleOfName(x.rawName) : null) ?? 'subject';
 }
 
-// v3 F6b (ADR 0079, T11): `[NAV]` first, then `[INDEX]`, then sources (`[BSRC]`, `[BWRK]`, `[BARC]`), then unclassified.
+// v3 F6b (ADR 0079, T11): `[NAV]` first, then `[INDEX]`, then sources (`[BSRC]`, `[BWRK]`, `[BARC]`), then unprefixed.
 const NAV_GROUP: Readonly<Record<NodeKind, number>> = {
   index: 1,
   bsrc: 2,
   bwrk: 2,
   barc: 2,
+  narrative: 3,
   unclassified: 3,
   root: 4,
 };

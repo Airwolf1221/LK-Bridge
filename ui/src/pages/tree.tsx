@@ -29,6 +29,7 @@ const KIND_LABEL: Record<string, string> = {
   bwrk: 'BWRK',
   barc: 'BARC',
   unclassified: 'unclassified',
+  narrative: 'narrative',
 };
 
 const PASS_TONE = {
@@ -136,6 +137,7 @@ function Counts({ data }: { data: TreeOverview }) {
     ['[BSRC]', c.byKind.bsrc],
     ['[BWRK] Working', c.byKind.bwrk ?? 0],
     ['[BARC] Archived', c.byKind.barc ?? 0],
+    ['Narrative pages', c.byKind.narrative],
     ['Unclassified', c.byKind.unclassified],
     ['Deepest level', c.maxDepth],
     ['Stale', c.stale],

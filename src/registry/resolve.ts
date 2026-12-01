@@ -4,7 +4,7 @@
  * `not_found`, with near names as a hint only. No fuzzy matching ever decides anything.
  */
 import type { ResolveMention } from '../markdown/index.js';
-import { KIND_PREFIX, isPageKind, type PageKind, type TreeNode } from '../tree/index.js';
+import { CONTENT_KINDS, KIND_PREFIX, isPageKind, type PageKind, type TreeNode } from '../tree/index.js';
 import { cleanPrefixes, key, subjectOf } from './names.js';
 import type { RegistryStore } from './store.js';
 import type { ProjectTree } from './tree-view.js';
@@ -13,7 +13,6 @@ import {
   type CharacterPlacementConfig,
   type MatchField,
   type NodeRef,
-  type ResolveKind,
   type ResolveOptions,
   type ResolveResult,
 } from './types.js';
@@ -77,7 +76,6 @@ const FIELD_RANK: Readonly<Record<MatchField, number>> = {
   alias: 3,
   canonical: 4,
 };
-const KINDS: readonly ResolveKind[] = ['index', 'bsrc', 'bwrk', 'barc', 'unclassified'];
 const LK_URI = /^lk:\/\/resources\/([a-z][0-9a-z]{1,63})\/?$/;
 const MAX_QUERY = 500;
 
@@ -140,8 +138,8 @@ export class NameResolver {
     if (query.length > MAX_QUERY) throw new RegistryError('INVALID_INPUT', 'That name is too long.');
     const top = this.scopeTop(o);
     const kinds = o.kinds && o.kinds.length > 0 ? new Set<string>(o.kinds) : null;
-    if (o.kinds?.some((k) => !KINDS.includes(k))) {
-      throw new RegistryError('INVALID_INPUT', `Kinds are ${KINDS.join(', ')}.`);
+    if (o.kinds?.some((k) => !CONTENT_KINDS.includes(k))) {
+      throw new RegistryError('INVALID_INPUT', `Kinds are ${CONTENT_KINDS.join(', ')}.`);
     }
     const trimmed = query.trim();
     const { name: cleaned, prefix, rawPrefix } = cleanPrefixes(trimmed);

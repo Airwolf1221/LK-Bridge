@@ -194,7 +194,9 @@ function sibling(
   except?: string,
 ): TreeNode | null {
   const k = key(displayName);
-  const same = (c: TreeNode) => c.kind === kind || (isPageKind(kind) && isPageKind(c.kind));
+  const unprefixed = (k: string) => k === 'narrative' || k === 'unclassified';
+  const same = (c: TreeNode) =>
+    c.kind === kind || (isPageKind(kind) && isPageKind(c.kind)) || (unprefixed(kind) && unprefixed(c.kind));
   return (
     ctx.tree
       .children(ctx.projectId, parentId)
@@ -1683,7 +1685,9 @@ function updateResourceTool(deps: ToolDeps): McpToolProvider {
             const label =
               node.kind === 'index' || isPageKind(node.kind)
                 ? `${node.kind === 'index' ? 'an' : 'a'} ${KIND_PREFIX[node.kind].trim()}`
-                : 'an unclassified';
+                : node.kind === 'narrative'
+                  ? 'a narrative'
+                  : 'an unclassified';
             return errorResult(
               {
                 code: 'PREFIX_CHANGE',
@@ -1715,7 +1719,7 @@ function updateResourceTool(deps: ToolDeps): McpToolProvider {
               pd,
             );
           // The page's own prefix, kept (v2 C2c: [BWRK] and [BARC] too).
-          const rawName = `${KIND_PREFIX[node.kind]}${name}`;
+          const rawName = node.kind === 'narrative' ? name : `${KIND_PREFIX[node.kind]}${name}`;
           if (rawName !== node.rawName) {
             const twin = node.parentId ? sibling(ctx, node.parentId, node.kind, name, node.id) : null;
             if (twin) {

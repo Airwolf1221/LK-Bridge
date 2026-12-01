@@ -156,6 +156,8 @@ export interface AuditContext {
 /** v3 F4c (ADR 0065): what the narrative audit needs besides the snapshots. */
 export interface NarrativeAuditInput {
   readonly rules: NarrativeRules;
+  /** Narratives index ids from the repository tree, including all matches when ambiguous. */
+  readonly roots?: readonly string[] | null;
   readonly calendar: Calendar | null;
   readonly style?: DateTextStyle;
 }

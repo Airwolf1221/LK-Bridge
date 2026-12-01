@@ -731,3 +731,44 @@ describe('the Chronology page, v2 E6 (ADR 0048)', () => {
     });
   });
 });
+
+it('filters and pages the undated-event queue and runs its snapshot scan', async () => {
+  const calls = installApi(
+    routes({
+      'GET /chronology/undated': (c: Call) => ({
+        byKind: { undated_explicit: 2 },
+        byDecision: { undecided: 2 },
+        total: 2,
+        nextOffset: c.query.includes('offset=25') ? null : 25,
+        items: [
+          {
+            key: 'k1',
+            pageName: 'Gate Archive',
+            kind: 'undated_explicit',
+            section: 'History',
+            sentence: 'The date is uncertain.',
+            decision: null,
+          },
+        ],
+      }),
+      'POST /chronology/undated/run': { counts: { open: 2 } },
+    }),
+  );
+  const user = userEvent.setup();
+  renderApp('/ui/chronology');
+  const button = await screen.findByRole('button', { name: 'Run the undated-event scan now' });
+  const card = within(button.closest('section')!);
+  expect(await card.findByText('The date is uncertain.')).toBeInTheDocument();
+  await user.selectOptions(card.getByLabelText('Kind'), 'undated_explicit');
+  await user.selectOptions(card.getByLabelText('Decision'), 'undecided');
+  await user.click(card.getByRole('button', { name: 'Next' }));
+  await waitFor(() => expect(calls.find('GET', '/chronology/undated').at(-1)?.query).toContain('offset=25'));
+  expect(calls.find('GET', '/chronology/undated').at(-1)?.query).toContain('decision=undecided');
+  await user.click(button);
+  await waitFor(() =>
+    expect(calls.find('POST', '/chronology/undated/run')[0]?.body).toEqual({
+      project: 'baisheng',
+      confirm: true,
+    }),
+  );
+});

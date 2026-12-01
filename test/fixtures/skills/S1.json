@@ -1,0 +1,230 @@
+{
+  "version": "skills-corpus-v1",
+  "id": "S1",
+  "ledger": [
+    {
+      "eventId": "S1-1",
+      "source": "fixture-S1",
+      "ruleVersion": "skills-v1",
+      "at": "0",
+      "body": {
+        "type": "character.create",
+        "soul": false,
+        "allocation": {
+          "STR": "25",
+          "AGI": "25",
+          "END": "25",
+          "INT": "25",
+          "MND": "25"
+        },
+        "race": "line-a",
+        "classId": "track-a",
+        "lifeId": "life-a"
+      },
+      "expectedHead": null,
+      "seq": "1",
+      "prevHash": null,
+      "ruleDigest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999",
+      "stateDigest": "b5ed90c3c1bdf625e94545ac87921fedd13a68f865b5ce9ac63b193ac0267fec"
+    },
+    {
+      "eventId": "S1-2",
+      "source": "fixture-S1",
+      "ruleVersion": "skills-v1",
+      "at": "0",
+      "body": {
+        "type": "xp.award",
+        "B": "2085",
+        "C": "1",
+        "N": "0"
+      },
+      "expectedHead": "94cdb0a029f78b20689ed9a2d6f60ee2ab6aaf9d9d2711586b82f3ee29677383",
+      "seq": "2",
+      "prevHash": "94cdb0a029f78b20689ed9a2d6f60ee2ab6aaf9d9d2711586b82f3ee29677383",
+      "ruleDigest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999",
+      "stateDigest": "98fe93f681ded94fe9864b94d7dde059618f17930e1d7ab46ab9ea503060e4cd"
+    },
+    {
+      "eventId": "S1-3",
+      "source": "fixture-S1",
+      "ruleVersion": "skills-v1",
+      "at": "0",
+      "body": {
+        "type": "soul.manifest"
+      },
+      "expectedHead": "ac00e344d1e034a6045675ce6879440d63ef1f4060003f2e4cf683adb0f3e369",
+      "seq": "3",
+      "prevHash": "ac00e344d1e034a6045675ce6879440d63ef1f4060003f2e4cf683adb0f3e369",
+      "ruleDigest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999",
+      "stateDigest": "ace46350675187b915d05ffe78b710ee2798b3a28422581172a1cd340a3a4d45"
+    },
+    {
+      "eventId": "S1-4",
+      "source": "fixture-S1",
+      "ruleVersion": "skills-v1",
+      "at": "0",
+      "body": {
+        "type": "xp.award",
+        "B": "731575",
+        "C": "1",
+        "N": "0"
+      },
+      "expectedHead": "100921fa0ff48545fa217ea08a0487471d6f2d3e9ddf64a428d55a6ae28d56b8",
+      "seq": "4",
+      "prevHash": "100921fa0ff48545fa217ea08a0487471d6f2d3e9ddf64a428d55a6ae28d56b8",
+      "ruleDigest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999",
+      "stateDigest": "9c7917536b4d839f89f0a91d773b2fcaef81f78b05d1986253c6c58f113d401f"
+    },
+    {
+      "eventId": "S1-5",
+      "source": "fixture-S1",
+      "ruleVersion": "skills-v1",
+      "at": "0",
+      "body": {
+        "type": "ascension.begin"
+      },
+      "expectedHead": "84e28047a7fec8bafb2d41fbd56da8874ab3ab596f9f36276150995fef72d629",
+      "seq": "5",
+      "prevHash": "84e28047a7fec8bafb2d41fbd56da8874ab3ab596f9f36276150995fef72d629",
+      "ruleDigest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999",
+      "stateDigest": "0c7c3b84072f58f9e33a387f68024917639ff2ab38b988cb6bce913c825b6130"
+    },
+    {
+      "eventId": "S1-6",
+      "source": "fixture-S1",
+      "ruleVersion": "skills-v1",
+      "at": "0",
+      "body": {
+        "type": "xp.award",
+        "B": "99999999999999",
+        "C": "1",
+        "N": "0"
+      },
+      "expectedHead": "e5f8f226ea2114956e9bed242efa743060a57f573485213669fb57c97e8eca74",
+      "seq": "6",
+      "prevHash": "e5f8f226ea2114956e9bed242efa743060a57f573485213669fb57c97e8eca74",
+      "ruleDigest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999",
+      "stateDigest": "666820483905674a0230d7fb66db90444c165b928c2dc8f74a56a3e1c8790342"
+    },
+    {
+      "eventId": "S1-7",
+      "source": "fixture-S1",
+      "ruleVersion": "skills-v1",
+      "at": "0",
+      "body": {
+        "type": "ascension.complete"
+      },
+      "expectedHead": "f398bfd8cbae089784b620e08fd0f5b51cc5015a0cb285770aadcadb93b94915",
+      "seq": "7",
+      "prevHash": "f398bfd8cbae089784b620e08fd0f5b51cc5015a0cb285770aadcadb93b94915",
+      "ruleDigest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999",
+      "stateDigest": "548cb5b5cd4e00f3822e79a649858c99ed50567b89edc86f363d35d6cd4ca7d1"
+    },
+    {
+      "eventId": "S1-8",
+      "source": "fixture-S1",
+      "ruleVersion": "skills-v1",
+      "at": "0",
+      "body": {
+        "type": "qualification.set",
+        "fact": {
+          "kind": "domain",
+          "id": "field-a"
+        },
+        "status": "present"
+      },
+      "expectedHead": "7c6df5cb39c6b701ab5fbe0f8fe6b02f25408435cbc5c7f82595c2326093772e",
+      "seq": "8",
+      "prevHash": "7c6df5cb39c6b701ab5fbe0f8fe6b02f25408435cbc5c7f82595c2326093772e",
+      "ruleDigest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999",
+      "stateDigest": "7824a1d1550481141812598e5e0914ed88db8e2d4dbd6c1a781768937f1a6a3b"
+    },
+    {
+      "eventId": "S1-9",
+      "source": "fixture-S1",
+      "ruleVersion": "skills-v1",
+      "at": "0",
+      "body": {
+        "type": "node.purchase",
+        "graph": {
+          "graphId": "grid-v",
+          "version": "v1",
+          "digest": "a496a0a9b78d3ae4b2ef13df9c43af273a427c936e13891012b7fb515fdc1580"
+        },
+        "nodeId": "a",
+        "price": "50",
+        "currency": "divine"
+      },
+      "expectedHead": "4367bab8c15ae7a5ec7d1c26fa99604a22e4da2785ee45a99dc5c8db6c1f6dd9",
+      "seq": "9",
+      "prevHash": "4367bab8c15ae7a5ec7d1c26fa99604a22e4da2785ee45a99dc5c8db6c1f6dd9",
+      "ruleDigest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999",
+      "stateDigest": "3b1e2f48707258843eb239ebae5758ba7347590a0aa6500b33da9c0741cf5ce5"
+    }
+  ],
+  "checkpoints": [
+    {
+      "seq": 1,
+      "expected": {
+        "xp.level": "1",
+        "balances.ordinary.unspent": "3",
+        "resources.ap.max": "0"
+      }
+    },
+    {
+      "seq": 2,
+      "expected": {
+        "xp.level": "10"
+      }
+    },
+    {
+      "seq": 3,
+      "expected": {
+        "resources.ap.value": "150000000000000",
+        "resources.ap.max": "150"
+      }
+    },
+    {
+      "seq": 4,
+      "expected": {
+        "xp.level": "120",
+        "xp.p": {
+          "n": "3",
+          "d": "5"
+        }
+      }
+    },
+    {
+      "seq": 5,
+      "expected": {
+        "xp.regime": "divine",
+        "xp.p": {
+          "n": "3",
+          "d": "5"
+        }
+      }
+    },
+    {
+      "seq": 6,
+      "expected": {
+        "xp.level": "500",
+        "balances.divine.earned": "0"
+      }
+    },
+    {
+      "seq": 7,
+      "expected": {
+        "balances.divine.earned": "150",
+        "completed": true
+      }
+    },
+    {
+      "seq": 9,
+      "expected": {
+        "balances.divine.unspent": "100",
+        "balances.divine.refunded": "0",
+        "nodes.grid-v/a.owned": true
+      }
+    }
+  ]
+}

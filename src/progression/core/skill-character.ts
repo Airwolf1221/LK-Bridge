@@ -1,3 +1,7 @@
+import { noGraphs, type GraphResolver } from '../skills/definitions.js';
+import { applyGraphEvent, removeRace } from '../skills/operations.js';
+import { emptyInvestment, type Investment } from '../skills/state.js';
+import { skillEffectProvider } from '../skills/effects.js';
 import { actionEvent, initiate, type Actions } from './skill-actions.js';
 import { type ParsedEvent } from './skill-events.js';
 import { SCALE } from './fixed.js';
@@ -30,17 +34,29 @@ function empty(r: RuleSet, time: bigint) {
     actions: { active: [], cooldowns: [] } as Actions,
   };
 }
-export type SkillCharacter = ReturnType<typeof empty>;
+export type SkillCharacter = ReturnType<typeof empty> & { investment?: Investment };
 
-function refresh(s: SkillCharacter, r: RuleSet, resolve: Resolver) {
-  const maximum = maxima(s.stats, s.soul, s.effects, r);
+function refresh(s: SkillCharacter, r: RuleSet, resolve: Resolver, graphs: GraphResolver) {
+  const stats = { ...s.stats },
+    effects = structuredClone(s.effects);
+  if (s.investment?.purchases.length) {
+    const provider = skillEffectProvider(s, graphs, r);
+    for (const k of statKeys) stats[k] += provider.stats[k];
+    const fx = effectsInput.parse(provider.effects());
+    for (const pool of ['hp', 'ap', 'sta'] as const) effects[pool] += fx[pool];
+    for (const rate of ['apRate', 'staRate'] as const) {
+      effects[rate].flat += fx[rate].flat;
+      effects[rate].percent.push(...fx[rate].percent);
+    }
+  }
+  const maximum = maxima(stats, s.soul, effects, r);
   const casting =
     s.activity.casting || s.actions.active.some(({ definition: d }) => d.magical ?? d.pool === 'ap');
   const strenuous = s.activity.strenuous || s.actions.active.some(({ definition: d }) => d.strenuous);
   for (const pool of ['hp', 'ap', 'sta'] as const) {
     const ap = pool === 'ap',
       sta = pool === 'sta';
-    const rate = ap ? s.effects.apRate : sta ? s.effects.staRate : undefined;
+    const rate = ap ? effects.apRate : sta ? effects.staRate : undefined;
     const multiplier = max(0n, SCALE + (rate?.percent.reduce((a, b) => a + b, 0n) ?? 0n));
     reconcilePool(
       pool,
@@ -64,12 +80,13 @@ export function reduceEvent(
   previous: SkillCharacter | null,
   e: ParsedEvent,
   resolve: Resolver,
+  graphs: GraphResolver = noGraphs,
 ): SkillCharacter {
   const r = resolve(e.ruleVersion),
     b = e.body,
     id = e.eventId;
   requireRule(previous || b.type === 'character.create', 'create character first');
-  const s = previous ?? empty(r, e.at);
+  const s: SkillCharacter = previous ?? empty(r, e.at);
   requireRule(e.at >= s.now, 'time precedes ledger');
   requireRule(
     s.actions.active.every((a) => a.due === null || a.due >= e.at),
@@ -82,8 +99,16 @@ export function reduceEvent(
       if (b.type === 'character.create') {
         requireRule(!s.race, 'already created');
         s.soul = b.soul;
+        if (b.classId || b.lifeId) {
+          s.investment = emptyInvestment();
+          if (b.classId) s.investment.classId = b.classId;
+          if (b.lifeId) s.investment.lives.push(b.lifeId);
+        }
         grantLevel(s, r, id);
-      } else requireRule(b.race !== s.race, 'race must change');
+      } else {
+        requireRule(b.race !== s.race, 'race must change');
+        removeRace(s, graphs, id);
+      }
       s.race = b.race;
       s.stats = baseline(b.race, b.allocation, r);
       for (const k of statKeys) s.stats[k] += s.adult?.[k] ?? 0n;
@@ -118,9 +143,18 @@ export function reduceEvent(
     case 'currency.spend':
       spend(s, b.currency, b.amount, id);
       break;
-    case 'currency.refund':
+    case 'currency.refund': {
+      const reserved =
+        s.investment?.purchases.filter((p) => p.currency === b.currency).reduce((n, p) => n + p.price, 0n) ??
+        0n;
+      const account = s.currencies[b.currency];
+      requireRule(
+        reserved === 0n || b.amount <= account.spent - account.refunded - reserved,
+        'PURCHASE_REFUND_REQUIRES_REMOVAL',
+      );
       refund(s, b.currency, b.amount, id);
       break;
+    }
     case 'effects.set':
       s.effects = b.effects;
       break;
@@ -147,8 +181,10 @@ export function reduceEvent(
       actionEvent(s, b.id, b.type, resolve);
       break;
     case 'time.elapse':
-      return s;
+      break;
+    default:
+      applyGraphEvent(s, e, graphs);
   }
-  refresh(s, r, resolve);
+  refresh(s, r, resolve, graphs);
   return s;
 }

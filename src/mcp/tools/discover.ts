@@ -23,6 +23,7 @@ import {
   SearchSyntaxError,
   underValues,
   SEARCH_FIELDS,
+  SEARCH_KINDS,
   positiveTerms,
   textTermKey,
   textTerms,
@@ -60,7 +61,7 @@ import {
 import { inRankOrder } from '../../lk/row-order.js';
 
 const SCOPE_CLIP = 60;
-const KIND = z.enum(['index', 'bsrc', 'bwrk', 'barc', 'unclassified']);
+const KIND = z.enum(SEARCH_KINDS);
 const iso = (ms: number | null | undefined) =>
   ms === null || ms === undefined ? null : new Date(ms).toISOString();
 
@@ -89,7 +90,7 @@ export function discoverTools(deps: ToolDeps): McpToolProvider[] {
     title: 'Browse the repository tree',
     access: 'read',
     description:
-      'Shows part of the AI REPOSITORY as a tree: each page’s kind (index, bsrc Authoritative, bwrk Working, barc Archived, unclassified), name, Reference Type, Scope, tags and number of child pages. Start here to learn how the repository is laid out; to find a page by name use search. `path` is a name, an id or a path such as "Characters / Beastkin / Foxians" (default: the root); `depth` is how many levels (default 2, at most 6); `kinds` filters. Large listings are cut level by level: browse a deeper `path`. Example: { "path": "Characters", "depth": 1 }. Cost: none (answered from the bridge’s tree, which says how fresh it is).',
+      'Shows part of the AI REPOSITORY as a tree: each page’s kind (index, bsrc Authoritative, bwrk Working, barc Archived, narrative, unclassified), name, Reference Type, Scope, tags and number of child pages. Start here to learn how the repository is laid out; to find a page by name use search. `path` is a name, an id or a path such as "Characters / Beastkin / Foxians" (default: the root); `depth` is how many levels (default 2, at most 6); `kinds` filters. Large listings are cut level by level: browse a deeper `path`. Example: { "path": "Characters", "depth": 1 }. Cost: none (answered from the bridge’s tree, which says how fresh it is).',
     inputSchema: z.object({
       path: z
         .string()
@@ -98,7 +99,7 @@ export function discoverTools(deps: ToolDeps): McpToolProvider[] {
         .optional()
         .describe('Page name, id or "A / B / C" path. Default: the root.'),
       depth: z.number().int().min(0).max(6).optional().describe('Levels below the page to show. Default 2.'),
-      kinds: z.array(KIND).max(5).optional().describe('Show only these kinds of page.'),
+      kinds: z.array(KIND).max(SEARCH_KINDS.length).optional().describe('Show only these kinds of page.'),
       limit: z.number().int().min(1).max(400).optional().describe('Most pages to list. Default 150.'),
       offset: z.number().int().min(0).optional().describe('Skip this many of the first page’s children.'),
       project: projectArg,
@@ -191,7 +192,7 @@ export function discoverTools(deps: ToolDeps): McpToolProvider[] {
     title: 'Search the repository',
     access: 'read',
     description:
-      'Finds pages in the AI REPOSITORY by name, alias, Canonical Display Name or Scope. Use it when you do not know a page’s exact name (the tools that take a page accept a name or an id). For a question about a subject on an Arkona project, call arkona_brief first (free: its owners, links, boundaries and work in progress in one call), then search for what it does not cover. All words must match; "quoted phrases"; OR, NOT (or -term) and ( ) combine (capitals for OR, AND, NOT). Filters: tag: type: (Reference Type) kind: (index, bsrc, bwrk, barc, unclassified) under: (a page) scope:. Ranked: exact name, prefix, word, text in a name, alias, Scope. Example: { "query": "foxian tag:elder -kind:index under:Characters" }. Cost: none. ' +
+      'Finds pages in the AI REPOSITORY by name, alias, Canonical Display Name or Scope. Use it when you do not know a page’s exact name (the tools that take a page accept a name or an id). For a question about a subject on an Arkona project, call arkona_brief first (free: its owners, links, boundaries and work in progress in one call), then search for what it does not cover. All words must match; "quoted phrases"; OR, NOT (or -term) and ( ) combine (capitals for OR, AND, NOT). Filters: tag: type: (Reference Type) kind: (index, bsrc, bwrk, barc, narrative, unclassified) under: (a page) scope:. Ranked: exact name, prefix, word, text in a name, alias, Scope. Example: { "query": "foxian tag:elder -kind:index under:Characters" }. Cost: none. ' +
       'content: true also searches page TEXT (blocks, sidebar facts, names and aliases) through the bridge’s full-text index, with the same operators (a word matches words starting with it; a phrase exactly), each result labelled by lifecycle and branch, with its document, section and a snippet: free, and complete as of the newest snapshot it states (later app edits are not in it yet). The Legacy Canon Archive and the Design References are left out unless include names them ("legacy", "design"). Discovery evidence, never proof on its own. content: "live" asks LegendKeeper’s own search instead (1 read; ranked, INCOMPLETE, no operators). Pages outside the AI REPOSITORY are never searched.',
     inputSchema: z.object({
       query: z.string().min(1).max(500).describe('Words, "phrases", OR, NOT/-, ( ), and filters.'),

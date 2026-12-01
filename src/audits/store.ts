@@ -468,8 +468,15 @@ export class AuditStore {
   }
 
   /** Commits rows {@link commitRows} made: one transaction, all or nothing (see `commit`). */
-  commitPrepared(projectId: string, runId: string, prepared: CommitRows): RunCounts {
+  commitPrepared(
+    projectId: string,
+    runId: string,
+    prepared: CommitRows,
+    scope?: { only: Category } | { except: Category },
+  ): RunCounts {
     const { t, rows } = prepared;
+    const filter = scope ? ('only' in scope ? ' AND category = ?' : ' AND category <> ?') : '';
+    const params = scope ? ['only' in scope ? scope.only : scope.except] : [];
     const byCategory: Record<string, Record<Severity, number>> = {};
     let fresh = 0;
     let still = 0;
@@ -481,9 +488,9 @@ export class AuditStore {
             .prepare(
               `SELECT id, fingerprint, state, code, category, severity, page_id, page_name, page_path, document_id,
                  block_id, message, evidence_hash, source, fix
-               FROM audit_findings WHERE project_id = ?`,
+               FROM audit_findings WHERE project_id = ?${filter}`,
             )
-            .all(projectId) as ExistingFinding[]
+            .all(projectId, ...params) as ExistingFinding[]
         ).map((r) => [r.fingerprint, r]),
       );
       const ins = this.db.prepare(
@@ -537,16 +544,18 @@ export class AuditStore {
           gone++;
         }
       this.db
-        .prepare(`DELETE FROM audit_findings WHERE project_id = ? AND state = 'gone' AND resolved_at < ?`)
-        .run(projectId, t - GONE_RETENTION_MS);
+        .prepare(
+          `DELETE FROM audit_findings WHERE project_id = ? AND state = 'gone' AND resolved_at < ?${filter}`,
+        )
+        .run(projectId, t - GONE_RETENTION_MS, ...params);
     })();
     const acked = (
       this.db
         .prepare(
           `SELECT COUNT(*) AS n FROM audit_findings f JOIN audit_acks a ON a.project_id = f.project_id AND a.fingerprint = f.fingerprint
-           WHERE f.project_id = ? AND f.state = 'open' AND a.evidence_hash = f.evidence_hash`,
+           WHERE f.project_id = ? AND f.state = 'open' AND a.evidence_hash = f.evidence_hash${filter}`,
         )
-        .get(projectId) as { n: number }
+        .get(projectId, ...params) as { n: number }
     ).n;
     return { byCategory, open: fresh + still, acknowledged: acked, new: fresh, still, gone };
   }
@@ -627,6 +636,31 @@ export class AuditStore {
       this.hidesDocument?.(finding.projectId, finding.pageId, finding.documentId)
     )
       return { ...finding, message: 'Finding in a hidden document.', evidence: {}, fix: null };
+    if (finding.category === 'undated_events' && this.hidesDocument) {
+      // A neighbouring document can become hidden between scans. Its stored contextual quotes follow the same guard.
+      const visible = (items: unknown): unknown[] =>
+        Array.isArray(items)
+          ? (items as unknown[]).filter((item) => {
+              if (
+                !item ||
+                typeof item !== 'object' ||
+                !('documentId' in item) ||
+                typeof item.documentId !== 'string'
+              )
+                return true;
+              const page = 'pageId' in item && typeof item.pageId === 'string' ? item.pageId : finding.pageId;
+              return !page || !this.hidesDocument!(finding.projectId, page, item.documentId);
+            })
+          : [];
+      return {
+        ...finding,
+        evidence: {
+          ...finding.evidence,
+          nearby: visible(finding.evidence.nearby),
+          chronologyRows: visible(finding.evidence.chronologyRows),
+        },
+      };
+    }
     return finding;
   }
 

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { SCALE, div, mul, roundRatio, smooth, threeFifths } from './fixed.js';
+import { SCALE, div, mul, roundRatio, smooth, rationalPower } from './fixed.js';
 import { flat, max, min, nat, requireRule, statKeys, total, type Stats } from './values.js';
 import { type RuleSet, resolveRules } from './skill-rules.js';
 
@@ -90,10 +90,12 @@ export function maxima(stats: Stats, soul: boolean, fx: Effects, r: RuleSet) {
 export function curveB(p: bigint, r: RuleSet) {
   const [a, b, c, d] = r.recovery.knots as readonly [bigint, bigint, bigint, bigint];
   const [low, peak, tail, end] = r.recovery.rates as readonly [bigint, bigint, bigint, bigint];
+  const shape = r.recovery.shape;
+  const blend = (t: bigint) => smooth(t, shape.smoothing.coefficients);
   if (p <= a) return low;
-  if (p <= b) return low + mul(peak - low, threeFifths(smooth(div(p - a, b - a))));
-  if (p <= c) return peak - mul(peak - tail, smooth(div(p - b, c - b)));
-  return tail - mul(tail - end, smooth(div(min(p, d) - c, d - c)));
+  if (p <= b) return low + mul(peak - low, rationalPower(blend(div(p - a, b - a)), shape.rising));
+  if (p <= c) return peak - mul(peak - tail, blend(div(p - b, c - b)));
+  return tail - mul(tail - end, blend(div(min(p, d) - c, d - c)));
 }
 
 // Extend the endpoint derivative across an RK stage, then clamp the accepted step.
@@ -152,6 +154,11 @@ export function reconcilePool(pool: Pool, a: Anchor, next: Inputs, time: bigint,
     (pool === 'sta'
       ? priorRule.staRate === nextRule.staRate
       : priorRule.gridMs === nextRule.gridMs &&
+        priorRule.shape.rising.power === nextRule.shape.rising.power &&
+        priorRule.shape.rising.root === nextRule.shape.rising.root &&
+        priorRule.shape.smoothing.coefficients.every(
+          (v, i) => v === nextRule.shape.smoothing.coefficients[i],
+        ) &&
         priorRule.knots.every((x, i) => x === nextRule.knots[i]) &&
         priorRule.rates.every((x, i) => x === nextRule.rates[i]));
   // A new evidence identifier alone cannot change the integrated trajectory.

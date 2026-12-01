@@ -1,0 +1,324 @@
+{
+  "version": "skills-corpus-v1",
+  "id": "S4",
+  "ledger": [
+    {
+      "eventId": "S4-1",
+      "source": "fixture-S4",
+      "ruleVersion": "skills-v1",
+      "at": "0",
+      "body": {
+        "type": "character.create",
+        "soul": true,
+        "allocation": {
+          "STR": "25",
+          "AGI": "25",
+          "END": "25",
+          "INT": "25",
+          "MND": "25"
+        },
+        "race": "line-a",
+        "classId": "track-a",
+        "lifeId": "life-a"
+      },
+      "expectedHead": null,
+      "seq": "1",
+      "prevHash": null,
+      "ruleDigest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999",
+      "stateDigest": "e927fd6b6f663503bb43475bcf4ec97e98427d9e3dacf9cf541ac2a296077dcd"
+    },
+    {
+      "eventId": "S4-2",
+      "source": "fixture-S4",
+      "ruleVersion": "skills-v1",
+      "at": "0",
+      "body": {
+        "type": "xp.award",
+        "B": "69825",
+        "C": "1",
+        "N": "0"
+      },
+      "expectedHead": "5b50097629309c484dc9fae6dfd9b7019a27158ffbe88cb323505064838992ea",
+      "seq": "2",
+      "prevHash": "5b50097629309c484dc9fae6dfd9b7019a27158ffbe88cb323505064838992ea",
+      "ruleDigest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999",
+      "stateDigest": "83b7d3980caf07c7ce3241fb2a86f94eb41cd2d1ba9aa4f7552fbf3c44807a9c"
+    },
+    {
+      "eventId": "S4-3",
+      "source": "fixture-S4",
+      "ruleVersion": "skills-v1",
+      "at": "0",
+      "body": {
+        "type": "qualification.set",
+        "fact": {
+          "kind": "pillar",
+          "id": "step-a"
+        },
+        "status": "absent"
+      },
+      "expectedHead": "36216de90507352426648c65840c7ed1ca87319e07d3098a1c12e54528b712df",
+      "seq": "3",
+      "prevHash": "36216de90507352426648c65840c7ed1ca87319e07d3098a1c12e54528b712df",
+      "ruleDigest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999",
+      "stateDigest": "261f01627281b26af2684da1c85d9f28538cec690de7acdb1fd0e9ef44dae1a0"
+    },
+    {
+      "eventId": "S4-4",
+      "source": "fixture-S4",
+      "ruleVersion": "skills-v1",
+      "at": "0",
+      "body": {
+        "type": "node.purchase",
+        "graph": {
+          "graphId": "grid-a",
+          "version": "v1",
+          "digest": "3bccb051a9ab0687d8b29a9bd8b14549e620c7c2ae561bb9b8a54e301b2aa951"
+        },
+        "nodeId": "a",
+        "price": "2",
+        "currency": "ordinary"
+      },
+      "expectedHead": "ffc95d8a96b5df503c2402711ed51d20217102a4ed4961e758045d46bdf68fa1",
+      "seq": "4",
+      "prevHash": "ffc95d8a96b5df503c2402711ed51d20217102a4ed4961e758045d46bdf68fa1",
+      "ruleDigest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999",
+      "stateDigest": "521000b167bff385984606018d3dcb4786f31bbba0983eae7fdb9c014c9e9fe9"
+    },
+    {
+      "eventId": "S4-5",
+      "source": "fixture-S4",
+      "ruleVersion": "skills-v1",
+      "at": "0",
+      "body": {
+        "type": "node.purchase",
+        "graph": {
+          "graphId": "grid-a",
+          "version": "v1",
+          "digest": "3bccb051a9ab0687d8b29a9bd8b14549e620c7c2ae561bb9b8a54e301b2aa951"
+        },
+        "nodeId": "b",
+        "price": "1",
+        "currency": "ordinary"
+      },
+      "expectedHead": "405b392ad2c2c55c68bb96de6e904dccd744b53c23225c3ffe5593e5326e98b4",
+      "seq": "5",
+      "prevHash": "405b392ad2c2c55c68bb96de6e904dccd744b53c23225c3ffe5593e5326e98b4",
+      "ruleDigest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999",
+      "stateDigest": "3019932946094c95ef5c26cfcf2a4a070657ccec5a8cb2545519b7ebf6627cb9"
+    },
+    {
+      "eventId": "S4-6",
+      "source": "fixture-S4",
+      "ruleVersion": "skills-v1",
+      "at": "0",
+      "body": {
+        "type": "node.purchase",
+        "graph": {
+          "graphId": "grid-a",
+          "version": "v1",
+          "digest": "3bccb051a9ab0687d8b29a9bd8b14549e620c7c2ae561bb9b8a54e301b2aa951"
+        },
+        "nodeId": "m",
+        "price": "1",
+        "currency": "ordinary",
+        "choice": "one"
+      },
+      "expectedHead": "c79bdfbcf9ad1b8bab8c32ee74b11e578b8aee1611b0dc408653397ccd4b8788",
+      "seq": "6",
+      "prevHash": "c79bdfbcf9ad1b8bab8c32ee74b11e578b8aee1611b0dc408653397ccd4b8788",
+      "ruleDigest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999",
+      "stateDigest": "7620db74a3658f5c812408b5ff92d933a6bfa391f2c5e2600186c93ffb06edd6"
+    },
+    {
+      "eventId": "S4-7",
+      "source": "fixture-S4",
+      "ruleVersion": "skills-v1",
+      "at": "0",
+      "body": {
+        "type": "node.purchase",
+        "graph": {
+          "graphId": "grid-a",
+          "version": "v1",
+          "digest": "3bccb051a9ab0687d8b29a9bd8b14549e620c7c2ae561bb9b8a54e301b2aa951"
+        },
+        "nodeId": "f",
+        "price": "1",
+        "currency": "ordinary"
+      },
+      "expectedHead": "11c317abd91d11e82594201171dc33973b8c885fdcdff16ac70c39f4714e251d",
+      "seq": "7",
+      "prevHash": "11c317abd91d11e82594201171dc33973b8c885fdcdff16ac70c39f4714e251d",
+      "ruleDigest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999",
+      "stateDigest": "92506b101be027be599a8e2fa467872e6a72d5187c61961340af80e130792ef3"
+    },
+    {
+      "eventId": "S4-8",
+      "source": "fixture-S4",
+      "ruleVersion": "skills-v1",
+      "at": "0",
+      "body": {
+        "type": "qualification.set",
+        "fact": {
+          "kind": "stage",
+          "id": "phase-a"
+        },
+        "status": "present"
+      },
+      "expectedHead": "f9296c37cede54610ff4bb1a62bf855efcbebe9b67a9ae210cd702f3919a7625",
+      "seq": "8",
+      "prevHash": "f9296c37cede54610ff4bb1a62bf855efcbebe9b67a9ae210cd702f3919a7625",
+      "ruleDigest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999",
+      "stateDigest": "bdfcf473cd32925aa09ca2bfe56533c40fe8979a787028d9b40a06bc520a7071"
+    },
+    {
+      "eventId": "S4-9",
+      "source": "fixture-S4",
+      "ruleVersion": "skills-v1",
+      "at": "0",
+      "body": {
+        "type": "node.purchase",
+        "graph": {
+          "graphId": "grid-r",
+          "version": "v1",
+          "digest": "4a37faedf5416a3c44888db6ec25b628a4159b0d10d1fd4c0bb90303f1720185"
+        },
+        "nodeId": "a",
+        "price": "1",
+        "currency": "racial"
+      },
+      "expectedHead": "83e8986b4ea6bcfcea790810dd6776b34315de5608357e7d7521107ecd0ab30d",
+      "seq": "9",
+      "prevHash": "83e8986b4ea6bcfcea790810dd6776b34315de5608357e7d7521107ecd0ab30d",
+      "ruleDigest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999",
+      "stateDigest": "8ea8cf6d01fc23b6512e1ce763ae16bd5531fc9b6ad4215613c24e5b96fb3526"
+    },
+    {
+      "eventId": "S4-10",
+      "source": "fixture-S4",
+      "ruleVersion": "skills-v1",
+      "at": "0",
+      "body": {
+        "type": "qualification.set",
+        "fact": {
+          "kind": "achievement",
+          "id": "feat-a"
+        },
+        "status": "present"
+      },
+      "expectedHead": "82c9fb30c583307ae3050d2247d4daae66f98e0143417d56623194af8a603766",
+      "seq": "10",
+      "prevHash": "82c9fb30c583307ae3050d2247d4daae66f98e0143417d56623194af8a603766",
+      "ruleDigest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999",
+      "stateDigest": "21737dcbac8c6eadb8f980a8f24f614da225959dc71ce69d8657e747231e87a6"
+    },
+    {
+      "eventId": "S4-11",
+      "source": "fixture-S4",
+      "ruleVersion": "skills-v1",
+      "at": "0",
+      "body": {
+        "type": "node.purchase",
+        "graph": {
+          "graphId": "grid-u",
+          "version": "v1",
+          "digest": "89e01c40f25723ff199cf049e32159566390dce51f287d5d87ca2fc28931f8ef"
+        },
+        "nodeId": "a",
+        "price": "1",
+        "currency": "ascendant"
+      },
+      "expectedHead": "2d6d6c03000d23fbbcc6963c0fbccc8a56d839827e90911a2ffd3e307ef0c6eb",
+      "seq": "11",
+      "prevHash": "2d6d6c03000d23fbbcc6963c0fbccc8a56d839827e90911a2ffd3e307ef0c6eb",
+      "ruleDigest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999",
+      "stateDigest": "162d2702714c9b0ed6c9732edbc4bfe69533226b900eebd4b881462b0a6cb839"
+    },
+    {
+      "eventId": "S4-12",
+      "source": "fixture-S4",
+      "ruleVersion": "skills-v1",
+      "at": "0",
+      "body": {
+        "type": "system.grant",
+        "graph": {
+          "graphId": "grid-a",
+          "version": "v1",
+          "digest": "3bccb051a9ab0687d8b29a9bd8b14549e620c7c2ae561bb9b8a54e301b2aa951"
+        },
+        "nodeId": "s",
+        "basis": "independent"
+      },
+      "expectedHead": "0862ab27f86f40bb00fd40fd43cc9002f80f2a7794e589ea8fec7b7a65b296aa",
+      "seq": "12",
+      "prevHash": "0862ab27f86f40bb00fd40fd43cc9002f80f2a7794e589ea8fec7b7a65b296aa",
+      "ruleDigest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999",
+      "stateDigest": "ebdd9e13e586f59c0c81bb5bd0944ef0d84bdc41fea4c4032ebcf5e3fb02bde3"
+    },
+    {
+      "eventId": "S4-13",
+      "source": "fixture-S4",
+      "ruleVersion": "skills-v1",
+      "at": "0",
+      "body": {
+        "type": "reset.mortal",
+        "classId": "track-c"
+      },
+      "expectedHead": "a3d0c1c4a5dad96732c96f20090c609f29cf867c59b41125a72f6c75a565d61e",
+      "seq": "13",
+      "prevHash": "a3d0c1c4a5dad96732c96f20090c609f29cf867c59b41125a72f6c75a565d61e",
+      "ruleDigest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999",
+      "stateDigest": "a44b95dc28ba663378926bc6997473e59fc16c30a5d700d2fbefdd9b21cc6c97"
+    }
+  ],
+  "checkpoints": [
+    {
+      "seq": 1,
+      "expected": {
+        "xp.level": "1",
+        "balances.ordinary.unspent": "3",
+        "resources.ap.max": "150"
+      }
+    },
+    {
+      "seq": 6,
+      "expected": {
+        "nodes.grid-a/m.purchase.choice": "one",
+        "nodes.grid-a/m.effects.0.active": true
+      }
+    },
+    {
+      "seq": 7,
+      "expected": {
+        "effects.abilities.0.abilityId": "action-a",
+        "effects.abilities.1.target.type": "grant",
+        "effects.abilities.0.target.type": "improvement"
+      }
+    },
+    {
+      "seq": 11,
+      "expected": {
+        "effects.abilities.0.abilityId": "action-a",
+        "effects.abilities.1.target.type": "grant",
+        "effects.abilities.0.target.type": "improvement",
+        "effects.abilities.length": 2,
+        "balances.ascendant.spent": "1"
+      }
+    },
+    {
+      "seq": 13,
+      "expected": {
+        "balances.ordinary.refunded": "5",
+        "balances.racial.refunded": "1",
+        "balances.ascendant.refunded": "1",
+        "balances.divine.refunded": "0",
+        "purchases.length": 1,
+        "nodes.grid-a/s.owned": true,
+        "nodes.grid-a/m.removal.reason": "ROOTLESS",
+        "nodes.grid-a/b.removal.reason": "ROOTLESS",
+        "nodes.grid-a/m.removal.purchase.price": "1",
+        "choices.length": 0
+      }
+    }
+  ]
+}

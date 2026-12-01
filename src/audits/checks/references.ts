@@ -14,7 +14,8 @@
  * New: an Authoritative page that links to an Archived (`[BARC]`) page is a warning, `canon_refers_to_archived`: the
  * archive tool flags related pages at the time, and this catches them later.
  *
- * **Unclassified pages** have no recognised prefix. **Ordering**: children of an index that are not in the registry's
+ * **Unclassified pages** have no recognised prefix and sit outside Narratives. **Ordering**: children of an index that
+ * are not in the registry's
  * alphabetical order (`[INDEX]` first, then pages, then unclassified; a case-insensitive, numeric-aware compare),
  * reported and never moved; the fix is `move_resource` under the same parent.
  */
@@ -135,13 +136,15 @@ export function referencesCheck(ctx: AuditContext): FindingDraft[] {
 // ============================================================================================ unclassified
 
 export function unclassifiedCheck(ctx: AuditContext): FindingDraft[] {
-  // v3 F4c: a narrative page has no prefix by design (E2): it is classified by where it sits.
+  // The audit reads snapshot ancestry. The tree supplies the index ids even when names have changed since the snapshot.
+  const roots = new Set(ctx.narrative?.roots);
   return ownedPages(ctx)
     .filter((p) => p.kind === 'unclassified')
+    .filter((p) => roots.size === 0 || !ctx.snapshotTree.node(p.id)?.path.ids.some((id) => roots.has(id)))
     .map((p) => ({
       code: 'unclassified_page' as const,
       pageId: p.id,
-      message: `“${p.rawName}” has no [INDEX], [BSRC], [BWRK] or [BARC] prefix.`,
+      message: `“${p.rawName}” has no [INDEX], [NAV], [BSRC], [BWRK] or [BARC] prefix.`,
       evidence: { rawName: p.rawName, parent: p.parentId },
     }));
 }

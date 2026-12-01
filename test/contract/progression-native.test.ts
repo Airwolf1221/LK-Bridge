@@ -2,11 +2,11 @@
 import type { Client } from '@modelcontextprotocol/client';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import { DEFAULT_PROGRESSION_SETTINGS } from '../../src/config/tools.js';
-import { classprof, plan, replay } from '../../src/progression/index.js';
+import { readFileSync } from 'node:fs';
+import type { LedgerEvent } from '../../src/progression/core/types.js';
 import { eventBlock } from '../../src/progression/native/ledger.js';
 import { CORE_TEMPLATE, factsWorld, P, SidebarModel, type FactsWorld } from '../facts/world.js';
 import { PROJECT } from '../tools/helpers.js';
-import { stats, proof } from '../unit/progression/world.js';
 
 const resource = P.miyabi;
 const propertyId = 'meter001';
@@ -57,41 +57,10 @@ const infobox = {
 };
 const unsupported = { id: 'unsup001', kind: 'unsupported', originalKind: 'widget' };
 
-const definitions = { model: classprof([]), abilities: [] };
-const created = plan(
-  replay([], definitions),
-  {
-    eventId: 'probe-create',
-    type: 'core.create',
-    kumikanDate: 'fixture',
-    inputs: { race: 'human' },
-  },
-  [],
-  definitions,
-);
-const adult = plan(
-  created.newState,
-  {
-    eventId: 'probe-adult',
-    type: 'core.adulthood',
-    kumikanDate: 'fixture',
-    inputs: stats(3, 2, 2),
-  },
-  proof('biological adulthood'),
-  definitions,
-);
-const correction = plan(
-  adult.newState,
-  {
-    eventId: 'probe-correct',
-    type: 'core.adulthood',
-    kumikanDate: 'fixture',
-    inputs: stats(2, 3, 2),
-    supersedes: 'probe-adult',
-  },
-  proof('biological adulthood'),
-  definitions,
-);
+// Historical records exercise the native block format including a correction.
+const [created, adult, correction] = JSON.parse(
+  readFileSync(new URL('../fixtures/progression-native-ledger.json', import.meta.url), 'utf8'),
+) as [LedgerEvent, LedgerEvent, LedgerEvent];
 
 let w: FactsWorld;
 let client: Client;
@@ -287,15 +256,15 @@ it('reads and conditionally updates one named infobox row, keeping other rows an
 });
 
 it('appends ledger events and corrections atomically, and returns the same event on replay', async () => {
-  const first = created.event!;
+  const first = created;
   expect((await append(first, true)).body).toMatchObject({ status: 'dry_run' });
   expect(ledger().blocks).toHaveLength(0);
-  for (const event of [first, adult.event!, correction.event!]) {
+  for (const event of [first, adult, correction]) {
     const result = await append(event);
     expect(result.body, result.text).toMatchObject({ status: 'written', verified: true });
   }
   expect(ledger().blocks).toEqual(
-    [first, adult.event!, correction.event!].map((event) => ({
+    [first, adult, correction].map((event) => ({
       ...eventBlock('code', event),
       id: expect.any(String),
     })),
@@ -306,7 +275,7 @@ it('appends ledger events and corrections atomically, and returns the same event
   expect(stored.body).toMatchObject({
     format: 'code',
     valid: true,
-    events: [first, adult.event!, correction.event!],
+    events: [first, adult, correction],
     issues: [],
     warnings: [],
   });
@@ -327,7 +296,7 @@ it('appends ledger events and corrections atomically, and returns the same event
 });
 
 it('rejects the former callout shape at mock LK and round-trips a standalone code block', async () => {
-  const code = eventBlock('code', created.event!);
+  const code = eventBlock('code', created);
   const path = { resourceId: resource, documentId: mainId };
   const opts = {
     project: PROJECT,
@@ -354,13 +323,13 @@ it('rejects the former callout shape at mock LK and round-trips a standalone cod
     message: expect.stringContaining('callout cannot contain paragraph, code here'),
   });
   expect(w.repo.blocks.get(mainId)).toEqual({ version: 1, blocks: [infobox, unsupported] });
-  expect((await append(created.event!)).body).toMatchObject({ status: 'written', verified: true });
+  expect((await append(created)).body).toMatchObject({ status: 'written', verified: true });
   expect(ledger().blocks).toEqual([{ ...code, id: expect.any(String) }]);
 });
 
 it('warns about an edited summary without breaking the hash chain or blocking a subsequent append', async () => {
-  const first = created.event!;
-  const second = adult.event!;
+  const first = created;
+  const second = adult;
   const block = eventBlock('code', first);
   block.text = block.text!.replace('1. core.create', 'Edited summary for core.create');
   ledger().blocks.push(block);
@@ -385,7 +354,7 @@ it('refuses a 412 after an external edit between the ledger read and send', asyn
     return w.repo.respond(req);
   });
   try {
-    const response = await append(created.event!);
+    const response = await append(created);
     expect(response.body, response.text).toMatchObject({ error: { code: 'VERSION_CONFLICT' } });
     expect(ledger().blocks).toEqual([unsupported]);
   } finally {
@@ -394,12 +363,12 @@ it('refuses a 412 after an external edit between the ledger read and send', asyn
 });
 
 it('reports each malformed ledger block and refuses to append past it', async () => {
-  const edited = eventBlock('code', created.event!);
+  const edited = eventBlock('code', created);
   edited.text += ' ';
   ledger().blocks.push(edited, unsupported);
   const result = await call('read_system_ledger', { resource });
   expect(result.body).toMatchObject({ valid: false, issues: [{ block: 1 }, { block: 2 }] });
-  expect((await append(created.event!)).body).toMatchObject({ error: { code: 'MALFORMED_LEDGER' } });
+  expect((await append(created)).body).toMatchObject({ error: { code: 'MALFORMED_LEDGER' } });
   expect(ledger().blocks).toHaveLength(2);
 });
 
@@ -407,12 +376,12 @@ it('round-trips the table format through the same ledger tools', async () => {
   const live = w.stack.runtime.configSettings.live;
   live.set('PROGRESSION_LEDGER_FORMAT', 'table', 'owner', Date.now());
   try {
-    const result = await append(created.event!);
+    const result = await append(created);
     expect(result.body, result.text).toMatchObject({ verified: true, format: 'table' });
     expect(ledger().blocks[0]).toMatchObject({ kind: 'table' });
     expect((await call('read_system_ledger', { resource })).body).toMatchObject({
       valid: true,
-      events: [created.event!],
+      events: [created],
     });
   } finally {
     live.set('PROGRESSION_LEDGER_FORMAT', null, 'owner', Date.now());
@@ -496,14 +465,14 @@ it('returns the existing ledger event if another job appended it before the fenc
   w.overrides.set(route, (req) => {
     const reply = w.repo.respond(req);
     if (req.method === 'GET' && reads++ === 0) {
-      ledger().blocks.push(eventBlock('code', created.event!));
+      ledger().blocks.push(eventBlock('code', created));
       ledger().version++;
     }
     return reply;
   });
   try {
-    const result = await append(created.event!);
-    expect(result.body, result.text).toMatchObject({ status: 'duplicate', event: created.event! });
+    const result = await append(created);
+    expect(result.body, result.text).toMatchObject({ status: 'duplicate', event: created });
     expect(ledger().blocks).toHaveLength(1);
   } finally {
     w.overrides.delete(route);

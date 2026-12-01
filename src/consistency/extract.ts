@@ -383,10 +383,12 @@ export function principalValue(v: string): string {
 const clip = (s: string, n = 300) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const tidy = (s: string) => s.replace(/\s+/g, ' ').trim();
 
+export const SENTENCE_BREAK = /(?<!\b(?:c|ca|approx|St|Dr|Mr|Mrs|Ms))[.!?]+["”’)]*\s+(?=\S)/u;
+
 /** A text's sentences (a "c." or "ca." never ends one). */
 export function sentences(text: string): string[] {
   return text
-    .split(/(?<!\b(?:c|ca|approx|St|Dr|Mr|Mrs|Ms))[.!?]+["”’)]*\s+(?=\S)/u)
+    .split(SENTENCE_BREAK)
     .map(tidy)
     .filter((s) => s !== '');
 }

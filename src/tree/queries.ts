@@ -369,7 +369,7 @@ export class TreeQueries {
   counts(projectId: string): TreeAnswer<TreeCounts> {
     const empty: TreeCounts = {
       total: 0,
-      byKind: { root: 0, index: 0, bsrc: 0, bwrk: 0, barc: 0, unclassified: 0 },
+      byKind: { root: 0, index: 0, bsrc: 0, bwrk: 0, barc: 0, narrative: 0, unclassified: 0 },
       maxDepth: 0,
       stale: 0,
       propertiesPending: 0,
@@ -429,6 +429,11 @@ export class TreeQueries {
   }
 
   // ============================================================================================ exact names
+
+  /** Ids of indexes with this exact display name, ignoring case. */
+  indexIdsNamed(projectId: string, name: string): readonly string[] {
+    return this.answer(projectId, [], () => this.store.indexIdsNamed(projectId, name)).data;
+  }
 
   /**
    * Every node with a name exactly equal to `name` in any of `fields` (default: all four), each match with the field

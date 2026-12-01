@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { graphEvents } from '../skills/events.js';
 import { actionDefinition } from './skill-actions.js';
 import { effectsInput, fixedInput, milliseconds, type EffectProvider } from './skill-resources.js';
 import { name, nat, statInput } from './values.js';
@@ -13,7 +14,14 @@ const points = { currency: z.enum(['ordinary', 'racial', 'ascendant', 'divine'])
 const action = { id: name };
 const simple = <T extends string>(type: T) => z.strictObject({ type: z.literal(type) });
 const body = z.discriminatedUnion('type', [
-  z.strictObject({ type: z.literal('character.create'), ...race, soul: z.boolean() }),
+  ...graphEvents,
+  z.strictObject({
+    type: z.literal('character.create'),
+    ...race,
+    soul: z.boolean(),
+    classId: name.optional(),
+    lifeId: name.optional(),
+  }),
   z.strictObject({ type: z.literal('race.replace'), ...race }),
   z.strictObject({ type: z.literal('adulthood'), allocation: statInput }),
   simple('soul.manifest'),
@@ -54,6 +62,11 @@ export const eventSchema = z.strictObject({
   at: milliseconds,
   source: name,
   ruleVersion: identifier,
+  expectedHead: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .nullable()
+    .optional(),
   orderUnknownWith: z.array(identifier).min(1).optional(),
   body,
 });

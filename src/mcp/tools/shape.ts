@@ -1,3 +1,4 @@
+import type { UndatedEvents } from '../../chronology/undated.js';
 /**
  * Result shaping shared by every tool (PLAN §7):
  *
@@ -115,6 +116,7 @@ export interface DiscoverServices {
   readonly restores?: Restores;
   /** v2 E2 (ADR 0044): the audits (audit_findings). */
   readonly audits?: Audits;
+  readonly undatedEvents?: UndatedEvents;
   /** v2 E4 (ADR 0046): the undo of a block-by-block page write that stopped part-way. */
   readonly blockwiseUndo?: BlockwiseUndo;
   /** v3 F3a (ADR 0050): the setting packs (their rules, attachments, governance and approval). */

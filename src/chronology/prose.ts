@@ -44,6 +44,8 @@ import { isNonCurrent, sentenceSpans } from '../consistency/extract.js';
 import { insideQuotes } from '../packs/rename/text.js';
 import { Slicer } from '../observability/slices.js';
 import { locate, occurrences, oneRun, partsOf, type RunsPart } from '../text/runs.js';
+import { pageUnits } from '../appraisal/fts.js';
+import type { TextUnit } from '../appraisal/extract.js';
 import type { PageReader } from '../appraisal/reader.js';
 import type { OverlayPage } from '../appraisal/overlay.js';
 import { lifecycleFrom } from '../lifecycle/settings.js';
@@ -736,6 +738,76 @@ const sameKcy = (a: KcyValue, b: KcyValue) =>
 
 // ============================================================================================ the service
 
+/** Why a page is out of scope, or null (the appraisal's labels; never re-derived). */
+function prosePageExclusion(
+  page: OverlayPage,
+  reader: PageReader,
+  rootId: string | null,
+  config: ChronologyConfig,
+): ExclusionReason | null {
+  if (config.resourceId && page.id === config.resourceId) return 'chronology page';
+  const path = reader.path(page.id);
+  if (rootId !== null && path.ids[0] !== rootId) return 'outside the AI REPOSITORY';
+  const l = reader.labels(page.id);
+  if (l.area === 'legacy') return 'Legacy Canon Archive';
+  if (l.area === 'design') return 'Design References';
+  if (l.lifecycle === 'Working') return 'Working';
+  if (l.lifecycle === 'Archived') return 'Archived';
+  return null;
+}
+
+export function proseScope(
+  reader: PageReader,
+  rootId: string | null,
+  config: ChronologyConfig,
+  lifecycle: ReturnType<typeof lifecycleFrom>,
+  markers: readonly string[] | null,
+) {
+  const compiledMarkers = markers
+    ? markers
+        .map((m) =>
+          m
+            .normalize('NFKC')
+            .toLowerCase()
+            .replace(/[\s\p{Pd}_]+/gu, ' ')
+            .replace(/^[^\p{L}\p{N}]+/u, '')
+            .trim(),
+        )
+        .filter((m) => m !== '')
+    : null;
+  const au = nameKey(lifecycle.continuityTypes.au);
+  const nonCurrentType = nameKey(lifecycle.continuityTypes.nonCurrent);
+  const continuityField = nameKey(lifecycle.fields.continuityType);
+
+  return {
+    markers: compiledMarkers,
+    pageExclusion(page: OverlayPage, units: readonly TextUnit[]) {
+      const why = prosePageExclusion(page, reader, rootId, config);
+      const continuity = units.find(
+        (u) => u.unit === 'fact' && u.field && nameKey(u.field) === continuityField,
+      );
+      return (
+        why ??
+        (continuity && nameKey(continuity.text) === au
+          ? 'AU continuity'
+          : continuity && nameKey(continuity.text) === nonCurrentType
+            ? 'non-current continuity'
+            : null)
+      );
+    },
+    unitExclusion(u: TextUnit) {
+      if (
+        !['text', 'heading', 'row', 'fact'].includes(u.unit) ||
+        (u.unit === 'fact' && u.field && nameKey(u.field) === continuityField)
+      )
+        return 'other unit';
+      if (isNonCurrent(u.section, compiledMarkers)) return 'non-current section';
+      if (u.unit === 'row' && isNonCurrent(u.text, compiledMarkers, { row: true })) return 'non-current row';
+      return null;
+    },
+  };
+}
+
 export class ChronologyProse {
   private readonly running = new Map<string, Promise<ProseRun>>();
 
@@ -829,19 +901,8 @@ export class ChronologyProse {
         'No migration map is built: only KCYs were checked against the calendar engine; the old-date rules need a map (build one on the Chronology page).',
       );
     const lifecycle = lifecycleFrom(this.d.projectSettings(projectId));
-    const markers = this.d.nonCurrentMarkers(projectId);
-    const compiledMarkers = markers
-      ? markers
-          .map((m) =>
-            m
-              .normalize('NFKC')
-              .toLowerCase()
-              .replace(/[\s\p{Pd}_]+/gu, ' ')
-              .replace(/^[^\p{L}\p{N}]+/u, '')
-              .trim(),
-          )
-          .filter((m) => m !== '')
-      : null;
+    const scope = proseScope(reader, state.rootId, config, lifecycle, this.d.nonCurrentMarkers(projectId));
+    const compiledMarkers = scope.markers;
     const narrative = new Set<string>();
     for (const root of this.d.narrativeRoots(projectId) ?? [])
       for (const p of reader.descendants(root)) narrative.add(p.id);
@@ -849,12 +910,7 @@ export class ChronologyProse {
     const kcyStyle = config.style.kcy;
     const firstKcy = cal.engine.kcyOf(cal.engine.minMinute);
     const lastKcy = cal.engine.kcyOf(cal.engine.maxMinute);
-    const unitsOf = this.d.db.prepare(
-      `SELECT f.unit AS unit, f.text AS text, f.document_id AS document_id, f.block_id AS block_id, f.field AS field,
-              f.section AS section
-       FROM appraisal_fts_rows r JOIN appraisal_fts f ON f.rowid = r.fts_rowid
-       WHERE r.project_id = ? AND r.page_id = ? ORDER BY r.fts_rowid`,
-    );
+    const readUnits = pageUnits(this.d.db, 'indexed');
     const excluded: Record<string, number> = {};
     const unitsExcluded: Record<string, number> = {};
     const missing: { id: string; name: string; pieces: string[] }[] = [];
@@ -863,46 +919,19 @@ export class ChronologyProse {
     let scanned = 0;
     let unitCount = 0;
     const slicer = new Slicer();
-    const au = nameKey(lifecycle.continuityTypes.au);
-    const nonCurrentType = nameKey(lifecycle.continuityTypes.nonCurrent);
-    const continuityField = nameKey(lifecycle.fields.continuityType);
     const temporalField = nameKey(lifecycle.fields.temporalScope);
     // v3 F14.1: the ages the migration compressed (an era with a row whose year moved). A duration is listed only on a
     // page that mentions a date of one of them, or whose Temporal Scope reaches into one; with no map, on every page.
     const compressed = look ? compressedEras(look) : null;
     let durationsWithheld = 0;
     // v3 F14.2 (A1): pass one settles the scope and weighs every in-scope unit's words (their IDF); pass two classifies.
-    type IndexUnit = {
-      unit: string;
-      text: string;
-      documentId: string | null;
-      blockId: string | null;
-      field: string | null;
-      section: string | null;
-    };
-    const unitsOfPage = (id: string): IndexUnit[] =>
-      (unitsOf.all(projectId, id) as Obj[]).map((r) => ({
-        unit: String(r.unit),
-        text: typeof r.text === 'string' ? r.text : '',
-        documentId: (r.document_id as string | null) ?? null,
-        blockId: (r.block_id as string | null) ?? null,
-        field: (r.field as string | null) ?? null,
-        section: (r.section as string | null) ?? null,
-      }));
-    /** The units of an in-scope page the check reads (a unit left out is counted on the first pass only). */
-    const scannedUnits = (units: readonly IndexUnit[], count: boolean): IndexUnit[] =>
+    const unitsOfPage = (id: string) => readUnits(projectId, id);
+    const scannedUnits = (units: readonly TextUnit[], count: boolean) =>
       units.filter((u) => {
-        if (u.unit !== 'text' && u.unit !== 'heading' && u.unit !== 'row' && u.unit !== 'fact') return false;
-        if (u.unit === 'fact' && u.field && nameKey(u.field) === continuityField) return false;
-        if (isNonCurrent(u.section, compiledMarkers)) {
-          if (count) unitsExcluded['non-current section'] = (unitsExcluded['non-current section'] ?? 0) + 1;
-          return false;
-        }
-        if (u.unit === 'row' && isNonCurrent(u.text, compiledMarkers, { row: true })) {
-          if (count) unitsExcluded['non-current row'] = (unitsExcluded['non-current row'] ?? 0) + 1;
-          return false;
-        }
-        return true;
+        const reason = scope.unitExclusion(u);
+        if (reason && count && reason !== 'other unit')
+          unitsExcluded[reason] = (unitsExcluded[reason] ?? 0) + 1;
+        return !reason;
       });
     const weights = new WordWeights();
     const pages: OverlayPage[] = [];
@@ -911,18 +940,8 @@ export class ChronologyProse {
     for (const page of reader.all()) {
       if (slicer.due()) await slicer.turn();
       if (page.kind === 'root') continue;
-      const why = this.exclusion(page, reader, state.rootId, config);
       const units = unitsOfPage(page.id);
-      const continuity = units.find(
-        (u) => u.unit === 'fact' && u.field && nameKey(u.field) === continuityField,
-      );
-      const reason =
-        why ??
-        (continuity && nameKey(continuity.text) === au
-          ? 'AU continuity'
-          : continuity && nameKey(continuity.text) === nonCurrentType
-            ? 'non-current continuity'
-            : null);
+      const reason = scope.pageExclusion(page, units);
       if (reason) {
         excluded[reason] = (excluded[reason] ?? 0) + 1;
         // v3 F14.2 (D1): the chronology page stays out, but its age tables' description cells are read (never the Date
@@ -1090,24 +1109,6 @@ export class ChronologyProse {
       }
     }
     return out;
-  }
-
-  /** Why a page is out of scope, or null (the appraisal's labels; never re-derived). */
-  private exclusion(
-    page: OverlayPage,
-    reader: PageReader,
-    rootId: string | null,
-    config: ChronologyConfig,
-  ): ExclusionReason | null {
-    if (config.resourceId && page.id === config.resourceId) return 'chronology page';
-    const path = reader.path(page.id);
-    if (rootId !== null && path.ids[0] !== rootId) return 'outside the AI REPOSITORY';
-    const l = reader.labels(page.id);
-    if (l.area === 'legacy') return 'Legacy Canon Archive';
-    if (l.area === 'design') return 'Design References';
-    if (l.lifecycle === 'Working') return 'Working';
-    if (l.lifecycle === 'Archived') return 'Archived';
-    return null;
   }
 
   private async classifyUnit(o: {
