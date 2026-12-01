@@ -55,6 +55,12 @@ describe('showLowLevelTools, per profile', () => {
         'lk_api_read',
         'lk_api_write',
         'read_document',
+        // S2 progression native tools.
+        'append_system_ledger',
+        'read_infobox',
+        'read_system_ledger',
+        'set_infobox_row',
+        'set_meter',
         'search',
         'set_facts',
         'write_page',
@@ -151,7 +157,7 @@ describe('showLowLevelTools, per profile', () => {
     expect(await list(a.token)).not.toContain('lk_api_list_operations');
   });
 
-  it('shows 86 tools off and 86 + 3 + 2 + 89 on (with the later tools)', async () => {
+  it('lists 88 tools by default and adds the low-level tools when enabled', async () => {
     const t = w.stack.newToken('counting', 'write');
     // 61 before v2 E3b; get_resources, bridge_proposals_mine and bridge_job_wait were merged (-3) and lk_upload_image and
     // create_bare_resource are hidden by default (-2); v3 F3b's four pack tools (+4); v3 F3c's five appraisal tools (+5);
@@ -161,10 +167,10 @@ describe('showLowLevelTools, per profile', () => {
     // v3 F5c (ADR 0069): bridge_workstream, bridge_workstream_report, query_facts and arkona_identity_reconcile (+4).
     // v3 F7b (ADR 0071): arkona_get_art (+1).
     // v3 F13 (ADR 0083): arkona_create_territory (+1).
-    // v3 F14 (ADR 0084): chronology_prose_fix (+1).
-    expect(await list(t.token)).toHaveLength(86 - 12 + 4 + 1 + 2 + 1 + 1);
+    // v3 F14 (ADR 0084): chronology_prose_fix (+1) and S2 progression (+5).
+    expect(await list(t.token)).toHaveLength(88);
     w.stack.policy.commands.setShowLowLevelTools('owner', t.profileId, true);
-    expect(await list(t.token)).toHaveLength(86 - 12 + 4 + 1 + 2 + 1 + 1 + 3 + 2 + operations.length);
+    expect(await list(t.token)).toHaveLength(88 + LOW.length + RARE.length + operations.length);
   });
 
   it('leaves call-time enforcement exactly as it was: a hidden tool is still allowed or refused by policy', async () => {

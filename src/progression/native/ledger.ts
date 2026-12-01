@@ -4,29 +4,28 @@ import type { Json, LedgerEvent } from '../core/types.js';
 import { canonicalJson, digest } from '../core/values.js';
 
 export type LedgerFormat = 'code' | 'table';
-const name = z.string().refine((s) => s.trim().length > 0, 'Expected non-empty text.');
+const name = z.string().regex(/\S/u, 'Expected non-empty text.');
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const json: z.ZodType<Json> = z.lazy(() =>
   z.union([z.string(), z.boolean(), z.null(), z.array(json), z.record(z.string(), json)]),
 );
-export const ledgerEventSchema = z
-  .strictObject({
-    eventId: name,
-    seq: z.string().regex(/^[1-9][0-9]*$/),
-    prevHash: hash.nullable(),
-    type: name,
-    kumikanDate: name,
-    inputs: json,
-    attestations: z.array(
-      z.strictObject({ requirement: name, decidedBy: z.literal('owner'), evidence: z.array(name).min(1) }),
-    ),
-    stateDigest: hash,
-    supersedes: name.optional(),
-  })
-  .transform(({ supersedes, ...event }): LedgerEvent => ({
-    ...event,
-    ...(supersedes ? { supersedes } : {}),
-  }));
+export const ledgerEventSchema = z.strictObject({
+  eventId: name,
+  seq: z.string().regex(/^[1-9][0-9]*$/),
+  prevHash: hash.nullable(),
+  type: name,
+  kumikanDate: name,
+  inputs: json,
+  attestations: z.array(
+    z.strictObject({ requirement: name, decidedBy: z.literal('owner'), evidence: z.array(name).min(1) }),
+  ),
+  stateDigest: hash,
+  supersedes: name.optional(),
+});
+
+export function ledgerEventOf({ supersedes, ...event }: z.infer<typeof ledgerEventSchema>): LedgerEvent {
+  return { ...event, ...(supersedes === undefined ? {} : { supersedes }) };
+}
 
 type Block = {
   kind: string;
@@ -131,7 +130,7 @@ export function parseLedger(format: LedgerFormat, blocks: readonly unknown[]) {
       const [line, payload] = codecs[format].read(raw as Block);
       if (typeof line !== 'string' || typeof payload !== 'string')
         throw new Error('Expected text in the summary and the JSON payload.');
-      event = ledgerEventSchema.parse(JSON.parse(payload));
+      event = ledgerEventOf(ledgerEventSchema.parse(JSON.parse(payload)));
       if (canonicalJson(event) !== payload || summary(event) !== line)
         throw new Error('The summary or canonical JSON has been edited.');
       if (ids.has(event.eventId)) throw new Error('Duplicate event id in stored ledger.');

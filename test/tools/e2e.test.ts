@@ -57,6 +57,12 @@ describe('the MCP surface with the official client', () => {
         // showLowLevelTools (v2 E3b, ADR 0045).
         'query_facts', // v3 F5c (ADR 0069, H7)
         'read_document',
+        // S2 progression native tools.
+        'append_system_ledger',
+        'read_infobox',
+        'read_system_ledger',
+        'set_infobox_row',
+        'set_meter',
         'search',
         'set_facts', // v2 C2a
         'write_page', // v2 C1

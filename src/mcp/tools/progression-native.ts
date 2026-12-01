@@ -9,6 +9,7 @@ import type { StepSpec } from '../../jobs/types.js';
 import {
   checkLedgerAppend,
   eventBlock,
+  ledgerEventOf,
   ledgerEventSchema,
   parseLedger,
 } from '../../progression/native/ledger.js';
@@ -464,7 +465,7 @@ function ledgerTools(deps: ToolDeps): McpToolProvider[] {
               },
               pd,
             );
-          const event = args.event;
+          const event = ledgerEventOf(args.event);
           let decision;
           try {
             decision = checkLedgerAppend(r.events, event);

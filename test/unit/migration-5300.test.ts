@@ -119,7 +119,8 @@ function seed(db: Db): void {
 describe('migration 5300 (agent_profiles rebuilt)', () => {
   it('keeps every profile, grant, token, consent code and history row, and every profile_id', () => {
     const db = openDatabase(':memory:');
-    runMigrations(db, migrationsBefore5300());
+    const migrations = migrationsBefore5300();
+    runMigrations(db, migrations);
     seed(db);
     expect(db.pragma('foreign_key_check')).toEqual([]);
 
@@ -132,7 +133,9 @@ describe('migration 5300 (agent_profiles rebuilt)', () => {
     expect(before.auth_codes).toHaveLength(2);
     expect(before.write_journal).toHaveLength(1);
 
-    const result = runMigrations(db);
+    const file = '5300_gemini_kind_and_profile_delete.sql';
+    cpSync(join(defaultMigrationsDir(), file), join(migrations, file));
+    const result = runMigrations(db, migrations);
     expect(result.applied).toEqual(['5300_gemini_kind_and_profile_delete.sql']);
 
     // Every other table is byte-for-byte what it was: nothing cascaded, nothing nulled.
@@ -193,7 +196,7 @@ describe('migration 5300 (agent_profiles rebuilt)', () => {
     expect(db.pragma('foreign_key_check')).toEqual([]);
 
     // Run again: nothing to apply, the checksum matches.
-    expect(runMigrations(db).applied).toEqual([]);
+    expect(runMigrations(db, migrations).applied).toEqual([]);
   });
 
   it('rolls back whole, losing nothing, if a profile_id would be left dangling', () => {
