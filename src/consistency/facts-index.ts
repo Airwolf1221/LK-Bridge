@@ -12,6 +12,7 @@
  */
 import { Slicer } from '../observability/slices.js';
 import { createHash } from 'node:crypto';
+import { pageUnits } from '../appraisal/fts.js';
 import type { Db } from '../db/open.js';
 import type { OverlayPage } from '../appraisal/overlay.js';
 import type { DateReading } from './dates.js';
@@ -221,18 +222,13 @@ export class FactIndex {
     for (const p of overlay.pages.values()) if (stored.get(p.id) !== pageStamp(p)) changed.push(p);
     const gone = [...stored.keys()].filter((id) => !overlay.pages.has(id));
     if (changed.length === 0 && gone.length === 0) return { built: false, reread: 0 };
-    const unitsOf = this.db.prepare(
-      `SELECT f.unit AS unit, f.text AS text, f.document_id AS document_id, f.block_id AS block_id, f.field AS field,
-              f.section AS section
-       FROM appraisal_fts_rows r JOIN appraisal_fts f ON f.rowid = r.fts_rowid
-       WHERE r.project_id = ? AND r.page_id = ? ORDER BY r.fts_rowid`,
-    );
+    const unitsOf = pageUnits(this.db, 'indexed');
     const pages: { page: OverlayPage; facts: ExtractedFact[]; meta: PageMeta }[] = [];
     const slicer = new Slicer();
     for (const p of changed) {
       // R4 B12: a turn of the event loop every slice (a new change snapshot can re-read hundreds of pages).
       if (slicer.due()) await slicer.turn();
-      const units = (unitsOf.all(projectId, p.id) as Obj[]).map(unitOf);
+      const units = unitsOf(projectId, p.id);
       const x = extractPageFacts(p.id, units, env.ctx);
       pages.push({ page: p, ...x });
     }
@@ -274,12 +270,7 @@ export class FactIndex {
         .prepare('SELECT DISTINCT page_id FROM appraisal_fts_rows WHERE project_id = ? ORDER BY page_id')
         .all(projectId) as { page_id: string }[]
     ).map((r) => r.page_id);
-    const unitsOf = this.db.prepare(
-      `SELECT f.unit AS unit, f.text AS text, f.document_id AS document_id, f.block_id AS block_id, f.field AS field,
-              f.section AS section
-       FROM appraisal_fts_rows r JOIN appraisal_fts f ON f.rowid = r.fts_rowid
-       WHERE r.project_id = ? AND r.page_id = ? ORDER BY r.fts_rowid`,
-    );
+    const unitsOf = pageUnits(this.db, 'indexed');
     const slicer = new Slicer();
     for (const id of ids) {
       if (slicer.due()) await slicer.turn();
@@ -287,8 +278,7 @@ export class FactIndex {
       if (!page) continue;
       // Only what the extractor reads is kept: the page's name, its facts, and text holding a life-event verb.
       const units: Unit[] = [];
-      for (const r of unitsOf.all(projectId, id) as Obj[]) {
-        const u = unitOf(r);
+      for (const u of unitsOf(projectId, id)) {
         if (u.unit === 'name' || u.unit === 'fact' || /\b(?:born|died|dies|killed)\b/iu.test(u.text))
           units.push(u);
       }
@@ -445,15 +435,4 @@ export class FactIndex {
       continuity: (r.continuity as string | null) ?? null,
     };
   }
-}
-
-function unitOf(r: Obj): Unit {
-  return {
-    unit: String(r.unit),
-    text: typeof r.text === 'string' ? r.text : '',
-    documentId: (r.document_id as string | null) ?? null,
-    blockId: (r.block_id as string | null) ?? null,
-    field: (r.field as string | null) ?? null,
-    section: (r.section as string | null) ?? null,
-  };
 }
