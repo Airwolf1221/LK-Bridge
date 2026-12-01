@@ -1,0 +1,154 @@
+import { actionEvent, initiate, type Actions } from './skill-actions.js';
+import { type ParsedEvent } from './skill-events.js';
+import { SCALE } from './fixed.js';
+import {
+  baseline,
+  effectsInput,
+  emptyEffects,
+  maxima,
+  pay,
+  pools,
+  reconcilePool,
+  type Environment,
+  type Resolver,
+} from './skill-resources.js';
+import type { RuleSet } from './skill-rules.js';
+import { awardAmount, awardXp, complete, grantLevel, progression, refund, spend } from './skill-xp.js';
+import { flat, max, requireRule, statKeys, total, type Stats } from './values.js';
+
+function empty(r: RuleSet, time: bigint) {
+  return {
+    ...progression(),
+    now: time,
+    race: '',
+    stats: flat(0n),
+    adult: null as Stats | null,
+    effects: effectsInput.parse(emptyEffects()),
+    pools: pools(r, time),
+    environment: null as Environment,
+    activity: { casting: false, strenuous: false },
+    actions: { active: [], cooldowns: [] } as Actions,
+  };
+}
+export type SkillCharacter = ReturnType<typeof empty>;
+
+function refresh(s: SkillCharacter, r: RuleSet, resolve: Resolver) {
+  const maximum = maxima(s.stats, s.soul, s.effects, r);
+  const casting =
+    s.activity.casting || s.actions.active.some(({ definition: d }) => d.magical ?? d.pool === 'ap');
+  const strenuous = s.activity.strenuous || s.actions.active.some(({ definition: d }) => d.strenuous);
+  for (const pool of ['hp', 'ap', 'sta'] as const) {
+    const ap = pool === 'ap',
+      sta = pool === 'sta';
+    const rate = ap ? s.effects.apRate : sta ? s.effects.staRate : undefined;
+    const multiplier = max(0n, SCALE + (rate?.percent.reduce((a, b) => a + b, 0n) ?? 0n));
+    reconcilePool(
+      pool,
+      s.pools[pool],
+      {
+        max: maximum[pool],
+        ruleVersion: r.version,
+        multiplier,
+        flat: rate?.flat ?? 0n,
+        paused: ap ? casting : sta && strenuous,
+        environment: ap ? s.environment : null,
+        completed: ap && s.completed,
+      },
+      s.now,
+      resolve,
+    );
+  }
+}
+// Mutates a private candidate. The ledger publishes it only after every check succeeds.
+export function reduceEvent(
+  previous: SkillCharacter | null,
+  e: ParsedEvent,
+  resolve: Resolver,
+): SkillCharacter {
+  const r = resolve(e.ruleVersion),
+    b = e.body,
+    id = e.eventId;
+  requireRule(previous || b.type === 'character.create', 'create character first');
+  const s = previous ?? empty(r, e.at);
+  requireRule(e.at >= s.now, 'time precedes ledger');
+  requireRule(
+    s.actions.active.every((a) => a.due === null || a.due >= e.at),
+    'outstanding upkeep',
+  );
+  s.now = e.at;
+  switch (b.type) {
+    case 'character.create':
+    case 'race.replace': {
+      if (b.type === 'character.create') {
+        requireRule(!s.race, 'already created');
+        s.soul = b.soul;
+        grantLevel(s, r, id);
+      } else requireRule(b.race !== s.race, 'race must change');
+      s.race = b.race;
+      s.stats = baseline(b.race, b.allocation, r);
+      for (const k of statKeys) s.stats[k] += s.adult?.[k] ?? 0n;
+      break;
+    }
+    case 'adulthood':
+      requireRule(
+        !s.adult &&
+          total(b.allocation) === r.character.adultTotal &&
+          statKeys.every((k) => b.allocation[k] <= r.character.adultMax),
+        'invalid adulthood allocation',
+      );
+      s.adult = b.allocation;
+      for (const k of statKeys) s.stats[k] += s.adult[k];
+      break;
+    case 'soul.manifest':
+      requireRule(!s.soul, 'Soul already present');
+      s.soul = true;
+      break;
+    case 'ascension.begin':
+      requireRule(s.xp.regime === 'mortal', 'ascension already begun');
+      s.xp.regime = 'divine';
+      break;
+    case 'ascension.complete':
+      complete(s, r, id);
+      break;
+    case 'ascension.reverse':
+      throw new Error('UNSUPPORTED');
+    case 'xp.award':
+      awardXp(s, r, id, awardAmount(b.B, b.C, b.N));
+      break;
+    case 'currency.spend':
+      spend(s, b.currency, b.amount, id);
+      break;
+    case 'currency.refund':
+      refund(s, b.currency, b.amount, id);
+      break;
+    case 'effects.set':
+      s.effects = b.effects;
+      break;
+    case 'environment.set':
+      s.environment =
+        b.environment === null
+          ? null
+          : 'synthetic' in b.environment
+            ? { synthetic: true, factor: SCALE, source: e.source }
+            : { ...b.environment, synthetic: false };
+      break;
+    case 'activity.set':
+      s.activity = { casting: b.casting, strenuous: b.strenuous };
+      break;
+    case 'resource.spend':
+      requireRule(pay(b.pool, s.pools[b.pool], b.amount, s.now, resolve), 'insufficient resources');
+      break;
+    case 'action.initiate':
+      initiate(s, b.id, b.definition, b.qualified, r, resolve);
+      break;
+    case 'action.complete':
+    case 'action.interrupt':
+    case 'upkeep.due':
+      actionEvent(s, b.id, b.type, resolve);
+      break;
+    case 'time.elapse':
+      return s;
+  }
+  refresh(s, r, resolve);
+  return s;
+}
