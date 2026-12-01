@@ -11,8 +11,29 @@ import { DEFAULT_LK_ASSET_HOSTS } from '../lk/constants.js';
 import { type OutboundPortAllowlist, parseOutboundPortAllowlist } from '../auth/ports.js';
 import { bool, fraction, intFrom, numberFrom } from './schema-helpers.js';
 
+export const DEFAULT_PROGRESSION_SETTINGS = {
+  ledgerDocument: 'System Ledger',
+  ledgerFormat: 'code',
+  hiddenDocumentName: 'Hidden',
+  groupWrite: false,
+} as const;
+
 /** The tool layer's schema (`loadToolsConfig`). Exported for the settings registry (v3 F8, ADR 0073). */
 export const TOOLS_ENV_SCHEMA = z.object({
+  PROGRESSION_LEDGER_DOCUMENT: z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .default(DEFAULT_PROGRESSION_SETTINGS.ledgerDocument),
+  PROGRESSION_LEDGER_FORMAT: z.enum(['code', 'table']).default(DEFAULT_PROGRESSION_SETTINGS.ledgerFormat),
+  HIDDEN_DOCUMENT_NAME: z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .default(DEFAULT_PROGRESSION_SETTINGS.hiddenDocumentName),
+  SYSTEM_STATISTICS_GROUP_WRITE: bool(DEFAULT_PROGRESSION_SETTINGS.groupWrite),
   /** Largest image the bridge will upload (decoded bytes), from base64 or a URL. */
   UPLOAD_MAX_BYTES: intFrom(10 * 1024 * 1024, 1024, 100 * 1024 * 1024),
   /** `lk_upload_image` may fetch a public https URL. Set false to accept base64 only. */
@@ -176,6 +197,12 @@ export const DEFAULT_AUTOMATION_BUDGET_MAX_WAIT_SECONDS = 600;
 export const DEFAULT_AUTOMATION_RUN_MAX_MINUTES = 120;
 
 export interface ToolsSettings {
+  readonly progression?: {
+    readonly ledgerDocument: string;
+    readonly ledgerFormat: 'code' | 'table';
+    readonly hiddenDocumentName: string;
+    readonly groupWrite: boolean;
+  };
   readonly upload: {
     readonly maxBytes: number;
     readonly allowUrlSource: boolean;
@@ -336,6 +363,7 @@ export const DEFAULT_IMAGE_SETTINGS: ImageSettings = {
 };
 
 export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
+  progression: DEFAULT_PROGRESSION_SETTINGS,
   upload: { maxBytes: 10 * 1024 * 1024, allowUrlSource: true, fetchTimeoutMs: 15_000, putTimeoutMs: 120_000 },
   resultMaxChars: 40_000,
   outboundExtraPorts: new Set<string>(),
@@ -374,6 +402,12 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     throw new ConfigError([(err as Error).message]);
   }
   return {
+    progression: {
+      ledgerDocument: e.PROGRESSION_LEDGER_DOCUMENT,
+      ledgerFormat: e.PROGRESSION_LEDGER_FORMAT,
+      hiddenDocumentName: e.HIDDEN_DOCUMENT_NAME,
+      groupWrite: e.SYSTEM_STATISTICS_GROUP_WRITE,
+    },
     upload: {
       maxBytes: e.UPLOAD_MAX_BYTES,
       allowUrlSource: e.UPLOAD_ALLOW_URL_SOURCE,

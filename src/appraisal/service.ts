@@ -65,6 +65,7 @@ export const MAX_PAGES = 5000;
 export const MAX_LIVE_PAGES = 25;
 
 export interface AppraisalDeps {
+  readonly hidden?: (name: unknown) => boolean;
   readonly db: Db;
   readonly snapshots: SnapshotService;
   readonly audits: Pick<Audits, 'store' | 'proposeFix'>;
@@ -186,6 +187,7 @@ export class Appraisal {
     this.index = new AppraisalIndex({
       db: d.db,
       source,
+      ...(d.hidden ? { hidden: d.hidden } : {}),
       propertiesName: (projectId) => treeSettingsFrom(d.projectSettings(projectId)).propertiesName,
       now: d.now,
       ...(d.log ? { log: d.log } : {}),
@@ -269,6 +271,7 @@ export class Appraisal {
     const settings = this.d.projectSettings(projectId);
     const ts = treeSettingsFrom(settings);
     const reader = new PageReader({
+      ...(this.d.hidden ? { hidden: this.d.hidden } : {}),
       pages: this.index.pages(projectId),
       piece: (sha) => this.d.snapshots.store.getJson(sha),
       propertiesName: ts.propertiesName,

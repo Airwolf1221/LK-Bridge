@@ -30,12 +30,15 @@ export function award({ B, C, S, P }: z.output<typeof awardInput>) {
   requireRule(P.n <= P.d, 'contribution outside range');
   return (B * C.n * S.n * P.n) / (C.d * S.d * P.d);
 }
-export function digest(value: unknown): string {
-  const json = JSON.stringify(value, (_, v: unknown) => {
+export function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_, v: unknown) => {
     if (typeof v === 'bigint') return v.toString();
     if (v && typeof v === 'object' && !Array.isArray(v))
       return Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
     return v;
   });
-  return createHash('sha256').update(json).digest('hex');
+}
+
+export function digest(value: unknown): string {
+  return createHash('sha256').update(canonicalJson(value)).digest('hex');
 }

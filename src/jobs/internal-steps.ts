@@ -135,7 +135,8 @@ const collectionState = z.object({ items: z.array(itemState).max(256), filter: z
 const propertyCheck = z
   .object({
     label,
-    kind: z.enum(['propertyRows', 'collection']),
+    kind: z.enum(['propertyRows', 'collection', 'propertyVersion']),
+    propertyVersion: z.string().optional(),
     resourceId: id,
     propertyId: id,
     rows: z.array(rowState).max(256).optional(),
@@ -144,9 +145,17 @@ const propertyCheck = z
     version: z.string().min(1).max(256).optional(),
   })
   .strict()
-  .refine((c) => (c.kind === 'propertyRows' ? c.rows !== undefined : c.collection !== undefined), {
-    message: 'a propertyRows check needs rows; a collection check needs collection',
-  });
+  .refine(
+    (c) =>
+      c.kind === 'propertyRows'
+        ? c.rows !== undefined
+        : c.kind === 'propertyVersion'
+          ? c.propertyVersion !== undefined
+          : c.collection !== undefined,
+    {
+      message: 'a propertyRows check needs rows; a collection check needs collection',
+    },
+  );
 
 /** One property of a template, as a copy of it must show it (v2 C2b): its ids are the template's. */
 const templateProperty = z
@@ -383,6 +392,7 @@ const expectedProperty = z
     rows: z.array(rowState).max(256).optional(),
     collection: collectionState.optional(),
     datedRowId: id.optional(),
+    rawHash: z.string().optional(),
   })
   .strict();
 
@@ -593,7 +603,9 @@ export const recordParamsSchema = z
          * v2 D1: which record (`lifecycle`, the default, or `chronology`); v3 F3a: `pack` (a setting pack's); v3 F6c
          * (ADR 0080): `registry_roles` (a role binding, once the job that made its index succeeded).
          */
-        store: z.enum(['lifecycle', 'chronology', 'pack', 'registry_roles']).optional(),
+        store: z
+          .enum(['lifecycle', 'chronology', 'pack', 'registry_roles', 'progression_meter_style'])
+          .optional(),
       })
       .strict(),
   })
@@ -602,7 +614,8 @@ export const recordParamsSchema = z
 export type ExpectCheck =
   | {
       readonly label: string;
-      readonly kind: 'propertyRows' | 'collection';
+      readonly kind: 'propertyRows' | 'collection' | 'propertyVersion';
+      readonly propertyVersion?: string;
       readonly resourceId: string;
       readonly propertyId: string;
       readonly rows?: readonly RowState[];
@@ -780,6 +793,7 @@ export interface SidebarCheck {
 }
 
 export interface ExpectedProperty {
+  readonly rawHash?: string;
   readonly id: string;
   readonly title: string;
   readonly rows?: readonly RowState[];

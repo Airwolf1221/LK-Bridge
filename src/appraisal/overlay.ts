@@ -22,6 +22,7 @@
  * units (`appraisal_fts`, an FTS5 table), its references to other pages (`appraisal_refs`) and its images
  * (`appraisal_images`); and per project the templates' sidebars (`appraisal_index_templates`) and the state.
  */
+import { isHiddenDocument } from '../documents/hidden.js';
 import { loggedTask } from '../maintenance/task-log.js';
 import type { Db } from '../db/open.js';
 import type { SnapshotSource } from '../audits/reader.js';
@@ -92,6 +93,7 @@ export interface EnsureOutcome {
 }
 
 export interface IndexDeps {
+  readonly hidden?: (name: unknown) => boolean;
   readonly db: Db;
   readonly source: (projectId: string) => SnapshotSource;
   /** The key-value property facts are read from (`PROPERTIES`). */
@@ -270,7 +272,9 @@ export class AppraisalIndex {
         kind: st?.rootId === id ? 'root' : c.kind,
         resourceSha: (r.resource_sha as string | null) ?? null,
         sidebarSha: (r.sidebar_sha as string | null) ?? null,
-        documents: (json(r.documents, []) as OverlayDocument[]) ?? [],
+        documents: ((json(r.documents, []) as OverlayDocument[]) ?? []).filter(
+          (d) => !(this.d.hidden ?? isHiddenDocument)(d.name),
+        ),
         sourceSnapshotId: String(r.source_snapshot_id),
         sourceTakenAt: Number(r.source_taken_at),
         unreadable: (json(r.unreadable, []) as string[]) ?? [],
@@ -582,7 +586,12 @@ export class AppraisalIndex {
     const sidebar = w.sidebarSha ? await source.piece(w.sidebarSha) : null;
     if (w.sidebarSha && sidebar === null) unreadable.push('sidebar');
     const documents: DocumentInput[] = [];
+    let hasHiddenDocument = false;
     for (const d of w.docs.values()) {
+      if ((this.d.hidden ?? isHiddenDocument)(d.name)) {
+        hasHiddenDocument = true;
+        continue;
+      }
       if (d.type !== 'page') continue;
       const piece = await source.piece(d.sha256);
       if (piece === null) unreadable.push(`document ${d.id}`);
@@ -595,7 +604,8 @@ export class AppraisalIndex {
     );
     // The images the snapshot names for the page that are not image blocks of its text (a map's image, a banner…).
     const shown = new Set(extract.images.map((i) => urlPath(i.url)));
-    for (const url of w.images)
+    // Snapshot image URLs are aggregated per page, so their source document is unknown.
+    for (const url of hasHiddenDocument ? [] : w.images)
       if (!shown.has(urlPath(url))) {
         shown.add(urlPath(url));
         extract.images.push({

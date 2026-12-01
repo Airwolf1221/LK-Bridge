@@ -14,6 +14,7 @@ import { CFG_PREFIX, CONFIG_REGISTRY, editableHere, registryEntry, type SettingE
 import {
   DEFAULT_ART_CACHE_SETTINGS,
   DEFAULT_IMAGE_SETTINGS,
+  DEFAULT_PROGRESSION_SETTINGS,
   DEFAULT_SNAPSHOT_SETTINGS,
   loadToolsConfig,
   type ToolsSettings,
@@ -126,7 +127,7 @@ export function createLiveOverrides(db: Pick<Db, 'prepare'>): LiveOverrides {
 
 // --------------------------------------------------------------------------------------- the `now` settings
 
-type Section = 'upload' | 'images' | 'snapshots' | null;
+type Section = 'upload' | 'images' | 'snapshots' | 'progression' | null;
 
 /**
  * Where each `applies: 'now'` tool setting lives in `ToolsSettings` (section, property). Every consumer reads these
@@ -134,6 +135,8 @@ type Section = 'upload' | 'images' | 'snapshots' | null;
  * there is enough.
  */
 export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, string]>> = {
+  PROGRESSION_LEDGER_FORMAT: ['progression', 'ledgerFormat'],
+  SYSTEM_STATISTICS_GROUP_WRITE: ['progression', 'groupWrite'],
   UPLOAD_FETCH_TIMEOUT_MS: ['upload', 'fetchTimeoutMs'],
   UPLOAD_PUT_TIMEOUT_MS: ['upload', 'putTimeoutMs'],
   IMAGE_MAX_PIXELS: ['images', 'maxPixels'],
@@ -214,6 +217,7 @@ export function liveToolsSettings(
     return cache.settings;
   };
   const sections = {
+    progression: { ...(base.progression ?? DEFAULT_PROGRESSION_SETTINGS) },
     upload: { ...base.upload },
     images: { ...(base.images ?? DEFAULT_IMAGE_SETTINGS) },
     snapshots: { ...(base.snapshots ?? DEFAULT_SNAPSHOT_SETTINGS) },
@@ -241,6 +245,7 @@ export function liveToolsSettings(
       },
     });
   }
+  top.progression = sections.progression;
   top.upload = sections.upload;
   top.images = sections.images;
   top.snapshots = sections.snapshots;

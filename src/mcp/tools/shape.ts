@@ -73,7 +73,11 @@ export type ToolProjects = ProjectsRuntime & SelectableProjects & { list(): Proj
  * The bridge's models the Discover and Read tools answer from (v2 B2): the repository tree, the type registry and the
  * asset tree. Optional so the tool list can be built without them (tests); a tool that needs one says so when called.
  */
+import type { MeterStyles } from '../../progression/native/meters.js';
+
 export interface DiscoverServices {
+  readonly meterStyles?: MeterStyles;
+  readonly auditReveal?: (actor: string, projectId: string, resourceId: string, documentId: string) => void;
   readonly tree: { readonly queries: TreeQueries };
   readonly registry: Pick<Registry, 'forProject'>;
   readonly assets: {

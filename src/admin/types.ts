@@ -45,6 +45,7 @@ import type { OutcomeReconciler } from '../jobs/reconcile.js';
 import type { ConfigSettingsRuntime } from './config-settings.js';
 
 export interface AdminRuntime {
+  readonly hiddenDocument?: (name: unknown) => boolean;
   readonly engine: JobEngine;
   /**
    * v3 F6a.1 (ADR 0076 amendment 1): background work an action starts ("Run audit now", "Check now"), owned by the

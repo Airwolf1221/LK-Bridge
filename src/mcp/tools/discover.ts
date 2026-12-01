@@ -6,6 +6,9 @@
  * Every tool works only inside the project's AI REPOSITORY root, and every answer from the tree states the tree's
  * status and when it was last confirmed.
  */
+import { hiddenDocument } from '../../documents/hidden.js';
+import { meterView } from '../../progression/native/meters.js';
+import { stateHash } from '../../jobs/sidebar-state.js';
 import type { ImageUploadRow } from '../../images/store.js';
 import { factsVersionFrom } from '../../facts/version.js';
 import * as z from 'zod';
@@ -523,6 +526,7 @@ export function discoverTools(deps: ToolDeps): McpToolProvider[] {
         ...(live === false
           ? {}
           : {
+              documents: liveDocuments(ctx, sidebars.get(e.node.id), e.node.documents),
               factsVersion: factsVersionOfRead(ctx, e.node.id, sidebars.get(e.node.id)),
               sidebar: sidebarOf(ctx, sidebars.get(e.node.id), level),
             }),
@@ -543,7 +547,7 @@ export function discoverTools(deps: ToolDeps): McpToolProvider[] {
     title: 'Get one or several pages and their sidebars',
     access: 'read',
     description:
-      'Shows a page: from the tree its path, kind, documents, tags, aliases, Reference Type and Scope; from one live read its whole sidebar: the facts in template order, each link collection with its items, other properties (read-only) and `factsVersion`. Pass `resource` for one page, or `resources` (up to 25 names or ids) for several as ONE job: use that instead of a loop. Use it before set_facts (pass factsVersion as baseFactsVersion). For page text use read_document. A name matching several pages is refused with the candidates: pass the id; a character’s facts and Scope are on its Character Core (or Character Reference), not on its [INDEX] page. live: false gives the tree’s data alone, for free. More than 10 pages first returns an estimate: repeat with confirm: true. Example: { "resource": "Asagiri Miyabi" } or { "resources": ["Asagiri Miyabi", "Asagiri Kaede"] }. Cost: 1 read per page (live: false: none).',
+      'Shows a page: from the tree its path, kind, documents, tags, aliases, Reference Type and Scope; from one live read its whole sidebar: the facts in template order, each link collection with its items, meter modes, display flags and values, other properties, each propertyVersion and the sidebar factsVersion. Pass `resource` for one page, or `resources` (up to 25 names or ids) for several as ONE job: use that instead of a loop. Use it before set_facts (pass factsVersion as baseFactsVersion). For page text use read_document. A name matching several pages is refused with the candidates: pass the id; a character’s facts and Scope are on its Character Core (or Character Reference), not on its [INDEX] page. live: false gives the tree’s data alone, for free. More than 10 pages first returns an estimate: repeat with confirm: true. Example: { "resource": "Asagiri Miyabi" } or { "resources": ["Asagiri Miyabi", "Asagiri Kaede"] }. Cost: 1 read per page (live: false: none).',
     inputSchema: z.object({
       resource: z.string().min(1).max(500).optional().describe('One page: name or id.'),
       resources: z
@@ -1066,7 +1070,13 @@ async function liveSearch(
   const hits: { id: string; name: string; path: string }[] = [];
   for (const item of ((r.value as { data?: unknown[] })?.data ?? []) as {
     resource?: { id?: string; name?: string; path?: { id: string; name: string }[] };
+    document?: { name?: string };
   }[]) {
+    if (
+      item.document &&
+      (item.document.name === undefined || hiddenDocument(ctx.pd.settings, item.document.name))
+    )
+      continue;
     const res = item.resource;
     if (!res?.id || seen.has(res.id)) continue; // a resource appears once per matching document
     // Inside the root: its ancestry holds the root, or the tree itself holds the page.
@@ -1097,7 +1107,7 @@ function nodeBody(ctx: RepoCtx, n: TreeNode): Record<string, unknown> {
     kind: n.kind,
     path: n.path.names.join(' / '),
     ...(n.parentId ? { parent: { id: n.parentId, name: n.path.names.at(-2) } } : {}),
-    documents: n.documents.map((d) => ({ id: d.id, name: d.name, type: d.type })),
+    documents: documentList(ctx, n.documents),
     tags: n.tags,
     ...(n.aliases.length > 0 ? { aliases: n.aliases } : {}),
     ...(n.referenceType ? { referenceType: n.referenceType } : {}),
@@ -1112,6 +1122,24 @@ function nodeBody(ctx: RepoCtx, n: TreeNode): Record<string, unknown> {
     ...(n.propertiesPending ? { propertiesNotReadYet: true } : {}),
     ...(n.stale ? { stale: n.staleReason ?? true } : {}),
   };
+}
+
+function documentList(ctx: RepoCtx, docs: readonly { id: unknown; name: unknown; type: unknown }[]) {
+  return docs.map((d) => ({
+    id: d.id,
+    name: d.name,
+    type: d.type,
+    ...(hiddenDocument(ctx.pd.settings, d.name) ? { hidden: true } : {}),
+  }));
+}
+
+function liveDocuments(ctx: RepoCtx, resource: unknown, fallback: TreeNode['documents']) {
+  const docs = (
+    resource as {
+      documents?: (Parameters<typeof documentList>[1][number] & { deletedAt?: unknown })[];
+    } | null
+  )?.documents;
+  return documentList(ctx, Array.isArray(docs) ? docs.filter((d) => !d.deletedAt) : fallback);
 }
 
 type Json = Record<string, unknown>;
@@ -1170,6 +1198,7 @@ export function sidebarOf(
       kind: text(p.kind),
       ...(p.title ? { title: text(p.title) } : {}),
       ...(p.id ? { id: text(p.id) } : {}),
+      propertyVersion: stateHash(p),
       ...(typeof p.version === 'string' ? { version: p.version } : {}),
     };
     if (p.kind === 'keyValue') {
@@ -1190,6 +1219,8 @@ export function sidebarOf(
               };
             });
           return {
+            id: r.id,
+            rank: r.rank,
             key: r.key,
             value: full ? value : clip(value, 160),
             ...(mentions.length > 0 ? { mentions: full ? mentions : mentions.slice(0, 5) } : {}),
@@ -1217,6 +1248,7 @@ export function sidebarOf(
         ...(shown.length < items.length ? { itemsShown: shown.length } : {}),
       };
     }
+    if (p.kind === 'meter') return { ...base, ...meterView(p) };
     if (p.kind === 'textField') {
       const t = blocksText(p.children);
       return { ...base, kind: 'text', readOnly: true, text: full ? t : clip(t, 300) };
@@ -1261,6 +1293,7 @@ async function describe(
     ok: true,
     body: {
       ...body,
+      documents: liveDocuments(ctx, r.value, node.documents),
       factsVersion: factsVersionOfRead(ctx, node.id, r.value),
       sidebar: sidebarOf(ctx, r.value, level),
       liveRead: liveStamp(r.value),

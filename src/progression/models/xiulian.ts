@@ -39,27 +39,28 @@ export function xiulian(options: readonly Xiaolou[]): AdvancementModel<Cultivati
     apply(ctx) {
       const { state: s, action: a, check, attest } = ctx;
       check(a.type === 'xiulian.attempt', 'ordinary credit conversion unavailable');
-      const { id, success } = z.strictObject({ id: name, success: z.boolean() }).parse(a.inputs);
-      check(options.filter((x) => x.id === id).length === 1, 'Xiaolou must resolve uniquely');
-      const opt = options.find((x) => x.id === id);
-      requireRule(opt, 'unknown Xiaolou');
-      check(s.adult && (!s.model.xiaolou || s.model.xiaolou === id), 'invalid cultivation route');
+      const { id, success } = z.strictObject({ id: name.optional(), success: z.boolean() }).parse(a.inputs);
+      const route = id ?? s.model.xiaolou;
+      check(s.adult && (!s.model.xiaolou || s.model.xiaolou === route), 'invalid cultivation route');
+      check(id || !success, 'a successful attempt requires a Xiaolou');
+      const opt = options.find((x) => x.id === route);
+      if (route) check(options.filter((x) => x.id === route).length === 1, 'Xiaolou must resolve uniquely');
       const n = s.model.pillars + 1n;
       check(n <= 9n, 'ninth pillar already attained');
-      for (const r of ['genuine training', 'pillar outcome', ...opt.requirements]) attest(r);
+      for (const r of ['genuine training', 'pillar outcome', ...(opt?.requirements ?? [])]) attest(r);
+      if (!success) return;
+      requireRule(opt, 'unknown Xiaolou');
       if (n <= 8n) {
         const split = statInput.parse(opt.splits[String(n)]);
         check(total(split) === packages.get(n), 'incorrect pillar split');
-        if (success) contribute(ctx, 'xiulian.' + id, split);
+        contribute(ctx, 'xiulian.' + opt.id, split);
       }
       if (n === 9n && opt.splits['9'] !== undefined)
         check(total(statInput.parse(opt.splits['9'])) === 0n, 'ninth package must be zero');
-      if (success) {
-        s.model.xiaolou = id;
-        s.model.pillars = n;
-        if (n === 3n) s.soul = true;
-        if (n === 5n) s.model.jinDan = true;
-      }
+      s.model.xiaolou = opt.id;
+      s.model.pillars = n;
+      if (n === 3n) s.soul = true;
+      if (n === 5n) s.model.jinDan = true;
     },
   };
 }

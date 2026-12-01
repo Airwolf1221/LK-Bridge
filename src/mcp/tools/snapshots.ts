@@ -9,6 +9,7 @@
  * - `restore_snapshot` (W): a page's documents, its sidebar, one document, or a deleted page, back to a chosen snapshot.
  *   Direct at scope `write` (on the owner's Review page, with Revert); a proposal at scope `propose` (v3 F12). `dryRun` shows the plan.
  */
+import { hiddenDocument } from '../../documents/hidden.js';
 import * as z from 'zod';
 import { mcpOrigin } from '../../policy/mcp.js';
 import type { McpToolProvider } from '../server.js';
@@ -191,15 +192,35 @@ function snapshotDiffTool(deps: ToolDeps): McpToolProvider {
         if ('error' in f)
           return errorResult({ code: 'NOT_FOUND', message: f.error, documents: f.documents }, pd);
         try {
-          const before = await pieceThen(svc, pd.project.id, page.id, f, args.from);
+          const hidden = (name: unknown) => hiddenDocument(pd.settings, name);
+          const currentDoc = pd.services?.tree.queries
+            .node(pd.project.id, page.id)
+            .data?.documents.find((d) => d.id === f.ref);
+          if (currentDoc && hidden(currentDoc.name))
+            return errorResult(
+              {
+                code: 'HIDDEN_DOCUMENT',
+                message: 'This document is hidden. Use read_document with reveal: true.',
+              },
+              pd,
+            );
+          const before = await pieceThen(svc, pd.project.id, page.id, f, args.from, hidden);
           let after: string;
           let reads = 0;
-          if (args.to) after = await pieceThen(svc, pd.project.id, page.id, f, args.to);
+          if (args.to) after = await pieceThen(svc, pd.project.id, page.id, f, args.to, hidden);
           else {
-            const now = await pieceNow(svc, pd.project.id, page.id, f);
+            const now = await pieceNow(svc, pd.project.id, page.id, f, undefined, hidden);
             after = now.text;
             reads = now.reads;
           }
+          if (before === '(hidden document)' || after === '(hidden document)')
+            return errorResult(
+              {
+                code: 'HIDDEN_DOCUMENT',
+                message: 'This document is hidden. Use read_document with reveal: true.',
+              },
+              pd,
+            );
           const d = diffText(before, after);
           return render(
             {

@@ -34,7 +34,7 @@ import {
 import { runWriteJob } from './write-job.js';
 
 type Obj = Record<string, unknown>;
-const TYPES = { map: 'map', timeline: 'time', board: 'board' } as const;
+const TYPES = { page: 'page', map: 'map', timeline: 'time', board: 'board' } as const;
 const typeName = (t: string | null) => (t === 'time' ? 'timeline' : (t ?? 'unknown'));
 
 /** A page of the repository (not the root), or the refusal. */
@@ -123,11 +123,11 @@ function createDocumentTool(deps: ToolDeps): McpToolProvider {
     title: 'Add a map, timeline or board to a page',
     access: 'write',
     description:
-      'Adds a map, a timeline (optionally in a `calendar`, by name or id: see list_calendars) or a board to a page. A document of the same name is refused. Page text is write_page; features and events have their own tools. At scope propose it becomes a proposal: nothing is written, never resubmit it, follow it with bridge_proposal_status. Cost: about 2 reads and 1 write.',
+      'Adds a page document, map, timeline (optionally in a `calendar`, by name or id: see list_calendars) or a board to a page. A document of the same name is refused. Page text is write_page; features and events have their own tools. At scope propose it becomes a proposal: nothing is written, never resubmit it, follow it with bridge_proposal_status. Cost: about 2 reads and 1 write.',
     inputSchema: z.object({
       page: pageRef.describe('The page (name or id).'),
       name: z.string().min(1).max(500).describe('The document’s name.'),
-      type: z.enum(['map', 'timeline', 'board']),
+      type: z.enum(['page', 'map', 'timeline', 'board']),
       calendar: z
         .string()
         .min(1)

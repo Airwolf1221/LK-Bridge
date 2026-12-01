@@ -258,6 +258,7 @@ export async function pieceNow(
   pageId: string,
   f: Pick<PieceFilter, 'piece' | 'ref'>,
   signal?: AbortSignal,
+  hidden?: (name: unknown) => boolean,
 ): Promise<{ text: string; reads: number }> {
   const read = svc.reader(projectId, 'P1', signal ? { signal } : {});
   let reads = 1;
@@ -269,6 +270,7 @@ export async function pieceNow(
     (d) => d.id === f.ref && d.deletedAt == null,
   );
   if (!doc) return { text: '(the document is not on the page now)', reads };
+  if (hidden?.(doc.name)) return { text: '(hidden document)', reads };
   const counted = async (op: string, params: Parameters<typeof read>[1]) => {
     reads++;
     return read(op, params);
@@ -284,6 +286,7 @@ export async function pieceThen(
   pageId: string,
   f: Pick<PieceFilter, 'piece' | 'ref'>,
   snapshotId: string,
+  hidden?: (name: unknown) => boolean,
 ): Promise<string> {
   const s = svc.index.snapshot(snapshotId);
   if (!s || s.projectId !== projectId)
@@ -295,6 +298,7 @@ export async function pieceThen(
   });
   if (!row)
     return f.piece === 'document' ? '(the document did not exist then)' : '(no state at that snapshot)';
+  if (f.piece === 'document' && hidden?.(row.name)) return '(hidden document)';
   if (!row.sha256) return '(missing from that snapshot: it was partial)';
   const v = await svc.store.getJson<unknown>(row.sha256);
   if (v === null)

@@ -1051,7 +1051,14 @@ export class CanonicalGuard implements WriteGuard {
       const c = input.current;
       const body = c.body as { data?: unknown } | undefined;
       if (Array.isArray(body?.data)) {
-        prop = { id: pid ?? '', kind: 'keyValue', title: '', rows: rowsFrom(body.data), raw: {} };
+        prop = {
+          id: pid ?? '',
+          kind: 'keyValue',
+          title: '',
+          rows: rowsFrom(body.data),
+          raw: {},
+          propertyVersion: '',
+        };
       } else if (c.entity && typeof c.entity === 'object') {
         prop = sidebarFrom([c.entity])[0];
       }

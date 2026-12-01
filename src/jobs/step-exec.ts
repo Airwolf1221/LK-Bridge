@@ -2,6 +2,7 @@
  * Executes one persisted step: lock → writer slot → (one read) → guards → journal → send → record.
  * Also the verify-before-resend logic used after a restart and after an ambiguous failure (PLAN §5.3, §6.1).
  */
+import type { ReadProtection } from '../documents/hidden.js';
 import type { LkClient } from '../lk/client.js';
 import { BridgeLkError, BudgetWaitError } from '../lk/errors.js';
 import type { VerifyResult } from '../lk/governor/types.js';
@@ -110,6 +111,7 @@ export type StepOutcome =
 export type WriteHold = 'writes_paused' | 'read_only' | 'project_unavailable';
 
 export interface StepExecDeps {
+  readonly protectRead?: ReadProtection;
   /** The LK client of the job's project while it is served; undefined otherwise (v2 A1: one governor per project). */
   readonly lkFor: (projectId: string) => LkClient | undefined;
   readonly repo: JobsRepo;
@@ -1187,7 +1189,15 @@ export class StepExecutor {
       const diffs: StateDifference[] =
         c.kind === 'propertyRows'
           ? compareRows(c.label, c.rows ?? [], rowsState(body.data))
-          : compareCollection(c.label, c.collection ?? { items: [], filter: null }, collectionState(r.body));
+          : c.kind === 'propertyVersion'
+            ? c.propertyVersion === stateHash(r.body)
+              ? []
+              : [{ path: c.label, expected: c.propertyVersion, actual: stateHash(r.body) }]
+            : compareCollection(
+                c.label,
+                c.collection ?? { items: [], filter: null },
+                collectionState(r.body),
+              );
       if (c.version !== undefined && version !== null && c.version !== version) {
         diffs.push({ path: `${c.label} version`, expected: c.version, actual: version });
       }
@@ -1768,6 +1778,8 @@ export class StepExecutor {
                 compareRows(label, want, got, diffs);
               }
               if (p.collection) compareCollection(label, p.collection, collectionState(actual), diffs);
+              if (p.rawHash && stateHash(actual) !== p.rawHash)
+                diffs.push({ path: label, expected: p.rawHash, actual: stateHash(actual) });
             }
           } else {
             compareFields(t.label, t.fields, res, diffs);
@@ -1956,7 +1968,13 @@ export class StepExecutor {
       startedAt: step.startedAt ?? this.d.now(),
     });
     try {
-      const value = await callOp(this.lk(job), op, params, this.callOptions(job, step, stats));
+      const read = (opId: string, p: OpParams) =>
+        opId === op.operationId
+          ? callOp(this.lk(job), op, p, this.callOptions(job, step, stats))
+          : this.guardRead(job, step, opId, p);
+      const value = this.d.protectRead
+        ? await this.d.protectRead(job.origin, op.operationId, params, read)
+        : await read(op.operationId, params);
       return this.succeed(job, step, stats, value, false, store);
     } catch (e) {
       return this.fail(job, step, stats, e);
@@ -2131,7 +2149,8 @@ export class StepExecutor {
           ((step.options.readBefore === true && !journalled) ||
             (op.versioned && !callerVersion) ||
             meta.guard !== undefined ||
-            (step.options.expectCurrent !== undefined && !callerVersion) ||
+            (step.options.expectCurrent !== undefined &&
+              (!callerVersion || step.options.expectCurrent.state === 'property')) ||
             // v2 E4: a step whose pre-image the tool supplied needs no read for it; R4 B14: nor one a read carries.
             (meta.journal === 'pre-image' &&
               !journalled &&
@@ -2311,7 +2330,10 @@ export class StepExecutor {
         // updateProperty): the read just made inside the lock must show the state the plan was built on.
         const expect = step.options.expectCurrent;
         if (expect && !resend && plannedRead && !judged) {
-          if (!current || (expect.state === 'collection' && !current.exists)) {
+          if (
+            !current ||
+            ((expect.state === 'collection' || expect.state === 'property') && !current.exists)
+          ) {
             throw new StateConflictError(
               op.operationId,
               expect.label ?? op.operationId,
@@ -2330,7 +2352,9 @@ export class StepExecutor {
                     (current.body as { data?: unknown } | undefined)?.data ??
                       (current.entity as { rows?: unknown } | undefined)?.rows,
                   )
-                : collectionState(current.entity ?? current.body);
+                : expect.state === 'property'
+                  ? (current.entity ?? current.body)
+                  : collectionState(current.entity ?? current.body);
           // Rows in rank order on both sides (rowsState and rowsContentHash sort them), whichever endpoint gave them.
           const hash = expect.state === 'rows' ? rowsContentHash(now as RowState[]) : stateHash(now);
           if (hash !== expect.hash && rebaser) {

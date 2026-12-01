@@ -68,6 +68,7 @@ export interface ExecuteInput {
   readonly operationId: string;
   readonly params: OpParams;
   readonly detail: 'summary' | 'full';
+  readonly propertyVersion?: string | undefined;
   readonly allowUnsupportedLoss?: boolean | undefined;
   readonly confirm?: 'cascade' | undefined;
   /** v3 F3c (ADR 0051): the caller's Last Major Revision override (writes only). */
@@ -77,6 +78,23 @@ export interface ExecuteInput {
   /** v3 F13 (ADR 0083, C2b): why a page is created plainly on a pack project (the owner's exception). */
   readonly plainCreate?: { readonly reason: string } | undefined;
 }
+
+const propertyVersionArg = z
+  .string()
+  .regex(/^[a-f0-9]{64}$/)
+  .optional()
+  .describe('The bridge propertyVersion from a property read, for updateProperty or deleteProperty.');
+
+const versionsSidebarProperty = (op: string) => op === 'updateProperty' || op === 'deleteProperty';
+const propertyExpectation = (hash: string) => ({
+  state: 'property' as const,
+  hash,
+  label: 'sidebar property',
+});
+const invalidPropertyVersion = {
+  code: 'INVALID_PARAMS',
+  message: 'propertyVersion is accepted for updateProperty and deleteProperty.',
+};
 
 const CREATE_OPS = new Set(['createResource', 'createResourceFromTemplate', 'createManyResources']);
 
@@ -327,6 +345,8 @@ export async function executeOne(
       deps,
     );
   }
+  if (input.propertyVersion && !versionsSidebarProperty(op.operationId))
+    return errorResult(invalidPropertyVersion, deps);
   const legacy = legacyFolderRefusal(op.operationId, input.params);
   if (legacy) return errorResult(legacy, deps);
   const endless = eventEndRefusal(op.operationId, input.params);
@@ -363,6 +383,7 @@ export async function executeOne(
       origin,
       priority: 'P1',
       signal: ctx.signal,
+      ...(input.propertyVersion ? { expectCurrent: propertyExpectation(input.propertyVersion) } : {}),
       // CR-2026-11-R3 (R3-58): the page the steering read live, so the guards and a proposal's capture use it as it is
       // (a read this call made, as update_resource hands on its own).
       ...(steeringRead ? { proposal: { prefetched: [steeringRead] } } : {}),
@@ -576,6 +597,7 @@ export function lkApiTools(deps: ToolDeps): McpToolProvider[] {
       'Runs ONE operation that changes data, by `operationId`. The low-level fallback, for what no high-level tool does: pages, facts, creates, moves, deletes, documents, timelines and maps all have their own tools, which keep the repository’s ordering, canon and lifecycle rules (this tool applies only the engine’s guards). Read first and pass the version as params.ifMatch; a stale one is refused. A read operation is refused (use lk_api_read). On a pack project createResource and createResourceFromTemplate of an owner, a character, a territory or an index are refused with the ready-made pack call (plainCreate { reason }: the owner’s exception), and an allowed create is placed in its parent’s order. A replace or block delete that would lose "unsupported" blocks is refused (allowUnsupportedLoss overrides: ask the person first), and so is deleteResource with cascade unless confirm is "cascade". At scope propose it becomes a proposal; at scope write it is direct, protected canon included (on the owner’s Review page, with Revert; only when the owner asked for it in this conversation). If the result is queued, waiting_budget or proposal_captured the write is NOT lost: never retry it, follow it with bridge_job_status or bridge_proposal_status. Cost: 1 write (an updateResource rename on a pack project may first read the page, 1 read, to see whether it renames a subject).',
     inputSchema: z.object({
       operationId: z.string().describe('For example "updateResource".'),
+      propertyVersion: propertyVersionArg,
       params: paramsSchema.optional(),
       allowUnsupportedLoss: z
         .boolean()
@@ -599,6 +621,7 @@ export function lkApiTools(deps: ToolDeps): McpToolProvider[] {
         operationId,
         params,
         allowUnsupportedLoss,
+        propertyVersion,
         confirm,
         detail,
         lastMajorRevision,
@@ -618,6 +641,7 @@ export function lkApiTools(deps: ToolDeps): McpToolProvider[] {
             params: (params ?? {}) as OpParams,
             detail: detail ?? 'summary',
             allowUnsupportedLoss,
+            propertyVersion,
             confirm,
             lastMajorRevision,
             plainRename,
@@ -640,6 +664,7 @@ export function lkApiTools(deps: ToolDeps): McpToolProvider[] {
           z.object({
             operationId: z.string(),
             params: paramsSchema.optional(),
+            propertyVersion: propertyVersionArg,
             allowUnsupportedLoss: z.boolean().optional(),
             confirm: z.literal('cascade').optional(),
             plainRename: plainRenameArg,
@@ -674,6 +699,8 @@ export function lkApiTools(deps: ToolDeps): McpToolProvider[] {
         const plain: string[] = [];
         const steering: SteeringCaller = { ctx, tool: 'lk_api_batch', reads: new Map() };
         for (const [i, c] of calls.entries()) {
+          if (c.propertyVersion && !versionsSidebarProperty(c.operationId))
+            return errorResult({ ...invalidPropertyVersion, callIndex: i }, pd);
           if (c.plainRename) {
             if (c.operationId === 'updateResource') plain.push(c.plainRename.reason);
             continue;
@@ -731,6 +758,7 @@ export function lkApiTools(deps: ToolDeps): McpToolProvider[] {
             steps: calls.map((c, i) => ({
               op: c.operationId,
               params: lc.params[i]!,
+              ...(c.propertyVersion ? { expectCurrent: propertyExpectation(c.propertyVersion) } : {}),
               ...(c.allowUnsupportedLoss === true ? { allowUnsupportedLoss: true } : {}),
               ...(c.confirm ? { confirm: c.confirm } : {}),
               // CR-2026-11-R3 (R3-49): a plain rename's reason in its write's journal entry too.
