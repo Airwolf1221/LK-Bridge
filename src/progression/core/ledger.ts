@@ -1,10 +1,8 @@
 import { empty, mechanics, refresh } from './mechanics.js';
 import { digest, name, nat, requireRule } from './values.js';
 import type { Action, Attestation, Character, Check, Definitions, LedgerEvent, Snapshot } from './types.js';
-export function appendCheck(
-  ledgerTail: LedgerEvent | { events: readonly LedgerEvent[] } | null,
-  event: LedgerEvent,
-) {
+type ChainLink = Pick<LedgerEvent, 'eventId' | 'seq' | 'prevHash'>;
+export function appendCheck<T extends ChainLink>(ledgerTail: T | { events: readonly T[] } | null, event: T) {
   const history = ledgerTail && 'events' in ledgerTail ? ledgerTail.events : [];
   const tail = ledgerTail && 'eventId' in ledgerTail ? ledgerTail : (history.at(-1) ?? null);
   const prior = tail?.eventId === event.eventId ? tail : history.find((e) => e.eventId === event.eventId);
