@@ -49,7 +49,7 @@ export function undatedTools(deps: ToolDeps) {
       access: 'read',
       annotations: READ_ANNOTATIONS,
       description:
-        'Read the snapshot queue with nearby dates, related chronology rows and decisions. Filter by page id, kind or decided. Resume with nextOffset, or pass nextAfterId as afterId when deciding items between calls.',
+        'Read the snapshot queue with nearby dates, related chronology rows and decisions. Filter by page id, kind or decided. Resume with nextOffset, or pass nextAfterId as afterId when deciding items between calls. LegendKeeper request cost is zero.',
       inputSchema: z.object({
         project: projectArg,
         page: id.optional(),
@@ -67,7 +67,7 @@ export function undatedTools(deps: ToolDeps) {
       access: 'write',
       annotations,
       description:
-        'Submit an exact snapshot quote with a page id and either a block id or a sidebar field. Supply reports for an atomic batch of up to 100. The bridge records the authenticated submitter.',
+        'Submit an exact snapshot quote with a page id and either a block id or a sidebar field. Supply reports for an atomic batch of up to 100. The bridge records the authenticated submitter. LegendKeeper request cost is zero.',
       inputSchema: report
         .partial()
         .extend({ reports: z.array(report).min(1).max(100).optional(), project: projectArg }),
@@ -88,7 +88,7 @@ export function undatedTools(deps: ToolDeps) {
       access: 'write',
       annotations,
       description:
-        'Record a local decision. Supply a calendar date for dated, or another current key for duplicate. Dated returns suggestions for the existing chronology and page tools at propose scope. No LegendKeeper calls.',
+        'Record a local decision. Supply a calendar date for dated, or another current key for duplicate. Dated returns suggestions for the existing chronology and page tools at propose scope. LegendKeeper request cost is zero.',
       inputSchema: z.object({
         project: projectArg,
         key: id,
