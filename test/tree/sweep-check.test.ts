@@ -122,6 +122,62 @@ describe('the structural sweep', () => {
     expect(rig.i.tree.store.listLog(P().id, { limit: 10, passId: pass.id })).toEqual([]);
   });
 
+  it.each(['sweep', 'check'] as const)(
+    '%s confirms a validation error against the live parent listing',
+    async (kind) => {
+      const { model } = P();
+      const [purged, present] = leaves();
+      model.res.delete(purged!.id);
+      model.missingResourceRanks.add(purged!.id);
+      model.missingResourceRanks.add(present!.id);
+      // The sweep re-reads fresh, missing and stale pages. The check reads all pages.
+      rig.i.tree.store.markStale(P().id, [present!.id], 'previous read failed');
+      const parentReads = () =>
+        rig.i.sent.filter((req) => req.method === 'GET' && new URL(req.url).searchParams.has('parentId'));
+      const before = parentReads().length;
+
+      await rig.settle(rig.i.tree[kind](P().id));
+
+      expect(node(purged!.id)).toBeNull();
+      expect(node(present!.id)).toMatchObject({
+        stale: true,
+        staleReason:
+          "LegendKeeper can't return this page (its rank is missing); move or delete it in the LegendKeeper app",
+      });
+      expect(
+        parentReads()
+          .slice(before)
+          .map((req) => new URL(req.url).searchParams.get('parentId'))
+          .sort(),
+      ).toEqual([purged!.parentId, present!.parentId].sort());
+      const pass = rig.i.tree.store.lastPass(P().id, kind)!;
+      expect(pass).toMatchObject({ status: 'succeeded', removed: 1, readFailed: 1 });
+      const log = rig.i.tree.store.listLog(P().id, { limit: 10, passId: pass.id });
+      expect(log.find((entry) => entry.nodeId === purged!.id)).toMatchObject({
+        change: 'removed',
+        detail: 'deleted: LegendKeeper returned a validation error for a purged page',
+      });
+    },
+  );
+
+  it('keeps a page stale if the live parent listing fails', async () => {
+    const [page] = leaves();
+    P().model.res.delete(page!.id);
+    P().model.missingResourceRanks.add(page!.id);
+    // The sweep's project listing succeeds, then the live parent listing fails.
+    const readsBefore = gets();
+    P().mock.inject(
+      (call) => call.method === 'GET' && /\/resources\/?$/.test(call.path) && gets() > readsBefore,
+      { kind: 'status', status: 403, code: 'FORBIDDEN' },
+    );
+    await rig.settle(rig.i.tree.sweep(P().id));
+    expect(node(page!.id)).toMatchObject({
+      stale: true,
+      staleReason: expect.stringContaining('could not read'),
+    });
+    expect(rig.i.tree.store.lastPass(P().id, 'sweep')).toMatchObject({ removed: 0, readFailed: 1 });
+  });
+
   it('can be switched off for a project', async () => {
     rig.setSetting('alpha', 'treeSweepEnabled', false);
     const l0 = lists();

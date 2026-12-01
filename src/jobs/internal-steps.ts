@@ -426,6 +426,7 @@ export const verifyTargetSchema = z.discriminatedUnion('kind', [
           parentId: id,
           after: id.nullable().optional(),
           before: id.nullable().optional(),
+          unconfirmed: z.array(id).optional(),
         })
         .strict()
         .optional(),
@@ -828,6 +829,8 @@ export type VerifyTarget =
         readonly parentId: string;
         readonly after?: string | null;
         readonly before?: string | null;
+        /** A create's verification compares the same confirmed siblings the planner used. */
+        readonly unconfirmed?: readonly string[];
       };
     }
   | {
@@ -1171,6 +1174,12 @@ export interface TargetVerification {
   readonly reason?: string;
   /** v2 C2b: a sidebar or facts target's page, as read back: its `factsVersion` after the writes. */
   readonly factsVersion?: string;
+  /** The neighbours read back after a create was re-planned. */
+  readonly placement?: {
+    readonly resourceId: string;
+    readonly after: string | null;
+    readonly before: string | null;
+  };
 }
 
 /** What the generic verify step may ignore, by target kind (listed in every verification). */

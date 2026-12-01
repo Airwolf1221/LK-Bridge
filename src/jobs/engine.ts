@@ -85,6 +85,7 @@ import {
   type RecordHandler,
   type AssetDeleteKeeper,
   type DeleteCopier,
+  type CreatePlacement,
 } from './step-exec.js';
 import type { StepPlanner, StepPlanners } from './planners.js';
 import type { Rebaser } from './rebase.js';
@@ -281,6 +282,7 @@ export class JobEngine {
   private readonly rebasers = new Map<string, Rebaser>();
   /** v2 C2a: the write guard (protected canonical facts), asked at entry and inside the lock. */
   private writeGuard: WriteGuard | undefined;
+  private createPlacement: CreatePlacement | undefined;
   /** v3 F3d (ADR 0058): judges a job's `waitFor` (`setWaitForCheck`); v3 F7c: one check per kind. */
   private readonly waitForChecks = new Map<WaitForShape['kind'], (w: WaitForShape) => string | null>();
   /** v3 F7c (ADR 0075): what a staged id is now, for `StepOptions.bindStaged` (`setStagedResolver`). */
@@ -366,6 +368,7 @@ export class JobEngine {
           profile: job.profile,
         }),
       writeGuard: () => this.writeGuard,
+      createPlacement: () => this.createPlacement,
       recordHandler: (store) => this.recordHandlers.get(store),
       checker: (name) => this.checkers.get(name),
       mapChecker: (name) => this.mapCheckers.get(name),
@@ -746,6 +749,10 @@ export class JobEngine {
     return () => {
       if (this.assetDeleteKeeper === keeper) this.assetDeleteKeeper = undefined;
     };
+  }
+
+  setCreatePlacement(placement: CreatePlacement): void {
+    this.createPlacement = placement;
   }
 
   /** v3 F2 (ADR 0049 decision 2): sets the Last Major Revision planner (src/lmr/). Returns an unregister. */
@@ -4231,6 +4238,7 @@ function stepOptions(o: StepOptions): StepOptions {
         }
       : {}),
     ...(o.deferTreeReread === true ? { deferTreeReread: true } : {}),
+    ...(o.retryPlacement === true ? { retryPlacement: true } : {}),
     ...(o.journalPreImage !== undefined ? { journalPreImage: o.journalPreImage } : {}),
     // v2 D2: a folder's cascade delete keeps what it removes in its own journal entry.
     ...(o.journalPreImageWith !== undefined ? { journalPreImageWith: o.journalPreImageWith } : {}),

@@ -120,6 +120,8 @@ export class TreeModel {
   nameFilter: (name: string) => string = (n) => n;
   /** Resources a listing leaves out (as a listing paged during changes can skip one); reads still find them. */
   readonly hiddenFromListing = new Set<string>();
+  /** Resources whose getResource response fails validation even if the page has been purged. */
+  readonly missingResourceRanks = new Set<string>();
   /**
    * CR-2026-11-R3 (R3-67): answer a document's mention runs as LegendKeeper does on read-back, each with the mentioned
    * page's current name filled in (`name`, and `text` when the run has no label of its own). Off by default (the
@@ -557,6 +559,16 @@ export class TreeModel {
     }
 
     const rid = p[1]!;
+    if (p.length === 2 && M === 'GET' && this.missingResourceRanks.has(rid)) {
+      return {
+        status: 400,
+        body: {
+          code: 'VALIDATION_ERROR',
+          message: 'Validation failed',
+          issues: [{ path: 'rank', message: 'Required' }],
+        },
+      };
+    }
     const any = this.res.get(rid);
     const res = this.live(rid);
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — Purged pages and sibling placement
+
+- Tree passes check the live parent listing when a page returns a validation error. Purged pages are removed and
+  logged as deleted. Pages still listed are marked stale with guidance for the owner.
+- Bridge-planned creates skip stale and unconfirmed siblings. A rejected placement anchor triggers one live listing
+  and one revised attempt. [LegendKeeper API quirks](lk-quirks.md#purged-resources-can-return-a-rank-validation-error)
+
 ## Unreleased — Narrative pages in the repository tree
 
 - Unprefixed descendants of the approved pack’s Narratives indexes have kind `narrative`. The Tree page counts them

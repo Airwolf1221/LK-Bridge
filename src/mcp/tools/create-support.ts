@@ -17,6 +17,7 @@ import { cleanPrefixes, key, templateBaseKey } from '../../registry/names.js';
 import type { RegistryType } from '../../registry/index.js';
 import {
   CreatePlanError,
+  isConfirmedSibling,
   SiblingSim,
   planCreates,
   type CreateItem,
@@ -507,8 +508,16 @@ export function planCreateJob(
     readonly factsLast?: boolean;
   },
 ): Result<{ readonly plan: CreatePlan<NewPage>; readonly job: CreateJob }> {
+  const unconfirmed = new Map<string, string[]>();
   const sim = new SiblingSim(
-    (parentId) => ctx.tree.children(ctx.projectId, parentId).data,
+    (parentId) => {
+      const children = ctx.tree.children(ctx.projectId, parentId).data;
+      unconfirmed.set(
+        parentId,
+        children.filter((child) => !isConfirmedSibling(child)).map((child) => child.id),
+      );
+      return children.filter(isConfirmedSibling);
+    },
     (parentId) => o.orderFor?.(parentId) ?? ctx.types.orderFor?.(parentId) ?? null,
   );
   let plan: CreatePlan<NewPage>;
@@ -573,6 +582,7 @@ export function planCreateJob(
     if (s.kind === 'template') {
       steps.push({
         op: 'createResourceFromTemplate',
+        retryPlacement: true,
         params: {
           body: {
             templateId: s.item.templateId!,
@@ -591,6 +601,7 @@ export function planCreateJob(
     } else if (s.kind === 'single') {
       steps.push({
         op: 'createResource',
+        retryPlacement: true,
         params: { body: body(s.item, s.parentId, s.slot) },
         journalOperation: journalOperation(s.item),
       });
@@ -598,6 +609,7 @@ export function planCreateJob(
     } else {
       steps.push({
         op: 'createManyResources',
+        retryPlacement: true,
         params: { body: { resources: s.items.map((x) => body(x.item, x.parentId, x.slot)) } },
         journalOperation: { tool: o.tool, pages: s.items.length },
       });
@@ -621,7 +633,12 @@ export function planCreateJob(
         parentId: where.parentId,
         ...(p.tags !== undefined ? { tags: [...p.tags] } : {}),
       },
-      placement: { parentId: where.parentId, after: where.after, before: where.before },
+      placement: {
+        parentId: where.parentId,
+        after: where.after,
+        before: where.before,
+        unconfirmed: unconfirmed.get(where.parentId) ?? [],
+      },
     });
     const f = p.facts?.plan;
     const factParts = f && !f.empty ? planWords(f) : [];

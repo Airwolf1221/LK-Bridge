@@ -24,6 +24,13 @@ import type { ResolveKind, Slot } from '../registry/index.js';
 /** A sibling as the simulation holds it. */
 export interface SimNode extends Orderable {
   readonly isNew?: boolean;
+  readonly stale?: boolean | undefined;
+  readonly propertiesPending?: boolean | undefined;
+  readonly rank?: string | null | undefined;
+}
+
+export function isConfirmedSibling(node: SimNode): boolean {
+  return !node.stale && !node.propertiesPending && node.rank !== null;
 }
 
 /** The sibling lists of the parents a plan touches, in position order, with the plan's insertions applied. */
@@ -31,7 +38,7 @@ export class SiblingSim {
   private readonly lists = new Map<string, SimNode[]>();
 
   constructor(
-    private readonly children: (parentId: string) => readonly Orderable[],
+    private readonly children: (parentId: string) => readonly SimNode[],
     /** v3 F4c (ADR 0065): a parent's own sibling order (Narratives', design E1); null: the ordinary rule. */
     private readonly orderFor: (parentId: string) => SiblingCompare | null = () => null,
   ) {}
@@ -45,13 +52,7 @@ export class SiblingSim {
     let l = this.lists.get(parentId);
     if (!l) {
       // v3 F6b (ADR 0079): the raw name and an index's role travel with each sibling (T11's order reads them).
-      l = this.children(parentId).map((c) => ({
-        id: c.id,
-        displayName: c.displayName,
-        kind: c.kind,
-        ...(c.rawName !== undefined ? { rawName: c.rawName } : {}),
-        ...(c.indexRole !== undefined ? { indexRole: c.indexRole } : {}),
-      }));
+      l = [...this.children(parentId)];
       this.lists.set(parentId, l);
     }
     return l;
@@ -64,7 +65,9 @@ export class SiblingSim {
     anchorable: (n: SimNode) => boolean = () => true,
     excludeId?: string,
   ): Slot {
-    const sibs = this.list(parentId).filter((s) => s.id !== excludeId && anchorable(s));
+    const sibs = this.list(parentId).filter(
+      (s) => s.id !== excludeId && isConfirmedSibling(s) && anchorable(s),
+    );
     const role =
       page.kind === 'index'
         ? (page.indexRole ?? (page.rawName !== undefined ? indexRoleOfName(page.rawName) : null))

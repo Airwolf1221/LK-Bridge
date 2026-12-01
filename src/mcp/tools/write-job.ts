@@ -12,7 +12,12 @@
  */
 import type { BatchSubmit, JobView, LifecycleMarker, StepSpec } from '../../jobs/index.js';
 import type { LmrMode } from '../../jobs/lmr-hook.js';
-import { EXPECT_STEP, MAX_STEP_CHECKS, VERIFY_STEP } from '../../jobs/internal-steps.js';
+import {
+  EXPECT_STEP,
+  MAX_STEP_CHECKS,
+  VERIFY_STEP,
+  type TargetVerification,
+} from '../../jobs/internal-steps.js';
 import type { ProposalExtras } from '../../jobs/policy.js';
 import type { McpToolContext, McpToolResult } from '../server.js';
 import { finish } from './repo.js';
@@ -257,6 +262,7 @@ export function describeJob(
     const art = (view.result ?? {}) as { artGroups?: unknown; withdrawn?: unknown; kept?: unknown };
     const body = {
       ...head,
+      ...readBackPlacement(head, ver),
       status: typeof writtenStatus === 'string' ? writtenStatus : 'written',
       verified,
       jobId: view.id,
@@ -290,6 +296,28 @@ export function describeJob(
       'follow it with bridge_job_status (wait_seconds waits for it).',
   };
   return { body, result: render(body, pd), error: false };
+}
+
+/** The create's original preview can name an anchor that LegendKeeper rejected. Show the read-back neighbours. */
+function readBackPlacement(head: Record<string, unknown>, verification: Record<string, unknown>) {
+  if (!Array.isArray(head.pages) || !Array.isArray(verification.targets)) return {};
+  const places = new Map<string, NonNullable<TargetVerification['placement']>>();
+  for (const target of verification.targets as TargetVerification[]) {
+    if (target.placement) places.set(target.placement.resourceId, target.placement);
+  }
+  if (places.size === 0) return {};
+  return {
+    pages: (head.pages as Record<string, unknown>[]).map((page) => {
+      const place = typeof page.id === 'string' ? places.get(page.id) : undefined;
+      if (!place) return page;
+      const revised = { ...page };
+      delete revised.after;
+      delete revised.before;
+      if (place.after) revised.after = place.after;
+      if (place.before) revised.before = place.before;
+      return revised;
+    }),
+  };
 }
 
 /** The factsVersion of each page the verify step read back, by page name. */
