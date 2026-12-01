@@ -145,3 +145,13 @@ describe('cultivation', () => {
     ).toBeNull();
   });
 });
+
+it('records failed First Transcendence without a Xiaolou or a pillar split', () => {
+  const w = world({ model: xiulian([{ id: 'Unsplit', splits: {}, requirements: [] }]), abilities: [] });
+  const att = proof('genuine training', 'pillar outcome');
+  const before = structuredClone(w.s);
+  w.send('xiulian.attempt', { success: false }, att);
+  w.send('xiulian.attempt', { id: 'Unsplit', success: false }, att);
+  expect(w.s).toEqual(before);
+  expect(w.attempt('xiulian.attempt', { id: 'Unsplit', success: true }, att).event).toBeNull();
+});

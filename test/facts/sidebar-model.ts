@@ -20,12 +20,13 @@ export interface MItem {
 }
 export interface MProp {
   id: string;
-  kind: 'keyValue' | 'resourceCollection' | 'resourceLink' | 'unsupported' | 'textField';
+  kind: 'keyValue' | 'resourceCollection' | 'resourceLink' | 'unsupported' | 'textField' | 'meter';
   title: string;
   rank: string;
   rows?: MRow[];
   items?: MItem[];
   filter?: unknown;
+  meter?: Record<string, unknown>;
   /** A text field's blocks (LegendKeeper's `TextFieldProperty.children`; may hold `unsupported` blocks). */
   children?: Record<string, unknown>[];
 }
@@ -107,6 +108,8 @@ export class SidebarModel {
   /** Changes what a write stores (LegendKeeper storing something other than what was sent). */
   mangle: ((req: MockRequest, sidebar: MSidebar) => void) | null = null;
   propertyVersions = false;
+  /** Opt in to the whole-group behaviour that S2's live probe is checking. */
+  preserveGroupRanks = false;
   /**
    * Where a row write (and a delete) tells the new sidebar version (v2 D1.1, ADR 0039): `body` (the default, what the
    * spec says and the older tests assume), `etag` (what the test world's LegendKeeper does, sandbox B12 and B13: no
@@ -241,6 +244,7 @@ export class SidebarModel {
       rank: p.rank,
       ...(this.propertyVersions ? { version: `pv${sb.version}` } : {}),
     };
+    if (p.kind === 'meter') return { ...env, ...structuredClone(p.meter) };
     if (p.kind === 'keyValue') return { ...env, rows: (p.rows ?? []).map((r) => this.rowView(r)) };
     if (p.kind === 'resourceCollection' || p.kind === 'resourceLink')
       return {
@@ -358,7 +362,9 @@ export class SidebarModel {
         if (typeof body.title === 'string') prop.title = body.title;
         if (Array.isArray(body.children) && prop.kind === 'textField')
           prop.children = structuredClone(body.children as Record<string, unknown>[]);
-        if (Array.isArray(body.items)) {
+        if (prop.kind === 'meter' && Array.isArray(body.items)) {
+          prop.meter = { ...prop.meter, items: structuredClone(body.items as unknown[]) };
+        } else if (Array.isArray(body.items)) {
           let last = 0;
           prop.items = (body.items as Obj[]).map((i) => {
             const rank = typeof i.rank === 'string' ? i.rank : rankAt((last += 100) + 10_000);
@@ -374,7 +380,7 @@ export class SidebarModel {
         if (Array.isArray(body.rows) && prop.kind === 'keyValue') {
           prop.rows = (body.rows as Obj[]).map((r, i) => ({
             id: typeof r.id === 'string' ? r.id : mint('w'),
-            rank: rankAt((i + 1) * 100),
+            rank: this.preserveGroupRanks && typeof r.rank === 'string' ? r.rank : rankAt((i + 1) * 100),
             key: str(r.key),
             content: this.trim(
               Array.isArray(r.content) ? (r.content as Obj[]) : r.text ? [{ text: r.text }] : [],

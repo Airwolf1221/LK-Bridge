@@ -267,6 +267,7 @@ export class AuditStore {
   constructor(
     readonly db: Db,
     private readonly now: () => number,
+    private readonly hidesDocument?: (projectId: string, pageId: string, documentId: string) => boolean,
   ) {}
 
   // ------------------------------------------------------------------------------------------ config
@@ -609,13 +610,24 @@ export class AuditStore {
          LIMIT ? OFFSET ?`,
       )
       .all(...args, Math.min(f.limit ?? 100, 1000), f.offset ?? 0) as Row[];
-    return { findings: rows.map(findingOf), total, latestRun: latest };
+    return { findings: rows.map((row) => this.visibleFinding(row)), total, latestRun: latest };
   }
 
   get(projectId: string, id: number): Finding | null {
     const r = this.db.prepare(`${SELECT} WHERE f.project_id = ? AND f.id = ?`).get(projectId, id) as
       Row | undefined;
-    return r ? findingOf(r) : null;
+    return r ? this.visibleFinding(r) : null;
+  }
+
+  private visibleFinding(row: Row): Finding {
+    const finding = findingOf(row);
+    if (
+      finding.pageId &&
+      finding.documentId &&
+      this.hidesDocument?.(finding.projectId, finding.pageId, finding.documentId)
+    )
+      return { ...finding, message: 'Finding in a hidden document.', evidence: {}, fix: null };
+    return finding;
   }
 
   /** Open findings by category and severity (acknowledged ones counted apart), for the dashboard's summary. */

@@ -148,7 +148,7 @@ export interface StepOptions {
    */
   readonly expectCurrent?: {
     /** RV4 sketch: `resource`, a page's name and tags as planned (updateResource, which LegendKeeper does not version). */
-    readonly state: 'rows' | 'collection' | 'resource';
+    readonly state: 'rows' | 'collection' | 'resource' | 'property';
     readonly hash: string;
     readonly label?: string;
   };

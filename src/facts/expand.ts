@@ -75,6 +75,7 @@ export function expandFacts(
      * v2 C2b: the agent passed `baseFactsVersion`, so the WHOLE sidebar must still be the state the plan was built on
      * inside the lock too (a direct write only: capture leaves it out of a proposal).
      */
+    readonly propertyVersions?: Readonly<Record<string, string>>;
     readonly wholeSidebar?: {
       readonly factsVersion: string;
       readonly state: readonly SidebarPropertyState[];
@@ -92,8 +93,28 @@ export function expandFacts(
   };
   const kvLabel = plan.property ? plan.property.title : 'facts';
   const rowWrites = plan.writes.filter((w) => w.op !== 'updateProperty');
-  const collWrites = plan.writes.filter((w) => w.op === 'updateProperty');
-  const checks: ExpectCheck[] = [];
+  const groupWrites = plan.writes.filter((w) => w.groupBefore !== undefined);
+  const collWrites = plan.writes.filter((w) => w.op === 'updateProperty' && !w.groupBefore);
+  const checks: ExpectCheck[] = Object.entries(o.propertyVersions ?? {}).map(
+    ([propertyId, propertyVersion]) => ({
+      kind: 'propertyVersion',
+      label: propertyId,
+      resourceId: page.id,
+      propertyId,
+      propertyVersion,
+    }),
+  );
+  for (const w of groupWrites) {
+    const property = sidebar.find((p) => p.id === w.propertyId)!;
+    if (!o.propertyVersions?.[property.id])
+      checks.push({
+        kind: 'propertyVersion',
+        label: property.title,
+        resourceId: page.id,
+        propertyId: property.id,
+        propertyVersion: property.propertyVersion,
+      });
+  }
   if (o.wholeSidebar) {
     checks.push({
       label: 'sidebar',
@@ -114,7 +135,7 @@ export function expandFacts(
     });
   }
   for (const w of collWrites) {
-    const raw = sidebar.find((p) => p.id === w.propertyId)?.raw;
+    const property = sidebar.find((p) => p.id === w.propertyId)!;
     const title = plan.links.find((l) => l.propertyId === w.propertyId)?.title ?? w.propertyId;
     checks.push({
       label: title,
@@ -122,7 +143,10 @@ export function expandFacts(
       resourceId: page.id,
       propertyId: w.propertyId,
       collection: w.collectionBefore!,
-      ...(typeof raw?.version === 'string' && raw.version !== '' ? { version: raw.version } : {}),
+      propertyVersion: property.propertyVersion,
+      ...(typeof property.raw.version === 'string' && property.raw.version !== ''
+        ? { version: property.raw.version }
+        : {}),
     });
   }
   const steps: StepSpec[] = [{ op: EXPECT_STEP, params: { body: { checks } } }];
@@ -138,18 +162,32 @@ export function expandFacts(
       ...(i === 0 && preImage ? { journalPreImage: preImage } : {}),
     });
   });
+  for (const w of groupWrites) {
+    steps.push({
+      op: w.op,
+      params: w.params,
+      expectCurrent: { state: 'property', hash: stateHash(w.groupBefore), label: kvLabel },
+      journalPreImage: w.groupBefore,
+      deferTreeReread: true,
+      journalOperation: { ...journalOperation, write: w.label },
+    });
+  }
   for (const w of collWrites) {
     const title = plan.links.find((l) => l.propertyId === w.propertyId)?.title ?? w.propertyId;
     steps.push({
       op: w.op,
       params: w.params,
-      expectCurrent: { state: 'collection', hash: stateHash(w.collectionBefore!), label: title },
+      expectCurrent: {
+        state: 'property',
+        hash: sidebar.find((p) => p.id === w.propertyId)!.propertyVersion,
+        label: title,
+      },
       deferTreeReread: true,
       journalOperation: { ...journalOperation, write: w.label, ...(w.factKey ? { factKey: w.factKey } : {}) },
     });
   }
   const properties = [
-    ...(plan.property && rowWrites.length > 0
+    ...(plan.property && (rowWrites.length > 0 || groupWrites.length > 0)
       ? [{ id: plan.property.id, title: plan.property.title, rows: rowStates(plan.rowsAfter) }]
       : []),
     ...plan.links

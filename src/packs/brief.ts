@@ -9,6 +9,7 @@
  * - the open audit findings on those pages, and each page's Unresolved Material headings (from the snapshots);
  * - how fresh each source is. `live: true` re-reads the identity page's sidebar (one read) for the six fields.
  */
+import { hiddenDocument } from '../documents/hidden.js';
 import { consistencyLine } from '../consistency/brief-line.js';
 import { sidebarFrom } from '../facts/index.js';
 import type { McpToolContext, McpToolResult } from '../mcp/server.js';
@@ -162,9 +163,10 @@ export async function characterBrief(
   const unresolvedHeading = type.text.unresolved;
   const newestDocument = async (n: TreeNode): Promise<{ blocks: unknown[]; takenAt: number } | null> => {
     if (!snaps) return null;
+    const visible = n.documents.filter((d) => !hiddenDocument(pd.settings, d.name));
     const doc =
-      n.documents.find((d) => d.name === 'Main' && (d.type === 'page' || d.type === 'blank')) ??
-      n.documents.find((d) => d.type === 'page');
+      visible.find((d) => d.name === 'Main' && (d.type === 'page' || d.type === 'blank')) ??
+      visible.find((d) => d.type === 'page');
     if (!doc) return null;
     const row = snaps.index
       .pageHistory(ctx.projectId, n.id, { piece: 'document', ref: doc.id, limit: 5 })

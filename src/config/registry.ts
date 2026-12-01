@@ -721,6 +721,40 @@ const SPECS: readonly Spec[] = [
     applies: 'next_start',
   },
 
+  {
+    key: 'PROGRESSION_LEDGER_DOCUMENT',
+    schema: 'tools',
+    group: 'mcp',
+    label: 'Progression ledger document',
+    description: 'Name of the append-only progression ledger document.',
+    applies: 'next_start',
+  },
+  {
+    key: 'PROGRESSION_LEDGER_FORMAT',
+    schema: 'tools',
+    group: 'mcp',
+    label: 'Progression ledger format',
+    description: 'Use code by default or table if the live round-trip probe fails.',
+    applies: 'now',
+  },
+  {
+    key: 'HIDDEN_DOCUMENT_NAME',
+    schema: 'tools',
+    group: 'mcp',
+    label: 'Hidden document name',
+    description: 'The bridge hides this exact document name and names starting with it followed by “ - ”.',
+    applies: 'next_start',
+  },
+  {
+    key: 'SYSTEM_STATISTICS_GROUP_WRITE',
+    schema: 'tools',
+    group: 'mcp',
+    label: 'Write System Statistics as a group',
+    description:
+      'Send existing System Statistics row changes in one updateProperty call. Enable after the live probe.',
+    applies: 'now',
+  },
+
   // ---------------------------------------------------------------- Snapshots, backups and the journal
   {
     key: 'SNAPSHOT_MIN_FREE_GB',

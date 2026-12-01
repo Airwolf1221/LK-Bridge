@@ -10,6 +10,7 @@
  */
 import { inRankOrder } from '../lk/row-order.js';
 import { normaliseContent } from '../jobs/sidebar-state.js';
+import { stateHash } from '../jobs/sidebar-state.js';
 import type { OpParams } from '../jobs/types.js';
 
 type Obj = Record<string, unknown>;
@@ -30,6 +31,7 @@ export interface SidebarProperty {
   readonly title: string;
   readonly rows?: readonly SidebarRow[];
   readonly raw: Obj;
+  readonly propertyVersion: string;
 }
 
 export type Sidebar = readonly SidebarProperty[];
@@ -54,6 +56,7 @@ export function propertyFrom(p: Obj): SidebarProperty {
     title: typeof p.title === 'string' ? p.title : '',
     ...(kind === 'keyValue' ? { rows: rowsFrom(p.rows) } : {}),
     raw: p,
+    propertyVersion: stateHash(p),
   };
 }
 

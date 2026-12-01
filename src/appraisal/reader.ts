@@ -6,6 +6,7 @@
  * Unlike the audits' model, it keeps the body's blocks: the appraisal checks the body's structure (Purpose first,
  * headings, pasted Markdown, blank paragraphs, dashes).
  */
+import { isHiddenDocument } from '../documents/hidden.js';
 import { compareRank } from '../tree/rank.js';
 import { extractSidebar, type SidebarFacts } from '../audits/model.js';
 import { sidebarPiece } from '../snapshots/canonical.js';
@@ -44,6 +45,7 @@ export interface LoadedPage {
 }
 
 export interface ReaderDeps {
+  readonly hidden?: (name: unknown) => boolean;
   readonly pages: ReadonlyMap<string, OverlayPage>;
   readonly piece: (sha256: string) => Promise<unknown>;
   readonly propertiesName: string;
@@ -213,7 +215,7 @@ export class PageReader {
     }
     const docs: OverlayDocument[] = (Array.isArray(res.documents) ? (res.documents as unknown[]) : [])
       .filter(isObj)
-      .filter((d) => typeof d.id === 'string' && !d.deletedAt)
+      .filter((d) => typeof d.id === 'string' && !d.deletedAt && !(this.d.hidden ?? isHiddenDocument)(d.name))
       .map((d) => ({
         id: String(d.id),
         type: str(d.type) ?? 'blank',
@@ -240,7 +242,8 @@ export class PageReader {
     this.live.set(id, page);
     const side = sidebarPiece(res.properties ?? []);
     const main = mainDocument(docs);
-    let body: LoadedPage['body'] = kept?.body ?? null;
+    let body: LoadedPage['body'] =
+      kept?.body && docs.some((d) => d.id === kept.body?.documentId) ? kept.body : null;
     if (main && opts.body !== false) {
       reads++;
       const b = await read('getDocumentBlocks', { path: { resourceId: id, documentId: main.id } });

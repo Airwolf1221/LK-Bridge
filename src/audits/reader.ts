@@ -7,6 +7,7 @@
  * LegendKeeper: that is what makes a full audit free. Each page remembers the snapshot that supplied its newest piece, so
  * a finding can say which snapshot it came from and how old that was.
  */
+import { isHiddenDocument } from '../documents/hidden.js';
 import { classifyName } from '../tree/classify.js';
 import type { DocumentEntry, Manifest, PageEntry } from '../snapshots/manifest.js';
 import type { SnapshotService } from '../snapshots/service.js';
@@ -93,6 +94,7 @@ export interface ReaderOptions {
   /** v3 F7 (ADR 0070, G7): also keep the blocks of the pages this says yes to (characters' Art pages), by name. */
   readonly keepBlocksWhere?: (page: { readonly id: string; readonly name: string }) => boolean;
   /** Concurrent store reads. */
+  readonly hidden?: (name: unknown) => boolean;
   readonly concurrency?: number;
 }
 
@@ -200,7 +202,7 @@ export async function buildModel(
     const documents: DocumentInfo[] = [];
     for (const d of w.docs.values()) {
       documents.push({ id: d.id, name: d.name, type: d.type });
-      if (d.type !== 'page') continue;
+      if (d.type !== 'page' || (o.hidden ?? isHiddenDocument)(d.name)) continue;
       const piece = (await source.piece(d.sha256)) as { blocks?: unknown[] } | null;
       if (piece === null) {
         unreadablePieces.push(`document ${d.id}`);

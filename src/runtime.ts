@@ -38,6 +38,18 @@ import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { applyStoredSettings } from './admin/index.js';
+import { DEFAULT_PROGRESSION_SETTINGS } from './config/tools.js';
+import { invalidateTextIndexForVisibility, isHiddenDocument, protectRawReads } from './documents/hidden.js';
+import {
+  INFOBOX_VERIFY,
+  LEDGER_APPEND_CHECK,
+  LEDGER_VERIFY,
+  infoboxVerifier,
+  ledgerAppendChecker,
+  ledgerVerifier,
+} from './progression/native/checks.js';
+import { ledgerGuard } from './progression/native/guard.js';
+import { METER_STYLE_STORE, MeterStyles } from './progression/native/meters.js';
 import type { ConfigSettingsRuntime } from './admin/config-settings.js';
 import { createRestartControl } from './admin/restart.js';
 import { createLiveOverrides, liveToolsSettings } from './config/live.js';
@@ -172,6 +184,7 @@ import {
 /** CR-2026-11-R3 (R3-65): how often the process's memory is logged ("memory"). */
 const MEMORY_LOG_MS = 10 * 60_000;
 export interface Runtime {
+  readonly hiddenDocument: (name: unknown) => boolean;
   /**
    * The projects this bridge serves (v2 A1), each with its own governor and key; which are served now, and why not.
    */
@@ -372,6 +385,9 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   const settingsEnv = o.settingsEnv ?? process.env;
   const configLive = createLiveOverrides(o.db);
   const toolsSettings = liveToolsSettings(o.toolsSettings, configLive, settingsEnv);
+  const progression = toolsSettings.progression ?? DEFAULT_PROGRESSION_SETTINGS;
+  const hidden = (name: unknown) => isHiddenDocument(name, progression.hiddenDocumentName);
+  const meterStyles = new MeterStyles(o.db);
   const logOptions = { level: o.logLevel ?? config.logLevel, base: { component: 'engine' } };
   const log = o.logStream ? pino(logOptions, o.logStream) : pino(logOptions);
   // CR-2026-11-R3 (R3-65): what background tasks log their start and finish with (task-log.ts).
@@ -408,6 +424,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
       'took over the database from a bridge process that is no longer running',
     );
   }
+  invalidateTextIndexForVisibility(o.db, progression.hiddenDocumentName, (o.clock ?? systemClock).now());
   // v2 A1: one governor per project (its key's tiers and its project tier), with counts that survive a restart
   // (governor_counters, one row per project). Each project's key is checked below, without blocking start-up.
   // OPS2: the encrypted secret store. A missing or wrong master key only makes the secrets it cannot open unavailable
@@ -464,6 +481,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     log,
   });
   const engine = createJobEngine({
+    protectRead: protectRawReads(hidden),
     db: o.db,
     projects,
     settings: jobsSettingsFrom(config),
@@ -729,6 +747,12 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     combineGuards(
       // C2d (ADR 0036 decision 5): an approval covers only the pages it listed (checked again inside the lock).
       new PageScopeGuard(),
+      ledgerGuard(
+        (projectId, resourceId, documentId) =>
+          tree.queries.node(projectId, resourceId).data?.documents.find((d) => d.id === documentId)?.name,
+        progression.ledgerDocument,
+      ),
+
       new CanonicalGuard({
         settings: (projectId) => projectStore.byId(projectId)?.settings,
         templateOf,
@@ -1016,6 +1040,17 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     return { recorded: null };
   }, ROLE_RECORD_STORE);
   const audits: Audits = new Audits({
+    hidden,
+    hidesDocument: (projectId, pageId, documentId) => {
+      const row = o.db
+        .prepare(
+          `SELECT json_extract(d.value, '$.name') AS name
+         FROM tree_nodes n, json_each(n.documents) d
+         WHERE n.project_id = ? AND n.id = ? AND json_extract(d.value, '$.id') = ?`,
+        )
+        .get(projectId, pageId, documentId) as { name: unknown } | undefined;
+      return hidden(row?.name);
+    },
     db: o.db,
     snapshots,
     registry,
@@ -1076,6 +1111,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   // v3 F3c (ADR 0054): the appraisal tools and the full-text index, over the snapshot overlay, the audits, the asset tree
   // and the proposals. Read-only: a fix is always ONE proposal for the owner.
   const appraisal: Appraisal = new Appraisal({
+    hidden,
     db: o.db,
     snapshots,
     audits,
@@ -1197,6 +1233,18 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   });
   const detachBlockIds = blockIds.attach();
   const detachAuditCheckers = [
+    engine.registerAsyncChecker(LEDGER_APPEND_CHECK, ledgerAppendChecker),
+    engine.registerChecker(LEDGER_VERIFY, ledgerVerifier),
+    engine.registerAsyncChecker(INFOBOX_VERIFY, infoboxVerifier),
+    engine.registerRecordHandler((job, _step, params) => {
+      const { resourceId, propertyId, itemId, style } = (
+        params.body as {
+          record: { resourceId: string; propertyId: string; itemId: string; style: unknown };
+        }
+      ).record;
+      meterStyles.record(job.projectId, resourceId, propertyId, itemId, style);
+      return { recorded: itemId };
+    }, METER_STYLE_STORE),
     engine.registerChecker(SPLIT_CHECK, splitChecker),
     engine.registerChecker(SPLIT_VERIFY, splitVerifier),
     // v2 E4 (ADR 0046): block-by-block page writes (write_page on a page the API cannot take back whole, and restores).
@@ -1757,6 +1805,9 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     publicUrl: config.server.publicUrl,
     uploadGuard,
     services: {
+      meterStyles,
+      auditReveal: (actor, projectId, resourceId, documentId) =>
+        policy.store.audit(actor, 'read_document.reveal', documentId, undefined, { projectId, resourceId }),
       tree,
       registry,
       assets,
@@ -1916,6 +1967,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   /** CR-2026-11-R3 (fix A): set when a stop for a restart begins. */
   let restarting = false;
   return {
+    hiddenDocument: hidden,
     projects,
     secrets,
     selector,

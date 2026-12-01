@@ -41,6 +41,14 @@ export function perOpTools(deps: ToolDeps): McpToolProvider[] {
     const extra: z.ZodRawShape = {
       detail: z.enum(['summary', 'full']).optional().describe('summary (default) or full payload.'),
       project: projectArg,
+      ...(['updateProperty', 'deleteProperty'].includes(op.operationId)
+        ? {
+            propertyVersion: z
+              .string()
+              .regex(/^[a-f0-9]{64}$/)
+              .optional(),
+          }
+        : {}),
       ...(isWrite
         ? {
             allowUnsupportedLoss: z.boolean().optional(),
@@ -76,6 +84,7 @@ export function perOpTools(deps: ToolDeps): McpToolProvider[] {
               operationId: op.operationId,
               params,
               detail: input.detail === 'full' ? 'full' : 'summary',
+              propertyVersion: typeof input.propertyVersion === 'string' ? input.propertyVersion : undefined,
               allowUnsupportedLoss: input.allowUnsupportedLoss === true,
               confirm: input.confirm === 'cascade' ? 'cascade' : undefined,
             },

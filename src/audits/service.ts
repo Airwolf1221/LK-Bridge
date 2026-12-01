@@ -6,6 +6,7 @@
  * from the maintenance job. Findings are never fixed here: "Propose a fix" and "Re-check now" (src/audits/fixes.ts) are
  * the only two things that read LegendKeeper live, each on the owner's request.
  */
+import { isHiddenDocument } from '../documents/hidden.js';
 import { IdentityRulings, type IdentityRuling } from './identity-rulings.js';
 import { indexTaxonomyCheck } from './checks/index-taxonomy.js';
 import { compareSiblingsNav } from '../registry/ordering.js';
@@ -159,6 +160,8 @@ export interface GovernanceAuditHook {
 }
 
 export interface AuditDeps {
+  readonly hidden?: (name: unknown) => boolean;
+  readonly hidesDocument?: (projectId: string, pageId: string, documentId: string) => boolean;
   readonly db: Db;
   readonly snapshots: SnapshotService;
   readonly registry: Pick<Registry, 'forProject'>;
@@ -287,7 +290,7 @@ export class Audits {
   /** R4 B8: the owner's "Keeps its own identity" rulings (owner_identity_copy_drift). */
   readonly identityRulings: IdentityRulings;
   constructor(readonly d: AuditDeps) {
-    this.store = new AuditStore(d.db, d.now);
+    this.store = new AuditStore(d.db, d.now, d.hidesDocument);
     this.identityRulings = new IdentityRulings(d.db, d.now);
   }
 
@@ -577,6 +580,7 @@ export class Audits {
       const characterPages = await this.characterPageIds(projectId, slicer);
       await slicer.turn();
       const built = await buildModel(source, projectId, {
+        hidden: this.d.hidden ?? isHiddenDocument,
         propertiesName: treeSettings.propertiesName,
         tagSource: cfg.tagSource,
         ...(governance ? { keepBlocksOf: new Set(governance.roots) } : {}),
@@ -899,6 +903,7 @@ export class Audits {
     const treeSettings = treeSettingsFrom(settings);
     const source = this.d.source ? this.d.source(projectId) : sourceOf(this.d.snapshots);
     const built = await buildModel(source, projectId, {
+      hidden: this.d.hidden ?? isHiddenDocument,
       propertiesName: treeSettings.propertiesName,
       tagSource: cfg.tagSource,
     });
@@ -1002,7 +1007,7 @@ export class Audits {
     const refs: Ref[] = [...side.refs];
     const scans: DocumentScan[] = [];
     for (const d of documents) {
-      if (d.type !== 'page') continue;
+      if (d.type !== 'page' || (this.d.hidden ?? isHiddenDocument)(d.name)) continue;
       const body = (await read('getDocumentBlocks', { path: { resourceId: id, documentId: d.id } })) as
         { blocks?: unknown[] } | undefined;
       const { scan, refs: r } = scanDocument(d, Array.isArray(body?.blocks) ? body.blocks : [], {

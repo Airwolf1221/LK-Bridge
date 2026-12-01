@@ -128,7 +128,7 @@ budget (arkona): writes 0/120·min …
 | `list_templates`            | read   | true / false / true / false                                     | none, or 1 read per 100 templates                                                                                                         |
 | `list_calendars`            | read   | true / false / true / false                                     | 1 read                                                                                                                                    |
 | `list_assets`               | read   | true / false / true / false                                     | none (the asset tree)                                                                                                                     |
-| `read_document`             | read   | true / false / true / false                                     | 1 read (a map: 2; a timeline: 2 + 1 per 100 events)                                                                                       |
+| `read_document`             | read   | true / false / true / false                                     | 2 reads including visibility (a timeline: 2 + 1 per 100 events)                                                                           |
 | `write_page`                | write  | false / **true** / false / false                                | 2 reads + 1 write + 1 verify read                                                                                                         |
 | `set_facts`                 | write  | false / **true** / false / false                                | see below (typically 4 reads + 2 writes for two facts, Revert's pre-images included)                                                      |
 | `create_index`              | write  | false / false / false / false                                   | see [C2b](#resources-documents-and-characters-v2-c2b)                                                                                     |
@@ -233,7 +233,7 @@ on the page, in the same job or proposal, measured when the job runs; `lastMajor
 
 **`lk_upload_image`** `{ name, base64 | url, contentType?, description?, folderId?, waitSeconds? }`: see [Image upload](#image-upload-v1-lk_upload_image). For converted, verified and placed images use `upload_image` ([Images](#images-v2-d3)).
 
-**Per-operation tools.** With `MCP_EXPOSE_PER_OP_TOOLS=true` the bridge also registers `lk_op_<operationId>` for all 89 operations (192 tools in all with the Arkona pack's thirty-three tools, v3 F14's `chronology_prose_fix`, v3 F13's `arkona_create_territory`, v3 F6a's `arkona_reference_types`, v3 F6b's `arkona_index_classify`, v3 F7c's `upload_image_archive` and `bridge_archive_status`, v3 F3a's `arkona_create_character`, v3 F3b's four, v3 F3c's five, v3 F3d's `arkona_rename`, v3 F3e's `arkona_split_appraisal` and `arkona_split_owner`, v3 F3f's `arkona_retag_audit` and `arkona_retag_apply` and v3 F4a's `arkona_name_check` and `arkona_brief`, v3 F4b's `arkona_consistency`, `arkona_as_of`, `arkona_as_of_coverage` and `arkona_consistency_suggest`, v3 F4c's `arkona_story_create`, `arkona_chapter_plan`, `arkona_chapter_save`, `arkona_chapter_insert`, `arkona_chapter_move`, `arkona_chapter_context`, `arkona_chapter_check` and `arkona_promote_from_chapter`, v3 F5c's `arkona_identity_reconcile`, v3 F7b's `arkona_get_art`, and v3 F3d's `bridge_job_resume` and v3 F5c's `bridge_workstream`, `bridge_workstream_report` and `query_facts`; 194 with the policy layer’s two proposal tools; a generic pack tool for a data-only type, below, adds one more). Each takes the operation's own input (`path`, `query`, `ifMatch`, `body`) plus `detail` (and `allowUnsupportedLoss` / `confirm` on writes), runs through exactly the same path, and records its own name as the job's tool. `access` equals the operation's kind. Annotations come from the operation: reads are read-only and idempotent; writes are `destructiveHint: true` when the operation's risk is `destructive` or `admin`, and `idempotentHint: true` for PUT, DELETE, move, restore, assign-block-ids and delete-shapes. This lists about 600 KB of schemas, which is why it is off by default.
+**Per-operation tools.** With `MCP_EXPOSE_PER_OP_TOOLS=true` the bridge also registers `lk_op_<operationId>` for all 89 operations (197 tools in all with the Arkona pack's thirty-three tools, v3 F14's `chronology_prose_fix`, v3 F13's `arkona_create_territory`, v3 F6a's `arkona_reference_types`, v3 F6b's `arkona_index_classify`, v3 F7c's `upload_image_archive` and `bridge_archive_status`, v3 F3a's `arkona_create_character`, v3 F3b's four, v3 F3c's five, v3 F3d's `arkona_rename`, v3 F3e's `arkona_split_appraisal` and `arkona_split_owner`, v3 F3f's `arkona_retag_audit` and `arkona_retag_apply` and v3 F4a's `arkona_name_check` and `arkona_brief`, v3 F4b's `arkona_consistency`, `arkona_as_of`, `arkona_as_of_coverage` and `arkona_consistency_suggest`, v3 F4c's `arkona_story_create`, `arkona_chapter_plan`, `arkona_chapter_save`, `arkona_chapter_insert`, `arkona_chapter_move`, `arkona_chapter_context`, `arkona_chapter_check` and `arkona_promote_from_chapter`, v3 F5c's `arkona_identity_reconcile`, v3 F7b's `arkona_get_art`, and v3 F3d's `bridge_job_resume` and v3 F5c's `bridge_workstream`, `bridge_workstream_report` and `query_facts`; 199 with the policy layer’s two proposal tools; a generic pack tool for a data-only type, below, adds one more). Each takes the operation's own input (`path`, `query`, `ifMatch`, `body`) plus `detail` (and `allowUnsupportedLoss` / `confirm` on writes), runs through exactly the same path, and records its own name as the job's tool. `access` equals the operation's kind. Annotations come from the operation: reads are read-only and idempotent; writes are `destructiveHint: true` when the operation's risk is `destructive` or `admin`, and `idempotentHint: true` for PUT, DELETE, move, restore, assign-block-ids and delete-shapes. This lists about 600 KB of schemas, which is why it is off by default.
 
 ### Bridge awareness
 
@@ -362,7 +362,7 @@ directly in a folder, paged, with `url` (use it in Markdown as `![alt](url)`). C
 
 ### Reading
 
-**`read_document`** `{ resource, document?, outline?, section?, format? }`: a document of a page, `document` by name or id
+**`read_document`** `{ resource, document?, outline?, section?, format?, reveal? }`: a document of a page, `document` by name or id
 (default "Main"; a page without one named Main but with a single document uses that, and says so). Returns
 `{ format: "markdown", markdown, version, regions, warnings?, blockCount }`: B1's Markdown, the document version for the
 write tools, and every keep region (`id`, `kind`, why). `outline: true` returns `headings` (level, text, `path`);
@@ -371,13 +371,30 @@ is `SECTION_AMBIGUOUS` with `options` (choose with `Notes [2]`), and none is `SE
 headings. `format: "json"` returns the raw blocks. Maps, timelines and boards are rendered read-only by B1's renderers
 (`document.type` says which). A **map** also carries `map` (`{ image: "single", width, height, bounds, assetId }`, or why it
 has none) and, with an image, each feature's position in **pixels** beside its lat/lng (see [Maps](#maps-v2-d2)); `detail:
-"full"` lists every point of a long region or path (default: a pixel box). Cost: 1 read for a page or board, 2 for a map
-(its settings, then its features); a timeline reads its lanes and then 100 events per read (at most 1,000 events). A long
-result is a handle.
+"full"` lists every point of a long region or path (default: a pixel box). A long result is a handle. The tool checks
+live document visibility before the body read. A hidden document returns its name and `hidden: true`. Pass
+`reveal: true` to get its body and record the reveal. [ADR 0086](adr/0086-hidden-documents.md)
 
 ```json
 { "resource": "Asagiri Miyabi", "section": "Biography" }
 ```
+
+### Progression native tools
+
+`get_resource` returns a `propertyVersion` with each sidebar property. Meters include their mode, display flags and
+ordered items. The properties in the low-level reads have the same version. `set_facts` accepts `propertyVersions`
+as a map from property id to version. With `SYSTEM_STATISTICS_GROUP_WRITE` enabled, edits to existing System Statistics
+rows can use one whole-group update while keeping the rows' ids and ranks.
+
+| Tool                   | Inputs                                                                                                  | Result                                                                                                                                                                                           |
+| ---------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `set_meter`            | `resource`, `propertyId`, `propertyVersion`, `edit`, optional `dryRun`                                  | Plan or verified job for one item. `edit.operation` is `set`, `remove` or `add`. All take `itemId`. `set` and `add` take `current` and `max`. `add` also takes `name` and zero-based `position`. |
+| `read_infobox`         | `resource`, optional `document`, `blockId`                                                              | Named key-value groups and rows, with the document version.                                                                                                                                      |
+| `set_infobox_row`      | `resource`, optional `document`, `blockId`, `property`, `row`, `text`, `baseVersion`, optional `dryRun` | Plan or conditional write and readback of the named row.                                                                                                                                         |
+| `read_system_ledger`   | `resource`                                                                                              | Parsed events, version, selected format and any malformed entries.                                                                                                                               |
+| `append_system_ledger` | `resource`, S1 `event`, optional `dryRun`                                                               | Conditional append with verified readback or the already stored event on an exact replay.                                                                                                        |
+
+[Ledger format](adr/0085-progression-ledger.md) · [Live probe steps](progression/live-probe.md)
 
 ### The guides
 

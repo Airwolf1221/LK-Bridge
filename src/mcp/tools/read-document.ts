@@ -2,6 +2,7 @@
  * `read_document` (v2 B2, ADR 0029): a page's document as Markdown (B1's converter), its outline, one section, or the
  * raw blocks. Maps, timelines and boards are shown with B1's read-only renderers. Works only inside the AI REPOSITORY.
  */
+import { hiddenDocument } from '../../documents/hidden.js';
 import { bothFormsNote, regionsWithBothForms } from '../../maps/features.js';
 import * as z from 'zod';
 import {
@@ -18,7 +19,7 @@ import type { TreeDocument, TreeNode } from '../../tree/index.js';
 import type { McpToolContext, McpToolProvider, McpToolResult } from '../server.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
 import { clip, finish, liveRead, repoContext, resolvePage, treeInfo, type RepoCtx } from './repo.js';
-import { errorResult, projectArg, withProject, type ToolDeps } from './shape.js';
+import { errorResult, projectArg, render, withProject, type ToolDeps } from './shape.js';
 
 /** Timelines are read page by page (100 events per read); this many pages at most. */
 const EVENT_PAGES_MAX = 10;
@@ -33,7 +34,12 @@ export function pickDocument(
   | { readonly ok: true; readonly doc: TreeDocument; readonly note?: string }
   | { readonly ok: false; readonly result: McpToolResult } {
   const docs = node.documents;
-  const list = docs.map((d) => ({ id: d.id, name: d.name, type: d.type }));
+  const list = docs.map((d) => ({
+    id: d.id,
+    name: d.name,
+    type: d.type,
+    ...(hiddenDocument(ctx.pd.settings, d.name) ? { hidden: true } : {}),
+  }));
   const fail = (code: string, message: string): { ok: false; result: McpToolResult } => ({
     ok: false,
     result: errorResult(
@@ -91,6 +97,7 @@ async function load(
   node: TreeNode,
   doc: TreeDocument,
   detail?: 'summary' | 'full',
+  metadata?: { mapImage?: unknown },
 ): Promise<
   { readonly ok: true; readonly loaded: Loaded } | { readonly ok: false; readonly result: McpToolResult }
 > {
@@ -100,12 +107,11 @@ async function load(
   switch (doc.type) {
     case 'map': {
       // v2 D2: the map's settings too (its image frame), so each position can be given in pixels as well.
-      const d = await read('getDocument');
-      if (!d.ok) return d;
+      const d = metadata;
       const r = await read('listFeatures');
       if (!r.ok) return r;
       const features = (r.value as { data?: unknown[] })?.data ?? [];
-      const fs = frameState((d.value as { mapImage?: unknown } | undefined)?.mapImage);
+      const fs = frameState(d?.mapImage);
       const image =
         fs.kind === 'image'
           ? ({ kind: 'image', frame: fs.frame, assetId: fs.assetId } as const)
@@ -220,7 +226,7 @@ export function readDocumentTool(deps: ToolDeps): McpToolProvider {
     title: 'Read a page’s document',
     access: 'read',
     description:
-      'Reads one document of a page as Markdown, ready to edit and write back with write_page (for a question about a subject on an Arkona project, arkona_brief first: free, and it says which sections to read): the text (keep regions for what Markdown cannot show), the document `version` (pass it as baseVersion) and the keep regions. `resource` is a page name or id; `document` defaults to Main. outline: true returns only the headings with their section paths; section: "Biography > Early Life" just that section (use these for long pages); format: "json" the raw blocks. Read get_markdown_guide before writing Markdown back. Maps, timelines and boards come back as read-only Markdown (a map with its image size, bounds and each position in pixels; change them with their own tools). Example: { "resource": "Asagiri Miyabi", "section": "Biography" }. Cost: 1 read (a map 2; a timeline 2 plus 1 per 100 events). A long page comes as a handle for bridge_result_page.',
+      'Reads one document of a page as Markdown, ready to edit and write back with write_page (for a question about a subject on an Arkona project, arkona_brief first: free, and it says which sections to read): the text (keep regions for what Markdown cannot show), the document `version` (pass it as baseVersion) and the keep regions. `resource` is a page name or id; `document` defaults to Main. outline: true returns only the headings with their section paths; section: "Biography > Early Life" just that section (use these for long pages); format: "json" the raw blocks. Read get_markdown_guide before writing Markdown back. Maps, timelines and boards come back as read-only Markdown (a map with its image size, bounds and each position in pixels; change them with their own tools). Example: { "resource": "Asagiri Miyabi", "section": "Biography" }. Cost: 2 reads including the visibility check (a timeline 2 plus 1 per 100 events). A long page comes as a handle for bridge_result_page.',
     inputSchema: z.object({
       resource: z.string().min(1).max(500).describe('Page name or id.'),
       document: z.string().min(1).max(500).optional().describe('Document name or id. Default "Main".'),
@@ -239,10 +245,14 @@ export function readDocumentTool(deps: ToolDeps): McpToolProvider {
         .enum(['summary', 'full'])
         .optional()
         .describe('Maps only: "full" lists every point of a long region or path (default: summarised).'),
+      reveal: z
+        .boolean()
+        .optional()
+        .describe('Explicitly reveal a hidden document. Recorded in the audit log.'),
       project: projectArg,
     }),
     annotations: READ_ANNOTATIONS,
-    handler: ({ resource, document, outline: wantOutline, section, format, detail, project }, mctx) =>
+    handler: ({ resource, document, outline: wantOutline, section, format, detail, reveal, project }, mctx) =>
       withProject(deps, project, 'read', async (pd) => {
         if (wantOutline === true && section !== undefined) {
           return errorResult(
@@ -266,18 +276,54 @@ export function readDocumentTool(deps: ToolDeps): McpToolProvider {
         if (!r.ok) return r.result;
         const picked = pickDocument(ctx, r.node, document);
         if (!picked.ok) return picked.result;
-        const doc = picked.doc;
-        const l = await load(ctx, mctx, r.node, doc, detail);
+        const cached = picked.doc;
+        const hide = (name: unknown) => hiddenDocument(pd.settings, name);
+        if (hide(cached.name) && reveal !== true)
+          return render(
+            {
+              page: { id: r.node.id, name: r.node.displayName },
+              document: { id: cached.id, name: cached.name, type: cached.type, hidden: true },
+            },
+            pd,
+          );
+        const metadata = await liveRead(pd, mctx, 'read_document', 'getDocument', {
+          path: { resourceId: r.node.id, documentId: cached.id },
+        });
+        if (!metadata.ok) return metadata.result;
+        const current = metadata.value as { name?: string; type?: TreeDocument['type']; mapImage?: unknown };
+        const doc = { ...cached, name: current.name ?? cached.name, type: current.type ?? cached.type };
+        const hidden = hide(doc.name);
+        if (hidden && reveal !== true)
+          return render(
+            {
+              page: { id: r.node.id, name: r.node.displayName },
+              document: { id: doc.id, name: doc.name, type: doc.type, hidden: true },
+            },
+            pd,
+          );
+        if (hidden && !pd.services?.auditReveal)
+          return errorResult(
+            { code: 'REVEAL_UNAVAILABLE', message: 'The reveal audit log is unavailable.' },
+            pd,
+          );
+        const l = await load(ctx, mctx, r.node, doc, detail, current);
         if (!l.ok) return l.result;
+        if (hidden)
+          pd.services?.auditReveal?.(
+            mctx.principal?.principalId ?? mctx.caller?.principalId ?? 'system',
+            pd.project.id,
+            r.node.id,
+            doc.id,
+          );
         const loaded = l.loaded;
         // v2 C1: remember this version's Markdown, so a section edit made from it can be checked later.
-        if (loaded.version && (doc.type === 'page' || doc.type === 'blank' || doc.type === null)) {
+        if (!hidden && loaded.version && (doc.type === 'page' || doc.type === 'blank' || doc.type === null)) {
           pd.services?.versions?.remember(ctx.projectId, doc.id, loaded.version, loaded.markdown);
         }
         const head = {
           tree: treeInfo(ctx.meta, ctx.now),
           page: { id: r.node.id, name: r.node.displayName, path: r.node.path.names.join(' / ') },
-          document: { id: doc.id, name: doc.name, type: doc.type },
+          document: { id: doc.id, name: doc.name, type: doc.type, ...(hidden ? { hidden: true } : {}) },
           ...(loaded.version ? { version: loaded.version } : {}),
           ...(loaded.map ? { map: loaded.map } : {}),
           ...(picked.note || loaded.note

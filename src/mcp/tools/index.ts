@@ -14,6 +14,7 @@ import type { ToolDeps } from './shape.js';
 import { uploadTools } from './upload.js';
 import { imageTools } from './images.js';
 import { writePageTool } from './write-page.js';
+import { progressionNativeTools } from './progression-native.js';
 import { setFactsTool } from './set-facts.js';
 import { resourceTools } from './resources.js';
 import { createCharacterTool } from './create-character.js';
@@ -84,6 +85,7 @@ function createTools(
     readDocumentTool(deps),
     writePageTool(deps),
     setFactsTool(deps),
+    ...progressionNativeTools(deps),
     ...resourceTools(deps),
     createCharacterTool(deps),
     // v3 F3a (ADR 0050): the setting packs' tools (listed while their pack is attached to a served project).

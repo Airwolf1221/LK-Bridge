@@ -2,6 +2,7 @@
  * The job engine (PLAN §6): everything that talks to LegendKeeper runs as a persisted step, through the governor,
  * with writer slots, locks, guards and the write journal. See src/jobs/README.md for the interface.
  */
+import type { ReadProtection } from '../documents/hidden.js';
 import { textChangesOf } from './text-change.js';
 import { LABEL_SIZE_REFUSAL, LABEL_SIZE_UNSUPPORTED, LABEL_SIZE_WRITABLE } from '../maps/features.js';
 import { randomBytes } from 'node:crypto';
@@ -132,6 +133,7 @@ export interface EngineLogger {
 }
 
 export interface CreateJobEngineOptions {
+  readonly protectRead?: ReadProtection;
   readonly db: Db;
   /**
    * The projects this engine serves (v2 A1): each has its own LK client and governor. Every operation names its
@@ -315,7 +317,10 @@ export class JobEngine {
   private pumpQueued = false;
   readonly queries;
 
+  private readonly protectRead: ReadProtection | undefined;
+
   constructor(o: CreateJobEngineOptions) {
+    this.protectRead = o.protectRead;
     this.db = o.db;
     this.projects = o.projects;
     this.settings = o.settings;
@@ -337,6 +342,7 @@ export class JobEngine {
     this.writers = new WriterPool(max, now, (v) => this.events.emit('writers', v));
     this.executor = new StepExecutor({
       lkFor: (projectId) => this.projects.client(projectId),
+      ...(o.protectRead ? { protectRead: o.protectRead } : {}),
       repo: this.repo,
       journal: this.journal,
       locks: this.locks,
@@ -647,19 +653,24 @@ export class JobEngine {
     const stats = newCallStats();
     const principal = origin.principal ?? SYSTEM_PRINCIPAL;
     try {
-      const result = await callOp(this.clientOf(project), def, params, {
-        priority,
-        signal,
-        requestIdPrefix: `lkb.r${randomBytes(6).toString('hex')}`,
-        stats,
-        onError: (err) =>
-          this.recordLkError(err, {
-            projectId: project,
-            opId: def.operationId,
-            principalId: principal.principalId,
-            profile: principal.profile,
-          }),
-      });
+      const requestIdPrefix = `lkb.r${randomBytes(6).toString('hex')}`;
+      const read = (opId: string, p: OpParams) =>
+        callOp(this.clientOf(project), opId === def.operationId ? def : this.validate(opId, p), p, {
+          priority,
+          signal,
+          requestIdPrefix,
+          stats,
+          onError: (err) =>
+            this.recordLkError(err, {
+              projectId: project,
+              opId,
+              principalId: principal.principalId,
+              profile: principal.profile,
+            }),
+        });
+      const result = this.protectRead
+        ? await this.protectRead(origin, def.operationId, params, read)
+        : await read(def.operationId, params);
       return { status: 'succeeded', jobId: null, result, requestIds: stats.requestIds };
     } catch (e) {
       if (e instanceof BudgetWaitError)

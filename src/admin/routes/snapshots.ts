@@ -27,6 +27,7 @@
  * `snapshots.rehearsal_delete_root`).
  */
 import * as z from 'zod';
+import { isHiddenDocument } from '../../documents/hidden.js';
 import { ResumeError } from '../../resume/service.js';
 import { diffText } from '../../snapshots/diff.js';
 import { documentsOf, historyOf, pieceNow, pieceThen } from '../../snapshots/history.js';
@@ -244,17 +245,24 @@ export const registerSnapshots: Register = (api, ctx) => {
     const { svc } = services();
     const f = { piece: q.piece!, ...(q.ref ? { ref: q.ref } : {}) };
     try {
-      const before = await pieceThen(svc, project.id, q.page, f, q.from);
+      const hidden = rt?.hiddenDocument ?? isHiddenDocument;
+      if (f.piece === 'document') {
+        const doc = rt?.tree.queries.node(project.id, q.page).data?.documents.find((d) => d.id === f.ref);
+        if (doc && hidden(doc.name)) throw new RestoreError('HIDDEN_DOCUMENT', 'This document is hidden.');
+      }
+      const before = await pieceThen(svc, project.id, q.page, f, q.from, hidden);
       let after: string;
       let reads = 0;
-      if (q.to) after = await pieceThen(svc, project.id, q.page, f, q.to);
+      if (q.to) after = await pieceThen(svc, project.id, q.page, f, q.to, hidden);
       else {
         // ADR 0061 amendment 2: a closed request's reads leave the governor's queue.
-        const now = await pieceNow(svc, project.id, q.page, f, signal);
+        const now = await pieceNow(svc, project.id, q.page, f, signal, hidden);
         after = now.text;
         reads = now.reads;
       }
       stopIfClosed(signal);
+      if (before === '(hidden document)' || after === '(hidden document)')
+        throw new RestoreError('HIDDEN_DOCUMENT', 'This document is hidden.');
       const d = diffText(before, after);
       return {
         project: project.name,

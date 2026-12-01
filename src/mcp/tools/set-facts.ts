@@ -173,6 +173,10 @@ export function setFactsTool(deps: ToolDeps): McpToolProvider {
         .max(256)
         .optional()
         .describe('The key-value property’s title. Default: the project’s setting (normally "PROPERTIES").'),
+      propertyVersions: z
+        .record(z.string().min(1).max(256), z.string().min(1).max(64))
+        .optional()
+        .describe('Optional property ids mapped to the propertyVersion returned by get_resource.'),
       baseFactsVersion: z
         .string()
         .min(1)
@@ -246,6 +250,18 @@ export function setFactsTool(deps: ToolDeps): McpToolProvider {
           return staleBase(pd, node, args.baseFactsVersion, before);
         }
 
+        for (const [propertyId, propertyVersion] of Object.entries(args.propertyVersions ?? {})) {
+          if (sidebar.find((p) => p.id === propertyId)?.propertyVersion !== propertyVersion)
+            return errorResult(
+              {
+                code: 'VERSION_CONFLICT',
+                message: 'The sidebar property changed. Read it again.',
+                propertyId,
+              },
+              pd,
+            );
+        }
+
         // 3. Links: every page resolved inside the AI REPOSITORY.
         const links = [];
         for (const [title, edit] of linkEntries) {
@@ -296,7 +312,15 @@ export function setFactsTool(deps: ToolDeps): McpToolProvider {
         // 5. The plan.
         let plan: FactsPlan;
         try {
-          plan = planFacts({ resourceId: node.id, sidebar, propertyTitle, facts, links, templateKeys });
+          plan = planFacts({
+            resourceId: node.id,
+            sidebar,
+            propertyTitle,
+            facts,
+            links,
+            templateKeys,
+            groupWrite: pd.settings.progression?.groupWrite === true,
+          });
         } catch (e) {
           if (e instanceof FactsPlanError)
             return errorResult({ code: e.code, message: e.message, ...e.details }, pd);
@@ -360,9 +384,12 @@ export function setFactsTool(deps: ToolDeps): McpToolProvider {
           page,
           sidebar,
           { facts: args.facts ?? {}, links: args.links ?? {} },
-          args.baseFactsVersion !== undefined
-            ? { wholeSidebar: { factsVersion: before.version, state: before.state } }
-            : {},
+          {
+            ...(args.baseFactsVersion !== undefined
+              ? { wholeSidebar: { factsVersion: before.version, state: before.state } }
+              : {}),
+            ...(args.propertyVersions ? { propertyVersions: args.propertyVersions } : {}),
+          },
         );
         let r;
         try {

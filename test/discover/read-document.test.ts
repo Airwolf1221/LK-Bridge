@@ -15,11 +15,14 @@ beforeAll(async () => {
 afterAll(() => w.close());
 
 describe('read_document: a page', () => {
-  it('returns B1’s Markdown, the document version and the keep regions, for one read', async () => {
+  it('returns B1’s Markdown, the document version and the keep regions, after checking document visibility', async () => {
     const before = w.seen.length;
     const r = await call('read_document', { resource: 'miyabi01' });
     expect(r.isError, r.text).toBe(false);
-    expect(reads(before)).toEqual([`GET /resources/miyabi01/docs/${w.docs.miyabiMain}/blocks`]);
+    expect(reads(before)).toEqual([
+      `GET /resources/miyabi01/docs/${w.docs.miyabiMain}`,
+      `GET /resources/miyabi01/docs/${w.docs.miyabiMain}/blocks`,
+    ]);
     expect(r.body).toMatchObject({
       format: 'markdown',
       version: 'v3',
@@ -135,7 +138,7 @@ describe('read_document: maps, timelines and boards', () => {
     const before = w.seen.length;
     const r = await call('read_document', { resource: 'Fourth Age - Timeline', document: w.docs.timeline });
     expect(r.isError, r.text).toBe(false);
-    expect(reads(before)).toHaveLength(2); // the lanes, then one page of events
+    expect(reads(before)).toHaveLength(3); // metadata, lanes and one page of events
     expect(r.body.markdown).toContain('# Timeline: Fourth Age - Timeline');
     expect(r.body.markdown).toContain('## Historical Events');
     const lines = (r.body.markdown as string).split('\n').filter((l) => l.startsWith('- '));

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased — Progression native layer
+
+- Failed Xiulian pillar attempts award nothing and can be recorded before choosing a Xiaolou or supplying a split.
+- Sidebar properties have bridge-computed versions. `set_meter` preserves sibling items and display flags. `read_infobox`
+  and `set_infobox_row` address named rows. The optional one-write System Statistics path defaults to off.
+- `read_system_ledger` and `append_system_ledger` use a hash-chained event document with verified conditional appends
+  and a table fallback. Migration `5400` stores removed meter styles. Hidden documents stay in backups and can be read
+  with an audited `read_document` reveal. The settings and live probes are documented below.
+
+[Ledger format](adr/0085-progression-ledger.md) · [Hidden documents](adr/0086-hidden-documents.md) ·
+[Live probe steps](progression/live-probe.md)
+
 ## Unreleased: consent hand-off for Gemini (Chrome's form-action on a redirect chain)
 
 [ADR 0008 amendment 2](adr/0008-chatgpt-as-a-client.md). No migration, no new setting.
