@@ -1,0 +1,59 @@
+[
+  {
+    "eventId": "probe-create",
+    "type": "core.create",
+    "kumikanDate": "fixture",
+    "inputs": {
+      "race": "human"
+    },
+    "attestations": [],
+    "seq": "1",
+    "prevHash": null,
+    "stateDigest": "0f8ba195c8a1a50469eccaf4481dba60853d2d01c22dc9b5d22282b9b7047886"
+  },
+  {
+    "eventId": "probe-adult",
+    "type": "core.adulthood",
+    "kumikanDate": "fixture",
+    "inputs": {
+      "STR": "3",
+      "AGI": "2",
+      "END": "2",
+      "INT": "0",
+      "MND": "0"
+    },
+    "attestations": [
+      {
+        "requirement": "biological adulthood",
+        "decidedBy": "owner",
+        "evidence": ["fixture record"]
+      }
+    ],
+    "seq": "2",
+    "prevHash": "5287a4b47b8041d49190ce0055e515ae0f07a6a3084f7ea4293c8017b27d1e9d",
+    "stateDigest": "10910a7778769e00bd4138a10670b2c9c2565b897f035702c173c931b03b168d"
+  },
+  {
+    "eventId": "probe-correct",
+    "type": "core.adulthood",
+    "kumikanDate": "fixture",
+    "inputs": {
+      "STR": "2",
+      "AGI": "3",
+      "END": "2",
+      "INT": "0",
+      "MND": "0"
+    },
+    "supersedes": "probe-adult",
+    "attestations": [
+      {
+        "requirement": "biological adulthood",
+        "decidedBy": "owner",
+        "evidence": ["fixture record"]
+      }
+    ],
+    "seq": "3",
+    "prevHash": "e97e8c1f64fb63fb26fb9423f5e54f7ec6c4f94e0ae7575d9aaf3f7baeef371f",
+    "stateDigest": "76c106efa27b33677f9fcba21da572a165db64ff1601c345676ffe991dc6786d"
+  }
+]
