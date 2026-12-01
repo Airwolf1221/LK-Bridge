@@ -52,6 +52,12 @@ describe('tools configuration', () => {
       automationCapPerRun: 100,
       artCallMaxGroups: 40,
       packCreateOwnerBatchMax: 25,
+      progression: {
+        ledgerDocument: 'System Ledger',
+        ledgerFormat: 'code',
+        hiddenDocumentName: 'Hidden',
+        groupWrite: false,
+      },
     });
     expect(loadToolsConfig({ ART_CACHE_DIR: '/srv/art', ART_CACHE_MAX_MB: '20' }).artCache).toEqual({
       dir: '/srv/art',
