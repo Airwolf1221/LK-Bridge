@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
+export const SCALE = 10n ** 12n;
+
 export function requireRule(condition: unknown, reason: string): asserts condition {
   if (!condition) throw new Error(reason);
 }

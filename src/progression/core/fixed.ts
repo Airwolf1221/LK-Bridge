@@ -1,6 +1,7 @@
-import { requireRule } from './values.js';
+import { skillsV1 } from './skill-rules.js';
+import { SCALE, requireRule } from './values.js';
 
-export const SCALE = 10n ** 12n;
+export { SCALE };
 
 export function roundRatio(n: bigint, d: bigint): bigint {
   requireRule(d > 0n, 'positive denominator required');
@@ -22,8 +23,16 @@ export function root(n: bigint, degree: bigint): bigint {
 
 export const mul = (a: bigint, b: bigint) => roundRatio(a * b, SCALE);
 export const div = (a: bigint, b: bigint) => roundRatio(a * SCALE * (b < 0n ? -1n : 1n), b < 0n ? -b : b);
-export const smooth = (t: bigint) => mul(mul(t, t), 3n * SCALE - 2n * t);
-export const threeFifths = (x: bigint) => root(x ** 3n * SCALE ** 2n, 5n);
+export function smooth(t: bigint, coefficients = skillsV1.recovery.shape.smoothing.coefficients) {
+  const [a, b] = coefficients;
+  return mul(mul(t, t), a * SCALE + b * t);
+}
+export function rationalPower(x: bigint, { power, root: degree }: { power: bigint; root: bigint }) {
+  const shift = degree - power;
+  const radicand = shift >= 0n ? x ** power * SCALE ** shift : x ** power / SCALE ** -shift;
+  return root(radicand, degree);
+}
+export const threeFifths = (x: bigint) => rationalPower(x, skillsV1.recovery.shape.rising);
 
 export interface Fraction {
   n: bigint;
