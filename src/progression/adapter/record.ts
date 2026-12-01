@@ -215,7 +215,7 @@ export class NativeSkillsRecord {
         }
         this.journal.step(this.project, this.page, event.eventId, hash, 'append', 'verified');
       }
-      return this.sync(event.eventId);
+      return this.sync(event);
     });
   }
   reconcile(decision?: { restoreProjection: string }) {
@@ -224,8 +224,14 @@ export class NativeSkillsRecord {
       return this.sync(undefined, decision);
     });
   }
-  private async sync(committedEventId?: string, decision?: { restoreProjection: string }) {
+  private async sync(committed?: LedgerEvent, decision?: { restoreProjection: string }) {
     let r = await this.load();
+    if (committed) {
+      requireRule(
+        r.observed.events.some((event) => event.eventId === committed.eventId && equal(event, committed)),
+        'COMMITTED_EVENT_MISSING',
+      );
+    }
     const tail = r.parent;
     if (!tail) return { status: 'empty', head: null };
     const head = r.head,
@@ -233,7 +239,7 @@ export class NativeSkillsRecord {
     this.journal.intent(this.project, this.page, tail);
     const step = (key: string, status: string) =>
       this.journal.step(this.project, this.page, tail.eventId, hash, key, status);
-    const result = { head, seq: tail.seq, ...(committedEventId ? { committedEventId } : {}) };
+    const result = { head, seq: tail.seq, ...(committed ? { committedEventId: committed.eventId } : {}) };
     const attempted = new Set<string>();
     const approved = new Map<string, unknown>();
     const decisionToken = (drift: typeof r.changes) =>
@@ -272,7 +278,7 @@ export class NativeSkillsRecord {
         throw error;
       }
       r = await this.load();
-      requireRule(r.head === head, 'STALE_HEAD');
+      requireRule(r.head === head && r.parent && digest(r.parent) === hash, 'STALE_HEAD');
       for (const key of selected) {
         requireRule(!r.changes.some((c) => c.key === key), 'READBACK_MISMATCH');
         step(key, 'verified');
