@@ -73,7 +73,7 @@ export function undatedTools(deps: ToolDeps) {
         .extend({ reports: z.array(report).min(1).max(100).optional(), project: projectArg }),
       handler: (a, ctx) =>
         call(a.project, 'write', (q, p) => {
-          const { reports, project, ...single } = a;
+          const { reports, project: _project, ...single } = a;
           if (reports && Object.keys(single).length)
             throw new AuditError('INVALID_REPORT', 'Use the single form or reports.');
           return q.scan(p, {

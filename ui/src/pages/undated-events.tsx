@@ -29,7 +29,7 @@ export function UndatedCard({ project }: { project: string | null }) {
   const qs = new URLSearchParams({ offset: String(offset) });
   if (kind) qs.set('kind', kind);
   if (decision) qs.set('decision', decision);
-  const r = useScopedApi<Queue>('/chronology/undated?' + qs);
+  const r = useScopedApi<Queue>('/chronology/undated?' + qs.toString());
   const { run, busy } = useAction();
   if (!project) return null;
   return (

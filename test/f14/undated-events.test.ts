@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment -- the transport and dashboard return untyped JSON */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { EXPLICIT_PHRASES_V1, explicitPhrase, relativeAnchor } from '../../src/chronology/undated-phrases.js';
 import { SidebarModel } from '../resources/world.js';

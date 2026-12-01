@@ -1,9 +1,15 @@
 /** Version 1. Each entry describes a date. Bare markers are reserved for structural date slots. */
-const states = ['unknown', 'unestablished', 'uncertain', 'not recorded'] as const;
+const states = ['unknown', 'unestablished', 'uncertain', 'not recorded', 'unrecorded'] as const;
 export const EXPLICIT_PHRASES_V1 = [
   ...states.flatMap((state) =>
     ['date', 'date is', 'date was', 'date remains'].map((start) => `${start} ${state}`),
   ),
+  'date not known',
+  'date is not known',
+  'date was not known',
+  'no recorded date',
+  'no date is recorded',
+  'no date was recorded',
   'date not established',
   'date is not established',
   'date was not established',

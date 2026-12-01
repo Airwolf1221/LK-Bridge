@@ -1,3 +1,4 @@
+import type { UndatedEvents } from '../chronology/undated.js';
 import type { MigrationMaps } from '../chronology/migration-map.js';
 import type { ChronologyProse } from '../chronology/prose.js';
 import type { IndexClassifyService } from '../packs/indextax/service.js';
@@ -84,7 +85,7 @@ export interface AdminRuntime {
   readonly rehearsals?: Rehearsals;
   /** v2 E2: the audits (the Audits page); optional for tests' runtimes. */
   readonly audits?: Audits;
-  readonly undatedEvents?: import('../chronology/undated.js').UndatedEvents;
+  readonly undatedEvents?: UndatedEvents;
   /** v2 E3: the tool-call log (the Tool calls page); optional for tests' runtimes. */
   readonly toolCalls?: ToolCallLog;
   /** v2 E3: the Evaluation helper (the Tool calls page's Evaluation panel); optional for tests' runtimes. */

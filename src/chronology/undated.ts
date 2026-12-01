@@ -243,7 +243,9 @@ export class UndatedEvents {
       const field = typeof f.evidence.field === 'string' && f.documentId === null ? f.evidence.field : null;
       const isDateField = field && dateField(field);
       const description =
-        !sentence || (isDateField && unknownSlot(sentence)) ? `${f.pageName} — ${field}` : sentence;
+        !sentence || (isDateField && unknownSlot(sentence))
+          ? `${f.pageName ?? f.pageId} — ${field ?? 'Date'}`
+          : sentence;
       suggestions = {
         scope: 'propose',
         chronologyRow: {
