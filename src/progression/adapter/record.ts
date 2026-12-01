@@ -218,13 +218,13 @@ export class NativeSkillsRecord {
       return this.sync(event);
     });
   }
-  reconcile(decision?: { restoreProjection: string }) {
+  reconcile(restoreProjection?: string) {
     return this.journal.writer(this.project, this.page, async () => {
       await this.port.assertScope();
-      return this.sync(undefined, decision);
+      return this.sync(undefined, restoreProjection);
     });
   }
-  private async sync(committed?: LedgerEvent, decision?: { restoreProjection: string }) {
+  private async sync(committed?: LedgerEvent, restoreProjection?: string) {
     let r = await this.load();
     if (committed) {
       requireRule(
@@ -244,14 +244,11 @@ export class NativeSkillsRecord {
     const approved = new Map<string, unknown>();
     const decisionToken = (drift: typeof r.changes) =>
       digest({ project: this.project, page: this.page, head, drift, versions: r.observed.versions });
-    if (decision) {
+    if (restoreProjection) {
       const drift = r.changes.filter((c) => c.drift);
-      requireRule(
-        drift.length && decisionToken(drift) === decision.restoreProjection,
-        'STALE_OWNER_DECISION',
-      );
+      requireRule(drift.length && decisionToken(drift) === restoreProjection, 'STALE_OWNER_DECISION');
       for (const change of drift) approved.set(change.key, change.before);
-      step('ownerDecision', decision.restoreProjection);
+      step('ownerDecision', restoreProjection);
     }
     while (r.changes.length) {
       const drift = r.changes.filter(

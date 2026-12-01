@@ -274,15 +274,14 @@ it('reports an app edit after restart and binds the owner decision to the observ
   expect(noWrites()).toBe(count);
   fact('Level').content = [{ text: 'revised' }];
   expect(
-    (await call('progression_reconcile', { ownerDecision: { restoreProjection: report.body.decisionToken } }))
-      .isError,
+    (await call('progression_reconcile', { restoreProjection: report.body.decisionToken })).isError,
   ).toBe(true);
   expect(fact('Level').content[0]!.text).toBe('revised');
   const reviewed = await call('progression_reconcile');
   expect(
     (
       await call('progression_reconcile', {
-        ownerDecision: { restoreProjection: reviewed.body.decisionToken },
+        restoreProjection: reviewed.body.decisionToken,
       })
     ).body.status,
   ).toBe('verified');

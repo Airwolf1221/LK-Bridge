@@ -113,9 +113,12 @@ export function skillsTools(deps: ToolDeps): McpToolProvider[] {
         'Replay the authoritative ledger. Complete outstanding projection writes, read back and report any author drift. A verified record costs reads only.',
       inputSchema: z.strictObject({
         ...target,
-        ownerDecision: z.strictObject({ restoreProjection: z.string().regex(/^[a-f0-9]{64}$/) }).optional(),
+        restoreProjection: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .optional(),
       }),
-      handler: (a, c) => run('progression_reconcile', 'write', a, c, (r) => r.reconcile(a.ownerDecision)),
+      handler: (a, c) => run('progression_reconcile', 'write', a, c, (r) => r.reconcile(a.restoreProjection)),
     }),
   ];
 }
