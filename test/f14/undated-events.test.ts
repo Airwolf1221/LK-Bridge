@@ -17,8 +17,55 @@ import {
   ownerClient,
 } from './world.js';
 
+const ownerExamples = [
+  ['His exact death date and circumstances remain unestablished', 'date'],
+  ['exact depicted dates remain unestablished', 'dates'],
+  ['exact personal dates and detailed relationships remain unestablished', 'dates'],
+  ['precise life dates unestablished', 'dates'],
+  ['exact life dates unestablished', 'dates'],
+  ['Deceased (historical burial attested; date unestablished)', 'date'],
+] as const;
+const unrelated = [
+  'present population and distribution remain unknown',
+  'the exact mechanism remains unknown',
+  'later fate unestablished',
+  'the source is unknown',
+];
+
+it.each(ownerExamples)('recognises the date evidence in “%s”', (sentence, dateWord) => {
+  expect(explicitPhrase(sentence)).toMatchObject({ dateWord, statusPhrase: 'unestablished' });
+});
+it.each(unrelated)('ignores “%s”', (sentence) => {
+  expect(explicitPhrase(sentence)).toBeUndefined();
+});
+it.each([
+  ['Exact day remains unknown', 'day', 'unknown'],
+  ['precise days are unestablished', 'days', 'unestablished'],
+  ['specific year was uncertain', 'year', 'uncertain'],
+  ['actual years were unrecorded', 'years', 'unrecorded'],
+  ['original month is undetermined', 'month', 'undetermined'],
+  ['timing still unspecified', 'timing', 'unspecified'],
+  ['chronology of the voyage, according to witnesses, remains not known', 'chronology', 'not known'],
+  ['Date has not been established', 'Date', 'has not been established'],
+  ['dates have not been recorded', 'dates', 'have not been recorded'],
+  ['days have not been known', 'days', 'have not been known'],
+  ['uncertain date', 'date', 'uncertain'],
+  ['no date was recorded', 'date', 'no date was recorded'],
+])('quotes the source wording in “%s”', (quote, dateWord, statusPhrase) => {
+  expect(explicitPhrase(quote)).toEqual({ quote, dateWord, statusPhrase });
+});
+it.each([
+  'The chronology of the long voyage, according to witnesses, remains unknown.',
+  'The dates were published. The whereabouts remain unknown.',
+  'Which years? The source is unknown.',
+  'Her birthday is unknown.',
+  'The timing was established.',
+])('honours word and sentence boundaries in “%s”', (sentence) => {
+  expect(explicitPhrase(sentence)).toBeUndefined();
+});
+
 it.each(EXPLICIT_PHRASES_V1)('matches the entire explicit phrase %s', (phrase) => {
-  expect(explicitPhrase('The record says ' + phrase + '.')).toBe(phrase);
+  expect(explicitPhrase('The record says ' + phrase + '.')?.quote).toBe(phrase);
 });
 it.each([
   'after the Fall of Ashgate',
@@ -106,6 +153,33 @@ describe('the snapshot queue through the audit, dashboard and MCP', () => {
     expect(all.byDecision.undecided).toBe(11);
     const via = await ownerClient(w).get('/chronology/undated?project=test&kind=undated_relative&limit=1');
     expect(via.json).toMatchObject({ ...all, items: expect.any(Array) });
+    expect(w.mockCalls()).toBe(n);
+  });
+  it('scans the owner examples, retains the matched wording and suppresses a readable date', async () => {
+    w.setBody(page, [
+      ...story,
+      ...ownerExamples.map(([sentence], i) => para('owner' + i, t(sentence))),
+      ...unrelated.map((sentence, i) => para('unrelated' + i, t(sentence))),
+      para('ownerDated', t('His exact death date and circumstances remain unestablished in 4A 20.')),
+    ]);
+    await w.snapPages([page]);
+    const n = w.mockCalls();
+    await queue().scan(PROJECT);
+    const { items } = queue().list(PROJECT, { page, limit: 100 });
+    for (const [i, [sentence, dateWord]] of ownerExamples.entries())
+      expect(items.find((item) => item.block === 'owner' + i)).toMatchObject({
+        kind: 'undated_explicit',
+        sentence,
+        dateWord,
+        statusPhrase: 'unestablished',
+      });
+    expect(items.some((item) => item.block === 'ownerDated' || item.block?.startsWith('unrelated'))).toBe(
+      false,
+    );
+    expect(queue().counts(PROJECT)).toMatchObject({
+      byKind: { undated_explicit: 16, undated_relative: 1, undated_agent: 0 },
+      byDecision: { undecided: 17 },
+    });
     expect(w.mockCalls()).toBe(n);
   });
   it('hides context from a document made hidden since the scan', () => {

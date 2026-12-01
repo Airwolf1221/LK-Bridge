@@ -92,11 +92,10 @@ export function runMigrations(
     checksum   TEXT NOT NULL,
     applied_at TEXT NOT NULL
   )`);
-  const rows = db.prepare('SELECT version, checksum FROM schema_migrations').all() as {
-    version: string;
-    checksum: string;
-  }[];
-  const applied = new Map(rows.map((r) => [r.version, r.checksum]));
+  // An earlier migration can reconcile the number of a migration shipped on a parallel branch.
+  const applied = db.prepare<[string], { checksum: string }>(
+    'SELECT checksum FROM schema_migrations WHERE version = ?',
+  );
   const record = db.prepare(
     'INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)',
   );
@@ -117,12 +116,12 @@ export function runMigrations(
 function applyOne(
   db: Db,
   m: Migration,
-  applied: ReadonlyMap<string, string>,
+  applied: { get(version: string): { checksum: string } | undefined },
   record: { run(...args: unknown[]): unknown },
   done: string[],
   already: string[],
 ): void {
-  const prior = applied.get(m.version);
+  const prior = applied.get(m.version)?.checksum;
   if (prior !== undefined) {
     if (prior !== m.checksum) {
       throw new MigrationError(

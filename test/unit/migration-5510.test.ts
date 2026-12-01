@@ -1,0 +1,47 @@
+import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it } from 'vitest';
+import { defaultMigrationsDir, runMigrations } from '../../src/db/migrate.js';
+import { openDatabase } from '../../src/db/open.js';
+
+it.each(['undated_events', 'narrative_kind'])('upgrades a database that used 5500 for %s', (name) => {
+  const dir = mkdtempSync(join(tmpdir(), 'undated-upgrade-'));
+  const db = openDatabase(':memory:');
+  try {
+    const source = defaultMigrationsDir();
+    for (const file of readdirSync(source))
+      if (file.endsWith('.sql') && file.slice(0, 4) < '5499') cpSync(join(source, file), join(dir, file));
+    const undated = name === 'undated_events';
+    const oldFile = '5500_' + name + '.sql';
+    cpSync(join(source, undated ? '5510_undated_events.sql' : oldFile), join(dir, oldFile));
+    runMigrations(db, dir);
+    if (undated) {
+      db.exec("INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p','test',1,1)");
+      db.exec("INSERT INTO undated_decisions VALUES ('p','key','unresolved',NULL,NULL,'keep','editor')");
+      db.exec("INSERT INTO undated_reports VALUES ('p','key','editor','date unknown','keep')");
+    }
+    const { applied } = runMigrations(db);
+    expect(applied).toEqual([
+      '5499_undated_migration_number.sql',
+      undated ? '5500_narrative_kind.sql' : '5510_undated_events.sql',
+    ]);
+    if (undated) {
+      expect(db.prepare('SELECT * FROM undated_decisions').get()).toMatchObject({
+        key: 'key',
+        decision: 'unresolved',
+        note: 'keep',
+      });
+      expect(db.prepare('SELECT * FROM undated_reports').get()).toMatchObject({
+        key: 'key',
+        actor: 'editor',
+        quote: 'date unknown',
+      });
+    }
+    expect(runMigrations(db).applied).toEqual([]);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

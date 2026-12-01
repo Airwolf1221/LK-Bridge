@@ -190,7 +190,8 @@ export async function scanSnapshot(
             (u.unit === 'fact' && dateField(u.field) && (!part.trim() || unknownSlot(part))
               ? part
               : undefined);
-          const explicit = slot ?? explicitPhrase(sentence);
+          const phrase = explicitPhrase(sentence);
+          const explicit = slot ?? phrase?.quote;
           const relative = relativeAnchor(sentence);
           if (explicit === undefined && !relative && !pageRequests.length && !submissions.size) continue;
           const key = eventKey(page, u, sentence);
@@ -233,6 +234,7 @@ export async function scanSnapshot(
               section: row?.age ?? u.section,
               field: u.field,
               submissions: existing,
+              ...(phrase ? { dateWord: phrase.dateWord, statusPhrase: phrase.statusPhrase } : {}),
               ...(relative ? { anchor: relative } : {}),
               ...(row ? { rowId: row.rowId } : {}),
               ...(slot !== undefined ? { dateSlot: slot } : {}),

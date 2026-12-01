@@ -21,10 +21,42 @@ export const EXPLICIT_PHRASES_V1 = [
   'at an unrecorded date',
 ] as const;
 
-const explicit = new RegExp(
-  `(?<![\\p{L}\\p{N}_])(?:${EXPLICIT_PHRASES_V1.join('|').replaceAll(' ', '\\s+')})(?![\\p{L}\\p{N}_])`,
-  'iu',
-);
+/** Version 2. Each match preserves its source spelling for the audit evidence. */
+const wordChars = String.raw`\p{L}\p{M}\p{N}_`;
+const word = `[${wordChars}]+`;
+const gap = `[^${wordChars}.!?…！？。]+`;
+const bounded = (pattern: string) => new RegExp(`(?<![${wordChars}])(?:${pattern})(?![${wordChars}])`, 'iu');
+const dateWord = String.raw`(?<dateWord>dates?|days?|years?|month|timing|chronology)`;
+const qualifier = String.raw`(?:(?:exact|precise|specific|actual|original)\s+)?`;
+const negativeVerb = String.raw`(?:has|have)\s+not\s+been`;
+const verb = String.raw`(?:is|are|was|were|remains?|${negativeVerb})`;
+const status = String.raw`unknown|unestablished|uncertain|unrecorded|undetermined|unspecified|not\s+(?:established|recorded|known)`;
+
+const EXPLICIT_PATTERNS_V2 = [
+  bounded(
+    String.raw`${qualifier}${dateWord}(?:${gap}${word}){0,6}?${gap}` +
+      String.raw`(?:(?<negativeStatus>${negativeVerb}\s+(?:established|recorded|known))|(?:${verb}\s+)?(?<status>${status}))`,
+  ),
+  bounded(String.raw`(?<status>unknown|uncertain|no\s+recorded)\s+(?<dateWord>date)`),
+  bounded(String.raw`of\s+(?<status>unestablished)\s+(?<dateWord>date)`),
+  bounded(String.raw`at\s+an\s+(?<status>unrecorded)\s+(?<dateWord>date)`),
+  bounded(String.raw`no\s+(?<dateWord>date)\s+(?:is|was)\s+recorded`),
+];
+
+export function explicitPhrase(text: string) {
+  let first: RegExpExecArray | undefined;
+  for (const pattern of EXPLICIT_PATTERNS_V2) {
+    const match = pattern.exec(text);
+    if (match && (!first || match.index < first.index)) first = match;
+  }
+  if (!first?.groups) return undefined;
+  return {
+    quote: first[0],
+    dateWord: first.groups.dateWord!,
+    statusPhrase: first.groups.negativeStatus ?? first.groups.status ?? first[0],
+  };
+}
+
 const name = String.raw`\p{Lu}[\p{L}\p{M}'’\-]*`;
 const namedAnchor = new RegExp(
   String.raw`\b(?:[Aa]fter|[Bb]efore|[Ff]ollowing)\s+(?:the\s+)?${name}(?:\s+(?:(?:of|the|and|at|in)\s+)*${name})*(?![\p{L}\p{N}_])`,
@@ -33,7 +65,6 @@ const namedAnchor = new RegExp(
 const elapsed =
   /\b(?:later\s+that\s+year|(?:\d[\d,]*|one|two|three|four|five|six|seven|eight|nine|ten)\s+years?\s+(?:later|afterwards))\b/iu;
 
-export const explicitPhrase = (text: string) => explicit.exec(text)?.[0];
 export const relativeAnchor = (text: string) => namedAnchor.exec(text)?.[0] ?? elapsed.exec(text)?.[0];
 export const unknownSlot = (text: string) => /^(?:unknown|undated)$/iu.test(text.trim());
 export const dateField = (field: string | null) =>
