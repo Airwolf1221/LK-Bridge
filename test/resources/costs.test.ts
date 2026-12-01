@@ -78,7 +78,7 @@ it('reads and writes per typical call', async () => {
     'compact, no facts': [8, 7], // +1: the new page's document (13 from F12 to B14)
     existing: [1, 0],
     'create_resource, 2 facts, 1 link': [10, 6], // +1: the new page's document (12 from F12 to B14)
-    bare: [3, 1], // +1: the new page's document
+    bare: [8, 2], // The same job creates and reads back PROPERTIES with Status Working.
     'rename, re-placed': [4, 1],
     move: [3, 1],
     delete: [6, 1], // +2: the copy (the page and its document)

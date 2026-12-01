@@ -161,6 +161,29 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+it('admits progression_commit after set_facts repairs a bare Working page', async () => {
+  const token = await plan(1);
+  properties().shift();
+  const before = noWrites();
+  const refused = await call('progression_commit', { source: source(1), planToken: token });
+  expect(refused.isError, refused.text).toBe(true);
+  expect(refused.text).toContain('OUTSIDE_WORKING');
+  expect(noWrites()).toBe(before);
+
+  const repair = await call('set_facts', { facts: { Status: 'Working' } });
+  expect(repair.body, repair.text).toMatchObject({ status: 'written', verified: true });
+  expect(properties().find((p) => p.title === 'PROPERTIES')?.rows).toEqual([
+    expect.objectContaining({ key: 'Status', content: [{ text: 'Working' }] }),
+  ]);
+  expect(
+    w.stack.runtime.engine.queries.journalLookup(PROJECT, { jobId: String(repair.body.jobId) })[0]?.operation,
+  ).toMatchObject({ lifecycle: 'status repair' });
+
+  const applied = await commit(1);
+  expect(applied.body, applied.text).toMatchObject({ status: 'verified', seq: '1' });
+  expect(events()).toHaveLength(1);
+});
+
 it.each(['bar', 'gauge-270'])(
   'restores the S1 AP item and preserves native content in %s mode',
   async (mode) => {

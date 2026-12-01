@@ -11,7 +11,7 @@
 import type { Client } from '@modelcontextprotocol/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PROJECT } from '../tools/helpers.js';
-import { facts } from '../resources/world.js';
+import { facts, SidebarModel } from '../resources/world.js';
 import { L, LIFECYCLE, lifecycleWorld, type LifecycleWorld } from './world.js';
 
 let w: LifecycleWorld;
@@ -26,11 +26,87 @@ const rowId = (page: string, key: string) =>
 const propId = (page: string) => w.sidebars.pages.get(page)!.props[0]!.id;
 
 beforeAll(async () => {
-  w = await lifecycleWorld({ env: { MCP_EXPOSE_PER_OP_TOOLS: 'true' } });
+  w = await lifecycleWorld({
+    env: { MCP_EXPOSE_PER_OP_TOOLS: 'true' },
+    seed({ repo }) {
+      repo.seed({
+        id: 'draft001',
+        name: '[BWRK] Bare Draft',
+        parentId: LIFECYCLE.working,
+        tags: ['Working'],
+      });
+      repo.seed({ id: 'draft002', name: '[BWRK] Untagged Draft', parentId: LIFECYCLE.working });
+      repo.seed({ id: 'draft003', name: '[BWRK] Misplaced Draft', parentId: 'locs0001', tags: ['Working'] });
+      repo.seed({
+        id: 'retired1',
+        name: '[BARC] Retired Draft',
+        parentId: LIFECYCLE.archived,
+        tags: ['Archived'],
+      });
+      repo.seed({
+        id: 'source01',
+        name: '[BSRC] Bare Source',
+        parentId: LIFECYCLE.working,
+        tags: ['Working'],
+      });
+    },
+  });
+  w.sidebars.page('draft001', []);
+  w.sidebars.page('retired1', [SidebarModel.kv('retprops', 'PROPERTIES', [['Status', '']])]);
   writer = await w.stack.connect();
   proposer = await w.stack.connect(w.stack.newToken('lifecycle-proposer', 'propose').token);
 });
 afterAll(async () => w.close());
+
+describe('Status repairs', () => {
+  it('allows createProperty to supply a missing Working Status and journals the repair', async () => {
+    const r = await call(writer, 'lk_api_write', {
+      operationId: 'createProperty',
+      params: {
+        path: { resourceId: 'draft001' },
+        body: { kind: 'keyValue', title: 'PROPERTIES', rows: [{ key: 'Status', text: 'Working' }] },
+      },
+    });
+    expect(r.isError, r.text).toBe(false);
+    expect(facts(w, 'draft001')).toEqual(['Status=Working']);
+    expect(
+      w.stack.runtime.engine.queries.journalLookup(PROJECT, { resourceId: 'draft001' })[0]?.operation,
+    ).toMatchObject({ lifecycle: 'status repair' });
+  });
+
+  it('allows set_facts to fill in an empty Archived Status and journals the repair', async () => {
+    const r = await call(writer, 'set_facts', { page: 'retired1', facts: { Status: 'Archived' } });
+    expect(r.body, r.text).toMatchObject({ status: 'written', verified: true });
+    expect(facts(w, 'retired1')).toEqual(['Status=Archived']);
+    expect(
+      w.stack.runtime.engine.queries.journalLookup(PROJECT, { jobId: String(r.body.jobId) })[0]?.operation,
+    ).toMatchObject({ lifecycle: 'status repair' });
+  });
+
+  it.each(['draft002', 'draft003', 'source01', 'retired1'])(
+    'refuses to write Working to %s when the lifecycle signals disagree',
+    async (page) => {
+      const before = writes().length;
+      const r = await call(writer, 'set_facts', { page, facts: { Status: 'Working' } });
+      expect(r.body.error, r.text).toMatchObject({ code: 'POLICY_DENIED' });
+      expect(writes()).toHaveLength(before);
+    },
+  );
+
+  it('lets the owner revert a repair through Review', async () => {
+    const { engine, reverts } = w.stack.runtime;
+    const repair = engine.queries.journalLookup(PROJECT, { resourceId: 'draft001' })[0]!;
+    const refused = await call(writer, 'set_facts', { page: 'draft001', facts: { Status: null } });
+    expect(refused.body.error, refused.text).toMatchObject({ code: 'POLICY_DENIED' });
+    const revert = await reverts.revert('owner', PROJECT, repair.jobId!, {});
+    expect(revert.status, JSON.stringify(revert)).toBe('submitted');
+    if (revert.status !== 'submitted') return;
+    const job = await engine.wait(PROJECT, revert.revertJobId, 30_000);
+    expect(job.status, JSON.stringify(job.lastError)).toBe('succeeded');
+    expect(w.sidebars.pages.get('draft001')!.props).toEqual([]);
+    expect(w.repo.live('draft001')).toMatchObject({ parentId: LIFECYCLE.working, tags: ['Working'] });
+  });
+});
 
 describe('at scope propose, always the owner’s canonical approval', () => {
   it('each tool is a canonical proposal at scope propose; the ordinary Approve is refused', async () => {

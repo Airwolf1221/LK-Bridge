@@ -868,13 +868,20 @@ export function jobTargets(rec: JobRecord, d: TargetDeps = {}): Target[] {
   const withLeftAt = (u: EntityUndo, made: StepRecord): EntityUndo => {
     const param = ENTITIES[u.entity].idParam;
     const id = param ? u.path[param] : undefined;
+    const initialRows =
+      (u.entity === 'property' || u.entity === 'blockProperty') && Array.isArray(u.left?.rows)
+        ? u.left.rows
+            .filter(isObj)
+            .map((row) => str(row.id))
+            .filter((id): id is string => id !== undefined)
+        : [];
     let version = isObj(made.result) ? str(made.result.version) : undefined;
     for (const x of writes)
       if (x.stepNo > made.stepNo && param && id && x.params.path?.[param] === id && isObj(x.result))
         version = str(x.result.version) ?? version;
     return {
       ...u,
-      madeWith: [...new Set(madeIds.filter((x) => x !== id))],
+      madeWith: [...new Set([...madeIds.filter((x) => x !== id), ...initialRows])],
       ...(version !== undefined ? { version } : {}),
     };
   };

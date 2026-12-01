@@ -13,13 +13,15 @@
  */
 import * as z from 'zod';
 import { assessFactChange, canonConfigFrom, factRows, sidebarFrom } from '../../facts/index.js';
-import { expandFacts, planCounts } from '../../facts/expand.js';
+import { createFactsProperty, expandFacts, planCounts } from '../../facts/expand.js';
 import { FactsPlanError, planFacts, type FactsPlan, type LinkTarget } from '../../facts/plan.js';
 import { factKey } from '../../facts/rules.js';
 import { templateFor, templateKeysFrom } from '../../facts/templates.js';
 import { factValueRuns, FactValueError } from '../../facts/values.js';
 import { factsDifferences, factsVersionFrom } from '../../facts/version.js';
+import { EXPECT_STEP, VERIFY_STEP, type ExpectCheck } from '../../jobs/internal-steps.js';
 import type { SidebarPropertyState } from '../../jobs/sidebar-state.js';
+import { lifecycleFrom } from '../../lifecycle/settings.js';
 import { mentionChoices, pageConverterContext } from '../../pages/index.js';
 import type { TreeNode } from '../../tree/index.js';
 import type { McpToolContext, McpToolProvider, McpToolResult } from '../server.js';
@@ -39,7 +41,7 @@ import {
   type ToolDeps,
 } from './shape.js';
 import { lastMajorRevisionArg } from './schemas.js';
-import { lmrSaid } from './write-job.js';
+import { lmrSaid, runWriteJob } from './write-job.js';
 
 export const SET_FACTS_ANNOTATIONS = {
   readOnlyHint: false,
@@ -157,7 +159,7 @@ export function setFactsTool(deps: ToolDeps): McpToolProvider {
     title: 'Set facts and links',
     access: 'write',
     description:
-      'Changes a page’s sidebar FACTS (the key-value rows of PROPERTIES) and LINKS (collections such as Dependencies and Related Sources). Page text is write_page; name, tags and aliases are update_resource. `facts` maps a key to a plain string, { "markdown": "…" } (inline Markdown and [[mentions]]) or null to remove the row; existing keys keep their place. With a named property, use the exact row key: a case variant or bracketed abbreviation is refused with the matching row name. Otherwise keys match without case. New template facts go in template order, others at the bottom. `links` maps a collection title to { add, remove }: page names or ids, or { page, document }. Read the page first with get_resource and pass its factsVersion as baseFactsVersion whenever a value rests on what you read: if the sidebar changed since, nothing is written (VERSION_CONFLICT: read again, redo). Change all the facts you need in ONE call. dryRun shows the plan. Protected canon (setting Status to or from Authoritative; changing an existing Continuity Type or Continuity) is direct at scope write, on the owner’s Review page with Revert (make it only when the owner asked for it in this conversation, and say what you changed); a proposal at scope propose; lifecycle changes use promote_page, archive_page and move_to_working. At scope propose it becomes a proposal: nothing is written, never resubmit it, follow it with bridge_proposal_status. Example: { "page": "Asagiri Miyabi", "facts": { "Scope": "Shrine maiden", "Sister": { "markdown": "[[Asagiri Kaede]]" }, "Old Note": null }, "links": { "Dependencies": { "add": ["Fourth Age - Table"] } }, "baseFactsVersion": "fv2_…", "project": "test" }. Cost: about 4 reads, then 1 write per fact and per collection changed.',
+      'Changes a page’s sidebar FACTS (the key-value rows of PROPERTIES) and LINKS (collections such as Dependencies and Related Sources). Page text is write_page; name, tags and aliases are update_resource. `facts` maps a key to a plain string, { "markdown": "…" } (inline Markdown and [[mentions]]) or null to remove the row; existing keys keep their place. With a named property, use the exact row key: a case variant or bracketed abbreviation is refused with the matching row name. Otherwise keys match without case. New template facts go in template order, others at the bottom. `links` maps a collection title to { add, remove }: page names or ids, or { page, document }. Read the page first with get_resource and pass its factsVersion as baseFactsVersion whenever a value rests on what you read: if the sidebar changed since, nothing is written (VERSION_CONFLICT: read again, redo). Change all the facts you need in ONE call. dryRun shows the plan. Protected canon (setting Status to or from Authoritative; changing an existing Continuity Type or Continuity) is direct at scope write, on the owner’s Review page with Revert (make it only when the owner asked for it in this conversation, and say what you changed); a proposal at scope propose; lifecycle changes use promote_page, archive_page and move_to_working. A Status-only call can fill in a missing or empty Working or Archived Status when the page’s name, place and tag already match. At scope propose it becomes a proposal: nothing is written, never resubmit it, follow it with bridge_proposal_status. Example: { "page": "Asagiri Miyabi", "facts": { "Scope": "Shrine maiden", "Sister": { "markdown": "[[Asagiri Kaede]]" }, "Old Note": null }, "links": { "Dependencies": { "add": ["Fourth Age - Table"] } }, "baseFactsVersion": "fv2_…", "project": "test" }. Cost: about 4 reads, then 1 write per fact and per collection changed.',
     inputSchema: z.object({
       page: pageRef.describe('Page name or id (inside the AI REPOSITORY).'),
       facts: z
@@ -218,9 +220,9 @@ export function setFactsTool(deps: ToolDeps): McpToolProvider {
           );
         }
         const settings = pd.services?.projectSettings?.(ctx.projectId) ?? {};
-        const propertyTitle =
-          args.property ??
-          (typeof settings.factsPropertyName === 'string' ? settings.factsPropertyName : DEFAULT_PROPERTY);
+        const defaultProperty =
+          typeof settings.factsPropertyName === 'string' ? settings.factsPropertyName : DEFAULT_PROPERTY;
+        const propertyTitle = args.property ?? defaultProperty;
 
         // 1. Values, before any read: a value that cannot be written is refused for nothing.
         const facts: { key: string; value: Record<string, unknown>[] | null }[] = [];
@@ -267,6 +269,67 @@ export function setFactsTool(deps: ToolDeps): McpToolProvider {
           (p) => p.kind === 'keyValue' && p.title.trim().toLowerCase() === propertyTitle.trim().toLowerCase(),
         );
         const rows = kv.length === 1 ? (kv[0]!.rows ?? []) : [];
+        const lifecycle = lifecycleFrom(settings);
+        const [statusKey, status] = factEntries[0] ?? [];
+        if (
+          factEntries.length === 1 &&
+          linkEntries.length === 0 &&
+          statusKey &&
+          factKey(statusKey) === factKey(lifecycle.fields.status) &&
+          (status === lifecycle.status.working || status === lifecycle.status.archived) &&
+          factKey(propertyTitle) === factKey(defaultProperty) &&
+          !sidebar.some((p) => factKey(p.title) === factKey(propertyTitle))
+        ) {
+          const page = { id: node.id, name: node.displayName, path: node.path.names.join(' / ') };
+          const row = { key: lifecycle.fields.status, text: status };
+          const write = `Create ${propertyTitle} with ${row.key}`;
+          const change = { key: row.key, before: null, after: status, change: 'added' };
+          const head = { page, factsVersion: before.version, facts: [change], links: [] };
+          const preview = () => ({ page, summary: write });
+          if (args.dryRun)
+            return finish(
+              pd,
+              mctx,
+              'set_facts',
+              {
+                ...head,
+                status: 'dry_run',
+                writes: [write],
+                message: 'The lifecycle guard checks the page’s name, place and tag before writing.',
+              },
+              preview,
+            );
+
+          const operation = { tool: 'set_facts', page, property: propertyTitle, facts: [change] };
+          const { step, target } = createFactsProperty(page, propertyTitle, row, operation);
+          const check: ExpectCheck = {
+            label: 'sidebar',
+            kind: 'sidebar',
+            resourceId: node.id,
+            factsVersion: before.version,
+            properties: before.state,
+          };
+          const result = await runWriteJob(pd, mctx, 'set_facts', {
+            steps: [
+              { op: EXPECT_STEP, params: { body: { checks: [check] } } },
+              step,
+              { op: VERIFY_STEP, params: { body: { targets: [target] } } },
+            ],
+            labels: ['check', write, 'verify'],
+            title: `set_facts on “${page.name}”: ${write}`,
+            holdLock: { resourceId: node.id },
+            lastMajorRevision: args.lastMajorRevision,
+            proposal: {
+              operation,
+              operations: [operation],
+              summary: write,
+              prefetched: [{ op: 'listProperties', path, body: read.value }],
+            },
+            head,
+            preview,
+          });
+          return result.result;
+        }
         if (args.property) {
           for (const { key } of facts) {
             if (rows.some((row) => row.key === key)) continue;
