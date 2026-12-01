@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — Narrative pages in the repository tree
+
+- Unprefixed descendants of the approved pack’s Narratives indexes have kind `narrative`. The Tree page counts them
+  under Narrative pages, `search` accepts `kind:narrative`, and the unclassified audit leaves them out.
+- Migration `5500` keeps the stored tree. On start-up the bridge classifies existing pages from their stored ancestry.
+
 ## Unreleased — Progression native layer
 
 - Failed Xiulian pillar attempts award nothing and can be recorded before choosing a Xiaolou or supplying a split.

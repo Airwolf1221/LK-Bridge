@@ -288,7 +288,7 @@ project's budget line. Design: [ADR 0029](adr/0029-discover-and-read-tools.md). 
 ### Finding things
 
 **`browse_repository_tree`** `{ path?, depth?, kinds?, limit?, offset? }`: a subtree, nested. Each page: `id`, `name`
-(display), `kind` (`index` / `bsrc` / `bwrk` / `barc` / `unclassified`), `type` (Reference Type), `scope` (shortened to 60 characters),
+(display), `kind` (`index` / `bsrc` / `bwrk` / `barc` / `narrative` / `unclassified`), `type` (Reference Type), `scope` (shortened to 60 characters),
 `tags`, `childCount`, and `children` down to `depth` (default 2, at most 6; 0 is the page alone). `path` is a name, an id
 or `"Characters / Beastkin / Foxians"` (default: the root). `kinds` leaves out other kinds (and their subtrees; `matchingChildren` says how many matched).
 `limit` (default 150, at most 400) cuts the listing level by level and says so (`truncated`, `nextOffset`); `offset`
@@ -308,7 +308,7 @@ shown LIVE first (one listing per folder; an item gone since confirmed with a `g
 
 **`search`** `{ query, content?, include?, limit?, offset? }`. Syntax: words (all must match), `"quoted phrases"`, `OR`, `NOT` or a
 leading `-`, `( )`, and the filters `name:` `tag:` `type:` (Reference Type, whole words) `kind:` (`index` / `bsrc` /
-`bwrk` / `barc` / `unclassified`) `under:` (a page name or id; pages below it) `scope:`. `NOT` binds tightest, then `AND` (spaces), then
+`bwrk` / `barc` / `narrative` / `unclassified`) `under:` (a page name or id; pages below it) `scope:`. `NOT` binds tightest, then `AND` (spaces), then
 `OR`; `OR`, `AND` and `NOT` are operators only in capitals. A word without a filter matches the display name, aliases,
 Canonical Display Name and Scope. Results are ranked exact name, name prefix, a word of the name, text inside the name,
 alias or Canonical Display Name, then Scope, and each result's `matched` says why. A malformed query is `SEARCH_SYNTAX`

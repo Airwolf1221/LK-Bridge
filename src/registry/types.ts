@@ -213,7 +213,7 @@ export interface NodeRef {
 }
 
 /** v2 C2c: `bwrk` and `barc` (Working and Archived pages) beside `bsrc`. */
-export type ResolveKind = 'index' | 'bsrc' | 'bwrk' | 'barc' | 'unclassified';
+export type ResolveKind = Exclude<NodeKind, 'root'>;
 export type MatchField = 'id' | 'raw' | 'display' | 'alias' | 'canonical';
 
 export type ResolveScope = { readonly under: string } | { readonly type: string };

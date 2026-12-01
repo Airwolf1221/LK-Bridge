@@ -85,6 +85,11 @@ export interface TreeServiceOptions {
    * page (one listing, P3). Default true.
    */
   readonly autoSuggestRoot?: boolean;
+  /** Resolves the approved pack's Narratives indexes against the stored tree. */
+  readonly narrativeRoots?: (
+    projectId: string,
+    indexes: Pick<TreeStore, 'indexIdsNamed'>,
+  ) => readonly string[] | null;
 }
 
 /** Operations whose success can change what the tree holds, and what the tree does after each. */
@@ -155,7 +160,7 @@ export class TreeService {
 
   constructor(private readonly o: TreeServiceOptions) {
     const now = () => o.clock.now();
-    this.store = new TreeStore(o.db, now);
+    this.store = new TreeStore(o.db, now, (projectId) => o.narrativeRoots?.(projectId, this.store) ?? null);
     this.projectStore = new ProjectStore(o.db, now);
     this.staleAfterMs = o.staleAfterMs ?? 26 * 3_600_000;
     this.pageSize = o.pageSize ?? 100;
@@ -190,6 +195,7 @@ export class TreeService {
     this.stopped = false;
     this.retriesStopped = false;
     this.stopAll = new AbortController();
+    this.refreshNarrativeKinds();
     for (const p of this.store.activePasses()) {
       if (p.kind === 'build') {
         // A build resumes once its project is served (at start-up the keys are still being checked).
@@ -208,6 +214,17 @@ export class TreeService {
     this.offProjects = this.o.projects.onChange((v) => {
       if (v.status === 'active' && v.id) this.projectServed(v.id);
     });
+  }
+
+  /** Classifies existing rows at start-up and when the approved pack's rules or attachments change. */
+  refreshNarrativeKinds(): void {
+    if (!this.o.narrativeRoots) return;
+    for (const p of this.projectStore.list()) {
+      const settings = treeSettingsFrom(p.settings);
+      if (!settings.rootId || !this.store.state(p.id)) continue;
+      this.syncSettings(p.id, settings);
+      this.store.recomputePaths(p.id, settings.rootId);
+    }
   }
 
   /** A project is served (now, or once its key is verified): resume its build and its owed re-reads. */
@@ -839,10 +856,12 @@ export class TreeService {
           const outcome = this.store.applyObservation(ctx, obs, r.t);
           const after = this.store.node(projectId, id);
           structural =
+            structural ||
+            outcome === 'added' ||
             outcome === 'removed' ||
             (after !== undefined &&
               node !== undefined &&
-              (after.parent_id !== node.parent_id || after.display_name !== node.display_name));
+              (after.parent_id !== node.parent_id || after.raw_name !== node.raw_name));
           if (outcome === 'removed') this.store.bumpPass(pass.id, { removed: size });
         }
       }
@@ -1242,9 +1261,7 @@ export class TreeService {
           if (
             outcome === 'added' ||
             outcome === 'removed' ||
-            (before &&
-              after &&
-              (before.parent_id !== after.parent_id || before.display_name !== after.display_name))
+            (before && after && (before.parent_id !== after.parent_id || before.raw_name !== after.raw_name))
           ) {
             structural = true;
           }

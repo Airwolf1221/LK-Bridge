@@ -10,14 +10,12 @@
  * Ranking (best first): exact name, name prefix, a word of the name, text inside a name, an alias or Canonical
  * Display Name, Scope. A result states why it matched.
  */
-import { nameKey } from '../tree/index.js';
-import type { TreeNode } from '../tree/index.js';
+import { CONTENT_KINDS, nameKey, type TreeNode } from '../tree/index.js';
 
 export const SEARCH_FIELDS = ['name', 'tag', 'type', 'kind', 'under', 'scope'] as const;
 export type SearchField = (typeof SEARCH_FIELDS)[number];
 
-/** v2 C2c: `bwrk` (Working) and `barc` (Archived) pages beside `bsrc`. */
-export const SEARCH_KINDS = ['index', 'bsrc', 'bwrk', 'barc', 'unclassified'] as const;
+export const SEARCH_KINDS = CONTENT_KINDS;
 
 export type Expr =
   | { readonly t: 'text'; readonly value: string; readonly phrase: boolean }

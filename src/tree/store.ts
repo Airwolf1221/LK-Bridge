@@ -9,6 +9,7 @@
  */
 import type { Db } from '../db/open.js';
 import { prepared } from '../db/statements.js';
+import { lifecyclePrefix } from '../narrative/signals.js';
 import {
   catalogueFrom,
   classifyName,
@@ -210,6 +211,7 @@ export class TreeStore {
   constructor(
     readonly db: Db,
     private readonly now: () => number,
+    private readonly narrativeRoots?: (projectId: string) => readonly string[] | null,
   ) {}
 
   // ============================================================================================== state
@@ -303,6 +305,18 @@ export class TreeStore {
       this.db.prepare('SELECT 1 FROM tree_nodes WHERE project_id = ? AND id = ?').get(projectId, id) !==
       undefined
     );
+  }
+
+  /** Indexes with this exact display name, using the same case-folded key as the tree's name queries. */
+  indexIdsNamed(projectId: string, name: string): string[] {
+    const rows = prepared(
+      this.db,
+      `SELECT DISTINCT n.id FROM tree_names m
+       JOIN tree_nodes n ON n.project_id = m.project_id AND n.id = m.node_id
+       WHERE m.project_id = ? AND m.name_key = ? AND m.field = 'display' AND n.kind = 'index'
+       ORDER BY n.id`,
+    ).all(projectId, nameKey(name)) as { id: string }[];
+    return rows.map((r) => r.id);
   }
 
   /** Every id in the subtree of `id` (itself included), from the stored tree. */
@@ -489,7 +503,8 @@ export class TreeStore {
       const c = isRoot ? { kind: 'root' as const, displayName: obs.name } : classifyName(obs.name);
       set('raw_name', obs.name);
       set('display_name', c.displayName);
-      set('kind', c.kind);
+      // Position is recomputed with the paths when the structure changes.
+      set('kind', c.kind === 'unclassified' && old.kind === 'narrative' ? 'narrative' : c.kind);
       set('index_role', roleOfClassified(c));
       set('parent_id', isRoot ? null : obs.parentId);
       set('rank', obs.rank);
@@ -675,8 +690,9 @@ export class TreeStore {
       for (const r of rows) {
         const c = classifyName(r.raw_name);
         const role = roleOfClassified(c);
-        if (c.kind === r.kind && c.displayName === r.display_name && role === r.index_role) continue;
-        up.run(c.kind, c.displayName, role, projectId, r.id);
+        const kind = c.kind === 'unclassified' && r.kind === 'narrative' ? 'narrative' : c.kind;
+        if (kind === r.kind && c.displayName === r.display_name && role === r.index_role) continue;
+        up.run(kind, c.displayName, role, projectId, r.id);
         this.writeNames(projectId, r.id);
         n++;
       }
@@ -705,18 +721,21 @@ export class TreeStore {
   }
 
   /**
-   * Recomputes every node's path and depth from the root (display names cached in the path). A node whose parent is
+   * Recomputes every node's path, depth and narrative kind from the root. A node whose parent is
    * not in the tree keeps its old path and is marked stale until a pass places it. Returns the number of rows changed.
    */
   recomputePaths(projectId: string, rootId: string): number {
     const rows = this.db
       .prepare(
-        'SELECT id, parent_id, display_name, depth, path_ids, path_names, stale, stale_reason FROM tree_nodes WHERE project_id = ?',
+        `SELECT id, parent_id, raw_name, display_name, kind, depth, path_ids, path_names, stale, stale_reason
+         FROM tree_nodes WHERE project_id = ?`,
       )
       .all(projectId) as {
       id: string;
       parent_id: string | null;
+      raw_name: string;
       display_name: string;
+      kind: NodeKind;
       depth: number;
       path_ids: string;
       path_names: string;
@@ -731,10 +750,11 @@ export class TreeStore {
       list.push(r.id);
       children.set(r.parent_id, list);
     }
-    const computed = new Map<string, { ids: string[]; names: string[] }>();
+    const narratives = new Set(this.narrativeRoots?.(projectId) ?? []);
+    const computed = new Map<string, { ids: string[]; names: string[]; inNarratives: boolean }>();
     const root = byId.get(rootId);
     if (root) {
-      computed.set(rootId, { ids: [rootId], names: [root.display_name] });
+      computed.set(rootId, { ids: [rootId], names: [root.display_name], inNarratives: false });
       const queue = [rootId];
       for (let qi = 0; qi < queue.length; qi++) {
         const id = queue[qi]!;
@@ -742,14 +762,18 @@ export class TreeStore {
         for (const c of children.get(id) ?? []) {
           if (computed.has(c)) continue; // a cycle cannot happen at LK; never loop on bad data
           const row = byId.get(c)!;
-          computed.set(c, { ids: [...p.ids, c], names: [...p.names, row.display_name] });
+          computed.set(c, {
+            ids: [...p.ids, c],
+            names: [...p.names, row.display_name],
+            inNarratives: p.inNarratives || narratives.has(id),
+          });
           queue.push(c);
         }
       }
     }
     const ORPHAN = 'its parent is not in the tree; the next sweep places it';
     const up = this.db.prepare(
-      'UPDATE tree_nodes SET depth = ?, path_ids = ?, path_names = ?, stale = ?, stale_reason = ? WHERE project_id = ? AND id = ?',
+      'UPDATE tree_nodes SET depth = ?, path_ids = ?, path_names = ?, kind = ?, stale = ?, stale_reason = ? WHERE project_id = ? AND id = ?',
     );
     let n = 0;
     this.db.transaction(() => {
@@ -757,7 +781,7 @@ export class TreeStore {
         const p = computed.get(r.id);
         if (!p) {
           if (r.stale !== 1) {
-            up.run(r.depth, r.path_ids, r.path_names, 1, ORPHAN, projectId, r.id);
+            up.run(r.depth, r.path_ids, r.path_names, r.kind, 1, ORPHAN, projectId, r.id);
             n++;
           }
           continue;
@@ -765,12 +789,24 @@ export class TreeStore {
         const ids = j(p.ids);
         const names = j(p.names);
         const depth = p.ids.length - 1;
+        let kind = r.kind;
+        if (kind === 'unclassified' || kind === 'narrative') {
+          // The lifecycle guard recognises malformed lifecycle prefixes too (ADR 0065).
+          kind = p.inNarratives && lifecyclePrefix(r.raw_name) === null ? 'narrative' : 'unclassified';
+        }
         const clearOrphan = r.stale === 1 && r.stale_reason === ORPHAN;
-        if (ids !== r.path_ids || names !== r.path_names || depth !== r.depth || clearOrphan) {
+        if (
+          ids !== r.path_ids ||
+          names !== r.path_names ||
+          depth !== r.depth ||
+          kind !== r.kind ||
+          clearOrphan
+        ) {
           up.run(
             depth,
             ids,
             names,
+            kind,
             clearOrphan ? 0 : r.stale,
             clearOrphan ? null : r.stale_reason,
             projectId,
