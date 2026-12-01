@@ -73,6 +73,7 @@ test('signs in, comes back to where it was going, and every page renders under t
     ['Overview', 'Overview'],
     ['Jobs', 'Jobs'],
     ['Errors', 'Errors'],
+    ['Audit log', 'Audit log'],
     ['Concurrent Writers', 'Concurrent Writers'],
     ['Proposals', 'Proposals'],
     ['Clients & Access', 'Clients & Access'],

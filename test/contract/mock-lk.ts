@@ -58,6 +58,17 @@ export const PUBLISHED_LIMITS: Record<CountedTier, number> = {
   'items-hour': 6000,
 };
 
+// S2.1 owner probe (1 December 2026): the editor refuses code within a callout.
+function calloutContainsCode(value: unknown, inCallout = false): boolean {
+  if (!value || typeof value !== 'object') return false;
+  if (Array.isArray(value)) return value.some((child: unknown) => calloutContainsCode(child, inCallout));
+  const block = value as { kind?: string; children?: unknown };
+  return (
+    (inCallout && block.kind === 'code') ||
+    calloutContainsCode(block.children, inCallout || block.kind === 'callout')
+  );
+}
+
 class Window {
   private readonly events: { t: number; n: number }[] = [];
   constructor(readonly ms: number) {}
@@ -498,13 +509,27 @@ export class MockLk {
       return;
     }
 
-    const modelled = this.opts.respond?.({
-      method,
-      path,
-      query: Object.fromEntries(new URLSearchParams(req.url.split('?')[1] ?? '')),
-      body: req.body,
-      headers: Object.fromEntries(Object.keys(req.headers).map((h) => [h, header(h)])),
-    });
+    const write = req.body as { block?: unknown; blocks?: unknown } | undefined;
+    const invalidCallout =
+      /\/docs\/[^/]+\/blocks(?:\/[^/]+)?\/?$/.test(path) &&
+      ['POST', 'PUT', 'PATCH'].includes(method) &&
+      calloutContainsCode(write?.block ?? write?.blocks ?? write);
+    const modelled: MockResponse | undefined = invalidCallout
+      ? {
+          status: 400,
+          body: {
+            code: 'INVALID_CONTENT',
+            message: 'callout cannot contain paragraph, code here',
+            requestId: this.echoed ?? `mock-${this.seq + 1}`,
+          },
+        }
+      : this.opts.respond?.({
+          method,
+          path,
+          query: Object.fromEntries(new URLSearchParams(req.url.split('?')[1] ?? '')),
+          body: req.body,
+          headers: Object.fromEntries(Object.keys(req.headers).map((h) => [h, header(h)])),
+        });
     const status = modelled?.status ?? (method === 'POST' ? 201 : method === 'DELETE' ? 204 : 200);
     const answered =
       modelled !== undefined

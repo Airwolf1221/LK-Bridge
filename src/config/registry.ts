@@ -734,7 +734,8 @@ const SPECS: readonly Spec[] = [
     schema: 'tools',
     group: 'mcp',
     label: 'Progression ledger format',
-    description: 'Use code by default or table if the live round-trip probe fails.',
+    description:
+      'Store each event in one JSON code block by default. Table is the fallback for an empty ledger.',
     applies: 'now',
   },
   {

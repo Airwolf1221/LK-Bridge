@@ -599,12 +599,18 @@ export class PolicyStore {
     });
   }
 
-  listAudit(filter: { limit?: number; before?: number; action?: string } = {}): AuditRow[] {
+  listAudit(
+    filter: { limit?: number; before?: number; beforeId?: number; action?: string } = {},
+  ): AuditRow[] {
     const where: string[] = [];
     const vals: unknown[] = [];
     if (filter.before !== undefined) {
       where.push('at < ?');
       vals.push(filter.before);
+    }
+    if (filter.beforeId !== undefined) {
+      where.push('id < ?');
+      vals.push(filter.beforeId);
     }
     if (filter.action) {
       where.push('action = ?');

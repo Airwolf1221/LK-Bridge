@@ -14,6 +14,19 @@ export function hiddenDocument(settings: ToolsSettings, name: unknown): boolean 
   return isHiddenDocument(name, settings.progression?.hiddenDocumentName);
 }
 
+/** Metadata safe to list in retrieval results, including for a hidden document. */
+export function documentMetadata(
+  settings: ToolsSettings,
+  docs: readonly { id: unknown; name: unknown; type: unknown }[],
+) {
+  return docs.map(({ id, name, type }) => ({
+    id,
+    name,
+    type,
+    ...(hiddenDocument(settings, name) ? { hidden: true as const } : {}),
+  }));
+}
+
 /** Discard derived text when the visibility rule changes. Snapshot pieces remain intact. */
 export function invalidateTextIndexForVisibility(db: Db, name: string, now: number): void {
   const key = 'retrieval.hidden_document_name';

@@ -9,7 +9,7 @@
  * - the open audit findings on those pages, and each page's Unresolved Material headings (from the snapshots);
  * - how fresh each source is. `live: true` re-reads the identity page's sidebar (one read) for the six fields.
  */
-import { hiddenDocument } from '../documents/hidden.js';
+import { documentMetadata, hiddenDocument } from '../documents/hidden.js';
 import { consistencyLine } from '../consistency/brief-line.js';
 import { sidebarFrom } from '../facts/index.js';
 import type { McpToolContext, McpToolResult } from '../mcp/server.js';
@@ -254,6 +254,7 @@ export async function characterBrief(
     pages: pages.map((n) => ({
       id: n.id,
       name: n.rawName,
+      documents: documentMetadata(pd.settings, n.documents),
       referenceType: n.referenceType,
       scope: n.scope,
     })),

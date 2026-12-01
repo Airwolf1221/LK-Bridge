@@ -422,7 +422,8 @@ function ledgerTools(deps: ToolDeps): McpToolProvider[] {
       name: 'read_system_ledger',
       title: 'Read the System Ledger',
       access: 'read',
-      description: 'Read progression events and report every malformed or edited entry. Costs two reads.',
+      description:
+        'Read progression events, report malformed entries and warn about mismatched display summaries. Costs two reads.',
       inputSchema: z.strictObject(pageArgs),
       annotations: READ_ANNOTATIONS,
       handler: (args, mctx) =>
@@ -431,13 +432,13 @@ function ledgerTools(deps: ToolDeps): McpToolProvider[] {
           if (!rc.ok) return rc.result;
           const r = await read(args, rc.ctx, mctx, 'read_system_ledger');
           if (!r.ok) return r.result;
-          const { path, format, version, events, issues } = r;
+          const { path, format, version, events, issues, warnings } = r;
           return finish(
             pd,
             mctx,
             'read_system_ledger',
-            { ...path, format, version, events, issues, valid: issues.length === 0 },
-            () => ({ ...path, version, issues }),
+            { ...path, format, version, events, issues, warnings, valid: issues.length === 0 },
+            () => ({ ...path, version, issues, warnings }),
           );
         }),
     }),

@@ -29,7 +29,6 @@ export function ledgerEventOf({ supersedes, ...event }: z.infer<typeof ledgerEve
 
 type Block = {
   kind: string;
-  tone?: string;
   content?: unknown[];
   language?: string;
   text?: string;
@@ -45,28 +44,31 @@ function summary(event: LedgerEvent): string {
   return `${event.seq}. ${event.type} · ${event.kumikanDate} · ${event.eventId} · SHA-256 ${digest(event)}`;
 }
 
+/** Put the display text first without changing the event's key order or bytes. */
+function codeText(line: unknown, payload: string): string {
+  return line === undefined ? payload : `{"summary":${canonicalJson(line)},${payload.slice(1)}`;
+}
+
+function readEvent(payload: unknown): LedgerEvent {
+  return ledgerEventOf(ledgerEventSchema.parse(payload));
+}
+
 interface LedgerCodec {
   write(summary: string, payload: string): Block;
-  read(block: Block): [string | undefined, string | undefined];
+  read(block: Block): { line: unknown; event: LedgerEvent; canonical: boolean };
 }
 
 const codecs: Record<LedgerFormat, LedgerCodec> = {
   code: {
-    write: (line, text) => ({
-      kind: 'callout',
-      tone: 'note',
-      children: [paragraph(line), { kind: 'code', language: 'json', text }],
-    }),
+    write: (line, payload) => ({ kind: 'code', language: 'json', text: codeText(line, payload) }),
     read(block) {
-      const [line, code] = block.children ?? [];
-      if (
-        block.kind !== 'callout' ||
-        block.children?.length !== 2 ||
-        code?.kind !== 'code' ||
-        code.language !== 'json'
-      )
-        throw new Error('Expected a summary paragraph followed by a JSON code block.');
-      return [textOf(line), code.text];
+      if (block.kind !== 'code' || block.language !== 'json' || typeof block.text !== 'string')
+        throw new Error('Expected a JSON code block.');
+      const { summary: line, ...payload } = z
+        .looseObject({ summary: z.unknown().optional() })
+        .parse(JSON.parse(block.text));
+      const event = readEvent(payload);
+      return { line, event, canonical: codeText(line, canonicalJson(event)) === block.text };
     },
   },
   table: {
@@ -92,7 +94,12 @@ const codecs: Record<LedgerFormat, LedgerCodec> = {
         row.children.some((cell) => cell?.kind !== 'tableCell' || cell.children?.length !== 1)
       )
         throw new Error('Expected a table with one row and two text cells.');
-      return [textOf(row.children[0]?.children?.[0]), textOf(row.children[1]?.children?.[0])];
+      const line = textOf(row.children[0]?.children?.[0]);
+      const payload = textOf(row.children[1]?.children?.[0]);
+      if (typeof line !== 'string' || typeof payload !== 'string')
+        throw new Error('Expected text in the summary and the JSON payload.');
+      const event = readEvent(JSON.parse(payload));
+      return { line, event, canonical: canonicalJson(event) === payload };
     },
   },
 };
@@ -122,17 +129,21 @@ export function checkLedgerAppend(events: readonly LedgerEvent[], event: LedgerE
 export function parseLedger(format: LedgerFormat, blocks: readonly unknown[]) {
   const events: LedgerEvent[] = [];
   const issues: LedgerIssue[] = [];
+  const warnings: LedgerIssue[] = [];
   const ids = new Set<string>();
   let tail: LedgerEvent | null = null;
   for (const [index, raw] of blocks.entries()) {
     let event: LedgerEvent | undefined;
     try {
-      const [line, payload] = codecs[format].read(raw as Block);
-      if (typeof line !== 'string' || typeof payload !== 'string')
-        throw new Error('Expected text in the summary and the JSON payload.');
-      event = ledgerEventOf(ledgerEventSchema.parse(JSON.parse(payload)));
-      if (canonicalJson(event) !== payload || summary(event) !== line)
-        throw new Error('The summary or canonical JSON has been edited.');
+      const entry = codecs[format].read(raw as Block);
+      event = entry.event;
+      if (!entry.canonical) throw new Error('The ledger entry is not in canonical JSON form.');
+      if (summary(event) !== entry.line)
+        warnings.push({
+          block: index + 1,
+          eventId: event.eventId,
+          message: 'The stored summary does not match the summary generated from the event.',
+        });
       if (ids.has(event.eventId)) throw new Error('Duplicate event id in stored ledger.');
       appendCheck(tail, event);
       if (
@@ -151,5 +162,5 @@ export function parseLedger(format: LedgerFormat, blocks: readonly unknown[]) {
     }
     tail = event ?? tail;
   }
-  return { events, issues };
+  return { events, issues, warnings };
 }

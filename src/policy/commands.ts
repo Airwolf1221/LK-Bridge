@@ -113,7 +113,10 @@ export interface OwnerCommands {
    */
   bulkApproveAsCanon(actor: OwnerActor, ids: readonly string[]): Promise<BulkResult[]>;
   bulkReject(actor: OwnerActor, ids: readonly string[], reason?: string): BulkResult[];
-  listAudit(actor: OwnerActor, filter?: { limit?: number; before?: number; action?: string }): AuditRow[];
+  listAudit(
+    actor: OwnerActor,
+    filter?: { limit?: number; before?: number; beforeId?: number; action?: string },
+  ): AuditRow[];
 }
 
 export interface OwnerCommandDeps {
