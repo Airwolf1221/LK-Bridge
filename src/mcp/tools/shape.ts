@@ -1,3 +1,4 @@
+import type { SkillsJournal } from '../../progression/adapter/journal.js';
 import type { UndatedEvents } from '../../chronology/undated.js';
 /**
  * Result shaping shared by every tool (PLAN §7):
@@ -78,6 +79,7 @@ import type { MeterStyles } from '../../progression/native/meters.js';
 
 export interface DiscoverServices {
   readonly meterStyles?: MeterStyles;
+  readonly skillsJournal?: SkillsJournal;
   readonly auditReveal?: (actor: string, projectId: string, resourceId: string, documentId: string) => void;
   readonly tree: { readonly queries: TreeQueries };
   readonly registry: Pick<Registry, 'forProject'>;

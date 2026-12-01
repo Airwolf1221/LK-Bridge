@@ -51,6 +51,10 @@ const node = z.strictObject({
   price: z.union([nat, z.int().transform(BigInt)]).refine((n) => n > 0n),
   transit: z.boolean(),
   hiddenOffer: z.literal(true).optional(),
+  lkRef: z
+    .string()
+    .regex(/^[a-z](?:[a-z0-9]{7}|[a-z0-9]{23})$/)
+    .optional(),
   purchasePredicates: z.array(fact),
   continuingPredicates: z.array(fact),
   domains: z.array(name).default([]),

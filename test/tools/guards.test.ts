@@ -206,7 +206,8 @@ describe('the tool list', () => {
     // v3 F6b (ADR 0079): one more, arkona_index_classify (read).
     // v3 F13 (ADR 0083): one more, arkona_create_territory (write).
     // v3 F14 (ADR 0084): one more, chronology_prose_fix (write).
-    expect(tools).toHaveLength(113);
+    // K4 adds two read tools and two Working-only writers.
+    expect(tools).toHaveLength(117);
     for (const t of tools) {
       expect(['read', 'write'], t.name).toContain(t.access);
       expect(t.annotations?.readOnlyHint, t.name).toBe(t.access === 'read');
@@ -229,7 +230,7 @@ describe('the tool list', () => {
       // v3 F7b: arkona_get_art.
       // v3 F13: arkona_create_territory. v3 F14: chronology_prose_fix.
       // S2 adds five high-level progression tools.
-      expect(tools).toHaveLength(88 + 3 + 3 + 2 + 89);
+      expect(tools).toHaveLength(88 + 3 + 3 + 2 + 4 + 89);
       const perOp = tools.filter((t) => t.name.startsWith('lk_op_'));
       expect(perOp).toHaveLength(89);
       const by = Object.fromEntries(tools.map((t) => [t.name, t]));

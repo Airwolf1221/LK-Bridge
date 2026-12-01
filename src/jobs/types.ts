@@ -1,3 +1,4 @@
+import type { SkillsFence } from '../progression/adapter/scope.js';
 /** Shared types of the job engine (PLAN §6). */
 import type { PriorityClass as GovernorPriorityClass } from '../config/lk.js';
 import type { OperationKind } from '../lk/registry-types.js';
@@ -66,6 +67,7 @@ export const AUTOMATION_PRINCIPAL: Principal = Object.freeze({
 
 /** Who asked for the work. `kind` and the principal are filterable; the rest is shown in the UI. */
 export interface JobOrigin {
+  readonly skillsFence?: SkillsFence;
   readonly kind: 'mcp' | 'ui' | 'system' | 'maintenance' | 'test';
   /** MCP client name or OAuth client id, PAT name, etc. */
   readonly client?: string;

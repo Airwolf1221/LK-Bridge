@@ -1,3 +1,5 @@
+import { skillsWriteGuard } from './progression/adapter/scope.js';
+import { SkillsJournal } from './progression/adapter/journal.js';
 import { IndexClassifyService } from './packs/indextax/service.js';
 import { approvedIndexTaxonomy, navOrderingInForce } from './packs/indextax/rules.js';
 import { compareSiblings, compareSiblingsNav } from './registry/ordering.js';
@@ -757,6 +759,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     combineGuards(
       // C2d (ADR 0036 decision 5): an approval covers only the pages it listed (checked again inside the lock).
       new PageScopeGuard(),
+      skillsWriteGuard((id) => lifecycleFrom(projectStore.byId(id)?.settings)),
       ledgerGuard(
         (projectId, resourceId, documentId) =>
           tree.queries.node(projectId, resourceId).data?.documents.find((d) => d.id === documentId)?.name,
@@ -1826,6 +1829,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     uploadGuard,
     services: {
       meterStyles,
+      skillsJournal: new SkillsJournal(o.db),
       auditReveal: (actor, projectId, resourceId, documentId) =>
         policy.store.audit(actor, 'read_document.reveal', documentId, undefined, { projectId, resourceId }),
       tree,
