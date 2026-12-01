@@ -29,7 +29,6 @@ const items = pools.map((name, i) => ({
   max: 1,
   icon: 'star',
   color: '#334455',
-  ratingIcon: 'spark',
 }));
 const preserved = [
   { id: 'prose001', kind: 'paragraph', content: [{ text: 'Author prose', bold: true }] },
@@ -149,7 +148,7 @@ beforeEach(async () => {
       id: 'sysmeter',
       title: 'System Pools',
       kind: 'meter',
-      meter: { mode: 'pool', showIcon: true, items: structuredClone(items) },
+      meter: { mode: 'bar', showIcon: true, showMax: true, items: structuredClone(items) },
     },
     ...linkKinds.map((k, i) => SidebarModel.links('collect' + i, collectionNames[k], [])),
     { id: 'widget01', title: 'Custom', kind: 'unsupported' },
@@ -162,30 +161,37 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-it('commits S1 at the MCP entry point, restores the AP style and preserves native content', async () => {
-  const outside = () =>
-    JSON.stringify([
-      properties()[0],
-      properties().at(-1),
-      w.repo.blocks.get(main)!.blocks.slice(1),
-      (w.repo.blocks.get(main)!.blocks[0] as ReturnType<typeof initialBox>).rows[1],
-    ]);
-  const original = outside();
-  for (const seq of [1, 2, 3]) {
-    const result = await commit(seq);
-    expect(result.body, result.text).toMatchObject({ status: 'verified', seq: String(seq) });
-    const ap = (properties()[2]!.meter!.items as typeof items).find((i) => i.name === 'AP');
-    if (seq < 3) expect(ap).toBeUndefined();
-    else expect(ap).toEqual({ ...items[1], current: 150, max: 150 });
-    if (seq === 2) await restart();
-  }
-  expect(outside()).toBe(original);
-  expect(fact(marker).content).toEqual([{ text: 'in sync at 3' }]);
-  expect(events()).toHaveLength(3);
-  const before = noWrites();
-  expect((await call('progression_reconcile')).body.status).toBe('verified');
-  expect(noWrites()).toBe(before);
-}, 120000);
+it.each(['bar', 'gauge-270'])(
+  'restores the S1 AP item and preserves native content in %s mode',
+  async (mode) => {
+    properties()[2]!.meter!.mode = mode;
+    const outside = () =>
+      JSON.stringify([
+        properties()[0],
+        properties().at(-1),
+        w.repo.blocks.get(main)!.blocks.slice(1),
+        (w.repo.blocks.get(main)!.blocks[0] as ReturnType<typeof initialBox>).rows[1],
+      ]);
+    const original = outside();
+    for (const seq of [1, 2, 3]) {
+      const result = await commit(seq);
+      expect(result.body, result.text).toMatchObject({ status: 'verified', seq: String(seq) });
+      const meter = properties()[2]!.meter!;
+      const observedItems = meter.items as typeof items;
+      expect(meter).toMatchObject({ mode, showIcon: true, showMax: true });
+      expect(observedItems.map((item) => item.name)).toEqual(seq < 3 ? ['HP', 'STA'] : ['HP', 'AP', 'STA']);
+      if (seq === 3) expect(observedItems[1]).toStrictEqual({ ...items[1], current: 150, max: 150 });
+      if (seq === 2) await restart();
+    }
+    expect(outside()).toBe(original);
+    expect(fact(marker).content).toEqual([{ text: 'in sync at 3' }]);
+    expect(events()).toHaveLength(3);
+    const before = noWrites();
+    expect((await call('progression_reconcile')).body.status).toBe('verified');
+    expect(noWrites()).toBe(before);
+  },
+  120000,
+);
 
 function crashAt(key: string, outcome: string) {
   // Connection-local trigger disappears when the bridge process closes its SQLite handle.

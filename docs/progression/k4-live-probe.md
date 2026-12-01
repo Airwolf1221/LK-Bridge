@@ -4,13 +4,20 @@ Use the owner's write-scope connection after deploy. Record the deployed commit 
 
 ## Create the page
 
-Use the confirmed Working lifecycle navigation. Verify the project ID, BWRK name, Working tag and parent. Substitute the new page ID for `<PAGE>` and the Main document ID for `<MAIN>`. Choose a fresh name if it already exists. Wait for a queued job's final result before the next dependent call.
+Browse Arkona's Working navigation. Use the returned root node's `node.id` for `<WORKING_ID>`. Stop before creation if the lookup fails or is ambiguous. Choose a fresh fixture name if it already exists.
 
 ```text
 browse_repository_tree {"project":"Arkona","path":"[NAV] Working","depth":1}
-create_bare_resource {"project":"Arkona","name":"[BWRK] K4 S1 Skills Fixture","status":"working","tags":["Working"]}
-get_resource {"project":"Arkona","resource":"<PAGE>"}
 ```
+
+Pass that ID as the parent. Wait for the create job to succeed and substitute its new page ID for `<PAGE>`. Read the page back directly.
+
+```text
+create_bare_resource {"project":"Arkona","parent":"<WORKING_ID>","name":"[BWRK] K4 S1 Skills Fixture","status":"working","tags":["Working"]}
+lk_api_read {"project":"Arkona","operationId":"getResource","params":{"path":{"resourceId":"<PAGE>"}},"detail":"full"}
+```
+
+**Stop the probe if the returned `parentId` is missing or differs from `<WORKING_ID>`.** Check this before creating documents, seeding properties or committing any event. Confirm the project, BWRK name and Working tag, then take `<MAIN>` from the new page’s Main document. Wait for each queued job to succeed before its next dependent call.
 
 The new bare page has no registered template. Create the following documents. Expect an empty versioned ledger in the default JSON code format.
 
@@ -31,7 +38,7 @@ lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path"
 lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"resourceCollection","title":"Dependencies","items":[]}}}
 lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"resourceCollection","title":"Related Sources","items":[]}}}
 lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"keyValue","title":"System Statistics","rows":[{"key":"STR","text":"pending"},{"key":"AGI","text":"pending"},{"key":"END","text":"pending"},{"key":"INT","text":"pending"},{"key":"MND","text":"pending"},{"key":"Level","text":"pending"},{"key":"Progress","text":"pending"},{"key":"Cap","text":"pending"},{"key":"Regime","text":"pending"},{"key":"Ordinary","text":"pending"},{"key":"Racial","text":"pending"},{"key":"Ascendant","text":"pending"},{"key":"Divine","text":"pending"},{"key":"Projection","text":"pending"},{"key":"Probe A","content":[{"text":"8","bold":true},{"text":" (fixture)","italic":true}]},{"key":"Probe B","content":[{"text":"9","bold":true},{"text":" (fixture)","italic":true}]},{"key":"Probe note","content":[{"text":"Preserve these runs","bold":true},{"text":" (fixture)","italic":true}]}]}}}
-lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"meter","title":"System Pools","mode":"pool","showIcon":true,"showMax":true,"items":[{"id":"k4poolhp","name":"HP","icon":"heart","color":"#AA3344","current":1,"max":1},{"id":"k4poolap","name":"AP","icon":"bolt","color":"#3344AA","current":1,"max":1,"ratingIcon":"star"},{"id":"k4poolst","name":"STA","icon":"star","color":"#33AA66","current":1,"max":1}]}}}
+lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"meter","title":"System Pools","mode":"bar","showIcon":true,"showMax":true,"items":[{"id":"k4poolhp","name":"HP","icon":"heart","color":"#AA3344","current":1,"max":1},{"id":"k4poolap","name":"AP","icon":"bolt","color":"#3344AA","current":1,"max":1},{"id":"k4poolst","name":"STA","icon":"star","color":"#33AA66","current":1,"max":1}]}}}
 lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"resourceCollection","title":"Abilities","items":[]}}}
 lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"resourceCollection","title":"Improvements","items":[]}}}
 lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"resourceCollection","title":"Signatures","items":[]}}}
@@ -62,7 +69,7 @@ progression_commit {"project":"Arkona","page":"<PAGE>","source":{"kind":"fixture
 | S1-2  | 10 and 0/1         | 100 | 12 / 2 / 0 / 0                                 | 750/750 | absent   | 300/300 |
 | S1-3  | 10 and 0/1         | 250 | 12 / 2 / 0 / 0                                 | 750/750 | 150/150  | 300/300 |
 
-All five attributes are 25. Regime is mortal. At S1-3 compare AP's ID, position, icon, rating icon and colour with the initial item. Expect three single-block ledger events with consecutive sequences and intact parent hashes. Projection reads `in sync at 3`.
+All five attributes are 25. Regime is mortal. At S1-3 compare AP's ID, position, icon and colour with the initial item. Expect three single-block ledger events with consecutive sequences and intact parent hashes. Projection reads `in sync at 3`.
 
 ```text
 progression_read {"project":"Arkona","page":"<PAGE>","view":"author"}
