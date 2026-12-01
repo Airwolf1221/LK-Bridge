@@ -39,6 +39,7 @@ import {
   SIDEBAR_WRITE_OPS,
   applySidebarWrite,
   factRows,
+  rowsFrom,
   sidebarFrom,
   valueSignature,
   valueText,
@@ -2274,17 +2275,23 @@ export class LifecycleGuard implements WriteGuard {
     // A row write whose If-Match the engine chained from this job's own previous write (or its check step):
     // LegendKeeper's If-Match refuses it if the rows changed since. CR-2026-11 (CR-08): only such a chain; a version the
     // caller gave proves nothing about what the entry check judged, so that write is judged here like any other.
+    // A possible Status repair also depends on the live resource's prefix, place and tag.
     if (
       !input.current &&
       input.params.ifMatch !== undefined &&
       input.opId.endsWith('PropertyRow') &&
-      input.step.options.ifMatchFrom !== undefined &&
-      (marker ||
-        ![body.key, input.step.options.journalOperation?.factKey].some(
-          (key) => typeof key === 'string' && factKey(key) === factKey(c.fields.status),
-        ))
-    )
-      return;
+      input.step.options.ifMatchFrom !== undefined
+    ) {
+      const key = body.key ?? input.step.options.journalOperation?.factKey;
+      const value = valueText(rowsFrom([body])[0]!.content);
+      if (
+        marker ||
+        typeof key !== 'string' ||
+        factKey(key) !== factKey(c.fields.status) ||
+        (value !== c.status.working && value !== c.status.archived)
+      )
+        return;
+    }
     // Only a write that can touch the Status row (or v3 F12: the Continuity Type row, for a look-alike value) needs the
     // whole sidebar (one more read).
     const touchesStatus = touchesKey(input, factKey(c.fields.status));
