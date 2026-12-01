@@ -129,16 +129,14 @@ export function project(
     } else {
       const factor = a.environment?.factor ?? (synthetic ? SCALE : undefined);
       requireRule(factor !== undefined, 'UNKNOWN_ENVIRONMENT');
-      if (factor > 0n) {
-        const rate = (p: bigint) => max(0n, mul(mul(factor, curveB(p, r)), a.multiplier) + a.flat);
-        let t = a.time;
-        while (t < time && value < a.max * SCALE) {
-          const ms = min(time - t, r.recovery.gridMs - (t % r.recovery.gridMs));
-          const next = apStep(value, a.max, ms, rate);
-          if (next === value && ms === r.recovery.gridMs) break;
-          value = next;
-          t += ms;
-        }
+      const rate = (p: bigint) => max(0n, mul(mul(factor, curveB(p, r)), a.multiplier) + a.flat);
+      let t = a.time;
+      while (t < time && value < a.max * SCALE) {
+        const ms = min(time - t, r.recovery.gridMs - (t % r.recovery.gridMs));
+        const next = apStep(value, a.max, ms, rate);
+        if (next === value && ms === r.recovery.gridMs) break;
+        value = next;
+        t += ms;
       }
     }
   }

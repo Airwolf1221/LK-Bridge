@@ -75,6 +75,24 @@ describe('A4', () => {
     f.send({ type: 'activity.set', casting: false, strenuous: false }, 500n);
     expect(project('sta', f.state.pools.sta, 1001n)).toMatchObject({ value: 1n, remainder: 0n });
   });
+  it.each([
+    ['0', 0n],
+    ['0.5', Q / 2n],
+    ['-0.5', 0n],
+  ] as const)('applies flat AP rate %s at E=0 across uneven time slices', (flat, expectedGain) => {
+    const run = (times: bigint[]) => {
+      const f = fixture(true, 'elven');
+      f.send({ type: 'environment.set', environment: { factor: '0', source: 'fixture-zero' } });
+      f.send({ type: 'resource.spend', pool: 'ap', amount: '100' });
+      f.send({ type: 'effects.set', effects: { ...emptyEffects(), apRate: { percent: ['0.1'], flat } } });
+      for (const time of times) {
+        f.send({ type: 'time.elapse' }, time);
+        expect(project('ap', f.state.pools.ap, time).value).toBe(80n * Q + (expectedGain * time) / 1000n);
+      }
+      return f.state;
+    };
+    expect(run([37n, 245n, 809n, 1000n])).toEqual(run([1000n]));
+  });
   it('requires interval evidence, labels synthetic E and separates divine recovery', () => {
     const f = fixture(true, 'elven');
     f.send({ type: 'resource.spend', pool: 'ap', amount: '180' });
@@ -85,10 +103,10 @@ describe('A4', () => {
     });
     f.send({ type: 'environment.set', environment: { factor: '0', source: 'fixture-zero' } });
     f.send({ type: 'effects.set', effects: { ...emptyEffects(), apRate: { percent: ['0.1'], flat: '1' } } });
-    expect(project('ap', f.state.pools.ap, 1000n).value).toBe(0n);
+    expect(project('ap', f.state.pools.ap, 1000n).value).toBe(Q);
     f.send({ type: 'environment.set', environment: { synthetic: true } }, 1000n);
     expect(project('ap', f.state.pools.ap, 2000n)).toMatchObject({
-      value: (111n * Q) / 100n,
+      value: (211n * Q) / 100n,
       synthetic: true,
     });
     f.send({ type: 'ascension.begin' }, 2000n);
