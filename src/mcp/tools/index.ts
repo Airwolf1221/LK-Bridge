@@ -1,3 +1,4 @@
+import { skillsTools } from './skills.js';
 /**
  * The MCP tool surface (PLAN §7): low-level `lk_api_*` tools, the composite `lk_upload_image`, the `bridge_*`
  * awareness tools and, only when MCP_EXPOSE_PER_OP_TOOLS=true, `lk_op_<operationId>` for all 89 operations.
@@ -86,6 +87,7 @@ function createTools(
     writePageTool(deps),
     setFactsTool(deps),
     ...progressionNativeTools(deps),
+    ...skillsTools(deps),
     ...resourceTools(deps),
     createCharacterTool(deps),
     // v3 F3a (ADR 0050): the setting packs' tools (listed while their pack is attached to a served project).

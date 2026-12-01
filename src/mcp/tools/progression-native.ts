@@ -110,6 +110,15 @@ function meterTool(deps: ToolDeps): McpToolProvider {
         const edit = args.edit;
         try {
           const { items, removedStyle } = await planMeter(property, edit, async (add) => {
+            if (mctx.skillsFence) {
+              const recorded = pd.services?.meterStyles?.read(
+                ctx.projectId,
+                resourceId,
+                property.id,
+                add.itemId,
+              );
+              return recorded?.name === add.name ? recorded : undefined;
+            }
             const templateId = page.node.templateId;
             if (templateId) {
               const t = await liveRead(pd, mctx, tool, 'listProperties', {

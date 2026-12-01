@@ -1,0 +1,433 @@
+import * as provider from '../../src/progression/adapter/provider.js';
+import { loadGraph } from '../../src/progression/skills/definitions.js';
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- MCP wire responses */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { eventBlock, ledgerEventOf, ledgerEventSchema } from '../../src/progression/native/ledger.js';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { Client } from '@modelcontextprotocol/client';
+import { factsWorld, SidebarModel, type FactsWorld } from '../facts/world.js';
+import { PROJECT } from '../tools/helpers.js';
+import { DEFAULT_PROGRESSION_SETTINGS, DEFAULT_SNAPSHOT_SETTINGS } from '../../src/config/tools.js';
+import {
+  collectionNames,
+  infoboxRows,
+  linkKinds,
+  marker,
+  pools,
+  statistics,
+} from '../../src/progression/adapter/projection.js';
+import { digest } from '../../src/progression/core/values.js';
+
+const page = 'skills001',
+  working = 'working1';
+const items = pools.map((name, i) => ({
+  id: 'pool000' + i,
+  name,
+  current: 1,
+  max: 1,
+  icon: 'star',
+  color: '#334455',
+}));
+const preserved = [
+  { id: 'prose001', kind: 'paragraph', content: [{ text: 'Author prose', bold: true }] },
+  { id: 'keep0001', kind: 'paragraph', content: [{ text: '<!-- keep -->' }] },
+  { id: 'unknown1', kind: 'unsupported', originalKind: 'widget' },
+  { id: 'keep0002', kind: 'paragraph', content: [{ text: '<!-- /keep -->' }] },
+];
+const initialBox = () => ({
+  id: 'skillbox',
+  kind: 'infobox',
+  rows: [
+    {
+      id: 'boxgroup',
+      kind: 'keyValue',
+      title: 'Skills',
+      rows: infoboxRows.map((key, i) => ({
+        id: 'boxrow0' + i,
+        key,
+        rank: String(i),
+        content: [{ text: 'pending' }],
+      })),
+    },
+    { id: 'boxother', kind: 'unsupported', originalKind: 'widget' },
+  ],
+});
+let w: FactsWorld, client: Client, main: string, ledger: string, hidden: string;
+let projectName: string, dir: string;
+const limits = {
+  'key-min': 100000,
+  'key-hour': 1000000,
+  'key-day': 10000000,
+  'project-hour': 1000000,
+  'write-min': 100000,
+  'write-hour': 1000000,
+};
+const call = (name: string, args: Record<string, unknown> = {}) =>
+  w.stack.call(client, name, { page, project: PROJECT, ...args });
+const source = (seq: number, scenario = 'S1') => ({ kind: 'fixture', scenario, seq: String(seq) });
+const plan = async (seq: number, scenario = 'S1') => {
+  const result = await call('progression_plan', { source: source(seq, scenario) });
+  expect(result.body.planToken, result.text).toEqual(expect.any(String));
+  return result.body.planToken as string;
+};
+const commit = async (seq: number, scenario = 'S1') =>
+  call('progression_commit', { source: source(seq, scenario), planToken: await plan(seq, scenario) });
+const restart = async () => {
+  const old = w.stack.runtime,
+    file = w.stack.dbPath;
+  await w.stack.restart();
+  expect(w.stack.runtime).not.toBe(old);
+  expect(w.stack.dbPath).toBe(file);
+  client = await w.stack.connect();
+};
+const properties = () => w.sidebars.pages.get(page)!.props;
+const fact = (key: string) =>
+  properties()
+    .find((p) => p.title === 'System Statistics')!
+    .rows!.find((r) => r.key === key)!;
+const events = () => w.repo.blocks.get(ledger)!.blocks;
+const noWrites = () => w.sidebars.requests.filter((r) => r.method !== 'GET').length + w.repo.mutations.length;
+beforeEach(async () => {
+  projectName = 'Arkona';
+  dir = mkdtempSync(join(tmpdir(), 'k4-test-'));
+  w = await factsWorld({
+    limits,
+    env: { LK_PROJECT_NAME: 'arkona', LK_TIER_LIMITS: JSON.stringify(limits) },
+    tools: {
+      snapshots: { ...DEFAULT_SNAPSHOT_SETTINGS, dataDir: dir, minFreeBytes: 0 },
+      resultMaxChars: 1000000,
+      progression: { ...DEFAULT_PROGRESSION_SETTINGS, groupWrite: true },
+    },
+    seed(world) {
+      world.assets.assets.clear();
+      world.repo.seed({ id: working, name: '[NAV] Working', parentId: 'airepo01' });
+      for (let i = 0; i < 5; i++)
+        world.repo.seed({ id: 'link000' + i, name: '[BWRK] Synthetic link ' + i, parentId: working });
+      main = world.repo.seed({
+        id: page,
+        name: '[BWRK] Skills Fixture',
+        parentId: working,
+        tags: ['Working'],
+      }).docs[0]!;
+      ledger = world.repo.outside.addDocument(page, 'System Ledger').id;
+      hidden = world.repo.outside.addDocument(page, 'Hidden').id;
+      world.repo.blocks.set(ledger, { version: 1, blocks: [] });
+      world.repo.blocks.set(main, { version: 1, blocks: [initialBox(), ...structuredClone(preserved)] });
+    },
+  });
+  w.stack.db
+    .prepare("UPDATE projects SET settings=json_set(settings,'$.lifecycle.workingIndexId',?) WHERE id=?")
+    .run(working, PROJECT);
+  w.overrides.set(/\/projects\/proj_mock$/, () => ({
+    status: 200,
+    body: { id: PROJECT, name: projectName },
+  }));
+  w.overrides.set(/\/blocks\/skillbox\/properties\/boxgroup\/rows(?:\/boxrow0[0-9])?$/, (req) => {
+    const d = w.repo.blocks.get(main)!;
+    const rows = (d.blocks[0] as ReturnType<typeof initialBox>).rows[0]!.rows!;
+    if (req.method === 'GET') return { status: 200, body: { version: 'v' + d.version, data: rows } };
+    if (req.headers['if-match'] !== 'v' + d.version)
+      return { status: 412, body: { code: 'VERSION_MISMATCH' } };
+    const row = rows.find((r) => req.path.includes(r.id))!;
+    row.content = (req.body as { content: typeof row.content }).content;
+    return { status: 200, body: { ...row, version: 'v' + ++d.version } };
+  });
+  w.sidebars.page(page, [
+    SidebarModel.kv('identity', 'PROPERTIES', [
+      ['Status', 'Working'],
+      ['Subject', [{ text: 'Fixture', bold: true }]],
+    ]),
+    SidebarModel.kv(
+      'sysstats',
+      'System Statistics',
+      [...statistics, marker].map((k) => [k, 'pending']),
+    ),
+    {
+      id: 'sysmeter',
+      title: 'System Pools',
+      kind: 'meter',
+      meter: { mode: 'bar', showIcon: true, showMax: true, items: structuredClone(items) },
+    },
+    ...linkKinds.map((k, i) => SidebarModel.links('collect' + i, collectionNames[k], [])),
+    { id: 'widget01', title: 'Custom', kind: 'unsupported' },
+  ]);
+  client = await w.stack.connect();
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await w?.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+it.each(['bar', 'gauge-270'])(
+  'restores the S1 AP item and preserves native content in %s mode',
+  async (mode) => {
+    properties()[2]!.meter!.mode = mode;
+    const outside = () =>
+      JSON.stringify([
+        properties()[0],
+        properties().at(-1),
+        w.repo.blocks.get(main)!.blocks.slice(1),
+        (w.repo.blocks.get(main)!.blocks[0] as ReturnType<typeof initialBox>).rows[1],
+      ]);
+    const original = outside();
+    for (const seq of [1, 2, 3]) {
+      const result = await commit(seq);
+      expect(result.body, result.text).toMatchObject({ status: 'verified', seq: String(seq) });
+      const meter = properties()[2]!.meter!;
+      const observedItems = meter.items as typeof items;
+      expect(meter).toMatchObject({ mode, showIcon: true, showMax: true });
+      expect(observedItems.map((item) => item.name)).toEqual(seq < 3 ? ['HP', 'STA'] : ['HP', 'AP', 'STA']);
+      if (seq === 3) expect(observedItems[1]).toStrictEqual({ ...items[1], current: 150, max: 150 });
+      if (seq === 2) await restart();
+    }
+    expect(outside()).toBe(original);
+    expect(fact(marker).content).toEqual([{ text: 'in sync at 3' }]);
+    expect(events()).toHaveLength(3);
+    const before = noWrites();
+    expect((await call('progression_reconcile')).body.status).toBe('verified');
+    expect(noWrites()).toBe(before);
+  },
+  120000,
+);
+
+function crashAt(key: string, outcome: string) {
+  // Connection-local trigger disappears when the bridge process closes its SQLite handle.
+  w.stack.db.exec(`CREATE TEMP TRIGGER simulate_crash BEFORE UPDATE OF steps ON skills_operations
+    WHEN json_extract(NEW.steps,'$."${key}"')='${outcome}' BEGIN SELECT RAISE(ABORT,'simulated crash'); END;`);
+}
+it.each([
+  ['after the append', 'append', 'verified'],
+  ['midway through projection', 'HP', 'writing'],
+  ['after projection readback', marker, 'writing'],
+  ['after a lost append acknowledgement', 'append', 'verified'],
+])(
+  'opens a fresh runtime on the same file %s',
+  async (label, key, outcome) => {
+    const outage = new RegExp('/docs/' + ledger + '/blocks$');
+    if (label.includes('acknowledgement')) {
+      // Withhold verification as well as the POST response until the next bridge boots.
+      w.overrides.set(outage, (req) =>
+        req.method === 'GET' && events().length
+          ? { status: 403, body: { code: 'FORBIDDEN', message: 'Ledger readback temporarily unavailable.' } }
+          : undefined,
+      );
+      w.stack.mock.inject(
+        (c) => c.method === 'POST' && c.path.replace(/\/$/, '').endsWith('/' + ledger + '/blocks'),
+        {
+          kind: 'drop-after-commit',
+        },
+      );
+    } else crashAt(key, outcome);
+    const priorToken = await plan(1);
+    const stopped = await call('progression_commit', { source: source(1), planToken: priorToken });
+    expect(stopped.isError, stopped.text).toBe(true);
+    expect(events()).toHaveLength(1);
+    expect(fact(marker).content).toEqual([{ text: 'pending' }]);
+    expect(fact('STR').content[0]!.text).toBe(key === 'append' ? 'pending' : '25');
+    if (key === marker) expect(fact('Divine').content[0]!.text).toContain('0 unspent');
+    if (label.includes('acknowledgement'))
+      expect(
+        w.stack.mock.calls.filter((c) => c.method === 'POST').map((c) => [c.path, c.outcome]),
+      ).toContainEqual([expect.any(String), 'dropped-after-commit']);
+    await restart();
+    w.overrides.delete(outage);
+    const fixed = await call('progression_reconcile');
+    expect(fixed.body, fixed.text).toMatchObject({ status: 'verified', seq: '1' });
+    const count = noWrites();
+    const retry = await call('progression_commit', { source: source(1), planToken: priorToken });
+    expect(retry.body, retry.text).toMatchObject({ status: 'verified', seq: '1' });
+    expect(noWrites()).toBe(count);
+    expect(events()).toHaveLength(1);
+    expect(fact('Ordinary').content[0]!.text).toBe('3 earned / 0 spent / 0 refunded / 3 unspent');
+  },
+  120000,
+);
+
+it('accepts only the winning conditional append and reconciles the external head after restart', async () => {
+  const other = await call('progression_plan', { source: source(1, 'S2') });
+  const winner = eventBlock('code', ledgerEventOf(ledgerEventSchema.parse(other.body.event)));
+  const hook = new RegExp('/docs/' + ledger + '/blocks$');
+  w.overrides.set(hook, (req) => {
+    if (req.method !== 'POST') return;
+    const d = w.repo.blocks.get(ledger)!;
+    expect(req.headers['if-match']).toBe('v' + d.version);
+    d.blocks.push({ ...winner, id: 'winner01' });
+    d.version++;
+    w.overrides.delete(hook);
+    return { status: 412, body: { code: 'VERSION_MISMATCH', message: 'Competing append won.' } };
+  });
+  expect((await commit(1)).isError).toBe(true);
+  await restart();
+  const fixed = await call('progression_reconcile');
+  expect(fixed.body, fixed.text).toMatchObject({ status: 'verified', seq: '1' });
+  expect(events()).toEqual([{ ...winner, id: 'winner01' }]);
+  expect(fact('Ordinary').content[0]!.text).toContain('3 earned');
+}, 120000);
+
+it('reports an app edit after restart and binds the owner decision to the observed edit', async () => {
+  expect((await commit(1)).body.status).toBe('verified');
+  fact('Level').content = [{ text: 'owner value' }];
+  await restart();
+  const count = noWrites();
+  const report = await call('progression_reconcile');
+  expect(report.body).toMatchObject({
+    status: 'drift',
+    differences: [{ key: 'Level', before: 'owner value', after: '1' }],
+  });
+  expect(noWrites()).toBe(count);
+  fact('Level').content = [{ text: 'revised' }];
+  expect(
+    (await call('progression_reconcile', { restoreProjection: report.body.decisionToken })).isError,
+  ).toBe(true);
+  expect(fact('Level').content[0]!.text).toBe('revised');
+  const reviewed = await call('progression_reconcile');
+  expect(
+    (
+      await call('progression_reconcile', {
+        restoreProjection: reviewed.body.decisionToken,
+      })
+    ).body.status,
+  ).toBe('verified');
+  expect(events()).toHaveLength(1);
+}, 120000);
+
+it('recovers the scoped S3 refund once', async () => {
+  for (let i = 1; i < 9; i++) expect((await commit(i, 'S3')).body.status).toBe('verified');
+  crashAt('append', 'verified');
+  expect((await commit(9, 'S3')).isError).toBe(true);
+  await restart();
+  for (let i = 0; i < 2; i++) expect((await call('progression_reconcile')).body.status).toBe('verified');
+  expect(events()).toHaveLength(9);
+  const read = await call('progression_read', { view: 'author' });
+  expect(read.body.projection.balances.racial.refunded).toBe('1');
+  expect(fact('Racial').content[0]!.text).toContain('1 refunded');
+}, 120000);
+
+it.each(['project', 'parent', 'prefix', 'status', 'tag'])(
+  'refuses both writers for an out-of-scope %s',
+  async (which) => {
+    const token = await plan(1);
+    const r = w.repo.live(page)!;
+    if (which === 'project') projectName = 'Other';
+    if (which === 'parent') r.parentId = 'airepo01';
+    if (which === 'prefix') r.name = '[BSRC] Character';
+    if (which === 'tag') r.tags = [];
+    if (which === 'status') properties()[0]!.rows![0]!.content = [{ text: 'Authoritative' }];
+    const before = noWrites();
+    for (const tool of ['progression_commit', 'progression_reconcile']) {
+      const result = await call(
+        tool,
+        tool === 'progression_commit' ? { source: source(1), planToken: token } : {},
+      );
+      expect(result.isError, result.text).toBe(true);
+      expect(result.text).toContain(which === 'project' ? 'WRONG_PROJECT' : 'OUTSIDE_WORKING');
+    }
+    expect(noWrites()).toBe(before);
+  },
+);
+
+it('keeps attested private criteria out of the public ledger, holder output and SQLite search index', async () => {
+  expect((await commit(1)).body.status).toBe('verified');
+  const secret = 'undisclosedcriterion';
+  const command = {
+    eventId: 'qualified-1',
+    source: 'private-proof',
+    at: '0',
+    ruleVersion: 'skills-v1',
+    body: { type: 'qualification.set', status: 'present', fact: { kind: 'pillar', id: secret } },
+  };
+  w.repo.blocks.set(hidden, {
+    version: 1,
+    blocks: [{ id: 'private1', kind: 'code', language: 'json', text: JSON.stringify(command) }],
+  });
+  const ref = { kind: 'hidden', digest: digest(command) };
+  const proposed = await call('progression_plan', { source: ref });
+  expect(proposed.text).toContain(secret);
+  const applied = await call('progression_commit', { source: ref, planToken: proposed.body.planToken });
+  expect(applied.body, applied.text).toMatchObject({ status: 'verified' });
+  const reader = await call('progression_read', { view: 'holder' });
+  expect(reader.isError, reader.text).toBe(false);
+  for (const word of [
+    secret,
+    'private-proof',
+    'purchasePredicates',
+    'eligibilityReasons',
+    'criterion-p',
+    'grid-p',
+  ]) {
+    expect(reader.text).not.toContain(word);
+    expect(JSON.stringify(events())).not.toContain(word);
+  }
+  // Index only the new fixture and its navigation. The mock library is empty.
+  w.overrides.set(/\/assets$/, () => ({ status: 200, body: { data: [], hasMore: false, nextCursor: null } }));
+  w.stack.db
+    .prepare('DELETE FROM tree_nodes WHERE project_id=? AND id NOT IN (?,?,?)')
+    .run(PROJECT, 'airepo01', working, page);
+  await w.stack.runtime.snapshots.full(PROJECT, 'manual');
+  await w.stack.runtime.appraisal.index.settled();
+  const index = w.stack.runtime.appraisal.fullText;
+  expect(
+    index.search(PROJECT, [{ value: 'Author prose', phrase: true }]).some((h) => h.pageId === page),
+  ).toBe(true);
+  expect(index.search(PROJECT, [{ value: secret, phrase: true }])).toEqual([]);
+}, 120000);
+
+it('projects only held, page-referenced abilities, improvements, signatures and system nodes', async () => {
+  const corpus = provider.syntheticCorpus();
+  const categories = ['ability', 'improvement', 'signature', 'system', 'minor', 'ability'] as const;
+  const graph = loadGraph({
+    graphId: 'linked',
+    version: 'mock-v1',
+    kind: 'combat',
+    currency: 'ordinary',
+    roots: [{ rootId: 'root', qualification: { type: 'class', classId: 'track-a' }, mode: 'continuing' }],
+    nodes: categories.map((category, i) => ({
+      nodeId: 'n' + i,
+      category,
+      ...(i < 5 ? { lkRef: 'link000' + i } : {}),
+      price: '1',
+      transit: category !== 'system',
+      effects: [],
+      purchasePredicates: [],
+      continuingPredicates: [],
+    })),
+    edges: categories.flatMap((category, i) => (category === 'system' ? [] : [['root', 'n' + i]])),
+  });
+  vi.spyOn(provider, 'syntheticCorpus').mockReturnValue({
+    ...corpus,
+    graphs: [...corpus.graphs, graph],
+    version: digest(graph.digest),
+  });
+  expect((await commit(1)).body.status).toBe('verified');
+  expect((await commit(2)).body.status).toBe('verified');
+  const ref = { graphId: graph.graphId, version: graph.version, digest: graph.digest };
+  for (const [i, category] of categories.entries()) {
+    const command = {
+      eventId: 'link-' + i,
+      ruleVersion: 'skills-v1',
+      source: 'fixture-link',
+      at: '0',
+      body:
+        category === 'system'
+          ? { type: 'system.grant', graph: ref, nodeId: 'n' + i, basis: 'independent' }
+          : { type: 'node.purchase', graph: ref, nodeId: 'n' + i, currency: 'ordinary', price: '1' },
+    };
+    const doc = w.repo.blocks.get(hidden) ?? { version: 0, blocks: [] };
+    doc.blocks.push({ id: 'proof00' + i, kind: 'code', language: 'json', text: JSON.stringify(command) });
+    doc.version++;
+    w.repo.blocks.set(hidden, doc);
+    const evidence = { kind: 'hidden', digest: digest(command) };
+    const proposed = await call('progression_plan', { source: evidence });
+    const result = await call('progression_commit', { source: evidence, planToken: proposed.body.planToken });
+    expect(result.body, result.text + ' ' + proposed.text.slice(0, 180)).toMatchObject({
+      status: 'verified',
+    });
+  }
+  for (const [i, category] of linkKinds.entries()) {
+    const collection = properties().find((p) => p.title === collectionNames[category])!;
+    expect(collection.items?.map((item) => item.resourceId)).toEqual(['link000' + i]);
+  }
+}, 120000);
