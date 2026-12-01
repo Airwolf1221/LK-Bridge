@@ -1375,8 +1375,9 @@ export class TreeService {
     projectId: string,
     parentId: string,
     o: ReadOptions,
-  ): Promise<{ children: Observation[]; complete: boolean }> {
+  ): Promise<{ children: Observation[]; ids: Set<string>; complete: boolean }> {
     const children: Observation[] = [];
+    const ids = new Set<string>();
     const cursors = new Set<string>();
     let cursor: string | null = null;
     let complete = true;
@@ -1388,20 +1389,22 @@ export class TreeService {
         o,
       );
       const page = r.value as { data?: unknown; hasMore?: unknown; nextCursor?: unknown } | undefined;
-      if (r.gone || !Array.isArray(page?.data)) return { children, complete: false };
+      if (r.gone || !Array.isArray(page?.data)) return { children, ids, complete: false };
       for (const item of page.data) {
+        const id = (item as { id?: unknown } | null)?.id;
+        if (typeof id === 'string' && id) ids.add(id);
+        else complete = false;
         const obs = observationFromListItem(item);
         if (obs && obs.parentId === parentId) children.push(obs);
-        else complete = false;
       }
-      if (page.hasMore === false) return { children, complete };
+      if (page.hasMore === false) return { children, ids, complete };
       if (
         page.hasMore !== true ||
         typeof page.nextCursor !== 'string' ||
         !page.nextCursor ||
         cursors.has(page.nextCursor)
       )
-        return { children, complete: false };
+        return { children, ids, complete: false };
       cursor = page.nextCursor;
       cursors.add(cursor);
     }
@@ -1598,7 +1601,7 @@ export class TreeService {
               if (o.signal?.aborted || err instanceof CancelledError) throw err;
               return null;
             });
-            if (listing?.children.some((child) => child.id === params.path?.resourceId))
+            if (params.path?.resourceId && listing?.ids.has(params.path.resourceId))
               throw new MissingResourceRankError();
             if (listing?.complete) {
               return {
