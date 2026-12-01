@@ -29,6 +29,7 @@ const policy = {
     ],
   },
   character: { human: 25n, elven: 30n, budgets: [125n, 150n], adultTotal: 20n, adultMax: 10n },
+  attributes: { percentRounding: 'half-up-once' as const },
   resources: { hp: { END: 25n, STR: 5n }, ap: { INT: 4n, MND: 2n }, sta: { AGI: 9n, STR: 3n } },
   recovery: {
     gridMs: 100n,
@@ -58,12 +59,22 @@ function freeze<T>(x: T): Frozen<T> {
 }
 export type RulePolicy = typeof policy;
 export function defineRules(version: string, data: Frozen<RulePolicy>) {
-  const { xp, points, character, resources, recovery, actions } = data;
+  const { xp, points, character, attributes, resources, recovery, actions } = data;
+  requireRule(attributes.percentRounding === 'half-up-once', 'unsupported attribute rounding');
   const { coefficients } = recovery.shape.smoothing;
   const { power, root } = recovery.shape.rising;
   requireRule(power > 0n && root > 0n, 'invalid recovery exponent');
   requireRule(coefficients[0] + coefficients[1] === 1n, 'invalid smoothing endpoint');
-  const content = structuredClone({ version, xp, points, character, resources, recovery, actions });
+  const content = structuredClone({
+    version,
+    xp,
+    points,
+    character,
+    attributes,
+    resources,
+    recovery,
+    actions,
+  });
   return freeze({ ...content, digest: digest(content) });
 }
 export const skillsV1 = defineRules('skills-v1', policy);

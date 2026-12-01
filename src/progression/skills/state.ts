@@ -23,7 +23,7 @@ export interface Investment {
   facts: Evidence[];
   conditions: { id: string; gain: string; used: boolean; present: boolean }[];
   purchases: Purchase[];
-  removals: { purchase: Purchase; eventId: string }[];
+  removals: { purchase: Purchase; eventId: string; reason?: 'ROOTLESS' }[];
   revisions: GraphRef[];
   choices: string[];
 }

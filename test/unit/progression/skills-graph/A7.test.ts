@@ -7,6 +7,9 @@ import {
   divine,
   domain,
   feat,
+  faculty,
+  grant,
+  node,
   main,
   pillar,
   race,
@@ -137,4 +140,34 @@ it('refuses an ambiguous pruning refund atomically until the alternate entry is 
   w.qualify(pillar, 'absent');
   w.cut(main, 'a');
   expect(w.s.currencies.ordinary.refunded).toBe(5n);
+});
+
+it('requires both learned discipline and compatible biology, retaining ownership on faculty loss', () => {
+  const discipline: Fact = { kind: 'discipline', id: 'method-a' };
+  const g = loadGraph(
+    definition({
+      nodes: [
+        node('a', {
+          purchasePredicates: [discipline, faculty],
+          continuingPredicates: [faculty],
+          effects: [grant],
+        }),
+      ],
+    }),
+  );
+  for (const [present, missing] of [
+    [discipline, faculty],
+    [faculty, discipline],
+  ] as const) {
+    const w = world([g]);
+    w.qualify(present);
+    expect(() => w.buy(g, 'a')).toThrow('FACT_UNKNOWN:' + missing.kind + ':' + missing.id);
+    w.qualify(missing);
+    w.buy(g, 'a');
+    w.qualify(faculty, 'absent');
+    expect(w.view(g, 'a')).toMatchObject({ owned: true, effects: [{ active: false }] });
+    expect(w.provider().abilities).toEqual([]);
+    expect(w.s.currencies.ordinary.refunded).toBe(0n);
+    expect(w.replay()).toEqual(w.snap);
+  }
 });

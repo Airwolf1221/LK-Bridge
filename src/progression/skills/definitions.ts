@@ -50,6 +50,7 @@ const node = z.strictObject({
   category: z.enum(['minor', 'ability', 'improvement', 'mastery', 'signature', 'system']),
   price: z.union([nat, z.int().transform(BigInt)]).refine((n) => n > 0n),
   transit: z.boolean(),
+  hiddenOffer: z.literal(true).optional(),
   purchasePredicates: z.array(fact),
   continuingPredicates: z.array(fact),
   domains: z.array(name).default([]),
@@ -145,6 +146,8 @@ export function loadGraph(input: unknown) {
       }
     }
     for (const e of [...n.effects, ...(n.mastery?.options.map((o) => o.effect) ?? [])]) {
+      if (typeof e.target === 'string' && e.target.startsWith('SKL_'))
+        requireRule(e.kind !== 'percent', 'no approved rounding rule');
       if (typeof e.target === 'string' && !e.target.endsWith('Rate') && e.kind === 'flat')
         requireRule(!e.value.includes('.'), 'integral flat required');
       if (typeof e.target === 'object' && e.target.type === 'improvement') unique(e.target.abilityIds);

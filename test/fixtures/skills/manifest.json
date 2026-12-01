@@ -1,0 +1,62 @@
+{
+  "version": "skills-corpus-v1",
+  "rule": {
+    "version": "skills-v1",
+    "digest": "16e6cf2de295c21b076e9abb31587fd4ecda8d24b6fd031e23ca64233477e999"
+  },
+  "graphs": [
+    {
+      "graphId": "grid-a",
+      "version": "v1",
+      "digest": "3bccb051a9ab0687d8b29a9bd8b14549e620c7c2ae561bb9b8a54e301b2aa951"
+    },
+    {
+      "graphId": "grid-p",
+      "version": "v1",
+      "digest": "823600de49a10fb3d658fe549dd58dda88f25e7e6e1d76d3a4173e0ac2bf89d1"
+    },
+    {
+      "graphId": "grid-r",
+      "version": "v1",
+      "digest": "4a37faedf5416a3c44888db6ec25b628a4159b0d10d1fd4c0bb90303f1720185"
+    },
+    {
+      "graphId": "grid-c",
+      "version": "v1",
+      "digest": "ddf022cca9faa97e6fb6661dd765889222c393b9776e82b1075df8db36b8796e"
+    },
+    {
+      "graphId": "grid-u",
+      "version": "v1",
+      "digest": "89e01c40f25723ff199cf049e32159566390dce51f287d5d87ca2fc28931f8ef"
+    },
+    {
+      "graphId": "grid-v",
+      "version": "v1",
+      "digest": "a496a0a9b78d3ae4b2ef13df9c43af273a427c936e13891012b7fb515fdc1580"
+    }
+  ],
+  "fixtures": [
+    {
+      "id": "S1",
+      "digest": "6ed5165151c3fefe55e8ce6467319abba7dcbae8074ba1eb9b041056a891c237"
+    },
+    {
+      "id": "S2",
+      "digest": "819bc9368e141ec816d65a401eb6c0685a0f8baf7530536446085126fb383ebf"
+    },
+    {
+      "id": "S3",
+      "digest": "c9ee14d570c052d6a125882ed341c2ba028247c97743550148134fc64a45c558"
+    },
+    {
+      "id": "S4",
+      "digest": "26a87dd1a7b85dcc98b53a2534ec33f8f7b51e5bf11b38184f9c2dead6607f75"
+    },
+    {
+      "id": "S5",
+      "digest": "674e765034fc981443daa263d686897656199de4f68026298938e2b5206a7efb"
+    }
+  ],
+  "digest": "68868002e90fa771d33074efc04ae4b6d1852330328dfc03bf006374b1c1e9e0"
+}
