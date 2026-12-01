@@ -22,6 +22,7 @@ import { rowsContentHash, stateHash, type SidebarPropertyState } from '../jobs/s
 import type { StepSpec } from '../jobs/types.js';
 import { rowStates, type FactsPlan, type LinkTarget } from './plan.js';
 import type { SidebarProperty } from './sidebar.js';
+import { rowTextRuns } from './values.js';
 
 export interface FactsPage {
   readonly id: string;
@@ -36,6 +37,29 @@ export interface FactsJob {
   readonly summary: string;
   readonly pageParts: readonly string[];
   readonly journalOperation: Record<string, unknown>;
+}
+
+/** Create a key-value property with one plain-text row and verify it by title. */
+export function createFactsProperty(
+  page: FactsPage,
+  title: string,
+  row: { key: string; text: string },
+  journalOperation: Readonly<Record<string, unknown>>,
+): { step: StepSpec; target: VerifyTarget } {
+  return {
+    step: {
+      op: 'createProperty',
+      params: { path: { resourceId: page.id }, body: { kind: 'keyValue', title, rows: [row] } },
+      journalOperation: { ...journalOperation, property: title },
+      deferTreeReread: true,
+    },
+    target: {
+      kind: 'facts',
+      label: page.name,
+      resourceId: page.id,
+      property: { title, rows: [{ key: row.key, content: rowTextRuns(row.text) }] },
+    },
+  };
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

@@ -81,8 +81,11 @@ export interface WriteGuardInLock {
 
 export interface WriteGuard {
   entry(input: WriteGuardEntry): Promise<WriteGuardVerdict> | WriteGuardVerdict;
-  inLock?(input: WriteGuardInLock): Promise<void> | void;
+  /** Additional journal details for the write that passed the guard. */
+  inLock?(input: WriteGuardInLock): Promise<WriteGuardJournal | void> | WriteGuardJournal | void;
 }
+
+type WriteGuardJournal = Readonly<Record<string, unknown>>;
 
 /**
  * v2 C2c (ADR 0035): several guards as one (v3 F12: for a `direct` request, allow or deny only). At entry, the first deny wins; otherwise any `propose_canonical` makes the
@@ -120,7 +123,12 @@ export function combineGuards(...guards: readonly WriteGuard[]): WriteGuard {
       };
     },
     async inLock(input) {
-      for (const g of guards) await g.inLock?.(input);
+      let journal: WriteGuardJournal | undefined;
+      for (const g of guards) {
+        const details = await g.inLock?.(input);
+        if (details) journal = { ...journal, ...details };
+      }
+      return journal;
     },
   };
 }

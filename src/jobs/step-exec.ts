@@ -2549,17 +2549,17 @@ export class StepExecutor {
 
         // v2 C2a (ADR 0032): the write guard, inside the lock, on what is there now (protected canonical facts).
         const guard = this.d.writeGuard?.();
-        if (guard?.inLock && !resend) {
-          await guard.inLock({
-            job,
-            step,
-            opId: op.operationId,
-            params,
-            jobOptions: this.d.repo.jobOptions(job.id),
-            current: current ? { body: current.body, entity: current.entity } : undefined,
-            read: (opId, p) => this.guardRead(job, step, opId, p),
-          });
-        }
+        const guardJournal = !resend
+          ? await guard?.inLock?.({
+              job,
+              step,
+              opId: op.operationId,
+              params,
+              jobOptions: this.d.repo.jobOptions(job.id),
+              current: current ? { body: current.body, entity: current.entity } : undefined,
+              read: (opId, p) => this.guardRead(job, step, opId, p),
+            })
+          : undefined;
 
         // Chunk 8 (required change A): EVERY write gets a journal entry before it is sent (outcome `pending`, settled
         // below), so agents can see each other's edits. Only destructive writes (`meta.journal`) keep a pre-image or ids.
@@ -2628,11 +2628,12 @@ export class StepExecutor {
             documentId: params.path?.documentId ?? null,
             version: ifMatch ?? current?.version ?? null,
             params,
-            ...(step.options.journalOperation
+            ...(step.options.journalOperation || guardJournal
               ? {
                   operation: {
                     ...step.options.journalOperation,
                     ...(replanned ? { replannedInLock: replanned } : {}),
+                    ...guardJournal,
                   },
                 }
               : {}),

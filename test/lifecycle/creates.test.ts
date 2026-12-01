@@ -10,6 +10,7 @@
 import type { Client } from '@modelcontextprotocol/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { childNames, facts, resourcesWorld, T, type ResourcesWorld } from '../resources/world.js';
+import { PROJECT } from '../tools/helpers.js';
 import { accept, LIFECYCLE, lifecycleWorld, type LifecycleWorld } from './world.js';
 
 let w: LifecycleWorld;
@@ -18,6 +19,13 @@ let proposer: Client;
 const call = (tool: string, args: Record<string, unknown>) =>
   w.stack.call(client, tool, { project: 'test', ...args });
 const writes = () => w.seen.filter((l) => !l.startsWith('GET'));
+const expectWorkingStatus = (id: string) =>
+  expect(w.repo.live(id)!.props).toEqual([
+    expect.objectContaining({
+      title: 'PROPERTIES',
+      rows: [expect.objectContaining({ key: 'Status', text: 'Working' })],
+    }),
+  ]);
 
 beforeAll(async () => {
   w = await lifecycleWorld();
@@ -29,6 +37,17 @@ beforeAll(async () => {
 afterAll(async () => w.close());
 
 describe('create_resource', () => {
+  it('creates and verifies the Status of a Working page when no template is given', async () => {
+    const r = await call('create_resource', { name: 'Bare Lookout', status: 'working' });
+    expect(r.body, r.text).toMatchObject({
+      status: 'written',
+      verified: true,
+      writes: 2,
+      pages: [{ name: '[BWRK] Bare Lookout', facts: [{ key: 'Status', value: 'Working' }] }],
+    });
+    expectWorkingStatus(String(r.body.pages[0].id));
+  });
+
   it('working (the default): [BWRK] under [INDEX] Working, alphabetically, Status Working, Working tag, CANON removed', async () => {
     const r = await call('create_resource', {
       name: 'Bell Tower',
@@ -44,7 +63,11 @@ describe('create_resource', () => {
     });
     expect(facts(w, p.id)).toContain('Status=Working');
     expect(w.repo.res.get(p.id)!.tags).toEqual(['source', 'Working']);
-    expect(childNames(w, LIFECYCLE.working)).toEqual(['[BWRK] Bell Tower', '[BWRK] Sky Ferry']);
+    expect(childNames(w, LIFECYCLE.working)).toEqual([
+      '[BWRK] Bare Lookout',
+      '[BWRK] Bell Tower',
+      '[BWRK] Sky Ferry',
+    ]);
   });
 
   it('authoritative at scope propose: a canonical proposal; accepted, [BSRC] in its normal place, Status Authoritative, CANON', async () => {
@@ -96,6 +119,16 @@ describe('create_bare_resource', () => {
       parentId: LIFECYCLE.working,
     });
     expect(w.repo.live(r.body.pages[0].id)!.tags).toEqual(['x', 'Working']);
+    expectWorkingStatus(String(r.body.pages[0].id));
+    expect(w.stack.runtime.engine.queries.journalLookup(PROJECT, { jobId: String(r.body.jobId) })).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ opId: 'createResource' }),
+        expect.objectContaining({
+          opId: 'createProperty',
+          operation: expect.objectContaining({ write: 'initial Status' }),
+        }),
+      ]),
+    );
     const a = await call('create_bare_resource', {
       name: '[BSRC] Bare Canon',
       parent: 'Kumikas',
@@ -127,6 +160,7 @@ describe('create_many_resources', () => {
     expect(r.body, r.text).toMatchObject({ status: 'written', verified: true });
     const byName = Object.fromEntries(r.body.pages.map((p: { name: string; id: string }) => [p.name, p.id]));
     expect(w.repo.live(byName['[BWRK] Mixed Working'])!.parentId).toBe(LIFECYCLE.working);
+    expectWorkingStatus(String(byName['[BWRK] Mixed Working']));
     expect(w.repo.live(byName['[BSRC] Mixed Canon'])!.parentId).toBe('isar_idx');
   });
 

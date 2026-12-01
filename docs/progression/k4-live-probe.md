@@ -13,11 +13,11 @@ browse_repository_tree {"project":"Arkona","path":"[NAV] Working","depth":1}
 Pass that ID as the parent. Wait for the create job to succeed and substitute its new page ID for `<PAGE>`. Read the page back directly.
 
 ```text
-create_bare_resource {"project":"Arkona","parent":"<WORKING_ID>","name":"[BWRK] K4 S1 Skills Fixture","status":"working","tags":["Working"]}
+create_many_resources {"project":"Arkona","items":[{"key":"fixture","parent":"<WORKING_ID>","name":"[BWRK] K4 S1 Skills Fixture","status":"working","tags":["Working"]}]}
 lk_api_read {"project":"Arkona","operationId":"getResource","params":{"path":{"resourceId":"<PAGE>"}},"detail":"full"}
 ```
 
-**Stop the probe if the returned `parentId` is missing or differs from `<WORKING_ID>`.** Check this before creating documents, seeding properties or committing any event. Confirm the project, BWRK name and Working tag, then take `<MAIN>` from the new page’s Main document. Wait for each queued job to succeed before its next dependent call.
+**Stop the probe if the returned `parentId` is missing or differs from `<WORKING_ID>`.** Check this before creating documents, seeding properties or committing any event. Confirm the project, BWRK name, Working tag and exactly one `Status` row with the value `Working` in `PROPERTIES`. Take `<MAIN>` from the new page’s Main document. Wait for each queued job to succeed before its next dependent call.
 
 The new bare page has no registered template. Create the following documents. Expect an empty versioned ledger in the default JSON code format.
 
@@ -31,10 +31,10 @@ read_system_ledger {"project":"Arkona","resource":"<PAGE>"}
 
 ## Seed the fixture
 
-Retain any standard metadata or relationship group already supplied by creation. Skip its create call if present and confirm its values. Seed the following properties on this page. The three Probe rows supply formatted content for the S2 group-write check.
+Keep the `PROPERTIES` group created by the job. Use `createProperty` for the remaining metadata rows under `Fixture Metadata` so the page has one `PROPERTIES` group and one Status row. Skip any group already present and confirm its values. The three Probe rows supply formatted content for the S2 group-write check.
 
 ```text
-lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"keyValue","title":"PROPERTIES","rows":[{"key":"Status","text":"Working"},{"key":"Subject","text":"K4 S1 Skills Fixture"},{"key":"Scope","text":"Synthetic Working acceptance fixture"},{"key":"Continuity Type"},{"key":"Continuity"},{"key":"Inheritance"},{"key":"Temporal Scope"},{"key":"Reference Type"}]}}}
+lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"keyValue","title":"Fixture Metadata","rows":[{"key":"Subject","text":"K4 S1 Skills Fixture"},{"key":"Scope","text":"Synthetic Working acceptance fixture"},{"key":"Continuity Type"},{"key":"Continuity"},{"key":"Inheritance"},{"key":"Temporal Scope"},{"key":"Reference Type"}]}}}
 lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"resourceCollection","title":"Dependencies","items":[]}}}
 lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"resourceCollection","title":"Related Sources","items":[]}}}
 lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"keyValue","title":"System Statistics","rows":[{"key":"STR","text":"pending"},{"key":"AGI","text":"pending"},{"key":"END","text":"pending"},{"key":"INT","text":"pending"},{"key":"MND","text":"pending"},{"key":"Level","text":"pending"},{"key":"Progress","text":"pending"},{"key":"Cap","text":"pending"},{"key":"Regime","text":"pending"},{"key":"Ordinary","text":"pending"},{"key":"Racial","text":"pending"},{"key":"Ascendant","text":"pending"},{"key":"Divine","text":"pending"},{"key":"Projection","text":"pending"},{"key":"Probe A","content":[{"text":"8","bold":true},{"text":" (fixture)","italic":true}]},{"key":"Probe B","content":[{"text":"9","bold":true},{"text":" (fixture)","italic":true}]},{"key":"Probe note","content":[{"text":"Preserve these runs","bold":true},{"text":" (fixture)","italic":true}]}]}}}
@@ -49,6 +49,17 @@ progression_read {"project":"Arkona","page":"<PAGE>","view":"author"}
 ```
 
 Expect an empty engine head, thirteen managed statistics rows plus Projection, four empty Skills collections and AP at position 1. Record the AP item, display flags, Stats property ID `<STATS>` and the raw Probe note runs. The bridge supplies If-Match for versioned writes and checks sidebar property hashes.
+
+## Resume an existing fixture
+
+If the 1 December Gate 2 run stopped on the missing Status, use its existing page `cb5in18ayl2juk3dsmns83by` for `<PAGE>`. Read it with `getResource` as above and confirm its parent is the current `[NAV] Working` index (`yzeixr6c` in that run), its name starts with `[BWRK] ` and it carries the Working tag.
+
+```text
+set_facts {"project":"Arkona","page":"<PAGE>","facts":{"Status":"Working"}}
+lk_api_read {"project":"Arkona","operationId":"listProperties","params":{"path":{"resourceId":"<PAGE>"}},"detail":"full"}
+```
+
+Wait for the repair job to succeed and verify exactly one `Status` row in `PROPERTIES` with the value `Working`. If setup was interrupted, create only the missing documents or properties from the steps above. Confirm the ledger is still empty, then continue from the S1-1 `progression_plan` below.
 
 ## Plan and commit S1
 

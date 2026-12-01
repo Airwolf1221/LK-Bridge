@@ -10,6 +10,7 @@
  *   page created with one;
  * - a move of a page into or out of `[INDEX] Working` or `[INDEX] Archived` (or between them), and a page created under
  *   either.
+ * A missing or empty Status may be repaired when the page already has the matching lifecycle prefix, place and tag.
  *
  * The tools' own steps are allowed only through the job's lifecycle marker (`BatchSubmit.lifecycle`), which bridge code
  * alone sets and which names exactly the pages the job changes: an agent's body can never carry one. A marker of the four
@@ -38,6 +39,7 @@ import {
   SIDEBAR_WRITE_OPS,
   applySidebarWrite,
   factRows,
+  rowsFrom,
   sidebarFrom,
   valueSignature,
   valueText,
@@ -515,9 +517,11 @@ function newStatusMention(
   );
 }
 
+const statusRows = (c: LifecycleConfig, sb: readonly SidebarProperty[]) =>
+  factRows(sb).filter((r) => factKey(r.key) === factKey(c.fields.status));
+
 const statusValues = (c: LifecycleConfig, sb: readonly SidebarProperty[]) =>
-  factRows(sb)
-    .filter((r) => factKey(r.key) === factKey(c.fields.status))
+  statusRows(c, sb)
     .map((r) => valueText(r.content))
     .filter((t) => t !== '');
 
@@ -551,6 +555,57 @@ export class LifecycleGuard implements WriteGuard {
   private areaOfPage(c: LifecycleConfig, project: string, id: string): Area {
     const n = this.d.node(project, id);
     return n ? areaOf(n, c) : null;
+  }
+
+  private async isStatusRepair(
+    c: LifecycleConfig,
+    project: string,
+    id: string,
+    state: State | null,
+    before: readonly SidebarProperty[],
+    after: readonly SidebarProperty[],
+    read: (opId: string, params: OpParams) => Promise<unknown>,
+  ): Promise<boolean> {
+    if (state !== 'working' && state !== 'archived') return false;
+    const previous = statusRows(c, before);
+    const next = statusRows(c, after);
+    if (
+      previous.length > 1 ||
+      previous.some((row) => valueText(row.content) !== '' || row.content.some((r) => r.mention)) ||
+      next.length !== 1 ||
+      valueText(next[0]!.content) !== c.status[state]
+    )
+      return false;
+    const index = state === 'working' ? c.workingIndexId : c.archiveIndexId;
+    const other = state === 'working' ? c.archiveIndexId : c.workingIndexId;
+    if (index === null || id === index) return false;
+    const resource = async (resourceId: string) => {
+      const r = (await read('getResource', { path: { resourceId } })) as Obj | undefined;
+      return r?.id === resourceId && !r.deletedAt ? r : undefined;
+    };
+    const page = await resource(id);
+    if (
+      typeof page?.name !== 'string' ||
+      classifyName(page.name).kind !== (state === 'working' ? 'bwrk' : 'barc')
+    )
+      return false;
+    const tags = Array.isArray(page.tags) ? page.tags.filter((t): t is string => typeof t === 'string') : [];
+    if (!tags.includes(c.tags[state]) || statusTagStates(c, tags, this.auTag(project)).size !== 1)
+      return false;
+    let parent = page.parentId;
+    const seen = new Set([id]);
+    for (let i = 0; i < 16 && typeof parent === 'string' && !seen.has(parent); i++) {
+      if (parent === other) return false;
+      seen.add(parent);
+      const ancestor = await resource(parent);
+      if (parent === index) {
+        if (typeof ancestor?.name !== 'string') return false;
+        const name = classifyName(ancestor.name);
+        return name.kind === 'index' && factKey(name.displayName) === factKey(c.indexNames[state]);
+      }
+      parent = ancestor?.parentId;
+    }
+    return false;
   }
 
   // ------------------------------------------------------------------ CR-2026-11-R4 (ADR 0065 amendment 2): Narratives
@@ -1372,7 +1427,7 @@ export class LifecycleGuard implements WriteGuard {
     // The area of a page created earlier in the same request (for a batch whose items nest).
     const createdArea = new Map<string, Area>();
     const name = (id: string) => this.d.node(input.project, id)?.rawName ?? id;
-    const statusOf = (
+    const statusOf = async (
       rid: string,
       page: string,
       before: SidebarProperty[],
@@ -1393,7 +1448,11 @@ export class LifecycleGuard implements WriteGuard {
       for (const l of lookalikeValues(c, before, after))
         out.push({ resourceId: rid, page, ...l, undeclarable: true, invalid: true, stepIndex: i });
       const ch = statusChange(c, statusValues(c, before), statusValues(c, after), created.has(rid));
-      if (ch)
+      if (
+        ch &&
+        (created.has(rid) ||
+          !(await this.isStatusRepair(c, input.project, rid, ch.to, before, after, internal)))
+      )
         out.push({
           resourceId: rid,
           page,
@@ -1600,14 +1659,14 @@ export class LifecycleGuard implements WriteGuard {
           const after = applySidebarWrite(before, it.op, it.params);
           if (after) {
             sidebars.set(rid, after);
-            statusOf(rid, name(rid), before, after, i);
+            await statusOf(rid, name(rid), before, after, i);
           }
         }
         // Unreadable: judged inside the lock, where a read is made again before the write is sent.
         if (each) {
           const now = await readLive(rid);
           const alone = now ? applySidebarWrite(now, it.op, it.params) : null;
-          if (now && alone) statusOf(rid, name(rid), now, alone, i);
+          if (now && alone) await statusOf(rid, name(rid), now, alone, i);
         }
         continue;
       }
@@ -1837,7 +1896,7 @@ export class LifecycleGuard implements WriteGuard {
    * Inside the lock: a Status write, rename or move judged again on what is there now (the engine's own read of the
    * target, else one read), against the job's marker.
    */
-  async inLock(input: WriteGuardInLock): Promise<void> {
+  async inLock(input: WriteGuardInLock) {
     const marker = (input.jobOptions?.lifecycle as LifecycleMarker | undefined) ?? undefined;
     const c = this.config(input.job.projectId);
     const rid = input.params.path?.resourceId;
@@ -2216,13 +2275,23 @@ export class LifecycleGuard implements WriteGuard {
     // A row write whose If-Match the engine chained from this job's own previous write (or its check step):
     // LegendKeeper's If-Match refuses it if the rows changed since. CR-2026-11 (CR-08): only such a chain; a version the
     // caller gave proves nothing about what the entry check judged, so that write is judged here like any other.
+    // A possible Status repair also depends on the live resource's prefix, place and tag.
     if (
       !input.current &&
       input.params.ifMatch !== undefined &&
       input.opId.endsWith('PropertyRow') &&
       input.step.options.ifMatchFrom !== undefined
-    )
-      return;
+    ) {
+      const key = body.key ?? input.step.options.journalOperation?.factKey;
+      const value = valueText(rowsFrom([body])[0]!.content);
+      if (
+        marker ||
+        typeof key !== 'string' ||
+        factKey(key) !== factKey(c.fields.status) ||
+        (value !== c.status.working && value !== c.status.archived)
+      )
+        return;
+    }
     // Only a write that can touch the Status row (or v3 F12: the Continuity Type row, for a look-alike value) needs the
     // whole sidebar (one more read).
     const touchesStatus = touchesKey(input, factKey(c.fields.status));
@@ -2247,7 +2316,12 @@ export class LifecycleGuard implements WriteGuard {
         tool: 'set_facts with a plain-text Status, or the lifecycle tools',
       });
     const ch = statusChange(c, statusValues(c, whole), statusValues(c, after));
-    if (ch) refuse({ resourceId: rid, page: rid, what: 'status', to: ch.to, text: ch.text, tool: ch.tool });
+    if (!ch) return;
+    const change = { resourceId: rid, page: rid, what: 'status' as const, ...ch };
+    if (declares(marker, change)) return;
+    if (await this.isStatusRepair(c, project, rid, ch.to, whole, after, read))
+      return { lifecycle: 'status repair', statusRepairState: ch.to };
+    refuse(change);
   }
 }
 

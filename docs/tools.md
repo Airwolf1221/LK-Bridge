@@ -847,8 +847,8 @@ nation's or territory's index (Conflicts: in the bound Historical Events), alway
 once the job succeeds. Refusals: `NO_NATION_ROLES`, `NOT_SEEDED`, `UNKNOWN_ENTRY`, `ENTRY_AMBIGUOUS`, `ROLE_UNKNOWN`,
 `ROLE_BOUND`, `CATEGORY_PARENT_UNBOUND`, `NAME_NOT_GOVERNED` (a `name` that is not the governed one), `ROLE_FORM_NAV`.
 
-**`create_resource`** `{ name, template, parent, facts?, links?, tags?, aliases?, dryRun?, operation_id?, project }`: a
-`[BSRC]` page from a template (name or id; see `list_templates`) under an index. The name follows the template role's
+**`create_resource`** `{ name, template?, parent?, status?, facts?, links?, tags?, aliases?, dryRun?, operation_id?, project }`: a
+page under an index. Omit the template for a bare page. With a template (name or id, see `list_templates`), the name follows the template role's
 pattern (`{name}` by default). `facts` and `links` are as in `set_facts` (a new page has no links to remove), written in
 the same job in the template's order. Refusals: `TEMPLATE_NOT_FOUND` (with `templates`), `TEMPLATE_AMBIGUOUS`,
 `CHARACTER_TEMPLATE` (use `create_character`), `INDEX_TEMPLATE` (use `create_index`), `PAGE_EXISTS`, the facts and
@@ -865,8 +865,8 @@ and is refused under the lifecycle indexes. `PAGE_EXISTS` for a sibling of the s
 **`create_many_resources`** `{ items[1..100], dryRun?, operation_id?, project }`, each item
 `{ key, name, parent | parent_key, template?, facts?, links?, tags?, aliases? }`: up to 100 pages in one request, nested
 by `parent_key` (a parent made in the same request works). Each item follows the single-create rules above. Pages
-without a template go in `createManyResources` calls (one write for up to 100; children of a parent made in the same
-call are created in sorted order, as LegendKeeper places them after their earlier siblings); each page from a template
+without a template go in `createManyResources` calls (one write for up to 100, plus one Status write per Working page). Children of a parent made in the same
+call are created in sorted order, as LegendKeeper places them after their earlier siblings. Each page from a template
 is its own write. Parents always come first. More than 100 items, a `parent_key` that names no item
 (`PARENT_KEY_NOT_FOUND`), a loop (`PARENT_KEY_LOOP`), a key used twice or two items with one name under one parent
 (`INVALID_ITEMS`) are refused before anything is read or sent. Canon is judged per item; under `propose` the whole batch
@@ -999,7 +999,7 @@ reads, the job's checks, the canon guard's in-lock read, the verify step and the
 | `create_character` compact, no caller facts             | 8     | 7      |
 | `create_character` that returns an existing page        | 1     | 0      |
 | `create_resource` with 2 facts and 1 link               | 10    | 6      |
-| `create_bare_resource`                                  | 3     | 1      |
+| `create_bare_resource`, Working                         | 8     | 2      |
 | `update_resource` rename (re-placed among its siblings) | 4     | 1      |
 | `move_resource`                                         | 3     | 1      |
 | `delete_resource`, one page                             | 6     | 1      |
@@ -1027,8 +1027,8 @@ F12 the table left the change snapshot's reads out (the Core 11, the Compact Ref
 Where they go, for a Working Core with a new index: 2 template sidebars (planning), 2 creates; for the Core, 1 copy
 check, 1 in-lock read of the rows and 1 canon check of the sidebar, then 1 write per fact (Status included) and 1 for
 its status tag; the verify step's facts read and listings (the Working index's children, the new index's); the tree's
-re-reads, one per page, at the end of the job. `create_many_resources` with 100 pages without templates: 1 write, 1–2
-listings to verify, and the tree's 100 re-reads. A dry run costs the template reads only (none for the other tools); a
+re-reads, one per page, at the end of the job. `create_many_resources` with 100 pages without templates takes 1 create write and
+1–2 listings to verify, plus the tree's 100 re-reads and the Status writes, checks and read-backs for any Working pages. A dry run costs the template reads only (none for the other tools); a
 proposal costs the planning reads, then the job when approved (capture reads nothing for pages it creates). A cascade
 delete adds 1 read per page under it (the canon check), and the copy kept before it (v3 F12) reads each page and its
 documents, plus one listing per page with children.
@@ -1067,6 +1067,8 @@ without a status is now a `[BWRK]` page under `[INDEX] Working`, not a `[BSRC]` 
   placed alphabetically among that index's children. Any other parent is `WORKING_PARENT`, naming the allowed ones
   (`allowedParents`); nothing goes under a `[BWRK]` page. A Working character is built by `create_character` (Working),
   then `create_resource` (Working) with `parent` = the character's index, one page at a time.
+  For a page created without a template, the same job creates `PROPERTIES` (or the project's configured facts group)
+  with the Working Status and reads it back.
 - **`authoritative`**: `[BSRC] {name}` in its normal place, Status `Authoritative`, the `CANON` tag. This is canon:
   at scope `write` the call runs directly (v3 F12, on the owner's Review page with Revert; only when the owner asked);
   at `propose` it is a canonical proposal (`proposal_captured`, `requiresCanonicalApproval`). A
@@ -1086,6 +1088,8 @@ without a status is now a `[BWRK]` page under `[INDEX] Working`, not a `[BSRC]` 
   canonical proposal (at `write` the batch runs directly, F12).
 
 A Status in `facts` must agree with `status` (`INVALID_FACTS`). No lifecycle record is written for a create.
+A `set_facts` call with just Status can fill in a missing or empty Working or Archived Status if the page's
+prefix, lifecycle area and tag already agree. The journal records this as `status repair`.
 
 ### The four lifecycle tools
 

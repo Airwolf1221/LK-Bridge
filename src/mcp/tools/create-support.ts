@@ -6,7 +6,7 @@
  */
 import type { SiblingCompare } from '../../registry/ordering.js';
 import { factKey, sidebarFrom, type SidebarProperty } from '../../facts/index.js';
-import { expandNewPageFacts } from '../../facts/expand.js';
+import { createFactsProperty, expandNewPageFacts } from '../../facts/expand.js';
 import { FactsPlanError, planFacts, type FactsPlan, type LinkTarget } from '../../facts/plan.js';
 import { factValueRuns, FactValueError, rowTextRuns } from '../../facts/values.js';
 import { VERIFY_STEP, type VerifyTarget } from '../../jobs/internal-steps.js';
@@ -499,6 +499,7 @@ export function planCreateJob(
   o: {
     readonly batch: boolean;
     readonly tool: string;
+    readonly bareWorkingStatus?: { readonly title: string; readonly key: string; readonly value: string };
     /** v3 F4c (ADR 0065): a parent's own order, for parents the plan itself makes (a new story's acts). */
     readonly orderFor?: (parentId: string) => SiblingCompare | null;
     /**
@@ -533,6 +534,8 @@ export function planCreateJob(
   const targets: VerifyTarget[] = [];
   const operations: Obj[] = [];
   const pagesOut: Obj[] = [];
+  const bareStatusOf = (p: NewPage) =>
+    p.templateId === null && p.status === 'working' ? o.bareWorkingStatus : undefined;
   const journalOperation = (p: NewPage) => ({ tool: o.tool, page: { id: p.id, name: p.rawName } });
   const later: NewPage[] = [];
   const afterCreate = (p: NewPage) => {
@@ -540,6 +543,18 @@ export function planCreateJob(
     else writeAfter(p);
   };
   const writeAfter = (p: NewPage) => {
+    const initialStatus = bareStatusOf(p);
+    if (initialStatus) {
+      const { step, target } = createFactsProperty(
+        { id: p.id, name: p.rawName },
+        initialStatus.title,
+        { key: initialStatus.key, text: initialStatus.value },
+        { ...journalOperation(p), write: 'initial Status' },
+      );
+      steps.push(step);
+      labels.push(`${p.rawName}: set ${initialStatus.key}`);
+      targets.push(target);
+    }
     if (p.templateId !== null && (p.tags !== undefined || (p.aliases?.length ?? 0) > 0)) {
       steps.push({
         op: 'updateResource',
@@ -606,6 +621,7 @@ export function planCreateJob(
         journalOperation: journalOperation(s.item),
       });
       labels.push(`create ${s.item.rawName}`);
+      afterCreate(s.item);
     } else {
       steps.push({
         op: 'createManyResources',
@@ -619,6 +635,7 @@ export function planCreateJob(
           .map((x) => x.item.rawName)
           .join(', ')}${s.items.length > 5 ? ', …' : ''})`,
       );
+      for (const { item } of s.items) afterCreate(item);
     }
   }
   for (const p of later) writeAfter(p);
@@ -641,7 +658,9 @@ export function planCreateJob(
       },
     });
     const f = p.facts?.plan;
-    const factParts = f && !f.empty ? planWords(f) : [];
+    const initialStatus = bareStatusOf(p);
+    const initialFacts = initialStatus ? [{ key: initialStatus.key, value: initialStatus.value }] : [];
+    const factParts = f && !f.empty ? planWords(f) : initialStatus ? ['1 fact'] : [];
     const parts = [
       `under ${p.parentName}`,
       ...(p.templateName ? [`from ${p.templateName}`] : ['no template']),
@@ -659,7 +678,9 @@ export function planCreateJob(
             facts: f.rowsAfter.map((r) => ({ key: r.key, value: valueOf(r.content) })),
             links: f.links.map((l) => ({ title: l.title, added: l.added.map((a) => a.name) })),
           }
-        : {}),
+        : initialStatus
+          ? { facts: initialFacts }
+          : {}),
     });
     pagesOut.push({
       id: p.id,
@@ -677,7 +698,9 @@ export function planCreateJob(
               ? { links: Object.fromEntries(f.links.map((l) => [l.title, l.added.map((a) => a.name)])) }
               : {}),
           }
-        : {}),
+        : initialStatus
+          ? { facts: initialFacts }
+          : {}),
       ...(p.status ? { status: p.status } : {}),
       ...(p.tags !== undefined ? { tags: [...p.tags] } : {}),
     });

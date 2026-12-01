@@ -964,7 +964,8 @@ export class RevertService {
 
   /**
    * v3 F12 (ADR 0081): the lifecycle marker of a revert of a lifecycle job: the same pages, each back to the state its name
-   * had before the job (`[BSRC]` Authoritative, `[BWRK]` Working, `[BARC]` Archived); undefined for any other job.
+   * had before the job (`[BSRC]` Authoritative, `[BWRK]` Working, `[BARC]` Archived). Reverting a Status repair
+   * restores the previous sidebar while the page stays in its existing lifecycle state.
    */
   private lifecycleBack(
     projectId: string,
@@ -974,7 +975,25 @@ export class RevertService {
     const marker = (
       this.d.engine.jobOptions?.(projectId, jobId) as { lifecycle?: LifecycleMarker } | undefined
     )?.lifecycle;
-    if (!marker) return undefined;
+    if (!marker) {
+      const repaired = new Map<string, 'working' | 'archived'>();
+      for (const entry of this.d.engine.queries.journalLookup(projectId, { jobId, limit: 1000 })) {
+        const operation = entry.operation;
+        if (
+          entry.resourceId &&
+          isObj(operation) &&
+          operation.lifecycle === 'status repair' &&
+          (operation.statusRepairState === 'working' || operation.statusRepairState === 'archived')
+        )
+          repaired.set(entry.resourceId, operation.statusRepairState);
+      }
+      if (repaired.size === 0) return undefined;
+      return {
+        tool: REVERT_TOOL,
+        canonical: false,
+        pages: [...repaired].map(([id, to]) => ({ id, to })),
+      };
+    }
     const stateOf = (name: unknown): 'authoritative' | 'working' | 'archived' | null => {
       if (typeof name !== 'string') return null;
       const k = classifyName(name).kind;
