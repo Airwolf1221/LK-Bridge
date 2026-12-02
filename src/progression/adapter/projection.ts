@@ -1,4 +1,4 @@
-import { skillsV1 } from '../core/skill-rules.js';
+import type { RuleSet } from '../core/skill-rules.js';
 import { fraction } from '../core/fixed.js';
 import { interval } from '../core/skill-xp.js';
 import { requireRule, SCALE, statKeys } from '../core/values.js';
@@ -28,13 +28,14 @@ export const marker = 'Projection';
 
 const xpNumber = new Intl.NumberFormat('en-GB');
 
-function progressText(xp: NonNullable<SkillProjection>['xp'], cap: bigint): string {
+function progressText(xp: NonNullable<SkillProjection>['xp'], cap: bigint, rules: RuleSet): string {
   if (xp.level === cap) return 'At cap';
-  const cost = interval(xp.level, xp.regime, skillsV1);
+  const cost = interval(xp.level, xp.regime, rules);
   const scaled = xp.p.n * cost;
   const remainder = scaled % xp.p.d;
-  // Integer awards produce whole XP in mortal intervals. Ascension preserves the old fraction and can
-  // carry fractional XP into divine intervals. Render that remainder exactly instead of rounding it away.
+  if (rules.rounding?.ascensionCarry === 'floor-once')
+    return `${xpNumber.format(scaled / xp.p.d)} / ${xpNumber.format(cost)} XP`;
+  // V1 preserves the exact fractional XP carried through ascension.
   requireRule(remainder === 0n || xp.regime === 'divine', 'NON_INTEGRAL_MORTAL_XP_PROGRESS');
   const whole = xpNumber.format((scaled - remainder) / xp.p.d);
   const part = remainder ? fraction(remainder, xp.p.d) : null;
@@ -42,14 +43,14 @@ function progressText(xp: NonNullable<SkillProjection>['xp'], cap: bigint): stri
   return `${into} / ${xpNumber.format(cost)} XP`;
 }
 
-export function nativeFields(view: SkillProjection, graphs: readonly Graph[]): Fields {
+export function nativeFields(view: SkillProjection, graphs: readonly Graph[], rules: RuleSet): Fields {
   if (!view) return {};
   const { xp, soul, balances } = view;
-  const caps = skillsV1.xp.caps;
+  const caps = rules.xp.caps;
   const cap = xp.regime === 'divine' ? caps.divine : soul ? caps.soul : caps.mortal;
   const values: Fields = {
     Level: String(xp.level),
-    Progress: progressText(xp, cap),
+    Progress: progressText(xp, cap, rules),
     Cap: String(cap),
   };
   for (const stat of statKeys) values[stat] = String(view.stats[stat] + view.attributeBonuses[stat]);

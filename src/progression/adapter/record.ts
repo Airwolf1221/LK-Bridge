@@ -1,8 +1,7 @@
 import { z } from 'zod';
-import { appendSkill, emptyLedger, type RecordEntry } from '../core/skill-ledger.js';
+import { appendSkill, emptyLedger, ledgerRules, type RecordEntry } from '../core/skill-ledger.js';
 import type { SkillEvent } from '../core/skill-events.js';
 import type { LedgerEvent } from '../core/types.js';
-import { skillsV1 } from '../core/skill-rules.js';
 import { digest, requireRule } from '../core/values.js';
 import { graphRegistry } from '../skills/definitions.js';
 import { skillProjection, holderView } from '../skills/views.js';
@@ -36,6 +35,7 @@ const inputs = z.strictObject({
   source: sourceSchema,
   commandDigest: z.string(),
   ruleDigest: z.string(),
+  ruleVersion: z.string().min(1).optional(),
   before: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
 });
 const inSync = (seq: string) => 'in sync at ' + seq;
@@ -77,6 +77,7 @@ export class NativeSkillsRecord {
         before,
         commandDigest: digest(command),
         ruleDigest: record.ruleDigest,
+        ...(command.ruleVersion === undefined ? { ruleVersion: record.ruleVersion } : {}),
       },
       attestations: [],
     };
@@ -90,7 +91,12 @@ export class NativeSkillsRecord {
       const ref = inputs.parse(event.inputs);
       const command = await this.command(ref.source, observed);
       const previous = snap;
-      snap = appendSkill(snap, command, undefined, this.resolve);
+      requireRule(
+        command.ruleVersion !== undefined || ref.ruleVersion !== undefined,
+        'MISSING_SKILLS_RULE_PIN',
+      );
+      const pinned = ref.ruleVersion === undefined ? command : { ...command, ruleVersion: ref.ruleVersion };
+      snap = appendSkill(snap, pinned, undefined, this.resolve, this.definitions.variants);
       requireRule(
         snap !== previous &&
           equal(event, this.envelope(snap.events.at(-1)!, command, ref.source, parent, ref.before)),
@@ -98,9 +104,9 @@ export class NativeSkillsRecord {
       );
       parent = event;
     }
-    const project = (s: typeof snap) => skillProjection(s, this.definitions.graphs, this.resolve, skillsV1);
-    const view = project(snap);
-    const desired = nativeFields(view, this.definitions.graphs);
+    const rules = ledgerRules(snap);
+    const view = skillProjection(snap, this.definitions.graphs, this.resolve, rules);
+    const desired = nativeFields(view, this.definitions.graphs, rules);
     const head = snap.events.length ? digest(snap.events.at(-1)) : null;
     const receipt = parent && this.journal.entry(this.project, this.page, parent.eventId, digest(parent));
     // The envelope pins the pre-image hashes, including a fresh fixture's placeholders.
@@ -118,14 +124,14 @@ export class NativeSkillsRecord {
           observed.fieldHashes[key] !== beforeHashes[key];
         return { key, before, after, drift };
       });
-    return { observed, snap, parent, view, head, desired, changes };
+    return { observed, snap, parent, view, head, desired, changes, rules };
   }
   async read(view: 'author' | 'holder') {
     const r = await this.load();
     if (view === 'holder') return { head: r.head, view: holderView(r.view, this.definitions.graphs) };
     return {
       head: r.head,
-      rule: { version: skillsV1.version, digest: skillsV1.digest },
+      rule: { version: r.rules.version, digest: r.rules.digest },
       corpus: this.definitions.version,
       graphs: this.definitions.graphs.map(({ graphId, version, digest }) => ({ graphId, version, digest })),
       versions: r.observed.versions,
@@ -138,15 +144,16 @@ export class NativeSkillsRecord {
   }
   private async prepare(source: Source, r: Awaited<ReturnType<NativeSkillsRecord['load']>>) {
     const command = await this.command(source, r.observed);
-    const next = appendSkill(r.snap, command, undefined, this.resolve);
+    const next = appendSkill(r.snap, command, undefined, this.resolve, this.definitions.variants);
     const duplicate = next === r.snap;
     const event = duplicate
       ? r.observed.events[r.snap.events.findIndex((e) => e.eventId === command.eventId)]!
       : this.envelope(next.events.at(-1)!, command, source, r.parent, r.observed.fieldHashes);
     requireRule(equal(inputs.parse(event.inputs).source, source), 'CONFLICT');
-    const after = skillProjection(next, this.definitions.graphs, this.resolve, skillsV1);
+    const rules = ledgerRules(next);
+    const after = skillProjection(next, this.definitions.graphs, this.resolve, rules);
     const fields = {
-      ...nativeFields(after, this.definitions.graphs),
+      ...nativeFields(after, this.definitions.graphs, rules),
       [marker]: inSync(next.events.at(-1)!.seq),
     };
     const token = digest({

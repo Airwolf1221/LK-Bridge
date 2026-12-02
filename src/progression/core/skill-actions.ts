@@ -50,7 +50,7 @@ export function initiate(
   requireRule(qualified, 'activation requirements unmet');
   requireRule(!s.actions.active.some((a) => a.id === id), 'already active');
   requireRule(!s.actions.cooldowns.some((c) => c.id === id && c.until > s.now), 'on cooldown');
-  requireRule(pay(d.pool, s.pools[d.pool], d.cost, s.now, resolve), 'insufficient resources');
+  requireRule(pay(d.pool, s.pools[d.pool], d.cost, s.now, resolve, r), 'insufficient resources');
   const a: Activation = {
     id,
     definition: d,
@@ -67,6 +67,7 @@ export function actionEvent(
   id: string,
   type: 'action.complete' | 'action.interrupt' | 'upkeep.due',
   resolve: Resolver,
+  rules: RuleSet,
 ) {
   const a = s.actions.active.find((a) => a.id === id);
   requireRule(a, 'inactive action');
@@ -86,7 +87,7 @@ export function actionEvent(
   } else {
     const { pool, upkeep } = a.definition;
     requireRule(upkeep && a.due === s.now, 'upkeep not due');
-    if (pay(pool, s.pools[pool], upkeep.amount, s.now, resolve)) a.due += upkeep.everyMs;
+    if (pay(pool, s.pools[pool], upkeep.amount, s.now, resolve, rules)) a.due += upkeep.everyMs;
     else end();
   }
 }

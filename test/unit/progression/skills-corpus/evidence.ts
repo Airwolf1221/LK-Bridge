@@ -92,7 +92,10 @@ interface Result {
   status: string;
   assertionResults: Case[];
 }
-const testPath = 'test/unit/progression/skills';
+// Gate 1 is historical evidence for the frozen v1 rule revision and corpus.
+const testPaths = ['corpus', 'graph', 'ledger', 'resources', 'shape', 'tolerance', 'xp'].map(
+  (suite) => 'test/unit/progression/skills-' + suite,
+);
 const target = 'docs/progression';
 const tick = String.fromCharCode(96);
 const code = (s: string) => tick + s + tick;
@@ -162,7 +165,7 @@ async function writeEvidence() {
       [
         'node_modules/vitest/vitest.mjs',
         'run',
-        testPath,
+        ...testPaths,
         '--maxWorkers=2',
         '--reporter=json',
         '--outputFile=' + reportFile,

@@ -1,4 +1,4 @@
-import { SCALE, digest, requireRule } from './values.js';
+import { SCALE, digest, requireRule, total, type Stats } from './values.js';
 
 const policy = {
   xp: {
@@ -57,10 +57,31 @@ function freeze<T>(x: T): Frozen<T> {
   }
   return x;
 }
-export type RulePolicy = typeof policy;
+export type CalculatedRounding = 'half-up-once' | 'floor-once';
+type RacialBaseline = { budget: bigint; array: Stats };
+export type RulePolicy = Omit<typeof policy, 'attributes' | 'character'> & {
+  attributes: { percentRounding: CalculatedRounding };
+  character: Omit<typeof policy.character, 'human' | 'elven'> &
+    (
+      | { human: bigint; elven: bigint; racialArrays?: never; variantRaces?: never }
+      | { racialArrays: Record<string, RacialBaseline>; variantRaces: string[] }
+    );
+  rounding?: {
+    divineInterval: 'floor-once';
+    xpAward: 'floor-once';
+    ascensionCarry: 'floor-once';
+    poolMaximum: 'floor-once';
+    currentPool: 'floor-once';
+  };
+};
 export function defineRules(version: string, data: Frozen<RulePolicy>) {
-  const { xp, points, character, attributes, resources, recovery, actions } = data;
-  requireRule(attributes.percentRounding === 'half-up-once', 'unsupported attribute rounding');
+  const { xp, points, character, attributes, resources, recovery, actions, rounding } = data;
+  requireRule(
+    attributes.percentRounding === 'half-up-once' || attributes.percentRounding === 'floor-once',
+    'unsupported attribute rounding',
+  );
+  for (const { budget, array } of Object.values(character.racialArrays ?? {}))
+    requireRule(character.budgets.includes(budget) && total(array) === budget, 'invalid racial budget');
   const { coefficients } = recovery.shape.smoothing;
   const { power, root } = recovery.shape.rising;
   requireRule(power > 0n && root > 0n, 'invalid recovery exponent');
@@ -74,11 +95,71 @@ export function defineRules(version: string, data: Frozen<RulePolicy>) {
     resources,
     recovery,
     actions,
+    ...(rounding ? { rounding } : {}),
   });
   return freeze({ ...content, digest: digest(content) });
 }
 export const skillsV1 = defineRules('skills-v1', policy);
 export type RuleSet = typeof skillsV1;
+
+// Stat baselines and adulthood, ordered STR / AGI / END / INT / MND.
+const row = (budget: bigint, STR: bigint, AGI: bigint, END: bigint, INT: bigint, MND: bigint) => ({
+  budget,
+  array: { STR, AGI, END, INT, MND },
+});
+const human = row(125n, 25n, 25n, 25n, 25n, 25n);
+const qishen = row(150n, 35n, 30n, 30n, 25n, 30n);
+const even150 = row(150n, 30n, 30n, 30n, 30n, 30n);
+const racialArrays = {
+  human,
+  'high-human': human,
+  foxian: row(125n, 20n, 30n, 20n, 25n, 30n),
+  jaiiri: row(150n, 25n, 30n, 35n, 30n, 30n),
+  karu: row(125n, 15n, 35n, 25n, 25n, 25n),
+  qishen,
+  'velaran-qishen': qishen,
+  saru: row(125n, 25n, 25n, 25n, 25n, 25n),
+  seyaru: row(150n, 35n, 30n, 25n, 30n, 30n),
+  dwarf: row(150n, 30n, 25n, 35n, 30n, 30n),
+  orc: row(150n, 35n, 30n, 35n, 25n, 25n),
+  goblin: row(125n, 15n, 30n, 20n, 35n, 25n),
+  vitra: row(150n, 20n, 30n, 30n, 35n, 35n),
+  'sun-elf': row(150n, 35n, 30n, 35n, 25n, 25n),
+  'moon-elf': row(150n, 25n, 30n, 25n, 35n, 35n),
+  'high-elf': even150,
+  'dark-elf': even150,
+  'sea-elf': even150,
+  'wood-elf': row(125n, 20n, 35n, 20n, 25n, 25n),
+  'sky-elf': row(125n, 20n, 35n, 15n, 30n, 25n),
+  'true-dragon': even150,
+  dragonkin: even150,
+  therian: row(150n, 25n, 30n, 25n, 35n, 35n),
+  daemon: even150,
+  genie: even150,
+  faerie: row(125n, 20n, 30n, 20n, 25n, 30n),
+  'sarkaz-male': row(150n, 35n, 25n, 30n, 30n, 30n),
+  'sarkaz-female': row(150n, 25n, 35n, 30n, 30n, 30n),
+};
+
+export const variantRaceIds = ['nephilim', 'devil'] as const;
+export const skillsV2 = defineRules('skills-v2', {
+  ...policy,
+  character: {
+    budgets: policy.character.budgets,
+    adultTotal: policy.character.adultTotal,
+    adultMax: policy.character.adultMax,
+    racialArrays,
+    variantRaces: [...variantRaceIds],
+  },
+  attributes: { percentRounding: 'floor-once' },
+  rounding: {
+    divineInterval: 'floor-once',
+    xpAward: 'floor-once',
+    ascensionCarry: 'floor-once',
+    poolMaximum: 'floor-once',
+    currentPool: 'floor-once',
+  },
+});
 
 export function ruleRegistry(...rules: RuleSet[]) {
   const versions = new Map(rules.map((r) => [r.version, r]));
@@ -89,4 +170,4 @@ export function ruleRegistry(...rules: RuleSet[]) {
     return r;
   };
 }
-export const resolveRules = ruleRegistry(skillsV1);
+export const resolveRules = ruleRegistry(skillsV1, skillsV2);

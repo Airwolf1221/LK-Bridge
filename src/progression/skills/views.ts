@@ -1,6 +1,5 @@
-import type { SkillSnapshot } from '../core/skill-ledger.js';
-import { project } from '../core/skill-resources.js';
-import type { RuleSet } from '../core/skill-rules.js';
+import { ledgerRules, type SkillSnapshot } from '../core/skill-ledger.js';
+import { project, spendable } from '../core/skill-resources.js';
 import type { Graph, GraphResolver } from './definitions.js';
 import { skillEffectProvider } from './effects.js';
 import { graphView } from './state.js';
@@ -9,7 +8,7 @@ export function skillProjection(
   snap: SkillSnapshot,
   graphs: readonly Graph[],
   resolve: GraphResolver,
-  rules: RuleSet,
+  rules = ledgerRules(snap),
 ) {
   const s = snap.state;
   if (!s) return null;
@@ -21,7 +20,14 @@ export function skillProjection(
   function resource(pool: 'hp' | 'ap' | 'sta') {
     const anchor = s!.pools[pool];
     try {
-      return { ...project(pool, anchor, s!.now, () => rules), unresolved: null };
+      const exact = project(pool, anchor, s!.now, () => rules);
+      return {
+        ...exact,
+        ...(rules.rounding?.currentPool === 'floor-once'
+          ? { value: spendable(exact.value, rules), remainder: 0n }
+          : {}),
+        unresolved: null,
+      };
     } catch (error) {
       if (
         !(error instanceof Error) ||
@@ -34,6 +40,7 @@ export function skillProjection(
   return {
     now: s.now,
     race: s.race,
+    ...(s.variant ? { variant: s.variant } : {}),
     classId: s.investment?.classId,
     lives: s.investment?.lives ?? [],
     usedLives: s.investment?.usedLives ?? [],

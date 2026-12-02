@@ -4,6 +4,7 @@ import { skillCommand, type RecordEntry } from '../core/skill-ledger.js';
 import { digest, requireRule } from '../core/values.js';
 import { loadGraph, type Graph } from '../skills/definitions.js';
 import { skillsV1 } from '../core/skill-rules.js';
+import type { RacialVariantRegistry } from '../core/racial-variants.js';
 
 export const sourceSchema = z.discriminatedUnion('kind', [
   z.strictObject({
@@ -18,6 +19,7 @@ export type Source = z.infer<typeof sourceSchema>;
 export interface DefinitionProvider {
   version: string;
   graphs: readonly Graph[];
+  variants?: RacialVariantRegistry;
   command(source: Extract<Source, { kind: 'fixture' }>): ReturnType<typeof skillCommand>;
 }
 
@@ -43,7 +45,7 @@ export function syntheticCorpus(): DefinitionProvider {
       manifest.rule.digest === skillsV1.digest,
     'CORPUS_REVISION',
   );
-  const graphs = (corpusFile('graphs') as unknown[]).map(loadGraph);
+  const graphs = (corpusFile('graphs') as unknown[]).map((input) => loadGraph(input, skillsV1));
   requireRule(
     digest(graphs.map(({ graphId, version, digest }) => ({ graphId, version, digest }))) ===
       digest(manifest.graphs),

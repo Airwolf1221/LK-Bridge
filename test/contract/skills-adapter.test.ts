@@ -18,6 +18,8 @@ import {
   pools,
 } from '../../src/progression/adapter/projection.js';
 import { digest } from '../../src/progression/core/values.js';
+import { skillsV2 } from '../../src/progression/core/skill-rules.js';
+import type { SkillEvent } from '../../src/progression/core/skill-events.js';
 import type { SeenCall } from './mock-lk.js';
 
 const page = 'skills001',
@@ -285,6 +287,59 @@ it('commits and reads a redesigned sidebar, and keeps both XP displays in sync a
   expect((await call('progression_reconcile')).body.status).toBe('verified');
   expect(noWrites()).toBe(before);
   expect(events()).toHaveLength(4);
+});
+
+it('pins unversioned native commands to v2, projects whole points and replays without writes', async () => {
+  const starting = await call('progression_read', { view: 'author' });
+  expect(starting.body.rule).toEqual({ version: skillsV2.version, digest: skillsV2.digest });
+  const submit = async (body: SkillEvent['body'], at = '0') => {
+    const doc = w.repo.blocks.get(hidden) ?? { version: 0, blocks: [] };
+    const n = doc.blocks.length + 1;
+    const command: SkillEvent = { eventId: `test-v2-${n}`, source: 'synthetic-owner', at, body };
+    doc.blocks.push({ id: `command${n}`, kind: 'code', language: 'json', text: JSON.stringify(command) });
+    doc.version++;
+    w.repo.blocks.set(hidden, doc);
+    const ref = { kind: 'hidden', digest: digest(command) };
+    const proposed = await call('progression_plan', { source: ref });
+    expect(proposed.body.event.inputs).toMatchObject({
+      ruleVersion: skillsV2.version,
+      ruleDigest: skillsV2.digest,
+    });
+    const result = await call('progression_commit', { source: ref, planToken: proposed.body.planToken });
+    expect(result.body, result.text).toMatchObject({ status: 'verified' });
+    return { ref, token: proposed.body.planToken as string, head: result.body.head as string };
+  };
+  await submit({ type: 'character.create', race: 'human', soul: true });
+  await submit({ type: 'xp.award', B: '25', C: '0.75', N: '0.1' });
+  expect(fact('Progress').content).toEqual([{ text: '20 / 121 XP' }]);
+  expect(boxFact('Progress').content).toEqual([{ text: '20 / 121 XP' }]);
+  await submit({ type: 'environment.set', environment: { synthetic: true } });
+  await submit({ type: 'resource.spend', pool: 'ap', amount: '150' });
+  await submit({ type: 'time.elapse' }, '9900');
+  const ap = () => {
+    const observed = properties().find((p) => p.id === 'sysmeter')!.meter!.items as typeof items;
+    return observed.find((i) => i.name === 'AP');
+  };
+  expect(ap()).toMatchObject({ current: 0, max: 150 });
+  expect(boxFact('AP').content).toEqual([{ text: '0/150' }]);
+  const last = await submit({ type: 'time.elapse' }, '10000');
+  expect(ap()).toMatchObject({ current: 1, max: 150 });
+  expect(boxFact('AP').content).toEqual([{ text: '1/150' }]);
+
+  const original = structuredClone(events());
+  await restart();
+  const before = noWrites();
+  const read = await call('progression_read', { view: 'author' });
+  expect(read.body, read.text).toMatchObject({
+    head: last.head,
+    differences: [],
+    rule: { version: 'skills-v2' },
+  });
+  const replay = await call('progression_commit', { source: last.ref, planToken: last.token });
+  expect(replay.body, replay.text).toMatchObject({ status: 'verified', head: last.head });
+  expect((await call('progression_reconcile')).body.status).toBe('verified');
+  expect(noWrites()).toBe(before);
+  expect(events()).toEqual(original);
 });
 
 it('ignores a leftover sidebar Regime row and only reconciles the legacy Progress rows with the owner token', async () => {

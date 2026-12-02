@@ -7,3 +7,8 @@ export type { Stats } from './core/values.js';
 export { contribute } from './core/mechanics.js';
 export { offerAbility, resolveAbility } from './core/abilities.js';
 export { award, awardInput } from './core/values.js';
+export {
+  MemoryRacialVariantRegistry,
+  type RacialVariant,
+  type RacialVariantRegistry,
+} from './core/racial-variants.js';

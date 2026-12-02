@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { graphEvents } from '../skills/events.js';
 import { actionDefinition } from './skill-actions.js';
+import { variantRef } from './racial-variants.js';
 import { effectsInput, fixedInput, milliseconds, type EffectProvider } from './skill-resources.js';
 import { name, nat, statInput } from './values.js';
 
@@ -9,7 +10,7 @@ const identifier = z
   .string()
   .min(1)
   .refine((s) => s === s.trim());
-const race = { race: name, allocation: statInput.optional() };
+const race = { race: name, allocation: statInput.optional(), variant: variantRef.optional() };
 const points = { currency: z.enum(['ordinary', 'racial', 'ascendant', 'divine']), amount: nat };
 const action = { id: name };
 const simple = <T extends string>(type: T) => z.strictObject({ type: z.literal(type) });
@@ -61,7 +62,7 @@ export const eventSchema = z.strictObject({
   eventId: identifier,
   at: milliseconds,
   source: name,
-  ruleVersion: identifier,
+  ruleVersion: identifier.optional(),
   expectedHead: z
     .string()
     .regex(/^[0-9a-f]{64}$/)
@@ -71,7 +72,7 @@ export const eventSchema = z.strictObject({
   body,
 });
 export type SkillEvent = z.input<typeof eventSchema>;
-export type ParsedEvent = z.output<typeof eventSchema>;
+export type ParsedEvent = z.output<typeof eventSchema> & { ruleVersion: string };
 export function captureEffects(provider: EffectProvider): SkillEvent['body'] {
   return { type: 'effects.set', effects: structuredClone(provider.effects()) };
 }

@@ -1,9 +1,10 @@
-import { SCALE, roundRatio } from '../core/fixed.js';
+import { SCALE, roundCalculated } from '../core/fixed.js';
 import type { SkillCharacter } from '../core/skill-character.js';
 import { emptyEffects, fixedInput, type EffectProvider } from '../core/skill-resources.js';
 import type { RuleSet } from '../core/skill-rules.js';
-import { canonicalJson, flat, requireRule, statKeys } from '../core/values.js';
+import { canonicalJson, flat, statKeys } from '../core/values.js';
 import type { Effect, GraphResolver } from './definitions.js';
+import { validateGraphRules } from './definitions.js';
 import { graphViews } from './state.js';
 
 function decimalString(x: bigint) {
@@ -34,6 +35,7 @@ export function skillEffectProvider(s: SkillCharacter, resolve: GraphResolver, r
   const groups = new Map<string, Map<string, { flat: bigint; percent: bigint }>>();
   const viewById = graphViews(s, resolve);
   for (const ref of s.investment?.revisions ?? []) {
+    validateGraphRules(resolve(ref), rules);
     const view = viewById(ref.graphId);
     for (const p of s.investment!.purchases.filter((p) => p.graphId === ref.graphId)) {
       for (const { active, effect } of view.nodeState(p.nodeId).effects) {
@@ -80,18 +82,23 @@ export function skillEffectProvider(s: SkillCharacter, resolve: GraphResolver, r
     }
     return { flat: flat / SCALE, percent };
   }
-  requireRule(rules.attributes.percentRounding === 'half-up-once', 'unsupported attribute rounding');
   const stats = flat(0n);
   for (const k of statKeys) {
-    // The K2 percentage stage uses the underlying attribute. Graph flats
-    // remain independent. Decimal inputs have SCALE as an exact denominator.
+    // D63: percentages act on the underlying attribute; flats are independent.
     const { flat: addition, percent } = amountsFor(k);
-    const effective = roundRatio(s.stats[k] * (SCALE + percent), SCALE);
+    const effective = roundCalculated(
+      s.stats[k] * (SCALE + percent),
+      SCALE,
+      rules.attributes.percentRounding,
+    );
     stats[k] = effective - s.stats[k] + addition;
   }
   const effects: ReturnType<EffectProvider['effects']> = emptyEffects();
-  for (const key of ['hp', 'ap', 'sta'] as const)
-    effects[key] = String(amountsFor('SKL_' + key.toUpperCase()).flat);
+  for (const key of ['hp', 'ap', 'sta'] as const) {
+    const { flat, percent } = amountsFor('SKL_' + key.toUpperCase());
+    effects[key] = String(flat);
+    if (percent !== 0n) (effects.poolPercent ??= {})[key] = [decimalString(percent)];
+  }
   for (const key of ['apRate', 'staRate'] as const) {
     const amounts = [...(groups.get(key)?.values() ?? [])];
     effects[key] = {

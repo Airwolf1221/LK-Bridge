@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { SCALE, div, mul, roundRatio, smooth, rationalPower } from './fixed.js';
+import { SCALE, div, floorRatio, mul, roundRatio, smooth, rationalPower } from './fixed.js';
+import {
+  noVariants,
+  variantBaseline,
+  type RacialVariantRegistry,
+  type VariantRef,
+} from './racial-variants.js';
 import { flat, max, min, nat, requireRule, statKeys, total, type Stats } from './values.js';
 import { type RuleSet, resolveRules } from './skill-rules.js';
 
@@ -29,6 +35,13 @@ export const effectsInput = z.strictObject({
     .transform(BigInt),
   apRate: bonusInput,
   staRate: bonusInput,
+  poolPercent: z
+    .strictObject({
+      hp: z.array(fixedInput).optional(),
+      ap: z.array(fixedInput).optional(),
+      sta: z.array(fixedInput).optional(),
+    })
+    .optional(),
 });
 export interface EffectProvider {
   effects(): z.input<typeof effectsInput>;
@@ -42,13 +55,33 @@ export const emptyEffects = () => ({
 });
 export type Effects = z.output<typeof effectsInput>;
 
-export function baseline(race: string, allocation: Stats | undefined, r: RuleSet) {
-  const known =
-    race === 'human' ? flat(r.character.human) : race === 'elven' ? flat(r.character.elven) : undefined;
+export function baseline(
+  race: string,
+  allocation: Stats | undefined,
+  r: RuleSet,
+  variant?: VariantRef,
+  variants: RacialVariantRegistry = noVariants,
+) {
+  const character = r.character;
+  if (character.variantRaces?.includes(race)) {
+    requireRule(variant && !allocation, 'recorded racial variant required; do not supply an allocation');
+    return variantBaseline(variants, race, variant);
+  }
+  requireRule(!variant, 'race does not use a recorded variant');
+  const known = character.racialArrays
+    ? Object.hasOwn(character.racialArrays, race)
+      ? character.racialArrays[race]!.array
+      : undefined
+    : race === 'human'
+      ? flat(character.human)
+      : race === 'elven'
+        ? flat(character.elven)
+        : undefined;
+  requireRule(!character.racialArrays || known, 'unknown racial baseline');
   const stats = allocation ?? known;
-  requireRule(stats && r.character.budgets.includes(total(stats)), 'invalid racial budget');
+  requireRule(stats && character.budgets.includes(total(stats)), 'invalid racial budget');
   requireRule(!known || statKeys.every((k) => known[k] === stats[k]), 'fixed racial baseline');
-  return stats;
+  return { ...stats };
 }
 
 export interface Anchor {
@@ -80,10 +113,18 @@ export function pools(r: RuleSet, time: bigint) {
 }
 export function maxima(stats: Stats, soul: boolean, fx: Effects, r: RuleSet) {
   const { hp, ap, sta } = r.resources;
+  const maximum = (pool: Pool, base: bigint) => {
+    const percentages = fx.poolPercent?.[pool] ?? [];
+    if (percentages.length)
+      requireRule(r.rounding?.poolMaximum === 'floor-once', 'no approved rounding rule');
+    const multiplier = SCALE + percentages.reduce((sum, n) => sum + n, 0n);
+    return max(0n, floorRatio(base * multiplier, SCALE) + fx[pool]);
+  };
+  const apMax = maximum('ap', stats.INT * ap.INT + stats.MND * ap.MND);
   return {
-    hp: max(0n, stats.STR * hp.STR + stats.END * hp.END + fx.hp),
-    ap: soul ? max(0n, stats.INT * ap.INT + stats.MND * ap.MND + fx.ap) : 0n,
-    sta: max(0n, stats.AGI * sta.AGI + stats.STR * sta.STR + fx.sta),
+    hp: maximum('hp', stats.STR * hp.STR + stats.END * hp.END),
+    ap: soul ? apMax : 0n,
+    sta: maximum('sta', stats.AGI * sta.AGI + stats.STR * sta.STR),
   };
 }
 
@@ -96,6 +137,16 @@ export function curveB(p: bigint, r: RuleSet) {
   if (p <= b) return low + mul(peak - low, rationalPower(blend(div(p - a, b - a)), shape.rising));
   if (p <= c) return peak - mul(peak - tail, blend(div(p - b, c - b)));
   return tail - mul(tail - end, blend(div(min(p, d) - c, d - c)));
+}
+
+/** Instantaneous fixed-point rate for ordinary AP, before integrating the evolving reserve. */
+export function ordinaryApRate(
+  p: bigint,
+  r: RuleSet,
+  factor: bigint,
+  a: Pick<Anchor, 'multiplier' | 'flat'>,
+) {
+  return max(0n, mul(mul(factor, curveB(p, r)), a.multiplier) + a.flat);
 }
 
 // Extend the endpoint derivative across an RK stage, then clamp the accepted step.
@@ -131,7 +182,7 @@ export function project(
     } else {
       const factor = a.environment?.factor ?? (synthetic ? SCALE : undefined);
       requireRule(factor !== undefined, 'UNKNOWN_ENVIRONMENT');
-      const rate = (p: bigint) => max(0n, mul(mul(factor, curveB(p, r)), a.multiplier) + a.flat);
+      const rate = (p: bigint) => ordinaryApRate(p, r, factor, a);
       let t = a.time;
       while (t < time && value < a.max * SCALE) {
         const ms = min(time - t, r.recovery.gridMs - (t % r.recovery.gridMs));
@@ -181,11 +232,23 @@ export function reconcilePool(pool: Pool, a: Anchor, next: Inputs, time: bigint,
     remainder: resized < 0n || resized >= next.max * SCALE ? 0n : remainder,
   });
 }
-export function pay(pool: Pool, a: Anchor, amount: bigint, time: bigint, resolve: Resolver) {
+/** The public/spendable value, still expressed in fixed-point units. */
+export function spendable(value: bigint, r: RuleSet) {
+  return r.rounding?.currentPool === 'floor-once' ? floorRatio(value, SCALE) * SCALE : value;
+}
+
+export function pay(
+  pool: Pool,
+  a: Anchor,
+  amount: bigint,
+  time: bigint,
+  resolve: Resolver,
+  r = resolve(a.ruleVersion),
+) {
   requireRule(amount >= 0n, 'negative cost');
   if (amount === 0n) return true;
   const { value, remainder } = project(pool, a, time, resolve);
-  if (value < amount) return false;
+  if (spendable(value, r) < amount) return false;
   a.value = value - amount;
   a.remainder = remainder;
   a.time = time;

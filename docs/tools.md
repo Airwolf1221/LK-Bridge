@@ -408,6 +408,8 @@ rows can use one whole-group update while keeping the rows' ids and ranks.
 Progress shows the XP into the current interval and its cost in both System Statistics and the Skills infobox, or
 `At cap`. Regime is managed only in the infobox. If a page still shows the previous ratio format, the author read
 reports expected Progress drift. The owner's `restoreProjection` decision updates the display without changing the ledger.
+Unversioned commands on new ledgers use `skills-v2`, which shows whole XP and whole current pool points. Existing
+ledgers inherit their current rule version when a command omits it. [K5 guide](progression/skills-v2.md)
 
 A fixture source has the shape `{"kind":"fixture","scenario":"S1","seq":"1"}`. Scenarios range from S1 to S5 and sequences are positive decimal strings. A private source has the shape `{"kind":"hidden","digest":"<sha256>"}` and names a canonical K3 command in a JSON code block in Hidden. Both write tools require the confirmed Working navigation, BWRK prefix and Working lifecycle on the live page. [Adapter ADR](adr/0088-skills-native-adapter.md) · [Owner probe](progression/k4-live-probe.md)
 
