@@ -49,7 +49,15 @@ import {
   type TableOnlyMark,
   type TargetWrite,
 } from './store.js';
-import { noTableMessage, readAgeTable, sameDate, sameText, type AgeRow, type AgeTable } from './table.js';
+import { sameDate, sameText, type AgeRow, type AgeTable } from './table.js';
+import {
+  partForRow,
+  partView,
+  readAgeParts,
+  rowDocument,
+  tableDocumentIds,
+  type AgeParts,
+} from './parts.js';
 
 type Obj = Record<string, unknown>;
 
@@ -316,41 +324,46 @@ export async function planSync(o: {
     age = a;
   }
 
-  // The table, and the row in it.
-  const reads = new Map<string, unknown>();
-  const readTable = async (a: AgeConfig): Promise<AgeTable | null> => {
-    const b = (await o.read('getDocumentBlocks', {
-      path: { resourceId, documentId: a.tableDocumentId },
-    })) as { blocks?: unknown[] } | undefined;
-    reads.set(a.tableDocumentId, b);
-    return readAgeTable(b?.blocks ?? [], cal.parser, c.style.date, c.columns);
-  };
-  let table: AgeTable | null = null;
+  // The table, and the row in it. v3 F15 (ADR 0090): every part of the age is read; the row's own part is its table.
+  const readParts = (a: AgeConfig): Promise<AgeParts> =>
+    readAgeParts({
+      read: o.read,
+      resourceId,
+      age: a,
+      parser: cal.parser,
+      style: c.style.date,
+      columns: c.columns,
+    });
+  let all: AgeParts | null = null;
   let row: AgeRow | null = null;
   if (age) {
-    table = await readTable(age);
-    if (!table)
-      return refuse(
-        'CHRONOLOGY_CHANGED',
-        noTableMessage(age.name, age.tableDocumentId, reads.get(age.tableDocumentId), c.columns),
-      );
+    all = await readParts(age);
+    const bad = all.parts.find((p) => p.problem);
+    if (bad) return refuse('CHRONOLOGY_CHANGED', bad.problem!);
   } else {
     // A row id alone: the age whose table holds it.
     for (const a of c.ages) {
-      const t = await readTable(a);
-      if (t?.rows.some((r) => r.id === ref.rowId)) {
+      const t = await readParts(a);
+      if (t.rows.some((r) => r.id === ref.rowId)) {
         age = a;
-        table = t;
+        all = t;
         break;
       }
     }
-    if (!age || !table)
+    if (!age || !all)
       return refuse('ROW_NOT_FOUND', `No table of the chronology has a row ${String(ref.rowId)}.`, {
         ages: c.ages.map((a) => a.name),
       });
   }
+  const allRows = all.rows;
+  const table = { rows: allRows };
   if (ref.rowId !== undefined) {
-    row = table.rows.find((r) => r.id === ref.rowId) ?? null;
+    // A row copied into its new part by a split is in both until the split removes it: its own part's copy.
+    const same = allRows.filter((r) => r.id === ref.rowId);
+    row =
+      same.find((r) => r.eventDate && partForRow(age!, r)?.tableDocumentId === rowDocument(age!, r)) ??
+      same[0] ??
+      null;
     if (!row) return refuse('ROW_NOT_FOUND', `The ${age.name} table has no row ${ref.rowId}.`);
     if (date && (!row.eventDate || !sameDate(row.eventDate, date)))
       return refuse(
@@ -395,9 +408,14 @@ export async function planSync(o: {
       `The row’s date “${row.dateText}” cannot be read (${row.dateError?.message ?? 'unknown'}); fix the table first, or mark the row table-only on the Chronology page. Nothing was done.`,
       { row: rowView(row), code: row.dateError?.code },
     );
+  // The row's own part: the table its writes go to (a view of the age as that part; every part still listed).
+  const docs = new Set(tableDocumentIds(age));
+  const home = all.parts.find((p) => p.part.tableDocumentId === rowDocument(age!, row!)) ?? all.parts[0]!;
+  const homeTable = home.table!;
+  age = partView(age, home.part);
   const marks = currentTableOnly(
-    table.rows,
-    (o.tableOnly ?? []).filter((m) => m.tableDocumentId === age.tableDocumentId),
+    allRows,
+    (o.tableOnly ?? []).filter((m) => docs.has(m.tableDocumentId)),
   );
   if (marks.current.has(row.id))
     return refuse(
@@ -415,7 +433,7 @@ export async function planSync(o: {
   const pairing: Pairing = matchRowsAndEvents(
     table.rows,
     events,
-    o.links.filter((l) => l.tableDocumentId === age.tableDocumentId),
+    o.links.filter((l) => docs.has(l.tableDocumentId)),
     age,
     { tableOnly: marks.current, kcyOf: (m) => cal.engine.kcyOf(m) },
   );
@@ -533,7 +551,7 @@ export async function planSync(o: {
     ok: true as const,
     age,
     row,
-    table,
+    table: homeTable,
     event,
     pairedBy,
     changes,
@@ -562,7 +580,7 @@ export async function planSync(o: {
     eventId: '',
   };
   const baseCtx = (extraEvents: Record<string, Obj>): WriteContext => ({
-    tableIds: { [age.tableDocumentId]: table.table.id ?? '' },
+    tableIds: { [age.tableDocumentId]: homeTable.table.id ?? '' },
     mainTableId: '',
     rows: {},
     counts: {},

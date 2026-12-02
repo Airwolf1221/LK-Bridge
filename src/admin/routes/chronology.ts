@@ -13,7 +13,8 @@
  *   `sync_timeline_event` proposal for the owner to approve as normal on the Proposals page (v2 D1.1, ADR 0039).
  */
 import * as z from 'zod';
-import { ChronologyError, chronologySchema } from '../../chronology/index.js';
+import { ChronologyError, chronologySchema, normaliseAge } from '../../chronology/index.js';
+import { tableDocumentIds } from '../../chronology/parts.js';
 import { AdminHttpError } from '../http.js';
 import { limitSchema, parseInput, projectParam, type Register, projectFor } from './util.js';
 import { buildMigrationMap, mapCandidates, MapBuildError } from '../../chronology/map-build.js';
@@ -91,13 +92,16 @@ export const registerChronology: Register = (api, ctx) => {
       // v3 F14 (ADR 0084, E1): an age whose table document changed: the new document's row ids (one read each), so its
       // links and table-only marks follow it in the confirmation's transaction; the screen says how many moved.
       const was = chronology().config(p.id);
-      const changed = (body.settings.ages ?? [])
-        .filter((a) =>
-          was.ages.some(
-            (x) => x.name.toLowerCase() === a.name.toLowerCase() && x.tableDocumentId !== a.tableDocumentId,
-          ),
-        )
-        .map((a) => a.tableDocumentId);
+      // v3 F15 (ADR 0090): per part: every table document of an age that was not one of its parts before.
+      const changed = (body.settings.ages ?? []).flatMap((a) => {
+        const old = was.ages.find((x) => x.name.toLowerCase() === a.name.toLowerCase());
+        if (!old) return [];
+        const then = new Set(tableDocumentIds(old));
+        const now = tableDocumentIds(normaliseAge(a));
+        return now.some((x) => !then.has(x)) && [...then].some((x) => !now.includes(x))
+          ? now.filter((x) => !then.has(x))
+          : [];
+      });
       const read = changed.length > 0 ? await chronology().tableRowIds(p.id, changed) : new Map();
       const rowIds = new Map([...read].filter(([, v]) => v !== null) as [string, ReadonlySet<string>][]);
       let moved: unknown[] = [];
@@ -355,12 +359,18 @@ export const registerChronology: Register = (api, ctx) => {
         age: z.string().min(1).max(200),
         eventId: z.string().min(1).max(64),
         rowId: z.string().min(1).max(64),
+        tableDocumentId: z.string().min(1).max(64).optional(),
       }),
       req.body,
     );
     const p = projectFor(ctx, req, b.project);
     try {
-      await chronology().linkEventToRow('owner', p.id, { age: b.age, eventId: b.eventId, rowId: b.rowId });
+      await chronology().linkEventToRow('owner', p.id, {
+        age: b.age,
+        eventId: b.eventId,
+        rowId: b.rowId,
+        ...(b.tableDocumentId ? { tableDocumentId: b.tableDocumentId } : {}),
+      });
     } catch (e) {
       if (e instanceof ChronologyError) throw chronologyHttpError(e);
       throw e;

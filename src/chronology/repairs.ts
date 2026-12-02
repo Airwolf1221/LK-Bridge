@@ -29,7 +29,8 @@ import { textChange, type TextChange } from '../jobs/text-change.js';
 import { readEvents, tableUri, uriPointsAt, type CheckReader } from './check.js';
 import { replaceCells, rowKey, type WriteContext } from './plan.js';
 import type { AgeConfig, ChronologyConfig } from './settings.js';
-import type { ChronologyTarget, TargetWrite } from './store.js';
+import type { ChronologyLink, ChronologyTarget, TargetWrite } from './store.js';
+import { isSplit, partMainLabel, partOfDocument, partView, tableDocumentIds, viewForKcy, viewPart } from './parts.js';
 import {
   compareKeys,
   kcyTargetOf,
@@ -109,7 +110,7 @@ async function readTable(o: {
   if (!t || t.table.id === null)
     return refuse(
       'CHRONOLOGY_CHANGED',
-      `${noTableMessage(o.age.name, o.age.tableDocumentId, b, c.columns)} Nothing was proposed.`,
+      `${noTableMessage(partMainLabel(o.age.name, viewPart(o.age)), o.age.tableDocumentId, b, c.columns)} Nothing was proposed.`,
     );
   return t;
 }
@@ -214,7 +215,7 @@ function cellRepair(o: {
     target: { writes: nothing ? [] : writes },
     ctx,
     requestKey: sha({ tool: o.tool, age: age.name, row: row.id, before, texts }),
-    summary: `${age.name} row ${row.index + 1} (${row.description.slice(0, 60)}): ${what}: ${parts.join('; ') || 'already right'}`,
+    summary: `${partMainLabel(age.name, viewPart(age))} row ${row.index + 1} (${row.description.slice(0, 60)}): ${what}: ${parts.join('; ') || 'already right'}`,
     head: {
       action: nothing ? 'nothing' : 'set',
       age: age.name,
@@ -320,13 +321,18 @@ export async function planStyleFix(o: {
   });
 }
 
-/** `wrong_uri`: the event's link set to its age's table. */
+/**
+ * `wrong_uri`: the event's link set to its age's table. v3 F15 (ADR 0090): of a split age, to the part holding its row
+ * (its link's, else the part its start year belongs to); an event already linking to that part is left alone.
+ */
 export async function planUriFix(o: {
   readonly config: ChronologyConfig;
   readonly read: CheckReader;
   readonly age: AgeConfig;
   readonly eventId: string;
   readonly pageName: string;
+  readonly calendar?: Calendar;
+  readonly links?: readonly ChronologyLink[];
 }): Promise<RepairResult> {
   const c = o.config;
   const rid = c.resourceId!;
@@ -338,8 +344,15 @@ export async function planUriFix(o: {
     return refuse('EVENT_NOT_FOUND', `The ${o.age.name} timeline has no event ${o.eventId} (in its lane).`, {
       eventId: o.eventId,
     });
-  const uri = tableUri(rid, o.age.tableDocumentId);
-  const nothing = uriPointsAt(event.uri, rid, o.age.tableDocumentId);
+  const docs = tableDocumentIds(o.age);
+  const linked = (o.links ?? []).find((l) => l.eventId === event.id && docs.includes(l.tableDocumentId));
+  const home = !isSplit(o.age)
+    ? o.age
+    : linked
+      ? partView(o.age, partOfDocument(o.age, linked.tableDocumentId)!.part)
+      : viewForKcy(o.age, o.calendar ? o.calendar.engine.kcyOf(event.start) : null);
+  const uri = tableUri(rid, home.tableDocumentId);
+  const nothing = uriPointsAt(event.uri, rid, home.tableDocumentId);
   const writes: TargetWrite[] = nothing
     ? []
     : [
@@ -363,7 +376,7 @@ export async function planUriFix(o: {
     ok: true,
     tool: URI_FIX_TOOL,
     action: nothing ? 'nothing' : 'set',
-    age: o.age,
+    age: home,
     writes,
     target: { writes },
     ctx: {
@@ -380,6 +393,7 @@ export async function planUriFix(o: {
       action: nothing ? 'nothing' : 'set',
       age: o.age.name,
       eventId: event.id,
+      ...(isSplit(o.age) ? { part: viewPart(home).range } : {}),
       uri: { before: event.uri, after: uri },
       note: 'Only the event’s link is set, to its age’s table. Its name, date and lane are not touched.',
     },
@@ -477,7 +491,7 @@ export async function planOrderFix(o: {
       action: 'nothing',
       writes: [],
       target: { writes: [] },
-      summary: `${o.age.name}: the rows are already in calendar order`,
+      summary: `${partMainLabel(o.age.name, viewPart(o.age))}: the rows are already in calendar order`,
       head: { action: 'nothing', age: o.age.name },
       markdown: { before: '', after: '' },
       textChanges: [],
@@ -549,7 +563,7 @@ export async function planOrderFix(o: {
     action: 'set',
     writes,
     target: { writes },
-    summary: `${o.age.name}: ${moved.length} row${moved.length === 1 ? '' : 's'} moved into calendar order (${moved.map((r) => `“${r.dateText}”`).join(', ')})`,
+    summary: `${partMainLabel(o.age.name, viewPart(o.age))}: ${moved.length} row${moved.length === 1 ? '' : 's'} moved into calendar order (${moved.map((r) => `“${r.dateText}”`).join(', ')})`,
     head: {
       action: 'set',
       age: o.age.name,

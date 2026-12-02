@@ -16,6 +16,7 @@
  * run after a stopped check), and a check still owed at a stop (its debounce dropped, or the check cut short) is kept
  * (`runtime_settings`, `pendingChecksIn`) and scheduled again at the next start (`resume`), at its due time.
  */
+import { partsOf, partTableName, tableDocumentIds } from './parts.js';
 import type { BackgroundRunner } from '../background.js';
 import type { Db } from '../db/open.js';
 import type { ChangeTaken } from '../snapshots/service.js';
@@ -33,6 +34,8 @@ export const CHRONOLOGY_JOB_TOOLS: ReadonlySet<string> = new Set([
   'chronology_uri_fix',
   'chronology_order_fix',
   'chronology_style_fix',
+  'chronology_part_fix',
+  'chronology_split',
   'job_revert',
 ]);
 
@@ -50,7 +53,8 @@ export function chronologyDocumentsTouched(config: ChronologyConfig, change: Cha
   const docs = new Map<string, string>();
   if (config.mainDocumentId) docs.set(config.mainDocumentId, config.names.mainDocument);
   for (const a of config.ages) {
-    docs.set(a.tableDocumentId, `${a.name}${config.names.tableSuffix}`);
+    // v3 F15 (ADR 0090): every part's table document.
+    for (const p of partsOf(a)) docs.set(p.tableDocumentId, partTableName(config, a.name, p));
     docs.set(a.timelineDocumentId, `${a.name}${config.names.timelineSuffix}`);
   }
   if (page.documents === 'all') return [...docs.values()];
@@ -137,7 +141,11 @@ export function createAfterEdit(d: AfterEditDeps): AfterEditHook {
             if (!ready.ok) return null;
             const a = ready.config.ages.find((x) => x.name === ageName);
             return (
-              (a ? (mine.get(a.tableDocumentId) ?? mine.get(a.timelineDocumentId)) : undefined) ??
+              (a
+                ? (tableDocumentIds(a)
+                    .map((x) => mine.get(x))
+                    .find((x) => x !== undefined) ?? mine.get(a.timelineDocumentId))
+                : undefined) ??
               (ready.config.mainDocumentId ? mine.get(ready.config.mainDocumentId) : undefined) ??
               null
             );
@@ -162,7 +170,7 @@ export function createAfterEdit(d: AfterEditDeps): AfterEditHook {
       const c = ready.config;
       const docs =
         page?.documents === 'all'
-          ? [c.mainDocumentId, ...c.ages.flatMap((a) => [a.tableDocumentId, a.timelineDocumentId])]
+          ? [c.mainDocumentId, ...c.ages.flatMap((a) => [...tableDocumentIds(a), a.timelineDocumentId])]
           : (page?.documents ?? []);
       const m = causes.get(projectId) ?? new Map<string, string>();
       for (const doc of docs) if (doc) m.set(doc, ws);

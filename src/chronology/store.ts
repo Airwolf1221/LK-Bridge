@@ -89,7 +89,9 @@ export type ChronologyTool =
   | 'chronology_kcy_fix'
   | 'chronology_uri_fix'
   | 'chronology_order_fix'
-  | 'chronology_style_fix';
+  | 'chronology_style_fix'
+  /** v3 F15 (ADR 0090): a row moved to the part its start year belongs to (src/chronology/part-move.ts); no MCP tool. */
+  | 'chronology_part_fix';
 
 /** One write a change makes, as the record keeps it (what resuming checks against the documents as they are). */
 export type TargetWrite =
@@ -337,7 +339,13 @@ export interface CheckFinding {
     | 'wrong_uri'
     | 'unreadable_date'
     | 'date_text_differs'
-    | 'not_found';
+    | 'not_found'
+    /** v3 F15 (ADR 0090): a row in a part of a split age that is not the part its start year belongs to. */
+    | 'row_in_wrong_part'
+    /** v3 F15: a table document past the warning size (CHRONOLOGY_TABLE_WARN_BYTES). */
+    | 'table_size_warning'
+    /** v3 F15: a table document past the split size (CHRONOLOGY_TABLE_SPLIT_BYTES). */
+    | 'table_split_due';
   readonly age: string;
   readonly message: string;
   readonly detail?: Obj;

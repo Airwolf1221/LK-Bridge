@@ -22,8 +22,25 @@ import { createCalendar, CalendarError, type Calendar, type Era } from '../calen
 import type { TreeNode, TreeService } from '../tree/index.js';
 import { nameKey } from '../tree/index.js';
 import { chronologyCheckers } from './checkers.js';
+import { PART_FIX_TOOL, planPartMove } from './part-move.js';
+import {
+  ageOfTableDocument,
+  documentBytes,
+  isSplit,
+  partView,
+  viewPart,
+  partOfDocument,
+  readAgeParts,
+  rowDocument,
+  partMainLabel,
+  partsFromNames,
+  partsOf,
+  partTableName,
+  readTableName,
+  tableDocumentIds,
+} from './parts.js';
 import { runCheck, type CheckReader } from './check.js';
-import { buildJob, type WriteContext } from './plan.js';
+import { buildJob, rowKey, type WriteContext } from './plan.js';
 import { planSync, SYNC_TOOL } from './sync.js';
 import { COUNT_FIX_TOOL, planCountFix } from './count.js';
 import { ORPHAN_TOOL, planOrphanDelete } from './orphan.js';
@@ -31,6 +48,7 @@ import { planKcyFix, planOrderFix, planStyleFix, planUriFix } from './repairs.js
 import type { TextChange } from '../jobs/text-change.js';
 import {
   chronologyConfigFrom,
+  normaliseAge,
   chronologySchema,
   DEFAULT_CHRONOLOGY,
   storedFrom,
@@ -127,8 +145,14 @@ export interface FindView {
   readonly main: DocRef | null;
   readonly ages: readonly {
     readonly name: string;
+    /** The age's first table document (its only one when never split). */
     readonly table: DocRef | null;
     readonly timeline: DocRef | null;
+    /**
+     * v3 F15 (ADR 0090): every table document of the age as named: `<Age> - Table` (range null) and
+     * `<Age> - Table (<range>)` (a part of a split age), in the order found.
+     */
+    readonly tables: readonly { readonly doc: DocRef; readonly range: string | null }[];
   }[];
   readonly problems: readonly string[];
 }
@@ -156,6 +180,15 @@ export interface LookupView extends FindView {
     readonly rows: number;
     readonly count: string;
     readonly problems: readonly string[];
+    /** v3 F15 (ADR 0090): each part as found (one for an age never split): its range, rows and Main count. */
+    readonly partsFound: readonly {
+      readonly tableDocumentId: string;
+      readonly name: string;
+      readonly range: string | null;
+      readonly rows: number;
+      readonly count: string;
+      readonly bytes: number | null;
+    }[];
   })[];
   readonly style: DetectedStyle | null;
   /** The settings to confirm, or null when something is missing (see `problems`). */
@@ -226,7 +259,13 @@ export interface Chronology {
   linkEventToRow(
     actor: string,
     projectId: string,
-    o: { readonly age: string; readonly eventId: string; readonly rowId: string },
+    o: {
+      readonly age: string;
+      readonly eventId: string;
+      readonly rowId: string;
+      /** v3 F15 (ADR 0090): the part holding the row (default: whichever of the age's parts holds it). */
+      readonly tableDocumentId?: string;
+    },
   ): Promise<void>;
   readiness(projectId: string): Readiness;
   /** The calendar the bridge last read for a project (no request), or null. */
@@ -354,6 +393,9 @@ export interface EventRowCandidate {
   readonly sharedWords: readonly string[];
   readonly namePrefix: boolean;
   readonly linked: boolean;
+  /** v3 F15 (ADR 0090): the part holding the row, for a split age. */
+  readonly tableDocumentId?: string;
+  readonly part?: string;
 }
 
 /**
@@ -375,7 +417,8 @@ export type ChronologyFix =
       /** v3 F2.1: "Make a new event": the row's event is created although candidates exist. Never with `eventId`. */
       readonly createNew?: boolean;
     }
-  | { readonly kind: 'count'; readonly age: string }
+  /** v3 F15 (ADR 0090): of a split age, the part's Main count (`tableDocumentId`; default its first part). */
+  | { readonly kind: 'count'; readonly age: string; readonly tableDocumentId?: string }
   | { readonly kind: 'orphan'; readonly age: string; readonly eventId: string }
   /** v3 F10 (ADR 0078, C2): a row's KCY cell from the calendar engine (`wrong_kcy`). */
   | { readonly kind: 'kcy'; readonly age: string; readonly rowId: string }
@@ -384,7 +427,10 @@ export type ChronologyFix =
   /** v3 F10: an event's link set to its age's table (`wrong_uri`). */
   | { readonly kind: 'uri'; readonly age: string; readonly eventId: string }
   /** v3 F10: the age's rows moved into calendar order, when the order is strict (`row_out_of_order`). */
-  | { readonly kind: 'order'; readonly age: string };
+  /** v3 F15 (ADR 0090): of a split age, the part's rows (`tableDocumentId`; default the first part out of order). */
+  | { readonly kind: 'order'; readonly age: string; readonly tableDocumentId?: string }
+  /** v3 F15 (ADR 0090): a row moved to the part its start year belongs to (`row_in_wrong_part`). */
+  | { readonly kind: 'part'; readonly age: string; readonly rowId: string };
 
 /** What `capture` submits: a plan of any of the chronology's fixes. */
 interface CapturePlan {
@@ -498,20 +544,30 @@ export function createChronology(d: ChronologyDeps): Chronology {
     const mains = docs.filter((x) => nameKey(x.name) === nameKey(c.names.mainDocument) && x.type === 'page');
     if (mains.length !== 1)
       problems.push(`The chronology has ${mains.length} page documents named “${c.names.mainDocument}”.`);
-    const ages = new Map<string, { name: string; table: DocRef | null; timeline: DocRef | null }>();
+    const ages = new Map<
+      string,
+      {
+        name: string;
+        table: DocRef | null;
+        timeline: DocRef | null;
+        tables: { doc: DocRef; range: string | null }[];
+      }
+    >();
     const suffix = (name: string, s: string) =>
       name.toLowerCase().endsWith(s.toLowerCase()) ? name.slice(0, name.length - s.length).trim() : null;
     for (const x of docs) {
-      const t = suffix(x.name, c.names.tableSuffix);
-      const l = suffix(x.name, c.names.timelineSuffix);
-      const age = t ?? l;
+      // v3 F15 (ADR 0090): `<Age> - Table (<range>)` is a part of a split age.
+      const t = readTableName(x.name, c.names.tableSuffix);
+      const l = t ? null : suffix(x.name, c.names.timelineSuffix);
+      const age = t?.age ?? l;
       if (!age) continue;
       const k = nameKey(age);
-      const e = ages.get(k) ?? { name: age, table: null, timeline: null };
-      if (t !== null) {
+      const e = ages.get(k) ?? { name: age, table: null, timeline: null, tables: [] };
+      if (t) {
         if (x.type !== 'page') problems.push(`“${x.name}” is a ${x.type ?? 'blank'} document, not a page.`);
-        else if (e.table) problems.push(`Two documents are named “${x.name}”.`);
-        else e.table = x;
+        else if (e.tables.some((y) => nameKey(y.doc.name) === nameKey(x.name)))
+          problems.push(`Two documents are named “${x.name}”.`);
+        else e.tables.push({ doc: x, range: t.range });
       } else {
         if (x.type !== 'time')
           problems.push(`“${x.name}” is a ${x.type ?? 'blank'} document, not a timeline.`);
@@ -521,7 +577,9 @@ export function createChronology(d: ChronologyDeps): Chronology {
       ages.set(k, e);
     }
     for (const a of ages.values()) {
-      if (!a.table)
+      // The age's own table (`<Age> - Table`) is its first; a split age whose first part was renamed has none.
+      a.table = a.tables.find((y) => y.range === null)?.doc ?? a.tables[0]?.doc ?? null;
+      if (a.tables.length === 0)
         problems.push(`The age “${a.name}” has no “${a.name}${c.names.tableSuffix}” page document.`);
       if (!a.timeline)
         problems.push(`The age “${a.name}” has no “${a.name}${c.names.timelineSuffix}” timeline.`);
@@ -695,53 +753,100 @@ export function createChronology(d: ChronologyDeps): Chronology {
       if (!a.table || !a.timeline) continue;
       const era = cal ? cal.engine.eras.find((e) => nameKey(e.name) === nameKey(a.name)) : null;
       if (cal && !era) ap.push(`No era of the calendar “${cal.engine.name}” is named “${a.name}”.`);
-      const row = main?.rows.find((r) => nameKey(r.age) === nameKey(a.name));
-      if (main && !row) ap.push(`The Main table has no row for “${a.name}”.`);
-      if (row && row.table && (row.table.documentId !== a.table.id || row.table.resourceId !== resourceId))
-        ap.push(
-          `The Main row's table link points to ${row.table.documentId ?? row.table.resourceId}, not “${a.table.name}”.`,
-        );
-      if (
-        row &&
-        row.timeline &&
-        (row.timeline.documentId !== a.timeline.id || row.timeline.resourceId !== resourceId)
-      )
-        ap.push(
-          `The Main row's timeline link points to ${row.timeline.documentId ?? row.timeline.resourceId}, not “${a.timeline.name}”.`,
-        );
-      if (row && row.count === null) ap.push(`The Main row's count “${row.countText}” is not a number.`);
-      if (row && !row.id) ap.push('The Main row has no block id.');
+      // v3 F15 (ADR 0090): the age's parts from its table documents' names, in calendar order.
+      const parts = cal ? partsFromNames(cal, era ?? null, a.tables, c, ap) : null;
+      const ps = parts ?? [
+        { doc: a.table, range: null, fromKcy: null, toKcy: null, plain: true },
+      ];
       const ls = lanes.get(a.timeline.id) ?? [];
       const lane = ls.length === 1 ? ls[0]! : null;
       if (ls.length !== 1)
         ap.push(`“${a.timeline.name}” has ${ls.length} lanes; an age timeline has exactly one.`);
-      let rows = 0;
-      if (cal) {
-        const blocks = (await read('getDocumentBlocks', { path: { resourceId, documentId: a.table.id } })) as
-          { blocks?: unknown[] } | undefined;
-        const t = readAgeTable(blocks?.blocks ?? [], cal.parser, c.style.date, c.columns);
-        if (!t)
+      const found1: { tableDocumentId: string; name: string; range: string | null; rows: number; count: string; bytes: number | null; mainRowId: string; fromKcy: number | null; toKcy: number | null }[] = [];
+      for (const p of ps) {
+        const label = partMainLabel(a.name, p);
+        const row =
+          main?.rows.find((r) => nameKey(r.age) === nameKey(label)) ??
+          (p.plain ? main?.rows.find((r) => nameKey(r.age) === nameKey(a.name)) : undefined);
+        if (main && !row) ap.push(`The Main table has no row for “${label}”.`);
+        if (row && row.table && (row.table.documentId !== p.doc.id || row.table.resourceId !== resourceId))
           ap.push(
-            blocks && Array.isArray(blocks.blocks)
-              ? `“${a.table.name}” has no table with the columns ${c.columns.event} | ${c.columns.date} | ${c.columns.kcy}.`
-              : noTableMessage(a.name, a.table.id, blocks, c.columns),
+            `The Main row's table link points to ${row.table.documentId ?? row.table.resourceId}, not “${p.doc.name}”.`,
           );
-        else {
-          tables.push(t);
-          rows = t.rows.length;
+        if (
+          row &&
+          row.timeline &&
+          (row.timeline.documentId !== a.timeline.id || row.timeline.resourceId !== resourceId)
+        )
+          ap.push(
+            `The Main row's timeline link points to ${row.timeline.documentId ?? row.timeline.resourceId}, not “${a.timeline.name}”.`,
+          );
+        if (row && row.count === null) ap.push(`The Main row's count “${row.countText}” is not a number.`);
+        if (row && !row.id) ap.push(`The Main row of “${label}” has no block id.`);
+        let rows = 0;
+        let bytes: number | null = null;
+        if (cal) {
+          const blocks = (await read('getDocumentBlocks', { path: { resourceId, documentId: p.doc.id } })) as
+            { blocks?: unknown[] } | undefined;
+          if (blocks && Array.isArray(blocks.blocks)) bytes = documentBytes(blocks.blocks);
+          const t = readAgeTable(blocks?.blocks ?? [], cal.parser, c.style.date, c.columns);
+          if (!t)
+            ap.push(
+              blocks && Array.isArray(blocks.blocks)
+                ? `“${p.doc.name}” has no table with the columns ${c.columns.event} | ${c.columns.date} | ${c.columns.kcy}.`
+                : noTableMessage(label, p.doc.id, blocks, c.columns),
+            );
+          else {
+            tables.push(t);
+            rows = t.rows.length;
+          }
         }
+        found1.push({
+          tableDocumentId: p.doc.id,
+          name: p.doc.name,
+          range: p.range,
+          rows,
+          count: row?.countText ?? '',
+          bytes,
+          mainRowId: row?.id ?? '',
+          fromKcy: p.fromKcy,
+          toKcy: p.toKcy,
+        });
       }
+      const first = found1[0]!;
       found.push({
         name: a.name,
         eraId: era?.id ?? '',
         era: era ? `${era.name} (${era.abbr})` : '(none)',
-        tableDocumentId: a.table.id,
+        tableDocumentId: first.tableDocumentId,
         timelineDocumentId: a.timeline.id,
         laneId: typeof lane?.id === 'string' ? lane.id : '',
         laneName: typeof lane?.name === 'string' ? lane.name : '',
-        mainRowId: row?.id ?? '',
-        rows,
-        count: row?.countText ?? '',
+        mainRowId: first.mainRowId,
+        ...(found1.length > 1
+          ? {
+              parts: found1.map((p) => ({
+                tableDocumentId: p.tableDocumentId,
+                mainRowId: p.mainRowId,
+                fromKcy: p.fromKcy,
+                toKcy: p.toKcy,
+                range: p.range,
+              })),
+            }
+          : {}),
+        rows: found1.reduce((n, p) => n + p.rows, 0),
+        count:
+          found1.length > 1
+            ? String(found1.reduce((n, p) => n + (parseInt(p.count.replace(/,/g, ''), 10) || 0), 0))
+            : first.count,
+        partsFound: found1.map(({ tableDocumentId, name, range, rows, count, bytes }) => ({
+          tableDocumentId,
+          name,
+          range,
+          rows,
+          count,
+          bytes,
+        })),
         problems: ap,
       });
       problems.push(...ap.map((p) => `${a.name}: ${p}`));
@@ -781,7 +886,7 @@ export function createChronology(d: ChronologyDeps): Chronology {
               resourceId,
               calendarId: cal.engine.id,
               mainDocumentId: f.main.id,
-              ages: found.map(({ era: _e, rows: _r, count: _c, problems: _p, ...a }) => a),
+              ages: found.map(({ era: _e, rows: _r, count: _c, problems: _p, partsFound: _f, ...a }) => a),
               style: style ? style.proposed : c.style,
               confirmed: false,
               confirmedAt: null,
@@ -810,12 +915,19 @@ export function createChronology(d: ChronologyDeps): Chronology {
         message: `The confirmed chronology resource (${c.resourceId}) is no longer in the repository tree. ${how}`,
       };
     const docs = new Map(docsOf(res).map((x) => [x.id, x]));
-    const want: [string, string, string][] = [[c.mainDocumentId, c.names.mainDocument, 'page']];
+    // v3 F15 (ADR 0090): every part's table document by its name (`<Age> - Table (<range>)`). The first part may still
+    // carry the age's plain name (a split renames it last).
+    const want: [string, string[], string][] = [[c.mainDocumentId, [c.names.mainDocument], 'page']];
     for (const a of c.ages) {
-      want.push([a.tableDocumentId, `${a.name}${c.names.tableSuffix}`, 'page']);
-      want.push([a.timelineDocumentId, `${a.name}${c.names.timelineSuffix}`, 'time']);
+      partsOf(a).forEach((p, i) => {
+        const name = partTableName(c, a.name, p);
+        const plain = `${a.name}${c.names.tableSuffix}`;
+        want.push([p.tableDocumentId, i === 0 && name !== plain ? [name, plain] : [name], 'page']);
+      });
+      want.push([a.timelineDocumentId, [`${a.name}${c.names.timelineSuffix}`], 'time']);
     }
-    for (const [id, name, type] of want) {
+    for (const [id, names, type] of want) {
+      const name = names[0]!;
       const x = docs.get(id);
       if (!x)
         return {
@@ -823,7 +935,7 @@ export function createChronology(d: ChronologyDeps): Chronology {
           code: 'CHRONOLOGY_CHANGED',
           message: `The confirmed document “${name}” (${id}) is no longer on the chronology. ${how}`,
         };
-      if (nameKey(x.name) !== nameKey(name) || x.type !== type)
+      if (!names.some((n) => nameKey(x.name) === nameKey(n)) || x.type !== type)
         return {
           ok: false,
           code: 'CHRONOLOGY_CHANGED',
@@ -871,29 +983,37 @@ export function createChronology(d: ChronologyDeps): Chronology {
       }
       // v3 F14 (ADR 0084, E1): an age whose table document changed (a copied or replaced table): its links and
       // table-only marks follow it, for every row id the new document holds, in this same transaction.
-      for (const a of s.ages ?? []) {
+      // v3 F15 (ADR 0090): per part. A table document no longer among the age's parts hands its records to the new
+      // documents that hold their rows (a part replaced, or the owner confirming a split made by hand).
+      for (const a of (s.ages ?? []).map((x) => normaliseAge(x))) {
         const old = was.ages.find((x) => nameKey(x.name) === nameKey(a.name));
-        if (!old || old.tableDocumentId === a.tableDocumentId) continue;
-        const ids = o.rowIds?.get(a.tableDocumentId);
-        if (!ids) {
-          moves.push({
-            age: a.name,
-            from: old.tableDocumentId,
-            to: a.tableDocumentId,
-            links: 0,
-            tableOnly: 0,
-            noRow: 0,
-            kept: 0,
-            unread: true,
-          });
-          continue;
+        if (!old) continue;
+        const now = new Set(tableDocumentIds(a));
+        const then = new Set(tableDocumentIds(old));
+        const gone = [...then].filter((x) => !now.has(x));
+        const added = [...now].filter((x) => !then.has(x));
+        if (gone.length === 0 || added.length === 0) continue;
+        for (const from of gone) {
+          const read = added.filter((x) => o.rowIds?.has(x));
+          if (read.length === 0) {
+            moves.push({
+              age: a.name,
+              from,
+              to: added[0]!,
+              links: 0,
+              tableOnly: 0,
+              noRow: 0,
+              kept: 0,
+              unread: true,
+            });
+            continue;
+          }
+          for (const [i, to] of read.entries()) {
+            const m = store.moveToDocument(projectId, from, to, o.rowIds!.get(to)!);
+            // Only the last pass's rows held by no new document are left behind.
+            moves.push({ age: a.name, from, to, ...m, noRow: i === read.length - 1 ? m.noRow : 0 });
+          }
         }
-        moves.push({
-          age: a.name,
-          from: old.tableDocumentId,
-          to: a.tableDocumentId,
-          ...store.moveToDocument(projectId, old.tableDocumentId, a.tableDocumentId, ids),
-        });
       }
     })();
     d.audit(actor, 'project.set_chronology', projectId, before, next);
@@ -978,15 +1098,18 @@ export function createChronology(d: ChronologyDeps): Chronology {
     })) as Obj | undefined;
     if (!ev)
       throw new ChronologyError('EVENT_NOT_FOUND', `The ${age.name} timeline has no event ${o.eventId}.`);
-    const b = (await read('getDocumentBlocks', {
-      path: { resourceId: c.resourceId!, documentId: age.tableDocumentId },
-    })) as { blocks?: unknown[] } | undefined;
-    const t = readAgeTable(b?.blocks ?? [], cal.parser, c.style.date, c.columns);
-    if (!t)
-      throw new ChronologyError(
-        'CHRONOLOGY_CHANGED',
-        noTableMessage(age.name, age.tableDocumentId, b, c.columns),
-      );
+    // v3 F15 (ADR 0090): every part's rows.
+    const all = await readAgeParts({
+      read,
+      resourceId: c.resourceId!,
+      age,
+      parser: cal.parser,
+      style: c.style.date,
+      columns: c.columns,
+    });
+    const bad = all.parts.find((p) => p.problem);
+    if (bad) throw new ChronologyError('CHRONOLOGY_CHANGED', bad.problem!);
+    const t = { rows: all.rows };
     const name = typeof ev.name === 'string' ? ev.name : '';
     const start = typeof ev.start === 'number' ? ev.start : NaN;
     const evWords = wordsOfText(name);
@@ -994,7 +1117,9 @@ export function createChronology(d: ChronologyDeps): Chronology {
       .replace(/(\.\.\.|…)\s*$/u, '')
       .trim()
       .toLowerCase();
-    const linked = new Set(store.links(projectId, age.tableDocumentId).map((l) => l.rowId));
+    const linked = new Set(
+      tableDocumentIds(age).flatMap((doc) => store.links(projectId, doc).map((l) => rowKey(doc, l.rowId))),
+    );
     const day = cal.engine.minutesPerDay;
     const candidates: EventRowCandidate[] = t.rows
       .filter((r) => r.id !== null)
@@ -1005,6 +1130,7 @@ export function createChronology(d: ChronologyDeps): Chronology {
           r.eventDate && Number.isFinite(start)
             ? Math.round(Math.abs(r.eventDate.start - start) / day)
             : null;
+        const part = partOfDocument(age, rowDocument(age, r))?.part ?? null;
         return {
           rowId: r.id!,
           index: r.index,
@@ -1013,7 +1139,8 @@ export function createChronology(d: ChronologyDeps): Chronology {
           days,
           sharedWords: shared,
           namePrefix: prefix,
-          linked: linked.has(r.id!),
+          linked: linked.has(rowKey(rowDocument(age, r), r.id!)),
+          ...(part?.range ? { tableDocumentId: part.tableDocumentId, part: part.range } : {}),
         };
       })
       .filter((x) => x.namePrefix || x.sharedWords.length > 0 || (x.days !== null && x.days <= 366))
@@ -1022,6 +1149,7 @@ export function createChronology(d: ChronologyDeps): Chronology {
           Number(b.namePrefix) - Number(a.namePrefix) ||
           b.sharedWords.length - a.sharedWords.length ||
           (a.days ?? Infinity) - (b.days ?? Infinity) ||
+          (a.part ?? '').localeCompare(b.part ?? '') ||
           a.index - b.index,
       )
       .slice(0, 10);
@@ -1033,13 +1161,17 @@ export function createChronology(d: ChronologyDeps): Chronology {
       throw new ChronologyError('NOT_OWNER', 'Only the owner pairs an event with a row.');
     const age = ageNamed(projectId, o.age);
     const { event, candidates } = await eventRowCandidates(projectId, { age: o.age, eventId: o.eventId });
-    const all = await tableRowIds(projectId, [age.tableDocumentId]);
-    if (!all.get(age.tableDocumentId)?.has(o.rowId))
-      throw new ChronologyError('ROW_NOT_FOUND', `The ${age.name} table has no row ${o.rowId}.`);
-    const before = store.links(projectId, age.tableDocumentId).find((l) => l.rowId === o.rowId) ?? null;
+    // v3 F15 (ADR 0090): the row is in one of the age's parts (the one named, else the one holding it).
+    const docs = o.tableDocumentId ? [o.tableDocumentId] : tableDocumentIds(age);
+    if (o.tableDocumentId && !tableDocumentIds(age).includes(o.tableDocumentId))
+      throw new ChronologyError('ROW_NOT_FOUND', `${o.tableDocumentId} is not one of the ${age.name} tables.`);
+    const all = await tableRowIds(projectId, docs);
+    const doc = docs.find((x) => all.get(x)?.has(o.rowId));
+    if (!doc) throw new ChronologyError('ROW_NOT_FOUND', `The ${age.name} table has no row ${o.rowId}.`);
+    const before = store.links(projectId, doc).find((l) => l.rowId === o.rowId) ?? null;
     store.link(projectId, {
       age: age.name,
-      tableDocumentId: age.tableDocumentId,
+      tableDocumentId: doc,
       rowId: o.rowId,
       timelineDocumentId: age.timelineDocumentId,
       eventId: o.eventId,
@@ -1251,15 +1383,49 @@ export function createChronology(d: ChronologyDeps): Chronology {
     const cal = remember(projectId, def);
     const page = { id: c.resourceId!, name: ready.resource.rawName };
     const common = { config: c, age, page, shapeChange: null, guard: null };
+    // v3 F15 (ADR 0090): the part a fix writes, named by its table document (one of the age's).
+    const partNamed = (doc: string | undefined): AgeConfig => {
+      if (!doc) return partView(age, partsOf(age)[0]!);
+      const hit = partOfDocument(age, doc);
+      if (!hit)
+        throw new ChronologyError('PART_NOT_FOUND', `${doc} is not one of the ${age.name} tables.`, {
+          tableDocumentId: doc,
+        });
+      return partView(age, hit.part);
+    };
+    // The part holding a row (one read a part; none for an age never split).
+    const partWithRow = async (rowId: string): Promise<AgeConfig> => {
+      if (!isSplit(age)) return age;
+      const ids = await tableRowIds(projectId, tableDocumentIds(age));
+      const doc = tableDocumentIds(age).find((x) => ids.get(x)?.has(rowId));
+      return partNamed(doc);
+    };
+    if (fix.kind === 'part') {
+      const plan = await planPartMove({
+        config: c,
+        calendar: cal,
+        read,
+        age,
+        rowId: fix.rowId,
+        links: store.links(projectId),
+        tableOnly: store.tableOnly(projectId),
+      });
+      if (!plan.ok) throw new ChronologyError(plan.code, plan.message, plan.details);
+      if (plan.action === 'nothing')
+        return { nothing: `${plan.summary}: nothing to fix, and nothing was proposed.` };
+      return { ...common, age: plan.age, tool: PART_FIX_TOOL, plan, audit: { kind: 'part', ...plan.head } };
+    }
     if (fix.kind === 'count') {
-      const plan = await planCountFix({ config: c, calendar: cal, read, age });
+      const view = partNamed(fix.tableDocumentId);
+      const plan = await planCountFix({ config: c, calendar: cal, read, age: view });
       if (!plan.ok) throw new ChronologyError(plan.code, plan.message, plan.details);
       if (plan.action === 'nothing')
         return {
-          nothing: `The ${age.name} count on the Main table already matches its table (${plan.main.text.trim()}; table rows ${plan.rows}): nothing to fix, and nothing was proposed.`,
+          nothing: `The ${partMainLabel(age.name, viewPart(view))} count on the Main table already matches its table (${plan.main.text.trim()}; table rows ${plan.rows}): nothing to fix, and nothing was proposed.`,
         };
       return {
         ...common,
+        age: view,
         tool: COUNT_FIX_TOOL,
         plan,
         audit: { kind: 'count', from: plan.main.value, to: plan.rows, events: plan.events },
@@ -1284,27 +1450,53 @@ export function createChronology(d: ChronologyDeps): Chronology {
       };
     }
     if (fix.kind === 'kcy' || fix.kind === 'style' || fix.kind === 'uri' || fix.kind === 'order') {
-      // v3 F10 (ADR 0078, C2): the four deterministic repairs.
+      // v3 F10 (ADR 0078, C2): the four deterministic repairs. v3 F15 (ADR 0090): each on the part it writes.
+      const orderPlan = async () => {
+        if (fix.kind !== 'order') throw new Error('unreachable');
+        const views = fix.tableDocumentId ? [partNamed(fix.tableDocumentId)] : partsOf(age).map((p) => partView(age, p));
+        let last: Awaited<ReturnType<typeof planOrderFix>> | null = null;
+        for (const view of views) {
+          last = await planOrderFix({ config: c, calendar: cal, read, age: view, pageName: page.name });
+          if (!last.ok || last.action !== 'nothing') return last;
+        }
+        return last!;
+      };
       const plan =
         fix.kind === 'kcy'
-          ? await planKcyFix({ config: c, calendar: cal, read, age, rowId: fix.rowId, pageName: page.name })
+          ? await planKcyFix({
+              config: c,
+              calendar: cal,
+              read,
+              age: await partWithRow(fix.rowId),
+              rowId: fix.rowId,
+              pageName: page.name,
+            })
           : fix.kind === 'style'
             ? await planStyleFix({
                 config: c,
                 calendar: cal,
                 read,
-                age,
+                age: await partWithRow(fix.rowId),
                 rowId: fix.rowId,
                 pageName: page.name,
               })
             : fix.kind === 'uri'
-              ? await planUriFix({ config: c, read, age, eventId: fix.eventId, pageName: page.name })
-              : await planOrderFix({ config: c, calendar: cal, read, age, pageName: page.name });
+              ? await planUriFix({
+                  config: c,
+                  calendar: cal,
+                  read,
+                  age,
+                  eventId: fix.eventId,
+                  pageName: page.name,
+                  links: store.links(projectId),
+                })
+              : await orderPlan();
       if (!plan.ok) throw new ChronologyError(plan.code, plan.message, plan.details);
       if (plan.action === 'nothing')
         return { nothing: `${plan.summary}: nothing to fix, and nothing was proposed.` };
       return {
         ...common,
+        age: plan.age,
         tool: plan.tool,
         plan,
         audit: { kind: fix.kind, ...plan.head },
@@ -1327,7 +1519,9 @@ export function createChronology(d: ChronologyDeps): Chronology {
     if (!plan.ok) throw new ChronologyError(plan.code, plan.message, plan.details);
     if (plan.action === 'nothing')
       return { nothing: 'The row and its timeline event already agree; nothing was proposed.' };
-    const lapsed = tableOnly.find((m) => m.tableDocumentId === age.tableDocumentId && m.rowId === fix.rowId);
+    const lapsed = tableOnly.find(
+      (m) => m.tableDocumentId === plan.age.tableDocumentId && m.rowId === fix.rowId,
+    );
     const guard = plan.shapeChange
       ? {
           code: 'SHAPE_CHANGE',
@@ -1346,6 +1540,7 @@ export function createChronology(d: ChronologyDeps): Chronology {
           : null;
     return {
       ...common,
+      age: plan.age,
       tool: SYNC_TOOL,
       plan,
       shapeChange: plan.shapeChange,

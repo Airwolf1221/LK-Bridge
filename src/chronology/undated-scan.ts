@@ -1,4 +1,5 @@
 import { pageUnits } from '../appraisal/fts.js';
+import { tableDocumentIds } from './parts.js';
 import { deepText, type TextUnit } from '../appraisal/extract.js';
 import type { Appraisal } from '../appraisal/service.js';
 import type { OverlayPage } from '../appraisal/overlay.js';
@@ -100,8 +101,10 @@ export async function scanSnapshot(
   const rows: ContextRow[] = [];
   const chronology = config.resourceId ? reader.page(config.resourceId) : null;
   if (chronology)
-    for (const age of config.ages) {
-      const doc = chronology.documents.find((doc) => doc.id === age.tableDocumentId);
+    // v3 F15 (ADR 0090): every part's table.
+    for (const age of config.ages)
+      for (const tableId of tableDocumentIds(age)) {
+      const doc = chronology.documents.find((doc) => doc.id === tableId);
       if (!doc) continue;
       const blocks = blocksOfPiece(await d.piece(doc.sha256));
       if (!blocks) throw new AuditError('MISSING_PIECE', 'The snapshot age table could not be read.');

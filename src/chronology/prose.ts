@@ -23,6 +23,7 @@
  * 3. `chronology_prose_review`: for the author's judgement, with suggestions as text, never an edit.
  * 4. `chronology_prose_unreadable`: date-shaped text neither reader reads, or a fixable mention not in one text run.
  */
+import { tableDocumentIds } from './parts.js';
 import type { Db } from '../db/open.js';
 import {
   formatKcy,
@@ -1096,8 +1097,10 @@ export class ChronologyProse {
     markers: readonly string[] | null,
   ): Promise<TableCell[]> {
     const out: TableCell[] = [];
-    for (const a of config.ages) {
-      const doc = page.documents.find((d) => d.id === a.tableDocumentId);
+    // v3 F15 (ADR 0090): every part's table, in order.
+    for (const a of config.ages)
+      for (const tableId of tableDocumentIds(a)) {
+      const doc = page.documents.find((d) => d.id === tableId);
       if (!doc) continue;
       const blocks = blocksOfPiece(await this.d.piece(doc.sha256));
       const t = blocks ? readAgeTable(blocks, cal.parser, config.style.date, config.columns) : null;
