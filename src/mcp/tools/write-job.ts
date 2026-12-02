@@ -220,7 +220,7 @@ export function jobMismatchWarning(ver: unknown, jobId: string): string {
     (v): v is Record<string, unknown> => typeof v === 'object' && v !== null,
   );
   const tail =
-    'Nothing was retried. The journal holds what each write changed ' +
+    'Verification did not retry any writes. The journal holds what each write changed ' +
     `(bridge_journal_lookup with jobId ${jobId}). Read the pages and check them.`;
   const mismatched = list.filter((v) => v.status === 'mismatch');
   if (mismatched.some((v) => v.cause === 'concurrent_edit'))

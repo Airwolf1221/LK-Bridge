@@ -200,3 +200,22 @@ overturned; decision 5's single-create rule is widened and the C2d layout rule a
 - **For agents.** The bridge guide and the `create_resource`, `create_character` and `move_resource` descriptions say
   how to build a Working character: `create_character` (Working), then `create_resource` (Working) with `parent` = the
   character's index.
+
+## Amendment (K4.2, promotion read-back)
+
+The owner reported three sequential promotions into a new `[NAV]` returning a resource mismatch, although a direct
+read afterwards showed the planned name, parent, tags and Status. The next three verified. The destination tree
+snapshot supplies the plan's anchors, but verification reads LegendKeeper's parent-scoped listing through the
+governor. It does not verify from the local tree. The existing create-anchor recovery is a separate write path.
+
+The mock reproduces the false mismatch with six sequential promotions. The first three initial listings respectively
+omit the page, show its prior name and tags, or show an older rank. A missing listing item could produce a parent
+mismatch even when the verifier's own direct read returned the expected parent ID. The exact upstream cause of the
+reported run is unconfirmed. No live calls were made to test it.
+
+For single-page promotion, when the direct resource read confirms the expected parent and planned fields and the first
+listing contradicts it on presence, those fields or rank, discard that listing and read the destination's siblings
+once more. The fresh listing must still match the planned fields and both exact neighbours, including first or last
+position. The separate facts verification is unchanged. If the resource is still absent, say it was not listed under
+the parent. A placement mismatch corroborated by both reads is still a mismatch. The ordinary path adds no reads and
+the fallback never repeats a write.

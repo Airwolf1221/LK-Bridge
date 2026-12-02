@@ -426,6 +426,7 @@ export const verifyTargetSchema = z.discriminatedUnion('kind', [
           parentId: id,
           after: id.nullable().optional(),
           before: id.nullable().optional(),
+          refreshIfStale: z.literal(true).optional(),
           unconfirmed: z.array(id).optional(),
         })
         .strict()
@@ -829,6 +830,8 @@ export type VerifyTarget =
         readonly parentId: string;
         readonly after?: string | null;
         readonly before?: string | null;
+        /** Refresh the listing once if a direct resource read supports a stale-listing diagnosis. */
+        readonly refreshIfStale?: true;
         /** A create's verification compares the same confirmed siblings the planner used. */
         readonly unconfirmed?: readonly string[];
       };

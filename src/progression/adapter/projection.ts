@@ -1,4 +1,6 @@
 import { skillsV1 } from '../core/skill-rules.js';
+import { fraction } from '../core/fixed.js';
+import { interval } from '../core/skill-xp.js';
 import { requireRule, SCALE, statKeys } from '../core/values.js';
 import type { Graph } from '../skills/definitions.js';
 import type { SkillProjection } from '../skills/views.js';
@@ -13,7 +15,6 @@ export const statistics = [
   'Level',
   'Progress',
   'Cap',
-  'Regime',
   'Ordinary',
   'Racial',
   'Ascendant',
@@ -25,15 +26,31 @@ export type Value = string | null | string[] | { current: number; max: number };
 export type Fields = Record<string, Value>;
 export const marker = 'Projection';
 
+const xpNumber = new Intl.NumberFormat('en-GB');
+
+function progressText(xp: NonNullable<SkillProjection>['xp'], cap: bigint): string {
+  if (xp.level === cap) return 'At cap';
+  const cost = interval(xp.level, xp.regime, skillsV1);
+  const scaled = xp.p.n * cost;
+  const remainder = scaled % xp.p.d;
+  // Integer awards produce whole XP in mortal intervals. Ascension preserves the old fraction and can
+  // carry fractional XP into divine intervals. Render that remainder exactly instead of rounding it away.
+  requireRule(remainder === 0n || xp.regime === 'divine', 'NON_INTEGRAL_MORTAL_XP_PROGRESS');
+  const whole = xpNumber.format((scaled - remainder) / xp.p.d);
+  const part = remainder ? fraction(remainder, xp.p.d) : null;
+  const into = part ? `${whole} ${xpNumber.format(part.n)}⁄${xpNumber.format(part.d)}` : whole;
+  return `${into} / ${xpNumber.format(cost)} XP`;
+}
+
 export function nativeFields(view: SkillProjection, graphs: readonly Graph[]): Fields {
   if (!view) return {};
   const { xp, soul, balances } = view;
   const caps = skillsV1.xp.caps;
+  const cap = xp.regime === 'divine' ? caps.divine : soul ? caps.soul : caps.mortal;
   const values: Fields = {
     Level: String(xp.level),
-    Progress: xp.p.n + '/' + xp.p.d,
-    Cap: String(xp.regime === 'divine' ? caps.divine : soul ? caps.soul : caps.mortal),
-    Regime: xp.regime,
+    Progress: progressText(xp, cap),
+    Cap: String(cap),
   };
   for (const stat of statKeys) values[stat] = String(view.stats[stat] + view.attributeBonuses[stat]);
   for (const [currency, account] of Object.entries(balances))
@@ -69,7 +86,7 @@ export function nativeFields(view: SkillProjection, graphs: readonly Graph[]): F
     values[category] = [...ids].sort();
   }
   for (const key of infoboxRows) {
-    const v = values[key];
+    const v = key === 'Regime' ? xp.regime : values[key];
     values['box/' + key] = typeof v === 'string' ? v : v && 'current' in v ? v.current + '/' + v.max : '0/0';
   }
   return values;
