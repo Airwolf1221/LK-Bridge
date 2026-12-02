@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased — K4.2 Skills XP display and promotion verification
+
+- System Statistics and the Skills infobox show exact XP into the current interval and its cost, with digit grouping
+  and `At cap` at the active cap. Fractional XP carried through ascension is shown exactly. The `skills-v1` rules,
+  digest and stored ledger are unchanged.
+- Regime is managed only in the Skills infobox. A legacy sidebar Regime row is ignored and left untouched.
+- Old Progress text appears as expected drift in the author view of `progression_read`. Review it with
+  `progression_reconcile` and pass the returned owner decision token as `restoreProjection` to update the display.
+- `promote_page` refreshes a contradictory destination listing once when a direct read supports a stale-listing
+  diagnosis. Both neighbours and the planned fields must still match. No write is retried.
+  [ADR 0035 amendment](adr/0035-page-lifecycle.md#amendment-k42-promotion-read-back).
+
 ## Unreleased — Purged pages and sibling placement
 
 - Tree passes check the live parent listing when a page returns a validation error. Purged pages are removed and

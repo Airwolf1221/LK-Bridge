@@ -405,7 +405,10 @@ export function setFactsTool(deps: ToolDeps): McpToolProvider {
             facts,
             links,
             templateKeys,
-            groupWrite: pd.settings.progression?.groupWrite === true,
+            // A whole-group PATCH resends every row. Skills no longer owns a legacy sidebar Regime row.
+            groupWrite:
+              pd.settings.progression?.groupWrite === true &&
+              !(mctx.skillsFence && rows.some((row) => factKey(row.key) === 'regime')),
           });
         } catch (e) {
           if (e instanceof FactsPlanError)

@@ -37,7 +37,7 @@ Add the remaining metadata rows to the existing `PROPERTIES` group with `set_fac
 set_facts {"project":"Arkona","page":"<PAGE>","property":"PROPERTIES","facts":{"Subject":"K4 S1 Skills Fixture","Scope":"Synthetic Working acceptance fixture","Continuity Type":"","Continuity":"","Inheritance":"","Temporal Scope":"","Reference Type":""},"lastMajorRevision":"skip"}
 lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"resourceCollection","title":"Dependencies","items":[]}}}
 lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"resourceCollection","title":"Related Sources","items":[]}}}
-lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"keyValue","title":"System Statistics","rows":[{"key":"STR","text":"pending"},{"key":"AGI","text":"pending"},{"key":"END","text":"pending"},{"key":"INT","text":"pending"},{"key":"MND","text":"pending"},{"key":"Level","text":"pending"},{"key":"Progress","text":"pending"},{"key":"Cap","text":"pending"},{"key":"Regime","text":"pending"},{"key":"Ordinary","text":"pending"},{"key":"Racial","text":"pending"},{"key":"Ascendant","text":"pending"},{"key":"Divine","text":"pending"},{"key":"Projection","text":"pending"},{"key":"Probe A","content":[{"text":"8","bold":true},{"text":" (fixture)","italic":true}]},{"key":"Probe B","content":[{"text":"9","bold":true},{"text":" (fixture)","italic":true}]},{"key":"Probe note","content":[{"text":"Preserve these runs","bold":true},{"text":" (fixture)","italic":true}]}]}}}
+lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"keyValue","title":"System Statistics","rows":[{"key":"STR","text":"pending"},{"key":"AGI","text":"pending"},{"key":"END","text":"pending"},{"key":"INT","text":"pending"},{"key":"MND","text":"pending"},{"key":"Level","text":"pending"},{"key":"Progress","text":"pending"},{"key":"Cap","text":"pending"},{"key":"Ordinary","text":"pending"},{"key":"Racial","text":"pending"},{"key":"Ascendant","text":"pending"},{"key":"Divine","text":"pending"},{"key":"Projection","text":"pending"},{"key":"Probe A","content":[{"text":"8","bold":true},{"text":" (fixture)","italic":true}]},{"key":"Probe B","content":[{"text":"9","bold":true},{"text":" (fixture)","italic":true}]},{"key":"Probe note","content":[{"text":"Preserve these runs","bold":true},{"text":" (fixture)","italic":true}]}]}}}
 lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"meter","title":"System Pools","mode":"bar","showIcon":true,"showMax":true,"items":[{"id":"k4poolhp","name":"HP","icon":"heart","color":"#AA3344","current":1,"max":1},{"id":"k4poolap","name":"AP","icon":"bolt","color":"#3344AA","current":1,"max":1},{"id":"k4poolst","name":"STA","icon":"star","color":"#33AA66","current":1,"max":1}]}}}
 lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"resourceCollection","title":"Abilities","items":[]}}}
 lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"resourceCollection","title":"Improvements","items":[]}}}
@@ -48,7 +48,7 @@ get_resource {"project":"Arkona","resource":"<PAGE>"}
 progression_read {"project":"Arkona","page":"<PAGE>","view":"author"}
 ```
 
-Expect an empty engine head, thirteen managed statistics rows plus Projection, four empty Skills collections and AP at position 1. Record the AP item, display flags, Stats property ID `<STATS>` and the raw Probe note runs. The bridge supplies If-Match for versioned writes and checks sidebar property hashes.
+Expect an empty engine head, twelve managed statistics rows plus Projection, four empty Skills collections and AP at position 1. Record the AP item, display flags, Stats property ID `<STATS>` and the raw Probe note runs. The bridge supplies If-Match for versioned writes and checks sidebar property hashes.
 
 ## Resume an existing fixture
 
@@ -87,11 +87,11 @@ progression_commit {"project":"Arkona","page":"<PAGE>","source":{"kind":"fixture
 
 | Event | Level and progress | Cap | Unspent ordinary / racial / Ascendant / Divine | HP      | AP meter | STA     |
 | ----- | ------------------ | --- | ---------------------------------------------- | ------- | -------- | ------- |
-| S1-1  | 1 and 0/1          | 100 | 3 / 1 / 0 / 0                                  | 750/750 | absent   | 300/300 |
-| S1-2  | 10 and 0/1         | 100 | 12 / 2 / 0 / 0                                 | 750/750 | absent   | 300/300 |
-| S1-3  | 10 and 0/1         | 250 | 12 / 2 / 0 / 0                                 | 750/750 | 150/150  | 300/300 |
+| S1-1  | 1 and 0 / 121 XP   | 100 | 3 / 1 / 0 / 0                                  | 750/750 | absent   | 300/300 |
+| S1-2  | 10 and 0 / 400 XP  | 100 | 12 / 2 / 0 / 0                                 | 750/750 | absent   | 300/300 |
+| S1-3  | 10 and 0 / 400 XP  | 250 | 12 / 2 / 0 / 0                                 | 750/750 | 150/150  | 300/300 |
 
-All five attributes are 25. Regime is mortal. At S1-3 compare AP's ID, position, icon and colour with the initial item. Expect three single-block ledger events with consecutive sequences and intact parent hashes. Projection reads `in sync at 3`.
+All five attributes are 25. Regime is mortal in the Skills infobox. At S1-3 compare AP's ID, position, icon and colour with the initial item. Expect three single-block ledger events with consecutive sequences and intact parent hashes. Projection reads `in sync at 3`.
 
 ```text
 progression_read {"project":"Arkona","page":"<PAGE>","view":"author"}

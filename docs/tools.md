@@ -405,6 +405,10 @@ rows can use one whole-group update while keeping the rows' ids and ranks.
 | `progression_commit`    | `page`, `source`, `planToken`, optional `project`                       | Re-plan, append once, sync, independently verify and mark the sequence. Requires a write connection to Arkona.                             |
 | `progression_reconcile` | `page`, optional `project`, optional `restoreProjection` decision token | Repair unfinished projections or return drift with both values. Pass the returned decision token only after the owner selects restoration. |
 
+Progress shows the XP into the current interval and its cost in both System Statistics and the Skills infobox, or
+`At cap`. Regime is managed only in the infobox. If a page still shows the previous ratio format, the author read
+reports expected Progress drift. The owner's `restoreProjection` decision updates the display without changing the ledger.
+
 A fixture source has the shape `{"kind":"fixture","scenario":"S1","seq":"1"}`. Scenarios range from S1 to S5 and sequences are positive decimal strings. A private source has the shape `{"kind":"hidden","digest":"<sha256>"}` and names a canonical K3 command in a JSON code block in Hidden. Both write tools require the confirmed Working navigation, BWRK prefix and Working lifecycle on the live page. [Adapter ADR](adr/0088-skills-native-adapter.md) · [Owner probe](progression/k4-live-probe.md)
 
 ### The guides

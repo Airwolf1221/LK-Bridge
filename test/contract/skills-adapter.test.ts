@@ -16,13 +16,27 @@ import {
   linkKinds,
   marker,
   pools,
-  statistics,
 } from '../../src/progression/adapter/projection.js';
 import { digest } from '../../src/progression/core/values.js';
 import type { SeenCall } from './mock-lk.js';
 
 const page = 'skills001',
   working = 'working1';
+// System Build (n6do37lp) does not have a sidebar Regime row. The Skills infobox still does.
+const sidebarKeys = [
+  'STR',
+  'AGI',
+  'END',
+  'INT',
+  'MND',
+  'Level',
+  'Progress',
+  'Cap',
+  'Ordinary',
+  'Racial',
+  'Ascendant',
+  'Divine',
+];
 const items = pools.map((name, i) => ({
   id: 'pool000' + i,
   name,
@@ -85,12 +99,14 @@ const restart = async () => {
   client = await w.stack.connect();
 };
 const properties = () => w.sidebars.pages.get(page)!.props;
-const fact = (key: string) =>
-  properties()
-    .find((p) => p.title === 'System Statistics')!
-    .rows!.find((r) => r.key === key)!;
+const statsRows = () => properties().find((p) => p.title === 'System Statistics')!.rows!;
+const fact = (key: string) => statsRows().find((r) => r.key === key)!;
+const boxFact = (key: string) =>
+  (w.repo.blocks.get(main)!.blocks[0] as ReturnType<typeof initialBox>).rows[0]!.rows!.find(
+    (r) => r.key === key,
+  )!;
 const events = () => w.repo.blocks.get(ledger)!.blocks;
-const noWrites = () => w.sidebars.requests.filter((r) => r.method !== 'GET').length + w.repo.mutations.length;
+const noWrites = () => w.stack.mock.calls.filter((r) => r.method !== 'GET').length;
 const statsPatch = (c: SeenCall) => c.method === 'PATCH' && /\/properties\/sysstats\/?$/.test(c.path);
 const poolPatch = (c: SeenCall) => c.method === 'PATCH' && /\/properties\/sysmeter\/?$/.test(c.path);
 const boxPatch = (c: SeenCall) => c.method === 'PATCH' && /\/boxgroup\/rows\//.test(c.path);
@@ -193,7 +209,7 @@ beforeEach(async () => {
     SidebarModel.kv(
       'sysstats',
       'System Statistics',
-      [...statistics, marker].map((k) => [k, 'pending']),
+      [...sidebarKeys, marker].map((k) => [k, 'pending']),
     ),
     {
       id: 'sysmeter',
@@ -211,6 +227,114 @@ afterEach(async () => {
   vi.restoreAllMocks();
   await w?.close();
   rmSync(dir, { recursive: true, force: true });
+});
+
+it('commits and reads a redesigned sidebar, and keeps both XP displays in sync across awards and at cap', async () => {
+  const empty = await call('progression_read', { view: 'author' });
+  expect(empty.body, empty.text).toMatchObject({ seq: '0', differences: [] });
+  expect((await commit(1)).body.status).toBe('verified');
+
+  const expectProgress = (level: string, text: string) => {
+    expect(fact('Level').content).toEqual([{ text: level }]);
+    expect(fact('Progress').content).toEqual([{ text }]);
+    expect(boxFact('Progress').content).toEqual([{ text }]);
+    expect(boxFact('Regime').content).toEqual([{ text: 'mortal' }]);
+    expect(statsRows().find((r) => r.key === 'Regime')).toBeUndefined();
+  };
+  expectProgress('1', '0 / 121 XP');
+  const award = async (B: string) => {
+    const eventId = `award-${B}`;
+    const command = {
+      eventId,
+      source: 'projection-test',
+      at: '0',
+      ruleVersion: 'skills-v1',
+      body: { type: 'xp.award', B, C: '1', N: '0' },
+    };
+    const doc = w.repo.blocks.get(hidden) ?? { version: 0, blocks: [] };
+    doc.blocks.push({
+      id: `xpinput${doc.blocks.length + 1}`,
+      kind: 'code',
+      language: 'json',
+      text: JSON.stringify(command),
+    });
+    doc.version++;
+    w.repo.blocks.set(hidden, doc);
+    const ref = { kind: 'hidden', digest: digest(command) };
+    const proposed = await call('progression_plan', { source: ref });
+    expect(proposed.body.planToken, proposed.text).toEqual(expect.any(String));
+    const result = await call('progression_commit', { source: ref, planToken: proposed.body.planToken });
+    expect(result.body, result.text).toMatchObject({ status: 'verified' });
+    return { ref, token: proposed.body.planToken as string, head: result.body.head as string };
+  };
+  await award('37');
+  expectProgress('1', '37 / 121 XP');
+  await award('300');
+  expectProgress('3', '72 / 169 XP');
+  const last = await award('999999');
+  expectProgress('100', 'At cap');
+
+  const read = await call('progression_read', { view: 'author' });
+  expect(read.body, read.text).toMatchObject({ head: last.head, differences: [] });
+  expect(read.body.native.observed).not.toHaveProperty('Regime');
+  expect(read.body.native.desired).not.toHaveProperty('Regime');
+  expect(read.body.native.observed['box/Regime']).toBe('mortal');
+  const before = noWrites();
+  const replay = await call('progression_commit', { source: last.ref, planToken: last.token });
+  expect(replay.body, replay.text).toMatchObject({ status: 'verified', head: last.head });
+  expect((await call('progression_reconcile')).body.status).toBe('verified');
+  expect(noWrites()).toBe(before);
+  expect(events()).toHaveLength(4);
+});
+
+it('ignores a leftover sidebar Regime row and only reconciles the legacy Progress rows with the owner token', async () => {
+  const legacy = SidebarModel.kv('unused01', 'Legacy', [
+    ['Regime', [{ text: 'Owner value only', bold: true }]],
+  ]).rows![0]!;
+  legacy.rank = 'zzzz';
+  const savedRow = structuredClone(legacy);
+  statsRows().push(legacy);
+
+  const result = await commit(1);
+  expect(result.body, result.text).toMatchObject({ status: 'verified' });
+  expect(fact('Regime')).toStrictEqual(savedRow);
+  expect(boxFact('Regime').content).toEqual([{ text: 'mortal' }]);
+  const originalLedger = structuredClone(events());
+  fact('Progress').content = [{ text: '0/1' }];
+  boxFact('Progress').content = [{ text: '0/1' }];
+
+  const before = noWrites();
+  const differences = ['Progress', 'box/Progress'].map((key) => ({
+    key,
+    before: '0/1',
+    after: '0 / 121 XP',
+    drift: true,
+  }));
+  const read = await call('progression_read', { view: 'author' });
+  expect(read.body, read.text).toMatchObject({ differences });
+  expect(read.body.native.observed).not.toHaveProperty('Regime');
+  const drift = await call('progression_reconcile');
+  expect(drift.body, drift.text).toMatchObject({ status: 'drift', differences });
+  expect(noWrites()).toBe(before);
+  const reconciled = await call('progression_reconcile', { restoreProjection: drift.body.decisionToken });
+  expect(reconciled.body, reconciled.text).toMatchObject({ status: 'verified', head: result.body.head });
+  expect(fact('Regime')).toStrictEqual(savedRow);
+  expect(fact('Progress').content).toEqual([{ text: '0 / 121 XP' }]);
+  expect(boxFact('Progress').content).toEqual([{ text: '0 / 121 XP' }]);
+  expect(events()).toStrictEqual(originalLedger);
+  expect(w.stack.mock.calls.some(statsPatch)).toBe(false);
+  expect(w.sidebars.requests.some((r) => r.method !== 'GET' && r.path.includes(legacy.id))).toBe(false);
+});
+
+it('projects the exact fractional XP carried through the pinned S1 ascension', async () => {
+  for (let seq = 1; seq <= 5; seq++) {
+    const result = await commit(seq);
+    expect(result.body, result.text).toMatchObject({ status: 'verified', seq: String(seq) });
+  }
+  const progress = [{ text: '34,844 2⁄5 / 58,074 XP' }];
+  expect(fact('Progress').content).toEqual(progress);
+  expect(boxFact('Progress').content).toEqual(progress);
+  expect(boxFact('Regime').content).toEqual([{ text: 'divine' }]);
 });
 
 it('verifies two consecutive queued native jobs before writing the infobox and Projection marker', async () => {

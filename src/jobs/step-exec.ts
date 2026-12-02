@@ -1796,31 +1796,47 @@ export class StepExecutor {
         ) {
           // v2 C2b: a page with a place to check, and only fields a listing shows: checked from its parent's listing
           // (one read per 100 siblings, shared by every page under that parent), not one getResource per page.
-          const list = await this.siblingList(job, step, t.placement.parentId, siblings, stats);
-          const item = list?.find((x) => x.id === t.resourceId);
-          if (list === null) {
-            diffs.push({
-              path: `${t.label} place`,
-              expected: 'checked',
-              actual: '(too many siblings to list)',
-            });
-          } else if (!item) {
-            // Not among the parent's children: gone, or somewhere else.
+          const { parentId, refreshIfStale } = t.placement;
+          const readListing = async () => {
+            const list = await this.siblingList(job, step, parentId, siblings, stats);
+            const item = list?.find((x) => x.id === t.resourceId);
+            const differences: StateDifference[] = [];
+            if (item) compareFields(t.label, t.fields, item.raw, differences);
+            const fieldsDiffer = differences.length > 0;
+            let checked: TargetVerification['placement'];
+            if (list === null)
+              differences.push({
+                path: `${t.label} place`,
+                expected: 'checked',
+                actual: '(too many siblings to list)',
+              });
+            else if (item) checked = checkPlacement(t, list, differences);
+            else placementDiffs(t, list, differences);
+            return { list, item, differences, fieldsDiffer, placement: checked };
+          };
+          let readback = await readListing();
+          if (readback.list !== null && (!readback.item || (refreshIfStale && readback.differences.length))) {
             const r = await resource(t.resourceId);
             const res = (r.body ?? {}) as Record<string, unknown>;
-            diffs.push(
-              r.exists
-                ? {
-                    path: `${t.label} parentId`,
-                    expected: t.placement.parentId,
-                    actual: res.parentId ?? null,
-                  }
-                : { path: t.label, expected: 'present', actual: '(gone)' },
-            );
-          } else {
-            compareFields(t.label, t.fields, item.raw, diffs);
-            placement = checkPlacement(t, list, diffs);
+            if (!readback.item && (!r.exists || res.parentId !== parentId)) {
+              readback.differences = [
+                r.exists
+                  ? { path: `${t.label} parentId`, expected: parentId, actual: res.parentId ?? null }
+                  : { path: t.label, expected: 'present', actual: '(gone)' },
+              ];
+            } else if (refreshIfStale && r.exists && res.parentId === parentId) {
+              const fields: StateDifference[] = [];
+              compareFields(t.label, t.fields, res, fields);
+              const rankDiffers = typeof res.rank === 'string' && readback.item?.rank !== res.rank;
+              if (fields.length === 0 && (!readback.item || readback.fieldsDiffer || rankDiffers)) {
+                // Two API reads disagree. A fresh listing must still satisfy every planned neighbour and field.
+                siblings.delete(parentId);
+                readback = await readListing();
+              }
+            }
           }
+          diffs.push(...readback.differences);
+          placement = readback.placement;
           n = diffs.length;
         } else {
           const r = await resource(t.resourceId);

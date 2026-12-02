@@ -369,20 +369,22 @@ async function build(
     labels.push(w.label);
   }
   // The page (and a moved index) where the plan puts it, named and tagged as planned.
+  const verifyPlacement =
+    placement && action === 'promote' ? { ...placement, refreshIfStale: true as const } : placement;
   verify.unshift({
     kind: 'resource',
     label: target.name,
     resourceId: page.node.id,
     fields: { name: target.name, tags: part.newTags, ...(mover ? {} : { parentId: target.parentId }) },
-    ...(placement && !mover ? { placement } : {}),
+    ...(verifyPlacement && !mover ? { placement: verifyPlacement } : {}),
   });
-  if (mover && placement) {
+  if (mover && verifyPlacement) {
     verify.push({
       kind: 'resource',
       label: mover.name,
       resourceId: mover.id,
       fields: { parentId: target.parentId },
-      placement,
+      placement: verifyPlacement,
     });
   }
   steps.push({ op: VERIFY_STEP, params: { body: { targets: verify } } });
