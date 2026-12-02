@@ -19,6 +19,7 @@ import {
   statistics,
 } from '../../src/progression/adapter/projection.js';
 import { digest } from '../../src/progression/core/values.js';
+import type { SeenCall } from './mock-lk.js';
 
 const page = 'skills001',
   working = 'working1';
@@ -56,6 +57,7 @@ const initialBox = () => ({
 });
 let w: FactsWorld, client: Client, main: string, ledger: string, hidden: string;
 let projectName: string, dir: string;
+const deferredReplies: (() => void)[] = [];
 const limits = {
   'key-min': 100000,
   'key-hour': 1000000,
@@ -89,6 +91,55 @@ const fact = (key: string) =>
     .rows!.find((r) => r.key === key)!;
 const events = () => w.repo.blocks.get(ledger)!.blocks;
 const noWrites = () => w.sidebars.requests.filter((r) => r.method !== 'GET').length + w.repo.mutations.length;
+const statsPatch = (c: SeenCall) => c.method === 'PATCH' && /\/properties\/sysstats\/?$/.test(c.path);
+const poolPatch = (c: SeenCall) => c.method === 'PATCH' && /\/properties\/sysmeter\/?$/.test(c.path);
+const boxPatch = (c: SeenCall) => c.method === 'PATCH' && /\/boxgroup\/rows\//.test(c.path);
+const ledgerPost = (c: SeenCall) =>
+  c.method === 'POST' && c.path.replace(/\/$/, '').endsWith(`/${ledger}/blocks`);
+
+function deferReply(match: (call: SeenCall) => boolean, error?: { status: number; code: string }) {
+  let release!: () => void;
+  const until = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  deferredReplies.push(release);
+  w.stack.mock.inject(match, error ? { kind: 'status', ...error, until } : { kind: 'defer-response', until });
+  return release;
+}
+
+/** Let each selected native tool's first poll return before its job settles. The adapter uses the real wait after that. */
+function queueNativeSteps(
+  ...steps: { tool: string; status?: 'waiting_budget'; onAdapterWait?: () => void }[]
+) {
+  const engine = w.stack.runtime.engine;
+  const wait = engine.wait.bind(engine);
+  const submitted = new Map<string, (typeof steps)[number]>();
+  vi.spyOn(engine, 'wait').mockImplementation(async (project, jobId, ms) => {
+    const queued = submitted.get(jobId);
+    if (queued) {
+      queued.onAdapterWait?.();
+      return wait(project, jobId, ms);
+    }
+    const job = engine.queries.getJob(project, jobId);
+    const next = steps[0];
+    if (!next || job?.origin.tool !== next.tool || job.origin.skillsFence?.page !== page)
+      return wait(project, jobId, ms);
+    const running = await wait(project, jobId, 0);
+    expect(['queued', 'running', 'waiting_lock', 'waiting_budget']).toContain(running.status);
+    submitted.set(jobId, steps.shift()!);
+    return next.status ? { ...running, status: next.status } : running;
+  });
+  return submitted;
+}
+
+const waitLimit = (seconds: number) =>
+  w.stack.runtime.configSettings.live.set(
+    'PROGRESSION_NATIVE_JOB_WAIT_SECONDS',
+    seconds,
+    'owner',
+    Date.now(),
+  );
+
 beforeEach(async () => {
   projectName = 'Arkona';
   dir = mkdtempSync(join(tmpdir(), 'k4-test-'));
@@ -156,9 +207,119 @@ beforeEach(async () => {
   client = await w.stack.connect();
 });
 afterEach(async () => {
+  for (const release of deferredReplies.splice(0)) release();
   vi.restoreAllMocks();
   await w?.close();
   rmSync(dir, { recursive: true, force: true });
+});
+
+it('verifies two consecutive queued native jobs before writing the infobox and Projection marker', async () => {
+  const stats = deferReply(statsPatch);
+  const hp = deferReply(poolPatch);
+  const submitted = queueNativeSteps(
+    { tool: 'set_facts', onAdapterWait: stats },
+    { tool: 'set_meter', status: 'waiting_budget', onAdapterWait: hp },
+  );
+  const result = await commit(1);
+  expect(result.body, result.text).toMatchObject({ status: 'verified', seq: '1' });
+  expect([...submitted.values()].map((step) => step.tool)).toEqual(['set_facts', 'set_meter']);
+  for (const jobId of submitted.keys())
+    expect(w.stack.runtime.engine.queries.getJob(PROJECT, jobId)).toMatchObject({
+      status: 'succeeded',
+      result: { verified: true },
+    });
+  const calls = w.stack.mock.calls;
+  const firstStats = calls.findIndex(statsPatch);
+  const firstPool = calls.findIndex(poolPatch);
+  const lastBox = calls.findLastIndex(boxPatch);
+  expect(firstStats).toBeGreaterThan(-1);
+  expect(firstPool).toBeGreaterThan(firstStats);
+  expect(lastBox).toBeGreaterThan(firstPool);
+  expect(calls.findLastIndex(statsPatch)).toBeGreaterThan(lastBox);
+  expect(fact(marker).content).toEqual([{ text: 'in sync at 1' }]);
+  expect(events()).toHaveLength(1);
+});
+
+it('returns projection_pending at the limit, then reconcile waits for that same job and finishes once', async () => {
+  waitLimit(1);
+  const release = deferReply(statsPatch);
+  let waits = 0;
+  const submitted = queueNativeSteps({
+    tool: 'set_facts',
+    onAdapterWait: () => {
+      waits++;
+    },
+  });
+  const result = await commit(1);
+  const jobId = [...submitted.keys()][0]!;
+  expect(result.isError, result.text).toBe(false);
+  expect(result.body).toMatchObject({
+    status: 'projection_pending',
+    head: expect.stringMatching(/^[a-f0-9]{64}$/),
+    seq: '1',
+    pendingJobs: [jobId],
+  });
+  expect(events()).toHaveLength(1);
+  // The LK write is visible already, but it has no acknowledgement or verification yet.
+  expect(fact('STR').content).toEqual([{ text: '25' }]);
+  expect(fact(marker).content).toEqual([{ text: 'pending' }]);
+  expect(w.stack.mock.calls.some(poolPatch)).toBe(false);
+
+  waitLimit(120);
+  const before = waits;
+  const reconciling = call('progression_reconcile');
+  await vi.waitFor(() => expect(waits).toBeGreaterThan(before));
+  expect(w.stack.mock.calls.some(poolPatch)).toBe(false);
+  release();
+  const reconciled = await reconciling;
+  expect(reconciled.body, reconciled.text).toMatchObject({ status: 'verified', head: result.body.head });
+  expect(w.stack.mock.calls.filter(ledgerPost)).toHaveLength(1);
+  expect(w.stack.mock.calls.filter(statsPatch)).toHaveLength(2); // The original group write and the marker.
+  expect(w.stack.mock.calls.filter(poolPatch)).toHaveLength(3);
+  const writes = noWrites();
+  expect((await call('progression_reconcile')).body.status).toBe('verified');
+  expect(noWrites()).toBe(writes);
+});
+
+it('reports the queued job error and stops before pools, infobox and the marker', async () => {
+  const release = deferReply(statsPatch, { status: 400, code: 'VALIDATION_ERROR' });
+  const submitted = queueNativeSteps({ tool: 'set_facts', onAdapterWait: release });
+  const result = await commit(1);
+  const jobId = [...submitted.keys()][0]!;
+  const job = w.stack.runtime.engine.queries.getJob(PROJECT, jobId);
+  expect(job?.status).toBe('failed');
+  expect(result.isError, result.text).toBe(true);
+  expect(result.body.error).toMatchObject({
+    jobId,
+    code: job!.lastError!.code,
+    message: job!.lastError!.message,
+  });
+  expect(events()).toHaveLength(1);
+  expect(w.stack.mock.calls.filter(statsPatch)).toHaveLength(1);
+  expect(w.stack.mock.calls.some(poolPatch)).toBe(false);
+  expect(w.stack.mock.calls.some(boxPatch)).toBe(false);
+  expect(fact(marker).content).toEqual([{ text: 'pending' }]);
+});
+
+it('defers projection for an unverified queued append and retains its job across a bridge restart', async () => {
+  waitLimit(1);
+  const release = deferReply(ledgerPost);
+  const submitted = queueNativeSteps({ tool: 'append_system_ledger' });
+  const result = await commit(1);
+  const jobId = [...submitted.keys()][0]!;
+  expect(result.isError, result.text).toBe(false);
+  expect(result.body).toMatchObject({ status: 'append_pending', head: null, pendingJobs: [jobId] });
+  expect(w.stack.mock.calls.some(statsPatch)).toBe(false);
+  release();
+  expect(await w.stack.runtime.engine.wait(PROJECT, jobId, 10_000)).toMatchObject({
+    status: 'succeeded',
+    result: { verified: true },
+  });
+  await restart();
+  const reconciled = await call('progression_reconcile');
+  expect(reconciled.body, reconciled.text).toMatchObject({ status: 'verified', seq: '1' });
+  expect(w.stack.mock.calls.filter(ledgerPost)).toHaveLength(1);
+  expect(events()).toHaveLength(1);
 });
 
 it('admits progression_commit after set_facts repairs a bare Working page', async () => {

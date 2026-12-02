@@ -57,6 +57,7 @@ describe('tools configuration', () => {
         ledgerFormat: 'code',
         hiddenDocumentName: 'Hidden',
         groupWrite: false,
+        nativeJobWaitSeconds: 120,
       },
     });
     expect(loadToolsConfig({ ART_CACHE_DIR: '/srv/art', ART_CACHE_MAX_MB: '20' }).artCache).toEqual({

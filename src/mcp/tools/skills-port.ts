@@ -2,7 +2,7 @@ import { DEFAULT_PROGRESSION_SETTINGS } from '../../config/tools.js';
 import { hiddenDocument } from '../../documents/hidden.js';
 import { sidebarFrom, valueText } from '../../facts/sidebar.js';
 import { lifecycleFrom } from '../../lifecycle/settings.js';
-import type { OpParams } from '../../jobs/types.js';
+import type { JobView, OpParams } from '../../jobs/types.js';
 import type { McpToolContext, McpToolProvider, McpToolResult } from '../server.js';
 import { eventSchema, type SkillEvent } from '../../progression/core/skill-events.js';
 import { digest, requireRule } from '../../progression/core/values.js';
@@ -22,7 +22,7 @@ import {
   statistics,
   type Fields,
 } from '../../progression/adapter/projection.js';
-import type { NativePort, ObservedRecord } from '../../progression/adapter/record.js';
+import type { NativeJobOutcome, NativePort, ObservedRecord } from '../../progression/adapter/record.js';
 import { liveRead } from './repo.js';
 import { errorResult, type ProjectDeps } from './shape.js';
 
@@ -65,13 +65,17 @@ export function skillsPort(
       ...ctx,
       skillsFence: fence,
     });
+    if (result.isError) throw new NativeToolFailure(result);
     const first = result.content[0];
     const body =
       result.structuredContent ??
-      (first?.type === 'text'
-        ? (JSON.parse(first.text.split('\n')[0]!) as { status?: string; verified?: boolean })
-        : null);
-    if (result.isError) throw new NativeToolFailure(result);
+      (first?.type === 'text' ? (JSON.parse(first.text.split('\n')[0]!) as Obj) : null);
+    if (
+      (body?.status === 'queued' || body?.status === 'waiting_budget') &&
+      typeof body.jobId === 'string' &&
+      body.jobId
+    )
+      return body.jobId;
     if (!(
       (body?.status === 'written' && body.verified === true) ||
       ['duplicate', 'unchanged', 'no_change'].includes(String(body?.status))
@@ -88,6 +92,38 @@ export function skillsPort(
       );
   }
   return {
+    async wait(jobId): Promise<NativeJobOutcome> {
+      const project = pd.project.id;
+      const deadline = performance.now() + config.nativeJobWaitSeconds * 1000;
+      let job: JobView | undefined = pd.engine.queries.getJob(project, jobId);
+      for (;;) {
+        if (job?.status === 'succeeded' && job.result?.verified === true) return { status: 'verified' };
+        if (job?.status === 'failed' || job?.status === 'cancelled' || job?.status === 'succeeded') {
+          const error = job.lastError;
+          return {
+            status: 'failed',
+            error: new NativeToolFailure(
+              errorResult(
+                {
+                  ...error,
+                  code:
+                    error?.code ?? (job.status === 'cancelled' ? 'JOB_CANCELLED' : 'NATIVE_STEP_INCOMPLETE'),
+                  message:
+                    error?.message ?? `Native job ${jobId} ended as ${job.status} without verification.`,
+                  jobId,
+                  status: job.status,
+                },
+                pd,
+              ),
+            ),
+          };
+        }
+        const remaining = Math.ceil(deadline - performance.now());
+        if (remaining <= 0 || ctx.signal.aborted) return { status: 'pending' };
+        // The job service caps each long poll. Keep the same deadline through every poll.
+        job = await pd.engine.wait(project, jobId, remaining);
+      }
+    },
     assertScope: () =>
       checkWorking(read, pd.project.id, page, lifecycleFrom(pd.services?.projectSettings?.(pd.project.id))),
     async findEvent(eventId) {
@@ -248,7 +284,7 @@ export function skillsPort(
               fence,
             );
           if (key.startsWith('box/')) {
-            await call(
+            return call(
               'set_infobox_row',
               {
                 resource: page,
@@ -261,13 +297,12 @@ export function skillsPort(
               },
               fence,
             );
-            return;
           }
           const collection = links.find((l) => l.key === key);
           if (collection) {
             const current = fields[key] as string[],
               after = desired[key] as string[];
-            await setFacts(collection.property, {
+            return setFacts(collection.property, {
               links: {
                 [collection.property.title]: {
                   add: after.filter((id) => !current.includes(id)),
@@ -275,7 +310,6 @@ export function skillsPort(
                 },
               },
             });
-            return;
           }
           if (pools.some((p) => p === key)) {
             const item = items.find((i) => i.name === key);
@@ -296,14 +330,13 @@ export function skillsPort(
               requireRule(item && value, 'INVALID_METER');
               edit = { operation: 'set', itemId: item.id, ...value };
             }
-            await call(
+            return call(
               'set_meter',
               { resource: page, propertyId: meter.id, propertyVersion: meter.propertyVersion, edit },
               fence,
             );
-            return;
           }
-          await setFacts(stats, {
+          return setFacts(stats, {
             property: statGroup,
             facts: Object.fromEntries(keys.map((k) => [k, desired[k]])),
           });

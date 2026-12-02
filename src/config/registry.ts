@@ -756,6 +756,17 @@ const SPECS: readonly Spec[] = [
     applies: 'now',
   },
 
+  {
+    key: 'PROGRESSION_NATIVE_JOB_WAIT_SECONDS',
+    schema: 'tools',
+    group: 'mcp',
+    label: 'Skills wait per queued native job',
+    description:
+      'How long a Skills commit or reconcile waits for each queued native job before returning it as pending.',
+    unit: UNITS.seconds,
+    applies: 'now',
+  },
+
   // ---------------------------------------------------------------- Snapshots, backups and the journal
   {
     key: 'SNAPSHOT_MIN_FREE_GB',

@@ -9,7 +9,7 @@
  * - 401 without rate headers when the key is wrong (refused before counting);
  * - Idempotency-Key store with `Idempotent-Replay: true` replays;
  * - scripted faults: any status/code, 409 IN_PROGRESS, dropped connections (before or after the write commits),
- *   hung requests, and injected 429s that keep refusing their tier until Retry-After;
+ *   held responses, hung requests, and injected 429s that keep refusing their tier until Retry-After;
  * - R4 A7-04, live API drift (`drift`, an option and a field a test may set between requests): fields LegendKeeper
  *   returns that the vendored spec does not define, added to every object of a given spec schema (`Resource`, `Asset`,
  *   `Document`, `Run`, a block kind's `ParagraphBlock`, …) in every 2xx JSON answer, the state model's and the generic
@@ -97,11 +97,19 @@ class Window {
 }
 
 export type FaultAction =
-  | { kind: 'status'; status: number; code?: string; counted?: boolean; retryAfterS?: number }
+  | {
+      kind: 'status';
+      status: number;
+      code?: string;
+      counted?: boolean;
+      retryAfterS?: number;
+      until?: Promise<void>;
+    }
   | { kind: 'rate-limit'; tier: CountedTier; retryAfterS: number }
   | { kind: 'in-progress' }
   | { kind: 'drop' }
   | { kind: 'drop-after-commit' }
+  | { kind: 'defer-response'; until: Promise<void> }
   | { kind: 'hang' };
 
 export interface SeenCall {
@@ -344,21 +352,39 @@ export class MockLk {
     return best;
   }
 
-  private send(reply: FastifyReply, status: number, body: unknown, headers: Record<string, string>) {
+  private send(
+    reply: FastifyReply,
+    status: number,
+    body: unknown,
+    headers: Record<string, string>,
+    until?: Promise<void>,
+  ) {
     const requestId = this.echoed ?? `mock-${++this.seq}`;
-    void reply
-      .code(status)
-      .headers({ 'x-request-id': requestId, ...headers })
-      .type('application/json')
-      .send(status === 204 ? undefined : JSON.stringify(body));
+    const payload = status === 204 ? undefined : JSON.stringify(body);
+    const send = () => {
+      void reply
+        .code(status)
+        .headers({ 'x-request-id': requestId, ...headers })
+        .type('application/json')
+        .send(payload);
+    };
+    if (until) void until.then(send);
+    else send();
   }
 
-  private error(reply: FastifyReply, status: number, code: string, headers: Record<string, string> = {}) {
+  private error(
+    reply: FastifyReply,
+    status: number,
+    code: string,
+    headers: Record<string, string> = {},
+    until?: Promise<void>,
+  ) {
     this.send(
       reply,
       status,
       { message: `mock ${code}`, code, requestId: this.echoed ?? `mock-${this.seq + 1}` },
       headers,
+      until,
     );
   }
 
@@ -502,10 +528,16 @@ export class MockLk {
 
     if (action?.kind === 'status') {
       call.outcome = `status-${action.status}`;
-      this.error(reply, action.status, action.code ?? 'INTERNAL', {
-        ...headers,
-        ...(action.retryAfterS !== undefined ? { 'retry-after': String(action.retryAfterS) } : {}),
-      });
+      this.error(
+        reply,
+        action.status,
+        action.code ?? 'INTERNAL',
+        {
+          ...headers,
+          ...(action.retryAfterS !== undefined ? { 'retry-after': String(action.retryAfterS) } : {}),
+        },
+        action.until,
+      );
       return;
     }
 
@@ -564,7 +596,13 @@ export class MockLk {
       req.raw.socket.destroy();
       return;
     }
-    this.send(reply, status, body, { ...headers, ...(modelled?.headers ?? {}) });
+    this.send(
+      reply,
+      status,
+      body,
+      { ...headers, ...(modelled?.headers ?? {}) },
+      action?.kind === 'defer-response' ? action.until : undefined,
+    );
   }
 
   private count(tiers: CountedTier[], items: number, now: number) {

@@ -31,10 +31,10 @@ read_system_ledger {"project":"Arkona","resource":"<PAGE>"}
 
 ## Seed the fixture
 
-Keep the `PROPERTIES` group created by the job. Use `createProperty` for the remaining metadata rows under `Fixture Metadata` so the page has one `PROPERTIES` group and one Status row. Skip any group already present and confirm its values. The three Probe rows supply formatted content for the S2 group-write check.
+Add the remaining metadata rows to the existing `PROPERTIES` group with `set_facts`. Skip any other group already present and confirm its values. The three Probe rows supply formatted content for the S2 group-write check.
 
 ```text
-lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"keyValue","title":"Fixture Metadata","rows":[{"key":"Subject","text":"K4 S1 Skills Fixture"},{"key":"Scope","text":"Synthetic Working acceptance fixture"},{"key":"Continuity Type"},{"key":"Continuity"},{"key":"Inheritance"},{"key":"Temporal Scope"},{"key":"Reference Type"}]}}}
+set_facts {"project":"Arkona","page":"<PAGE>","property":"PROPERTIES","facts":{"Subject":"K4 S1 Skills Fixture","Scope":"Synthetic Working acceptance fixture","Continuity Type":"","Continuity":"","Inheritance":"","Temporal Scope":"","Reference Type":""},"lastMajorRevision":"skip"}
 lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"resourceCollection","title":"Dependencies","items":[]}}}
 lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"resourceCollection","title":"Related Sources","items":[]}}}
 lk_api_write {"project":"Arkona","operationId":"createProperty","params":{"path":{"resourceId":"<PAGE>"},"body":{"kind":"keyValue","title":"System Statistics","rows":[{"key":"STR","text":"pending"},{"key":"AGI","text":"pending"},{"key":"END","text":"pending"},{"key":"INT","text":"pending"},{"key":"MND","text":"pending"},{"key":"Level","text":"pending"},{"key":"Progress","text":"pending"},{"key":"Cap","text":"pending"},{"key":"Regime","text":"pending"},{"key":"Ordinary","text":"pending"},{"key":"Racial","text":"pending"},{"key":"Ascendant","text":"pending"},{"key":"Divine","text":"pending"},{"key":"Projection","text":"pending"},{"key":"Probe A","content":[{"text":"8","bold":true},{"text":" (fixture)","italic":true}]},{"key":"Probe B","content":[{"text":"9","bold":true},{"text":" (fixture)","italic":true}]},{"key":"Probe note","content":[{"text":"Preserve these runs","bold":true},{"text":" (fixture)","italic":true}]}]}}}
@@ -60,6 +60,17 @@ lk_api_read {"project":"Arkona","operationId":"listProperties","params":{"path":
 ```
 
 Wait for the repair job to succeed and verify exactly one `Status` row in `PROPERTIES` with the value `Working`. If setup was interrupted, create only the missing documents or properties from the steps above. Confirm the ledger is still empty, then continue from the S1-1 `progression_plan` below.
+
+### Resume after a commit was interrupted
+
+For the 2 December Gate 2 run, use page `k3as3pnh8u5krg3brvby18ft` as `<PAGE>`. Confirm its Working location, name, tag and Status as above. The S1-1 ledger append was verified and the queued System Statistics job later succeeded. Reconcile the rest of the projection.
+
+```text
+progression_reconcile {"project":"Arkona","page":"<PAGE>"}
+progression_read {"project":"Arkona","page":"<PAGE>","view":"author"}
+```
+
+The bridge waits for queued native jobs it recorded, up to `PROGRESSION_NATIVE_JOB_WAIT_SECONDS` per job (120 seconds by default). If it returns `projection_pending` or `append_pending`, record `pendingJobs` and call `progression_reconcile` again to follow the existing jobs. Resume from the next sequence once reconcile reports `verified` and the author read has no differences. For the 2 December fixture that means planning S1-2, then S1-3.
 
 ## Plan and commit S1
 
@@ -107,4 +118,4 @@ bridge_journal_lookup {"project":"Arkona","jobId":"<GROUP_JOB_ID>"}
 progression_reconcile {"project":"Arkona","page":"<PAGE>"}
 ```
 
-Expect one updateProperty for System Statistics, with Probe A set to 12 and Probe B to 13. Compare every row ID and rank and every untouched row's raw content runs, including the formatted Probe note. The final reconcile reports verified at 3. Restore the original setting and record the readbacks, job IDs, initial and final hashes and any discrepancy against the deployed revision.
+Expect one updateProperty for System Statistics. Probe A and Probe B are replaced with plain-text runs of 12 and 13 respectively. Compare the untouched Probe note's raw content runs in both reads and confirm every row retains its ID and rank. The final reconcile reports verified at 3. Restore the original setting and record the readbacks, job IDs, initial and final hashes and any discrepancy against the deployed revision.
