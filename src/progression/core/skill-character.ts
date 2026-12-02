@@ -4,6 +4,7 @@ import { emptyInvestment, type Investment } from '../skills/state.js';
 import { skillEffectProvider } from '../skills/effects.js';
 import { actionEvent, initiate, type Actions } from './skill-actions.js';
 import { type ParsedEvent } from './skill-events.js';
+import { noVariants, type RacialVariantRegistry, type VariantRef } from './racial-variants.js';
 import { SCALE } from './fixed.js';
 import {
   baseline,
@@ -17,7 +18,16 @@ import {
   type Resolver,
 } from './skill-resources.js';
 import type { RuleSet } from './skill-rules.js';
-import { awardAmount, awardXp, complete, grantLevel, progression, refund, spend } from './skill-xp.js';
+import {
+  awardAmount,
+  awardXp,
+  beginAscension,
+  complete,
+  grantLevel,
+  progression,
+  refund,
+  spend,
+} from './skill-xp.js';
 import { flat, max, requireRule, statKeys, total, type Stats } from './values.js';
 
 function empty(r: RuleSet, time: bigint) {
@@ -34,7 +44,7 @@ function empty(r: RuleSet, time: bigint) {
     actions: { active: [], cooldowns: [] } as Actions,
   };
 }
-export type SkillCharacter = ReturnType<typeof empty> & { investment?: Investment };
+export type SkillCharacter = ReturnType<typeof empty> & { investment?: Investment; variant?: VariantRef };
 
 function refresh(s: SkillCharacter, r: RuleSet, resolve: Resolver, graphs: GraphResolver) {
   const stats = { ...s.stats },
@@ -43,7 +53,12 @@ function refresh(s: SkillCharacter, r: RuleSet, resolve: Resolver, graphs: Graph
     const provider = skillEffectProvider(s, graphs, r);
     for (const k of statKeys) stats[k] += provider.stats[k];
     const fx = effectsInput.parse(provider.effects());
-    for (const pool of ['hp', 'ap', 'sta'] as const) effects[pool] += fx[pool];
+    for (const pool of ['hp', 'ap', 'sta'] as const) {
+      effects[pool] += fx[pool];
+      const percentages = fx.poolPercent?.[pool];
+      if (percentages?.length)
+        (effects.poolPercent ??= {})[pool] = [...(effects.poolPercent?.[pool] ?? []), ...percentages];
+    }
     for (const rate of ['apRate', 'staRate'] as const) {
       effects[rate].flat += fx[rate].flat;
       effects[rate].percent.push(...fx[rate].percent);
@@ -81,6 +96,7 @@ export function reduceEvent(
   e: ParsedEvent,
   resolve: Resolver,
   graphs: GraphResolver = noGraphs,
+  variants: RacialVariantRegistry = noVariants,
 ): SkillCharacter {
   const r = resolve(e.ruleVersion),
     b = e.body,
@@ -110,7 +126,9 @@ export function reduceEvent(
         removeRace(s, graphs, id);
       }
       s.race = b.race;
-      s.stats = baseline(b.race, b.allocation, r);
+      s.stats = baseline(b.race, b.allocation, r, b.variant, variants);
+      if (b.variant) s.variant = b.variant;
+      else delete s.variant;
       for (const k of statKeys) s.stats[k] += s.adult?.[k] ?? 0n;
       break;
     }
@@ -129,8 +147,7 @@ export function reduceEvent(
       s.soul = true;
       break;
     case 'ascension.begin':
-      requireRule(s.xp.regime === 'mortal', 'ascension already begun');
-      s.xp.regime = 'divine';
+      beginAscension(s, r);
       break;
     case 'ascension.complete':
       complete(s, r, id);
@@ -138,7 +155,7 @@ export function reduceEvent(
     case 'ascension.reverse':
       throw new Error('UNSUPPORTED');
     case 'xp.award':
-      awardXp(s, r, id, awardAmount(b.B, b.C, b.N));
+      awardXp(s, r, id, awardAmount(b.B, b.C, b.N, r));
       break;
     case 'currency.spend':
       spend(s, b.currency, b.amount, id);
@@ -170,7 +187,7 @@ export function reduceEvent(
       s.activity = { casting: b.casting, strenuous: b.strenuous };
       break;
     case 'resource.spend':
-      requireRule(pay(b.pool, s.pools[b.pool], b.amount, s.now, resolve), 'insufficient resources');
+      requireRule(pay(b.pool, s.pools[b.pool], b.amount, s.now, resolve, r), 'insufficient resources');
       break;
     case 'action.initiate':
       initiate(s, b.id, b.definition, b.qualified, r, resolve);
@@ -178,7 +195,7 @@ export function reduceEvent(
     case 'action.complete':
     case 'action.interrupt':
     case 'upkeep.due':
-      actionEvent(s, b.id, b.type, resolve);
+      actionEvent(s, b.id, b.type, resolve, r);
       break;
     case 'time.elapse':
       break;

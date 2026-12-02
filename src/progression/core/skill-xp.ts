@@ -1,5 +1,5 @@
 import { decimal, requireRule } from './values.js';
-import { fraction, roundRatio, type Fraction } from './fixed.js';
+import { floorRatio, fraction, roundCalculated, type Fraction } from './fixed.js';
 import type { RuleSet } from './skill-rules.js';
 
 export type Currency = 'ordinary' | 'racial' | 'ascendant' | 'divine';
@@ -72,13 +72,27 @@ export function interval(level: bigint, regime: Progression['xp']['regime'], r: 
   const x = r.xp;
   return regime === 'mortal'
     ? (level + x.mortalOffset) ** 2n
-    : roundRatio(x.divineBase * x.numerator ** level, x.denominator ** level);
+    : roundCalculated(
+        x.divineBase * x.numerator ** level,
+        x.denominator ** level,
+        r.rounding?.divineInterval,
+      );
 }
-export function awardAmount(B: string, C: string, N: string) {
+export function awardAmount(B: string, C: string, N: string, r?: RuleSet) {
   const b = decimal.parse(B),
     c = decimal.parse(C),
     n = decimal.parse(N);
-  return roundRatio(b.n * c.n * (n.d + n.n), b.d * c.d * n.d);
+  return roundCalculated(b.n * c.n * (n.d + n.n), b.d * c.d * n.d, r?.rounding?.xpAward);
+}
+
+export function beginAscension(s: Progression, r: RuleSet) {
+  const x = s.xp;
+  requireRule(x.regime === 'mortal', 'ascension already begun');
+  x.regime = 'divine';
+  if (r.rounding?.ascensionCarry === 'floor-once') {
+    const cost = interval(x.level, x.regime, r);
+    x.p = fraction(floorRatio(x.p.n * cost, x.p.d), cost);
+  }
 }
 
 export function awardXp(s: Progression, r: RuleSet, id: string, amount: bigint) {

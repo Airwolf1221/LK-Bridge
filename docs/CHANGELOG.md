@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — K5 Skills v2
+
+- New Skills ledgers default to v2. Existing v1 pins, the v1 digest and the Gate 2 zero-write replay are unchanged.
+- V2 floors calculated XP, effective attributes and pool maxima, and shows only whole current resource points.
+  It accepts additive percentage bonuses to maxima and preserves exact recovery and debit accounting.
+- New builds use the canon racial arrays or an immutable Nephilim or Devil variant. K6 will supply durable
+  variant storage. [ADR 0089](adr/0089-skills-v2.md) · [K5 guide](progression/skills-v2.md)
+
 ## Unreleased — K4.2 Skills XP display and promotion verification
 
 - System Statistics and the Skills infobox show exact XP into the current interval and its cost, with digit grouping

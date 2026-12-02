@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { skillsV1, type RuleSet } from '../core/skill-rules.js';
 import { digest, name, nat, requireRule, statKeys } from '../core/values.js';
 
 export const fact = z.strictObject({
@@ -103,7 +104,7 @@ function freeze<T>(value: T): T {
 
 // Edges have local endpoints. A Mastery's qualifiers are implicit terminal links;
 // explicitly drawing those links has the same meaning.
-export function loadGraph(input: unknown) {
+export function loadGraph(input: unknown, rules = skillsV1) {
   const { digest: supplied, ...g } = definition.parse(input);
   const hash = digest(g);
   requireRule(!supplied || hash === supplied, 'graph digest mismatch');
@@ -150,13 +151,12 @@ export function loadGraph(input: unknown) {
       }
     }
     for (const e of [...n.effects, ...(n.mastery?.options.map((o) => o.effect) ?? [])]) {
-      if (typeof e.target === 'string' && e.target.startsWith('SKL_'))
-        requireRule(e.kind !== 'percent', 'no approved rounding rule');
       if (typeof e.target === 'string' && !e.target.endsWith('Rate') && e.kind === 'flat')
         requireRule(!e.value.includes('.'), 'integral flat required');
       if (typeof e.target === 'object' && e.target.type === 'improvement') unique(e.target.abilityIds);
     }
   }
+  validateGraphRules(g, rules);
   for (const [a, b] of g.edges) {
     requireRule(
       a !== b && adjacent.has(a) && adjacent.has(b) && (nodes.has(a) || nodes.has(b)),
@@ -193,6 +193,15 @@ export function loadGraph(input: unknown) {
   });
 }
 export type Graph = ReturnType<typeof loadGraph>;
+export function validateGraphRules(g: { nodes: readonly Node[] }, rules: RuleSet) {
+  if (rules.rounding?.poolMaximum === 'floor-once') return;
+  for (const n of g.nodes)
+    for (const e of [...n.effects, ...(n.mastery?.options.map((o) => o.effect) ?? [])])
+      requireRule(
+        e.kind !== 'percent' || typeof e.target !== 'string' || !e.target.startsWith('SKL_'),
+        'no approved rounding rule',
+      );
+}
 export function graphRegistry(...graphs: Graph[]) {
   const key = (g: Pick<GraphRef, 'graphId' | 'version'>) => JSON.stringify([g.graphId, g.version]);
   const byRevision = new Map(graphs.map((g) => [key(g), g]));

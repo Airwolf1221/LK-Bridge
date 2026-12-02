@@ -1,12 +1,13 @@
 import {
   appendSkill,
   emptyLedger,
+  ledgerRules,
   replaySkills,
   type RecordEntry,
   type SkillSnapshot,
 } from '../core/skill-ledger.js';
 import type { SkillEvent } from '../core/skill-events.js';
-import { skillsV1 } from '../core/skill-rules.js';
+import { noVariants, type RacialVariantRegistry } from '../core/racial-variants.js';
 import { digest, requireRule } from '../core/values.js';
 import { graphRegistry, type Graph } from './definitions.js';
 import { skillProjection, holderView, holderSearch, type SkillProjection } from './views.js';
@@ -26,6 +27,7 @@ export class MemorySkillStore {
   constructor(
     graphs: readonly Graph[],
     private readonly projections = new Map<string, StoredSkillProjection>(),
+    private readonly variants: RacialVariantRegistry = noVariants,
   ) {
     this.graphs = [...graphs];
     requireRule(new Set(graphs.map((g) => g.graphId)).size === graphs.length, 'ambiguous graph version');
@@ -35,19 +37,21 @@ export class MemorySkillStore {
     return this.streams.get(id) ?? emptyLedger();
   }
   private project(s: SkillSnapshot) {
-    return skillProjection(s, this.graphs, this.resolve, skillsV1);
+    return skillProjection(s, this.graphs, this.resolve);
   }
   read(characterId: string) {
     const snap = this.snapshot(characterId);
     const sources = new Map(snap.events.map((e) => [e.eventId, e.source]));
     const s = snap.state;
+    const rules = ledgerRules(snap);
     return structuredClone({
       characterId,
       head: headOf(snap),
-      rule: { version: skillsV1.version, digest: skillsV1.digest },
+      rule: { version: rules.version, digest: rules.digest },
       graphs: this.graphs.map(({ graphId, version, digest }) => ({ graphId, version, digest })),
       facts: {
         race: s?.race,
+        ...(s?.variant ? { variant: s.variant } : {}),
         soul: s?.soul,
         regime: s?.xp.regime,
         completed: s?.completed,
@@ -61,7 +65,7 @@ export class MemorySkillStore {
   character(id: string) {
     const snapshot = () => this.snapshot(id);
     const readback = () => {
-      const snap = replaySkills(snapshot().events, undefined, this.resolve);
+      const snap = replaySkills(snapshot().events, undefined, this.resolve, this.variants);
       const observed = this.project(snap);
       const saved = this.projections.get(id);
       const stored = saved?.data ?? null;
@@ -81,7 +85,7 @@ export class MemorySkillStore {
         expectedHead: action.expectedHead === undefined ? headOf(prior) : action.expectedHead,
       });
       try {
-        const next = appendSkill(prior, event, undefined, this.resolve);
+        const next = appendSkill(prior, event, undefined, this.resolve, this.variants);
         return structuredClone({
           ok: true as const,
           event,
@@ -108,7 +112,7 @@ export class MemorySkillStore {
           (!prior.events.some((e) => e.eventId === event.eventId) && headOf(prior) !== expectedHead)
         )
           throw new Error('CONFLICT');
-        const next = appendSkill(prior, event, undefined, this.resolve);
+        const next = appendSkill(prior, event, undefined, this.resolve, this.variants);
         if (next === prior) return { head: headOf(prior), appended: false };
         const projection = this.project(next);
         // Synchronous compare-and-append is the in-memory writer boundary.

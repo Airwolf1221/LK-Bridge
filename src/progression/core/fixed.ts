@@ -1,4 +1,4 @@
-import { skillsV1 } from './skill-rules.js';
+import { skillsV1, type CalculatedRounding } from './skill-rules.js';
 import { SCALE, requireRule } from './values.js';
 
 export { SCALE };
@@ -7,6 +7,15 @@ export function roundRatio(n: bigint, d: bigint): bigint {
   requireRule(d > 0n, 'positive denominator required');
   if (n < 0n) return -roundRatio(-n, d);
   return (2n * n + d) / (2n * d);
+}
+
+export function floorRatio(n: bigint, d: bigint): bigint {
+  requireRule(d > 0n, 'positive denominator required');
+  return n / d - (n % d < 0n ? 1n : 0n);
+}
+
+export function roundCalculated(n: bigint, d: bigint, mode: CalculatedRounding = 'half-up-once') {
+  return mode === 'floor-once' ? floorRatio(n, d) : roundRatio(n, d);
 }
 
 export function root(n: bigint, degree: bigint): bigint {

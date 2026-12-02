@@ -27,7 +27,7 @@ interface Fixture {
   checkpoints: { seq: number; expected: Record<string, unknown> }[];
 }
 export const manifest = json('manifest') as Manifest;
-export const graphs = (json('graphs') as unknown[]).map(loadGraph);
+export const graphs = (json('graphs') as unknown[]).map((input) => loadGraph(input, skillsV1));
 const resolve = graphRegistry(...graphs);
 export function verifyManifest() {
   const { digest: hash, ...data } = manifest;
