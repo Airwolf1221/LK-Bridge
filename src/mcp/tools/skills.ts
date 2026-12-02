@@ -96,7 +96,7 @@ export function skillsTools(deps: ToolDeps): McpToolProvider[] {
       access: 'write',
       annotations: writes,
       description:
-        'Re-plan the reviewed event on its Arkona Working fixture, append once and verify changed projections. Costs one ledger append and the differing native writes.',
+        'Re-plan the reviewed event on its Arkona Working fixture, append once and verify changed projections. A job still running at the wait limit yields append_pending or projection_pending with pendingJobs. Continue with progression_reconcile. Costs one ledger append and the differing native writes.',
       inputSchema: z.strictObject({
         ...target,
         source: sourceSchema,
@@ -110,7 +110,7 @@ export function skillsTools(deps: ToolDeps): McpToolProvider[] {
       access: 'write',
       annotations: writes,
       description:
-        'Replay the authoritative ledger. Complete outstanding projection writes, read back and report any author drift. A verified record costs reads only.',
+        'Wait for any pending native job, replay the authoritative ledger and complete outstanding projection writes. Read back and report any author drift. If a job is still pending at the wait limit, reconcile again. A verified record costs reads only.',
       inputSchema: z.strictObject({
         ...target,
         restoreProjection: z

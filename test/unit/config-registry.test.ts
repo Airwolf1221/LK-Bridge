@@ -149,6 +149,7 @@ describe('the registry agrees with the schemas', () => {
         .map((e) => [e.key, [e.default, e.min, e.max]]),
     );
     expect(table).toEqual({
+      PROGRESSION_NATIVE_JOB_WAIT_SECONDS: [120, 1, 600],
       UPLOAD_MAX_BYTES: [10485760, 1024, 104857600],
       UPLOAD_FETCH_TIMEOUT_MS: [15000, 1000, 120000],
       UPLOAD_PUT_TIMEOUT_MS: [120000, 5000, 600000],

@@ -6,7 +6,7 @@ import { skillsV1 } from '../core/skill-rules.js';
 import { digest, requireRule } from '../core/values.js';
 import { graphRegistry } from '../skills/definitions.js';
 import { skillProjection, holderView } from '../skills/views.js';
-import type { SkillsJournal } from './journal.js';
+import type { PendingNativeJob, SkillsJournal } from './journal.js';
 import { marker, nativeFields, statistics, type Fields } from './projection.js';
 import { sourceSchema, type Source, type DefinitionProvider } from './provider.js';
 
@@ -15,15 +15,19 @@ export interface ObservedRecord {
   fields: Fields;
   fieldHashes: Record<string, string>;
   versions: Record<string, string>;
-  append(event: LedgerEvent): Promise<void>;
+  /** The job id if the native tool accepted the append and is still running. */
+  append(event: LedgerEvent): Promise<string | undefined>;
   hiddenCommand(hash: string): Promise<SkillEvent>;
-  // Each write uses the versions from THIS observation. It returns only after S2 verification.
-  write(keys: string[], desired: Fields): Promise<void>;
+  // Each write uses the versions from this observation. A queued write returns its job id.
+  write(keys: string[], desired: Fields): Promise<string | undefined>;
 }
+export type NativeJobOutcome = { status: 'verified' | 'pending' } | { status: 'failed'; error: Error };
+
 export interface NativePort {
   observe(): Promise<ObservedRecord>;
   findEvent(eventId: string): Promise<LedgerEvent | undefined>;
   assertScope(): Promise<void>;
+  wait(jobId: string): Promise<NativeJobOutcome>;
 }
 const equal = (a: unknown, b: unknown) => digest(a ?? null) === digest(b ?? null);
 const inputs = z.strictObject({
@@ -186,18 +190,56 @@ export class NativeSkillsRecord {
       };
     }
   }
+  private async waitForNative(pending: PendingNativeJob) {
+    const outcome = await this.port.wait(pending.jobId);
+    const append = pending.keys[0] === 'append';
+    if (outcome.status === 'pending')
+      return {
+        status: append ? 'append_pending' : 'projection_pending',
+        head: pending.head,
+        pendingJobs: [pending.jobId],
+        ...(append ? {} : { seq: pending.event.seq, committedEventId: pending.event.eventId }),
+      };
+    if (outcome.status === 'failed') {
+      this.journal.settle(this.project, this.page, pending, 'unconfirmed');
+      throw outcome.error;
+    }
+
+    const record = await this.load();
+    this.journal.settle(this.project, this.page, pending, 'verified');
+    requireRule(record.parent && equal(record.parent, pending.event), 'STALE_HEAD');
+    requireRule(!record.changes.some(({ key }) => pending.keys.includes(key)), 'READBACK_MISMATCH');
+    return { record };
+  }
+  private async resumeNative() {
+    const pending = this.journal.pending(this.project, this.page);
+    if (pending) return this.waitForNative(pending);
+  }
+  private async queueNative(pending: PendingNativeJob) {
+    // Keep the receipt before waiting, including when the bridge or caller stops in the meantime.
+    this.journal.queue(this.project, this.page, pending);
+    return this.waitForNative(pending);
+  }
   async commit(source: Source, token: string) {
     return this.journal.writer(this.project, this.page, async () => {
       await this.port.assertScope();
-      const { r, event, duplicate, token: current } = await this.prepare(source, await this.load());
+      const resumed = await this.resumeNative();
+      if (resumed && 'status' in resumed) return resumed;
+      const {
+        r,
+        event,
+        duplicate,
+        token: current,
+      } = await this.prepare(source, resumed?.record ?? (await this.load()));
       if (!duplicate) {
         requireRule(current === token, 'STALE_PLAN');
         if (r.changes.length) return { status: 'reconcile_required', differences: r.changes };
         const hash = digest(event);
         this.journal.intent(this.project, this.page, event);
         await this.port.assertScope();
+        let jobId;
         try {
-          await r.observed.append(event);
+          jobId = await r.observed.append(event);
         } catch (error) {
           // An ambiguous acknowledgement is decided by the provider, by identity AND content.
           const found = await this.port.findEvent(event.eventId);
@@ -213,6 +255,10 @@ export class NativeSkillsRecord {
             throw error;
           }
         }
+        if (jobId) {
+          const queued = await this.queueNative({ event, jobId, keys: ['append'], head: r.head });
+          return 'status' in queued ? queued : this.sync(event, undefined, queued.record);
+        }
         this.journal.step(this.project, this.page, event.eventId, hash, 'append', 'verified');
       }
       return this.sync(event);
@@ -221,11 +267,17 @@ export class NativeSkillsRecord {
   reconcile(restoreProjection?: string) {
     return this.journal.writer(this.project, this.page, async () => {
       await this.port.assertScope();
-      return this.sync(undefined, restoreProjection);
+      const resumed = await this.resumeNative();
+      if (resumed && 'status' in resumed) return resumed;
+      return this.sync(undefined, restoreProjection, resumed?.record);
     });
   }
-  private async sync(committed?: LedgerEvent, restoreProjection?: string) {
-    let r = await this.load();
+  private async sync(
+    committed?: LedgerEvent,
+    restoreProjection?: string,
+    observed?: Awaited<ReturnType<NativeSkillsRecord['load']>>,
+  ) {
+    let r = observed ?? (await this.load());
     if (committed) {
       requireRule(
         r.observed.events.some((event) => event.eventId === committed.eventId && equal(event, committed)),
@@ -268,11 +320,18 @@ export class NativeSkillsRecord {
         attempted.add(key);
         step(key, 'writing');
       }
+      let jobId;
       try {
-        await r.observed.write(selected, r.desired);
+        jobId = await r.observed.write(selected, r.desired);
       } catch (error) {
         for (const key of selected) step(key, 'unconfirmed');
         throw error;
+      }
+      if (jobId) {
+        const queued = await this.queueNative({ event: tail, jobId, keys: selected, head });
+        if ('status' in queued) return queued;
+        r = queued.record;
+        continue;
       }
       r = await this.load();
       requireRule(r.head === head && r.parent && digest(r.parent) === hash, 'STALE_HEAD');

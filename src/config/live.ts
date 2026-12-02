@@ -137,6 +137,7 @@ type Section = 'upload' | 'images' | 'snapshots' | 'progression' | null;
 export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, string]>> = {
   PROGRESSION_LEDGER_FORMAT: ['progression', 'ledgerFormat'],
   SYSTEM_STATISTICS_GROUP_WRITE: ['progression', 'groupWrite'],
+  PROGRESSION_NATIVE_JOB_WAIT_SECONDS: ['progression', 'nativeJobWaitSeconds'],
   UPLOAD_FETCH_TIMEOUT_MS: ['upload', 'fetchTimeoutMs'],
   UPLOAD_PUT_TIMEOUT_MS: ['upload', 'putTimeoutMs'],
   IMAGE_MAX_PIXELS: ['images', 'maxPixels'],

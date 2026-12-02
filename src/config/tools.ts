@@ -16,6 +16,7 @@ export const DEFAULT_PROGRESSION_SETTINGS = {
   ledgerFormat: 'code',
   hiddenDocumentName: 'Hidden',
   groupWrite: false,
+  nativeJobWaitSeconds: 120,
 } as const;
 
 /** The tool layer's schema (`loadToolsConfig`). Exported for the settings registry (v3 F8, ADR 0073). */
@@ -34,6 +35,7 @@ export const TOOLS_ENV_SCHEMA = z.object({
     .max(500)
     .default(DEFAULT_PROGRESSION_SETTINGS.hiddenDocumentName),
   SYSTEM_STATISTICS_GROUP_WRITE: bool(DEFAULT_PROGRESSION_SETTINGS.groupWrite),
+  PROGRESSION_NATIVE_JOB_WAIT_SECONDS: intFrom(DEFAULT_PROGRESSION_SETTINGS.nativeJobWaitSeconds, 1, 600),
   /** Largest image the bridge will upload (decoded bytes), from base64 or a URL. */
   UPLOAD_MAX_BYTES: intFrom(10 * 1024 * 1024, 1024, 100 * 1024 * 1024),
   /** `lk_upload_image` may fetch a public https URL. Set false to accept base64 only. */
@@ -202,6 +204,7 @@ export interface ToolsSettings {
     readonly ledgerFormat: 'code' | 'table';
     readonly hiddenDocumentName: string;
     readonly groupWrite: boolean;
+    readonly nativeJobWaitSeconds: number;
   };
   readonly upload: {
     readonly maxBytes: number;
@@ -407,6 +410,7 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
       ledgerFormat: e.PROGRESSION_LEDGER_FORMAT,
       hiddenDocumentName: e.HIDDEN_DOCUMENT_NAME,
       groupWrite: e.SYSTEM_STATISTICS_GROUP_WRITE,
+      nativeJobWaitSeconds: e.PROGRESSION_NATIVE_JOB_WAIT_SECONDS,
     },
     upload: {
       maxBytes: e.UPLOAD_MAX_BYTES,
