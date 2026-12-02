@@ -864,6 +864,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   // R4 A5-05: a check a stop left `running` is closed now (ADR 0023: this process alone serves the database), so the
   // dashboard's "Check now" is not refused as already running (409 CHECK_RUNNING) after a restart.
   chronology.store.closeStaleChecks();
+  // v3 F15 (ADR 0090): likewise a split: it waits, stopped, for the owner's Resume.
+  chronology.splits.closeStale();
   // v2 D2 (ADR 0040): the map-feature checks inside the lock (the compare-and-swap for writes LegendKeeper does not
   // version, and the verify after them). Pure functions; nothing to configure.
   const detachMaps = Object.entries(mapCheckers()).map(([name, fn]) => engine.registerMapChecker(name, fn));

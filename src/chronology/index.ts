@@ -976,7 +976,11 @@ export function createChronology(d: ChronologyDeps): Chronology {
     // v3 F15 (ADR 0090): every part's table document by its name (`<Age> - Table (<range>)`). The first part may still
     // carry the age's plain name (a split renames it last).
     const want: [string, string[], string][] = [[c.mainDocumentId, [c.names.mainDocument], 'page']];
+    // A split renames its source last: until then (running or stopped) any table name of the age is accepted.
+    const open = splits.ages(projectId);
+    const lenient = new Set<string>();
     for (const a of c.ages) {
+      if (open.has(a.name)) for (const p of partsOf(a)) lenient.add(`${p.tableDocumentId}\u0000${nameKey(a.name)}`);
       partsOf(a).forEach((p, i) => {
         const name = partTableName(c, a.name, p);
         const plain = `${a.name}${c.names.tableSuffix}`;
@@ -993,7 +997,9 @@ export function createChronology(d: ChronologyDeps): Chronology {
           code: 'CHRONOLOGY_CHANGED',
           message: `The confirmed document “${name}” (${id}) is no longer on the chronology. ${how}`,
         };
-      if (!names.some((n) => nameKey(x.name) === nameKey(n)) || x.type !== type)
+      const ofAge = readTableName(x.name, c.names.tableSuffix);
+      const allowed = ofAge !== null && lenient.has(`${id}\u0000${nameKey(ofAge.age)}`);
+      if ((!allowed && !names.some((n) => nameKey(x.name) === nameKey(n))) || x.type !== type)
         return {
           ok: false,
           code: 'CHRONOLOGY_CHANGED',
@@ -1427,6 +1433,11 @@ export function createChronology(d: ChronologyDeps): Chronology {
     const c = ready.config;
     const age = c.ages.find((a) => nameKey(a.name) === nameKey(fix.age));
     if (!age) throw new ChronologyError('AGE_NOT_FOUND', `No age of the chronology is named “${fix.age}”.`);
+    if (splits.ages(projectId).has(age.name))
+      throw new ChronologyError(
+        'CHRONOLOGY_SPLITTING',
+        `The ${age.name} table is being split into parts; its repairs wait until the split has finished. Nothing was proposed.`,
+      );
     const stopped = store
       .incomplete(projectId)
       .find((r) => r.ages.some((a) => nameKey(a) === nameKey(age.name)));
@@ -2008,15 +2019,18 @@ export function createChronology(d: ChronologyDeps): Chronology {
       parts: plan.parts.map((p) => ({ range: p.range, rows: p.rows, bytes: p.bytes })),
       estimate: plan.estimate,
     });
-    void launch(projectId, actor, rec.id);
+    void launch(projectId, actor, rec.id).catch((e: unknown) =>
+      d.log?.warn({ err: e, splitId: rec.id }, 'chronology split stopped by an unexpected error'),
+    );
     return rec;
   };
 
-  const resumeSplit: Chronology['resumeSplit'] = async (actor, projectId, id) => {
+  // Not async: a refusal throws at once (the dashboard answers it), the run itself is the promise.
+  const resumeSplit: Chronology['resumeSplit'] = (actor, projectId, id) => {
     if (actor !== 'owner') throw new ChronologyError('NOT_OWNER', 'Only the owner resumes a split.');
     const rec = splits.get(projectId, id);
     if (!rec) throw new ChronologyError('NOT_FOUND', `No split ${id}.`);
-    if (rec.state !== 'stopped' && !running.has(`${projectId}:${id}`) && rec.state !== 'running')
+    if (rec.state !== 'stopped' && rec.state !== 'running')
       throw new ChronologyError('NOT_STOPPED', `Split ${id} is ${rec.state}.`);
     d.audit(actor, 'chronology.split_resume', projectId, null, { splitId: id, phase: rec.phase });
     return launch(projectId, actor, id);

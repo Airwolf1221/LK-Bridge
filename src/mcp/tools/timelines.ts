@@ -389,6 +389,19 @@ function stoppedChange(
   ages: readonly string[],
 ): { resume: ChronologyRecord | null; refusal: Answer | null } {
   const store = pd.services!.chronology!.store;
+  // v3 F15 (ADR 0090): an age whose table is being split (running or stopped) takes no row changes until it ends.
+  const splitting = pd.services!.chronology!.splitting(ch.ctx.projectId);
+  const held = ages.find((a) => [...splitting].some((b) => nameKey(a) === nameKey(b)));
+  if (held !== undefined)
+    return {
+      resume: null,
+      refusal: refuse(
+        pd,
+        'CHRONOLOGY_SPLITTING',
+        `The ${held} table is being split into parts (see the Chronology page); its rows change again once the split has finished. Nothing was done.`,
+        { age: held },
+      ),
+    };
   for (const rec of store.incomplete(ch.ctx.projectId)) {
     const job = rec.jobId ? pd.engine.queries.getJob(ch.ctx.projectId, rec.jobId) : null;
     const running = job && !['succeeded', 'failed', 'cancelled'].includes(job.status);

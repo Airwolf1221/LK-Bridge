@@ -20,6 +20,10 @@ import type {
   ChronologyLookupView,
   ChronologyRecordView,
   ChronologyRecordsResponse,
+  ChronologySplitPlan,
+  ChronologySplitPlanResponse,
+  ChronologySplitRecord,
+  ChronologySplitsResponse,
   ChronologyStyle,
   ChronologyTableOnlyResponse,
   ChronologyView,
@@ -71,6 +75,8 @@ export function ChronologyPage() {
       {selected ? <SettingsCard project={selected} v={settings} /> : <Empty>No project is selected.</Empty>}
       <CheckCard project={selected} r={check} onMarked={tableOnly.reload} />
       <TableOnlyCard project={selected} r={tableOnly} check={check.data?.last ?? null} />
+      {/* v3 F15 (ADR 0090): splitting an age's table into parts by year. */}
+      <SplitCard project={selected} check={check.data?.last ?? null} onDone={reloadAll} />
       <AutomationCard r={automation} />
       {/* v3 F14 (ADR 0084): the migration map and the chronology prose check. */}
       <MigrationMapCard project={selected} />
@@ -564,6 +570,13 @@ function LookupResult({
 
 // ================================================================================================== check
 
+/** v3 F15 (ADR 0090): the part of a split age a count or order finding is of. */
+const partOf = (f: ChronologyFinding): { tableDocumentId?: string } =>
+  typeof f.detail?.tableDocumentId === 'string' ? { tableDocumentId: f.detail.tableDocumentId } : {};
+
+/** v3 F15: a size in KB, as the settings give it. */
+const kbText = (bytes: number): string => `${fmtInt(Math.round(bytes / 1024))} KB`;
+
 const KIND: Record<ChronologyFindingKind, string> = {
   row_without_event: 'Row without an event',
   date_mismatch: 'Row and event disagree about the date',
@@ -576,6 +589,10 @@ const KIND: Record<ChronologyFindingKind, string> = {
   unreadable_date: 'Date the engine cannot read',
   event_in_tie: 'Event in a tie',
   date_text_differs: 'Written differently',
+  // v3 F15 (ADR 0090)
+  row_in_wrong_part: 'Row in the wrong part',
+  table_size_warning: 'Table nearing the size limit',
+  table_split_due: 'Table due to be split',
   not_found: 'Not found',
 };
 const CHECK_STATE: Record<string, { text: string; tone: 'ok' | 'warn' | 'bad' | 'info' }> = {
@@ -679,7 +696,7 @@ function CheckCard({
           project,
           age: f.age,
           kind: repair,
-          ...(repair === 'uri' ? { eventId: id } : repair === 'order' ? {} : { rowId: id }),
+          ...(repair === 'uri' ? { eventId: id } : repair === 'order' ? partOf(f) : { rowId: id }),
         }),
       )
         .then((res) => done(key, res))
@@ -717,7 +734,7 @@ function CheckCard({
           project,
           age: f.age,
           ...(count
-            ? { kind: 'count' }
+            ? { kind: 'count', ...partOf(f) }
             : eventId
               ? { kind: 'orphan', eventId }
               : { rowId, ...(shape ? { confirmShapeChange: true } : {}) }),
@@ -1076,6 +1093,7 @@ function AgesTable({ ages }: { ages: readonly ChronologyAgeSummary[] }) {
             <th>Rows</th>
             <th>Events</th>
             <th>Main count</th>
+            <th>Size</th>
             <th>Dates</th>
             <th>Paired by</th>
           </tr>
@@ -1087,6 +1105,23 @@ function AgesTable({ ages }: { ages: readonly ChronologyAgeSummary[] }) {
               <td>{fmtInt(a.rows)}</td>
               <td>{fmtInt(a.events)}</td>
               <td>{a.count ?? '–'}</td>
+              <td className="small-text" data-testid={`size-${a.age}`}>
+                {a.splitInProgress ? (
+                  <Badge tone="warn">Being split</Badge>
+                ) : Array.isArray(a.parts) && a.parts.length > 1 ? (
+                  <ul className="plain">
+                    {a.parts.map((p) => (
+                      <li key={p.tableDocumentId}>
+                        {p.range ?? p.label}: {kbText(p.bytes)} · {fmtInt(p.rows)} rows
+                      </li>
+                    ))}
+                  </ul>
+                ) : a.bytes !== undefined ? (
+                  kbText(a.bytes)
+                ) : (
+                  '–'
+                )}
+              </td>
               <td className="small-text">
                 {a.dates
                   ? [
@@ -1134,6 +1169,296 @@ function AgesTable({ ages }: { ages: readonly ChronologyAgeSummary[] }) {
         </tbody>
       </table>
     </div>
+  );
+}
+
+// ================================================================================================ splits
+
+const SPLIT_STATE: Record<ChronologySplitRecord['state'], { label: string; tone: 'ok' | 'warn' | 'bad' | 'info' }> = {
+  running: { label: 'Running', tone: 'info' },
+  stopped: { label: 'Stopped', tone: 'bad' },
+  complete: { label: 'Complete', tone: 'ok' },
+  cancelled: { label: 'Cancelled', tone: 'warn' },
+};
+const SPLIT_PHASE: Record<ChronologySplitRecord['phase'], string> = {
+  create: 'creating the new parts',
+  fill: 'copying the rows',
+  verify: 'checking the copies',
+  links: 'repointing the timeline events',
+  main: 'adding the Main rows',
+  settings: 'saving the settings',
+  remove: 'removing the moved rows from the original',
+  rename: 'renaming the original',
+  done: 'done',
+};
+
+/**
+ * v3 F15 (ADR 0090): an age's table split into parts by year, before it reaches LegendKeeper's document limit. "Plan
+ * the split" reads the table and writes nothing; the owner can move each cut to another year, then approves it. The
+ * split runs in the background as journalled steps (each checked before the next), and a stopped split resumes from
+ * where it stopped. While it runs, the age's automation, repairs and timeline tools wait.
+ */
+function SplitCard({
+  project,
+  check,
+  onDone,
+}: {
+  project: string | null;
+  check: ChronologyCheckResponse['last'];
+  onDone: () => void;
+}) {
+  const splits = useScopedApi<ChronologySplitsResponse>('/chronology/splits');
+  const { run, busy } = useAction();
+  const confirm = useConfirm();
+  const [age, setAge] = useState('');
+  const [part, setPart] = useState('');
+  const [cuts, setCuts] = useState<string[] | null>(null);
+  const [plan, setPlan] = useState<ChronologySplitPlan | null>(null);
+  const active = (splits.data?.splits ?? []).some((x) => x.state === 'running');
+  const { reload } = splits;
+  useEffect(() => {
+    if (!active) return;
+    const t = setInterval(() => inBackground(reload), 3000);
+    return () => clearInterval(t);
+  }, [active, reload]);
+  const ages = (check?.ages ?? []).filter((a) => !a.splitInProgress);
+  const due = new Set(
+    (check?.findings ?? []).filter((f) => f.kind === 'table_split_due').map((f) => f.age),
+  );
+  const chosen = ages.find((a) => a.age === age);
+  const parts = Array.isArray(chosen?.parts) ? chosen.parts : [];
+
+  const makePlan = (withCuts: string[] | null) => {
+    if (!age) return;
+    const q = new URLSearchParams({ project: project ?? '', age });
+    if (part) q.set('tableDocumentId', part);
+    if (withCuts && withCuts.length > 0) q.set('cuts', withCuts.join(','));
+    void run(() => api.get<ChronologySplitPlanResponse>(`/chronology/split-plan?${q.toString()}`)).then((r) => {
+      if (!r) return;
+      setPlan(r.plan);
+      setCuts(r.plan.cuts.map((c) => String(c.kcy)));
+    });
+  };
+  const approve = async () => {
+    if (!plan) return;
+    const yes = await confirm({
+      title: `Split the ${plan.age} table into ${plan.parts.length} parts?`,
+      message: (
+        <>
+          <ul>
+            {plan.parts.map((p) => (
+              <li key={p.index}>
+                <strong>{p.name}</strong>: {fmtInt(p.rows)} rows, about {kbText(p.bytes)}
+              </li>
+            ))}
+          </ul>
+          <p className="small-text">
+            At most {fmtInt(plan.estimate.reads)} reads and {fmtInt(plan.estimate.writes)} writes. The new parts
+            are made and checked first, the events and Main rows moved next, and only then are the moved rows
+            removed from the original. It can be stopped and resumed safely.
+          </p>
+        </>
+      ),
+      confirmLabel: 'Approve the split',
+    });
+    if (!yes) return;
+    void run(
+      () =>
+        api.post('/chronology/split', {
+          confirm: true,
+          project,
+          age: plan.age,
+          tableDocumentId: plan.source.tableDocumentId,
+          cuts: plan.cuts.map((c) => c.kcy),
+          planKey: plan.planKey,
+        }),
+      'The split has started.',
+    ).then(() => {
+      setPlan(null);
+      reload();
+    });
+  };
+  const act = (x: ChronologySplitRecord, what: 'resume' | 'cancel') =>
+    void run(
+      () => api.post(`/chronology/splits/${x.id}/${what}`, { confirm: true, project }),
+      what === 'resume' ? 'The split is running again.' : 'The split was cancelled.',
+    ).then(() => {
+      reload();
+      onDone();
+    });
+
+  return (
+    <section className="card" aria-label="Table splits">
+      <h2>Table sizes and splits</h2>
+      <p className="muted small-text">
+        LegendKeeper refuses a document near 1 MB, so a long age’s table is split by year into parts (each a
+        document beside it, with its own Main row; the age keeps one timeline). The sizes are on the check above.
+      </p>
+      {splits.error && <ErrorNote error={splits.error} />}
+      {(splits.data?.splits ?? []).length > 0 && (
+        <div className="table-wrap">
+          <table aria-label="Splits">
+            <thead>
+              <tr>
+                <th>Age</th>
+                <th>Parts</th>
+                <th>State</th>
+                <th>Updated</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {splits.data!.splits.map((x) => (
+                <tr key={x.id}>
+                  <td>{x.age}</td>
+                  <td className="small-text">{x.plan.parts.map((p) => p.range).join(' · ')}</td>
+                  <td>
+                    <Badge tone={SPLIT_STATE[x.state].tone}>{SPLIT_STATE[x.state].label}</Badge>{' '}
+                    {x.state !== 'complete' && x.state !== 'cancelled' && (
+                      <span className="small-text">{SPLIT_PHASE[x.phase]}</span>
+                    )}
+                    {x.error && <div className="note note-bad small-text">{x.error}</div>}
+                  </td>
+                  <td className="small-text">{fmtTime(x.updatedAt)}</td>
+                  <td>
+                    {x.state === 'stopped' && (
+                      <>
+                        <Button className="small" disabled={busy} onClick={() => act(x, 'resume')}>
+                          Resume
+                        </Button>{' '}
+                        {['create', 'fill', 'verify'].includes(x.phase) && (
+                          <Button className="small" disabled={busy} onClick={() => act(x, 'cancel')}>
+                            Cancel
+                          </Button>
+                        )}
+                      </>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {ages.length === 0 ? (
+        <Empty>Run the chronology check to see the tables’ sizes.</Empty>
+      ) : (
+        <div className="row mt">
+          <label>
+            Age{' '}
+            <select
+              value={age}
+              onChange={(e) => {
+                setAge(e.target.value);
+                setPart('');
+                setPlan(null);
+              }}
+            >
+              <option value="">Choose an age</option>
+              {ages.map((a) => (
+                <option key={a.age} value={a.age}>
+                  {a.age}
+                  {a.bytes !== undefined ? ` (${kbText(a.bytes)})` : ''}
+                  {due.has(a.age) ? ' — due to be split' : ''}
+                </option>
+              ))}
+            </select>
+          </label>{' '}
+          {parts.length > 1 && (
+            <label>
+              Part{' '}
+              <select value={part} onChange={(e) => setPart(e.target.value)}>
+                <option value="">The largest</option>
+                {parts.map((p) => (
+                  <option key={p.tableDocumentId} value={p.tableDocumentId}>
+                    {p.range ?? p.label} ({kbText(p.bytes)})
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}{' '}
+          <Button disabled={busy || !age} onClick={() => makePlan(null)}>
+            Plan the split
+          </Button>
+        </div>
+      )}
+      {plan && (
+        <div className="mt" data-testid="split-plan">
+          <h3>
+            {plan.source.name}: {fmtInt(plan.source.rows)} rows, {kbText(plan.source.bytes)}
+          </h3>
+          <table aria-label="Planned parts">
+            <thead>
+              <tr>
+                <th>Part</th>
+                <th>Rows</th>
+                <th>Size</th>
+                <th>From</th>
+                <th>To</th>
+              </tr>
+            </thead>
+            <tbody>
+              {plan.parts.map((p) => (
+                <tr key={p.index}>
+                  <td>
+                    {p.name}
+                    {p.warning && <div className="note note-warn small-text">{p.warning}</div>}
+                  </td>
+                  <td>{fmtInt(p.rows)}</td>
+                  <td>{kbText(p.bytes)}</td>
+                  <td className="small-text">{p.first ? `${p.first.date}: ${p.first.description}` : '–'}</td>
+                  <td className="small-text">{p.last ? `${p.last.date}: ${p.last.description}` : '–'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {cuts && (
+            <div className="mt">
+              <p className="small-text">Each cut starts a new part with its year (a year is never split).</p>
+              {cuts.map((c, i) => (
+                <label key={i} className="mr">
+                  Cut {i + 1}{' '}
+                  <select
+                    value={c}
+                    onChange={(e) => setCuts(cuts.map((x, j) => (j === i ? e.target.value : x)))}
+                  >
+                    {plan.years.map((y) => (
+                      <option key={y.kcy} value={String(y.kcy)}>
+                        {y.year} ({fmtInt(y.rows)} rows)
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+              <Button className="small" disabled={busy} onClick={() => setCuts([...cuts, cuts.at(-1) ?? ''])}>
+                Add a cut
+              </Button>{' '}
+              {cuts.length > 1 && (
+                <Button className="small" disabled={busy} onClick={() => setCuts(cuts.slice(0, -1))}>
+                  Remove the last cut
+                </Button>
+              )}{' '}
+              <Button className="small" disabled={busy} onClick={() => makePlan(cuts)}>
+                Plan again with these cuts
+              </Button>
+            </div>
+          )}
+          {plan.kept.length > 0 && (
+            <div className="note note-info small-text mt">
+              {fmtInt(plan.kept.length)} row{plan.kept.length === 1 ? '' : 's'} stay in the first part (their
+              content cannot be copied): {plan.kept.map((k) => `${k.date} (${k.why})`).join('; ')}.
+            </div>
+          )}
+          {plan.problems.length > 0 && <Problems list={plan.problems} />}
+          <p className="small-text">
+            Running it: at most {fmtInt(plan.estimate.reads)} reads and {fmtInt(plan.estimate.writes)} writes.
+          </p>
+          <Button disabled={busy || plan.problems.length > 0} onClick={() => void approve()}>
+            Approve the split
+          </Button>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -1218,7 +1543,9 @@ function TableOnlyCard({
 }
 
 /** v3 F10 (ADR 0078): the findings the four deterministic repairs fix, and the kind each proposes. */
-const REPAIR_KIND: Readonly<Record<string, 'kcy' | 'style' | 'uri' | 'order'>> = {
+const REPAIR_KIND: Readonly<Record<string, 'kcy' | 'style' | 'uri' | 'order' | 'part'>> = {
+  // v3 F15 (ADR 0090): a row moved to the part of its age its start year belongs in.
+  row_in_wrong_part: 'part',
   wrong_kcy: 'kcy',
   date_text_differs: 'style',
   wrong_uri: 'uri',
@@ -1237,6 +1564,7 @@ const TOOL: Record<ChronologyRecordView['tool'], string> = {
   chronology_uri_fix: 'Set an event’s link',
   chronology_order_fix: 'Put rows in calendar order',
   chronology_style_fix: 'Wrote a date in the confirmed style',
+  chronology_part_fix: 'Moved a row to its part',
 };
 
 const OUTCOME: Record<string, { label: string; tone: 'ok' | 'warn' | 'bad' | 'info' | 'neutral' }> = {

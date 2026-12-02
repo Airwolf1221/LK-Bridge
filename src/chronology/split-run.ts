@@ -126,6 +126,15 @@ export class SplitStore {
     ).map(toRecord);
   }
 
+  /** At start: a split a stop left `running` is `stopped` (this process alone serves the database; ADR 0023). */
+  closeStale(): number {
+    return this.db
+      .prepare(
+        "UPDATE chronology_splits SET state = 'stopped', error = COALESCE(error, 'The bridge stopped while this split was running.'), updated_at = ? WHERE state = 'running'",
+      )
+      .run(this.now()).changes;
+  }
+
   /** The splits not finished (running or stopped). */
   open(projectId: string): SplitRecord[] {
     return (
