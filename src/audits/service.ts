@@ -771,7 +771,8 @@ export class Audits {
       f.fix.kind === 'chronology_kcy' ||
       f.fix.kind === 'chronology_style' ||
       f.fix.kind === 'chronology_uri' ||
-      f.fix.kind === 'chronology_order'
+      f.fix.kind === 'chronology_order' ||
+      f.fix.kind === 'chronology_part'
     ) {
       const kind = f.fix.kind;
       if (kind === 'chronology_pair') {
@@ -796,9 +797,23 @@ export class Audits {
           : kind === 'chronology_uri'
             ? { kind: 'uri', age: String(f.fix.args.age), eventId: String(f.fix.args.eventId) }
             : kind === 'chronology_order'
-              ? { kind: 'order', age: String(f.fix.args.age) }
+              ? {
+                  kind: 'order',
+                  age: String(f.fix.args.age),
+                  ...(typeof f.fix.args.tableDocumentId === 'string'
+                    ? { tableDocumentId: f.fix.args.tableDocumentId }
+                    : {}),
+                }
+              : kind === 'chronology_part'
+                ? { kind: 'part', age: String(f.fix.args.age), rowId: String(f.fix.args.rowId) }
               : kind === 'chronology_count'
-                ? { kind: 'count', age: String(f.fix.args.age) }
+                ? {
+                    kind: 'count',
+                    age: String(f.fix.args.age),
+                    ...(typeof f.fix.args.tableDocumentId === 'string'
+                      ? { tableDocumentId: f.fix.args.tableDocumentId }
+                      : {}),
+                  }
                 : kind === 'chronology_orphan'
                   ? { kind: 'orphan', age: String(f.fix.args.age), eventId: String(f.fix.args.eventId) }
                   : kind === 'chronology_pair'

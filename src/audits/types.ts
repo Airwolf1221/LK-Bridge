@@ -112,6 +112,8 @@ export type FixKind =
   | 'chronology_style'
   | 'chronology_uri'
   | 'chronology_order'
+  /** v3 F15 (ADR 0090): a row of a split age moved to the part its start year belongs to. */
+  | 'chronology_part'
   /** v3 F2 (ADR 0049 decision 9): duplicate asset folders merged into the earliest, the emptied ones deleted. */
   | 'merge_asset_folders'
   /**
@@ -648,6 +650,23 @@ export const CODES = {
     category: 'chronology',
     severity: 'error',
     title: 'A chronology document was not found',
+  },
+  // v3 F15 (ADR 0090): multi-part ages.
+  chronology_row_in_wrong_part: {
+    category: 'chronology',
+    severity: 'warning',
+    title: 'A row is in a part whose years do not hold its start year',
+    fix: 'chronology_part',
+  },
+  chronology_table_size_warning: {
+    category: 'chronology',
+    severity: 'info',
+    title: 'An age table is past the warning size',
+  },
+  chronology_table_split_due: {
+    category: 'chronology',
+    severity: 'warning',
+    title: 'An age table is past the split size: plan its split',
   },
   // ---- chronology prose (v3 F14, ADR 0084): Main CANON prose against the calendar engine and the migration map
   undated_explicit: {

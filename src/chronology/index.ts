@@ -23,6 +23,8 @@ import type { TreeNode, TreeService } from '../tree/index.js';
 import { nameKey } from '../tree/index.js';
 import { chronologyCheckers } from './checkers.js';
 import { PART_FIX_TOOL, planPartMove } from './part-move.js';
+import { planSplit, SplitError, SPLIT_TOOL, type SplitPlan } from './split.js';
+import { journalPlan, runSplit, SplitStore, type SplitRecord, type SplitRunDeps } from './split-run.js';
 import {
   ageOfTableDocument,
   documentBytes,
@@ -123,7 +125,30 @@ export interface ChronologyDeps {
   /** Test seam: a sleep the signal ends at once (default: a timer the signal clears). */
   readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   readonly log?: { warn(obj: Obj, msg: string): void };
+  /**
+   * v3 F15 (ADR 0090): the table sizes (the registry's settings, read live): a table past `warnBytes` is reported, one
+   * past `splitBytes` is due to be split, and a split plan aims for parts of `targetRows` rows or `targetBytes`.
+   */
+  readonly sizes?: () => {
+    readonly warnBytes: number;
+    readonly splitBytes: number;
+    readonly targetBytes: number;
+    readonly targetRows: number;
+  };
+  /** v3 F15 (tests): the split runner's batch size, and a hook after each of its phases (a test stops a split there). */
+  readonly splitHooks?: {
+    readonly batch?: number;
+    readonly afterPhase?: (phase: import('./split-run.js').SplitPhase) => void;
+  };
 }
+
+/** v3 F15 (ADR 0090): the default sizes (the registry's defaults). */
+export const DEFAULT_TABLE_SIZES = {
+  warnBytes: 409_600,
+  splitBytes: 512_000,
+  targetBytes: 307_200,
+  targetRows: 350,
+} as const;
 
 /** A document of the chronology resource as the tree knows it. */
 export interface DocRef {
@@ -268,6 +293,39 @@ export interface Chronology {
     },
   ): Promise<void>;
   readiness(projectId: string): Readiness;
+  /** v3 F15 (ADR 0090): the journal of table splits. */
+  readonly splits: SplitStore;
+  /** v3 F15: the ages whose split is running or stopped (their automation and row tools wait). */
+  splitting(projectId: string): ReadonlySet<string>;
+  /**
+   * v3 F15: the split plan of one part of an age (default its largest): one read of the table and one of its events
+   * (P1), nothing written. `cuts`: the owner's cut years; none, the plan's own.
+   */
+  planSplit(
+    projectId: string,
+    o: { readonly age: string; readonly tableDocumentId?: string; readonly cuts?: readonly (string | number)[] },
+  ): Promise<SplitPlan>;
+  /**
+   * v3 F15: the owner's approval of a split plan: planned again from the same cuts (refused when the table changed since:
+   * `planKey`), journalled, and run in the background (`runSplit`). Audited `chronology.split`.
+   */
+  startSplit(
+    actor: string,
+    projectId: string,
+    o: {
+      readonly age: string;
+      readonly tableDocumentId?: string;
+      readonly cuts: readonly (string | number)[];
+      readonly planKey: string;
+    },
+  ): Promise<SplitRecord>;
+  /** v3 F15: a stopped split run again from where it stopped (every phase checks what is there first). */
+  resumeSplit(actor: string, projectId: string, id: number): Promise<SplitRecord>;
+  /**
+   * v3 F15: a stopped split given up, only before anything outside its new documents changed (its `create`, `fill` and
+   * `verify` phases); its new documents are left for the owner to delete. Audited.
+   */
+  cancelSplit(actor: string, projectId: string, id: number): SplitRecord;
   /** The calendar the bridge last read for a project (no request), or null. */
   calendar(projectId: string, calendarId?: string): Calendar | null;
   /** Stores a calendar definition just read (from `listCalendars`) and gives its engine. */
@@ -1311,6 +1369,9 @@ export function createChronology(d: ChronologyDeps): Chronology {
         read: paced,
         links: store.links(projectId),
         tableOnly: store.tableOnly(projectId),
+        // v3 F15 (ADR 0090): the size findings, and the ages a split is working on (left alone until it ends).
+        sizes: sizes(),
+        splitting: splits.ages(projectId),
       });
       const done = store.finishCheck(projectId, run.id, {
         state: 'succeeded',
@@ -1759,6 +1820,228 @@ export function createChronology(d: ChronologyDeps): Chronology {
     throw new ChronologyError('NOT_PROPOSED', 'The fix was not captured as a proposal; nothing was done.');
   };
 
+  // ------------------------------------------------------------------------------------------ v3 F15: splits
+
+  const sizes = () => d.sizes?.() ?? DEFAULT_TABLE_SIZES;
+  const splits = new SplitStore(d.db, d.now);
+  const splitHooks = d.splitHooks ?? {};
+  const running = new Map<string, Promise<SplitRecord>>();
+
+  const splitPart = (c: ChronologyConfig, ageName: string, doc?: string) => {
+    const age = c.ages.find((a) => nameKey(a.name) === nameKey(ageName));
+    if (!age) throw new ChronologyError('AGE_NOT_FOUND', `No age of the chronology is named “${ageName}”.`);
+    const ps = partsOf(age);
+    const part = doc ? ps.find((p) => p.tableDocumentId === doc) : undefined;
+    if (doc && !part) throw new ChronologyError('PART_NOT_FOUND', `${doc} is not one of the ${age.name} tables.`);
+    return { age, part };
+  };
+
+  const planSplitFor = async (
+    projectId: string,
+    o: { readonly age: string; readonly tableDocumentId?: string; readonly cuts?: readonly (string | number)[] },
+  ): Promise<SplitPlan> => {
+    const ready = readiness(projectId);
+    if (!ready.ok) throw new ChronologyError(ready.code, ready.message);
+    const c = ready.config;
+    const { age, part: named } = splitPart(c, o.age, o.tableDocumentId);
+    const open = splits.open(projectId).find((r) => r.age === age.name);
+    if (open)
+      throw new ChronologyError(
+        'SPLIT_IN_PROGRESS',
+        `A split of ${age.name} is ${open.state} (split ${open.id}, at its ${open.phase} step): finish or cancel it first.`,
+        { splitId: open.id },
+      );
+    const read = reader(projectId, 'P1', { n: 0 });
+    const load = await loadCalendar(projectId, { read, priority: 'P1' });
+    if (!load.ok) throw new ChronologyError(load.code, load.message);
+    const cal = load.calendar;
+    // The part to split: the one named, else the largest (one read each when the age has several).
+    let part = named ?? partsOf(age)[0]!;
+    let blocks: unknown = await read('getDocumentBlocks', {
+      path: { resourceId: c.resourceId!, documentId: part.tableDocumentId },
+    });
+    if (!named && isSplit(age)) {
+      let best = documentBytes(((blocks as { blocks?: unknown[] } | undefined)?.blocks ?? []) as unknown[]);
+      for (const p of partsOf(age).slice(1)) {
+        const b = await read('getDocumentBlocks', { path: { resourceId: c.resourceId!, documentId: p.tableDocumentId } });
+        const n = documentBytes(((b as { blocks?: unknown[] } | undefined)?.blocks ?? []) as unknown[]);
+        if (n > best) {
+          best = n;
+          part = p;
+          blocks = b;
+        }
+      }
+    }
+    const linked = new Set(
+      store
+        .links(projectId, part.tableDocumentId)
+        .map((l) => l.rowId),
+    );
+    const s = sizes();
+    try {
+      return planSplit({
+        config: c,
+        calendar: cal,
+        age,
+        part,
+        read: blocks,
+        sizes: { splitBytes: s.splitBytes, targetBytes: s.targetBytes, targetRows: s.targetRows },
+        ...(o.cuts ? { cuts: o.cuts } : {}),
+        pairedRows: linked,
+      });
+    } catch (e) {
+      if (e instanceof SplitError) throw new ChronologyError(e.code, e.message, e.details);
+      throw e;
+    }
+  };
+
+  const splitDeps = (projectId: string, actor: string): SplitRunDeps => {
+    const read = reader(projectId, 'P1', { n: 0 });
+    const cal = calendar(projectId);
+    if (!cal)
+      throw new ChronologyError('CALENDAR_NOT_FOUND', 'The chronology’s calendar is not kept yet: run the check once.');
+    return {
+      projectId,
+      actor,
+      read: (op, params) => read(op, params as OpParams),
+      write: async (o) => {
+        const r = await d.engine.submit({
+          kind: 'batch_ops',
+          project: projectId,
+          steps: o.steps,
+          onError: 'stop',
+          priority: 'P1',
+          origin: {
+            kind: 'ui',
+            client: 'owner',
+            tool: SPLIT_TOOL,
+            principal: SYSTEM_PRINCIPAL,
+            ownerConfirmed: true,
+          },
+          title: o.title.slice(0, 300),
+          ...(o.holdDocuments.length > 0 ? { holdDocuments: [...o.holdDocuments].sort() } : {}),
+          internal: true,
+        });
+        if (!('jobId' in r) || typeof r.jobId !== 'string')
+          return { ok: false, jobId: null, message: 'the write was not submitted as a job' };
+        let job = await d.engine.wait(projectId, r.jobId, 25_000);
+        for (let i = 0; i < 240 && !['succeeded', 'failed', 'cancelled'].includes(job.status); i++)
+          job = await d.engine.wait(projectId, r.jobId, 25_000);
+        const steps = d.engine.stepResults(projectId, r.jobId) ?? [];
+        if (job.status !== 'succeeded') {
+          const err = steps.find((x) => x.error)?.error as { message?: unknown } | null | undefined;
+          return {
+            ok: false,
+            jobId: r.jobId,
+            message: `job ${r.jobId} ${job.status === 'failed' || job.status === 'cancelled' ? job.status : `is still ${job.status}`}${typeof err?.message === 'string' ? ` (${err.message})` : ''}`,
+          };
+        }
+        return { ok: true, jobId: r.jobId, results: steps.map((x) => x.value) };
+      },
+      calendar: cal,
+      config: () => {
+        const r = readiness(projectId);
+        return r.ok ? r.config : config(projectId);
+      },
+      saveAge: (age) => {
+        const before = d.settings(projectId)?.chronology ?? null;
+        const c = config(projectId);
+        const next = storedFrom({
+          ...c,
+          ages: c.ages.map((a) => (a.name === age.name ? normaliseAge(age) : a)),
+        });
+        d.setSetting(projectId, 'chronology', next);
+        d.audit(actor, 'project.set_chronology', projectId, before, next);
+      },
+      links: () => store.links(projectId),
+      tableOnly: () => store.tableOnly(projectId),
+      moveRecords: (from, to, rowIds) => {
+        const m = store.moveToDocument(projectId, from, to, rowIds);
+        if (m.links + m.tableOnly > 0)
+          d.audit(actor, 'chronology.records_moved', projectId, null, { moves: [{ from, to, ...m, split: true }] });
+      },
+      store: splits,
+      ...(splitHooks.batch !== undefined ? { batch: splitHooks.batch } : {}),
+      ...(splitHooks.afterPhase ? { afterPhase: splitHooks.afterPhase } : {}),
+    };
+  };
+
+  const launch = (projectId: string, actor: string, id: number): Promise<SplitRecord> => {
+    const key = `${projectId}:${id}`;
+    const cur = running.get(key);
+    if (cur) return cur;
+    const p = runSplit(splitDeps(projectId, actor), id)
+      .then((rec) => {
+        d.audit(actor, 'chronology.split_progress', projectId, null, {
+          splitId: id,
+          age: rec.age,
+          state: rec.state,
+          phase: rec.phase,
+          ...(rec.error ? { error: rec.error } : {}),
+        });
+        return rec;
+      })
+      .finally(() => running.delete(key));
+    running.set(key, p);
+    return p;
+  };
+
+  const startSplit: Chronology['startSplit'] = async (actor, projectId, o) => {
+    if (actor !== 'owner') throw new ChronologyError('NOT_OWNER', 'Only the owner approves a split.');
+    const plan = await planSplitFor(projectId, o);
+    if (plan.planKey !== o.planKey)
+      throw new ChronologyError(
+        'PLAN_CHANGED',
+        'The table changed since this plan was made (or its cuts differ): plan the split again and review it. Nothing was done.',
+      );
+    if (plan.problems.length > 0)
+      throw new ChronologyError('PLAN_REFUSED', `The plan cannot run: ${plan.problems.join(' ')}`, {
+        problems: plan.problems,
+      });
+    const c = config(projectId);
+    const { part } = splitPart(c, plan.age, plan.source.tableDocumentId);
+    const rec = splits.begin(projectId, actor, journalPlan(plan, part!, plan.cuts.map((x) => x.kcy)));
+    d.audit(actor, 'chronology.split', projectId, null, {
+      splitId: rec.id,
+      age: plan.age,
+      source: plan.source.tableDocumentId,
+      parts: plan.parts.map((p) => ({ range: p.range, rows: p.rows, bytes: p.bytes })),
+      estimate: plan.estimate,
+    });
+    void launch(projectId, actor, rec.id);
+    return rec;
+  };
+
+  const resumeSplit: Chronology['resumeSplit'] = async (actor, projectId, id) => {
+    if (actor !== 'owner') throw new ChronologyError('NOT_OWNER', 'Only the owner resumes a split.');
+    const rec = splits.get(projectId, id);
+    if (!rec) throw new ChronologyError('NOT_FOUND', `No split ${id}.`);
+    if (rec.state !== 'stopped' && !running.has(`${projectId}:${id}`) && rec.state !== 'running')
+      throw new ChronologyError('NOT_STOPPED', `Split ${id} is ${rec.state}.`);
+    d.audit(actor, 'chronology.split_resume', projectId, null, { splitId: id, phase: rec.phase });
+    return launch(projectId, actor, id);
+  };
+
+  const cancelSplit: Chronology['cancelSplit'] = (actor, projectId, id) => {
+    if (actor !== 'owner') throw new ChronologyError('NOT_OWNER', 'Only the owner cancels a split.');
+    const rec = splits.get(projectId, id);
+    if (!rec) throw new ChronologyError('NOT_FOUND', `No split ${id}.`);
+    if (rec.state !== 'stopped')
+      throw new ChronologyError('NOT_STOPPED', `Split ${id} is ${rec.state}: only a stopped split can be cancelled.`);
+    if (!['create', 'fill', 'verify'].includes(rec.phase))
+      throw new ChronologyError(
+        'SPLIT_PAST_RETURN',
+        `Split ${id} has already pointed timeline events (or more) at its new parts: resume it to finish it. Nothing was changed.`,
+      );
+    const done = splits.update(projectId, id, { state: 'cancelled' });
+    d.audit(actor, 'chronology.split_cancel', projectId, { state: rec.state, phase: rec.phase }, {
+      state: 'cancelled',
+      documents: rec.progress.documents ?? {},
+    });
+    return done;
+  };
+
+
   return {
     store,
     config,
@@ -1769,6 +2052,12 @@ export function createChronology(d: ChronologyDeps): Chronology {
     eventRowCandidates,
     linkEventToRow,
     readiness,
+    splits,
+    splitting: (projectId) => splits.ages(projectId),
+    planSplit: planSplitFor,
+    startSplit,
+    resumeSplit,
+    cancelSplit,
     calendar,
     remember,
     loadCalendar,

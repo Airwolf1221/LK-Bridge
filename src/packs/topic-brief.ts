@@ -27,6 +27,7 @@
  * References (ADR 0054's non-current areas) are left out unless `include` names them, and what was left out is counted.
  * A name that resolves to several subjects is refused with the candidates, as `get_resource` refuses one.
  */
+import { tableDocumentIds } from '../chronology/parts.js';
 import { indexRoleOf } from '../tree/classify.js';
 import { inNarratives, narrativeScope } from '../narrative/scope.js';
 import { documentMetadata } from '../documents/hidden.js';
@@ -526,8 +527,10 @@ async function chronologyRows(
   const keys = names.map((n) => ({ name: n, key: nameKeyOf(n) })).filter((k) => k.key !== '');
   const rows: Obj[] = [];
   let total = 0;
-  for (const age of cfg.ages) {
-    const doc = page.documents.find((d) => d.id === age.tableDocumentId);
+  // v3 F15 (ADR 0090): every part's table.
+  for (const age of cfg.ages)
+    for (const tableId of tableDocumentIds(age)) {
+    const doc = page.documents.find((d) => d.id === tableId);
     if (!doc) continue;
     const piece = (await pd.services?.snapshots?.store.getJson<{ blocks?: unknown[] }>(doc.sha256)) ?? null;
     const found = piece?.blocks

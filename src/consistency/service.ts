@@ -7,6 +7,7 @@
  * on (one read each). Neither ever writes, repairs or picks a winner (Repository Automation's Default Boundary: report,
  * never repair); the only write is the owner's own pick (design D6, ./fix.ts), made into one ordinary proposal.
  */
+import { allTableDocumentIds, tableDocumentIds } from '../chronology/parts.js';
 import { Slicer, yieldToLoop } from '../observability/slices.js';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Appraisal } from '../appraisal/service.js';
@@ -298,8 +299,10 @@ export class Consistency {
     const page = reader.page(cfg.resourceId);
     if (!page) return [];
     const out: ChronologyRowInput[] = [];
-    for (const age of cfg.ages) {
-      const doc = page.documents.find((x) => x.id === age.tableDocumentId);
+    // v3 F15 (ADR 0090): every part's table.
+    for (const age of cfg.ages)
+      for (const tableId of tableDocumentIds(age)) {
+      const doc = page.documents.find((x) => x.id === tableId);
       if (!doc) continue;
       const piece = (await this.d.piece(doc.sha256)) as { blocks?: unknown[] } | null;
       const found = piece?.blocks
@@ -385,7 +388,7 @@ export class Consistency {
       cal = this.d.chronology.calendar(projectId);
       style = cfg.style.date;
       chronologyPageId = cfg.resourceId && reader.page(cfg.resourceId) ? cfg.resourceId : null;
-      chron = { r: cfg.resourceId, a: cfg.ages.map((a) => a.tableDocumentId), c: cfg.columns, s: cfg.style };
+      chron = { r: cfg.resourceId, a: allTableDocumentIds(cfg), c: cfg.columns, s: cfg.style };
     } catch {
       // No chronology settings: no rows, no calendar.
     }
