@@ -11,8 +11,8 @@
  *    directly after the part it came from; the reorder repair puts an age's parts, in range order, directly after its
  *    first part, moving no other document.
  */
-import { rankAmong } from '../maps/rank.js';
 import { compareRank } from '../tree/rank.js';
+import { documentRankAmong } from '../tree/rank-between.js';
 import { partsOf } from './parts.js';
 import type { AgeConfig } from './settings.js';
 import type { Cell, MainRow, MainTable } from './table.js';
@@ -164,7 +164,7 @@ export type PlacementResult =
 
 /**
  * Puts `ids` (in order) directly after `anchor`, moving only the documents of `ids` that are not already there:
- * each one's rank is worked out between the real neighbours (`rankAmong`: ranks shared by documents are passed over, as
+ * each one's rank is worked out between the real neighbours (`documentRankAmong`, any string ranks in code-unit order: ranks shared by documents are passed over, as
  * LegendKeeper places a resource). `docs` are the page's documents in tab order. A document already in place (right after
  * the one before it) is left alone; one out of place takes a rank between that one and its next neighbour, so no
  * document outside `ids` is ever moved. Fails (nothing moves) when a rank cannot be placed beside.
@@ -183,7 +183,9 @@ export function placeAfter(
         message: `The document ${id} is not one of the chronology page’s documents.`,
       };
   // The working order: every document, ranks as they are now (a moved one takes its new rank).
-  let order: { id: string; rank: string | null }[] = docs.map((d) => ({ id: d.id, rank: d.rank }));
+  let order: { id: string; rank: string | null }[] = docs
+    .map((d) => ({ id: d.id, rank: d.rank }))
+    .sort(compareRank);
   const moves: RankMove[] = [];
   let prev = anchor;
   for (const id of ids) {
@@ -193,12 +195,12 @@ export function placeAfter(
       continue;
     }
     const others = order.filter((d) => d.id !== id);
-    const r = rankAmong(others, { at: 'after', siblingId: prev });
+    const r = documentRankAmong(others, { at: 'after', siblingId: prev });
     if (!r.ok)
       return {
         ok: false,
         code: 'RANK_UNUSABLE',
-        message: `A rank directly after the document ${prev} could not be worked out: the order keys of its neighbours cannot be placed between. Nothing was moved; place the documents by hand in LegendKeeper.`,
+        message: `A rank directly after the document ${prev} could not be worked out: no rank fits between its neighbours. Nothing was moved; place the documents by hand in LegendKeeper.`,
       };
     moves.push({
       documentId: id,

@@ -561,7 +561,10 @@ const PHASES: Record<
     let anchor = p0.mainRowId;
     const chainFrom = () =>
       steps.length === 0 ? { ...(read.version ? { ifMatch: read.version } : {}) } : {};
-    const chain = () => (steps.length === 0 ? {} : { ifMatchFrom: { step: steps.length } });
+    // v3 F15.2: only the first write carries a version (the one just read). Each later write to the Main document reads
+    // its version itself, inside the lock the job holds on it: the version a block write answers is not trusted to be
+    // the document's new one (the same refusal the label fix met live: VERSION_CONFLICT on the second `updateBlock`).
+    const chain = (): Record<string, never> => ({});
     for (const p of rec.plan.parts.slice(1)) {
       if (main.rows.some((r) => r.id === p.mainRowId)) {
         anchor = p.mainRowId;

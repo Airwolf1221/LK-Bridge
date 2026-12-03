@@ -1469,9 +1469,14 @@ export function createChronology(d: ChronologyDeps): Chronology {
         'CHRONOLOGY_SPLITTING',
         `The ${age.name} table is being split into parts; its repairs wait until the split has finished. Nothing was proposed.`,
       );
-    const stopped = store
+    const open = store
       .incomplete(projectId)
-      .find((r) => r.ages.some((a) => nameKey(a) === nameKey(age.name)));
+      .filter((r) => r.ages.some((a) => nameKey(a) === nameKey(age.name)));
+    // v3 F15.2: a relabel that stopped part-way has nothing to finish: what it left is read from the Main table again, and
+    // the links already labelled are skipped. A new relabel of the age supersedes it (below) instead of waiting for the
+    // owner to mark it resolved.
+    const superseded = fix.kind === 'label' ? open.filter((r) => r.tool === LABEL_FIX_TOOL) : [];
+    const stopped = open.find((r) => !superseded.includes(r));
     if (stopped)
       throw new ChronologyError(
         'CHRONOLOGY_INCOMPLETE',
@@ -1521,6 +1526,16 @@ export function createChronology(d: ChronologyDeps): Chronology {
     if (fix.kind === 'label') {
       const plan = await planLabelFix({ config: c, read, age });
       if (!plan.ok) throw new ChronologyError(plan.code, plan.message, plan.details);
+      for (const r of superseded) {
+        store.resolve(projectId, r.id, 'superseded by a new relabel');
+        d.audit(
+          'system',
+          'chronology.resolve',
+          projectId,
+          { recordId: r.id, state: r.state },
+          { recordId: r.id, state: 'resolved', supersededBy: 'chronology_label_fix' },
+        );
+      }
       if (plan.action === 'nothing')
         return { nothing: `${plan.summary}: nothing to fix, and nothing was proposed.` };
       return { ...common, tool: LABEL_FIX_TOOL, plan, audit: { kind: 'label', ...plan.head } };

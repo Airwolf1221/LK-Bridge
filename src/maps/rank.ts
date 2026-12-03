@@ -162,14 +162,12 @@ export type RankResult =
 // R4 B27: code units, never locale (src/tree/rank.ts).
 const byRank = (a: Sibling, b: Sibling): number => compareCodeUnits(a.rank ?? '', b.rank ?? '');
 
-/**
- * The rank for a feature placed among `siblings` (the other features under the same parent, in any order; the feature
- * being placed is not among them). The neighbours are the REAL ones: siblings are taken in rank order (a tie keeps the
- * list's order, as the app shows it), and "after X" means after X and every sibling that shares X's rank, "before X"
- * before X and every sibling that shares its rank (as LegendKeeper places resources: its guide says an anchor's
- * rank-mates are passed too). `after` and `before` name the neighbours the new rank lies between, for the verify step.
- */
-export function rankAmong(siblings: readonly Sibling[], placement: Placement): RankResult {
+export type Neighbours =
+  | { readonly ok: true; readonly prev: Sibling | undefined; readonly next: Sibling | undefined }
+  | { readonly ok: false; readonly code: 'SIBLING_NOT_FOUND'; readonly message: string };
+
+/** The REAL neighbours of a placement (see `rankAmong`): shared by every rank scheme (map features, documents). */
+export function neighboursOf(siblings: readonly Sibling[], placement: Placement): Neighbours {
   const sorted = [...siblings].sort(byRank);
   let prev: Sibling | undefined;
   let next: Sibling | undefined;
@@ -198,6 +196,20 @@ export function rankAmong(siblings: readonly Sibling[], placement: Placement): R
       prev = sorted[i - 1];
     }
   }
+  return { ok: true, prev, next };
+}
+
+/**
+ * The rank for a feature placed among `siblings` (the other features under the same parent, in any order; the feature
+ * being placed is not among them). The neighbours are the REAL ones: siblings are taken in rank order (a tie keeps the
+ * list's order, as the app shows it), and "after X" means after X and every sibling that shares X's rank, "before X"
+ * before X and every sibling that shares its rank (as LegendKeeper places resources: its guide says an anchor's
+ * rank-mates are passed too). `after` and `before` name the neighbours the new rank lies between, for the verify step.
+ */
+export function rankAmong(siblings: readonly Sibling[], placement: Placement): RankResult {
+  const found = neighboursOf(siblings, placement);
+  if (!found.ok) return found;
+  const { prev, next } = found;
   // A neighbour with no rank sorts first and is passed over; one with a rank this scheme cannot read cannot be placed beside.
   for (const s of [prev, next]) {
     if (s && s.rank !== null && s.rank !== '' && !isOrderKey(s.rank)) {
