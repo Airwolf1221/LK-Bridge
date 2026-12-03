@@ -1,5 +1,5 @@
 /**
- * The Skill Tree Builder's side panels (T1, ADR 0090): the palette, the inspector (the tree, a node, a root, a group
+ * The Skill Tree Builder's side panels (T1, ADR 0091): the palette, the inspector (the tree, a node, a root, a group
  * with its stamping tool, a link, or a whole selection), the problems list, the totals and the history.
  */
 import { useEffect, useState, type ReactNode } from 'react';

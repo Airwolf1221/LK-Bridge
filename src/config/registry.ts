@@ -501,7 +501,7 @@ const SPECS: readonly Spec[] = [
     applies: 'now',
   },
 
-  // ---------------------------------------------------------------- Skill Tree Builder (T1, ADR 0090)
+  // ---------------------------------------------------------------- Skill Tree Builder (T1, ADR 0091)
   {
     key: 'SKILL_TREE_HISTORY_INTERVAL_SECONDS',
     schema: 'tools',
@@ -970,6 +970,46 @@ const SPECS: readonly Spec[] = [
     description:
       'The chronology prose check lists every duration or age in Main CANON prose of at least this many years (“2,000 years”, “a 3,000-year reign”) for review after a calendar migration. Report only: durations are never fixed automatically.',
     unit: UNITS.years,
+    applies: 'now',
+  },
+  {
+    key: 'CHRONOLOGY_TABLE_WARN_BYTES',
+    schema: 'tools',
+    group: 'chronology',
+    label: 'Chronology: age table size warning',
+    description:
+      'An age table document (or one part of a split age) larger than this, measured as LegendKeeper receives a whole-document write (the blocks as JSON, in UTF-8 bytes), is reported by the chronology check as growing large, with its size and row count. Keep it below the split size.',
+    unit: UNITS.bytesAsKb,
+    applies: 'now',
+  },
+  {
+    key: 'CHRONOLOGY_TABLE_SPLIT_BYTES',
+    schema: 'tools',
+    group: 'chronology',
+    label: 'Chronology: age table split size',
+    description:
+      'An age table document larger than this is due to be split into parts at year boundaries (the Chronology page’s split plan). The default is half of LegendKeeper’s 1 MB request limit, so a table never nears the size at which LegendKeeper refuses its document.',
+    unit: UNITS.bytesAsKb,
+    applies: 'now',
+  },
+  {
+    key: 'CHRONOLOGY_SPLIT_TARGET_BYTES',
+    schema: 'tools',
+    group: 'chronology',
+    label: 'Chronology split plan: target part size',
+    description:
+      'The split plan proposes cut years so that each part is at most this size (or the row target below, whichever is reached first), leaving room to grow.',
+    unit: UNITS.bytesAsKb,
+    applies: 'now',
+  },
+  {
+    key: 'CHRONOLOGY_SPLIT_TARGET_ROWS',
+    schema: 'tools',
+    group: 'chronology',
+    label: 'Chronology split plan: target rows per part',
+    description:
+      'The split plan proposes cut years so that each part holds at most about this many rows (or the size target above, whichever is reached first).',
+    unit: UNITS.count,
     applies: 'now',
   },
   {

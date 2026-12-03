@@ -113,7 +113,7 @@ export const TOOLS_ENV_SCHEMA = z.object({
   // ---- v3 F13 (ADR 0083, C1): arkona_create_owner's batch form
   /** The most owners one arkona_create_owner call with `owners` may make. */
   PACK_CREATE_OWNER_BATCH_MAX: intFrom(25, 1, 100),
-  // ---- T1 (ADR 0090): the Skill Tree Builder
+  // ---- T1 (ADR 0091): the Skill Tree Builder
   /** The least time (seconds) between two automatic history entries of a tree (0: every save). */
   SKILL_TREE_HISTORY_INTERVAL_SECONDS: intFrom(300, 0, 86_400),
   /** The most history entries kept per tree. */
@@ -167,6 +167,15 @@ export const TOOLS_ENV_SCHEMA = z.object({
   // ---- v3 F14 (ADR 0084): the chronology prose check
   /** Durations and ages in prose at or above this many years are listed for review (report only). */
   CHRONOLOGY_PROSE_DURATION_MIN_YEARS: intFrom(1_000, 1, 1_000_000),
+  // ---- v3 F15 (ADR 0090): multi-table chronology ages
+  /** An age table document past this size (bytes, as a whole-document write sends it) is reported as growing large. */
+  CHRONOLOGY_TABLE_WARN_BYTES: intFrom(409_600, 10_240, 1_048_576),
+  /** An age table document past this size (bytes) is due to be split (half LegendKeeper's 1 MB request cap). */
+  CHRONOLOGY_TABLE_SPLIT_BYTES: intFrom(512_000, 10_240, 1_048_576),
+  /** The split plan aims for parts of at most this size (bytes) ... */
+  CHRONOLOGY_SPLIT_TARGET_BYTES: intFrom(307_200, 10_240, 1_048_576),
+  /** ... and at most this many rows, whichever is smaller. */
+  CHRONOLOGY_SPLIT_TARGET_ROWS: intFrom(350, 10, 5_000),
   // ---- v3 F5b.1 (ADR 0068 amendment): automation paces itself instead of stopping on a short budget wait
   /** The longest budget wait (seconds) a run sleeps through before carrying on; a longer one stops the run. */
   AUTOMATION_BUDGET_MAX_WAIT_SECONDS: intFrom(600, 0, 86_400),
@@ -243,6 +252,11 @@ export interface ToolsSettings {
   readonly chronologyCheckDelayMs?: number;
   /** v3 F14 (ADR 0084): CHRONOLOGY_PROSE_DURATION_MIN_YEARS. Optional: the default (1,000) applies. */
   readonly chronologyProseDurationMinYears?: number;
+  /** v3 F15 (ADR 0090): the age table sizes (bytes) and the split plan's targets. Optional: the defaults apply. */
+  readonly chronologyTableWarnBytes?: number;
+  readonly chronologyTableSplitBytes?: number;
+  readonly chronologySplitTargetBytes?: number;
+  readonly chronologySplitTargetRows?: number;
   /** R4 A6-02: DELETE_COPY_MAX_PAGES. Optional: the default (1,000) applies. */
   readonly deleteCopyMaxPages?: number;
   /** R4 A6-02: LIFECYCLE_SET_MAX_PAGES. Optional: the default (100) applies. */
@@ -271,7 +285,7 @@ export interface ToolsSettings {
   readonly artCallMaxGroups?: number;
   /** v3 F13 (ADR 0083, C1): PACK_CREATE_OWNER_BATCH_MAX. Optional: the default (25) applies. */
   readonly packCreateOwnerBatchMax?: number;
-  /** T1 (ADR 0090): SKILL_TREE_HISTORY_INTERVAL_SECONDS. Optional: the default (300) applies. */
+  /** T1 (ADR 0091): SKILL_TREE_HISTORY_INTERVAL_SECONDS. Optional: the default (300) applies. */
   readonly skillTreeHistoryIntervalSeconds?: number;
   /** T1: SKILL_TREE_HISTORY_MAX. Optional: the default (200) applies. */
   readonly skillTreeHistoryMax?: number;
@@ -391,6 +405,10 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   nationSubindexBulkMax: DEFAULT_NATION_SUBINDEX_BULK_MAX,
   chronologyCheckDelayMs: DEFAULT_CHRONOLOGY_CHECK_DELAY_MS,
   chronologyProseDurationMinYears: 1000,
+  chronologyTableWarnBytes: 409_600,
+  chronologyTableSplitBytes: 512_000,
+  chronologySplitTargetBytes: 307_200,
+  chronologySplitTargetRows: 350,
   deleteCopyMaxPages: 1000,
   lifecycleSetMaxPages: 100,
   assetUrlRelistMs: 5 * 60_000,
@@ -471,6 +489,10 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     nationSubindexBulkMax: e.NATION_SUBINDEX_BULK_MAX,
     chronologyCheckDelayMs: e.CHRONOLOGY_CHECK_DELAY_MS,
     chronologyProseDurationMinYears: e.CHRONOLOGY_PROSE_DURATION_MIN_YEARS,
+    chronologyTableWarnBytes: e.CHRONOLOGY_TABLE_WARN_BYTES,
+    chronologyTableSplitBytes: e.CHRONOLOGY_TABLE_SPLIT_BYTES,
+    chronologySplitTargetBytes: e.CHRONOLOGY_SPLIT_TARGET_BYTES,
+    chronologySplitTargetRows: e.CHRONOLOGY_SPLIT_TARGET_ROWS,
     deleteCopyMaxPages: e.DELETE_COPY_MAX_PAGES,
     lifecycleSetMaxPages: e.LIFECYCLE_SET_MAX_PAGES,
     assetUrlRelistMs: e.ASSET_URL_RELIST_MS,

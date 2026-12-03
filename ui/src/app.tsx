@@ -100,7 +100,7 @@ export const NAV: NavItem[] = [
   { to: '/chronology', label: 'Chronology', group: 'Repository' },
   { to: '/tree', label: 'Repository Tree', group: 'Repository' },
   { to: '/tagging', label: 'Tagging', group: 'Repository' },
-  // T1 (ADR 0090): the Skill Tree Builder.
+  // T1 (ADR 0091): the Skill Tree Builder.
   { to: '/skill-trees', label: 'Skill Trees', group: 'Progression' },
   { to: '/maintenance', label: 'Maintenance Jobs', group: 'Setup' },
   { to: '/packs', label: 'Packs', group: 'Setup' },

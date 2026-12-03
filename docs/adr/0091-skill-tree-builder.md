@@ -1,4 +1,4 @@
-# ADR 0090 — T1: the Skill Tree Builder
+# ADR 0091 — T1: the Skill Tree Builder
 
 **Status** Accepted for T1, 3 December 2026. T2 (agents fill typed blanks) and T3 (publish to LegendKeeper) are not
 built; this ADR records what they need from T1.

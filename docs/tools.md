@@ -3400,6 +3400,27 @@ migration, snapshots only; its counts; rebuild or discard), the **Chronology pro
 "Run the prose check now", each page's findings with "Propose a fix" and "Apply fix…"), and the automation codes
 `chronology_prose_kcy` and `chronology_prose_old_date` (Propose by default: one proposal per page; Apply allowed).
 
+## Chronology ages in parts (v3 F15)
+
+[ADR 0090](adr/0090-v3-f15-chronology-ages-in-parts.md); the owner's side is in
+[chronology.md](chronology.md#ages-in-parts-the-size-warning-and-the-split-v3-f15). An age's table may be several
+**parts**, documents named `<Age> - Table (4A 1 to 4A 380)` … `<Age> - Table (4A 381 onwards)`, each with its own Main
+row, all on the age's one timeline. No tool changes its input: `create_timeline_event`, `update_timeline_event`,
+`delete_timeline_event` and `sync_timeline_event` put a row in the part holding its **start year** (a range row by its
+first year), move it when a new date crosses a cut (both parts' counts change), and point its event at its part.
+`arkona_as_of`, `arkona_as_of_coverage`, the consistency check, the briefs, renames and the chronology prose check read
+every part. While the owner's split of an age runs or waits stopped, that age's timeline tools refuse
+`CHRONOLOGY_SPLITTING` ("Nothing was done": tell the person; other ages carry on). Splitting is the owner's, on the
+Chronology page; there is no tool for it.
+
+New check findings and audit codes: `chronology_row_in_wrong_part` (fixable: `chronology_part_fix`, one job moving the
+row whole to its part, its event's link and each part's count with it; automation Propose by default),
+`chronology_table_size_warning` (info) and `chronology_table_split_due` (warning), each with the part's document,
+range, bytes, rows and threshold. The dashboard's routes: `GET /chronology/split-plan` (read-only), `POST
+/chronology/split` (`confirm`, `cuts`, `planKey`), `GET /chronology/splits`, `POST /chronology/splits/:id/resume` and
+`/cancel`. Settings: `CHRONOLOGY_TABLE_WARN_BYTES`, `CHRONOLOGY_TABLE_SPLIT_BYTES`, `CHRONOLOGY_SPLIT_TARGET_BYTES`,
+`CHRONOLOGY_SPLIT_TARGET_ROWS`.
+
 ## Image upload (v1: `lk_upload_image`)
 
 `lk_upload_image` runs one `upload_image` job of three steps (it needs scope `write`: uploads are not proposable in v1, so at `propose` it, and raw `createImageUpload` / `createImageAsset` calls, are refused before anything is sent; v2 D3's `upload_image` stages instead):

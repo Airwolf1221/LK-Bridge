@@ -13,7 +13,8 @@
  *   `sync_timeline_event` proposal for the owner to approve as normal on the Proposals page (v2 D1.1, ADR 0039).
  */
 import * as z from 'zod';
-import { ChronologyError, chronologySchema } from '../../chronology/index.js';
+import { ChronologyError, chronologySchema, normaliseAge } from '../../chronology/index.js';
+import { tableDocumentIds } from '../../chronology/parts.js';
 import { AdminHttpError } from '../http.js';
 import { limitSchema, parseInput, projectParam, type Register, projectFor } from './util.js';
 import { buildMigrationMap, mapCandidates, MapBuildError } from '../../chronology/map-build.js';
@@ -91,13 +92,16 @@ export const registerChronology: Register = (api, ctx) => {
       // v3 F14 (ADR 0084, E1): an age whose table document changed: the new document's row ids (one read each), so its
       // links and table-only marks follow it in the confirmation's transaction; the screen says how many moved.
       const was = chronology().config(p.id);
-      const changed = (body.settings.ages ?? [])
-        .filter((a) =>
-          was.ages.some(
-            (x) => x.name.toLowerCase() === a.name.toLowerCase() && x.tableDocumentId !== a.tableDocumentId,
-          ),
-        )
-        .map((a) => a.tableDocumentId);
+      // v3 F15 (ADR 0090): per part: every table document of an age that was not one of its parts before.
+      const changed = (body.settings.ages ?? []).flatMap((a) => {
+        const old = was.ages.find((x) => x.name.toLowerCase() === a.name.toLowerCase());
+        if (!old) return [];
+        const then = new Set(tableDocumentIds(old));
+        const now = tableDocumentIds(normaliseAge(a));
+        return now.some((x) => !then.has(x)) && [...then].some((x) => !now.includes(x))
+          ? now.filter((x) => !then.has(x))
+          : [];
+      });
       const read = changed.length > 0 ? await chronology().tableRowIds(p.id, changed) : new Map();
       const rowIds = new Map([...read].filter(([, v]) => v !== null) as [string, ReadonlySet<string>][]);
       let moved: unknown[] = [];
@@ -215,7 +219,10 @@ export const registerChronology: Register = (api, ctx) => {
           // v2 E5 hotfix: `count` proposes the Main count of the age set to its table's row count (no row).
           // v2 E6 (ADR 0048): `orphan` proposes deleting an event without a row (only the event).
           // v3 F10 (ADR 0078): `kcy`, `style` (a row), `uri` (an event) and `order` (an age), the four repairs.
-          kind: z.enum(['sync', 'count', 'orphan', 'kcy', 'style', 'uri', 'order']).optional(),
+          // v3 F15 (ADR 0090): `part` moves a row to the part of a split age its start year belongs in.
+          kind: z.enum(['sync', 'count', 'orphan', 'kcy', 'style', 'uri', 'order', 'part']).optional(),
+          // v3 F15: the part of a split age a count or order fix is of (default the first part found wanting).
+          tableDocumentId: z.string().min(1).max(64).optional(),
           rowId: z.string().min(1).max(64).optional(),
           eventId: z.string().min(1).max(64).optional(),
           // v2 E6: a repair that turns a range into a single date (or the reverse) is confirmed by the owner.
@@ -252,29 +259,145 @@ export const registerChronology: Register = (api, ctx) => {
       return await chronology().proposeFix(
         'owner',
         p.id,
-        b.kind === 'count'
-          ? { kind: 'count', age: b.age }
-          : b.kind === 'orphan'
-            ? { kind: 'orphan', age: b.age, eventId: b.eventId! }
-            : b.kind === 'uri'
-              ? { kind: 'uri', age: b.age, eventId: b.eventId! }
-              : b.kind === 'order'
-                ? { kind: 'order', age: b.age }
-                : b.kind === 'kcy' || b.kind === 'style'
-                  ? { kind: b.kind, age: b.age, rowId: b.rowId! }
-                  : {
+        b.kind === 'part'
+          ? { kind: 'part', age: b.age, rowId: b.rowId! }
+          : b.kind === 'count'
+            ? {
+                kind: 'count',
+                age: b.age,
+                ...(b.tableDocumentId ? { tableDocumentId: b.tableDocumentId } : {}),
+              }
+            : b.kind === 'orphan'
+              ? { kind: 'orphan', age: b.age, eventId: b.eventId! }
+              : b.kind === 'uri'
+                ? { kind: 'uri', age: b.age, eventId: b.eventId! }
+                : b.kind === 'order'
+                  ? {
+                      kind: 'order',
                       age: b.age,
-                      rowId: b.rowId!,
-                      ...(b.confirmShapeChange === true ? { confirmShapeChange: true } : {}),
-                      ...(b.eventId !== undefined ? { eventId: b.eventId } : {}),
-                      ...(b.createNew === true ? { createNew: true } : {}),
-                    },
+                      ...(b.tableDocumentId ? { tableDocumentId: b.tableDocumentId } : {}),
+                    }
+                  : b.kind === 'kcy' || b.kind === 'style'
+                    ? { kind: b.kind, age: b.age, rowId: b.rowId! }
+                    : {
+                        age: b.age,
+                        rowId: b.rowId!,
+                        ...(b.confirmShapeChange === true ? { confirmShapeChange: true } : {}),
+                        ...(b.eventId !== undefined ? { eventId: b.eventId } : {}),
+                        ...(b.createNew === true ? { createNew: true } : {}),
+                      },
         // v3 F12 (ADR 0081): confirmed in its dialog (`confirm: true`), the owner's fix runs at once as one job.
         { ownerConfirmed: true },
       );
     } catch (e) {
       if (e instanceof ChronologyError) throw chronologyHttpError(e);
       throw e;
+    }
+  });
+
+  // ----------------------------------------------------------------------------- v3 F15 (ADR 0090): splits
+
+  const cutsSchema = z.array(z.union([z.string().min(1).max(64), z.number().int()])).max(50);
+  const splitError = (e: unknown): never => {
+    if (e instanceof ChronologyError) throw chronologyHttpError(e);
+    throw e;
+  };
+
+  /** The splits of the `project` query parameter's project, newest first (running, stopped, complete, cancelled). */
+  api.get('/chronology/splits', (req) => {
+    const q = parseInput(z.object({ project: projectParam }), req.query);
+    const p = ctx.project(q.project);
+    return { project: p, splits: chronology().splits.list(p.id) };
+  });
+
+  /**
+   * The split plan of an age's table (or one named part): free of writes, one read of the table (each part's, without
+   * `tableDocumentId` on a split age) and the calendar. `cuts` (comma-separated years or KCY values): the owner's own.
+   */
+  api.get('/chronology/split-plan', async (req) => {
+    const q = parseInput(
+      z.object({
+        project: projectParam,
+        age: z.string().min(1).max(200),
+        tableDocumentId: z.string().min(1).max(64).optional(),
+        cuts: z.string().max(2000).optional(),
+      }),
+      req.query,
+    );
+    const p = ctx.project(q.project);
+    const cuts = q.cuts
+      ?.split(',')
+      .map((x) => x.trim())
+      .filter((x) => x.length > 0);
+    try {
+      return {
+        project: p,
+        plan: await chronology().planSplit(p.id, {
+          age: q.age,
+          ...(q.tableDocumentId ? { tableDocumentId: q.tableDocumentId } : {}),
+          ...(cuts && cuts.length > 0 ? { cuts } : {}),
+        }),
+      };
+    } catch (e) {
+      return splitError(e);
+    }
+  });
+
+  /** The owner's approval of a split plan (its `planKey` and cuts, as reviewed): runs in the background. Audited. */
+  api.post('/chronology/split', async (req) => {
+    const b = parseInput(
+      z
+        .object({
+          confirm: z.literal(true),
+          project: projectParam,
+          age: z.string().min(1).max(200),
+          tableDocumentId: z.string().min(1).max(64).optional(),
+          cuts: cutsSchema.min(1),
+          planKey: z.string().min(8).max(128),
+        })
+        .strict(),
+      req.body,
+    );
+    const p = projectFor(ctx, req, b.project);
+    try {
+      const split = await chronology().startSplit('owner', p.id, {
+        age: b.age,
+        cuts: b.cuts,
+        planKey: b.planKey,
+        ...(b.tableDocumentId ? { tableDocumentId: b.tableDocumentId } : {}),
+      });
+      return { started: true, split };
+    } catch (e) {
+      return splitError(e);
+    }
+  });
+
+  /** A stopped split run again from where it stopped (in the background). Audited. */
+  api.post('/chronology/splits/:id/resume', (req) => {
+    const { id } = parseInput(z.object({ id: z.coerce.number().int().positive() }), req.params);
+    const b = parseInput(z.object({ confirm: z.literal(true), project: projectParam }).strict(), req.body);
+    const p = projectFor(ctx, req, b.project);
+    const c = chronology();
+    try {
+      const run = c.resumeSplit('owner', p.id, id);
+      if (ctx.deps.runtime.background)
+        void ctx.deps.runtime.background.track(`the chronology split ${id}`, run);
+      else void run.catch(() => undefined);
+      return { resumed: true, split: c.splits.get(p.id, id) };
+    } catch (e) {
+      return splitError(e);
+    }
+  });
+
+  /** A stopped split given up (only before it touched anything but its new documents). Audited. */
+  api.post('/chronology/splits/:id/cancel', (req) => {
+    const { id } = parseInput(z.object({ id: z.coerce.number().int().positive() }), req.params);
+    const b = parseInput(z.object({ confirm: z.literal(true), project: projectParam }).strict(), req.body);
+    const p = projectFor(ctx, req, b.project);
+    try {
+      return { split: chronology().cancelSplit('owner', p.id, id) };
+    } catch (e) {
+      return splitError(e);
     }
   });
 
@@ -355,12 +478,18 @@ export const registerChronology: Register = (api, ctx) => {
         age: z.string().min(1).max(200),
         eventId: z.string().min(1).max(64),
         rowId: z.string().min(1).max(64),
+        tableDocumentId: z.string().min(1).max(64).optional(),
       }),
       req.body,
     );
     const p = projectFor(ctx, req, b.project);
     try {
-      await chronology().linkEventToRow('owner', p.id, { age: b.age, eventId: b.eventId, rowId: b.rowId });
+      await chronology().linkEventToRow('owner', p.id, {
+        age: b.age,
+        eventId: b.eventId,
+        rowId: b.rowId,
+        ...(b.tableDocumentId ? { tableDocumentId: b.tableDocumentId } : {}),
+      });
     } catch (e) {
       if (e instanceof ChronologyError) throw chronologyHttpError(e);
       throw e;
@@ -594,8 +723,16 @@ function chronologyHttpError(e: ChronologyError): AdminHttpError {
     'SHAPE_CHANGE_UNCONFIRMED',
     'EVENT_HAS_ROW',
     'ROW_TABLE_ONLY',
+    // v3 F15 (ADR 0090)
+    'ROW_IN_TWO_PARTS',
+    'CHRONOLOGY_SPLITTING',
+    'SPLIT_IN_PROGRESS',
+    'PLAN_CHANGED',
+    'PLAN_REFUSED',
+    'NOT_STOPPED',
+    'SPLIT_PAST_RETURN',
   ];
-  const gone = ['ROW_NOT_FOUND', 'NOT_FOUND', 'EVENT_NOT_FOUND', 'AGE_NOT_FOUND'];
+  const gone = ['ROW_NOT_FOUND', 'NOT_FOUND', 'EVENT_NOT_FOUND', 'AGE_NOT_FOUND', 'PART_NOT_FOUND'];
   return new AdminHttpError(
     conflict.includes(e.code) ? 409 : gone.includes(e.code) ? 404 : 400,
     e.code,

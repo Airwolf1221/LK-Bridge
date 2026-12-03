@@ -177,6 +177,11 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/chronology/prose/run': { kind: 'no' },
   'POST /api/admin/chronology/undated/run': { kind: 'no' },
   'POST /api/admin/chronology/event-row': { kind: 'no' },
+  // v3 F15 (ADR 0090): a split of an age's table, confirmed in its dialog (as a fix is: ADR 0081), and its resume and
+  // cancel.
+  'POST /api/admin/chronology/split': { kind: 'no' },
+  'POST /api/admin/chronology/splits/:id/resume': { kind: 'no' },
+  'POST /api/admin/chronology/splits/:id/cancel': { kind: 'no' },
   // ---- staging
   'POST /api/admin/staging/upload': { kind: 'no' },
   'POST /api/admin/staging/preview': { kind: 'no' },
@@ -330,7 +335,7 @@ const ROUTES: Record<string, Route> = {
   // v3 F6d (ADR 0082): "Keep this name" and its undo (never asked: after ADR 0081).
   'POST /api/admin/templated-names/keep': { kind: 'no' },
   'POST /api/admin/templated-names/undo': { kind: 'no' },
-  // T1 (ADR 0090): the Skill Tree Builder's drafts (on the bridge only, never LegendKeeper; restore, import over a
+  // T1 (ADR 0091): the Skill Tree Builder's drafts (on the bridge only, never LegendKeeper; restore, import over a
   // tree and delete are confirmed, and none asks).
   'POST /api/admin/skill-trees': { kind: 'no' },
   'PUT /api/admin/skill-trees/:id': { kind: 'no' },

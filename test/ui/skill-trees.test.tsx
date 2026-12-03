@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * T1 (ADR 0090): the Skill Tree Builder pages. The list (new, import, delete); the builder: the draft drawn on the
+ * T1 (ADR 0091): the Skill Tree Builder pages. The list (new, import, delete); the builder: the draft drawn on the
  * canvas, the palette placing a node that is then saved by itself with the revision it was based on, undo, the
  * inspector configuring a stat node, the problems list selecting what it names, a conflict shown when the tree changed
  * elsewhere, and the read-only view saving nothing. jsdom has no canvas: a recording stand-in for the 2D context.

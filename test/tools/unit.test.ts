@@ -42,6 +42,11 @@ describe('tools configuration', () => {
       chronologyCheckDelayMs: 600000,
       // v3 F14 (ADR 0084): CHRONOLOGY_PROSE_DURATION_MIN_YEARS.
       chronologyProseDurationMinYears: 1000,
+      // v3 F15 (ADR 0090)
+      chronologyTableWarnBytes: 409_600,
+      chronologyTableSplitBytes: 512_000,
+      chronologySplitTargetBytes: 307_200,
+      chronologySplitTargetRows: 350,
       // R4 A6-02: DELETE_COPY_MAX_PAGES, LIFECYCLE_SET_MAX_PAGES, ASSET_URL_RELIST_MS.
       deleteCopyMaxPages: 1000,
       lifecycleSetMaxPages: 100,
@@ -52,7 +57,7 @@ describe('tools configuration', () => {
       automationCapPerRun: 100,
       artCallMaxGroups: 40,
       packCreateOwnerBatchMax: 25,
-      // T1 (ADR 0090): the Skill Tree Builder's history and size.
+      // T1 (ADR 0091): the Skill Tree Builder's history and size.
       skillTreeHistoryIntervalSeconds: 300,
       skillTreeHistoryMax: 200,
       skillTreeMaxElements: 20000,

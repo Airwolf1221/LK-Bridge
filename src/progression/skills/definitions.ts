@@ -100,7 +100,7 @@ function freeze<T>(value: T): T {
 }
 
 /**
- * One broken rule of a definition (T1, ADR 0090). `rule` is the engine's own reason, the same text `loadGraph` throws;
+ * One broken rule of a definition (T1, ADR 0091). `rule` is the engine's own reason, the same text `loadGraph` throws;
  * `schema` marks a shape the definition's schema refuses (its `message` and `path`). The subject says which element the
  * rule concerns, so the Skill Tree Builder can show it on the canvas.
  */
@@ -250,7 +250,7 @@ export function loadGraph(input: unknown, rules = skillsV1) {
 export type Graph = ReturnType<typeof loadGraph>;
 
 /**
- * Every broken rule of a definition at once, for the Skill Tree Builder (T1, ADR 0090): the same checks as
+ * Every broken rule of a definition at once, for the Skill Tree Builder (T1, ADR 0091): the same checks as
  * `loadGraph`, run by the same code, but recorded instead of thrown. Where the schema refuses an element (a node, a
  * root or an edge), that element and the edges touching it are left out and the rest is still checked; the graph is
  * returned whenever the definition's own fields parse, so reachability can be worked out on what remains.

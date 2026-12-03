@@ -18,6 +18,7 @@
  * - **Idempotent**: a page whose findings are already applied holds none of their old texts, so it plans nothing; a job
  *   interrupted part-way resumes through the job machinery and never re-applies an edit (its old text is gone).
  */
+import { allTableDocumentIds } from './parts.js';
 import { textChange, type TextChange } from '../jobs/text-change.js';
 import type { PlanItem } from '../jobs/items.js';
 import type { StepSpec } from '../jobs/index.js';
@@ -190,7 +191,7 @@ function chronologyTableRefusal(pd: ProjectDeps, pageId: string): { page: boolea
   try {
     const c = pd.services?.chronology?.config(pd.project.id);
     if (!c) return { page: false, tables: new Set() };
-    return { page: c.resourceId === pageId, tables: new Set(c.ages.map((a) => a.tableDocumentId)) };
+    return { page: c.resourceId === pageId, tables: new Set(allTableDocumentIds(c)) };
   } catch {
     return { page: false, tables: new Set() };
   }

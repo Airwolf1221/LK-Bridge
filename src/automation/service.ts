@@ -99,7 +99,7 @@ export interface AutomationDeps {
    * v3 F10 (ADR 0078): the chronology (its newest check's findings and its repairs). Without it the chronology codes
    * do nothing, saying why.
    */
-  readonly chronology?: Pick<Chronology, 'store' | 'readiness' | 'repair'>;
+  readonly chronology?: Pick<Chronology, 'store' | 'readiness' | 'repair' | 'splitting'>;
   readonly projects: {
     anyClient(id: string):
       | {
@@ -1995,9 +1995,13 @@ export class AutomationService {
     // One fix per target: a row, an event, or (a count, an order) the age.
     const seen = new Set<string>();
     const todo: { key: string; name: string; fix: ChronologyFix }[] = [];
+    // v3 F15 (ADR 0090): an age whose split job is running is left alone until it ends.
+    const splitting = chron.splitting?.(projectId) ?? new Set<string>();
     for (const f of last.findings) {
       if (f.kind !== spec.kind) continue;
+      if (splitting.has(f.age)) continue;
       const d = f.detail ?? {};
+      const part = typeof d.tableDocumentId === 'string' ? d.tableDocumentId : null;
       const rowId = typeof d.rowId === 'string' ? d.rowId : null;
       const eventId = typeof d.eventId === 'string' ? d.eventId : null;
       let fix: ChronologyFix | null = null;
@@ -2012,11 +2016,15 @@ export class AutomationService {
         fix = { kind: 'uri', age: f.age, eventId };
         target = `event:${eventId}`;
       } else if (spec.fix === 'count' && typeof d.main === 'string') {
-        fix = { kind: 'count', age: f.age };
-        target = 'age';
+        // v3 F15 (ADR 0090): per part of a split age.
+        fix = { kind: 'count', age: f.age, ...(part ? { tableDocumentId: part } : {}) };
+        target = part ? `part:${part}` : 'age';
       } else if (spec.fix === 'order') {
-        fix = { kind: 'order', age: f.age };
-        target = 'age';
+        fix = { kind: 'order', age: f.age, ...(part ? { tableDocumentId: part } : {}) };
+        target = part ? `part:${part}` : 'age';
+      } else if (spec.fix === 'part' && rowId) {
+        fix = { kind: 'part', age: f.age, rowId };
+        target = `row:${rowId}`;
       }
       if (!fix || !target) continue;
       // The finding's own words for what it is (its dates, cells and counts): a changed row or event is a new finding.

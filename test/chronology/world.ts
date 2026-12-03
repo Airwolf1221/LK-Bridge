@@ -368,8 +368,16 @@ export async function chronologyWorld(
     } else blocks.push(block);
     return null;
   };
+  // v3 F15: and every other live document of the chronology resource (a split's new parts, made at run time).
   const docIds = () =>
-    new Set([docs.main, docs.plans, ...Object.values(docs.ages).flatMap((d) => [d.table, d.timeline])]);
+    new Set([
+      docs.main,
+      docs.plans,
+      ...Object.values(docs.ages).flatMap((d) => [d.table, d.timeline]),
+      ...[...w.repo.docs.values()]
+        .filter((d) => d.resourceId === C.resource && d.deletedAt === null && d.type === 'page')
+        .map((d) => d.id),
+    ]);
   const versionCheck = (req: MockRequest, b: { version: number }) =>
     req.headers['if-match'] !== undefined && req.headers['if-match'] !== `v${b.version}`
       ? err(412, 'VERSION_MISMATCH')
@@ -445,7 +453,8 @@ export async function chronologyWorld(
       if (M === 'DELETE') {
         hit.list.splice(hit.at, 1);
         b.version++;
-        return { status: 204 };
+        // As LegendKeeper (and the shared model): the document's new version in the ETag.
+        return { status: 204, headers: { etag: `"v${b.version}"` } };
       }
       if (M === 'PUT') hit.list[hit.at] = { ...structuredClone(body), id: hit.block.id };
       else Object.assign(hit.block, structuredClone(body));

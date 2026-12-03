@@ -1,5 +1,5 @@
 /**
- * The Skill Tree Builder's canvas (T1, ADR 0090): one 2D canvas, drawn in world coordinates under one transform, only
+ * The Skill Tree Builder's canvas (T1, ADR 0091): one 2D canvas, drawn in world coordinates under one transform, only
  * what is in view, stat nodes batched into one path per colour, labels only when zoomed in. Measured at 3,000 nodes and
  * 4,000 links (docs/dashboard.md › Skill Trees; test/e2e/skill-tree.spec.ts). Hit-testing uses a grid index, so a
  * click or a hover never walks every node.

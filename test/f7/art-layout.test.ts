@@ -165,6 +165,8 @@ describe('G7: the findings', () => {
       'chronology_wrong_kcy',
       'chronology_wrong_uri',
       'chronology_row_out_of_order',
+      // v3 F15 (ADR 0090): a row in the wrong part of a split age.
+      'chronology_row_in_wrong_part',
       'chronology_date_text_differs',
     ]);
     expect(PROPOSE_ONLY.filter((e) => e.applyDirect === true).map((e) => e.code)).toEqual([
@@ -189,6 +191,8 @@ describe('G7: the findings', () => {
       'chronology_wrong_kcy',
       'chronology_wrong_uri',
       'chronology_row_out_of_order',
+      // v3 F15 (ADR 0090): a row in the wrong part of a split age.
+      'chronology_row_in_wrong_part',
       'chronology_date_text_differs',
     ]);
     // v3 F6a, F6c and F6d: default Off (no defaultMode).

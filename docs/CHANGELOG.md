@@ -14,7 +14,23 @@
 - Drafts autosave to the bridge's database (and so its backups) with a revision lock, keep a history to go back to,
   and import and export as JSON with the definition and layout apart; layout never changes the digest. Nothing is
   sent to LegendKeeper. New settings: `SKILL_TREE_HISTORY_INTERVAL_SECONDS`, `SKILL_TREE_HISTORY_MAX`,
-  `SKILL_TREE_MAX_ELEMENTS`. [ADR 0090](adr/0090-skill-tree-builder.md) · [Dashboard guide](dashboard.md#skill-trees-t1-adr-0090)
+  `SKILL_TREE_MAX_ELEMENTS`. [ADR 0091](adr/0091-skill-tree-builder.md) · [Dashboard guide](dashboard.md#skill-trees-t1-adr-0091)
+
+## Unreleased — F15 Chronology ages in parts
+
+- An age's chronology table can be split by year into parts, each a document on the Universal Chronology page
+  (`Fourth Arkonan Age - Table (4A 1 to 4A 380)`, the last `… (4A 381 onwards)`) with its own Main row, count and table
+  link, all on the age's one timeline. Ages never split, and their stored settings, are unchanged.
+- The chronology check measures each table as LegendKeeper's document limit applies and reports a table nearing it
+  (`chronology_table_size_warning`, past 400 KB) or due to be split (`chronology_table_split_due`, past 500 KB). The
+  Chronology page shows every table's size.
+- "Plan the split" proposes cuts at year boundaries (about 300 KB or 350 rows a part), shows each part and the cost, and
+  lets the owner move the cuts before approving. The split is journalled and resumable: the new parts are made and
+  verified, the events and Main rows moved, and only then are the moved rows removed from the original, which is
+  renamed last. The age's automation, repairs and timeline tools wait while it runs.
+- Every chronology path reads all of an age's parts. A row in the wrong part is a new finding,
+  `chronology_row_in_wrong_part`, with a one-job fix. Four new settings in the Chronology group.
+  [ADR 0090](adr/0090-v3-f15-chronology-ages-in-parts.md) · [Runbook](runbook-chronology-split.md)
 
 ## Unreleased — K5 Skills v2
 

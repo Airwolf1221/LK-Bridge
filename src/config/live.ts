@@ -173,6 +173,11 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   CHRONOLOGY_CHECK_DELAY_MS: [null, 'chronologyCheckDelayMs'],
   // v3 F14 (ADR 0084): read on each run of the chronology prose check.
   CHRONOLOGY_PROSE_DURATION_MIN_YEARS: [null, 'chronologyProseDurationMinYears'],
+  // v3 F15 (ADR 0090): read on each chronology check and each split plan.
+  CHRONOLOGY_TABLE_WARN_BYTES: [null, 'chronologyTableWarnBytes'],
+  CHRONOLOGY_TABLE_SPLIT_BYTES: [null, 'chronologyTableSplitBytes'],
+  CHRONOLOGY_SPLIT_TARGET_BYTES: [null, 'chronologySplitTargetBytes'],
+  CHRONOLOGY_SPLIT_TARGET_ROWS: [null, 'chronologySplitTargetRows'],
   // v3 F5b.1 (ADR 0068 amendment 1): read on each budget check of an automation run.
   AUTOMATION_BUDGET_MAX_WAIT_SECONDS: [null, 'automationBudgetMaxWaitSeconds'],
   AUTOMATION_RUN_MAX_MINUTES: [null, 'automationRunMaxMinutes'],
@@ -186,7 +191,7 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   ART_CALL_MAX_GROUPS: [null, 'artCallMaxGroups'],
   // v3 F13 (ADR 0083, C1): read on each arkona_create_owner call with `owners`.
   PACK_CREATE_OWNER_BATCH_MAX: [null, 'packCreateOwnerBatchMax'],
-  // T1 (ADR 0090): read on each save of a skill tree draft.
+  // T1 (ADR 0091): read on each save of a skill tree draft.
   SKILL_TREE_HISTORY_INTERVAL_SECONDS: [null, 'skillTreeHistoryIntervalSeconds'],
   SKILL_TREE_HISTORY_MAX: [null, 'skillTreeHistoryMax'],
   SKILL_TREE_MAX_ELEMENTS: [null, 'skillTreeMaxElements'],

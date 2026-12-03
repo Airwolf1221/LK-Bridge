@@ -1,5 +1,5 @@
 /**
- * T1 (ADR 0090): the Skill Tree Builder's editing operations on the dashboard (pure functions over a draft), and the
+ * T1 (ADR 0091): the Skill Tree Builder's editing operations on the dashboard (pure functions over a draft), and the
  * canvas's geometry. The cross-check at the end runs the bridge's own check on drafts the operations made: moving,
  * grouping, snapping, labelling and colouring change the layout only, so the definition's digest never moves.
  */

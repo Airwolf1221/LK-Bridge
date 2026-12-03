@@ -1,5 +1,5 @@
 /**
- * The Skill Tree Builder's live check (T1, ADR 0090). Every rule is the engine's own: the draft becomes a definition
+ * The Skill Tree Builder's live check (T1, ADR 0091). Every rule is the engine's own: the draft becomes a definition
  * (`toDefinition`), `inspectGraph` runs `loadGraph`'s checks and records each broken one, and reachability and path
  * costs use the engine's path rules (`structuralRoutes`, `cheapestPaths`). The builder adds only what the engine has no
  * notion of: blanks and drafts reported as incomplete, regions, and the owner-facing wording of each rule.

@@ -1,5 +1,5 @@
 /**
- * T1 (ADR 0090): the Skill Tree Builder at the size it must handle, about 3,000 nodes and 4,000 links. What the
+ * T1 (ADR 0091): the Skill Tree Builder at the size it must handle, about 3,000 nodes and 4,000 links. What the
  * dashboard waits on after each change, the autosave (parse, store, history) and its check (every engine rule,
  * reachability, totals), and the cheapest path to a far node, measured on the bridge. The bounds are generous, so a
  * slow CI machine passes; drawing the same tree is measured in a browser (test/e2e/skill-tree.spec.ts).

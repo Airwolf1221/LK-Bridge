@@ -63,7 +63,7 @@ export interface AdminRuntime {
   readonly maintenance: Maintenance;
   /** Repository mappings store and owner commands (chunk 6). */
   readonly mappings: Mappings;
-  /** T1 (ADR 0090): the Skill Tree Builder's drafts; optional for tests' runtimes. */
+  /** T1 (ADR 0091): the Skill Tree Builder's drafts; optional for tests' runtimes. */
   readonly skillTrees?: SkillTreeStore;
   /** v2 A2: the repository tree of each project. */
   readonly tree: TreeService;

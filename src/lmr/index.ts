@@ -154,6 +154,8 @@ const CHRONOLOGY_TOOLS: ReadonlySet<string> = new Set([
   'chronology_uri_fix',
   'chronology_order_fix',
   'chronology_style_fix',
+  // v3 F15 (ADR 0090): a row moved to its part (a split's own rows are copies: no LMR).
+  'chronology_part_fix',
 ]);
 
 export interface StepClass {

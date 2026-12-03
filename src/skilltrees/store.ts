@@ -1,5 +1,5 @@
 /**
- * The Skill Tree Builder's storage (T1, ADR 0090; migration 5600). Each tree is a row of `skill_trees` with its
+ * The Skill Tree Builder's storage (T1, ADR 0091; migration 5600). Each tree is a row of `skill_trees` with its
  * regions, roots, nodes, edges and layout in their own tables, in the bridge's database (so in its backups).
  *
  * - A save replaces the whole draft in one transaction and names the revision it was based on; a stale revision is

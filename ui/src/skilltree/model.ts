@@ -1,5 +1,5 @@
 /**
- * The Skill Tree Builder's draft on the dashboard (T1, ADR 0090), and every edit the canvas makes to it, as pure
+ * The Skill Tree Builder's draft on the dashboard (T1, ADR 0091), and every edit the canvas makes to it, as pure
  * functions: each takes a draft and returns a new one, never changing the old (undo keeps the old ones). The shape is
  * the bridge's (`src/skilltrees/model.ts`); the rules are checked by the bridge, by the engine's own code.
  */

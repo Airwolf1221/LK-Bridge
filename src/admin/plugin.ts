@@ -141,7 +141,7 @@ export async function adminPlugin(app: FastifyInstance, deps: AdminDeps): Promis
       registerAutomation(api, ctx); // v3 F5b (ADR 0068)
       registerWorkstreams(api, ctx); // v3 F5c (ADR 0069, H8): the workstreams and their reports (read-only)
       registerReview(api, ctx); // v3 F3.4: the Review page and Revert (ADR 0055)
-      registerSkillTrees(api, ctx); // T1: the Skill Tree Builder (ADR 0090)
+      registerSkillTrees(api, ctx); // T1: the Skill Tree Builder (ADR 0091)
 
       /**
        * The one live stream (docs/dashboard.md › Stream). CR-2026-11-R4: opening it is not a use of the session either

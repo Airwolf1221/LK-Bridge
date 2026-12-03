@@ -1,5 +1,5 @@
 /**
- * T1 (ADR 0090): the Skill Tree Builder's storage. A save names the revision it read (a stale one is refused); the
+ * T1 (ADR 0091): the Skill Tree Builder's storage. A save names the revision it read (a stale one is refused); the
  * history keeps the autosave at most once per interval, every checkpoint, and the state before a restore or an import;
  * export and import round-trip the definition, annotations and layout as separate parts; the tables are in the
  * bridge's database, so its backups carry them.

@@ -125,7 +125,7 @@ export interface CodeEntry {
    */
   readonly chronology?: {
     readonly kind: string;
-    readonly fix: 'sync' | 'count' | 'kcy' | 'style' | 'uri' | 'order';
+    readonly fix: 'sync' | 'count' | 'kcy' | 'style' | 'uri' | 'order' | 'part';
   };
 }
 
@@ -884,6 +884,22 @@ export const CATALOGUE: readonly CodeEntry[] = [
     defaultMode: 'propose',
     applyDirect: true,
     chronology: { kind: 'row_out_of_order', fix: 'order' },
+  }),
+  defineCode({
+    code: 'chronology_row_in_wrong_part',
+    source: 'chronology',
+    name: 'Row in the wrong part of a split age',
+    example:
+      'A row of 4A 400 sits in “Fourth Arkonan Age - Table (4A 1 to 4A 380)”: it moves to “Fourth Arkonan Age - Table (4A 381 onwards)”.',
+    transformation:
+      'ONE proposal per row (v3 F15, ADR 0090): the row copied whole (its id, cells, marks and mentions) to the part its start year belongs to, at its calendar place, then deleted where it was; its event’s link follows it and each part’s Main count is set to its rows after the move. Every document read live and compared inside the lock, each write with its If-Match, verified and journalled. Apply (only when the owner switches it) submits the same job',
+    traits: ['chronology_table'],
+    target: 'document',
+    changes: [],
+    automatable: 'propose',
+    defaultMode: 'propose',
+    applyDirect: true,
+    chronology: { kind: 'row_in_wrong_part', fix: 'part' },
   }),
   defineCode({
     code: 'chronology_date_text_differs',

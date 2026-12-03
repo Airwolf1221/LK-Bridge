@@ -1,5 +1,5 @@
 /**
- * T1 (ADR 0090): the Skill Tree Builder's API. Drafts belong to a project (the `project` query parameter, as every
+ * T1 (ADR 0091): the Skill Tree Builder's API. Drafts belong to a project (the `project` query parameter, as every
  * scoped route); another project's ids are "not found". Nothing here calls LegendKeeper: publishing a tree is T3.
  *
  * - `GET /skill-trees`, `POST /skill-trees` (create), `GET /skill-trees/:id` (the draft and its check);

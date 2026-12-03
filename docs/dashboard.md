@@ -374,7 +374,7 @@ first, then Nation (entries come only from rows you approved on Index Classifica
 counted as "classify first"), then **Add missing**. **Entries** shows each entry's bound roles (and why one needs
 review) and, for a Nation, its **short name**, used only to name its subindexes.
 
-## Skill Trees (T1, ADR 0090)
+## Skill Trees (T1, ADR 0091)
 
 **Progression › Skill Trees** lists the selected project's skill tree drafts: create one (a graph id, a title and a
 kind), import a file, open, view read-only, export or delete. A Combat or Profession tree starts with the five

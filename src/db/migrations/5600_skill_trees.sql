@@ -1,4 +1,4 @@
--- T1 (ADR 0090): the Skill Tree Builder's drafts. A tree is the owner's design of one skill graph (the engine's
+-- T1 (ADR 0091): the Skill Tree Builder's drafts. A tree is the owner's design of one skill graph (the engine's
 -- definition: identity, kind, currency, scope, roots, nodes, edges), its builder annotations (regions, each node's
 -- status, intent and content author) and its layout (positions, groups and orbits, labels, colours), kept apart so the
 -- layout never enters the definition or its digest. Everything is in the bridge's own database, so the nightly

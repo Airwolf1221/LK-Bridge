@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-explicit-any -- parsed JSON replies in tests */
 /**
- * T1 (ADR 0090): the Skill Tree Builder's admin API, through the real server: create, load with its check, autosave
+ * T1 (ADR 0091): the Skill Tree Builder's admin API, through the real server: create, load with its check, autosave
  * with the revision lock, the unsaved check, path costs, history and restore, export and import, delete. No
  * LegendKeeper request is made by any of it.
  */

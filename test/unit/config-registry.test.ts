@@ -150,7 +150,7 @@ describe('the registry agrees with the schemas', () => {
     );
     expect(table).toEqual({
       PROGRESSION_NATIVE_JOB_WAIT_SECONDS: [120, 1, 600],
-      // T1 (ADR 0090): the Skill Tree Builder.
+      // T1 (ADR 0091): the Skill Tree Builder.
       SKILL_TREE_HISTORY_INTERVAL_SECONDS: [300, 0, 86400],
       SKILL_TREE_HISTORY_MAX: [200, 10, 5000],
       SKILL_TREE_MAX_ELEMENTS: [20000, 100, 100000],
@@ -220,6 +220,11 @@ describe('the registry agrees with the schemas', () => {
       CHRONOLOGY_CHECK_DELAY_MS: [600000, 1000, 86400000],
       // v3 F14 (ADR 0084): the chronology prose check's durations to review.
       CHRONOLOGY_PROSE_DURATION_MIN_YEARS: [1000, 1, 1000000],
+      // v3 F15 (ADR 0090): the table sizes and the split plan's targets.
+      CHRONOLOGY_TABLE_WARN_BYTES: [409600, 10240, 1048576],
+      CHRONOLOGY_TABLE_SPLIT_BYTES: [512000, 10240, 1048576],
+      CHRONOLOGY_SPLIT_TARGET_BYTES: [307200, 10240, 1048576],
+      CHRONOLOGY_SPLIT_TARGET_ROWS: [350, 10, 5000],
       AUTOMATION_CAP_PER_CODE: [25, 1, 500],
       AUTOMATION_CAP_PER_RUN: [100, 1, 2000],
       AUTOMATION_BUDGET_MAX_WAIT_SECONDS: [600, 0, 86400],

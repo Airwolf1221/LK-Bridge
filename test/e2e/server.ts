@@ -581,7 +581,7 @@ createServer((req, res) => {
       // hour ago, then three change snapshots of "E2E Page 007".
       res.end(JSON.stringify({ snapshots: await seedSnapshots() }));
     } else if (url.pathname === '/skill-tree-fixture') {
-      // T1 (ADR 0090): a sample Combat tree for the Skill Tree Builder, written through the real store. `clusters` per
+      // T1 (ADR 0091): a sample Combat tree for the Skill Tree Builder, written through the real store. `clusters` per
       // region (60, dense: about 3,000 nodes and 4,000 links, for the drawing measurement).
       const clusters = Number(url.searchParams.get('clusters') ?? 3);
       const draft = sampleTree({ clusters, dense: url.searchParams.get('dense') === '1' });

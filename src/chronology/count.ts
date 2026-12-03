@@ -27,6 +27,7 @@ import type { WriteContext } from './plan.js';
 import type { AgeConfig, ChronologyConfig } from './settings.js';
 import type { ChronologyTarget, TargetWrite } from './store.js';
 import { formatCount, noTableMessage, readAgeTable, readMainTable } from './table.js';
+import { partMainLabel, viewPart } from './parts.js';
 
 type Obj = Record<string, unknown>;
 
@@ -109,7 +110,7 @@ export async function planCountFix(o: {
   if (!table || table.table.id === null)
     return refuse(
       'CHRONOLOGY_CHANGED',
-      `${noTableMessage(age.name, age.tableDocumentId, tableBlocks, c.columns)} Nothing was proposed.`,
+      `${noTableMessage(partMainLabel(age.name, viewPart(age)), age.tableDocumentId, tableBlocks, c.columns)} Nothing was proposed.`,
     );
   const events = (await readEvents(o.read, resourceId, age.timelineDocumentId)).filter(
     (e) => e.laneId === age.laneId,
@@ -117,10 +118,12 @@ export async function planCountFix(o: {
   const rows = table.rows.length;
   const before = mainRow.count;
   const after = formatCount(rows, main);
-  const summary = `${age.name}: Main ${mainRow.countText.trim()} → ${after} (table rows ${rows}; timeline events ${events.length})`;
+  const label = partMainLabel(age.name, viewPart(age));
+  const summary = `${label}: Main ${mainRow.countText.trim()} → ${after} (table rows ${rows}; timeline events ${events.length})`;
   const head: Obj = {
     action: before === rows ? 'nothing' : 'set',
     age: age.name,
+    ...(viewPart(age).range ? { part: viewPart(age).range, tableDocumentId: age.tableDocumentId } : {}),
     count: { before: mainRow.countText, after, rows, events: events.length },
     note: 'The table is the authority: only the Main table’s Event count cell of this age is set to the table’s row count. The table and the timeline are not touched.',
   };
