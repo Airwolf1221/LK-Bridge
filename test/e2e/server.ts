@@ -31,6 +31,7 @@ import {
   type Manifest,
 } from '../../src/snapshots/index.js';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { sampleTree } from '../skilltrees/sample.js';
 
 const PORT = Number(process.env.E2E_PORT ?? 8799);
 export const OWNER_PASSWORD = 'e2e-password-not-a-secret';
@@ -579,6 +580,27 @@ createServer((req, res) => {
       // (manifests and index; the pieces are hashes only: browsing reads no object). 120 pages in a full snapshot an
       // hour ago, then three change snapshots of "E2E Page 007".
       res.end(JSON.stringify({ snapshots: await seedSnapshots() }));
+    } else if (url.pathname === '/skill-tree-fixture') {
+      // T1 (ADR 0091): a sample Combat tree for the Skill Tree Builder, written through the real store. `clusters` per
+      // region (60, dense: about 3,000 nodes and 4,000 links, for the drawing measurement).
+      const clusters = Number(url.searchParams.get('clusters') ?? 3);
+      const draft = sampleTree({ clusters, dense: url.searchParams.get('dense') === '1' });
+      const graphId = url.searchParams.get('graph') ?? `combat-sample-${clusters}`;
+      const made = runtime.skillTrees.create(
+        PROJECT,
+        { graphId, kind: 'combat', title: draft.title },
+        'owner',
+      );
+      const saved = runtime.skillTrees.save(PROJECT, made.id, made.revision, { ...draft, graphId }, 'owner');
+      res.end(
+        JSON.stringify({
+          id: made.id,
+          roots: draft.roots.length,
+          nodes: draft.nodes.length,
+          edges: draft.edges.length,
+          ...saved.check.counts,
+        }),
+      );
     } else if (url.pathname === '/ready') {
       res.end('{"ready":true}');
     } else {

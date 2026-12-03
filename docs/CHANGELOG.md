@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased — T1 Skill Tree Builder
+
+- A new dashboard page, **Progression › Skill Trees**, to design skill trees on a canvas in the style of a passive tree:
+  pan, zoom, multi-select, drag, link by dragging, undo and redo, copy, paste and duplicate of clusters, search, a
+  minimap, and a palette of every node category and root type. Groups with concentric orbits, snapping to orbit
+  slots and arcs between nodes on one orbit; regions as tinted zones. Smooth at 3,000 nodes and 4,000 links.
+- Stat nodes are configured on the spot (one configuration for a whole selection); a stamping tool places N linked
+  nodes along an orbit. Abilities, improvements, signatures, System nodes and Masteries are placed as typed blanks
+  with a note, for agents to fill later (T2).
+- Every change is checked by the engine's own rules (`skills-v2` by default): problems on the canvas and in a list,
+  blanks as incomplete rather than errors, totals by region and status, and the cheapest path from each root.
+- Drafts autosave to the bridge's database (and so its backups) with a revision lock, keep a history to go back to,
+  and import and export as JSON with the definition and layout apart; layout never changes the digest. Nothing is
+  sent to LegendKeeper. New settings: `SKILL_TREE_HISTORY_INTERVAL_SECONDS`, `SKILL_TREE_HISTORY_MAX`,
+  `SKILL_TREE_MAX_ELEMENTS`. Importing over a tree first previews the file's check (errors, warnings, incomplete
+  blanks and counts), with Replace or Cancel. [ADR 0091](adr/0091-skill-tree-builder.md) · [Dashboard guide](dashboard.md#skill-trees-t1-adr-0091)
+
 ## Unreleased — F15 Chronology ages in parts
 
 - An age's chronology table can be split by year into parts, each a document on the Universal Chronology page

@@ -374,6 +374,59 @@ first, then Nation (entries come only from rows you approved on Index Classifica
 counted as "classify first"), then **Add missing**. **Entries** shows each entry's bound roles (and why one needs
 review) and, for a Nation, its **short name**, used only to name its subindexes.
 
+## Skill Trees (T1, ADR 0091)
+
+**Progression › Skill Trees** lists the selected project's skill tree drafts: create one (a graph id, a title and a
+kind), import a file, open, view read-only, export or delete. A Combat or Profession tree starts with the five
+attribute regions (STR, AGI, END, INT, MND). Drafts stay on the bridge: nothing is sent to LegendKeeper (publishing is
+T3).
+
+The builder (`/skill-trees/<id>`):
+
+- **Palette** (left): every node category (stat node, ability, improvement, signature, Mastery, System node), every
+  root type (class, mirror, centre, fact and tree entries) and a group with orbits. Choose one, then click the canvas
+  to place it (Shift keeps it chosen, Esc stops). With **Snap to orbits** on, a node lands on the nearest free slot of
+  a group's orbit. **Region for new nodes** gives each new node its region (and a stat node its attribute).
+- **Canvas**: drag empty space to pan, the wheel to zoom, click to select, Shift or Ctrl-click to add to the selection,
+  Shift-drag to select an area, drag a selection to move it, drag a group's centre to move its whole cluster. Link by
+  dragging from one element to another with the **Link** tool (L) or with Alt held. Click a link to select it. Links
+  between two nodes on the same orbit are drawn as arcs. Regions are tinted zones. Problems are marked on the
+  elements and links they concern; the cheapest path to the selected node is highlighted.
+- **Keys** (on the canvas): Delete, Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y), Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D (duplicate),
+  Ctrl+A, F (fit), V (select), L (link), S (snap), Esc.
+- **Search** finds by id or label (Enter selects the first, Shift+Enter all of them) and centres the view on it. The
+  **minimap** (bottom right) moves the view by click or drag; it always shows the whole view rectangle, zooming out
+  with it when the view is larger than the tree or panned away from it.
+- **Inspector**: with nothing selected, the tree's own settings (title, graph id, version, kind, currency, rule set,
+  race, condition, achievement, domains) and its regions. A stat node: target, flat or percent, value, stack group and
+  price, applied with one button; a selection of stat nodes takes one configuration at once. A typed blank: its
+  category, region, price, transit and your **intent** note for whoever fills it; drafted content is shown with its
+  author, to approve or clear. A root: its qualification. A group: its orbits (radius and slots) and the **stamping
+  tool**, which places N identical nodes along an orbit, every n slots, chained, in a ring or unlinked.
+- **Problems**: every rule the engine checks (with the tree's rule set, `skills-v2` by default), reachability from a
+  root, and what is still incomplete. A blank is incomplete, not an error. Click one to select what it names.
+- **Totals**: nodes by region and status, by category, and the cheapest cost of the selected node from each root.
+- **History**: saved states (created, autosaves at most every `SKILL_TREE_HISTORY_INTERVAL_SECONDS`, checkpoints, the
+  state before each restore or import). **Go back to this** restores one, after confirming; what the tree was is kept.
+
+Every change is saved by itself shortly after it is made ("All changes saved" at the top right). If the tree was changed
+elsewhere since it was loaded (another tab, a restore, an import), the save is refused and the page says so: load the
+saved tree, or keep yours (the other version stays in the history). **Export** downloads
+`<graphId>-<version>.skill-tree.json` (format `lk-bridge.skill-tree/1`: `definition`, `annotations` and `layout` as
+separate parts); **Import…** first shows what the file holds and the bridge's check of it (its errors and warnings, the
+counts of errors, warnings and incomplete blanks, approved, drafted and blank nodes, and whether it is another tree or
+version), saving nothing; **Replace** then replaces this draft with it, **Cancel** leaves the tree as it is. **Read-only view** (`?mode=view`) shows the same tree with
+no palette and no editing.
+
+Moving, grouping, relabelling and recolouring never change the definition's digest: layout is kept apart from it.
+
+Measured with 3,020 nodes and 4,210 links all in view (headless Chromium, 1600×1000, two runs): a redraw takes a
+median 4.4–7.6 ms (p95 7.1–12.6 ms) and the median frame while panning is 16.7 ms (60 frames a second); on the bridge, the autosave takes about 100 ms and its check about 30 ms
+(`test/e2e/skill-tree.spec.ts`, `test/skilltrees/scale.test.ts`).
+
+Settings (**Settings › Skill Tree Builder**): `SKILL_TREE_HISTORY_INTERVAL_SECONDS` (default 300),
+`SKILL_TREE_HISTORY_MAX` (200 per tree), `SKILL_TREE_MAX_ELEMENTS` (20,000 roots and nodes per tree).
+
 ## Asset Tree (v2 A4)
 
 The **Asset Tree** page shows the selected project's asset library as the bridge knows it: status, counts, the build
@@ -1436,7 +1489,8 @@ buffering by default. Chunk 7's runbook should keep it that way (no `encode` of 
   conflicted proposals; scope-raise and settings confirmations; a PAT shown once; and `e2e.test.tsx`, the real bridge
   with the real dashboard code in jsdom while a mock job runs.
 - `test/e2e/`: Chromium against the built dashboard under the real CSP (sign-in and return, live pages, proposal diff, a
-  token, a phone-sized dark layout).
+  token, a phone-sized dark layout). `skill-tree.spec.ts` (T1) builds on a sample tree and measures drawing 3,000 nodes
+  (`SKILL_TREE_SHOTS=<dir>` saves screenshots, `SKILL_TREE_PERF=<file>` the measurement).
 - `test/admin/packs.test.ts` and `test/ui/packs.test.tsx` (v3 F3a): the Packs page's routes (listed as stored, the
   governance read on request, approve and token maps (ADR 0081: no fresh code), audited, drift and
   re-approval) and the page (navigation, state, sources, projects, rules, the drift alert, the two confirmations).

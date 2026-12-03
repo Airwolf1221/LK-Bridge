@@ -42,6 +42,7 @@ import { TemplatedNamesPage } from './pages/templated-names';
 import { AutomationPage } from './pages/automation';
 import { WorkstreamsPage } from './pages/workstreams';
 import { EvaluationPanel } from './pages/evaluation';
+import { SkillTreesPage } from './pages/skill-trees';
 
 type Theme = 'system' | 'light' | 'dark';
 
@@ -99,6 +100,8 @@ export const NAV: NavItem[] = [
   { to: '/chronology', label: 'Chronology', group: 'Repository' },
   { to: '/tree', label: 'Repository Tree', group: 'Repository' },
   { to: '/tagging', label: 'Tagging', group: 'Repository' },
+  // T1 (ADR 0091): the Skill Tree Builder.
+  { to: '/skill-trees', label: 'Skill Trees', group: 'Progression' },
   { to: '/maintenance', label: 'Maintenance Jobs', group: 'Setup' },
   { to: '/packs', label: 'Packs', group: 'Setup' },
   { to: '/projects', label: 'Projects', group: 'Setup' },
@@ -171,6 +174,7 @@ export const ROUTES: { path: string; prefix?: boolean; render: (session: Session
   { path: '/index-classification', render: () => <IndexClassificationPage /> },
   { path: '/nation-subindexes', render: () => <NationSubindexesPage /> },
   { path: '/templated-names', render: () => <TemplatedNamesPage /> },
+  { path: '/skill-trees', prefix: true, render: () => <SkillTreesPage /> },
 ];
 
 /** The Evaluation helper on a page of its own (it is also a panel on Tool calls), open from the start. */

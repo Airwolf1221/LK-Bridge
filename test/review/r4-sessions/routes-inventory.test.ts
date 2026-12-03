@@ -335,6 +335,17 @@ const ROUTES: Record<string, Route> = {
   // v3 F6d (ADR 0082): "Keep this name" and its undo (never asked: after ADR 0081).
   'POST /api/admin/templated-names/keep': { kind: 'no' },
   'POST /api/admin/templated-names/undo': { kind: 'no' },
+  // T1 (ADR 0091): the Skill Tree Builder's drafts (on the bridge only, never LegendKeeper; restore, import over a
+  // tree and delete are confirmed, and none asks).
+  'POST /api/admin/skill-trees': { kind: 'no' },
+  'PUT /api/admin/skill-trees/:id': { kind: 'no' },
+  'POST /api/admin/skill-trees/check': { kind: 'no' },
+  'POST /api/admin/skill-trees/:id/paths': { kind: 'no' },
+  'POST /api/admin/skill-trees/:id/checkpoint': { kind: 'no' },
+  'POST /api/admin/skill-trees/:id/restore': { kind: 'no' },
+  'POST /api/admin/skill-trees/import': { kind: 'no' },
+  'POST /api/admin/skill-trees/import/preview': { kind: 'no' },
+  'POST /api/admin/skill-trees/:id/delete': { kind: 'no' },
   // ---- review
   'POST /api/admin/review/mark': { kind: 'no' },
   'POST /api/admin/review/mark-all': { kind: 'no' },

@@ -40,6 +40,7 @@ export const SETTING_GROUPS = [
   { id: 'proposals', label: 'Proposals and policy' },
   { id: 'automation', label: 'Audits and automation' },
   { id: 'chronology', label: 'Chronology' },
+  { id: 'skilltrees', label: 'Skill Tree Builder' },
   { id: 'snapshots', label: 'Snapshots, backups and the journal' },
   { id: 'mcp', label: 'MCP and tools' },
   { id: 'dashboard', label: 'Dashboard and auth' },
@@ -496,6 +497,38 @@ const SPECS: readonly Spec[] = [
     label: 'Owners per batch call',
     description:
       'The most owners one arkona_create_owner call with `owners` may make (one job, or one proposal with an item per owner). A larger call is refused before anything is planned.',
+    unit: UNITS.count,
+    applies: 'now',
+  },
+
+  // ---------------------------------------------------------------- Skill Tree Builder (T1, ADR 0091)
+  {
+    key: 'SKILL_TREE_HISTORY_INTERVAL_SECONDS',
+    schema: 'tools',
+    group: 'skilltrees',
+    label: 'Time between automatic history entries',
+    description:
+      'The Skill Tree Builder saves a draft a moment after every change; it keeps a copy in the tree’s history at most this often (0: at every save). The owner’s checkpoints, imports and restores are always kept.',
+    unit: UNITS.secondsAsMinutes,
+    applies: 'now',
+  },
+  {
+    key: 'SKILL_TREE_HISTORY_MAX',
+    schema: 'tools',
+    group: 'skilltrees',
+    label: 'History entries kept per tree',
+    description:
+      'The most saved states one skill tree keeps. Above it the oldest automatic entries are removed first, then the oldest of the rest.',
+    unit: UNITS.count,
+    applies: 'now',
+  },
+  {
+    key: 'SKILL_TREE_MAX_ELEMENTS',
+    schema: 'tools',
+    group: 'skilltrees',
+    label: 'Roots and nodes per tree',
+    description:
+      'The most roots and nodes one skill tree draft may hold; a save or import above it is refused. The canvas is measured smooth at 3,000 nodes and 4,000 links.',
     unit: UNITS.count,
     applies: 'now',
   },

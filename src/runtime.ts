@@ -103,6 +103,7 @@ import { RenameService } from './packs/rename/service.js';
 import { subjectRenameRefusal } from './packs/rename/guard.js';
 import { createMaintenance, type Maintenance } from './maintenance/index.js';
 import { createMappings, type Mappings } from './mappings/index.js';
+import { SkillTreeStore } from './skilltrees/store.js';
 import { createPolicy, type Policy } from './policy/index.js';
 import { systemClock } from './lk/index.js';
 import { createAssets, type AssetService } from './assets/index.js';
@@ -213,6 +214,8 @@ export interface Runtime {
   readonly maintenance: Maintenance;
   /** Repository mappings: data model and owner commands (chunk 6). */
   readonly mappings: Mappings;
+  /** T1 (ADR 0091): the Skill Tree Builder's drafts, their history, import and export. */
+  readonly skillTrees: SkillTreeStore;
   /** v2 A2: the repository tree of each project's AI REPOSITORY (build, after-write updates, sweep, check, queries). */
   readonly tree: TreeService;
   /** v2 A3: the type registry and taxonomy, name resolution, ordering and character placement, per project. */
@@ -1811,6 +1814,16 @@ export function createRuntime(o: RuntimeOptions): Runtime {
           thread: o.watchdog?.thread === true,
         });
   watchdog?.start();
+  // T1 (ADR 0091): the Skill Tree Builder's drafts; its three settings are read on each save.
+  const skillTrees = new SkillTreeStore(
+    o.db,
+    () => (o.clock ?? systemClock).now(),
+    () => ({
+      historyIntervalMs: (toolsSettings.skillTreeHistoryIntervalSeconds ?? 300) * 1000,
+      historyMax: toolsSettings.skillTreeHistoryMax ?? 200,
+      maxElements: toolsSettings.skillTreeMaxElements ?? 20_000,
+    }),
+  );
   const mappings = createMappings({
     db: o.db,
     engine,
@@ -2013,6 +2026,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     evaluation,
     maintenance,
     mappings,
+    skillTrees,
     tree,
     registry,
     assets,

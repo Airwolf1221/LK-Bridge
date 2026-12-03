@@ -29,6 +29,7 @@ it.each(['undated_events', 'narrative_kind'])('upgrades a database that used 550
       '5530_skills_pending_job.sql',
       // v3 F15 (ADR 0090): the split journal.
       '5540_chronology_splits.sql',
+      '5600_skill_trees.sql', // T1 (ADR 0091)
     ]);
     if (undated) {
       expect(db.prepare('SELECT * FROM undated_decisions').get()).toMatchObject({
