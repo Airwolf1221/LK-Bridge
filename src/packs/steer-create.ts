@@ -221,9 +221,22 @@ export function steerCreate(c: SteerContext, item: SteerItem): SteerVerdict | nu
     };
 
   // ---------------------------------------------------------------------------------- owners
-  const byCategory = category
-    ? owners.types.find((t) => textKey(t.primary) === textKey(category))
-    : undefined;
+  // M1 (ADR 0093): a map page (its Reference Type, its `- Map` name or the map template) is the owner type Map, before
+  // its category (Place) would name the Place type.
+  const maps = pack.rules.maps;
+  const mapType =
+    maps &&
+    ((referenceType !== null && textKey(referenceType) === textKey(maps.referenceType)) ||
+      (descriptor !== null && textKey(descriptor) === textKey(maps.role)) ||
+      (role !== null &&
+        owners.types.some((t) => t.template === role && textKey(t.name) === textKey(maps.type))))
+      ? owners.types.find((t) => textKey(t.name) === textKey(maps.type))
+      : undefined;
+  const byCategory = mapType
+    ? mapType
+    : category
+      ? owners.types.find((t) => textKey(t.primary) === textKey(category) && t !== mapTypeOf(pack))
+      : undefined;
   const byTemplate = role ? owners.types.filter((t) => t.template === role) : [];
   const type = byCategory ?? byTemplate[0];
   if (!type) return null;
@@ -243,14 +256,15 @@ export function steerCreate(c: SteerContext, item: SteerItem): SteerVerdict | nu
   };
   const dependencies = linkList(pack.rules.sidebar.dependencies);
   const related = linkList(pack.rules.sidebar.related);
+  const isMap = mapType !== undefined && type === mapType;
   const entry: Obj = {
     ...(item.key ? { key: item.key } : {}),
     type: type.name,
     name: subject,
-    ...(descriptor ? { descriptor } : {}),
+    ...(descriptor && !isMap ? { descriptor } : {}),
     ...(home ? { home: item.parent?.id ?? home } : {}),
     status,
-    ...(referenceType ? { referenceType } : {}),
+    ...(referenceType && !isMap ? { referenceType } : {}),
     ...(scope ? { scope } : {}),
     ...(temporalScope ? { temporalScope } : {}),
     ...(dependencies.length ? { dependencies } : {}),
@@ -262,7 +276,7 @@ export function steerCreate(c: SteerContext, item: SteerItem): SteerVerdict | nu
       ? [`type (one of ${byTemplate.map((t) => t.name).join(', ')})`]
       : []),
     ...(home ? [] : ['home (the index it goes in)']),
-    ...(referenceType ? [] : ['referenceType (from the vocabulary: arkona_reference_types)']),
+    ...(referenceType || isMap ? [] : ['referenceType (from the vocabulary: arkona_reference_types)']),
     ...(scope ? [] : ['scope']),
     ...(temporalScope ? [] : ['temporalScope']),
     'markdown (the page text, “## Purpose” first)',
@@ -270,11 +284,13 @@ export function steerCreate(c: SteerContext, item: SteerItem): SteerVerdict | nu
   return {
     code: USE_ARKONA_CREATE_OWNER,
     useTool: `${c.prefix}create_owner`,
-    why: byCategory
-      ? `a ${type.name} owner (its Reference Type is in the ${category} category)`
-      : byTemplate.length > 1
-        ? `an owner page (its template is the pack’s ${role} template, which ${byTemplate.map((t) => t.name).join(', ')} pages share)`
-        : `a ${type.name} owner (its template is the pack’s ${role} template)`,
+    why: isMap
+      ? `a map page (${maps!.referenceType}): one per mapped area, beside its World or Continent Reference`
+      : byCategory
+        ? `a ${type.name} owner (its Reference Type is in the ${category} category)`
+        : byTemplate.length > 1
+          ? `an owner page (its template is the pack’s ${role} template, which ${byTemplate.map((t) => t.name).join(', ')} pages share)`
+          : `a ${type.name} owner (its template is the pack’s ${role} template)`,
     call: { tool: `${c.prefix}create_owner`, args: { owners: [entry] } },
     missing,
   };
@@ -353,4 +369,10 @@ export function steerRefusals(
     })),
     suggestion,
   };
+}
+
+/** M1: the pack's owner type that makes map pages, or undefined. */
+function mapTypeOf(pack: Pack) {
+  const m = pack.rules.maps;
+  return m ? pack.rules.owners?.types.find((t) => textKey(t.name) === textKey(m.type)) : undefined;
 }

@@ -54,6 +54,9 @@ describe('the six exact headings', () => {
       'Nation-Centred Territorial Navigation',
       'Approved Hierarchy and Standardised Navigation',
       'Active Template Suite and Sidebar Collections',
+      // M1 (ADR 0093): live, so refusing the approval when missing.
+      'Maps',
+      'Reference Type Scope Notes',
       // v3 F6a (ADR 0076): unpublished while the vocabulary is a draft (never refusing the approval).
       'Reference Type Vocabulary',
     ]);
@@ -73,7 +76,7 @@ describe('the six exact headings', () => {
     const status = await packs().governance('arkona');
     expect(status.state).toBe('current');
     const found = status.sources.flatMap((s) => (s.sections ?? []).map((x) => [x.heading, x.found, x.state]));
-    expect(found).toHaveLength(8);
+    expect(found).toHaveLength(10); // M1 (ADR 0093): Maps and Reference Type Scope Notes
     for (const [heading, at, state] of found) {
       expect(at).toBe(heading);
       expect(state).toBe('same');

@@ -71,7 +71,11 @@ export function pinnedRuleSections(rules: unknown): { readonly path: string; rea
 }
 
 /** The rule sections this builder writes in a form the bridge parses (by the path of the rule). */
-const HANDLED = new Set(['referenceTypes', 'indexTaxonomy', 'retag.supplementary', 'automation']);
+/**
+ * `maps` (M1, ADR 0093) pins Source Formatting's "Maps" but the bridge does not parse it (the map rules are the pack's own
+ * data), so its heading is written with the plain sections' placeholder paragraph.
+ */
+const HANDLED = new Set(['referenceTypes', 'indexTaxonomy', 'retag.supplementary', 'automation', 'maps']);
 
 export interface GovernanceBlocksInput {
   readonly label: string;

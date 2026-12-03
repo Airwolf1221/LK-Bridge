@@ -34,7 +34,8 @@ import { mintClientId } from '../jobs/ids.js';
 import { SYSTEM_PRINCIPAL, type JobOrigin, type LifecycleMarker, type StepSpec } from '../jobs/index.js';
 import { EXPECT_STEP, VERIFY_STEP, type DocumentChecker, type VerifyTarget } from '../jobs/internal-steps.js';
 import { stableJson } from '../jobs/sidebar-state.js';
-import { compareSiblingsNav, slotAmong, type SiblingCompare } from '../registry/ordering.js';
+import { compareSiblings, compareSiblingsNav, slotAmong, type SiblingCompare } from '../registry/ordering.js';
+import { withMapAnchors } from '../maps/pages.js';
 import { typeKey } from '../packs/reftypes/vocabulary.js';
 import { classifyName, nameKey as treeNameKey, roleOfClassified } from '../tree/classify.js';
 import { isKnownRun, runsHashOf, runsText, splitRunsAtBreaks } from './model.js';
@@ -348,6 +349,22 @@ async function fixMove(d: FixDeps, projectId: string, f: Finding): Promise<FixRe
       'The [NAV]-first order is no longer in force (the approved pack changed), so this place is out of date.',
     );
   const role = roleOfClassified(classifyName(name));
+  // M1 (ADR 0093): the map page the finding placed directly after its area's Reference (carried in the fix's args).
+  const ma = f.fix!.args.mapAnchor as { page?: unknown; after?: unknown } | undefined;
+  const mapAnchor =
+    !narrative && ma && typeof ma.page === 'string' && typeof ma.after === 'string'
+      ? { page: treeNameKey(ma.page), after: ma.after }
+      : null;
+  const baseOrder: SiblingCompare | undefined = narrative
+    ? d.narrativeOrder!
+    : navOrder
+      ? compareSiblingsNav
+      : undefined;
+  const order: SiblingCompare | undefined = mapAnchor
+    ? withMapAnchors(baseOrder ?? compareSiblings, (n) =>
+        treeNameKey(n) === mapAnchor.page ? mapAnchor.after : null,
+      )
+    : baseOrder;
   const slot = slotAmong(
     others.map((o) => ({
       id: o.id,
@@ -357,7 +374,7 @@ async function fixMove(d: FixDeps, projectId: string, f: Finding): Promise<FixRe
     })),
     displayName,
     kind,
-    narrative ? d.narrativeOrder! : navOrder ? compareSiblingsNav : undefined,
+    order,
     role,
   );
   const cur = kids.findIndex((k) => k.id === pageId);

@@ -446,3 +446,24 @@ Archive, Design References, Working, Archived and Narratives pages are out of sc
   other text naming it listed for review; refused as stale when the name, Subject or Reference Type changed. Automation:
   default Off; Propose makes ONE proposal per run (an item per page), Apply ONE job per page, read back (an
   Authoritative page's rename included: the owner's ruling of the F6d follow-up makes the automation's Apply direct, canon included, on the Review page with Revert).
+
+## Map pages (category Maps; M1)
+
+[ADR 0093](adr/0093-m1-map-pages.md). From the snapshots (the reader keeps the map documents of map pages: their
+settings and features), under the **approved** pack's map rules (Source Formatting, "Maps"); nothing runs until the
+owner approves the pack version that carries them. Report only: no fix is offered, and none is automated.
+
+- `map_page_name_nonstandard` (warning): a map page (Reference Type Map Reference, or a `- Map` name) in an area's index
+  not named `<Area> - Map`.
+- `map_tab_name_nonstandard` (warning): a map tab whose name is not `Geography`, `Regions`, `Political - <date>` or a
+  thematic name: a reserved word written another way, a political tab in another form, or `Map`.
+- `map_tab_date_unreadable` (warning): a `Political - <date>` tab whose date the chronology's calendar does not read
+  whole (no calendar set up: political dates are not checked).
+- `map_tabs_mixed_images` (warning): a page's map tabs show more than one image; every tab is on the area's one base
+  image.
+- `map_political_region_unlinked` (info): a region of a political tab with no link, or a link to a page that is not
+  tagged with the polity category (Polity).
+
+The ordering check (`out_of_order`) places a map page directly after its area's World or Continent Reference (the
+owner's anchor for Arkona: `Arkona Geography - World`), and its fix carries that anchor. M2's chronology cross-check
+(political dates against eras, regions against their polities' dated facts) is recorded in the ADR, not built.

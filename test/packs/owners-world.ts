@@ -141,6 +141,9 @@ export const PINNED = {
     'Nation-Centred Territorial Navigation',
     'Approved Hierarchy and Standardised Navigation',
     'Active Template Suite and Sidebar Collections',
+    // M1 (ADR 0093): live in Source Formatting, and pinned by the seed.
+    'Maps',
+    'Reference Type Scope Notes',
   ],
   // v3 F3f (ADR 0060): the retag tools also pin the Tagging Standard's Excluded Routine Tags.
   tagging: [

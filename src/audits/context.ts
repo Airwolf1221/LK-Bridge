@@ -29,6 +29,7 @@ import type { UnknownWriteItem } from '../jobs/reconcile.js';
 import type { ReferenceTypeAuditInput } from '../packs/reftypes/service.js';
 import type { TemplatedNamesAuditInput } from './checks/templated-names.js';
 import type { ProseItem } from '../chronology/prose.js';
+import type { MapAuditInput } from './checks/maps.js';
 
 /** A lifecycle record or set record that stopped part-way (the audit reports it with its pages). */
 export interface IncompleteRecord {
@@ -149,6 +150,11 @@ export interface AuditContext {
    * migration map by the prose service, free); null or absent: no prose check here.
    */
   readonly chronologyProse?: readonly ProseItem[] | null;
+  /**
+   * M1 (ADR 0093): the approved pack's map-page rules and the chronology's calendar (null or absent: no map checks, and
+   * map pages are ordered as any other page).
+   */
+  readonly maps?: MapAuditInput | null;
   /** v3 F4c: every page under Narratives (narrative pages: E2's exemptions), worked out by `makeContext`. */
   readonly narrativeIds?: ReadonlySet<string>;
 }

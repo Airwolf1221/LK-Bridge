@@ -346,7 +346,14 @@ export const SECTION_ALIASES: Readonly<Record<string, Readonly<Record<string, re
       'migration map',
       'calendar migration',
     ],
-    Maps: ['Add or move a map pin, region, path'],
+    Maps: [
+      'Add or move a map pin, region, path',
+      // M1 (ADR 0093): map pages and their tabs.
+      'Make a map page, add a map tab',
+      'map page',
+      'map tab',
+      'add_map_tab',
+    ],
     Images: ['Put an image in the library', 'upload an image'],
     'Snapshots and restores': ['See older states of a page and bring one back'],
     'Audit findings': ['See what the audits found'],

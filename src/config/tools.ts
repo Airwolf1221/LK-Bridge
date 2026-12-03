@@ -113,6 +113,8 @@ export const TOOLS_ENV_SCHEMA = z.object({
   // ---- v3 F13 (ADR 0083, C1): arkona_create_owner's batch form
   /** The most owners one arkona_create_owner call with `owners` may make. */
   PACK_CREATE_OWNER_BATCH_MAX: intFrom(25, 1, 100),
+  // M1 (ADR 0093): the most features one add_map_tab call copies into its new tab (one job).
+  MAP_TAB_COPY_MAX_FEATURES: intFrom(2000, 1, 10000),
   // ---- T1 (ADR 0091): the Skill Tree Builder
   /** The least time (seconds) between two automatic history entries of a tree (0: every save). */
   SKILL_TREE_HISTORY_INTERVAL_SECONDS: intFrom(300, 0, 86_400),
@@ -288,6 +290,8 @@ export interface ToolsSettings {
   readonly artCallMaxGroups?: number;
   /** v3 F13 (ADR 0083, C1): PACK_CREATE_OWNER_BATCH_MAX. Optional: the default (25) applies. */
   readonly packCreateOwnerBatchMax?: number;
+  /** M1 (ADR 0093): MAP_TAB_COPY_MAX_FEATURES. Optional: the default (2,000) applies. */
+  readonly mapTabCopyMaxFeatures?: number;
   /** T1 (ADR 0091): SKILL_TREE_HISTORY_INTERVAL_SECONDS. Optional: the default (300) applies. */
   readonly skillTreeHistoryIntervalSeconds?: number;
   /** T1: SKILL_TREE_HISTORY_MAX. Optional: the default (200) applies. */
@@ -304,6 +308,8 @@ export const DEFAULT_ART_CALL_MAX_GROUPS = 40;
 /** v3 F13 (ADR 0083, C1): the default of PACK_CREATE_OWNER_BATCH_MAX (and the schema's hard ceiling). */
 export const DEFAULT_PACK_CREATE_OWNER_BATCH_MAX = 25;
 export const PACK_CREATE_OWNER_BATCH_CEILING = 100;
+/** M1 (ADR 0093): the default of MAP_TAB_COPY_MAX_FEATURES. */
+export const DEFAULT_MAP_TAB_COPY_MAX_FEATURES = 2000;
 
 /** v3 F7b (ADR 0071, D6): the art cache's settings. */
 export interface ArtCacheSettings {
@@ -425,6 +431,7 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   artCallMaxImages: DEFAULT_ART_CALL_MAX_IMAGES,
   artCallMaxGroups: DEFAULT_ART_CALL_MAX_GROUPS,
   packCreateOwnerBatchMax: DEFAULT_PACK_CREATE_OWNER_BATCH_MAX,
+  mapTabCopyMaxFeatures: DEFAULT_MAP_TAB_COPY_MAX_FEATURES,
   skillTreeHistoryIntervalSeconds: 300,
   skillTreeHistoryMax: 200,
   skillTreeMaxElements: 20_000,
@@ -513,6 +520,7 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     artCallMaxImages: e.ART_CALL_MAX_IMAGES,
     artCallMaxGroups: e.ART_CALL_MAX_GROUPS,
     packCreateOwnerBatchMax: e.PACK_CREATE_OWNER_BATCH_MAX,
+    mapTabCopyMaxFeatures: e.MAP_TAB_COPY_MAX_FEATURES,
     skillTreeHistoryIntervalSeconds: e.SKILL_TREE_HISTORY_INTERVAL_SECONDS,
     skillTreeHistoryMax: e.SKILL_TREE_HISTORY_MAX,
     skillTreeMaxElements: e.SKILL_TREE_MAX_ELEMENTS,

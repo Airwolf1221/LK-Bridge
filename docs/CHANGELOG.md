@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased — M1 Map pages in the Arkona pack
+
+- **Map pages.** Each mapped area (Arkona, each continent) has one map page, `<Area> - Map`, Reference Type Map
+  Reference (now in the Place vocabulary), made with `arkona_create_owner` (`type: "Map"`, `name` the area, `home` the
+  area's index) from `[BSRC] AI Map`. The bridge fixes its name, Reference Type and Subject, puts the area's World or
+  Continent Reference first in its Dependencies, and places it directly after that Reference (Arkona's beside
+  `Arkona Geography - World`). One per area. `create_resource` and the other generic creation tools steer a map page
+  to it; `arkona_create_territory` makes none.
+- **`add_map_tab`**: a map tab on a map page in one job. The name is checked (`Geography`, `Regions`,
+  `Political - <date>` read whole by the chronology's calendar, or a thematic name). Every tab gets the page's one base
+  image by asset id (only the first tab takes `image`). The tab goes in the governed order: Main, Geography, Regions,
+  political tabs by date, then thematic tabs. `copyFrom` copies every feature of another map tab, on this page or
+  another, onto the same image and reads each one back. A new setting, `MAP_TAB_COPY_MAX_FEATURES` (2,000).
+- **Moving a map.** LegendKeeper's API cannot move a document between pages, so a map is recreated with
+  `add_map_tab` and `copyFrom`, and the original is left in place. Arkona's map ("Arkona Map" on Arkona Geography -
+  World) is planned to move to `Arkona - Map` as its Geography tab, following
+  [runbook-arkona-map-move.md](runbook-arkona-map-move.md). The move has not been run. Label sizes cannot be copied.
+- **The audit's `maps` category** (report only): `map_page_name_nonstandard`, `map_tab_name_nonstandard`,
+  `map_tab_date_unreadable`, `map_tabs_mixed_images`, `map_political_region_unlinked`. The ordering check (and its
+  fix) places a map page after its area's Reference. The chronology cross-check is left for M2.
+- The Arkona seed is now `arkona-2026-12-03-m1`. It pins Source Formatting's "Maps" and "Reference Type Scope Notes"
+  (both live: the approval is refused while either heading is missing) and maps the `map` template role to
+  `[BSRC] AI Map`. The owner approves it on the Packs page. [ADR 0093](adr/0093-m1-map-pages.md)
+
 ## Unreleased — v3 F15.3 (investigation)
 
 - A new opt-in sandbox check, **`block-versions-f15-3`** (written, not run on LegendKeeper): whether the version a block

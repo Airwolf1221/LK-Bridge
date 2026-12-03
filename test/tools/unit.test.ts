@@ -50,6 +50,7 @@ describe('tools configuration', () => {
       // R4 A6-02: DELETE_COPY_MAX_PAGES, LIFECYCLE_SET_MAX_PAGES, ASSET_URL_RELIST_MS.
       deleteCopyMaxPages: 1000,
       lifecycleSetMaxPages: 100,
+      mapTabCopyMaxFeatures: 2000,
       assetUrlRelistMs: 300000,
       automationBudgetMaxWaitSeconds: 600,
       automationRunMaxMinutes: 120,

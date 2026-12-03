@@ -24,6 +24,7 @@ import { lifecycleTools } from './lifecycle.js';
 import { documentTools } from './documents.js';
 import { timelineTools } from './timelines.js';
 import { mapFeatureTools } from './map-features.js';
+import { mapTabTools } from './map-tabs.js';
 import { snapshotTools } from './snapshots.js';
 import { auditTools } from './audits.js';
 import { appraisalTools } from './appraisal.js';
@@ -117,6 +118,7 @@ function createTools(
     ...timelineTools(deps),
     // v2 D2 (ADR 0040): the map-feature tools.
     ...mapFeatureTools(deps),
+    ...mapTabTools(deps),
     // v2 E1a (ADR 0042): snapshots and restores (v3 F12: direct at scope write).
     ...snapshotTools(deps),
     // v2 E2 (ADR 0044): the audits' findings (read-only).

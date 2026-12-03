@@ -208,7 +208,8 @@ describe('the tool list', () => {
     // v3 F14 (ADR 0084): one more, chronology_prose_fix (write).
     // K4 adds two read tools and two Working-only writers.
     // T2 (ADR 0092): skill_tree_list, skill_tree_nodes, skill_tree_node (read) and skill_tree_suggest (write).
-    expect(tools).toHaveLength(121);
+    // M1 (ADR 0093): add_map_tab (write).
+    expect(tools).toHaveLength(122);
     for (const t of tools) {
       expect(['read', 'write'], t.name).toContain(t.access);
       expect(t.annotations?.readOnlyHint, t.name).toBe(t.access === 'read');
@@ -231,7 +232,8 @@ describe('the tool list', () => {
       // v3 F7b: arkona_get_art.
       // v3 F13: arkona_create_territory. v3 F14: chronology_prose_fix.
       // S2 adds five high-level progression tools. T2 (ADR 0092): the four skill tree tools.
-      expect(tools).toHaveLength(88 + 3 + 3 + 2 + 4 + 4 + 89);
+      // M1 (ADR 0093): add_map_tab.
+      expect(tools).toHaveLength(88 + 3 + 3 + 2 + 4 + 4 + 1 + 89);
       const perOp = tools.filter((t) => t.name.startsWith('lk_op_'));
       expect(perOp).toHaveLength(89);
       const by = Object.fromEntries(tools.map((t) => [t.name, t]));

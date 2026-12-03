@@ -5,3 +5,6 @@ export * from './features.js';
 export * from './plan.js';
 export { mapCheckers } from './checkers.js';
 export * from './jobs.js';
+export * from './pages.js';
+export * from './tabs.js';
+export * from './tab-dates.js';

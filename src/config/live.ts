@@ -191,6 +191,8 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   ART_CALL_MAX_GROUPS: [null, 'artCallMaxGroups'],
   // v3 F13 (ADR 0083, C1): read on each arkona_create_owner call with `owners`.
   PACK_CREATE_OWNER_BATCH_MAX: [null, 'packCreateOwnerBatchMax'],
+  // M1 (ADR 0093): read on each add_map_tab call that copies features.
+  MAP_TAB_COPY_MAX_FEATURES: [null, 'mapTabCopyMaxFeatures'],
   // T1 (ADR 0091): read on each save of a skill tree draft.
   SKILL_TREE_HISTORY_INTERVAL_SECONDS: [null, 'skillTreeHistoryIntervalSeconds'],
   SKILL_TREE_HISTORY_MAX: [null, 'skillTreeHistoryMax'],

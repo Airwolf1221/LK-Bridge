@@ -30,8 +30,9 @@ describe('docs/tools.md', () => {
     // v3 F13 (ADR 0083): arkona_create_territory.
     // v3 F14 (ADR 0084): chronology_prose_fix. S2 adds five progression tools.
     // T2 (ADR 0092): the four skill tree tools.
-    expect(createBridgeTools(deps, { exposePerOpTools: false })).toHaveLength(119);
-    expect(createBridgeTools(deps, { exposePerOpTools: true })).toHaveLength(119 + 89);
-    expect(docs).toContain('208 tools');
+    // M1 (ADR 0093): add_map_tab.
+    expect(createBridgeTools(deps, { exposePerOpTools: false })).toHaveLength(120);
+    expect(createBridgeTools(deps, { exposePerOpTools: true })).toHaveLength(120 + 89);
+    expect(docs).toContain('209 tools');
   });
 });
