@@ -262,22 +262,30 @@ export const registerChronology: Register = (api, ctx) => {
         b.kind === 'part'
           ? { kind: 'part', age: b.age, rowId: b.rowId! }
           : b.kind === 'count'
-          ? { kind: 'count', age: b.age, ...(b.tableDocumentId ? { tableDocumentId: b.tableDocumentId } : {}) }
-          : b.kind === 'orphan'
-            ? { kind: 'orphan', age: b.age, eventId: b.eventId! }
-            : b.kind === 'uri'
-              ? { kind: 'uri', age: b.age, eventId: b.eventId! }
-              : b.kind === 'order'
-                ? { kind: 'order', age: b.age, ...(b.tableDocumentId ? { tableDocumentId: b.tableDocumentId } : {}) }
-                : b.kind === 'kcy' || b.kind === 'style'
-                  ? { kind: b.kind, age: b.age, rowId: b.rowId! }
-                  : {
+            ? {
+                kind: 'count',
+                age: b.age,
+                ...(b.tableDocumentId ? { tableDocumentId: b.tableDocumentId } : {}),
+              }
+            : b.kind === 'orphan'
+              ? { kind: 'orphan', age: b.age, eventId: b.eventId! }
+              : b.kind === 'uri'
+                ? { kind: 'uri', age: b.age, eventId: b.eventId! }
+                : b.kind === 'order'
+                  ? {
+                      kind: 'order',
                       age: b.age,
-                      rowId: b.rowId!,
-                      ...(b.confirmShapeChange === true ? { confirmShapeChange: true } : {}),
-                      ...(b.eventId !== undefined ? { eventId: b.eventId } : {}),
-                      ...(b.createNew === true ? { createNew: true } : {}),
-                    },
+                      ...(b.tableDocumentId ? { tableDocumentId: b.tableDocumentId } : {}),
+                    }
+                  : b.kind === 'kcy' || b.kind === 'style'
+                    ? { kind: b.kind, age: b.age, rowId: b.rowId! }
+                    : {
+                        age: b.age,
+                        rowId: b.rowId!,
+                        ...(b.confirmShapeChange === true ? { confirmShapeChange: true } : {}),
+                        ...(b.eventId !== undefined ? { eventId: b.eventId } : {}),
+                        ...(b.createNew === true ? { createNew: true } : {}),
+                      },
         // v3 F12 (ADR 0081): confirmed in its dialog (`confirm: true`), the owner's fix runs at once as one job.
         { ownerConfirmed: true },
       );
@@ -372,7 +380,8 @@ export const registerChronology: Register = (api, ctx) => {
     const c = chronology();
     try {
       const run = c.resumeSplit('owner', p.id, id);
-      if (ctx.deps.runtime.background) void ctx.deps.runtime.background.track(`the chronology split ${id}`, run);
+      if (ctx.deps.runtime.background)
+        void ctx.deps.runtime.background.track(`the chronology split ${id}`, run);
       else void run.catch(() => undefined);
       return { resumed: true, split: c.splits.get(p.id, id) };
     } catch (e) {

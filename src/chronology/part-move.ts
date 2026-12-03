@@ -9,13 +9,7 @@
 import { createHash } from 'node:crypto';
 import type { Calendar } from '../calendar/index.js';
 import { withoutVersions } from '../pages/blockwise.js';
-import {
-  matchRowsAndEvents,
-  readEvents,
-  tableUri,
-  uriPointsAt,
-  type CheckReader,
-} from './check.js';
+import { matchRowsAndEvents, readEvents, tableUri, uriPointsAt, type CheckReader } from './check.js';
 import {
   partForRow,
   partMainLabel,
@@ -144,7 +138,10 @@ export async function planPartMove(o: {
   })) as { blocks?: unknown[] } | undefined;
   const main = readMainTable(mainBlocks?.blocks ?? [], c.columns);
   if (!main || main.table.id === null)
-    return refuse('CHRONOLOGY_CHANGED', 'The Main document has no Main table (with a block id); nothing was proposed.');
+    return refuse(
+      'CHRONOLOGY_CHANGED',
+      'The Main document has no Main table (with a block id); nothing was proposed.',
+    );
   const counts: WriteContext['counts'] = {};
   const before: Record<string, number> = {};
   for (const p of [fromPart, toPart]) {
@@ -164,7 +161,9 @@ export async function planPartMove(o: {
   }
 
   // The row's event: by the pairing the check makes (a link first).
-  const events = (await readEvents(o.read, rid, age.timelineDocumentId)).filter((e) => e.laneId === age.laneId);
+  const events = (await readEvents(o.read, rid, age.timelineDocumentId)).filter(
+    (e) => e.laneId === age.laneId,
+  );
   const pairing = matchRowsAndEvents(
     all.rows,
     events,
@@ -173,7 +172,9 @@ export async function planPartMove(o: {
     { tableOnly: marks.current, kcyOf: (m) => cal.engine.kcyOf(m) },
   );
   const event =
-    pairing.pairs.find((p) => p.row === row)?.event ?? pairing.mismatches.find((m) => m.row === row)?.event ?? null;
+    pairing.pairs.find((p) => p.row === row)?.event ??
+    pairing.mismatches.find((m) => m.row === row)?.event ??
+    null;
   const uri = tableUri(rid, toPart.tableDocumentId);
 
   const block = withoutVersions([row.row.block])[0]!;
@@ -268,7 +269,13 @@ export async function planPartMove(o: {
     writes,
     target,
     ctx,
-    requestKey: sha({ tool: PART_FIX_TOOL, age: age.name, row: row.id, from: fromDoc, to: toPart.tableDocumentId }),
+    requestKey: sha({
+      tool: PART_FIX_TOOL,
+      age: age.name,
+      row: row.id,
+      from: fromDoc,
+      to: toPart.tableDocumentId,
+    }),
     summary: `${age.name}: “${row.dateText}” moved from ${fromLabel} to ${toLabel}`,
     head: {
       action: 'move',

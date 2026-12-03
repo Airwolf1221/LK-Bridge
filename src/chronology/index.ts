@@ -24,9 +24,15 @@ import { nameKey } from '../tree/index.js';
 import { chronologyCheckers } from './checkers.js';
 import { PART_FIX_TOOL, planPartMove } from './part-move.js';
 import { planSplit, SplitError, SPLIT_TOOL, type SplitPlan } from './split.js';
-import { journalPlan, runSplit, SplitStore, type SplitPhase, type SplitRecord, type SplitRunDeps } from './split-run.js';
 import {
-  ageOfTableDocument,
+  journalPlan,
+  runSplit,
+  SplitStore,
+  type SplitPhase,
+  type SplitRecord,
+  type SplitRunDeps,
+} from './split-run.js';
+import {
   documentBytes,
   isSplit,
   partView,
@@ -306,7 +312,11 @@ export interface Chronology {
    */
   planSplit(
     projectId: string,
-    o: { readonly age: string; readonly tableDocumentId?: string; readonly cuts?: readonly (string | number)[] },
+    o: {
+      readonly age: string;
+      readonly tableDocumentId?: string;
+      readonly cuts?: readonly (string | number)[];
+    },
   ): Promise<SplitPlan>;
   /**
    * v3 F15: the owner's approval of a split plan: planned again from the same cuts (refused when the table changed since:
@@ -816,14 +826,22 @@ export function createChronology(d: ChronologyDeps): Chronology {
       if (cal && !era) ap.push(`No era of the calendar “${cal.engine.name}” is named “${a.name}”.`);
       // v3 F15 (ADR 0090): the age's parts from its table documents' names, in calendar order.
       const parts = cal ? partsFromNames(cal, era ?? null, a.tables, c, ap) : null;
-      const ps = parts ?? [
-        { doc: a.table, range: null, fromKcy: null, toKcy: null, plain: true },
-      ];
+      const ps = parts ?? [{ doc: a.table, range: null, fromKcy: null, toKcy: null, plain: true }];
       const ls = lanes.get(a.timeline.id) ?? [];
       const lane = ls.length === 1 ? ls[0]! : null;
       if (ls.length !== 1)
         ap.push(`“${a.timeline.name}” has ${ls.length} lanes; an age timeline has exactly one.`);
-      const found1: { tableDocumentId: string; name: string; range: string | null; rows: number; count: string; bytes: number | null; mainRowId: string; fromKcy: number | null; toKcy: number | null }[] = [];
+      const found1: {
+        tableDocumentId: string;
+        name: string;
+        range: string | null;
+        rows: number;
+        count: string;
+        bytes: number | null;
+        mainRowId: string;
+        fromKcy: number | null;
+        toKcy: number | null;
+      }[] = [];
       for (const p of ps) {
         const label = partMainLabel(a.name, p);
         const row =
@@ -983,7 +1001,8 @@ export function createChronology(d: ChronologyDeps): Chronology {
     const open = splits.ages(projectId);
     const lenient = new Set<string>();
     for (const a of c.ages) {
-      if (open.has(a.name)) for (const p of partsOf(a)) lenient.add(`${p.tableDocumentId}\u0000${nameKey(a.name)}`);
+      if (open.has(a.name))
+        for (const p of partsOf(a)) lenient.add(`${p.tableDocumentId}\u0000${nameKey(a.name)}`);
       partsOf(a).forEach((p, i) => {
         const name = partTableName(c, a.name, p);
         const plain = `${a.name}${c.names.tableSuffix}`;
@@ -1231,7 +1250,10 @@ export function createChronology(d: ChronologyDeps): Chronology {
     // v3 F15 (ADR 0090): the row is in one of the age's parts (the one named, else the one holding it).
     const docs = o.tableDocumentId ? [o.tableDocumentId] : tableDocumentIds(age);
     if (o.tableDocumentId && !tableDocumentIds(age).includes(o.tableDocumentId))
-      throw new ChronologyError('ROW_NOT_FOUND', `${o.tableDocumentId} is not one of the ${age.name} tables.`);
+      throw new ChronologyError(
+        'ROW_NOT_FOUND',
+        `${o.tableDocumentId} is not one of the ${age.name} tables.`,
+      );
     const all = await tableRowIds(projectId, docs);
     const doc = docs.find((x) => all.get(x)?.has(o.rowId));
     if (!doc) throw new ChronologyError('ROW_NOT_FOUND', `The ${age.name} table has no row ${o.rowId}.`);
@@ -1528,7 +1550,9 @@ export function createChronology(d: ChronologyDeps): Chronology {
       // v3 F10 (ADR 0078, C2): the four deterministic repairs. v3 F15 (ADR 0090): each on the part it writes.
       const orderPlan = async () => {
         if (fix.kind !== 'order') throw new Error('unreachable');
-        const views = fix.tableDocumentId ? [partNamed(fix.tableDocumentId)] : partsOf(age).map((p) => partView(age, p));
+        const views = fix.tableDocumentId
+          ? [partNamed(fix.tableDocumentId)]
+          : partsOf(age).map((p) => partView(age, p));
         let last: Awaited<ReturnType<typeof planOrderFix>> | null = null;
         for (const view of views) {
           last = await planOrderFix({ config: c, calendar: cal, read, age: view, pageName: page.name });
@@ -1846,13 +1870,18 @@ export function createChronology(d: ChronologyDeps): Chronology {
     if (!age) throw new ChronologyError('AGE_NOT_FOUND', `No age of the chronology is named “${ageName}”.`);
     const ps = partsOf(age);
     const part = doc ? ps.find((p) => p.tableDocumentId === doc) : undefined;
-    if (doc && !part) throw new ChronologyError('PART_NOT_FOUND', `${doc} is not one of the ${age.name} tables.`);
+    if (doc && !part)
+      throw new ChronologyError('PART_NOT_FOUND', `${doc} is not one of the ${age.name} tables.`);
     return { age, part };
   };
 
   const planSplitFor = async (
     projectId: string,
-    o: { readonly age: string; readonly tableDocumentId?: string; readonly cuts?: readonly (string | number)[] },
+    o: {
+      readonly age: string;
+      readonly tableDocumentId?: string;
+      readonly cuts?: readonly (string | number)[];
+    },
   ): Promise<SplitPlan> => {
     const ready = readiness(projectId);
     if (!ready.ok) throw new ChronologyError(ready.code, ready.message);
@@ -1875,10 +1904,12 @@ export function createChronology(d: ChronologyDeps): Chronology {
       path: { resourceId: c.resourceId!, documentId: part.tableDocumentId },
     });
     if (!named && isSplit(age)) {
-      let best = documentBytes(((blocks as { blocks?: unknown[] } | undefined)?.blocks ?? []) as unknown[]);
+      let best = documentBytes((blocks as { blocks?: unknown[] } | undefined)?.blocks ?? []);
       for (const p of partsOf(age).slice(1)) {
-        const b = await read('getDocumentBlocks', { path: { resourceId: c.resourceId!, documentId: p.tableDocumentId } });
-        const n = documentBytes(((b as { blocks?: unknown[] } | undefined)?.blocks ?? []) as unknown[]);
+        const b = await read('getDocumentBlocks', {
+          path: { resourceId: c.resourceId!, documentId: p.tableDocumentId },
+        });
+        const n = documentBytes((b as { blocks?: unknown[] } | undefined)?.blocks ?? []);
         if (n > best) {
           best = n;
           part = p;
@@ -1886,11 +1917,7 @@ export function createChronology(d: ChronologyDeps): Chronology {
         }
       }
     }
-    const linked = new Set(
-      store
-        .links(projectId, part.tableDocumentId)
-        .map((l) => l.rowId),
-    );
+    const linked = new Set(store.links(projectId, part.tableDocumentId).map((l) => l.rowId));
     const s = sizes();
     try {
       return planSplit({
@@ -1913,11 +1940,14 @@ export function createChronology(d: ChronologyDeps): Chronology {
     const read = reader(projectId, 'P1', { n: 0 });
     const cal = calendar(projectId);
     if (!cal)
-      throw new ChronologyError('CALENDAR_NOT_FOUND', 'The chronology’s calendar is not kept yet: run the check once.');
+      throw new ChronologyError(
+        'CALENDAR_NOT_FOUND',
+        'The chronology’s calendar is not kept yet: run the check once.',
+      );
     return {
       projectId,
       actor,
-      read: (op, params) => read(op, params as OpParams),
+      read: (op, params) => read(op, params),
       write: async (o) => {
         const r = await d.engine.submit({
           kind: 'batch_ops',
@@ -1972,7 +2002,9 @@ export function createChronology(d: ChronologyDeps): Chronology {
       moveRecords: (from, to, rowIds) => {
         const m = store.moveToDocument(projectId, from, to, rowIds);
         if (m.links + m.tableOnly > 0)
-          d.audit(actor, 'chronology.records_moved', projectId, null, { moves: [{ from, to, ...m, split: true }] });
+          d.audit(actor, 'chronology.records_moved', projectId, null, {
+            moves: [{ from, to, ...m, split: true }],
+          });
       },
       store: splits,
       ...(splitHooks.batch !== undefined ? { batch: splitHooks.batch } : {}),
@@ -2014,7 +2046,15 @@ export function createChronology(d: ChronologyDeps): Chronology {
       });
     const c = config(projectId);
     const { part } = splitPart(c, plan.age, plan.source.tableDocumentId);
-    const rec = splits.begin(projectId, actor, journalPlan(plan, part!, plan.cuts.map((x) => x.kcy)));
+    const rec = splits.begin(
+      projectId,
+      actor,
+      journalPlan(
+        plan,
+        part!,
+        plan.cuts.map((x) => x.kcy),
+      ),
+    );
     d.audit(actor, 'chronology.split', projectId, null, {
       splitId: rec.id,
       age: plan.age,
@@ -2044,20 +2084,28 @@ export function createChronology(d: ChronologyDeps): Chronology {
     const rec = splits.get(projectId, id);
     if (!rec) throw new ChronologyError('NOT_FOUND', `No split ${id}.`);
     if (rec.state !== 'stopped')
-      throw new ChronologyError('NOT_STOPPED', `Split ${id} is ${rec.state}: only a stopped split can be cancelled.`);
+      throw new ChronologyError(
+        'NOT_STOPPED',
+        `Split ${id} is ${rec.state}: only a stopped split can be cancelled.`,
+      );
     if (!['create', 'fill', 'verify'].includes(rec.phase))
       throw new ChronologyError(
         'SPLIT_PAST_RETURN',
         `Split ${id} has already pointed timeline events (or more) at its new parts: resume it to finish it. Nothing was changed.`,
       );
     const done = splits.update(projectId, id, { state: 'cancelled' });
-    d.audit(actor, 'chronology.split_cancel', projectId, { state: rec.state, phase: rec.phase }, {
-      state: 'cancelled',
-      documents: rec.progress.documents ?? {},
-    });
+    d.audit(
+      actor,
+      'chronology.split_cancel',
+      projectId,
+      { state: rec.state, phase: rec.phase },
+      {
+        state: 'cancelled',
+        documents: rec.progress.documents ?? {},
+      },
+    );
     return done;
   };
-
 
   return {
     store,

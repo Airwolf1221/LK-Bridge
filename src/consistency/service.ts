@@ -302,34 +302,38 @@ export class Consistency {
     // v3 F15 (ADR 0090): every part's table.
     for (const age of cfg.ages)
       for (const tableId of tableDocumentIds(age)) {
-      const doc = page.documents.find((x) => x.id === tableId);
-      if (!doc) continue;
-      const piece = (await this.d.piece(doc.sha256)) as { blocks?: unknown[] } | null;
-      const found = piece?.blocks
-        ? findTable(piece.blocks, { event: cfg.columns.event, date: cfg.columns.date, kcy: cfg.columns.kcy })
-        : null;
-      if (!found) continue;
-      for (const row of found.table.rows) {
-        if (!row.id) continue;
-        const event = row.cells[found.columns.event];
-        // The event cell's mentions with their text (rule A: a mention counts only as the name governing the verb).
-        const subjects = (event?.runs ?? []).flatMap((r) => {
-          const m = r.mention as Obj | undefined;
-          if (!m || typeof m !== 'object' || typeof m.resourceId !== 'string') return [];
-          const text = typeof m.text === 'string' ? m.text : typeof m.name === 'string' ? m.name : '';
-          return text.trim() ? [{ resourceId: m.resourceId, text }] : [];
-        });
-        out.push({
-          pageId: page.id,
-          documentId: doc.id,
-          rowId: row.id,
-          event: event?.text ?? '',
-          date: row.cells[found.columns.date]?.text ?? '',
-          mentions: [...new Set(row.cells.flatMap((c) => c.mentions.map((m) => m.resourceId)))],
-          ...(subjects.length ? { subjects } : {}),
-        });
+        const doc = page.documents.find((x) => x.id === tableId);
+        if (!doc) continue;
+        const piece = (await this.d.piece(doc.sha256)) as { blocks?: unknown[] } | null;
+        const found = piece?.blocks
+          ? findTable(piece.blocks, {
+              event: cfg.columns.event,
+              date: cfg.columns.date,
+              kcy: cfg.columns.kcy,
+            })
+          : null;
+        if (!found) continue;
+        for (const row of found.table.rows) {
+          if (!row.id) continue;
+          const event = row.cells[found.columns.event];
+          // The event cell's mentions with their text (rule A: a mention counts only as the name governing the verb).
+          const subjects = (event?.runs ?? []).flatMap((r) => {
+            const m = r.mention as Obj | undefined;
+            if (!m || typeof m !== 'object' || typeof m.resourceId !== 'string') return [];
+            const text = typeof m.text === 'string' ? m.text : typeof m.name === 'string' ? m.name : '';
+            return text.trim() ? [{ resourceId: m.resourceId, text }] : [];
+          });
+          out.push({
+            pageId: page.id,
+            documentId: doc.id,
+            rowId: row.id,
+            event: event?.text ?? '',
+            date: row.cells[found.columns.date]?.text ?? '',
+            mentions: [...new Set(row.cells.flatMap((c) => c.mentions.map((m) => m.resourceId)))],
+            ...(subjects.length ? { subjects } : {}),
+          });
+        }
       }
-    }
     return out;
   }
 

@@ -17,7 +17,17 @@ import { formatCount, readAgeTable, readMainTable, type AgeTable } from './table
 
 type Obj = Record<string, unknown>;
 
-export const SPLIT_PHASES = ['create', 'fill', 'verify', 'links', 'main', 'settings', 'remove', 'rename', 'done'] as const;
+export const SPLIT_PHASES = [
+  'create',
+  'fill',
+  'verify',
+  'links',
+  'main',
+  'settings',
+  'remove',
+  'rename',
+  'done',
+] as const;
 export type SplitPhase = (typeof SPLIT_PHASES)[number];
 export type SplitState = 'running' | 'stopped' | 'complete' | 'cancelled';
 
@@ -37,7 +47,12 @@ export interface SplitJournalPlan {
     readonly rowIds: readonly string[];
     /** Part 0: the source's Main row; a new part: the Main row the split adds (minted at approval). */
     readonly mainRowId: string;
-    readonly ids: { readonly heading: string; readonly sentence: string; readonly table: string; readonly header: string };
+    readonly ids: {
+      readonly heading: string;
+      readonly sentence: string;
+      readonly table: string;
+      readonly header: string;
+    };
   }[];
 }
 
@@ -222,12 +237,16 @@ const EVENT_BATCH = 50;
 /** The age and the source part a split is of, as the settings hold them now. */
 function sourceOf(c: ChronologyConfig, rec: SplitRecord): { age: AgeConfig; part: AgePart; index: number } {
   const age = c.ages.find((a) => a.name === rec.age);
-  if (!age) throw new SplitError('CHRONOLOGY_CHANGED', `The age ${rec.age} is no longer in the chronology settings.`);
+  if (!age)
+    throw new SplitError('CHRONOLOGY_CHANGED', `The age ${rec.age} is no longer in the chronology settings.`);
   const ps = partsOf(age);
   // Once the settings phase ran, the source is the first of the split's parts (its own document).
   const index = ps.findIndex((p) => p.tableDocumentId === rec.sourceDocumentId);
   if (index < 0)
-    throw new SplitError('CHRONOLOGY_CHANGED', `${rec.sourceDocumentId} is no longer one of the ${rec.age} tables.`);
+    throw new SplitError(
+      'CHRONOLOGY_CHANGED',
+      `${rec.sourceDocumentId} is no longer one of the ${rec.age} tables.`,
+    );
   return { age, part: ps[index]!, index };
 }
 
@@ -268,14 +287,18 @@ export async function runSplit(d: SplitRunDeps, id: number): Promise<SplitRecord
 }
 
 const must = (o: WriteOutcome, what: string): { jobId: string; results: readonly unknown[] } => {
-  if (!o.ok) throw new SplitError('SPLIT_STOPPED', `${what} did not finish: ${o.message}`, { jobId: o.jobId });
+  if (!o.ok)
+    throw new SplitError('SPLIT_STOPPED', `${what} did not finish: ${o.message}`, { jobId: o.jobId });
   return o;
 };
 
 /** The new parts' documents recorded so far, by part index. */
 const docsOf = (rec: SplitRecord): Record<string, string> => ({ ...(rec.progress.documents ?? {}) });
 
-const PHASES: Record<Exclude<SplitPhase, 'done'>, (d: SplitRunDeps, rec: SplitRecord) => Promise<SplitRecord>> = {
+const PHASES: Record<
+  Exclude<SplitPhase, 'done'>,
+  (d: SplitRunDeps, rec: SplitRecord) => Promise<SplitRecord>
+> = {
   // 1. Each new part's document: found by its name (a create whose answer was lost), else created.
   async create(d, rec) {
     const c = d.config();
@@ -287,7 +310,10 @@ const PHASES: Record<Exclude<SplitPhase, 'done'>, (d: SplitRunDeps, rec: SplitRe
       if (documents[p.index] && live.some((x) => x.id === documents[p.index])) continue;
       const same = live.filter((x) => typeof x.name === 'string' && x.name.trim() === p.name);
       if (same.length > 1)
-        throw new SplitError('SPLIT_STOPPED', `The page has ${same.length} documents named “${p.name}”: delete the extra ones, then resume.`);
+        throw new SplitError(
+          'SPLIT_STOPPED',
+          `The page has ${same.length} documents named “${p.name}”: delete the extra ones, then resume.`,
+        );
       if (same.length === 1) {
         documents[p.index] = String(same[0]!.id);
       } else {
@@ -326,7 +352,10 @@ const PHASES: Record<Exclude<SplitPhase, 'done'>, (d: SplitRunDeps, rec: SplitRe
     const byId = new Map(table.rows.map((r) => [r.id, r]));
     const { age } = sourceOf(c, rec);
     const firstDoc = partsOf(age)[0]!.tableDocumentId;
-    const firstName = firstDoc === rec.sourceDocumentId ? rec.plan.parts[0]!.name : partTableName(c, age.name, partsOf(age)[0]!);
+    const firstName =
+      firstDoc === rec.sourceDocumentId
+        ? rec.plan.parts[0]!.name
+        : partTableName(c, age.name, partsOf(age)[0]!);
     for (const p of rec.plan.parts.slice(1)) {
       const doc = documents[p.index];
       if (!doc) throw new SplitError('SPLIT_STOPPED', `The document of “${p.name}” is not recorded.`);
@@ -348,7 +377,7 @@ const PHASES: Record<Exclude<SplitPhase, 'done'>, (d: SplitRunDeps, rec: SplitRe
       const blocks = partBlocks({
         sourceBlocks: src.blocks,
         table,
-        rows: rows as Obj[],
+        rows: rows,
         ageName: age.name,
         range: p.range,
         resourceId: c.resourceId!,
@@ -386,15 +415,22 @@ const PHASES: Record<Exclude<SplitPhase, 'done'>, (d: SplitRunDeps, rec: SplitRe
     for (const p of rec.plan.parts.slice(1)) {
       const now = await readBlocks(d, documents[p.index]!);
       const t = now ? tableOf(d, now.blocks) : null;
-      if (!t) throw new SplitError('SPLIT_STOPPED', `“${p.name}” has no chronology table after it was written.`);
+      if (!t)
+        throw new SplitError('SPLIT_STOPPED', `“${p.name}” has no chronology table after it was written.`);
       const ids = t.rows.map((r) => r.id);
       if (new Set(ids).size !== ids.length)
-        throw new SplitError('SPLIT_STOPPED', `“${p.name}” holds a row twice; nothing was removed from the source.`);
+        throw new SplitError(
+          'SPLIT_STOPPED',
+          `“${p.name}” holds a row twice; nothing was removed from the source.`,
+        );
       // A row changed in the source since it was copied is copied again by the remove phase, before it is deleted.
       for (const rid of p.rowIds) {
         const s = srcRows.get(rid);
         if (s && !t.rows.some((r) => r.id === rid))
-          throw new SplitError('SPLIT_STOPPED', `“${p.name}” is missing the row “${s.dateText}” after it was written.`);
+          throw new SplitError(
+            'SPLIT_STOPPED',
+            `“${p.name}” is missing the row “${s.dateText}” after it was written.`,
+          );
       }
     }
     return rec;
@@ -409,7 +445,8 @@ const PHASES: Record<Exclude<SplitPhase, 'done'>, (d: SplitRunDeps, rec: SplitRe
     const srcTable = src ? tableOf(d, src.blocks) : null;
     if (!srcTable) throw new SplitError('SPLIT_STOPPED', 'The table being split could not be read.');
     const partOfRow = new Map<string, string>();
-    for (const p of rec.plan.parts.slice(1)) for (const rid of p.rowIds) partOfRow.set(rid, documents[p.index]!);
+    for (const p of rec.plan.parts.slice(1))
+      for (const rid of p.rowIds) partOfRow.set(rid, documents[p.index]!);
     const docs = new Set([rec.sourceDocumentId, ...Object.values(documents)]);
     // A link by row id, whichever of the two documents it is recorded under now.
     const links = d
@@ -419,16 +456,25 @@ const PHASES: Record<Exclude<SplitPhase, 'done'>, (d: SplitRunDeps, rec: SplitRe
     const events = (await readEvents(d.read, c.resourceId!, age.timelineDocumentId)).filter(
       (e) => e.laneId === age.laneId,
     );
-    const view = partView(age, partsOf(age).find((p) => p.tableDocumentId === rec.sourceDocumentId) ?? partsOf(age)[0]!);
+    const view = partView(
+      age,
+      partsOf(age).find((p) => p.tableDocumentId === rec.sourceDocumentId) ?? partsOf(age)[0]!,
+    );
     const marks = currentTableOnly(
       srcTable.rows,
       d.tableOnly().filter((m) => docs.has(m.tableDocumentId)),
     );
     const rows = srcTable.rows.map((r) => ({ ...r, documentId: rec.sourceDocumentId }));
-    const pairing = matchRowsAndEvents(rows, events, links, { ...view, parts: [{ ...partsOf(view)[0]!, tableDocumentId: rec.sourceDocumentId }] }, {
-      tableOnly: marks.current,
-      kcyOf: (m) => d.calendar.engine.kcyOf(m),
-    });
+    const pairing = matchRowsAndEvents(
+      rows,
+      events,
+      links,
+      { ...view, parts: [{ ...partsOf(view)[0]!, tableDocumentId: rec.sourceDocumentId }] },
+      {
+        tableOnly: marks.current,
+        kcyOf: (m) => d.calendar.engine.kcyOf(m),
+      },
+    );
     const todo: { eventId: string; to: string }[] = [];
     for (const p of [...pairing.pairs, ...pairing.mismatches]) {
       const to = p.row.id ? partOfRow.get(p.row.id) : undefined;
@@ -468,7 +514,8 @@ const PHASES: Record<Exclude<SplitPhase, 'done'>, (d: SplitRunDeps, rec: SplitRe
       throw new SplitError('SPLIT_STOPPED', 'The Main document has no Main table now.');
     const p0 = rec.plan.parts[0]!;
     const srcRow = main.rows.find((r) => r.id === p0.mainRowId);
-    if (!srcRow) throw new SplitError('SPLIT_STOPPED', `The Main table has no row ${p0.mainRowId} for ${rec.age} now.`);
+    if (!srcRow)
+      throw new SplitError('SPLIT_STOPPED', `The Main table has no row ${p0.mainRowId} for ${rec.age} now.`);
     const steps: StepSpec[] = [];
     let anchor = p0.mainRowId;
     const chainFrom = () =>
@@ -526,7 +573,11 @@ const PHASES: Record<Exclude<SplitPhase, 'done'>, (d: SplitRunDeps, rec: SplitRe
       });
     if (steps.length > 0) {
       const o = must(
-        await d.write({ steps, title: `Split ${rec.age}: the Main rows of its parts`, holdDocuments: [c.mainDocumentId!] }),
+        await d.write({
+          steps,
+          title: `Split ${rec.age}: the Main rows of its parts`,
+          holdDocuments: [c.mainDocumentId!],
+        }),
         'Writing the Main rows',
       );
       rec = d.store.update(d.projectId, rec.id, { job: o.jobId });
@@ -535,13 +586,13 @@ const PHASES: Record<Exclude<SplitPhase, 'done'>, (d: SplitRunDeps, rec: SplitRe
   },
 
   // 6. The confirmed settings: the source part replaced by the split's parts.
-  async settings(d, rec) {
+  settings(d, rec) {
     const c = d.config();
     const documents = docsOf(rec);
     const { age, index } = sourceOf(c, rec);
     const ps = partsOf(age);
     if (rec.plan.parts.slice(1).every((p) => ps.some((x) => x.tableDocumentId === documents[p.index])))
-      return rec; // already stored
+      return Promise.resolve(rec); // already stored
     const made: AgePart[] = rec.plan.parts.map((p, i) => ({
       tableDocumentId: i === 0 ? rec.sourceDocumentId : documents[p.index]!,
       mainRowId: p.mainRowId,
@@ -551,7 +602,7 @@ const PHASES: Record<Exclude<SplitPhase, 'done'>, (d: SplitRunDeps, rec: SplitRe
     }));
     const parts = [...ps.slice(0, index), ...made, ...ps.slice(index + 1)];
     d.saveAge({ ...age, tableDocumentId: parts[0]!.tableDocumentId, mainRowId: parts[0]!.mainRowId, parts });
-    return rec;
+    return Promise.resolve(rec);
   },
 
   // 7. Only now the moved rows deleted from the source: each compared with its copy first (copied again if changed).
@@ -576,7 +627,11 @@ const PHASES: Record<Exclude<SplitPhase, 'done'>, (d: SplitRunDeps, rec: SplitRe
       for (const doc of new Set(chunk.map((x) => x.doc))) {
         const now = await readBlocks(d, doc);
         const there = now ? tableOf(d, now.blocks) : null;
-        if (!now || !there) throw new SplitError('SPLIT_STOPPED', `A new part (${doc}) could not be read; nothing was removed.`);
+        if (!now || !there)
+          throw new SplitError(
+            'SPLIT_STOPPED',
+            `A new part (${doc}) could not be read; nothing was removed.`,
+          );
         const fix: StepSpec[] = [];
         for (const x of chunk.filter((y) => y.doc === doc)) {
           const copy = there.rows.find((r) => r.id === x.rowId);
@@ -598,7 +653,11 @@ const PHASES: Record<Exclude<SplitPhase, 'done'>, (d: SplitRunDeps, rec: SplitRe
         }
         if (fix.length > 0) {
           const o = must(
-            await d.write({ steps: fix, title: `Split ${rec.age}: copy ${fix.length} changed row${fix.length === 1 ? '' : 's'} again`, holdDocuments: [doc] }),
+            await d.write({
+              steps: fix,
+              title: `Split ${rec.age}: copy ${fix.length} changed row${fix.length === 1 ? '' : 's'} again`,
+              holdDocuments: [doc],
+            }),
             'Copying changed rows again',
           );
           rec = d.store.update(d.projectId, rec.id, { job: o.jobId });
@@ -639,7 +698,10 @@ const PHASES: Record<Exclude<SplitPhase, 'done'>, (d: SplitRunDeps, rec: SplitRe
     if (name !== p0.name)
       steps.push({
         op: 'updateDocument',
-        params: { path: { resourceId: c.resourceId!, documentId: rec.sourceDocumentId }, body: { name: p0.name } },
+        params: {
+          path: { resourceId: c.resourceId!, documentId: rec.sourceDocumentId },
+          body: { name: p0.name },
+        },
       });
     // A later part split again: the range its sentence names (the paragraph mentioning the first part).
     const { age } = sourceOf(c, rec);
@@ -672,7 +734,11 @@ const PHASES: Record<Exclude<SplitPhase, 'done'>, (d: SplitRunDeps, rec: SplitRe
     }
     if (steps.length > 0) {
       const o = must(
-        await d.write({ steps, title: `Split ${rec.age}: name the first part “${p0.name}”`, holdDocuments: [rec.sourceDocumentId] }),
+        await d.write({
+          steps,
+          title: `Split ${rec.age}: name the first part “${p0.name}”`,
+          holdDocuments: [rec.sourceDocumentId],
+        }),
         'Renaming the source',
       );
       rec = d.store.update(d.projectId, rec.id, { job: o.jobId });
@@ -684,7 +750,12 @@ const PHASES: Record<Exclude<SplitPhase, 'done'>, (d: SplitRunDeps, rec: SplitRe
 /** A new Main row for a part: the source's row (its cells' fields kept) with fresh ids and the part's own cells. */
 export function mainRowFor(o: {
   readonly template: Obj;
-  readonly columns: { readonly age: number; readonly count: number; readonly table: number; readonly timeline: number };
+  readonly columns: {
+    readonly age: number;
+    readonly count: number;
+    readonly table: number;
+    readonly timeline: number;
+  };
   readonly id: string;
   readonly label: string;
   readonly count: string;
@@ -706,7 +777,7 @@ export function mainRowFor(o: {
         {
           ...(m ?? {}),
           mention: {
-            ...((m?.mention as Obj | undefined) ?? {}),
+            ...(m?.mention ?? {}),
             resourceId: o.resourceId,
             documentId: o.tableDocumentId,
             text: o.tableName,
@@ -716,7 +787,11 @@ export function mainRowFor(o: {
     }
     // The timeline cell is the age's one timeline: kept as it is.
     const { id: _id, children: _k, ...fields } = cell;
-    return { ...fields, id: mintClientId(8), children: [{ ...para, id: paraId, kind: 'paragraph', content }] };
+    return {
+      ...fields,
+      id: mintClientId(8),
+      children: [{ ...para, id: paraId, kind: 'paragraph', content }],
+    };
   });
   const { id: _i, children: _c, ...fields } = shape;
   return { ...fields, id: o.id, kind: 'tableRow', children: cells };
@@ -738,7 +813,12 @@ export function journalPlan(plan: SplitPlan, source: AgePart, cuts: readonly num
       label: p.label,
       rowIds: p.rowIds,
       mainRowId: i === 0 ? source.mainRowId : mintClientId(8),
-      ids: { heading: mintClientId(8), sentence: mintClientId(8), table: mintClientId(8), header: mintClientId(8) },
+      ids: {
+        heading: mintClientId(8),
+        sentence: mintClientId(8),
+        table: mintClientId(8),
+        header: mintClientId(8),
+      },
     })),
   };
 }

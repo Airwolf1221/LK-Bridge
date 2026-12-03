@@ -21,9 +21,7 @@ export function chronologyTableNote(
   try {
     const c = chronology.config(projectId);
     if (!c.confirmed || c.resourceId !== resourceId) return {};
-    return allTableDocumentIds(c).includes(documentId)
-      ? { chronologyNote: CHRONOLOGY_TABLE_NOTE }
-      : {};
+    return allTableDocumentIds(c).includes(documentId) ? { chronologyNote: CHRONOLOGY_TABLE_NOTE } : {};
   } catch {
     return {};
   }

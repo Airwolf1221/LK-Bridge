@@ -1535,6 +1535,14 @@ change stops part-way, send **the same request again**: it does only what is lef
 (`CHRONOLOGY_INCOMPLETE`). Before the owner has confirmed the chronology, the tools refuse
 (`CHRONOLOGY_NOT_CONFIGURED`): tell the person. These are ordinary edits, not canon, even on an Authoritative page.
 
+**Ages in parts.** A long age's table may be split into **parts**, documents named `<Age> - Table (4A 1 to 4A 380)`
+and `<Age> - Table (4A 381 onwards)`, each with its own row on the Main table, all on the age's one timeline. Nothing
+changes in how you use the tools: a row belongs to the part holding its start year (a range row by its first year), and
+the tools put it there, move it when its date crosses into another part, and keep each part's count. Read every part
+when you read an age's table. Never move rows between parts by hand, and never split a table yourself: the owner does
+that on the Chronology page. While a split of an age is under way its timeline tools refuse (`CHRONOLOGY_SPLITTING`):
+tell the person and try again after it.
+
 ## Chronology prose clean-up
 
 After a calendar migration (the owner compressed the Archon, First and Second Arkonan Ages), the chronology's tables

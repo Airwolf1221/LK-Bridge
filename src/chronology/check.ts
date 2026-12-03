@@ -37,13 +37,7 @@ import {
   tableDocumentIds,
 } from './parts.js';
 import { currentTableOnly, type CheckFinding, type ChronologyLink, type TableOnlyMark } from './store.js';
-import {
-  kcyTargetOf,
-  outOfOrder,
-  readMainTable,
-  sameDate,
-  type AgeRow,
-} from './table.js';
+import { kcyTargetOf, outOfOrder, readMainTable, sameDate, type AgeRow } from './table.js';
 
 type Obj = Record<string, unknown>;
 
@@ -758,9 +752,7 @@ export async function runCheck(o: {
     // v3 F2 (ADR 0049 decision 1): a linked event whose date tail (written by the bridge) no longer says what the row's
     // Date cell says, though the date agrees: the cell's wording changed. "Propose a fix" makes a name-only update.
     for (const p of paired.pairs) {
-      const link = o.links.find(
-        (l) => l.tableDocumentId === rowDocument(age, p.row) && l.rowId === p.row.id,
-      );
+      const link = o.links.find((l) => l.tableDocumentId === rowDocument(age, p.row) && l.rowId === p.row.id);
       const to = renameFor(p.event, link, p.row);
       if (to === null) continue;
       add({
@@ -905,7 +897,9 @@ export async function runCheck(o: {
       age: age.name,
       rows: rows.length,
       events: events.length,
-      count: split ? partViews.map((v) => String(v.count ?? '?')).join(' + ') : (firstMain?.countText ?? null),
+      count: split
+        ? partViews.map((v) => (typeof v.count === 'string' ? v.count : '?')).join(' + ')
+        : (firstMain?.countText ?? null),
       bytes: Math.max(...partViews.map((v) => Number(v.bytes))),
       parts: partViews,
       dates: { qualified, unreadable, tableOnly: marks.current.size },

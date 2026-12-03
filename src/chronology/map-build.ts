@@ -55,7 +55,8 @@ const isTable = (r: PieceRow, config: ChronologyConfig) =>
 const ageOfDoc = (r: PieceRow, config: ChronologyConfig): string =>
   ageOfTableDocument(config, r.ref)?.age.name ??
   readTableName(r.name ?? r.ref, config.names.tableSuffix)?.age ??
-  (r.name ?? r.ref);
+  r.name ??
+  r.ref;
 
 /** The full snapshots holding the chronology page, newest first, with their expiry. */
 export function mapCandidates(

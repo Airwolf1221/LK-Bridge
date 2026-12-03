@@ -150,7 +150,8 @@ export async function planOrphanDelete(o: {
   const docs = new Set(tableDocumentIds(age));
   // The part whose years hold the event's start (the nearest rows are read from it).
   const homeDoc = viewForKcy(age, o.calendar.engine.kcyOf(event.start)).tableDocumentId;
-  const table: AgeTable = all.parts.find((p) => p.part.tableDocumentId === homeDoc)?.table ?? all.parts[0]!.table!;
+  const table: AgeTable =
+    all.parts.find((p) => p.part.tableDocumentId === homeDoc)?.table ?? all.parts[0]!.table!;
   const allRows = all.rows;
   const marks = currentTableOnly(
     allRows,
@@ -221,24 +222,22 @@ export async function planOrphanDelete(o: {
   // One in-lock "still no row for it" per part (each part's own rows to ignore and unreadable rows accounted for).
   const inDoc = (r: AgeRow, doc: string) => rowDocument(age, r) === doc;
   const writes: TargetWrite[] = [
-    ...all.parts.map(
-      (p): TargetWrite => ({
-        kind: 'row.orphan',
-        age: age.name,
-        resourceId,
-        documentId: p.part.tableDocumentId,
-        event: { start: ev.start, end: ev.end, detail: ev.detail, name: event.name },
-        ignore: ignoreRows
-          .filter((r) => inDoc(r, p.part.tableDocumentId))
-          .map((r) => ({
-            rowId: r.id!,
-            texts: { description: r.description, date: r.dateText, kcy: r.kcyText },
-          })),
-        unreadableKnown: allRows
-          .filter((r) => inDoc(r, p.part.tableDocumentId) && r.eventDate === null && r.id !== null)
-          .map((r) => r.id!),
-      }),
-    ),
+    ...all.parts.map((p): TargetWrite => ({
+      kind: 'row.orphan',
+      age: age.name,
+      resourceId,
+      documentId: p.part.tableDocumentId,
+      event: { start: ev.start, end: ev.end, detail: ev.detail, name: event.name },
+      ignore: ignoreRows
+        .filter((r) => inDoc(r, p.part.tableDocumentId))
+        .map((r) => ({
+          rowId: r.id!,
+          texts: { description: r.description, date: r.dateText, kcy: r.kcyText },
+        })),
+      unreadableKnown: allRows
+        .filter((r) => inDoc(r, p.part.tableDocumentId) && r.eventDate === null && r.id !== null)
+        .map((r) => r.id!),
+    })),
     {
       kind: 'event.delete',
       age: age.name,

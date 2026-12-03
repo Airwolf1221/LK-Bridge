@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment -- parsed JSON tool results */
 /**
  * v3 F15 (ADR 0090): an age's table split into three parts by year against the mock LegendKeeper, then every chronology
  * path across them: the clean check, the Main rows and counts, the events repointed, the settings, the unsplit ages
@@ -131,7 +130,9 @@ describe('a fixture age split into three parts', () => {
     const later = w.repo.blocks.get(docs[2]!)!.blocks as Obj[];
     expect(later.map((b) => b.kind)).toEqual(['heading', 'paragraph', 'table']);
     const sentence = later[1]!.content as Obj[];
-    expect(sentence.map((r) => r.text ?? '').join('')).toContain('holds the events from 4A 424 onwards');
+    expect(sentence.map((r) => (typeof r.text === 'string' ? r.text : '')).join('')).toContain(
+      'holds the events from 4A 424 onwards',
+    );
     expect(sentence.find((r) => r.mention)?.mention).toMatchObject({
       resourceId: C.resource,
       documentId: source,
@@ -189,7 +190,7 @@ describe('a fixture age split into three parts', () => {
     expect((a.parts as Obj[]).map((p) => [p.tableDocumentId, p.range])).toEqual(
       partsOf(w.age()).map((p) => [p.tableDocumentId, p.range]),
     );
-    ch().update('owner', PROJECT, found.proposed!);
+    ch().update('owner', PROJECT, found.proposed);
     expect(await w.check()).toEqual([]);
   });
 });
@@ -307,7 +308,9 @@ describe('the open last part split again', () => {
     ]);
     expect(w.repo.docs.get(last)!.name).toBe('Fourth Arkonan Age - Table (4A 424 to 4A 880)');
     const sentence = (w.repo.blocks.get(last)!.blocks as Obj[])[1]!.content as Obj[];
-    expect(sentence.map((r) => r.text ?? '').join('')).toContain('from 4A 424 to 4A 880');
+    expect(sentence.map((r) => (typeof r.text === 'string' ? r.text : '')).join('')).toContain(
+      'from 4A 424 to 4A 880',
+    );
     // The new part points to the age's first part, not to the part it came from.
     const fourth = w.repo.blocks.get(w.partDocs()[3]!)!.blocks as Obj[];
     expect(((fourth[1]!.content as Obj[]).find((r) => r.mention)!.mention as Obj).documentId).toBe(source);

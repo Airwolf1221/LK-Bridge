@@ -1100,17 +1100,17 @@ export class ChronologyProse {
     // v3 F15 (ADR 0090): every part's table, in order.
     for (const a of config.ages)
       for (const tableId of tableDocumentIds(a)) {
-      const doc = page.documents.find((d) => d.id === tableId);
-      if (!doc) continue;
-      const blocks = blocksOfPiece(await this.d.piece(doc.sha256));
-      const t = blocks ? readAgeTable(blocks, cal.parser, config.style.date, config.columns) : null;
-      if (!t) continue;
-      for (const r of t.rows) {
-        const text = r.description.normalize('NFKC').replace(/\s+/g, ' ').trim();
-        if (!r.id || text === '' || isNonCurrent(text, markers, { row: true })) continue;
-        out.push({ documentId: doc.id, rowId: r.id, row: r.index + 1, age: a.name, text });
+        const doc = page.documents.find((d) => d.id === tableId);
+        if (!doc) continue;
+        const blocks = blocksOfPiece(await this.d.piece(doc.sha256));
+        const t = blocks ? readAgeTable(blocks, cal.parser, config.style.date, config.columns) : null;
+        if (!t) continue;
+        for (const r of t.rows) {
+          const text = r.description.normalize('NFKC').replace(/\s+/g, ' ').trim();
+          if (!r.id || text === '' || isNonCurrent(text, markers, { row: true })) continue;
+          out.push({ documentId: doc.id, rowId: r.id, row: r.index + 1, age: a.name, text });
+        }
       }
-    }
     return out;
   }
 

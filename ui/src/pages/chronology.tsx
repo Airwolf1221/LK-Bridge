@@ -1174,7 +1174,10 @@ function AgesTable({ ages }: { ages: readonly ChronologyAgeSummary[] }) {
 
 // ================================================================================================ splits
 
-const SPLIT_STATE: Record<ChronologySplitRecord['state'], { label: string; tone: 'ok' | 'warn' | 'bad' | 'info' }> = {
+const SPLIT_STATE: Record<
+  ChronologySplitRecord['state'],
+  { label: string; tone: 'ok' | 'warn' | 'bad' | 'info' }
+> = {
   running: { label: 'Running', tone: 'info' },
   stopped: { label: 'Stopped', tone: 'bad' },
   complete: { label: 'Complete', tone: 'ok' },
@@ -1222,9 +1225,7 @@ function SplitCard({
     return () => clearInterval(t);
   }, [active, reload]);
   const ages = (check?.ages ?? []).filter((a) => !a.splitInProgress);
-  const due = new Set(
-    (check?.findings ?? []).filter((f) => f.kind === 'table_split_due').map((f) => f.age),
-  );
+  const due = new Set((check?.findings ?? []).filter((f) => f.kind === 'table_split_due').map((f) => f.age));
   const chosen = ages.find((a) => a.age === age);
   const parts = Array.isArray(chosen?.parts) ? chosen.parts : [];
 
@@ -1233,11 +1234,13 @@ function SplitCard({
     const q = new URLSearchParams({ project: project ?? '', age });
     if (part) q.set('tableDocumentId', part);
     if (withCuts && withCuts.length > 0) q.set('cuts', withCuts.join(','));
-    void run(() => api.get<ChronologySplitPlanResponse>(`/chronology/split-plan?${q.toString()}`)).then((r) => {
-      if (!r) return;
-      setPlan(r.plan);
-      setCuts(r.plan.cuts.map((c) => String(c.kcy)));
-    });
+    void run(() => api.get<ChronologySplitPlanResponse>(`/chronology/split-plan?${q.toString()}`)).then(
+      (r) => {
+        if (!r) return;
+        setPlan(r.plan);
+        setCuts(r.plan.cuts.map((c) => String(c.kcy)));
+      },
+    );
   };
   const approve = async () => {
     if (!plan) return;
@@ -1253,9 +1256,9 @@ function SplitCard({
             ))}
           </ul>
           <p className="small-text">
-            At most {fmtInt(plan.estimate.reads)} reads and {fmtInt(plan.estimate.writes)} writes. The new parts
-            are made and checked first, the events and Main rows moved next, and only then are the moved rows
-            removed from the original. It can be stopped and resumed safely.
+            At most {fmtInt(plan.estimate.reads)} reads and {fmtInt(plan.estimate.writes)} writes. The new
+            parts are made and checked first, the events and Main rows moved next, and only then are the moved
+            rows removed from the original. It can be stopped and resumed safely.
           </p>
         </>
       ),
@@ -1292,7 +1295,8 @@ function SplitCard({
       <h2>Table sizes and splits</h2>
       <p className="muted small-text">
         LegendKeeper refuses a document near 1 MB, so a long age’s table is split by year into parts (each a
-        document beside it, with its own Main row; the age keeps one timeline). The sizes are on the check above.
+        document beside it, with its own Main row; the age keeps one timeline). The sizes are on the check
+        above.
       </p>
       {splits.error && <ErrorNote error={splits.error} />}
       {(splits.data?.splits ?? []).length > 0 && (

@@ -93,7 +93,13 @@ export function uncopyable(block: unknown): string | null {
     }
     if (Array.isArray(v.content))
       for (const r of v.content as unknown[])
-        if (isObj(r) && typeof r.kind !== 'string' && typeof r.text !== 'string' && !isObj(r.mention) && r.break !== true) {
+        if (
+          isObj(r) &&
+          typeof r.kind !== 'string' &&
+          typeof r.text !== 'string' &&
+          !isObj(r.mention) &&
+          r.break !== true
+        ) {
           why = 'it holds an inline icon, which LegendKeeper’s API cannot write';
           return;
         }
@@ -179,7 +185,9 @@ export function partSentence(o: {
   readonly firstName: string;
 }): Obj[] {
   return [
-    { text: `This part of the ${o.ageName} table holds the events from ${o.range}. The age’s introduction, its Source Boundaries and its Unresolved Material are in ` },
+    {
+      text: `This part of the ${o.ageName} table holds the events from ${o.range}. The age’s introduction, its Source Boundaries and its Unresolved Material are in `,
+    },
     { mention: { resourceId: o.resourceId, documentId: o.firstDocumentId, text: o.firstName } },
     { text: '.' },
   ];
@@ -187,7 +195,8 @@ export function partSentence(o: {
 
 /** The age heading a later part opens with: the source's first heading (its words), else the age's name. */
 function headingOf(sourceBlocks: readonly unknown[], ageName: string, tableIndex: number): Obj {
-  const h = sourceBlocks.slice(0, tableIndex).find((b) => isObj(b) && b.kind === 'heading') as Obj | undefined;
+  const h = sourceBlocks.slice(0, tableIndex).find((b) => isObj(b) && b.kind === 'heading') as
+    Obj | undefined;
   const copy = h && !uncopyable(h) ? rowWriteShape(h) : null;
   const level = copy && typeof copy.level === 'number' ? copy.level : 1;
   const text = copy && Array.isArray(copy.content) ? (copy.content as Obj[]) : [{ text: ageName }];
@@ -208,13 +217,19 @@ export function partBlocks(o: {
   readonly firstDocumentId: string;
   readonly firstName: string;
   /** Ids to use (stable across a resume): heading, sentence, table, header row. */
-  readonly ids: { readonly heading: string; readonly sentence: string; readonly table: string; readonly header: string };
+  readonly ids: {
+    readonly heading: string;
+    readonly sentence: string;
+    readonly table: string;
+    readonly header: string;
+  };
 }): Obj[] {
   const reId = (b: unknown): unknown => {
     if (Array.isArray(b)) return b.map(reId);
     if (!isObj(b)) return b;
     const out: Obj = {};
-    for (const [k, v] of Object.entries(b)) out[k] = k === 'id' && typeof v === 'string' ? mintClientId(8) : reId(v);
+    for (const [k, v] of Object.entries(b))
+      out[k] = k === 'id' && typeof v === 'string' ? mintClientId(8) : reId(v);
     return out;
   };
   const header = { ...(reId(rowWriteShape(o.table.table.header.block)) as Obj), id: o.ids.header };
@@ -260,14 +275,19 @@ export function planSplit(o: {
   const { config: c, calendar: cal, age, part } = o;
   const style: DateTextStyle = c.style.date;
   const at = partOfDocument(age, part.tableDocumentId);
-  if (!at) throw new SplitError('PART_NOT_FOUND', `${part.tableDocumentId} is not one of the ${age.name} tables.`);
+  if (!at)
+    throw new SplitError('PART_NOT_FOUND', `${part.tableDocumentId} is not one of the ${age.name} tables.`);
   const read = o.read as { blocks?: unknown; version?: unknown } | undefined;
   const blocks = Array.isArray(read?.blocks) ? (read.blocks as unknown[]) : null;
   const name = partTableName(c, age.name, part);
-  if (!blocks) throw new SplitError('CHRONOLOGY_CHANGED', `“${name}” could not be read; nothing was planned.`);
+  if (!blocks)
+    throw new SplitError('CHRONOLOGY_CHANGED', `“${name}” could not be read; nothing was planned.`);
   const table = readAgeTable(blocks, cal.parser, style, c.columns);
   if (!table || table.table.id === null)
-    throw new SplitError('CHRONOLOGY_CHANGED', `“${name}” has no chronology table (with a block id); nothing was planned.`);
+    throw new SplitError(
+      'CHRONOLOGY_CHANGED',
+      `“${name}” has no chronology table (with a block id); nothing was planned.`,
+    );
   const problems: string[] = [];
   const rows = table.rows;
   const bytes = documentBytes(blocks);
@@ -276,7 +296,9 @@ export function planSplit(o: {
   const years = rowYears(rows, part.fromKcy);
   const words = (kcy: number) => yearText(cal, age, kcy, style) ?? `KCY ${kcy}`;
   const firstWords =
-    part.fromKcy !== null ? words(part.fromKcy) : (ageStartText(cal, age, style) ?? words(years.find((y) => y !== null) ?? 0));
+    part.fromKcy !== null
+      ? words(part.fromKcy)
+      : (ageStartText(cal, age, style) ?? words(years.find((y) => y !== null) ?? 0));
   // A later part's own overhead: its heading, sentence and an empty table.
   const later = documentBytes(
     partBlocks({
@@ -325,7 +347,7 @@ export function planSplit(o: {
   let cuts: number[] = [];
   const given = o.cuts !== undefined && o.cuts.length > 0;
   if (given) {
-    for (const x of o.cuts!) {
+    for (const x of o.cuts) {
       if (typeof x === 'number') {
         cuts.push(x);
         continue;
@@ -335,7 +357,9 @@ export function planSplit(o: {
         if (d.detail !== 1) problems.push(`The cut “${x}” is not a whole year (give it as “4A 381”).`);
         cuts.push(d.kcy.start);
       } catch (e) {
-        problems.push(`The cut “${x}” is not a year of the calendar (${e instanceof Error ? e.message : String(e)}).`);
+        problems.push(
+          `The cut “${x}” is not a year of the calendar (${e instanceof Error ? e.message : String(e)}).`,
+        );
       }
     }
     cuts = [...new Set(cuts)].sort((a, b) => a - b);
@@ -390,8 +414,7 @@ export function planSplit(o: {
       return (b.from === null || i === 0 || y >= b.from) && (b.to === null || y <= b.to);
     });
     const range = rangeWords(i === 0 ? firstWords : words(b.from!), b.to === null ? null : words(b.to));
-    const size =
-      (i === 0 ? overhead0 : later) + mine.reduce((n, r) => n + rowBytes[r.index]!, 0);
+    const size = (i === 0 ? overhead0 : later) + mine.reduce((n, r) => n + rowBytes[r.index]!, 0);
     const warning =
       size > PART_HARD_LIMIT_BYTES
         ? `about ${kb(size)}: too big to write in one request (LegendKeeper refuses a body over 1 MB); move a cut`

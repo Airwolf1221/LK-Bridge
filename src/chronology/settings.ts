@@ -264,7 +264,15 @@ export function normaliseAge(
   const parts: AgePart[] =
     a.parts && a.parts.length > 0
       ? a.parts.map((p) => ({ ...p }))
-      : [{ tableDocumentId: a.tableDocumentId, mainRowId: a.mainRowId, fromKcy: null, toKcy: null, range: null }];
+      : [
+          {
+            tableDocumentId: a.tableDocumentId,
+            mainRowId: a.mainRowId,
+            fromKcy: null,
+            toKcy: null,
+            range: null,
+          },
+        ];
   return { ...a, tableDocumentId: parts[0]!.tableDocumentId, mainRowId: parts[0]!.mainRowId, parts };
 }
 

@@ -50,14 +50,7 @@ import {
   type TargetWrite,
 } from './store.js';
 import { sameDate, sameText, type AgeRow, type AgeTable } from './table.js';
-import {
-  partForRow,
-  partView,
-  readAgeParts,
-  rowDocument,
-  tableDocumentIds,
-  type AgeParts,
-} from './parts.js';
+import { partForRow, partView, readAgeParts, rowDocument, tableDocumentIds, type AgeParts } from './parts.js';
 
 type Obj = Record<string, unknown>;
 
@@ -410,7 +403,7 @@ export async function planSync(o: {
     );
   // The row's own part: the table its writes go to (a view of the age as that part; every part still listed).
   const docs = new Set(tableDocumentIds(age));
-  const home = all.parts.find((p) => p.part.tableDocumentId === rowDocument(age!, row!)) ?? all.parts[0]!;
+  const home = all.parts.find((p) => p.part.tableDocumentId === rowDocument(age!, row)) ?? all.parts[0]!;
   const homeTable = home.table!;
   age = partView(age, home.part);
   const marks = currentTableOnly(

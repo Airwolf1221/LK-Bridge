@@ -10,6 +10,7 @@ import { C, chronologyWorld, type ChronologyWorld } from '../chronology/world.js
 import type { SplitRecord } from '../../src/chronology/split-run.js';
 import type { AgeConfig } from '../../src/chronology/index.js';
 import { partsOf } from '../../src/chronology/parts.js';
+import type { ToolsSettings } from '../../src/config/tools.js';
 
 export { C, PROJECT };
 export type Obj = Record<string, unknown>;
@@ -55,11 +56,15 @@ const mentionOf = (c: Obj): string | null => {
   return typeof m?.documentId === 'string' ? m.documentId : null;
 };
 
-export async function f15World(env: Record<string, string> = {}): Promise<F15World> {
+export async function f15World(
+  env: Record<string, string> = {},
+  tools: Partial<ToolsSettings> = {},
+): Promise<F15World> {
   // Many plans, splits and checks in one file: more than LegendKeeper publishes (the budget is not tested here).
   const w = (await chronologyWorld({
     env: { LK_TIER_LIMITS: JSON.stringify({ 'key-min': 5000, 'write-min': 2000 }), ...env },
     limits: { 'key-min': 5000, 'write-min': 2000 },
+    tools,
   })) as F15World;
   const ch = () => w.stack.runtime.chronology;
   w.client = await w.stack.connect();

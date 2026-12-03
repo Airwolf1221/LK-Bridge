@@ -248,7 +248,9 @@ export function partsFromNames<D extends { readonly name: string }>(
   const plain = tables.filter((t) => t.range === null);
   const ranged = tables.filter((t) => t.range !== null);
   if (ranged.length === 0)
-    return plain.length === 1 ? [{ doc: plain[0]!.doc, range: null, fromKcy: null, toKcy: null, plain: true }] : null;
+    return plain.length === 1
+      ? [{ doc: plain[0]!.doc, range: null, fromKcy: null, toKcy: null, plain: true }]
+      : null;
   if (plain.length > 1) {
     problems.push(`Two documents are named “${plain[0]!.doc.name}”.`);
     return null;
@@ -265,12 +267,19 @@ export function partsFromNames<D extends { readonly name: string }>(
     read.push({ doc: t.doc, range: t.range!, ...r });
   }
   read.sort((a, b) => a.fromKcy - b.fromKcy);
-  const words = (kcy: number) => (era ? yearText(cal, { eraId: era.id }, kcy, c.style.date) : null) ?? `KCY ${kcy}`;
+  const words = (kcy: number) =>
+    (era ? yearText(cal, { eraId: era.id }, kcy, c.style.date) : null) ?? `KCY ${kcy}`;
   const out: NamedPart<D>[] = [];
   if (plain.length === 1) {
     const to = read[0]!.fromKcy - 1;
     const first = (era ? ageStartText(cal, { eraId: era.id }, c.style.date) : null) ?? words(to);
-    out.push({ doc: plain[0]!.doc, range: rangeWords(first, words(to)), fromKcy: null, toKcy: to, plain: true });
+    out.push({
+      doc: plain[0]!.doc,
+      range: rangeWords(first, words(to)),
+      fromKcy: null,
+      toKcy: to,
+      plain: true,
+    });
   }
   read.forEach((p, i) =>
     out.push({

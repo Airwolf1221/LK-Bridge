@@ -30,7 +30,15 @@ import { readEvents, tableUri, uriPointsAt, type CheckReader } from './check.js'
 import { replaceCells, rowKey, type WriteContext } from './plan.js';
 import type { AgeConfig, ChronologyConfig } from './settings.js';
 import type { ChronologyLink, ChronologyTarget, TargetWrite } from './store.js';
-import { isSplit, partMainLabel, partOfDocument, partView, tableDocumentIds, viewForKcy, viewPart } from './parts.js';
+import {
+  isSplit,
+  partMainLabel,
+  partOfDocument,
+  partView,
+  tableDocumentIds,
+  viewForKcy,
+  viewPart,
+} from './parts.js';
 import {
   compareKeys,
   kcyTargetOf,
