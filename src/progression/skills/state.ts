@@ -1,7 +1,7 @@
 import type { SkillCharacter } from '../core/skill-character.js';
 import type { Currency } from '../core/skill-xp.js';
 import { requireRule } from '../core/values.js';
-import type { Graph, Root, Fact, GraphRef, GraphResolver } from './definitions.js';
+import type { Graph, Root, Fact, GraphRef, GraphResolver, Node } from './definitions.js';
 
 export interface Purchase extends GraphRef {
   nodeId: string;
@@ -106,6 +106,103 @@ function treeReasons(s: SkillCharacter, g: Graph, possible: boolean) {
   }
 }
 
+/**
+ * The path rules every traversal shares (purchase paths here, and the Skill Tree Builder's reachability and path
+ * costs, T1): an owned node carries a path on unless it is a Mastery, and a path steps from `id` to its neighbour
+ * `next` when `id` is the path's own root, `id` is transit, or `next` is a Mastery that `id` qualifies. Other roots are
+ * never entered.
+ */
+export const carriesPath = (n: Pick<Node, 'category'>) => n.category !== 'mastery';
+export function stepsTo(g: Graph, rootId: string, id: string, next: string) {
+  return id === rootId || g.node(id).transit || !!g.node(next).mastery?.qualifiers.includes(id);
+}
+function forward(g: Graph, rootIds: ReadonlySet<string>, rootId: string, id: string) {
+  if (id !== rootId && !carriesPath(g.node(id))) return [];
+  return g.neighbours(id).filter((next) => !rootIds.has(next) && stepsTo(g, rootId, id, next));
+}
+
+/**
+ * Structural reachability (T1): the roots each node could be reached from if every node were owned and every fact
+ * attested, by the same path rules as {@link purchasePaths}. System nodes are granted, never reached.
+ */
+export function structuralRoutes(g: Graph) {
+  const rootIds = new Set(g.roots.map((r) => r.rootId));
+  const routes = new Map<string, string[]>();
+  for (const { rootId } of g.roots) {
+    const queue = [rootId],
+      seen = new Set(queue);
+    for (let i = 0; i < queue.length; i++)
+      for (const next of forward(g, rootIds, rootId, queue[i]!)) {
+        if (seen.has(next)) continue;
+        seen.add(next);
+        queue.push(next);
+        routes.set(next, [...(routes.get(next) ?? []), rootId]);
+      }
+  }
+  return routes;
+}
+
+/**
+ * The cheapest way to buy `nodeId` from each root (T1): the points of every node on the path, the target included,
+ * by the same path rules. A root with no path to it is left out.
+ */
+export function cheapestPaths(g: Graph, nodeId: string) {
+  const target = g.node(nodeId);
+  const rootIds = new Set(g.roots.map((r) => r.rootId));
+  const out: { rootId: string; cost: bigint; path: string[] }[] = [];
+  for (const { rootId } of g.roots) {
+    const cost = new Map<string, bigint>([[rootId, 0n]]);
+    const from = new Map<string, string>();
+    const done = new Set<string>();
+    const heap: [bigint, string][] = [[0n, rootId]];
+    const push = (item: [bigint, string]) => {
+      heap.push(item);
+      for (let i = heap.length - 1; i > 0;) {
+        const p = (i - 1) >> 1;
+        if (heap[p]![0] <= heap[i]![0]) break;
+        [heap[p], heap[i]] = [heap[i]!, heap[p]!];
+        i = p;
+      }
+    };
+    const pop = () => {
+      const top = heap[0]!,
+        last = heap.pop()!;
+      if (heap.length) {
+        heap[0] = last;
+        for (let i = 0; ;) {
+          const l = 2 * i + 1,
+            r = l + 1;
+          let m = i;
+          if (l < heap.length && heap[l]![0] < heap[m]![0]) m = l;
+          if (r < heap.length && heap[r]![0] < heap[m]![0]) m = r;
+          if (m === i) break;
+          [heap[m], heap[i]] = [heap[i]!, heap[m]!];
+          i = m;
+        }
+      }
+      return top;
+    };
+    while (heap.length) {
+      const [c, id] = pop();
+      if (done.has(id)) continue;
+      done.add(id);
+      if (id === target.nodeId) break;
+      for (const next of forward(g, rootIds, rootId, id)) {
+        const total = c + g.node(next).price;
+        if (done.has(next) || (cost.has(next) && cost.get(next)! <= total)) continue;
+        cost.set(next, total);
+        from.set(next, id);
+        push([total, next]);
+      }
+    }
+    if (!done.has(target.nodeId)) continue;
+    const path = [target.nodeId];
+    while (from.has(path[0]!)) path.unshift(from.get(path[0]!)!);
+    out.push({ rootId, cost: cost.get(target.nodeId)!, path });
+  }
+  return out;
+}
+
 // Each traversal records its originating root. An unowned neighbour is on the
 // purchase frontier; only an owned transmitting node can extend it.
 export function purchasePaths(s: SkillCharacter, g: Graph, possible = false) {
@@ -131,15 +228,14 @@ export function purchasePaths(s: SkillCharacter, g: Graph, possible = false) {
       const via = routes.get(id) ?? [];
       via.push(r.rootId);
       routes.set(id, via);
-      if (purchases.has(id) && n.category !== 'mastery' && !domainReasons(s, n.domains, possible).length)
+      if (purchases.has(id) && carriesPath(n) && !domainReasons(s, n.domains, possible).length)
         queue.push(id);
     }
     for (let i = 0; i < queue.length; i++) {
       const id = queue[i]!;
       for (const next of g.neighbours(id)) {
         if (rootIds.has(next)) continue;
-        if (id === r.rootId || g.node(id).transit || g.node(next).mastery?.qualifiers.includes(id))
-          visit(next);
+        if (stepsTo(g, r.rootId, id, next)) visit(next);
       }
     }
   }

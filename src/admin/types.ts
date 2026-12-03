@@ -44,6 +44,7 @@ import type { AutomationService } from '../automation/service.js';
 import type { WorkstreamReports } from '../workstreams/report.js';
 import type { OutcomeReconciler } from '../jobs/reconcile.js';
 import type { ConfigSettingsRuntime } from './config-settings.js';
+import type { SkillTreeStore } from '../skilltrees/store.js';
 
 export interface AdminRuntime {
   readonly hiddenDocument?: (name: unknown) => boolean;
@@ -62,6 +63,8 @@ export interface AdminRuntime {
   readonly maintenance: Maintenance;
   /** Repository mappings store and owner commands (chunk 6). */
   readonly mappings: Mappings;
+  /** T1 (ADR 0090): the Skill Tree Builder's drafts; optional for tests' runtimes. */
+  readonly skillTrees?: SkillTreeStore;
   /** v2 A2: the repository tree of each project. */
   readonly tree: TreeService;
   /** v2 A3: the type registry and taxonomy of each project. */

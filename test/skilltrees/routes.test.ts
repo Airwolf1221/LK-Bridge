@@ -1,0 +1,107 @@
+/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-explicit-any -- parsed JSON replies in tests */
+/**
+ * T1 (ADR 0090): the Skill Tree Builder's admin API, through the real server: create, load with its check, autosave
+ * with the revision lock, the unsaved check, path costs, history and restore, export and import, delete. No
+ * LegendKeeper request is made by any of it.
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startAdminStack, type AdminStack } from '../admin/helpers.js';
+import { sampleTree } from './sample.js';
+
+let stack: AdminStack;
+const lkRequests: string[] = [];
+beforeAll(async () => {
+  stack = await startAdminStack();
+  stack.hold((method, url) => {
+    lkRequests.push(`${method} ${url}`);
+    return false;
+  });
+});
+afterAll(() => stack.close());
+
+describe('the Skill Tree Builder API', () => {
+  it('creates, saves, checks, costs, keeps history, exports, imports and deletes', async () => {
+    const before = lkRequests.length;
+    const made = await stack.post('/api/admin/skill-trees', {
+      graphId: 'combat-sample',
+      kind: 'combat',
+      title: 'Combat',
+    });
+    expect(made.status).toBe(201);
+    const id = made.json.id as string;
+
+    const loaded = await stack.get(`/api/admin/skill-trees/${id}`);
+    expect(loaded.json).toMatchObject({
+      revision: 1,
+      draft: { kind: 'combat' },
+      check: { counts: { errors: 2 } },
+    });
+
+    const sample = sampleTree({ clusters: 2, ring: 4 });
+    const saved = await stack.put(`/api/admin/skill-trees/${id}`, { baseRevision: 1, draft: sample });
+    expect(saved.status).toBe(200);
+    expect(saved.json.revision).toBe(2);
+    expect(saved.json.check.counts).toMatchObject({ errors: 0, warnings: 0 });
+    expect(saved.json.check.totals.byRegion.STR.total).toBeGreaterThan(0);
+
+    const stale = await stack.put(`/api/admin/skill-trees/${id}`, { baseRevision: 1, draft: sample });
+    expect(stale.status).toBe(409);
+    expect(stale.json.error.code).toBe('REVISION_CONFLICT');
+
+    const unsaved = await stack.post('/api/admin/skill-trees/check', {
+      draft: {
+        ...sample,
+        nodes: [...sample.nodes, { nodeId: 'lost', category: 'minor', transit: true, status: 'blank' }],
+      },
+    });
+    expect(
+      unsaved.json.check.problems.some((p: any) => p.code === 'unreachable' && p.elements[0] === 'lost'),
+    ).toBe(true);
+
+    const paths = await stack.post(`/api/admin/skill-trees/${id}/paths`, { node: 'str-g0-m2' });
+    expect(paths.json.paths[0]).toMatchObject({ rootId: 'str-entry' });
+
+    const cp = await stack.post(`/api/admin/skill-trees/${id}/checkpoint`, { note: 'sample' });
+    expect(cp.json.entry).toMatchObject({ reason: 'checkpoint', note: 'sample' });
+    const history = await stack.get(`/api/admin/skill-trees/${id}/history`);
+    expect(history.json.history.map((h: any) => h.reason)).toContain('created');
+    const old = await stack.get(`/api/admin/skill-trees/${id}/history/${history.json.history.at(-1).id}`);
+    expect(old.json.draft.nodes).toEqual([]);
+    expect(
+      (await stack.post(`/api/admin/skill-trees/${id}/restore`, { revisionId: cp.json.entry.id })).status,
+    ).toBe(400);
+    const restored = await stack.post(`/api/admin/skill-trees/${id}/restore`, {
+      revisionId: cp.json.entry.id,
+      confirm: true,
+    });
+    expect(restored.json.revision).toBe(3);
+
+    const exported = await stack.get(`/api/admin/skill-trees/${id}/export`);
+    expect(exported.headers.get('content-disposition')).toMatch(/combat-sample-v1\.skill-tree\.json/);
+    const doc = exported.json;
+    const copy = await stack.post('/api/admin/skill-trees/import', {
+      document: JSON.stringify({ ...doc, definition: { ...doc.definition, version: 'v2' } }),
+    });
+    expect(copy.status).toBe(201);
+    expect((await stack.post('/api/admin/skill-trees/import', { document: doc, into: id })).status).toBe(400);
+    expect(
+      (await stack.post('/api/admin/skill-trees/import', { document: doc, into: id, confirm: true })).status,
+    ).toBe(200);
+
+    const list = await stack.get('/api/admin/skill-trees');
+    expect(list.json.trees.map((t: any) => t.version).sort()).toEqual(['v1', 'v2']);
+    expect(
+      (await stack.post(`/api/admin/skill-trees/${copy.json.id}/delete`, { confirm: true })).json,
+    ).toEqual({ ok: true });
+    expect((await stack.get(`/api/admin/skill-trees/${copy.json.id}`)).status).toBe(404);
+    expect(stack.audit().map((a) => a.action)).toEqual(
+      expect.arrayContaining([
+        'skilltree.create',
+        'skilltree.restore',
+        'skilltree.import',
+        'skilltree.delete',
+      ]),
+    );
+    expect(lkRequests.slice(before)).toEqual([]);
+  });
+});

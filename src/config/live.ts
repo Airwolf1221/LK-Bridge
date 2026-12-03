@@ -186,6 +186,10 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   ART_CALL_MAX_GROUPS: [null, 'artCallMaxGroups'],
   // v3 F13 (ADR 0083, C1): read on each arkona_create_owner call with `owners`.
   PACK_CREATE_OWNER_BATCH_MAX: [null, 'packCreateOwnerBatchMax'],
+  // T1 (ADR 0090): read on each save of a skill tree draft.
+  SKILL_TREE_HISTORY_INTERVAL_SECONDS: [null, 'skillTreeHistoryIntervalSeconds'],
+  SKILL_TREE_HISTORY_MAX: [null, 'skillTreeHistoryMax'],
+  SKILL_TREE_MAX_ELEMENTS: [null, 'skillTreeMaxElements'],
 };
 
 /** The registry's `now` settings that are read through {@link liveToolsSettings} (the rest are the pre-F8 ones). */
