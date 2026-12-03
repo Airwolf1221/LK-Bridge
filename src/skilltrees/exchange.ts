@@ -33,6 +33,7 @@ export function exportDraft(d: Draft, now: number) {
     definition: toDefinition(d),
     annotations: {
       title: d.title,
+      description: d.description,
       ruleVersion: d.ruleVersion,
       regions: d.regions,
       roots: Object.fromEntries(d.roots.map((r) => [r.rootId, { region: r.region }])),
@@ -47,6 +48,7 @@ export function exportDraft(d: Draft, now: number) {
             contentAt: n.contentAt,
             approvedBy: n.approvedBy,
             approvedAt: n.approvedAt,
+            suggestion: n.suggestion,
             extra: Object.fromEntries(
               Object.entries(n.content ?? {}).filter(([k]) => !ENGINE_CONTENT.has(k)),
             ),
@@ -94,6 +96,7 @@ const looseDefinition = z
 const looseAnnotations = z
   .object({
     title: z.string().optional(),
+    description: z.string().optional(),
     ruleVersion: z.string().optional(),
     regions: z.array(z.unknown()).optional(),
     roots: z.record(z.string(), z.object({ region: z.string().nullable().optional() }).loose()).optional(),
@@ -183,6 +186,7 @@ export function importDocument(input: unknown): Draft {
     graphId: def.graphId,
     version: def.version,
     title: notes?.title ?? '',
+    description: notes?.description ?? '',
     kind: def.kind as Draft['kind'],
     currency: def.currency as Draft['currency'],
     raceId: def.raceId ?? null,
@@ -215,6 +219,7 @@ export function importDocument(input: unknown): Draft {
         contentAt: typeof a.contentAt === 'number' ? a.contentAt : null,
         approvedBy: typeof a.approvedBy === 'string' ? a.approvedBy : null,
         approvedAt: typeof a.approvedAt === 'number' ? a.approvedAt : null,
+        suggestion: typeof a.suggestion === 'string' ? a.suggestion : null,
         region: typeof a.region === 'string' ? a.region : null,
       };
     }),

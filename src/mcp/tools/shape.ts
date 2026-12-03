@@ -76,6 +76,9 @@ export type ToolProjects = ProjectsRuntime & SelectableProjects & { list(): Proj
  * asset tree. Optional so the tool list can be built without them (tests); a tool that needs one says so when called.
  */
 import type { MeterStyles } from '../../progression/native/meters.js';
+import type { SkillTreeAgents } from '../../skilltrees/agents.js';
+import type { SkillTreeStore } from '../../skilltrees/store.js';
+import type { SkillTreeSuggestions } from '../../skilltrees/suggestions.js';
 
 export interface DiscoverServices {
   readonly meterStyles?: MeterStyles;
@@ -119,6 +122,12 @@ export interface DiscoverServices {
   /** v2 E2 (ADR 0044): the audits (audit_findings). */
   readonly audits?: Audits;
   readonly undatedEvents?: UndatedEvents;
+  /** T2 (ADR 0092): the Skill Tree Builder's drafts as agents read them, and their suggestions. Local database only. */
+  readonly skillTrees?: {
+    readonly store: SkillTreeStore;
+    readonly agents: SkillTreeAgents;
+    readonly suggestions: SkillTreeSuggestions;
+  };
   /** v2 E4 (ADR 0046): the undo of a block-by-block page write that stopped part-way. */
   readonly blockwiseUndo?: BlockwiseUndo;
   /** v3 F3a (ADR 0050): the setting packs (their rules, attachments, governance and approval). */

@@ -425,7 +425,8 @@ median 4.4–7.6 ms (p95 7.1–12.6 ms) and the median frame while panning is 16
 (`test/e2e/skill-tree.spec.ts`, `test/skilltrees/scale.test.ts`).
 
 Settings (**Settings › Skill Tree Builder**): `SKILL_TREE_HISTORY_INTERVAL_SECONDS` (default 300),
-`SKILL_TREE_HISTORY_MAX` (200 per tree), `SKILL_TREE_MAX_ELEMENTS` (20,000 roots and nodes per tree).
+`SKILL_TREE_HISTORY_MAX` (200 per tree), `SKILL_TREE_MAX_ELEMENTS` (20,000 roots and nodes per tree),
+`SKILL_TREE_OPEN_SUGGESTIONS_MAX` (5,000 open agent suggestions and questions per tree, T2).
 
 ## Asset Tree (v2 A4)
 

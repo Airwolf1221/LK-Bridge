@@ -459,6 +459,7 @@ describe('backups', () => {
           'skill_tree_regions',
           'skill_tree_revisions',
           'skill_tree_roots',
+          'skill_tree_suggestions', // T2 (ADR 0092): agents' suggestions, in the same backups
           'skill_trees',
         ].sort(),
       );

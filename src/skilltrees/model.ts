@@ -105,7 +105,8 @@ export const contentShape = z
   .loose();
 export type NodeContent = z.infer<typeof contentShape>;
 
-export const regionShape = z.object({ id, label: text(80), colour });
+/** A region; its `note` is the owner's word to agents about what belongs there (T2). */
+export const regionShape = z.object({ id, label: text(80), colour, note: text(4000).default('') });
 export const rootShape = z.object({
   rootId: id,
   mode: z.enum(['continuing', 'purchase-only']),
@@ -132,6 +133,11 @@ export const nodeShape = z.object({
   contentAt: z.number().int().nonnegative().nullable().default(null),
   approvedBy: author.nullable().default(null),
   approvedAt: z.number().int().nonnegative().nullable().default(null),
+  /**
+   * T2 (ADR 0092): the agent's suggestion this node's content was approved from, or null. An annotation (never in the
+   * definition); each save brings the suggestions' state in line with it.
+   */
+  suggestion: id.nullable().default(null),
 });
 export const layoutNodeShape = z.object({
   x: finite,
@@ -192,6 +198,8 @@ export const draftShape = z.object({
   graphId: id,
   version: id,
   title: text(200).default(''),
+  /** T2 (ADR 0092): the owner's description of the tree, for agents (an annotation, never in the definition). */
+  description: text(8000).default(''),
   kind: z.enum(TREE_KINDS),
   currency: z.enum(CURRENCIES),
   raceId: id.nullable().default(null),
@@ -222,11 +230,11 @@ export type Layout = Draft['layout'];
  * their attribute keys; the owner renames and recolours them on the canvas.
  */
 export const ATTRIBUTE_REGIONS: Region[] = [
-  { id: 'STR', label: 'STR', colour: '#c0392b' },
-  { id: 'AGI', label: 'AGI', colour: '#27ae60' },
-  { id: 'END', label: 'END', colour: '#d68910' },
-  { id: 'INT', label: 'INT', colour: '#2e86c1' },
-  { id: 'MND', label: 'MND', colour: '#8e44ad' },
+  { id: 'STR', label: 'STR', colour: '#c0392b', note: '' },
+  { id: 'AGI', label: 'AGI', colour: '#27ae60', note: '' },
+  { id: 'END', label: 'END', colour: '#d68910', note: '' },
+  { id: 'INT', label: 'INT', colour: '#2e86c1', note: '' },
+  { id: 'MND', label: 'MND', colour: '#8e44ad', note: '' },
 ];
 
 /** An empty draft of a kind, with the scope fields the engine asks of it left for the owner to fill. */

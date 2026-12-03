@@ -346,6 +346,10 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/skill-trees/import': { kind: 'no' },
   'POST /api/admin/skill-trees/import/preview': { kind: 'no' },
   'POST /api/admin/skill-trees/:id/delete': { kind: 'no' },
+  // T2 (ADR 0092): the owner's decisions on agents' suggestions and questions.
+  'POST /api/admin/skill-trees/:id/suggestions/:sid/reject': { kind: 'no' },
+  'POST /api/admin/skill-trees/:id/suggestions/:sid/answer': { kind: 'no' },
+  'POST /api/admin/skill-trees/:id/suggestions/:sid/reopen': { kind: 'no' },
   // ---- review
   'POST /api/admin/review/mark': { kind: 'no' },
   'POST /api/admin/review/mark-all': { kind: 'no' },
