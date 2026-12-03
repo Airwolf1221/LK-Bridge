@@ -145,6 +145,11 @@ describe('the MCP surface with the official client', () => {
         'undated_events',
         'undated_event_report',
         'undated_event_resolve',
+        // T2 (ADR 0092): agents fill the Skill Tree Builder's typed blanks
+        'skill_tree_list',
+        'skill_tree_nodes',
+        'skill_tree_node',
+        'skill_tree_suggest',
       ].sort(),
     );
     const by = Object.fromEntries(tools.map((t) => [t.name, t]));

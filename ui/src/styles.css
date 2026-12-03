@@ -1430,11 +1430,19 @@ main:has(.st-builder) {
   margin: 0;
 }
 .st-regions li {
+  margin-bottom: 0.4rem;
+}
+.st-regions li .row {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
   gap: 0.35rem;
-  margin-bottom: 0.25rem;
+}
+.st-regions li textarea {
+  width: 100%;
+  min-height: 2.2rem;
+  margin-top: 0.2rem;
+  font-size: 0.82rem;
 }
 .st-regions li button {
   margin: 0;
@@ -1507,4 +1515,77 @@ main:has(.st-builder) {
   margin: 0.2rem 0;
   padding-left: 1.1rem;
   font-size: 0.85rem;
+}
+
+/* T2: reviewing agents' suggestions */
+.st-review-hint {
+  margin: 0 0 0.5rem;
+  padding: 0.3rem 0.5rem;
+  border-left: 3px solid var(--info);
+  background: var(--panel-2);
+}
+.st-review-list {
+  list-style: none;
+  padding: 0;
+  margin: 0.3rem 0 0.8rem;
+  max-height: 16rem;
+  overflow: auto;
+}
+.st-review-list li {
+  margin-bottom: 0.2rem;
+}
+.st-review-list button {
+  width: 100%;
+  text-align: left;
+  margin: 0;
+}
+.st-node-review h3 {
+  margin: 0.6rem 0 0.3rem;
+  font-size: 0.95rem;
+}
+.st-current,
+.st-suggestion,
+.st-question {
+  padding: 0.5rem 0.6rem;
+  margin-bottom: 0.5rem;
+}
+.st-current {
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+}
+.st-suggestion .row,
+.st-question .row {
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+.st-suggestion textarea,
+.st-question textarea {
+  width: 100%;
+  min-height: 4rem;
+}
+.st-suggestion textarea.mono {
+  min-height: 12rem;
+  font-size: 0.78rem;
+}
+.st-content p {
+  margin: 0.2rem 0;
+}
+.st-ability {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.1rem 0.6rem;
+  margin: 0.3rem 0;
+}
+.st-ability div {
+  display: contents;
+}
+.st-ability dt {
+  color: var(--muted);
+}
+.st-ability dd {
+  margin: 0;
+}
+.st-earlier summary {
+  cursor: pointer;
+  margin: 0.4rem 0;
 }

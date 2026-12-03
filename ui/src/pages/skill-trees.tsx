@@ -4,6 +4,10 @@
  * an inspector, the live check (problems on the canvas and in a list), totals, the cheapest path to a node, and the
  * history of saved states. `?mode=view` opens the same tree read-only (the future viewer). Every change is saved by
  * itself shortly after it is made; nothing here reaches LegendKeeper (publishing a tree is T3).
+ *
+ * T2 (ADR 0092): agents' suggestions and questions are polled (never touching the draft or unsaved work), marked on the
+ * canvas, counted in the toolbar and reviewed in the Review tab; `?node=<id>` opens the builder on a node's review.
+ * The trees page lists what is open across the project's trees, by tree, region and agent.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { ApiError } from '../api';
@@ -17,6 +21,7 @@ import {
   addNode,
   addRoot,
   anchorToCentre,
+  applySuggestion,
   applyStat,
   approve,
   centreOf,
@@ -48,9 +53,12 @@ import {
   type CheckResult,
   type Clip,
   type Draft,
+  type NodeContent,
   type Problem,
+  type Suggestion,
   type TreeKind,
 } from '../skilltree/model';
+import { ReviewPanel, type ReviewActions } from '../skilltree/review';
 import {
   buildScene,
   draw,
@@ -92,7 +100,12 @@ interface TreeSummary {
   nodes: number;
   edges: number;
   digest: string | null;
+  /** T2: agents' open suggestions and questions on the tree. */
+  open?: { suggestions: number; questions: number };
 }
+
+/** T2: how often the builder looks for agents' new suggestions and questions. */
+export const REVIEW_POLL_MS = 10_000;
 
 /** How long after the last change the draft is saved by itself. */
 export const AUTOSAVE_MS = 800;
@@ -234,6 +247,7 @@ function TreeList() {
                 <th>Kind</th>
                 <th>Nodes</th>
                 <th>Links</th>
+                <th>For review</th>
                 <th>Last saved</th>
                 <th />
               </tr>
@@ -250,6 +264,15 @@ function TreeList() {
                   <td>{t.kind}</td>
                   <td>{t.nodes}</td>
                   <td>{t.edges}</td>
+                  <td>
+                    {t.open && t.open.suggestions + t.open.questions > 0 ? (
+                      <span className="badge badge-info">
+                        {t.open.suggestions} suggestions, {t.open.questions} questions
+                      </span>
+                    ) : (
+                      <span className="muted">—</span>
+                    )}
+                  </td>
                   <td>{new Date(t.updatedAt).toLocaleString('en-GB')}</td>
                   <td className="row">
                     <Link to={`/skill-trees/${t.id}?mode=view`}>View</Link>
@@ -270,7 +293,117 @@ function TreeList() {
           </table>
         )}
       </section>
+      {list.data && list.data.trees.length > 0 && <ProjectReview trees={list.data.trees} />}
     </>
+  );
+}
+
+interface ReviewItem extends Suggestion {
+  tree: { id: string; title: string; graphId: string };
+  region: string | null;
+  nodeCategory: string;
+  nodeStatus: string;
+}
+
+/** T2: agents' open suggestions and questions across the project's trees, filtered by tree, region and agent. */
+function ProjectReview({ trees }: { trees: TreeSummary[] }) {
+  const [tree, setTree] = useState('');
+  const [region, setRegion] = useState('');
+  const [agent, setAgent] = useState('');
+  const params = new URLSearchParams();
+  if (tree) params.set('tree', tree);
+  if (region) params.set('region', region === '-' ? '' : region);
+  if (agent) params.set('agent', agent);
+  const query = params.toString();
+  const review = useScopedApi<{ items: ReviewItem[]; agents: { id: string; label: string }[] }>(
+    `/skill-trees/review${query ? `?${query}` : ''}`,
+  );
+  const regions = ['STR', 'AGI', 'END', 'INT', 'MND'];
+  return (
+    <section className="card" aria-label="Agents’ suggestions">
+      <h2>Agents’ suggestions and questions</h2>
+      <p className="muted small-text">
+        What agents have submitted for the trees’ blanks, waiting for you. Open one to review it in the
+        builder: nothing changes a tree until you approve it there.
+      </p>
+      <div className="row">
+        <label className="inline small-text">
+          Tree{' '}
+          <select aria-label="Review: tree" value={tree} onChange={(e) => setTree(e.target.value)}>
+            <option value="">All</option>
+            {trees.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.title || t.graphId}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="inline small-text">
+          Region{' '}
+          <select aria-label="Review: region" value={region} onChange={(e) => setRegion(e.target.value)}>
+            <option value="">All</option>
+            {regions.map((r) => (
+              <option key={r}>{r}</option>
+            ))}
+            <option value="-">No region</option>
+          </select>
+        </label>
+        <label className="inline small-text">
+          Agent{' '}
+          <select aria-label="Review: agent" value={agent} onChange={(e) => setAgent(e.target.value)}>
+            <option value="">All</option>
+            {(review.data?.agents ?? []).map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {review.error ? (
+        <ErrorNote error={review.error} onRetry={review.reload} />
+      ) : !review.data ? (
+        <Loading />
+      ) : !review.data.items.length ? (
+        <Empty>Nothing is waiting for review.</Empty>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Tree</th>
+              <th>Node</th>
+              <th>Region</th>
+              <th>What</th>
+              <th>Agent</th>
+              <th>When</th>
+            </tr>
+          </thead>
+          <tbody>
+            {review.data.items.map((s) => (
+              <tr key={s.id}>
+                <td>{s.tree.title || s.tree.graphId}</td>
+                <td>
+                  <Link to={`/skill-trees/${s.tree.id}?node=${encodeURIComponent(s.nodeId)}`}>
+                    <span className="mono">{s.nodeId}</span>
+                  </Link>{' '}
+                  <span className="muted small-text">{s.nodeCategory}</span>
+                </td>
+                <td>{s.region ?? '—'}</td>
+                <td>
+                  {s.kind === 'question' ? (
+                    <span className="badge badge-warn">Question</span>
+                  ) : (
+                    <span className="badge badge-info">{s.revision ? 'Revision' : 'Suggestion'}</span>
+                  )}
+                </td>
+                <td>{s.agent.label}</td>
+                <td>{new Date(s.createdAt).toLocaleString('en-GB')}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
   );
 }
 
@@ -305,7 +438,15 @@ function Builder({ id }: { id: string }) {
   }, [tree]);
   if (tree.error && !shown) return <ErrorNote error={tree.error} onRetry={tree.reload} />;
   if (!shown) return <Loading what="Loading the tree…" />;
-  return <Editor key={shown.epoch} loaded={shown.loaded} readOnly={readOnly} reload={reload} />;
+  return (
+    <Editor
+      key={shown.epoch}
+      loaded={shown.loaded}
+      readOnly={readOnly}
+      reload={reload}
+      focus={query.get('node')}
+    />
+  );
 }
 
 const cssColour = (name: string, fallback: string) =>
@@ -356,7 +497,18 @@ const SNAP_REACH = 36;
 /** What placing an element on an anchor sets in its layout. */
 const anchorPlace = (a: Anchor) => ({ group: a.group, orbit: a.orbit, slot: a.slot, centre: a.centre });
 
-function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolean; reload: () => void }) {
+function Editor({
+  loaded,
+  readOnly,
+  reload,
+  focus,
+}: {
+  loaded: Loaded;
+  readOnly: boolean;
+  reload: () => void;
+  /** T2: a node to open on, in the Review tab (`?node=`). */
+  focus?: string | null;
+}) {
   const api = useProjectApi();
   const toast = useToast();
   const confirm = useConfirm();
@@ -479,7 +631,9 @@ function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolea
   const [tool, setTool] = useState<'select' | 'link'>('select');
   const [snap, setSnap] = useState(true);
   const [region, setCurrentRegion] = useState<string | null>(null);
-  const [tab, setTab] = useState<'inspector' | 'problems' | 'totals' | 'history'>('inspector');
+  const [tab, setTab] = useState<'inspector' | 'review' | 'problems' | 'totals' | 'history'>(
+    focus ? 'review' : 'inspector',
+  );
   const clip = useRef<Clip | null>(null);
   const selectOnly = useCallback((ids: Iterable<string>) => {
     setSelection(new Set(ids));
@@ -526,8 +680,38 @@ function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolea
     return { m, edges };
   }, [check]);
   const [pathIds, setPathIds] = useState<ReadonlySet<string>>(new Set());
-  const live = useRef({ selection, selectedEdge, selectedGroup, marks, pathIds });
-  live.current = { selection, selectedEdge, selectedGroup, marks, pathIds };
+
+  // ---- T2: agents' open suggestions and questions, polled. Only this list changes: never the draft or unsaved work.
+  const [openItems, setOpenItems] = useState<Suggestion[] | undefined>(undefined);
+  const loadOpen = useCallback(() => {
+    api
+      .get<{ suggestions: Suggestion[] }>(`${base}/suggestions?status=open`)
+      .then((r) => setOpenItems(r.suggestions))
+      .catch(() => setOpenItems((s) => s ?? []));
+  }, [api, base]);
+  useEffect(() => {
+    loadOpen();
+    const t = setInterval(loadOpen, REVIEW_POLL_MS);
+    return () => clearInterval(t);
+  }, [loadOpen]);
+  // What is open now: a suggestion a node has taken up (approved here, not yet saved or recorded) is no longer open,
+  // and one on a node that is gone is not shown.
+  const open = useMemo(() => {
+    if (!openItems) return undefined;
+    const taken = new Set(draft.nodes.map((n) => n.suggestion).filter((x): x is string => !!x));
+    const nodes = new Set(draft.nodes.map((n) => n.nodeId));
+    return openItems.filter((s) => nodes.has(s.nodeId) && !taken.has(s.id));
+  }, [openItems, draft]);
+  const flags = useMemo(() => {
+    const m = new Map<string, 'suggestion' | 'question'>();
+    for (const s of open ?? [])
+      if (s.kind === 'question' || !m.has(s.nodeId))
+        m.set(s.nodeId, s.kind === 'question' ? 'question' : 'suggestion');
+    return m;
+  }, [open]);
+
+  const live = useRef({ selection, selectedEdge, selectedGroup, marks, pathIds, flags });
+  live.current = { selection, selectedEdge, selectedGroup, marks, pathIds, flags };
 
   const paint = useCallback(() => {
     frame.current = 0;
@@ -556,7 +740,9 @@ function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolea
       ghost: o.ghost,
       snap: o.snap,
       path: l.pathIds,
+      flags: l.flags,
     });
+    c.dataset.flagged = String(l.flags.size);
     c.dataset.drawMs = s.ms.toFixed(2);
     c.dataset.drawnNodes = String(s.nodes);
     c.dataset.drawnEdges = String(s.edges);
@@ -579,7 +765,7 @@ function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolea
   const repaint = useCallback(() => {
     if (!frame.current) frame.current = requestAnimationFrame(paint);
   }, [paint]);
-  useEffect(repaint, [scene, selection, selectedEdge, selectedGroup, marks, pathIds, repaint]);
+  useEffect(repaint, [scene, selection, selectedEdge, selectedGroup, marks, pathIds, flags, repaint]);
 
   // The canvas follows its box's size (and the screen's pixel ratio).
   useEffect(() => {
@@ -1048,6 +1234,60 @@ function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolea
     };
   }, [api, base, isNode, selectedNode, saveState, shownRevision]);
 
+  // ---- T2: reviewing agents' suggestions and questions
+  const [nodeHistory, setNodeHistory] = useState<Suggestion[] | undefined>(undefined);
+  const reviewNode = isNode ? selectedNode : null;
+  const loadNodeHistory = useCallback(() => {
+    if (!reviewNode) return setNodeHistory(undefined);
+    api
+      .get<{ suggestions: Suggestion[] }>(`${base}/suggestions?node=${encodeURIComponent(reviewNode)}`)
+      .then((r) => setNodeHistory(r.suggestions))
+      .catch(() => setNodeHistory([]));
+  }, [api, base, reviewNode]);
+  useEffect(() => {
+    setNodeHistory(undefined);
+    if (tab === 'review') loadNodeHistory();
+  }, [tab, loadNodeHistory, openItems, shownRevision]);
+  // Opened on a node (`?node=`): select it and show it, once the canvas is laid out.
+  const focused = useRef(false);
+  useEffect(() => {
+    if (focused.current || !focus || !draftRef.current.nodes.some((n) => n.nodeId === focus)) return;
+    focused.current = true;
+    selectOnly([focus]);
+    centreOn([focus]);
+  }, [focus, selectOnly, centreOn]);
+  const decided = (msg: string) => {
+    loadOpen();
+    loadNodeHistory();
+    toast('ok', msg);
+    return true;
+  };
+  const review: ReviewActions = {
+    pick: (id) => {
+      selectOnly([id]);
+      centreOn([id]);
+    },
+    approve: (s: Suggestion, content?: NodeContent) => {
+      if (readOnly) return;
+      if (!draftRef.current.nodes.some((n) => n.nodeId === s.nodeId))
+        return toast('error', 'That node is no longer in the tree.');
+      commit(applySuggestion(draftRef.current, s, Date.now(), content ?? s.content));
+      toast(
+        'ok',
+        content ? 'Approved with your edits (Undo takes it back).' : 'Approved (Undo takes it back).',
+      );
+    },
+    reject: async (s, note) =>
+      !!(await run(() => api.post(`${base}/suggestions/${s.id}/reject`, { note }))) &&
+      decided('Rejected; the agent will read your note.'),
+    answer: async (s, answer) =>
+      !!(await run(() => api.post(`${base}/suggestions/${s.id}/answer`, { note: answer }))) &&
+      decided('Answered.'),
+    reopen: async (s) =>
+      !!(await run(() => api.post(`${base}/suggestions/${s.id}/reopen`, {}))) && decided('Reopened.'),
+  };
+  const openHere = reviewNode ? (open ?? []).filter((s) => s.nodeId === reviewNode).length : 0;
+
   // ---- history
   const [history, setHistory] = useState<HistoryEntry[] | undefined>(undefined);
   const loadHistory = useCallback(() => {
@@ -1316,6 +1556,19 @@ function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolea
           )}
         </div>
         <span className="st-sep" />
+        <button
+          type="button"
+          className="small"
+          aria-pressed={tab === 'review'}
+          title="Agents’ open suggestions and questions on this tree"
+          onClick={() => setTab('review')}
+        >
+          Review{' '}
+          <span className={`badge ${open?.length ? 'badge-info' : ''}`} data-testid="review-count">
+            {open?.length ?? '…'}
+          </span>
+        </button>
+        <span className="st-sep" />
         <button type="button" className="small" onClick={() => void run(() => exportTree(api, loaded.id))}>
           Export
         </button>
@@ -1389,6 +1642,7 @@ function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolea
             {(
               [
                 ['inspector', 'Inspector'],
+                ['review', `Review${open?.length ? ` (${open.length})` : ''}`],
                 [
                   'problems',
                   `Problems${counts ? ` (${counts.errors + counts.warnings + counts.incomplete})` : ''}`,
@@ -1403,6 +1657,24 @@ function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolea
             ))}
           </div>
           <div className="st-panel">
+            {tab !== 'review' && openHere > 0 && (
+              <p className="st-review-hint small-text" role="status">
+                Agents have {openHere} open {openHere === 1 ? 'item' : 'items'} on this node.{' '}
+                <button type="button" className="link" onClick={() => setTab('review')}>
+                  Review
+                </button>
+              </p>
+            )}
+            {tab === 'review' && (
+              <ReviewPanel
+                draft={draft}
+                open={open}
+                selectedNode={reviewNode}
+                nodeHistory={nodeHistory}
+                readOnly={readOnly}
+                act={review}
+              />
+            )}
             {tab === 'inspector' && (
               <Inspector
                 draft={draft}

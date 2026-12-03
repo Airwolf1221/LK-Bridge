@@ -140,6 +140,11 @@ describe('showLowLevelTools, per profile', () => {
         'undated_events',
         'undated_event_report',
         'undated_event_resolve',
+        // T2 (ADR 0092): agents fill the Skill Tree Builder's typed blanks
+        'skill_tree_list',
+        'skill_tree_nodes',
+        'skill_tree_node',
+        'skill_tree_suggest',
       ].sort(),
     );
   });
@@ -164,7 +169,7 @@ describe('showLowLevelTools, per profile', () => {
     expect(await list(a.token)).not.toContain('lk_api_list_operations');
   });
 
-  it('lists 95 tools by default and adds the low-level tools when enabled', async () => {
+  it('lists 99 tools by default and adds the low-level tools when enabled', async () => {
     const t = w.stack.newToken('counting', 'write');
     // 61 before v2 E3b; get_resources, bridge_proposals_mine and bridge_job_wait were merged (-3) and lk_upload_image and
     // create_bare_resource are hidden by default (-2); v3 F3b's four pack tools (+4); v3 F3c's five appraisal tools (+5);
@@ -175,9 +180,10 @@ describe('showLowLevelTools, per profile', () => {
     // v3 F7b (ADR 0071): arkona_get_art (+1).
     // v3 F13 (ADR 0083): arkona_create_territory (+1).
     // v3 F14 (ADR 0084): chronology_prose_fix (+1) and S2 progression (+5).
-    expect(await list(t.token)).toHaveLength(95);
+    // T2 (ADR 0092): skill_tree_list, skill_tree_nodes, skill_tree_node and skill_tree_suggest (+4).
+    expect(await list(t.token)).toHaveLength(99);
     w.stack.policy.commands.setShowLowLevelTools('owner', t.profileId, true);
-    expect(await list(t.token)).toHaveLength(95 + LOW.length + RARE.length + operations.length);
+    expect(await list(t.token)).toHaveLength(99 + LOW.length + RARE.length + operations.length);
   });
 
   it('leaves call-time enforcement exactly as it was: a hidden tool is still allowed or refused by policy', async () => {

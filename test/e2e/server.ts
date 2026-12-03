@@ -601,6 +601,34 @@ createServer((req, res) => {
           ...saved.check.counts,
         }),
       );
+    } else if (url.pathname === '/skill-tree-suggest-fixture') {
+      // T2 (ADR 0092): an agent's suggestion and question on a tree, recorded through the real suggestions store as
+      // the MCP tool records them (the tools themselves are tested through the MCP server).
+      const id = url.searchParams.get('tree') ?? '';
+      const { draft } = runtime.skillTrees.get(PROJECT, id);
+      const made = runtime.skillTreeSuggestions.submit(
+        { id, draft },
+        [
+          {
+            node: 'str-g0-notable',
+            rationale: 'A brute-force opener, as the intent asks.',
+            content: {
+              effects: [
+                {
+                  target: { type: 'grant', abilityId: 'iron-fist' },
+                  stackGroup: 'skill',
+                  kind: 'flat',
+                  value: '1',
+                },
+              ],
+              ability: { name: 'Iron Fist', description: 'A hammer blow.', cost: '10 AP' },
+            },
+          },
+          { node: 'agi-g0-notable', question: 'Is this a reaction or an action?' },
+        ],
+        { principalId: 'pr_e2e_agent', label: 'E2E agent (PAT)' },
+      );
+      res.end(JSON.stringify({ made }));
     } else if (url.pathname === '/ready') {
       res.end('{"ready":true}');
     } else {

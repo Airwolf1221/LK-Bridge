@@ -14,6 +14,8 @@ import type { Db } from '../db/open.js';
 import { checkDraft, type CheckResult } from './check.js';
 import { exportDraft, importDocument, ImportError } from './exchange.js';
 import { draftShape, emptyDraft, TREE_KINDS, type Draft, type TreeKind } from './model.js';
+import { SkillTreeError } from './errors.js';
+import { reconcileSuggestions } from './suggestions.js';
 
 export interface SkillTreeSettings {
   /** The least time between two automatic history entries (ms); 0: every save. */
@@ -29,17 +31,7 @@ export const DEFAULT_SKILL_TREE_SETTINGS: SkillTreeSettings = {
   maxElements: 20_000,
 };
 
-export class SkillTreeError extends Error {
-  override readonly name = 'SkillTreeError';
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string,
-    readonly extra: Record<string, unknown> = {},
-  ) {
-    super(message);
-  }
-}
+export { SkillTreeError };
 
 export interface TreeSummary {
   id: string;
@@ -74,6 +66,7 @@ interface TreeRow {
   graph_id: string;
   version: string;
   title: string;
+  description: string;
   kind: TreeKind;
   currency: Draft['currency'];
   race_id: string | null;
@@ -132,6 +125,11 @@ export class SkillTreeStore {
     return r;
   }
 
+  /** Refuses (404) a tree that is not this project's. */
+  assertTree(projectId: string, id: string): void {
+    this.row(projectId, id);
+  }
+
   /** A new tree: an empty draft of its kind (a Combat or Profession tree starts with its five attribute regions). */
   create(
     projectId: string,
@@ -185,8 +183,10 @@ export class SkillTreeStore {
 
   private read(t: TreeRow): Draft {
     const regions = this.db
-      .prepare('SELECT region_id, label, colour FROM skill_tree_regions WHERE tree_id = ? ORDER BY position')
-      .all(t.id) as { region_id: string; label: string; colour: string }[];
+      .prepare(
+        'SELECT region_id, label, colour, note FROM skill_tree_regions WHERE tree_id = ? ORDER BY position',
+      )
+      .all(t.id) as { region_id: string; label: string; colour: string; note: string }[];
     const roots = this.db
       .prepare('SELECT * FROM skill_tree_roots WHERE tree_id = ? ORDER BY rowid')
       .all(t.id) as { root_id: string; qualification: string; mode: string; region_id: string | null }[];
@@ -207,6 +207,7 @@ export class SkillTreeStore {
       content_at: number | null;
       approved_by: string | null;
       approved_at: number | null;
+      suggestion_id: string | null;
     }[];
     const edges = this.db
       .prepare('SELECT a, b FROM skill_tree_edges WHERE tree_id = ? ORDER BY rowid')
@@ -229,6 +230,7 @@ export class SkillTreeStore {
       graphId: t.graph_id,
       version: t.version,
       title: t.title,
+      description: t.description,
       kind: t.kind,
       currency: t.currency,
       raceId: t.race_id,
@@ -236,7 +238,7 @@ export class SkillTreeStore {
       achievement: t.achievement_id ? { id: t.achievement_id, mode: t.achievement_mode } : null,
       domains: json(t.domains),
       ruleVersion: t.rule_version,
-      regions: regions.map((r) => ({ id: r.region_id, label: r.label, colour: r.colour })),
+      regions: regions.map((r) => ({ id: r.region_id, label: r.label, colour: r.colour, note: r.note })),
       roots: roots.map((r) => ({
         rootId: r.root_id,
         mode: r.mode,
@@ -258,6 +260,7 @@ export class SkillTreeStore {
         contentAt: n.content_at,
         approvedBy: n.approved_by,
         approvedAt: n.approved_at,
+        suggestion: n.suggestion_id,
       })),
       edges: edges.map((e) => [e.a, e.b]),
       layout: {
@@ -343,13 +346,14 @@ export class SkillTreeStore {
   private write(id: string, d: Draft, by: string, at: number, revision: number) {
     const db = this.db;
     db.prepare(
-      `UPDATE skill_trees SET graph_id = ?, version = ?, title = ?, kind = ?, currency = ?, race_id = ?, condition_id = ?,
+      `UPDATE skill_trees SET graph_id = ?, version = ?, title = ?, description = ?, kind = ?, currency = ?, race_id = ?, condition_id = ?,
          achievement_id = ?, achievement_mode = ?, domains = ?, rule_version = ?, groups = ?, revision = ?,
          updated_at = ?, updated_by = ? WHERE id = ?`,
     ).run(
       d.graphId,
       d.version,
       d.title,
+      d.description,
       d.kind,
       d.currency,
       d.raceId,
@@ -364,20 +368,30 @@ export class SkillTreeStore {
       by,
       id,
     );
+    // T2: which suggestion each node's content came from before this write, for the suggestions to follow the change.
+    const prior = new Map(
+      (
+        db
+          .prepare(
+            'SELECT node_id, suggestion_id FROM skill_tree_nodes WHERE tree_id = ? AND suggestion_id IS NOT NULL',
+          )
+          .all(id) as { node_id: string; suggestion_id: string }[]
+      ).map((r) => [r.node_id, r.suggestion_id]),
+    );
     for (const table of ['regions', 'roots', 'nodes', 'edges', 'layout'])
       db.prepare(`DELETE FROM skill_tree_${table} WHERE tree_id = ?`).run(id);
     const region = db.prepare(
-      'INSERT INTO skill_tree_regions (tree_id, region_id, label, colour, position) VALUES (?, ?, ?, ?, ?)',
+      'INSERT INTO skill_tree_regions (tree_id, region_id, label, colour, note, position) VALUES (?, ?, ?, ?, ?, ?)',
     );
-    d.regions.forEach((r, i) => region.run(id, r.id, r.label, r.colour, i));
+    d.regions.forEach((r, i) => region.run(id, r.id, r.label, r.colour, r.note, i));
     const root = db.prepare(
       'INSERT INTO skill_tree_roots (tree_id, root_id, qualification, mode, region_id) VALUES (?, ?, ?, ?, ?)',
     );
     for (const r of d.roots) root.run(id, r.rootId, JSON.stringify(r.qualification), r.mode, r.region);
     const node = db.prepare(
       `INSERT INTO skill_tree_nodes (tree_id, node_id, category, region_id, price, transit, hidden_offer, lk_ref, status,
-         intent, content, content_author, content_at, approved_by, approved_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         intent, content, content_author, content_at, approved_by, approved_at, suggestion_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const n of d.nodes)
       node.run(
@@ -396,6 +410,7 @@ export class SkillTreeStore {
         n.contentAt,
         n.approvedBy,
         n.approvedAt,
+        n.suggestion,
       );
     // An edge drawn twice the same way is one row; drawn both ways it is kept twice, for the check to report.
     const edge = db.prepare('INSERT OR IGNORE INTO skill_tree_edges (tree_id, a, b) VALUES (?, ?, ?)');
@@ -418,6 +433,7 @@ export class SkillTreeStore {
       };
       place.run(id, el, l.x, l.y, l.group, l.orbit, l.slot, l.centre ? 1 : 0, l.label, l.colour);
     }
+    reconcileSuggestions(db, id, prior, d, by, at);
   }
 
   // -------------------------------------------------------------------------------------------- history
@@ -585,7 +601,7 @@ export class SkillTreeStore {
   delete(projectId: string, id: string) {
     this.row(projectId, id);
     this.db.transaction(() => {
-      for (const table of ['revisions', 'regions', 'roots', 'nodes', 'edges', 'layout'])
+      for (const table of ['suggestions', 'revisions', 'regions', 'roots', 'nodes', 'edges', 'layout'])
         this.db.prepare(`DELETE FROM skill_tree_${table} WHERE tree_id = ?`).run(id);
       this.db.prepare('DELETE FROM skill_trees WHERE id = ?').run(id);
     })();

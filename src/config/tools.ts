@@ -120,6 +120,9 @@ export const TOOLS_ENV_SCHEMA = z.object({
   SKILL_TREE_HISTORY_MAX: intFrom(200, 10, 5_000),
   /** The most roots and nodes one tree may hold. */
   SKILL_TREE_MAX_ELEMENTS: intFrom(20_000, 100, 100_000),
+  // ---- T2 (ADR 0092): agents' suggestions
+  /** The most open suggestions and questions one tree may hold. */
+  SKILL_TREE_OPEN_SUGGESTIONS_MAX: intFrom(5_000, 10, 100_000),
   // ---- v2 E1a (ADR 0042): the snapshot store
   /** The snapshot store's directory (objects, manifests). Default: `snapshots/` next to the database. */
   SNAPSHOT_DIR: z.string().min(1).optional(),
@@ -291,6 +294,8 @@ export interface ToolsSettings {
   readonly skillTreeHistoryMax?: number;
   /** T1: SKILL_TREE_MAX_ELEMENTS. Optional: the default (20,000) applies. */
   readonly skillTreeMaxElements?: number;
+  /** T2: SKILL_TREE_OPEN_SUGGESTIONS_MAX. Optional: the default (5,000) applies. */
+  readonly skillTreeOpenSuggestionsMax?: number;
 }
 
 /** v3 F7d (ADR 0077, A1): the defaults of ART_CALL_MAX_IMAGES and ART_CALL_MAX_GROUPS. */
@@ -423,6 +428,7 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   skillTreeHistoryIntervalSeconds: 300,
   skillTreeHistoryMax: 200,
   skillTreeMaxElements: 20_000,
+  skillTreeOpenSuggestionsMax: 5_000,
 };
 
 /** Parses and validates the tool-layer environment variables. Never echoes values, only names. */
@@ -510,6 +516,7 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     skillTreeHistoryIntervalSeconds: e.SKILL_TREE_HISTORY_INTERVAL_SECONDS,
     skillTreeHistoryMax: e.SKILL_TREE_HISTORY_MAX,
     skillTreeMaxElements: e.SKILL_TREE_MAX_ELEMENTS,
+    skillTreeOpenSuggestionsMax: e.SKILL_TREE_OPEN_SUGGESTIONS_MAX,
   };
 }
 

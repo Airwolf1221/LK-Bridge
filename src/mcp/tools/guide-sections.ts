@@ -158,6 +158,15 @@ export const SECTION_ALIASES: Readonly<Record<string, Readonly<Record<string, re
     // v3 F3a (ADR 0050) and F3b (ADR 0052): the setting packs' tools. The section has a part per tool; F3a's section name
     // leads to the character part.
     'Setting packs (Arkona)': ['setting pack', 'Arkona', 'Arkona pack', 'pack tools'],
+    // T2 (ADR 0092): agents' suggestions for the owner's skill tree drafts.
+    'Skill trees': [
+      'skill tree',
+      'skill tree builder',
+      'skill_tree_suggest',
+      'skill_tree_node',
+      'blank nodes',
+      'suggest a node',
+    ],
     'Arkona characters': [
       'Make an Arkona character, or add pages to one',
       'Setting packs (Arkona characters)',
@@ -373,6 +382,8 @@ const KEYWORDS: Readonly<Record<string, string>> = {
   'Setting packs (Arkona)': 'package',
   'Arkona characters': 'package gate identity',
   'Arkona owners': 'home nation polity institution place species race',
+  'Skill trees':
+    'skill tree node blank suggestion suggest notable mastery ability improvement signature D63 D64',
   'Navigation and subject indexes': 'nav index prefix classify classification role routing',
   // v3 F6c (ADR 0080): "nation" also names Arkona owners, so the subindex words lead here.
   'Territories, nations and their subindexes':

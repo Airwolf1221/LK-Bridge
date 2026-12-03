@@ -61,6 +61,7 @@ describe('tools configuration', () => {
       skillTreeHistoryIntervalSeconds: 300,
       skillTreeHistoryMax: 200,
       skillTreeMaxElements: 20000,
+      skillTreeOpenSuggestionsMax: 5000,
       progression: {
         ledgerDocument: 'System Ledger',
         ledgerFormat: 'code',

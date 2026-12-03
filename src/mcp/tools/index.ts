@@ -39,6 +39,7 @@ import { archiveTools } from './archives.js';
 import { workstreamTools } from './workstreams.js';
 import { queryFactsTool } from './query-facts.js';
 import { identityReconcileTool } from './identity-reconcile.js';
+import { skillTreeTools } from './skill-trees.js';
 
 export type { ToolDeps, DiscoverServices } from './shape.js';
 export { guideResources } from './guides.js';
@@ -88,6 +89,8 @@ function createTools(
     setFactsTool(deps),
     ...progressionNativeTools(deps),
     ...skillsTools(deps),
+    // T2 (ADR 0092): agents fill the Skill Tree Builder's typed blanks (local database only; the owner approves).
+    ...skillTreeTools(deps),
     ...resourceTools(deps),
     createCharacterTool(deps),
     // v3 F3a (ADR 0050): the setting packs' tools (listed while their pack is attached to a served project).

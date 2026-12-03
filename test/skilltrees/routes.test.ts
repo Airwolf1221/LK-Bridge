@@ -113,3 +113,84 @@ describe('the Skill Tree Builder API', () => {
     expect(lkRequests.slice(before)).toEqual([]);
   });
 });
+
+describe('T2 (ADR 0092): agents’ suggestions on the owner’s side', () => {
+  it('lists the review, rejects with a note, answers, reopens; the owner’s autosave is never refused for an agent', async () => {
+    const before = lkRequests.length;
+    const made = await stack.post('/api/admin/skill-trees', { graphId: 'review-sample', kind: 'combat' });
+    const id = made.json.id as string;
+    const sample = { ...sampleTree({ clusters: 1, ring: 3 }), graphId: 'review-sample' };
+    expect((await stack.put(`/api/admin/skill-trees/${id}`, { baseRevision: 1, draft: sample })).status).toBe(
+      200,
+    );
+    const project = (
+      stack.db.prepare('SELECT project_id FROM skill_trees WHERE id = ?').get(id) as {
+        project_id: string;
+      }
+    ).project_id;
+    const s = stack.runtime.skillTreeSuggestions;
+    const draft = stack.runtime.skillTrees.get(project, id).draft;
+    const [a, q] = s.submit(
+      { id, draft },
+      [
+        {
+          node: 'str-g0-notable',
+          rationale: 'Fits.',
+          content: {
+            effects: [
+              {
+                target: { type: 'grant', abilityId: 'iron-fist' },
+                stackGroup: 'skill',
+                kind: 'flat',
+                value: '1',
+              },
+            ],
+            ability: { name: 'Iron Fist', description: 'A blow.' },
+          },
+        },
+        { node: 'agi-system', question: 'When is this granted?' },
+      ],
+      { principalId: 'client_x', label: 'Claude' },
+    );
+
+    const review = await stack.get(`/api/admin/skill-trees/review?tree=${id}`);
+    expect(review.json.items.map((i: any) => [i.nodeId, i.kind, i.region])).toEqual(
+      expect.arrayContaining([
+        ['str-g0-notable', 'content', 'STR'],
+        ['agi-system', 'question', 'AGI'],
+      ]),
+    );
+    expect(review.json.agents).toEqual([{ id: 'client_x', label: 'Claude' }]);
+    expect((await stack.get(`/api/admin/skill-trees/review?region=STR`)).json.items).toHaveLength(1);
+    expect((await stack.get(`/api/admin/skill-trees/review?agent=nobody`)).json.items).toHaveLength(0);
+    const list = await stack.get('/api/admin/skill-trees');
+    expect(list.json.trees.find((t: any) => t.id === id).open).toEqual({ suggestions: 1, questions: 1 });
+
+    // The autosave the owner sends after the agent wrote is the ordinary one: not refused.
+    const saved = await stack.put(`/api/admin/skill-trees/${id}`, { baseRevision: 2, draft: sample });
+    expect(saved.status).toBe(200);
+
+    const noNote = await stack.post(`/api/admin/skill-trees/${id}/suggestions/${a!.id}/reject`, {});
+    expect([noNote.status, noNote.json.error.code]).toEqual([400, 'NOTE_REQUIRED']);
+    const rejected = await stack.post(`/api/admin/skill-trees/${id}/suggestions/${a!.id}/reject`, {
+      note: 'Too plain.',
+    });
+    expect(rejected.json.suggestion).toMatchObject({ status: 'rejected', note: 'Too plain.' });
+    const answered = await stack.post(`/api/admin/skill-trees/${id}/suggestions/${q!.id}/answer`, {
+      note: 'At the first Pillar.',
+    });
+    expect(answered.json.suggestion).toMatchObject({ status: 'answered', note: 'At the first Pillar.' });
+    const reopened = await stack.post(`/api/admin/skill-trees/${id}/suggestions/${a!.id}/reopen`, {});
+    expect(reopened.json.suggestion.status).toBe('open');
+    const forNode = await stack.get(
+      `/api/admin/skill-trees/${id}/suggestions?status=open,answered&node=agi-system`,
+    );
+    expect(forNode.json.suggestions.map((x: any) => x.status)).toEqual(['answered']);
+    expect((await stack.get(`/api/admin/skill-trees/${id}/suggestions?status=maybe`)).status).toBe(400);
+    expect((await stack.get(`/api/admin/skill-trees/st_nothing/suggestions`)).status).toBe(404);
+    expect(stack.audit().map((x) => x.action)).toEqual(
+      expect.arrayContaining(['skilltree.suggestion.reject', 'skilltree.suggestion.answer']),
+    );
+    expect(lkRequests.slice(before)).toEqual([]);
+  });
+});

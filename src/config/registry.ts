@@ -532,6 +532,16 @@ const SPECS: readonly Spec[] = [
     unit: UNITS.count,
     applies: 'now',
   },
+  {
+    key: 'SKILL_TREE_OPEN_SUGGESTIONS_MAX',
+    schema: 'tools',
+    group: 'skilltrees',
+    label: 'Open suggestions per tree',
+    description:
+      'The most open agent suggestions and questions one skill tree may hold awaiting your review; an agent’s submission past it is refused until you have reviewed some. A brake on a runaway agent, never on your own edits.',
+    unit: UNITS.count,
+    applies: 'now',
+  },
 
   // ---------------------------------------------------------------- Jobs and engine
   {

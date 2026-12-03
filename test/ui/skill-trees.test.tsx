@@ -10,6 +10,7 @@ import { act, configure, fireEvent, screen, waitFor, within } from '@testing-lib
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { baseRoutes, installApi, renderApp, useDom, type Call } from './helpers';
+import { REVIEW_POLL_MS } from '../../ui/src/pages/skill-trees';
 
 useDom();
 
@@ -726,5 +727,219 @@ describe('anchoring to a group’s centre, in the inspector', () => {
     const copyId = sent.roots.map((r) => r.rootId).find((r) => r !== 'centre')!;
     expect(sent.layout.nodes[copyId]).toMatchObject({ group: 'group-2', centre: true });
     expect(sent.layout.nodes.centre).toMatchObject({ group: 'group-1', centre: true }); // the original keeps its own
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ T2 review flow
+
+const suggestion = (o: Record<string, unknown> = {}) => ({
+  id: 'sg_1',
+  treeId: 'st_1',
+  nodeId: 'strike',
+  kind: 'content',
+  status: 'open',
+  agent: { id: 'pr_claude', label: 'Claude writer (PAT)' },
+  category: 'ability',
+  content: {
+    effects: [
+      {
+        target: { type: 'grant', abilityId: 'iron-fist' },
+        stackGroup: 'skill',
+        kind: 'flat',
+        value: '1',
+        applicability: [],
+      },
+    ],
+    ability: { abilityId: 'iron-fist', name: 'Iron Fist', description: 'A hammer blow.', cost: '10 AP' },
+    name: 'Iron Fist',
+    description: 'A hammer blow.',
+  },
+  rationale: 'A brute-force opener, as the intent asks.',
+  question: '',
+  revision: false,
+  replaces: null,
+  baseStatus: 'blank',
+  createdAt: NOW - 60_000,
+  decidedAt: null,
+  decidedBy: null,
+  note: '',
+  edited: false,
+  ...o,
+});
+const question = suggestion({
+  id: 'sg_q',
+  nodeId: 'str-2',
+  kind: 'question',
+  category: 'minor',
+  content: null,
+  rationale: '',
+  question: 'Should this be +2 rather than +1?',
+});
+
+/** The tree's suggestions route: `?status=open` for the open list, `?node=` for one node's history. */
+const suggestionRoutes = (open: () => unknown[], decided: unknown[] = []) => ({
+  'GET /skill-trees/st_1/suggestions': (c: Call) => {
+    const q = new URLSearchParams(c.query);
+    const all = [...open(), ...decided] as { nodeId: string; status: string }[];
+    if (q.get('status') === 'open') return { suggestions: open() };
+    return { suggestions: all.filter((s) => !q.get('node') || s.nodeId === q.get('node')) };
+  },
+  'POST /skill-trees/st_1/suggestions/sg_1/reject': { suggestion: suggestion({ status: 'rejected' }) },
+  'POST /skill-trees/st_1/suggestions/sg_q/answer': { suggestion: { ...question, status: 'answered' } },
+});
+
+const reviewCount = () => screen.getByTestId('review-count');
+const openList = () => screen.getByRole('list', { name: 'Open suggestions and questions' });
+type Saved = { baseRevision: number; draft: { nodes: Record<string, unknown>[]; description?: string } };
+const savedNode = (api: { find: (m: string, p: string) => Call[] }, i: number, id: string) =>
+  (saves(api)[i]!.body as Saved).draft.nodes.find((n) => n.nodeId === id)!;
+
+describe('reviewing agents’ suggestions in the builder (T2)', () => {
+  it('marks the nodes, counts the open items, lists them, and approves one as an undoable change of the draft', async () => {
+    const api = installApi(routes(suggestionRoutes(() => [suggestion(), question])));
+    const user = userEvent.setup();
+    renderApp('/ui/skill-trees/st_1');
+    await waitFor(() => expect(reviewCount()).toHaveTextContent('2'));
+    await waitFor(() => expect(canvas()).toHaveAttribute('data-flagged', '2'));
+    // Only reading: nothing is saved because agents wrote.
+    expect(saves(api)).toHaveLength(0);
+
+    await user.click(screen.getByRole('tab', { name: 'Review (2)' }));
+    expect(within(openList()).getAllByRole('listitem')).toHaveLength(2);
+    await user.click(within(openList()).getByRole('button', { name: /Strike/ }));
+    const card = await screen.findByRole('article', { name: 'Suggestion by Claude writer (PAT)' });
+    expect(within(card).getByText(/A brute-force opener/)).toBeInTheDocument();
+    expect(within(card).getByText('10 AP')).toBeInTheDocument();
+    expect(screen.getByText('A first strike.')).toBeInTheDocument();
+    expect(screen.getByText('None yet (a blank).')).toBeInTheDocument();
+
+    await user.click(within(card).getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(saves(api)).toHaveLength(1), { timeout: 3000 });
+    expect((saves(api)[0]!.body as Saved).baseRevision).toBe(1);
+    expect(savedNode(api, 0, 'strike')).toMatchObject({
+      status: 'approved',
+      suggestion: 'sg_1',
+      author: 'Claude writer (PAT)',
+      approvedBy: 'owner',
+      content: { ability: { name: 'Iron Fist' } },
+    });
+    // The node has taken it up: it is no longer counted, before the next poll says so.
+    await waitFor(() => expect(reviewCount()).toHaveTextContent('1'));
+
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(saves(api)).toHaveLength(2), { timeout: 3000 });
+    const undone = savedNode(api, 1, 'strike');
+    expect(undone).toMatchObject({ status: 'blank', content: null });
+    expect(undone.suggestion ?? null).toBeNull();
+    await waitFor(() => expect(reviewCount()).toHaveTextContent('2'));
+  });
+
+  it('approves with the owner’s edits, rejects with a note, and answers a question', async () => {
+    let open = [
+      suggestion(),
+      suggestion({ id: 'sg_2', agent: { id: 'pr_g', label: 'Gemini (PAT)' } }),
+      question,
+    ];
+    const api = installApi(
+      routes({
+        ...suggestionRoutes(() => open),
+        'POST /skill-trees/st_1/suggestions/sg_1/reject': () => {
+          open = open.filter((s) => s.id !== 'sg_1');
+          return { suggestion: suggestion({ status: 'rejected' }) };
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp('/ui/skill-trees/st_1?node=strike');
+    // Opened on a node: its review is shown.
+    const first = await screen.findByRole('article', { name: 'Suggestion by Claude writer (PAT)' });
+    await user.click(within(first).getByRole('button', { name: 'Reject…' }));
+    const reject = within(first).getByRole('button', { name: 'Reject with this note' });
+    expect(reject).toBeDisabled();
+    await user.type(
+      within(first).getByLabelText(/Your note to the agent/),
+      'Too strong for a first notable.',
+    );
+    await user.click(reject);
+    await waitFor(() =>
+      expect(api.find('POST', '/skill-trees/st_1/suggestions/sg_1/reject')[0]!.body).toEqual({
+        note: 'Too strong for a first notable.',
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('article', { name: 'Suggestion by Claude writer (PAT)' }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(saves(api)).toHaveLength(0);
+
+    const second = screen.getByRole('article', { name: 'Suggestion by Gemini (PAT)' });
+    await user.click(within(second).getByRole('button', { name: 'Edit and approve…' }));
+    const box = within(second).getByLabelText(/as it will be approved/);
+    fireEvent.change(box, {
+      target: {
+        value: (box as HTMLTextAreaElement).value.replaceAll('A hammer blow.', 'A heavier hammer blow.'),
+      },
+    });
+    await user.click(within(second).getByRole('button', { name: 'Approve with my edits' }));
+    await waitFor(() => expect(saves(api)).toHaveLength(1), { timeout: 3000 });
+    expect(savedNode(api, 0, 'strike')).toMatchObject({
+      suggestion: 'sg_2',
+      author: 'Gemini (PAT)',
+      content: { description: 'A heavier hammer blow.' },
+    });
+
+    await user.click(within(openList()).getByRole('button', { name: /Question/ }));
+    const q = await screen.findByRole('article', { name: 'Question from Claude writer (PAT)' });
+    expect(within(q).getByText('Should this be +2 rather than +1?')).toBeInTheDocument();
+    await user.type(within(q).getByLabelText(/Your answer/), 'No: +1, as its neighbours.');
+    await user.click(within(q).getByRole('button', { name: 'Answer' }));
+    await waitFor(() =>
+      expect(api.find('POST', '/skill-trees/st_1/suggestions/sg_q/answer')[0]!.body).toEqual({
+        note: 'No: +1, as its neighbours.',
+      }),
+    );
+    expect(saves(api)).toHaveLength(1);
+  });
+
+  it('polls for new items without disturbing the owner’s unsaved work', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      let open: unknown[] = [];
+      const api = installApi(routes(suggestionRoutes(() => open)));
+      const user = userEvent.setup();
+      renderApp('/ui/skill-trees/st_1');
+      await waitFor(() => expect(reviewCount()).toHaveTextContent('0'));
+      const box = screen.getByLabelText('Description (agents read it)');
+      await user.type(box, 'Every way of fighting');
+      open = [suggestion()];
+      await act(async () => {
+        vi.advanceTimersByTime(REVIEW_POLL_MS);
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(reviewCount()).toHaveTextContent('1'));
+      expect(box).toHaveValue('Every way of fighting');
+      expect(box).toHaveFocus();
+      expect(api.find('GET', '/skill-trees/st_1')).toHaveLength(1);
+      expect(saves(api)).toHaveLength(0);
+      await user.tab();
+      await waitFor(() => expect(saves(api)).toHaveLength(1), { timeout: 3000 });
+      expect(saves(api)[0]!.body).toMatchObject({
+        baseRevision: 1,
+        draft: { description: 'Every way of fighting' },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows nothing to approve in the read-only view', async () => {
+    installApi(routes(suggestionRoutes(() => [suggestion()])));
+    const user = userEvent.setup();
+    renderApp('/ui/skill-trees/st_1?mode=view&node=strike');
+    const card = await screen.findByRole('article', { name: 'Suggestion by Claude writer (PAT)' });
+    expect(within(card).queryByRole('button')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: /Review/ }));
+    expect(within(card).queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
   });
 });
