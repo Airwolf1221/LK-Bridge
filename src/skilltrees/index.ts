@@ -3,3 +3,5 @@ export * from './model.js';
 export * from './check.js';
 export * from './exchange.js';
 export * from './store.js';
+export * from './suggestions.js';
+export * from './agents.js';

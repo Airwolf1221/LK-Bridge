@@ -215,6 +215,8 @@ export interface Frame {
   /** The group selected, and the group being dragged (moved by `drag`'s offset). */
   selectedGroup: string | null;
   dragGroup: string | null;
+  /** T2 (ADR 0092): nodes with agents' open suggestions, or an open question (a badge on the node). */
+  flags?: ReadonlyMap<string, 'suggestion' | 'question'>;
 }
 
 export interface DrawStats {
@@ -396,6 +398,7 @@ export function draw(ctx: CanvasRenderingContext2D, s: Scene, f: Frame): DrawSta
       n.category !== 'minor' ||
       f.selection.has(n.nodeId) ||
       f.marks.has(n.nodeId) ||
+      f.flags?.has(n.nodeId) ||
       f.hover === n.nodeId
     ) {
       others.push(n.nodeId);
@@ -567,6 +570,18 @@ function drawNode(
   if (f.path.has(id)) ring(c.info, 8, false, 2);
   if (f.selection.has(id)) ring(c.accent, 9, false, 3);
   else if (f.hover === id) ring(c.muted, 8, false, 2);
+  // T2: an agent's open suggestion (a blue badge) or question (an amber one), at the node's top right.
+  const flag = f.flags?.get(id);
+  if (flag) {
+    const b = Math.max(6 * px, 4);
+    ctx.beginPath();
+    ctx.arc(p.x + r * 0.8, p.y - r * 0.8, b, 0, 2 * Math.PI);
+    ctx.fillStyle = flag === 'question' ? c.warn : c.info;
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.5 * px, 1);
+    ctx.strokeStyle = c.panel;
+    ctx.stroke();
+  }
 }
 
 /**

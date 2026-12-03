@@ -10,6 +10,10 @@
  * - history: `GET …/history`, `GET …/history/:rev`, `POST …/checkpoint`, `POST …/restore` (confirmed);
  * - `GET …/export`, `POST /skill-trees/import` (new, or `into` an existing tree, confirmed),
  *   `POST /skill-trees/import/preview` (what an import would give, checked, saving nothing), `POST …/delete` (confirmed).
+ * - T2 (ADR 0092), agents' suggestions and questions, kept apart from the draft: `GET /skill-trees/review` (the open
+ *   ones across the project's trees, by tree, region and agent), `GET …/:id/suggestions` (a tree's, by status and node),
+ *   and the owner's decisions `POST …/suggestions/:sid/reject` (with a note), `…/answer`, `…/reopen`. Approving is no
+ *   route: the builder copies the suggestion into its node, and the autosave records it (one undoable change).
  */
 import type { FastifyRequest } from 'fastify';
 import * as z from 'zod';
@@ -18,6 +22,7 @@ import { checkDraft, pathsTo } from '../../skilltrees/check.js';
 import { MAX_IMPORT_BYTES } from '../../skilltrees/exchange.js';
 import { NODE_CATEGORIES, ROOT_TYPES, TREE_KINDS, CURRENCY_OF } from '../../skilltrees/model.js';
 import { SkillTreeError } from '../../skilltrees/store.js';
+import { SUGGESTION_STATUSES } from '../../skilltrees/suggestions.js';
 import { confirmBody, idSchema, parseInput, projectParam, type Register } from './util.js';
 
 const BODY_LIMIT = MAX_IMPORT_BYTES + 64 * 1024;
@@ -44,11 +49,21 @@ export const registerSkillTrees: Register = (api, ctx) => {
     ctx.deps.runtime.policy.store.audit('owner', `skilltree.${action}`, target, undefined, after);
   const params = z.object({ id: idSchema });
 
+  const suggestions = () => {
+    const s = ctx.deps.runtime.skillTreeSuggestions;
+    if (!s)
+      throw new AdminHttpError(503, 'SKILL_TREES_UNAVAILABLE', 'Agents’ suggestions are not available.');
+    return s;
+  };
+
   api.get('/skill-trees', (req) => {
     const project = projectOf(req);
+    const open = ctx.deps.runtime.skillTreeSuggestions?.openByTree(project.id);
     return {
       project,
-      trees: store().list(project.id),
+      trees: store()
+        .list(project.id)
+        .map((t) => ({ ...t, open: open?.get(t.id) ?? { suggestions: 0, questions: 0 } })),
       kinds: TREE_KINDS,
       currencyOf: CURRENCY_OF,
       categories: NODE_CATEGORIES,
@@ -175,6 +190,74 @@ export const registerSkillTrees: Register = (api, ctx) => {
     audit('import', done.id, { into: b.into ?? null });
     return reply.code(b.into ? 200 : 201).send(done);
   });
+
+  // ---- T2: agents' suggestions and questions, and the owner's decisions on them
+  api.get('/skill-trees/review', (req) => {
+    const project = projectOf(req);
+    const q = parseInput(
+      z
+        .object({
+          tree: idSchema.optional(),
+          region: z.string().max(120).optional(),
+          agent: z.string().max(200).optional(),
+        })
+        .loose(),
+      req.query,
+    );
+    return run(() => suggestions().review(project.id, q));
+  });
+
+  api.get('/skill-trees/:id/suggestions', (req) => {
+    const project = projectOf(req);
+    const id = parseInput(params, req.params).id;
+    const q = parseInput(
+      z
+        .object({
+          status: z.string().max(200).optional(),
+          node: z.string().min(1).max(120).optional(),
+        })
+        .loose(),
+      req.query,
+    );
+    const status = q.status
+      ?.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const bad = status?.find((s) => !(SUGGESTION_STATUSES as readonly string[]).includes(s));
+    if (bad)
+      throw new AdminHttpError(
+        400,
+        'INVALID_INPUT',
+        `status: one or more of ${SUGGESTION_STATUSES.join(', ')}.`,
+      );
+    run(() => store().assertTree(project.id, id));
+    return {
+      suggestions: suggestions().list(id, {
+        status: status as (typeof SUGGESTION_STATUSES)[number][] | undefined,
+        node: q.node,
+      }),
+    };
+  });
+
+  const decision = (action: 'reject' | 'answer' | 'reopen') =>
+    api.post(`/skill-trees/:id/suggestions/:sid/${action}`, (req) => {
+      const project = projectOf(req);
+      const p = parseInput(z.object({ id: idSchema, sid: idSchema }), req.params);
+      run(() => store().assertTree(project.id, p.id));
+      const b = parseInput(z.object({ note: z.string().max(4000).default('') }).loose(), req.body ?? {});
+      const done = run(() =>
+        action === 'reject'
+          ? suggestions().reject(p.id, p.sid, b.note, 'owner')
+          : action === 'answer'
+            ? suggestions().answer(p.id, p.sid, b.note, 'owner')
+            : suggestions().reopen(p.id, p.sid, 'owner'),
+      );
+      audit(`suggestion.${action}`, p.id, { suggestion: p.sid, node: done.nodeId });
+      return { suggestion: done };
+    });
+  decision('reject');
+  decision('answer');
+  decision('reopen');
 
   api.post('/skill-trees/:id/delete', (req) => {
     const project = projectOf(req);

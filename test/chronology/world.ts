@@ -20,7 +20,6 @@ import { readFileSync } from 'node:fs';
 import { createCalendar, formatKcy, DEFAULT_KCY_STYLE } from '../../src/calendar/index.js';
 import type { MockRequest, MockResponse } from '../contract/mock-lk.js';
 import { ROOT } from '../discover/world.js';
-import { keyBetween } from '../../src/maps/rank.js';
 import { PROJECT } from '../tools/helpers.js';
 import { lifecycleWorld, type LifecycleWorld } from '../lifecycle/world.js';
 import { SidebarModel, type ResourcesWorld } from '../resources/world.js';
@@ -125,6 +124,12 @@ export interface ChronologyWorld extends LifecycleWorld {
    */
   liveEvents(docId: string): Obj[];
   lanes(docId: string): Obj[];
+  /**
+   * v3 F15.2: from now on a block write (`updateBlock`) answers a version that is NOT the document's new one (the one it
+   * had before the write, in the body, with no ETag), as the owner's first live relabel implies LegendKeeper's does: a
+   * job that chains its next write from that answer is refused VERSION_CONFLICT.
+   */
+  answerStaleBlockVersions(on?: boolean): void;
   /** The next `n`-th request (0-based) for this operation fails with `response` (once). */
   failAt(op: string, n: number, response?: MockResponse): void;
   /** Requests made since `mark()`, split into reads and writes. */
@@ -173,13 +178,12 @@ export async function chronologyWorld(
         const timeline = world.repo.outside.addDocument(C.resource, `${a.name} - Timeline`, 'time').id;
         docs.ages[a.name] = { table, timeline };
       }
-      // v3 F15.1: the page's documents in tab order with order keys the bridge can place a document between (as
-      // LegendKeeper's own are); a document added later (a split's part) takes the model's own key until it is placed.
-      let key: string | null = null;
-      for (const d of world.repo.liveDocs(r)) {
-        key = keyBetween(key, null);
-        d.rank = key;
-      }
+      // v3 F15.2: the page's documents in tab order with the kind of ranks LegendKeeper gives (plain strings in code-unit
+      // order, punctuation included: the live page's are `P T Y ^ a de e i n r t v y | }`), the Fourth Age's table "de"
+      // and the next document "e"; a document added later (a split's part) takes the model's own key until it is placed.
+      const keys = ['P', 'T', 'Y', '^', 'a', 'b', 'c', 'de', 'e', 'i', 'n', 'r', 't', 'v', 'y', '|', '}'];
+      let at = 0;
+      for (const d of world.repo.liveDocs(r)) d.rank = keys[at++] ?? `${keys[keys.length - 1]}${at}`;
       world.repo.seed({
         id: C.plans,
         name: '[BSRC] Battle Plans',
@@ -334,6 +338,7 @@ export async function chronologyWorld(
   });
 
   // ------------------------------------------------------------------------------------------ the routes
+  let staleBlockVersions = false;
   const faults: { op: string; n: number; seen: number; response: MockResponse }[] = [];
   const fault = (op: string): MockResponse | undefined => {
     for (const f of faults) {
@@ -467,7 +472,13 @@ export async function chronologyWorld(
       if (M === 'PUT') hit.list[hit.at] = { ...structuredClone(body), id: hit.block.id };
       else Object.assign(hit.block, structuredClone(body));
       b.version++;
-      return { status: 200, body: { ...structuredClone(hit.list[hit.at]!), version: `v${b.version}` } };
+      return {
+        status: 200,
+        body: {
+          ...structuredClone(hit.list[hit.at]!),
+          version: `v${staleBlockVersions && M === 'PATCH' ? b.version - 1 : b.version}`,
+        },
+      };
     }
     if (parts[0] === 'lanes') {
       const ls = lanes.get(did!) ?? [];
@@ -585,6 +596,9 @@ export async function chronologyWorld(
     return events.get(doc)!;
   };
   w.lanes = (doc) => (lanes.get(doc) ?? []).map((e) => structuredClone(e));
+  w.answerStaleBlockVersions = (on = true) => {
+    staleBlockVersions = on;
+  };
   w.failAt = (op, at, response = err(400, 'VALIDATION_ERROR')) =>
     faults.push({ op, n: at, seen: 0, response });
   w.mark = () => {

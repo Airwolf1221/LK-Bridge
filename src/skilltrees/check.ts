@@ -123,7 +123,7 @@ const EXPLAIN: Record<string, string> = {
     'A System node takes no links, and a Mastery is linked only to the nodes that qualify it.',
 };
 
-function describe(issue: GraphIssue): Problem {
+export function describeIssue(issue: GraphIssue): Problem {
   const elements = [
     ...(issue.root ? [issue.root] : []),
     ...(issue.node ? [issue.node] : []),
@@ -184,7 +184,7 @@ export function checkDraft(d: Draft): CheckResult {
     i.rule === 'schema' &&
     i.path?.length === 1 &&
     ((i.path[0] === 'roots' && !d.roots.length) || (i.path[0] === 'nodes' && !d.nodes.length));
-  problems.push(...issues.filter((i) => !said(i)).map(describe));
+  problems.push(...issues.filter((i) => !said(i)).map(describeIssue));
 
   if (!d.roots.length)
     problems.push({

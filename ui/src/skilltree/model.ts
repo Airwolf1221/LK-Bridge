@@ -97,6 +97,8 @@ export interface DraftNode {
   contentAt: number | null;
   approvedBy: string | null;
   approvedAt: number | null;
+  /** T2 (ADR 0092): the agent's suggestion the content was approved from (the bridge reconciles on save). */
+  suggestion?: string | null;
 }
 export interface LayoutNode {
   x: number;
@@ -125,11 +127,15 @@ export interface Region {
   id: string;
   label: string;
   colour: string;
+  /** T2: the owner's note on the region, which agents read. */
+  note?: string;
 }
 export interface Draft {
   graphId: string;
   version: string;
   title: string;
+  /** T2: the owner's description of the tree, which agents read. */
+  description?: string;
   kind: TreeKind;
   currency: string;
   raceId: string | null;
@@ -666,7 +672,91 @@ export function clearContent(d: Draft, ids: ReadonlySet<string>): Draft {
     contentAt: null,
     approvedBy: null,
     approvedAt: null,
+    suggestion: null,
   }));
+}
+
+// ------------------------------------------------------------------------------- agents' suggestions (T2)
+
+/** An agent's suggestion or question on a node, as the bridge keeps it (apart from the draft). */
+export interface Suggestion {
+  id: string;
+  treeId: string;
+  nodeId: string;
+  kind: 'content' | 'question';
+  status: 'open' | 'approved' | 'rejected' | 'superseded' | 'answered';
+  agent: { id: string; label: string };
+  category: string;
+  content: NodeContent | null;
+  rationale: string;
+  question: string;
+  revision: boolean;
+  replaces: string | null;
+  baseStatus: string;
+  createdAt: number;
+  decidedAt: number | null;
+  decidedBy: string | null;
+  note: string;
+  edited: boolean;
+}
+
+/**
+ * The owner's approval of an agent's suggestion: its content (or the owner's edit of it) copied into the node, which
+ * becomes approved, written by the agent and approved by the owner, and names the suggestion. One ordinary change: undo
+ * takes it back, and the autosave carries it (the bridge then records the suggestion as approved).
+ */
+export function applySuggestion(
+  d: Draft,
+  s: Pick<Suggestion, 'id' | 'nodeId' | 'agent' | 'content' | 'createdAt'>,
+  now: number,
+  content: NodeContent | null = s.content,
+): Draft {
+  return updateNodes(d, new Set([s.nodeId]), (n) => ({
+    ...n,
+    content,
+    status: 'approved',
+    author: s.agent.label,
+    contentAt: s.createdAt,
+    approvedBy: 'owner',
+    approvedAt: now,
+    suggestion: s.id,
+  }));
+}
+
+const effectWord = (e: unknown): string => {
+  if (!e || typeof e !== 'object') return '?';
+  const x = e as { target?: unknown; kind?: unknown; value?: unknown };
+  const v = typeof x.value === 'string' || typeof x.value === 'number' ? String(x.value) : '?';
+  const amount = `${v.startsWith('-') ? '' : '+'}${v}${x.kind === 'percent' ? '%' : ''}`;
+  if (typeof x.target === 'string') return `${amount} ${targetName(x.target)}`;
+  const t = (x.target ?? {}) as {
+    type?: unknown;
+    abilityId?: unknown;
+    abilityIds?: unknown;
+    change?: unknown;
+  };
+  if (t.type === 'grant') return `grants ${String(t.abilityId)}`;
+  if (t.type === 'improvement')
+    return `improves ${Array.isArray(t.abilityIds) ? t.abilityIds.join(', ') : '?'} (${String(t.change)} ${amount})`;
+  return amount;
+};
+
+/** One line saying what content is: its name, then its effects or Mastery options. */
+export function contentSummary(c: NodeContent | null | undefined): string {
+  if (!c) return '';
+  const parts: string[] = [];
+  if (c.effects?.length) parts.push(c.effects.map(effectWord).join(', '));
+  if (c.mastery?.options.length)
+    parts.push(
+      `options: ${c.mastery.options
+        .map((o) => {
+          const x = o as { id?: unknown; effect?: unknown };
+          return `${String(x.id)} (${effectWord(x.effect)})`;
+        })
+        .join('; ')}`,
+    );
+  const body = parts.join('; ');
+  return c.name ? (body ? `${c.name}: ${body}` : c.name) : body;
 }
 
 // ------------------------------------------------------------------------------------------- groups

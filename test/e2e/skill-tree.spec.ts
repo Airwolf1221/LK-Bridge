@@ -1,7 +1,8 @@
 /**
  * T1 (ADR 0091): the Skill Tree Builder in a real browser, against the real bridge (mock LegendKeeper; the builder never
  * calls LegendKeeper anyway). It builds on a small sample tree (palette, autosave, undo, link, read-only view), then
- * measures drawing a tree of about 3,000 nodes and 4,000 links while panning and zooming.
+ * measures drawing a tree of about 3,000 nodes and 4,000 links while panning and zooming. T2 (ADR 0092): the owner's
+ * review of an agent's suggestion and question, from the list to the builder, approval saved by the autosave.
  *
  * `SKILL_TREE_SHOTS=<dir>` also saves screenshots there; `SKILL_TREE_PERF=<file>` writes the measurement as JSON.
  */
@@ -177,6 +178,52 @@ test('a node dragged onto a group’s centre snaps there and becomes its handle:
   const detached = await layoutOf();
   expect(detached.nodes[node]).toMatchObject({ group: null, centre: false, x: g2.x, y: g2.y });
   expect(detached.groups.find((x) => x.id === mine.id)).toMatchObject({ x: g2.x, y: g2.y });
+  expect(problems).toEqual([]);
+});
+
+test('reviews an agent’s suggestion and question: approved through the autosave, answered on the bridge', async ({
+  page,
+}) => {
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(e.message));
+  const tree = await fixture(page, 'clusters=1&graph=combat-review-e2e');
+  const seeded = await page.request.get(`${CONTROL}/skill-tree-suggest-fixture?tree=${tree.id}`);
+  expect(seeded.ok()).toBe(true);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await signIn(page, '/ui/skill-trees');
+  const waiting = page.getByRole('region', { name: 'Agents’ suggestions' });
+  await expect(waiting.getByRole('row')).toHaveCount(3);
+  await waiting.getByRole('link', { name: 'str-g0-notable' }).click();
+  await expect(page).toHaveURL(new RegExp(`/ui/skill-trees/${tree.id}\\?node=str-g0-notable$`));
+
+  const canvas = page.getByTestId('skill-tree-canvas');
+  await expect(canvas).toHaveAttribute('data-flagged', '2');
+  await expect(page.getByTestId('review-count')).toHaveText('2');
+  const card = page.getByRole('article', { name: 'Suggestion by E2E agent (PAT)' });
+  await expect(card.getByText('A brute-force opener, as the intent asks.')).toBeVisible();
+  await expect(card.getByText('10 AP', { exact: true })).toBeVisible();
+  await shot(page, 'builder-review');
+  await card.getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(page.getByTestId('review-count')).toHaveText('1');
+  await expect(page.getByText('All changes saved')).toBeVisible();
+
+  // On the bridge: the node is approved from the suggestion, and the suggestion is approved with it.
+  await page.reload();
+  await expect(page.getByText('Approved from an agent’s suggestion.')).toBeVisible();
+  await expect(page.getByTestId('review-count')).toHaveText('1');
+  await page
+    .getByRole('list', { name: 'Open suggestions and questions' })
+    .getByRole('button')
+    .first()
+    .click();
+  const q = page.getByRole('article', { name: 'Question from E2E agent (PAT)' });
+  await expect(q.getByText('Is this a reaction or an action?')).toBeVisible();
+  await q.getByLabel(/Your answer/).fill('An action, on the owner’s turn.');
+  await q.getByRole('button', { name: 'Answer', exact: true }).click();
+  await expect(page.getByTestId('review-count')).toHaveText('0');
+  await expect(canvas).toHaveAttribute('data-flagged', '0');
+  await page.getByRole('tab', { name: 'History' }).click();
+  await expect(page.getByRole('table', { name: 'Saved states' })).toBeVisible();
   expect(problems).toEqual([]);
 });
 

@@ -104,6 +104,8 @@ import { subjectRenameRefusal } from './packs/rename/guard.js';
 import { createMaintenance, type Maintenance } from './maintenance/index.js';
 import { createMappings, type Mappings } from './mappings/index.js';
 import { SkillTreeStore } from './skilltrees/store.js';
+import { SkillTreeAgents } from './skilltrees/agents.js';
+import { SkillTreeSuggestions } from './skilltrees/suggestions.js';
 import { createPolicy, type Policy } from './policy/index.js';
 import { systemClock } from './lk/index.js';
 import { createAssets, type AssetService } from './assets/index.js';
@@ -216,6 +218,8 @@ export interface Runtime {
   readonly mappings: Mappings;
   /** T1 (ADR 0091): the Skill Tree Builder's drafts, their history, import and export. */
   readonly skillTrees: SkillTreeStore;
+  /** T2 (ADR 0092): agents' suggestions for the trees' nodes (kept apart from the drafts). */
+  readonly skillTreeSuggestions: SkillTreeSuggestions;
   /** v2 A2: the repository tree of each project's AI REPOSITORY (build, after-write updates, sweep, check, queries). */
   readonly tree: TreeService;
   /** v2 A3: the type registry and taxonomy, name resolution, ordering and character placement, per project. */
@@ -1824,6 +1828,13 @@ export function createRuntime(o: RuntimeOptions): Runtime {
       maxElements: toolsSettings.skillTreeMaxElements ?? 20_000,
     }),
   );
+  // T2 (ADR 0092): agents' suggestions, kept apart from the drafts; read and written by the skill_tree_* tools.
+  const skillTreeSuggestions = new SkillTreeSuggestions(
+    o.db,
+    () => (o.clock ?? systemClock).now(),
+    () => ({ openMax: toolsSettings.skillTreeOpenSuggestionsMax ?? 5_000 }),
+  );
+  const skillTreeAgents = new SkillTreeAgents(o.db, skillTrees, skillTreeSuggestions);
   const mappings = createMappings({
     db: o.db,
     engine,
@@ -1881,6 +1892,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
       // v2 E2: the audits (audit_findings).
       audits,
       undatedEvents,
+      skillTrees: { store: skillTrees, agents: skillTreeAgents, suggestions: skillTreeSuggestions },
       // v2 E4: the undo of a block-by-block write that stopped part-way.
       blockwiseUndo,
       // v3 F3a (ADR 0050): the setting packs.
@@ -2027,6 +2039,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     maintenance,
     mappings,
     skillTrees,
+    skillTreeSuggestions,
     tree,
     registry,
     assets,

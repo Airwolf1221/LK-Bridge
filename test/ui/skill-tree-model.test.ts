@@ -7,6 +7,8 @@ import { describe, expect, it } from 'vitest';
 import { checkDraft } from '../../src/skilltrees/check';
 import { draftShape } from '../../src/skilltrees/model';
 import {
+  applySuggestion,
+  contentSummary,
   addGroup,
   addNode,
   addRoot,
@@ -52,6 +54,7 @@ import {
   type DraftNode,
   type StatConfig,
   type StatEffect,
+  type Suggestion,
 } from '../../ui/src/skilltree/model';
 import {
   buildScene,
@@ -844,5 +847,61 @@ describe('layout is not definition (checked by the bridge)', () => {
     const lonely = check(a.draft);
     expect(lonely.problems.find((p) => p.code === 'unreachable')?.elements).toEqual([a.id]);
     expect(check(connect(a.draft, 'str-2', a.id)).counts.errors).toBe(0);
+  });
+});
+
+describe('approving an agent’s suggestion (T2, ADR 0092)', () => {
+  const s: Pick<Suggestion, 'id' | 'nodeId' | 'agent' | 'createdAt' | 'content'> = {
+    id: 'sg_1',
+    nodeId: 'str-ability',
+    agent: { id: 'pr_claude', label: 'Claude writer (PAT)' },
+    createdAt: NOW - 1000,
+    content: {
+      effects: [
+        {
+          target: { type: 'grant', abilityId: 'iron-fist' },
+          stackGroup: 'skill',
+          kind: 'flat',
+          value: '1',
+          applicability: [],
+        },
+      ],
+      ability: { abilityId: 'iron-fist', name: 'Iron Fist', description: 'A hammer blow.' },
+      name: 'Iron Fist',
+      description: 'A hammer blow.',
+    },
+  };
+
+  it('copies the content into the node, approved, with the agent as author and the suggestion named', () => {
+    const d = applySuggestion(base(), s, NOW);
+    expect(d.nodes.find((n) => n.nodeId === 'str-ability')).toMatchObject({
+      status: 'approved',
+      content: s.content,
+      author: 'Claude writer (PAT)',
+      contentAt: NOW - 1000,
+      approvedBy: 'owner',
+      approvedAt: NOW,
+      suggestion: 'sg_1',
+    });
+    // Nothing else changes, and the bridge accepts the draft: complete now, a digest of its own.
+    expect(d.nodes.filter((n) => n.nodeId !== 'str-ability')).toEqual(base().nodes.slice(0, 2));
+    expect(draftShape.parse(d).nodes[2]!.suggestion).toBe('sg_1');
+    const c = check(d);
+    expect(c.counts).toEqual({ errors: 0, warnings: 0, incomplete: 0 });
+    expect(c.digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(contentSummary(d.nodes[2]!.content)).toBe('Iron Fist: grants iron-fist');
+  });
+
+  it('takes the owner’s edit instead of the agent’s content; the suggestion annotation never moves the digest', () => {
+    const edited = { ...s.content!, description: 'A heavier hammer blow.' };
+    const d = applySuggestion(base(), s, NOW, edited);
+    expect(d.nodes[2]!.content).toEqual(edited);
+    const same = { ...d, nodes: d.nodes.map((n) => ({ ...n, suggestion: null })) };
+    expect(check(same).digest).toBe(check(d).digest);
+  });
+
+  it('clearing the node lets the suggestion go with its content', () => {
+    const d = clearContent(applySuggestion(base(), s, NOW), new Set(['str-ability']));
+    expect(d.nodes[2]).toMatchObject({ status: 'blank', content: null, suggestion: null });
   });
 });

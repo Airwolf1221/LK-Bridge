@@ -124,8 +124,12 @@ describe('the definition', () => {
     const shuffled: Draft = {
       ...d,
       title: 'Another title',
-      regions: [{ id: 'STR', label: 'Strong', colour: '#123456' }],
-      nodes: [...d.nodes].reverse().map((n) => ({ ...n, intent: 'a note', region: 'STR' })),
+      // T2: the tree's description, a region's note and a node's suggestion are annotations too.
+      description: 'For agents: a sword-and-qi tree.',
+      regions: [{ id: 'STR', label: 'Strong', colour: '#123456', note: 'Brute force.' }],
+      nodes: [...d.nodes]
+        .reverse()
+        .map((n) => ({ ...n, intent: 'a note', region: 'STR', suggestion: 'sg_somewhere' })),
       edges: d.edges.map(([a, b]) => [b, a] as [string, string]).reverse(),
     };
     expect(checkDraft(shuffled).digest).toBe(checkDraft(d).digest);

@@ -9,6 +9,23 @@
   [docs/reviews/F15-3-block-write-chains.md](reviews/F15-3-block-write-chains.md). The job engine is unchanged; the fix
   follows the owner's results.
 
+## Unreleased — T2 Skill trees: agents draft the blank nodes, the owner approves
+
+- Four MCP tools for agents, on the bridge's own database (no LegendKeeper request, no budget): `skill_tree_list`,
+  `skill_tree_nodes` (filters and paging) and `skill_tree_node` (a node's whole context) at scope read, and
+  `skill_tree_suggest` (content for a node or up to 20, or a question) at scope write. A suggestion is kept beside the
+  tree and never changes it; the engine checks it first (the category's format, then the whole tree with the node
+  filled) and a refusal names its rule. No tool approves.
+- In the builder: nodes with open items marked on the canvas, a count in the toolbar, a Review tab listing them by
+  region and agent, and each node's review: the context, every suggestion beside the current content with its
+  rationale, Approve, Edit and approve, Reject with a note, and answers to questions. Approving is an ordinary,
+  undoable change of the owner's, saved by the autosave (history, export and digest as for any edit); the builder
+  polls for new items without touching unsaved work. The Skill Trees list counts each tree's open items and lists
+  them across the project.
+- A tree's description and each region's note, for agents. A new setting, `SKILL_TREE_OPEN_SUGGESTIONS_MAX`
+  (5,000). The bridge guide's new section "Skill trees". [ADR 0092](adr/0092-skill-tree-agent-suggestions.md) ·
+  [Dashboard guide](dashboard.md#reviewing-agents-suggestions-t2-adr-0092)
+
 ## Unreleased — T1 Skill Tree Builder
 
 - A new dashboard page, **Progression › Skill Trees**, to design skill trees on a canvas in the style of a passive tree:
@@ -25,6 +42,22 @@
   sent to LegendKeeper. New settings: `SKILL_TREE_HISTORY_INTERVAL_SECONDS`, `SKILL_TREE_HISTORY_MAX`,
   `SKILL_TREE_MAX_ELEMENTS`. Importing over a tree first previews the file's check (errors, warnings, incomplete
   blanks and counts), with Replace or Cancel. [ADR 0091](adr/0091-skill-tree-builder.md) · [Dashboard guide](dashboard.md#skill-trees-t1-adr-0091)
+
+## Unreleased — F15.2 Chronology document ranks and chained Main writes
+
+- **Document ranks.** LegendKeeper's document ranks are plain strings in code-unit order (the live Universal Chronology
+  page's are `P T Y ^ a de e i n r t v y | }`), not base-62 fractional-indexing keys, so the map helper refused to place a
+  document between `de` and `e`. A new helper (`src/tree/rank-between.ts`: `rankBetween`, `documentRankAmong`) finds any
+  string strictly between two neighbours, or after the last, extending the key only when it must, preferring letters and
+  digits, never equal to a neighbour and never ending in `0`. The tab fix and the split's placement use it; the map
+  helper is kept for map features. Resources are placed by LegendKeeper itself (`after` / `before`), so they need none.
+- **Chained Main writes.** A relabel of the Archon Age failed on its second write to the Main document (VERSION_CONFLICT:
+  the second `updateBlock` was sent the version the first had been sent). Every Main write after the first in a job (the
+  chronology job's label and count writes, and the split's Main rows) now reads the document's version itself inside the
+  lock the job holds, instead of chaining from the previous block write's answer; the first still carries the check's
+  version (a proposal's capture). Any number of label and count writes on one Main document now succeed in one job.
+- **A failed relabel is re-runnable.** Re-applying the finding skips the links already labelled (as before), and a new
+  relabel of the age supersedes a stopped relabel's record instead of waiting for it to be marked resolved.
 
 ## Unreleased — F15.1 Chronology link labels and tab order
 
