@@ -178,6 +178,13 @@ export function buildJob(o: {
     const prev = lastWriteTo.get(doc);
     return prev === undefined ? { step: EXPECT, key: label } : { step: 3 + prev };
   };
+  // v3 F15.2: the Main document's writes after the first are NOT chained. A block write's answer may carry a version that is
+  // not the document's new one (the owner's first live relabel: the second `updateBlock` of one job was refused
+  // VERSION_CONFLICT with the version the first had been sent, the document having moved on), so each later write reads the
+  // version itself, inside the lock the job holds on the document for its whole run (the check has judged it already).
+  // The first write still carries the check's version (a proposal's capture of it, `captureMainVersion`).
+  const mainIfMatch = (): { ifMatchFrom?: { step: number; key?: string } } =>
+    lastWriteTo.has(mainDoc) ? {} : { ifMatchFrom: chain(mainDoc, 'main') };
   const addWrite = (doc: string, step: StepSpec, label: string) => {
     lastWriteTo.set(doc, writeSteps.length);
     writeSteps.push({ step, label, doc });
@@ -510,7 +517,7 @@ export function buildJob(o: {
               path: { resourceId, documentId: mainDoc, blockId: w.paragraphId },
               body: { content: w.after },
             },
-            ifMatchFrom: chain(mainDoc, 'main'),
+            ...mainIfMatch(),
             journalOperation: journal(w),
           },
           `label the ${w.cell} link of ${w.age} “${w.to}” on the Main table`,
@@ -554,7 +561,7 @@ export function buildJob(o: {
               body: { content: [{ text: cell.text }] },
             },
             bindBody: { step: EXPECT, key },
-            ifMatchFrom: chain(mainDoc, 'main'),
+            ...mainIfMatch(),
             journalOperation: journal(w),
             journalPreImage: {
               countCell: { paragraphId: cell.paragraphId, text: cell.text, asPlanned: true },
