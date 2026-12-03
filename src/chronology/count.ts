@@ -23,6 +23,7 @@
 import { createHash } from 'node:crypto';
 import type { Calendar } from '../calendar/index.js';
 import { readEvents, type CheckReader } from './check.js';
+import { labelEdits, namesOf, readPageDocuments } from './main-links.js';
 import type { WriteContext } from './plan.js';
 import type { AgeConfig, ChronologyConfig } from './settings.js';
 import type { ChronologyTarget, TargetWrite } from './store.js';
@@ -127,11 +128,16 @@ export async function planCountFix(o: {
     count: { before: mainRow.countText, after, rows, events: events.length },
     note: 'The table is the authority: only the Main table’s Event count cell of this age is set to the table’s row count. The table and the timeline are not touched.',
   };
+  // v3 F15.1: the count's Main row gets its links' labels (their documents' names) in the same job.
+  const names = namesOf(await readPageDocuments(o.read, resourceId));
   const ctx: WriteContext = {
     tableIds: { [age.tableDocumentId]: table.table.id },
     mainTableId: main.table.id,
     rows: {},
-    counts: { [age.mainRowId]: { paragraphId: mainRow.countCell.paragraphId, text: after, age: age.name } },
+    counts: {
+      [age.mainRowId]: { paragraphId: mainRow.countCell.paragraphId, text: after, age: mainRow.age },
+    },
+    mainLabels: { [age.mainRowId]: labelEdits(main, new Set([age.mainRowId]), names, resourceId) },
     lanes: {},
     events: {},
     expectBefore: { [age.mainRowId]: before },

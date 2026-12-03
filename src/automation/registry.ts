@@ -125,7 +125,7 @@ export interface CodeEntry {
    */
   readonly chronology?: {
     readonly kind: string;
-    readonly fix: 'sync' | 'count' | 'kcy' | 'style' | 'uri' | 'order' | 'part';
+    readonly fix: 'sync' | 'count' | 'kcy' | 'style' | 'uri' | 'order' | 'part' | 'label' | 'tabs';
   };
 }
 
@@ -900,6 +900,38 @@ export const CATALOGUE: readonly CodeEntry[] = [
     defaultMode: 'propose',
     applyDirect: true,
     chronology: { kind: 'row_in_wrong_part', fix: 'part' },
+  }),
+  defineCode({
+    code: 'chronology_main_link_label',
+    source: 'chronology',
+    name: 'Main link label is not its document’s name',
+    example:
+      'The Main row of “Fourth Arkonan Age (4A 1 to 4A 380)” links its table as “[BSRC] Universal Chronology - Chronology”: it reads “Fourth Arkonan Age - Table (4A 1 to 4A 380)”.',
+    transformation:
+      'ONE proposal per age (v3 F15.1): the table link and the timeline link of each of the age’s Main rows labelled with the linked document’s name. Only the links’ text changes, one block a link: each mention keeps its target, and the counts, the Age cells and every other cell are untouched. The Main document read live and each cell compared inside the lock, each write with its If-Match, verified and journalled. Apply (only when the owner switches it) submits the same job',
+    traits: ['chronology_table'],
+    target: 'document',
+    changes: [],
+    automatable: 'propose',
+    defaultMode: 'propose',
+    applyDirect: true,
+    chronology: { kind: 'main_link_label', fix: 'label' },
+  }),
+  defineCode({
+    code: 'chronology_parts_out_of_order',
+    source: 'chronology',
+    name: 'Part documents not in range order after the first part',
+    example:
+      '“Fourth Arkonan Age - Table (4A 298 to 4A 665)” stands after all the timelines: it moves to just after “Fourth Arkonan Age - Table (4A 1 to 4A 297)”.',
+    transformation:
+      'ONE proposal per age (v3 F15.1): each part document that is not directly after the first part, in range order, given the rank that puts it there (between its real neighbours). No other document moves and no content is touched. The page’s order read live and each part’s rank compared inside the lock, read back and journalled. Apply (only when the owner switches it) submits the same job',
+    traits: ['chronology_table'],
+    target: 'document',
+    changes: [],
+    automatable: 'propose',
+    defaultMode: 'propose',
+    applyDirect: true,
+    chronology: { kind: 'parts_out_of_order', fix: 'tabs' },
   }),
   defineCode({
     code: 'chronology_date_text_differs',

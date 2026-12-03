@@ -17,6 +17,18 @@
   `SKILL_TREE_MAX_ELEMENTS`. Importing over a tree first previews the file's check (errors, warnings, incomplete
   blanks and counts), with Replace or Cancel. [ADR 0091](adr/0091-skill-tree-builder.md) · [Dashboard guide](dashboard.md#skill-trees-t1-adr-0091)
 
+## Unreleased — F15.1 Chronology link labels and tab order
+
+- Every Main row the bridge writes (a split, a re-split, a confirm, a count update, the wrong-part fix) labels its table
+  link with the table document's name and its timeline link with the timeline document's name, rather than the page's.
+  A new finding, `chronology_main_link_label`, with a one-job repair that relabels an age's rows and changes nothing
+  else (never a target, a count or an Age cell). Each plan and check reads the page's documents once more.
+- A split places each new part directly after the part it came from, in range order. A new finding,
+  `chronology_parts_out_of_order`, with a one-job repair that puts an age's parts in range order right after its first
+  part and moves no other document. A document's place is its `rank` (`updateDocument`); if no rank can be worked out
+  the repair refuses (`RANK_UNUSABLE`) and writes nothing. Both codes are Propose by default. The count fix of a single
+  part of a split age no longer conflicts. [ADR 0090 amendment 1](adr/0090-v3-f15-chronology-ages-in-parts.md#amendment-1-v3-f151-3-december-2026-main-link-labels-and-the-tab-order-of-the-parts)
+
 ## Unreleased — F15 Chronology ages in parts
 
 - An age's chronology table can be split by year into parts, each a document on the Universal Chronology page

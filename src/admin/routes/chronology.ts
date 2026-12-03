@@ -220,7 +220,10 @@ export const registerChronology: Register = (api, ctx) => {
           // v2 E6 (ADR 0048): `orphan` proposes deleting an event without a row (only the event).
           // v3 F10 (ADR 0078): `kcy`, `style` (a row), `uri` (an event) and `order` (an age), the four repairs.
           // v3 F15 (ADR 0090): `part` moves a row to the part of a split age its start year belongs in.
-          kind: z.enum(['sync', 'count', 'orphan', 'kcy', 'style', 'uri', 'order', 'part']).optional(),
+          // v3 F15.1: `label` gives an age's Main links their documents' names; `tabs` puts its parts in range order.
+          kind: z
+            .enum(['sync', 'count', 'orphan', 'kcy', 'style', 'uri', 'order', 'part', 'label', 'tabs'])
+            .optional(),
           // v3 F15: the part of a split age a count or order fix is of (default the first part found wanting).
           tableDocumentId: z.string().min(1).max(64).optional(),
           rowId: z.string().min(1).max(64).optional(),
@@ -242,9 +245,11 @@ export const registerChronology: Register = (api, ctx) => {
             x.kind === 'orphan' ||
             x.kind === 'uri' ||
             x.kind === 'order' ||
+            x.kind === 'label' ||
+            x.kind === 'tabs' ||
             x.rowId !== undefined,
           {
-            message: 'rowId is required unless kind is count, orphan, uri or order',
+            message: 'rowId is required unless kind is count, orphan, uri, order, label or tabs',
             path: ['rowId'],
           },
         )
@@ -261,31 +266,33 @@ export const registerChronology: Register = (api, ctx) => {
         p.id,
         b.kind === 'part'
           ? { kind: 'part', age: b.age, rowId: b.rowId! }
-          : b.kind === 'count'
-            ? {
-                kind: 'count',
-                age: b.age,
-                ...(b.tableDocumentId ? { tableDocumentId: b.tableDocumentId } : {}),
-              }
-            : b.kind === 'orphan'
-              ? { kind: 'orphan', age: b.age, eventId: b.eventId! }
-              : b.kind === 'uri'
-                ? { kind: 'uri', age: b.age, eventId: b.eventId! }
-                : b.kind === 'order'
-                  ? {
-                      kind: 'order',
-                      age: b.age,
-                      ...(b.tableDocumentId ? { tableDocumentId: b.tableDocumentId } : {}),
-                    }
-                  : b.kind === 'kcy' || b.kind === 'style'
-                    ? { kind: b.kind, age: b.age, rowId: b.rowId! }
-                    : {
+          : b.kind === 'label' || b.kind === 'tabs'
+            ? { kind: b.kind, age: b.age }
+            : b.kind === 'count'
+              ? {
+                  kind: 'count',
+                  age: b.age,
+                  ...(b.tableDocumentId ? { tableDocumentId: b.tableDocumentId } : {}),
+                }
+              : b.kind === 'orphan'
+                ? { kind: 'orphan', age: b.age, eventId: b.eventId! }
+                : b.kind === 'uri'
+                  ? { kind: 'uri', age: b.age, eventId: b.eventId! }
+                  : b.kind === 'order'
+                    ? {
+                        kind: 'order',
                         age: b.age,
-                        rowId: b.rowId!,
-                        ...(b.confirmShapeChange === true ? { confirmShapeChange: true } : {}),
-                        ...(b.eventId !== undefined ? { eventId: b.eventId } : {}),
-                        ...(b.createNew === true ? { createNew: true } : {}),
-                      },
+                        ...(b.tableDocumentId ? { tableDocumentId: b.tableDocumentId } : {}),
+                      }
+                    : b.kind === 'kcy' || b.kind === 'style'
+                      ? { kind: b.kind, age: b.age, rowId: b.rowId! }
+                      : {
+                          age: b.age,
+                          rowId: b.rowId!,
+                          ...(b.confirmShapeChange === true ? { confirmShapeChange: true } : {}),
+                          ...(b.eventId !== undefined ? { eventId: b.eventId } : {}),
+                          ...(b.createNew === true ? { createNew: true } : {}),
+                        },
         // v3 F12 (ADR 0081): confirmed in its dialog (`confirm: true`), the owner's fix runs at once as one job.
         { ownerConfirmed: true },
       );

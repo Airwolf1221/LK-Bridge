@@ -772,7 +772,9 @@ export class Audits {
       f.fix.kind === 'chronology_style' ||
       f.fix.kind === 'chronology_uri' ||
       f.fix.kind === 'chronology_order' ||
-      f.fix.kind === 'chronology_part'
+      f.fix.kind === 'chronology_part' ||
+      f.fix.kind === 'chronology_label' ||
+      f.fix.kind === 'chronology_tabs'
     ) {
       const kind = f.fix.kind;
       if (kind === 'chronology_pair') {
@@ -806,32 +808,36 @@ export class Audits {
                 }
               : kind === 'chronology_part'
                 ? { kind: 'part', age: String(f.fix.args.age), rowId: String(f.fix.args.rowId) }
-                : kind === 'chronology_count'
-                  ? {
-                      kind: 'count',
-                      age: String(f.fix.args.age),
-                      ...(typeof f.fix.args.tableDocumentId === 'string'
-                        ? { tableDocumentId: f.fix.args.tableDocumentId }
-                        : {}),
-                    }
-                  : kind === 'chronology_orphan'
-                    ? { kind: 'orphan', age: String(f.fix.args.age), eventId: String(f.fix.args.eventId) }
-                    : kind === 'chronology_pair'
+                : kind === 'chronology_label'
+                  ? { kind: 'label', age: String(f.fix.args.age) }
+                  : kind === 'chronology_tabs'
+                    ? { kind: 'tabs', age: String(f.fix.args.age) }
+                    : kind === 'chronology_count'
                       ? {
+                          kind: 'count',
                           age: String(f.fix.args.age),
-                          rowId: opts.rowId!,
-                          eventId: String(f.fix.args.eventId),
-                          ...(opts.confirmShapeChange === true ? { confirmShapeChange: true } : {}),
+                          ...(typeof f.fix.args.tableDocumentId === 'string'
+                            ? { tableDocumentId: f.fix.args.tableDocumentId }
+                            : {}),
                         }
-                      : {
-                          age: String(f.fix.args.age),
-                          rowId: String(f.fix.args.rowId),
-                          // v2 E6 (ADR 0048): a range made a single date (or the reverse) only with the owner's confirmation.
-                          ...(opts.confirmShapeChange === true ? { confirmShapeChange: true } : {}),
-                          // v3 F2.1: the owner's choice after a refused, ambiguous pairing.
-                          ...(opts.eventId !== undefined ? { eventId: opts.eventId } : {}),
-                          ...(opts.createNew === true ? { createNew: true } : {}),
-                        },
+                      : kind === 'chronology_orphan'
+                        ? { kind: 'orphan', age: String(f.fix.args.age), eventId: String(f.fix.args.eventId) }
+                        : kind === 'chronology_pair'
+                          ? {
+                              age: String(f.fix.args.age),
+                              rowId: opts.rowId!,
+                              eventId: String(f.fix.args.eventId),
+                              ...(opts.confirmShapeChange === true ? { confirmShapeChange: true } : {}),
+                            }
+                          : {
+                              age: String(f.fix.args.age),
+                              rowId: String(f.fix.args.rowId),
+                              // v2 E6 (ADR 0048): a range made a single date (or the reverse) only with the owner's confirmation.
+                              ...(opts.confirmShapeChange === true ? { confirmShapeChange: true } : {}),
+                              // v3 F2.1: the owner's choice after a refused, ambiguous pairing.
+                              ...(opts.eventId !== undefined ? { eventId: opts.eventId } : {}),
+                              ...(opts.createNew === true ? { createNew: true } : {}),
+                            },
         // v3 F12 (ADR 0081): the owner's confirmed "Apply fix" runs at once.
         opts.origin?.ownerConfirmed === true ? { ownerConfirmed: true } : undefined,
       );

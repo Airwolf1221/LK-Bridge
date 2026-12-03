@@ -141,6 +141,48 @@ size) the plan's own cuts fall by size first, near 277 rows a part, so about 465
 **an estimate from the measured row size, not a measurement**: the plan shows the real figure before the owner
 approves, and the governor paces the jobs as any other.
 
+## Amendment 1 (v3 F15.1, 3 December 2026): Main link labels and the tab order of the parts
+
+Two things the first split left rough, both tested against the mock LegendKeeper only (no live system was touched).
+
+**1. The Main table's links are labelled with their documents' names.** A Main row's table link and timeline link are
+mentions. A mention shows its `text` label, else the read-only `name`, which is the **page's** name: that is why older
+rows read `[BSRC] Universal Chronology - Chronology` twice. Every Main row the bridge writes now sets `text` to the
+linked document's name (`Fourth Arkonan Age - Table (4A 101 to 4A 423)`, `Fourth Arkonan Age - Timeline`), the mention's
+target untouched: the split (the source's row too, which it renames), a re-split, the confirm, every count update (the
+timeline tools, the count fix) and the wrong-part fix. The label edit is one `updateBlock` of the link cell's paragraph
+with the If-Match chained from the in-lock read, and the in-lock check refuses the job (nothing written) if the cell is
+no longer that paragraph, its mention no longer that document, or its label no longer the one read.
+
+- **Repair.** `chronology_main_link_label` (info; automation Propose by default, Apply allowed): "Main link label not the
+  document's name", one finding per age with each row, cell and the label it would take. "Propose a fix" or "Apply fix"
+  (`chronology_label_fix`, one job) relabels that age's rows and nothing else: no target, count or Age cell changes.
+  A link whose mention names no document of this page, or whose cell holds more than one paragraph, is left alone.
+- **Cost.** Each plan and each check reads the page's documents once more (`getResource`) to learn the names; the check's
+  cost is `3 + 2 * ages` reads rather than `2 + 2 * ages`. A count update's job adds one write per link to relabel, and
+  none once the labels are right.
+
+**2. Tab order.** A document's place in the page's tabs is its `rank`. **Contract finding:** the API contract
+(`DocumentUpdateParams.rank`) accepts a document's `rank` on `updateDocument`; there is no `after` or `before`, and
+`createDocument` appends at the end. The contract describes the rank's semantics only for resources (a fractional index
+compared as a plain string). The bridge treats a document's rank the same way, as its tree already does; this is relied
+upon, not proven against the live API, so the first live reorder should be looked at by the owner before it is trusted.
+A rank is worked out between the real neighbours with the existing fractional-index helper.
+
+- **The split** now places each new part directly after the part it came from, in range order (a re-split of a middle
+  part puts its new parts between it and the next). A part made out of order is not a failure: the placement is one
+  `updateDocument` per part after the create phase, recorded as `progress.placement`; if no rank can be worked out
+  between the neighbours (`RANK_UNUSABLE`) the split still finishes and says so.
+- **Repair.** `chronology_parts_out_of_order` (info; automation Propose by default, Apply allowed): the age's parts are not
+  in range order directly after the first part. "Propose a fix" or "Apply fix" (`chronology_tab_fix`, one job) writes a
+  rank for each part **not already in place** and moves no other document. Where no rank can be placed it refuses with
+  `RANK_UNUSABLE` and writes nothing. An age never split has one part and is never touched.
+- A document's metadata is not versioned, so no If-Match applies to a rank write; the job's in-lock check compares the
+  page's order (the registered `chronology.documentRanks` check) and the read-back after the writes.
+
+Side fix found while testing: the count fix of one part of a split age compared the Main row's Age cell with the bare age
+name and so always conflicted; it now compares the Age cell as read.
+
 ## Appendix: the governance paragraph for Source Formatting (draft; not written to LegendKeeper)
 
 > **Chronology tables in parts.** An age's table may be split into parts when it grows near LegendKeeper's document

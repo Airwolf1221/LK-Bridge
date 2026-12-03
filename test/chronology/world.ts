@@ -20,6 +20,7 @@ import { readFileSync } from 'node:fs';
 import { createCalendar, formatKcy, DEFAULT_KCY_STYLE } from '../../src/calendar/index.js';
 import type { MockRequest, MockResponse } from '../contract/mock-lk.js';
 import { ROOT } from '../discover/world.js';
+import { keyBetween } from '../../src/maps/rank.js';
 import { PROJECT } from '../tools/helpers.js';
 import { lifecycleWorld, type LifecycleWorld } from '../lifecycle/world.js';
 import { SidebarModel, type ResourcesWorld } from '../resources/world.js';
@@ -171,6 +172,13 @@ export async function chronologyWorld(
         const table = world.repo.outside.addDocument(C.resource, `${a.name} - Table`, 'page').id;
         const timeline = world.repo.outside.addDocument(C.resource, `${a.name} - Timeline`, 'time').id;
         docs.ages[a.name] = { table, timeline };
+      }
+      // v3 F15.1: the page's documents in tab order with order keys the bridge can place a document between (as
+      // LegendKeeper's own are); a document added later (a split's part) takes the model's own key until it is placed.
+      let key: string | null = null;
+      for (const d of world.repo.liveDocs(r)) {
+        key = keyBetween(key, null);
+        d.rank = key;
       }
       world.repo.seed({
         id: C.plans,

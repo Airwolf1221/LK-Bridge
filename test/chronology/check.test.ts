@@ -30,7 +30,8 @@ describe('the chronology check', () => {
     const cost = done();
     expect(cost.writes).toBe(0);
     // listCalendars, the Main table, then per age its table and one page of events.
-    expect(cost.reads).toBe(2 + 2 * 4);
+    // v3 F15.1: and the page's documents (the Main links' labels, the parts' order): one read.
+    expect(cost.reads).toBe(3 + 2 * 4);
     console.log(`chronology check cost: ${cost.reads} reads`);
   });
 

@@ -91,7 +91,11 @@ export type ChronologyTool =
   | 'chronology_order_fix'
   | 'chronology_style_fix'
   /** v3 F15 (ADR 0090): a row moved to the part its start year belongs to (src/chronology/part-move.ts); no MCP tool. */
-  | 'chronology_part_fix';
+  | 'chronology_part_fix'
+  /** v3 F15.1: the Main rows' link labels set to their documents' names (src/chronology/label-fix.ts); no MCP tool. */
+  | 'chronology_label_fix'
+  /** v3 F15.1: an age's part documents put in range order after its first part (src/chronology/tab-fix.ts); no MCP tool. */
+  | 'chronology_tab_fix';
 
 /** One write a change makes, as the record keeps it (what resuming checks against the documents as they are). */
 export type TargetWrite =
@@ -237,6 +241,38 @@ export type TargetWrite =
       readonly documentId: string;
       readonly rowId: string;
       readonly delta: number;
+    }
+  | {
+      /**
+       * v3 F15.1: a Main row's table or timeline link given its document's name as its label (the mention's `text`).
+       * Only the label: the target, the count and the Age cell are never touched. `documentId` is the Main document.
+       */
+      readonly kind: 'main.label';
+      readonly age: string;
+      readonly resourceId: string;
+      readonly documentId: string;
+      readonly rowId: string;
+      readonly cell: 'table' | 'timeline';
+      readonly paragraphId: string;
+      /** The mentioned document, the label it has and the label it takes. */
+      readonly targetId: string;
+      readonly from: string;
+      readonly to: string;
+      /** The cell's text as read (compared inside the lock) and the paragraph's runs as they become. */
+      readonly cellText: string;
+      readonly after: readonly Obj[];
+    }
+  | {
+      /**
+       * v3 F15.1: a part document given a new place among its page's documents (`updateDocument`'s `rank`).
+       * `documentId` is the part's own document; `from` is its rank as read (compared inside the lock).
+       */
+      readonly kind: 'document.rank';
+      readonly age: string;
+      readonly resourceId: string;
+      readonly documentId: string;
+      readonly from: string | null;
+      readonly to: string;
     };
 
 export interface ChronologyTarget {
@@ -342,6 +378,10 @@ export interface CheckFinding {
     | 'not_found'
     /** v3 F15 (ADR 0090): a row in a part of a split age that is not the part its start year belongs to. */
     | 'row_in_wrong_part'
+    /** v3 F15.1: a Main row's link whose label is not its document's name (one finding an age: its repair is one job). */
+    | 'main_link_label'
+    /** v3 F15.1: an age's part documents not in range order directly after its first part. */
+    | 'parts_out_of_order'
     /** v3 F15: a table document past the warning size (CHRONOLOGY_TABLE_WARN_BYTES). */
     | 'table_size_warning'
     /** v3 F15: a table document past the split size (CHRONOLOGY_TABLE_SPLIT_BYTES). */

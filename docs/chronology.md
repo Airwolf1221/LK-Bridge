@@ -378,3 +378,14 @@ the age's automation, repairs and timeline tools wait (`CHRONOLOGY_SPLITTING`). 
 with nothing lost or doubled; before it moves any event link it can be cancelled instead (its new documents are left
 for the owner to delete). Any part, the open last part included, can be split again. The owner's steps for the Fourth
 Arkonan Age are in [runbook-chronology-split.md](runbook-chronology-split.md).
+
+**Link labels and tab order (v3 F15.1).** The Main table's links read as their documents' names
+(`Fourth Arkonan Age - Table (4A 1 to 4A 100)`, `Fourth Arkonan Age - Timeline`), not the page's name. The bridge sets
+the label (the link's target is never changed) whenever it writes a Main row. An older row that still shows the page's name
+is the finding **Main link label not the document's name** (`chronology_main_link_label`, info): "Apply fix" relabels that
+age's rows and changes nothing else. A split puts each new part right after the part it came from in the page's tabs; if
+an age's parts are out of order (made by an older split, or moved in the app) the finding **Parts out of order**
+(`chronology_parts_out_of_order`, info) has a one-job fix that puts them in range order right after the first part,
+moving no other document. A document's place is its rank; if the neighbours' ranks cannot be placed between, the fix says
+so (`RANK_UNUSABLE`), writes nothing, and the order is the owner's to set in LegendKeeper. Both codes are Propose by
+default in Automation.

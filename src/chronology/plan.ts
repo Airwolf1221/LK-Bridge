@@ -23,9 +23,17 @@ import {
   type VerifyTarget,
 } from '../jobs/internal-steps.js';
 import type { StepSpec } from '../jobs/index.js';
-import type { MainCheckInput, TableCheckInput, TableOp, TableVerifyInput } from './checkers.js';
+import {
+  DOCUMENT_RANKS_CHECKER,
+  type DocumentRanksInput,
+  type MainCheckInput,
+  type TableCheckInput,
+  type TableOp,
+  type TableVerifyInput,
+} from './checkers.js';
 import type { ChronologyConfig } from './settings.js';
 import type { ChronologyTarget, ChronologyTool, TargetWrite } from './store.js';
+import type { LabelEdit } from './main-links.js';
 import type { RowTexts, SortKey } from './table.js';
 
 type Obj = Record<string, unknown>;
@@ -56,6 +64,11 @@ export interface WriteContext {
   >;
   /** The count cell's paragraph of each Main row touched, and its text as planned. */
   readonly counts: Readonly<Record<string, { paragraphId: string; text: string; age: string }>>;
+  /**
+   * v3 F15.1: for a Main row whose count is written, the link labels that are not their documents' names (the planner
+   * worked them out from the Main table and the page's document names): written in the same job.
+   */
+  readonly mainLabels?: Readonly<Record<string, readonly LabelEdit[]>>;
   /** The lane of each timeline touched: id and name. */
   readonly lanes: Readonly<Record<string, { id: string; name: string }>>;
   /** Event fields as they are now (update, delete), for the in-lock check. */
@@ -136,8 +149,10 @@ export function buildJob(o: {
   const tableOps = new Map<string, TableOp[]>();
   const tableVerify = new Map<string, TableVerifyInput['rows'][number][]>();
   const mainOps: MainCheckInput['ops'][number][] = [];
+  const labelOps: NonNullable<MainCheckInput['labels']>[number][] = [];
   const lanesChecked = new Set<string>();
   const eventsChecked = new Set<string>();
+  const rankChecks: { documentId: string; from: string | null }[] = [];
   const ageCols = { event: c.columns.event, date: c.columns.date, kcy: c.columns.kcy };
   const mainCols = {
     age: c.columns.age,
@@ -176,7 +191,7 @@ export function buildJob(o: {
         ? { lmr: { kind: 'chronologyRow', before: w.texts, after: null } }
         : w.kind === 'row.replace'
           ? { lmr: { kind: 'chronologyRow', before: w.before, after: w.texts } }
-          : w.kind === 'count'
+          : w.kind === 'count' || w.kind === 'main.label'
             ? { lmr: { kind: 'chronologyCount' } }
             : {};
   const journal = (w: TargetWrite) => ({
@@ -187,7 +202,34 @@ export function buildJob(o: {
 
   // The table writes first, then the events, then the counts (the table is the authority).
   const order = (w: TargetWrite) => (w.kind.startsWith('row.') ? 0 : w.kind.startsWith('event.') ? 1 : 2);
-  const writes = [...o.writes].sort((a, b) => order(a) - order(b));
+  // v3 F15.1: a count write on a Main row also gives that row's links their documents' names (`ctx.mainLabels`): the same
+  // job, the same In-lock check, one more write to the Main document, never a target, count or Age cell.
+  const counted = new Set(o.writes.filter((w) => w.kind === 'count').map((w) => w.rowId));
+  const labelled = new Set(
+    o.writes
+      .filter((w): w is Extract<TargetWrite, { kind: 'main.label' }> => w.kind === 'main.label')
+      .map((w) => `${w.rowId}:${w.cell}`),
+  );
+  const derived: TargetWrite[] = [];
+  for (const rowId of counted)
+    for (const e of o.ctx.mainLabels?.[rowId] ?? []) {
+      if (labelled.has(`${e.rowId}:${e.cell}`)) continue;
+      derived.push({
+        kind: 'main.label',
+        age: e.age,
+        resourceId,
+        documentId: mainDoc,
+        rowId: e.rowId,
+        cell: e.cell,
+        paragraphId: e.paragraphId,
+        targetId: e.documentId,
+        from: e.from,
+        to: e.to,
+        cellText: e.cellText,
+        after: e.after,
+      });
+    }
+  const writes = [...o.writes, ...derived].sort((a, b) => order(a) - order(b));
   for (const w of writes) {
     docs.add(w.documentId);
     if (w.kind.startsWith('row.')) tableAge.set(w.documentId, w.age);
@@ -445,6 +487,51 @@ export function buildJob(o: {
         );
         break;
       }
+      case 'main.label': {
+        // v3 F15.1: a link's label set to its document's name: the paragraph's runs, the mention's target kept.
+        const key = `label:${w.rowId}:${w.cell}`;
+        labelOps.push({
+          rowId: w.rowId,
+          age: w.age,
+          cell: w.cell,
+          paragraphId: w.paragraphId,
+          documentId: w.targetId,
+          from: w.from,
+          to: w.to,
+          cellText: w.cellText,
+        });
+        void key;
+        addWrite(
+          mainDoc,
+          {
+            op: 'updateBlock',
+            ...(o.captureMainVersion === true ? {} : { judgedInLock: true }),
+            params: {
+              path: { resourceId, documentId: mainDoc, blockId: w.paragraphId },
+              body: { content: w.after },
+            },
+            ifMatchFrom: chain(mainDoc, 'main'),
+            journalOperation: journal(w),
+          },
+          `label the ${w.cell} link of ${w.age} “${w.to}” on the Main table`,
+        );
+        break;
+      }
+      case 'document.rank': {
+        // v3 F15.1: a part document's place among the page's documents: `updateDocument`'s rank (a document's metadata
+        // is not versioned: the registered check below compares the page's order inside the lock).
+        rankChecks.push({ documentId: w.documentId, from: w.from });
+        addWrite(
+          w.documentId,
+          {
+            op: 'updateDocument',
+            params: { path: { resourceId, documentId: w.documentId }, body: { rank: w.to } },
+            journalOperation: journal(w),
+          },
+          `put the ${w.age} part document in its place among the page’s documents`,
+        );
+        break;
+      }
       case 'count': {
         const cell = o.ctx.counts[w.rowId]!;
         const key = `count:${w.rowId}`;
@@ -497,7 +584,30 @@ export function buildJob(o: {
       } satisfies TableCheckInput,
     });
   }
-  if (mainOps.length > 0) {
+  if (rankChecks.length > 0) {
+    // v3 F15.1: the part documents' places compared inside the lock (and read back after the writes).
+    const input: DocumentRanksInput = {
+      resourceId,
+      documents: writes
+        .filter((w): w is Extract<TargetWrite, { kind: 'document.rank' }> => w.kind === 'document.rank')
+        .map((w) => ({ id: w.documentId, from: w.from, to: w.to })),
+    };
+    checks.push({
+      label: 'document places',
+      kind: 'registered',
+      checker: DOCUMENT_RANKS_CHECKER,
+      resourceId,
+      input,
+    });
+    verify.push({
+      kind: 'registered',
+      label: 'document places',
+      checker: DOCUMENT_RANKS_CHECKER,
+      resourceId,
+      input,
+    });
+  }
+  if (mainOps.length > 0 || labelOps.length > 0) {
     docs.add(mainDoc);
     checks.push({
       label: 'main',
@@ -509,6 +619,7 @@ export function buildJob(o: {
         tableId: o.ctx.mainTableId,
         columns: mainCols,
         ops: mainOps,
+        ...(labelOps.length > 0 ? { labels: labelOps } : {}),
         verifyKey: 'verify.main',
       } satisfies MainCheckInput,
     });
@@ -536,10 +647,10 @@ export function buildJob(o: {
       input: { tableId: o.ctx.tableIds[doc]!, columns: ageCols, rows } satisfies TableVerifyInput,
     });
   }
-  if (mainOps.length > 0) {
+  if (mainOps.length > 0 || labelOps.length > 0) {
     verify.push({
       kind: 'checked',
-      label: 'Main counts',
+      label: mainOps.length > 0 ? 'Main counts' : 'Main link labels',
       resourceId,
       documentId: mainDoc,
       checker: 'chronology.verify.main',

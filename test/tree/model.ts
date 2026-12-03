@@ -785,6 +785,8 @@ export class TreeModel {
       if (M === 'GET') return { status: 200, body: this.docView(doc) };
       if (M === 'PATCH') {
         if (typeof body.name === 'string') doc.name = body.name;
+        // v3 F15.1: a document's place among its page's documents (`DocumentUpdateParams.rank`).
+        if (typeof body.rank === 'string') doc.rank = body.rank;
         if (typeof body.isHidden === 'boolean') doc.isHidden = body.isHidden;
         if (this.faithful && typeof body.isFullWidth === 'boolean') doc.isFullWidth = body.isFullWidth;
         if (this.faithful && typeof body.calendarId === 'string' && doc.type === 'time')
