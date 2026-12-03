@@ -83,6 +83,14 @@ describe('the Skill Tree Builder API', () => {
       document: JSON.stringify({ ...doc, definition: { ...doc.definition, version: 'v2' } }),
     });
     expect(copy.status).toBe(201);
+    // The preview before replacing a tree: the file's tree and check, nothing saved; a file that is not JSON refused.
+    const preview = await stack.post('/api/admin/skill-trees/import/preview', {
+      document: JSON.stringify(doc),
+    });
+    expect(preview.json.tree).toMatchObject({ graphId: 'combat-sample', version: 'v1' });
+    expect(preview.json.check.counts.errors).toBe(0);
+    const bad = await stack.post('/api/admin/skill-trees/import/preview', { document: '{not json' });
+    expect([bad.status, bad.json.error.code]).toEqual([400, 'INVALID_IMPORT']);
     expect((await stack.post('/api/admin/skill-trees/import', { document: doc, into: id })).status).toBe(400);
     expect(
       (await stack.post('/api/admin/skill-trees/import', { document: doc, into: id, confirm: true })).status,

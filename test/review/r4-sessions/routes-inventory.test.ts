@@ -344,6 +344,7 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/skill-trees/:id/checkpoint': { kind: 'no' },
   'POST /api/admin/skill-trees/:id/restore': { kind: 'no' },
   'POST /api/admin/skill-trees/import': { kind: 'no' },
+  'POST /api/admin/skill-trees/import/preview': { kind: 'no' },
   'POST /api/admin/skill-trees/:id/delete': { kind: 'no' },
   // ---- review
   'POST /api/admin/review/mark': { kind: 'no' },

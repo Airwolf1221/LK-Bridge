@@ -62,12 +62,14 @@ import {
 } from '../skilltree/render';
 import {
   HistoryPanel,
+  ImportPreview,
   Inspector,
   Palette,
   ProblemsPanel,
   TotalsPanel,
   type Armed,
   type HistoryEntry,
+  type ImportPreviewResult,
   type InspectorActions,
 } from '../skilltree/panels';
 
@@ -1024,25 +1026,41 @@ function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolea
   };
 
   // ---- import into this tree, export
+  // Import over this tree: the file is checked first and shown (ImportPreview); only Replace changes the tree.
+  const [pendingImport, setPendingImport] = useState<{
+    name: string;
+    text: string;
+    preview: ImportPreviewResult;
+  } | null>(null);
+  const [replacing, setReplacing] = useState(false);
   const importInto = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    const ok = await confirm({
-      title: 'Replace this tree with the file?',
-      message:
-        'The file’s definition and layout replace this draft. What it is now is kept in the history first.',
-      confirmLabel: 'Import',
-    });
-    if (!ok) return;
     const text = await file.text();
-    if (
-      await run(
-        () => api.post('/skill-trees/import', { document: text, into: loaded.id, confirm: true }),
+    const preview = await run(() =>
+      api.post<ImportPreviewResult>('/skill-trees/import/preview', { document: text }),
+    );
+    if (preview) setPendingImport({ name: file.name, text, preview });
+  };
+  const replaceWithImport = async () => {
+    if (!pendingImport) return;
+    setReplacing(true);
+    try {
+      // Changes not saved yet are saved first, so the history keeps them too.
+      if (saveState === 'unsaved') await save();
+      const done = await run(
+        () =>
+          api.post('/skill-trees/import', { document: pendingImport.text, into: loaded.id, confirm: true }),
         'Imported.',
-      )
-    )
-      reload();
+      );
+      if (done) {
+        setPendingImport(null);
+        reload();
+      }
+    } finally {
+      setReplacing(false);
+    }
   };
 
   const counts = check?.counts;
@@ -1056,6 +1074,16 @@ function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolea
 
   return (
     <div className="st-builder" data-readonly={readOnly || undefined}>
+      {pendingImport && (
+        <ImportPreview
+          fileName={pendingImport.name}
+          preview={pendingImport.preview}
+          current={draft}
+          busy={replacing}
+          onReplace={() => void replaceWithImport()}
+          onCancel={() => setPendingImport(null)}
+        />
+      )}
       <header className="st-top">
         <div className="st-title">
           <Link to="/skill-trees">Skill Trees</Link> › <strong>{draft.title || draft.graphId}</strong>{' '}

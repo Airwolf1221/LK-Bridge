@@ -42,7 +42,9 @@ later, and see every rule hold as they go, without anything reaching LegendKeepe
 
 5. **Exchange format `lk-bridge.skill-tree/1`.** An export holds `definition` (the engine's, with its digest when
    complete), `annotations` and `layout` as separate parts. An import takes that, or a bare engine definition (its
-   nodes with content become approved, the rest blank, laid out in rings).
+   nodes with content become approved, the rest blank, laid out in rings). Before a file replaces a tree, the
+   dashboard shows `POST /skill-trees/import/preview`: the file's tree and its check, read exactly as the import
+   reads it, saving nothing; the owner then replaces or cancels.
 
 6. **The canvas is Canvas 2D, not WebGL.** One canvas drawn in world coordinates under one transform; only what is in
    view is drawn; stat nodes are batched into one path per colour; labels only when zoomed in; hit-testing uses a

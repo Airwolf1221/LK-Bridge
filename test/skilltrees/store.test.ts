@@ -237,6 +237,40 @@ describe('export and import', () => {
     expect(Object.keys(draft.layout.nodes)).toHaveLength(draft.nodes.length + draft.roots.length);
     expect(() => store.import(P, { hello: 'world' }, 'owner')).toThrow(/Neither a Skill Tree Builder export/);
   });
+
+  it('previews a file as an import would read it, with its check, and saves nothing', () => {
+    const { id } = store.create(P, { graphId: 'combat-sample', kind: 'combat' }, 'owner');
+    const sample = sampleTree({ clusters: 1, ring: 3 });
+    store.save(P, id, 1, sample, 'owner');
+    const doc = JSON.parse(JSON.stringify(store.export(P, id))) as {
+      definition: { nodes: { nodeId: string }[] };
+    };
+    // A node no root reaches: an error in the file, reported before anything is replaced.
+    const lonely = toDefinition({
+      ...sample,
+      nodes: [...sample.nodes, { ...sample.nodes[0]!, nodeId: 'lonely' }],
+    });
+    const before = { list: store.list(P), history: store.history(P, id) };
+    const p = store.preview({ ...lonely, version: 'v9' });
+    expect(p.tree).toEqual({
+      graphId: 'combat-sample',
+      version: 'v9',
+      title: '',
+      kind: 'combat',
+      roots: sample.roots.length,
+      nodes: sample.nodes.length + 1,
+      edges: sample.edges.length,
+    });
+    expect(p.check.counts.errors).toBe(1);
+    expect(p.check.problems.find((x) => x.severity === 'error')).toMatchObject({
+      code: 'unreachable',
+      elements: ['lonely'],
+    });
+    expect(p.check.counts.incomplete).toBeGreaterThan(0); // the sample's blank notables and Masteries
+    expect(store.preview(doc).check.counts.errors).toBe(0);
+    expect({ list: store.list(P), history: store.history(P, id) }).toEqual(before);
+    expect(() => store.preview({ hello: 'world' })).toThrow(/Neither a Skill Tree Builder export/);
+  });
 });
 
 describe('backups', () => {

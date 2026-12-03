@@ -542,14 +542,38 @@ export class SkillTreeStore {
   }
 
   /** Imports a document: over an existing tree (`into`, its current state kept in history first), or as a new tree. */
-  import(projectId: string, document: unknown, by: string, into?: string) {
-    let draft: Draft;
+  /** A file read as an import reads it (a document of ours, or a bare engine definition), refused as it refuses. */
+  private imported(document: unknown): Draft {
     try {
-      draft = this.parse(importDocument(document));
+      return this.parse(importDocument(document));
     } catch (e) {
       if (e instanceof ImportError) throw new SkillTreeError(400, 'INVALID_IMPORT', e.message);
       throw e;
     }
+  }
+
+  /**
+   * What importing a file would give, saving nothing: the tree it holds and its check, so the owner sees the errors
+   * and blanks before replacing a draft with it (T1 follow-up).
+   */
+  preview(document: unknown) {
+    const draft = this.imported(document);
+    return {
+      tree: {
+        graphId: draft.graphId,
+        version: draft.version,
+        title: draft.title,
+        kind: draft.kind,
+        roots: draft.roots.length,
+        nodes: draft.nodes.length,
+        edges: draft.edges.length,
+      },
+      check: checkDraft(draft),
+    };
+  }
+
+  import(projectId: string, document: unknown, by: string, into?: string) {
+    const draft = this.imported(document);
     if (into) return { id: into, ...this.replace(projectId, into, draft, by, 'import', 'imported') };
     const made = this.insert(projectId, draft, by, 'import');
     return { ...made, check: checkDraft(draft) };

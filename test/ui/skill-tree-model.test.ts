@@ -46,6 +46,7 @@ import {
   hitEdge,
   hitElement,
   hitGroup,
+  minimapFrame,
   toScreen,
   toWorld,
   zoomAt,
@@ -348,6 +349,32 @@ describe('the canvas’s geometry', () => {
     const f = fitView(scene, 800, 600);
     expect(f.x).toBe(200);
     expect(f.y).toBe(50);
+  });
+
+  it('the minimap always shows the whole view rectangle, however far out or away the canvas is', () => {
+    const bounds = { minX: -100, minY: -50, maxX: 100, maxY: 50 };
+    const inside = (view: { x: number; y: number; scale: number }) => {
+      const { k, ox, oy } = minimapFrame(bounds, view, 800, 600, 200, 140);
+      const left = (view.x - 400 / view.scale) * k + ox,
+        right = (view.x + 400 / view.scale) * k + ox;
+      const top = (view.y - 300 / view.scale) * k + oy,
+        bottom = (view.y + 300 / view.scale) * k + oy;
+      for (const [a, b] of [
+        [left, right],
+        [top, bottom],
+      ] as const)
+        expect(a).toBeLessThan(b);
+      expect(left).toBeGreaterThanOrEqual(0);
+      expect(top).toBeGreaterThanOrEqual(0);
+      expect(right).toBeLessThanOrEqual(200);
+      expect(bottom).toBeLessThanOrEqual(140);
+      // The tree is inside too.
+      expect(bounds.minX * k + ox).toBeGreaterThanOrEqual(0);
+      expect(bounds.maxX * k + ox).toBeLessThanOrEqual(200);
+    };
+    inside({ x: 0, y: 0, scale: 1 }); // zoomed in: the tree is the frame
+    inside({ x: 0, y: 0, scale: 0.03 }); // zoomed far out: the view is larger than the tree (was clipped)
+    inside({ x: 5000, y: -3000, scale: 0.5 }); // panned well away from it
   });
 
   it('hits the nearest element, a link, a group centre, and everything inside a marquee', () => {

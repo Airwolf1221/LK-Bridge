@@ -569,7 +569,36 @@ function drawNode(
   else if (f.hover === id) ring(c.muted, 8, false, 2);
 }
 
-/** The minimap: every element as a dot, and the view as a rectangle. */
+/**
+ * Where the minimap puts the world: a scale `k` and an offset, so that both the tree (padded) and the part of it in
+ * view fit, the view's rectangle never cut off by the minimap's edge, however far out the canvas is zoomed or panned.
+ */
+export function minimapFrame(
+  bounds: Scene['bounds'],
+  view: View,
+  w: number,
+  h: number,
+  mw: number,
+  mh: number,
+): { k: number; ox: number; oy: number } {
+  const pad = 200;
+  const halfW = w / 2 / view.scale,
+    halfH = h / 2 / view.scale;
+  const minX = Math.min(bounds.minX - pad, view.x - halfW),
+    maxX = Math.max(bounds.maxX + pad, view.x + halfW);
+  const minY = Math.min(bounds.minY - pad, view.y - halfH),
+    maxY = Math.max(bounds.maxY + pad, view.y + halfH);
+  // A few pixels of margin, so the rectangle's stroke is drawn whole.
+  const margin = 3;
+  const k = Math.min((mw - 2 * margin) / (maxX - minX), (mh - 2 * margin) / (maxY - minY));
+  return {
+    k,
+    ox: (mw - (maxX - minX) * k) / 2 - minX * k,
+    oy: (mh - (maxY - minY) * k) / 2 - minY * k,
+  };
+}
+
+/** The minimap: every element as a dot, and the view as a rectangle (always whole: `minimapFrame`). */
 export function drawMinimap(
   ctx: CanvasRenderingContext2D,
   s: Scene,
@@ -581,13 +610,7 @@ export function drawMinimap(
   dpr: number,
   c: Colours,
 ): (sx: number, sy: number) => Point {
-  const { minX, minY, maxX, maxY } = s.bounds;
-  const pad = 200;
-  const spanX = maxX - minX + 2 * pad,
-    spanY = maxY - minY + 2 * pad;
-  const k = Math.min(mw / spanX, mh / spanY);
-  const ox = (mw - spanX * k) / 2 - (minX - pad) * k,
-    oy = (mh - spanY * k) / 2 - (minY - pad) * k;
+  const { k, ox, oy } = minimapFrame(s.bounds, view, w, h, mw, mh);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = c.panel;
   ctx.fillRect(0, 0, mw, mh);

@@ -14,7 +14,8 @@
 - Drafts autosave to the bridge's database (and so its backups) with a revision lock, keep a history to go back to,
   and import and export as JSON with the definition and layout apart; layout never changes the digest. Nothing is
   sent to LegendKeeper. New settings: `SKILL_TREE_HISTORY_INTERVAL_SECONDS`, `SKILL_TREE_HISTORY_MAX`,
-  `SKILL_TREE_MAX_ELEMENTS`. [ADR 0091](adr/0091-skill-tree-builder.md) · [Dashboard guide](dashboard.md#skill-trees-t1-adr-0091)
+  `SKILL_TREE_MAX_ELEMENTS`. Importing over a tree first previews the file's check (errors, warnings, incomplete
+  blanks and counts), with Replace or Cancel. [ADR 0091](adr/0091-skill-tree-builder.md) · [Dashboard guide](dashboard.md#skill-trees-t1-adr-0091)
 
 ## Unreleased — F15 Chronology ages in parts
 

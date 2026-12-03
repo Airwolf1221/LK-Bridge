@@ -8,7 +8,8 @@
  * - `POST /skill-trees/check` checks a draft without saving it (the import preview);
  * - `POST /skill-trees/:id/paths` the cheapest cost of a node from each root, on the stored draft;
  * - history: `GET …/history`, `GET …/history/:rev`, `POST …/checkpoint`, `POST …/restore` (confirmed);
- * - `GET …/export`, `POST /skill-trees/import` (new, or `into` an existing tree), `POST …/delete` (confirmed).
+ * - `GET …/export`, `POST /skill-trees/import` (new, or `into` an existing tree, confirmed),
+ *   `POST /skill-trees/import/preview` (what an import would give, checked, saving nothing), `POST …/delete` (confirmed).
  */
 import type { FastifyRequest } from 'fastify';
 import * as z from 'zod';
@@ -141,6 +142,23 @@ export const registerSkillTrees: Register = (api, ctx) => {
     return reply.header('content-disposition', `attachment; filename="${name}"`).send(doc);
   });
 
+  /** The file as sent: a JSON string (a file the dashboard read) or the document itself. */
+  const documentOf = (document: unknown): unknown => {
+    if (typeof document !== 'string') return document;
+    try {
+      return JSON.parse(document) as unknown;
+    } catch {
+      throw new AdminHttpError(400, 'INVALID_IMPORT', 'The file is not JSON.');
+    }
+  };
+
+  // What an import would give, checked and saved nowhere: the preview before replacing a tree with a file.
+  api.post('/skill-trees/import/preview', { bodyLimit: BODY_LIMIT }, (req) => {
+    projectOf(req);
+    const b = parseInput(z.object({ document: z.unknown() }), req.body);
+    return run(() => store().preview(documentOf(b.document)));
+  });
+
   api.post('/skill-trees/import', { bodyLimit: BODY_LIMIT }, (req, reply) => {
     const project = projectOf(req);
     const b = parseInput(
@@ -153,15 +171,7 @@ export const registerSkillTrees: Register = (api, ctx) => {
         'CONFIRM_REQUIRED',
         'Importing over a tree replaces its draft: confirm it.',
       );
-    let document = b.document;
-    if (typeof document === 'string') {
-      try {
-        document = JSON.parse(document) as unknown;
-      } catch {
-        throw new AdminHttpError(400, 'INVALID_IMPORT', 'The file is not JSON.');
-      }
-    }
-    const done = run(() => store().import(project.id, document, 'owner', b.into));
+    const done = run(() => store().import(project.id, documentOf(b.document), 'owner', b.into));
     audit('import', done.id, { into: b.into ?? null });
     return reply.code(b.into ? 200 : 201).send(done);
   });

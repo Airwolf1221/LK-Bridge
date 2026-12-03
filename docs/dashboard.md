@@ -395,7 +395,8 @@ The builder (`/skill-trees/<id>`):
 - **Keys** (on the canvas): Delete, Ctrl+Z / Ctrl+Shift+Z (or Ctrl+Y), Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D (duplicate),
   Ctrl+A, F (fit), V (select), L (link), S (snap), Esc.
 - **Search** finds by id or label (Enter selects the first, Shift+Enter all of them) and centres the view on it. The
-  **minimap** (bottom right) moves the view by click or drag.
+  **minimap** (bottom right) moves the view by click or drag; it always shows the whole view rectangle, zooming out
+  with it when the view is larger than the tree or panned away from it.
 - **Inspector**: with nothing selected, the tree's own settings (title, graph id, version, kind, currency, rule set,
   race, condition, achievement, domains) and its regions. A stat node: target, flat or percent, value, stack group and
   price, applied with one button; a selection of stat nodes takes one configuration at once. A typed blank: its
@@ -412,7 +413,9 @@ Every change is saved by itself shortly after it is made ("All changes saved" at
 elsewhere since it was loaded (another tab, a restore, an import), the save is refused and the page says so: load the
 saved tree, or keep yours (the other version stays in the history). **Export** downloads
 `<graphId>-<version>.skill-tree.json` (format `lk-bridge.skill-tree/1`: `definition`, `annotations` and `layout` as
-separate parts); **Import…** replaces this draft with a file. **Read-only view** (`?mode=view`) shows the same tree with
+separate parts); **Import…** first shows what the file holds and the bridge's check of it (its errors and warnings, the
+counts of errors, warnings and incomplete blanks, approved, drafted and blank nodes, and whether it is another tree or
+version), saving nothing; **Replace** then replaces this draft with it, **Cancel** leaves the tree as it is. **Read-only view** (`?mode=view`) shows the same tree with
 no palette and no editing.
 
 Moving, grouping, relabelling and recolouring never change the definition's digest: layout is kept apart from it.

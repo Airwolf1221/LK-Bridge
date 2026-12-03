@@ -6,7 +6,7 @@
  * inspector configuring a stat node, the problems list selecting what it names, a conflict shown when the tree changed
  * elsewhere, and the read-only view saving nothing. jsdom has no canvas: a recording stand-in for the 2D context.
  */
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, configure, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { baseRoutes, installApi, renderApp, useDom, type Call } from './helpers';
@@ -28,6 +28,9 @@ function stubCanvas() {
   );
 }
 beforeEach(stubCanvas);
+// The builder waits on its autosave (AUTOSAVE_MS) and then on the request it makes after it: on a loaded CI machine
+// the default second of findBy/waitFor is too close. Only this file's worker is affected.
+configure({ asyncUtilTimeout: 5000 });
 
 const NOW = 1_800_000_000_000;
 const stat = (nodeId: string, x: number) => ({
@@ -308,6 +311,77 @@ describe('the Skill Tree Builder', () => {
     // No second try on its own: the owner chooses.
     await act(() => new Promise((r) => setTimeout(r, 1200)));
     expect(saves(api)).toHaveLength(1);
+  });
+
+  it('importing over the tree shows the file’s check first; Cancel changes nothing, Replace imports it', async () => {
+    const preview = {
+      tree: {
+        graphId: 'combat',
+        version: 'v2',
+        title: 'Combat',
+        kind: 'combat',
+        roots: 1,
+        nodes: 4,
+        edges: 3,
+      },
+      check: check({
+        problems: [
+          {
+            severity: 'error',
+            code: 'unreachable',
+            message: 'No root reaches this node: link it, or make the nodes on its way transit.',
+            elements: ['lonely'],
+          },
+          {
+            severity: 'incomplete',
+            code: 'blank',
+            message: 'A blank Ability: still to be written.',
+            elements: ['strike'],
+          },
+        ],
+        counts: { errors: 1, warnings: 0, incomplete: 1 },
+      }),
+    };
+    const api = installApi(
+      routes({
+        'POST /skill-trees/import/preview': preview,
+        'POST /skill-trees/import': { id: 'st_1', revision: 2, check: check() },
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp('/ui/skill-trees/st_1');
+    await waitFor(() => expect(canvas()).toHaveAttribute('aria-label', expect.stringContaining('3 nodes')));
+    const file = () =>
+      new File([JSON.stringify({ definition: {} })], 'combat-v2.skill-tree.json', {
+        type: 'application/json',
+      });
+
+    await user.upload(screen.getByLabelText('Import…'), file());
+    const dialog = await screen.findByRole('dialog', { name: 'Replace this tree with the file?' });
+    expect(api.find('POST', '/skill-trees/import/preview')[0]!.body).toEqual({
+      document: '{"definition":{}}',
+    });
+    expect(dialog).toHaveTextContent(
+      'combat-v2.skill-tree.json holds Combat combat@v2 (combat): 1 roots, 4 nodes, 3 links.',
+    );
+    expect(dialog).toHaveTextContent('a different tree or version from this one (combat@v1)');
+    expect(within(dialog).getByText('1 errors')).toBeInTheDocument();
+    expect(within(dialog).getByText('1 incomplete')).toBeInTheDocument();
+    expect(within(dialog).getByRole('region', { name: 'Errors in the file' })).toHaveTextContent('lonely');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(api.find('POST', '/skill-trees/import')).toHaveLength(0);
+
+    await user.upload(screen.getByLabelText('Import…'), file());
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Replace' }));
+    await waitFor(() =>
+      expect(api.find('POST', '/skill-trees/import')[0]!.body).toEqual({
+        document: '{"definition":{}}',
+        into: 'st_1',
+        confirm: true,
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('the read-only view has no palette or editing, and saves nothing', async () => {

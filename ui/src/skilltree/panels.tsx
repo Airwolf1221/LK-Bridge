@@ -1344,3 +1344,112 @@ export function HistoryPanel({
     </div>
   );
 }
+
+// ------------------------------------------------------------------------------------------ import preview
+
+export interface ImportPreviewResult {
+  tree: {
+    graphId: string;
+    version: string;
+    title: string;
+    kind: string;
+    roots: number;
+    nodes: number;
+    edges: number;
+  };
+  check: CheckResult;
+}
+
+const SHOWN = 8;
+
+/**
+ * Before a file replaces this tree: what the file holds and what the bridge's check says of it (its errors and
+ * warnings, its blanks still to fill), with Replace and Cancel. Nothing is changed until Replace.
+ */
+export function ImportPreview({
+  fileName,
+  preview,
+  current,
+  busy,
+  onReplace,
+  onCancel,
+}: {
+  fileName: string;
+  preview: ImportPreviewResult;
+  current: Pick<Draft, 'graphId' | 'version'>;
+  busy: boolean;
+  onReplace: () => void;
+  onCancel: () => void;
+}) {
+  const { tree, check } = preview;
+  const errors = check.problems.filter((p) => p.severity === 'error');
+  const warnings = check.problems.filter((p) => p.severity === 'warning');
+  const s = check.totals.byStatus;
+  const other = tree.graphId !== current.graphId || tree.version !== current.version;
+  const list = (title: string, items: Problem[]) =>
+    items.length > 0 && (
+      <section aria-label={title}>
+        <h3>{title}</h3>
+        <ul className="st-preview-list">
+          {items.slice(0, SHOWN).map((p, i) => (
+            <li key={i}>
+              {p.elements.length > 0 && <span className="mono">{p.elements.join(' — ')}: </span>}
+              {p.message}
+            </li>
+          ))}
+        </ul>
+        {items.length > SHOWN && <p className="muted small-note">And {items.length - SHOWN} more.</p>}
+      </section>
+    );
+  return (
+    <div className="overlay" onKeyDown={(e) => e.key === 'Escape' && onCancel()}>
+      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="import-preview-title">
+        <h2 id="import-preview-title">Replace this tree with the file?</h2>
+        <div className="dialog-body">
+          <p>
+            <span className="mono">{fileName}</span> holds <strong>{tree.title || tree.graphId}</strong>{' '}
+            <span className="mono">
+              {tree.graphId}@{tree.version}
+            </span>{' '}
+            ({tree.kind}): {tree.roots} roots, {tree.nodes} nodes, {tree.edges} links.
+          </p>
+          {other && (
+            <p className="st-invalid">
+              It is a different tree or version from this one (
+              <span className="mono">
+                {current.graphId}@{current.version}
+              </span>
+              ): replacing takes its id and version too.
+            </p>
+          )}
+          <p role="status" className="row">
+            <span className={`badge ${errors.length ? 'badge-bad' : 'badge-ok'}`}>
+              {check.counts.errors} errors
+            </span>
+            <span className={`badge ${warnings.length ? 'badge-warn' : ''}`}>
+              {check.counts.warnings} warnings
+            </span>
+            <span className="badge badge-info">{check.counts.incomplete} incomplete</span>
+          </p>
+          <p className="small-note">
+            {s.approved ?? 0} approved, {s.drafted ?? 0} drafted, {s.blank ?? 0} blank.{' '}
+            {check.complete ? 'Complete: every rule holds and nothing is blank.' : ''}
+          </p>
+          {list('Errors in the file', errors)}
+          {list('Warnings in the file', warnings)}
+          <p className="muted small-note">
+            What this tree is now is kept in its history first, so you can go back to it.
+          </p>
+        </div>
+        <div className="actions">
+          <button type="button" autoFocus onClick={onCancel}>
+            Cancel
+          </button>
+          <button type="button" className="primary" disabled={busy} onClick={onReplace}>
+            Replace
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
