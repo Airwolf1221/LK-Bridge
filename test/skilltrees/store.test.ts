@@ -13,7 +13,7 @@ import { runMigrations } from '../../src/db/migrate.js';
 import { openDatabase, type Db } from '../../src/db/open.js';
 import { skillsV2 } from '../../src/progression/core/skill-rules.js';
 import { loadGraph } from '../../src/progression/skills/definitions.js';
-import { toDefinition } from '../../src/skilltrees/check.js';
+import { checkDraft, toDefinition } from '../../src/skilltrees/check.js';
 import { EXCHANGE_FORMAT, importDocument } from '../../src/skilltrees/exchange.js';
 import type { Draft } from '../../src/skilltrees/model.js';
 import { SkillTreeStore, type SkillTreeSettings } from '../../src/skilltrees/store.js';
@@ -207,6 +207,160 @@ describe('export and import', () => {
     expect(JSON.stringify(doc.definition)).not.toMatch(/"x":|"label"|"intent"|"status"|Named/);
     // A round trip gives the same draft (in the definition's canonical order).
     expect(ordered(importDocument(JSON.parse(JSON.stringify(doc))))).toEqual(ordered(store.get(P, id).draft));
+  });
+
+  it('carries a stat node with several effects through save, history, export and import, and the engine loads it', () => {
+    const { id } = store.create(P, { graphId: 'combat-sample', kind: 'combat' }, 'owner');
+    const sample = sampleTree({ clusters: 1, ring: 3 });
+    const target = sample.nodes.find((n) => n.category === 'minor')!;
+    const two = [
+      { target: 'INT', stackGroup: 'skill', kind: 'flat', value: '1', applicability: [] },
+      { target: 'apRate', stackGroup: 'skill', kind: 'percent', value: '10', applicability: [] },
+    ];
+    const withTwo: Draft = {
+      ...sample,
+      nodes: sample.nodes.map((n) =>
+        n.nodeId === target.nodeId ? { ...n, content: { ...n.content, effects: two } } : n,
+      ),
+    };
+    const filled: Draft = {
+      ...withTwo,
+      nodes: withTwo.nodes.map((n) =>
+        n.status !== 'blank'
+          ? n
+          : {
+              ...n,
+              status: 'approved' as const,
+              author: 'owner',
+              content:
+                n.category === 'mastery'
+                  ? {
+                      mastery: {
+                        options: [
+                          {
+                            id: 'o',
+                            effect: {
+                              target: 'END',
+                              stackGroup: 'mastery',
+                              kind: 'flat',
+                              value: '1',
+                              applicability: [],
+                            },
+                          },
+                        ],
+                      },
+                    }
+                  : { name: 'Named' },
+            },
+      ),
+    };
+    const saved = store.save(P, id, 1, filled, 'owner');
+    expect(saved.check.counts.errors).toBe(0);
+    expect(saved.check.complete).toBe(true);
+    const effectsOf = (d: Draft) => d.nodes.find((n) => n.nodeId === target.nodeId)!.content!.effects;
+    expect(effectsOf(store.get(P, id).draft)).toEqual(two);
+    // The engine's own loader accepts the exported definition, with both effects, and agrees on the digest.
+    const doc = JSON.parse(JSON.stringify(store.export(P, id))) as {
+      definition: { nodes: { nodeId: string; effects: unknown[] }[] };
+      digest: string;
+    };
+    expect(doc.definition.nodes.find((n) => n.nodeId === target.nodeId)!.effects).toEqual(two);
+    expect(loadGraph(doc.definition, skillsV2).digest).toBe(doc.digest);
+    // Re-import gives the same two effects; so does going back to a checkpoint taken with them.
+    expect(effectsOf(importDocument(doc))).toEqual(two);
+    const before = store.checkpoint(P, id, 'two effects', 'owner');
+    clock += 1;
+    store.save(
+      P,
+      id,
+      saved.revision,
+      {
+        ...filled,
+        nodes: filled.nodes.map((n) =>
+          n.nodeId === target.nodeId ? { ...n, content: { ...n.content, effects: [two[0]!] } } : n,
+        ),
+      },
+      'owner',
+    );
+    expect(effectsOf(store.get(P, id).draft)).toHaveLength(1);
+    clock += 1;
+    store.restore(P, id, before.id, 'owner');
+    expect(effectsOf(store.get(P, id).draft)).toEqual(two);
+    expect(effectsOf(store.revision(P, id, before.id))).toEqual(two);
+  });
+
+  it('carries a node on a group’s centre through save, history, export and import, and older layouts without it', () => {
+    const { id } = store.create(P, { graphId: 'combat-sample', kind: 'combat' }, 'owner');
+    const sample = sampleTree({ clusters: 1, ring: 3 });
+    const group = sample.layout.groups[0]!;
+    // The Xiulian centre root held at the centre of a group, and a stat node on an orbit of the same group.
+    const anchored: Draft = {
+      ...sample,
+      layout: {
+        ...sample.layout,
+        nodes: {
+          ...sample.layout.nodes,
+          xiulian: {
+            ...sample.layout.nodes.xiulian!,
+            x: group.x,
+            y: group.y,
+            group: group.id,
+            orbit: null,
+            slot: null,
+            centre: true,
+          },
+        },
+      },
+    };
+    const saved = store.save(P, id, 1, anchored, 'owner');
+    const before = store.checkpoint(P, id, 'anchored', 'owner');
+    expect(store.get(P, id).draft.layout.nodes.xiulian).toMatchObject({
+      group: group.id,
+      orbit: null,
+      slot: null,
+      centre: true,
+    });
+    expect(store.get(P, id).draft).toEqual(anchored);
+    // Layout only: the same tree without the anchor has the same check and digest.
+    expect(saved.check.counts.errors).toBe(0);
+    const plain = store.create(P, { graphId: 'combat-plain', kind: 'combat' }, 'owner');
+    expect(store.save(P, plain.id, 1, { ...sample, graphId: 'combat-plain' }, 'owner').check.digest).toBe(
+      checkDraft({ ...anchored, graphId: 'combat-plain' }).digest,
+    );
+
+    // History: going back to the checkpoint brings the anchor back.
+    clock += 1;
+    store.save(
+      P,
+      id,
+      saved.revision,
+      { ...anchored, layout: { ...anchored.layout, nodes: sample.layout.nodes } },
+      'owner',
+    );
+    expect(store.get(P, id).draft.layout.nodes.xiulian!.centre).toBe(false);
+    clock += 1;
+    store.restore(P, id, before.id, 'owner');
+    expect(store.get(P, id).draft).toEqual(anchored);
+
+    // Export and import: the layout part carries it, and it comes back as it was.
+    const doc = JSON.parse(JSON.stringify(store.export(P, id))) as {
+      layout: { nodes: Record<string, { centre?: boolean }> };
+      definition: Record<string, unknown>;
+    };
+    expect(doc.layout.nodes.xiulian!.centre).toBe(true);
+    expect(JSON.stringify(doc.definition)).not.toMatch(/centre":true/);
+    expect(ordered(importDocument(doc))).toEqual(ordered(anchored));
+    const copy = store.import(P, { ...doc, definition: { ...doc.definition, version: 'v9' } }, 'owner');
+    expect(store.get(P, copy.id).draft.layout.nodes.xiulian).toMatchObject({ group: group.id, centre: true });
+
+    // A file or a draft from before the anchor existed has no marker, and needs no migration.
+    for (const l of Object.values(doc.layout.nodes)) delete l.centre;
+    const older = importDocument(doc);
+    expect(older.layout.nodes.xiulian).toMatchObject({ group: group.id, centre: false });
+    // Two elements on one group's centre are refused when saved or imported.
+    const twice = JSON.parse(JSON.stringify(anchored)) as Draft;
+    twice.layout.nodes[twice.nodes[0]!.nodeId] = { ...twice.layout.nodes.xiulian! };
+    expect(() => store.save(P, id, store.get(P, id).revision, twice, 'owner')).toThrow(/already held by/);
   });
 
   it('imports as a new tree, or over a tree (keeping its state first), and takes a bare engine definition', () => {

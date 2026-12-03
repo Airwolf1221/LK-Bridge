@@ -92,6 +92,94 @@ test('builds on a sample tree: palette, autosave, undo, linking and the read-onl
   expect(problems).toEqual([]);
 });
 
+test('a node dragged onto a group’s centre snaps there and becomes its handle: dragging it moves the whole group', async ({
+  page,
+}) => {
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(e.message));
+  const tree = await fixture(page, 'clusters=1&graph=combat-centre-e2e');
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await signIn(page, `/ui/skill-trees/${tree.id}`);
+  const canvas = page.getByTestId('skill-tree-canvas');
+  await expect(canvas).toHaveAttribute('data-drawn-nodes', String(tree.nodes + tree.roots), {
+    timeout: 20_000,
+  });
+  const box = (await canvas.boundingBox())!;
+  const at = (x: number, y: number) => ({ x: box.x + x, y: box.y + y });
+  const layoutOf = async () => {
+    await expect(page.getByText('All changes saved')).toBeVisible({ timeout: 10_000 });
+    const r = await page.request.get(`/api/admin/skill-trees/${tree.id}/export`);
+    expect(r.ok()).toBe(true);
+    return (
+      (await r.json()) as {
+        layout: {
+          groups: { id: string; x: number; y: number; orbits: unknown[] }[];
+          nodes: Record<
+            string,
+            { x: number; y: number; group: string | null; orbit: number | null; centre: boolean }
+          >;
+        };
+      }
+    ).layout;
+  };
+
+  const initial = await layoutOf();
+  // A group, then a stat node beside it (snapping off, so it stays where it is put).
+  const snap = page.getByLabel(/Snap to orbits and centres/);
+  await snap.uncheck();
+  await page.getByRole('button', { name: 'Group with orbits' }).click();
+  const group = at(60, 60);
+  await page.mouse.click(group.x, group.y);
+  await page.getByRole('button', { name: 'Stat node' }).click();
+  const start = at(60, 150);
+  await page.mouse.click(start.x, start.y);
+  await expect(page.getByRole('region', { name: 'Node' })).toBeVisible();
+  const before = await layoutOf();
+  const mine = before.groups.find((x) => !initial.groups.some((i) => i.id === x.id))!;
+  const node = Object.keys(before.nodes).find((id) => !(id in initial.nodes))!;
+  expect(before.nodes[node]).toMatchObject({ group: null, centre: false });
+
+  // Dragged onto the centre of the group (within the reach of a slot) with snapping on: it joins the group there.
+  await snap.check();
+  await canvas.focus();
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  for (let i = 1; i <= 8; i++)
+    await page.mouse.move(
+      start.x + ((group.x + 3 - start.x) * i) / 8,
+      start.y + ((group.y + 2 - start.y) * i) / 8,
+    );
+  await page.mouse.up();
+  const anchored = await layoutOf();
+  const g = anchored.groups.find((x) => x.id === mine.id)!;
+  expect(anchored.nodes[node]).toMatchObject({ group: g.id, orbit: null, centre: true, x: g.x, y: g.y });
+  await page.getByRole('region', { name: 'Node' }).getByRole('button', { name: 'Select its group' }).click();
+  await expect(page.getByRole('region', { name: 'Group' })).toContainText(`${node} at its centre`);
+  await shot(page, 'builder-centre-anchored');
+
+  // Dragging the centre node moves the group, orbits and all, with the node staying on its centre.
+  await page.mouse.move(group.x, group.y);
+  await page.mouse.down();
+  for (let i = 1; i <= 8; i++) await page.mouse.move(group.x + (200 * i) / 8, group.y + (120 * i) / 8);
+  await page.mouse.up();
+  const moved = await layoutOf();
+  const g2 = moved.groups.find((x) => x.id === mine.id)!;
+  expect(g2.x).toBeGreaterThan(g.x);
+  expect(g2.y).toBeGreaterThan(g.y);
+  expect(g2.orbits).toEqual(g.orbits);
+  expect(moved.nodes[node]).toMatchObject({ group: g.id, centre: true, x: g2.x, y: g2.y });
+  await shot(page, 'builder-centre-moved');
+
+  // Detach: it stays where it stands, the group where it is.
+  await page.getByRole('searchbox', { name: 'Find a node by id or label' }).fill(node);
+  await page.getByRole('list', { name: 'Matches' }).getByRole('button').first().click();
+  await page.getByRole('button', { name: 'Detach' }).click();
+  const detached = await layoutOf();
+  expect(detached.nodes[node]).toMatchObject({ group: null, centre: false, x: g2.x, y: g2.y });
+  expect(detached.groups.find((x) => x.id === mine.id)).toMatchObject({ x: g2.x, y: g2.y });
+  expect(problems).toEqual([]);
+});
+
 test('draws about 3,000 nodes and 4,000 links smoothly while panning and zooming', async ({ page }) => {
   const tree = await fixture(page, 'clusters=60&dense=1&graph=combat-scale');
   expect(tree.nodes).toBeGreaterThanOrEqual(3000);

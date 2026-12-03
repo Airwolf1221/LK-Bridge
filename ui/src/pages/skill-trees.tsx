@@ -16,20 +16,26 @@ import {
   addGroup,
   addNode,
   addRoot,
+  anchorToCentre,
   applyStat,
   approve,
+  centreOf,
   clearContent,
   connect,
   copy,
   deleteElements,
   deleteGroup,
+  detach,
   disconnect,
+  duplicateGroup,
   elementIds,
+  membersOf,
   moveElements,
   moveGroup,
-  nearestSlot,
+  nearestAnchor,
   paste,
   placeElement,
+  placeOnSlot,
   renameElement,
   search,
   setOrbits,
@@ -38,6 +44,7 @@ import {
   updateGroup,
   updateNodes,
   updateRoot,
+  type Anchor,
   type CheckResult,
   type Clip,
   type Draft,
@@ -89,6 +96,8 @@ interface TreeSummary {
 
 /** How long after the last change the draft is saved by itself. */
 export const AUTOSAVE_MS = 800;
+/** Edits to one stat form this close together are one undo step. */
+const COALESCE_MS = 2000;
 /** How many steps undo remembers. */
 const UNDO_DEPTH = 200;
 
@@ -344,6 +353,8 @@ const NO_OVERLAY: Overlay = {
 
 /** World-unit reach for snapping onto an orbit slot. */
 const SNAP_REACH = 36;
+/** What placing an element on an anchor sets in its layout. */
+const anchorPlace = (a: Anchor) => ({ group: a.group, orbit: a.orbit, slot: a.slot, centre: a.centre });
 
 function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolean; reload: () => void }) {
   const api = useProjectApi();
@@ -364,11 +375,22 @@ function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolea
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
+  // Edits made as the owner types in a form (`coalesce`) share one undo step while they follow each other closely.
+  const lastEdit = useRef<{ key: string; at: number } | null>(null);
   const commit = useCallback(
-    (next: Draft) => {
+    (next: Draft, coalesce?: string) => {
       if (readOnly || next === draftRef.current) return;
-      past.current.push(draftRef.current);
-      if (past.current.length > UNDO_DEPTH) past.current.shift();
+      const at = Date.now();
+      const merge =
+        coalesce !== undefined &&
+        past.current.length > 0 &&
+        lastEdit.current?.key === coalesce &&
+        at - lastEdit.current.at < COALESCE_MS;
+      lastEdit.current = coalesce === undefined ? null : { key: coalesce, at };
+      if (!merge) {
+        past.current.push(draftRef.current);
+        if (past.current.length > UNDO_DEPTH) past.current.shift();
+      }
       future.current = [];
       setDraft(next);
       setSaveState((s) => (s === 'conflict' ? s : 'unsaved'));
@@ -379,6 +401,7 @@ function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolea
   const undo = useCallback(() => {
     const prev = past.current.pop();
     if (!prev) return;
+    lastEdit.current = null;
     future.current.push(draftRef.current);
     setDraft(prev);
     setSaveState((s) => (s === 'conflict' ? s : 'unsaved'));
@@ -387,6 +410,7 @@ function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolea
   const redo = useCallback(() => {
     const next = future.current.pop();
     if (!next) return;
+    lastEdit.current = null;
     past.current.push(draftRef.current);
     setDraft(next);
     setSaveState((s) => (s === 'conflict' ? s : 'unsaved'));
@@ -617,8 +641,8 @@ function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolea
   const now = () => Date.now();
   const placeAt = (p: Point) => {
     const d = draftRef.current;
-    const slot = snap ? nearestSlot(d, p.x, p.y, SNAP_REACH) : null;
-    return { x: slot?.x ?? p.x, y: slot?.y ?? p.y, slot };
+    const anchor = snap ? nearestAnchor(d, p.x, p.y, SNAP_REACH) : null;
+    return { x: anchor?.x ?? p.x, y: anchor?.y ?? p.y, anchor };
   };
   const place = (a: Armed, p: Point) => {
     const d = draftRef.current;
@@ -638,17 +662,11 @@ function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolea
             y: at.y,
             region,
             now: now(),
-            ...(at.slot ? { place: { group: at.slot.group, orbit: at.slot.orbit, slot: at.slot.slot } } : {}),
+            ...(at.anchor ? { place: anchorPlace(at.anchor) } : {}),
           })
         : addRoot(d, { type: a.type, x: at.x, y: at.y, region });
     const next =
-      at.slot && a.kind === 'root'
-        ? placeElement(made.draft, made.id, {
-            group: at.slot.group,
-            orbit: at.slot.orbit,
-            slot: at.slot.slot,
-          })
-        : made.draft;
+      at.anchor && a.kind === 'root' ? placeElement(made.draft, made.id, anchorPlace(at.anchor)) : made.draft;
     commit(next);
     selectOnly([made.id]);
   };
@@ -680,7 +698,11 @@ function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolea
       setSelection((s) => (s.has(from) ? new Set([...s].map((x) => (x === from ? to : x))) : s));
       return null;
     },
-    applyStat: (ids, c) => commit(applyStat(draftRef.current, ids, c, now())),
+    applyStat: (ids, c, live) =>
+      commit(
+        applyStat(draftRef.current, ids, c, now()),
+        live ? `stat:${[...ids].sort().join(',')}` : undefined,
+      ),
     setRegion: (ids, r) => commit(setRegion(draftRef.current, ids, r)),
     setNodes: (ids, patch) => commit(updateNodes(draftRef.current, ids, patch)),
     setRoot: (rid, patch) => commit(updateRoot(draftRef.current, rid, patch)),
@@ -697,6 +719,31 @@ function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolea
       commit(made.draft);
       setSelection(new Set(made.ids));
       return null;
+    },
+    anchor: (id, group) => {
+      const made = anchorToCentre(draftRef.current, id, group);
+      if ('error' in made) return made.error;
+      commit(made.draft);
+      return null;
+    },
+    placeOnSlot: (id, group, orbit, slot) => {
+      const made = placeOnSlot(draftRef.current, id, group, orbit, slot);
+      if ('error' in made) return made.error;
+      commit(made.draft);
+      return null;
+    },
+    detach: (ids) => commit(detach(draftRef.current, ids)),
+    selectGroup: (group) => {
+      setSelection(new Set());
+      setSelectedEdge(null);
+      setSelectedGroup(group);
+    },
+    duplicateGroup: (group) => {
+      const made = duplicateGroup(draftRef.current, group, 60, 60);
+      if (!made) return;
+      commit(made.draft);
+      setSelection(new Set(made.ids));
+      setSelectedGroup(made.group);
     },
     setLabel: (eid, label) =>
       commit({
@@ -752,7 +799,19 @@ function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolea
         else ids.add(hit);
       } else ids = selection.has(hit) ? new Set(selection) : new Set([hit]);
       selectOnly(ids);
-      if (!readOnly && ids.has(hit)) gesture.current = { kind: 'drag', start: p, ids, moved: false };
+      if (!readOnly && ids.has(hit)) {
+        // A node anchored to a group's centre is the group's handle: dragging it alone moves the whole group.
+        const held = ids.size === 1 ? centreOf(draftRef.current, hit) : null;
+        gesture.current = held
+          ? {
+              kind: 'group',
+              start: p,
+              group: held,
+              ids: new Set(membersOf(draftRef.current, held)),
+              moved: false,
+            }
+          : { kind: 'drag', start: p, ids, moved: false };
+      }
       return;
     }
     const g = hitGroup(s, p, 12 / view.current.scale);
@@ -791,11 +850,11 @@ function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolea
     const o = overlay.current;
     if (!g) {
       if (armed && !readOnly) {
-        const at = armed.kind === 'group' ? { x: p.x, y: p.y, slot: null } : placeAt(p);
+        const at = armed.kind === 'group' ? { x: p.x, y: p.y, anchor: null } : placeAt(p);
         overlay.current = {
           ...o,
           ghost: { x: at.x, y: at.y },
-          snap: at.slot ? { x: at.x, y: at.y } : null,
+          snap: at.anchor ? { x: at.x, y: at.y } : null,
           hover: null,
         };
       } else {
@@ -824,8 +883,8 @@ function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolea
         if (g.kind === 'drag' && snap && g.ids.size === 1) {
           const only = [...g.ids][0]!;
           const from = sceneRef.current.positions.get(only)!;
-          const slot = nearestSlot(draftRef.current, from.x + dx, from.y + dy, SNAP_REACH);
-          if (slot) snapAt = { x: slot.x, y: slot.y };
+          const anchor = nearestAnchor(draftRef.current, from.x + dx, from.y + dy, SNAP_REACH, g.ids);
+          if (anchor) snapAt = { x: anchor.x, y: anchor.y };
         }
         overlay.current = {
           ...o,
@@ -863,17 +922,9 @@ function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolea
         dy = p.y - g.start.y;
       const only = g.ids.size === 1 ? [...g.ids][0]! : null;
       const from = only ? sceneRef.current.positions.get(only) : undefined;
-      const slot = only && from && snap ? nearestSlot(d, from.x + dx, from.y + dy, SNAP_REACH) : null;
-      if (only && slot)
-        commit(
-          placeElement(d, only, {
-            x: slot.x,
-            y: slot.y,
-            group: slot.group,
-            orbit: slot.orbit,
-            slot: slot.slot,
-          }),
-        );
+      const anchor =
+        only && from && snap ? nearestAnchor(d, from.x + dx, from.y + dy, SNAP_REACH, g.ids) : null;
+      if (only && anchor) commit(placeElement(d, only, { x: anchor.x, y: anchor.y, ...anchorPlace(anchor) }));
       else commit(moveElements(d, g.ids, dx, dy));
     } else if (g?.kind === 'group' && g.moved) {
       commit(moveGroup(d, g.group, p.x - g.start.x, p.y - g.start.y));
@@ -1203,10 +1254,10 @@ function Editor({ loaded, readOnly, reload }: { loaded: Loaded; readOnly: boolea
             <span className="st-sep" />
             <label
               className="inline small-text"
-              title="Snap new and moved nodes to the nearest orbit slot (S)"
+              title="Snap new and moved nodes to the nearest orbit slot or group centre (S)"
             >
               <input type="checkbox" checked={snap} onChange={(e) => setSnap(e.target.checked)} /> Snap to
-              orbits
+              orbits and centres
             </label>
             <label className="inline small-text">
               Region for new nodes{' '}

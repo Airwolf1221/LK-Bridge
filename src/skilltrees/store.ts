@@ -221,6 +221,7 @@ export class SkillTreeStore {
       group_id: string | null;
       orbit: number | null;
       slot: number | null;
+      centre: number;
       label: string;
       colour: string | null;
     }[];
@@ -269,6 +270,7 @@ export class SkillTreeStore {
               group: l.group_id,
               orbit: l.orbit,
               slot: l.slot,
+              centre: l.centre === 1,
               label: l.label,
               colour: l.colour,
             },
@@ -400,8 +402,8 @@ export class SkillTreeStore {
     for (const [a, b] of d.edges) edge.run(id, a, b);
     // Layout only for elements that exist; one that has none is placed at the origin.
     const place = db.prepare(
-      `INSERT INTO skill_tree_layout (tree_id, element_id, x, y, group_id, orbit, slot, label, colour)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO skill_tree_layout (tree_id, element_id, x, y, group_id, orbit, slot, centre, label, colour)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const el of [...d.roots.map((r) => r.rootId), ...d.nodes.map((n) => n.nodeId)]) {
       const l = d.layout.nodes[el] ?? {
@@ -410,10 +412,11 @@ export class SkillTreeStore {
         group: null,
         orbit: null,
         slot: null,
+        centre: false,
         label: '',
         colour: null,
       };
-      place.run(id, el, l.x, l.y, l.group, l.orbit, l.slot, l.label, l.colour);
+      place.run(id, el, l.x, l.y, l.group, l.orbit, l.slot, l.centre ? 1 : 0, l.label, l.colour);
     }
   }
 

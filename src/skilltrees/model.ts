@@ -139,6 +139,8 @@ export const layoutNodeShape = z.object({
   group: id.nullable().default(null),
   orbit: z.number().int().min(0).max(15).nullable().default(null),
   slot: z.number().int().min(0).max(359).nullable().default(null),
+  /** Anchored to the centre of its group (`group` is set; there is no orbit or slot). */
+  centre: z.boolean().default(false),
   label: text(120).default(''),
   colour: colour.nullable().default(null),
 });
@@ -153,10 +155,38 @@ export const groupShape = z.object({
   label: text(120).default(''),
   colour: colour.nullable().default(null),
 });
-export const layoutShape = z.object({
-  nodes: z.record(id, layoutNodeShape).default({}),
-  groups: z.array(groupShape).default([]),
-});
+export const layoutShape = z
+  .object({
+    nodes: z.record(id, layoutNodeShape).default({}),
+    groups: z.array(groupShape).default([]),
+  })
+  .superRefine((layout, ctx) => {
+    // A group's centre is held by at most one element, and only by one of that group's own.
+    const held = new Map<string, string>();
+    for (const [element, l] of Object.entries(layout.nodes)) {
+      if (!l.centre) continue;
+      const at = ['nodes', element] as const;
+      if (l.group === null || !layout.groups.some((g) => g.id === l.group))
+        ctx.addIssue({
+          code: 'custom',
+          path: [...at, 'group'],
+          message: 'A centre anchor needs a group of this tree.',
+        });
+      else if (l.orbit !== null || l.slot !== null)
+        ctx.addIssue({
+          code: 'custom',
+          path: [...at, 'centre'],
+          message: 'An element on a group’s centre has no orbit or slot.',
+        });
+      else if (held.has(l.group))
+        ctx.addIssue({
+          code: 'custom',
+          path: [...at, 'centre'],
+          message: `The centre of group “${l.group}” is already held by “${held.get(l.group)}”.`,
+        });
+      else held.set(l.group, element);
+    }
+  });
 
 export const draftShape = z.object({
   graphId: id,
