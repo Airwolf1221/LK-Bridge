@@ -55,6 +55,18 @@ The report (printed at the end) states each item as PASS, FAIL, INCONCLUSIVE or 
 
 (a) and (b) are assumptions: a FAIL is reported but does not fail the run; a failing family (d, e, f) or leftover does. The script's logic is dry-run against a mock in `test/tools/sandbox-dryrun.test.ts`.
 
+## The block-write versions check (v3 F15.3)
+
+`npm run test:sandbox -- block-versions-f15-3` (on the server: `deploy/sandbox-test.sh --project test -- block-versions-f15-3`)
+measures, in scratch documents it creates and deletes, whether the version a block write answers is the document's version
+afterwards, and whether the next write of a chain, sent with that answered version as its If-Match, is accepted: for
+`updateBlock` (plain, mention label changed, mention target changed, text around an unchanged mention), `insertBlock`,
+`deleteBlock` and `moveBlock` (each plain and with a mention). It prints two tables and a few computed lines; **NOTED rows
+are facts about LegendKeeper, never failures**. Everything between the two rules of the report is what to send back. The
+audit it is read against: [docs/reviews/F15-3-block-write-chains.md](../../docs/reviews/F15-3-block-write-chains.md). Code:
+`block-versions-f15-3.ts`; dry run against the mock, with the suspected second bump simulated:
+`test/sandbox-mock/block-versions-f15-3.test.ts`. About 120 writes and 190 reads, about ten minutes at the write pacing.
+
 ## The soak (chunk 8)
 
 `npm run soak:sandbox -- --project <name> [--writes N]` (on the server: `deploy/soak-sandbox.sh --project test`) runs about 1,000 writes and a matching

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — v3 F15.3 (investigation)
+
+- A new opt-in sandbox check, **`block-versions-f15-3`** (written, not run on LegendKeeper): whether the version a block
+  write answers is the document's version afterwards, and whether a chained If-Match is accepted, for `updateBlock`,
+  `insertBlock`, `deleteBlock` and `moveBlock`, each with and without a mention (raw, and as one engine job). Prints a
+  table; NOTED rows are facts, not failures. Its audit of every chained block write is
+  [docs/reviews/F15-3-block-write-chains.md](reviews/F15-3-block-write-chains.md). The job engine is unchanged; the fix
+  follows the owner's results.
+
 ## Unreleased — T1 Skill Tree Builder
 
 - A new dashboard page, **Progression › Skill Trees**, to design skill trees on a canvas in the style of a passive tree:
