@@ -47,8 +47,9 @@ later, and see every rule hold as they go, without anything reaching LegendKeepe
 6. **The canvas is Canvas 2D, not WebGL.** One canvas drawn in world coordinates under one transform; only what is in
    view is drawn; stat nodes are batched into one path per colour; labels only when zoomed in; hit-testing uses a
    grid index. Measured in Chromium (`test/e2e/skill-tree.spec.ts`) on a 1600×1000 window with 3,020 nodes, 6 roots
-   and 4,210 links all in view: a full redraw takes a median 4.4 ms (p95 7.1 ms), and panning holds 60 frames a
-   second (median frame 16.7 ms). WebGL would add a second rendering path for no measured need. On the bridge, the
+   and 4,210 links all in view, on the (shared, headless) test machine over two runs: a full redraw takes a median
+   4.4–7.6 ms (p95 7.1–12.6 ms), and the median frame while panning is 16.7 ms, i.e. 60 frames a second, with the
+   occasional slower frame (frame p95 16.8–50 ms). WebGL would add a second rendering path for no measured need. On the bridge, the
    autosave of that tree takes about 100 ms and its check about 30 ms (`test/skilltrees/scale.test.ts`).
 
 7. **The dashboard does not import the bridge's code.** `ui/src/skilltree/model.ts` mirrors the draft's shape and

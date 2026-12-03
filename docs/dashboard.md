@@ -417,8 +417,8 @@ no palette and no editing.
 
 Moving, grouping, relabelling and recolouring never change the definition's digest: layout is kept apart from it.
 
-Measured with 3,020 nodes and 4,210 links all in view (Chromium, 1600×1000): a redraw takes a median 4.4 ms (p95
-7.1 ms) and panning holds 60 frames a second; on the bridge, the autosave takes about 100 ms and its check about 30 ms
+Measured with 3,020 nodes and 4,210 links all in view (headless Chromium, 1600×1000, two runs): a redraw takes a
+median 4.4–7.6 ms (p95 7.1–12.6 ms) and the median frame while panning is 16.7 ms (60 frames a second); on the bridge, the autosave takes about 100 ms and its check about 30 ms
 (`test/e2e/skill-tree.spec.ts`, `test/skilltrees/scale.test.ts`).
 
 Settings (**Settings › Skill Tree Builder**): `SKILL_TREE_HISTORY_INTERVAL_SECONDS` (default 300),

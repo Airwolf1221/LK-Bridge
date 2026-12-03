@@ -52,6 +52,10 @@ describe('tools configuration', () => {
       automationCapPerRun: 100,
       artCallMaxGroups: 40,
       packCreateOwnerBatchMax: 25,
+      // T1 (ADR 0090): the Skill Tree Builder's history and size.
+      skillTreeHistoryIntervalSeconds: 300,
+      skillTreeHistoryMax: 200,
+      skillTreeMaxElements: 20000,
       progression: {
         ledgerDocument: 'System Ledger',
         ledgerFormat: 'code',
