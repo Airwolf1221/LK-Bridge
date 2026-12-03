@@ -8,7 +8,7 @@
  *    puts an age's existing parts right after the first part, moving no other document; unsplit ages are left alone.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { keyBetween } from '../../src/maps/rank.js';
+import { rankBetween } from '../../src/tree/rank-between.js';
 import { partsOf } from '../../src/chronology/parts.js';
 import { C, CUTS, f15World, FOURTH, intact, PROJECT, type F15World, type Obj } from './world.js';
 
@@ -304,7 +304,7 @@ describe('the reorder repair', () => {
       .sort()
       .pop()!;
     for (const id of ids) {
-      last = keyBetween(last, null);
+      last = rankBetween(last, null);
       w.repo.docs.get(id)!.rank = last;
     }
   };
@@ -384,6 +384,49 @@ describe('the reorder repair', () => {
   });
 });
 
+describe('a split page with LegendKeeper’s own kind of document ranks (v3 F15.2)', () => {
+  let w: F15World;
+  afterAll(async () => {
+    await w?.close();
+  });
+
+  it('places the new parts between "de" and "e", in range order, and the repair finds nothing left to do', async () => {
+    w = await f15World();
+    // The live page's ranks: the Fourth Age's table is "de" and the next document "e": no base-62 key lies between.
+    expect(ranks(w)[w.ages[FOURTH]!.table]).toBe('de');
+    const idsBefore = tabOrder(w);
+    const next = idsBefore[idsBefore.indexOf(w.ages[FOURTH]!.table) + 1]!;
+    expect(ranks(w)[next]).toBe('e');
+    const rec = await w.split(CUTS);
+    expect(rec.state, rec.error ?? '').toBe('complete');
+    expect(rec.progress.placement).toBeUndefined();
+    const parts = partsOf(w.age());
+    const now = ranks(w);
+    const mine = parts.map((p) => now[p.tableDocumentId]!);
+    expect(mine[0]).toBe('de');
+    expect(mine[1]! > 'de' && mine[1]! < mine[2]! && mine[2]! < 'e').toBe(true);
+    const order = tabOrder(w);
+    const at = order.indexOf(parts[0]!.tableDocumentId);
+    expect(order.slice(at, at + 3)).toEqual(parts.map((p) => p.tableDocumentId));
+    expect(order[at + 3]).toBe(next);
+    expect((await w.check()).filter((f) => f.kind === 'parts_out_of_order')).toEqual([]);
+  });
+
+  it('the repair places parts that stand at the end after "de" and before "e" (the live page after the first F15 split)', async () => {
+    const parts = partsOf(w.age());
+    // As the first F15 split left them: the later parts at the end ("|" and "}").
+    w.repo.docs.get(parts[1]!.tableDocumentId)!.rank = '|';
+    w.repo.docs.get(parts[2]!.tableDocumentId)!.rank = '}';
+    expect((await w.check()).filter((f) => f.kind === 'parts_out_of_order')).toHaveLength(1);
+    await propose(w, { kind: 'tabs', age: FOURTH });
+    const now = ranks(w);
+    const [r0, r1, r2] = parts.map((p) => now[p.tableDocumentId]!);
+    expect(r0).toBe('de');
+    expect(r1! > 'de' && r1! < r2! && r2! < 'e').toBe(true);
+    expect((await w.check()).filter((f) => f.kind === 'parts_out_of_order')).toEqual([]);
+  });
+});
+
 describe('a split page whose order keys cannot be placed between', () => {
   let w: F15World;
   afterAll(async () => {
@@ -392,10 +435,9 @@ describe('a split page whose order keys cannot be placed between', () => {
 
   it('still finishes the split, says why the parts were not placed, and the repair refuses with the reason', async () => {
     w = await f15World();
-    // Order keys no fractional index can sit beside (the model's own `r…` keys).
-    let n = 0;
-    for (const d of w.repo.liveDocs(w.repo.res.get(C.resource)!))
-      d.rank = `r${String(++n * 1000).padStart(10, '0')}`;
+    // The only keys nothing can be placed between: the part's own rank empty, the next document's the lowest ("0").
+    w.repo.docs.get(w.ages[FOURTH]!.table)!.rank = '';
+    w.repo.docs.get(w.mainDoc)!.rank = '0';
     const rec = await w.split(CUTS);
     expect(rec.state, rec.error ?? '').toBe('complete');
     expect(String(rec.progress.placement)).toContain('could not be worked out');
