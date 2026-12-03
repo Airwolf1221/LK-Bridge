@@ -2,7 +2,7 @@
  * v3 F15 (ADR 0090): "Propose a fix" for a `row_in_wrong_part`: a row of a split age that sits in a part whose years do
  * not hold its start year is moved to the part that does. The row's block is copied whole (its id, cells, marks and
  * mentions kept) into its part at its calendar place, then deleted where it was; its timeline event's link is pointed
- * at the part now holding it; both parts' Main counts change by one. The job is the ordinary chronology job
+ * at the part now holding it; each part's Main count is set to its rows after the move. The job is the ordinary chronology job
  * (src/chronology/plan.ts): every document locked, `bridge.expect` inside the lock (the row still exactly the block read
  * here), If-Match on every write, `bridge.verify`, the record (resume, never replay).
  */
@@ -146,6 +146,7 @@ export async function planPartMove(o: {
   if (!main || main.table.id === null)
     return refuse('CHRONOLOGY_CHANGED', 'The Main document has no Main table (with a block id); nothing was proposed.');
   const counts: WriteContext['counts'] = {};
+  const before: Record<string, number> = {};
   for (const p of [fromPart, toPart]) {
     const m = main.rows.find((r) => r.id === p.mainRowId);
     if (!m || m.count === null || !m.countCell?.paragraphId)
@@ -159,6 +160,7 @@ export async function planPartMove(o: {
       text: m.countText,
       age: m.age,
     };
+    before[p.mainRowId] = m.count;
   }
 
   // The row's event: by the pairing the check makes (a link first).
@@ -204,24 +206,23 @@ export async function planPartMove(o: {
       eventId: event.id,
       fields: { uri },
     });
-  writes.push(
-    {
-      kind: 'count',
-      age: age.name,
-      resourceId: rid,
-      documentId: c.mainDocumentId!,
-      rowId: toPart.mainRowId,
-      delta: 1,
-    },
-    {
-      kind: 'count',
-      age: age.name,
-      resourceId: rid,
-      documentId: c.mainDocumentId!,
-      rowId: fromPart.mainRowId,
-      delta: -1,
-    },
-  );
+  // Each part's count set to its rows after the move: one more and one fewer when the counts were in step, unchanged
+  // when the row was moved by hand (pasted in the app: no count followed it).
+  for (const [p, rows] of [
+    [toPart, toTable.rows.length + 1],
+    [fromPart, fromTable.rows.length - 1],
+  ] as const) {
+    const delta = rows - before[p.mainRowId]!;
+    if (delta !== 0)
+      writes.push({
+        kind: 'count',
+        age: age.name,
+        resourceId: rid,
+        documentId: c.mainDocumentId!,
+        rowId: p.mainRowId,
+        delta,
+      });
+  }
   const link = o.links.find((l) => l.tableDocumentId === fromDoc && l.rowId === row.id);
   const target: ChronologyTarget = {
     writes,
@@ -251,6 +252,7 @@ export async function planPartMove(o: {
       },
     },
     counts,
+    expectBefore: before,
     lanes: {},
     events: event ? { [event.id]: event.raw } : {},
     rowBlocks: { [rowKey(fromDoc, row.id!)]: block },
@@ -275,7 +277,7 @@ export async function planPartMove(o: {
       from: { tableDocumentId: fromDoc, part: fromPart.range },
       to: { tableDocumentId: toPart.tableDocumentId, part: toPart.range },
       event: event ? { id: event.id, name: event.name, uri: { before: event.uri, after: uri } } : null,
-      note: 'The row is copied whole (its id, cells, marks and mentions kept) to the part its start year belongs to, then deleted where it was; its event’s link follows it, and both parts’ Main counts change by one.',
+      note: 'The row is copied whole (its id, cells, marks and mentions kept) to the part its start year belongs to, then deleted where it was; its event’s link follows it, and each part’s Main count is set to its rows after the move (one more and one fewer when they were in step).',
     },
     markdown: {
       before: [`## ${fromLabel}`, line, '', `## ${toLabel}`].join('\n'),

@@ -24,7 +24,7 @@ import { nameKey } from '../tree/index.js';
 import { chronologyCheckers } from './checkers.js';
 import { PART_FIX_TOOL, planPartMove } from './part-move.js';
 import { planSplit, SplitError, SPLIT_TOOL, type SplitPlan } from './split.js';
-import { journalPlan, runSplit, SplitStore, type SplitRecord, type SplitRunDeps } from './split-run.js';
+import { journalPlan, runSplit, SplitStore, type SplitPhase, type SplitRecord, type SplitRunDeps } from './split-run.js';
 import {
   ageOfTableDocument,
   documentBytes,
@@ -135,11 +135,12 @@ export interface ChronologyDeps {
     readonly targetBytes: number;
     readonly targetRows: number;
   };
-  /** v3 F15 (tests): the split runner's batch size, and a hook after each of its phases (a test stops a split there). */
-  readonly splitHooks?: {
-    readonly batch?: number;
-    readonly afterPhase?: (phase: import('./split-run.js').SplitPhase) => void;
-  };
+}
+
+/** v3 F15 (tests): the split runner's batch size, and a hook after each of its phases (a test stops a split there). */
+export interface SplitHooks {
+  batch?: number;
+  afterPhase?: (phase: SplitPhase) => void;
 }
 
 /** v3 F15 (ADR 0090): the default sizes (the registry's defaults). */
@@ -295,6 +296,8 @@ export interface Chronology {
   readiness(projectId: string): Readiness;
   /** v3 F15 (ADR 0090): the journal of table splits. */
   readonly splits: SplitStore;
+  /** v3 F15: for tests only (empty in service): the split runner's batch size and a hook after each phase. */
+  readonly splitHooks: SplitHooks;
   /** v3 F15: the ages whose split is running or stopped (their automation and row tools wait). */
   splitting(projectId: string): ReadonlySet<string>;
   /**
@@ -1835,7 +1838,7 @@ export function createChronology(d: ChronologyDeps): Chronology {
 
   const sizes = () => d.sizes?.() ?? DEFAULT_TABLE_SIZES;
   const splits = new SplitStore(d.db, d.now);
-  const splitHooks = d.splitHooks ?? {};
+  const splitHooks: SplitHooks = {};
   const running = new Map<string, Promise<SplitRecord>>();
 
   const splitPart = (c: ChronologyConfig, ageName: string, doc?: string) => {
@@ -2067,6 +2070,7 @@ export function createChronology(d: ChronologyDeps): Chronology {
     linkEventToRow,
     readiness,
     splits,
+    splitHooks,
     splitting: (projectId) => splits.ages(projectId),
     planSplit: planSplitFor,
     startSplit,

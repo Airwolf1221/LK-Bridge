@@ -31,6 +31,7 @@ import type { Calendar, DateTextStyle } from '../calendar/index.js';
 import { mintClientId } from '../jobs/ids.js';
 import { blocksForWrite } from '../lk/spec-fields.js';
 import {
+  ageStartKcy,
   ageStartText,
   blockBytes,
   documentBytes,
@@ -351,7 +352,8 @@ export function planSplit(o: {
       cur.bytes += e.bytes;
     }
   }
-  const lo = part.fromKcy;
+  // The first part starts with the age's first year (a cut there, or before it, makes an empty part).
+  const lo = part.fromKcy ?? ageStartKcy(cal, age);
   const hi = part.toKcy;
   for (const k of cuts) {
     if ((lo !== null && k <= lo) || (hi !== null && k > hi))
