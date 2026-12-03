@@ -345,3 +345,36 @@ Since v3 F14.2:
 mention found again where the audit found it (a mention changed since is skipped, never searched for), replaced in its
 one text run, every other run, mark, link and mention kept, read back. The automation codes `chronology_prose_kcy` and
 `chronology_prose_old_date` do the same, one proposal (or, at Apply, one job) per page. Agents use `chronology_prose_fix`.
+
+## Ages in parts: the size warning and the split (v3 F15)
+
+[ADR 0090](adr/0090-v3-f15-chronology-ages-in-parts.md). LegendKeeper refuses a document near 1 MB, so an age's table
+can be split by year into **parts**: documents on the Universal Chronology page named `<Age> - Table (4A 1 to 4A 380)`
+and, for the last, `<Age> - Table (4A 381 onwards)` ("to" and "onwards", never a dash). Each part has its own Main row
+(`Fourth Arkonan Age (4A 1 to 4A 380)`, its count, its table link); all of them link to the age's **one timeline**. An
+age never split keeps its plain names and its one Main row, and its stored settings are unchanged.
+
+**A row belongs to the part holding its start year**, a range row included (`4A 378 - 4A 383` belongs with 4A 378); a
+year is never split. The timeline tools put a new row in its part, move a row whose date crosses a cut (both counts
+change), and point each event at its row's part. The check reads every part; a row found in the wrong part (pasted by
+hand, say) is **Row in the wrong part**, which "Apply fix" (or the automation code `chronology_row_in_wrong_part`)
+moves to its part, its event's link with it, each part's count set to its rows.
+
+**Size.** The check measures each table document as LegendKeeper's limit applies (the bytes of its blocks as a
+whole-document write sends them) and shows it in the Ages table's **Size** column, every part of a split age listed.
+Past the warning size (Settings, `CHRONOLOGY_TABLE_WARN_BYTES`, 400 KB) it reports **Table nearing the size limit**;
+past the split size (`CHRONOLOGY_TABLE_SPLIT_BYTES`, 500 KB), **Table due to be split**.
+
+**The split** (the "Table sizes and splits" card). "Plan the split" reads the table and writes nothing: it proposes cuts
+at year boundaries for parts of about `CHRONOLOGY_SPLIT_TARGET_ROWS` rows or `CHRONOLOGY_SPLIT_TARGET_BYTES`, whichever
+comes first, and shows each part's range, rows, first and last event and estimated size, and the cost. Move a cut to
+another year, add or remove one, plan again, then approve. The split then runs as journalled steps, each checking what
+is already there: create the new documents; copy each part's rows (same ids, cells, marks and mentions) under the age's
+heading and one sentence pointing to the first part; verify the copies; repoint the moved rows' events; add the Main
+rows; store the settings; **only then** delete the moved rows from the original; and finally rename it to its range.
+The first part keeps the age's introduction, Source Boundaries and Unresolved Material, and any row holding content
+LegendKeeper's API cannot copy (an inline icon, an unsupported block) stays there too. While it runs or waits stopped,
+the age's automation, repairs and timeline tools wait (`CHRONOLOGY_SPLITTING`). A stopped split resumes from its step
+with nothing lost or doubled; before it moves any event link it can be cancelled instead (its new documents are left
+for the owner to delete). Any part, the open last part included, can be split again. The owner's steps for the Fourth
+Arkonan Age are in [runbook-chronology-split.md](runbook-chronology-split.md).

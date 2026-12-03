@@ -40,7 +40,8 @@ import {
   type TargetWrite,
 } from './store.js';
 import type { SyncRefusal } from './sync.js';
-import { noTableMessage, readAgeTable, type AgeRow, type AgeTable } from './table.js';
+import { type AgeRow, type AgeTable } from './table.js';
+import { readAgeParts, rowDocument, tableDocumentIds, viewForKcy } from './parts.js';
 
 type Obj = Record<string, unknown>;
 
@@ -135,18 +136,29 @@ export async function planOrphanDelete(o: {
       `No age timeline of the chronology has an event ${o.ref.eventId}${o.ref.age ? ` (looked in ${ages[0]!.name})` : ''}.`,
     );
   const event = events.find((e) => e.id === o.ref.eventId)!;
-  const blocks = (await o.read('getDocumentBlocks', {
-    path: { resourceId, documentId: age.tableDocumentId },
-  })) as { blocks?: unknown[] } | undefined;
-  const table = readAgeTable(blocks?.blocks ?? [], o.calendar.parser, c.style.date, c.columns);
-  if (!table)
-    return refuse('CHRONOLOGY_CHANGED', noTableMessage(age.name, age.tableDocumentId, blocks, c.columns));
+  // v3 F15 (ADR 0090): every part of the age (an event without a row has none in any of them).
+  const all = await readAgeParts({
+    read: o.read,
+    resourceId,
+    age,
+    parser: o.calendar.parser,
+    style: c.style.date,
+    columns: c.columns,
+  });
+  const bad = all.parts.find((p) => p.problem);
+  if (bad) return refuse('CHRONOLOGY_CHANGED', bad.problem!);
+  const docs = new Set(tableDocumentIds(age));
+  // The part whose years hold the event's start (the nearest rows are read from it).
+  const homeDoc = viewForKcy(age, o.calendar.engine.kcyOf(event.start)).tableDocumentId;
+  const table: AgeTable =
+    all.parts.find((p) => p.part.tableDocumentId === homeDoc)?.table ?? all.parts[0]!.table!;
+  const allRows = all.rows;
   const marks = currentTableOnly(
-    table.rows,
-    (o.tableOnly ?? []).filter((m) => m.tableDocumentId === age.tableDocumentId),
+    allRows,
+    (o.tableOnly ?? []).filter((m) => docs.has(m.tableDocumentId)),
   );
-  const links = o.links.filter((l) => l.tableDocumentId === age.tableDocumentId);
-  const pairing = matchRowsAndEvents(table.rows, events, links, age, {
+  const links = o.links.filter((l) => docs.has(l.tableDocumentId));
+  const pairing = matchRowsAndEvents(allRows, events, links, age, {
     tableOnly: marks.current,
     kcyOf: (m) => o.calendar.engine.kcyOf(m),
   });
@@ -181,9 +193,7 @@ export async function planOrphanDelete(o: {
     );
   // Rows that look like its own but belong elsewhere (paired with another event, or table-only): they may stay as they
   // are; any other row that comes to match it before the approval stops the delete.
-  const ignore = table.rows
-    .filter((r) => r.id !== null && couldBeRowOf(r, ev))
-    .map((r) => ({ rowId: r.id!, texts: { description: r.description, date: r.dateText, kcy: r.kcyText } }));
+  const ignoreRows = allRows.filter((r) => r.id !== null && couldBeRowOf(r, ev));
   const nearest = nearestRows(table.rows, event.start);
   // CR-2026-11-R2 (R2-49) and ADR 0057 decision 2 (the owner's, 17 November 2026): an unpaired row whose Date cell cannot
   // be read has no date to compare, so it is matched by its name only (`couldBeRowOf`), and the bridge cannot rule out
@@ -208,18 +218,26 @@ export async function planOrphanDelete(o: {
     );
   // Rows whose date cannot be read that are accounted for (paired by a link, or marked table-only): any other row whose
   // date cannot be read found inside the lock (added, or its date made unreadable, since) stops the delete.
-  const unreadableKnown = table.rows.filter((r) => r.eventDate === null && r.id !== null).map((r) => r.id!);
   const link = links.find((l) => l.eventId === event.id) ?? null;
+  // One in-lock "still no row for it" per part (each part's own rows to ignore and unreadable rows accounted for).
+  const inDoc = (r: AgeRow, doc: string) => rowDocument(age, r) === doc;
   const writes: TargetWrite[] = [
-    {
+    ...all.parts.map((p): TargetWrite => ({
       kind: 'row.orphan',
       age: age.name,
       resourceId,
-      documentId: age.tableDocumentId,
+      documentId: p.part.tableDocumentId,
       event: { start: ev.start, end: ev.end, detail: ev.detail, name: event.name },
-      ignore,
-      unreadableKnown,
-    },
+      ignore: ignoreRows
+        .filter((r) => inDoc(r, p.part.tableDocumentId))
+        .map((r) => ({
+          rowId: r.id!,
+          texts: { description: r.description, date: r.dateText, kcy: r.kcyText },
+        })),
+      unreadableKnown: allRows
+        .filter((r) => inDoc(r, p.part.tableDocumentId) && r.eventDate === null && r.id !== null)
+        .map((r) => r.id!),
+    })),
     {
       kind: 'event.delete',
       age: age.name,
@@ -233,7 +251,7 @@ export async function planOrphanDelete(o: {
     ...(link ? { unlink: { tableDocumentId: link.tableDocumentId, rowId: link.rowId } } : {}),
   };
   const ctx: WriteContext = {
-    tableIds: { [age.tableDocumentId]: table.table.id ?? '' },
+    tableIds: Object.fromEntries(all.parts.map((p) => [p.part.tableDocumentId, p.table!.table.id ?? ''])),
     mainTableId: '',
     rows: {},
     counts: {},

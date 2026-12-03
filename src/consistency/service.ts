@@ -7,6 +7,7 @@
  * on (one read each). Neither ever writes, repairs or picks a winner (Repository Automation's Default Boundary: report,
  * never repair); the only write is the owner's own pick (design D6, ./fix.ts), made into one ordinary proposal.
  */
+import { allTableDocumentIds, tableDocumentIds } from '../chronology/parts.js';
 import { Slicer, yieldToLoop } from '../observability/slices.js';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Appraisal } from '../appraisal/service.js';
@@ -298,35 +299,41 @@ export class Consistency {
     const page = reader.page(cfg.resourceId);
     if (!page) return [];
     const out: ChronologyRowInput[] = [];
-    for (const age of cfg.ages) {
-      const doc = page.documents.find((x) => x.id === age.tableDocumentId);
-      if (!doc) continue;
-      const piece = (await this.d.piece(doc.sha256)) as { blocks?: unknown[] } | null;
-      const found = piece?.blocks
-        ? findTable(piece.blocks, { event: cfg.columns.event, date: cfg.columns.date, kcy: cfg.columns.kcy })
-        : null;
-      if (!found) continue;
-      for (const row of found.table.rows) {
-        if (!row.id) continue;
-        const event = row.cells[found.columns.event];
-        // The event cell's mentions with their text (rule A: a mention counts only as the name governing the verb).
-        const subjects = (event?.runs ?? []).flatMap((r) => {
-          const m = r.mention as Obj | undefined;
-          if (!m || typeof m !== 'object' || typeof m.resourceId !== 'string') return [];
-          const text = typeof m.text === 'string' ? m.text : typeof m.name === 'string' ? m.name : '';
-          return text.trim() ? [{ resourceId: m.resourceId, text }] : [];
-        });
-        out.push({
-          pageId: page.id,
-          documentId: doc.id,
-          rowId: row.id,
-          event: event?.text ?? '',
-          date: row.cells[found.columns.date]?.text ?? '',
-          mentions: [...new Set(row.cells.flatMap((c) => c.mentions.map((m) => m.resourceId)))],
-          ...(subjects.length ? { subjects } : {}),
-        });
+    // v3 F15 (ADR 0090): every part's table.
+    for (const age of cfg.ages)
+      for (const tableId of tableDocumentIds(age)) {
+        const doc = page.documents.find((x) => x.id === tableId);
+        if (!doc) continue;
+        const piece = (await this.d.piece(doc.sha256)) as { blocks?: unknown[] } | null;
+        const found = piece?.blocks
+          ? findTable(piece.blocks, {
+              event: cfg.columns.event,
+              date: cfg.columns.date,
+              kcy: cfg.columns.kcy,
+            })
+          : null;
+        if (!found) continue;
+        for (const row of found.table.rows) {
+          if (!row.id) continue;
+          const event = row.cells[found.columns.event];
+          // The event cell's mentions with their text (rule A: a mention counts only as the name governing the verb).
+          const subjects = (event?.runs ?? []).flatMap((r) => {
+            const m = r.mention as Obj | undefined;
+            if (!m || typeof m !== 'object' || typeof m.resourceId !== 'string') return [];
+            const text = typeof m.text === 'string' ? m.text : typeof m.name === 'string' ? m.name : '';
+            return text.trim() ? [{ resourceId: m.resourceId, text }] : [];
+          });
+          out.push({
+            pageId: page.id,
+            documentId: doc.id,
+            rowId: row.id,
+            event: event?.text ?? '',
+            date: row.cells[found.columns.date]?.text ?? '',
+            mentions: [...new Set(row.cells.flatMap((c) => c.mentions.map((m) => m.resourceId)))],
+            ...(subjects.length ? { subjects } : {}),
+          });
+        }
       }
-    }
     return out;
   }
 
@@ -385,7 +392,7 @@ export class Consistency {
       cal = this.d.chronology.calendar(projectId);
       style = cfg.style.date;
       chronologyPageId = cfg.resourceId && reader.page(cfg.resourceId) ? cfg.resourceId : null;
-      chron = { r: cfg.resourceId, a: cfg.ages.map((a) => a.tableDocumentId), c: cfg.columns, s: cfg.style };
+      chron = { r: cfg.resourceId, a: allTableDocumentIds(cfg), c: cfg.columns, s: cfg.style };
     } catch {
       // No chronology settings: no rows, no calendar.
     }

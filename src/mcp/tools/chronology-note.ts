@@ -3,6 +3,7 @@
  * bridge can attribute to the table's document) carries one note: the bridge syncs the table's rows to the timeline,
  * and sync_timeline_event adds one row with its event in one step. Nothing is refused.
  */
+import { allTableDocumentIds } from '../../chronology/parts.js';
 import type { Chronology } from '../../chronology/index.js';
 
 /** v3 F10 (ADR 0078, C4): the note a write to an age table carries (the owner's words). */
@@ -20,9 +21,7 @@ export function chronologyTableNote(
   try {
     const c = chronology.config(projectId);
     if (!c.confirmed || c.resourceId !== resourceId) return {};
-    return c.ages.some((a) => a.tableDocumentId === documentId)
-      ? { chronologyNote: CHRONOLOGY_TABLE_NOTE }
-      : {};
+    return allTableDocumentIds(c).includes(documentId) ? { chronologyNote: CHRONOLOGY_TABLE_NOTE } : {};
   } catch {
     return {};
   }

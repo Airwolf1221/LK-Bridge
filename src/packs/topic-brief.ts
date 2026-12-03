@@ -27,6 +27,7 @@
  * References (ADR 0054's non-current areas) are left out unless `include` names them, and what was left out is counted.
  * A name that resolves to several subjects is refused with the candidates, as `get_resource` refuses one.
  */
+import { tableDocumentIds } from '../chronology/parts.js';
 import { indexRoleOf } from '../tree/classify.js';
 import { inNarratives, narrativeScope } from '../narrative/scope.js';
 import { documentMetadata } from '../documents/hidden.js';
@@ -526,36 +527,38 @@ async function chronologyRows(
   const keys = names.map((n) => ({ name: n, key: nameKeyOf(n) })).filter((k) => k.key !== '');
   const rows: Obj[] = [];
   let total = 0;
-  for (const age of cfg.ages) {
-    const doc = page.documents.find((d) => d.id === age.tableDocumentId);
-    if (!doc) continue;
-    const piece = (await pd.services?.snapshots?.store.getJson<{ blocks?: unknown[] }>(doc.sha256)) ?? null;
-    const found = piece?.blocks
-      ? findTable(piece.blocks, { event: cfg.columns.event, date: cfg.columns.date, kcy: cfg.columns.kcy })
-      : null;
-    if (!found) continue;
-    for (const row of found.table.rows) {
-      const cell = (i: number) => row.cells[i];
-      const event = cell(found.columns.event);
-      const text = event?.text ?? '';
-      const mentioned = row.cells.some((c) => c.mentions.some((m) => subjectIds.has(m.resourceId)));
-      // A possessive still names the subject ("Al-Tibr’s fleet").
-      const k = ` ${nameKeyOf(text.replace(/['’]s\b/g, ''))} `;
-      const named = mentioned ? null : keys.find((x) => k.includes(` ${x.key} `));
-      if (!mentioned && !named) continue;
-      total++;
-      if (rows.length >= cap) continue;
-      rows.push({
-        age: age.name,
-        table: doc.name,
-        row: row.id,
-        event: text,
-        date: cell(found.columns.date)?.text ?? '',
-        kcy: cell(found.columns.kcy)?.text ?? '',
-        matchedBy: mentioned ? 'a mention of its page' : `its name “${named!.name}”`,
-      });
+  // v3 F15 (ADR 0090): every part's table.
+  for (const age of cfg.ages)
+    for (const tableId of tableDocumentIds(age)) {
+      const doc = page.documents.find((d) => d.id === tableId);
+      if (!doc) continue;
+      const piece = (await pd.services?.snapshots?.store.getJson<{ blocks?: unknown[] }>(doc.sha256)) ?? null;
+      const found = piece?.blocks
+        ? findTable(piece.blocks, { event: cfg.columns.event, date: cfg.columns.date, kcy: cfg.columns.kcy })
+        : null;
+      if (!found) continue;
+      for (const row of found.table.rows) {
+        const cell = (i: number) => row.cells[i];
+        const event = cell(found.columns.event);
+        const text = event?.text ?? '';
+        const mentioned = row.cells.some((c) => c.mentions.some((m) => subjectIds.has(m.resourceId)));
+        // A possessive still names the subject ("Al-Tibr’s fleet").
+        const k = ` ${nameKeyOf(text.replace(/['’]s\b/g, ''))} `;
+        const named = mentioned ? null : keys.find((x) => k.includes(` ${x.key} `));
+        if (!mentioned && !named) continue;
+        total++;
+        if (rows.length >= cap) continue;
+        rows.push({
+          age: age.name,
+          table: doc.name,
+          row: row.id,
+          event: text,
+          date: cell(found.columns.date)?.text ?? '',
+          kcy: cell(found.columns.kcy)?.text ?? '',
+          matchedBy: mentioned ? 'a mention of its page' : `its name “${named!.name}”`,
+        });
+      }
     }
-  }
   return {
     rows,
     count: total,

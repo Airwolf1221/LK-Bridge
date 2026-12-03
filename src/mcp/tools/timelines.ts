@@ -15,6 +15,18 @@
  * page, never canon-gated; only deleting a whole timeline document of an Authoritative page is canonical.
  */
 import { keptEventFields } from '../../chronology/event-body.js';
+import {
+  ageOfTableDocument,
+  partMainLabel,
+  partsOf,
+  partTableName,
+  partView,
+  partWords,
+  rowDocument,
+  tableDocumentIds,
+  viewForKcy,
+  viewPart,
+} from '../../chronology/parts.js';
 import type { CalendarLoad } from '../../chronology/index.js';
 import { createHash } from 'node:crypto';
 import * as z from 'zod';
@@ -178,20 +190,49 @@ async function readTable(
   });
   if (!r.ok) return r;
   const b = (r.value ?? {}) as { blocks?: unknown[]; version?: unknown };
-  const t = readAgeTable(b.blocks ?? [], cal.parser, ch.config.style.date, ch.config.columns);
+  // v3 F15 (ADR 0090): `age` is the view of one part (partView); its rows record that part's document.
+  const where = partsOf(age).findIndex((p) => p.tableDocumentId === age.tableDocumentId);
+  const t = readAgeTable(b.blocks ?? [], cal.parser, ch.config.style.date, ch.config.columns, {
+    documentId: age.tableDocumentId,
+    part: Math.max(0, where),
+  });
   if (!t)
     return {
       ok: false,
       result: errorResult(
         {
           code: 'CHRONOLOGY_CHANGED',
-          message: `The ${age.name} table document has no table with the columns ${ch.config.columns.event} | ${ch.config.columns.date} | ${ch.config.columns.kcy}.`,
+          message: `${cap(partWords(age, viewPart(age)))} document has no table with the columns ${ch.config.columns.event} | ${ch.config.columns.date} | ${ch.config.columns.kcy}.`,
         },
         pd,
       ),
     };
   return { ok: true, value: { age, table: t, version: typeof b.version === 'string' ? b.version : null } };
 }
+
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
+/** v3 F15 (ADR 0090): every part of an age, read in order (one request a part), each as its part's view. */
+async function readParts(
+  pd: ProjectDeps,
+  mctx: McpToolContext,
+  tool: string,
+  ch: Chrono,
+  cal: Calendar,
+  age: AgeConfig,
+): Promise<{ ok: true; value: TableNow[] } | { ok: false; result: McpToolResult }> {
+  const out: TableNow[] = [];
+  for (const part of partsOf(age)) {
+    const r = await readTable(pd, mctx, tool, ch, cal, partView(age, part));
+    if (!r.ok) return r;
+    out.push(r.value);
+  }
+  return { ok: true, value: out };
+}
+
+/** v3 F15: the headings a proposal shows for a part's table and its Main row. */
+const tableHeading = (ch: Chrono, age: AgeConfig) => partTableName(ch.config, age.name, viewPart(age));
+const mainLabel = (age: AgeConfig) => partMainLabel(age.name, viewPart(age));
 
 async function readMain(
   pd: ProjectDeps,
@@ -348,6 +389,19 @@ function stoppedChange(
   ages: readonly string[],
 ): { resume: ChronologyRecord | null; refusal: Answer | null } {
   const store = pd.services!.chronology!.store;
+  // v3 F15 (ADR 0090): an age whose table is being split (running or stopped) takes no row changes until it ends.
+  const splitting = pd.services!.chronology!.splitting(ch.ctx.projectId);
+  const held = ages.find((a) => [...splitting].some((b) => nameKey(a) === nameKey(b)));
+  if (held !== undefined)
+    return {
+      resume: null,
+      refusal: refuse(
+        pd,
+        'CHRONOLOGY_SPLITTING',
+        `The ${held} table is being split into parts (see the Chronology page); its rows change again once the split has finished. Nothing was done.`,
+        { age: held },
+      ),
+    };
   for (const rec of store.incomplete(ch.ctx.projectId)) {
     const job = rec.jobId ? pd.engine.queries.getJob(ch.ctx.projectId, rec.jobId) : null;
     const running = job && !['succeeded', 'failed', 'cancelled'].includes(job.status);
@@ -830,13 +884,15 @@ function createTimelineEventTool(deps: ToolDeps): McpToolProvider {
           } catch (e) {
             return { kind: 'answer', result: calendarError(pd, e) };
           }
-          const age = ageOfDate(ch, cal, date);
-          if (!age)
+          const dateAge = ageOfDate(ch, cal, date);
+          if (!dateAge)
             return refuse(
               pd,
               'AGE_NOT_CONFIGURED',
               `${date.text} is in the ${date.era.name} (${date.era.abbr}), which has no confirmed table and timeline.`,
             );
+          // v3 F15 (ADR 0090): the row goes to the part its start year belongs to.
+          const age = viewForKcy(dateAge, date.kcy.start);
           if (args.age !== undefined) {
             const named = ageByName(ch, cal, args.age);
             if (!named)
@@ -876,7 +932,7 @@ function createTimelineEventTool(deps: ToolDeps): McpToolProvider {
             return refuse(
               pd,
               'CHRONOLOGY_CHANGED',
-              `The Main table's row of ${age.name} is gone or its count is not a number.`,
+              `The Main table's row of ${mainLabel(age)} is gone or its count is not a number.`,
             );
           let target: ChronologyTarget;
           const resume = stopped.resume;
@@ -889,7 +945,7 @@ function createTimelineEventTool(deps: ToolDeps): McpToolProvider {
               return refuse(
                 pd,
                 'DUPLICATE_EVENT',
-                `The ${age.name} table already has this event: “${twin.dateText}”, ${twin.description.slice(0, 120)}. Nothing was done.`,
+                `${cap(partWords(age, viewPart(age)))} already has this event: “${twin.dateText}”, ${twin.description.slice(0, 120)}. Nothing was done.`,
                 {
                   row: { id: twin.id, date: twin.dateText, description: twin.description },
                 },
@@ -974,6 +1030,7 @@ function createTimelineEventTool(deps: ToolDeps): McpToolProvider {
           const head: Obj = {
             date: dateView(date, ch),
             age: age.name,
+            ...(viewPart(age).range ? { part: viewPart(age).range } : {}),
             name,
             description: desc.text,
             row: {
@@ -1014,18 +1071,18 @@ function createTimelineEventTool(deps: ToolDeps): McpToolProvider {
           }
           const rowLine = ins ? `| ${ins.texts.description} | ${ins.texts.date} | ${ins.texts.kcy} |` : '';
           const before = [
-            `## ${age.name} - Table`,
+            `## ${tableHeading(ch, age)}`,
             ...excerpt(t, at),
             '',
             '## Main',
-            `| ${age.name} | ${mainRow.countText} |`,
+            `| ${mainLabel(age)} | ${mainRow.countText} |`,
           ].join('\n');
           const after = [
-            `## ${age.name} - Table`,
+            `## ${tableHeading(ch, age)}`,
             ...excerpt(t, at, ins ? { at, line: rowLine } : undefined),
             '',
             '## Main',
-            `| ${age.name} | ${mainRow.count + 1} |`,
+            `| ${mainLabel(age)} | ${mainRow.count + 1} |`,
             '',
             `## ${age.name} - Timeline (${age.laneName})`,
             `- ${date.formattedStart}${date.formattedEnd ? ` – ${date.formattedEnd}` : ''}: **${name}**`,
@@ -1167,7 +1224,7 @@ async function findEvent(
           (ref.row_id !== undefined && l.rowId === ref.row_id) ||
           (ref.event_id !== undefined && l.eventId === ref.event_id),
       );
-    age = link ? (ch.config.ages.find((a) => a.tableDocumentId === link.tableDocumentId) ?? null) : null;
+    age = link ? (ageOfTableDocument(ch.config, link.tableDocumentId)?.age ?? null) : null;
   }
   if (!age) return bad('INVALID_PARAMS', 'Name the event’s date, or its age with its row_id or event_id.');
   if (
@@ -1179,17 +1236,28 @@ async function findEvent(
       'INVALID_PARAMS',
       'Name the event by its date with its description or name, or by its row_id or event_id.',
     );
-  const tr = await readTable(pd, mctx, tool, ch, cal, age);
+  // v3 F15 (ADR 0090): every part of the age, paired against its one timeline.
+  const tr = await readParts(pd, mctx, tool, ch, cal, age);
   if (!tr.ok) return tr;
   const er = await readEventsOf(pd, mctx, tool, ch, age);
   if (!er.ok) return er;
-  const rows = tr.value.table.rows;
+  const rows = tr.value.flatMap((t) => t.table.rows);
   const events = er.value;
-  const marks = currentTableOnly(rows, store.tableOnly(ch.ctx.projectId, age.tableDocumentId));
-  const paired = matchRowsAndEvents(rows, events, store.links(ch.ctx.projectId, age.tableDocumentId), age, {
-    tableOnly: marks.current,
-    kcyOf: (m) => cal.engine.kcyOf(m),
-  });
+  const docs = new Set(tableDocumentIds(age));
+  const marks = currentTableOnly(
+    rows,
+    store.tableOnly(ch.ctx.projectId).filter((m) => docs.has(m.tableDocumentId)),
+  );
+  const paired = matchRowsAndEvents(
+    rows,
+    events,
+    store.links(ch.ctx.projectId).filter((l) => docs.has(l.tableDocumentId)),
+    age,
+    {
+      tableOnly: marks.current,
+      kcyOf: (m) => cal.engine.kcyOf(m),
+    },
+  );
   const pairs = paired.pairs;
   let row: AgeRow | null = null;
   let event: TimelineEvent | null = null;
@@ -1308,7 +1376,9 @@ async function findEvent(
     );
     if (d) return d;
   }
-  return { ok: true, value: { age, table: tr.value, row, event, events, dateDrift } };
+  // The part holding the row: the change writes its table and its Main row.
+  const home = tr.value.find((t) => t.age.tableDocumentId === rowDocument(age, row)) ?? tr.value[0]!;
+  return { ok: true, value: { age: home.age, table: home, row, event, events, dateDrift } };
 }
 
 /**
@@ -1395,8 +1465,8 @@ export async function planEventChange(
       return { ok: false, outcome: { kind: 'answer', result: calendarError(pd, e) } };
     }
   }
-  const newAge = ageOfDate(ch, cal, newDate);
-  if (!newAge)
+  const dateAge = ageOfDate(ch, cal, newDate);
+  if (!dateAge)
     return {
       ok: false,
       outcome: refuse(
@@ -1442,6 +1512,12 @@ export async function planEventChange(
   }
   const descChanged = args.description !== undefined && !sameText(desc.text, row.description);
   const nameChanged = name !== event.name;
+  // v3 F15 (ADR 0090): a row whose date changes goes to the part its new start year belongs to (another part of the
+  // same age is another table); a row whose date stays stays where it is.
+  const newAge: AgeConfig =
+    dateChanged || dateAge.name !== age.name ? viewForKcy(dateAge, newDate.kcy.start) : age;
+  const sameTable = newAge.tableDocumentId === age.tableDocumentId;
+  const samePartAge = newAge.name === age.name;
   if (!dateChanged && !descChanged && !nameChanged)
     return {
       ok: false,
@@ -1458,7 +1534,7 @@ export async function planEventChange(
   if (!mr.ok) return { ok: false, outcome: { kind: 'answer', result: mr.result } };
   const tables = new Map<string, TableNow>([[age.tableDocumentId, table]]);
   let newTable = table;
-  if (newAge.name !== age.name) {
+  if (!sameTable) {
     const tr = await readTable(pd, mctx, tool, ch, cal, newAge);
     if (!tr.ok) return { ok: false, outcome: { kind: 'answer', result: tr.result } };
     newTable = tr.value;
@@ -1473,7 +1549,7 @@ export async function planEventChange(
       outcome: refuse(
         pd,
         'DUPLICATE_EVENT',
-        `The ${newAge.name} table already has “${twin.dateText}”, ${twin.description.slice(0, 120)}. Nothing was done.`,
+        `${cap(partWords(newAge, viewPart(newAge)))} already has “${twin.dateText}”, ${twin.description.slice(0, 120)}. Nothing was done.`,
       ),
     };
   const texts = {
@@ -1504,7 +1580,7 @@ export async function planEventChange(
     detail: newDate.detail,
     uri: tableUri(rid, a.tableDocumentId),
   });
-  if (newAge.name === age.name) {
+  if (sameTable) {
     const block = replaceCells(
       row.row.block,
       table.table.columns,
@@ -1592,7 +1668,9 @@ export async function planEventChange(
         eventId: event.id,
       };
   } else {
-    // Another age: the row moves to that table, the event to that timeline, and both counts change.
+    // Another age: the row moves to that table, the event to that timeline, and both counts change. v3 F15 (ADR 0090):
+    // another part of the same age is another table too (the row moves, both parts' counts change), but the timeline
+    // is the same: the event stays, its date and its link (to the part now holding the row) are updated.
     const width = newTable.table.table.header.cells.length;
     const ids = {
       row: mintClientId(8),
@@ -1607,7 +1685,8 @@ export async function planEventChange(
       dateText: newDate.text,
       kcyText,
     });
-    const id = mintClientId(24);
+    const recreate = samePartAge && event.end !== null && newDate.end === null;
+    const id = samePartAge && !recreate ? event.id : mintClientId(24);
     writes.push({
       kind: 'row.insert',
       age: newAge.name,
@@ -1625,21 +1704,43 @@ export async function planEventChange(
       rowId: row.id!,
       texts: before,
     });
-    writes.push({
-      kind: 'event.create',
-      age: newAge.name,
-      resourceId: rid,
-      documentId: newAge.timelineDocumentId,
-      eventId: id,
-      body: eventBody(id, newAge),
-    });
-    writes.push({
-      kind: 'event.delete',
-      age: age.name,
-      resourceId: rid,
-      documentId: age.timelineDocumentId,
-      eventId: event.id,
-    });
+    if (samePartAge && !recreate) {
+      const fields: Obj = {
+        ...(nameChanged ? { name } : {}),
+        ...(dateChanged
+          ? {
+              start: newDate.start,
+              ...(newDate.end !== null ? { end: newDate.end } : {}),
+              detail: newDate.detail,
+            }
+          : {}),
+        uri: tableUri(rid, newAge.tableDocumentId),
+      };
+      writes.push({
+        kind: 'event.update',
+        age: age.name,
+        resourceId: rid,
+        documentId: age.timelineDocumentId,
+        eventId: event.id,
+        fields,
+      });
+    } else {
+      writes.push({
+        kind: 'event.create',
+        age: newAge.name,
+        resourceId: rid,
+        documentId: newAge.timelineDocumentId,
+        eventId: id,
+        body: eventBody(id, newAge),
+      });
+      writes.push({
+        kind: 'event.delete',
+        age: age.name,
+        resourceId: rid,
+        documentId: age.timelineDocumentId,
+        eventId: event.id,
+      });
+    }
     writes.push({
       kind: 'count',
       age: newAge.name,
@@ -1702,34 +1803,37 @@ export async function planEventChange(
         ? { description: { from: row.description.slice(0, 200), to: desc.text.slice(0, 200) } }
         : {}),
       ...(newAge.name !== age.name ? { age: { from: age.name, to: newAge.name } } : {}),
+      ...(!sameTable && samePartAge
+        ? { part: { from: viewPart(age).range, to: viewPart(newAge).range } }
+        : {}),
     },
   };
   const line = (t: { description: string; date: string; kcy: string }) =>
     `| ${t.description} | ${t.date} | ${t.kcy} |`;
   const md = {
     before: [
-      `## ${age.name} - Table`,
+      `## ${tableHeading(ch, age)}`,
       line(before),
       `- ${event.formattedStart ?? event.start}: **${event.name}**`,
-      ...(newAge.name !== age.name
+      ...(!sameTable
         ? [
             '',
             '## Main',
-            `| ${age.name} | ${counts[age.name] ?? ''} |`,
-            `| ${newAge.name} | ${counts[newAge.name] ?? ''} |`,
+            `| ${mainLabel(age)} | ${counts[mainLabel(age)] ?? ''} |`,
+            `| ${mainLabel(newAge)} | ${counts[mainLabel(newAge)] ?? ''} |`,
           ]
         : []),
     ].join('\n'),
     after: [
-      `## ${newAge.name} - Table`,
+      `## ${tableHeading(ch, newAge)}`,
       line({ ...texts, kcy: dateChanged ? kcyText : texts.kcy }),
       `- ${newDate.formattedStart}${newDate.formattedEnd ? ` – ${newDate.formattedEnd}` : ''}: **${name}**`,
-      ...(newAge.name !== age.name
+      ...(!sameTable
         ? [
             '',
             '## Main',
-            `| ${age.name} | ${String((parseInt((counts[age.name] ?? '0').replace(/,/g, ''), 10) || 0) - 1)} |`,
-            `| ${newAge.name} | ${String((parseInt((counts[newAge.name] ?? '0').replace(/,/g, ''), 10) || 0) + 1)} |`,
+            `| ${mainLabel(age)} | ${String((parseInt((counts[mainLabel(age)] ?? '0').replace(/,/g, ''), 10) || 0) - 1)} |`,
+            `| ${mainLabel(newAge)} | ${String((parseInt((counts[mainLabel(newAge)] ?? '0').replace(/,/g, ''), 10) || 0) + 1)} |`,
           ]
         : []),
     ].join('\n'),
@@ -1745,7 +1849,7 @@ export async function planEventChange(
       ctx: writeContext(ch, now, rowsCtx, { moves, rowBlocks }),
       requestKey,
       ages,
-      summary: `${tool}: ${row.dateText} “${event.name}” (${age.name})${dateChanged ? ` → ${newDate.text}${newAge.name !== age.name ? ` (${newAge.name})` : ''}` : ''}`,
+      summary: `${tool}: ${row.dateText} “${event.name}” (${age.name})${dateChanged ? ` → ${newDate.text}${newAge.name !== age.name ? ` (${newAge.name})` : !sameTable ? ` (${mainLabel(newAge)})` : ''}` : ''}`,
       head,
       markdown: md,
       dryRun: args.dryRun,
@@ -1921,22 +2025,22 @@ function deleteTimelineEventTool(deps: ToolDeps): McpToolProvider {
             head,
             markdown: {
               before: [
-                `## ${age.name} - Table`,
+                `## ${tableHeading(ch, age)}`,
                 `| ${texts.description} | ${texts.date} | ${texts.kcy} |`,
                 '',
                 `## ${age.name} - Timeline`,
                 `- ${event.formattedStart ?? event.start}: **${event.name}**`,
                 '',
                 '## Main',
-                `| ${age.name} | ${mainRow?.countText ?? ''} |`,
+                `| ${mainLabel(age)} | ${mainRow?.countText ?? ''} |`,
               ].join('\n'),
               after: [
-                `## ${age.name} - Table`,
+                `## ${tableHeading(ch, age)}`,
                 '',
                 `## ${age.name} - Timeline`,
                 '',
                 '## Main',
-                `| ${age.name} | ${mainRow?.count !== null && mainRow?.count !== undefined ? mainRow.count - 1 : ''} |`,
+                `| ${mainLabel(age)} | ${mainRow?.count !== null && mainRow?.count !== undefined ? mainRow.count - 1 : ''} |`,
               ].join('\n'),
             },
             dryRun: args.dryRun,
@@ -2031,14 +2135,15 @@ async function resumeChange(
   const tables = new Map<string, TableNow>();
   for (const w of rec.target.writes) {
     if (!w.kind.startsWith('row.') || tables.has(w.documentId)) continue;
-    const age = ch.config.ages.find((a) => a.tableDocumentId === w.documentId);
-    if (!age)
+    // v3 F15 (ADR 0090): a table is one part of an age (a part's view).
+    const hit = ageOfTableDocument(ch.config, w.documentId);
+    if (!hit)
       return refuse(
         pd,
         'CHRONOLOGY_CHANGED',
         `The table ${w.documentId} is no longer one of the chronology's.`,
       );
-    const tr = await readTable(pd, mctx, tool, ch, cal, age);
+    const tr = await readTable(pd, mctx, tool, ch, cal, partView(hit.age, hit.part));
     if (!tr.ok) return { kind: 'answer', result: tr.result };
     tables.set(w.documentId, tr.value);
   }

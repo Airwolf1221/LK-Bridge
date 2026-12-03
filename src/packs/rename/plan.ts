@@ -30,6 +30,7 @@
  * rule per page (measured when it runs, from what was approved and not skipped), and the read-back of every page it
  * touched.
  */
+import { partsOf, partView } from '../../chronology/parts.js';
 import { randomBytes } from 'node:crypto';
 import { buildJob, rowKey, type WriteContext } from '../../chronology/plan.js';
 import { readAgeTable, sortKey, type AgeRow } from '../../chronology/table.js';
@@ -945,7 +946,9 @@ export async function planRename(
     return r.ok ? r.config : null;
   })();
   const ageTables = new Map<string, NonNullable<typeof chronologyReady>['ages'][number]>();
-  for (const a of chronologyReady?.ages ?? []) if (a.tableDocumentId) ageTables.set(a.tableDocumentId, a);
+  // v3 F15 (ADR 0090): every part's table, as a view of its age.
+  for (const a of chronologyReady?.ages ?? [])
+    for (const p of partsOf(a)) if (p.tableDocumentId) ageTables.set(p.tableDocumentId, partView(a, p));
   const hits = env.appraisal.fullText.search(projectId, [{ value: oldName, phrase: true }], { limit: 5000 });
   const docsToRead = new Map<string, { pageId: string; documentId: string; snippet: string }>();
   const factPages = new Set<string>();

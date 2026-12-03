@@ -33,6 +33,7 @@
  * approval, the rails and Revert work as for any proposal; Last
  * Major Revision follows the owner's rule (the engine measures each page's change).
  */
+import { ageOfTableDocument, partView } from '../chronology/parts.js';
 import { textChange } from '../jobs/text-change.js';
 import { createHash } from 'node:crypto';
 import { unwritableIds } from '../appraisal/fixes.js';
@@ -631,7 +632,9 @@ async function proposeEdits(
         continue;
       }
       const ch = c.value;
-      const age = ch.config.ages.find((a) => a.tableDocumentId === e.documentId);
+      // v3 F15 (ADR 0090): the row's part (its table document), as a view of its age.
+      const hit = ageOfTableDocument(ch.config, e.documentId);
+      const age = hit ? partView(hit.age, hit.part) : undefined;
       const fc = await freshCalendar(pd, mctx, 'update_timeline_event', ch.config.calendarId!);
       reads++;
       if (!fc.ok || !age) {

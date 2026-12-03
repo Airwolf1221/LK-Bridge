@@ -1,4 +1,5 @@
 import { pageUnits } from '../appraisal/fts.js';
+import { tableDocumentIds } from './parts.js';
 import { deepText, type TextUnit } from '../appraisal/extract.js';
 import type { Appraisal } from '../appraisal/service.js';
 import type { OverlayPage } from '../appraisal/overlay.js';
@@ -100,28 +101,30 @@ export async function scanSnapshot(
   const rows: ContextRow[] = [];
   const chronology = config.resourceId ? reader.page(config.resourceId) : null;
   if (chronology)
-    for (const age of config.ages) {
-      const doc = chronology.documents.find((doc) => doc.id === age.tableDocumentId);
-      if (!doc) continue;
-      const blocks = blocksOfPiece(await d.piece(doc.sha256));
-      if (!blocks) throw new AuditError('MISSING_PIECE', 'The snapshot age table could not be read.');
-      const { event, date, kcy } = config.columns;
-      const found = findTable(blocks, { event, date, kcy });
-      if (!found) continue;
-      for (const row of found.table.rows) {
-        const cell = row.cells[found.columns.event];
-        const description = cell ? deepText(cell.block) : '';
-        if (!row.id || isNonCurrent(description, scope.markers, { row: true })) continue;
-        rows.push({
-          rowId: row.id,
-          pageId: chronology.id,
-          documentId: doc.id,
-          age: age.name,
-          description,
-          date: row.cells[found.columns.date]?.text ?? '',
-        });
+    // v3 F15 (ADR 0090): every part's table.
+    for (const age of config.ages)
+      for (const tableId of tableDocumentIds(age)) {
+        const doc = chronology.documents.find((doc) => doc.id === tableId);
+        if (!doc) continue;
+        const blocks = blocksOfPiece(await d.piece(doc.sha256));
+        if (!blocks) throw new AuditError('MISSING_PIECE', 'The snapshot age table could not be read.');
+        const { event, date, kcy } = config.columns;
+        const found = findTable(blocks, { event, date, kcy });
+        if (!found) continue;
+        for (const row of found.table.rows) {
+          const cell = row.cells[found.columns.event];
+          const description = cell ? deepText(cell.block) : '';
+          if (!row.id || isNonCurrent(description, scope.markers, { row: true })) continue;
+          rows.push({
+            rowId: row.id,
+            pageId: chronology.id,
+            documentId: doc.id,
+            age: age.name,
+            description,
+            date: row.cells[found.columns.date]?.text ?? '',
+          });
+        }
       }
-    }
   const byRow = new Map(rows.map((r) => [JSON.stringify([r.documentId, r.rowId]), r]));
   const submissions = new Map<string, Submission[]>();
   for (const s of saved) {

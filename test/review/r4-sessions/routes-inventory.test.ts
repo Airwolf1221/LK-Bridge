@@ -177,6 +177,11 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/chronology/prose/run': { kind: 'no' },
   'POST /api/admin/chronology/undated/run': { kind: 'no' },
   'POST /api/admin/chronology/event-row': { kind: 'no' },
+  // v3 F15 (ADR 0090): a split of an age's table, confirmed in its dialog (as a fix is: ADR 0081), and its resume and
+  // cancel.
+  'POST /api/admin/chronology/split': { kind: 'no' },
+  'POST /api/admin/chronology/splits/:id/resume': { kind: 'no' },
+  'POST /api/admin/chronology/splits/:id/cancel': { kind: 'no' },
   // ---- staging
   'POST /api/admin/staging/upload': { kind: 'no' },
   'POST /api/admin/staging/preview': { kind: 'no' },

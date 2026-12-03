@@ -220,6 +220,12 @@ export interface AgeRow {
   readonly eventDate: ParsedDate | null;
   readonly dateError: { readonly code: string; readonly message: string } | null;
   readonly row: Row;
+  /**
+   * v3 F15 (ADR 0090): the table document the row is in, and that part's position in its age, when read through the
+   * age's parts (`readAgeParts`). A row id is its document's: two parts never hold the same row once a split is done.
+   */
+  readonly documentId?: string;
+  readonly part?: number;
 }
 
 export interface AgeTable {
@@ -234,6 +240,8 @@ export function readAgeTable(
   parser: DateParser,
   style: DateTextStyle = DEFAULT_DATE_STYLE,
   columns: { event: string; date: string; kcy: string } = AGE_COLUMNS,
+  /** v3 F15 (ADR 0090): the table document read, and its part's position, recorded on every row. */
+  where?: { readonly documentId: string; readonly part: number },
 ): AgeTable | null {
   const found = findTable(blocks, { event: columns.event, date: columns.date, kcy: columns.kcy });
   if (!found) return null;
@@ -273,6 +281,7 @@ export function readAgeTable(
       eventDate: date ?? reading?.date ?? null,
       dateError,
       row,
+      ...(where ? { documentId: where.documentId, part: where.part } : {}),
     };
   });
   return { table: found.table, columns: c, rows };

@@ -358,6 +358,10 @@ const CHRONOLOGY_CODE: Record<string, FindingCode> = {
   unreadable_date: 'chronology_unreadable_date',
   date_text_differs: 'chronology_date_text_differs',
   not_found: 'chronology_not_found',
+  // v3 F15 (ADR 0090).
+  row_in_wrong_part: 'chronology_row_in_wrong_part',
+  table_size_warning: 'chronology_table_size_warning',
+  table_split_due: 'chronology_table_split_due',
 };
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -395,6 +399,8 @@ export function chronologyCheck(ctx: AuditContext): FindingDraft[] {
       typeof d.eventId === 'string' &&
       candidates.some((c) => typeof c.rowId === 'string');
     const shape = typeof d.shapeChange === 'string' ? d.shapeChange : null;
+    // v3 F15 (ADR 0090): the part a count, order or size finding is of (a split age's).
+    const part = typeof d.tableDocumentId === 'string' ? d.tableDocumentId : null;
     // v3 F10 (ADR 0078, C2): the four deterministic repairs (each plan re-reads live and refuses what it cannot decide).
     const repair =
       (f.kind === 'wrong_kcy' || f.kind === 'date_text_differs') && typeof d.rowId === 'string'
@@ -415,13 +421,19 @@ export function chronologyCheck(ctx: AuditContext): FindingDraft[] {
           : f.kind === 'row_out_of_order'
             ? {
                 kind: 'chronology_order' as const,
-                args: { age: f.age },
+                args: { age: f.age, ...(part ? { tableDocumentId: part } : {}) },
                 summary: `Propose putting the ${f.age} rows in calendar order (only when the order is strict).`,
               }
-            : null;
+            : f.kind === 'row_in_wrong_part' && typeof d.rowId === 'string'
+              ? {
+                  kind: 'chronology_part' as const,
+                  args: { age: f.age, rowId: d.rowId },
+                  summary: `Propose moving the ${f.age} row to ${typeof d.toPart === 'string' ? `the ${d.toPart} part` : 'its part'} (the part its start year belongs to).`,
+                }
+              : null;
     out.push({
       code,
-      key: `${f.age}:${f.kind}:${id}:${f.kind === 'count_mismatch' ? '' : str(d.cell) || str(d.date)}`,
+      key: `${f.age}:${f.kind}:${id || (part ?? '')}:${f.kind === 'count_mismatch' || f.kind.startsWith('table_s') ? '' : str(d.cell) || str(d.date)}`,
       pageId: ctx.chronologyResourceId,
       message: `${f.age}: ${f.message}`,
       evidence: { age: f.age, ...d },
@@ -444,7 +456,7 @@ export function chronologyCheck(ctx: AuditContext): FindingDraft[] {
             ? {
                 fix: {
                   kind: 'chronology_count' as const,
-                  args: { age: f.age },
+                  args: { age: f.age, ...(part ? { tableDocumentId: part } : {}) },
                   summary: `Propose setting the ${f.age} count on the Main table to its table's row count.`,
                 },
               }

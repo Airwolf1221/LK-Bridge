@@ -173,6 +173,11 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   CHRONOLOGY_CHECK_DELAY_MS: [null, 'chronologyCheckDelayMs'],
   // v3 F14 (ADR 0084): read on each run of the chronology prose check.
   CHRONOLOGY_PROSE_DURATION_MIN_YEARS: [null, 'chronologyProseDurationMinYears'],
+  // v3 F15 (ADR 0090): read on each chronology check and each split plan.
+  CHRONOLOGY_TABLE_WARN_BYTES: [null, 'chronologyTableWarnBytes'],
+  CHRONOLOGY_TABLE_SPLIT_BYTES: [null, 'chronologyTableSplitBytes'],
+  CHRONOLOGY_SPLIT_TARGET_BYTES: [null, 'chronologySplitTargetBytes'],
+  CHRONOLOGY_SPLIT_TARGET_ROWS: [null, 'chronologySplitTargetRows'],
   // v3 F5b.1 (ADR 0068 amendment 1): read on each budget check of an automation run.
   AUTOMATION_BUDGET_MAX_WAIT_SECONDS: [null, 'automationBudgetMaxWaitSeconds'],
   AUTOMATION_RUN_MAX_MINUTES: [null, 'automationRunMaxMinutes'],

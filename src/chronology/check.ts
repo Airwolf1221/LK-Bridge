@@ -24,17 +24,20 @@ import {
 } from '../calendar/index.js';
 import { QUALIFIED_NAME_SEPARATOR, renameFor, renameLine } from './names.js';
 import type { AgeConfig, ChronologyConfig } from './settings.js';
-import { currentTableOnly, type CheckFinding, type ChronologyLink, type TableOnlyMark } from './store.js';
 import {
-  kcyTargetOf,
-  noTableMessage,
-  outOfOrder,
-  readAgeTable,
-  readMainTable,
-  sameDate,
-  type AgeRow,
-  type AgeTable,
-} from './table.js';
+  documentBytes,
+  kb,
+  partForRow,
+  partMainLabel,
+  partsOf,
+  partWords,
+  readAgeParts,
+  rowDocument,
+  rowWords,
+  tableDocumentIds,
+} from './parts.js';
+import { currentTableOnly, type CheckFinding, type ChronologyLink, type TableOnlyMark } from './store.js';
+import { kcyTargetOf, outOfOrder, readMainTable, sameDate, type AgeRow } from './table.js';
 
 type Obj = Record<string, unknown>;
 
@@ -295,10 +298,11 @@ export function matchRowsAndEvents(
     freeRows.delete(row);
     freeEvents.delete(event);
   };
+  // v3 F15 (ADR 0090): a split age's links name any of its parts; a row is its own document's (rowDocument).
+  const docs = new Set(tableDocumentIds(age));
   for (const l of links) {
-    if (l.tableDocumentId !== age.tableDocumentId || l.timelineDocumentId !== age.timelineDocumentId)
-      continue;
-    const row = rows.find((r) => r.id === l.rowId);
+    if (!docs.has(l.tableDocumentId) || l.timelineDocumentId !== age.timelineDocumentId) continue;
+    const row = rows.find((r) => r.id === l.rowId && rowDocument(age, r) === l.tableDocumentId);
     const ev = byEvent.get(l.eventId);
     if (!row || !ev || !freeRows.has(row) || !freeEvents.has(ev)) continue;
     // A link says which event is the row's; it does not say they agree about the date.
@@ -440,6 +444,10 @@ export function pairRowsAndEvents(
   };
 }
 
+const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+const partOfRowDoc = (age: AgeConfig, doc: string) =>
+  partsOf(age).find((p) => p.tableDocumentId === doc) ?? partsOf(age)[0]!;
+
 export interface CheckReport {
   readonly summary: string;
   readonly findings: CheckFinding[];
@@ -526,6 +534,13 @@ export async function runCheck(o: {
   readonly links: readonly ChronologyLink[];
   /** v2 E6 (ADR 0048): the owner's table-only marks (each holds while its row is unchanged). */
   readonly tableOnly?: readonly TableOnlyMark[];
+  /**
+   * v3 F15 (ADR 0090): the size past which a table document is reported as growing large, and past which it is due to
+   * be split (bytes, `documentBytes`). Absent: sizes are measured and shown, never reported.
+   */
+  readonly sizes?: { readonly warnBytes: number; readonly splitBytes: number };
+  /** v3 F15: ages a split job holds (their rows are being moved): reported as such, no other finding. */
+  readonly splitting?: ReadonlySet<string>;
 }): Promise<CheckReport> {
   const c = o.config;
   const resourceId = c.resourceId!;
@@ -543,32 +558,48 @@ export async function runCheck(o: {
   if (!main) add({ kind: 'not_found', age: '(Main)', message: 'The Main document has no Main table.' });
   const ages: Obj[] = [];
   for (const age of c.ages) {
-    const blocks = (await o.read('getDocumentBlocks', {
-      path: { resourceId, documentId: age.tableDocumentId },
-    })) as { blocks?: unknown[] } | undefined;
-    const t: AgeTable | null = readAgeTable(blocks?.blocks ?? [], o.calendar.parser, c.style.date, c.columns);
-    if (!t) {
-      // v3 F14 (E2): a document not read is gone or not in the tree, never "has no table".
-      add({
-        kind: 'not_found',
-        age: age.name,
-        message: noTableMessage(age.name, age.tableDocumentId, blocks, c.columns),
-      });
+    if (o.splitting?.has(age.name)) {
+      // v3 F15: a split moves rows between documents; the age is checked again when it is done.
+      ages.push({ age: age.name, splitInProgress: true, parts: partsOf(age).length });
       continue;
     }
+    const ap = await readAgeParts({
+      read: o.read,
+      resourceId,
+      age,
+      parser: o.calendar.parser,
+      style: c.style.date,
+      columns: c.columns,
+    });
+    const split = ap.parts.length > 1;
+    // v3 F14 (E2): a document not read is gone or not in the tree, never "has no table". v3 F15: per part; an age with a
+    // part missing is not paired (its events would all look unpaired), as an age with no table never was.
+    for (const p of ap.parts)
+      if (!p.table)
+        add({
+          kind: 'not_found',
+          age: age.name,
+          message: p.problem ?? 'The table could not be read.',
+          ...(split ? { detail: { tableDocumentId: p.part.tableDocumentId, part: p.part.range } } : {}),
+        });
+    if (!ap.complete) continue;
+    const rows = ap.rows;
     const events = (await readEvents(o.read, resourceId, age.timelineDocumentId)).filter(
       (e) => e.laneId === age.laneId,
     );
     // v2 E6 (ADR 0048): rows the owner marked table-only are hidden while their cells are unchanged.
+    const docs = new Set(tableDocumentIds(age));
     const marks = currentTableOnly(
-      t.rows,
-      (o.tableOnly ?? []).filter((m) => m.tableDocumentId === age.tableDocumentId),
+      rows,
+      (o.tableOnly ?? []).filter((m) => docs.has(m.tableDocumentId)),
     );
     const hidden = (r: AgeRow) => r.id !== null && marks.current.has(r.id);
+    const where = (r: AgeRow) => rowWords(age, r);
+    const at = (r: AgeRow) => (split ? { tableDocumentId: rowDocument(age, r) } : {});
     let qualified = 0;
     let unreadable = 0;
     // Dates the engine cannot read, and cells written differently from the confirmed style.
-    for (const r of t.rows) {
+    for (const r of rows) {
       if (hidden(r)) continue;
       if (r.reading) {
         // A qualified date: read by its anchor, never rewritten. Its qualifier words (in the Date and KCY cells) are
@@ -583,8 +614,14 @@ export async function runCheck(o: {
           add({
             kind: 'wrong_kcy',
             age: age.name,
-            message: `KCY “${r.kcyText}” for “${r.dateText}” (read as ${describeReading(r.reading)}) should be ${formatKcy(want, c.style.kcy)} (row ${r.index + 1}; its words are not checked).`,
-            detail: { rowId: r.id, cell: r.kcyText, engine: formatKcy(want, c.style.kcy), date: r.dateText },
+            message: `KCY “${r.kcyText}” for “${r.dateText}” (read as ${describeReading(r.reading)}) should be ${formatKcy(want, c.style.kcy)} (${where(r)}; its words are not checked).`,
+            detail: {
+              rowId: r.id,
+              cell: r.kcyText,
+              engine: formatKcy(want, c.style.kcy),
+              date: r.dateText,
+              ...at(r),
+            },
           });
         continue;
       }
@@ -593,8 +630,8 @@ export async function runCheck(o: {
         add({
           kind: 'unreadable_date',
           age: age.name,
-          message: `“${r.dateText}” (row ${r.index + 1}, ${r.description.slice(0, 80)}): ${r.dateError?.message ?? 'cannot be read'}`,
-          detail: { rowId: r.id, date: r.dateText, code: r.dateError?.code },
+          message: `“${r.dateText}” (${where(r)}, ${r.description.slice(0, 80)}): ${r.dateError?.message ?? 'cannot be read'}`,
+          detail: { rowId: r.id, date: r.dateText, code: r.dateError?.code, ...at(r) },
         });
         continue;
       }
@@ -602,8 +639,8 @@ export async function runCheck(o: {
         add({
           kind: 'date_text_differs',
           age: age.name,
-          message: `“${r.dateText}” is written “${r.date.text}” by the engine (row ${r.index + 1}).`,
-          detail: { rowId: r.id, cell: r.dateText, engine: r.date.text },
+          message: `“${r.dateText}” is written “${r.date.text}” by the engine (${where(r)}).`,
+          detail: { rowId: r.id, cell: r.dateText, engine: r.date.text, ...at(r) },
         });
       }
       const target = kcyTargetOf(r);
@@ -620,21 +657,46 @@ export async function runCheck(o: {
           age: age.name,
           message: valueOk
             ? `KCY “${r.kcyText}” for “${r.dateText}” is right but written differently (the confirmed style writes “${want}”).`
-            : `KCY “${r.kcyText}” for “${r.dateText}” should be ${want} (row ${r.index + 1}).`,
-          detail: { rowId: r.id, cell: r.kcyText, engine: want, date: r.dateText },
+            : `KCY “${r.kcyText}” for “${r.dateText}” should be ${want} (${where(r)}).`,
+          detail: { rowId: r.id, cell: r.kcyText, engine: want, date: r.dateText, ...at(r) },
         });
       }
     }
-    for (const x of outOfOrder(t.rows)) {
-      if (hidden(x.row)) continue;
-      add({
-        kind: 'row_out_of_order',
-        age: age.name,
-        message: `“${x.row.dateText}” (row ${x.row.index + 1}) comes after “${x.after.dateText}” (row ${x.after.index + 1}).`,
-        detail: { rowId: x.row.id, after: x.after.id },
-      });
+    // The order within each part; v3 F15: and each row in the part its start year belongs to.
+    for (const p of ap.parts) {
+      for (const x of outOfOrder(p.table!.rows)) {
+        if (hidden(x.row)) continue;
+        add({
+          kind: 'row_out_of_order',
+          age: age.name,
+          message: `“${x.row.dateText}” (${where(x.row)}) comes after “${x.after.dateText}” (${where(x.after)}).`,
+          detail: {
+            rowId: x.row.id,
+            after: x.after.id,
+            ...(split ? { tableDocumentId: p.part.tableDocumentId } : {}),
+          },
+        });
+      }
+      if (!split) continue;
+      for (const r of p.table!.rows) {
+        if (hidden(r)) continue;
+        const home = partForRow(age, r);
+        if (!home || home.tableDocumentId === p.part.tableDocumentId) continue;
+        add({
+          kind: 'row_in_wrong_part',
+          age: age.name,
+          message: `“${r.dateText}” (${where(r)}, ${r.description.slice(0, 80)}) starts in a year of the ${home.range ?? age.name} part, not this one (${p.part.range ?? ''}). A year never spans two parts: the row belongs in ${partWords(age, home)}.`,
+          detail: {
+            rowId: r.id,
+            date: r.dateText,
+            tableDocumentId: p.part.tableDocumentId,
+            to: home.tableDocumentId,
+            toPart: home.range,
+          },
+        });
+      }
     }
-    const paired = matchRowsAndEvents(t.rows, events, o.links, age, {
+    const paired = matchRowsAndEvents(rows, events, o.links, age, {
       tableOnly: marks.current,
       kcyOf: (m) => o.calendar.engine.kcyOf(m),
     });
@@ -645,7 +707,7 @@ export async function runCheck(o: {
         kind: 'date_mismatch',
         age: age.name,
         message:
-          `Row ${m.row.index + 1} (“${m.row.dateText}”, ${m.row.description.slice(0, 80)}) and the timeline event ` +
+          `${where(m.row).replace(/^r/, 'R')} (“${m.row.dateText}”, ${m.row.description.slice(0, 80)}) and the timeline event ` +
           `“${m.event.name.slice(0, 80)}” are the same event (paired by ${m.by}) but disagree about its date: the row says ` +
           `${rowDate.end !== null ? 'a range' : 'one date'} (${rowDate.formatted}), the event ` +
           `${m.event.end !== null ? 'a range' : 'one date'} (${eventText(m.event)}). The table is the authority.` +
@@ -658,6 +720,7 @@ export async function runCheck(o: {
           pairedBy: m.by,
           ...(change ? { shapeChange: change } : {}),
           ...(m.row.reading ? { reading: describeReading(m.row.reading) } : {}),
+          ...at(m.row),
         },
       });
     }
@@ -671,7 +734,7 @@ export async function runCheck(o: {
         kind: 'date_mismatch',
         age: age.name,
         message:
-          `Row ${p.row.index + 1} (“${p.row.dateText}”, ${p.row.description.slice(0, 80)}) and the timeline event ` +
+          `${where(p.row).replace(/^r/, 'R')} (“${p.row.dateText}”, ${p.row.description.slice(0, 80)}) and the timeline event ` +
           `“${p.event.name.slice(0, 80)}” are the same event (paired by ${p.how}) on the same day, but the event is a ` +
           `range from that day to that day (${eventText(p.event)} - ${p.event.formattedStart ?? String(p.event.start)}) and the row one date. The table is the authority. A fix would change the event: ${change}.`,
         detail: {
@@ -682,20 +745,28 @@ export async function runCheck(o: {
           pairedBy: p.how,
           shapeChange: change,
           sameDayRange: true,
+          ...at(p.row),
         },
       });
     }
     // v3 F2 (ADR 0049 decision 1): a linked event whose date tail (written by the bridge) no longer says what the row's
     // Date cell says, though the date agrees: the cell's wording changed. "Propose a fix" makes a name-only update.
     for (const p of paired.pairs) {
-      const link = o.links.find((l) => l.tableDocumentId === age.tableDocumentId && l.rowId === p.row.id);
+      const link = o.links.find((l) => l.tableDocumentId === rowDocument(age, p.row) && l.rowId === p.row.id);
       const to = renameFor(p.event, link, p.row);
       if (to === null) continue;
       add({
         kind: 'name_drift',
         age: age.name,
-        message: `Row ${p.row.index + 1} (“${p.row.dateText}”, ${p.row.description.slice(0, 80)}): its event's name no longer carries the row's Date cell (${renameLine(p.event.name, to)}). The date agrees.`,
-        detail: { rowId: p.row.id, eventId: p.event.id, date: p.row.dateText, from: p.event.name, to },
+        message: `${where(p.row).replace(/^r/, 'R')} (“${p.row.dateText}”, ${p.row.description.slice(0, 80)}): its event's name no longer carries the row's Date cell (${renameLine(p.event.name, to)}). The date agrees.`,
+        detail: {
+          rowId: p.row.id,
+          eventId: p.event.id,
+          date: p.row.dateText,
+          from: p.event.name,
+          to,
+          ...at(p.row),
+        },
       });
     }
     for (const r of paired.rows) {
@@ -704,11 +775,12 @@ export async function runCheck(o: {
       add({
         kind: 'row_without_event',
         age: age.name,
-        message: `Row ${r.index + 1} (“${r.dateText}”, ${r.description.slice(0, 80)}) has no timeline event.`,
+        message: `${where(r).replace(/^r/, 'R')} (“${r.dateText}”, ${r.description.slice(0, 80)}) has no timeline event.`,
         detail: {
           rowId: r.id,
           date: r.dateText,
           ...(r.reading ? { reading: describeReading(r.reading) } : {}),
+          ...at(r),
         },
       });
     }
@@ -740,37 +812,96 @@ export async function runCheck(o: {
           start: e.start,
           name: e.name.slice(0, 200),
           date: eventText(e),
-          nearest: nearestRows(t.rows, e.start),
+          nearest: nearestRows(rows, e.start),
         },
       });
     }
-    for (const e of events)
-      if (!uriPointsAt(e.uri, resourceId, age.tableDocumentId))
-        add({
-          kind: 'wrong_uri',
-          age: age.name,
-          message: `Event “${e.name.slice(0, 80)}” links to ${e.uri ?? 'nothing'}, not ${tableUri(resourceId, age.tableDocumentId)}.`,
-          detail: { eventId: e.id, uri: e.uri },
-        });
-    const row = main?.rows.find((r) => r.id === age.mainRowId) ?? null;
-    if (main && (!row || row.count !== t.rows.length))
+    // v3 F15 (ADR 0090): an event links to the part holding its row; an event with no row to any part of its age.
+    const rowOfEvent = new Map<string, AgeRow>();
+    for (const p of paired.pairs) rowOfEvent.set(p.event.id, p.row);
+    for (const m of paired.mismatches) rowOfEvent.set(m.event.id, m.row);
+    for (const e of events) {
+      const row = rowOfEvent.get(e.id);
+      const want = row ? rowDocument(age, row) : null;
+      const ok = want
+        ? uriPointsAt(e.uri, resourceId, want)
+        : [...docs].some((d) => uriPointsAt(e.uri, resourceId, d));
+      if (ok) continue;
+      const to = want ?? age.tableDocumentId;
       add({
-        kind: 'count_mismatch',
+        kind: 'wrong_uri',
         age: age.name,
-        message: row
-          ? `The Main table says ${row.countText}; the table has ${t.rows.length} rows (the timeline ${events.length} events).`
-          : `The Main table has no row ${age.mainRowId} for ${age.name}.`,
-        detail: { main: row?.countText ?? null, rows: t.rows.length, events: events.length },
+        message: `Event “${e.name.slice(0, 80)}” links to ${e.uri ?? 'nothing'}, not ${tableUri(resourceId, to)}${split && row ? ` (${partWords(age, partOfRowDoc(age, to))}, which holds its row)` : ''}.`,
+        detail: { eventId: e.id, uri: e.uri, ...(split ? { to } : {}) },
       });
+    }
+    // The Main count of each part (v3 F15: one Main row per part; an age never split has one).
+    const partViews: Obj[] = [];
+    for (const p of ap.parts) {
+      const t = p.table!;
+      const mrow = main?.rows.find((r) => r.id === p.part.mainRowId) ?? null;
+      const label = partMainLabel(age.name, p.part);
+      if (main && (!mrow || mrow.count !== t.rows.length))
+        add({
+          kind: 'count_mismatch',
+          age: age.name,
+          message: mrow
+            ? split
+              ? `The Main table says ${mrow.countText} for ${label}; that part has ${t.rows.length} rows.`
+              : `The Main table says ${mrow.countText}; the table has ${t.rows.length} rows (the timeline ${events.length} events).`
+            : `The Main table has no row ${p.part.mainRowId} for ${label}.`,
+          detail: {
+            main: mrow?.countText ?? null,
+            rows: t.rows.length,
+            events: events.length,
+            ...(split ? { tableDocumentId: p.part.tableDocumentId, mainRowId: p.part.mainRowId } : {}),
+          },
+        });
+      // v3 F15 (ADR 0090): the size LegendKeeper's limit applies to, against the two thresholds.
+      const bytes = p.bytes ?? documentBytes([]);
+      if (o.sizes && bytes > o.sizes.warnBytes) {
+        const due = bytes > o.sizes.splitBytes;
+        add({
+          kind: due ? 'table_split_due' : 'table_size_warning',
+          age: age.name,
+          message: due
+            ? `${capital(partWords(age, p.part))} is ${kb(bytes)} with ${t.rows.length} rows, past the split size of ${kb(o.sizes.splitBytes)} (LegendKeeper refuses a document near 1 MB). Plan its split on the Chronology page.`
+            : `${capital(partWords(age, p.part))} is ${kb(bytes)} with ${t.rows.length} rows, past the warning size of ${kb(o.sizes.warnBytes)} (it is due to be split at ${kb(o.sizes.splitBytes)}).`,
+          detail: {
+            tableDocumentId: p.part.tableDocumentId,
+            ...(p.part.range ? { part: p.part.range } : {}),
+            bytes,
+            rows: t.rows.length,
+            threshold: due ? o.sizes.splitBytes : o.sizes.warnBytes,
+            warnBytes: o.sizes.warnBytes,
+            splitBytes: o.sizes.splitBytes,
+          },
+        });
+      }
+      partViews.push({
+        tableDocumentId: p.part.tableDocumentId,
+        range: p.part.range,
+        label,
+        rows: t.rows.length,
+        bytes,
+        count: mrow?.countText ?? null,
+        mainRowId: p.part.mainRowId,
+      });
+    }
     // v2 E6 (ADR 0048): how each pair was made (the Chronology page shows it), and how the dates were read.
     const pairedBy: Record<string, number> = {};
     for (const p of paired.pairs) pairedBy[p.how] = (pairedBy[p.how] ?? 0) + 1;
     for (const m of paired.mismatches) pairedBy[`mismatch:${m.by}`] = (pairedBy[`mismatch:${m.by}`] ?? 0) + 1;
+    const firstMain = main?.rows.find((r) => r.id === age.mainRowId) ?? null;
     ages.push({
       age: age.name,
-      rows: t.rows.length,
+      rows: rows.length,
       events: events.length,
-      count: row?.countText ?? null,
+      count: split
+        ? partViews.map((v) => (typeof v.count === 'string' ? v.count : '?')).join(' + ')
+        : (firstMain?.countText ?? null),
+      bytes: Math.max(...partViews.map((v) => Number(v.bytes))),
+      parts: partViews,
       dates: { qualified, unreadable, tableOnly: marks.current.size },
       ...(marks.lapsed.length > 0
         ? { tableOnlyLapsed: marks.lapsed.map((m) => ({ rowId: m.rowId, date: m.texts.date })) }
@@ -783,6 +914,7 @@ export async function runCheck(o: {
           by: p.how,
           date: p.row.dateText.slice(0, 60),
           ...(p.row.reading ? { qualified: true } : {}),
+          ...at(p.row),
         })),
         ...paired.mismatches.map((m) => ({
           rowId: m.row.id,
@@ -791,6 +923,7 @@ export async function runCheck(o: {
           mismatch: true,
           date: m.row.dateText.slice(0, 60),
           ...(m.row.reading ? { qualified: true } : {}),
+          ...at(m.row),
         })),
       ],
     });

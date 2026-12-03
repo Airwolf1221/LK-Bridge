@@ -1480,6 +1480,10 @@ export type ChronologyFindingKind =
   | 'wrong_uri'
   | 'unreadable_date'
   | 'date_text_differs'
+  /** v3 F15 (ADR 0090): a row of a split age in a part its start year is not in; a table near LegendKeeper's limit. */
+  | 'row_in_wrong_part'
+  | 'table_size_warning'
+  | 'table_split_due'
   | 'not_found';
 
 export interface ChronologyFinding {
@@ -1490,8 +1494,25 @@ export interface ChronologyFinding {
 }
 
 /** One age as the last check saw it (v2 E6, ADR 0048: how its dates were read and how each pair was made). */
+/** v3 F15 (ADR 0090): one part of an age's table as the check read it (an age never split has one). */
+export interface ChronologyPartSummary {
+  tableDocumentId: string;
+  range: string | null;
+  label: string;
+  rows: number;
+  /** Its size as LegendKeeper's document limit applies (UTF-8 bytes of its blocks as written). */
+  bytes: number;
+  count: string | null;
+  mainRowId: string;
+}
+
 export interface ChronologyAgeSummary {
   age: string;
+  /** v3 F15: a split of this age was running or stopped: it was not checked. */
+  splitInProgress?: boolean;
+  /** v3 F15: its largest part's size, and every part. */
+  bytes?: number;
+  parts?: ChronologyPartSummary[] | number;
   rows: number;
   events: number;
   count: string | null;
@@ -1597,7 +1618,8 @@ export interface ChronologyRecordView {
     | 'chronology_kcy_fix'
     | 'chronology_uri_fix'
     | 'chronology_order_fix'
-    | 'chronology_style_fix';
+    | 'chronology_style_fix'
+    | 'chronology_part_fix';
   summary: string;
   ages: string[];
   state: 'incomplete' | 'complete' | 'resolved';
@@ -3015,4 +3037,68 @@ export interface WorkstreamReport {
     };
   };
   stillToDo: string[];
+}
+
+/** v3 F15 (ADR 0090): one part of a split plan (GET /chronology/split-plan). */
+export interface ChronologySplitPart {
+  index: number;
+  fromKcy: number | null;
+  toKcy: number | null;
+  range: string;
+  name: string;
+  label: string;
+  rows: number;
+  bytes: number;
+  first: { date: string; description: string } | null;
+  last: { date: string; description: string } | null;
+  warning: string | null;
+}
+
+export interface ChronologySplitPlan {
+  age: string;
+  source: {
+    tableDocumentId: string;
+    name: string;
+    range: string | null;
+    rows: number;
+    bytes: number;
+    version: string | null;
+    partIndex: number;
+  };
+  cuts: { kcy: number; year: string }[];
+  proposed: boolean;
+  parts: ChronologySplitPart[];
+  years: { kcy: number; year: string; rows: number }[];
+  kept: { rowId: string; date: string; why: string }[];
+  problems: string[];
+  estimate: { reads: number; writes: number };
+  planKey: string;
+  sizes: { splitBytes: number; targetBytes: number; targetRows: number };
+}
+
+export interface ChronologySplitPlanResponse {
+  project: ProjectRef;
+  plan: ChronologySplitPlan;
+}
+
+/** v3 F15: the journal of one split (GET /chronology/splits). */
+export interface ChronologySplitRecord {
+  id: number;
+  age: string;
+  sourceDocumentId: string;
+  plan: { parts: { index: number; range: string; name: string; rowIds: string[] }[] };
+  phase: 'create' | 'fill' | 'verify' | 'links' | 'main' | 'settings' | 'remove' | 'rename' | 'done';
+  state: 'running' | 'stopped' | 'complete' | 'cancelled';
+  progress: { documents?: Record<string, string> };
+  error: string | null;
+  jobs: string[];
+  actor: string;
+  createdAt: number;
+  updatedAt: number;
+  completedAt: number | null;
+}
+
+export interface ChronologySplitsResponse {
+  project: ProjectRef;
+  splits: ChronologySplitRecord[];
 }

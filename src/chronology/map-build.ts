@@ -9,6 +9,7 @@
  * - "Now": the newest complete full snapshot with every later change snapshot laid over (a change snapshot's piece of a
  *   document replaces the full snapshot's), the confirmed ages' table documents.
  */
+import { ageOfTableDocument, allTableDocumentIds, partMainLabel, partsOf, readTableName } from './parts.js';
 import type { PieceRow, SnapshotRow } from '../snapshots/db.js';
 import { isoWeekKey } from '../snapshots/service.js';
 import type { Calendar } from '../calendar/index.js';
@@ -40,17 +41,22 @@ export interface MapCandidate {
   readonly tables: readonly { readonly documentId: string; readonly name: string | null }[];
 }
 
-/** An age table document: named `<Age> - Table`, or one of the confirmed ages' table documents (by id). */
+/**
+ * An age table document: named `<Age> - Table` (or, v3 F15, `<Age> - Table (<range>)`), or one of the confirmed ages'
+ * table documents of any part (by id).
+ */
 const isTable = (r: PieceRow, config: ChronologyConfig) =>
   r.piece === 'document' &&
   r.docType === 'page' &&
-  ((typeof r.name === 'string' && r.name.toLowerCase().endsWith(config.names.tableSuffix.toLowerCase())) ||
-    config.ages.some((a) => a.tableDocumentId === r.ref));
+  ((typeof r.name === 'string' && readTableName(r.name, config.names.tableSuffix) !== null) ||
+    ageOfTableDocument(config, r.ref) !== null);
 
-/** The age a table document is of: the confirmed age holding its id, else its name less the suffix. */
+/** The age a table document is of: the confirmed age holding its id, else its name less the suffix (and range). */
 const ageOfDoc = (r: PieceRow, config: ChronologyConfig): string =>
-  config.ages.find((a) => a.tableDocumentId === r.ref)?.name ??
-  (r.name ?? r.ref).slice(0, Math.max(0, (r.name ?? r.ref).length - config.names.tableSuffix.length)).trim();
+  ageOfTableDocument(config, r.ref)?.age.name ??
+  readTableName(r.name ?? r.ref, config.names.tableSuffix)?.age ??
+  r.name ??
+  r.ref;
 
 /** The full snapshots holding the chronology page, newest first, with their expiry. */
 export function mapCandidates(
@@ -192,16 +198,19 @@ export async function buildMigrationMap(
   const np = nowPieces(src, o.projectId, c.resourceId);
   const now: TableDocument[] = [];
   for (const a of c.ages) {
-    const r = np.docs.get(a.tableDocumentId);
-    const d = r ? await read(r, a.name) : null;
-    if (d) now.push(d);
-    else
-      notes.push(
-        `The ${a.name} table (${a.tableDocumentId}) is not in the newest snapshots (gone, or not yet taken): its rows are not in “now”.`,
-      );
+    // v3 F15 (ADR 0090): every part of the age.
+    for (const p of partsOf(a)) {
+      const r = np.docs.get(p.tableDocumentId);
+      const d = r ? await read(r, a.name) : null;
+      if (d) now.push(d);
+      else
+        notes.push(
+          `The ${partMainLabel(a.name, p)} table (${p.tableDocumentId}) is not in the newest snapshots (gone, or not yet taken): its rows are not in “now”.`,
+        );
+    }
   }
   // "Now" must be fresher than the latest edit to any age table: a bridge write newer than the snapshot used.
-  const tableIds = c.ages.map((a) => a.tableDocumentId);
+  const tableIds = allTableDocumentIds(c);
   if (tableIds.length > 0) {
     const last = o.lastWrite(tableIds);
     if (last !== null && last > np.newest.takenAt)

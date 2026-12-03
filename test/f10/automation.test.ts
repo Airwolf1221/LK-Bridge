@@ -43,7 +43,8 @@ afterEach(() => {
 });
 
 describe('the chronology codes (C1, C2)', () => {
-  it('eight codes, Propose by default, Apply allowed; the judgements stay unswitchable', () => {
+  // v3 F15 added the ninth: a row in the wrong part of a split age.
+  it('nine codes, Propose by default, Apply allowed; the judgements stay unswitchable', () => {
     expect(CHRONO.sort()).toEqual(
       [
         'chronology_row_without_event',
@@ -54,12 +55,13 @@ describe('the chronology codes (C1, C2)', () => {
         'chronology_wrong_uri',
         'chronology_row_out_of_order',
         'chronology_date_text_differs',
+        'chronology_row_in_wrong_part',
       ].sort(),
     );
     const view = a()
       .codes(PROJECT)
       .filter((c) => CHRONO.includes(c.code));
-    expect(view).toHaveLength(8);
+    expect(view).toHaveLength(9);
     for (const c of view) {
       expect(c.mode, c.code).toBe('propose');
       expect(c.modes, c.code).toEqual(['off', 'propose', 'apply']);

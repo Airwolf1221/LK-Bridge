@@ -1,4 +1,5 @@
 import { skillsWriteGuard } from './progression/adapter/scope.js';
+import { allTableDocumentIds } from './chronology/parts.js';
 import { SkillsJournal } from './progression/adapter/journal.js';
 import { IndexClassifyService } from './packs/indextax/service.js';
 import { approvedIndexTaxonomy, navOrderingInForce } from './packs/indextax/rules.js';
@@ -149,7 +150,7 @@ import { createLmrPlanner } from './lmr/index.js';
 import { assetLibraryOf } from './assets/library.js';
 import { snapshotPageState } from './snapshots/restore.js';
 import { createLifecycle, type Lifecycle } from './lifecycle/index.js';
-import { createChronology, type Chronology } from './chronology/index.js';
+import { createChronology, DEFAULT_TABLE_SIZES, type Chronology } from './chronology/index.js';
 import { MigrationMaps } from './chronology/migration-map.js';
 import { UndatedEvents } from './chronology/undated.js';
 import { ChronologyProse, type ProseDeps, DEFAULT_PROSE_DURATION_MIN_YEARS } from './chronology/prose.js';
@@ -851,11 +852,20 @@ export function createRuntime(o: RuntimeOptions): Runtime {
       return q !== undefined && q.P1 + q.P2 > 0;
     },
     log: { warn: (obj, msg) => log.warn(obj, msg) },
+    // v3 F15 (ADR 0090): the table sizes, read live from the settings registry.
+    sizes: () => ({
+      warnBytes: toolsSettings.chronologyTableWarnBytes ?? DEFAULT_TABLE_SIZES.warnBytes,
+      splitBytes: toolsSettings.chronologyTableSplitBytes ?? DEFAULT_TABLE_SIZES.splitBytes,
+      targetBytes: toolsSettings.chronologySplitTargetBytes ?? DEFAULT_TABLE_SIZES.targetBytes,
+      targetRows: toolsSettings.chronologySplitTargetRows ?? DEFAULT_TABLE_SIZES.targetRows,
+    }),
   });
   const detachChronology = chronology.attach();
   // R4 A5-05: a check a stop left `running` is closed now (ADR 0023: this process alone serves the database), so the
   // dashboard's "Check now" is not refused as already running (409 CHECK_RUNNING) after a restart.
   chronology.store.closeStaleChecks();
+  // v3 F15 (ADR 0090): likewise a split: it waits, stopped, for the owner's Resume.
+  chronology.splits.closeStale();
   // v2 D2 (ADR 0040): the map-feature checks inside the lock (the compare-and-swap for writes LegendKeeper does not
   // version, and the verify after them). Pure functions; nothing to configure.
   const detachMaps = Object.entries(mapCheckers()).map(([name, fn]) => engine.registerMapChecker(name, fn));
@@ -1142,7 +1152,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     proposals: policy.proposals,
     chronologyDocuments: (projectId) => {
       try {
-        return (chronology.config(projectId).ages ?? []).map((a) => a.tableDocumentId);
+        return allTableDocumentIds(chronology.config(projectId));
       } catch {
         return [];
       }
