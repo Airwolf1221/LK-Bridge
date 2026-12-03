@@ -892,7 +892,7 @@ export const CATALOGUE: readonly CodeEntry[] = [
     example:
       'A row of 4A 400 sits in “Fourth Arkonan Age - Table (4A 1 to 4A 380)”: it moves to “Fourth Arkonan Age - Table (4A 381 onwards)”.',
     transformation:
-      'ONE proposal per row (v3 F15, ADR 0090): the row copied whole (its id, cells, marks and mentions) to the part its start year belongs to, at its calendar place, then deleted where it was; its event’s link follows it and both parts’ Main counts change by one. Every document read live and compared inside the lock, each write with its If-Match, verified and journalled. Apply (only when the owner switches it) submits the same job',
+      'ONE proposal per row (v3 F15, ADR 0090): the row copied whole (its id, cells, marks and mentions) to the part its start year belongs to, at its calendar place, then deleted where it was; its event’s link follows it and each part’s Main count is set to its rows after the move. Every document read live and compared inside the lock, each write with its If-Match, verified and journalled. Apply (only when the owner switches it) submits the same job',
     traits: ['chronology_table'],
     target: 'document',
     changes: [],
