@@ -1482,6 +1482,9 @@ export type ChronologyFindingKind =
   | 'date_text_differs'
   /** v3 F15 (ADR 0090): a row of a split age in a part its start year is not in; a table near LegendKeeper's limit. */
   | 'row_in_wrong_part'
+  /** v3 F15.1: a Main link whose label is not its document's name; part documents not in range order. */
+  | 'main_link_label'
+  | 'parts_out_of_order'
   | 'table_size_warning'
   | 'table_split_due'
   | 'not_found';
@@ -1619,7 +1622,9 @@ export interface ChronologyRecordView {
     | 'chronology_uri_fix'
     | 'chronology_order_fix'
     | 'chronology_style_fix'
-    | 'chronology_part_fix';
+    | 'chronology_part_fix'
+    | 'chronology_label_fix'
+    | 'chronology_tab_fix';
   summary: string;
   ages: string[];
   state: 'incomplete' | 'complete' | 'resolved';

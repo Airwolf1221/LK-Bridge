@@ -3416,7 +3416,11 @@ Chronology page; there is no tool for it.
 New check findings and audit codes: `chronology_row_in_wrong_part` (fixable: `chronology_part_fix`, one job moving the
 row whole to its part, its event's link and each part's count with it; automation Propose by default),
 `chronology_table_size_warning` (info) and `chronology_table_split_due` (warning), each with the part's document,
-range, bytes, rows and threshold. The dashboard's routes: `GET /chronology/split-plan` (read-only), `POST
+range, bytes, rows and threshold.
+v3 F15.1 adds `chronology_main_link_label` (info; fixable: `chronology_label_fix`, one job setting the Main links' labels to their
+documents' names, nothing else) and `chronology_parts_out_of_order` (info; fixable: `chronology_tab_fix`, one job putting an
+age's parts in range order after the first part by `updateDocument` rank; `RANK_UNUSABLE` when no rank can be placed);
+both Propose by default. The timeline tools label the Main links they write, at one extra `getResource` read. The dashboard's routes: `GET /chronology/split-plan` (read-only), `POST
 /chronology/split` (`confirm`, `cuts`, `planKey`), `GET /chronology/splits`, `POST /chronology/splits/:id/resume` and
 `/cancel`. Settings: `CHRONOLOGY_TABLE_WARN_BYTES`, `CHRONOLOGY_TABLE_SPLIT_BYTES`, `CHRONOLOGY_SPLIT_TARGET_BYTES`,
 `CHRONOLOGY_SPLIT_TARGET_ROWS`.

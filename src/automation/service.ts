@@ -2025,6 +2025,10 @@ export class AutomationService {
       } else if (spec.fix === 'part' && rowId) {
         fix = { kind: 'part', age: f.age, rowId };
         target = `row:${rowId}`;
+      } else if (spec.fix === 'label' || spec.fix === 'tabs') {
+        // v3 F15.1: one job for the age (every part's Main links; every part document's place).
+        fix = { kind: spec.fix, age: f.age };
+        target = 'age';
       }
       if (!fix || !target) continue;
       // The finding's own words for what it is (its dates, cells and counts): a changed row or event is a new finding.

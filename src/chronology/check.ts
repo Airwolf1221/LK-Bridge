@@ -22,10 +22,19 @@ import {
   readQualifiedKcy,
   type Calendar,
 } from '../calendar/index.js';
+import {
+  editWords,
+  labelEdits,
+  mainRowIdsOf,
+  namesOf,
+  partsInPlace,
+  readPageDocuments,
+} from './main-links.js';
 import { QUALIFIED_NAME_SEPARATOR, renameFor, renameLine } from './names.js';
 import type { AgeConfig, ChronologyConfig } from './settings.js';
 import {
   documentBytes,
+  isSplit,
   kb,
   partForRow,
   partMainLabel,
@@ -556,12 +565,58 @@ export async function runCheck(o: {
   })) as { blocks?: unknown[] } | undefined;
   const main = readMainTable(mainBlocks?.blocks ?? [], c.columns);
   if (!main) add({ kind: 'not_found', age: '(Main)', message: 'The Main document has no Main table.' });
+  // v3 F15.1: the page's documents (names for the Main links' labels, tab order for the parts), one read.
+  const pageDocs = await readPageDocuments(o.read, resourceId);
+  const docNames = namesOf(pageDocs);
   const ages: Obj[] = [];
   for (const age of c.ages) {
     if (o.splitting?.has(age.name)) {
       // v3 F15: a split moves rows between documents; the age is checked again when it is done.
       ages.push({ age: age.name, splitInProgress: true, parts: partsOf(age).length });
       continue;
+    }
+    // v3 F15.1: the Main links carry their documents' names (one repair an age), the parts stand in range order.
+    if (main && pageDocs.length > 0) {
+      const edits = labelEdits(main, mainRowIdsOf(age), docNames, resourceId);
+      if (edits.length > 0)
+        add({
+          kind: 'main_link_label',
+          age: age.name,
+          message: `Main link label not the document’s name: ${edits.length} link${edits.length === 1 ? '' : 's'} of the Main table (${edits
+            .slice(0, 3)
+            .map(editWords)
+            .join('; ')}${edits.length > 3 ? `; and ${edits.length - 3} more` : ''}).`,
+          detail: {
+            count: edits.length,
+            labels: edits.map((e) => ({
+              mainRowId: e.rowId,
+              row: e.age,
+              cell: e.cell,
+              documentId: e.documentId,
+              from: e.from,
+              to: e.to,
+            })),
+          },
+        });
+      if (isSplit(age) && !partsInPlace(pageDocs, age)) {
+        const ps = partsOf(age);
+        const ids = pageDocs.map((d) => d.id);
+        add({
+          kind: 'parts_out_of_order',
+          age: age.name,
+          message: `The ${age.name} part documents are not in range order directly after the first part (they stand at tabs ${ps
+            .map((p) => ids.indexOf(p.tableDocumentId) + 1)
+            .join(', ')} of ${ids.length}).`,
+          detail: {
+            parts: ps.map((p) => ({
+              tableDocumentId: p.tableDocumentId,
+              range: p.range,
+              position: ids.indexOf(p.tableDocumentId) + 1,
+            })),
+            documents: ids.length,
+          },
+        });
+      }
     }
     const ap = await readAgeParts({
       read: o.read,

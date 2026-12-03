@@ -15,6 +15,7 @@
  * page, never canon-gated; only deleting a whole timeline document of an Authoritative page is canonical.
  */
 import { keptEventFields } from '../../chronology/event-body.js';
+import { labelEdits, type LabelEdit } from '../../chronology/main-links.js';
 import {
   ageOfTableDocument,
   partMainLabel,
@@ -239,11 +240,21 @@ async function readMain(
   mctx: McpToolContext,
   tool: string,
   ch: Chrono,
-): Promise<{ ok: true; value: MainTable } | { ok: false; result: McpToolResult }> {
+): Promise<
+  { ok: true; value: MainTable; names: ReadonlyMap<string, string> } | { ok: false; result: McpToolResult }
+> {
   const r = await liveRead(pd, mctx, tool, 'getDocumentBlocks', {
     path: { resourceId: ch.resource.id, documentId: ch.config.mainDocumentId! },
   });
   if (!r.ok) return r;
+  // v3 F15.1: the page's documents' names (a Main row the change writes gets its links labelled with them).
+  const page = await liveRead(pd, mctx, tool, 'getResource', { path: { resourceId: ch.resource.id } });
+  if (!page.ok) return page;
+  const names = new Map<string, string>();
+  for (const d of Array.isArray((page.value as { documents?: unknown } | undefined)?.documents)
+    ? ((page.value as { documents: unknown[] }).documents as Obj[])
+    : [])
+    if (typeof d?.id === 'string' && typeof d.name === 'string') names.set(d.id, d.name);
   const m = readMainTable(((r.value ?? {}) as { blocks?: unknown[] }).blocks ?? [], ch.config.columns);
   if (!m)
     return {
@@ -253,7 +264,7 @@ async function readMain(
         pd,
       ),
     };
-  return { ok: true, value: m };
+  return { ok: true, value: m, names };
 }
 
 async function readEventsOf(
@@ -444,6 +455,8 @@ interface Now {
   readonly tables: Map<string, TableNow>;
   readonly main: MainTable;
   readonly events: Map<string, Obj | null>;
+  /** v3 F15.1: the page's documents' names by id (for the Main links' labels). */
+  readonly names?: ReadonlyMap<string, string>;
 }
 
 /**
@@ -605,7 +618,12 @@ function writeContext(
   for (const a of ch.config.ages) lanes[a.timelineDocumentId] = { id: a.laneId, name: a.laneName };
   const events: Record<string, Obj> = {};
   for (const [id, e] of now.events) if (e) events[id] = e;
+  // v3 F15.1: the links of a Main row whose count is written, given their documents' names in the same job.
+  const mainLabels: Record<string, LabelEdit[]> = {};
+  for (const e of labelEdits(now.main, null, now.names ?? new Map(), ch.resource.id))
+    (mainLabels[e.rowId] ??= []).push(e);
   return {
+    mainLabels,
     tableIds,
     mainTableId: now.main.table.id ?? '',
     rows,
@@ -1022,7 +1040,12 @@ function createTimelineEventTool(deps: ToolDeps): McpToolProvider {
             if (!e.ok) return { kind: 'answer', result: e.result };
             events.set(ev.eventId, e.value);
           }
-          const now: Now = { tables: new Map([[age.tableDocumentId, tr.value]]), main: mr.value, events };
+          const now: Now = {
+            tables: new Map([[age.tableDocumentId, tr.value]]),
+            main: mr.value,
+            events,
+            names: mr.names,
+          };
           const left = remaining(pd, target, now, resume);
           if (!left.ok) return left.result;
           const anchor = anchorFor(t.rows, sortKey(date));
@@ -1772,7 +1795,7 @@ export async function planEventChange(
     unlink = { tableDocumentId: age.tableDocumentId, rowId: row.id! };
   }
   const target: ChronologyTarget = { writes, link, unlink };
-  const now: Now = { tables, main: mr.value, events: new Map([[event.id, event.raw]]) };
+  const now: Now = { tables, main: mr.value, events: new Map([[event.id, event.raw]]), names: mr.names };
   // CR-2026-11-R4 (PK-37, PK-38; R3-35's class): the row it rewrites (or moves away) must still be exactly the block
   // read now inside the lock, its marks, links and mentions included (as Revert passes it), not only its words: the
   // change is written from this block, so a mark added between the plan and the write would otherwise be lost.
@@ -1996,6 +2019,7 @@ function deleteTimelineEventTool(deps: ToolDeps): McpToolProvider {
             tables: new Map([[age.tableDocumentId, table]]),
             main: mr.value,
             events: new Map([[event.id, event.raw]]),
+            names: mr.names,
           };
           const head: Obj = {
             event: {
@@ -2156,7 +2180,7 @@ async function resumeChange(
     if (!e.ok) return { kind: 'answer', result: e.result };
     events.set((w as { eventId: string }).eventId, e.value);
   }
-  const now: Now = { tables, main: mr.value, events };
+  const now: Now = { tables, main: mr.value, events, names: mr.names };
   const left = remaining(pd, rec.target, now, rec);
   if (!left.ok) return left.result;
   const head: Obj = { resumes: { recordId: rec.id, summary: rec.summary } };

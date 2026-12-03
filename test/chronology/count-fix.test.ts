@@ -66,9 +66,10 @@ describe('Propose a fix for a count mismatch', () => {
     const r = await chronology().proposeFix('owner', PROJECT, { kind: 'count', age: FOURTH });
     const cost = done();
     expect(cost.writes).toBe(0); // nothing is written until the owner approves
-    // The calendar, the Main document, the age table, one page of events per 100, and the proposal's capture of the
-    // Main document's version (a Main change before approval conflicts).
-    expect(cost.reads).toBe(4 + Math.ceil(events / 100));
+    // The calendar, the Main document, the age table, one page of events per 100, the page's documents (v3 F15.1: the
+    // Main links' labels), and the proposal's capture of the Main document's version (a Main change before approval
+    // conflicts).
+    expect(cost.reads).toBe(5 + Math.ceil(events / 100));
     expect(r.status).toBe('proposal_captured');
     if (r.status !== 'proposal_captured') throw new Error('not captured');
     const summary = `${FOURTH}: Main ${rows + 1} → ${rows} (table rows ${rows}; timeline events ${events})`;
@@ -238,6 +239,7 @@ describe('the count fix planner', () => {
       const path = (params.path ?? {}) as Obj;
       if (op === 'getDocumentBlocks')
         return Promise.resolve(path.documentId === 'maindoc1' ? mainBlocks : table);
+      if (op === 'getResource') return Promise.resolve({ id: 'res1', documents: [] });
       if (op === 'listEvents')
         return Promise.resolve({
           data: Array.from({ length: events }, (_, i) => ({

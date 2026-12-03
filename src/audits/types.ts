@@ -114,6 +114,9 @@ export type FixKind =
   | 'chronology_order'
   /** v3 F15 (ADR 0090): a row of a split age moved to the part its start year belongs to. */
   | 'chronology_part'
+  /** v3 F15.1: an age's Main links given their documents' names; an age's part documents put in range order. */
+  | 'chronology_label'
+  | 'chronology_tabs'
   /** v3 F2 (ADR 0049 decision 9): duplicate asset folders merged into the earliest, the emptied ones deleted. */
   | 'merge_asset_folders'
   /**
@@ -657,6 +660,18 @@ export const CODES = {
     severity: 'warning',
     title: 'A row is in a part whose years do not hold its start year',
     fix: 'chronology_part',
+  },
+  chronology_main_link_label: {
+    category: 'chronology',
+    severity: 'info',
+    title: 'A Main link label is not its document’s name',
+    fix: 'chronology_label',
+  },
+  chronology_parts_out_of_order: {
+    category: 'chronology',
+    severity: 'info',
+    title: 'An age’s part documents are not in range order after its first part',
+    fix: 'chronology_tabs',
   },
   chronology_table_size_warning: {
     category: 'chronology',

@@ -167,6 +167,9 @@ describe('G7: the findings', () => {
       'chronology_row_out_of_order',
       // v3 F15 (ADR 0090): a row in the wrong part of a split age.
       'chronology_row_in_wrong_part',
+      // v3 F15.1 (ADR 0090 amendment 1): the Main links' labels and the parts' tab order.
+      'chronology_main_link_label',
+      'chronology_parts_out_of_order',
       'chronology_date_text_differs',
     ]);
     expect(PROPOSE_ONLY.filter((e) => e.applyDirect === true).map((e) => e.code)).toEqual([
@@ -193,6 +196,9 @@ describe('G7: the findings', () => {
       'chronology_row_out_of_order',
       // v3 F15 (ADR 0090): a row in the wrong part of a split age.
       'chronology_row_in_wrong_part',
+      // v3 F15.1 (ADR 0090 amendment 1): the Main links' labels and the parts' tab order.
+      'chronology_main_link_label',
+      'chronology_parts_out_of_order',
       'chronology_date_text_differs',
     ]);
     // v3 F6a, F6c and F6d: default Off (no defaultMode).

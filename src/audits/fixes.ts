@@ -887,6 +887,8 @@ export async function proposeFix(
     case 'chronology_uri':
     case 'chronology_order':
     case 'chronology_part':
+    case 'chronology_label':
+    case 'chronology_tabs':
       throw new AuditError('USE_CHRONOLOGY', 'This fix goes through the chronology module.');
     case 'chronology_prose':
       // v3 F14 (ADR 0084): the page's open fixable prose findings, ONE job (planProseFix), planned with the tool layer.

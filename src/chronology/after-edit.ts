@@ -35,6 +35,8 @@ export const CHRONOLOGY_JOB_TOOLS: ReadonlySet<string> = new Set([
   'chronology_order_fix',
   'chronology_style_fix',
   'chronology_part_fix',
+  'chronology_label_fix',
+  'chronology_tab_fix',
   'chronology_split',
   'job_revert',
 ]);

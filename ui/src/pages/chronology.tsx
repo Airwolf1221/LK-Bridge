@@ -591,6 +591,9 @@ const KIND: Record<ChronologyFindingKind, string> = {
   date_text_differs: 'Written differently',
   // v3 F15 (ADR 0090)
   row_in_wrong_part: 'Row in the wrong part',
+  // v3 F15.1
+  main_link_label: 'Main link label is not the document’s name',
+  parts_out_of_order: 'Part documents out of order',
   table_size_warning: 'Table nearing the size limit',
   table_split_due: 'Table due to be split',
   not_found: 'Not found',
@@ -688,7 +691,8 @@ function CheckCard({
     const repair = REPAIR_KIND[f.kind];
     if (repair) {
       const id = repair === 'uri' ? (typeof f.detail?.eventId === 'string' ? f.detail.eventId : null) : rowId;
-      if (repair !== 'order' && !id) return;
+      const ageWide = repair === 'order' || repair === 'label' || repair === 'tabs';
+      if (!ageWide && !id) return;
       setProposing(key);
       void run(() =>
         api.post<ChronologyProposeFixResponse>('/chronology/propose-fix', {
@@ -696,7 +700,13 @@ function CheckCard({
           project,
           age: f.age,
           kind: repair,
-          ...(repair === 'uri' ? { eventId: id } : repair === 'order' ? partOf(f) : { rowId: id }),
+          ...(repair === 'uri'
+            ? { eventId: id }
+            : repair === 'order'
+              ? partOf(f)
+              : repair === 'label' || repair === 'tabs'
+                ? {}
+                : { rowId: id }),
         }),
       )
         .then((res) => done(key, res))
@@ -961,6 +971,8 @@ function CheckCard({
                     (f.kind === 'event_without_row' && typeof f.detail?.eventId === 'string') ||
                     // v3 F10 (ADR 0078): the four repairs (each needs its row, its event, or only its age).
                     REPAIR_KIND[f.kind] === 'order' ||
+                    REPAIR_KIND[f.kind] === 'label' ||
+                    REPAIR_KIND[f.kind] === 'tabs' ||
                     (REPAIR_KIND[f.kind] === 'uri' && typeof f.detail?.eventId === 'string') ||
                     ((REPAIR_KIND[f.kind] === 'kcy' || REPAIR_KIND[f.kind] === 'style') &&
                       typeof f.detail?.rowId === 'string');
@@ -1547,7 +1559,10 @@ function TableOnlyCard({
 }
 
 /** v3 F10 (ADR 0078): the findings the four deterministic repairs fix, and the kind each proposes. */
-const REPAIR_KIND: Readonly<Record<string, 'kcy' | 'style' | 'uri' | 'order' | 'part'>> = {
+const REPAIR_KIND: Readonly<Record<string, 'kcy' | 'style' | 'uri' | 'order' | 'part' | 'label' | 'tabs'>> = {
+  // v3 F15.1: an age's Main links relabelled; an age's part documents put in range order (one job each).
+  main_link_label: 'label',
+  parts_out_of_order: 'tabs',
   // v3 F15 (ADR 0090): a row moved to the part of its age its start year belongs in.
   row_in_wrong_part: 'part',
   wrong_kcy: 'kcy',
@@ -1569,6 +1584,8 @@ const TOOL: Record<ChronologyRecordView['tool'], string> = {
   chronology_order_fix: 'Put rows in calendar order',
   chronology_style_fix: 'Wrote a date in the confirmed style',
   chronology_part_fix: 'Moved a row to its part',
+  chronology_label_fix: 'Set Main link labels to the documents’ names',
+  chronology_tab_fix: 'Put part documents in range order',
 };
 
 const OUTCOME: Record<string, { label: string; tone: 'ok' | 'warn' | 'bad' | 'info' | 'neutral' }> = {

@@ -9,6 +9,7 @@ import type { Calendar } from '../calendar/index.js';
 import { mintClientId } from '../jobs/ids.js';
 import type { StepSpec } from '../jobs/types.js';
 import { matchRowsAndEvents, readEvents, tableUri, uriPointsAt } from './check.js';
+import { labelEdits, placeAfter, readPageDocuments } from './main-links.js';
 import { partsOf, partTableName, partView } from './parts.js';
 import type { AgeConfig, AgePart, ChronologyConfig } from './settings.js';
 import { partBlocks, partSentence, rowWriteShape, sameRow, SplitError, type SplitPlan } from './split.js';
@@ -338,6 +339,36 @@ const PHASES: Record<
       }
       rec = d.store.update(d.projectId, rec.id, { progress: { ...rec.progress, documents } });
     }
+    // v3 F15.1: each new part directly after the part it came from, in range order (the tab order is the documents'
+    // rank). Worked out afresh each time (a resumed split moves only what is not yet in place), and never a reason to
+    // stop the split: ranks that cannot be placed beside are recorded, and the check's reorder repair puts the parts right.
+    const docs = await readPageDocuments(d.read, c.resourceId!);
+    const placed = placeAfter(
+      docs,
+      rec.sourceDocumentId,
+      rec.plan.parts.slice(1).map((p) => documents[p.index]!),
+    );
+    if (!placed.ok) {
+      rec = d.store.update(d.projectId, rec.id, {
+        progress: { ...rec.progress, placement: placed.message },
+      });
+    } else if (placed.moves.length > 0) {
+      const o = must(
+        await d.write({
+          steps: placed.moves.map((m) => ({
+            op: 'updateDocument',
+            params: {
+              path: { resourceId: c.resourceId!, documentId: m.documentId },
+              body: { rank: m.to },
+            },
+          })),
+          title: `Split ${rec.age}: put the new part${placed.moves.length === 1 ? '' : 's'} after “${rec.plan.parts[0]!.name}”`,
+          holdDocuments: [],
+        }),
+        'Placing the new parts after their source',
+      );
+      rec = d.store.update(d.projectId, rec.id, { job: o.jobId });
+    }
     return rec;
   },
 
@@ -516,6 +547,16 @@ const PHASES: Record<
     const srcRow = main.rows.find((r) => r.id === p0.mainRowId);
     if (!srcRow)
       throw new SplitError('SPLIT_STOPPED', `The Main table has no row ${p0.mainRowId} for ${rec.age} now.`);
+    // v3 F15.1: every Main row the split writes labels its links with their documents' names (a new part's table, the
+    // age's timeline); the source's own links too (its table is renamed to its range by the last phase).
+    const { age: ageNow } = sourceOf(c, rec);
+    const timeline = (await d.read('getDocument', {
+      path: { resourceId: c.resourceId!, documentId: ageNow.timelineDocumentId },
+    })) as { name?: unknown } | undefined;
+    const timelineName = typeof timeline?.name === 'string' && timeline.name !== '' ? timeline.name : null;
+    const names = new Map<string, string>([[rec.sourceDocumentId, p0.name]]);
+    for (const p of rec.plan.parts.slice(1)) if (documents[p.index]) names.set(documents[p.index]!, p.name);
+    if (timelineName) names.set(ageNow.timelineDocumentId, timelineName);
     const steps: StepSpec[] = [];
     let anchor = p0.mainRowId;
     const chainFrom = () =>
@@ -535,6 +576,7 @@ const PHASES: Record<
         resourceId: c.resourceId!,
         tableDocumentId: documents[p.index]!,
         tableName: p.name,
+        ...(timelineName ? { timelineName } : {}),
       });
       steps.push({
         op: 'insertBlock',
@@ -547,6 +589,17 @@ const PHASES: Record<
       });
       anchor = p.mainRowId;
     }
+    // The source's own row: its links' labels, its range (Age cell) and the rows it keeps (count cell).
+    for (const e of labelEdits(main, new Set([p0.mainRowId]), names, c.resourceId!))
+      steps.push({
+        op: 'updateBlock',
+        ...chain(),
+        params: {
+          path: { resourceId: c.resourceId!, documentId: c.mainDocumentId!, blockId: e.paragraphId },
+          body: { content: e.after },
+          ...chainFrom(),
+        },
+      });
     // The source's own row: its range (Age cell) and the rows it keeps (count cell).
     const ageCell = srcRow.row.cells[main.columns.age];
     const countPara = srcRow.countCell?.paragraphId;
@@ -762,6 +815,8 @@ export function mainRowFor(o: {
   readonly resourceId: string;
   readonly tableDocumentId: string;
   readonly tableName: string;
+  /** v3 F15.1: the age's timeline document's name: the label of the row's timeline link. */
+  readonly timelineName?: string;
 }): Obj {
   const shape = rowWriteShape(o.template);
   const cells = (Array.isArray(shape.children) ? (shape.children as Obj[]) : []).map((cell, i) => {
@@ -785,7 +840,14 @@ export function mainRowFor(o: {
         },
       ];
     }
-    // The timeline cell is the age's one timeline: kept as it is.
+    // The timeline cell is the age's one timeline: kept, its link labelled with that document's name.
+    else if (i === o.columns.timeline && o.timelineName) {
+      const m = content.find((r) => typeof r.mention === 'object' && r.mention !== null);
+      if (m) {
+        const { name: _name, ...mention } = m.mention as Obj;
+        content = content.map((r) => (r === m ? { ...r, mention: { ...mention, text: o.timelineName } } : r));
+      }
+    }
     const { id: _id, children: _k, ...fields } = cell;
     return {
       ...fields,

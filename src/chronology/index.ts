@@ -21,8 +21,10 @@ import {
 import { createCalendar, CalendarError, type Calendar, type Era } from '../calendar/index.js';
 import type { TreeNode, TreeService } from '../tree/index.js';
 import { nameKey } from '../tree/index.js';
-import { chronologyCheckers } from './checkers.js';
+import { chronologyCheckers, DOCUMENT_RANKS_CHECKER, documentRanksChecker } from './checkers.js';
 import { PART_FIX_TOOL, planPartMove } from './part-move.js';
+import { LABEL_FIX_TOOL, planLabelFix } from './label-fix.js';
+import { TAB_FIX_TOOL, planTabFix } from './tab-fix.js';
 import { planSplit, SplitError, SPLIT_TOOL, type SplitPlan } from './split.js';
 import {
   journalPlan,
@@ -501,7 +503,11 @@ export type ChronologyFix =
   /** v3 F15 (ADR 0090): of a split age, the part's rows (`tableDocumentId`; default the first part out of order). */
   | { readonly kind: 'order'; readonly age: string; readonly tableDocumentId?: string }
   /** v3 F15 (ADR 0090): a row moved to the part its start year belongs to (`row_in_wrong_part`). */
-  | { readonly kind: 'part'; readonly age: string; readonly rowId: string };
+  | { readonly kind: 'part'; readonly age: string; readonly rowId: string }
+  /** v3 F15.1: the age's Main links given their documents' names as labels (`main_link_label`). */
+  | { readonly kind: 'label'; readonly age: string }
+  /** v3 F15.1: the age's part documents put in range order after its first part (`parts_out_of_order`). */
+  | { readonly kind: 'tabs'; readonly age: string };
 
 /** What `capture` submits: a plan of any of the chronology's fixes. */
 interface CapturePlan {
@@ -1512,6 +1518,20 @@ export function createChronology(d: ChronologyDeps): Chronology {
         return { nothing: `${plan.summary}: nothing to fix, and nothing was proposed.` };
       return { ...common, age: plan.age, tool: PART_FIX_TOOL, plan, audit: { kind: 'part', ...plan.head } };
     }
+    if (fix.kind === 'label') {
+      const plan = await planLabelFix({ config: c, read, age });
+      if (!plan.ok) throw new ChronologyError(plan.code, plan.message, plan.details);
+      if (plan.action === 'nothing')
+        return { nothing: `${plan.summary}: nothing to fix, and nothing was proposed.` };
+      return { ...common, tool: LABEL_FIX_TOOL, plan, audit: { kind: 'label', ...plan.head } };
+    }
+    if (fix.kind === 'tabs') {
+      const plan = await planTabFix({ config: c, read, age });
+      if (!plan.ok) throw new ChronologyError(plan.code, plan.message, plan.details);
+      if (plan.action === 'nothing')
+        return { nothing: `${plan.summary}: nothing to fix, and nothing was proposed.` };
+      return { ...common, tool: TAB_FIX_TOOL, plan, audit: { kind: 'tabs', ...plan.head } };
+    }
     if (fix.kind === 'count') {
       const view = partNamed(fix.tableDocumentId);
       const plan = await planCountFix({ config: c, calendar: cal, read, age: view });
@@ -2138,6 +2158,7 @@ export function createChronology(d: ChronologyDeps): Chronology {
       const offRecord = d.engine.registerRecordHandler(recordHandler, 'chronology');
       const checkers = chronologyCheckers((projectId) => calendar(projectId));
       const offs = Object.entries(checkers).map(([name, fn]) => d.engine.registerChecker(name, fn));
+      offs.push(d.engine.registerAsyncChecker(DOCUMENT_RANKS_CHECKER, documentRanksChecker));
       return () => {
         offRecord();
         for (const off of offs) off();

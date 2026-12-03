@@ -19,6 +19,7 @@ import {
   rowDocument,
   tableDocumentIds,
 } from './parts.js';
+import { labelEdits, namesOf, readPageDocuments, type LabelEdit } from './main-links.js';
 import { rowKey, type WriteContext } from './plan.js';
 import type { AgeConfig, ChronologyConfig } from './settings.js';
 import {
@@ -144,6 +145,9 @@ export async function planPartMove(o: {
     );
   const counts: WriteContext['counts'] = {};
   const before: Record<string, number> = {};
+  // v3 F15.1: the two parts' Main rows get their links' labels (their documents' names) in the same job.
+  const names = namesOf(await readPageDocuments(o.read, rid));
+  const mainLabels: Record<string, readonly LabelEdit[]> = {};
   for (const p of [fromPart, toPart]) {
     const m = main.rows.find((r) => r.id === p.mainRowId);
     if (!m || m.count === null || !m.countCell?.paragraphId)
@@ -158,6 +162,7 @@ export async function planPartMove(o: {
       age: m.age,
     };
     before[p.mainRowId] = m.count;
+    mainLabels[p.mainRowId] = labelEdits(main, new Set([p.mainRowId]), names, rid);
   }
 
   // The row's event: by the pairing the check makes (a link first).
@@ -253,6 +258,7 @@ export async function planPartMove(o: {
       },
     },
     counts,
+    mainLabels,
     expectBefore: before,
     lanes: {},
     events: event ? { [event.id]: event.raw } : {},

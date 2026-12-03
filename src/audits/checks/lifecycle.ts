@@ -360,6 +360,9 @@ const CHRONOLOGY_CODE: Record<string, FindingCode> = {
   not_found: 'chronology_not_found',
   // v3 F15 (ADR 0090).
   row_in_wrong_part: 'chronology_row_in_wrong_part',
+  // v3 F15.1.
+  main_link_label: 'chronology_main_link_label',
+  parts_out_of_order: 'chronology_parts_out_of_order',
   table_size_warning: 'chronology_table_size_warning',
   table_split_due: 'chronology_table_split_due',
 };
@@ -424,13 +427,25 @@ export function chronologyCheck(ctx: AuditContext): FindingDraft[] {
                 args: { age: f.age, ...(part ? { tableDocumentId: part } : {}) },
                 summary: `Propose putting the ${f.age} rows in calendar order (only when the order is strict).`,
               }
-            : f.kind === 'row_in_wrong_part' && typeof d.rowId === 'string'
+            : f.kind === 'main_link_label'
               ? {
-                  kind: 'chronology_part' as const,
-                  args: { age: f.age, rowId: d.rowId },
-                  summary: `Propose moving the ${f.age} row to ${typeof d.toPart === 'string' ? `the ${d.toPart} part` : 'its part'} (the part its start year belongs to).`,
+                  kind: 'chronology_label' as const,
+                  args: { age: f.age },
+                  summary: `Propose giving the ${f.age} links on the Main table their documents’ names (only the links’ text changes).`,
                 }
-              : null;
+              : f.kind === 'parts_out_of_order'
+                ? {
+                    kind: 'chronology_tabs' as const,
+                    args: { age: f.age },
+                    summary: `Propose putting the ${f.age} part documents in range order after the first part (no other document moves).`,
+                  }
+                : f.kind === 'row_in_wrong_part' && typeof d.rowId === 'string'
+                  ? {
+                      kind: 'chronology_part' as const,
+                      args: { age: f.age, rowId: d.rowId },
+                      summary: `Propose moving the ${f.age} row to ${typeof d.toPart === 'string' ? `the ${d.toPart} part` : 'its part'} (the part its start year belongs to).`,
+                    }
+                  : null;
     out.push({
       code,
       key: `${f.age}:${f.kind}:${id || (part ?? '')}:${f.kind === 'count_mismatch' || f.kind.startsWith('table_s') ? '' : str(d.cell) || str(d.date)}`,

@@ -15,7 +15,7 @@
  *
  * After the writes, `chronology.verify.table` and `chronology.verify.main` read the documents back.
  */
-import type { DocumentCheckContext, DocumentCheckResult } from '../jobs/internal-steps.js';
+import type { DocumentCheckContext, DocumentCheckResult, RegisteredChecker } from '../jobs/internal-steps.js';
 import type { StateDifference } from '../jobs/sidebar-state.js';
 import type { Calendar } from '../calendar/index.js';
 import { compareStoredBlocks } from '../jobs/verify-blocks.js';
@@ -123,6 +123,20 @@ export interface MainCheckInput {
     /** Resuming: the count must still be this (the change's count was not written yet). */
     readonly expectBefore?: number;
   }[];
+  /**
+   * v3 F15.1: link labels to set (never a target): each Main row's link cell must still be that one paragraph, its first
+   * mention still the document planned and its label the one read, inside the lock.
+   */
+  readonly labels?: readonly {
+    readonly rowId: string;
+    readonly age: string;
+    readonly cell: 'table' | 'timeline';
+    readonly paragraphId: string;
+    readonly documentId: string;
+    readonly from: string;
+    readonly to: string;
+    readonly cellText: string;
+  }[];
   /** The key the verify step's expected counts go under. */
   readonly verifyKey: string;
 }
@@ -137,6 +151,8 @@ export interface MainVerifyInput {
   readonly tableId: string;
   readonly columns: MainCheckInput['columns'];
   readonly counts: Readonly<Record<string, string>>;
+  /** v3 F15.1: the labels the links must read after the writes (`<rowId>:<cell>`: the label and the document). */
+  readonly labels?: Readonly<Record<string, { readonly text: string; readonly documentId: string }>>;
 }
 
 const diff = (path: string, expected: unknown, actual: unknown): StateDifference => ({
@@ -335,10 +351,39 @@ export function chronologyCheckers(calendarOf: (projectId: string) => Calendar |
       counts[op.rowId] = { before: row.count, after };
       verify[op.rowId] = text;
     }
+    const labelVerify: Record<string, { text: string; documentId: string }> = {};
+    for (const op of input.labels ?? []) {
+      const row = m.rows.find((r) => r.id === op.rowId);
+      if (!row) {
+        differences.push(diff(`${ctx.label} row of ${op.age}`, op.rowId, '(gone)'));
+        continue;
+      }
+      const cell = row.row.cells[op.cell === 'table' ? m.columns.table : m.columns.timeline];
+      const mention = cell?.runs.find((r) => typeof r.mention === 'object' && r.mention !== null)?.mention as
+        Obj | undefined;
+      const label =
+        typeof mention?.text === 'string'
+          ? mention.text
+          : typeof mention?.name === 'string'
+            ? mention.name
+            : '';
+      if (!cell || cell.paragraphId !== op.paragraphId || mention?.documentId !== op.documentId)
+        differences.push(
+          diff(
+            `${ctx.label} ${op.age} ${op.cell} link`,
+            `the link to ${op.documentId}`,
+            mention?.documentId ?? '(none)',
+          ),
+        );
+      else if (label !== op.from || cell.text !== op.cellText)
+        differences.push(diff(`${ctx.label} ${op.age} ${op.cell} link label`, op.from, label));
+      labelVerify[`${op.rowId}:${op.cell}`] = { text: op.to, documentId: op.documentId };
+    }
     bodies[input.verifyKey] = {
       tableId: input.tableId,
       columns: input.columns,
       counts: verify,
+      ...(input.labels && input.labels.length > 0 ? { labels: labelVerify } : {}),
     } satisfies MainVerifyInput;
     return { differences, bodies, observed: { counts } };
   };
@@ -401,6 +446,26 @@ export function chronologyCheckers(calendarOf: (projectId: string) => Calendar |
       if (!r) differences.push(diff(`${ctx.label} row ${rowId}`, text, '(gone)'));
       else if (r.countText !== text) differences.push(diff(`${ctx.label} ${r.age} count`, text, r.countText));
     }
+    for (const [key, want] of Object.entries(input.labels ?? {})) {
+      const [rowId, which] = key.split(':') as [string, 'table' | 'timeline'];
+      const r = m.rows.find((x) => x.id === rowId);
+      const cell = r?.row.cells[which === 'table' ? m.columns.table : m.columns.timeline];
+      const mention = cell?.runs.find((x) => typeof x.mention === 'object' && x.mention !== null)?.mention as
+        Obj | undefined;
+      const label =
+        typeof mention?.text === 'string'
+          ? mention.text
+          : typeof mention?.name === 'string'
+            ? mention.name
+            : '';
+      if (!r) differences.push(diff(`${ctx.label} row ${rowId}`, want.text, '(gone)'));
+      else if (mention?.documentId !== want.documentId)
+        differences.push(
+          diff(`${ctx.label} ${r.age} ${which} link`, want.documentId, mention?.documentId ?? '(none)'),
+        );
+      else if (label !== want.text)
+        differences.push(diff(`${ctx.label} ${r.age} ${which} link label`, want.text, label));
+    }
     return { differences };
   };
 
@@ -411,3 +476,35 @@ export function chronologyCheckers(calendarOf: (projectId: string) => Calendar |
     'chronology.verify.main': verifyMain,
   } as const;
 }
+
+/** v3 F15.1: the registered checker of a part document's place (`document.rank`). */
+export const DOCUMENT_RANKS_CHECKER = 'chronology.documentRanks';
+
+export interface DocumentRanksInput {
+  readonly resourceId: string;
+  /** Each document moved: its rank as read (judged before the write) and the rank it takes (judged after). */
+  readonly documents: readonly { readonly id: string; readonly from: string | null; readonly to: string }[];
+}
+
+/**
+ * A part document still has the rank it was read with (before the writes), and has the rank it was given (after them).
+ * LegendKeeper does not version a document's metadata, so this is the compare-and-swap of a move.
+ */
+export const documentRanksChecker: RegisteredChecker = async (ctx) => {
+  const input = ctx.input as DocumentRanksInput;
+  const r = await ctx.read('getResource', { path: { resourceId: input.resourceId } });
+  const docs = ((r.body as { documents?: unknown } | undefined)?.documents ?? []) as Obj[];
+  if (!r.exists) return { differences: [diff(ctx.label, 'the chronology page', '(gone)')] };
+  const differences: StateDifference[] = [];
+  for (const d of input.documents) {
+    const now = docs.find((x) => x.id === d.id);
+    if (!now) {
+      differences.push(diff(`${ctx.label} document ${d.id}`, 'present', '(gone)'));
+      continue;
+    }
+    const rank = typeof now.rank === 'string' ? now.rank : null;
+    const want = ctx.phase === 'expect' ? d.from : d.to;
+    if (rank !== want) differences.push(diff(`${ctx.label} document ${d.id} rank`, want, rank));
+  }
+  return { differences };
+};
