@@ -72,7 +72,8 @@ export const CATEGORY_GUIDE: Record<
   },
   system: {
     word: 'System node',
-    format: 'description (required); effects: a list of effects on stats or abilities (as above); name optional.',
+    format:
+      'description (required); effects: a list of effects on stats or abilities (as above); name optional.',
     rules: [
       'A System node belongs only in a Combat or Profession tree, is never transit and takes no links: it is granted, not bought (`invalid system node`, `invalid terminal edge`).',
       'Effects of a System node stack in group "system".',
@@ -92,7 +93,13 @@ const STEP_MAX = 4;
 const NEARBY_MAX = 80;
 const NOTABLE_REACH = 6;
 const NOTABLE_MAX = 20;
-const NOTABLE: ReadonlySet<NodeCategory> = new Set(['ability', 'improvement', 'signature', 'mastery', 'system']);
+const NOTABLE: ReadonlySet<NodeCategory> = new Set([
+  'ability',
+  'improvement',
+  'signature',
+  'mastery',
+  'system',
+]);
 
 const TARGET_WORD: Record<string, string> = {
   SKL_HP: 'HP maximum',
@@ -105,7 +112,8 @@ const TARGET_WORD: Record<string, string> = {
 function effectWord(e: unknown): string {
   if (!e || typeof e !== 'object') return '?';
   const x = e as { target?: unknown; kind?: unknown; value?: unknown };
-  const amount = `${String(x.value ?? '?').startsWith('-') ? '' : '+'}${String(x.value ?? '?')}${x.kind === 'percent' ? '%' : ''}`;
+  const v = typeof x.value === 'string' || typeof x.value === 'number' ? String(x.value) : '?';
+  const amount = `${v.startsWith('-') ? '' : '+'}${v}${x.kind === 'percent' ? '%' : ''}`;
   const t = x.target;
   if (typeof t === 'string') return `${amount} ${TARGET_WORD[t] ?? t}`;
   if (t && typeof t === 'object') {
@@ -163,7 +171,11 @@ export class SkillTreeAgents {
         'TREE_AMBIGUOUS',
         `“${ref}” is held at several versions: pass one of ${byGraph.map((t) => `${t.graphId}@${t.version}`).join(', ')}.`,
       );
-    throw new SkillTreeError(404, 'TREE_NOT_FOUND', `No skill tree “${ref}” in this project (skill_tree_list).`);
+    throw new SkillTreeError(
+      404,
+      'TREE_NOT_FOUND',
+      `No skill tree “${ref}” in this project (skill_tree_list).`,
+    );
   }
 
   /** The project's trees: identity, kind, currency, rule set, node counts by category and status, open work. */

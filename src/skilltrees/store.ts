@@ -183,7 +183,9 @@ export class SkillTreeStore {
 
   private read(t: TreeRow): Draft {
     const regions = this.db
-      .prepare('SELECT region_id, label, colour, note FROM skill_tree_regions WHERE tree_id = ? ORDER BY position')
+      .prepare(
+        'SELECT region_id, label, colour, note FROM skill_tree_regions WHERE tree_id = ? ORDER BY position',
+      )
       .all(t.id) as { region_id: string; label: string; colour: string; note: string }[];
     const roots = this.db
       .prepare('SELECT * FROM skill_tree_roots WHERE tree_id = ? ORDER BY rowid')

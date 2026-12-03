@@ -113,8 +113,11 @@ function TextInput({
   disabled,
   validate,
   multiline,
+  label,
 }: {
   id: string;
+  /** An accessible name, where no visible label names the input. */
+  label?: string;
   value: string;
   onCommit: (v: string) => void;
   disabled?: boolean;
@@ -131,6 +134,7 @@ function TextInput({
     id,
     value: text,
     disabled,
+    'aria-label': label,
     'aria-invalid': problem ? true : undefined,
     onChange: (e: { target: { value: string } }) => setText(e.target.value),
     onBlur: commit,
@@ -538,6 +542,15 @@ function TreeInspector({ draft, readOnly, act }: { draft: Draft; readOnly: boole
           onCommit={(title) => set({ title })}
         />
       </Field>
+      <Field id="tree-description" label="Description (agents read it)">
+        <TextInput
+          id="tree-description"
+          value={draft.description ?? ''}
+          disabled={readOnly}
+          multiline
+          onCommit={(description) => set({ description })}
+        />
+      </Field>
       <div className="st-grid">
         <Field id="tree-graph" label="Graph id">
           <TextInput
@@ -675,37 +688,49 @@ function TreeInspector({ draft, readOnly, act }: { draft: Draft; readOnly: boole
       <h3>Regions</h3>
       <ul className="st-regions" role="list">
         {draft.regions.map((r, i) => (
-          <li key={r.id} className="row">
-            <input
-              type="color"
-              aria-label={`Colour of ${r.id}`}
-              value={r.colour}
-              disabled={readOnly}
-              onChange={(e) =>
-                set({
-                  regions: draft.regions.map((x, j) => (j === i ? { ...x, colour: e.target.value } : x)),
-                })
-              }
-            />
-            <span className="mono">{r.id}</span>
+          <li key={r.id} className="st-region">
+            <div className="row">
+              <input
+                type="color"
+                aria-label={`Colour of ${r.id}`}
+                value={r.colour}
+                disabled={readOnly}
+                onChange={(e) =>
+                  set({
+                    regions: draft.regions.map((x, j) => (j === i ? { ...x, colour: e.target.value } : x)),
+                  })
+                }
+              />
+              <span className="mono">{r.id}</span>
+              <TextInput
+                id={`region-label-${r.id}`}
+                value={r.label}
+                disabled={readOnly}
+                onCommit={(label) =>
+                  set({ regions: draft.regions.map((x, j) => (j === i ? { ...x, label } : x)) })
+                }
+              />
+              {!readOnly && (
+                <button
+                  type="button"
+                  className="small"
+                  aria-label={`Remove region ${r.id}`}
+                  onClick={() => set({ regions: draft.regions.filter((_, j) => j !== i) })}
+                >
+                  Remove
+                </button>
+              )}
+            </div>
             <TextInput
-              id={`region-label-${r.id}`}
-              value={r.label}
+              id={`region-note-${r.id}`}
+              label={`Note on ${r.id} for agents`}
+              value={r.note ?? ''}
               disabled={readOnly}
-              onCommit={(label) =>
-                set({ regions: draft.regions.map((x, j) => (j === i ? { ...x, label } : x)) })
+              multiline
+              onCommit={(note) =>
+                set({ regions: draft.regions.map((x, j) => (j === i ? { ...x, note } : x)) })
               }
             />
-            {!readOnly && (
-              <button
-                type="button"
-                className="small"
-                aria-label={`Remove region ${r.id}`}
-                onClick={() => set({ regions: draft.regions.filter((_, j) => j !== i) })}
-              >
-                Remove
-              </button>
-            )}
           </li>
         ))}
       </ul>
@@ -730,7 +755,7 @@ function AddRegion({ draft, onAdd }: { draft: Draft; onAdd: (r: Draft['regions']
         className="small"
         disabled={!id.trim() || taken}
         onClick={() => {
-          onAdd({ id: id.trim(), label: id.trim(), colour: '#7f8c8d' });
+          onAdd({ id: id.trim(), label: id.trim(), colour: '#7f8c8d', note: '' });
           setId('');
         }}
       >

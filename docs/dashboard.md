@@ -424,6 +424,27 @@ Measured with 3,020 nodes and 4,210 links all in view (headless Chromium, 1600×
 median 4.4–7.6 ms (p95 7.1–12.6 ms) and the median frame while panning is 16.7 ms (60 frames a second); on the bridge, the autosave takes about 100 ms and its check about 30 ms
 (`test/e2e/skill-tree.spec.ts`, `test/skilltrees/scale.test.ts`).
 
+### Reviewing agents' suggestions (T2, ADR 0092)
+
+Agents fill the typed blanks with `skill_tree_suggest` (see the bridge guide's "Skill trees"). What they send is kept
+beside the tree: it changes nothing until you approve it, and it never makes your autosave conflict.
+
+- **Skill Trees list**: a **For review** column counts each tree's open suggestions and questions, and **Agents'
+  suggestions and questions** lists them across the project, filtered by tree, region and agent; each links to its node
+  in the builder (`?node=<id>`).
+- **Builder**: nodes with open items carry a badge on the canvas (amber: a question; blue: a suggestion); **Review**
+  in the toolbar shows the count and opens the **Review** tab, which lists them (filter by region and agent; click one
+  to select and centre its node). The selected node's review shows its category, status, region, your intent and its
+  current content, then each suggestion with the agent's rationale: **Approve**, **Edit and approve…** (the content as
+  JSON, approved with your edits) or **Reject…** (a note is required; agents read it with the node). A question takes
+  an answer. **Earlier** lists what was decided, with **Reopen** for a rejection.
+- **Approving** is your own change: the node takes the content, approved, with the agent as its author. It is saved by
+  the autosave, in the history and the export like any edit, and **Undo** takes it back (the suggestion is open
+  again). Rejections and answers are saved on the bridge at once.
+- The builder looks for new items every 10 seconds; that only updates the list and the badges, never the tree or what
+  you are typing. The read-only view shows suggestions without the buttons.
+- In the inspector, **Description (agents read it)** describes the tree, and each region has a **note for agents**.
+
 Settings (**Settings › Skill Tree Builder**): `SKILL_TREE_HISTORY_INTERVAL_SECONDS` (default 300),
 `SKILL_TREE_HISTORY_MAX` (200 per tree), `SKILL_TREE_MAX_ELEMENTS` (20,000 roots and nodes per tree),
 `SKILL_TREE_OPEN_SUGGESTIONS_MAX` (5,000 open agent suggestions and questions per tree, T2).

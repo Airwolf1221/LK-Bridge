@@ -120,10 +120,14 @@ describe('T2 (ADR 0092): agents’ suggestions on the owner’s side', () => {
     const made = await stack.post('/api/admin/skill-trees', { graphId: 'review-sample', kind: 'combat' });
     const id = made.json.id as string;
     const sample = { ...sampleTree({ clusters: 1, ring: 3 }), graphId: 'review-sample' };
-    expect((await stack.put(`/api/admin/skill-trees/${id}`, { baseRevision: 1, draft: sample })).status).toBe(200);
-    const project = (stack.db.prepare('SELECT project_id FROM skill_trees WHERE id = ?').get(id) as {
-      project_id: string;
-    }).project_id;
+    expect((await stack.put(`/api/admin/skill-trees/${id}`, { baseRevision: 1, draft: sample })).status).toBe(
+      200,
+    );
+    const project = (
+      stack.db.prepare('SELECT project_id FROM skill_trees WHERE id = ?').get(id) as {
+        project_id: string;
+      }
+    ).project_id;
     const s = stack.runtime.skillTreeSuggestions;
     const draft = stack.runtime.skillTrees.get(project, id).draft;
     const [a, q] = s.submit(
@@ -134,7 +138,12 @@ describe('T2 (ADR 0092): agents’ suggestions on the owner’s side', () => {
           rationale: 'Fits.',
           content: {
             effects: [
-              { target: { type: 'grant', abilityId: 'iron-fist' }, stackGroup: 'skill', kind: 'flat', value: '1' },
+              {
+                target: { type: 'grant', abilityId: 'iron-fist' },
+                stackGroup: 'skill',
+                kind: 'flat',
+                value: '1',
+              },
             ],
             ability: { name: 'Iron Fist', description: 'A blow.' },
           },

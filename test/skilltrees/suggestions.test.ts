@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any -- matchers and parsed content in tests */
 /**
  * T2 (ADR 0092): agents' suggestions for a skill tree's nodes. They are checked (the category's format, then the
  * engine on the whole tree with the node filled), recorded beside the draft and never change it; the owner's save
@@ -93,7 +94,9 @@ describe('submitting', () => {
     const before = store.get(P, id);
     const history = store.history(P, id).length;
     const made = sugg.submit(tree(), [ability()], CLAUDE);
-    expect(made).toEqual([{ node: 'str-g0-notable', id: expect.stringMatching(/^sg_/), kind: 'content', replaced: null }]);
+    expect(made).toEqual([
+      { node: 'str-g0-notable', id: expect.stringMatching(/^sg_/), kind: 'content', replaced: null },
+    ]);
     const after = store.get(P, id);
     expect(after.revision).toBe(before.revision);
     expect(after.draft).toEqual(before.draft);
@@ -210,7 +213,13 @@ describe('submitting', () => {
     const r = refusals(() =>
       sugg.submit(
         tree(),
-        [{ node: 'str-g0-m1', rationale: 'More.', content: { effects: [{ target: 'STR', stackGroup: 'skill', kind: 'flat', value: 2 }] } }],
+        [
+          {
+            node: 'str-g0-m1',
+            rationale: 'More.',
+            content: { effects: [{ target: 'STR', stackGroup: 'skill', kind: 'flat', value: 2 }] },
+          },
+        ],
         CLAUDE,
       ),
     );
@@ -230,7 +239,9 @@ describe('submitting', () => {
     expect(sugg.get(id, made[0]!.id)).toMatchObject({
       revision: true,
       baseStatus: 'approved',
-      content: { effects: [{ target: 'STR', stackGroup: 'skill', kind: 'flat', value: '2', applicability: [] }] },
+      content: {
+        effects: [{ target: 'STR', stackGroup: 'skill', kind: 'flat', value: '2', applicability: [] }],
+      },
     });
   });
 
@@ -251,23 +262,37 @@ describe('submitting', () => {
     expect(refusals(() => sugg.submit(tree(), [{ ...ability(), replaces: first.id }], GPT))[0]!.code).toBe(
       'REPLACES_INVALID',
     );
-    const second = sugg.submit(tree(), [{ ...ability('str-g0-notable', 'iron-palm'), replaces: first.id }], CLAUDE)[0]!;
+    const second = sugg.submit(
+      tree(),
+      [{ ...ability('str-g0-notable', 'iron-palm'), replaces: first.id }],
+      CLAUDE,
+    )[0]!;
     expect(second.replaced).toBe(first.id);
     expect(sugg.get(id, first.id).status).toBe('superseded');
     // Several agents may suggest for one node.
     sugg.submit(tree(), [ability()], GPT);
-    expect(sugg.list(id, { status: ['open'], node: 'str-g0-notable' }).map((s) => s.agent.label).sort()).toEqual([
-      'ChatGPT',
-      'Claude',
-    ]);
+    expect(
+      sugg
+        .list(id, { status: ['open'], node: 'str-g0-notable' })
+        .map((s) => s.agent.label)
+        .sort(),
+    ).toEqual(['ChatGPT', 'Claude']);
   });
 
   it('takes questions, which the owner answers', () => {
-    const q = sugg.submit(tree(), [{ node: 'str-system', question: 'Is this granted at the first Pillar?' }], CLAUDE)[0]!;
+    const q = sugg.submit(
+      tree(),
+      [{ node: 'str-system', question: 'Is this granted at the first Pillar?' }],
+      CLAUDE,
+    )[0]!;
     expect(q.kind).toBe('question');
     expect(() => sugg.reject(id, q.id, 'no', 'owner')).toThrow(/a question/);
     const answered = sugg.answer(id, q.id, 'Yes, at the first Pillar.', 'owner');
-    expect(answered).toMatchObject({ status: 'answered', note: 'Yes, at the first Pillar.', decidedBy: 'owner' });
+    expect(answered).toMatchObject({
+      status: 'answered',
+      note: 'Yes, at the first Pillar.',
+      decidedBy: 'owner',
+    });
   });
 
   it('records a rejection with its note (required), and can reopen it', () => {
@@ -290,13 +315,20 @@ describe('submitting', () => {
 });
 
 describe('the owner’s approval, through the ordinary save', () => {
-  const approveInto = (d: Draft, node: string, s: { id: string; content: unknown }, edit?: (c: any) => unknown): Draft => ({
+  const approveInto = (
+    d: Draft,
+    node: string,
+    s: { id: string; content: unknown },
+    edit?: (c: any) => unknown,
+  ): Draft => ({
     ...d,
     nodes: d.nodes.map((n) =>
       n.nodeId === node
         ? {
             ...n,
-            content: (edit ? edit(structuredClone(s.content)) : s.content) as Draft['nodes'][number]['content'],
+            content: (edit
+              ? edit(structuredClone(s.content))
+              : s.content) as Draft['nodes'][number]['content'],
             status: 'approved',
             author: 'Claude',
             contentAt: clock,
@@ -324,7 +356,10 @@ describe('the owner’s approval, through the ordinary save', () => {
       content: { ability: { name: 'Iron Fist' } },
     });
     // Approving another for the same node supersedes the first; going back (undo) reverses both.
-    const replaced = approveInto(store.get(P, id).draft, 'str-g0-notable', b, (c) => ({ ...c, name: 'Iron Palm!' }));
+    const replaced = approveInto(store.get(P, id).draft, 'str-g0-notable', b, (c) => ({
+      ...c,
+      name: 'Iron Palm!',
+    }));
     store.save(P, id, one.revision, replaced, 'owner');
     expect(sugg.get(id, a.id).status).toBe('superseded');
     expect(sugg.get(id, b.id)).toMatchObject({ status: 'approved', edited: true });
@@ -388,9 +423,9 @@ describe('what agents read', () => {
     const s = sugg.submit(tree(), [ability()], CLAUDE)[0]!;
     sugg.reject(id, s.id, 'Not this.', 'owner');
     sugg.submit(tree(), [{ node: 'agi-g0-notable', question: 'Q?' }], CLAUDE);
-    expect(agents.nodes(P, id, { hasRejections: true, limit: 50, offset: 0 }).nodes.map((n) => n.id)).toEqual([
-      'str-g0-notable',
-    ]);
+    expect(agents.nodes(P, id, { hasRejections: true, limit: 50, offset: 0 }).nodes.map((n) => n.id)).toEqual(
+      ['str-g0-notable'],
+    );
     expect(agents.nodes(P, id, { hasQuestions: true, limit: 50, offset: 0 }).nodes.map((n) => n.id)).toEqual([
       'agi-g0-notable',
     ]);
@@ -409,7 +444,16 @@ describe('what agents read', () => {
         ...g.draft,
         nodes: g.draft.nodes.map((n) =>
           n.nodeId === 'str-g1-notable'
-            ? { ...n, category: 'ability', status: 'approved', content: { name: 'Stone Skin', effects: [grant('stone-skin')], ability: { name: 'Stone Skin' } } }
+            ? {
+                ...n,
+                category: 'ability',
+                status: 'approved',
+                content: {
+                  name: 'Stone Skin',
+                  effects: [grant('stone-skin')],
+                  ability: { name: 'Stone Skin' },
+                },
+              }
             : n,
         ),
       },
@@ -421,8 +465,15 @@ describe('what agents read', () => {
     sugg.answer(id, q.id, 'Fist.', 'owner');
 
     const c = agents.node(P, 'combat-sample', 'str-g0-notable', 2);
-    expect(c.tree).toMatchObject({ ruleVersion: 'skills-v2', description: expect.stringMatching(/Combat tree/) });
-    expect(c.node).toMatchObject({ id: 'str-g0-notable', category: 'ability', intent: 'A STR notable for cluster 1.' });
+    expect(c.tree).toMatchObject({
+      ruleVersion: 'skills-v2',
+      description: expect.stringMatching(/Combat tree/),
+    });
+    expect(c.node).toMatchObject({
+      id: 'str-g0-notable',
+      category: 'ability',
+      intent: 'A STR notable for cluster 1.',
+    });
     expect(c.region).toEqual({ id: 'STR', label: 'STR', note: 'Brute strength, heavy weapons.' });
     expect(c.format).toMatch(/type: "grant"/);
     expect(c.rules.join(' ')).toMatch(/D63/);
@@ -433,10 +484,18 @@ describe('what agents read', () => {
     expect(c.roots[0]).toMatchObject({ rootId: expect.any(String), cost: expect.stringMatching(/^\d+$/) });
     expect(c.roots.map((r) => r.rootId)).toContain('str-entry');
     expect(c.nearbyApproved).toEqual([
-      expect.objectContaining({ id: 'str-g1-notable', kind: 'ability', summary: 'Stone Skin: grants stone-skin' }),
+      expect.objectContaining({
+        id: 'str-g1-notable',
+        kind: 'ability',
+        summary: 'Stone Skin: grants stone-skin',
+      }),
     ]);
     expect(c.suggestions).toEqual([
-      expect.objectContaining({ status: 'rejected', agent: 'Claude', rejectionNote: 'Too close to Stone Skin.' }),
+      expect.objectContaining({
+        status: 'rejected',
+        agent: 'Claude',
+        rejectionNote: 'Too close to Stone Skin.',
+      }),
     ]);
     expect(c.questions).toEqual([
       expect.objectContaining({ question: 'Fist or palm?', answer: 'Fist.', agent: 'ChatGPT' }),

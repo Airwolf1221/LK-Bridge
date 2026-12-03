@@ -175,7 +175,8 @@ export interface Refusal {
   readonly message: string;
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === 'object' && !Array.isArray(v);
 const targetType = (e: { target: unknown }) => (isObject(e.target) ? e.target.type : 'stat');
 
 /**
@@ -187,8 +188,7 @@ export function formatProblems(category: NodeCategory, c: z.output<typeof sugges
   const effects = c.effects ?? [];
   const types = effects.map(targetType);
   if (category !== 'mastery' && c.mastery) out.push('Only a Mastery carries Mastery options.');
-  if (category !== 'ability' && c.ability)
-    out.push('Only an Ability node carries an ability specification.');
+  if (category !== 'ability' && c.ability) out.push('Only an Ability node carries an ability specification.');
   switch (category) {
     case 'minor':
       if (!effects.length) out.push('A stat node needs at least one effect.');
@@ -198,7 +198,9 @@ export function formatProblems(category: NodeCategory, c: z.output<typeof sugges
     case 'ability': {
       const grants = effects.filter((e) => isObject(e.target) && e.target.type === 'grant');
       if (!grants.length)
-        out.push('An Ability node needs an effect granting the ability: target { type: "grant", abilityId }.');
+        out.push(
+          'An Ability node needs an effect granting the ability: target { type: "grant", abilityId }.',
+        );
       if (!c.ability)
         out.push(
           'An Ability node needs its ability specification (`ability`: name, description and its own contract).',
@@ -206,7 +208,9 @@ export function formatProblems(category: NodeCategory, c: z.output<typeof sugges
       else {
         const ids = grants.map((e) => (e.target as { abilityId?: unknown }).abilityId);
         if (c.ability.abilityId !== undefined && !ids.includes(c.ability.abilityId))
-          out.push(`The specification’s abilityId “${c.ability.abilityId}” is not the ability the node grants.`);
+          out.push(
+            `The specification’s abilityId “${c.ability.abilityId}” is not the ability the node grants.`,
+          );
         if (c.ability.abilityId === undefined && ids.length > 1)
           out.push('The node grants several abilities: name the one specified (`ability.abilityId`).');
       }
@@ -220,7 +224,8 @@ export function formatProblems(category: NodeCategory, c: z.output<typeof sugges
       if (!c.description) out.push('An Improvement needs a description of how the abilities are improved.');
       break;
     case 'mastery':
-      if (!c.mastery?.options.length) out.push('A Mastery needs its options (`mastery.options`: id and effect).');
+      if (!c.mastery?.options.length)
+        out.push('A Mastery needs its options (`mastery.options`: id and effect).');
       if (effects.length) out.push('A Mastery has no effects of its own; put them in its options.');
       break;
     case 'signature':
@@ -254,7 +259,8 @@ function normalise(category: NodeCategory, c: z.output<typeof suggestionContentS
 
 // --------------------------------------------------------------------------------------- engine check
 
-const issueKey = (i: GraphIssue) => JSON.stringify([i.rule, i.message ?? '', i.path ?? [], i.node, i.root, i.edge]);
+const issueKey = (i: GraphIssue) =>
+  JSON.stringify([i.rule, i.message ?? '', i.path ?? [], i.node, i.root, i.edge]);
 const issuesOf = (d: Draft) =>
   inspectGraph(toDefinition(d, { check: true }), resolveRules(d.ruleVersion)).issues;
 
@@ -272,7 +278,12 @@ function engineMessage(issue: GraphIssue): string {
  * The engine's check of one node filled with `content`: the broken rules the content adds to the tree as it is now
  * (a rule already broken elsewhere is not the content's doing). Empty when the tree still loads as well as before.
  */
-export function engineRefusals(d: Draft, nodeId: string, content: NodeContent, before = issuesOf(d)): string[] {
+export function engineRefusals(
+  d: Draft,
+  nodeId: string,
+  content: NodeContent,
+  before = issuesOf(d),
+): string[] {
   const filled: Draft = {
     ...d,
     nodes: d.nodes.map((n) => (n.nodeId === nodeId ? { ...n, content, status: 'approved' as const } : n)),
@@ -478,12 +489,18 @@ export class SkillTreeSuggestions {
       where.push(`status IN (${f.status.map(() => '?').join(', ')})`);
       args.push(...f.status);
     }
-    if (f.node !== undefined) (where.push('node_id = ?'), args.push(f.node));
-    if (f.agent !== undefined) (where.push('(principal_id = ? OR principal_label = ?)'), args.push(f.agent, f.agent));
-    if (f.kind !== undefined) (where.push('kind = ?'), args.push(f.kind));
+    const add = (clause: string, ...values: unknown[]) => {
+      where.push(clause);
+      args.push(...values);
+    };
+    if (f.node !== undefined) add('node_id = ?', f.node);
+    if (f.agent !== undefined) add('(principal_id = ? OR principal_label = ?)', f.agent, f.agent);
+    if (f.kind !== undefined) add('kind = ?', f.kind);
     return (
       this.db
-        .prepare(`SELECT * FROM skill_tree_suggestions WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id`)
+        .prepare(
+          `SELECT * FROM skill_tree_suggestions WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id`,
+        )
         .all(...args) as Row[]
     ).map(toSuggestion);
   }
@@ -536,12 +553,16 @@ export class SkillTreeSuggestions {
     projectId: string,
     f: { tree?: string | undefined; region?: string | undefined; agent?: string | undefined } = {},
   ) {
-    const where = ["t.project_id = ?", "s.status = 'open'"];
+    const where = ['t.project_id = ?', "s.status = 'open'"];
     const args: unknown[] = [projectId];
-    if (f.tree) (where.push('s.tree_id = ?'), args.push(f.tree));
-    if (f.region !== undefined)
-      f.region === '' ? where.push('n.region_id IS NULL') : (where.push('n.region_id = ?'), args.push(f.region));
-    if (f.agent) (where.push('(s.principal_id = ? OR s.principal_label = ?)'), args.push(f.agent, f.agent));
+    const add = (clause: string, ...values: unknown[]) => {
+      where.push(clause);
+      args.push(...values);
+    };
+    if (f.tree) add('s.tree_id = ?', f.tree);
+    if (f.region === '') add('n.region_id IS NULL');
+    else if (f.region !== undefined) add('n.region_id = ?', f.region);
+    if (f.agent) add('(s.principal_id = ? OR s.principal_label = ?)', f.agent, f.agent);
     const rows = this.db
       .prepare(
         `SELECT s.*, t.title AS tree_title, t.graph_id AS tree_graph, n.region_id AS node_region,
@@ -591,20 +612,25 @@ export class SkillTreeSuggestions {
       throw new SkillTreeError(
         400,
         'WRONG_KIND',
-        kind === 'question' ? 'That is a suggestion, not a question.' : 'That is a question, not a suggestion.',
+        kind === 'question'
+          ? 'That is a suggestion, not a question.'
+          : 'That is a question, not a suggestion.',
       );
     if (!from.includes(r.status))
       throw new SkillTreeError(409, 'SUGGESTION_DECIDED', `It is ${r.status} already.`, { status: r.status });
     const at = to === 'open' ? null : this.now();
     this.db
-      .prepare('UPDATE skill_tree_suggestions SET status = ?, note = ?, decided_at = ?, decided_by = ? WHERE id = ?')
+      .prepare(
+        'UPDATE skill_tree_suggestions SET status = ?, note = ?, decided_at = ?, decided_by = ? WHERE id = ?',
+      )
       .run(to, note, at, to === 'open' ? null : by, id);
     return this.get(treeId, id);
   }
 
   /** The owner's rejection, with the note agents then read in the node's context. */
   reject(treeId: string, id: string, note: string, by: string) {
-    if (!note.trim()) throw new SkillTreeError(400, 'NOTE_REQUIRED', 'A rejection carries a note for the agent.');
+    if (!note.trim())
+      throw new SkillTreeError(400, 'NOTE_REQUIRED', 'A rejection carries a note for the agent.');
     return this.decide(treeId, id, 'content', ['open'], 'rejected', note.trim(), by);
   }
 
@@ -674,8 +700,7 @@ export function reconcileSuggestions(
     const id = n.suggestion!;
     if (prior.get(nodeId) === id) continue;
     const row = get.get(id, treeId, nodeId) as
-      | { content: string | null; status: string; decided_by: string | null }
-      | undefined;
+      { content: string | null; status: string; decided_by: string | null } | undefined;
     if (!row) continue; // a suggestion of another tree (an imported file): nothing to record
     // Superseded by the owner's approval of another (not by its agent's later one): this write goes back to it.
     if (row.status === 'superseded' && row.decided_by === by) reinstated.add(nodeId);

@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return -- parsed JSON tool results */
+/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-explicit-any -- parsed JSON tool results */
 /**
  * T2 (ADR 0092): the skill tree tools through the real MCP server and the official client. Read scope reads and cannot
  * suggest; no tool approves, at any scope; filters, paging and a node's context; the engine's refusals; revisions and
@@ -139,7 +139,11 @@ describe('suggesting', () => {
 
     const ctx = await stack.call(reader, 'skill_tree_node', { tree: treeId, node: 'str-g0-notable' });
     expect(ctx.body.suggestions).toEqual([
-      expect.objectContaining({ status: 'open', agent: 'Claude writer (PAT)', summary: 'Iron Fist: grants iron-fist' }),
+      expect.objectContaining({
+        status: 'open',
+        agent: 'Claude writer (PAT)',
+        summary: 'Iron Fist: grants iron-fist',
+      }),
     ]);
     const open = await stack.call(reader, 'skill_tree_nodes', { tree: treeId, hasSuggestions: true });
     expect(open.body.nodes.map((n: any) => n.id)).toEqual(['str-g0-notable']);
@@ -150,7 +154,11 @@ describe('suggesting', () => {
     const r = await stack.call(writer, 'skill_tree_suggest', {
       tree: treeId,
       items: [
-        { node: 'agi-g0-notable', rationale: 'ok', content: { ...abilityContent, effects: [grant('quick-step')] } },
+        {
+          node: 'agi-g0-notable',
+          rationale: 'ok',
+          content: { ...abilityContent, effects: [grant('quick-step')] },
+        },
         {
           node: 'agi-g1-notable',
           rationale: 'half a point',
@@ -172,7 +180,11 @@ describe('suggesting', () => {
     expect(r.isError).toBe(true);
     expect(r.body.error.code).toBe('SUGGESTION_REFUSED');
     expect(r.body.error.refusals).toEqual([
-      expect.objectContaining({ node: 'agi-g1-notable', code: 'ENGINE_REFUSED', message: expect.stringMatching(/^integral flat required/) }),
+      expect.objectContaining({
+        node: 'agi-g1-notable',
+        code: 'ENGINE_REFUSED',
+        message: expect.stringMatching(/^integral flat required/),
+      }),
     ]);
     expect(r.body.error.hint).toMatch(/Nothing was stored/);
     expect(stack.runtime.skillTreeSuggestions.list(treeId)).toHaveLength(count);

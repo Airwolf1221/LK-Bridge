@@ -225,7 +225,11 @@ export const registerSkillTrees: Register = (api, ctx) => {
       .filter(Boolean);
     const bad = status?.find((s) => !(SUGGESTION_STATUSES as readonly string[]).includes(s));
     if (bad)
-      throw new AdminHttpError(400, 'INVALID_INPUT', `status: one or more of ${SUGGESTION_STATUSES.join(', ')}.`);
+      throw new AdminHttpError(
+        400,
+        'INVALID_INPUT',
+        `status: one or more of ${SUGGESTION_STATUSES.join(', ')}.`,
+      );
     run(() => store().assertTree(project.id, id));
     return {
       suggestions: suggestions().list(id, {

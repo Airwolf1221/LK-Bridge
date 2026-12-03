@@ -20,7 +20,9 @@ const treeArg = z
   .string()
   .min(1)
   .max(250)
-  .describe('The tree: its id (st_…), graphId@version, or a graphId held at one version only (skill_tree_list).');
+  .describe(
+    'The tree: its id (st_…), graphId@version, or a graphId held at one version only (skill_tree_list).',
+  );
 const nodeArg = z.string().min(1).max(120).describe('The node’s id.');
 
 const HINT: Readonly<Record<string, string>> = {
@@ -144,21 +146,28 @@ export function skillTreeTools(deps: ToolDeps) {
       name: 'skill_tree_suggest',
       title: 'Suggest content for skill tree nodes',
       access: 'write',
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
       description: `Submit content for one node (node, content, rationale) or up to ${SUGGEST_BATCH_MAX} (items), or leave a question on a node (node, question) for something only the owner can decide. A suggestion is recorded beside the tree and never changes it: the owner reviews, edits, approves or rejects it in the builder (no tool approves). Content is checked first: the category’s format, then the engine (the whole tree with the node filled must still load under the tree’s rule set); a refusal names the engine’s reason and nothing of the batch is stored. A node already approved takes a suggestion only with revision: true. Your identity is recorded from your connection. LegendKeeper request cost is zero.`,
-      inputSchema: item
-        .partial()
-        .extend({
-          project: projectArg,
-          tree: treeArg,
-          items: z.array(item).min(1).max(SUGGEST_BATCH_MAX).optional(),
-        }),
+      inputSchema: item.partial().extend({
+        project: projectArg,
+        tree: treeArg,
+        items: z.array(item).min(1).max(SUGGEST_BATCH_MAX).optional(),
+      }),
       handler: (a, ctx) =>
         call(a.project, 'write', (s, p) => {
           const { project: _p, tree, items, ...single } = a;
           const given = Object.values(single).some((v) => v !== undefined);
           if (items && given)
-            throw new SkillTreeError(400, 'INVALID_INPUT', 'Use the single form (node, …) or items, not both.');
+            throw new SkillTreeError(
+              400,
+              'INVALID_INPUT',
+              'Use the single form (node, …) or items, not both.',
+            );
           if (!items && single.node === undefined)
             throw new SkillTreeError(400, 'INVALID_INPUT', 'Name the node (or pass items).');
           const list = (items ?? [single as Item]).map(toSubmission);
@@ -184,7 +193,12 @@ export function skillTreeTools(deps: ToolDeps) {
 function toSubmission(i: Item): SubmissionItem {
   if (i.node === undefined) throw new SkillTreeError(400, 'INVALID_INPUT', 'Every item names its node.');
   if (i.question !== undefined) {
-    if (i.content !== undefined || i.rationale !== undefined || i.revision !== undefined || i.replaces !== undefined)
+    if (
+      i.content !== undefined ||
+      i.rationale !== undefined ||
+      i.revision !== undefined ||
+      i.replaces !== undefined
+    )
       throw new SkillTreeError(
         400,
         'INVALID_INPUT',
@@ -193,7 +207,11 @@ function toSubmission(i: Item): SubmissionItem {
     return { node: i.node, question: i.question };
   }
   if (i.content === undefined)
-    throw new SkillTreeError(400, 'INVALID_INPUT', `${i.node}: pass content (with its rationale) or a question.`);
+    throw new SkillTreeError(
+      400,
+      'INVALID_INPUT',
+      `${i.node}: pass content (with its rationale) or a question.`,
+    );
   return {
     node: i.node,
     content: i.content,
