@@ -12,9 +12,17 @@ import {
   STACK_GROUPS,
   STAT_TARGETS,
   TREE_KINDS,
+  MAX_STAT_EFFECTS,
+  centreHolder,
+  hasOtherEffects,
+  nextEffect,
   statFor,
+  statKey,
+  statLabel,
   statOf,
   statProblem,
+  statProblems,
+  targetName,
   type CheckResult,
   type Draft,
   type DraftNode,
@@ -27,6 +35,7 @@ import {
   type RootType,
   type Stamp,
   type StatConfig,
+  type StatEffect,
 } from './model';
 
 export type Armed =
@@ -138,60 +147,142 @@ function TextInput({
   );
 }
 
+/**
+ * The stat form: any number of effects (target, flat or percent, value, stack group) and the node's one price.
+ *
+ * The form keeps what is being typed in its own state, and starts again from `initial` only when `scope` (which node or
+ * nodes it is for) or the saved configuration changes *by value*: callers build `initial` afresh on every render, so
+ * comparing it by identity would throw the edit away at once.
+ *
+ * With `onChange` it is live: every valid change is passed on as it is made (an invalid one shows its problem and is
+ * not). `onApply` is the explicit button: always there without `onChange`; with it, only while `unconfigured`.
+ */
 export function StatForm({
   initial,
+  scope,
   applyLabel,
   onApply,
+  onChange,
+  unconfigured,
   disabled,
 }: {
   initial: StatConfig;
+  scope: string;
   applyLabel: string;
-  onApply: (c: StatConfig) => void;
+  onApply?: (c: StatConfig) => void;
+  onChange?: (c: StatConfig) => void;
+  unconfigured?: boolean;
   disabled?: boolean;
 }) {
+  const key = `${scope}\u0000${statKey(initial)}`;
   const [c, setC] = useState(initial);
-  useEffect(() => setC(initial), [initial]);
+  const [seen, setSeen] = useState(key);
+  if (seen !== key) {
+    setSeen(key);
+    setC(initial);
+  }
+  const problems = statProblems(c);
   const problem = statProblem(c);
-  const set = (patch: Partial<StatConfig>) => setC((x) => ({ ...x, ...patch }));
+  const edit = (next: StatConfig) => {
+    setC(next);
+    if (onChange && !statProblem(next) && statKey(next) !== statKey(initial)) onChange(next);
+  };
+  const setEffect = (i: number, patch: Partial<StatEffect>) =>
+    edit({ ...c, effects: c.effects.map((e, j) => (j === i ? { ...e, ...patch } : e)) });
+  const many = c.effects.length > 1;
   return (
     <fieldset className="st-stat" disabled={disabled}>
       <legend>Stat</legend>
+      {c.effects.map((e, i) => {
+        const id = (name: string) => `stat-${name}-${i}`;
+        const targets = (STAT_TARGETS as readonly string[]).includes(e.target)
+          ? STAT_TARGETS
+          : [...STAT_TARGETS, e.target];
+        return (
+          <div key={i} className="st-effect" role="group" aria-label={`Effect ${i + 1}`}>
+            {many && <h4>Effect {i + 1}</h4>}
+            <div className="st-grid">
+              <Field id={id('target')} label="Target">
+                <select
+                  id={id('target')}
+                  value={e.target}
+                  onChange={(ev) => setEffect(i, { target: ev.target.value })}
+                >
+                  {targets.map((t) => (
+                    <option key={t} value={t}>
+                      {targetName(t)}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field id={id('kind')} label="Flat or percent">
+                <select
+                  id={id('kind')}
+                  value={e.kind}
+                  onChange={(ev) => setEffect(i, { kind: ev.target.value as StatEffect['kind'] })}
+                >
+                  <option value="flat">Flat</option>
+                  <option value="percent">Percent</option>
+                </select>
+              </Field>
+              <Field id={id('value')} label="Value">
+                <input
+                  id={id('value')}
+                  value={e.value}
+                  aria-invalid={problems.effects[i] ? true : undefined}
+                  onChange={(ev) => setEffect(i, { value: ev.target.value.trim() })}
+                />
+              </Field>
+              <Field id={id('group')} label="Stack group">
+                <select
+                  id={id('group')}
+                  value={e.stackGroup}
+                  onChange={(ev) => setEffect(i, { stackGroup: ev.target.value })}
+                >
+                  {STACK_GROUPS.map((g) => (
+                    <option key={g}>{g}</option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+            {problems.effects[i] && <p className="st-invalid">{problems.effects[i]}</p>}
+            {many && (
+              <button
+                type="button"
+                className="small"
+                aria-label={`Remove effect ${i + 1}`}
+                onClick={() => edit({ ...c, effects: c.effects.filter((_, j) => j !== i) })}
+              >
+                Remove effect
+              </button>
+            )}
+          </div>
+        );
+      })}
+      <button
+        type="button"
+        className="small"
+        disabled={c.effects.length >= MAX_STAT_EFFECTS}
+        onClick={() => edit({ ...c, effects: [...c.effects, nextEffect(c)] })}
+      >
+        Add an effect
+      </button>
       <div className="st-grid">
-        <Field id="stat-target" label="Target">
-          <select id="stat-target" value={c.target} onChange={(e) => set({ target: e.target.value })}>
-            {STAT_TARGETS.map((t) => (
-              <option key={t}>{t}</option>
-            ))}
-          </select>
-        </Field>
-        <Field id="stat-kind" label="Flat or percent">
-          <select
-            id="stat-kind"
-            value={c.kind}
-            onChange={(e) => set({ kind: e.target.value as StatConfig['kind'] })}
-          >
-            <option value="flat">Flat</option>
-            <option value="percent">Percent</option>
-          </select>
-        </Field>
-        <Field id="stat-value" label="Value">
-          <input id="stat-value" value={c.value} onChange={(e) => set({ value: e.target.value.trim() })} />
-        </Field>
-        <Field id="stat-group" label="Stack group">
-          <select id="stat-group" value={c.stackGroup} onChange={(e) => set({ stackGroup: e.target.value })}>
-            {STACK_GROUPS.map((g) => (
-              <option key={g}>{g}</option>
-            ))}
-          </select>
-        </Field>
         <Field id="stat-price" label="Price">
-          <input id="stat-price" value={c.price} onChange={(e) => set({ price: e.target.value.trim() })} />
+          <input
+            id="stat-price"
+            value={c.price}
+            aria-invalid={problems.price ? true : undefined}
+            onChange={(ev) => edit({ ...c, price: ev.target.value.trim() })}
+          />
         </Field>
       </div>
-      {problem && <p className="st-invalid">{problem}</p>}
-      <button type="button" className="primary small" disabled={!!problem} onClick={() => onApply(c)}>
-        {applyLabel}
-      </button>
+      {(problems.list ?? problems.price) && <p className="st-invalid">{problems.list ?? problems.price}</p>}
+      {onApply && (!onChange || unconfigured) && (
+        <button type="button" className="primary small" disabled={!!problem} onClick={() => onApply(c)}>
+          {applyLabel}
+        </button>
+      )}
     </fieldset>
   );
 }
@@ -201,7 +292,8 @@ export function StatForm({
 export interface InspectorActions {
   change: (next: (d: Draft) => Draft | null, failure?: string) => void;
   rename: (from: string, to: string) => string | null;
-  applyStat: (ids: ReadonlySet<string>, c: StatConfig) => void;
+  /** `live`: a change made as the owner edits one node (consecutive ones are a single undo step). */
+  applyStat: (ids: ReadonlySet<string>, c: StatConfig, live?: boolean) => void;
   setRegion: (ids: ReadonlySet<string>, region: string | null) => void;
   setNodes: (ids: ReadonlySet<string>, patch: (n: DraftNode) => DraftNode) => void;
   setRoot: (id: string, patch: (r: DraftRoot) => DraftRoot) => void;
@@ -214,6 +306,15 @@ export interface InspectorActions {
   deleteGroup: (group: string) => void;
   stamp: (s: Stamp) => string | null;
   setLabel: (id: string, label: string) => void;
+  /** Anchors an element to a group's centre; the reason it cannot be, if so. */
+  anchor: (id: string, group: string) => string | null;
+  /** Puts an element on an orbit slot of a group; the reason it cannot be, if so. */
+  placeOnSlot: (id: string, group: string, orbit: number, slot: number) => string | null;
+  /** Takes elements out of their group, where they stand. */
+  detach: (ids: ReadonlySet<string>) => void;
+  duplicateGroup: (group: string) => void;
+  /** Shows a group's own inspector (its centre node covers its handle on the canvas). */
+  selectGroup: (group: string) => void;
 }
 
 const idProblem = (draft: Draft, current: string) => (v: string) => {
@@ -255,6 +356,129 @@ function RegionSelect({
         </option>
       ))}
     </select>
+  );
+}
+
+/** Where an element stands in a group: on an orbit slot, at its centre (its handle), or in none. */
+function PlacementFields({
+  draft,
+  id,
+  readOnly,
+  act,
+}: {
+  draft: Draft;
+  id: string;
+  readOnly: boolean;
+  act: InspectorActions;
+}) {
+  const l = draft.layout.nodes[id];
+  if (!draft.layout.groups.length && !l?.group) return null;
+  // It starts again from the saved placement whenever that changes by value (not on every render).
+  const key = [id, l?.group, l?.orbit, l?.slot, !!l?.centre].join('|');
+  return <PlacementForm key={key} draft={draft} id={id} readOnly={readOnly} act={act} />;
+}
+
+function PlacementForm({
+  draft,
+  id,
+  readOnly,
+  act,
+}: {
+  draft: Draft;
+  id: string;
+  readOnly: boolean;
+  act: InspectorActions;
+}) {
+  const l = draft.layout.nodes[id];
+  const groups = draft.layout.groups;
+  const [group, setGroup] = useState(l?.group ?? groups[0]?.id ?? '');
+  const [orbit, setOrbit] = useState(String(l?.orbit ?? 0));
+  const [slot, setSlot] = useState(String(l?.slot ?? 0));
+  const [error, setError] = useState<string | null>(null);
+  const chosen = groups.find((g) => g.id === group);
+  const where = l?.centre
+    ? `At the centre of ${l.group}.`
+    : l?.group && l.orbit !== null && l.slot !== null
+      ? `On orbit ${l.orbit}, slot ${l.slot} of ${l.group}.`
+      : l?.group
+        ? `In ${l.group}, off its orbits.`
+        : 'Not in a group.';
+  const holder = chosen ? centreHolder(draft, chosen.id) : null;
+  return (
+    <fieldset className="st-placement" disabled={readOnly}>
+      <legend>Group placement</legend>
+      <p className="small-note">{where}</p>
+      <Field id="place-group" label="Group">
+        <select id="place-group" value={group} onChange={(e) => setGroup(e.target.value)}>
+          {groups.map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.label ? `${g.label} (${g.id})` : g.id}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <div className="st-grid">
+        <Field id="place-orbit" label="Orbit">
+          <select id="place-orbit" value={orbit} onChange={(e) => setOrbit(e.target.value)}>
+            {(chosen?.orbits ?? []).map((o, i) => (
+              <option key={i} value={i}>
+                {i} (radius {o.radius}, {o.slots} slots)
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field id="place-slot" label="Slot">
+          <input
+            id="place-slot"
+            type="number"
+            min={0}
+            value={slot}
+            onChange={(e) => setSlot(e.target.value)}
+          />
+        </Field>
+      </div>
+      <div className="row">
+        <button
+          type="button"
+          className="small"
+          disabled={!chosen}
+          onClick={() => setError(act.placeOnSlot(id, group, Number(orbit), Math.round(Number(slot))))}
+        >
+          Place on the slot
+        </button>
+        <button
+          type="button"
+          className="small"
+          disabled={!chosen}
+          title={
+            holder && holder !== id
+              ? `Held by ${holder}`
+              : 'Joins the group at its centre; dragging it then moves the group'
+          }
+          onClick={() => setError(act.anchor(id, group))}
+        >
+          Anchor to group centre
+        </button>
+        <button
+          type="button"
+          className="small"
+          disabled={!l?.group}
+          onClick={() => act.detach(new Set([id]))}
+        >
+          Detach
+        </button>
+        {l?.group && (
+          <button type="button" className="small" onClick={() => act.selectGroup(l.group!)}>
+            Select its group
+          </button>
+        )}
+      </div>
+      {error && (
+        <p className="st-invalid" role="alert">
+          {error}
+        </p>
+      )}
+    </fieldset>
   );
 }
 
@@ -530,7 +754,8 @@ function NodeInspector({
 }) {
   const ids = new Set([node.nodeId]);
   const fixed = node.category === 'mastery' || node.category === 'system';
-  const stat = statOf(node) ?? statFor(node.region);
+  const saved = statOf(node);
+  const stat = saved ?? statFor(node.region);
   const layout = draft.layout.nodes[node.nodeId];
   return (
     <section aria-label="Node">
@@ -601,6 +826,7 @@ function NodeInspector({
           </Field>
         )}
       </div>
+      <PlacementFields draft={draft} id={node.nodeId} readOnly={readOnly} act={act} />
       <label className="inline">
         <input
           type="checkbox"
@@ -619,9 +845,23 @@ function NodeInspector({
         />{' '}
         Hidden offer
       </label>
-      {node.category === 'minor' && !readOnly && (
-        <StatForm initial={stat} applyLabel="Apply to this node" onApply={(c) => act.applyStat(ids, c)} />
-      )}
+      {node.category === 'minor' &&
+        !readOnly &&
+        (hasOtherEffects(node) ? (
+          <p className="muted small-note">
+            This node has effects the stat form cannot show (such as one on an ability), so it leaves them as
+            they are. Clear the content to configure the node here.
+          </p>
+        ) : (
+          <StatForm
+            initial={stat}
+            scope={node.nodeId}
+            unconfigured={!saved}
+            applyLabel="Use this stat"
+            onChange={(c) => act.applyStat(ids, c, true)}
+            onApply={(c) => act.applyStat(ids, c)}
+          />
+        ))}
       <Field id="node-intent" label="Intent (your note for whoever fills it)">
         <TextInput
           id="node-intent"
@@ -777,6 +1017,7 @@ function RootInspector({
           />
         </Field>
       </div>
+      <PlacementFields draft={draft} id={root.rootId} readOnly={readOnly} act={act} />
       {q.type === 'class' && text('class', 'Class', q.classId, (classId) => ({ ...q, classId }))}
       {q.type === 'mirror' && (
         <>
@@ -829,7 +1070,7 @@ function SelectionInspector({
 }) {
   const nodes = draft.nodes.filter((n) => selection.has(n.nodeId));
   const roots = draft.roots.filter((r) => selection.has(r.rootId));
-  const minors = nodes.filter((n) => n.category === 'minor');
+  const minors = nodes.filter((n) => n.category === 'minor' && !hasOtherEffects(n));
   const counts = new Map<string, number>();
   for (const n of nodes)
     counts.set(CATEGORY_LABEL[n.category], (counts.get(CATEGORY_LABEL[n.category]) ?? 0) + 1);
@@ -852,6 +1093,7 @@ function SelectionInspector({
           {minors.length > 0 && (
             <StatForm
               initial={(first && statOf(first)) ?? statFor(first?.region ?? null)}
+              scope={[...selection].sort().join('\u0000')}
               applyLabel={`Apply to ${minors.length} stat node${minors.length === 1 ? '' : 's'}`}
               onApply={(c) => act.applyStat(selection, c)}
             />
@@ -882,6 +1124,7 @@ function GroupInspector({
   act: InspectorActions;
 }) {
   const members = Object.values(draft.layout.nodes).filter((l) => l.group === group.id).length;
+  const holder = centreHolder(draft, group.id);
   const setOrbit = (i: number, patch: Partial<Orbit>) =>
     act.setOrbits(
       group.id,
@@ -890,7 +1133,11 @@ function GroupInspector({
   return (
     <section aria-label="Group">
       <h3>Group {group.id}</h3>
-      <p className="muted small-note">{members} placed in it. Drag its centre to move the whole cluster.</p>
+      <p className="muted small-note">
+        {members} placed in it
+        {holder ? `, ${holder} at its centre (drag that to move the whole group)` : ''}. Drag its centre to
+        move the whole cluster.
+      </p>
       <Field id="group-label" label="Label">
         <TextInput
           id="group-label"
@@ -976,6 +1223,9 @@ function GroupInspector({
             Add an orbit
           </button>
           <StampForm draft={draft} group={group} act={act} />
+          <button type="button" className="small" onClick={() => act.duplicateGroup(group.id)}>
+            Duplicate group (with what is in it)
+          </button>
           <button type="button" className="danger small" onClick={() => act.deleteGroup(group.id)}>
             Delete group (keeps its nodes)
           </button>
@@ -1068,11 +1318,17 @@ function StampForm({ draft, group, act }: { draft: Draft; group: Group; act: Ins
           />
         </Field>
       </div>
-      {category === 'minor' && <StatForm initial={stat} applyLabel="Use this stat" onApply={setStat} />}
+      {category === 'minor' && (
+        <StatForm
+          initial={stat}
+          scope={`stamp:${region ?? ''}`}
+          applyLabel="Use this stat"
+          onApply={setStat}
+        />
+      )}
       {category === 'minor' && (
         <p className="small-note">
-          Each will be {stat.kind === 'percent' ? `${stat.value}%` : stat.value} {stat.target}, price{' '}
-          {stat.price}.
+          Each will be {statLabel(stat)}, price {stat.price}.
         </p>
       )}
       {error && (

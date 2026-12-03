@@ -104,6 +104,8 @@ export interface LayoutNode {
   group: string | null;
   orbit: number | null;
   slot: number | null;
+  /** Anchored to the centre of `group` (which is then set; there is no orbit or slot). Layout only. */
+  centre: boolean;
   label: string;
   colour: string | null;
 }
@@ -178,6 +180,7 @@ export const DEFAULT_LAYOUT: LayoutNode = {
   group: null,
   orbit: null,
   slot: null,
+  centre: false,
   label: '',
   colour: null,
 };
@@ -207,55 +210,163 @@ export function newId(d: Draft, prefix: string, taken: ReadonlySet<string> = new
 
 // ---------------------------------------------------------------------------------------- stat nodes
 
-export interface StatConfig {
+/** The words the form shows for the engine's target ids (the ids themselves are what is stored). */
+export const TARGET_NAME: Record<string, string> = {
+  STR: 'STR',
+  AGI: 'AGI',
+  END: 'END',
+  INT: 'INT',
+  MND: 'MND',
+  SKL_HP: 'HP maximum',
+  SKL_AP: 'AP maximum',
+  SKL_STA: 'STA maximum',
+  apRate: 'AP recovery rate',
+  staRate: 'STA recovery rate',
+};
+/** The shorter words a node's automatic label uses (`+10% AP recovery`). */
+const TARGET_SHORT: Record<string, string> = {
+  SKL_HP: 'max HP',
+  SKL_AP: 'max AP',
+  SKL_STA: 'max STA',
+  apRate: 'AP recovery',
+  staRate: 'STA recovery',
+};
+export const targetName = (target: string): string => TARGET_NAME[target] ?? target;
+
+/** One effect of a stat node, as the form edits it. `applicability` is kept as it was and has no field of its own. */
+export interface StatEffect {
   target: string;
   kind: 'flat' | 'percent';
   value: string;
   stackGroup: string;
+  applicability: unknown[];
+}
+/** A stat node's configuration: any number of effects, and the node's one price. */
+export interface StatConfig {
+  effects: StatEffect[];
   price: string;
 }
-export const DEFAULT_STAT: StatConfig = {
+/** The engine allows more, but the bridge stores at most this many effects on a node. */
+export const MAX_STAT_EFFECTS = 64;
+
+export const DEFAULT_EFFECT: StatEffect = {
   target: 'STR',
   kind: 'flat',
   value: '1',
   stackGroup: 'skill',
-  price: '1',
+  applicability: [],
 };
+export const DEFAULT_STAT: StatConfig = { effects: [DEFAULT_EFFECT], price: '1' };
 
-/** The default stat for a region: its own attribute when the region is one. */
+/** A new effect for the form's "Add an effect": the first attribute not yet used, else the default. */
+export function nextEffect(c: StatConfig): StatEffect {
+  const used = new Set(c.effects.map((e) => e.target));
+  const target = STAT_TARGETS.find((t) => !used.has(t)) ?? DEFAULT_EFFECT.target;
+  return { ...DEFAULT_EFFECT, target };
+}
+
+/** The default stat for a region: one effect on its own attribute when the region is one. */
 export const statFor = (region: string | null): StatConfig => ({
-  ...DEFAULT_STAT,
-  target: region && (STAT_TARGETS as readonly string[]).includes(region) ? region : DEFAULT_STAT.target,
+  effects: [
+    {
+      ...DEFAULT_EFFECT,
+      target: region && (STAT_TARGETS as readonly string[]).includes(region) ? region : DEFAULT_EFFECT.target,
+    },
+  ],
+  price: DEFAULT_STAT.price,
 });
 
-/** A stat node's configuration, read from its first effect (null when it has none, or it is not a plain stat). */
+/**
+ * A stat node's configuration, read from all its effects (null when it has none, or any of them is not a plain stat:
+ * an ability target is not one the form can show, and is never rewritten by it).
+ */
 export function statOf(n: DraftNode): StatConfig | null {
-  const e = n.content?.effects?.[0];
-  if (!e || typeof e.target !== 'string') return null;
-  return { target: e.target, kind: e.kind, value: e.value, stackGroup: e.stackGroup, price: n.price };
+  const effects = n.content?.effects;
+  if (!effects?.length || effects.some((e) => typeof e.target !== 'string')) return null;
+  return {
+    effects: effects.map((e) => ({
+      target: e.target as string,
+      kind: e.kind,
+      value: e.value,
+      stackGroup: e.stackGroup,
+      applicability: e.applicability ?? [],
+    })),
+    price: n.price,
+  };
 }
+
+/** True when the node has effects the stat form cannot show (so the form must not overwrite them). */
+export const hasOtherEffects = (n: DraftNode): boolean => !!n.content?.effects?.length && statOf(n) === null;
+
+/** The same configuration as one string, to tell by value whether it changed (the form resets only when it does). */
+export const statKey = (c: StatConfig): string => JSON.stringify(c);
 
 export const VALUE_PATTERN = /^-?(?:0|[1-9]\d*)(?:\.\d{1,12})?$/;
 export const PRICE_PATTERN = /^[1-9]\d{0,8}$/;
 
-/** What is wrong with a stat configuration, if anything (the engine also checks it; this is for the form). */
-export function statProblem(c: StatConfig): string | null {
-  if (!VALUE_PATTERN.test(c.value)) return 'The value must be a number, such as 1, -2 or 0.5.';
-  if (c.kind === 'flat' && !c.target.endsWith('Rate') && c.value.includes('.'))
+/** What is wrong with one effect, if anything (the engine also checks it; this is for the form). */
+export function effectProblem(e: StatEffect): string | null {
+  if (!VALUE_PATTERN.test(e.value)) return 'The value must be a number, such as 1, -2 or 0.5.';
+  if (e.kind === 'flat' && !e.target.endsWith('Rate') && e.value.includes('.'))
     return 'A flat effect on an attribute or pool must be a whole number.';
-  if (!PRICE_PATTERN.test(c.price)) return 'The price must be a whole number of points, 1 or more.';
   return null;
 }
 
-/** Sets the stat of every stat node among `ids` (other nodes are left alone): approved, written by the owner. */
+/** What is wrong with each part of a stat configuration. */
+export function statProblems(c: StatConfig): {
+  effects: (string | null)[];
+  price: string | null;
+  list: string | null;
+} {
+  return {
+    effects: c.effects.map(effectProblem),
+    price: PRICE_PATTERN.test(c.price) ? null : 'The price must be a whole number of points, 1 or more.',
+    list: !c.effects.length
+      ? 'A stat node needs at least one effect.'
+      : c.effects.length > MAX_STAT_EFFECTS
+        ? `At most ${MAX_STAT_EFFECTS} effects on a node.`
+        : null,
+  };
+}
+
+/** What is wrong with a stat configuration, if anything: the first problem, naming its effect when there are several. */
+export function statProblem(c: StatConfig): string | null {
+  const p = statProblems(c);
+  if (p.list) return p.list;
+  const i = p.effects.findIndex((x) => x !== null);
+  if (i >= 0) return c.effects.length > 1 ? `Effect ${i + 1}: ${p.effects[i]}` : p.effects[i]!;
+  return p.price;
+}
+
+const labelPart = (e: StatEffect, name: (t: string) => string): string => {
+  const sign = e.value.startsWith('-') ? '' : '+';
+  return e.kind === 'percent'
+    ? `${sign}${e.value}% ${name(e.target)}`
+    : `${sign}${e.value} ${name(e.target)}`;
+};
+/** The automatic label: each effect, joined (`+1 INT, +10% AP recovery`). */
+export function statLabel(c: StatConfig | null): string {
+  if (!c) return '';
+  return c.effects.map((e) => labelPart(e, (t) => TARGET_SHORT[t] ?? t)).join(', ');
+}
+/** The automatic label as the first version wrote it (the raw target ids): still taken as automatic when seen. */
+const plainLabel = (c: StatConfig | null): string =>
+  c ? c.effects.map((e) => labelPart(e, (t) => t)).join(', ') : '';
+
+/**
+ * Sets the stat of every stat node among `ids`: approved, written by the owner. Other nodes are left alone, and so is
+ * a stat node whose effects the form cannot show (an ability target), which this would otherwise overwrite.
+ */
 export function applyStat(d: Draft, ids: ReadonlySet<string>, c: StatConfig, now: number): Draft {
   const label = statLabel(c);
   const layout = { ...d.layout.nodes };
   const nodes = d.nodes.map((n) => {
-    if (!ids.has(n.nodeId) || n.category !== 'minor') return n;
+    if (!ids.has(n.nodeId) || n.category !== 'minor' || hasOtherEffects(n)) return n;
     // A label that only said what the stat was (or nothing) follows the new stat; one the owner wrote is kept.
     const l = layout[n.nodeId];
-    if (l && (!l.label || l.label === statLabel(statOf(n)))) layout[n.nodeId] = { ...l, label };
+    const was = statOf(n);
+    if (l && (!l.label || l.label === statLabel(was) || l.label === plainLabel(was)))
+      layout[n.nodeId] = { ...l, label };
     return {
       ...n,
       price: c.price,
@@ -266,19 +377,17 @@ export function applyStat(d: Draft, ids: ReadonlySet<string>, c: StatConfig, now
       approvedAt: now,
       content: {
         ...(n.content ?? {}),
-        effects: [
-          { target: c.target, stackGroup: c.stackGroup, kind: c.kind, value: c.value, applicability: [] },
-        ],
+        effects: c.effects.map((e) => ({
+          target: e.target,
+          stackGroup: e.stackGroup,
+          kind: e.kind,
+          value: e.value,
+          applicability: [...e.applicability],
+        })),
       },
     };
   });
   return { ...d, nodes, layout: { ...d.layout, nodes: layout } };
-}
-
-export function statLabel(c: StatConfig | null): string {
-  if (!c) return '';
-  const sign = c.value.startsWith('-') ? '' : '+';
-  return c.kind === 'percent' ? `${sign}${c.value}% ${c.target}` : `${sign}${c.value} ${c.target}`;
 }
 
 // ------------------------------------------------------------------------------------------ placing
@@ -379,20 +488,109 @@ export function addRoot(
 
 // ------------------------------------------------------------------------------------------- editing
 
-/** Moves elements; a moved element leaves its orbit slot unless `place` puts it in one. */
+/**
+ * Moves elements; a moved element leaves its orbit slot or the group's centre, unless it is placed there again. (The
+ * canvas moves a centre node alone by moving its whole group: `moveGroup`.)
+ */
 export function moveElements(d: Draft, ids: ReadonlySet<string>, dx: number, dy: number): Draft {
   if (!ids.size || (dx === 0 && dy === 0)) return d;
   const nodes = { ...d.layout.nodes };
   for (const id of ids) {
     const l = nodes[id];
-    if (l) nodes[id] = { ...l, x: l.x + dx, y: l.y + dy, orbit: null, slot: null };
+    if (l) nodes[id] = { ...l, x: l.x + dx, y: l.y + dy, orbit: null, slot: null, centre: false };
   }
   return { ...d, layout: { ...d.layout, nodes } };
 }
 
 export function placeElement(d: Draft, id: string, place: Partial<LayoutNode>): Draft {
   const l = layoutOf(d, id);
-  return { ...d, layout: { ...d.layout, nodes: { ...d.layout.nodes, [id]: { ...l, ...place } } } };
+  // Putting an element somewhere else (a position, a group, an orbit or a slot) releases a centre it held, unless the
+  // placement says it holds one.
+  const moves = ['x', 'y', 'group', 'orbit', 'slot'].some((k) => k in place);
+  const centre = 'centre' in place ? place.centre : moves ? false : l.centre;
+  return {
+    ...d,
+    layout: { ...d.layout, nodes: { ...d.layout.nodes, [id]: { ...l, ...place, centre: !!centre } } },
+  };
+}
+
+// ----------------------------------------------------------------------------------------- group centres
+
+/** The element anchored to a group's centre, if any (at most one holds it). */
+export function centreHolder(d: Draft, groupId: string): string | null {
+  for (const [id, l] of Object.entries(d.layout.nodes)) if (l.centre && l.group === groupId) return id;
+  return null;
+}
+/** The group whose centre an element is anchored to, if any. */
+export const centreOf = (d: Draft, id: string): string | null => {
+  const l = d.layout.nodes[id];
+  return l?.centre && l.group ? l.group : null;
+};
+/** The elements placed in a group: on its orbits, at its centre, or taken there by a move. */
+export const membersOf = (d: Draft, groupId: string): string[] =>
+  Object.entries(d.layout.nodes)
+    .filter(([, l]) => l.group === groupId)
+    .map(([id]) => id);
+
+/** Anchors an element to the centre of a group, at the group's centre. Refused when another element holds it. */
+export function anchorToCentre(d: Draft, id: string, groupId: string): { draft: Draft } | { error: string } {
+  const group = d.layout.groups.find((g) => g.id === groupId);
+  if (!group) return { error: 'Choose a group.' };
+  if (!elementIds(d).includes(id)) return { error: 'No such element.' };
+  const holder = centreHolder(d, groupId);
+  if (holder && holder !== id) return { error: `The centre of ${groupId} is already held by ${holder}.` };
+  return {
+    draft: placeElement(d, id, {
+      x: group.x,
+      y: group.y,
+      group: groupId,
+      orbit: null,
+      slot: null,
+      centre: true,
+    }),
+  };
+}
+
+/** Puts an element on an orbit slot of a group, at the slot's place. Refused when the slot is not there or is taken. */
+export function placeOnSlot(
+  d: Draft,
+  id: string,
+  groupId: string,
+  orbit: number,
+  slot: number,
+): { draft: Draft } | { error: string } {
+  const group = d.layout.groups.find((g) => g.id === groupId);
+  const o = group?.orbits[orbit];
+  if (!group || !o) return { error: 'Choose a group and one of its orbits.' };
+  if (!Number.isInteger(slot) || slot < 0 || slot >= o.slots)
+    return { error: `Orbit ${orbit} has slots 0 to ${o.slots - 1}.` };
+  const taken = Object.entries(d.layout.nodes).find(
+    ([other, l]) => other !== id && l.group === groupId && l.orbit === orbit && l.slot === slot,
+  );
+  if (taken) return { error: `That slot is taken by ${taken[0]}.` };
+  return {
+    draft: placeElement(d, id, {
+      ...slotPosition(group, orbit, slot),
+      group: groupId,
+      orbit,
+      slot,
+      centre: false,
+    }),
+  };
+}
+
+/** Takes elements out of their group (centre, orbit and slot); they stay where they are. */
+export function detach(d: Draft, ids: ReadonlySet<string>): Draft {
+  const nodes = { ...d.layout.nodes };
+  let changed = false;
+  for (const id of ids) {
+    const l = nodes[id];
+    if (l && (l.group !== null || l.orbit !== null || l.slot !== null || l.centre)) {
+      nodes[id] = { ...l, group: null, orbit: null, slot: null, centre: false };
+      changed = true;
+    }
+  }
+  return changed ? { ...d, layout: { ...d.layout, nodes } } : d;
 }
 
 /** Links two elements (unchanged if they are the same element or already linked). */
@@ -517,6 +715,40 @@ export function nearestSlot(
   return best;
 }
 
+/** Where a dragged or placed element snaps to: an orbit slot (`orbit` and `slot` set) or a group's centre (`centre`). */
+export interface Anchor {
+  group: string;
+  orbit: number | null;
+  slot: number | null;
+  centre: boolean;
+  x: number;
+  y: number;
+}
+
+/**
+ * The nearest orbit slot or group centre within `max` of a point, if any. A centre is offered only when no other
+ * element holds it (`except`: the elements being moved, which may hold it themselves).
+ */
+export function nearestAnchor(
+  d: Draft,
+  x: number,
+  y: number,
+  max: number,
+  except: ReadonlySet<string> = new Set(),
+): Anchor | null {
+  const slot = nearestSlot(d, x, y, max);
+  let best: Anchor | null = slot ? { ...slot, centre: false } : null;
+  let bestDistance = slot ? Math.hypot(slot.x - x, slot.y - y) : max;
+  for (const g of d.layout.groups) {
+    const distance = Math.hypot(g.x - x, g.y - y);
+    const holder = centreHolder(d, g.id);
+    if (distance > max || distance > bestDistance || (holder !== null && !except.has(holder))) continue;
+    best = { group: g.id, orbit: null, slot: null, centre: true, x: g.x, y: g.y };
+    bestDistance = distance;
+  }
+  return best;
+}
+
 export function addGroup(
   d: Draft,
   x: number,
@@ -579,11 +811,11 @@ export function updateGroup(d: Draft, id: string, patch: Partial<Pick<Group, 'la
   };
 }
 
-/** Removes a group; its elements stay where they are, no longer in it. */
+/** Removes a group; its elements (orbit nodes and a centre node) stay where they are, no longer in it. */
 export function deleteGroup(d: Draft, id: string): Draft {
   const nodes = { ...d.layout.nodes };
   for (const [el, l] of Object.entries(nodes))
-    if (l.group === id) nodes[el] = { ...l, group: null, orbit: null, slot: null };
+    if (l.group === id) nodes[el] = { ...l, group: null, orbit: null, slot: null, centre: false };
   return { ...d, layout: { nodes, groups: d.layout.groups.filter((g) => g.id !== id) } };
 }
 
@@ -728,6 +960,8 @@ export function paste(d: Draft, clip: Clip, dx: number, dy: number): { draft: Dr
       x: l.x + dx,
       y: l.y + dy,
       group: l.group ? (regroup.get(l.group) ?? null) : null,
+      // A centre node keeps its centre in the copy of its group.
+      centre: !!l.centre && !!l.group && regroup.has(l.group),
     };
   return {
     ids: [...rename.values()],
@@ -739,6 +973,25 @@ export function paste(d: Draft, clip: Clip, dx: number, dy: number): { draft: Dr
       layout: { nodes: layout, groups: [...d.layout.groups, ...groups] },
     },
   };
+}
+
+/**
+ * Duplicates a group with everything placed in it (its orbit nodes and its centre node, and the links among them), as
+ * a new group moved by (dx, dy). Returns the new elements' ids and the new group's.
+ */
+export function duplicateGroup(
+  d: Draft,
+  groupId: string,
+  dx: number,
+  dy: number,
+): { draft: Draft; ids: string[]; group: string } | null {
+  const group = d.layout.groups.find((g) => g.id === groupId);
+  if (!group) return null;
+  const clip = copy(d, new Set(membersOf(d, groupId)));
+  // An empty group has no member to bring it along.
+  if (!clip.groups.some((g) => g.id === groupId)) clip.groups.push(group);
+  const made = paste(d, clip, dx, dy);
+  return { ...made, group: made.draft.layout.groups.at(-1)!.id };
 }
 
 // ---------------------------------------------------------------------------------------------- search

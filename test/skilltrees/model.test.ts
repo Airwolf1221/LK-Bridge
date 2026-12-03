@@ -60,13 +60,63 @@ describe('the definition', () => {
     const moved: Draft = {
       ...d,
       layout: {
-        nodes: { a: { x: 999, y: -5, group: 'g', orbit: 1, slot: 3, label: 'Moved', colour: '#ffffff' } },
+        nodes: {
+          a: {
+            x: 999,
+            y: -5,
+            group: 'g',
+            orbit: 1,
+            slot: 3,
+            centre: false,
+            label: 'Moved',
+            colour: '#ffffff',
+          },
+          // Anchored to the centre of its group: layout like the rest.
+          entry: {
+            x: 1,
+            y: 2,
+            group: 'g',
+            orbit: null,
+            slot: null,
+            centre: true,
+            label: 'Hub',
+            colour: null,
+          },
+        },
         groups: [{ id: 'g', x: 1, y: 2, orbits: [{ radius: 50, slots: 6 }], label: 'G', colour: null }],
       },
     };
     expect(toDefinition(moved)).toEqual(toDefinition(d));
     expect(checkDraft(moved).digest).toBe(before);
-    expect(JSON.stringify(toDefinition(moved))).not.toMatch(/999|Moved|layout|#ffffff/);
+    expect(JSON.stringify(toDefinition(moved))).not.toMatch(/999|Moved|layout|#ffffff|centre|Hub/);
+  });
+
+  it('holds a group’s centre for at most one element of that group, with no orbit or slot', () => {
+    const g = { id: 'g', x: 0, y: 0, orbits: [{ radius: 50, slots: 6 }], label: '', colour: null };
+    const at = (id: string, o: Record<string, unknown>) => ({ [id]: { x: 0, y: 0, ...o } });
+    const parse = (nodes: Record<string, unknown>, groups: unknown[] = [g]) =>
+      draftShape.safeParse({ ...small(), layout: { nodes, groups } });
+    expect(parse(at('entry', { group: 'g', centre: true })).success).toBe(true);
+    // Older drafts have no marker at all.
+    const old = parse(at('entry', { group: 'g', orbit: 0, slot: 1 }));
+    expect(old.success && old.data.layout.nodes.entry).toMatchObject({ centre: false });
+    const two = parse({
+      ...at('entry', { group: 'g', centre: true }),
+      ...at('a', { group: 'g', centre: true }),
+    });
+    expect(two.success).toBe(false);
+    expect(!two.success && two.error.issues[0]!.message).toMatch(/already held by “entry”/);
+    expect(parse(at('entry', { centre: true })).success).toBe(false); // no group
+    expect(parse(at('entry', { group: 'nowhere', centre: true })).success).toBe(false);
+    expect(parse(at('entry', { group: 'g', orbit: 0, slot: 1, centre: true })).success).toBe(false);
+    // Two groups can each have one.
+    const second = { ...g, id: 'h' };
+    expect(
+      parse({ ...at('entry', { group: 'g', centre: true }), ...at('a', { group: 'h', centre: true }) }, [
+        g,
+        second,
+      ]).success,
+    ).toBe(true);
   });
 
   it('neither does the order things were placed in, nor the builder’s annotations', () => {

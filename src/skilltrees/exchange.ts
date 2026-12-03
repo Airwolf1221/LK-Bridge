@@ -157,6 +157,7 @@ export function ringLayout(d: Pick<Draft, 'roots' | 'nodes' | 'edges'>): Draft['
         group: null,
         orbit: null,
         slot: null,
+        centre: false,
         label: '',
         colour: null,
       };
