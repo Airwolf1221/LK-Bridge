@@ -400,8 +400,7 @@ const KEYWORDS: Readonly<Record<string, string>> = {
   'Setting packs (Arkona)': 'package',
   'Arkona characters': 'package gate identity',
   'Arkona owners': 'home nation polity institution place species race',
-  'Inconsistency sweeps':
-    'inconsistency inconsistencies sweep contradiction retired description stale passage report',
+  'Inconsistency sweeps': 'inconsistency inconsistencies sweep contradiction stale passage report',
   'Skill trees':
     'skill tree node blank suggestion suggest notable mastery ability improvement signature D63 D64',
   'Navigation and subject indexes': 'nav index prefix classify classification role routing',
