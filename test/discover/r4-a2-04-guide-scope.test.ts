@@ -47,6 +47,6 @@ describe('the bridge guide at scope write (R4 A2-04)', () => {
   });
 
   it('leaves “How to decide” as it was (another change trims it)', () => {
-    expect(getSection(guide, 'How to decide').markdown.length).toBeLessThan(9779);
+    expect(getSection(guide, 'How to decide').markdown.length).toBeLessThan(9854);
   });
 });

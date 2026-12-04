@@ -44,10 +44,8 @@ choice that matters (which restatements, whether a chronology row follows) to th
 **Many characters' identity facts → `arkona_identity_reconcile`, dry run first; one field of many pages →
 `query_facts`; label an objective's writes `workstream`, then `bridge_workstream_report`.**
 
-**A skill tree's blank nodes → part `Skill trees`** (you suggest; only the owner approves).
-
-**Sweeping for inconsistencies in prose (a hair colour, a title, a retired design) → part `Inconsistency sweeps`** (you
-report from evidence; you never edit; only the owner decides).
+**Skill tree blanks → part `Skill trees`; prose contradicting canon → part `Inconsistency sweeps`** (you suggest or
+report; only the owner decides).
 
 **Which tool?**
 

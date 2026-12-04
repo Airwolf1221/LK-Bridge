@@ -25,7 +25,7 @@ const EXPECTED: [string, string[]][] = [
   ['Monitoring', ['Audit log', 'Errors', 'Journal', 'Tool calls', 'Workstreams']],
   // T1 (ADR 0091): the Skill Tree Builder.
   ['Progression', ['Skill Trees']],
-  ['Quality', ['Appraisal', 'Audits', 'Automation', 'Evaluation']],
+  ['Quality', ['Appraisal', 'Audits', 'Automation', 'Evaluation', 'Inconsistencies']],
   ['Repository', ['Archive and lifecycle', 'Chronology', 'Repository Tree', 'Tagging']],
   [
     'Setup',
