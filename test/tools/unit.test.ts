@@ -63,6 +63,7 @@ describe('tools configuration', () => {
       skillTreeHistoryMax: 200,
       skillTreeMaxElements: 20000,
       skillTreeOpenSuggestionsMax: 5000,
+      inconsistencyReportsPerRunMax: 20,
       progression: {
         ledgerDocument: 'System Ledger',
         ledgerFormat: 'code',

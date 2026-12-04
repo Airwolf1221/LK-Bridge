@@ -77,6 +77,7 @@ export type ToolProjects = ProjectsRuntime & SelectableProjects & { list(): Proj
  */
 import type { MeterStyles } from '../../progression/native/meters.js';
 import type { SkillTreeAgents } from '../../skilltrees/agents.js';
+import type { Inconsistencies } from '../../inconsistencies/service.js';
 import type { SkillTreeStore } from '../../skilltrees/store.js';
 import type { SkillTreeSuggestions } from '../../skilltrees/suggestions.js';
 
@@ -128,6 +129,8 @@ export interface DiscoverServices {
     readonly agents: SkillTreeAgents;
     readonly suggestions: SkillTreeSuggestions;
   };
+  /** I1 (ADR 0094): agents' sweeps and reports of inconsistencies. Local database only. */
+  readonly inconsistencies?: Inconsistencies;
   /** v2 E4 (ADR 0046): the undo of a block-by-block page write that stopped part-way. */
   readonly blockwiseUndo?: BlockwiseUndo;
   /** v3 F3a (ADR 0050): the setting packs (their rules, attachments, governance and approval). */

@@ -89,6 +89,8 @@ import {
 } from './store.js';
 import { consistencyCheck } from './checks/consistency.js';
 import { chronologyProseCheck } from './checks/chronology-prose.js';
+import { retiredDescriptionCheck } from './checks/retired-descriptions.js';
+import type { RetiredAuditItem } from '../inconsistencies/service.js';
 import type { ProseItem } from '../chronology/prose.js';
 import { narrativeCheck } from './checks/narrative.js';
 import { writesCheck } from './checks/writes.js';
@@ -154,6 +156,8 @@ export const CHECKS: readonly {
   { id: 'writes', run: writesCheck },
   // v3 F14 (ADR 0084): dates and KCYs in Main CANON prose, against the calendar engine and the migration map.
   { id: 'chronology-prose', run: chronologyProseCheck },
+  // I1 (ADR 0094): retired descriptions (computed by the inconsistencies service from the full-text index).
+  { id: 'retired-descriptions', run: retiredDescriptionCheck },
   // M1 (ADR 0093): map pages and their tabs (report only).
   { id: 'maps', run: mapsCheck },
 ];
@@ -225,6 +229,8 @@ export interface AuditDeps {
   readonly chronologyProse?: (
     projectId: string,
   ) => Promise<{ readonly items: readonly ProseItem[]; readonly summary: string } | null>;
+  /** I1 (ADR 0094): the retired-description findings of a project (null: none declared, or not available). Free. */
+  readonly retiredDescriptions?: (projectId: string) => Promise<readonly RetiredAuditItem[] | null>;
   /** v3 F5a (ADR 0067, H10): the writes whose outcome the reconciler could not settle (the `writes` category). */
   readonly unknownWrites?: (projectId: string) => readonly UnknownWriteItem[];
   /**
@@ -630,6 +636,8 @@ export class Audits {
       await slicer.turn();
       const prose = await this.proseItems(projectId);
       await slicer.turn();
+      const retired = await this.retiredItems(projectId);
+      await slicer.turn();
       const ctxBase = this.context(
         projectId,
         model,
@@ -643,7 +651,8 @@ export class Audits {
         templated,
       );
       const ctx0: AuditContext = prose ? { ...ctxBase, chronologyProse: prose.items } : ctxBase;
-      const ctx: AuditContext = mapsIn ? { ...ctx0, maps: mapsIn } : ctx0;
+      const ctx1: AuditContext = retired ? { ...ctx0, retiredDescriptions: retired } : ctx0;
+      const ctx: AuditContext = mapsIn ? { ...ctx1, maps: mapsIn } : ctx1;
       const drafts: FindingDraft[] = [];
       for (const c of CHECKS) {
         // v3 F6a.1 (ADR 0076 amendment 1): the run yields to the event loop between the checks; R4 B12 (A8-01): and
@@ -1098,6 +1107,17 @@ export class Audits {
       return await this.d.chronologyProse(projectId);
     } catch (e) {
       this.d.log?.warn({ err: e, projectId }, 'the chronology prose check could not run; it is skipped');
+      return null;
+    }
+  }
+
+  /** I1 (ADR 0094): the retired-description findings, or null (none declared, or they could not be read: logged). */
+  private async retiredItems(projectId: string): Promise<readonly RetiredAuditItem[] | null> {
+    if (!this.d.retiredDescriptions) return null;
+    try {
+      return await this.d.retiredDescriptions(projectId);
+    } catch (e) {
+      this.d.log?.warn({ err: e, projectId }, 'the retired-description check could not run; it is skipped');
       return null;
     }
   }

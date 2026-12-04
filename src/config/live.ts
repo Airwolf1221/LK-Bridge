@@ -198,6 +198,7 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   SKILL_TREE_HISTORY_MAX: [null, 'skillTreeHistoryMax'],
   SKILL_TREE_MAX_ELEMENTS: [null, 'skillTreeMaxElements'],
   SKILL_TREE_OPEN_SUGGESTIONS_MAX: [null, 'skillTreeOpenSuggestionsMax'],
+  INCONSISTENCY_REPORTS_PER_RUN_MAX: [null, 'inconsistencyReportsPerRunMax'],
 };
 
 /** The registry's `now` settings that are read through {@link liveToolsSettings} (the rest are the pre-F8 ones). */

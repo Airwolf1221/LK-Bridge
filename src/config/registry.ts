@@ -983,6 +983,16 @@ const SPECS: readonly Spec[] = [
     applies: 'now',
   },
   {
+    key: 'INCONSISTENCY_REPORTS_PER_RUN_MAX',
+    schema: 'tools',
+    group: 'automation',
+    label: 'Inconsistency reports per sweep run',
+    description:
+      'The most inconsistencies one agent may report in one sweep run (the Inconsistencies page); past it a report is refused until the next run. A brake on a runaway sweep: the reports wait for your review, and nothing is ever edited without you.',
+    unit: UNITS.count,
+    applies: 'now',
+  },
+  {
     key: 'CHRONOLOGY_PROSE_DURATION_MIN_YEARS',
     schema: 'tools',
     group: 'chronology',

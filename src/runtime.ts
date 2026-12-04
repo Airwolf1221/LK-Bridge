@@ -117,6 +117,8 @@ import { Audits, SPLIT_CHECK, SPLIT_VERIFY, splitChecker, splitVerifier } from '
 import { Appraisal } from './appraisal/index.js';
 import { Consistency } from './consistency/service.js';
 import { bridgePicker } from './consistency/fix.js';
+import { Inconsistencies, DEFAULT_REPORTS_PER_RUN } from './inconsistencies/service.js';
+import { bridgeInconsistencyFixer } from './inconsistencies/fix.js';
 import { createDeleteCopier } from './snapshots/delete-copy.js';
 import { imageRestoreDeps, restoreImage } from './snapshots/image-restore.js';
 import {
@@ -246,6 +248,8 @@ export interface Runtime {
   readonly appraisal: Appraisal;
   /** v3 F4b (ADR 0064): the consistency check and "as of a date" (read-only; the owner's pick is a proposal). */
   readonly consistency: Consistency;
+  /** I1 (ADR 0094): retired descriptions, agents' reports and sweeps, and the Inconsistencies page. */
+  readonly inconsistencies: Inconsistencies;
   /** v3 F14 (ADR 0084): the chronology's migration maps (built from snapshots) and the prose check over them. */
   readonly migrationMaps: MigrationMaps;
   readonly chronologyProse: ChronologyProse;
@@ -1008,6 +1012,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   const toolsRef: { current: readonly McpToolProvider[] } = { current: [] };
   // v3 F4b (ADR 0064): the consistency check (made below, over the appraisal's overlay) feeds the audits' category.
   const consistencyRef: { current: Consistency | null } = { current: null };
+  // I1 (ADR 0094): the retired-description check (made below, over the consistency world) feeds its own category.
+  const inconsistenciesRef: { current: Inconsistencies | null } = { current: null };
   // v3 F14 (ADR 0084): the chronology prose check (made below, over the appraisal's full-text index) feeds its category.
   const proseRef: { current: ChronologyProse | null } = { current: null };
   // v3 F6a (ADR 0076): the Reference Type vocabulary: the report, the owner's decisions, the publication, and the two
@@ -1136,6 +1142,9 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     // v3 F4b (ADR 0064): the Contradictory pairs of the consistency check (its facts index over the same snapshots).
     consistency: async (projectId) =>
       consistencyRef.current ? consistencyRef.current.auditItems(projectId) : null,
+    // I1 (ADR 0094): retired descriptions (the full-text index against the owner's declarations; free).
+    retiredDescriptions: async (projectId) =>
+      inconsistenciesRef.current ? inconsistenciesRef.current.retiredItems(projectId) : null,
     // v3 F14 (ADR 0084): the chronology prose check, where the chronology is confirmed (free: the index and the map).
     commitWithUndated: async (project, runId, auditRows) =>
       (await undatedEvents.scan(project, { runId, auditRows })).counts,
@@ -1238,6 +1247,16 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     jobOfProposal: (proposalId) => policy.proposals.get(proposalId)?.jobId ?? null,
   });
   consistencyRef.current = consistency;
+  // I1 (ADR 0094): inconsistencies in free prose (free: the consistency world, the full-text index, the bridge's data).
+  const inconsistencies = new Inconsistencies({
+    db: o.db,
+    consistency,
+    audits: () => audits,
+    reportsPerRunMax: () => toolsSettings.inconsistencyReportsPerRunMax ?? DEFAULT_REPORTS_PER_RUN,
+    now: () => (o.clock ?? systemClock).now(),
+    audit: (actor, action, target, before, after) => policy.store.audit(actor, action, target, before, after),
+  });
+  inconsistenciesRef.current = inconsistencies;
   // v3 F14 (ADR 0084): the migration maps and the chronology prose check (free: snapshots, the index and the map).
   const migrationMaps = new MigrationMaps(o.db, () => (o.clock ?? systemClock).now());
   const proseDeps = {
@@ -1917,6 +1936,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
       appraisal,
       // v3 F4b (ADR 0064): the consistency check and "as of a date".
       consistency,
+      // I1 (ADR 0094): agents' sweeps and reports (local database only; the owner decides and fixes).
+      inconsistencies,
       // v3 F4c (ADR 0065, design E7): the chapter a promoted lore proposal comes from, in its note.
       proposals: { annotate: (id: string, note: string) => policy.proposals.annotate(id, note) },
       // v3 F3d (ADR 0058): resuming a package or a rename that stopped part-way.
@@ -1954,6 +1975,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   audits.setProseFixer(bridgeProseFixer(toolDeps));
   // v3 F4b (ADR 0064, D6): the owner's pick is one proposal, planned with the tool layer (the chronology's row tools).
   consistency.setPicker(bridgePicker(toolDeps));
+  // I1 (ADR 0094): the Inconsistencies page's Fix, through the chronology prose fix's plan (one job, If-Match).
+  inconsistencies.setFixer(bridgeInconsistencyFixer(toolDeps));
   const bridgeTools = createBridgeTools(toolDeps, { exposePerOpTools: config.mcp.exposePerOpTools });
   // The agent-facing proposal tools (read-only, own proposals only, per project), with the budget footer like every
   // tool.
@@ -2068,6 +2091,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     audits,
     appraisal,
     consistency,
+    inconsistencies,
     migrationMaps,
     chronologyProse,
     undatedEvents,
