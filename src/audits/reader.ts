@@ -72,6 +72,20 @@ export interface AuditModel {
    * by document id; a document whose piece could not be read is absent. Every other page keeps only its scan.
    */
   readonly blocks?: ReadonlyMap<string, readonly unknown[]>;
+  /**
+   * M1 (ADR 0093): the map tabs of the map pages (`keepMapsWhere`), by page id, in tab order: each map document's
+   * settings (its image and rank) and its features, from the snapshots. A document whose piece could not be read is absent.
+   */
+  readonly maps?: ReadonlyMap<string, readonly MapTabPiece[]>;
+}
+
+/** M1: one map document of a map page, as the snapshots hold it. */
+export interface MapTabPiece {
+  readonly id: string;
+  readonly name: string;
+  readonly rank: string | null;
+  readonly mapImage: unknown;
+  readonly features: readonly Record<string, unknown>[];
 }
 
 export type ModelResult =
@@ -93,6 +107,15 @@ export interface ReaderOptions {
   readonly keepBlocksOf?: ReadonlySet<string>;
   /** v3 F7 (ADR 0070, G7): also keep the blocks of the pages this says yes to (characters' Art pages), by name. */
   readonly keepBlocksWhere?: (page: { readonly id: string; readonly name: string }) => boolean;
+  /**
+   * M1 (ADR 0093): also read the map documents of the pages this says yes to (map pages: by name, or by the Reference
+   * Type their sidebar gives, lower-cased key `reference type`).
+   */
+  readonly keepMapsWhere?: (page: {
+    readonly id: string;
+    readonly name: string;
+    readonly referenceType: string | null;
+  }) => boolean;
   /** Concurrent store reads. */
   readonly hidden?: (name: unknown) => boolean;
   readonly concurrency?: number;
@@ -178,7 +201,12 @@ export async function buildModel(
   let unreadable = 0;
   const conc = o.concurrency ?? 8;
   const kept = new Map<string, readonly unknown[]>();
-  const load = async (w: Working, keepCodeFor: (docId: string) => boolean): Promise<AuditPage> => {
+  const maps = new Map<string, MapTabPiece[]>();
+  const load = async (
+    w: Working,
+    keepCodeFor: (docId: string) => boolean,
+    template = false,
+  ): Promise<AuditPage> => {
     const unreadablePieces: string[] = [];
     let tags: string[] = [];
     let aliases: string[] = [];
@@ -200,8 +228,38 @@ export async function buildModel(
     const refs: Ref[] = [...side.refs];
     const scans: DocumentScan[] = [];
     const documents: DocumentInfo[] = [];
+    const wantMaps =
+      !template &&
+      o.keepMapsWhere?.({
+        id: w.entry.id,
+        name: w.entry.name,
+        referenceType: side.facts.get('reference type')?.text ?? null,
+      }) === true;
+    const mapTabs: MapTabPiece[] = [];
     for (const d of w.docs.values()) {
       documents.push({ id: d.id, name: d.name, type: d.type });
+      if (wantMaps && d.type === 'map') {
+        const mp = (await source.piece(d.sha256)) as { settings?: unknown; features?: unknown } | null;
+        if (mp === null) unreadablePieces.push(`document ${d.id}`);
+        else {
+          const st = (mp.settings && typeof mp.settings === 'object' ? mp.settings : {}) as Record<
+            string,
+            unknown
+          >;
+          mapTabs.push({
+            id: d.id,
+            name: d.name ?? '',
+            rank: typeof st.rank === 'string' ? st.rank : null,
+            mapImage: st.mapImage ?? null,
+            features: Array.isArray(mp.features)
+              ? (mp.features as unknown[]).filter(
+                  (f): f is Record<string, unknown> => !!f && typeof f === 'object' && !Array.isArray(f),
+                )
+              : [],
+          });
+        }
+        continue;
+      }
       if (d.type !== 'page' || (o.hidden ?? isHiddenDocument)(d.name)) continue;
       const piece = (await source.piece(d.sha256)) as { blocks?: unknown[] } | null;
       if (piece === null) {
@@ -216,6 +274,13 @@ export async function buildModel(
       if (o.keepBlocksOf?.has(w.entry.id) || o.keepBlocksWhere?.({ id: w.entry.id, name: w.entry.name }))
         kept.set(d.id, Array.isArray(piece.blocks) ? piece.blocks : []);
     }
+    if (wantMaps)
+      maps.set(
+        w.entry.id,
+        mapTabs.sort((a, b) =>
+          (a.rank ?? '') < (b.rank ?? '') ? -1 : (a.rank ?? '') > (b.rank ?? '') ? 1 : a.id < b.id ? -1 : 1,
+        ),
+      );
     unreadable += unreadablePieces.length;
     const { kind: classified, displayName } = classifyName(w.entry.name);
     return {
@@ -253,7 +318,7 @@ export async function buildModel(
     const tw = new Map<string, Working>();
     for (const t of base.templates) apply(tw, t, { id: base.id, takenAt: baseRow.takenAt });
     await pool([...tw.values()], conc, async (w) => {
-      templates!.set(w.entry.id, await load(w, () => false));
+      templates!.set(w.entry.id, await load(w, () => false, true));
     });
   }
 
@@ -272,6 +337,7 @@ export async function buildModel(
       templates,
       unreadable,
       ...(o.keepBlocksOf || o.keepBlocksWhere ? { blocks: kept } : {}),
+      ...(o.keepMapsWhere ? { maps } : {}),
     },
   };
 }

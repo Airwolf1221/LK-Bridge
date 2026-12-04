@@ -500,6 +500,16 @@ const SPECS: readonly Spec[] = [
     unit: UNITS.count,
     applies: 'now',
   },
+  {
+    key: 'MAP_TAB_COPY_MAX_FEATURES',
+    schema: 'tools',
+    group: 'mcp',
+    label: 'Features copied per map tab',
+    description:
+      'The most features one add_map_tab call copies from another map tab into its new tab (one job: a write per feature, each read back). A larger copy is refused before anything is planned.',
+    unit: UNITS.count,
+    applies: 'now',
+  },
 
   // ---------------------------------------------------------------- Skill Tree Builder (T1, ADR 0091)
   {

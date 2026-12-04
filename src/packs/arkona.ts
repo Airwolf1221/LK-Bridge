@@ -462,6 +462,22 @@ const rules: PackRules = packRulesSchema.parse({
           ...REALMSHIPS,
         ],
       },
+      // M1 (ADR 0093; Source Formatting's "Maps"): a mapped area's one map page, `<Area> - Map`, in the area's own index
+      // directly after its World or Continent Reference (Subject the area's name; Dependencies that Reference).
+      {
+        name: 'Map',
+        template: 'map',
+        primary: 'Place',
+        specialist: [],
+        homes: [
+          {
+            kind: 'area',
+            referenceTypes: ['World Reference', 'Continent Reference'],
+            label: 'a mapped area’s own index (the one holding its World or Continent Reference)',
+          },
+        ],
+        note: 'M1 (3 December 2026): [BSRC] AI Map; one map page per mapped area, made only once there is a map.',
+      },
       {
         name: 'Technology',
         template: 'magictech',
@@ -1339,6 +1355,8 @@ const rules: PackRules = packRulesSchema.parse({
           { name: 'Settlement Reference', role: 'Settlement' },
           { name: 'Place Reference', role: 'Place' },
           { name: 'Divine Realm Reference', role: 'Divine Realm' },
+          // M1 (ADR 0093): the Place category's Map Reference (Source Formatting's Reference Type Vocabulary).
+          { name: 'Map Reference', role: 'Map' },
         ],
       },
       {
@@ -1597,6 +1615,20 @@ const rules: PackRules = packRulesSchema.parse({
     exempt: 'vocabulary-specialist-types',
     ruling: 'templated-names',
   },
+  // M1 (ADR 0093): map pages, from Source Formatting's "Maps" (under Nation-Centred Territorial Navigation) and
+  // "Reference Type Scope Notes" (under Sidebar Metadata), both pinned below.
+  maps: {
+    source: 'source-formatting',
+    section: 'Maps',
+    type: 'Map',
+    referenceType: 'Map Reference',
+    role: 'Map',
+    areaReferenceTypes: ['World Reference', 'Continent Reference'],
+    // The Arkona root holds two World pages; the map stands beside the geography one.
+    anchors: [{ home: 'Arkona', page: 'Arkona Geography - World' }],
+    tabs: { main: 'Main', geography: 'Geography', regions: 'Regions', political: 'Political' },
+    polityCategory: 'Polity',
+  },
 });
 
 export const ARKONA_PACK: PackSeed = Object.freeze({
@@ -1653,8 +1685,12 @@ export const ARKONA_PACK: PackSeed = Object.freeze({
   // world-level Setting Framework homes of the owner types (`owners.types[].homes`), Divine Realms at any depth with
   // their own category indexes (`owners.divineRealms`), and two pages placed by name (`owners.placements`). Nothing else
   // changed; the pack waits for the owner's approval.
-  seed: 'arkona-2026-11-29-homes',
+  // `-m1` (ADR 0093, 3 December 2026; session M1): map pages (`maps`, the owner type Map with its `area` home, Map
+  // Reference in the Place vocabulary, the template [BSRC] AI Map as the `map` role), and Source Formatting's "Maps" and
+  // "Reference Type Scope Notes" pinned. The pack waits for the owner's approval.
+  seed: 'arkona-2026-12-03-m1',
   supersedes: [
+    'arkona-2026-11-29-homes',
     'arkona-2026-11-29-f6d',
     'arkona-2026-11-28-f12',
     'arkona-2026-11-28-f5b1',
@@ -1702,6 +1738,10 @@ export const ARKONA_PACK: PackSeed = Object.freeze({
         'Nation-Centred Territorial Navigation',
         'Approved Hierarchy and Standardised Navigation',
         'Active Template Suite and Sidebar Collections',
+        // M1 (ADR 0093): map pages (under Nation-Centred Territorial Navigation), and the Reference Types' scope notes
+        // (under Sidebar Metadata), which say what a Map Reference holds. Both live: a missing one refuses the approval.
+        'Maps',
+        'Reference Type Scope Notes',
         // v3 F6a (ADR 0076): the Reference Type vocabulary, once the owner publishes it under "Sidebar Metadata".
         'Reference Type Vocabulary',
       ],
@@ -1764,6 +1804,8 @@ export const ARKONA_PACK: PackSeed = Object.freeze({
     place: 'AI Place and Divine Realm',
     magictech: 'AI Magic and Technology',
     creature: 'AI Creature and Species',
+    // M1 (ADR 0093): listed in Source Formatting's Active Template Suite and Sidebar Collections.
+    map: '[BSRC] AI Map',
   },
   projects: [
     {
@@ -1775,6 +1817,7 @@ export const ARKONA_PACK: PackSeed = Object.freeze({
         relationship: 'krkreawl',
         general: 'ie08m47o',
         index: 'zaomdr49',
+        map: 'ax6hat2p',
       },
     },
     { name: 'test' },

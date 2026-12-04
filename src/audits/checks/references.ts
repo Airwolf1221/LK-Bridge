@@ -21,6 +21,7 @@
  */
 import { compareSiblings, compareSiblingsNav, outOfOrderAmong } from '../../registry/ordering.js';
 import { narrativeCompare, parseNarrativeName } from '../../narrative/names.js';
+import { mapAnchorsFor, mapPageName, withMapAnchors } from '../../maps/pages.js';
 import { contentPages, isNarrativePage, ownedPages, fact, pathOf, type AuditContext } from '../context.js';
 import type { AuditPage, Ref } from '../model.js';
 import { childrenByRank } from '../snapshot-tree.js';
@@ -173,7 +174,23 @@ export function orderingCheck(ctx: AuditContext): FindingDraft[] {
       kind: s.kind as 'index',
       rawName: s.rawName,
     }));
-    const bad = inNarratives ? outOfOrderAmong(orderable, narrative) : outOfOrderAmong(orderable, ordinary);
+    // M1 (ADR 0093): an area's map page sorts directly after its World or Continent Reference (as the runtime orders it).
+    const anchorOf =
+      ctx.maps && !inNarratives
+        ? mapAnchorsFor(ctx.maps.rules, parent, () =>
+            siblings.map((s) => ({
+              id: s.id,
+              displayName: s.displayName,
+              kind: s.kind,
+              referenceType: s.facts.get('reference type')?.text ?? null,
+            })),
+          )
+        : null;
+    const mapPage = ctx.maps ? mapPageName(ctx.maps.rules, parent.displayName) : null;
+    const anchor = anchorOf && mapPage ? anchorOf(mapPage) : null;
+    const bad = inNarratives
+      ? outOfOrderAmong(orderable, narrative)
+      : outOfOrderAmong(orderable, anchor ? withMapAnchors(ordinary, anchorOf!) : ordinary);
     const byId = new Map(siblings.map((s) => [s.id, s]));
     for (const b of bad) {
       const page = byId.get(b.node.id) as AuditPage;
@@ -187,9 +204,10 @@ export function orderingCheck(ctx: AuditContext): FindingDraft[] {
       out.push({
         code: 'out_of_order',
         pageId: page.id,
-        message: `“${page.rawName}” is out of ${inNarratives ? 'narrative order (the Story Map first, then acts and chapters by number)' : nav ? 'order ([NAV] first, then [INDEX], then sources, each alphabetical)' : 'alphabetical order'} under “${parent.displayName}”: it belongs ${b.belongsAfter ? `after “${b.belongsAfter.displayName}”` : 'first'}.`,
+        message: `“${page.rawName}” is out of ${inNarratives ? 'narrative order (the Story Map first, then acts and chapters by number)' : nav ? 'order ([NAV] first, then [INDEX], then sources, each alphabetical)' : 'alphabetical order'}${anchor ? ` (the map page “${mapPage}” directly after “${anchor}”)` : ''} under “${parent.displayName}”: it belongs ${b.belongsAfter ? `after “${b.belongsAfter.displayName}”` : 'first'}.`,
         evidence: {
           parent: { id: parent.id, name: parent.rawName },
+          ...(anchor ? { mapAnchor: { page: mapPage, after: anchor } } : {}),
           position: now + 1,
           siblings: siblings.length,
           belongsAfter: b.belongsAfter
@@ -202,6 +220,7 @@ export function orderingCheck(ctx: AuditContext): FindingDraft[] {
             pageId: page.id,
             parentId: parent.id,
             ...(inNarratives ? { order: 'narrative' } : nav ? { order: 'nav' } : {}),
+            ...(anchor ? { mapAnchor: { page: mapPage, after: anchor } } : {}),
           },
           summary: inNarratives
             ? `Re-place ${page.displayName} in narrative order under ${parent.displayName}.`

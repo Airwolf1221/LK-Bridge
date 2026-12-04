@@ -107,7 +107,8 @@ describe('pinned sections', () => {
     expect(
       formatting.sections?.find((s) => s.heading === 'Approved Hierarchy and Standardised Navigation')?.state,
     ).toBe('changed');
-    expect(formatting.sections?.filter((s) => s.state === 'same')).toHaveLength(3);
+    // M1 (ADR 0093): with Maps and Reference Type Scope Notes, five others the same.
+    expect(formatting.sections?.filter((s) => s.state === 'same')).toHaveLength(5);
     expect(status.message).toMatch(/pinned section “Approved Hierarchy and Standardised Navigation”/);
     expect(packs().get('arkona')!.drift?.changed[0]?.sections).toEqual([
       'Approved Hierarchy and Standardised Navigation',
@@ -188,6 +189,7 @@ describe('the new seed is offered to a pack stored from F3a’s seed', () => {
     const f3a = packRulesSchema.parse({
       ...before.rules,
       owners: undefined,
+      maps: undefined, // M1 (ADR 0093): the map rules need the owners' Map type
       rulings: undefined,
       tags: {
         ...before.rules.tags,
@@ -216,7 +218,7 @@ describe('the new seed is offered to a pack stored from F3a’s seed', () => {
     const after = p.get('arkona')!;
     expect(after.version).toBe(v + 1);
     expect(after.seed).toBe(ARKONA_PACK.seed);
-    expect(after.rules.owners?.types.length).toBe(19);
+    expect(after.rules.owners?.types.length).toBe(20); // M1 (ADR 0093): Map
     expect(after.rules.tags.au).toEqual({ continuityType: 'AU', tag: 'AU' });
     expect(after.rules.tags.race.Starborn).toBe('Starborn');
     // The governance documents stay where they are (this world's), with the seed's pinned sections.

@@ -224,6 +224,17 @@ export const homeRuleSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('under'), parent: text(200), label: text(200) }).strict(),
   z.object({ kind: z.literal('index'), id: text(64), name: text(200) }).strict(),
   z.object({ kind: z.literal('races'), as: z.enum(['root', 'group', 'race']) }).strict(),
+  /**
+   * M1 (ADR 0093): a mapped area's own index: an index directly holding a source of one of these Reference Types (a
+   * continent's `[INDEX] <Continent>` beside `<Continent> - Continent`; the Arkona root beside `Arkona Geography - World`).
+   */
+  z
+    .object({
+      kind: z.literal('area'),
+      referenceTypes: z.array(text(200)).min(1).max(10),
+      label: text(200),
+    })
+    .strict(),
 ]);
 export type HomeRule = z.infer<typeof homeRuleSchema>;
 
@@ -940,6 +951,45 @@ export const templatedNamesRulesSchema = z
   .strict();
 export type TemplatedNamesRules = z.infer<typeof templatedNamesRulesSchema>;
 
+/**
+ * M1 (ADR 0093; Source Formatting's "Maps" under Nation-Centred Territorial Navigation, and "Reference Type Scope Notes"
+ * under Sidebar Metadata): map pages. Each mapped area (the world, each continent) has ONE map page named
+ * `<Subject> - <role>` (`Ranalore - Map`), its Reference Type `referenceType`, made by the owner tool as the owner type
+ * `type` in the area's own index, directly after the area's World or Continent Reference (`areaReferenceTypes`; where an
+ * index holds several, the owner's by-name `anchors` say which). Its Main tab holds coverage and conventions; its map
+ * tabs are `Geography` (optionally `Regions`), `Political - <chronology date expression>` snapshots in date order, and
+ * thematic tabs, all on the area's one base image. Absent: no Map type, no map tab tool, no map checks.
+ */
+export const mapPagesRulesSchema = z
+  .object({
+    /** The governance source and section the rules derive from. */
+    source: text(100),
+    section: text(200),
+    /** The owner type that makes map pages (`Map`). */
+    type: text(100),
+    /** The map page's Reference Type, and the role word of its name. */
+    referenceType: text(200),
+    role: text(100),
+    /** The Reference Types of an area's own Reference, beside which its map page stands. */
+    areaReferenceTypes: z.array(text(200)).min(1).max(10),
+    /** The owner's by-name choice where an index holds several area References (`Arkona` → `Arkona Geography - World`). */
+    anchors: z.array(z.object({ home: text(200), page: text(200) }).strict()).max(40),
+    /** The tab names. */
+    tabs: z
+      .object({
+        main: text(100),
+        geography: text(100),
+        regions: text(100),
+        /** A political snapshot is `<political> - <date>`, the date a chronology date expression. */
+        political: text(100),
+      })
+      .strict(),
+    /** The primary category (tag) of the pages a political tab's regions link to (`Polity`). */
+    polityCategory: text(100),
+  })
+  .strict();
+export type MapPagesRules = z.infer<typeof mapPagesRulesSchema>;
+
 export const indexTaxonomyRulesSchema = z
   .object({
     /** The governance source holding the tag section (its key). */
@@ -1182,9 +1232,13 @@ export const packRulesSchema = z
      * `name_nontemplated` check, no Templated Names report and no suggestion in the creation tools).
      */
     templatedNames: templatedNamesRulesSchema.optional(),
+    /** M1 (ADR 0093): map pages (absent: no Map type, no map tab tool, no map checks). */
+    maps: mapPagesRulesSchema.optional(),
   })
   .strict()
   .superRefine((r, ctx) => {
+    if (r.maps && !r.owners?.types.some((t) => t.name.toLowerCase() === r.maps!.type.toLowerCase()))
+      ctx.addIssue({ code: 'custom', message: `maps: no owner type ${r.maps.type}` });
     if (r.owners) {
       const seen = new Set<string>();
       for (const t of r.owners.types) {

@@ -3,6 +3,8 @@ import { allTableDocumentIds } from './chronology/parts.js';
 import { SkillsJournal } from './progression/adapter/journal.js';
 import { IndexClassifyService } from './packs/indextax/service.js';
 import { approvedIndexTaxonomy, navOrderingInForce } from './packs/indextax/rules.js';
+import { approvedMapRules } from './packs/maps-rules.js';
+import { mapAnchorsFor, withMapAnchors } from './maps/pages.js';
 import { compareSiblings, compareSiblingsNav } from './registry/ordering.js';
 import { loggedTask, type TaskLogger } from './maintenance/task-log.js';
 import { AutomationService } from './automation/service.js';
@@ -589,10 +591,13 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   // asked afresh), and forgotten at the next turn of the event loop, so a change is seen by the next request.
   // v3 F6b (ADR 0079, T11): once the APPROVED pack carries the index taxonomy, every parent orders `[NAV]` first, then
   // `[INDEX]`, then sources (inside Narratives, what the narrative order does not place follows it too).
+  // M1 (ADR 0093): once the approved pack carries map pages, an area's map page sorts directly after its World or
+  // Continent Reference (the parent's children are read only when a map page's name is compared).
   let scopeMemo: {
     projectId: string;
     scope: ReturnType<typeof narrativeScope>;
     nav: boolean;
+    maps: ReturnType<typeof approvedMapRules>;
   } | null = null;
   registry.setSiblingOrder((projectId, parentId) => {
     if (scopeMemo?.projectId !== projectId) {
@@ -600,6 +605,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
         projectId,
         scope: narrativeScope(packs, tree.queries, projectId),
         nav: navOrderingInForce(approvedIndexTaxonomy(packs, projectId)?.rules),
+        maps: approvedMapRules(packs, projectId),
       };
       setImmediate(() => {
         scopeMemo = null;
@@ -607,10 +613,15 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     }
     const scope = scopeMemo.scope;
     const base = scopeMemo.nav ? compareSiblingsNav : null;
-    if (!scope) return base;
-    return inNarratives(scope, tree.queries.node(projectId, parentId).data)
-      ? narrativeCompare(scope.rules, base ?? compareSiblings)
-      : base;
+    const parent = scope || scopeMemo.maps ? tree.queries.node(projectId, parentId).data : null;
+    const order =
+      scope && inNarratives(scope, parent) ? narrativeCompare(scope.rules, base ?? compareSiblings) : base;
+    const maps = scopeMemo.maps;
+    if (!maps || !parent || parent.kind !== 'index') return order;
+    return withMapAnchors(
+      order ?? compareSiblings,
+      mapAnchorsFor(maps, parent, () => tree.queries.children(projectId, parentId).data),
+    );
   });
   engine.setCreatePlacement({
     markStale: (projectId, id) =>
@@ -1143,6 +1154,11 @@ export function createRuntime(o: RuntimeOptions): Runtime {
             ...narrativeCalendar(chronology, projectId),
           }
         : null;
+    },
+    // M1 (ADR 0093): map pages and their tabs (the `maps` category; their place in the ordering check).
+    maps: (projectId) => {
+      const rules = approvedMapRules(packs, projectId);
+      return rules ? { rules, calendar: narrativeCalendar(chronology, projectId).calendar } : null;
     },
   });
   audits.start();

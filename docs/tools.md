@@ -146,6 +146,7 @@ budget (arkona): writes 0/120·min …
 | `create_map_feature`        | write  | false / false / false / false                                   | see [D2](#maps-v2-d2): 5 reads + 1 write                                                                                                  |
 | `update_map_feature`        | write  | false / **true** / false / false                                | see D2: 5 reads + 1 write                                                                                                                 |
 | `delete_map_feature`        | write  | false / **true** / false / false                                | see D2: 5 + 1 read and 1 write per feature                                                                                                |
+| `add_map_tab`               | write  | false / false / false / false                                   | see [M1](#map-pages-and-tabs-m1): about 4 reads + 1 per map tab; 2 writes + 1 per copied feature                                          |
 | `archive_page`              | write  | false / **true** / false / false                                | see [C2c](#the-page-lifecycle-v2-c2c) and [C2d](#whole-sets-guarded-tags-and-approval-scope-v2-c2d)                                       |
 | `unarchive_page`            | write  | false / **true** / false / false                                | see C2c and C2d                                                                                                                           |
 | `move_to_working`           | write  | false / **true** / false / false                                | see C2c and C2d                                                                                                                           |
@@ -233,7 +234,7 @@ on the page, in the same job or proposal, measured when the job runs; `lastMajor
 
 **`lk_upload_image`** `{ name, base64 | url, contentType?, description?, folderId?, waitSeconds? }`: see [Image upload](#image-upload-v1-lk_upload_image). For converted, verified and placed images use `upload_image` ([Images](#images-v2-d3)).
 
-**Per-operation tools.** With `MCP_EXPOSE_PER_OP_TOOLS=true` the bridge also registers `lk_op_<operationId>` for all 89 operations (208 tools in all with the Arkona pack's thirty-three tools, T2's four `skill_tree_*` tools, v3 F14's `chronology_prose_fix`, v3 F13's `arkona_create_territory`, v3 F6a's `arkona_reference_types`, v3 F6b's `arkona_index_classify`, v3 F7c's `upload_image_archive` and `bridge_archive_status`, v3 F3a's `arkona_create_character`, v3 F3b's four, v3 F3c's five, v3 F3d's `arkona_rename`, v3 F3e's `arkona_split_appraisal` and `arkona_split_owner`, v3 F3f's `arkona_retag_audit` and `arkona_retag_apply` and v3 F4a's `arkona_name_check` and `arkona_brief`, v3 F4b's `arkona_consistency`, `arkona_as_of`, `arkona_as_of_coverage` and `arkona_consistency_suggest`, v3 F4c's `arkona_story_create`, `arkona_chapter_plan`, `arkona_chapter_save`, `arkona_chapter_insert`, `arkona_chapter_move`, `arkona_chapter_context`, `arkona_chapter_check` and `arkona_promote_from_chapter`, v3 F5c's `arkona_identity_reconcile`, v3 F7b's `arkona_get_art`, and v3 F3d's `bridge_job_resume` and v3 F5c's `bridge_workstream`, `bridge_workstream_report` and `query_facts`; 210 with the policy layer’s two proposal tools; a generic pack tool for a data-only type, below, adds one more). Each takes the operation's own input (`path`, `query`, `ifMatch`, `body`) plus `detail` (and `allowUnsupportedLoss` / `confirm` on writes), runs through exactly the same path, and records its own name as the job's tool. `access` equals the operation's kind. Annotations come from the operation: reads are read-only and idempotent; writes are `destructiveHint: true` when the operation's risk is `destructive` or `admin`, and `idempotentHint: true` for PUT, DELETE, move, restore, assign-block-ids and delete-shapes. This lists about 600 KB of schemas, which is why it is off by default.
+**Per-operation tools.** With `MCP_EXPOSE_PER_OP_TOOLS=true` the bridge also registers `lk_op_<operationId>` for all 89 operations (209 tools in all with the Arkona pack's thirty-three tools, T2's four `skill_tree_*` tools, M1's `add_map_tab`, v3 F14's `chronology_prose_fix`, v3 F13's `arkona_create_territory`, v3 F6a's `arkona_reference_types`, v3 F6b's `arkona_index_classify`, v3 F7c's `upload_image_archive` and `bridge_archive_status`, v3 F3a's `arkona_create_character`, v3 F3b's four, v3 F3c's five, v3 F3d's `arkona_rename`, v3 F3e's `arkona_split_appraisal` and `arkona_split_owner`, v3 F3f's `arkona_retag_audit` and `arkona_retag_apply` and v3 F4a's `arkona_name_check` and `arkona_brief`, v3 F4b's `arkona_consistency`, `arkona_as_of`, `arkona_as_of_coverage` and `arkona_consistency_suggest`, v3 F4c's `arkona_story_create`, `arkona_chapter_plan`, `arkona_chapter_save`, `arkona_chapter_insert`, `arkona_chapter_move`, `arkona_chapter_context`, `arkona_chapter_check` and `arkona_promote_from_chapter`, v3 F5c's `arkona_identity_reconcile`, v3 F7b's `arkona_get_art`, and v3 F3d's `bridge_job_resume` and v3 F5c's `bridge_workstream`, `bridge_workstream_report` and `query_facts`; 211 with the policy layer’s two proposal tools; a generic pack tool for a data-only type, below, adds one more). Each takes the operation's own input (`path`, `query`, `ifMatch`, `body`) plus `detail` (and `allowUnsupportedLoss` / `confirm` on writes), runs through exactly the same path, and records its own name as the job's tool. `access` equals the operation's kind. Annotations come from the operation: reads are read-only and idempotent; writes are `destructiveHint: true` when the operation's risk is `destructive` or `admin`, and `idempotentHint: true` for PUT, DELETE, move, restore, assign-block-ids and delete-shapes. This lists about 600 KB of schemas, which is why it is off by default.
 
 ### Bridge awareness
 
@@ -3076,6 +3077,35 @@ features, needs none. Under `propose` scope the proposal shows the count and siz
 Plan 2 (the map's settings, its features) and check 2, then 1 read to verify; a delete also reads each feature for its journal
 pre-image. v2 E1a: each map write's change snapshot adds 2 reads (the page and the map's settings; the verify's feature list is
 reused), so `create_map_feature` and `update_map_feature` cost 7 reads, a single delete 8. A `link` adds one read (the page, live). A dry run costs the plan's reads only.
+
+### Map pages and tabs (M1)
+
+[ADR 0093](adr/0093-m1-map-pages.md). Once the Arkona pack's approved version carries the map rules, each mapped area
+(Arkona, each continent) has one **map page**, `<Area> - Map` (Reference Type Map Reference), made with
+`arkona_create_owner` (`type: "Map"`, `name` the area, `home` the area's index) and placed directly after the area's
+World or Continent Reference. The generic creation tools steer a map page there (`USE_ARKONA_CREATE_OWNER`).
+`arkona_create_territory` makes none.
+
+| Tool          | Access | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `add_map_tab` | W      | `page` (a map page), `name` (`Geography`, `Regions`, `Political - <date>` read whole by the chronology's calendar, or a thematic name), `image` (the first map tab only: an asset by id or name), `copyFrom` (a map tab of this page by name or id, or `{ page, document }` on another), `dryRun`, `operation_id`. One job: (the copied map checked as planned), the tab made, given the base image and its place (Geography, Regions, political by date, thematic), each copied feature, then every one read back. |
+
+Refusals, each with nothing written: `MAP_PAGES_NOT_SET_UP` (no approved map rules), `NOT_A_MAP_PAGE`,
+`TAB_NAME_NONSTANDARD`, `TAB_NAME_INVALID` (empty, too long, or `Main`), `TAB_DATE_UNREADABLE`, `CALENDAR_NOT_SET_UP`
+(a political tab with no chronology calendar), `DOCUMENT_EXISTS`, `TAB_EXISTS` (a second Geography or Regions, or a
+second political tab of one date), `IMAGE_REQUIRED` (a first tab with no image and nothing copied), `NOT_THE_BASE_IMAGE`,
+`MAP_TABS_MIXED_IMAGES`, `BASE_IMAGE_UNREADABLE` (an asset id that reads null), `COPY_IMAGE_DIFFERS`, `TOO_MANY_FEATURES`
+(over `MAP_TAB_COPY_MAX_FEATURES`, 2,000), `VERSION_CONFLICT` (the copied map changed after the plan).
+
+**What LegendKeeper allows.** A map is `createDocument` (`type: map`; no caller id; appended last) then `updateDocument`
+(`mapImage: { assetId }`, any image asset, so one image is shared by asset id; `rank`). The frame follows the image; it
+cannot be set. No operation moves a document between pages: a map is moved by `add_map_tab` with `copyFrom` (new ids,
+folders first, ranks kept; label sizes cannot be written, so they take the app's default), the original left in place.
+The plan for Arkona's map: [runbook-arkona-map-move.md](runbook-arkona-map-move.md).
+
+**Costs.** Planning reads the page (1), each map tab's settings (1 each), and for a copy the source map (2) and its
+settings (1). The job writes 2 (the document, its image and place) and 1 per copied feature, and reads back 3 (the
+listing, the tab's settings, its features), plus the check of the source (1). A dry run costs the plan's reads only.
 
 ## Images (v2 D3)
 

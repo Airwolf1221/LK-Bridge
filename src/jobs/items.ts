@@ -217,6 +217,7 @@ function targetRefs(t: Obj): number[] {
   const out: number[] = [];
   if (isStepRef(t.assetFrom)) out.push(t.assetFrom.step);
   if (isStepRef(t.folderFrom)) out.push(t.folderFrom.step);
+  if (isStepRef(t.documentFrom)) out.push(t.documentFrom.step);
   if (Array.isArray(t.inputFrom)) {
     for (const x of t.inputFrom as unknown[]) if (isStepRef(x)) out.push(x.step);
   } else if (isStepRef(t.inputFrom)) out.push(t.inputFrom.step);
@@ -243,6 +244,7 @@ export function mapStepRefs(s: StepSpec, f: (n: number) => number): StepSpec {
           ...t,
           ...(isStepRef(t.assetFrom) ? { assetFrom: at(t.assetFrom) } : {}),
           ...(isStepRef(t.folderFrom) ? { folderFrom: at(t.folderFrom) } : {}),
+          ...(isStepRef(t.documentFrom) ? { documentFrom: at(t.documentFrom) } : {}),
           ...(Array.isArray(t.inputFrom)
             ? {
                 inputFrom: (t.inputFrom as { step: number; as: string }[]).map((x) => ({

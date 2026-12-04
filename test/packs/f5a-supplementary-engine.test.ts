@@ -90,7 +90,7 @@ const withoutSupplementary = (): PackRules =>
 
 describe('H1: the seed lists the Approved Supplementary Tags', () => {
   it('as the Tagging Standard states them on 23 November 2026, and pins the section', () => {
-    expect(ARKONA_PACK.seed).toBe('arkona-2026-11-29-homes'); // v3 F6d (ADR 0082): -f6d supersedes -f12
+    expect(ARKONA_PACK.seed).toBe('arkona-2026-12-03-m1'); // M1 (ADR 0093): -m1 supersedes -homes
     expect(RULES.retag?.supplementary).toEqual({
       source: 'tagging-standard',
       section: 'Approved Supplementary Tags',

@@ -1698,7 +1698,19 @@ export class StepExecutor {
           // v2 D2: a map's features read back and judged by a registered map checker.
           const checker = this.d.mapChecker?.(t.checker);
           if (!checker) throw new Error(`the check ${t.checker} is not available`);
-          const m = await this.readMap(job, step, t.resourceId, t.documentId, t.withDocument === true, stats);
+          // M1 (ADR 0093): a document this job created is read by the id its create step returned.
+          let documentId: string | null = t.documentId;
+          if (t.documentFrom) {
+            const src =
+              t.documentFrom.step < step.stepNo ? this.d.repo.step(job.id, t.documentFrom.step) : null;
+            const made =
+              src?.status === 'succeeded' ? (this.d.repo.stepResult(src) as { id?: unknown } | null) : null;
+            documentId = typeof made?.id === 'string' ? made.id : null;
+          }
+          const m =
+            documentId === null
+              ? { exists: false, document: null, features: [] }
+              : await this.readMap(job, step, t.resourceId, documentId, t.withDocument === true, stats);
           if (!m.exists) diffs.push({ path: t.label, expected: 'present', actual: '(gone)' });
           else {
             let input = t.input;

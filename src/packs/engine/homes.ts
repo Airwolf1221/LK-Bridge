@@ -541,6 +541,9 @@ function matchesHomeByName(t: HomeTree, n: TreeNode, rule: HomeRule): boolean {
       if (byId) return n.id === byId.id;
       return n.kind === 'index' && k(n.displayName) === k(rule.name);
     }
+    case 'area':
+      // M1 (ADR 0093): an index directly holding a source of one of these Reference Types.
+      return n.kind === 'index' && areaReferencesIn(t, n, rule.referenceTypes).length > 0;
     case 'races': {
       const root = t.racesRoot();
       if (!root) return false;
@@ -582,6 +585,8 @@ export function describeHome(t: Pick<HomeTree, 'owners' | 'kinds'>, rule: HomeRu
       return rule.label;
     case 'index':
       return `[INDEX] ${rule.name}`;
+    case 'area':
+      return rule.label;
     case 'races':
       return rule.as === 'root'
         ? t.owners.races.root.name
@@ -707,4 +712,16 @@ export function nodesByPath(ctx: RepoCtx, path: string): TreeNode[] | null {
     const tail = names.slice(-parts.length);
     return tail.length === parts.length && tail.every((x, i) => x === parts[i]);
   });
+}
+
+/** M1 (ADR 0093): the sources directly in `index` whose Reference Type is one of `referenceTypes`, in sibling order. */
+export function areaReferencesIn(
+  t: Pick<HomeTree, 'children'>,
+  index: TreeNode,
+  referenceTypes: readonly string[],
+): TreeNode[] {
+  const want = new Set(referenceTypes.map(k));
+  return t
+    .children(index.id)
+    .filter((c) => (c.kind === 'bsrc' || c.kind === 'bwrk') && want.has(k(c.referenceType ?? '')));
 }

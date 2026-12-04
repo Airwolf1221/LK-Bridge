@@ -48,6 +48,7 @@ describe('the Arkona pack, as data', () => {
       compact: 'exl4dzki',
       art: 'g7gdpoe6',
       relationship: 'krkreawl',
+      map: 'ax6hat2p', // M1 (ADR 0093): [BSRC] AI Map
       general: 'ie08m47o',
       index: 'zaomdr49',
     });

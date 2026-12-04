@@ -20,6 +20,7 @@ import {
   type UpdateRequest,
   type VerifyInput,
 } from './plan.js';
+import { COPY_SOURCE_CHECKER, copySourceDifferences } from './tabs.js';
 
 const conflict = (ctx: MapCheckContext, f: Fail): { differences: StateDifference[] } => ({
   differences: [
@@ -90,6 +91,14 @@ export function mapCheckers(): Readonly<Record<string, MapChecker>> {
       }
       return { differences: diffs };
     },
+    /** M1 (ADR 0093): a map whose features a new tab copies: every one still as the plan read it, none added. */
+    [COPY_SOURCE_CHECKER]: (ctx) => ({
+      differences: copySourceDifferences(
+        ctx.label,
+        ctx.features,
+        ctx.input as { hashes: Record<string, string> } | null,
+      ),
+    }),
     /** After the writes: each feature present as written (and between its neighbours), each deleted one gone. */
     'maps.verify': (ctx) => {
       const input = ctx.input as VerifyInput | null;

@@ -128,6 +128,7 @@ describe('the MCP surface with the official client', () => {
         'create_map_feature',
         'update_map_feature',
         'delete_map_feature',
+        'add_map_tab', // M1 (ADR 0093)
         // v2 D3: the image pipeline
         'prepare_image_upload',
         'upload_image',

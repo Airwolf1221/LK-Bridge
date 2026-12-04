@@ -78,7 +78,7 @@ choice that matters (which restatements, whether a chronology row follows) to th
 | Check or convert a date                         | `calendar_date`                                          | working it out yourself               |
 | Add, change, remove a chronology event          | `create_`, `update_`, `delete_timeline_event`            | `lk_api_*` on a table or timeline     |
 | Edit many chronology rows, or a table's shape   | `write_page` on the table (the timeline follows)         | editing the timeline by hand          |
-| Add or move a map pin, region, path             | `create_map_feature`, `update_map_feature`               | `lk_api_write` `createFeature`        |
+| Add or move a map pin, region, path; a map tab  | `create_`, `update_map_feature`, `add_map_tab`           | `lk_api_write` `createFeature`        |
 | Put an image in the library                     | `upload_image` (staged first at `propose`)               | `lk_upload_image` (older; hidden)     |
 | See older states of a page and bring one back   | `list_snapshots`, `snapshot_diff`, `restore_snapshot`    | rewriting the text with `write_page`  |
 | See what the audits found                       | `audit_findings`                                         | scanning pages yourself               |
@@ -1648,6 +1648,21 @@ automatically**; move features with `update_map_feature` if asked.
 
 These are ordinary edits, not canon, even on an Authoritative page (only deleting the whole map document of an Authoritative
 page is canonical).
+
+**Map pages (Arkona).** Each mapped area (Arkona, and each continent) has ONE map page, `<Area> - Map` (Reference Type
+Map Reference), beside the area's World or Continent Reference. Make it with `arkona_create_owner`: `type: "Map"`,
+`name` the area (`Ranalore`), `home` the area's index; the name, Reference Type, Subject, Dependencies and place are
+worked out for you (do not give a descriptor or Reference Type). Make one only when there is a map to put on it:
+`arkona_create_territory` does not make one. Its Main tab is text (coverage and conventions: `write_page`).
+
+**Map tabs.** Add each map tab with `add_map_tab`, never `create_document`: it checks the name, gives the tab the
+page's one base image and puts it in its place. The names are `Geography`, `Regions`, `Political - <date>` (a
+chronology date expression the calendar reads whole, such as `Political - 4A 300`: check it with `calendar_date`
+first) and thematic names (`Trade Routes`). Only the first map tab takes `image`; every later one is on the same
+image. `copyFrom` copies every feature of another map tab onto the new one (on the same image only), which is also how
+a map is moved to another page: LegendKeeper cannot move a document, so the copy is made and the original left in
+place for the owner to retire. Label sizes are not copied (the app's default applies): say so. Dry run first
+(`dryRun: true`) and tell the person where the tab goes and how many features it copies.
 
 ## Images
 

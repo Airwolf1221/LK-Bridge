@@ -9,6 +9,8 @@
 import { isHiddenDocument } from '../documents/hidden.js';
 import { IdentityRulings, type IdentityRuling } from './identity-rulings.js';
 import { indexTaxonomyCheck } from './checks/index-taxonomy.js';
+import { mapsCheck, type MapAuditInput } from './checks/maps.js';
+import { isMapPage } from '../maps/pages.js';
 import { compareSiblingsNav } from '../registry/ordering.js';
 import type { IndexTaxonomyAuditInput } from '../packs/indextax/service.js';
 import { loggedTask } from '../maintenance/task-log.js';
@@ -152,6 +154,8 @@ export const CHECKS: readonly {
   { id: 'writes', run: writesCheck },
   // v3 F14 (ADR 0084): dates and KCYs in Main CANON prose, against the calendar engine and the migration map.
   { id: 'chronology-prose', run: chronologyProseCheck },
+  // M1 (ADR 0093): map pages and their tabs (report only).
+  { id: 'maps', run: mapsCheck },
 ];
 
 /**
@@ -230,6 +234,8 @@ export interface AuditDeps {
   readonly narrative?: (projectId: string) => NarrativeAuditInput | null;
   /** v3 F6a (ADR 0076): the Reference Type vocabulary and the owner's decisions for a project (null: none approved). */
   readonly referenceTypes?: (projectId: string) => ReferenceTypeAuditInput | null;
+  /** M1 (ADR 0093): the approved pack's map-page rules and the chronology's calendar (null: no map pages). */
+  readonly maps?: (projectId: string) => MapAuditInput | null;
   /** v3 F6b (ADR 0079): the approved index taxonomy and rows. */
   readonly indexTaxonomy?: (projectId: string) => IndexTaxonomyAuditInput | null;
   /** v3 F6c (ADR 0080): territories, nations and their subindexes (the three checks). */
@@ -587,7 +593,18 @@ export class Audits {
       await slicer.turn();
       const characterPages = await this.characterPageIds(projectId, slicer);
       await slicer.turn();
+      const mapsIn = this.mapsInput(projectId);
       const built = await buildModel(source, projectId, {
+        // M1 (ADR 0093): the map pages' map documents (their images and features) for the map check.
+        ...(mapsIn
+          ? {
+              keepMapsWhere: (p: { name: string; referenceType: string | null }) =>
+                isMapPage(mapsIn.rules, {
+                  displayName: classifyName(p.name).displayName,
+                  referenceType: p.referenceType,
+                }),
+            }
+          : {}),
         hidden: this.d.hidden ?? isHiddenDocument,
         propertiesName: treeSettings.propertiesName,
         tagSource: cfg.tagSource,
@@ -625,7 +642,8 @@ export class Audits {
         nations,
         templated,
       );
-      const ctx: AuditContext = prose ? { ...ctxBase, chronologyProse: prose.items } : ctxBase;
+      const ctx0: AuditContext = prose ? { ...ctxBase, chronologyProse: prose.items } : ctxBase;
+      const ctx: AuditContext = mapsIn ? { ...ctx0, maps: mapsIn } : ctx0;
       const drafts: FindingDraft[] = [];
       for (const c of CHECKS) {
         // v3 F6a.1 (ADR 0076 amendment 1): the run yields to the event loop between the checks; R4 B12 (A8-01): and
@@ -1133,6 +1151,16 @@ export class Audits {
       return i ? { ...i, ...(characterPages ? { characterPages } : {}) } : null;
     } catch (e) {
       this.d.log?.warn({ err: e, projectId }, 'templated names could not be read; the check is skipped');
+      return null;
+    }
+  }
+
+  /** M1: the map check's input for a project, or null (no rules, or they could not be read). */
+  mapsInput(projectId: string): MapAuditInput | null {
+    if (!this.d.maps) return null;
+    try {
+      return this.d.maps(projectId);
+    } catch {
       return null;
     }
   }

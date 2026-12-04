@@ -30,6 +30,7 @@ export type Category =
   | 'writes' // v3 F5a (H10): the bridge's own writes whose outcome could not be settled (the reconciler's)
   | 'undated_events'
   | 'chronology_prose' // v3 F14: dates and KCYs in Main CANON prose against the calendar and the migration map
+  | 'maps' // M1: map pages and their tabs (names, political dates, one base image, polity links)
   | 'audit'; // about the run itself (a stale snapshot, a missing template read)
 
 export const CATEGORIES: readonly Category[] = [
@@ -51,6 +52,7 @@ export const CATEGORIES: readonly Category[] = [
   'writes',
   'chronology_prose',
   'undated_events',
+  'maps',
   'audit',
 ];
 
@@ -720,6 +722,32 @@ export const CODES = {
     category: 'chronology_prose',
     severity: 'info',
     title: 'A date-shaped mention that cannot be read, or cannot be edited safely',
+  },
+  // ---- maps (M1, ADR 0093): map pages and their tabs against Source Formatting's "Maps"; report only, never a fix
+  map_page_name_nonstandard: {
+    category: 'maps',
+    severity: 'warning',
+    title: 'A map page is not named “<Area> - Map” after the area whose index holds it',
+  },
+  map_tab_name_nonstandard: {
+    category: 'maps',
+    severity: 'warning',
+    title: 'A map tab’s name is not Geography, Regions, “Political - <date>” or a thematic name',
+  },
+  map_tab_date_unreadable: {
+    category: 'maps',
+    severity: 'warning',
+    title: 'A political map tab’s date is not one the chronology’s calendar reads',
+  },
+  map_tabs_mixed_images: {
+    category: 'maps',
+    severity: 'warning',
+    title: 'A map page’s tabs are not all on its one base image',
+  },
+  map_political_region_unlinked: {
+    category: 'maps',
+    severity: 'info',
+    title: 'A region of a political map tab is not linked to a polity page',
   },
   chronology_not_checked: {
     category: 'audit',

@@ -36,7 +36,9 @@ import type {
   RoleRule,
   TypeRules,
 } from '../types.js';
+import { chooseAreaReference, mapPageName } from '../../maps/pages.js';
 import {
+  areaReferencesIn,
   describeHome,
   findNation,
   homeTree,
@@ -317,6 +319,8 @@ export async function planOwner(env: OwnerEnv, input: OwnerInput, batch?: OwnerB
       );
   }
   const homeRules: readonly HomeRule[] = kind ? kind.homes : otype.homes;
+  // M1 (ADR 0093): a map page's name, Reference Type, Subject and Dependencies follow from its area.
+  const maps = rules.maps && textKey(rules.maps.type) === textKey(otype.name) ? rules.maps : null;
 
   // ---------------------------------------------------------------------------------- the text rules
   let name = replaceDashes(tidy(cleanPrefixes(input.name).name), 'name', 'name', replacements);
@@ -329,6 +333,14 @@ export async function planOwner(env: OwnerEnv, input: OwnerInput, batch?: OwnerB
     descriptor = name.slice(at + 3).trim();
     name = name.slice(0, at).trim();
     notes.push(`The name was read as Subject “${name}” and descriptor “${descriptor}”.`);
+  }
+  if (maps) {
+    if (descriptor !== null && textKey(descriptor) !== textKey(maps.role))
+      refuse(
+        'MAP_NAME_FIXED',
+        `A map page is named “<Area> - ${maps.role}” (Source Formatting’s Maps); leave descriptor out or give “${maps.role}”.`,
+      );
+    descriptor = maps.role;
   }
   if (name === '' || name.length > 200)
     refuse('INVALID_NAME', 'The name (the Subject, 1 to 200 characters) is required.');
@@ -366,6 +378,15 @@ export async function planOwner(env: OwnerEnv, input: OwnerInput, batch?: OwnerB
         `A ${kindName} page's Reference Type is “${kind.referenceType}” (not “${given}”); leave referenceType out or give that.`,
       );
     facts.referenceType = { value: kind.referenceType, reason: null };
+  }
+  if (maps) {
+    const given = facts.referenceType.value;
+    if (given && textKey(given) !== textKey(maps.referenceType))
+      refuse(
+        'REFERENCE_TYPE_FIXED',
+        `A map page's Reference Type is “${maps.referenceType}” (not “${given}”); leave referenceType out or give that.`,
+      );
+    facts.referenceType = { value: maps.referenceType, reason: null };
   }
   const missing: string[] = [];
   for (const key of owners.facts.required) {
@@ -1028,9 +1049,48 @@ export async function planOwner(env: OwnerEnv, input: OwnerInput, batch?: OwnerB
     }
     return { resourceId: r.node.id, name: r.node.rawName };
   };
-  const deps = (input.dependencies ?? [])
-    .map((r) => resolveLink(r, 'dependency'))
-    .filter((x): x is LinkTarget => x !== null);
+  // M1 (ADR 0093): a map page's Subject is its area's name, and it depends on the area's World or Continent Reference.
+  const depsIn = [...(input.dependencies ?? [])];
+  if (maps && home?.kind === 'node') {
+    const area = home.node;
+    if (k(name) !== k(area.displayName))
+      refuse(
+        'MAP_SUBJECT_IS_AREA',
+        `A map page's Subject is its area's name: in ${area.rawName} the page is “${mapPageName(maps, area.displayName)}” (name “${area.displayName}”), not “${display}”.`,
+        { expected: mapPageName(maps, area.displayName) },
+      );
+    const refs = areaReferencesIn(t, area, maps.areaReferenceTypes);
+    const chosen = chooseAreaReference(
+      maps,
+      area.displayName,
+      refs.map((n) => ({ id: n.id, displayName: n.displayName })),
+    );
+    const named = (q: string) =>
+      refs.find((n) => n.id === q.trim() || k(n.rawName) === k(q) || k(n.displayName) === k(q)) ?? null;
+    const givenRef = depsIn.map(named).find((n) => n !== null) ?? null;
+    if (givenRef) notes.push(`The map stands beside ${givenRef.rawName} (named in dependencies).`);
+    else if (chosen.ok) {
+      depsIn.unshift(chosen.reference.id);
+      notes.push(
+        `Dependencies: ${chosen.reference.displayName}, ${chosen.why}; the page is placed directly after it.`,
+      );
+    } else
+      refuse(chosen.code, chosen.message, {
+        candidates: chosen.candidates.map((c) => ({ id: c.id, name: c.displayName })),
+      });
+    const twin = t
+      .children(area.id)
+      .find((c) => c.kind !== 'index' && k(c.displayName) === k(mapPageName(maps, area.displayName)));
+    if (twin)
+      refuse(
+        'MAP_PAGE_EXISTS',
+        `${area.rawName} has its map page already: ${twin.rawName}. Add tabs to it with add_map_tab.`,
+        {
+          existing: { id: twin.id, name: twin.rawName },
+        },
+      );
+  }
+  const deps = depsIn.map((r) => resolveLink(r, 'dependency')).filter((x): x is LinkTarget => x !== null);
   const rel = (input.related ?? [])
     .map((r) => resolveLink(r, 'related'))
     .filter((x): x is LinkTarget => x !== null);

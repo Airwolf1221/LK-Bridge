@@ -97,6 +97,9 @@ function homeFor(rule: HomeRule): string | null {
       return rule.name;
     case 'races':
       return null;
+    // M1 (ADR 0093): the Map type has tests of its own (test/m1/map-pages.test.ts).
+    case 'area':
+      return null;
   }
 }
 
@@ -119,6 +122,7 @@ describe('every type of the table (design 1.1)', () => {
       'Culture',
       'Event',
       'Place',
+      'Map',
       'Technology',
       'Magic',
       'Material',
@@ -133,7 +137,8 @@ describe('every type of the table (design 1.1)', () => {
       'Condition',
       'Relationship',
     ]);
-    for (const t of types) {
+    // M1 (ADR 0093): a map page's name, Reference Type, Subject and Dependencies are fixed by its area (its own tests).
+    for (const t of types.filter((x) => x.name !== 'Map')) {
       const home = homeFor(t.homes.find((r) => homeFor(r) !== null)!)!;
       const r = await dry(pkg(t.name, home));
       expect(r.isError, `${t.name}: ${r.text}`).toBe(false);
@@ -222,13 +227,23 @@ describe('homes (design 1.2)', () => {
       const wrong = t.homes.some((r) => homeFor(r) === 'Salahad Cultures')
         ? 'Salahad Polities'
         : 'Salahad Cultures';
-      const r = await dry(pkg(t.name, wrong));
+      // A map page's name is its area, the home index's own name (M1, ADR 0093).
+      const asMap = (area: string) =>
+        t.name === 'Map' ? { name: area, descriptor: undefined, referenceType: 'Map Reference' } : {};
+      const r = await dry(pkg(t.name, wrong, asMap('Salahad')));
       expect(r.body.error?.code, `${t.name} in ${wrong}`).toBe('HOME_NOT_ALLOWED');
       const s = r.body.error.suggestions as { name: string; path: string; fits: string }[];
       expect(s.length, t.name).toBeGreaterThan(0);
       expect(s.length).toBeLessThanOrEqual(5);
-      const first = await dry(pkg(t.name, s[0]!.path.split(' / ').slice(1).join(' / ')));
-      expect(first.isError, `${t.name}: suggestion ${s[0]!.path}: ${first.text}`).toBe(false);
+      const home = s[0]!.path.split(' / ').slice(1).join(' / ');
+      const first = await dry(pkg(t.name, home, asMap(s[0]!.name.replace(/^\[[A-Z]+\]\s*/, ''))));
+      // This world has no map template (test/m1/world.ts has): the home is accepted, the template is all that is missing.
+      if (t.name === 'Map')
+        expect(
+          (first.body.error?.refusals ?? []).map((x: { code: string }) => x.code),
+          `${t.name}: suggestion ${s[0]!.path}: ${first.text}`,
+        ).toEqual(['PACK_TEMPLATE_UNSET']);
+      else expect(first.isError, `${t.name}: suggestion ${s[0]!.path}: ${first.text}`).toBe(false);
     }
   });
 

@@ -76,7 +76,7 @@ describe('the throwaway governance page’s blocks', () => {
       pinnedRuleSections(base)
         .map((p) => p.path)
         .sort(),
-    ).toEqual(['automation', 'indexTaxonomy', 'referenceTypes', 'retag.supplementary']);
+    ).toEqual(['automation', 'indexTaxonomy', 'maps', 'referenceTypes', 'retag.supplementary']);
   });
 
   it('the vocabulary as a draft: its heading is left out; the heading it goes under is there', () => {

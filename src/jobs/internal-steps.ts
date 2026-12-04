@@ -502,6 +502,14 @@ export const verifyTargetSchema = z.discriminatedUnion('kind', [
       input: z.unknown(),
       /** Also read the document's own settings (`getDocument`: its type and `mapImage`), for the checker. */
       withDocument: z.boolean().optional(),
+      /**
+       * M1 (ADR 0093): the document an earlier step of the job created (`createDocument`'s `id`), read in place of
+       * `documentId` (a placeholder until then).
+       */
+      documentFrom: z
+        .object({ step: z.number().int().min(1) })
+        .strict()
+        .optional(),
       /** The input is what an earlier `bridge.expect` step worked out inside the lock (`bodies[key]`). */
       inputFrom: z
         .object({ step: z.number().int().min(1), key: z.string().min(1).max(200) })
@@ -899,6 +907,7 @@ export type VerifyTarget =
       readonly checker: string;
       readonly input: unknown;
       readonly withDocument?: boolean;
+      readonly documentFrom?: { readonly step: number };
       readonly inputFrom?: { readonly step: number; readonly key: string };
     }
   | {
