@@ -46,6 +46,9 @@ choice that matters (which restatements, whether a chronology row follows) to th
 
 **A skill tree's blank nodes → part `Skill trees`** (you suggest; only the owner approves).
 
+**Sweeping for inconsistencies in prose (a hair colour, a title, a retired design) → part `Inconsistency sweeps`** (you
+report from evidence; you never edit; only the owner decides).
+
 **Which tool?**
 
 | You want to…                                    | Use                                                      | Not                                   |
@@ -106,6 +109,7 @@ choice that matters (which restatements, whether a chronology row follows) to th
 - `Images`
 - `Snapshots and restores`
 - `Audit findings`
+- `Inconsistency sweeps`
 - `Skill trees`
 - `Budgets, jobs and proposals`
 - `Canon and approval`
@@ -1761,6 +1765,46 @@ audit), and page with `limit` and `offset`; `detail: "full"` adds each finding's
   closest match). They are the owner's: never
   edit a governance page to make one go away. Tell the person; the finding's `suggestedReplacement` is what the owner may
   copy into the page by hand.
+
+## Inconsistency sweeps
+
+A sweep reads what the repository says about one subject at a time (a current Main CANON character, or the subject of
+one of the owner's retired descriptions) and reports what contradicts its authority pages: a hair colour, an eye
+colour, a title, a description the owner has retired. **You report; you never edit; only the owner decides**, on the
+dashboard's Inconsistencies page (Fix, Intentional or Dismiss). Five tools, all free (the bridge's snapshots and its
+full-text index: no LegendKeeper request, no budget):
+
+- **`inconsistency_sweep_queue`** (read): the next subjects due (never checked, or a passage that names them changed
+  since), each with its `digest`; page on with `cursor`.
+- **`inconsistency_subject_context`** (read): one subject's evidence: its authority pages (its identity page, and the
+  pages the owner named in its retired descriptions), its retired descriptions, every passage of those pages and every
+  sentence elsewhere that names it (page, lifecycle, section or field, excerpt, `passageId`), what was left out
+  (archived, Legacy Canon Archive, Design References, pre-rewrite), the owner's decisions and earlier reports.
+- **`inconsistency_report`** (write): ONE inconsistency, with its passages by `passageId`: at least one `authority`
+  passage on the authority page and at least one `stale` passage with its `correction` (the passage rewritten as it
+  should read), the `aspect` ("hair colour"), the `conflict` and your `reasoning`. It never changes a page.
+- **`inconsistency_mark_checked`** (read): marks the subjects you finished at the `digest` you read.
+- **`inconsistency_decisions`** (read): the owner's decisions. Intentional and dismissed items are **never reported
+  again**, nor anything like them on the same passage; read the owner's note on an intentional one.
+
+**The workflow**
+
+1. Take a batch: `inconsistency_sweep_queue` (`limit` 5–10). Do not page through everything in one go.
+2. For each subject, `inconsistency_subject_context` (page with `offset` while `nextOffset` is set). Read the authority
+   pages' passages first: they are what is right. A sentence counts only when it names the subject itself; never read a
+   pronoun's sentence, or one about another named person, as the subject's.
+3. Report only from evidence: an authority passage that says one thing and a stale passage that says another about the
+   same aspect, both in the context you read. Nothing from memory, nothing inferred, no style or tone; a Working page's
+   draft against canon is worth a report only when it plainly restates the old value as current. Leave out what the
+   nightly rules already report (the retired descriptions' findings and arkona_consistency's dates and identity facts):
+   they are refused as duplicates (`DUPLICATE_OF_RULE`, `DUPLICATE_REPORT`, `DECIDED_BY_OWNER`); move on.
+4. One report per conflict, with a correction that changes only what is wrong (the owner may edit it before Fix).
+5. `inconsistency_mark_checked` with the subjects you finished and the `digest` each context gave, and the same `run`
+   label on every call of one sweep. A subject whose passages changed while you read it stays due (`dueAgain`).
+6. `REPORT_CAP_REACHED`: stop reporting in this run (the cap is the owner's setting), mark what you checked, and tell
+   the person how far you got. `PASSAGE_NOT_FOUND`: a page changed; read the context again.
+7. **Never edit a page** to resolve what you found, even at write scope: the owner fixes it on the Inconsistencies page
+   (one job, If-Match, on the Review page with Revert).
 
 ## Skill trees
 

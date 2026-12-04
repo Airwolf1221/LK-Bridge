@@ -629,6 +629,39 @@ createServer((req, res) => {
         { principalId: 'pr_e2e_agent', label: 'E2E agent (PAT)' },
       );
       res.end(JSON.stringify({ made }));
+    } else if (url.pathname === '/inconsistency-fixture') {
+      // I1 (ADR 0094): an agent's report, recorded through the real store as inconsistency_report records one (the tool
+      // itself, its checks and the Fix are tested on the real stack: test/inconsistencies/mehrana.test.ts).
+      const passage = (role: 'authority' | 'stale', blockId: string, text: string, correction?: string) => ({
+        passageId: `ps_e2e_${blockId}`,
+        role,
+        pageId: role === 'authority' ? 'res1' : 'res2',
+        pageName: role === 'authority' ? 'Kingdom' : 'Asagiri Miyabi',
+        lifecycle: 'Authoritative',
+        documentId: role === 'authority' ? 'd_res1' : 'd_res2',
+        blockId,
+        field: null,
+        section: role === 'authority' ? null : 'Relations',
+        text,
+        ...(correction ? { correction } : {}),
+      });
+      const made = runtime.inconsistencies.store.addReport(PROJECT, {
+        subject: 'Asagiri Miyabi',
+        subjectKey: 'page:res2',
+        aspect: 'sibling',
+        conflict: 'Kingdom names her brother Ren; her page says she is Kaede’s sister.',
+        reasoning: 'Kingdom is Authoritative and names Ren.',
+        authorityPageId: 'res1',
+        passages: [
+          passage('authority', 'kp1', 'Miyabi is the sister of Ren.'),
+          passage('stale', 'mp2', 'Sister of Kaede.', 'Sister of Ren.'),
+        ],
+        dedupeKey: `e2e-${Date.now()}`,
+        principalId: 'pr_e2e_agent',
+        principalLabel: 'E2E sweeper',
+        run: 'e2e-run',
+      });
+      res.end(JSON.stringify({ id: made.id }));
     } else if (url.pathname === '/ready') {
       res.end('{"ready":true}');
     } else {

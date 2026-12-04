@@ -71,6 +71,11 @@ export function inconsistencyTools(deps: ToolDeps) {
         throw e;
       }
     });
+  // Listed as arkona_consistency is (CR-2026-11-R4, LD-01): while the APPROVED pack version has consistency rules, whose
+  // attribution and scope the sweep reads.
+  const packs = () => deps.services?.packs;
+  const listed = () =>
+    (packs()?.toolListed('arkona') ?? false) && packs()?.approvedRules('arkona')?.consistency !== undefined;
   const who = (ctx: { principal?: { principalId: string; label: string } }) => {
     const p = ctx.principal;
     if (!p) throw new InconsistencyError(401, 'NO_PRINCIPAL', 'This connection has no identity to record.');
@@ -82,6 +87,7 @@ export function inconsistencyTools(deps: ToolDeps) {
       name: 'inconsistency_sweep_queue',
       title: 'Inconsistency sweep: the next subjects due',
       access: 'read',
+      listed,
       annotations: READ_ANNOTATIONS,
       description: `The next subjects (current Main CANON characters, and the subjects of the owner's retired descriptions) due for an inconsistency check: never checked, or a passage that mentions them changed since they were last checked. Each with its key, its digest (pass it back to inconsistency_mark_checked), how many passages mention it and why it is due. Pages through every subject with cursor (nextCursor; null at the end). Read get_bridge_guide section "Inconsistency sweeps" first. LegendKeeper request cost is zero.`,
       inputSchema: z.object({
@@ -96,6 +102,7 @@ export function inconsistencyTools(deps: ToolDeps) {
       name: 'inconsistency_subject_context',
       title: 'Inconsistency sweep: a subject’s context',
       access: 'read',
+      listed,
       annotations: READ_ANNOTATIONS,
       description: `One subject's evidence: its authority pages (its identity page and those the owner named), its retired descriptions, every passage of its authority pages and every sentence elsewhere that names it (from the full-text index of the snapshots: page, lifecycle, section or field, excerpt and a passageId), the owner's decisions on it (intentional and dismissed items are never to be reported again) and earlier reports. Archived pages, the Legacy Canon Archive, the Design References and pre-rewrite sections are left out (counted in excluded) unless include asks. Paged (limit up to ${CONTEXT_MAX}, offset; nextOffset). LegendKeeper request cost is zero.`,
       inputSchema: z.object({
@@ -114,6 +121,7 @@ export function inconsistencyTools(deps: ToolDeps) {
       name: 'inconsistency_report',
       title: 'Report an inconsistency',
       access: 'write',
+      listed,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       description: `Report ONE inconsistency for the owner's review, from evidence only: the subject, the aspect described ("hair colour"), what conflicts, your reasoning, the authority page, and the passages involved by their passageId from inconsistency_subject_context, each with its role: at least one "authority" passage (on the authority page, which is Authoritative) and at least one "stale" passage carrying its suggested correction (the whole passage rewritten). Recorded beside the pages; it never changes a page (no tool fixes: the owner fixes, or marks it intentional, on the Inconsistencies page). Refused when it matches an open, intentional or dismissed item (the same stale passages and aspect), a passage the owner decided, or one the retired-description check already reports; and past the per-run cap (INCONSISTENCY_REPORTS_PER_RUN_MAX). Your identity is recorded from your connection. LegendKeeper request cost is zero.`,
       inputSchema: z.object({
@@ -160,6 +168,7 @@ export function inconsistencyTools(deps: ToolDeps) {
       name: 'inconsistency_mark_checked',
       title: 'Inconsistency sweep: mark subjects checked',
       access: 'read',
+      listed,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: `Marks up to ${MARK_MAX} subjects checked, each at the digest you read (from the queue or the context), recording you and your run, so the queue moves on. A subject whose passages changed after you read them stays due (dueAgain). It changes no page and no report. LegendKeeper request cost is zero.`,
       inputSchema: z.object({
@@ -179,6 +188,7 @@ export function inconsistencyTools(deps: ToolDeps) {
       name: 'inconsistency_decisions',
       title: 'Inconsistencies: the owner’s decisions',
       access: 'read',
+      listed,
       annotations: READ_ANNOTATIONS,
       description:
         'The owner’s decisions on inconsistencies (the nightly rules’ findings and agents’ reports): intentional (with the owner’s note: never report it again, nor anything like it on the same passage), dismissed (never report it again) and fixed. Filter by subject (key or name) and decision. LegendKeeper request cost is zero.',

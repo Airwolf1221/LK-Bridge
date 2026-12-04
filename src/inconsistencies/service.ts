@@ -238,8 +238,13 @@ export class Inconsistencies {
     const byIdentity = new Map<string, RetiredDeclaration[]>();
     const others = new Map<string, RetiredDeclaration[]>();
     for (const d of decls) {
-      if (d.identityPageId && w.byIdentity.has(d.identityPageId))
-        byIdentity.set(d.identityPageId, [...(byIdentity.get(d.identityPageId) ?? []), d]);
+      // Stored without one (before the pack's rules were approved): resolved as a new declaration is.
+      const named = [...(w.names.get(nameKeyOf(d.subject)) ?? [])];
+      const id =
+        d.identityPageId ??
+        d.authorityPageIds.map((p) => w.ownerOf(p)).find((x): x is string => typeof x === 'string') ??
+        (named.length === 1 ? named[0]! : null);
+      if (id && w.byIdentity.has(id)) byIdentity.set(id, [...(byIdentity.get(id) ?? []), d]);
       else {
         const k = nameKeyOf(d.subject);
         others.set(k, [...(others.get(k) ?? []), d]);
@@ -518,7 +523,13 @@ export class Inconsistencies {
     projectId: string,
     d: DeclarationInput,
   ): Promise<{ subject: string; identityPageId: string | null }> {
-    const w = await this.d.consistency.world(projectId);
+    let w: World;
+    try {
+      w = await this.d.consistency.world(projectId);
+    } catch {
+      // The pack's consistency rules are not approved yet: kept as the owner wrote it, resolved when the audit reads it.
+      return { subject: d.subject, identityPageId: d.identityPageId ?? null };
+    }
     if (d.identityPageId && w.byIdentity.has(d.identityPageId))
       return { subject: d.subject, identityPageId: d.identityPageId };
     for (const p of d.authorityPageIds) {

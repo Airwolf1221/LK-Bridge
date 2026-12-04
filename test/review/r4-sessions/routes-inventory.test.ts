@@ -350,6 +350,13 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/skill-trees/:id/suggestions/:sid/reject': { kind: 'no' },
   'POST /api/admin/skill-trees/:id/suggestions/:sid/answer': { kind: 'no' },
   'POST /api/admin/skill-trees/:id/suggestions/:sid/reopen': { kind: 'no' },
+  // ---- I1 (ADR 0094): the Inconsistencies page (the Fix is the owner's confirmed action: one job, ADR 0081)
+  'POST /api/admin/inconsistencies/decide': { kind: 'no' },
+  'POST /api/admin/inconsistencies/reopen': { kind: 'no' },
+  'POST /api/admin/inconsistencies/fix': { kind: 'no' },
+  'POST /api/admin/inconsistencies/declarations': { kind: 'no' },
+  'POST /api/admin/inconsistencies/declarations/:id': { kind: 'no' },
+  'POST /api/admin/inconsistencies/declarations/:id/delete': { kind: 'no' },
   // ---- review
   'POST /api/admin/review/mark': { kind: 'no' },
   'POST /api/admin/review/mark-all': { kind: 'no' },
