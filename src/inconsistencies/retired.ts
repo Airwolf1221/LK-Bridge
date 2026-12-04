@@ -152,7 +152,10 @@ export function termPattern(term: string): RegExp | null {
     .map((w) => w.trim())
     .filter((w) => w !== '');
   if (words.length === 0) return null;
-  return new RegExp(`(?<![\\p{L}\\p{N}])${words.map(escapeRe).join('[\\s\\p{Pd}]+')}(?![\\p{L}\\p{N}])`, 'giu');
+  return new RegExp(
+    `(?<![\\p{L}\\p{N}])${words.map(escapeRe).join('[\\s\\p{Pd}]+')}(?![\\p{L}\\p{N}])`,
+    'giu',
+  );
 }
 
 /**
@@ -240,7 +243,10 @@ export function governingName(
   if (att) {
     const ws = att[1]!.trim().split(/\s+/u);
     for (let k = ws.length; k >= 1; k--) {
-      const text = ws.slice(0, k).join(' ').replace(/['’]s$/u, '');
+      const text = ws
+        .slice(0, k)
+        .join(' ')
+        .replace(/['’]s$/u, '');
       const key = nameKeyOf(text);
       const as = key === '' ? null : names.lookup(key);
       if (as) return { key, text, as };

@@ -59,7 +59,8 @@ export function wordEdit(old: string, next: string): { a: number; b: number; to:
   let p = 0;
   while (p < old.length && p < next.length && old[p] === next[p]) p++;
   let q = 0;
-  while (q < old.length - p && q < next.length - p && old[old.length - 1 - q] === next[next.length - 1 - q]) q++;
+  while (q < old.length - p && q < next.length - p && old[old.length - 1 - q] === next[next.length - 1 - q])
+    q++;
   let a = p;
   let b = old.length - q;
   const mid = next.slice(p, next.length - q);
@@ -140,7 +141,11 @@ export function bridgeInconsistencyFixer(deps: ToolDeps): InconsistencyFixer {
       );
       const rows = (kv?.rows ?? []).filter((r) => textKey(r.key) === textKey(t.field!));
       if (rows.length !== 1)
-        throw new InconsistencyError(409, 'PASSAGE_CHANGED', `${t.field} is no longer on the page once: nothing was written.`);
+        throw new InconsistencyError(
+          409,
+          'PASSAGE_CHANGED',
+          `${t.field} is no longer on the page once: nothing was written.`,
+        );
       texts = [placedText(rows[0]!.content.filter(isObj)).text];
     } else {
       const body = t.documentId ? live.documents.get(t.documentId) : null;
@@ -167,14 +172,19 @@ export function bridgeInconsistencyFixer(deps: ToolDeps): InconsistencyFixer {
     const text = texts[hit.part]!;
     const old = text.slice(hit.at, hit.at + hit.len);
     const e = wordEdit(old, t.after);
-    if (!e) throw new InconsistencyError(400, 'NOTHING_TO_CHANGE', 'The new text is the passage as it stands.');
+    if (!e)
+      throw new InconsistencyError(400, 'NOTHING_TO_CHANGE', 'The new text is the passage as it stands.');
     const from = old.slice(e.a, e.b);
     const at = hit.at + e.a;
     let occurrence = 0;
     for (let k = 0; k < hit.part; k++) occurrence += occurrences(texts[k]!, from).length;
     const mine = occurrences(text, from).indexOf(at);
     if (mine < 0)
-      throw new InconsistencyError(409, 'NOT_EDITABLE', `“${from}” does not stand as whole words there: change it by hand.`);
+      throw new InconsistencyError(
+        409,
+        'NOT_EDITABLE',
+        `“${from}” does not stand as whole words there: change it by hand.`,
+      );
     occurrence += mine;
     const plan = planProseFix(pd, live, [{ ...probe, from, to: e.to, occurrence }], {
       tool: FIX_TOOL,

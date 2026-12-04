@@ -36,12 +36,20 @@ const MEHRANA = `page:${C.mehrana1}`;
 
 const para = (id: string, text: string) => ({ id, kind: 'paragraph', content: [{ text }] });
 const heading = (id: string, text: string) => ({ id, kind: 'heading', level: 2, content: [{ text }] });
-const canon = { Status: 'Authoritative', 'Continuity Type': 'CANON', Continuity: 'Main', Inheritance: 'None' };
+const canon = {
+  Status: 'Authoritative',
+  'Continuity Type': 'CANON',
+  Continuity: 'Main',
+  Inheritance: 'None',
+};
 
 const NOMAD_BODY = [
   heading('nf1', 'White Mane and the Ulkun'),
   para('nf2', 'The Ulkun keep the white mane in their songs. Mehrana is blonde, the herders say.'),
-  para('nf3', 'She is blonde in every telling. Rashad al-Khalid is blonde too. Mehrana met a blonde rider at the ford.'),
+  para(
+    'nf3',
+    'She is blonde in every telling. Rashad al-Khalid is blonde too. Mehrana met a blonde rider at the ford.',
+  ),
   para('nf4', 'Mehrana’s eyes are grey, and the Ulkun trust them.'),
   heading('nf5', 'Pre-Rewrite Notes'),
   para('nf6', 'Mehrana is blonde in the first draft.'),
@@ -60,7 +68,12 @@ beforeAll(async () => {
       source(M.personality, '[BSRC] Mehrana I al-Khalid - Personality', C.mehrana1Index);
       source(M.nomad, '[BSRC] Nomad Frontier - Region', C.qishen, ['CANON']);
       source(M.annals, '[BSRC] Qishen Court Annals', C.qishen, ['CANON']);
-      r.seed({ id: M.archived, name: '[BARC] Mehrana Old Sketch Notes', parentId: LIFECYCLE.archived, tags: ['Archived'] });
+      r.seed({
+        id: M.archived,
+        name: '[BARC] Mehrana Old Sketch Notes',
+        parentId: LIFECYCLE.archived,
+        tags: ['Archived'],
+      });
     },
   });
   const props = (id: string, v: Record<string, string>) =>
@@ -82,8 +95,12 @@ beforeAll(async () => {
     heading('rc1', 'Reincarnational Continuity'),
     para('rc2', 'Mehrana’s original blonde, blue-violet-eyed design is retired. Her eyes are amber.'),
   ]);
-  w.setBody(M.visual, [para('vr1', 'The blonde hair and blue-violet eyes of the first sketches were replaced.')]);
-  w.setBody(M.personality, [para('pe1', 'Mehrana is no longer blonde in any current reference; she is copper-auburn.')]);
+  w.setBody(M.visual, [
+    para('vr1', 'The blonde hair and blue-violet eyes of the first sketches were replaced.'),
+  ]);
+  w.setBody(M.personality, [
+    para('pe1', 'Mehrana is no longer blonde in any current reference; she is copper-auburn.'),
+  ]);
   w.setBody(M.nomad, NOMAD_BODY);
   w.setBody(M.annals, [para('an1', 'Mehrana’s hair is copper-auburn, not blonde.')]);
   w.setBody(M.archived, [para('ar1', 'Mehrana is blonde in these sketches.')]);
@@ -113,7 +130,7 @@ const audits = () => w.stack.runtime.audits;
 /** An edit in the app: the document's version moves on. */
 const edit = (id: string, blocks: unknown[]) => {
   const d = w.repo.blocks.get(w.mainOf(id)) as { version: number };
-  w.repo.blocks.set(w.mainOf(id), { version: d.version + 1, blocks } as never);
+  w.repo.blocks.set(w.mainOf(id), { version: d.version + 1, blocks });
 };
 const retired = (state: 'open' | 'any' = 'open') =>
   audits()
@@ -143,7 +160,9 @@ describe('Part 1: retired descriptions (the nightly audit)', () => {
   });
 
   it('skips the authority pages’ own statements that the term is retired', () => {
-    const on = retired('any').filter((f) => [M.continuity, M.visual, M.personality].includes(f.pageId as never));
+    const on = retired('any').filter((f) =>
+      [M.continuity, M.visual, M.personality].includes(f.pageId as never),
+    );
     expect(on).toEqual([]);
   });
 
@@ -164,7 +183,9 @@ describe('Part 1: retired descriptions (the nightly audit)', () => {
   it('leaves out archived pages, the Legacy Canon Archive, the Design References and pre-rewrite sections', () => {
     const pages = new Set(retired('any').map((f) => f.pageId));
     for (const id of [M.archived, P.legacyPage, P.designPage]) expect(pages.has(id)).toBe(false);
-    expect(retired('any').map((f) => f.evidence.excerpt)).not.toContain('Mehrana is blonde in the first draft.');
+    expect(retired('any').map((f) => f.evidence.excerpt)).not.toContain(
+      'Mehrana is blonde in the first draft.',
+    );
   });
 
   it('costs no LegendKeeper request beyond the snapshot', async () => {
@@ -176,11 +197,19 @@ describe('Part 1: retired descriptions (the nightly audit)', () => {
 
 // ------------------------------------------------------------------------------------------------------------ Part 2
 
-async function allDue(call = w.call): Promise<any[]> {
+type Call = (name: string, args: Record<string, unknown>) => ReturnType<F4bWorld['call']>;
+const asWriter: Call = (n, a) => w.call(n, a);
+const asReader: Call = (n, a) => w.callRead(n, a);
+
+async function allDue(call: Call = asWriter): Promise<any[]> {
   const out: any[] = [];
   let cursor: string | undefined;
   for (let i = 0; i < 50; i++) {
-    const r = await call('inconsistency_sweep_queue', { project: PROJECT, limit: 50, ...(cursor ? { cursor } : {}) });
+    const r = await call('inconsistency_sweep_queue', {
+      project: PROJECT,
+      limit: 50,
+      ...(cursor ? { cursor } : {}),
+    });
     expect(r.isError, r.text).toBe(false);
     out.push(...r.body.subjects);
     cursor = r.body.nextCursor ?? undefined;
@@ -202,14 +231,18 @@ describe('Part 2: the sweep queue and the context', () => {
     });
     const keys = [...first.body.subjects, ...second.body.subjects].map((s: any) => s.key);
     expect(new Set(keys).size).toBe(4);
-    const due = await allDue(w.callRead);
+    const due = await allDue(asReader);
     expect(due.map((s) => s.key)).toContain(MEHRANA);
     const bad = await w.callRead('inconsistency_sweep_queue', { project: PROJECT, cursor: 'nonsense' });
     expect(bad.body.error.code).toBe('INVALID_CURSOR');
   });
 
   it('gives the context: authority pages and every passage naming the subject, with page, lifecycle, section', async () => {
-    const r = await w.callRead('inconsistency_subject_context', { project: PROJECT, subject: MEHRANA, limit: 500 });
+    const r = await w.callRead('inconsistency_subject_context', {
+      project: PROJECT,
+      subject: MEHRANA,
+      limit: 500,
+    });
     expect(r.isError, r.text).toBe(false);
     const ids = (r.body.authorityPages as any[]).map((a) => a.id);
     expect(ids).toEqual(expect.arrayContaining([C.mehrana1, M.continuity, M.visual, M.personality]));
@@ -238,7 +271,11 @@ describe('Part 2: the sweep queue and the context', () => {
     await w.snapshot();
     expect((await allDue()).map((s) => s.key)).not.toContain(MEHRANA);
     // The Nomad Frontier changes: due again.
-    edit(M.nomad, [...NOMAD_BODY.slice(0, 4), para('nf7', 'Mehrana rode north in the spring.'), ...NOMAD_BODY.slice(4)]);
+    edit(M.nomad, [
+      ...NOMAD_BODY.slice(0, 4),
+      para('nf7', 'Mehrana rode north in the spring.'),
+      ...NOMAD_BODY.slice(4),
+    ]);
     await w.snapshot();
     const again = (await allDue()).find((s) => s.key === MEHRANA);
     expect(again).toBeDefined();
@@ -248,8 +285,8 @@ describe('Part 2: the sweep queue and the context', () => {
 
 describe('Part 2: reports', () => {
   const passages = async () =>
-    (await w.callRead('inconsistency_subject_context', { project: PROJECT, subject: MEHRANA, limit: 500 })).body
-      .passages as any[];
+    (await w.callRead('inconsistency_subject_context', { project: PROJECT, subject: MEHRANA, limit: 500 }))
+      .body.passages as any[];
   const byText = (ps: any[], text: string) => {
     const p = ps.find((x) => x.excerpt === text);
     if (!p) throw new Error(`no passage “${text}” in ${JSON.stringify(ps.map((x) => x.excerpt))}`);
@@ -262,7 +299,7 @@ describe('Part 2: reports', () => {
     amber = byText(ps, 'Her eyes are amber.');
     grey = byText(ps, 'Mehrana’s eyes are grey, and the Ulkun trust them.');
   });
-  const report = (o: Record<string, unknown> = {}, call = w.call) =>
+  const report = (o: Record<string, unknown> = {}, call: Call = asWriter) =>
     call('inconsistency_report', {
       project: PROJECT,
       subject: MEHRANA,
@@ -279,7 +316,7 @@ describe('Part 2: reports', () => {
     });
 
   it('a read-scope connection cannot report', async () => {
-    const r = await report({}, w.callRead);
+    const r = await report({}, asReader);
     expect(r.isError).toBe(true);
   });
 
@@ -296,10 +333,37 @@ describe('Part 2: reports', () => {
   });
 
   it('validates: passages must exist, an authority on the authority page, a stale one with a correction', async () => {
-    expect((await report({ passages: [{ passageId: 'ps_nope', role: 'authority' }, { passageId: grey, role: 'stale', correction: 'x' }] })).body.error.code).toBe('PASSAGE_NOT_FOUND');
+    expect(
+      (
+        await report({
+          passages: [
+            { passageId: 'ps_nope', role: 'authority' },
+            { passageId: grey, role: 'stale', correction: 'x' },
+          ],
+        })
+      ).body.error.code,
+    ).toBe('PASSAGE_NOT_FOUND');
     expect((await report({ authorityPageId: M.nomad })).body.error.code).toMatch(/AUTHORITY/);
-    expect((await report({ passages: [{ passageId: amber, role: 'authority' }, { passageId: grey, role: 'stale' }] })).body.error.code).toBe('NO_CORRECTION');
-    expect((await report({ passages: [{ passageId: amber, role: 'authority' }, { passageId: amber, role: 'authority' }] })).isError).toBe(true);
+    expect(
+      (
+        await report({
+          passages: [
+            { passageId: amber, role: 'authority' },
+            { passageId: grey, role: 'stale' },
+          ],
+        })
+      ).body.error.code,
+    ).toBe('NO_CORRECTION');
+    expect(
+      (
+        await report({
+          passages: [
+            { passageId: amber, role: 'authority' },
+            { passageId: amber, role: 'authority' },
+          ],
+        })
+      ).isError,
+    ).toBe(true);
   });
 
   it('records one report from evidence, then refuses its duplicate', async () => {
@@ -316,7 +380,10 @@ describe('Part 2: reports', () => {
     const r = await report({
       aspect: 'hair colour',
       passages: [
-        { passageId: byText(ps, 'Mehrana’s original blonde, blue-violet-eyed design is retired.'), role: 'authority' },
+        {
+          passageId: byText(ps, 'Mehrana’s original blonde, blue-violet-eyed design is retired.'),
+          role: 'authority',
+        },
         { passageId: stale, role: 'stale', correction: 'Mehrana is copper-auburn, the herders say.' },
       ],
     });
@@ -336,7 +403,11 @@ describe('Part 2: reports', () => {
       authorityPageId: M.continuity,
       passages: [
         { passageId: amber, role: 'authority' as const },
-        { passageId: byText(ps, 'Mehrana rode north in the spring.'), role: 'stale' as const, correction: 'z' },
+        {
+          passageId: byText(ps, 'Mehrana rode north in the spring.'),
+          role: 'stale' as const,
+          correction: 'z',
+        },
       ],
       run: 'capped-run',
     };
@@ -345,7 +416,9 @@ describe('Part 2: reports', () => {
       code: 'REPORT_CAP_REACHED',
     });
     // Another run starts afresh.
-    await expect(capped.report(PROJECT, who, { ...input, aspect: 'season', run: 'next-run' })).resolves.toMatchObject({
+    await expect(
+      capped.report(PROJECT, who, { ...input, aspect: 'season', run: 'next-run' }),
+    ).resolves.toMatchObject({
       state: 'open',
     });
   });
@@ -371,7 +444,13 @@ describe('Part 3: the Inconsistencies pane', () => {
     const agents = await list('&source=agent&limit=500');
     expect((agents.items as any[]).every((i) => i.source === 'agent')).toBe(true);
     expect((agents.items as any[]).length).toBeGreaterThan(0);
-    const nomad = (mine.items as any[]).find((i) => i.kind === 'retired' && i.passages.some((p: any) => p.page.id === M.nomad && p.excerpt === 'Mehrana is blonde, the herders say.'));
+    const nomad = (mine.items as any[]).find(
+      (i) =>
+        i.kind === 'retired' &&
+        i.passages.some(
+          (p: any) => p.page.id === M.nomad && p.excerpt === 'Mehrana is blonde, the herders say.',
+        ),
+    );
     expect(nomad.fix).toBe('fix');
     // Side by side with the authority, the correction pre-filled.
     expect(nomad.passages.filter((p: any) => p.role === 'authority').map((p: any) => p.page.id)).toEqual([
@@ -388,7 +467,9 @@ describe('Part 3: the Inconsistencies pane', () => {
 
   it('Fix: one owner-confirmed job, written with If-Match, audited; the finding clears', async () => {
     const item = ((await list(`&subject=${encodeURIComponent(MEHRANA)}&limit=500`)).items as any[]).find(
-      (i) => i.kind === 'retired' && i.passages.some((p: any) => p.excerpt === 'Mehrana is blonde, the herders say.'),
+      (i) =>
+        i.kind === 'retired' &&
+        i.passages.some((p: any) => p.excerpt === 'Mehrana is blonde, the herders say.'),
     );
     const unconfirmed = await owner.post(`/inconsistencies/fix?project=${PROJECT}`, {
       key: item.key,
@@ -437,7 +518,10 @@ describe('Part 3: the Inconsistencies pane', () => {
       note: 'The annals contrast her with the old design on purpose.',
     });
     expect(a.status, JSON.stringify(a.json)).toBe(200);
-    const b = await owner.post(`/inconsistencies/decide?project=${PROJECT}`, { key: agentItem.key, decision: 'dismissed' });
+    const b = await owner.post(`/inconsistencies/decide?project=${PROJECT}`, {
+      key: agentItem.key,
+      decision: 'dismissed',
+    });
     expect(b.status).toBe(200);
     expect(audited('inconsistency.intentional').n).toBe(1);
     expect(audited('inconsistency.dismiss').n).toBe(1);
@@ -447,8 +531,9 @@ describe('Part 3: the Inconsistencies pane', () => {
     const intentional = (await list('&state=intentional&limit=500')).items as any[];
     expect(intentional.map((i) => i.key)).toContain(negated.key);
     // The agent cannot report the dismissed one again.
-    const ps = (await w.callRead('inconsistency_subject_context', { project: PROJECT, subject: MEHRANA, limit: 500 }))
-      .body.passages as any[];
+    const ps = (
+      await w.callRead('inconsistency_subject_context', { project: PROJECT, subject: MEHRANA, limit: 500 })
+    ).body.passages as any[];
     const again = await w.call('inconsistency_report', {
       project: PROJECT,
       subject: MEHRANA,
@@ -459,7 +544,8 @@ describe('Part 3: the Inconsistencies pane', () => {
       passages: [
         { passageId: ps.find((p) => p.excerpt === 'Her eyes are amber.').passageId, role: 'authority' },
         {
-          passageId: ps.find((p) => p.excerpt === 'Mehrana’s eyes are grey, and the Ulkun trust them.').passageId,
+          passageId: ps.find((p) => p.excerpt === 'Mehrana’s eyes are grey, and the Ulkun trust them.')
+            .passageId,
           role: 'stale',
           correction: 'Mehrana’s eyes are amber.',
         },

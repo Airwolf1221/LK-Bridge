@@ -93,9 +93,9 @@ describe('negation and retirement statements', () => {
     expect(retiredMentions('Mehrana is blonde.', TERMS, NAMES, mine)).toMatchObject([
       { term: 'blonde', kind: 'plain', subjectText: 'Mehrana' },
     ]);
-    expect(
-      retiredMentions('Mehrana’s eyes are amber, never blue-violet.', TERMS, NAMES, mine),
-    ).toMatchObject([{ term: 'blue-violet', kind: 'negated' }]);
+    expect(retiredMentions('Mehrana’s eyes are amber, never blue-violet.', TERMS, NAMES, mine)).toMatchObject(
+      [{ term: 'blue-violet', kind: 'negated' }],
+    );
     expect(retiredMentions('Mehrana’s blonde design was retired.', TERMS, NAMES, mine)).toMatchObject([
       { kind: 'retirement' },
     ]);

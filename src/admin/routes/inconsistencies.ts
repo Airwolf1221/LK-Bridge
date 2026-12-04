@@ -36,7 +36,12 @@ const declarationBody = z.object({
 export const registerInconsistencies: Register = (api, ctx) => {
   const service = (): Inconsistencies => {
     const s = ctx.deps.runtime.inconsistencies;
-    if (!s) throw new AdminHttpError(503, 'INCONSISTENCIES_UNAVAILABLE', 'The Inconsistencies page is not running.');
+    if (!s)
+      throw new AdminHttpError(
+        503,
+        'INCONSISTENCIES_UNAVAILABLE',
+        'The Inconsistencies page is not running.',
+      );
     return s;
   };
   const wrap = async <T>(f: () => T | Promise<T>): Promise<T> => {
@@ -45,7 +50,8 @@ export const registerInconsistencies: Register = (api, ctx) => {
     } catch (e) {
       if (e instanceof InconsistencyError)
         throw new AdminHttpError(e.status, e.code, e.message, { details: e.details });
-      if (e instanceof ConsistencyError) throw new AdminHttpError(409, e.code, e.message, { details: e.details });
+      if (e instanceof ConsistencyError)
+        throw new AdminHttpError(409, e.code, e.message, { details: e.details });
       throw e;
     }
   };
@@ -120,7 +126,12 @@ export const registerInconsistencies: Register = (api, ctx) => {
     );
     const p = projectFor(ctx, req, b.project);
     return wrap(() =>
-      service().fix(p.id, b.key, { ...(b.passageId ? { passageId: b.passageId } : {}), text: b.text }, 'owner'),
+      service().fix(
+        p.id,
+        b.key,
+        { ...(b.passageId ? { passageId: b.passageId } : {}), text: b.text },
+        'owner',
+      ),
     );
   });
 
@@ -169,7 +180,12 @@ export const registerInconsistencies: Register = (api, ctx) => {
       const before = service().store.declaration(p.id, id);
       if (!before) throw new AdminHttpError(404, 'NOT_FOUND', `No retired description ${id}.`);
       const d = service().store.updateDeclaration(p.id, id, await prepared(p.id, b), 'owner');
-      audit('declaration.update', id, before, { projectId: p.id, subject: d.subject, terms: d.terms, active: d.active });
+      audit('declaration.update', id, before, {
+        projectId: p.id,
+        subject: d.subject,
+        terms: d.terms,
+        active: d.active,
+      });
       return { declaration: d };
     });
   });

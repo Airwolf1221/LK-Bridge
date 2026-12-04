@@ -107,9 +107,9 @@ export function InconsistenciesPage() {
     <div className="stack">
       <PageHeader title="Inconsistencies" project={selected} />
       <p className="muted">
-        What the nightly checks and the agents’ sweeps found contradicting a subject’s authority pages. You decide: Fix
-        edits the stale passage as one job (on the Review page, with Revert); Intentional and Dismiss are never reported
-        again. Agents only report.
+        What the nightly checks and the agents’ sweeps found contradicting a subject’s authority pages. You
+        decide: Fix edits the stale passage as one job (on the Review page, with Revert); Intentional and
+        Dismiss are never reported again. Agents only report.
       </p>
       <form className="row" aria-label="Filters" onSubmit={(e) => e.preventDefault()}>
         <label htmlFor="inc-subject">Subject</label>
@@ -221,8 +221,9 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
       message: (
         <div>
           <p>
-            The bridge edits <strong>{chosen.page?.name}</strong>, changing only the words that differ, as one job
-            (checked against the page as it is now, written with If-Match; on the Review page with Revert).
+            The bridge edits <strong>{chosen.page?.name}</strong>, changing only the words that differ, as one
+            job (checked against the page as it is now, written with If-Match; on the Review page with
+            Revert).
           </p>
           <p className="small-text">
             <span className="muted">From:</span> “{chosen.excerpt}”
@@ -268,7 +269,9 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
     <article className="card stack" data-item={i.key} aria-label={`${i.subject}: ${i.summary}`}>
       <div className="row">
         <strong>{i.subject || 'No subject'}</strong>
-        <Badge tone={i.source === 'agent' ? 'info' : 'neutral'}>{i.source === 'agent' ? 'Agent' : 'Rule'}</Badge>
+        <Badge tone={i.source === 'agent' ? 'info' : 'neutral'}>
+          {i.source === 'agent' ? 'Agent' : 'Rule'}
+        </Badge>
         <Badge>{KIND[i.kind]}</Badge>
         <Badge tone={STATE_TONE[i.state]}>{i.state}</Badge>
         {i.negated && <Badge tone="info">negated mention</Badge>}
@@ -303,7 +306,11 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
       {i.reasoning && <p className="small-text muted">{i.reasoning}</p>}
       {i.decision && (
         <p className="small-text" data-testid="decision">
-          {i.decision.decision === 'fixed' ? 'Fixed' : i.decision.decision === 'intentional' ? 'Intentional' : 'Dismissed'}{' '}
+          {i.decision.decision === 'fixed'
+            ? 'Fixed'
+            : i.decision.decision === 'intentional'
+              ? 'Intentional'
+              : 'Dismissed'}{' '}
           {fmtTime(Date.parse(i.decision.decidedAt))}
           {i.decision.note ? `: ${i.decision.note}` : ''}
           {i.decision.jobId ? ` (job ${i.decision.jobId})` : ''}
@@ -321,7 +328,9 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
               Pick the right value
             </Button>
           )}
-          <Button onClick={() => setPanel(panel === 'intentional' ? null : 'intentional')}>Intentional…</Button>
+          <Button onClick={() => setPanel(panel === 'intentional' ? null : 'intentional')}>
+            Intentional…
+          </Button>
           <Button busy={busy} onClick={() => void decide('dismissed')}>
             Dismiss
           </Button>
@@ -458,7 +467,9 @@ function RetiredDescriptions() {
   const api = useProjectApi();
   const confirm = useConfirm();
   const { run, busy } = useAction();
-  const list = useScopedApi<{ declarations: readonly Declaration[]; rule: string }>('/inconsistencies/declarations');
+  const list = useScopedApi<{ declarations: readonly Declaration[]; rule: string }>(
+    '/inconsistencies/declarations',
+  );
   const [editing, setEditing] = useState<string | null>(null);
   const [form, setForm] = useState<DeclarationForm>(EMPTY_FORM);
   const set = (k: keyof DeclarationForm) => (e: { target: { value: string } }) =>
@@ -520,7 +531,9 @@ function RetiredDescriptions() {
               <tr key={d.id} data-declaration={d.id}>
                 <td>
                   {d.subject} {!d.active && <Badge>inactive</Badge>}
-                  {d.aliases.length > 0 && <div className="small-text muted">also: {d.aliases.join(', ')}</div>}
+                  {d.aliases.length > 0 && (
+                    <div className="small-text muted">also: {d.aliases.join(', ')}</div>
+                  )}
                 </td>
                 <td>{d.terms.join(', ')}</td>
                 <td>{d.replacement || '—'}</td>
@@ -566,18 +579,33 @@ function RetiredDescriptions() {
         >
           <label htmlFor="rd-subject">Subject (a character’s name, or any subject)</label>
           <input id="rd-subject" value={form.subject} onChange={set('subject')} maxLength={200} required />
-          <label htmlFor="rd-authority">Authority pages (ids, comma-separated: the pages that say it is retired)</label>
-          <input id="rd-authority" value={form.authorityPageIds} onChange={set('authorityPageIds')} required />
+          <label htmlFor="rd-authority">
+            Authority pages (ids, comma-separated: the pages that say it is retired)
+          </label>
+          <input
+            id="rd-authority"
+            value={form.authorityPageIds}
+            onChange={set('authorityPageIds')}
+            required
+          />
           <label htmlFor="rd-terms">Retired terms (comma-separated: blonde, blue-violet)</label>
           <input id="rd-terms" value={form.terms} onChange={set('terms')} required />
           <label htmlFor="rd-replacement">What replaced them (optional)</label>
           <input id="rd-replacement" value={form.replacement} onChange={set('replacement')} maxLength={300} />
           <label htmlFor="rd-aliases">
-            Names that mean this subject on every page (optional, comma-separated; even a name another character shares)
+            Names that mean this subject on every page (optional, comma-separated; even a name another
+            character shares)
           </label>
           <input id="rd-aliases" value={form.aliases} onChange={set('aliases')} />
-          <label htmlFor="rd-identity">Identity page id (optional: found from the authority pages otherwise)</label>
-          <input id="rd-identity" value={form.identityPageId} onChange={set('identityPageId')} maxLength={64} />
+          <label htmlFor="rd-identity">
+            Identity page id (optional: found from the authority pages otherwise)
+          </label>
+          <input
+            id="rd-identity"
+            value={form.identityPageId}
+            onChange={set('identityPageId')}
+            maxLength={64}
+          />
           <label htmlFor="rd-note">Note (optional)</label>
           <input id="rd-note" value={form.note} onChange={set('note')} maxLength={2000} />
           <label className="inline" htmlFor="rd-active">

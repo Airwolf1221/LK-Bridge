@@ -22,13 +22,18 @@ const retired = {
   subject: 'Mehrana I al-Khalid',
   subjectKey: 'page:mehr1cor',
   state: 'open',
-  summary: '[BSRC] Nomad Frontier - Region (White Mane and the Ulkun) describes Mehrana I al-Khalid as “blonde”.',
+  summary:
+    '[BSRC] Nomad Frontier - Region (White Mane and the Ulkun) describes Mehrana I al-Khalid as “blonde”.',
   code: 'retired_description',
   findingId: 41,
   reportId: null,
   authority: { id: 'mehrrcon', name: '[BSRC] Mehrana I al-Khalid - Reincarnational Continuity' },
   passages: [
-    { role: 'authority', page: { id: 'mehrrcon', name: '[BSRC] Mehrana I al-Khalid - Reincarnational Continuity' }, excerpt: '' },
+    {
+      role: 'authority',
+      page: { id: 'mehrrcon', name: '[BSRC] Mehrana I al-Khalid - Reincarnational Continuity' },
+      excerpt: '',
+    },
     {
       role: 'stale',
       passageId: 'ps_nomad',
@@ -96,8 +101,18 @@ const consistency = {
   reportId: null,
   authority: { id: 'katscor1', name: '[BSRC] Katsuragi Yamato - Character Core' },
   passages: [
-    { role: 'authority', page: { id: 'katscor1', name: '[BSRC] Katsuragi Yamato - Character Core' }, value: 'Isar 3rd, 4A 300', excerpt: 'Temporal Scope: Born Isar 3rd, 4A 300' },
-    { role: 'stale', page: { id: 'natnref1', name: '[BSRC] Velara - Polity Reference' }, value: '4A 305', excerpt: 'Rita von Katzen was born in 4A 305.' },
+    {
+      role: 'authority',
+      page: { id: 'katscor1', name: '[BSRC] Katsuragi Yamato - Character Core' },
+      value: 'Isar 3rd, 4A 300',
+      excerpt: 'Temporal Scope: Born Isar 3rd, 4A 300',
+    },
+    {
+      role: 'stale',
+      page: { id: 'natnref1', name: '[BSRC] Velara - Polity Reference' },
+      value: '4A 305',
+      excerpt: 'Rita von Katzen was born in 4A 305.',
+    },
   ],
   reasoning: null,
   agent: null,
@@ -110,7 +125,12 @@ const intentional = {
   key: 'rd:rd_1:ps_annals:blonde',
   state: 'intentional',
   negated: true,
-  decision: { decision: 'intentional', note: 'Contrast on purpose.', decidedAt: iso(NOW - 1000), jobId: null },
+  decision: {
+    decision: 'intentional',
+    note: 'Contrast on purpose.',
+    decidedAt: iso(NOW - 1000),
+    jobId: null,
+  },
 };
 
 const listOf = (items: unknown[]) => ({
@@ -203,13 +223,15 @@ describe('the Inconsistencies page (I1)', () => {
   });
 
   it('Fix: the correction pre-filled and editable, confirmed, sent as one job', async () => {
-    const api = installApi(routes({ 'POST /inconsistencies/fix': { jobId: 'job_77', summary: '1 fix', item: retired.key } }));
+    const api = installApi(
+      routes({ 'POST /inconsistencies/fix': { jobId: 'job_77', summary: '1 fix', item: retired.key } }),
+    );
     const user = userEvent.setup();
     renderApp('/ui/inconsistencies');
     await waitFor(() => expect(card(retired.key)).toBeTruthy());
     const r = card(retired.key);
     await user.click(within(r).getByRole('button', { name: 'Fix…' }));
-    const box = within(r).getByLabelText('The passage as it should read') as HTMLTextAreaElement;
+    const box = within(r).getByLabelText<HTMLTextAreaElement>('The passage as it should read');
     expect(box.value).toBe('Mehrana is copper-auburn, the herders say.');
     await user.clear(box);
     await user.type(box, 'Mehrana is copper-haired, the herders say.');
@@ -256,7 +278,10 @@ describe('the Inconsistencies page (I1)', () => {
     });
     await user.click(within(card(report.key)).getByRole('button', { name: 'Dismiss' }));
     await waitFor(() => expect(api.find('POST', '/inconsistencies/decide')).toHaveLength(2));
-    expect(api.find('POST', '/inconsistencies/decide')[1]!.body).toEqual({ key: report.key, decision: 'dismissed' });
+    expect(api.find('POST', '/inconsistencies/decide')[1]!.body).toEqual({
+      key: report.key,
+      decision: 'dismissed',
+    });
   });
 
   it('reopens an intentional item', async () => {
@@ -315,6 +340,8 @@ describe('the Inconsistencies page (I1)', () => {
     });
     await user.click(within(table).getByRole('button', { name: 'Delete' }));
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(api.find('POST', '/inconsistencies/declarations/rd_1/delete')).toHaveLength(1));
+    await waitFor(() =>
+      expect(api.find('POST', '/inconsistencies/declarations/rd_1/delete')).toHaveLength(1),
+    );
   });
 });

@@ -735,7 +735,8 @@ export const CODES = {
   retired_description_negated: {
     category: 'retired_descriptions',
     severity: 'info',
-    title: 'A page names a retired description negated, or says it is retired (check that it still reads right)',
+    title:
+      'A page names a retired description negated, or says it is retired (check that it still reads right)',
   },
   // ---- maps (M1, ADR 0093): map pages and their tabs against Source Formatting's "Maps"; report only, never a fix
   map_page_name_nonstandard: {

@@ -165,12 +165,20 @@ export type InconsistencyFixer = (
 export interface InconsistencyDeps {
   readonly db: Db;
   readonly consistency: Pick<Consistency, 'world'> & {
-    readonly d: { readonly appraisal: { readonly index: { pages(projectId: string): ReadonlyMap<string, unknown> } } };
+    readonly d: {
+      readonly appraisal: { readonly index: { pages(projectId: string): ReadonlyMap<string, unknown> } };
+    };
   };
   readonly audits?: () => { readonly store: AuditStore } | null;
   readonly reportsPerRunMax: () => number;
   readonly now: () => number;
-  readonly audit?: (actor: string, action: string, target: string | null, before?: unknown, after?: unknown) => void;
+  readonly audit?: (
+    actor: string,
+    action: string,
+    target: string | null,
+    before?: unknown,
+    after?: unknown,
+  ) => void;
 }
 
 /** A principal reporting or marking (from the connection's token). */
@@ -185,7 +193,11 @@ export interface ReportInput {
   readonly conflict: string;
   readonly reasoning: string;
   readonly authorityPageId: string;
-  readonly passages: readonly { readonly passageId: string; readonly role: 'authority' | 'stale'; readonly correction?: string | undefined }[];
+  readonly passages: readonly {
+    readonly passageId: string;
+    readonly role: 'authority' | 'stale';
+    readonly correction?: string | undefined;
+  }[];
   readonly run?: string;
 }
 
@@ -197,12 +209,18 @@ const decodeCursor = (s: string): { n: string; k: string } => {
   } catch {
     // fall through
   }
-  throw new InconsistencyError(400, 'INVALID_CURSOR', 'That cursor is not one the sweep queue gave; start again without one.');
+  throw new InconsistencyError(
+    400,
+    'INVALID_CURSOR',
+    'That cursor is not one the sweep queue gave; start again without one.',
+  );
 };
 
 /** The run a report or a check belongs to: the agent's own label, or the principal and today's date. */
 export const runOf = (r: Reporter, run: string | undefined, now: number): string =>
-  run && run.trim() !== '' ? run.trim().slice(0, 64) : `${r.principalId}:${new Date(now).toISOString().slice(0, 10)}`;
+  run && run.trim() !== ''
+    ? run.trim().slice(0, 64)
+    : `${r.principalId}:${new Date(now).toISOString().slice(0, 10)}`;
 
 /** The pane's item key of a retired-description finding (from its evidence). */
 const retiredItemKey = (key: string) => `rd:${key}`;
@@ -331,9 +349,14 @@ export class Inconsistencies {
     const loose = hits.length > 0 ? hits : subjects.filter((s) => s.keys.has(k));
     if (loose.length === 1) return loose[0]!;
     if (loose.length > 1)
-      throw new InconsistencyError(409, 'SUBJECT_AMBIGUOUS', `“${q}” names several subjects: pass one’s key.`, {
-        candidates: loose.slice(0, 20).map((s) => ({ key: s.key, name: s.name })),
-      });
+      throw new InconsistencyError(
+        409,
+        'SUBJECT_AMBIGUOUS',
+        `“${q}” names several subjects: pass one’s key.`,
+        {
+          candidates: loose.slice(0, 20).map((s) => ({ key: s.key, name: s.name })),
+        },
+      );
     throw new InconsistencyError(
       404,
       'SUBJECT_NOT_FOUND',
@@ -350,7 +373,9 @@ export class Inconsistencies {
 
   /** A page's own subject is this subject (its sidebar facts describe it). */
   private ownPage(w: World, s: Subject, pageId: string): boolean {
-    return s.authorityPageIds.has(pageId) || (s.identityPageId !== null && w.ownerOf(pageId) === s.identityPageId);
+    return (
+      s.authorityPageIds.has(pageId) || (s.identityPageId !== null && w.ownerOf(pageId) === s.identityPageId)
+    );
   }
 
   // ============================================================================================ scope and passages
@@ -386,7 +411,14 @@ export class Inconsistencies {
         out.push({
           unit: u,
           text,
-          id: passageId(w.projectId, pageId, u.documentId, u.blockId, u.unit === 'fact' ? u.field : null, text),
+          id: passageId(
+            w.projectId,
+            pageId,
+            u.documentId,
+            u.blockId,
+            u.unit === 'fact' ? u.field : null,
+            text,
+          ),
           nonCurrent,
         });
       }
@@ -492,10 +524,18 @@ export class Inconsistencies {
     if (terms.length === 0)
       throw new InconsistencyError(400, 'NO_TERMS', 'Name at least one retired term (for example “blonde”).');
     if (terms.length > TERMS_MAX)
-      throw new InconsistencyError(400, 'TOO_MANY_TERMS', `At most ${TERMS_MAX} terms in one retired description.`);
+      throw new InconsistencyError(
+        400,
+        'TOO_MANY_TERMS',
+        `At most ${TERMS_MAX} terms in one retired description.`,
+      );
     const bad = terms.filter((t) => !/[\p{L}\p{N}]/u.test(t));
     if (bad.length > 0)
-      throw new InconsistencyError(400, 'INVALID_TERM', `${bad.join(', ')}: a term needs a letter or a digit.`);
+      throw new InconsistencyError(
+        400,
+        'INVALID_TERM',
+        `${bad.join(', ')}: a term needs a letter or a digit.`,
+      );
     const authorityPageIds = [...new Set(d.authorityPageIds.map((x) => x.trim()).filter((x) => x !== ''))];
     if (authorityPageIds.length === 0)
       throw new InconsistencyError(
@@ -572,11 +612,12 @@ export class Inconsistencies {
                   own
                   ? findTerms(p.text, decl.terms).map((m) => ({
                       ...m,
-                      kind: isRetirementStatement(p.text) || isRetirementStatement(p.unit.field ?? '')
-                        ? ('retirement' as const)
-                        : /\b(?:not|never|no longer)\b[^,;]{0,30}$/iu.test(p.text.slice(0, m.start))
-                          ? ('negated' as const)
-                          : ('plain' as const),
+                      kind:
+                        isRetirementStatement(p.text) || isRetirementStatement(p.unit.field ?? '')
+                          ? ('retirement' as const)
+                          : /\b(?:not|never|no longer)\b[^,;]{0,30}$/iu.test(p.text.slice(0, m.start))
+                            ? ('negated' as const)
+                            : ('plain' as const),
                     }))
                   : []
                 : retiredMentions(p.text, decl.terms, names, accept, w.compiled.words);
@@ -586,8 +627,13 @@ export class Inconsistencies {
               const key = `${decl.id}:${p.id}:${textKey(m.term)}`;
               if (seen.has(key) || suppressed.has(retiredItemKey(key))) continue;
               seen.add(key);
-              const code: RetiredCode = m.kind === 'plain' ? 'retired_description' : 'retired_description_negated';
-              const where = p.unit.section ? ` (${p.unit.section})` : p.unit.field ? ` (${p.unit.field})` : '';
+              const code: RetiredCode =
+                m.kind === 'plain' ? 'retired_description' : 'retired_description_negated';
+              const where = p.unit.section
+                ? ` (${p.unit.section})`
+                : p.unit.field
+                  ? ` (${p.unit.field})`
+                  : '';
               const how =
                 m.kind === 'negated'
                   ? ' (negated: check that the sentence still reads right)'
@@ -636,10 +682,7 @@ export class Inconsistencies {
   }
 
   /** The next subjects due for checking (never checked, or their passages changed since), after the cursor. */
-  async queue(
-    projectId: string,
-    o: { readonly limit: number; readonly cursor?: string },
-  ): Promise<Obj> {
+  async queue(projectId: string, o: { readonly limit: number; readonly cursor?: string }): Promise<Obj> {
     const { w, subjects } = await this.worldAndSubjects(projectId);
     const after = o.cursor ? decodeCursor(o.cursor) : null;
     const checks = this.store.checks(projectId);
@@ -701,7 +744,9 @@ export class Inconsistencies {
     const { passages, excluded } = this.subjectPassages(w, s, { include });
     // The digest is always of the default scope (what the queue compares), whatever `include` asked for.
     const digest =
-      include.size === 0 ? Inconsistencies.digestOf(passages) : Inconsistencies.digestOf(this.subjectPassages(w, s).passages);
+      include.size === 0
+        ? Inconsistencies.digestOf(passages)
+        : Inconsistencies.digestOf(this.subjectPassages(w, s).passages);
     const sorted = [...passages].sort(
       (a, b) => Number(b.authority) - Number(a.authority) || a.pageName.localeCompare(b.pageName),
     );
@@ -775,7 +820,11 @@ export class Inconsistencies {
     const conflict = tidy(i.conflict);
     const reasoning = i.reasoning.trim();
     if (aspect === '' || conflict === '' || reasoning === '')
-      throw new InconsistencyError(400, 'INVALID_REPORT', 'A report needs its aspect, the conflict and the reasoning.');
+      throw new InconsistencyError(
+        400,
+        'INVALID_REPORT',
+        'A report needs its aspect, the conflict and the reasoning.',
+      );
     const { w, subjects } = await this.worldAndSubjects(projectId);
     const s = this.resolveSubject(subjects, i.subject);
     const { passages } = this.subjectPassages(w, s);
@@ -816,11 +865,26 @@ export class Inconsistencies {
     for (const p of stale) {
       const text = byId.get(p.passageId)!.text;
       if (p.correction === undefined || tidy(p.correction) === '')
-        throw new InconsistencyError(400, 'NO_CORRECTION', `${p.passageId}: a stale passage carries its suggested correction (the passage rewritten).`);
+        throw new InconsistencyError(
+          400,
+          'NO_CORRECTION',
+          `${p.passageId}: a stale passage carries its suggested correction (the passage rewritten).`,
+        );
       if (tidy(p.correction) === tidy(text))
-        throw new InconsistencyError(400, 'NO_CORRECTION', `${p.passageId}: the correction is the passage as it stands.`);
-      if (byId.get(p.passageId)!.pageId === i.authorityPageId && authority.some((a) => a.passageId === p.passageId))
-        throw new InconsistencyError(400, 'INVALID_REPORT', 'A passage is either the authority or stale, not both.');
+        throw new InconsistencyError(
+          400,
+          'NO_CORRECTION',
+          `${p.passageId}: the correction is the passage as it stands.`,
+        );
+      if (
+        byId.get(p.passageId)!.pageId === i.authorityPageId &&
+        authority.some((a) => a.passageId === p.passageId)
+      )
+        throw new InconsistencyError(
+          400,
+          'INVALID_REPORT',
+          'A passage is either the authority or stale, not both.',
+        );
     }
     const aspectKey = textKey(aspect);
     const staleIds = stale.map((p) => p.passageId).sort();
@@ -923,7 +987,11 @@ export class Inconsistencies {
       const s = this.resolveSubject(subjects, x.subject);
       const now = Inconsistencies.digestOf(this.subjectPassages(w, s, { units }).passages);
       const digest = x.digest ?? now;
-      this.store.markChecked(projectId, s.key, digest, { principalId: who.principalId, label: who.label, run });
+      this.store.markChecked(projectId, s.key, digest, {
+        principalId: who.principalId,
+        label: who.label,
+        run,
+      });
       out.push({
         subject: s.name,
         key: s.key,
@@ -963,7 +1031,7 @@ export class Inconsistencies {
     const s = this.d.audits?.()?.store;
     if (!s) return [];
     return s.list(projectId, {
-      category: categories as never,
+      category: categories,
       state: 'open',
       acknowledged: 'include',
       limit: 5000,
@@ -1046,7 +1114,12 @@ export class Inconsistencies {
             blockId: x.blockId,
             excerpt,
             term: e.text ?? e.term,
-            correction: suggestCorrection(excerpt, String(e.text ?? e.term ?? ''), replacement, e.kind as MentionKind),
+            correction: suggestCorrection(
+              excerpt,
+              typeof e.text === 'string' ? e.text : typeof e.term === 'string' ? e.term : '',
+              replacement,
+              e.kind as MentionKind,
+            ),
           },
         ],
         reasoning: replacement ? `Retired; now: ${replacement}.` : 'Retired.',
@@ -1138,19 +1211,30 @@ export class Inconsistencies {
       items: filtered.slice(f.offset, f.offset + f.limit),
       total: filtered.length,
       counts,
-      subjects: [...subjects].map(([key, name]) => ({ key, name })).sort((a, b) => a.name.localeCompare(b.name)),
+      subjects: [...subjects]
+        .map(([key, name]) => ({ key, name }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
     };
   }
 
   /** One item by its key (any state). */
   item(projectId: string, key: string): PaneItem {
-    const found = this.items(projectId, { state: 'all', limit: 100_000, offset: 0 }).items.find((i) => i.key === key);
-    if (!found) throw new InconsistencyError(404, 'ITEM_NOT_FOUND', `No inconsistency ${key} (it may be gone since).`);
+    const found = this.items(projectId, { state: 'all', limit: 100_000, offset: 0 }).items.find(
+      (i) => i.key === key,
+    );
+    if (!found)
+      throw new InconsistencyError(404, 'ITEM_NOT_FOUND', `No inconsistency ${key} (it may be gone since).`);
     return found;
   }
 
   /** Intentional (with an optional note) or Dismiss: recorded, audited, never reported again. */
-  decide(projectId: string, key: string, decision: 'intentional' | 'dismissed', note: string, actor: string): StoredDecision {
+  decide(
+    projectId: string,
+    key: string,
+    decision: 'intentional' | 'dismissed',
+    note: string,
+    actor: string,
+  ): StoredDecision {
     const i = this.item(projectId, key);
     const before = this.store.decision(projectId, key);
     const d = this.store.decide(projectId, {
@@ -1166,16 +1250,24 @@ export class Inconsistencies {
     if (i.reportId) this.store.setReportState(projectId, i.reportId, decision);
     // The Audits page hides a rule finding the owner decided (its acknowledgement), as the pane does.
     if (i.findingId !== null)
-      this.d.audits?.()?.store.acknowledge(
+      this.d
+        .audits?.()
+        ?.store.acknowledge(
+          projectId,
+          i.findingId,
+          `${decision === 'intentional' ? 'Intentional' : 'Dismissed'} on the Inconsistencies page${note.trim() ? `: ${note.trim()}` : ''}`,
+          actor,
+        );
+    this.d.audit?.(
+      actor,
+      `inconsistency.${decision === 'intentional' ? 'intentional' : 'dismiss'}`,
+      key,
+      before,
+      {
         projectId,
-        i.findingId,
-        `${decision === 'intentional' ? 'Intentional' : 'Dismissed'} on the Inconsistencies page${note.trim() ? `: ${note.trim()}` : ''}`,
-        actor,
-      );
-    this.d.audit?.(actor, `inconsistency.${decision === 'intentional' ? 'intentional' : 'dismiss'}`, key, before, {
-      projectId,
-      note: note.trim(),
-    });
+        note: note.trim(),
+      },
+    );
     return d;
   }
 
@@ -1184,7 +1276,11 @@ export class Inconsistencies {
     const i = this.item(projectId, key);
     const before = this.store.decision(projectId, key);
     if (!before || before.decision === 'fixed')
-      throw new InconsistencyError(409, 'NOT_DECIDED', 'Only an item marked intentional or dismissed can be reopened.');
+      throw new InconsistencyError(
+        409,
+        'NOT_DECIDED',
+        'Only an item marked intentional or dismissed can be reopened.',
+      );
     this.store.undecide(projectId, key);
     if (i.reportId) this.store.setReportState(projectId, i.reportId, 'open');
     if (i.findingId !== null) this.d.audits?.()?.store.unacknowledge(projectId, i.findingId);
@@ -1198,16 +1294,29 @@ export class Inconsistencies {
     o: { readonly passageId?: string; readonly text: string },
     actor: string,
   ): Promise<Obj> {
-    if (!this.fixer) throw new InconsistencyError(503, 'FIX_UNAVAILABLE', 'The fix is not available in this bridge build.');
+    if (!this.fixer)
+      throw new InconsistencyError(503, 'FIX_UNAVAILABLE', 'The fix is not available in this bridge build.');
     const i = this.item(projectId, key);
     if (i.fix !== 'fix')
-      throw new InconsistencyError(409, 'NOT_FIXABLE_HERE', 'A consistency finding is fixed with “Pick the right value”.');
+      throw new InconsistencyError(
+        409,
+        'NOT_FIXABLE_HERE',
+        'A consistency finding is fixed with “Pick the right value”.',
+      );
     if (i.state !== 'open') throw new InconsistencyError(409, 'NOT_OPEN', `This item is ${i.state}.`);
     const stale = i.passages.filter((p) => p.role === 'stale');
-    const p = o.passageId ? stale.find((x) => x.passageId === o.passageId) : stale.length === 1 ? stale[0] : undefined;
+    const p = o.passageId
+      ? stale.find((x) => x.passageId === o.passageId)
+      : stale.length === 1
+        ? stale[0]
+        : undefined;
     if (!p)
-      throw new InconsistencyError(400, 'NAME_THE_PASSAGE', 'Name the stale passage to fix (this item has several).');
-    const before = String(p.excerpt ?? '');
+      throw new InconsistencyError(
+        400,
+        'NAME_THE_PASSAGE',
+        'Name the stale passage to fix (this item has several).',
+      );
+    const before = typeof p.excerpt === 'string' ? p.excerpt : '';
     const after = o.text.replace(/\s+/g, ' ').trim();
     if (after === '' || after === tidy(before))
       throw new InconsistencyError(400, 'NOTHING_TO_CHANGE', 'The new text is the passage as it stands.');
@@ -1254,7 +1363,12 @@ export function decisionView(d: StoredDecision): Obj {
 }
 
 /** The pane's pre-filled correction of a retired-description finding: the term replaced (plain mentions only). */
-export function suggestCorrection(sentence: string, term: string, replacement: string, kind: MentionKind): string {
+export function suggestCorrection(
+  sentence: string,
+  term: string,
+  replacement: string,
+  kind: MentionKind,
+): string {
   if (!replacement || kind !== 'plain' || term === '') return sentence;
   const i = sentence.indexOf(term);
   return i < 0 ? sentence : `${sentence.slice(0, i)}${replacement}${sentence.slice(i + term.length)}`;

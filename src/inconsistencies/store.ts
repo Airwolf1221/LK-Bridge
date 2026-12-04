@@ -19,6 +19,7 @@ export class InconsistencyError extends Error {
   }
 }
 
+const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const json = <T>(v: unknown, fallback: T): T => {
   try {
     return typeof v === 'string' ? (JSON.parse(v) as T) : fallback;
@@ -122,9 +123,9 @@ const declarationOf = (r: Row): RetiredDeclaration => ({
   identityPageId: (r.identity_page_id as string | null) ?? null,
   authorityPageIds: json<string[]>(r.authority_page_ids, []),
   terms: json<string[]>(r.terms, []),
-  replacement: String(r.replacement ?? ''),
+  replacement: str(r.replacement),
   aliases: json<string[]>(r.aliases, []),
-  note: String(r.note ?? ''),
+  note: str(r.note),
   active: Number(r.active) === 1,
   createdAt: iso(Number(r.created_at)),
   createdBy: String(r.created_by),
@@ -153,10 +154,10 @@ const decisionOf = (r: Row): StoredDecision => ({
   itemKey: String(r.item_key),
   source: r.source as 'rule' | 'agent',
   decision: r.decision as Decision,
-  subject: String(r.subject ?? ''),
-  subjectKey: String(r.subject_key ?? ''),
-  summary: String(r.summary ?? ''),
-  note: String(r.note ?? ''),
+  subject: str(r.subject),
+  subjectKey: str(r.subject_key),
+  summary: str(r.summary),
+  note: str(r.note),
   jobId: (r.job_id as string | null) ?? null,
   decidedAt: iso(Number(r.decided_at)),
   decidedBy: String(r.decided_by),
@@ -274,7 +275,9 @@ export class InconsistencyStore {
     }
     return (
       this.db
-        .prepare(`SELECT * FROM inconsistency_reports WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id`)
+        .prepare(
+          `SELECT * FROM inconsistency_reports WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id`,
+        )
         .all(...args) as Row[]
     ).map(reportOf);
   }
@@ -300,10 +303,7 @@ export class InconsistencyStore {
     return r.n;
   }
 
-  addReport(
-    projectId: string,
-    r: Omit<StoredReport, 'id' | 'state' | 'createdAt'>,
-  ): StoredReport {
+  addReport(projectId: string, r: Omit<StoredReport, 'id' | 'state' | 'createdAt'>): StoredReport {
     const id = `ir_${randomBytes(8).toString('hex')}`;
     this.db
       .prepare(
@@ -361,7 +361,9 @@ export class InconsistencyStore {
     }
     return (
       this.db
-        .prepare(`SELECT * FROM inconsistency_decisions WHERE ${where.join(' AND ')} ORDER BY decided_at DESC`)
+        .prepare(
+          `SELECT * FROM inconsistency_decisions WHERE ${where.join(' AND ')} ORDER BY decided_at DESC`,
+        )
         .all(...args) as Row[]
     ).map(decisionOf);
   }

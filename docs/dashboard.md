@@ -1562,6 +1562,43 @@ audit), the pick is refused ("SIDE_CHANGED") and nothing is changed; run the aud
 made where the check read the value, and only there; the job lists what it leaves as it is, with why (a value
 changed since, a quotation, a page archived since, a date split by formatting).
 
+## Inconsistencies (I1)
+
+The **Inconsistencies** page (Quality, [ADR 0094](adr/0094-i1-inconsistencies.md)) is one list of what contradicts a
+subject's authority pages, from three sources:
+
+- the consistency check's findings (Contradictory births, deaths, identity facts and chronology rows);
+- the retired-description findings;
+- the agents' sweep reports.
+
+Filter by **Subject**, **Source** (rules or agents) and **State** (open, intentional, dismissed, fixed, all). Each item
+shows its passages side by side: the authority on one side, and on the other the stale passage with its page,
+lifecycle, section, excerpt and suggested correction. An agent's report also shows who reported it and its reasoning.
+
+What you can do with an item:
+
+- **Fix…** opens the passage as it should read, with the suggestion pre-filled. Edit it, then **Apply fix…**. The
+  dialog shows the passage before and after; **Fix** confirms. The bridge then edits only the words that differ, as
+  one job: checked against the page as it is now, written with If-Match, on the Review page with Revert. If the page
+  changed since the passage was read, nothing is written (reload the item).
+- **Pick the right value** stays the way to settle a consistency finding (see below).
+- **Intentional…** takes an optional note, then **Mark intentional**. **Dismiss** takes nothing. Either way the item
+  is never reported again, by the nightly check or by an agent, and agents can read the decision and its note.
+- **Reopen** undoes Intentional or Dismiss.
+
+Every decision is in the audit log (`inconsistency.*`).
+
+**Retired descriptions** (below the list): add, edit, deactivate or delete what no longer describes a subject. Each
+one names:
+
+- the subject;
+- the authority pages (ids);
+- the retired terms;
+- what replaced them;
+- optionally, names that mean the subject on every page, even a name another character shares.
+
+The next nightly audit reads them.
+
 ## Proposals, Errors and Overview: F5a (v3 F5a)
 
 [ADR 0067](adr/0067-v3-f5a-supplementary-tags-rulings-bulk-actions-and-unknown-outcomes.md).

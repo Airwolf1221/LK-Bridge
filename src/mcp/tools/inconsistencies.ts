@@ -15,7 +15,13 @@
  */
 import * as z from 'zod';
 import { InconsistencyError } from '../../inconsistencies/store.js';
-import { CONTEXT_MAX, INCLUDABLE, MARK_MAX, QUEUE_MAX, type Inconsistencies } from '../../inconsistencies/service.js';
+import {
+  CONTEXT_MAX,
+  INCLUDABLE,
+  MARK_MAX,
+  QUEUE_MAX,
+  type Inconsistencies,
+} from '../../inconsistencies/service.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
 import { errorResult, projectArg, render, withProject, type ToolDeps } from './shape.js';
 
@@ -23,16 +29,21 @@ const subjectArg = z
   .string()
   .min(1)
   .max(300)
-  .describe('The subject: its key from the queue (page:<identity page id>, name:<key>), its identity page id, or its name.');
+  .describe(
+    'The subject: its key from the queue (page:<identity page id>, name:<key>), its identity page id, or its name.',
+  );
 const runArg = z
   .string()
   .min(1)
   .max(64)
   .optional()
-  .describe('Your sweep run’s label (the per-run cap counts by it); default: your connection and today’s date.');
+  .describe(
+    'Your sweep run’s label (the per-run cap counts by it); default: your connection and today’s date.',
+  );
 
 const HINT: Readonly<Record<string, string>> = {
-  REPORT_CAP_REACHED: 'Stop reporting in this run: mark what you checked and tell the person how far you got.',
+  REPORT_CAP_REACHED:
+    'Stop reporting in this run: mark what you checked and tell the person how far you got.',
   DUPLICATE_REPORT: 'Already reported or decided by the owner: do not report it again; move on.',
   DUPLICATE_OF_RULE: 'The nightly retired-description check already reports it: move on.',
   DECIDED_BY_OWNER: 'The owner decided this passage: never report it again.',
@@ -40,7 +51,8 @@ const HINT: Readonly<Record<string, string>> = {
   SUBJECT_AMBIGUOUS: 'Pass the subject’s key (page:<id>) from the queue.',
   SUBJECT_NOT_FOUND: 'Take subjects from inconsistency_sweep_queue.',
   INVALID_CURSOR: 'Call inconsistency_sweep_queue without a cursor.',
-  CONSISTENCY_NOT_CONFIGURED: 'The pack’s consistency rules are not approved for this project; tell the person.',
+  CONSISTENCY_NOT_CONFIGURED:
+    'The pack’s consistency rules are not approved for this project; tell the person.',
   INCONSISTENCIES_UNAVAILABLE: 'The inconsistency sweep is not running on this bridge; tell the person.',
 };
 
@@ -54,7 +66,11 @@ export function inconsistencyTools(deps: ToolDeps) {
       try {
         const s = pd.services?.inconsistencies;
         if (!s)
-          throw new InconsistencyError(503, 'INCONSISTENCIES_UNAVAILABLE', 'The inconsistency sweep is not running.');
+          throw new InconsistencyError(
+            503,
+            'INCONSISTENCIES_UNAVAILABLE',
+            'The inconsistency sweep is not running.',
+          );
         return render(await fn(s, pd.project.id), pd);
       } catch (e) {
         const code = (e as { code?: unknown }).code;
@@ -96,7 +112,9 @@ export function inconsistencyTools(deps: ToolDeps) {
         cursor: z.string().max(2000).optional(),
       }),
       handler: (a) =>
-        call(a.project, 'read', (s, p) => s.queue(p, { limit: a.limit, ...(a.cursor ? { cursor: a.cursor } : {}) })),
+        call(a.project, 'read', (s, p) =>
+          s.queue(p, { limit: a.limit, ...(a.cursor ? { cursor: a.cursor } : {}) }),
+        ),
     }),
     defineTool({
       name: 'inconsistency_subject_context',
@@ -114,7 +132,11 @@ export function inconsistencyTools(deps: ToolDeps) {
       }),
       handler: (a) =>
         call(a.project, 'read', (s, p) =>
-          s.context(p, a.subject, { limit: a.limit, offset: a.offset, ...(a.include ? { include: a.include } : {}) }),
+          s.context(p, a.subject, {
+            limit: a.limit,
+            offset: a.offset,
+            ...(a.include ? { include: a.include } : {}),
+          }),
         ),
     }),
     defineTool({
@@ -122,14 +144,31 @@ export function inconsistencyTools(deps: ToolDeps) {
       title: 'Report an inconsistency',
       access: 'write',
       listed,
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
       description: `Report ONE inconsistency for the owner's review, from evidence only: the subject, the aspect described ("hair colour"), what conflicts, your reasoning, the authority page, and the passages involved by their passageId from inconsistency_subject_context, each with its role: at least one "authority" passage (on the authority page, which is Authoritative) and at least one "stale" passage carrying its suggested correction (the whole passage rewritten). Recorded beside the pages; it never changes a page (no tool fixes: the owner fixes, or marks it intentional, on the Inconsistencies page). Refused when it matches an open, intentional or dismissed item (the same stale passages and aspect), a passage the owner decided, or one the retired-description check already reports; and past the per-run cap (INCONSISTENCY_REPORTS_PER_RUN_MAX). Your identity is recorded from your connection. LegendKeeper request cost is zero.`,
       inputSchema: z.object({
         project: projectArg,
         subject: subjectArg,
-        aspect: z.string().min(1).max(120).describe('What is described, briefly: "hair colour", "eye colour", "title".'),
-        conflict: z.string().min(1).max(1000).describe('What conflicts: what the stale passage says against the authority.'),
-        reasoning: z.string().min(1).max(4000).describe('Why the authority is right and the passage is stale, from the evidence.'),
+        aspect: z
+          .string()
+          .min(1)
+          .max(120)
+          .describe('What is described, briefly: "hair colour", "eye colour", "title".'),
+        conflict: z
+          .string()
+          .min(1)
+          .max(1000)
+          .describe('What conflicts: what the stale passage says against the authority.'),
+        reasoning: z
+          .string()
+          .min(1)
+          .max(4000)
+          .describe('Why the authority is right and the passage is stale, from the evidence.'),
         authorityPageId: z.string().min(1).max(64),
         passages: z
           .array(
@@ -199,7 +238,10 @@ export function inconsistencyTools(deps: ToolDeps) {
       }),
       handler: (a) =>
         call(a.project, 'read', (s, p) =>
-          s.agentDecisions(p, { ...(a.subject ? { subject: a.subject } : {}), ...(a.decision ? { decision: a.decision } : {}) }),
+          s.agentDecisions(p, {
+            ...(a.subject ? { subject: a.subject } : {}),
+            ...(a.decision ? { decision: a.decision } : {}),
+          }),
         ),
     }),
   ];
