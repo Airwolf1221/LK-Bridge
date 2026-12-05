@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased — I1 Inconsistencies
+
+- **Retired descriptions.** You can now record, on the new Inconsistencies page, that some terms no longer describe a
+  subject (Mehrana's "blonde" and "blue-violet"), naming the pages that say so. A new nightly audit category,
+  `retired_descriptions`, finds every sentence about that subject that still uses a term.
+  - `retired_description` marks a plain mention; `retired_description_negated` marks a negated one ("not blonde").
+  - Only sentences that name the subject count: never a pronoun's, never another person's.
+  - The authority pages' own "this is retired" statements are skipped.
+  - Archived, Legacy Canon Archive, Design References and pre-rewrite text are left out.
+- **Sweeps by agents.** Five new MCP tools let an agent sweep the repository subject by subject and report what it
+  finds. No tool edits a page. They cost no LegendKeeper requests.
+  - `inconsistency_sweep_queue`: the subjects due, with a cursor; a subject comes back only when a passage naming it
+    changes.
+  - `inconsistency_subject_context`: a subject's authority pages and every passage naming it, from the full-text index.
+  - `inconsistency_report` (write scope): one inconsistency with its passages, a suggested correction and the
+    reasoning. A duplicate of an open, intentional or dismissed item is refused, and so is a report past the per-run
+    cap, a new setting: `INCONSISTENCY_REPORTS_PER_RUN_MAX` (default 20).
+  - `inconsistency_mark_checked`: marks subjects as checked.
+  - `inconsistency_decisions`: your decisions, for the agent to read.
+  - The bridge guide has a new section, "Inconsistency sweeps".
+- **The Inconsistencies page** (Quality) lists the consistency check's findings, the retired descriptions' findings and
+  agents' reports together. You can filter by subject, source and state, and each item shows its passages side by
+  side with the authority.
+  - **Fix**: you edit the suggested correction and confirm; the bridge applies it as one job with If-Match, on the
+    Review page with Revert.
+  - **Intentional** (with a note) and **Dismiss**: the item is never reported again.
+  - Every decision is audited. [ADR 0094](adr/0094-i1-inconsistencies.md)
+
 ## Unreleased — M1 Map pages in the Arkona pack
 
 - **Map pages.** Each mapped area (Arkona, each continent) has one map page, `<Area> - Map`, Reference Type Map

@@ -201,8 +201,17 @@ export function planProseFix(
   pd: ProjectDeps,
   page: LiveProsePage,
   findingsIn: readonly ProseFixFinding[],
-  o: { readonly tool: string; readonly left?: readonly { readonly id: number; readonly message: string }[] },
+  o: {
+    readonly tool: string;
+    readonly left?: readonly { readonly id: number; readonly message: string }[];
+    /**
+     * I1 (ADR 0094): the same plan for another caller (the Inconsistencies page's Fix): its name on the job, the
+     * journal and the Review card, its item group, and the words of its summary.
+     */
+    readonly as?: { readonly name: string; readonly group: string; readonly noun: [string, string] };
+  },
 ): ProsePlan {
+  const NAME = o.as?.name ?? PROSE_FIX_TOOL;
   let findings = findingsIn;
   const outcomes: ProseOutcome[] = [];
   const items: PlanItem[] = [];
@@ -240,7 +249,7 @@ export function planProseFix(
     items.push({
       id: itemOf(f),
       kind: 'prose_mention',
-      group: f.code === 'chronology_prose_kcy' ? 'KCYs' : 'Dates',
+      group: o.as?.group ?? (f.code === 'chronology_prose_kcy' ? 'KCYs' : 'Dates'),
       label: `${f.from} → ${f.to} (${what})`,
       page: { id: page.pageId, name: page.pageName },
       diff: { changes: [{ what, before, after, ...(t ? { removed: t.removed, added: t.added } : {}) }] },
@@ -486,7 +495,7 @@ export function planProseFix(
       journalOperation: {
         tool: o.tool,
         page: { id: page.pageId, name: page.pageName },
-        from: PROSE_FIX_TOOL,
+        from: NAME,
       },
     });
     add(job.steps, job.labels);
@@ -498,12 +507,13 @@ export function planProseFix(
   }
   if (steps.length === 1) return empty();
   const left = o.left ?? [];
-  const summary = `${PROSE_FIX_TOOL}: ${page.pageName}: ${items.length} chronology prose fix${items.length === 1 ? '' : 'es'} (${items
+  const [one, many] = o.as?.noun ?? ['chronology prose fix', 'chronology prose fixes'];
+  const summary = `${NAME}: ${page.pageName}: ${items.length} ${items.length === 1 ? one : many} (${items
     .map((i) => i.label.split(' (')[0])
     .slice(0, 6)
     .join('; ')}${items.length > 6 ? '; …' : ''})`;
   const head = {
-    tool: PROSE_FIX_TOOL,
+    tool: NAME,
     page: { id: page.pageId, name: page.pageName },
     findings: outcomes,
     ...(left.length > 0 ? { leftForReview: left } : {}),
@@ -526,14 +536,14 @@ export function planProseFix(
         })),
       ],
       operation: {
-        tool: PROSE_FIX_TOOL,
+        tool: NAME,
         page: { id: page.pageId, name: page.pageName },
         findings: outcomes,
         ...(left.length > 0 ? { leftForReview: left } : {}),
       },
       operations: [
         {
-          tool: PROSE_FIX_TOOL,
+          tool: NAME,
           page: { id: page.pageId, name: page.pageName },
           pageParts: [...new Set(parts)],
           summaryLabel: summary.slice(0, 300),

@@ -1,0 +1,465 @@
+/**
+ * I1 (ADR 0094): the inconsistencies' stored data (migration 5700). Synchronous, like every other store: the owner's
+ * retired-description declarations, the agents' reports, the owner's decisions on every item and the sweeps' checks.
+ */
+import { randomBytes } from 'node:crypto';
+import type { Db } from '../db/open.js';
+
+type Row = Record<string, unknown>;
+
+export class InconsistencyError extends Error {
+  override readonly name = 'InconsistencyError';
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly details: Readonly<Record<string, unknown>> = {},
+  ) {
+    super(message);
+  }
+}
+
+const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+const json = <T>(v: unknown, fallback: T): T => {
+  try {
+    return typeof v === 'string' ? (JSON.parse(v) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+};
+const iso = (t: number) => new Date(t).toISOString();
+
+// ============================================================================================ declarations
+
+export interface RetiredDeclaration {
+  readonly id: string;
+  readonly subject: string;
+  readonly identityPageId: string | null;
+  readonly authorityPageIds: readonly string[];
+  readonly terms: readonly string[];
+  readonly replacement: string;
+  readonly aliases: readonly string[];
+  readonly note: string;
+  readonly active: boolean;
+  readonly createdAt: string;
+  readonly createdBy: string;
+  readonly updatedAt: string;
+  readonly updatedBy: string;
+}
+
+export interface DeclarationInput {
+  readonly subject: string;
+  readonly identityPageId: string | null;
+  readonly authorityPageIds: readonly string[];
+  readonly terms: readonly string[];
+  readonly replacement?: string;
+  readonly aliases?: readonly string[];
+  readonly note?: string;
+  readonly active?: boolean;
+}
+
+// ============================================================================================ reports
+
+export type ReportState = 'open' | 'intentional' | 'dismissed' | 'fixed';
+export type Decision = 'intentional' | 'dismissed' | 'fixed';
+
+/** One passage of a report, as the agent named it and the bridge found it. */
+export interface ReportPassage {
+  readonly passageId: string;
+  readonly role: 'authority' | 'stale';
+  readonly pageId: string;
+  readonly pageName: string;
+  readonly lifecycle: string | null;
+  readonly documentId: string | null;
+  readonly blockId: string | null;
+  readonly field: string | null;
+  readonly section: string | null;
+  readonly text: string;
+  /** The stale passage rewritten (a stale passage only). */
+  readonly correction?: string;
+}
+
+export interface StoredReport {
+  readonly id: string;
+  readonly subject: string;
+  readonly subjectKey: string;
+  readonly aspect: string;
+  readonly conflict: string;
+  readonly reasoning: string;
+  readonly authorityPageId: string;
+  readonly passages: readonly ReportPassage[];
+  readonly dedupeKey: string;
+  readonly state: ReportState;
+  readonly principalId: string;
+  readonly principalLabel: string;
+  readonly run: string;
+  readonly createdAt: string;
+}
+
+export interface StoredDecision {
+  readonly itemKey: string;
+  readonly source: 'rule' | 'agent';
+  readonly decision: Decision;
+  readonly subject: string;
+  readonly subjectKey: string;
+  readonly summary: string;
+  readonly note: string;
+  readonly jobId: string | null;
+  readonly decidedAt: string;
+  readonly decidedBy: string;
+}
+
+export interface SweepCheck {
+  readonly subjectKey: string;
+  readonly digest: string;
+  readonly checkedAt: string;
+  readonly principalLabel: string;
+  readonly run: string;
+}
+
+const declarationOf = (r: Row): RetiredDeclaration => ({
+  id: String(r.id),
+  subject: String(r.subject),
+  identityPageId: (r.identity_page_id as string | null) ?? null,
+  authorityPageIds: json<string[]>(r.authority_page_ids, []),
+  terms: json<string[]>(r.terms, []),
+  replacement: str(r.replacement),
+  aliases: json<string[]>(r.aliases, []),
+  note: str(r.note),
+  active: Number(r.active) === 1,
+  createdAt: iso(Number(r.created_at)),
+  createdBy: String(r.created_by),
+  updatedAt: iso(Number(r.updated_at)),
+  updatedBy: String(r.updated_by),
+});
+
+const reportOf = (r: Row): StoredReport => ({
+  id: String(r.id),
+  subject: String(r.subject),
+  subjectKey: String(r.subject_key),
+  aspect: String(r.aspect),
+  conflict: String(r.conflict),
+  reasoning: String(r.reasoning),
+  authorityPageId: String(r.authority_page_id),
+  passages: json<ReportPassage[]>(r.passages, []),
+  dedupeKey: String(r.dedupe_key),
+  state: r.state as ReportState,
+  principalId: String(r.principal_id),
+  principalLabel: String(r.principal_label),
+  run: String(r.run),
+  createdAt: iso(Number(r.created_at)),
+});
+
+const decisionOf = (r: Row): StoredDecision => ({
+  itemKey: String(r.item_key),
+  source: r.source as 'rule' | 'agent',
+  decision: r.decision as Decision,
+  subject: str(r.subject),
+  subjectKey: str(r.subject_key),
+  summary: str(r.summary),
+  note: str(r.note),
+  jobId: (r.job_id as string | null) ?? null,
+  decidedAt: iso(Number(r.decided_at)),
+  decidedBy: String(r.decided_by),
+});
+
+export class InconsistencyStore {
+  constructor(
+    private readonly db: Db,
+    private readonly now: () => number,
+  ) {}
+
+  // ------------------------------------------------------------------------------------------ declarations
+
+  declarations(projectId: string, o: { readonly activeOnly?: boolean } = {}): RetiredDeclaration[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM retired_descriptions WHERE project_id = ? ${o.activeOnly ? 'AND active = 1' : ''}
+           ORDER BY subject COLLATE NOCASE, created_at`,
+        )
+        .all(projectId) as Row[]
+    ).map(declarationOf);
+  }
+
+  declaration(projectId: string, id: string): RetiredDeclaration | null {
+    const r = this.db
+      .prepare('SELECT * FROM retired_descriptions WHERE project_id = ? AND id = ?')
+      .get(projectId, id) as Row | undefined;
+    return r ? declarationOf(r) : null;
+  }
+
+  addDeclaration(projectId: string, d: DeclarationInput, by: string): RetiredDeclaration {
+    const id = `rd_${randomBytes(8).toString('hex')}`;
+    const t = this.now();
+    this.db
+      .prepare(
+        `INSERT INTO retired_descriptions (id, project_id, subject, identity_page_id, authority_page_ids, terms,
+           replacement, aliases, note, active, created_at, created_by, updated_at, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        projectId,
+        d.subject,
+        d.identityPageId,
+        JSON.stringify(d.authorityPageIds),
+        JSON.stringify(d.terms),
+        d.replacement ?? '',
+        JSON.stringify(d.aliases ?? []),
+        d.note ?? '',
+        d.active === false ? 0 : 1,
+        t,
+        by,
+        t,
+        by,
+      );
+    return this.declaration(projectId, id)!;
+  }
+
+  updateDeclaration(projectId: string, id: string, d: DeclarationInput, by: string): RetiredDeclaration {
+    const r = this.db
+      .prepare(
+        `UPDATE retired_descriptions SET subject = ?, identity_page_id = ?, authority_page_ids = ?, terms = ?,
+           replacement = ?, aliases = ?, note = ?, active = ?, updated_at = ?, updated_by = ?
+         WHERE project_id = ? AND id = ?`,
+      )
+      .run(
+        d.subject,
+        d.identityPageId,
+        JSON.stringify(d.authorityPageIds),
+        JSON.stringify(d.terms),
+        d.replacement ?? '',
+        JSON.stringify(d.aliases ?? []),
+        d.note ?? '',
+        d.active === false ? 0 : 1,
+        this.now(),
+        by,
+        projectId,
+        id,
+      );
+    if (r.changes === 0)
+      throw new InconsistencyError(404, 'DECLARATION_NOT_FOUND', `No retired description ${id}.`);
+    return this.declaration(projectId, id)!;
+  }
+
+  deleteDeclaration(projectId: string, id: string): boolean {
+    return (
+      this.db.prepare('DELETE FROM retired_descriptions WHERE project_id = ? AND id = ?').run(projectId, id)
+        .changes > 0
+    );
+  }
+
+  // ------------------------------------------------------------------------------------------ reports
+
+  report(projectId: string, id: string): StoredReport | null {
+    const r = this.db
+      .prepare('SELECT * FROM inconsistency_reports WHERE project_id = ? AND id = ?')
+      .get(projectId, id) as Row | undefined;
+    return r ? reportOf(r) : null;
+  }
+
+  reports(
+    projectId: string,
+    o: { readonly states?: readonly ReportState[]; readonly subjectKey?: string } = {},
+  ): StoredReport[] {
+    const where = ['project_id = ?'];
+    const args: unknown[] = [projectId];
+    if (o.states && o.states.length > 0) {
+      where.push(`state IN (${o.states.map(() => '?').join(', ')})`);
+      args.push(...o.states);
+    }
+    if (o.subjectKey !== undefined) {
+      where.push('subject_key = ?');
+      args.push(o.subjectKey);
+    }
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM inconsistency_reports WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id`,
+        )
+        .all(...args) as Row[]
+    ).map(reportOf);
+  }
+
+  /** A report with this dedupe key that is open, intentional or dismissed (a re-report of it is refused). */
+  standing(projectId: string, dedupeKey: string): StoredReport | null {
+    const r = this.db
+      .prepare(
+        `SELECT * FROM inconsistency_reports WHERE project_id = ? AND dedupe_key = ?
+           AND state IN ('open', 'intentional', 'dismissed') ORDER BY created_at LIMIT 1`,
+      )
+      .get(projectId, dedupeKey) as Row | undefined;
+    return r ? reportOf(r) : null;
+  }
+
+  /** How many reports one agent has made in one run (the per-run cap). */
+  countInRun(projectId: string, principalId: string, run: string): number {
+    const r = this.db
+      .prepare(
+        'SELECT count(*) AS n FROM inconsistency_reports WHERE project_id = ? AND principal_id = ? AND run = ?',
+      )
+      .get(projectId, principalId, run) as { n: number };
+    return r.n;
+  }
+
+  addReport(projectId: string, r: Omit<StoredReport, 'id' | 'state' | 'createdAt'>): StoredReport {
+    const id = `ir_${randomBytes(8).toString('hex')}`;
+    this.db
+      .prepare(
+        `INSERT INTO inconsistency_reports (id, project_id, subject, subject_key, aspect, conflict, reasoning,
+           authority_page_id, passages, dedupe_key, state, principal_id, principal_label, run, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        projectId,
+        r.subject,
+        r.subjectKey,
+        r.aspect,
+        r.conflict,
+        r.reasoning,
+        r.authorityPageId,
+        JSON.stringify(r.passages),
+        r.dedupeKey,
+        r.principalId,
+        r.principalLabel,
+        r.run,
+        this.now(),
+      );
+    return this.report(projectId, id)!;
+  }
+
+  setReportState(projectId: string, id: string, state: ReportState): void {
+    this.db
+      .prepare('UPDATE inconsistency_reports SET state = ? WHERE project_id = ? AND id = ?')
+      .run(state, projectId, id);
+  }
+
+  // ------------------------------------------------------------------------------------------ decisions
+
+  decision(projectId: string, itemKey: string): StoredDecision | null {
+    const r = this.db
+      .prepare('SELECT * FROM inconsistency_decisions WHERE project_id = ? AND item_key = ?')
+      .get(projectId, itemKey) as Row | undefined;
+    return r ? decisionOf(r) : null;
+  }
+
+  decisions(
+    projectId: string,
+    o: { readonly subjectKey?: string; readonly decisions?: readonly Decision[] } = {},
+  ): StoredDecision[] {
+    const where = ['project_id = ?'];
+    const args: unknown[] = [projectId];
+    if (o.subjectKey !== undefined) {
+      where.push('subject_key = ?');
+      args.push(o.subjectKey);
+    }
+    if (o.decisions && o.decisions.length > 0) {
+      where.push(`decision IN (${o.decisions.map(() => '?').join(', ')})`);
+      args.push(...o.decisions);
+    }
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM inconsistency_decisions WHERE ${where.join(' AND ')} ORDER BY decided_at DESC`,
+        )
+        .all(...args) as Row[]
+    ).map(decisionOf);
+  }
+
+  /** The item keys the owner has decided as intentional or dismissed (never reported again). */
+  suppressed(projectId: string): Set<string> {
+    return new Set(
+      (
+        this.db
+          .prepare(
+            `SELECT item_key FROM inconsistency_decisions WHERE project_id = ? AND decision IN ('intentional', 'dismissed')`,
+          )
+          .all(projectId) as { item_key: string }[]
+      ).map((r) => r.item_key),
+    );
+  }
+
+  decide(
+    projectId: string,
+    d: {
+      readonly itemKey: string;
+      readonly source: 'rule' | 'agent';
+      readonly decision: Decision;
+      readonly subject: string;
+      readonly subjectKey: string;
+      readonly summary: string;
+      readonly note: string;
+      readonly jobId?: string | null;
+      readonly by: string;
+    },
+  ): StoredDecision {
+    this.db
+      .prepare(
+        `INSERT INTO inconsistency_decisions (project_id, item_key, source, decision, subject, subject_key, summary, note,
+           job_id, decided_at, decided_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (project_id, item_key) DO UPDATE SET decision = excluded.decision, note = excluded.note,
+           summary = excluded.summary, job_id = excluded.job_id, decided_at = excluded.decided_at,
+           decided_by = excluded.decided_by`,
+      )
+      .run(
+        projectId,
+        d.itemKey,
+        d.source,
+        d.decision,
+        d.subject,
+        d.subjectKey,
+        d.summary.slice(0, 2000),
+        d.note,
+        d.jobId ?? null,
+        this.now(),
+        d.by,
+      );
+    return this.decision(projectId, d.itemKey)!;
+  }
+
+  undecide(projectId: string, itemKey: string): boolean {
+    return (
+      this.db
+        .prepare('DELETE FROM inconsistency_decisions WHERE project_id = ? AND item_key = ?')
+        .run(projectId, itemKey).changes > 0
+    );
+  }
+
+  // ------------------------------------------------------------------------------------------ sweeps
+
+  checks(projectId: string): Map<string, SweepCheck> {
+    const rows = this.db
+      .prepare('SELECT * FROM inconsistency_sweep_checks WHERE project_id = ?')
+      .all(projectId) as Row[];
+    return new Map(
+      rows.map((r) => [
+        String(r.subject_key),
+        {
+          subjectKey: String(r.subject_key),
+          digest: String(r.digest),
+          checkedAt: iso(Number(r.checked_at)),
+          principalLabel: String(r.principal_label),
+          run: String(r.run),
+        },
+      ]),
+    );
+  }
+
+  markChecked(
+    projectId: string,
+    subjectKey: string,
+    digest: string,
+    by: { readonly principalId: string; readonly label: string; readonly run: string },
+  ): void {
+    this.db
+      .prepare(
+        `INSERT INTO inconsistency_sweep_checks (project_id, subject_key, digest, checked_at, principal_id, principal_label, run)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (project_id, subject_key) DO UPDATE SET digest = excluded.digest, checked_at = excluded.checked_at,
+           principal_id = excluded.principal_id, principal_label = excluded.principal_label, run = excluded.run`,
+      )
+      .run(projectId, subjectKey, digest, this.now(), by.principalId, by.label, by.run);
+  }
+}

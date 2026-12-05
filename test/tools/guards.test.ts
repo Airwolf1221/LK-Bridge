@@ -209,7 +209,9 @@ describe('the tool list', () => {
     // K4 adds two read tools and two Working-only writers.
     // T2 (ADR 0092): skill_tree_list, skill_tree_nodes, skill_tree_node (read) and skill_tree_suggest (write).
     // M1 (ADR 0093): add_map_tab (write).
-    expect(tools).toHaveLength(122);
+    // I1 (ADR 0094): inconsistency_sweep_queue, inconsistency_subject_context, inconsistency_mark_checked,
+    // inconsistency_decisions (read) and inconsistency_report (write).
+    expect(tools).toHaveLength(127);
     for (const t of tools) {
       expect(['read', 'write'], t.name).toContain(t.access);
       expect(t.annotations?.readOnlyHint, t.name).toBe(t.access === 'read');

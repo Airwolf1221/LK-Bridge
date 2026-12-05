@@ -61,6 +61,8 @@ const CATEGORY_LABEL: Record<string, string> = {
   writes: 'Writes with an unknown outcome',
   undated_events: 'Undated events',
   chronology_prose: 'Chronology prose (dates and KCYs after the migration)',
+  maps: 'Map pages',
+  retired_descriptions: 'Retired descriptions (fixed on the Inconsistencies page)',
   audit: 'The audit itself',
 };
 

@@ -1589,3 +1589,15 @@ main:has(.st-builder) {
   cursor: pointer;
   margin: 0.4rem 0;
 }
+
+/* I1 (ADR 0094): the Inconsistencies page's passages, the authority beside the stale passage. */
+.inc-side-by-side {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 1rem;
+}
+.inc-side-by-side blockquote {
+  margin: 0.25rem 0 0.5rem;
+  padding-left: 0.75rem;
+  border-left: 3px solid var(--line);
+}

@@ -31,8 +31,9 @@ describe('docs/tools.md', () => {
     // v3 F14 (ADR 0084): chronology_prose_fix. S2 adds five progression tools.
     // T2 (ADR 0092): the four skill tree tools.
     // M1 (ADR 0093): add_map_tab.
-    expect(createBridgeTools(deps, { exposePerOpTools: false })).toHaveLength(120);
-    expect(createBridgeTools(deps, { exposePerOpTools: true })).toHaveLength(120 + 89);
-    expect(docs).toContain('209 tools');
+    // I1 (ADR 0094): the five inconsistency_* sweep tools.
+    expect(createBridgeTools(deps, { exposePerOpTools: false })).toHaveLength(125);
+    expect(createBridgeTools(deps, { exposePerOpTools: true })).toHaveLength(125 + 89);
+    expect(docs).toContain('214 tools');
   });
 });

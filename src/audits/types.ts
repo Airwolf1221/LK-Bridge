@@ -31,6 +31,7 @@ export type Category =
   | 'undated_events'
   | 'chronology_prose' // v3 F14: dates and KCYs in Main CANON prose against the calendar and the migration map
   | 'maps' // M1: map pages and their tabs (names, political dates, one base image, polity links)
+  | 'retired_descriptions' // I1: a subject described by a term the owner declared retired
   | 'audit'; // about the run itself (a stale snapshot, a missing template read)
 
 export const CATEGORIES: readonly Category[] = [
@@ -53,6 +54,7 @@ export const CATEGORIES: readonly Category[] = [
   'chronology_prose',
   'undated_events',
   'maps',
+  'retired_descriptions',
   'audit',
 ];
 
@@ -722,6 +724,19 @@ export const CODES = {
     category: 'chronology_prose',
     severity: 'info',
     title: 'A date-shaped mention that cannot be read, or cannot be edited safely',
+  },
+  // ---- retired descriptions (I1, ADR 0094): a sentence governed by the subject that still uses a term the owner declared
+  // retired; report only, fixed (or marked intentional) on the Inconsistencies page
+  retired_description: {
+    category: 'retired_descriptions',
+    severity: 'warning',
+    title: 'A page describes its subject with a retired description',
+  },
+  retired_description_negated: {
+    category: 'retired_descriptions',
+    severity: 'info',
+    title:
+      'A page names a retired description negated, or says it is retired (check that it still reads right)',
   },
   // ---- maps (M1, ADR 0093): map pages and their tabs against Source Formatting's "Maps"; report only, never a fix
   map_page_name_nonstandard: {

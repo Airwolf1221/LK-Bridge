@@ -3,6 +3,7 @@
  * lifecycle records and the chronology check's last run. Built once per run by the audit service; checks are pure
  * functions of it, so each is tested with a hand-made context.
  */
+import type { RetiredAuditItem } from '../inconsistencies/service.js';
 import type { NationAuditInput } from '../packs/nations/service.js';
 import type { IndexTaxonomyAuditInput } from '../packs/indextax/service.js';
 import type { OutfitRecord } from '../art/store.js';
@@ -155,6 +156,11 @@ export interface AuditContext {
    * map pages are ordered as any other page).
    */
   readonly maps?: MapAuditInput | null;
+  /**
+   * I1 (ADR 0094): the retired-description findings (computed from the full-text index by the inconsistencies service,
+   * free); null or absent: no retired descriptions declared here.
+   */
+  readonly retiredDescriptions?: readonly RetiredAuditItem[] | null;
   /** v3 F4c: every page under Narratives (narrative pages: E2's exemptions), worked out by `makeContext`. */
   readonly narrativeIds?: ReadonlySet<string>;
 }

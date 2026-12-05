@@ -1,0 +1,632 @@
+/**
+ * I1 (ADR 0094, Part 3): the Inconsistencies page. One list of everything inconsistent the bridge knows of: the nightly
+ * consistency check's findings (arkona_consistency), the retired-description findings (Part 1) and the agents' reports
+ * (Part 2), filterable by subject, source (rule, agent) and state. Each item shows its passages side by side with the
+ * authority. The owner decides:
+ *
+ * - **Fix**: the stale passage edited (the suggested correction pre-filled, editable) and confirmed: ONE job, written
+ *   with If-Match, on the Review page with Revert. A consistency finding keeps its own "Pick the right value".
+ * - **Intentional** (an optional note) or **Dismiss**: never reported again; agents read these decisions.
+ *
+ * Below, the owner's retired descriptions: what no longer describes a subject, and the authority pages that say so.
+ */
+import { useState } from 'react';
+import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction, useConfirm } from '../components';
+import { fmtTime } from '../format';
+import { useProject, useProjectApi, useProjectReloadOn, useScopedApi } from '../project';
+import { ConsistencyPick } from './consistency-pick';
+
+type State = 'open' | 'intentional' | 'dismissed' | 'fixed';
+
+interface PassageView {
+  readonly role: 'authority' | 'stale';
+  readonly passageId?: string;
+  readonly page?: { readonly id: string; readonly name: string };
+  readonly lifecycle?: string | null;
+  readonly section?: string | null;
+  readonly field?: string | null;
+  readonly excerpt?: string;
+  readonly correction?: string;
+  /** A consistency value. */
+  readonly value?: string;
+}
+
+export interface ItemView {
+  readonly key: string;
+  readonly source: 'rule' | 'agent';
+  readonly kind: 'consistency' | 'retired' | 'report';
+  readonly subject: string;
+  readonly subjectKey: string;
+  readonly state: State;
+  readonly summary: string;
+  readonly code: string | null;
+  readonly findingId: number | null;
+  readonly reportId: string | null;
+  readonly authority: { readonly id: string; readonly name: string } | null;
+  readonly passages: readonly PassageView[];
+  readonly reasoning: string | null;
+  readonly agent: string | null;
+  readonly decision: {
+    readonly decision: State;
+    readonly note: string;
+    readonly decidedAt: string;
+    readonly jobId: string | null;
+  } | null;
+  readonly fix: 'fix' | 'pick' | null;
+  readonly negated?: boolean;
+  readonly createdAt: string | null;
+}
+
+interface ListView {
+  readonly items: readonly ItemView[];
+  readonly total: number;
+  readonly counts: Readonly<Record<string, number>>;
+  readonly subjects: readonly { readonly key: string; readonly name: string }[];
+  readonly rule: string;
+}
+
+interface Declaration {
+  readonly id: string;
+  readonly subject: string;
+  readonly identityPageId: string | null;
+  readonly authorityPageIds: readonly string[];
+  readonly terms: readonly string[];
+  readonly replacement: string;
+  readonly aliases: readonly string[];
+  readonly note: string;
+  readonly active: boolean;
+  readonly updatedAt: string;
+}
+
+const KIND: Readonly<Record<ItemView['kind'], string>> = {
+  consistency: 'Consistency check',
+  retired: 'Retired description',
+  report: 'Agent report',
+};
+const STATE_TONE: Readonly<Record<State, 'warn' | 'info' | 'neutral' | 'ok'>> = {
+  open: 'warn',
+  intentional: 'info',
+  dismissed: 'neutral',
+  fixed: 'ok',
+};
+const PAGE_SIZE = 50;
+
+export function InconsistenciesPage() {
+  const { selected } = useProject();
+  const [subject, setSubject] = useState('');
+  const [source, setSource] = useState('');
+  const [state, setState] = useState<State | 'all'>('open');
+  const [offset, setOffset] = useState(0);
+  const q = new URLSearchParams({ state, limit: String(PAGE_SIZE), offset: String(offset) });
+  if (subject) q.set('subject', subject);
+  if (source) q.set('source', source);
+  const list = useScopedApi<ListView>(`/inconsistencies?${q.toString()}`);
+  useProjectReloadOn(['audits', 'job'], list.reload, 1000);
+  const counts = list.data?.counts ?? {};
+  return (
+    <div className="stack">
+      <PageHeader title="Inconsistencies" project={selected} />
+      <p className="muted">
+        What the nightly checks and the agents’ sweeps found contradicting a subject’s authority pages. You
+        decide: Fix edits the stale passage as one job (on the Review page, with Revert); Intentional and
+        Dismiss are never reported again. Agents only report.
+      </p>
+      <form className="row" aria-label="Filters" onSubmit={(e) => e.preventDefault()}>
+        <label htmlFor="inc-subject">Subject</label>
+        <select
+          id="inc-subject"
+          value={subject}
+          onChange={(e) => {
+            setSubject(e.target.value);
+            setOffset(0);
+          }}
+        >
+          <option value="">All subjects</option>
+          {(list.data?.subjects ?? []).map((s) => (
+            <option key={s.key} value={s.key}>
+              {s.name}
+            </option>
+          ))}
+        </select>
+        <label htmlFor="inc-source">Source</label>
+        <select
+          id="inc-source"
+          value={source}
+          onChange={(e) => {
+            setSource(e.target.value);
+            setOffset(0);
+          }}
+        >
+          <option value="">Rules and agents</option>
+          <option value="rule">Rules (nightly checks)</option>
+          <option value="agent">Agents (sweeps)</option>
+        </select>
+        <label htmlFor="inc-state">State</label>
+        <select
+          id="inc-state"
+          value={state}
+          onChange={(e) => {
+            setState(e.target.value as State | 'all');
+            setOffset(0);
+          }}
+        >
+          <option value="open">Open ({counts.open ?? 0})</option>
+          <option value="intentional">Intentional ({counts.intentional ?? 0})</option>
+          <option value="dismissed">Dismissed ({counts.dismissed ?? 0})</option>
+          <option value="fixed">Fixed ({counts.fixed ?? 0})</option>
+          <option value="all">All</option>
+        </select>
+      </form>
+      {list.data && (
+        <p className="small-text muted" data-testid="inc-counts">
+          {counts.open ?? 0} open: {counts.rule ?? 0} from the rules, {counts.agent ?? 0} from agents.
+        </p>
+      )}
+      {list.error && <ErrorNote error={list.error} onRetry={list.reload} />}
+      {list.loading && !list.data && <Loading />}
+      {list.data && list.data.items.length === 0 && <Empty>Nothing here.</Empty>}
+      {list.data?.items.map((i) => (
+        <Item key={i.key} item={i} project={selected} reload={list.reload} />
+      ))}
+      {list.data && list.data.total > PAGE_SIZE && (
+        <div className="row">
+          <Button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>
+            Previous
+          </Button>
+          <span className="small-text muted">
+            {offset + 1}–{Math.min(offset + PAGE_SIZE, list.data.total)} of {list.data.total}
+          </span>
+          <Button
+            disabled={offset + PAGE_SIZE >= list.data.total}
+            onClick={() => setOffset(offset + PAGE_SIZE)}
+          >
+            Next
+          </Button>
+        </div>
+      )}
+      <RetiredDescriptions />
+    </div>
+  );
+}
+
+function Passage({ p }: { p: PassageView }) {
+  return (
+    <div className="small-text" data-passage={p.passageId ?? ''}>
+      {p.page && <strong>{p.page.name}</strong>}{' '}
+      {p.lifecycle && <Badge tone={p.lifecycle === 'Authoritative' ? 'ok' : 'info'}>{p.lifecycle}</Badge>}
+      {(p.section || p.field) && <div className="muted">{p.field ? `field ${p.field}` : p.section}</div>}
+      {p.value && <div>{p.value}</div>}
+      {p.excerpt ? <blockquote>“{p.excerpt}”</blockquote> : null}
+    </div>
+  );
+}
+
+function Item({ item: i, project, reload }: { item: ItemView; project: string | null; reload: () => void }) {
+  const api = useProjectApi();
+  const confirm = useConfirm();
+  const { run, busy } = useAction();
+  const [panel, setPanel] = useState<'fix' | 'pick' | 'intentional' | null>(null);
+  const stale = i.passages.filter((p) => p.role === 'stale' && p.passageId);
+  const [which, setWhich] = useState(stale[0]?.passageId ?? '');
+  const chosen = stale.find((p) => p.passageId === which) ?? stale[0];
+  const [text, setText] = useState(chosen?.correction ?? chosen?.excerpt ?? '');
+  const [note, setNote] = useState('');
+  const authority = i.passages.filter((p) => p.role === 'authority');
+  const others = i.passages.filter((p) => p.role === 'stale');
+
+  const fix = async () => {
+    if (!chosen) return;
+    const yes = await confirm({
+      title: 'Apply this fix?',
+      message: (
+        <div>
+          <p>
+            The bridge edits <strong>{chosen.page?.name}</strong>, changing only the words that differ, as one
+            job (checked against the page as it is now, written with If-Match; on the Review page with
+            Revert).
+          </p>
+          <p className="small-text">
+            <span className="muted">From:</span> “{chosen.excerpt}”
+            <br />
+            <span className="muted">To:</span> “{text}”
+          </p>
+        </div>
+      ),
+      confirmLabel: 'Fix',
+    });
+    if (!yes) return;
+    const out = await run(
+      () =>
+        api.post<{ jobId?: string }>('/inconsistencies/fix', {
+          key: i.key,
+          passageId: chosen.passageId,
+          text,
+          confirm: true,
+        }),
+      'Fixing: follow the job on the Jobs page.',
+    );
+    if (out) {
+      setPanel(null);
+      reload();
+    }
+  };
+  const decide = async (decision: 'intentional' | 'dismissed') => {
+    const out = await run(
+      () => api.post('/inconsistencies/decide', { key: i.key, decision, ...(note.trim() ? { note } : {}) }),
+      decision === 'intentional' ? 'Marked intentional.' : 'Dismissed.',
+    );
+    if (out) {
+      setPanel(null);
+      reload();
+    }
+  };
+  const reopen = async () => {
+    const out = await run(() => api.post('/inconsistencies/reopen', { key: i.key }), 'Reopened.');
+    if (out) reload();
+  };
+
+  return (
+    <article className="card stack" data-item={i.key} aria-label={`${i.subject}: ${i.summary}`}>
+      <div className="row">
+        <strong>{i.subject || 'No subject'}</strong>
+        <Badge tone={i.source === 'agent' ? 'info' : 'neutral'}>
+          {i.source === 'agent' ? 'Agent' : 'Rule'}
+        </Badge>
+        <Badge>{KIND[i.kind]}</Badge>
+        <Badge tone={STATE_TONE[i.state]}>{i.state}</Badge>
+        {i.negated && <Badge tone="info">negated mention</Badge>}
+        {i.agent && <span className="small-text muted">reported by {i.agent}</span>}
+        {i.createdAt && <span className="small-text muted">{fmtTime(Date.parse(i.createdAt))}</span>}
+      </div>
+      <p>{i.summary}</p>
+      {i.passages.length > 0 && (
+        <div className="inc-side-by-side" data-testid="side-by-side">
+          <div>
+            <h3 className="small-text">Authority{i.authority ? `: ${i.authority.name}` : ''}</h3>
+            {authority.length === 0 && <p className="small-text muted">The authority page.</p>}
+            {authority.map((p, n) => (
+              <Passage key={`a${n}`} p={p} />
+            ))}
+          </div>
+          <div>
+            <h3 className="small-text">{i.kind === 'consistency' ? 'Restated as' : 'Stale passage'}</h3>
+            {others.map((p, n) => (
+              <div key={`s${n}`}>
+                <Passage p={p} />
+                {p.correction && p.correction !== p.excerpt && (
+                  <div className="small-text">
+                    <span className="muted">Suggested:</span> “{p.correction}”
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {i.reasoning && <p className="small-text muted">{i.reasoning}</p>}
+      {i.decision && (
+        <p className="small-text" data-testid="decision">
+          {i.decision.decision === 'fixed'
+            ? 'Fixed'
+            : i.decision.decision === 'intentional'
+              ? 'Intentional'
+              : 'Dismissed'}{' '}
+          {fmtTime(Date.parse(i.decision.decidedAt))}
+          {i.decision.note ? `: ${i.decision.note}` : ''}
+          {i.decision.jobId ? ` (job ${i.decision.jobId})` : ''}
+        </p>
+      )}
+      {i.state === 'open' && (
+        <div className="row">
+          {i.fix === 'fix' && stale.length > 0 && (
+            <Button disabled={!project} onClick={() => setPanel(panel === 'fix' ? null : 'fix')}>
+              Fix…
+            </Button>
+          )}
+          {i.fix === 'pick' && i.findingId !== null && (
+            <Button disabled={!project} onClick={() => setPanel(panel === 'pick' ? null : 'pick')}>
+              Pick the right value
+            </Button>
+          )}
+          <Button onClick={() => setPanel(panel === 'intentional' ? null : 'intentional')}>
+            Intentional…
+          </Button>
+          <Button busy={busy} onClick={() => void decide('dismissed')}>
+            Dismiss
+          </Button>
+        </div>
+      )}
+      {(i.state === 'intentional' || i.state === 'dismissed') && (
+        <div className="row">
+          <Button busy={busy} onClick={() => void reopen()}>
+            Reopen
+          </Button>
+        </div>
+      )}
+      {panel === 'fix' && chosen && (
+        <form
+          className="stack"
+          aria-label="Fix"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void fix();
+          }}
+        >
+          {stale.length > 1 && (
+            <label>
+              Passage{' '}
+              <select
+                value={which}
+                onChange={(e) => {
+                  setWhich(e.target.value);
+                  const p = stale.find((x) => x.passageId === e.target.value);
+                  setText(p?.correction ?? p?.excerpt ?? '');
+                }}
+              >
+                {stale.map((p) => (
+                  <option key={p.passageId} value={p.passageId}>
+                    {p.page?.name}: {p.excerpt?.slice(0, 60)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label htmlFor={`fix-${i.key}`}>The passage as it should read</label>
+          <textarea
+            id={`fix-${i.key}`}
+            value={text}
+            rows={3}
+            maxLength={4000}
+            onChange={(e) => setText(e.target.value)}
+          />
+          <div className="row">
+            <Button
+              type="submit"
+              variant="primary"
+              busy={busy}
+              disabled={!project || text.trim() === '' || text.trim() === chosen.excerpt}
+            >
+              Apply fix…
+            </Button>
+          </div>
+        </form>
+      )}
+      {panel === 'intentional' && (
+        <form
+          className="row"
+          aria-label="Intentional"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void decide('intentional');
+          }}
+        >
+          <label htmlFor={`note-${i.key}`}>Note (optional)</label>
+          <input
+            id={`note-${i.key}`}
+            value={note}
+            maxLength={2000}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="Why it is meant this way"
+          />
+          <Button type="submit" busy={busy}>
+            Mark intentional
+          </Button>
+        </form>
+      )}
+      {panel === 'pick' && i.findingId !== null && (
+        <table aria-label="Pick the right value">
+          <tbody>
+            <ConsistencyPick findingId={i.findingId} project={project} colspan={1} reload={reload} />
+          </tbody>
+        </table>
+      )}
+    </article>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------ retired descriptions
+
+const splitList = (s: string) =>
+  s
+    .split(/[,\n]/u)
+    .map((x) => x.trim())
+    .filter((x) => x !== '');
+
+interface DeclarationForm {
+  subject: string;
+  identityPageId: string;
+  authorityPageIds: string;
+  terms: string;
+  replacement: string;
+  aliases: string;
+  note: string;
+  active: boolean;
+}
+const EMPTY_FORM: DeclarationForm = {
+  subject: '',
+  identityPageId: '',
+  authorityPageIds: '',
+  terms: '',
+  replacement: '',
+  aliases: '',
+  note: '',
+  active: true,
+};
+const formOf = (d: Declaration): DeclarationForm => ({
+  subject: d.subject,
+  identityPageId: d.identityPageId ?? '',
+  authorityPageIds: d.authorityPageIds.join(', '),
+  terms: d.terms.join(', '),
+  replacement: d.replacement,
+  aliases: d.aliases.join(', '),
+  note: d.note,
+  active: d.active,
+});
+
+function RetiredDescriptions() {
+  const api = useProjectApi();
+  const confirm = useConfirm();
+  const { run, busy } = useAction();
+  const list = useScopedApi<{ declarations: readonly Declaration[]; rule: string }>(
+    '/inconsistencies/declarations',
+  );
+  const [editing, setEditing] = useState<string | null>(null);
+  const [form, setForm] = useState<DeclarationForm>(EMPTY_FORM);
+  const set = (k: keyof DeclarationForm) => (e: { target: { value: string } }) =>
+    setForm({ ...form, [k]: e.target.value });
+  const save = async () => {
+    const body = {
+      subject: form.subject,
+      ...(form.identityPageId.trim() ? { identityPageId: form.identityPageId.trim() } : {}),
+      authorityPageIds: splitList(form.authorityPageIds),
+      terms: splitList(form.terms),
+      replacement: form.replacement,
+      aliases: splitList(form.aliases),
+      note: form.note,
+      active: form.active,
+    };
+    const out = await run(
+      () =>
+        editing && editing !== 'new'
+          ? api.post(`/inconsistencies/declarations/${editing}`, body)
+          : api.post('/inconsistencies/declarations', body),
+      'Saved: the next nightly audit reads it.',
+    );
+    if (out) {
+      setEditing(null);
+      setForm(EMPTY_FORM);
+      list.reload();
+    }
+  };
+  const remove = async (d: Declaration) => {
+    const yes = await confirm({
+      title: 'Delete this retired description?',
+      message: <p>Its findings clear at the next nightly audit. Decisions already made are kept.</p>,
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!yes) return;
+    const out = await run(() => api.post(`/inconsistencies/declarations/${d.id}/delete`, {}), 'Deleted.');
+    if (out) list.reload();
+  };
+  return (
+    <section className="card stack" aria-labelledby="retired-title">
+      <h2 id="retired-title">Retired descriptions</h2>
+      {list.data && <p className="small-text muted">{list.data.rule}</p>}
+      {list.error && <ErrorNote error={list.error} onRetry={list.reload} />}
+      {list.data && list.data.declarations.length === 0 && <Empty>None yet.</Empty>}
+      {list.data && list.data.declarations.length > 0 && (
+        <table aria-label="Retired descriptions">
+          <thead>
+            <tr>
+              <th>Subject</th>
+              <th>Retired terms</th>
+              <th>Now</th>
+              <th>Authority pages</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {list.data.declarations.map((d) => (
+              <tr key={d.id} data-declaration={d.id}>
+                <td>
+                  {d.subject} {!d.active && <Badge>inactive</Badge>}
+                  {d.aliases.length > 0 && (
+                    <div className="small-text muted">also: {d.aliases.join(', ')}</div>
+                  )}
+                </td>
+                <td>{d.terms.join(', ')}</td>
+                <td>{d.replacement || '—'}</td>
+                <td className="small-text mono">{d.authorityPageIds.join(', ')}</td>
+                <td>
+                  <Button
+                    className="small"
+                    onClick={() => {
+                      setEditing(d.id);
+                      setForm(formOf(d));
+                    }}
+                  >
+                    Edit
+                  </Button>{' '}
+                  <Button variant="danger" className="small" busy={busy} onClick={() => void remove(d)}>
+                    Delete
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {editing === null ? (
+        <div>
+          <Button
+            onClick={() => {
+              setEditing('new');
+              setForm(EMPTY_FORM);
+            }}
+          >
+            Add a retired description
+          </Button>
+        </div>
+      ) : (
+        <form
+          className="stack"
+          aria-label="Retired description"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save();
+          }}
+        >
+          <label htmlFor="rd-subject">Subject (a character’s name, or any subject)</label>
+          <input id="rd-subject" value={form.subject} onChange={set('subject')} maxLength={200} required />
+          <label htmlFor="rd-authority">
+            Authority pages (ids, comma-separated: the pages that say it is retired)
+          </label>
+          <input
+            id="rd-authority"
+            value={form.authorityPageIds}
+            onChange={set('authorityPageIds')}
+            required
+          />
+          <label htmlFor="rd-terms">Retired terms (comma-separated: blonde, blue-violet)</label>
+          <input id="rd-terms" value={form.terms} onChange={set('terms')} required />
+          <label htmlFor="rd-replacement">What replaced them (optional)</label>
+          <input id="rd-replacement" value={form.replacement} onChange={set('replacement')} maxLength={300} />
+          <label htmlFor="rd-aliases">
+            Names that mean this subject on every page (optional, comma-separated; even a name another
+            character shares)
+          </label>
+          <input id="rd-aliases" value={form.aliases} onChange={set('aliases')} />
+          <label htmlFor="rd-identity">
+            Identity page id (optional: found from the authority pages otherwise)
+          </label>
+          <input
+            id="rd-identity"
+            value={form.identityPageId}
+            onChange={set('identityPageId')}
+            maxLength={64}
+          />
+          <label htmlFor="rd-note">Note (optional)</label>
+          <input id="rd-note" value={form.note} onChange={set('note')} maxLength={2000} />
+          <label className="inline" htmlFor="rd-active">
+            <input
+              id="rd-active"
+              type="checkbox"
+              checked={form.active}
+              onChange={(e) => setForm({ ...form, active: e.target.checked })}
+            />{' '}
+            Active
+          </label>
+          <div className="row">
+            <Button type="submit" variant="primary" busy={busy}>
+              Save
+            </Button>
+            <Button type="button" onClick={() => setEditing(null)}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}

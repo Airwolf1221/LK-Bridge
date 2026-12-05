@@ -353,6 +353,39 @@ which stays a pure function of its context. No "Apply fix" and no "Re-check now"
 value** on the Audits page shows both values side by side, the agents' suggestions and earlier picks, and, once
 confirmed, runs ONE job editing every page that disagrees (v3 F12; before, ONE proposal; docs/tools.md).
 
+## Retired descriptions
+
+Category `retired_descriptions` (I1, [ADR 0094](adr/0094-i1-inconsistencies.md)). The owner declares, on the
+Inconsistencies page, that some terms no longer describe a subject ("blonde", "blue-violet" for Mehrana I al-Khalid),
+naming the authority pages that say so and, optionally, what replaced them. Each nightly audit then reports every
+sentence about that subject that still uses a term:
+
+- `retired_description` (warning): a plain mention ("Mehrana is blonde").
+- `retired_description_negated` (info): a negated mention ("copper-auburn, not blonde"), or a sentence off the
+  authority pages that says the term is retired. Still reported, and marked: the owner decides.
+
+How a mention is read:
+
+- **Attribution** is arkona_consistency's rule A: only a sentence whose governing name is the subject's counts. A
+  pronoun's sentence ("She is blonde") never counts, and neither does one about another named person ("Rashad
+  al-Khalid is blonde") or an ungoverned mention ("Mehrana met a blonde rider").
+- **Names:** a character's full names and aliases count everywhere. Its given name alone counts everywhere unless
+  another character of the continuity shares it; then it counts only on its own pages. The declaration's own names
+  count everywhere, shared or not.
+- **Sidebar fields** count on the subject's own pages only. Table rows are skipped.
+- **The authority pages' own statements** that a term is retired are skipped.
+
+**Scope:** archived pages, the Legacy Canon Archive, the Design References, other continuities and pre-rewrite
+sections are left out. Working pages are in, labelled.
+
+**What a finding carries:** the page, section or field, lifecycle, excerpt, authority pages, replacement and a
+`passageId`.
+
+**Fixing and deciding.** There is no "Apply fix" on the Audits page: the owner fixes a finding, or marks it intentional
+or dismisses it, on the Inconsistencies page. An intentional or dismissed finding is never reported again. It is
+acknowledged here at once and skipped by the next run. A finding clears when its sentence no longer uses the term.
+Computed from the full-text index of the snapshots: no LegendKeeper request.
+
 ## Narratives (category Narratives; v3 F4c)
 
 [ADR 0065](adr/0065-v3-f4c-fiction.md), design E4 and E8: the Narrative Integrity audit, Repository Automation's

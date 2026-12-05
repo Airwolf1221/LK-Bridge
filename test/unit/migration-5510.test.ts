@@ -32,6 +32,7 @@ it.each(['undated_events', 'narrative_kind'])('upgrades a database that used 550
       '5600_skill_trees.sql', // T1 (ADR 0091)
       '5610_skill_tree_centre.sql', // T1.1: a centre anchor in the layout
       '5620_skill_tree_suggestions.sql', // T2 (ADR 0092): agents' suggestions
+      '5700_inconsistencies.sql', // I1 (ADR 0094): retired descriptions, agents' reports, the owner's decisions
     ]);
     if (undated) {
       expect(db.prepare('SELECT * FROM undated_decisions').get()).toMatchObject({
