@@ -344,6 +344,8 @@ describe('priority and the engine', () => {
     const governor = { snapshot: () => ({ queues: { P0: 0, P1: queued, P2: 0, P3: 0 } }) };
     const projects = {
       activeIds: () => [PROJECT],
+      backgroundIds: () => [PROJECT],
+      background: () => true,
       anyClient: () => ({ governor }),
       nameOf: () => 'mock',
     } as never;

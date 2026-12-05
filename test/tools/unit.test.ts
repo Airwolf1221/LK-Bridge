@@ -213,7 +213,8 @@ describe('result shaping', () => {
       'proposal_captured',
       // v2 A1
       'list_projects',
-      'a write must name its project',
+      // P1 (ADR 0095): one world, so the project is optional unless several are listed
+      'leave it out unless list_projects shows more than one',
     ]) {
       expect(BRIDGE_INSTRUCTIONS).toContain(phrase);
     }
