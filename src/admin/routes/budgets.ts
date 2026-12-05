@@ -107,17 +107,25 @@ export const registerBudgets: Register = (api, ctx) => {
     const since = until - q.hours * 3_600_000;
     return {
       tierOrder: TIER_IDS,
-      projects: projects.clients().map((c) => {
-        const samples = engine.queries.listBudgetSamples(c.id, { since, until, limit: 50_000 });
-        const live = budgetPayload(c.client);
-        return {
-          project: { id: c.id, name: c.name },
-          status: projects.find(c.id)?.status ?? 'unknown',
-          ...(redactDeep(live) as object),
-          projectDrift: live.snapshot.tiers['project-hour'].drift,
-          samples: { since, until, ...bucketSamples(samples, since, until, q.points), count: samples.length },
-        };
-      }),
+      projects: projects
+        .clients()
+        .filter((c) => projects.background(c.id))
+        .map((c) => {
+          const samples = engine.queries.listBudgetSamples(c.id, { since, until, limit: 50_000 });
+          const live = budgetPayload(c.client);
+          return {
+            project: { id: c.id, name: c.name },
+            status: projects.find(c.id)?.status ?? 'unknown',
+            ...(redactDeep(live) as object),
+            projectDrift: live.snapshot.tiers['project-hour'].drift,
+            samples: {
+              since,
+              until,
+              ...bucketSamples(samples, since, until, q.points),
+              count: samples.length,
+            },
+          };
+        }),
     };
   });
 

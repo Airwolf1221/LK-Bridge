@@ -1974,11 +1974,14 @@ LegendKeeper key.
 
 ### Projects
 
-One bridge serves several LegendKeeper projects (for example `arkona`, the live world, and `test`).
+You work in one world: `arkona`. `list_projects` names the projects you may use and says which is the default; today
+that is Arkona alone. (The owner keeps a test world for the bridge's own checks. It is not offered to you and is not
+yours to ask for: naming it is refused as an unknown project.)
 
-- `list_projects` names them and says which is the default.
-- Every tool takes an optional `project`. Reads without it use the default project. **A write must name its project**
-  when the bridge serves more than one, so a forgotten argument can never land in the wrong world.
+- Every tool takes an optional `project`, and with Arkona alone you can leave it out: reads and writes go to Arkona.
+  **A write must name its project** only when `list_projects` shows `writesNeedProject: true` (several projects are
+  visible to you, for example when the owner has asked you to rehearse something on the test world), so a forgotten
+  argument can never land in the wrong world.
 - Every result names the project it used and ends with that project's budget line.
 - Each project has its own repository, its own assets and its own budget. Nothing carries over between projects.
 
@@ -2028,7 +2031,7 @@ Every refusal has a code and a plain message that names the next step. The commo
 | `SEARCH_SYNTAX`                          | The search query is malformed; the message says where.                                                                 |
 | `SECTION_AMBIGUOUS`, `SECTION_NOT_FOUND` | A section path matched several headings, or none. The options are listed.                                              |
 | `BUDGET_EXHAUSTED`                       | Wait until `retryAt`. Do not retry in a loop.                                                                          |
-| `PROJECT_REQUIRED`                       | A write did not name its project. Pass `project`.                                                                      |
+| `PROJECT_REQUIRED`                       | A write did not name its project, and several are visible to you (`list_projects`). Pass `project`.                    |
 | `VERSION_CONFLICT`                       | The page changed since you read it. Nothing was written: read again and redo the edit.                                 |
 | `requiresCanonicalApproval`              | The change touches protected canon: it waits for the owner. Never retry it.                                            |
 | `POLICY_DENIED`                          | This route is closed (a lifecycle change by another tool, a protected change). The message names the tool to use.      |

@@ -124,6 +124,21 @@ valid, its status and reason, and its settings (read-only); it can switch a proj
 confirmation, audited) and **Check again** a project's key. The sandbox flag is shown but only set from the server's
 shell (`npm run projects`).
 
+**One world (P1, [ADR 0095](adr/0095-p1-test-world-background-sandbox.md)).** The test world is a sandbox kept in the
+background, so the dashboard shows one world: the project switcher, the Overview, the budgets, the Review and proposal
+counts, the Jobs, Errors, Journal and Mappings pages (through the switcher) and the live events list only the other
+projects, and with no project chosen the dashboard never defaults to the sandbox. The **Projects** page ends with a
+small section, **Test world (sandbox, background)**: the project's name, its sandbox status, when the sandbox tooling
+last used it (the sandbox, soak, spike and rehearsal scripts, and a snapshot rehearsal; "never" until then) and its
+existing controls. The sandbox's maintenance runs no longer appear in the per-project lines.
+
+**Visible to agents.** The section's switch (the project setting `visibleToAgents`, off by default, only for a sandbox
+project) lets agents see and use the test world for a while, for a rehearsal you ask them to run. It is an audited
+setting (`project.set_setting`, with the old and new value), the time it was switched on is recorded and shown beside
+it, and **while it is on, a notice on every page says so** and links to the switch. Switching it off hides the test
+world again at once. It lifts only the agents' view: no scheduled job, snapshot, audit, index update or sweep runs for
+the test world either way.
+
 ## Low-level tools, per profile (v2 B2)
 
 Each profile row on **Clients & Access** has a **Low-level tools** checkbox (shown / hidden; hidden is the default). It

@@ -174,7 +174,10 @@ export async function openStream(): Promise<FakeSource> {
 
 // --------------------------------------------------------------------------------------------- mock data
 
-/** The two projects of the mock bridge (v2 A1): `baisheng` (the default) and `test` (a sandbox). */
+/**
+ * The two projects of the mock bridge (v2 A1): `baisheng` (the default) and `test`. Since P1 (ADR 0095) a sandbox
+ * project is kept out of the switcher, so `test` is an ordinary second project here; `sandboxProject()` is the test world.
+ */
 export const PROJECT_ID = 'lkp_baisheng';
 export const OTHER_PROJECT_ID = 'lkp_test';
 
@@ -209,8 +212,22 @@ export const otherProject = (over: Record<string, unknown> = {}) =>
     id: OTHER_PROJECT_ID,
     displayName: 'Test world',
     isDefault: false,
-    isSandbox: true,
+    isSandbox: false,
     keyVariable: 'LK_PROJECT_TEST_API_KEY',
+    ...over,
+  });
+
+/** P1: the test world, a sandbox project kept in the background (agents do not see it unless the owner allows it). */
+export const sandboxProject = (over: Record<string, unknown> = {}) =>
+  otherProject({
+    name: 'sandbox',
+    id: 'lkp_sandbox',
+    displayName: 'Test world',
+    isSandbox: true,
+    agentVisible: false,
+    agentVisibleSince: null,
+    sandboxLastUsedAt: null,
+    keyVariable: 'LK_PROJECT_SANDBOX_API_KEY',
     ...over,
   });
 

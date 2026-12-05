@@ -19,6 +19,7 @@ export { InstanceGuard, InstanceLockError, type InstanceGuardOptions } from './i
 export {
   PROJECT_SETTING_KEYS,
   SettingValueError,
+  assertSettingApplies,
   parseSettingValue,
   parseProjectSettings,
   projectSetting,
@@ -29,6 +30,8 @@ export {
 export {
   ALL_PROJECTS,
   isAllProjects,
+  runsBackgroundWork,
+  visibleToAgents,
   type AllProjects,
   type ProjectRecord,
   type ProjectScope,

@@ -42,6 +42,11 @@ export const registerProjects: Register = (api, ctx) => {
         displayName: p.displayName,
         isDefault: p.isDefault,
         isSandbox: p.isSandbox,
+        // P1 (ADR 0095): a sandbox project is kept in the background. Whether agents may see it (the owner's temporary
+        // opt-in), since when, and when the sandbox tooling last used it.
+        agentVisible: p.agentVisible,
+        agentVisibleSince: p.agentVisibleSince,
+        sandboxLastUsedAt: p.sandboxLastUsedAt,
         readOnly: p.readOnly,
         configured: p.configured,
         registered: p.registered,

@@ -31,6 +31,12 @@ export const projectSettingsSchema = z
     treeCanonicalNameRow: label.optional(),
     /** v2 A2: whether the hourly structural sweep runs for this project (default on). */
     treeSweepEnabled: z.boolean().optional(),
+    /**
+     * P1 (ADR 0095): a SANDBOX project is invisible to agents. On: the owner has temporarily made it visible, so an
+     * agent can be asked to rehearse something on the test world (list_projects names it; tools accept it). Default
+     * off; meaningful only for a sandbox project. Background work never runs for a sandbox project, whatever this says.
+     */
+    visibleToAgents: z.boolean().optional(),
     /** v2 A4: whether the regular asset-tree refresh (every 6 hours by default) runs for this project (default on). */
     assetRefreshEnabled: z.boolean().optional(),
     /** v2 C2a: the title of the key-value property set_facts writes facts to when the call names none. */
@@ -158,6 +164,14 @@ export const PROJECT_SETTING_KEYS: readonly {
     default: true,
     editable: true,
     help: 'Off: the hourly sweep skips this project; the daily consistency check still runs.',
+  },
+  {
+    key: 'visibleToAgents',
+    label: 'Sandbox: visible to agents',
+    kind: 'on/off',
+    default: false,
+    editable: true,
+    help: 'Only for a sandbox project (the test world, kept in the background). Off (the default): agents cannot see or use it, and list_projects does not name it. On: agents can be asked to rehearse something on it, until you switch it off; the dashboard shows when it was switched on. Scheduled work (snapshots, audits, the index, sweeps, backups) never runs for a sandbox project, on or off.',
   },
   {
     key: 'factsPropertyName',
@@ -384,6 +398,22 @@ export function projectSetting<K extends keyof ProjectSettings>(
 
 /** A LegendKeeper resource id as the API writes them (cuid2-style: a lowercase letter, then letters and digits). */
 const RESOURCE_ID = /^[a-z][0-9a-z]{1,63}$/;
+
+/**
+ * P1 (ADR 0095): settings that mean something only for a sandbox project. Throws `SettingValueError` when `key` is one
+ * of them and the project is not a sandbox (switching it off, or clearing it, is always fine).
+ */
+export function assertSettingApplies(
+  key: string,
+  value: string | number | boolean | null,
+  project: { readonly name: string; readonly isSandbox: boolean },
+): void {
+  if (key === 'visibleToAgents' && value === true && !project.isSandbox) {
+    throw new SettingValueError(
+      `"visibleToAgents" is for a sandbox project, and "${project.name}" is not one: every ordinary project is visible to agents already.`,
+    );
+  }
+}
 
 export class SettingValueError extends Error {
   constructor(message: string) {

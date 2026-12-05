@@ -161,7 +161,7 @@ function infoTool(deps: ToolDeps) {
               readOnly: controls.project?.readOnly ?? false,
               available,
             },
-            projects: deps.projects.configuredNames(),
+            projects: deps.projects.agentNames(),
             key: { role: looked.role, ...(looked.note ? { note: looked.note } : {}) },
             readOnly: {
               effective: controls.readOnly,
@@ -212,12 +212,14 @@ function listProjectsTool(deps: ToolDeps) {
     title: 'List projects',
     access: 'read',
     description:
-      'Lists the projects this bridge serves: name (pass it as `project`), id, which is the default (reads without `project` use it) and whether it is read-only. Use it when unsure which project to use; a write must name its project when there are several. Cost: none.',
+      'Lists the projects you may use: name (pass it as `project`), id, which is the default (calls without `project` use it) and whether it is read-only. Usually there is just one, and `project` can be left out everywhere; name one only when this lists more than one (a write then must). Cost: none.',
     inputSchema: z.object({}),
     annotations: READ_ANNOTATIONS,
     handler: () => {
-      const all = deps.projects.list().filter((p) => p.configured);
-      const def = deps.projects.defaultProject();
+      // P1 (ADR 0095): only what an agent may use. A sandbox project (the test world) is not named, counted or
+      // defaulted, unless the owner switched "Visible to agents" on for it.
+      const all = deps.projects.list().filter((p) => p.configured && p.agentVisible);
+      const def = deps.projects.agentDefault();
       // Never the sandbox flag, never a key or the name of its variable.
       const body = {
         project: def.name,

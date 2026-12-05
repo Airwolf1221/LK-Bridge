@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased — P1 The test world as a background sandbox
+
+- **One world for agents.** A project marked as a sandbox (the test world) is now invisible to agents. `list_projects`
+  omits it, and every tool refuses it, by name or id, exactly as it refuses a project that does not exist
+  (`UNKNOWN_PROJECT`, with only the visible names in `registered`). A write must name its project only while more than
+  one project is visible to agents, so with Arkona alone `project` is optional and defaults to Arkona. The parameter
+  stays on every tool; the tool descriptions, the server instructions and the bridge guide no longer tell an agent to
+  name a project.
+- **No background work for it.** No scheduled or manual maintenance job, budget sample, change snapshot, nightly full
+  snapshot, audit, full-text index update, inconsistency sweep queue entry or chronology automation runs for a sandbox
+  project, and **Run now** for it alone is refused (`PROJECT_IS_SANDBOX`). Snapshots, findings and backups it already
+  has are left to expire; nothing is deleted. The tree and asset tree's write-path re-reads, the bridge-wide image
+  sweeps and the offsite backup are kept (see the ADR).
+- **The scripts are unchanged.** The sandbox, soak, spike and rehearsal scripts, a snapshot rehearsal included, work
+  exactly as before and make every check they made. Each now stamps when it last used the project.
+- **One world on the dashboard.** The project switcher, the Overview, the budgets, the Review and proposal counts and
+  the per-project pages list only the other projects. The Projects page keeps a small **Test world (sandbox,
+  background)** section: its name, sandbox status, when the sandbox tooling last used it and its existing controls.
+- **Visible to agents** (new project setting `visibleToAgents`, off by default; only for a sandbox project): a
+  temporary, audited opt-in for a rehearsal you ask an agent to run on the test world. The time it was switched on is
+  recorded, and a notice shows on every dashboard page while it is on. It lifts only the agents' view; background work
+  still never runs. Migration `5710` adds `agent_visible_since` and `sandbox_last_used_at` to `projects`.
+  [ADR 0095](adr/0095-p1-test-world-background-sandbox.md)
+
 ## Unreleased — I1 Inconsistencies
 
 - **Retired descriptions.** You can now record, on the new Inconsistencies page, that some terms no longer describe a

@@ -1,10 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ConfirmProvider, Loading, ToastProvider } from './components';
-import { PROJECT_STATUS_LABELS } from './format';
+import { PROJECT_STATUS_LABELS, fmtAgo } from './format';
 import { Link, Router, useRoute } from './router';
 import { Sidebar, type NavItem } from './sidebar';
 import { StreamProvider, useStream, useStreamEvent, type SourceFactory } from './stream';
-import { useReloadOn } from './hooks';
+import { useNow, useReloadOn } from './hooks';
 import { ProjectProvider, useProject, useScopedApi } from './project';
 import { ReauthProvider } from './reauth';
 import type { ProposalCounts, ReviewCounts, SessionInfo } from './types';
@@ -273,6 +273,25 @@ function ProjectSwitcher({ counts }: { counts: ProposalCounts | undefined }) {
   );
 }
 
+/**
+ * P1 (ADR 0095): the owner's temporary opt-in ("Visible to agents" on a sandbox project) is shown on every page, so it
+ * is not forgotten: agents can see and use the test world until it is switched off on the Projects page.
+ */
+function SandboxVisibleBanner() {
+  const { visibleSandboxes } = useProject();
+  const now = useNow(30_000);
+  if (visibleSandboxes.length === 0) return null;
+  return (
+    <p className="note note-warn" role="status" data-testid="sandbox-visible-banner">
+      {visibleSandboxes.map((p) => p.name).join(', ')} (the test world) is <strong>visible to agents</strong>
+      {visibleSandboxes.length === 1 && visibleSandboxes[0]?.agentVisibleSince
+        ? ` since ${fmtAgo(visibleSandboxes[0].agentVisibleSince, now)}`
+        : ''}
+      . Switch it off on the <Link to="/projects">Projects page</Link> when the rehearsal is over.
+    </p>
+  );
+}
+
 function Shell({ session }: { session: SessionInfo }) {
   const { path } = useRoute();
   const { status } = useStream();
@@ -331,6 +350,7 @@ function Shell({ session }: { session: SessionInfo }) {
         </div>
       </aside>
       <main id="content">
+        <SandboxVisibleBanner />
         {/* Scoped pages wait for the project list; a new project remounts the page, so nothing of the last one stays. */}
         {ready ? <Routes key={selected ?? ''} session={session} /> : <Loading />}
       </main>

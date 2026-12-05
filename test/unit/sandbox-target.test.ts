@@ -21,6 +21,7 @@ import { SandboxGuardError } from '../sandbox/smoke.js';
 import {
   keyNames,
   keySourceLine,
+  recordSandboxUse,
   projectFlag,
   resolveReadOnlyTarget,
   resolveSandboxTarget,
@@ -334,4 +335,55 @@ describe('the scripts refuse a project that is not a sandbox (no request is made
     expect(r.status).toBe(2);
     expect(r.stderr).toMatch(/--project/);
   }, 60_000);
+});
+
+describe('P1 (ADR 0095): the scripts still work exactly as before, and stamp when they last used the test world', () => {
+  const read = (id: string) => {
+    const db = openDatabase(dbPath);
+    try {
+      return db
+        .prepare('SELECT is_sandbox AS s, sandbox_last_used_at AS at FROM projects WHERE id = ?')
+        .get(id) as { s: number; at: number | null };
+    } finally {
+      db.close();
+    }
+  };
+
+  it('a guard that passes returns the same target and records the use; the key is never in what is stamped', () => {
+    const before = Date.now();
+    const target = resolveSandboxTarget('test', multi, dbPath);
+    expect(target).toEqual({
+      name: 'test',
+      projectId: 'lkp_test',
+      apiKey: KEY,
+      keySource: 'env',
+      keyVariable: 'LK_PROJECT_TEST_API_KEY',
+    });
+    expect(read('lkp_test').at).toBeGreaterThanOrEqual(before);
+  });
+
+  it('a guard that refuses stamps nothing', () => {
+    expect(() => resolveSandboxTarget('arkona', multi, dbPath)).toThrow(/not marked as a sandbox/);
+    expect(read('lkp_arkona').at).toBeNull();
+    expect(() => resolveSandboxTarget('gone', multi, dbPath)).toThrow();
+    expect(read('lkp_gone').at).toBeNull();
+  });
+
+  it('the read-only round trip is not a use of the test world', () => {
+    const before = read('lkp_stored').at;
+    resolveReadOnlyTarget('stored', { SECRETS_MASTER_KEY: MASTER }, dbPath);
+    expect(read('lkp_stored').at).toBe(before);
+  });
+
+  it('recordSandboxUse moves the time forward only, never touches an ordinary project, and never throws', () => {
+    const t0 = Date.now() + 100_000;
+    expect(recordSandboxUse(dbPath, 'lkp_stored', t0)).toBe(true);
+    expect(read('lkp_stored').at).toBe(t0);
+    expect(recordSandboxUse(dbPath, 'lkp_stored', t0 - 500)).toBe(false); // never moved back
+    expect(read('lkp_stored').at).toBe(t0);
+    expect(recordSandboxUse(dbPath, 'lkp_arkona', t0)).toBe(false); // not a sandbox
+    expect(read('lkp_arkona').at).toBeNull();
+    expect(recordSandboxUse(join(dir, 'missing.db'), 'lkp_stored')).toBe(false); // no database: carried on
+    expect(recordSandboxUse(dir, 'lkp_stored')).toBe(false); // not a database at all
+  });
 });

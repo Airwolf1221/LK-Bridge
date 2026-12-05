@@ -15,7 +15,7 @@ import { keyHint } from '../secrets/crypto.js';
 import { WRITERS_LIMIT, WRITERS_MIN } from '../config/jobs.js';
 import { SYSTEM_PRINCIPAL, type ControlsView, type JobView } from '../jobs/index.js';
 import type { Profile, Scope } from '../policy/index.js';
-import { SettingValueError, parseSettingValue } from '../projects/index.js';
+import { SettingValueError, assertSettingApplies, parseSettingValue } from '../projects/index.js';
 import {
   canonConfigFrom,
   canonicalRulesSchema,
@@ -305,6 +305,7 @@ export function createAdminActions(d: AdminDeps) {
       let parsed: string | number | boolean | null;
       try {
         parsed = parseSettingValue(key, value);
+        assertSettingApplies(key, parsed, before);
       } catch (e) {
         if (e instanceof SettingValueError) throw new AdminHttpError(400, 'INVALID_SETTING', e.message);
         throw e;

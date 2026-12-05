@@ -73,7 +73,9 @@ const projectArg = z
   .min(1)
   .max(64)
   .optional()
-  .describe('The LegendKeeper project (name or id); default: the default project. See list_projects.');
+  .describe(
+    'The LegendKeeper project (name or id). Optional: leave it out unless list_projects shows more than one project.',
+  );
 
 /**
  * The two agent-facing proposal tools. Results follow the tool layer's shape (src/mcp/tools/shape.ts): compact JSON
@@ -84,7 +86,7 @@ export function proposalTools(proposals: ProposalService, o: ProposalToolsOption
     const named =
       project && body !== null && typeof body === 'object' ? { project: project.name, ...body } : body;
     // Every result ends with a budget line, like every other tool's: a refused `project` shows the default project's.
-    const fallback = !project && o.selector ? o.selector.projects.defaultProject() : null;
+    const fallback = !project && o.selector ? o.selector.projects.agentDefault() : null;
     const footerOf = project ?? fallback;
     const footer = footerOf && o.footer ? `\n${o.footer(footerOf)}` : '';
     return {
@@ -101,7 +103,7 @@ export function proposalTools(proposals: ProposalService, o: ProposalToolsOption
       const hint =
         sel.error.code === 'PROJECT_REQUIRED'
           ? 'Pass project with one of the names in registered (list_projects shows them all).'
-          : 'Call list_projects to see the projects this bridge serves.';
+          : 'Call list_projects to see the projects you may use.';
       return text({ error: { ...sel.error, hint } }, null, true);
     }
     return sel.project;

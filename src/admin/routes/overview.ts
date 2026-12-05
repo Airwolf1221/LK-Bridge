@@ -67,14 +67,18 @@ export const registerOverview: Register = (api, ctx) => {
     return {
       project,
       // v2 A1: every project's status, so a stopped one (a refused key, a mismatched id) shows here.
-      projects: projects.list().map((p) => ({
-        name: p.name,
-        id: p.id,
-        status: p.status,
-        reason: p.reason,
-        isDefault: p.isDefault,
-        readOnly: p.readOnly,
-      })),
+      // P1 (ADR 0095): one world; the sandbox project is kept off the dashboard's views (the Projects page shows it).
+      projects: projects
+        .list()
+        .filter((p) => !p.isSandbox)
+        .map((p) => ({
+          name: p.name,
+          id: p.id,
+          status: p.status,
+          reason: p.reason,
+          isDefault: p.isDefault,
+          readOnly: p.readOnly,
+        })),
       health,
       controls,
       activeJobs: {

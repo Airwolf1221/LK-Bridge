@@ -37,9 +37,13 @@ export function budgetPayload(lk: LkClient) {
 }
 
 /** Every project's budget, by LegendKeeper id (each project has its own governor, v2 A1). */
-export function allBudgets(projects: Pick<ProjectRegistry, 'clients'>) {
+export function allBudgets(
+  projects: Pick<ProjectRegistry, 'clients'> & Partial<Pick<ProjectRegistry, 'background'>>,
+) {
   const out: Record<string, ReturnType<typeof budgetPayload> & { name: string }> = {};
-  for (const c of projects.clients()) out[c.id] = { name: c.name, ...budgetPayload(c.client) };
+  // P1 (ADR 0095): a sandbox project is not part of the dashboard's one world.
+  for (const c of projects.clients())
+    if (projects.background?.(c.id) !== false) out[c.id] = { name: c.name, ...budgetPayload(c.client) };
   return { projects: out };
 }
 

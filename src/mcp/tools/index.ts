@@ -53,7 +53,7 @@ export { createUploadTransport } from './upload-http.js';
  * served by `get_bridge_guide` and as the resource lk-bridge://guides/bridge).
  */
 export const BRIDGE_INSTRUCTIONS =
-  'LK-Bridge gives governed access to LegendKeeper projects (list_projects). Every tool takes an optional project; a write must name its project when the bridge serves several.\n' +
+  'LK-Bridge gives governed access to the LegendKeeper world (list_projects shows it). Every tool takes an optional project: leave it out unless list_projects shows more than one.\n' +
   'FIRST call get_bridge_guide with section "How to decide", then read its section for your task before you do it; read get_markdown_guide before writing Markdown. Every result names its project and ends with that project’s budget line.\n' +
   'The four rules that matter most:\n' +
   '1. Use the high-level tools (search, get_resource, read_document, write_page, set_facts, create_*); the lk_api_* tools are only the fallback for a job none of them does.\n' +

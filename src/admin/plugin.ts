@@ -68,7 +68,13 @@ export async function adminPlugin(app: FastifyInstance, deps: AdminDeps): Promis
     health: (project, refresh) => health(project.id, refresh),
     // v2 A1: the `project` query parameter of every project-scoped route; default: the default project.
     project: (ref) => {
-      const p = ref ? projects.find(ref) : projects.defaultProject();
+      // P1 (ADR 0095): with no project named, the default; never a sandbox project by accident.
+      const dflt = projects.defaultProject();
+      const p = ref
+        ? projects.find(ref)
+        : dflt.isSandbox
+          ? (projects.list().find((x) => !x.isSandbox && x.id !== null && x.configured) ?? dflt)
+          : dflt;
       if (!p) {
         throw new AdminHttpError(
           400,

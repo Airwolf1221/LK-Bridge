@@ -1087,6 +1087,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     return { recorded: null };
   }, ROLE_RECORD_STORE);
   const audits: Audits = new Audits({
+    runsFor: (projectId) => projects.background(projectId),
     hidden,
     hidesDocument: (projectId, pageId, documentId) => {
       const row = o.db
@@ -1174,6 +1175,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   // v3 F3c (ADR 0054): the appraisal tools and the full-text index, over the snapshot overlay, the audits, the asset tree
   // and the proposals. Read-only: a fix is always ONE proposal for the owner.
   const appraisal: Appraisal = new Appraisal({
+    runsFor: (projectId) => projects.background(projectId),
     hidden,
     db: o.db,
     snapshots,
@@ -1253,6 +1255,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     consistency,
     audits: () => audits,
     reportsPerRunMax: () => toolsSettings.inconsistencyReportsPerRunMax ?? DEFAULT_REPORTS_PER_RUN,
+    runsFor: (projectId) => projects.background(projectId),
     now: () => (o.clock ?? systemClock).now(),
     audit: (actor, action, target, before, after) => policy.store.audit(actor, action, target, before, after),
   });
@@ -1380,6 +1383,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     projectSettings: (pid) => projectStore.byId(pid)?.settings ?? {},
     now: () => (o.clock ?? systemClock).now(),
     log: { warn: (obj, msg) => log.warn(obj, msg) },
+    markSandboxUsed: (pid) => void projects.markSandboxUsed(pid),
   });
   rehearsals.markInterrupted();
   const detachSnapshotCheckers = Object.entries(snapshotMapCheckers()).map(([name, fn]) =>
@@ -1759,6 +1763,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     workstreamOfJob: (projectId, jobId) => engine.queries.getJob(projectId, jobId)?.origin.workstream ?? null,
     pending: pendingChecksIn(o.db),
     now: () => (o.clock ?? systemClock).now(),
+    runsFor: (projectId) => projects.background(projectId),
     log: { info: (obj, msg) => log.info(obj, msg) },
   });
   afterEditRef.current = afterEdit;

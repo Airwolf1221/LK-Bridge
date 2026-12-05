@@ -34,7 +34,13 @@ import { keyHint } from '../secrets/crypto.js';
 import type { SecretStore } from '../secrets/store.js';
 import type { SelectableProjects } from './selection.js';
 import { ProjectStore } from './store.js';
-import type { ProjectRecord, ProjectStatus, ProjectView } from './types.js';
+import {
+  runsBackgroundWork,
+  visibleToAgents,
+  type ProjectRecord,
+  type ProjectStatus,
+  type ProjectView,
+} from './types.js';
 
 export interface RegistryLogger {
   info(obj: Record<string, unknown>, msg: string): void;
@@ -60,6 +66,13 @@ export interface ProjectsRuntime {
   unavailableReason(projectId: string): string | null;
   /** Ids of the projects served now, in configuration order. */
   activeIds(): string[];
+  /**
+   * P1 (ADR 0095): ids of the served projects the bridge's own background work may run for: `activeIds()` without the
+   * sandbox projects. Every scheduler iterates this, never `activeIds()`.
+   */
+  backgroundIds(): string[];
+  /** P1: whether background work may run for the project (false for a sandbox project, and for an unknown one). */
+  background(projectId: string): boolean;
   /** Calls `cb` whenever a project's status or flags change. Returns an unsubscribe function. */
   onChange(cb: (view: ProjectView) => void): () => void;
   /**
@@ -281,9 +294,56 @@ export class ProjectRegistry implements ProjectsRuntime, SelectableProjects {
     return out;
   }
 
-  /** Configured project names, in configuration order (what an agent may pass as `project`). */
+  /** Configured project names, in configuration order (the dashboard and the owner's tools see all of them). */
   configuredNames(): string[] {
     return [...this.entries.keys()];
+  }
+
+  // ---- P1 (ADR 0095): what agents may see. A sandbox project is invisible to them unless the owner allowed it.
+
+  /** Whether agents may see and use the configured project (by name). A name that is not configured: false. */
+  private entryVisible(e: Entry): boolean {
+    const r = e.id !== null ? this.records.get(e.id) : undefined;
+    return r ? visibleToAgents(r) : true;
+  }
+
+  /** The names an agent may pass as `project`, in configuration order (`list_projects`, the selector's refusals). */
+  agentNames(): string[] {
+    return [...this.entries.values()].filter((e) => this.entryVisible(e)).map((e) => e.config.name);
+  }
+
+  /** As `resolve`, but a project hidden from agents reads as unknown (undefined). */
+  agentResolve(ref: string): ProjectView | undefined {
+    const v = this.resolve(ref);
+    return v && v.agentVisible ? v : undefined;
+  }
+
+  /** As `byConfiguredName`, but a project hidden from agents reads as unknown (undefined). */
+  agentConfigured(name: string): ProjectView | undefined {
+    const v = this.byConfiguredName(name);
+    return v && v.agentVisible ? v : undefined;
+  }
+
+  /**
+   * The project an agent's read uses when it names none: the default project when agents may see it, else the first
+   * project they may (a sandbox project is never anyone's default by accident). With none, the placeholder.
+   */
+  agentDefault(): ProjectView {
+    const d = this.defaultProject();
+    if (d.agentVisible) return d;
+    const first = [...this.entries.values()].find((e) => this.entryVisible(e));
+    return first ? this.view(first) : NO_PROJECT;
+  }
+
+  /** P1: the sandbox tooling used the project (a rehearsal, a script run). Only sandbox projects are marked. */
+  markSandboxUsed(projectId: string, at?: number): boolean {
+    const changed = this.store.markSandboxUsed(projectId, at ?? this.clock.now());
+    if (changed) {
+      this.reload();
+      const v = this.viewById(projectId);
+      if (v) this.emit(v);
+    }
+    return changed;
   }
 
   /**
@@ -359,6 +419,15 @@ export class ProjectRegistry implements ProjectsRuntime, SelectableProjects {
 
   activeIds(): string[] {
     return [...this.entries.values()].filter((e) => e.status === 'active' && e.id).map((e) => e.id!);
+  }
+
+  backgroundIds(): string[] {
+    return this.activeIds().filter((id) => this.background(id));
+  }
+
+  background(projectId: string): boolean {
+    const r = this.records.get(projectId);
+    return r !== undefined && runsBackgroundWork(r);
   }
 
   admissionRefusal(projectId: string): string | null {
@@ -994,6 +1063,9 @@ export class ProjectRegistry implements ProjectsRuntime, SelectableProjects {
       keyConflict: e.keyConflict,
       draining: e.draining,
       archivedAt: null,
+      agentVisible: r ? visibleToAgents(r) : true,
+      agentVisibleSince: r?.agentVisibleSince ?? null,
+      sandboxLastUsedAt: r?.sandboxLastUsedAt ?? null,
     };
   }
 
@@ -1025,6 +1097,9 @@ export class ProjectRegistry implements ProjectsRuntime, SelectableProjects {
       keyConflict: null,
       draining: false,
       archivedAt: r.archivedAt,
+      agentVisible: visibleToAgents(r),
+      agentVisibleSince: r.agentVisibleSince,
+      sandboxLastUsedAt: r.sandboxLastUsedAt,
     };
   }
 
@@ -1099,6 +1174,9 @@ const NO_PROJECT: ProjectView = Object.freeze({
   keyConflict: null,
   draining: false,
   archivedAt: null,
+  agentVisible: true,
+  agentVisibleSince: null,
+  sandboxLastUsedAt: null,
 });
 
 export function createProjectRegistry(o: CreateProjectRegistryOptions): ProjectRegistry {

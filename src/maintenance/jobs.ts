@@ -67,7 +67,7 @@ export interface SnapshotMaintenance {
 export interface BuiltinJobDeps {
   readonly engine: JobEngine;
   /** Every project with a governor (the budget sampler samples each, v2 A1). */
-  readonly projects: Pick<ProjectsRuntime, 'activeIds' | 'anyClient'> & {
+  readonly projects: Pick<ProjectsRuntime, 'activeIds' | 'backgroundIds' | 'background' | 'anyClient'> & {
     clients?(): readonly { readonly id: string; readonly client: LkClient }[];
   };
   readonly db: Db;
@@ -242,9 +242,13 @@ export function builtinJobs(d: BuiltinJobDeps): MaintenanceJobDef[] {
       record: 'on-change', // every 10 s: a job record only if it fails
       scope: 'bridge', // one run samples every project's governor
       run: () => {
+        // P1 (ADR 0095): a sandbox project is not sampled (the Budgets page shows one world).
         const sampled = d.projects.clients
-          ? d.projects.clients().map((c) => ({ id: c.id, lk: c.client }))
-          : d.projects.activeIds().map((id) => ({ id, lk: d.projects.anyClient(id)! }));
+          ? d.projects
+              .clients()
+              .filter((c) => d.projects.background(c.id))
+              .map((c) => ({ id: c.id, lk: c.client }))
+          : d.projects.backgroundIds().map((id) => ({ id, lk: d.projects.anyClient(id)! }));
         for (const p of sampled) d.engine.recordBudgetSample(p.id, p.lk.governor.snapshot());
         return {
           summary: `Stored a budget sample for ${sampled.length} ${sampled.length === 1 ? 'project' : 'projects'}.`,

@@ -452,7 +452,7 @@ must **fail**, the firewall, the clock) and sign in at <https://lk.ottomoons.co.
 
 The sandbox script writes to LegendKeeper, so it runs only against a project **marked as a sandbox** in the bridge's
 database: the test world, never Arkona or Baisheng. Mark it once, after the bridge has started and checked its key (step 9;
-the Projects page then shows it). The flag can only be set here, from the server's shell, and the change is audited:
+the Projects page then shows it, in its **Test world (sandbox, background)** section). The flag can only be set here, from the server's shell, and the change is audited. From then on the project is kept in the background (P1, [ADR 0095](adr/0095-p1-test-world-background-sandbox.md)): agents cannot see it, no scheduled work runs for it, and the dashboard's project switcher leaves it out; the scripts below are unaffected:
 
 🔒 sudo (as `lkbridge`)
 

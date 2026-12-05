@@ -171,13 +171,23 @@ describe('the project selector', () => {
       status: id ? 'active' : 'verifying',
       reason: id ? null : 'not checked yet',
     }) as ProjectView;
-  const projects = (views: ProjectView[]) => ({
-    configuredNames: () => views.map((v) => v.name),
-    resolve: (ref: string) =>
-      views.find((v) => v.name === ref.toLowerCase()) ?? views.find((v) => v.id !== null && v.id === ref),
-    byConfiguredName: (n: string) => views.find((v) => v.name === n.toLowerCase()),
-    defaultProject: () => views.find((v) => v.isDefault)!,
-  });
+  // P1 (ADR 0095): a view with `agentVisible: false` is a sandbox project hidden from agents.
+  const projects = (views: ProjectView[]) => {
+    const resolve = (ref: string) =>
+      views.find((v) => v.name === ref.toLowerCase()) ?? views.find((v) => v.id !== null && v.id === ref);
+    const seen = (v: ProjectView | undefined) => (v && v.agentVisible !== false ? v : undefined);
+    return {
+      configuredNames: () => views.map((v) => v.name),
+      resolve,
+      byConfiguredName: (n: string) => views.find((v) => v.name === n.toLowerCase()),
+      defaultProject: () => views.find((v) => v.isDefault)!,
+      agentNames: () => views.filter((v) => v.agentVisible !== false).map((v) => v.name),
+      agentResolve: (ref: string) => seen(resolve(ref)),
+      agentConfigured: (n: string) => seen(views.find((v) => v.name === n.toLowerCase())),
+      agentDefault: () =>
+        seen(views.find((v) => v.isDefault)) ?? views.find((v) => v.agentVisible !== false)!,
+    };
+  };
   const two = projects([view('arkona', 'lkp_a', true), view('sandbox', 'lkp_s')]);
 
   it('resolves names (any case) and ids; refuses unknown names with the registered ones', () => {

@@ -9,6 +9,9 @@ import type { BudgetPayload, BudgetStreamPayload, ProjectInfo, ProjectsResponse 
  * one project's data (Overview, Jobs, Errors, Budgets, Journal, Proposals, Mappings) ask for the selected one with a
  * `project=<name>` query parameter. The choice is kept per browser (`lkb-project`); without one, the bridge's default
  * project is shown. Live events that name another project are ignored by those pages.
+ *
+ * P1 (ADR 0095): the dashboard shows ONE world. A sandbox project (the test world) is kept in the background: the
+ * switcher and the per-project pages list only the other projects. The Projects page alone sees `allProjects`.
  */
 
 export const PROJECT_STORAGE_KEY = 'lkb-project';
@@ -50,8 +53,14 @@ export interface ProjectApi {
   /** `GET /projects`, as last loaded (undefined until then, or when it failed). */
   data: ProjectsResponse | undefined;
   error: ApiError | undefined;
-  /** Every project the bridge knows (empty until the list has loaded). */
+  /** The projects the switcher and the per-project pages offer: every one but a sandbox (empty until loaded). */
   projects: ProjectInfo[];
+  /** Every project the bridge knows, sandbox projects included (the Projects page; empty until loaded). */
+  allProjects: ProjectInfo[];
+  /** The sandbox projects (the test world), kept in the background. */
+  sandboxes: ProjectInfo[];
+  /** The sandbox projects the owner has made visible to agents (a reminder shows while there are any). */
+  visibleSandboxes: ProjectInfo[];
   /** True once the list has loaded, or failed (the bridge's default project is then used): pages may load. */
   ready: boolean;
   defaultName: string | null;
@@ -84,8 +93,14 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
 
   const { data, error, reload } = list;
   const value = useMemo<ProjectApi>(() => {
-    const projects = data?.projects ?? [];
-    const defaultName = data?.default ?? null;
+    const allProjects = data?.projects ?? [];
+    const projects = allProjects.filter((p) => !p.isSandbox);
+    const sandboxes = allProjects.filter((p) => p.isSandbox && p.status !== 'archived');
+    const visibleSandboxes = sandboxes.filter((p) => p.agentVisible === true);
+    // The default is never a sandbox project here: the dashboard's one world is the first other project.
+    const stated = data?.default ?? null;
+    const defaultName =
+      stated && projects.some((p) => p.name === stated) ? stated : (projects[0]?.name ?? stated);
     // A stored choice the bridge no longer knows falls back to the default project.
     const selected = data ? (choice && projects.some((p) => p.name === choice) ? choice : defaultName) : null;
     const current = projects.find((p) => p.name === selected) ?? null;
@@ -94,6 +109,9 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       data,
       error,
       projects,
+      allProjects,
+      sandboxes,
+      visibleSandboxes,
       ready: data !== undefined || error !== undefined,
       defaultName,
       selected,
@@ -102,7 +120,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       select,
       reload,
       withProject: (path, name = selected) => pathWithProject(path, name),
-      nameOf: (id) => (id ? (projects.find((p) => p.id === id)?.name ?? null) : null),
+      nameOf: (id) => (id ? (allProjects.find((p) => p.id === id)?.name ?? null) : null),
       isSelected: (projectId) => !projectId || !selectedId || projectId === selectedId,
     };
   }, [data, error, choice, select, reload]);

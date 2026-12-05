@@ -5,6 +5,14 @@ A registry of scheduled housekeeping jobs, a scheduler that keeps its state in S
 `ui/src/pages/maintenance.tsx`, migration `src/db/migrations/0400_maintenance_mappings.sql`. Tests: `test/maintenance/`,
 `test/ui/maintenance.test.tsx`. Interpretation choices are in [ADR 0016](adr/0016-maintenance-and-mappings-choices.md).
 
+## Sandbox projects (P1)
+
+A project marked as a sandbox (the test world) is kept in the background ([ADR 0095](adr/0095-p1-test-world-background-sandbox.md)):
+no job runs for it, scheduled or by hand. A per-project job covers every served project that is not a sandbox, **Run
+now** for every project skips it, **Run now** for the sandbox alone is refused (`409 PROJECT_IS_SANDBOX`), and the job
+lines on the page list only the other projects. The same holds for the budget sampler and for the services the jobs
+call (snapshots, audits, the full-text index, the inconsistency sweep queue). Its earlier runs are left to expire.
+
 ## The registry
 
 Each job has an id, name, description, a default schedule, an enabled flag, an _implemented_ flag, and (kept in SQLite)

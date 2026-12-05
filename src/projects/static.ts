@@ -8,7 +8,7 @@ import type { LkClient } from '../lk/client.js';
 import type { ProjectsRuntime } from './registry.js';
 import type { SelectableProjects } from './selection.js';
 import { ProjectStore } from './store.js';
-import type { ProjectView } from './types.js';
+import { runsBackgroundWork, visibleToAgents, type ProjectView } from './types.js';
 
 export interface StaticProject {
   readonly client: LkClient;
@@ -60,6 +60,13 @@ export class StaticProjects implements ProjectsRuntime, SelectableProjects {
   activeIds(): string[] {
     return [...this.byId.entries()].filter(([, p]) => !p.unavailable).map(([id]) => id);
   }
+  backgroundIds(): string[] {
+    return this.activeIds().filter((id) => this.background(id));
+  }
+  background(projectId: string): boolean {
+    const r = this.store.byId(projectId);
+    return r !== undefined && runsBackgroundWork(r);
+  }
   onChange(cb: (v: ProjectView) => void): () => void {
     this.listeners.add(cb);
     return () => this.listeners.delete(cb);
@@ -77,6 +84,28 @@ export class StaticProjects implements ProjectsRuntime, SelectableProjects {
   }
   byConfiguredName(name: string): ProjectView | undefined {
     return this.resolve(name);
+  }
+  // P1 (ADR 0095): what agents may see (a sandbox project only while the owner allows it).
+  agentNames(): string[] {
+    return this.list()
+      .filter((v) => v.agentVisible)
+      .map((v) => v.name);
+  }
+  agentResolve(ref: string): ProjectView | undefined {
+    const v = this.resolve(ref);
+    return v?.agentVisible ? v : undefined;
+  }
+  agentConfigured(name: string): ProjectView | undefined {
+    return this.agentResolve(name);
+  }
+  agentDefault(): ProjectView {
+    const d = this.defaultProject();
+    return d.agentVisible ? d : (this.list().find((v) => v.agentVisible) ?? d);
+  }
+  markSandboxUsed(projectId: string, at?: number): boolean {
+    const changed = this.store.markSandboxUsed(projectId, at);
+    if (changed && this.byId.has(projectId)) for (const l of [...this.listeners]) l(this.view(projectId));
+    return changed;
   }
   defaultProject(): ProjectView {
     const rec = this.store.list().find((r) => r.isDefault && this.byId.has(r.id));
@@ -111,6 +140,9 @@ export class StaticProjects implements ProjectsRuntime, SelectableProjects {
       keyConflict: null,
       draining: false,
       archivedAt: r?.archivedAt ?? null,
+      agentVisible: r ? visibleToAgents(r) : true,
+      agentVisibleSince: r?.agentVisibleSince ?? null,
+      sandboxLastUsedAt: r?.sandboxLastUsedAt ?? null,
     };
   }
 

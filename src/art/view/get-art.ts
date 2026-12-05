@@ -188,7 +188,11 @@ export async function getArt(
   const pack = packs.get(o.packId);
   if (!pack) return fail('PACK_NOT_FOUND', `No pack ${o.packId}.`);
   if (!packs.attachment(pack.id, pd.project.id)) {
-    const attached = packs.view(pack.id)?.attachments.map((a) => a.projectName) ?? [];
+    const attached =
+      packs
+        .view(pack.id)
+        ?.attachments.filter((a) => a.agentVisible)
+        .map((a) => a.projectName) ?? [];
     return fail(
       'PACK_NOT_ATTACHED',
       `The ${pack.name} pack is not attached to the project ${pd.project.name}; its tools work only on ${attached.join(', ') || 'no project yet'}.`,

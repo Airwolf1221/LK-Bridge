@@ -94,6 +94,11 @@ export interface AfterEditDeps {
   readonly pending?: PendingChecks;
   /** The clock (default `Date.now`). */
   readonly now?: () => number;
+  /**
+   * P1 (ADR 0095): whether background work may run for the project. A sandbox project has no chronology automation: an
+   * edit of its chronology schedules nothing, and a check it owed is dropped at the start. Absent: every project.
+   */
+  readonly runsFor?: (projectId: string) => boolean;
   readonly log?: { info?(obj: Record<string, unknown>, msg: string): void };
 }
 
@@ -162,6 +167,7 @@ export function createAfterEdit(d: AfterEditDeps): AfterEditHook {
     );
   const hook = (projectId: string, change: ChangeTaken): boolean => {
     if (isChronologyJobTool(change.tool)) return false;
+    if (d.runsFor?.(projectId) === false) return false;
     const ready = d.chronology.readiness(projectId);
     if (!ready.ok) return false;
     const touched = chronologyDocumentsTouched(ready.config, change);
@@ -190,7 +196,7 @@ export function createAfterEdit(d: AfterEditDeps): AfterEditHook {
   };
   return Object.assign(hook, {
     resume(): number {
-      const owed = d.pending?.all() ?? [];
+      const owed = (d.pending?.all() ?? []).filter((p) => d.runsFor?.(p.projectId) !== false);
       for (const p of owed) schedule(p.projectId, Math.max(RESUME_MIN_MS, p.dueAt - now()));
       return owed.length;
     },

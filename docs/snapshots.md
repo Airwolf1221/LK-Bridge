@@ -39,7 +39,7 @@ safe.
 
 ## The rehearsal
 
-A rehearsal restores a full snapshot into a throwaway root of a sandbox project, compares it, and deletes the root.
+A rehearsal restores a full snapshot into a throwaway root of a sandbox project, compares it, and deletes the root. A sandbox project is kept in the background (P1, [ADR 0095](adr/0095-p1-test-world-background-sandbox.md)): no change snapshot or nightly full snapshot is taken of it, but a rehearsal still restores _into_ it (it is a deliberate use, and counts as the sandbox tooling's last use on the Projects page). Its old snapshots are left to expire.
 
 - **Sampled** (the default): about 50 pages chosen to cover every kind of block and document. Since v2 E5.4 a sample copies
   at most **25 events of each timeline** (spread over it, with every lane they use) and at most **40 features of each map**
