@@ -117,6 +117,8 @@ export interface AppraisalDeps {
   };
   /** Test seam: a snapshot source other than the service's own. */
   readonly source?: (projectId: string) => SnapshotSource;
+  /** P1 (ADR 0095): whether background work may run for the project (not for a sandbox project). Absent: yes. */
+  readonly runsFor?: (projectId: string) => boolean;
 }
 
 const ago = (ms: number): string => {
@@ -202,6 +204,7 @@ export class Appraisal {
 
   /** After a full snapshot completes (the snapshot service's hook): the overlay and the index rebuilt from it. */
   afterFullSnapshot(projectId: string): void {
+    if (this.d.runsFor?.(projectId) === false) return; // P1 (ADR 0095): no index updates for a sandbox project
     this.index.afterFullSnapshot(projectId);
   }
 

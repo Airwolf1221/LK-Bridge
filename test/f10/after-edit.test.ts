@@ -353,7 +353,12 @@ describe('the nightly check, chained (C3)', () => {
   const jobsWith = (state: { snapshot: boolean }, clock: FakeClock, calls: string[]) =>
     builtinJobs({
       engine: {} as never,
-      projects: { activeIds: () => [PROJECT], anyClient: () => undefined },
+      projects: {
+        activeIds: () => [PROJECT],
+        backgroundIds: () => [PROJECT],
+        background: () => true,
+        anyClient: () => undefined,
+      },
       db: {} as never,
       proposals: { expireDue: () => 0, pruneFinished: () => ({ removed: 0, cutoff: 0 }) },
       proposalRetentionMs: 1,

@@ -70,6 +70,7 @@ export interface BlockIdSweepDeps {
   >;
   readonly projects: {
     activeIds(): readonly string[];
+    backgroundIds(): readonly string[];
     nameOf(id: string): string;
     anyClient(id: string): { governor: { estimate: JobEngineGovernorEstimate } } | undefined;
   };
@@ -369,7 +370,8 @@ export class BlockIdSweep {
   async card(): Promise<SweepCard> {
     const st = this.store.state();
     const projects: ProjectCard[] = [];
-    for (const projectId of this.d.projects.activeIds()) {
+    // P1 (ADR 0095): never a sandbox project (it has no block-id sweep).
+    for (const projectId of this.d.projects.backgroundIds()) {
       let scan: CandidateScan | null;
       const reading = this.candidates(projectId);
       reading.catch(() => undefined);

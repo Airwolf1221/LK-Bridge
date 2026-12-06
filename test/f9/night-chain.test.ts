@@ -15,7 +15,12 @@ const PROJECT = 'proj_test';
 function jobsWith(state: { snapshot: boolean; audit: boolean }, clock: FakeClock, calls: string[]) {
   const jobs = builtinJobs({
     engine: {} as never,
-    projects: { activeIds: () => [PROJECT], anyClient: () => undefined },
+    projects: {
+      activeIds: () => [PROJECT],
+      backgroundIds: () => [PROJECT],
+      background: () => true,
+      anyClient: () => undefined,
+    },
     db: {} as never,
     proposals: { expireDue: () => 0, pruneFinished: () => ({ removed: 0, cutoff: 0 }) },
     proposalRetentionMs: 1,

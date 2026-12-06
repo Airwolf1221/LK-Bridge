@@ -78,7 +78,7 @@ export const registerReview: Register = (api, ctx) => {
     const c = review.counts(project.id);
     const byProject: Record<string, number> = {};
     for (const p of ctx.deps.runtime.projects.list())
-      if (p.id) byProject[p.name] = c.byProject.get(p.id) ?? 0;
+      if (p.id && !p.isSandbox) byProject[p.name] = c.byProject.get(p.id) ?? 0;
     return { project, unreviewed: c.unreviewed, byProject };
   });
 

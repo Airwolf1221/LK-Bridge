@@ -243,6 +243,8 @@ export interface PackView extends Pack {
   readonly attachments: readonly (PackAttachment & {
     readonly projectName: string;
     readonly served: boolean;
+    /** P1 (ADR 0095): agents may see the project (false for a sandbox project kept in the background). */
+    readonly agentVisible: boolean;
   })[];
   readonly tools: readonly string[];
 }
@@ -585,14 +587,25 @@ export function createPacks(d: PacksDeps): Packs {
     return out;
   };
 
+  /** P1 (ADR 0095): the projects agents cannot see (sandbox projects kept in the background). */
+  const hiddenFromAgents = (): Set<string> =>
+    new Set(
+      d.projects
+        .list()
+        .filter((p) => p.id !== null && !p.agentVisible)
+        .map((p) => p.id!),
+    );
+
   const viewOf = (pack: Pack): PackView => {
     const active = new Set(d.projects.activeIds());
+    const hidden = hiddenFromAgents();
     return {
       ...pack,
       attachments: store.attachments(pack.id).map((a) => ({
         ...a,
         projectName: projectName(a.projectId),
         served: active.has(a.projectId),
+        agentVisible: !hidden.has(a.projectId),
       })),
       tools: toolsOf(pack),
     };
@@ -1125,8 +1138,10 @@ export function createPacks(d: PacksDeps): Packs {
     },
     toolsOf,
     toolListed: (packId) => {
+      // A pack's tools are listed to agents only while a project they can see has it attached (P1, ADR 0095).
       const active = new Set(d.projects.activeIds());
-      return store.attachments(packId).some((a) => active.has(a.projectId));
+      const hidden = hiddenFromAgents();
+      return store.attachments(packId).some((a) => active.has(a.projectId) && !hidden.has(a.projectId));
     },
     governance,
     commands: {

@@ -89,7 +89,11 @@ export async function packBasis(
     return { ok: false, result: errorResult({ code: 'PACK_NOT_FOUND', message: `No pack ${packId}.` }, pd) };
   const attachment = packs.attachment(pack.id, pd.project.id);
   if (!attachment) {
-    const attached = packs.view(pack.id)?.attachments.map((a) => a.projectName) ?? [];
+    const attached =
+      packs
+        .view(pack.id)
+        ?.attachments.filter((a) => a.agentVisible)
+        .map((a) => a.projectName) ?? [];
     return {
       ok: false,
       result: errorResult(

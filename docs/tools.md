@@ -2,13 +2,13 @@
 
 LK-Bridge exposes LegendKeeper to Claude, Claude Code and ChatGPT as a small set of MCP tools. The 89 LegendKeeper operations sit behind a few **meta-tools**, so the tool list stays short; per-operation tools are optional. Every call goes through the job engine and the rate governor, and every result ends with a one-line budget footer.
 
-Since v2 A1 one bridge serves **several LegendKeeper projects** (each with its own key, so its own rate budget). Every tool takes an optional `project` argument, and every result names the project it used: see [Projects](#projects) and [projects.md](projects.md).
+Since v2 A1 one bridge serves **several LegendKeeper projects** (each with its own key, so its own rate budget). Every tool takes an optional `project` argument (needed for a write only while more than one project is visible to agents; with Arkona alone, it is optional), and every result names the project it used: see [Projects](#projects) and [projects.md](projects.md).
 
 Source: `src/mcp/tools/`. Design notes: [ADR 0011](adr/0011-tool-layer.md). Authentication: [auth.md](auth.md).
 
 ## Agent guidance (the MCP server `instructions`)
 
-> LK-Bridge gives governed access to LegendKeeper projects (list_projects). Every tool takes an optional project; a write must name its project when the bridge serves several.
+> LK-Bridge gives governed access to LegendKeeper projects (list_projects). Every tool takes an optional project; a write must name its project only when list_projects shows several.
 > FIRST call get_bridge_guide with section "How to decide", then read its section for your task before you do it; read get_markdown_guide before writing Markdown. Every result names its project and ends with that project’s budget line.
 > The four rules that matter most:
 >
@@ -97,19 +97,19 @@ to use the tool the message names, once, and not to try another route. Codes and
 
 ## Projects
 
-The bridge serves the projects listed in `LK_PROJECTS` (one key each; [projects.md](projects.md)). Every tool takes an optional **`project`**: a project name (any case) or its LegendKeeper id.
+The bridge serves the projects listed in `LK_PROJECTS` (one key each; [projects.md](projects.md)); agents see one world, Arkona (the test world is a sandbox kept in the background). Every tool takes an optional **`project`**: a project name (any case) or its LegendKeeper id.
 
-- **Unknown project:** refused with `UNKNOWN_PROJECT` and `registered`, the names you may use. Nothing is sent or recorded.
+- **Unknown project:** refused with `UNKNOWN_PROJECT` and `registered`, the names you may use. Nothing is sent or recorded. **One world (P1, [ADR 0095](adr/0095-p1-test-world-background-sandbox.md)):** the owner's test world is a sandbox kept in the background, so it is not in `registered`, and asking for it (by name or id) is refused exactly as a project that does not exist. Only while the owner has temporarily made it visible to agents is it listed and usable.
 - **Reads without `project`** use the default project (`LK_DEFAULT_PROJECT`).
-- **Writes without `project`** are refused with `PROJECT_REQUIRED` while the bridge serves more than one project (`REQUIRE_PROJECT_FOR_WRITES=true`, the default), so a forgotten argument can never land in the wrong project. With one project, or with the setting off, they go to the default project. This covers every write tool (`lk_api_write`, `lk_api_batch`, `lk_upload_image`, `bridge_job_cancel` and the write `lk_op_*` tools), and writes at scope `propose` too.
+- **Writes without `project`** are refused with `PROJECT_REQUIRED` while more than one project is visible to agents (`list_projects` shows `writesNeedProject: true`; `REQUIRE_PROJECT_FOR_WRITES=true`, the default), so a forgotten argument can never land in the wrong project. With one visible project (Arkona alone, the usual case), or with the setting off, they go to the default project, so `project` is optional. This covers every write tool (`lk_api_write`, `lk_api_batch`, `lk_upload_image`, `bridge_job_cancel` and the write `lk_op_*` tools), and writes at scope `propose` too.
 - **A project that is not served now** (its key was refused, it belongs to another project than the one stored, or LegendKeeper could not be reached at start-up) is refused with `PROJECT_UNAVAILABLE` and the reason. The other projects carry on.
 - **Each project has its own budget.** The footer names the project: `budget (arkona): …`. Exhausting one project's tier never slows another (the writer pool, `WRITERS_MAX`, is shared, with turns across projects).
 - **Records belong to a project.** Jobs, stored results, errors, journal entries and proposals are those of the asked project only: a job id of another project answers like one that does not exist.
 
-**`list_projects`** `{}`: the projects this bridge serves: `name` (pass it as `project`), LegendKeeper `id`, `displayName`, `default`, `readOnly`, `available` (with `reason` when not), and `writesNeedProject`. Never a key, and not whether a project is a sandbox.
+**`list_projects`** `{}`: the projects an agent may use: `name` (pass it as `project`), LegendKeeper `id`, `displayName`, `default`, `readOnly`, `available` (with `reason` when not), and `writesNeedProject`. Never a key. A sandbox project (the test world) is omitted unless the owner has made it visible to agents, and the list never says whether a project is a sandbox.
 
 ```json
-{"project":"arkona","count":2,"default":"arkona","writesNeedProject":true,"projects":[{"name":"arkona","id":"lkp_…","displayName":"Arkona","default":true,"readOnly":false,"available":true},{"name":"test","id":"lkp_…","displayName":"Test","default":false,"readOnly":false,"available":true}]}
+{"project":"arkona","count":1,"default":"arkona","writesNeedProject":false,"projects":[{"name":"arkona","id":"lkp_…","displayName":"Arkona","default":true,"readOnly":false,"available":true}]}
 budget (arkona): writes 0/120·min …
 ```
 
@@ -520,8 +520,8 @@ same job or proposal; `lastMajorRevision` overrides ([above](#last-major-revisio
 
 **`write_page`** `{ page, document?, mode, section?, markdown, baseVersion?, dropRegions?, dryRun?, detail?, lastMajorRevision?, plainEdit?, project }`:
 `access: write`, annotations `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`,
-`openWorldHint: false`. A `read` profile neither sees nor may call it. `project` follows A1's rule: required while the
-bridge serves several projects.
+`openWorldHint: false`. A `read` profile neither sees nor may call it. `project` follows A1's rule: required while more
+than one project is visible to agents (P1: with Arkona alone, optional).
 
 | Argument      | Meaning                                                                                                                                                                       |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -662,7 +662,7 @@ version.
 
 **`set_facts`** `{ page, facts?, links?, property?, baseFactsVersion?, dryRun?, lastMajorRevision?, project }`: `access: write`, annotations
 `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: false`, `openWorldHint: false`. A `read` profile
-neither sees nor may call it. `project` follows A1's rule: required while the bridge serves several projects.
+neither sees nor may call it. `project` follows A1's rule: required while more than one project is visible to agents (P1: with Arkona alone, optional).
 
 | Argument           | Meaning                                                                                                                                                                                                                                                                                           |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

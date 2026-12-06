@@ -5,7 +5,7 @@
  * - Unknown: refused (`UNKNOWN_PROJECT`) with the list of configured names.
  * - Omitted on a READ tool: the default project.
  * - Omitted on a WRITE tool: refused (`PROJECT_REQUIRED`) while REQUIRE_PROJECT_FOR_WRITES is on (the default) and more
- *   than one project is configured, so a forgotten argument can never land in the wrong project; with one project,
+ *   than one project is visible to agents (P1, ADR 0095: a sandbox project is not counted unless the owner allowed it), so a forgotten argument can never land in the wrong project; with one project,
  *   that project.
  * - A configured project whose key has never been verified has no id yet: refused (`PROJECT_UNAVAILABLE`).
  */
@@ -17,6 +17,14 @@ export interface SelectableProjects {
   resolve(ref: string): ProjectView | undefined;
   byConfiguredName(name: string): ProjectView | undefined;
   defaultProject(): ProjectView;
+  /**
+   * P1 (ADR 0095): the same, as an AGENT sees them. A sandbox project is invisible to agents unless the owner switched
+   * "Visible to agents" on for it: it is not named, not resolved and never the default; to an agent it is unknown.
+   */
+  agentNames(): string[];
+  agentResolve(ref: string): ProjectView | undefined;
+  agentConfigured(name: string): ProjectView | undefined;
+  agentDefault(): ProjectView;
 }
 
 export interface SelectedProject {
@@ -46,12 +54,15 @@ export class ProjectSelector {
   ) {}
 
   select(ref: string | undefined, access: 'read' | 'write'): ProjectSelection {
-    const registered = this.projects.configuredNames();
+    // P1 (ADR 0095): everything below sees only what an agent may see. A hidden sandbox project is not in `registered`,
+    // does not resolve, never counts toward "several projects" and is never the default: the refusal for it is the
+    // refusal for a project that does not exist, word for word.
+    const registered = this.projects.agentNames();
     const asked = ref?.trim();
     if (asked) {
-      const found = this.projects.resolve(asked);
+      const found = this.projects.agentResolve(asked);
       if (found?.id) return { ok: true, project: picked(found) };
-      const pending = this.projects.byConfiguredName(asked);
+      const pending = this.projects.agentConfigured(asked);
       if (pending) return { ok: false, error: unavailable(pending, registered) };
       return {
         ok: false,
@@ -74,7 +85,7 @@ export class ProjectSelector {
         },
       };
     }
-    const def = this.projects.defaultProject();
+    const def = this.projects.agentDefault();
     if (!def.id) return { ok: false, error: unavailable(def, registered) };
     return { ok: true, project: picked(def) };
   }

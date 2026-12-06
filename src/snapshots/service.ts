@@ -123,7 +123,9 @@ export interface SnapshotTree {
 export interface SnapshotServiceOptions {
   readonly db: Db;
   readonly engine: JobEngine;
-  readonly projects: Pick<ProjectsRuntime, 'client' | 'activeIds'> & { nameOf(id: string): string | null };
+  readonly projects: Pick<ProjectsRuntime, 'client' | 'activeIds' | 'backgroundIds' | 'background'> & {
+    nameOf(id: string): string | null;
+  };
   readonly tree: SnapshotTree;
   readonly settings: SnapshotStoreSettings;
   readonly assetHosts: readonly string[];
@@ -352,7 +354,7 @@ export class SnapshotService {
   backfillIndex(signal: AbortSignal = this.stopper.signal): Promise<{ paged: number; listed: number }> {
     return this.pages.backfill({
       signal,
-      busy: () => this.o.projects.activeIds().some((pid) => this.o.busy?.(pid) === true),
+      busy: () => this.o.projects.backgroundIds().some((pid) => this.o.busy?.(pid) === true),
       listMissing: async (id) => {
         const row = this.index.snapshot(id);
         const m = row ? await this.store.readManifest(row.path) : null;
@@ -364,7 +366,8 @@ export class SnapshotService {
 
   /** Runs interrupted by a restart, continued in the background (call once the projects are served). */
   resumeInterrupted(): void {
-    for (const pid of this.o.projects.activeIds()) {
+    // P1 (ADR 0095): never a sandbox project; its runs stay as they were.
+    for (const pid of this.o.projects.backgroundIds()) {
       const r = this.index.runningRun(pid, 'full');
       if (r)
         void loggedTask(this.taskLog(), 'snapshot run resumed', { project: pid, run: r.id }, () =>
@@ -740,6 +743,12 @@ export class SnapshotService {
    * page of the AI REPOSITORY (the root and the lifecycle indexes included), then the asset library.
    */
   async full(projectId: string, trigger: string): Promise<RunOutcome> {
+    if (!this.o.projects.background(projectId))
+      return {
+        skipped: true,
+        changed: false,
+        summary: 'Skipped: this is a sandbox project, kept in the background, so it is never snapshotted.',
+      };
     const key = `${projectId}:full`;
     if (this.running.has(key))
       return {
@@ -1134,6 +1143,8 @@ export class SnapshotService {
   observer(): WriteObserver {
     return {
       beforeWrite: (info: WriteStepInfo) => {
+        // P1 (ADR 0095): no change snapshots for a sandbox project (here and in every hook below).
+        if (!this.o.projects.background(info.projectId)) return;
         // A cascade delete takes the page's subtree with it: list it from the tree before it goes.
         if (info.opId !== 'deleteResource') return;
         const rid = info.params.path?.resourceId;
@@ -1157,6 +1168,7 @@ export class SnapshotService {
         }
       },
       afterWrite: (r: WriteStepResult) => {
+        if (!this.o.projects.background(r.projectId)) return;
         if (r.outcome !== 'succeeded' && !r.uncertain) return;
         const owed = piecesOf(r.opId, r.params, r.value);
         const tap = this.tapOf(r.projectId, r.jobId);
@@ -1195,7 +1207,7 @@ export class SnapshotService {
         }
       },
       jobEnding: async (info) => {
-        if (!this.taps.has(info.jobId)) return;
+        if (!this.o.projects.background(info.projectId) || !this.taps.has(info.jobId)) return;
         // Inside the job: never wait for budget here (a short budget leaves the pieces owed for the queue after the job).
         try {
           await this.takeChange(info.projectId, info.jobId, {
@@ -1212,6 +1224,7 @@ export class SnapshotService {
         }
       },
       afterRead: (info: ReadInfo) => {
+        if (!this.o.projects.background(info.projectId)) return;
         if (info.afterOwnWriteOf !== undefined) {
           try {
             if (JSON.stringify(info.value ?? null).length > MAX_TAP_VALUE_CHARS) return;
@@ -1248,6 +1261,7 @@ export class SnapshotService {
   }
 
   private queueChange(projectId: string, jobId: string): void {
+    if (!this.o.projects.background(projectId)) return; // P1 (ADR 0095): a sandbox project is never snapshotted
     this.changes = this.changes
       .then(async () => {
         await this.takeChange(projectId, jobId);

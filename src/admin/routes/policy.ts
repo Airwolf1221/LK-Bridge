@@ -193,7 +193,7 @@ export const registerPolicy: Register = (api, ctx) => {
     }
     const byProject: Record<string, number> = {};
     for (const p of ctx.deps.runtime.projects.list()) {
-      if (p.id) {
+      if (p.id && !p.isSandbox) {
         byProject[p.name] = cmd.listProposals('owner', {
           project: p.id,
           state: 'pending',

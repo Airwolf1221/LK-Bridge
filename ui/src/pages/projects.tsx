@@ -43,6 +43,11 @@ export function ProjectsPage() {
   const { data, error, reload } = useProject();
   const now = useNow();
   if (!data) return error ? <ErrorNote error={error} onRetry={reload} /> : <Loading />;
+  // P1 (ADR 0095): the dashboard shows one world. The sandbox project (the test world) is kept in the background: it
+  // has its own small section below, and is left out of the settings, canon and lifecycle cards.
+  const world: ProjectsResponse = { ...data, projects: data.projects.filter((p) => !p.isSandbox) };
+  const sandboxes = data.projects.filter((p) => p.isSandbox && p.status !== 'archived');
+  const agentProjects = world.projects.filter((p) => p.status !== 'archived').length;
   return (
     <>
       <PageHeader title="Projects">
@@ -54,9 +59,9 @@ export function ProjectsPage() {
         The LegendKeeper projects this bridge serves, each with its own key and its own request budget. The
         project chosen in the sidebar is the one the other pages show. The default project is{' '}
         <strong>{data.default}</strong>.{' '}
-        {data.requireProjectForWrites
-          ? 'Agents must name the project for every write when more than one project is registered.'
-          : 'A write that names no project goes to the default project.'}
+        {data.requireProjectForWrites && agentProjects > 1
+          ? 'Agents must name the project for every write while more than one project is visible to them.'
+          : 'Agents need not name a project: a call that names none goes to the default project.'}
       </p>
       {data.singleProjectForm && (
         <p className="note note-warn">
@@ -81,7 +86,7 @@ export function ProjectsPage() {
       ) : (
         <>
           <section className="card table-wrap" aria-labelledby="projects-h">
-            <h2 id="projects-h">All projects</h2>
+            <h2 id="projects-h">Projects</h2>
             <table>
               <thead>
                 <tr>
@@ -99,7 +104,7 @@ export function ProjectsPage() {
                 </tr>
               </thead>
               <tbody>
-                {data.projects.map((p) => (
+                {world.projects.map((p) => (
                   <ProjectRow
                     key={p.name}
                     project={p}
@@ -111,9 +116,17 @@ export function ProjectsPage() {
               </tbody>
             </table>
           </section>
-          <SettingsCard data={data} onChanged={reload} />
-          <CanonCard data={data} />
-          <LifecycleCard data={data} />
+          {sandboxes.length > 0 && (
+            <SandboxSection
+              sandboxes={sandboxes}
+              now={now}
+              onChanged={reload}
+              storedDefault={data.storedDefault ?? null}
+            />
+          )}
+          <SettingsCard data={world} onChanged={reload} />
+          <CanonCard data={world} />
+          <LifecycleCard data={world} />
         </>
       )}
     </>
@@ -438,6 +451,170 @@ function ProjectRow({
   );
 }
 
+/**
+ * P1 (ADR 0095): the test world. A sandbox project is kept in the background: agents do not see it, and no scheduled
+ * work (snapshots, audits, the index, sweeps, chronology automation, backups) runs for it. Here: its name, its sandbox
+ * status, when the sandbox tooling last used it, the owner's temporary "Visible to agents" switch (audited; shown on
+ * every page while on, so it is not forgotten), and the same controls as any project (read-only, key, pause, remove).
+ */
+function SandboxSection({
+  sandboxes,
+  now,
+  onChanged,
+  storedDefault,
+}: {
+  sandboxes: ProjectInfo[];
+  now: number;
+  onChanged: () => void;
+  storedDefault: string | null;
+}) {
+  return (
+    <section className="card table-wrap" aria-labelledby="sandbox-h" data-testid="sandbox-section">
+      <h2 id="sandbox-h">Test world (sandbox, background)</h2>
+      <p className="muted small-text">
+        The test world is kept out of the way. Agents cannot see it (
+        <span className="mono">list_projects</span> does not name it, and every tool treats it as unknown),
+        the dashboard does not offer it in the project switcher, and no scheduled work runs for it: no
+        snapshots, audits, full-text index, sweeps, chronology automation, backups or other jobs. The sandbox,
+        soak, spike and rehearsal scripts still use it, with their own key. Its earlier snapshots, findings
+        and backups are left to expire under the normal retention.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Display name</th>
+            <th>LegendKeeper id</th>
+            <th>Default</th>
+            <th>Sandbox</th>
+            <th>Read-only</th>
+            <th>Status</th>
+            <th>Key</th>
+            <th>
+              <span className="offscreen">Actions</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {sandboxes.map((p) => (
+            <SandboxRows
+              key={p.name}
+              project={p}
+              now={now}
+              onChanged={onChanged}
+              storedDefault={storedDefault}
+            />
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+function SandboxRows({
+  project: p,
+  now,
+  onChanged,
+  storedDefault,
+}: {
+  project: ProjectInfo;
+  now: number;
+  onChanged: () => void;
+  storedDefault: string | null;
+}) {
+  const { run, busy } = useAction();
+  const confirm = useConfirm();
+  const visible = p.agentVisible === true;
+  const setVisible = (value: boolean) =>
+    void confirm(
+      value
+        ? {
+            title: `Make ${p.name} visible to agents?`,
+            message: (
+              <>
+                <p>
+                  Agents will be able to list and use <strong>{p.name}</strong> (the test world), so one can
+                  be asked to rehearse something on it. Until you switch this off, every dashboard page shows
+                  a reminder.
+                </p>
+                <p className="muted small-text">
+                  Scheduled work still never runs for it. The change is audited, with the time it was switched
+                  on.
+                </p>
+              </>
+            ),
+            confirmLabel: 'Make visible to agents',
+            danger: true,
+          }
+        : {
+            title: `Hide ${p.name} from agents again?`,
+            message: (
+              <p>
+                Agents will no longer see <strong>{p.name}</strong>: every tool treats it as unknown again.
+                The change is audited.
+              </p>
+            ),
+            confirmLabel: 'Hide from agents',
+          },
+    ).then((ok) => {
+      if (ok)
+        void run(
+          () =>
+            api.put(`/projects/${encodeURIComponent(p.name)}/settings`, { key: 'visibleToAgents', value }),
+          value ? `${p.name} is visible to agents.` : `${p.name} is hidden from agents again.`,
+        ).then(onChanged);
+    });
+  return (
+    <>
+      <ProjectRow project={p} now={now} onChanged={onChanged} storedDefault={storedDefault} />
+      <tr data-sandbox-status={p.name}>
+        <td colSpan={9}>
+          <div className="row">
+            <Badge>sandbox</Badge>
+            <span>
+              Last used by the sandbox tooling:{' '}
+              <strong data-testid="sandbox-last-used">
+                {p.sandboxLastUsedAt ? fmtAgo(p.sandboxLastUsedAt, now) : 'never'}
+              </strong>
+            </span>
+            <span>
+              Visible to agents:{' '}
+              {visible ? (
+                <>
+                  <Badge tone="warn">on</Badge>
+                  {p.agentVisibleSince ? (
+                    <span data-testid="sandbox-visible-since">
+                      {' '}
+                      since {new Date(p.agentVisibleSince).toLocaleString()} (
+                      {fmtAgo(p.agentVisibleSince, now)})
+                    </span>
+                  ) : null}
+                </>
+              ) : (
+                <Badge>off</Badge>
+              )}
+            </span>
+            <Button
+              className="small"
+              busy={busy}
+              disabled={p.id === null}
+              aria-label={visible ? `Hide ${p.name} from agents` : `Make ${p.name} visible to agents`}
+              onClick={() => setVisible(!visible)}
+            >
+              {visible ? 'Hide from agents…' : 'Make visible to agents…'}
+            </Button>
+          </div>
+          {visible && (
+            <p className="note note-warn small-text">
+              Agents can see and use {p.name} while this is on. Switch it off when the rehearsal is over.
+            </p>
+          )}
+        </td>
+      </tr>
+    </>
+  );
+}
+
 /** OPS2: adding a project: a name, then its key in a write-only field, checked before anything is stored. */
 function AddProjectCard({ canManage, onChanged }: { canManage: boolean; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
@@ -675,7 +852,8 @@ function SettingsList({
   return (
     <dl className="settings-list">
       {keys
-        .filter((k) => k.kind !== 'rules')
+        // "Visible to agents" has its own control, in the Test world section.
+        .filter((k) => k.kind !== 'rules' && k.key !== 'visibleToAgents')
         .map((k) => (
           <div key={k.key} data-setting={k.key}>
             <dt>

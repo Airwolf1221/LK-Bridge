@@ -171,6 +171,8 @@ export interface InconsistencyDeps {
   };
   readonly audits?: () => { readonly store: AuditStore } | null;
   readonly reportsPerRunMax: () => number;
+  /** P1 (ADR 0095): whether background work may run for the project (not for a sandbox project). Absent: yes. */
+  readonly runsFor?: (projectId: string) => boolean;
   readonly now: () => number;
   readonly audit?: (
     actor: string,
@@ -683,6 +685,15 @@ export class Inconsistencies {
 
   /** The next subjects due for checking (never checked, or their passages changed since), after the cursor. */
   async queue(projectId: string, o: { readonly limit: number; readonly cursor?: string }): Promise<Obj> {
+    // P1 (ADR 0095): a sandbox project has no sweep queue, even while the owner has made it visible to agents.
+    if (this.d.runsFor?.(projectId) === false)
+      return {
+        subjects: [],
+        nextCursor: null,
+        scanned: 0,
+        totalSubjects: 0,
+        note: 'This project is a sandbox kept in the background: it has no sweep queue.',
+      };
     const { w, subjects } = await this.worldAndSubjects(projectId);
     const after = o.cursor ? decodeCursor(o.cursor) : null;
     const checks = this.store.checks(projectId);

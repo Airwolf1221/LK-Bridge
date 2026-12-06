@@ -39,6 +39,7 @@ export type MaintenanceErrorCode =
   | 'NOT_OWNER'
   /** v2 E5.1: Run now for a project the bridge does not serve now. */
   | 'PROJECT_NOT_SERVED'
+  | 'PROJECT_IS_SANDBOX'
   /** v3 F3.5 (ADR 0056): the job's prerequisite for enabling it is missing (`MaintenanceJobDef.canEnable`). */
   | 'PREREQUISITE_MISSING';
 
@@ -279,6 +280,13 @@ export class MaintenanceScheduler {
         `Project ${this.o.projects.nameOf(only)} is not served now, so ${def.name} cannot run for it.`,
       );
     }
+    // P1 (ADR 0095): no background job of any kind runs for a sandbox project, not even by hand.
+    if (only !== null && !this.o.projects.background(only)) {
+      throw new MaintenanceError(
+        'PROJECT_IS_SANDBOX',
+        `Project ${this.o.projects.nameOf(only)} is a sandbox kept in the background: no scheduled job runs for it, so ${def.name} cannot run for it.`,
+      );
+    }
     this.ensureRow(def);
     const done = this.track(only !== null ? this.executeFor(def, only) : this.execute(def, 'manual'));
     return { done, projectId: only };
@@ -382,8 +390,9 @@ export class MaintenanceScheduler {
    */
   private projectLines(def: MaintenanceJobDef): ProjectRunLine[] {
     const last = this.store.lastRunsByProject(def.id);
-    const ids = [...new Set([...this.o.projects.activeIds(), ...last.keys()])].filter(
-      (x) => x !== BRIDGE_WIDE,
+    // P1 (ADR 0095): a sandbox project has no background runs, so no line (its old runs expire with the retention).
+    const ids = [...new Set([...this.o.projects.backgroundIds(), ...last.keys()])].filter(
+      (x) => x !== BRIDGE_WIDE && this.o.projects.background(x),
     );
     const running = this.running.has(def.id) ? (this.runningTarget.get(def.id) ?? null) : null;
     return ids.map((id) => {
@@ -497,7 +506,7 @@ export class MaintenanceScheduler {
   /** P3 yields to P1 and P2 work: of its own project, or (bridge-wide) of any project. */
   private busy(def: MaintenanceJobDef, projectId: string | null): boolean {
     if (!def.usesLk) return false;
-    const ids = projectId !== null ? [projectId] : this.o.projects.activeIds();
+    const ids = projectId !== null ? [projectId] : this.o.projects.backgroundIds();
     return ids.some((id) => {
       const q = this.o.projects.anyClient(id)?.governor.snapshot().queues;
       return q !== undefined && q.P1 + q.P2 > 0;
@@ -507,7 +516,8 @@ export class MaintenanceScheduler {
   /** The projects a run covers: every served project for a per-project job, or one bridge-wide run (null). */
   private targets(def: MaintenanceJobDef): ({ id: string; name: string } | null)[] {
     if ((def.scope ?? 'bridge') === 'bridge') return [null];
-    return this.o.projects.activeIds().map((id) => ({ id, name: this.o.projects.nameOf(id) }));
+    // P1 (ADR 0095): never a sandbox project.
+    return this.o.projects.backgroundIds().map((id) => ({ id, name: this.o.projects.nameOf(id) }));
   }
 
   /**

@@ -44,7 +44,11 @@ export async function characterBrief(
   const pack = packs.get(o.packId);
   if (!pack) return errorResult({ code: 'PACK_NOT_FOUND', message: `No pack ${o.packId}.` }, pd);
   if (!packs.attachment(pack.id, pd.project.id)) {
-    const attached = packs.view(pack.id)?.attachments.map((a) => a.projectName) ?? [];
+    const attached =
+      packs
+        .view(pack.id)
+        ?.attachments.filter((a) => a.agentVisible)
+        .map((a) => a.projectName) ?? [];
     return errorResult(
       {
         code: 'PACK_NOT_ATTACHED',

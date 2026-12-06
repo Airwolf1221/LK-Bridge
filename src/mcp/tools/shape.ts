@@ -205,7 +205,9 @@ export const projectArg = z
   .min(1)
   .max(64)
   .optional()
-  .describe('Project name or id (list_projects). Required for a write when several projects are served.');
+  .describe(
+    'Project name or id. Optional: leave it out unless list_projects shows more than one project (then name it on a write).',
+  );
 
 /**
  * Resolves the call's `project` and runs `fn` with deps bound to it. An unknown project, a write with no project while
@@ -228,13 +230,13 @@ export function selectionError(deps: ToolDeps, error: ProjectSelectionError): Mc
   const hint =
     error.code === 'PROJECT_REQUIRED'
       ? 'Pass project with one of the names in registered (list_projects shows them all).'
-      : 'Call list_projects to see the projects this bridge serves.';
+      : 'Call list_projects to see the projects you may use.';
   const text = `${JSON.stringify({ error: { ...error, hint } })}\n${defaultFooter(deps)}`;
   return { content: [{ type: 'text', text }], isError: true };
 }
 
 function defaultFooter(deps: Pick<ToolDeps, 'projects'>): string {
-  const d = deps.projects.defaultProject();
+  const d = deps.projects.agentDefault();
   return footerFor(deps, d.id, d.name);
 }
 
@@ -307,7 +309,7 @@ const NEXT_STEP: Readonly<Record<string, string>> = {
     'Nothing was written. This change is protected canon: only the owner can accept it, with “Approve and accept as canon”. Tell the person it is waiting for them; never retry it or look for another route.',
   JOB_NOT_FOUND:
     'Only your own jobs in this project are visible. Call bridge_job_status without a jobId to list them, and pass the project the work ran in.',
-  UNKNOWN_PROJECT: 'Pass one of the registered project names (list_projects).',
+  UNKNOWN_PROJECT: 'Pass one of the registered project names (list_projects), or leave `project` out.',
 };
 
 function jsonOf(e: JobsError): ToolErrorBody {

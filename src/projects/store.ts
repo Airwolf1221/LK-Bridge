@@ -19,6 +19,8 @@ interface Row {
   updated_at: number;
   verified_at: number | null;
   archived_at: number | null;
+  agent_visible_since: number | null;
+  sandbox_last_used_at: number | null;
 }
 
 function toRecord(r: Row): ProjectRecord {
@@ -36,6 +38,8 @@ function toRecord(r: Row): ProjectRecord {
     updatedAt: r.updated_at,
     verifiedAt: r.verified_at,
     archivedAt: r.archived_at ?? null,
+    agentVisibleSince: r.agent_visible_since ?? null,
+    sandboxLastUsedAt: r.sandbox_last_used_at ?? null,
   };
 }
 
@@ -148,17 +152,70 @@ export class ProjectStore {
       }
       if (value === null || value === undefined) delete current[key];
       else current[key] = value;
+      const at = this.now();
       this.db
         .prepare('UPDATE projects SET settings = ?, updated_at = ? WHERE id = ?')
-        .run(JSON.stringify(current), this.now(), id);
+        .run(JSON.stringify(current), at, id);
+      // P1 (ADR 0095): "Visible to agents" records when it was switched on (kept while it stays on), and forgets it
+      // when it is switched off, in the same transaction, so the dashboard's "on since" can never disagree with it.
+      if (key === 'visibleToAgents') {
+        if (value === true) {
+          this.db
+            .prepare(
+              'UPDATE projects SET agent_visible_since = COALESCE(agent_visible_since, ?) WHERE id = ?',
+            )
+            .run(at, id);
+        } else {
+          this.db.prepare('UPDATE projects SET agent_visible_since = NULL WHERE id = ?').run(id);
+        }
+      }
       return this.byId(id);
     })();
   }
 
+  /**
+   * Switching the sandbox flag off also switches "Visible to agents" off: it means something only for a sandbox, and a
+   * project that later becomes one again starts hidden.
+   */
   setSandbox(id: string, sandbox: boolean): ProjectRecord | undefined {
-    this.db
-      .prepare('UPDATE projects SET is_sandbox = ?, updated_at = ? WHERE id = ?')
-      .run(sandbox ? 1 : 0, this.now(), id);
+    this.db.transaction(() => {
+      this.db
+        .prepare('UPDATE projects SET is_sandbox = ?, updated_at = ? WHERE id = ?')
+        .run(sandbox ? 1 : 0, this.now(), id);
+      if (!sandbox) this.clearAgentVisible(id);
+    })();
     return this.byId(id);
+  }
+
+  /** P1: removes the "Visible to agents" opt-in (the setting and its timestamp). */
+  private clearAgentVisible(id: string): void {
+    const r = this.db.prepare('SELECT settings FROM projects WHERE id = ?').get(id) as
+      { settings: string } | undefined;
+    if (!r) return;
+    try {
+      const parsed: unknown = JSON.parse(r.settings || '{}');
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && 'visibleToAgents' in parsed) {
+        const { visibleToAgents: _gone, ...rest } = parsed as Record<string, unknown>;
+        this.db.prepare('UPDATE projects SET settings = ? WHERE id = ?').run(JSON.stringify(rest), id);
+      }
+    } catch {
+      // Unreadable settings are left as they are (they read as empty).
+    }
+    this.db.prepare('UPDATE projects SET agent_visible_since = NULL WHERE id = ?').run(id);
+  }
+
+  /**
+   * P1: the sandbox tooling used the project now (a script run, a snapshot rehearsal). Only a sandbox project is
+   * marked; the time moves forward only, so two writers never move it back. Returns whether a row was changed.
+   */
+  markSandboxUsed(id: string, at: number = this.now()): boolean {
+    return (
+      this.db
+        .prepare(
+          `UPDATE projects SET sandbox_last_used_at = ? WHERE id = ? AND is_sandbox = 1
+             AND (sandbox_last_used_at IS NULL OR sandbox_last_used_at < ?)`,
+        )
+        .run(at, id, at).changes > 0
+    );
   }
 }

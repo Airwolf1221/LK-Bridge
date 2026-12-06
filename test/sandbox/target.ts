@@ -19,7 +19,8 @@
  * master key is never put in any process's environment. Without `LKB_ENV_FILE` (a developer's machine) they come from
  * the environment.
  *
- * Nothing here prints a key. The bridge's database is opened read-only, to read that one project's row and its key.
+ * Nothing here prints a key. The bridge's database is opened read-only, to read that one project's row and its key;
+ * the one write is a best-effort timestamp of the use (`recordSandboxUse`, P1, ADR 0095).
  */
 import { accessSync, constants, existsSync } from 'node:fs';
 import Database from 'better-sqlite3';
@@ -151,6 +152,7 @@ function resolveTarget(
     );
   }
   const db = new Database(dbPath, { readonly: true, fileMustExist: true });
+  let result: ReadOnlyTarget;
   try {
     let row: { id: string; name: string; is_sandbox: number; archived_at?: number | null } | undefined;
     try {
@@ -197,7 +199,7 @@ function resolveTarget(
           `Add the project's key on the dashboard's Projects page (Replace key), then run this again.`,
       );
     }
-    return {
+    result = {
       name: n,
       projectId: row.id,
       apiKey: key.apiKey,
@@ -207,6 +209,37 @@ function resolveTarget(
     };
   } finally {
     db.close();
+  }
+  // P1 (ADR 0095): the dashboard says when the sandbox tooling last used the test world. Only a script that may WRITE
+  // (every guard but the read-only round trip) counts, and only once every check above has passed.
+  if (requireSandbox) recordSandboxUse(dbPath, result.projectId);
+  return result;
+}
+
+/**
+ * P1 (ADR 0095): stamps `projects.sandbox_last_used_at` of a sandbox project, so the Projects page can say when the
+ * sandbox tooling last used it. The ONE write these scripts make to the bridge's database, best effort: a database
+ * that cannot be written (a read-only mount, a release before the column existed, a busy lock) is left as it is and
+ * the script carries on. Never throws; never touches a project that is not a sandbox.
+ */
+export function recordSandboxUse(dbPath: string, projectId: string, now: number = Date.now()): boolean {
+  try {
+    const w = new Database(dbPath, { fileMustExist: true });
+    try {
+      w.pragma('busy_timeout = 3000');
+      return (
+        w
+          .prepare(
+            `UPDATE projects SET sandbox_last_used_at = ? WHERE id = ? AND is_sandbox = 1
+               AND (sandbox_last_used_at IS NULL OR sandbox_last_used_at < ?)`,
+          )
+          .run(now, projectId, now).changes > 0
+      );
+    } finally {
+      w.close();
+    }
+  } catch {
+    return false;
   }
 }
 

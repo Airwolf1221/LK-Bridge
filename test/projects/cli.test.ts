@@ -124,3 +124,54 @@ describe('npm run projects', () => {
     db2.close();
   });
 });
+
+describe('P1 (ADR 0095): a sandbox project is kept in the background', () => {
+  const dbPath = join(dir, 'p1.db');
+
+  it('says so when marking it, lists who can see it, and records and forgets the "Visible to agents" time', () => {
+    const db = openDatabase(dbPath);
+    runMigrations(db);
+    const store = new ProjectStore(db, () => 5_000);
+    store.insert({ id: 'lkp_test', name: 'test', displayName: 'Test world', verifiedAt: 1_000 });
+    store.insert({ id: 'lkp_arkona', name: 'arkona', displayName: 'Arkona', verifiedAt: 1_000 });
+    db.close();
+
+    // Only a sandbox project can be made visible to agents; an ordinary one already is.
+    const refused = run(dbPath, 'set', 'test', 'visibleToAgents', 'on');
+    expect(refused).toMatchObject({ code: 2, out: expect.stringMatching(/for a sandbox project/) as string });
+
+    const marked = run(dbPath, 'sandbox', 'test', 'on');
+    expect(marked.out).toMatch(
+      /kept in the background: agents cannot see it, and no scheduled work runs for it/,
+    );
+    expect(run(dbPath, 'list').out).toMatch(/test .*sandbox yes {2}agents cannot see it {2}last used never/);
+    expect(run(dbPath, 'list').out).not.toMatch(/arkona .*agents/);
+
+    expect(run(dbPath, 'set', 'test', 'visibleToAgents', 'on')).toMatchObject({ code: 0 });
+    expect(run(dbPath, 'list').out).toMatch(/test .*agents visible since \d{4}-\d{2}-\d{2}/);
+    const on = openDatabase(dbPath);
+    expect(new ProjectStore(on).byName('test')).toMatchObject({ settings: { visibleToAgents: true } });
+    expect(new ProjectStore(on).byName('test')!.agentVisibleSince).not.toBeNull();
+    on.close();
+
+    // Off, or cleared: the time is forgotten.
+    expect(run(dbPath, 'set', 'test', 'visibleToAgents', 'off')).toMatchObject({ code: 0 });
+    const off = openDatabase(dbPath);
+    expect(new ProjectStore(off).byName('test')!.agentVisibleSince).toBeNull();
+    off.close();
+    run(dbPath, 'set', 'test', 'visibleToAgents', 'on');
+    run(dbPath, 'set', 'test', 'visibleToAgents', '-');
+    const cleared = openDatabase(dbPath);
+    expect(new ProjectStore(cleared).byName('test')!.agentVisibleSince).toBeNull();
+    cleared.close();
+
+    // No longer a sandbox: agents see it again, and the switch is forgotten.
+    run(dbPath, 'set', 'test', 'visibleToAgents', 'on');
+    expect(run(dbPath, 'sandbox', 'test', 'off').out).toMatch(/agents see it again/);
+    const after = openDatabase(dbPath);
+    const row = new ProjectStore(after).byName('test')!;
+    expect(row.agentVisibleSince).toBeNull();
+    expect(row.settings.visibleToAgents).toBeUndefined();
+    after.close();
+  });
+});

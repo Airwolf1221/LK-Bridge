@@ -175,6 +175,8 @@ export interface GovernanceAuditHook {
 }
 
 export interface AuditDeps {
+  /** P1 (ADR 0095): whether background work may run for the project (a sandbox project is never audited). Absent: yes. */
+  readonly runsFor?: (projectId: string) => boolean;
   readonly hidden?: (name: unknown) => boolean;
   readonly hidesDocument?: (projectId: string, pageId: string, documentId: string) => boolean;
   readonly db: Db;
@@ -573,6 +575,14 @@ export class Audits {
 
   /** One audit run. Reads the snapshot store and the bridge's own database; never LegendKeeper. */
   async run(projectId: string, trigger: 'snapshot' | 'manual' | 'schedule'): Promise<AuditOutcome> {
+    if (this.d.runsFor?.(projectId) === false)
+      return {
+        runId: '',
+        state: 'skipped',
+        summary: 'Skipped: this is a sandbox project, kept in the background, so it is never audited.',
+        changed: false,
+        skipped: true,
+      };
     if (this.running.has(projectId))
       return {
         runId: this.store.runningRun(projectId)?.id ?? '',

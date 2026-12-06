@@ -35,6 +35,30 @@ export interface ProjectRecord {
   readonly verifiedAt: number | null;
   /** OPS2: when the project was removed on the dashboard (it is then archived: history kept, read-only). */
   readonly archivedAt: number | null;
+  /** P1 (ADR 0095): when "Visible to agents" was switched on for this (sandbox) project; null while it is off. */
+  readonly agentVisibleSince: number | null;
+  /** P1 (ADR 0095): when the sandbox tooling last used this (sandbox) project; null until it has. */
+  readonly sandboxLastUsedAt: number | null;
+}
+
+/**
+ * P1 (ADR 0095): whether agents may see and use a project. Every ordinary project: yes. A sandbox project (the test
+ * world) is kept in the background, so no, unless the owner has switched "Visible to agents" on for it.
+ */
+export function visibleToAgents(p: {
+  readonly isSandbox: boolean;
+  readonly agentVisibleSince: number | null;
+}): boolean {
+  return !p.isSandbox || p.agentVisibleSince !== null;
+}
+
+/**
+ * P1 (ADR 0095): whether the bridge's own background work (scheduled snapshots, audits, the full-text index, sweeps,
+ * chronology automation, backups, maintenance jobs, samplers) may run for a project. A sandbox project: never, however
+ * visible it is made to agents.
+ */
+export function runsBackgroundWork(p: { readonly isSandbox: boolean }): boolean {
+  return !p.isSandbox;
 }
 
 /**
@@ -81,4 +105,10 @@ export interface ProjectView {
   /** OPS2: paused and draining before removal: takes no new work; running work finishes. */
   readonly draining: boolean;
   readonly archivedAt: number | null;
+  /** P1 (ADR 0095): agents may see and use it (every ordinary project; a sandbox only while the owner allows it). */
+  readonly agentVisible: boolean;
+  /** P1: when "Visible to agents" was switched on (a sandbox project's opt-in); null while it is off. */
+  readonly agentVisibleSince: number | null;
+  /** P1: when the sandbox tooling last used the project; null until it has (or for an ordinary project). */
+  readonly sandboxLastUsedAt: number | null;
 }

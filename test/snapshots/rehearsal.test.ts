@@ -135,6 +135,30 @@ describe('the rehearsal', () => {
       expect(w!.repo.blocks.get(doc)).toEqual(b);
   });
 
+  it('P1 (ADR 0095): into a sandbox kept in the background it still restores and compares exactly, and counts as the sandbox tooling’s use; no background work is owed for it', async () => {
+    const { snapshotId } = await setup();
+    const store = new ProjectStore(w!.stack.db);
+    expect(store.byName('test')).toMatchObject({ isSandbox: true, sandboxLastUsedAt: null });
+    const before = Date.now();
+    const rh = w!.stack.runtime.rehearsals;
+    const row = await rh.start({
+      targetProject: 'test',
+      snapshotId,
+      mode: 'sampled',
+      keep: false,
+      by: 'owner',
+      max: 5,
+    });
+    const done = (await rh.settled(row.id))!;
+    expect(done.state, done.error ?? '').toBe('succeeded');
+    expect((done.result as { differences: unknown[] }).differences).toEqual([]);
+    expect(store.byName('test')!.sandboxLastUsedAt).toBeGreaterThanOrEqual(before);
+    // The rehearsal's writes owed no change snapshot (a sandbox project has no background work), and no job is left owing one.
+    const jobs = w!.stack.runtime.engine.queries.listJobs(PROJECT, { limit: 50 }) as { id: string }[];
+    expect(jobs.length).toBeGreaterThan(0);
+    for (const j of jobs) expect(w!.stack.runtime.snapshots.index.owedFor(PROJECT, j.id)).toEqual([]);
+  });
+
   it('writes the guarded signals inert: no [BSRC] page, no Authoritative Status and no CANON tag appear in the sandbox', async () => {
     const { snapshotId } = await setup();
     const rh = w!.stack.runtime.rehearsals;

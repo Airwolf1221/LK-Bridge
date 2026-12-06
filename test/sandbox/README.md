@@ -9,6 +9,13 @@ found as the bridge finds it (OPS2, `target.ts`): the key in the bridge's encryp
 single-project form). With `LKB_ENV_FILE` set, those few names are read from that file (the wrappers do this);
 otherwise from the environment. `LK_SANDBOX_API_KEY` and `LK_SANDBOX_PROJECT_ID` are retired.
 
+P1 ([ADR 0095](../../docs/adr/0095-p1-test-world-background-sandbox.md)): the sandbox project is **kept in the background**
+by the running bridge: agents cannot see it and no scheduled work runs for it. None of this changes how these scripts
+work: the guard, the key, every check and the snapshot rehearsal are as before (their own temporary runtimes do not
+carry the sandbox flag). The one addition: once the guard has passed, a script that may write stamps
+`projects.sandbox_last_used_at` (best effort; a database that cannot be written is left alone) so the dashboard's
+Projects page can say when the test world was last used.
+
 ```bash
 DB_PATH=… LK_PROJECT_TEST_API_KEY=… LKB_SANDBOX_PROJECT=test npm run test:sandbox
 ```

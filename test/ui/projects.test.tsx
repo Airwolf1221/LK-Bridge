@@ -216,7 +216,7 @@ describe('the project switcher', () => {
 });
 
 describe('Projects page', () => {
-  const projects = () =>
+  const projects = (sandbox = false) =>
     projectsJson([
       {
         ...project({
@@ -229,6 +229,7 @@ describe('Projects page', () => {
         apiKey: 'lk_live_SECRET_VALUE_1234',
       },
       otherProject({
+        isSandbox: sandbox,
         readOnly: true,
         status: 'stopped',
         reason: 'The key belongs to another LegendKeeper project than the one stored.',
@@ -250,7 +251,7 @@ describe('Projects page', () => {
     ]);
 
   it('lists every project with its flags, status and reason, and its key by variable name only', async () => {
-    installApi({ ...baseRoutes(), 'GET /projects': projects() });
+    installApi({ ...baseRoutes(), 'GET /projects': projects(true) });
     renderApp('/ui/projects');
     expect(await screen.findByRole('heading', { level: 1, name: 'Projects' })).toBeInTheDocument();
     expect(within(nav()).getByRole('link', { name: /^Projects/ })).toHaveAttribute('aria-current', 'page');

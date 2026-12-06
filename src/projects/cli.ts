@@ -23,6 +23,7 @@ import { PolicyStore } from '../policy/store.js';
 import {
   PROJECT_SETTING_KEYS,
   SettingValueError,
+  assertSettingApplies,
   parseSettingValue,
   type ProjectSettings,
 } from './settings.js';
@@ -64,6 +65,11 @@ export function runProjectsCommand(
         out(
           `${p.name}  id ${p.id}  ${p.displayName ? `"${p.displayName}"  ` : ''}` +
             `default ${p.isDefault ? 'yes' : 'no'}  sandbox ${p.isSandbox ? 'yes' : 'no'}  ` +
+            // P1 (ADR 0095): a sandbox project is background-only; agents see it only while the owner allows it.
+            (p.isSandbox
+              ? `agents ${p.agentVisibleSince !== null ? `visible since ${iso(p.agentVisibleSince)}` : 'cannot see it'}  ` +
+                `last used ${p.sandboxLastUsedAt === null ? 'never' : iso(p.sandboxLastUsedAt)}  `
+              : '') +
             `read-only ${p.readOnly ? 'yes' : 'no'}  verified ${iso(p.verifiedAt)}`,
         );
       }
@@ -103,8 +109,10 @@ export function runProjectsCommand(
       out(
         sandbox
           ? `Project "${p.name}" (${p.id}) is now a sandbox: the sandbox, soak and spike scripts may write to it. ` +
-              'Only ever do this for a test world.'
-          : `Project "${p.name}" (${p.id}) is no longer a sandbox: the scripts refuse it.`,
+              'It is kept in the background: agents cannot see it, and no scheduled work runs for it ' +
+              '(the dashboard can make it visible to agents for a rehearsal). Only ever do this for a test world.'
+          : `Project "${p.name}" (${p.id}) is no longer a sandbox: the scripts refuse it, agents see it again, ` +
+              'and the bridge’s scheduled work resumes for it.',
       );
       return 0;
     }
@@ -136,6 +144,7 @@ export function runProjectsCommand(
       let value: string | number | boolean | null;
       try {
         value = parseSettingValue(key!, valueParts.join(' '));
+        assertSettingApplies(key!, value, p);
       } catch (e) {
         out(e instanceof SettingValueError ? e.message : String(e));
         return 2;

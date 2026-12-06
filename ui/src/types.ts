@@ -61,6 +61,13 @@ export interface ProjectInfo {
   displayName: string | null;
   isDefault: boolean;
   isSandbox: boolean;
+  /**
+   * P1 (ADR 0095): a sandbox project (the test world) is kept in the background. Whether agents may see it (the owner's
+   * temporary opt-in; always true for an ordinary project), since when, and when the sandbox tooling last used it.
+   */
+  agentVisible?: boolean;
+  agentVisibleSince?: number | null;
+  sandboxLastUsedAt?: number | null;
   /** The project's own read-only flag (the bridge-wide flag on the Settings page applies as well). */
   readOnly: boolean;
   /** Listed in the env file with a key. */

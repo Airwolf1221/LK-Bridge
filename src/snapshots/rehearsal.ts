@@ -103,6 +103,8 @@ export interface RehearsalDeps {
   readonly projectSettings: (projectId: string) => Readonly<Record<string, unknown>>;
   readonly now: () => number;
   readonly log?: { warn(obj: Record<string, unknown>, msg: string): void };
+  /** P1 (ADR 0095): called when a rehearsal starts, so the Projects page can say when the sandbox was last used. */
+  readonly markSandboxUsed?: (projectId: string) => void;
   /** Test seam: how long one wait for a job lasts (default 25 s). */
   readonly waitMs?: number;
 }
@@ -766,6 +768,7 @@ export class Rehearsals {
     max?: number;
   }): Promise<RehearsalRow> {
     const { plan, loaded, manifest } = await this.plan(o);
+    this.d.markSandboxUsed?.(plan.target.projectId);
     const id = `rh_${randomBytes(8).toString('hex')}`;
     this.d.svc.index.createRehearsal({
       id,
