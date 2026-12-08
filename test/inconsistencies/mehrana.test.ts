@@ -281,6 +281,29 @@ describe('Part 2: the sweep queue and the context', () => {
     expect(again).toBeDefined();
     expect(again.why).toMatch(/changed/i);
   });
+
+  it('I1.1: the index’s update asks for the background precompute; its stored digests answer the queue alike', async () => {
+    const inc = w.stack.runtime.inconsistencies;
+    const asked = vi.spyOn(inc, 'schedulePrecompute');
+    try {
+      edit(M.annals, [
+        para('an1', 'Mehrana’s hair is copper-auburn, not blonde.'),
+        para('an2', 'Court rolls.'),
+      ]);
+      await w.snapshot();
+      const before = await allDue();
+      expect(asked).toHaveBeenCalledWith(PROJECT);
+      const pre = await inc.precompute(PROJECT);
+      expect(pre).toMatchObject({ subjects: expect.any(Number) });
+      const stored = inc.store.digests(PROJECT);
+      expect(stored.get(MEHRANA)?.digest).toBe(before.find((s) => s.key === MEHRANA).digest);
+      expect(await allDue()).toEqual(before);
+      // A second precompute with nothing changed works nothing out again.
+      expect(await inc.precompute(PROJECT)).toMatchObject({ computed: 0 });
+    } finally {
+      asked.mockRestore();
+    }
+  });
 });
 
 describe('Part 2: reports', () => {

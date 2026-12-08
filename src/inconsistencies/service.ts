@@ -10,8 +10,15 @@
  * - **Part 3, the Inconsistencies pane** (`items`, `decide`, `reopen`, `fix`): the consistency findings, the retired-
  *   description findings and the agents' reports in one list; Fix is one job the owner confirms (./fix.ts), Intentional
  *   and Dismiss are recorded and suppress re-reports. Every decision is audited.
+ *
+ * I1.1 (ADR 0096): the sweeps no longer hold the event loop. The world and the subjects are kept per project while
+ * nothing they depend on changes (the consistency world's stamp, the declarations, the scope); each subject's passages
+ * are cached by a fingerprint of what they depend on (its names, the pages holding them, each page's content and scope),
+ * bounded by INCONSISTENCY_CACHE_MAX_PASSAGES; each subject's digest is stored (migration 5720) and precomputed in the
+ * background after the full-text index changes, so the queue compares stored digests with the checks. The work is steps
+ * run by `runSliced` (never a stretch much past SLICE_MS), and one inconsistency computation runs per project at a time.
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Db } from '../db/open.js';
 import { pageUnits } from '../appraisal/fts.js';
 import { FullText } from '../appraisal/fts.js';
@@ -21,10 +28,18 @@ import { MAIN } from '../consistency/service.js';
 import { isNonCurrent, type MatchedAs, type NameIndex } from '../consistency/extract.js';
 import { nameKeyOf } from '../packs/naming/namesakes.js';
 import { textKey } from '../packs/engine/text.js';
-import { Slicer } from '../observability/slices.js';
+import { runSliced, Slicer, type Steps } from '../observability/slices.js';
+import { ProjectLock, WeighedCache } from './cache.js';
 import type { AuditStore } from '../audits/store.js';
 import type { Finding } from '../audits/types.js';
-import { findTerms, isRetirementStatement, retiredMentions, type MentionKind } from './retired.js';
+import {
+  findTerms,
+  folded,
+  isRetirementStatement,
+  mayHoldTerms,
+  retiredMentions,
+  type MentionKind,
+} from './retired.js';
 import {
   InconsistencyError,
   InconsistencyStore,
@@ -33,6 +48,7 @@ import {
   type ReportPassage,
   type RetiredDeclaration,
   type StoredDecision,
+  type StoredDigest,
   type StoredReport,
 } from './store.js';
 
@@ -47,6 +63,15 @@ export const CONTEXT_MAX = 500;
 export const MARK_MAX = 50;
 /** The most terms one declaration holds. */
 export const TERMS_MAX = 20;
+/** I1.1: `INCONSISTENCY_CACHE_MAX_PASSAGES`' default (about 25 MB of cached passages). */
+export const DEFAULT_CACHE_MAX_PASSAGES = 50_000;
+/**
+ * I1.1: the version of the passages' computation, part of every generation and fingerprint (a change here recomputes the
+ * stored digests; the digests themselves are computed as before, so the agents' checks stay valid).
+ */
+const PASSAGES_VERSION = 1;
+/** I1.1: passages handled between two places a sliced pass may stop. */
+const STEP_PASSAGES = 32;
 
 const sha1 = (s: string) => createHash('sha1').update(s).digest('hex');
 const tidy = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -162,15 +187,35 @@ export type InconsistencyFixer = (
   },
 ) => Promise<{ readonly jobId?: string; readonly proposalId?: string; readonly summary: string | null }>;
 
+/** I1.1: what a page's entry in the overlay says of its content (the hashes of its pieces). */
+interface PageContent {
+  readonly resourceSha?: string | null;
+  readonly sidebarSha?: string | null;
+  readonly documents?: readonly { readonly sha256?: string }[];
+}
+
 export interface InconsistencyDeps {
   readonly db: Db;
   readonly consistency: Pick<Consistency, 'world'> & {
+    /**
+     * I1.1: what the consistency world is built from, brought up to date (the index caught up); null when it cannot be
+     * built or is not to be kept. Absent: the world is built for every call.
+     */
+    readonly worldStamp?: (projectId: string) => Promise<string | null>;
     readonly d: {
-      readonly appraisal: { readonly index: { pages(projectId: string): ReadonlyMap<string, unknown> } };
+      readonly appraisal: {
+        readonly index: {
+          pages(projectId: string): ReadonlyMap<string, unknown>;
+          /** The index's state: its build time is part of every fingerprint. */
+          state?(projectId: string): { readonly builtAt: number } | null;
+        };
+      };
     };
   };
   readonly audits?: () => { readonly store: AuditStore } | null;
   readonly reportsPerRunMax: () => number;
+  /** I1.1: INCONSISTENCY_CACHE_MAX_PASSAGES (read on each use). Absent: the default. */
+  readonly cacheMaxPassages?: () => number;
   /** P1 (ADR 0095): whether background work may run for the project (not for a sandbox project). Absent: yes. */
   readonly runsFor?: (projectId: string) => boolean;
   readonly now: () => number;
@@ -181,6 +226,49 @@ export interface InconsistencyDeps {
     before?: unknown,
     after?: unknown,
   ) => void;
+}
+
+/** I1.1: a subject's passages and what was left out (one scope), cached by the subject's fingerprint. */
+interface SubjectResult {
+  readonly passages: readonly Passage[];
+  readonly excluded: Partial<Record<Exclusion, number>>;
+  /** The passages as the context lists them (authority pages first, then by page), made once. */
+  sorted?: readonly Passage[];
+}
+
+/** I1.1: one passage of a page as the sweeps read it (cached per page content), with its text folded in lower case. */
+interface PagePassage {
+  readonly unit: TextUnit;
+  readonly text: string;
+  readonly id: string;
+  readonly nonCurrent: boolean;
+  readonly lower: string;
+}
+
+/** I1.1: a subject's digest and passage count (the default scope). */
+interface SubjectDigest {
+  readonly digest: string;
+  readonly passages: number;
+}
+
+/**
+ * I1.1: everything a sweep works from while nothing it depends on changes: the consistency world, the subjects and the
+ * scope, with what was learnt of them (each subject's candidate pages, fingerprint and digest).
+ */
+interface Generation {
+  /** What it was built from (the world's stamp, the declarations, the scope); unique when it cannot be kept. */
+  readonly key: string;
+  readonly kept: boolean;
+  readonly w: World;
+  readonly subjects: readonly Subject[];
+  readonly inScope: ReadonlyMap<string, unknown>;
+  /** What every fingerprint shares: the computation's version, the index's build, the pre-rewrite rule. */
+  readonly env: string;
+  readonly candidates: Map<string, readonly string[]>;
+  readonly fingerprints: Map<string, string>;
+  readonly digests: Map<string, SubjectDigest>;
+  /** Each page's full-text rows (first, last, count), read once. */
+  readonly rows: Map<string, string>;
 }
 
 /** A principal reporting or marking (from the connection's token). */
@@ -231,10 +319,44 @@ export class Inconsistencies {
   readonly store: InconsistencyStore;
   private readonly fts: FullText;
   private fixer: InconsistencyFixer | null = null;
+  /** I1.1: one inconsistency computation per project at a time. */
+  private readonly lock = new ProjectLock();
+  /** I1.1: each project's current generation. */
+  private readonly generations = new Map<string, Generation>();
+  /** I1.1: subjects' passages by fingerprint and scope, bounded by INCONSISTENCY_CACHE_MAX_PASSAGES. */
+  private readonly results: WeighedCache<SubjectResult | readonly PagePassage[]>;
+  private readonly scopeKeys = new WeakMap<object, string>();
+  private scheduler: ((projectId: string) => void) | null = null;
+  private unitsReader: ReturnType<typeof pageUnits> | null = null;
+  private rowsQuery: { get(...args: unknown[]): unknown } | null = null;
+  /** How many subjects' passages were worked out (not found in the cache): the precompute's account. */
+  private workedOut = 0;
 
   constructor(readonly d: InconsistencyDeps) {
     this.store = new InconsistencyStore(d.db, d.now);
     this.fts = new FullText(d.db);
+    this.results = new WeighedCache(() => d.cacheMaxPassages?.() ?? DEFAULT_CACHE_MAX_PASSAGES);
+    // A declaration names subjects and their pages: the generation goes, and the digests are worked out again.
+    this.store.onDeclarationsChanged = (projectId) => {
+      this.generations.delete(projectId);
+      this.schedulePrecompute(projectId);
+    };
+  }
+
+  /** I1.1: who runs the background precompute (the runtime's background runner, debounced). */
+  setScheduler(fn: ((projectId: string) => void) | null): void {
+    this.scheduler = fn;
+  }
+
+  /** I1.1: the background precompute asked for (after the full-text index changed); nothing without a scheduler. */
+  schedulePrecompute(projectId: string): void {
+    if (this.d.runsFor?.(projectId) === false) return;
+    this.scheduler?.(projectId);
+  }
+
+  /** I1.1: what is cached now (the measurements and the tests). */
+  cacheStats(): { readonly results: number; readonly passages: number; readonly generations: number } {
+    return { results: this.results.size, passages: this.results.weight, generations: this.generations.size };
   }
 
   setFixer(f: InconsistencyFixer): void {
@@ -429,7 +551,7 @@ export class Inconsistencies {
   }
 
   /** The pages whose text holds any of the phrases (the full-text index; a phrase's words in order). */
-  private pagesHolding(projectId: string, phrases: readonly string[]): Set<string> {
+  private *pagesHolding(projectId: string, phrases: readonly string[]): Steps<Set<string>> {
     const out = new Set<string>();
     for (const p of phrases) {
       const value = p
@@ -437,38 +559,131 @@ export class Inconsistencies {
         .filter((x) => x !== '')
         .join(' ');
       if (value === '') continue;
+      // One query at a time, its rows read whole: a turn between two never leaves a statement open.
       for (const id of this.fts.pagesFor(projectId, { value, phrase: true }).keys()) out.add(id);
+      yield;
     }
     return out;
   }
 
+  /** The texts a subject is found by: its names, and on its own pages the names it shares too. */
+  private nameTexts(s: Subject): string[] {
+    return [...new Set([...s.names, ...[...s.keys].filter((k) => s.ownOnly.has(k))])];
+  }
+
+  /** The pages that may hold a subject's passages (holding one of its names, and its authority pages), in order. */
+  private *candidatePages(g: Generation, s: Subject): Steps<readonly string[]> {
+    const hit = g.candidates.get(s.key);
+    if (hit) return hit;
+    const pages = yield* this.pagesHolding(g.w.projectId, [...s.names, ...this.nameTexts(s)]);
+    for (const id of s.authorityPageIds) pages.add(id);
+    const sorted = [...pages].sort();
+    g.candidates.set(s.key, sorted);
+    return sorted;
+  }
+
+  /** A page's full-text rows (first, last and count): they change whenever the page is indexed again. */
+  private pageRows(g: Generation, pageId: string): string {
+    let r = g.rows.get(pageId);
+    if (r === undefined) {
+      this.rowsQuery ??= this.d.db.prepare(
+        `SELECT MIN(fts_rowid) AS lo, MAX(fts_rowid) AS hi, COUNT(*) AS n FROM appraisal_fts_rows
+         WHERE project_id = ? AND page_id = ?`,
+      );
+      const x = this.rowsQuery.get(g.w.projectId, pageId) as {
+        lo: number | null;
+        hi: number | null;
+        n: number;
+      };
+      r = `${x.lo ?? ''}-${x.hi ?? ''}-${x.n}`;
+      g.rows.set(pageId, r);
+    }
+    return r;
+  }
+
+  /** What a page's passages are made from: its pieces' hashes in the overlay and its rows in the full-text index. */
+  private contentOf(g: Generation, pageId: string): string {
+    const c = g.inScope.get(pageId) as PageContent | undefined;
+    const pieces = c
+      ? `${c.resourceSha ?? ''}/${c.sidebarSha ?? ''}/${(c.documents ?? []).map((d) => d.sha256 ?? '').join(',')}`
+      : '';
+    return `${pieces}|${this.pageRows(g, pageId)}`;
+  }
+
+  /**
+   * I1.1: a page's passages (its sentences and sidebar fields, with their ids), worked out once per content and shared by
+   * every subject the page names (kept in the passages' cache, by the page's content).
+   */
+  private pagePassages(g: Generation, pageId: string): readonly PagePassage[] {
+    const key = `page|${g.env}|${g.w.projectId}|${pageId}|${this.contentOf(g, pageId)}`;
+    const hit = this.results.get(key);
+    if (hit) return hit as readonly PagePassage[];
+    this.unitsReader ??= pageUnits(this.d.db, 'indexed');
+    const units = this.unitsReader(g.w.projectId, pageId);
+    const out: PagePassage[] = this.passagesOf(g.w, units, pageId).map((p) => ({
+      ...p,
+      lower: folded(p.text).flat.toLowerCase(),
+    }));
+    this.results.set(key, out, Math.max(1, out.length));
+    return out;
+  }
+
+  /**
+   * I1.1: the fingerprint of everything a subject's passages depend on: its names and keys, its authority pages, and
+   * each page that may hold them with its scope (why it is left out), whether it is the subject's own, its name and
+   * lifecycle, and its content; with the computation's version, the index's build and the pre-rewrite rule. Equal
+   * fingerprints, equal passages: a change elsewhere in the world leaves the subject's cached passages and digest valid.
+   */
+  private *fingerprintSteps(g: Generation, s: Subject): Steps<string> {
+    const hit = g.fingerprints.get(s.key);
+    if (hit) return hit;
+    const pages = yield* this.candidatePages(g, s);
+    const rows: unknown[] = [];
+    let n = 0;
+    for (const pageId of pages) {
+      if (++n % 64 === 0) yield;
+      const info = g.w.page(pageId);
+      rows.push([
+        pageId,
+        this.pageExclusion(g.w, g.inScope, pageId),
+        this.ownPage(g.w, s, pageId),
+        s.authorityPageIds.has(pageId),
+        info.name,
+        info.lifecycle,
+        this.contentOf(g, pageId),
+      ]);
+    }
+    const fp = sha1(
+      JSON.stringify([
+        g.env,
+        s.key,
+        s.names,
+        [...s.keys].sort(),
+        [...s.ownOnly].sort(),
+        [...s.authorityPageIds].sort(),
+        rows,
+      ]),
+    ).slice(0, 24);
+    g.fingerprints.set(s.key, fp);
+    return fp;
+  }
+
   /**
    * Every passage of a subject: on its authority pages (and its own pages) every passage, elsewhere every sentence that
-   * names it; with what was left out, by reason.
+   * names it; with what was left out, by reason. As steps: a page at a time, and within a long page every few passages.
    */
-  subjectPassages(
-    w: World,
+  private *passageSteps(
+    g: Generation,
     s: Subject,
-    o: { readonly include?: ReadonlySet<Includable>; readonly units?: Map<string, TextUnit[]> } = {},
-  ): { passages: Passage[]; excluded: Partial<Record<Exclusion, number>> } {
-    const include = o.include ?? new Set<Includable>();
-    const inScope = this.d.consistency.d.appraisal.index.pages(w.projectId);
-    const read = pageUnits(this.d.db, 'indexed');
-    const unitsOf = (id: string) => {
-      let u = o.units?.get(id);
-      if (!u) {
-        u = read(w.projectId, id);
-        o.units?.set(id, u);
-      }
-      return u;
-    };
-    const nameTexts = [...new Set([...s.names, ...[...s.keys].filter((k) => s.ownOnly.has(k))])];
-    const pages = this.pagesHolding(w.projectId, [...s.names, ...nameTexts]);
-    for (const id of s.authorityPageIds) pages.add(id);
+    include: ReadonlySet<Includable>,
+  ): Steps<{ passages: Passage[]; excluded: Partial<Record<Exclusion, number>> }> {
+    const w = g.w;
+    const nameTexts = this.nameTexts(s);
+    const pages = yield* this.candidatePages(g, s);
     const excluded: Partial<Record<Exclusion, number>> = {};
     const passages: Passage[] = [];
-    for (const pageId of [...pages].sort()) {
-      const why = this.pageExclusion(w, inScope, pageId);
+    for (const pageId of pages) {
+      const why = this.pageExclusion(w, g.inScope, pageId);
       if (why && !(include as ReadonlySet<string>).has(why)) {
         excluded[why] = (excluded[why] ?? 0) + 1;
         continue;
@@ -477,9 +692,15 @@ export class Inconsistencies {
       const authority = s.authorityPageIds.has(pageId);
       const accept = this.acceptor(w, s, pageId);
       const info = w.page(pageId);
-      for (const p of this.passagesOf(w, unitsOf(pageId), pageId)) {
-        const names = own ? nameTexts : s.names;
-        const mentions = findTerms(p.text, names).some((m) => accept(nameKeyOf(m.text), 'name'));
+      const names = own ? nameTexts : s.names;
+      let n = 0;
+      // The page's units are read whole (`all`): a turn inside the loop never leaves a statement open.
+      for (const p of this.pagePassages(g, pageId)) {
+        if (++n % STEP_PASSAGES === 0) yield;
+        // A quick test first (no name's first word in it: no mention), then the names' patterns.
+        const mentions =
+          mayHoldTerms(p.lower, names) &&
+          findTerms(p.text, names).some((m) => accept(nameKeyOf(m.text), 'name'));
         if (!own && !mentions) continue;
         if (p.nonCurrent && this.leaveOutPreRewrite(w) && !include.has('pre-rewrite')) {
           excluded['pre-rewrite'] = (excluded['pre-rewrite'] ?? 0) + 1;
@@ -499,8 +720,56 @@ export class Inconsistencies {
           mentions,
         });
       }
+      yield;
     }
     return { passages, excluded };
+  }
+
+  /** A subject's passages in a scope: from the cache when its fingerprint is unchanged, else worked out (and kept). */
+  private *resultSteps(g: Generation, s: Subject, include: ReadonlySet<Includable>): Steps<SubjectResult> {
+    const fp = yield* this.fingerprintSteps(g, s);
+    const key = `subject|${fp}|${[...include].sort().join(',')}`;
+    let r = this.results.get(key) as SubjectResult | undefined;
+    if (!r) {
+      r = yield* this.passageSteps(g, s, include);
+      this.workedOut++;
+      this.results.set(key, r, Math.max(1, r.passages.length));
+    }
+    if (include.size === 0 && !g.digests.has(s.key)) {
+      const d = { digest: Inconsistencies.digestOf(r.passages), passages: r.passages.length };
+      g.digests.set(s.key, d);
+      this.store.saveDigest(g.w.projectId, { subjectKey: s.key, generation: g.key, fingerprint: fp, ...d });
+    }
+    return r;
+  }
+
+  /**
+   * I1.1: a subject's digest (the default scope): known in this generation, stored for it, stored at an unchanged
+   * fingerprint, or worked out (and stored).
+   */
+  private *digestSteps(
+    g: Generation,
+    s: Subject,
+    stored: ReadonlyMap<string, StoredDigest>,
+  ): Steps<SubjectDigest> {
+    const known = g.digests.get(s.key);
+    if (known) return known;
+    const row = stored.get(s.key);
+    if (row && g.kept && row.generation === g.key) {
+      const d = { digest: row.digest, passages: row.passages };
+      g.digests.set(s.key, d);
+      return d;
+    }
+    const fp = yield* this.fingerprintSteps(g, s);
+    if (row && row.fingerprint === fp) {
+      const d = { digest: row.digest, passages: row.passages };
+      g.digests.set(s.key, d);
+      if (g.kept)
+        this.store.saveDigest(g.w.projectId, { subjectKey: s.key, generation: g.key, fingerprint: fp, ...d });
+      return d;
+    }
+    yield* this.resultSteps(g, s, new Set());
+    return g.digests.get(s.key)!;
   }
 
   /** The digest of a subject's passages: it changes when a passage changes, comes or goes. */
@@ -567,7 +836,7 @@ export class Inconsistencies {
   ): Promise<{ subject: string; identityPageId: string | null }> {
     let w: World;
     try {
-      w = await this.d.consistency.world(projectId);
+      w = (await this.lock.run(projectId, () => this.generation(projectId))).w;
     } catch {
       // The pack's consistency rules are not approved yet: kept as the owner wrote it, resolved when the audit reads it.
       return { subject: d.subject, identityPageId: d.identityPageId ?? null };
@@ -585,12 +854,14 @@ export class Inconsistencies {
 
   /** Part 1: every finding of the active declarations (the audit's `retired_descriptions` category). Free. */
   async retiredItems(projectId: string): Promise<RetiredAuditItem[] | null> {
-    const decls = this.store.declarations(projectId, { activeOnly: true });
-    if (decls.length === 0) return [];
-    const w = await this.d.consistency.world(projectId);
-    const subjects = this.subjects(w, decls);
+    if (this.store.declarations(projectId, { activeOnly: true }).length === 0) return [];
+    return this.lock.run(projectId, () => this.retiredItemsOf(projectId));
+  }
+
+  private async retiredItemsOf(projectId: string): Promise<RetiredAuditItem[]> {
+    // I1.1: the generation the sweeps keep (the world, the subjects of the active declarations, the scope).
+    const { w, subjects, inScope } = await this.generation(projectId);
     const names = this.nameIndex(w, subjects);
-    const inScope = this.d.consistency.d.appraisal.index.pages(projectId);
     const suppressed = this.store.suppressed(projectId);
     const read = pageUnits(this.d.db, 'indexed');
     const slicer = new Slicer();
@@ -599,14 +870,17 @@ export class Inconsistencies {
     for (const s of subjects) {
       for (const decl of s.declarations) {
         const authorities = decl.authorityPageIds.map((id) => ({ id, name: w.page(id).name }));
-        for (const pageId of [...this.pagesHolding(projectId, decl.terms)].sort()) {
+        const holding = await runSliced(this.pagesHolding(projectId, decl.terms), slicer);
+        for (const pageId of [...holding].sort()) {
           if (slicer.due()) await slicer.turn();
           if (this.pageExclusion(w, inScope, pageId)) continue;
           const own = this.ownPage(w, s, pageId);
           const authority = s.authorityPageIds.has(pageId);
           const accept = this.acceptor(w, s, pageId);
           const info = w.page(pageId);
+          // The page's units are read whole (`all`): a turn inside the loop never leaves a statement open.
           for (const p of this.passagesOf(w, read(projectId, pageId), pageId)) {
+            if (slicer.due()) await slicer.turn();
             if (p.nonCurrent && this.leaveOutPreRewrite(w)) continue;
             const found: { term: string; text: string; kind: MentionKind; start: number }[] =
               p.unit.unit === 'fact'
@@ -676,12 +950,109 @@ export class Inconsistencies {
     return out;
   }
 
-  // ============================================================================================ Part 2: sweeps
+  // -------------------------------------------------------------------------------------------- I1.1: generations
 
-  private async worldAndSubjects(projectId: string): Promise<{ w: World; subjects: Subject[] }> {
-    const w = await this.d.consistency.world(projectId);
-    return { w, subjects: this.subjects(w, this.store.declarations(projectId, { activeOnly: true })) };
+  /** The key of a scope (the pages in scope), made once per map. */
+  private scopeKey(inScope: ReadonlyMap<string, unknown>): string {
+    let k = this.scopeKeys.get(inScope);
+    if (k === undefined) {
+      k = sha1([...inScope.keys()].join(',')).slice(0, 16);
+      this.scopeKeys.set(inScope, k);
+    }
+    return k;
   }
+
+  /**
+   * The project's generation: kept while the consistency world's stamp, the active declarations and the scope are
+   * unchanged, else built again (the world, then the subjects). Called holding the project's lock.
+   */
+  private async generation(projectId: string): Promise<Generation> {
+    const stamp = this.d.consistency.worldStamp ? await this.d.consistency.worldStamp(projectId) : null;
+    const decls = this.store.declarations(projectId, { activeOnly: true });
+    const index = this.d.consistency.d.appraisal.index;
+    const inScope = index.pages(projectId);
+    const key =
+      stamp === null
+        ? `once:${randomUUID()}`
+        : sha1(
+            [PASSAGES_VERSION, stamp, sha1(JSON.stringify(decls)), this.scopeKey(inScope)].join('\u0001'),
+          ).slice(0, 24);
+    const kept = this.generations.get(projectId);
+    if (kept && kept.key === key) return kept;
+    const w = await this.d.consistency.world(projectId);
+    const subjects = this.subjects(w, decls);
+    const g: Generation = {
+      key,
+      kept: stamp !== null,
+      w,
+      subjects,
+      inScope,
+      env: sha1(
+        JSON.stringify([
+          PASSAGES_VERSION,
+          index.state?.(projectId)?.builtAt ?? null,
+          this.leaveOutPreRewrite(w),
+          w.compiled.nonCurrent,
+        ]),
+      ).slice(0, 16),
+      candidates: new Map(),
+      fingerprints: new Map(),
+      digests: new Map(),
+      rows: new Map(),
+    };
+    if (g.kept) this.generations.set(projectId, g);
+    else this.generations.delete(projectId);
+    return g;
+  }
+
+  /**
+   * I1.1: every subject's digest worked out and stored, in the background after the full-text index changed (or a
+   * declaration did): a subject at a time, each holding the project's lock only for itself (a tool call waits for one
+   * subject at most), sliced. A subject whose fingerprint is unchanged keeps its stored digest. Stops when `signal` is
+   * aborted. Never for a sandbox project.
+   */
+  async precompute(
+    projectId: string,
+    o: { readonly signal?: AbortSignal } = {},
+  ): Promise<{
+    readonly subjects: number;
+    /** Subjects whose passages were worked out (the others kept their digest: fingerprint unchanged, or cached). */
+    readonly computed: number;
+    readonly ms: number;
+  } | null> {
+    if (this.d.runsFor?.(projectId) === false) return null;
+    const t0 = Date.now();
+    let keys: string[];
+    try {
+      keys = await this.lock.run(projectId, async () =>
+        (await this.generation(projectId)).subjects.map((s) => s.key),
+      );
+    } catch {
+      // No world (no snapshot yet, the pack's consistency rules not approved): nothing to work out.
+      return null;
+    }
+    let computed = 0;
+    const slicer = new Slicer();
+    for (const key of keys) {
+      if (o.signal?.aborted) break;
+      await this.lock.run(projectId, async () => {
+        const g = await this.generation(projectId);
+        const s = g.subjects.find((x) => x.key === key);
+        if (!s || g.digests.has(s.key)) return;
+        const before = this.workedOut;
+        await runSliced(this.digestSteps(g, s, this.store.digests(projectId)), slicer);
+        computed += this.workedOut - before;
+      });
+    }
+    if (!o.signal?.aborted)
+      await this.lock.run(projectId, async () => {
+        const g = await this.generation(projectId);
+        this.store.pruneDigests(projectId, new Set(g.subjects.map((s) => s.key)));
+      });
+    return { subjects: keys.length, computed, ms: Date.now() - t0 };
+  }
+
+  // ============================================================================================ Part 2: sweeps
 
   /** The next subjects due for checking (never checked, or their passages changed since), after the cursor. */
   async queue(projectId: string, o: { readonly limit: number; readonly cursor?: string }): Promise<Obj> {
@@ -694,53 +1065,57 @@ export class Inconsistencies {
         totalSubjects: 0,
         note: 'This project is a sandbox kept in the background: it has no sweep queue.',
       };
-    const { w, subjects } = await this.worldAndSubjects(projectId);
     const after = o.cursor ? decodeCursor(o.cursor) : null;
-    const checks = this.store.checks(projectId);
-    const units = new Map<string, TextUnit[]>();
-    const slicer = new Slicer();
-    const due: Obj[] = [];
-    let last: Subject | null = null;
-    let scanned = 0;
-    const ordered = subjects.filter(
-      (s) =>
-        !after ||
-        textKey(s.name).localeCompare(after.n) > 0 ||
-        (textKey(s.name) === after.n && s.key.localeCompare(after.k) > 0),
-    );
-    for (const s of ordered) {
-      if (due.length >= o.limit) break;
-      if (slicer.due()) await slicer.turn();
-      last = s;
-      scanned++;
-      const { passages } = this.subjectPassages(w, s, { units });
-      const digest = Inconsistencies.digestOf(passages);
-      const c = checks.get(s.key);
-      if (c && c.digest === digest) continue;
-      due.push({
-        subject: s.name,
-        key: s.key,
-        ...(s.identityPageId ? { identityPageId: s.identityPageId } : {}),
-        digest,
-        passages: passages.length,
-        retiredDescriptions: s.declarations.length,
-        why: c ? 'its passages changed since it was checked' : 'never checked',
-        ...(c ? { lastChecked: { at: c.checkedAt, by: c.principalLabel, run: c.run } } : {}),
-      });
-    }
-    const more = last !== null && ordered.indexOf(last) < ordered.length - 1;
-    return {
-      subjects: due,
-      nextCursor: more && last ? encodeCursor({ n: textKey(last.name), k: last.key }) : null,
-      scanned,
-      totalSubjects: subjects.length,
-      note:
-        due.length === 0
-          ? more
-            ? 'None due in this stretch: call again with nextCursor.'
-            : 'Nothing is due: every subject was checked since its passages last changed.'
-          : 'Read each with inconsistency_subject_context, report only from evidence, then inconsistency_mark_checked with the digest you read.',
-    };
+    return this.lock.run(projectId, async () => {
+      const g = await this.generation(projectId);
+      const subjects = g.subjects;
+      const checks = this.store.checks(projectId);
+      // I1.1: the stored digests (worked out in the background) compared with the checks; one missing or outdated is
+      // worked out here, sliced.
+      const stored = this.store.digests(projectId);
+      const slicer = new Slicer();
+      const due: Obj[] = [];
+      let last: Subject | null = null;
+      let scanned = 0;
+      const ordered = subjects.filter(
+        (s) =>
+          !after ||
+          textKey(s.name).localeCompare(after.n) > 0 ||
+          (textKey(s.name) === after.n && s.key.localeCompare(after.k) > 0),
+      );
+      for (const s of ordered) {
+        if (due.length >= o.limit) break;
+        if (slicer.due()) await slicer.turn();
+        last = s;
+        scanned++;
+        const { digest, passages } = await runSliced(this.digestSteps(g, s, stored), slicer);
+        const c = checks.get(s.key);
+        if (c && c.digest === digest) continue;
+        due.push({
+          subject: s.name,
+          key: s.key,
+          ...(s.identityPageId ? { identityPageId: s.identityPageId } : {}),
+          digest,
+          passages,
+          retiredDescriptions: s.declarations.length,
+          why: c ? 'its passages changed since it was checked' : 'never checked',
+          ...(c ? { lastChecked: { at: c.checkedAt, by: c.principalLabel, run: c.run } } : {}),
+        });
+      }
+      const more = last !== null && ordered.indexOf(last) < ordered.length - 1;
+      return {
+        subjects: due,
+        nextCursor: more && last ? encodeCursor({ n: textKey(last.name), k: last.key }) : null,
+        scanned,
+        totalSubjects: subjects.length,
+        note:
+          due.length === 0
+            ? more
+              ? 'None due in this stretch: call again with nextCursor.'
+              : 'Nothing is due: every subject was checked since its passages last changed.'
+            : 'Read each with inconsistency_subject_context, report only from evidence, then inconsistency_mark_checked with the digest you read.',
+      };
+    });
   }
 
   /** A subject's whole context for a sweep: authority pages, every passage that mentions it, the owner's decisions. */
@@ -749,19 +1124,28 @@ export class Inconsistencies {
     q: string,
     o: { readonly limit: number; readonly offset: number; readonly include?: readonly Includable[] },
   ): Promise<Obj> {
-    const { w, subjects } = await this.worldAndSubjects(projectId);
-    const s = this.resolveSubject(subjects, q);
+    return this.lock.run(projectId, () => this.contextOf(projectId, q, o));
+  }
+
+  private async contextOf(
+    projectId: string,
+    q: string,
+    o: { readonly limit: number; readonly offset: number; readonly include?: readonly Includable[] },
+  ): Promise<Obj> {
+    const g = await this.generation(projectId);
+    const w = g.w;
+    const s = this.resolveSubject(g.subjects, q);
     const include = new Set(o.include ?? []);
-    const { passages, excluded } = this.subjectPassages(w, s, { include });
+    const slicer = new Slicer();
+    // I1.1: each page of offset paging reads the cached passages, worked out once per fingerprint and scope.
+    const r = await runSliced(this.resultSteps(g, s, include), slicer);
+    const { passages, excluded } = r;
     // The digest is always of the default scope (what the queue compares), whatever `include` asked for.
-    const digest =
-      include.size === 0
-        ? Inconsistencies.digestOf(passages)
-        : Inconsistencies.digestOf(this.subjectPassages(w, s).passages);
-    const sorted = [...passages].sort(
+    const { digest } = await runSliced(this.digestSteps(g, s, this.store.digests(projectId)), slicer);
+    r.sorted ??= [...passages].sort(
       (a, b) => Number(b.authority) - Number(a.authority) || a.pageName.localeCompare(b.pageName),
     );
-    const page = sorted.slice(o.offset, o.offset + o.limit);
+    const page = r.sorted.slice(o.offset, o.offset + o.limit);
     const decisions = this.store.decisions(projectId, { subjectKey: s.key });
     const reports = this.store.reports(projectId, { subjectKey: s.key });
     return {
@@ -836,9 +1220,12 @@ export class Inconsistencies {
         'INVALID_REPORT',
         'A report needs its aspect, the conflict and the reasoning.',
       );
-    const { w, subjects } = await this.worldAndSubjects(projectId);
-    const s = this.resolveSubject(subjects, i.subject);
-    const { passages } = this.subjectPassages(w, s);
+    const { w, s, passages } = await this.lock.run(projectId, async () => {
+      const g = await this.generation(projectId);
+      const s = this.resolveSubject(g.subjects, i.subject);
+      const r = await runSliced(this.resultSteps(g, s, new Set()));
+      return { w: g.w, s, passages: r.passages };
+    });
     const byId = new Map(passages.map((p) => [p.id, p]));
     const missing = i.passages.filter((p) => !byId.has(p.passageId)).map((p) => p.passageId);
     if (missing.length > 0)
@@ -990,28 +1377,32 @@ export class Inconsistencies {
     list: readonly { readonly subject: string; readonly digest?: string | undefined }[],
     runIn?: string,
   ): Promise<Obj[]> {
-    const { w, subjects } = await this.worldAndSubjects(projectId);
     const run = runOf(who, runIn, this.d.now());
-    const units = new Map<string, TextUnit[]>();
-    const out: Obj[] = [];
-    for (const x of list) {
-      const s = this.resolveSubject(subjects, x.subject);
-      const now = Inconsistencies.digestOf(this.subjectPassages(w, s, { units }).passages);
-      const digest = x.digest ?? now;
-      this.store.markChecked(projectId, s.key, digest, {
-        principalId: who.principalId,
-        label: who.label,
-        run,
-      });
-      out.push({
-        subject: s.name,
-        key: s.key,
-        digest,
-        ...(digest !== now
-          ? { dueAgain: true, why: 'its passages changed after you read them: it stays in the queue' }
-          : {}),
-      });
-    }
+    const out = await this.lock.run(projectId, async () => {
+      const g = await this.generation(projectId);
+      const stored = this.store.digests(projectId);
+      const slicer = new Slicer();
+      const marked: Obj[] = [];
+      for (const x of list) {
+        const s = this.resolveSubject(g.subjects, x.subject);
+        const now = (await runSliced(this.digestSteps(g, s, stored), slicer)).digest;
+        const digest = x.digest ?? now;
+        this.store.markChecked(projectId, s.key, digest, {
+          principalId: who.principalId,
+          label: who.label,
+          run,
+        });
+        marked.push({
+          subject: s.name,
+          key: s.key,
+          digest,
+          ...(digest !== now
+            ? { dueAgain: true, why: 'its passages changed after you read them: it stays in the queue' }
+            : {}),
+        });
+      }
+      return marked;
+    });
     this.d.audit?.(who.principalId, 'inconsistency.mark_checked', null, undefined, {
       projectId,
       run,

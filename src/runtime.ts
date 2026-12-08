@@ -117,7 +117,11 @@ import { Audits, SPLIT_CHECK, SPLIT_VERIFY, splitChecker, splitVerifier } from '
 import { Appraisal } from './appraisal/index.js';
 import { Consistency } from './consistency/service.js';
 import { bridgePicker } from './consistency/fix.js';
-import { Inconsistencies, DEFAULT_REPORTS_PER_RUN } from './inconsistencies/service.js';
+import {
+  Inconsistencies,
+  DEFAULT_CACHE_MAX_PASSAGES,
+  DEFAULT_REPORTS_PER_RUN,
+} from './inconsistencies/service.js';
 import { bridgeInconsistencyFixer } from './inconsistencies/fix.js';
 import { createDeleteCopier } from './snapshots/delete-copy.js';
 import { imageRestoreDeps, restoreImage } from './snapshots/image-restore.js';
@@ -1255,11 +1259,25 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     consistency,
     audits: () => audits,
     reportsPerRunMax: () => toolsSettings.inconsistencyReportsPerRunMax ?? DEFAULT_REPORTS_PER_RUN,
+    cacheMaxPassages: () => toolsSettings.inconsistencyCacheMaxPassages ?? DEFAULT_CACHE_MAX_PASSAGES,
     runsFor: (projectId) => projects.background(projectId),
     now: () => (o.clock ?? systemClock).now(),
     audit: (actor, action, target, before, after) => policy.store.audit(actor, action, target, before, after),
   });
   inconsistenciesRef.current = inconsistencies;
+  // I1.1 (ADR 0096): each subject's digest worked out in the background (debounced, one run at a time, sliced) after the
+  // full-text index changes or a declaration does, so the sweep queue compares stored digests with the checks.
+  inconsistencies.setScheduler((projectId) =>
+    background.trigger(
+      `inconsistency-digests:${projectId}`,
+      'inconsistency digests',
+      (signal) => inconsistencies.precompute(projectId, { signal }),
+      { debounceMs: 5_000 },
+    ),
+  );
+  const detachInconsistencyDigests = appraisal.index.onUpdated((projectId) =>
+    inconsistencies.schedulePrecompute(projectId),
+  );
   // v3 F14 (ADR 0084): the migration maps and the chronology prose check (free: snapshots, the index and the map).
   const migrationMaps = new MigrationMaps(o.db, () => (o.clock ?? systemClock).now());
   const proseDeps = {
@@ -2214,6 +2232,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
       ms === undefined || !w.bounded ? p : w.bounded(label, p, ms);
     // v3 F6a.1: idempotent (both stops call it first); here for a caller that winds down without either.
     await run('background work', background.stop(2_000), 2_500);
+    detachInconsistencyDigests();
+    inconsistencies.setScheduler(null);
     detachPolicy();
     await run(
       'the engine',

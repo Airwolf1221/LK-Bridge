@@ -199,6 +199,8 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   SKILL_TREE_MAX_ELEMENTS: [null, 'skillTreeMaxElements'],
   SKILL_TREE_OPEN_SUGGESTIONS_MAX: [null, 'skillTreeOpenSuggestionsMax'],
   INCONSISTENCY_REPORTS_PER_RUN_MAX: [null, 'inconsistencyReportsPerRunMax'],
+  // I1.1 (ADR 0096): read on each use of the sweeps' cache.
+  INCONSISTENCY_CACHE_MAX_PASSAGES: [null, 'inconsistencyCacheMaxPassages'],
 };
 
 /** The registry's `now` settings that are read through {@link liveToolsSettings} (the rest are the pre-F8 ones). */

@@ -993,6 +993,16 @@ const SPECS: readonly Spec[] = [
     applies: 'now',
   },
   {
+    key: 'INCONSISTENCY_CACHE_MAX_PASSAGES',
+    schema: 'tools',
+    group: 'automation',
+    label: 'Inconsistency sweeps: passages kept in memory',
+    description:
+      'The most passages the inconsistency sweeps keep in memory (each subject’s passages and each page’s sentences, about half a kilobyte each), so a paged context or a second look reads them again for free; the least recently used go first. 0 keeps none: every call works them out again. The subjects’ digests are stored whatever this is.',
+    unit: UNITS.count,
+    applies: 'now',
+  },
+  {
     key: 'CHRONOLOGY_PROSE_DURATION_MIN_YEARS',
     schema: 'tools',
     group: 'chronology',
