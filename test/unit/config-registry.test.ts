@@ -156,7 +156,7 @@ describe('the registry agrees with the schemas', () => {
       SKILL_TREE_MAX_ELEMENTS: [20000, 100, 100000],
       SKILL_TREE_OPEN_SUGGESTIONS_MAX: [5000, 10, 100000],
       INCONSISTENCY_REPORTS_PER_RUN_MAX: [20, 1, 1000],
-      // I1.2 (ADR 0096): questions, retired terms and the current-canon clean-up.
+      // I1.2 (ADR 0097): questions, retired terms and the current-canon clean-up.
       INCONSISTENCY_QUESTIONS_PER_RUN_MAX: [10, 1, 1000],
       RETIRED_TERM_MIN_LENGTH: [4, 1, 40],
       CLEANUP_SMALL_EDIT_MAX_WORDS: [60, 1, 1000],

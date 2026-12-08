@@ -10,6 +10,11 @@
  *   References, another continuity or a narrative (out of scope).
  *
  * Deterministic (a seeded generator): the same world every run, so its answers can be compared with recorded ones.
+ *
+ * I1.2 (ADR 0097): with `canonScans`, the world also has the pack, the calendar (./scaled-calendar.ts) and, on a third
+ * of the lore pages, legacy era dates (claims beside a current date, and provenance) and design history (a "Design
+ * history" section with a nested "Pre-rewrite notes", and phrases), for the legacy-date and clean-up scans. Added after
+ * the generator has run (it draws nothing), so the recorded answers stand; off by default.
  */
 import { createHash } from 'node:crypto';
 import { openDatabase, type Db } from '../../src/db/open.js';
@@ -20,6 +25,8 @@ import { MAIN, nameValuePredicate, type World } from '../../src/consistency/serv
 import { nameKeyOf, usableName, type CharacterRecord } from '../../src/packs/naming/namesakes.js';
 import type { PageInfo } from '../../src/consistency/compare.js';
 import { Inconsistencies, type InconsistencyDeps } from '../../src/inconsistencies/service.js';
+import { DEFAULT_DATE_STYLE } from '../../src/calendar/parse.js';
+import { SCALED } from './scaled-calendar.js';
 
 export const PROJECT = 'pscale';
 
@@ -69,7 +76,7 @@ const ADJ = [
 ];
 
 export interface ScaleUnit {
-  readonly unit: 'text' | 'fact' | 'name';
+  readonly unit: 'text' | 'fact' | 'name' | 'heading';
   readonly text: string;
   readonly documentId: string | null;
   readonly blockId: string | null;
@@ -109,7 +116,13 @@ export interface ScaleWorld {
 const sha = (s: string) => createHash('sha1').update(s).digest('hex').slice(0, 16);
 
 export function scaleWorld(
-  o: { readonly subjects?: number; readonly lorePages?: number; readonly seed?: number } = {},
+  o: {
+    readonly subjects?: number;
+    readonly lorePages?: number;
+    readonly seed?: number;
+    /** I1.2: the pack, the calendar, legacy era dates and design history (see the module's note). */
+    readonly canonScans?: boolean;
+  } = {},
 ): ScaleWorld {
   const n = o.subjects ?? 300;
   const lorePages = o.lorePages ?? 1200;
@@ -288,6 +301,44 @@ export function scaleWorld(
     });
   }
 
+  // ---------------------------------------------------------------------- I1.2: legacy dates and design history
+  if (o.canonScans)
+    lore.forEach((id, i) => {
+      if (i % 3 !== 0) return;
+      const p = pages.get(id)!;
+      const doc = `d${id}`;
+      const unit = (blockId: string, text: string, section: string, kind: ScaleUnit['unit'] = 'text') => ({
+        unit: kind,
+        text,
+        documentId: doc,
+        blockId,
+        field: null,
+        section,
+      });
+      const units: ScaleUnit[] = [
+        ...p.units,
+        unit('lh1', 'The founding', 'The founding', 'heading'),
+        unit(
+          'lg1',
+          `The river clans raised the first wall in 1E ${160 + (i % 300)}; it stood by 2A ${(74_000 + (i % 900)).toLocaleString('en-GB')}. ` +
+            `The old chronology dated the gate to 3E ${48 + (i % 500)}. In 2E ${12 + (i % 40)} the ford was crossed. ` +
+            `The keep held until 4E ${231 + (i % 20)}–${252 + (i % 20)}, by Camue 44th, 4A 360.`,
+          'The founding',
+        ),
+        unit('lh2', 'Design history', 'Design history', 'heading'),
+        unit('lg2', `Originally Lore ${i} was set at the Ashen Ford in 3A 12.`, 'Design history'),
+        unit('lh3', 'Pre-rewrite notes', 'Design history > Pre-rewrite notes', 'heading'),
+        unit('lg3', 'The Ashen Ford draft named Qasim as the victor.', 'Design history > Pre-rewrite notes'),
+        unit('lh4', 'Aftermath', 'Aftermath', 'heading'),
+        unit(
+          'lg4',
+          'The tribes kept the field; the former date 3A 14 was not adopted by the court. (Earlier drafts named the ford.)',
+          'Aftermath',
+        ),
+      ];
+      pages.set(id, { ...p, units, sha: sha(JSON.stringify(units)) });
+    });
+
   // ------------------------------------------------------------------------------------------------ the index
   const insFts = db.prepare(
     'INSERT INTO appraisal_fts (text, project_id, page_id, document_id, block_id, unit, field, section) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -371,6 +422,7 @@ export function scaleWorld(
       continuityOf: (id: string) => pages.get(id)?.continuity ?? MAIN,
       ownerOf: (id: string) => pages.get(id)?.owner ?? null,
       live: new Map(),
+      ...(o.canonScans ? { pack: ARKONA_PACK, cal: SCALED, style: DEFAULT_DATE_STYLE } : {}),
     } as unknown as World;
   };
   const stamp = () => `scale:${state.builtAt}:${state.newest}`;

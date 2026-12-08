@@ -234,7 +234,7 @@ export interface AuditDeps {
   /** I1 (ADR 0094): the retired-description findings of a project (null: none declared, or not available). Free. */
   readonly retiredDescriptions?: (projectId: string) => Promise<readonly RetiredAuditItem[] | null>;
   /**
-   * I1.2 (ADR 0096): the canon scans that ride the audit (the legacy era dates, then the current-canon clean-up's
+   * I1.2 (ADR 0097): the canon scans that ride the audit (the legacy era dates, then the current-canon clean-up's
    * detection). Free: the index, the calendar and the patterns. Their findings live on their own panes.
    */
   readonly canonScans?: (projectId: string) => Promise<void>;
@@ -1139,7 +1139,7 @@ export class Audits {
     }
   }
 
-  /** I1.2 (ADR 0096): the legacy-date and clean-up scans; a failure is logged and the audit goes on. */
+  /** I1.2 (ADR 0097): the legacy-date and clean-up scans; a failure is logged and the audit goes on. */
   private async runCanonScans(projectId: string): Promise<void> {
     if (!this.d.canonScans) return;
     try {

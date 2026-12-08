@@ -168,7 +168,7 @@ export const SECTION_ALIASES: Readonly<Record<string, Readonly<Record<string, re
       'inconsistency_sweep_queue',
       'retired description',
       'contradiction in prose',
-      // I1.2 (ADR 0096): the deciding rules and the legacy era dates.
+      // I1.2 (ADR 0097): the deciding rules and the legacy era dates.
       'deciding rules',
       'legacy dates',
       'legacy era dates',
@@ -176,7 +176,7 @@ export const SECTION_ALIASES: Readonly<Record<string, Readonly<Record<string, re
       'inconsistency_declare_retired',
       'era conversion',
     ],
-    // I1.2 (ADR 0096): design history out of current canon.
+    // I1.2 (ADR 0097): design history out of current canon.
     'Current canon only': [
       'current canon',
       'clean-up',

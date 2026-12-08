@@ -1,5 +1,5 @@
 /**
- * I1.2 (ADR 0096, part 8): the dashboard's Clean-up page (under Quality). Reads the bridge's own data; its writes are
+ * I1.2 (ADR 0097, part 8): the dashboard's Clean-up page (under Quality). Reads the bridge's own data; its writes are
  * the owner's accepts of agents' proposals (one job each, If-Match, journaled under "Current-canon clean-up", with
  * Revert on the Review page: `POST /api/admin/jobs/:id/revert`).
  *

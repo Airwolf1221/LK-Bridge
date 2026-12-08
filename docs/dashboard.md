@@ -1616,7 +1616,7 @@ The next nightly audit reads them.
 
 ## Inconsistencies and Clean-up (I1.2)
 
-[ADR 0096](adr/0096-i12-deciding-sweeps-legacy-dates-cleanup.md). On the **Inconsistencies** page:
+[ADR 0097](adr/0097-i12-deciding-sweeps-legacy-dates-cleanup.md). On the **Inconsistencies** page:
 
 - An agent's report shows its **decided side first** ("Decided side", then "Losing side (Fix edits it)"), its kind
   (stale passage, authority outdated, contradicts itself, no authority page, question for you) and what decided it

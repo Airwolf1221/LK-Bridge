@@ -1,5 +1,5 @@
 /**
- * I1.2 (ADR 0096, part 8): the clean-up's write. One job per page: the document read live once, the sentences and
+ * I1.2 (ADR 0097, part 8): the clean-up's write. One job per page: the document read live once, the sentences and
  * clauses cut from their blocks (only where each stands in one piece of text; a block left empty goes), the sections'
  * blocks removed (a section holding an `unsupported` block is refused: it is never dropped), planned block by block
  * (`planBlockwise`) and written with If-Match chained, read back and journalled under the workstream "Current-canon

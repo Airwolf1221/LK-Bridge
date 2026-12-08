@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * I1.2 (ADR 0096) on the dashboard: an agent's report shows its decided side first, its kind and basis, the sums warning
+ * I1.2 (ADR 0097) on the dashboard: an agent's report shows its decided side first, its kind and basis, the sums warning
  * and a failed fix's error; Flip, Answer (a question) and Sweep first; the Legacy dates view (bulk accept, reject); the
  * Clean-up page under Quality (accept, edit and accept, reject, bulk accept by heading, the direct edits with Revert).
  */

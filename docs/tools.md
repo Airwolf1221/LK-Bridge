@@ -3525,7 +3525,7 @@ calls wait their turn. The answers and the digests are those of before: every ch
 
 ## Inconsistencies that decide; legacy dates; current-canon clean-up (I1.2)
 
-[ADR 0096](adr/0096-i12-deciding-sweeps-legacy-dates-cleanup.md) · Guide sections
+[ADR 0097](adr/0097-i12-deciding-sweeps-legacy-dates-cleanup.md) · Guide sections
 [Inconsistency sweeps](bridge-guide.md#inconsistency-sweeps) and [Current canon only](bridge-guide.md#current-canon-only).
 I1.2 widens I1's report and adds nine tools, all on the bridge's own data (no LegendKeeper request, no budget) except
 `cleanup_apply`, which writes one job. They are listed as I1's are (the approved Arkona pack's consistency rules).

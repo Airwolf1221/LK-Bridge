@@ -97,7 +97,7 @@ function find(text: string, needle: string): { at: number; len: number } | null 
 
 /**
  * The project's tool deps with the owner's confirmation on every job submitted (a job at once, on the Review page with
- * Revert), as a dashboard action is. I1.2 (ADR 0096): the clean-up's Accept and the legacy dates' Accept share it.
+ * Revert), as a dashboard action is. I1.2 (ADR 0097): the clean-up's Accept and the legacy dates' Accept share it.
  */
 export function ownerConfirmed(
   deps: ToolDeps,

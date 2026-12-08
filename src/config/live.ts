@@ -199,7 +199,7 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   SKILL_TREE_MAX_ELEMENTS: [null, 'skillTreeMaxElements'],
   SKILL_TREE_OPEN_SUGGESTIONS_MAX: [null, 'skillTreeOpenSuggestionsMax'],
   INCONSISTENCY_REPORTS_PER_RUN_MAX: [null, 'inconsistencyReportsPerRunMax'],
-  // I1.2 (ADR 0096): read on each sweep report, declaration, scan, clean-up call and page write.
+  // I1.2 (ADR 0097): read on each sweep report, declaration, scan, clean-up call and page write.
   INCONSISTENCY_QUESTIONS_PER_RUN_MAX: [null, 'inconsistencyQuestionsPerRunMax'],
   RETIRED_TERM_STOPLIST: [null, 'retiredTermStoplist'],
   RETIRED_TERM_MIN_LENGTH: [null, 'retiredTermMinLength'],

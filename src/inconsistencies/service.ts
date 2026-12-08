@@ -81,7 +81,7 @@ export const RETIRED_CODES = ['retired_description', 'retired_description_negate
 export type RetiredCode = (typeof RETIRED_CODES)[number];
 /** `INCONSISTENCY_REPORTS_PER_RUN_MAX`' default. */
 export const DEFAULT_REPORTS_PER_RUN = 20;
-/** `INCONSISTENCY_QUESTIONS_PER_RUN_MAX`' default (I1.2, ADR 0096). */
+/** `INCONSISTENCY_QUESTIONS_PER_RUN_MAX`' default (I1.2, ADR 0097). */
 export const DEFAULT_QUESTIONS_PER_RUN = 10;
 /** `RETIRED_TERM_MIN_LENGTH`' default. */
 export const DEFAULT_RETIRED_TERM_MIN_LENGTH = 4;
@@ -199,20 +199,20 @@ export interface PaneItem {
   readonly reasoning: string | null;
   readonly agent: string | null;
   readonly decision: StoredDecision | null;
-  /** I1.2 (ADR 0096, 0a): the last Fix's error, when it failed (the item is open again). */
+  /** I1.2 (ADR 0097, 0a): the last Fix's error, when it failed (the item is open again). */
   readonly fixError?: string | null;
   /** What the pane offers: `fix` (Fix), `pick` (arkona_consistency's "Pick the right value"). */
   readonly fix: 'fix' | 'pick' | null;
   readonly negated?: boolean;
   readonly createdAt: string | null;
-  /** I1.2 (ADR 0096, part 3): a report's kind, its basis, a question and its answer, whether the owner flipped it. */
+  /** I1.2 (ADR 0097, part 3): a report's kind, its basis, a question and its answer, whether the owner flipped it. */
   readonly reportKind?: ReportKind;
   readonly basis?: Basis | null;
   readonly question?: string | null;
   readonly answer?: unknown;
   readonly flipped?: boolean;
   /**
-   * I1.2 (ADR 0096, part 3): a figure on one side that is a multiple or a sum of the other side's (Aurelia's 48,000 =
+   * I1.2 (ADR 0097, part 3): a figure on one side that is a multiple or a sum of the other side's (Aurelia's 48,000 =
    * 2 × 24,000): the two may count different things. Shown as a warning before Fix.
    */
   readonly sums?: string;
@@ -260,12 +260,12 @@ export interface InconsistencyDeps {
   };
   readonly audits?: () => { readonly store: AuditStore } | null;
   readonly reportsPerRunMax: () => number;
-  /** I1.2 (ADR 0096): the settings the sweep reads at each call. */
+  /** I1.2 (ADR 0097): the settings the sweep reads at each call. */
   readonly questionsPerRunMax?: () => number;
   readonly eraMap?: () => string;
   readonly retiredStoplist?: () => string;
   readonly retiredMinLength?: () => number;
-  /** I1.2 (ADR 0096, part 2a): a page piece's snapshot history (newest first), for each passage's changedAt. */
+  /** I1.2 (ADR 0097, part 2a): a page piece's snapshot history (newest first), for each passage's changedAt. */
   readonly pieceHistory?: PieceHistory;
   /** I1.1: INCONSISTENCY_CACHE_MAX_PASSAGES (read on each use). Absent: the default. */
   readonly cacheMaxPassages?: () => number;
@@ -273,7 +273,7 @@ export interface InconsistencyDeps {
   readonly runsFor?: (projectId: string) => boolean;
   readonly now: () => number;
   /**
-   * I1.2 (ADR 0096, 0a): how a Fix's job (or the proposal standing for it) ended: `running` while it runs, `succeeded`
+   * I1.2 (ADR 0097, 0a): how a Fix's job (or the proposal standing for it) ended: `running` while it runs, `succeeded`
    * once it finished and verified, `failed` (or cancelled) with its error. Absent: a Fix is settled as fixed at once.
    */
   readonly fixOutcome?: (
@@ -355,7 +355,7 @@ export interface ReportInput {
     readonly correction?: string | undefined;
   }[];
   readonly run?: string;
-  /** I1.2 (ADR 0096, part 3). Default `stale`. */
+  /** I1.2 (ADR 0097, part 3). Default `stale`. */
   readonly kind?: ReportKind | undefined;
   /** What decided it. Default for `stale`: `owner` (the authority page). */
   readonly basis?: Basis | undefined;
@@ -486,7 +486,7 @@ export class Inconsistencies {
       const ownOnly = new Set<string>();
       const names: string[] = [];
       const add = (t: string | null | undefined, only = false) => {
-        // I1.2 (ADR 0096, part 1): a never-value or placeholder ("Unknown", "None", "—") is never a name.
+        // I1.2 (ADR 0097, part 1): a never-value or placeholder ("Unknown", "None", "—") is never a name.
         if (!t || !w.nameValue(t)) return;
         const k = nameKeyOf(t);
         if (k === '') return;
@@ -536,7 +536,7 @@ export class Inconsistencies {
         if (w.names.has(nk) || w.given.has(nk)) ownOnly.add(nk);
         else if (!names.includes(n)) names.push(n);
       }
-      // I1.2 (ADR 0096, part 1): a subject whose every name is a placeholder has nothing to be found by.
+      // I1.2 (ADR 0097, part 1): a subject whose every name is a placeholder has nothing to be found by.
       if (keys.size === 0) continue;
       out.push({
         key: `name:${k}`,
@@ -605,7 +605,7 @@ export class Inconsistencies {
   }
 
   /**
-   * I1.2 (ADR 0096, parts 6 and 8): a page of current canon: in scope, Authoritative, outside the Legacy Canon Archive,
+   * I1.2 (ADR 0097, parts 6 and 8): a page of current canon: in scope, Authoritative, outside the Legacy Canon Archive,
    * the Design References and the repository's governance pages (the pack's `retag.excludedAreas`).
    */
   inCurrentCanon(w: World, pageId: string, inScope?: ReadonlyMap<string, unknown>): boolean {
@@ -1008,7 +1008,7 @@ export class Inconsistencies {
     const { w, subjects, inScope } = await this.generation(projectId);
     const names = this.nameIndex(w, subjects);
     const suppressed = this.store.suppressed(projectId);
-    // I1.2 (ADR 0096, 0b): a decision also holds by the passage's words, so it survives the passage moving or a new id.
+    // I1.2 (ADR 0097, 0b): a decision also holds by the passage's words, so it survives the passage moving or a new id.
     const matches = this.store.suppressedMatches(projectId);
     const read = pageUnits(this.d.db, 'indexed');
     const slicer = new Slicer();
@@ -1247,7 +1247,7 @@ export class Inconsistencies {
   // ============================================================================================ Part 2: sweeps
 
   /**
-   * The next subjects due, I1.2 (ADR 0096, part 5) in priority order: those put at the front (the owner's pane or
+   * The next subjects due, I1.2 (ADR 0097, part 5) in priority order: those put at the front (the owner's pane or
    * `inconsistency_prioritise`), then those whose authority pages changed since they were checked, then those never
    * checked, then those whose passages changed elsewhere. By name within each; the cursor holds the place.
    */
@@ -1339,7 +1339,7 @@ export class Inconsistencies {
     });
   }
 
-  /** I1.2 (ADR 0096, part 5): puts subjects at the front of the queue (until they are next marked checked). Audited. */
+  /** I1.2 (ADR 0097, part 5): puts subjects at the front of the queue (until they are next marked checked). Audited. */
   async prioritise(
     projectId: string,
     list: readonly string[],
@@ -1476,7 +1476,7 @@ export class Inconsistencies {
   }
 
   /**
-   * Part 2, as I1.2 (ADR 0096, part 3) widened it: one agent's report, with its kind, its decided side and the basis it
+   * Part 2, as I1.2 (ADR 0097, part 3) widened it: one agent's report, with its kind, its decided side and the basis it
    * was decided on, checked and deduplicated, recorded for the owner. Never changes a page.
    *
    * - `stale`: a passage behind the subject's authority page (the decided side is on it; basis `owner` by default).
@@ -1661,7 +1661,7 @@ export class Inconsistencies {
     const staleIds = (question ? sides : stale).map((p) => p.passageId).sort();
     const dedupeKey = sha1([s.key, aspectKey, ...staleIds].join('\u0001')).slice(0, 24);
     // Deduplicated by the passages and the conflict: the same stale passage reported for the same aspect, open,
-    // intentional or dismissed, is refused. I1.2 (ADR 0096, 0b): also by the passages' normalised words.
+    // intentional or dismissed, is refused. I1.2 (ADR 0097, 0b): also by the passages' normalised words.
     const staleHashes = new Set(staleIds.map((id) => normHash(byId.get(id)!.text)));
     const standing = this.store
       .reports(projectId, { subjectKey: s.key, states: ['open', 'intentional', 'dismissed'] })
@@ -1959,7 +1959,7 @@ export class Inconsistencies {
   // ============================================================================================ I1.2: decided sides
 
   /**
-   * I1.2 (ADR 0096, part 3): the owner flips a report's decided side: the losing passages become the decided side and
+   * I1.2 (ADR 0097, part 3): the owner flips a report's decided side: the losing passages become the decided side and
    * the decided ones lose (each needs a correction before its Fix; the pane asks). Basis `owner`. Audited.
    */
   flip(projectId: string, key: string, actor: string): StoredReport {
@@ -1977,7 +1977,7 @@ export class Inconsistencies {
   }
 
   /**
-   * I1.2 (ADR 0096, part 3): the owner answers a question: the passages named are the decided side, the rest lose
+   * I1.2 (ADR 0097, part 3): the owner answers a question: the passages named are the decided side, the rest lose
    * (their corrections the owner writes on Fix). Basis `owner`; the answer kept, and read by agents. Audited.
    */
   answer(
@@ -2045,7 +2045,7 @@ export class Inconsistencies {
   }
 
   /**
-   * I1.2 (ADR 0096, part 4): an agent declares a retired description it found (or made, rewriting): the subject, the
+   * I1.2 (ADR 0097, part 4): an agent declares a retired description it found (or made, rewriting): the subject, the
    * terms, what replaces them, and its basis (the authority pages that say so, and what changed on them). Recorded with
    * the agent; the nightly audit finds what still uses the terms; the owner lists, edits, disables or removes it.
    */
@@ -2103,7 +2103,7 @@ export class Inconsistencies {
   }
 
   /**
-   * I1.2 (ADR 0096, part 4): candidates for a retired description: the words an earlier snapshot of the subject's
+   * I1.2 (ADR 0097, part 4): candidates for a retired description: the words an earlier snapshot of the subject's
    * authority pages used that they no longer use (sentences gone, and their words not elsewhere on the pages now),
    * past the stoplist and the minimum length. Free: the snapshots and the index.
    */
@@ -2492,7 +2492,7 @@ export class Inconsistencies {
     });
     const jobId = r.jobId ?? null;
     const proposalId = r.proposalId ?? null;
-    // I1.2 (ADR 0096, 0a): `fixing` while the job runs; `fixed` only once it finished and verified (settleFixes).
+    // I1.2 (ADR 0097, 0a): `fixing` while the job runs; `fixed` only once it finished and verified (settleFixes).
     this.store.decide(projectId, {
       itemKey: key,
       source: i.source,
@@ -2524,7 +2524,7 @@ export class Inconsistencies {
   }
 
   /**
-   * I1.2 (ADR 0096, 0a): the Fixes still running, settled from their jobs: `fixed` once the job finished (its verify
+   * I1.2 (ADR 0097, 0a): the Fixes still running, settled from their jobs: `fixed` once the job finished (its verify
    * step passed), back to open with the error when it failed or was cancelled. Run when the pane reads and on a timer.
    */
   settleFixes(projectId?: string): number {
@@ -2557,7 +2557,7 @@ export class Inconsistencies {
     return settled;
   }
 
-  /** I1.2 (ADR 0096, 0b): the normalised-text keys a decision on this item is matched by. */
+  /** I1.2 (ADR 0097, 0b): the normalised-text keys a decision on this item is matched by. */
   private matchKeysOf(projectId: string, i: PaneItem): string[] {
     if (i.kind === 'retired') {
       const f = i.findingId !== null ? this.d.audits?.()?.store.get(projectId, i.findingId) : null;

@@ -13,7 +13,7 @@
  * - `GET  /api/admin/inconsistencies/declarations`, `POST …/declarations` (add), `POST …/declarations/:id` (update),
  *   `POST …/declarations/:id/delete`: the owner's retired descriptions (Part 1). Each audited `inconsistency.*`.
  *
- * I1.2 (ADR 0096):
+ * I1.2 (ADR 0097):
  * - `POST /api/admin/inconsistencies/flip` `{ key }`: the other side is the decided one (basis `owner`).
  * - `POST /api/admin/inconsistencies/answer` `{ key, decided: [passageId], note? }`: the owner answers a question.
  * - `GET  /api/admin/inconsistencies/priorities`, `POST …/prioritise` `{ subjects, reason? }`,

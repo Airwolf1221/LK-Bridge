@@ -32,7 +32,7 @@ describe('docs/tools.md', () => {
     // T2 (ADR 0092): the four skill tree tools.
     // M1 (ADR 0093): add_map_tab.
     // I1 (ADR 0094): the five inconsistency_* sweep tools.
-    // I1.2 (ADR 0096): nine more (three inconsistency_*, two legacy-date and four cleanup_* tools).
+    // I1.2 (ADR 0097): nine more (three inconsistency_*, two legacy-date and four cleanup_* tools).
     expect(createBridgeTools(deps, { exposePerOpTools: false })).toHaveLength(134);
     expect(createBridgeTools(deps, { exposePerOpTools: true })).toHaveLength(134 + 89);
     expect(docs).toContain('223 tools');

@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument -- parsed JSON */
 /**
- * I1.2 (ADR 0096) against the REAL stack on the mock LegendKeeper (test/consistency/world.ts; never the live bridge,
+ * I1.2 (ADR 0097) against the REAL stack on the mock LegendKeeper (test/consistency/world.ts; never the live bridge,
  * never LegendKeeper):
  *
  * - Part 1: never-values (Unestablished, Unknown, punctuation) are no subject name or key; subjects untouched by one
@@ -14,6 +14,8 @@
  * - Part 6: the legacy-date scan over current canon (claim and provenance; a reclassification kept).
  * - Part 8: the clean-up's detection ("former Caliph" is not design history), the accounting refusal, a small edit as
  *   one job with If-Match under its workstream, proposals and their flags, a rejection remembered, the lint.
+ * - On I1.1's cache: an agent's declaration starts a new generation; a store filled under the old digest scheme is
+ *   worked out again (precompute and queue alike), never served.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Inconsistencies } from '../../src/inconsistencies/service.js';
@@ -435,6 +437,13 @@ describe('Part 3: report kinds and bases', () => {
 
 describe('Part 4: agents’ declarations', () => {
   it('refuses a stoplisted or short term; records the agent and its basis', async () => {
+    // I1.1 reconciliation: a declaration changes the subject's passages, so it starts a new generation of the cache.
+    const generationKey = async () => {
+      await svc().queue(PROJECT, { limit: 1 });
+      return (svc() as any).generations.get(PROJECT)?.key as string;
+    };
+    const before = await generationKey();
+    expect(before).toBeTruthy();
     const bad = await w.call('inconsistency_declare_retired', {
       project: PROJECT,
       subject: HARUN,
@@ -456,6 +465,7 @@ describe('Part 4: agents’ declarations', () => {
       .find((x) => x.terms.includes('silver-haired'))!;
     expect(d.origin).toBe('agent');
     expect(d.basis).toMatchObject({ change: 'The core page now gives him dark hair.' });
+    expect(await generationKey()).not.toBe(before);
     const list = await owner.get(`/inconsistencies/declarations?project=${PROJECT}`);
     expect(list.json.declarations.some((x: any) => x.origin === 'agent')).toBe(true);
   });
@@ -635,5 +645,89 @@ describe('Part 8: the current-canon clean-up', () => {
     });
     expect(r.isError, r.text).toBe(false);
     expect(JSON.stringify(r.body)).toMatch(/canonOnly/u);
+  });
+});
+
+describe('I1.1 reconciliation: the digest scheme', () => {
+  it('a store filled under the old digest scheme yields the new digests after the upgrade (never served)', async () => {
+    const inc = svc();
+    // A placeholder that was a name on its own under the old scheme: Titania's given name "Unknown", which matched every
+    // "unknown" in prose; and such a sentence. (Last in this file: no other test sees them.)
+    w.sidebars.outside(K.titania, (sb) => {
+      const props = sb.props.find((p) => p.title === 'PROPERTIES')!;
+      props.rows!.find((r) => r.key === 'Personal / Given Name')!.content = [{ text: 'Unknown' }];
+    });
+    edit(X.plain, [
+      para('pw1', 'The wells of Qadir never run dry.'),
+      para('pw2', 'Who dug the first well is unknown.'),
+    ]);
+    w.rebuildTree();
+    await w.snapshot();
+
+    const world = await w.stack.runtime.consistency.world(PROJECT);
+    const decls = inc.store.declarations(PROJECT);
+    const now = inc.subjects(world, decls);
+    const old = inc.subjects({ ...world, nameValue: (v: string) => v.trim() !== '' }, decls);
+    const fresh = new Map(now.map((s) => [s.key, Inconsistencies.digestOf(inc.passagesOfSubject(world, s))]));
+    const TITANIA = now.find((s) => s.name === 'Titania')!.key;
+    expect(old.find((s) => s.key === TITANIA)!.names).toContain('Unknown');
+    expect(now.find((s) => s.key === TITANIA)!.names).not.toContain('Unknown');
+
+    // The store as I1.1 left it: every subject's digest worked out the old way, the rows as migration 5730 leaves them
+    // (scheme 1, no authority digest). The worst case: each at the generation and the fingerprint the upgraded bridge
+    // looks it up by, so only the scheme keeps it from being served.
+    const plantOld = async (): Promise<Map<string, string>> => {
+      await inc.precompute(PROJECT);
+      const was = new Map<string, string>();
+      for (const row of inc.store.digests(PROJECT).values()) {
+        const o = old.find((s) => s.key === row.subjectKey);
+        if (!o) continue;
+        const passages = inc.passagesOfSubject(world, o);
+        const digest = Inconsistencies.digestOf(passages);
+        was.set(row.subjectKey, digest);
+        inc.store.saveDigest(PROJECT, {
+          ...row,
+          digest,
+          passages: passages.length,
+          scheme: 1,
+          authorityDigest: null,
+        });
+      }
+      // A restart: nothing kept in memory.
+      (inc as any).generations.clear();
+      (inc as any).results.clear();
+      return was;
+    };
+    const noOldRows = () => [...inc.store.digests(PROJECT).values()].every((r) => r.scheme === 2);
+
+    const was = await plantOld();
+    expect(was.get(TITANIA)).toBeTruthy();
+    expect(was.get(TITANIA)).not.toBe(fresh.get(TITANIA));
+    expect([...inc.store.digests(PROJECT).values()].every((r) => r.scheme === 1)).toBe(true);
+
+    // The background precompute works every old row out again, under the new scheme.
+    const pre = await inc.precompute(PROJECT);
+    expect(pre?.computed).toBe(now.length);
+    const after = inc.store.digests(PROJECT);
+    for (const s of now) {
+      const row = after.get(s.key)!;
+      expect(row.scheme, s.name).toBe(2);
+      expect(row.authorityDigest, s.name).not.toBeNull();
+      expect(row.digest, s.name).toBe(fresh.get(s.key));
+    }
+    expect(after.get(TITANIA)!.digest).not.toBe(was.get(TITANIA));
+
+    // The queue, asked before the precompute has run, never serves an old row either.
+    await plantOld();
+    const due: any[] = [];
+    let cursor: string | undefined;
+    do {
+      const page: any = await inc.queue(PROJECT, { limit: 200, ...(cursor ? { cursor } : {}) });
+      due.push(...page.subjects);
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
+    for (const s of due) if (fresh.has(s.key)) expect(s.digest, s.subject).toBe(fresh.get(s.key));
+    expect(inc.store.digests(PROJECT).get(TITANIA)).toMatchObject({ scheme: 2, digest: fresh.get(TITANIA) });
+    expect(noOldRows()).toBe(true);
   });
 });

@@ -1,6 +1,7 @@
-# ADR 0096 — I1.2: inconsistency sweeps that decide for themselves; legacy era dates; current-canon clean-up
+# ADR 0097 — I1.2: inconsistency sweeps that decide for themselves; legacy era dates; current-canon clean-up
 
-**Status** Proposed, 8 December 2026. Builds on [ADR 0094](0094-i1-inconsistencies.md) (I1).
+**Status** Proposed, 8 December 2026. Builds on [ADR 0094](0094-i1-inconsistencies.md) (I1) and
+[ADR 0096](0096-i1-1-inconsistency-sweeps-off-the-event-loop.md) (I1.1).
 
 ## Context
 
@@ -135,9 +136,30 @@ Two more needs came with the owner's rewrite of the archive into current canon:
     `RETIRED_TERM_STOPLIST`, `RETIRED_TERM_MIN_LENGTH` (4), `LEGACY_ERA_MAP`, `CLEANUP_HEADING_PATTERNS`,
     `CLEANUP_PHRASE_PATTERNS`, `CLEANUP_SMALL_EDIT_MAX_WORDS` (60), `CANON_ONLY_LINT` (`warn`),
     `CLEANUP_EDITS_PER_RUN_MAX` (30), `CLEANUP_PROPOSALS_PER_RUN_MAX` (15).
-28. Migration `5720`: decisions with their match keys and fix state, priorities, report kinds and bases, agents'
+28. Migration `5730` (after I1.1's `5720`): decisions with their match keys and fix state, priorities, report kinds and bases, agents'
     declarations, `legacy_dates`, `cleanup_findings`, `cleanup_pages`, `cleanup_proposals`, `cleanup_rejections`,
-    `cleanup_edits` and `inconsistency_meta`.
+    `cleanup_edits` and `inconsistency_meta`; and on I1.1's `inconsistency_subject_digests`, a `scheme` (1 for every
+    row stored before it) and the `authority_digest` the queue's second bucket compares.
+
+### On I1.1's cached world
+
+29. I1.2 sits on ADR 0096's machinery unchanged: the cached world per project, per-subject fingerprints, the stored
+    digests, `runSliced` and the per-project lock. Everything I1.2 adds that changes a subject's passages or digest is in
+    the generation's key or the subject's fingerprint, so the cache invalidates correctly: placeholder exclusion (Part
+    1. comes from the pack's never-values and unestablished words, which the world's stamp covers, and changes the
+       names and keys each fingerprint holds; agents' declarations of what they retired (Part 4) are in the generation's
+       key, and every add, update or delete of one drops it; the evidence (Part 2) and identity are worked out from the
+       generation, the identity index once per generation and set of renames. The queue's priorities (Part 5) are not
+       stored with the digests; they are read on each call of the queue.
+30. **A digest scheme.** Part 1 deliberately changes some digests, so `DIGEST_SCHEME` (2) is in the generation's key
+    and each stored digest carries the scheme it was worked out under. A stored row is trusted only under the current
+    scheme with an authority digest; every row from the old scheme is worked out again by the background precompute (or
+    by the queue itself, if it asks first), never served. A test fills the store under scheme 1 and sees new digests
+    after the upgrade.
+31. **The scans use the cached world.** The legacy-date and clean-up scans build no world of their own: they take the
+    page list from the cached generation, then each page under the per-project lock through `runSliced`, outside any
+    transaction or open iterator (a page's writes are one short transaction between slices). The lint reads the same
+    world. The scale test runs both scans on its world, and their longest stretch stays within I1.1's bound.
 
 ## Consequences
 

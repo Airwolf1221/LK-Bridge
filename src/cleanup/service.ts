@@ -1,5 +1,5 @@
 /**
- * I1.2 (ADR 0096, part 8): the current-canon clean-up. Current canon states the setting as it stands; design history
+ * I1.2 (ADR 0097, part 8): the current-canon clean-up. Current canon states the setting as it stands; design history
  * (provenance sections, "the former 3E 588 date", retained accounts) belongs in the Legacy Canon Archive.
  *
  * - **Scan** (`scan`): every current-canon page (Authoritative; never the Legacy Canon Archive, the Design References

@@ -544,7 +544,7 @@ export function extractPageFacts(
     continuity: factOf('Continuity')?.text ?? null,
   };
   const facts: ExtractedFact[] = [];
-  // I1.2 (ADR 0096, part 1): a placeholder subject ("Unknown", "—") names no one.
+  // I1.2 (ADR 0097, part 1): a placeholder subject ("Unknown", "—") names no one.
   const own =
     meta.subject &&
     /[\p{L}\p{N}]/u.test(meta.subject) &&

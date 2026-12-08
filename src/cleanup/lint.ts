@@ -1,5 +1,5 @@
 /**
- * I1.2 (ADR 0096, part 8): the write-time lint, CANON_ONLY_LINT (`off`, `warn` (default), `refuse`). Run by every
+ * I1.2 (ADR 0097, part 8): the write-time lint, CANON_ONLY_LINT (`off`, `warn` (default), `refuse`). Run by every
  * write tool (`runWriteJob`) before it submits: the NEW text it would write into a current-canon page (Authoritative;
  * not the Legacy Canon Archive, the Design References or the governance pages) is checked for design history: a heading
  * the clean-up's heading patterns match, a sentence its phrase patterns match, a legacy era date. Text the page already

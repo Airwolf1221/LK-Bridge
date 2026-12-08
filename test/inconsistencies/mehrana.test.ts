@@ -349,7 +349,7 @@ describe('Part 2: reports', () => {
   it('no tool edits, decides or fixes', async () => {
     const tools = (await (await w.stack.connect()).listTools()).tools;
     const names = tools.map((t) => t.name).filter((n) => n.startsWith('inconsistency_'));
-    // I1.2 (ADR 0096): declare_retired writes the bridge's own declaration (never a page); prioritise reorders the
+    // I1.2 (ADR 0097): declare_retired writes the bridge's own declaration (never a page); prioritise reorders the
     // queue; retired_candidates reads the snapshots.
     expect(names.sort()).toEqual([
       'inconsistency_decisions',
@@ -561,7 +561,7 @@ describe('Part 3: the Inconsistencies pane', () => {
     expect(retired().some((f) => f.pageId === M.annals)).toBe(false);
     const intentional = (await list('&state=intentional&limit=500')).items as any[];
     expect(intentional.map((i) => i.key)).toContain(negated.key);
-    // I1.2 (ADR 0096, 0b): the passage moves to a new block (a new passage id), its words the same: still decided.
+    // I1.2 (ADR 0097, 0b): the passage moves to a new block (a new passage id), its words the same: still decided.
     edit(M.annals, [
       para('an0', 'A note first.'),
       para('an9', 'Mehrana’s hair is copper-auburn, not  blonde.'),

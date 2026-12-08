@@ -576,7 +576,7 @@ export function writePageTool(deps: ToolDeps): McpToolProvider {
             ...(args.lastMajorRevision ? { lastMajorRevision: args.lastMajorRevision } : {}),
           });
         }
-        // I1.2 (ADR 0096, part 8): CANON_ONLY_LINT on this direct path too (the block-by-block path lints in runWriteJob).
+        // I1.2 (ADR 0097, part 8): CANON_ONLY_LINT on this direct path too (the block-by-block path lints in runWriteJob).
         const lint = await canonOnly(pd, 'write_page', { proposal: { operation } });
         if (lint.refuse) return errorResult(lint.refuse.error, pd);
         const canonNote = lint.warn ? { canonOnly: lint.warn } : {};

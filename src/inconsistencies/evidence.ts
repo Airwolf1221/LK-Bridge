@@ -1,5 +1,5 @@
 /**
- * I1.2 (ADR 0096, part 2): the evidence a sweep's context gives each passage, and what the bridge checks a report's
+ * I1.2 (ADR 0097, part 2): the evidence a sweep's context gives each passage, and what the bridge checks a report's
  * decided side by.
  *
  * - **changedAt** (`changedAtOf`): when the passage's words were first seen, walking the page's snapshots back from the

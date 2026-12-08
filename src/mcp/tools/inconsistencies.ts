@@ -13,7 +13,7 @@
  *
  * No tool edits a page, decides or fixes, at any scope: the owner does, on the Inconsistencies page.
  *
- * I1.2 (ADR 0096): a report has a kind and a decided side with its basis (questions have their own cap); agents
+ * I1.2 (ADR 0097): a report has a kind and a decided side with its basis (questions have their own cap); agents
  * declare retired descriptions (`inconsistency_declare_retired`, write) and find candidates by diffing an earlier
  * snapshot (`inconsistency_retired_candidates`, read); `inconsistency_prioritise` (read) puts subjects at the front;
  * `legacy_dates` (read) and `legacy_date_set_kind` (write) list the legacy era dates and set their kind of current canon.

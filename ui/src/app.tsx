@@ -100,7 +100,7 @@ export const NAV: NavItem[] = [
   { to: '/evaluation', label: 'Evaluation', group: 'Quality' },
   // I1 (ADR 0094): the Inconsistencies page.
   { to: '/inconsistencies', label: 'Inconsistencies', group: 'Quality' },
-  // I1.2 (ADR 0096): the current-canon clean-up.
+  // I1.2 (ADR 0097): the current-canon clean-up.
   { to: '/cleanup', label: 'Clean-up', group: 'Quality' },
   { to: '/lifecycle', label: 'Archive and lifecycle', group: 'Repository' },
   { to: '/chronology', label: 'Chronology', group: 'Repository' },

@@ -10,7 +10,7 @@
  *
  * Below, the owner's retired descriptions: what no longer describes a subject, and the authority pages that say so.
  *
- * I1.2 (ADR 0096): an agent's report shows its decided side first, with its kind and what decided it (its basis); Fix
+ * I1.2 (ADR 0097): an agent's report shows its decided side first, with its kind and what decided it (its basis); Fix
  * edits the losing passage; Flip makes the other side the decided one; a question is answered here. A figure on one side
  * that may total the other's raises the sums warning. Fix shows `fixing` until its job finishes (`fixed`) or fails (open
  * again, with the error). Sweep first puts a subject at the front of the agents' queue. The Legacy dates view lists the

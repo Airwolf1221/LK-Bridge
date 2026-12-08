@@ -1,5 +1,5 @@
 /**
- * I1.2 (ADR 0096, part 8): the current-canon clean-up's detection and its checks, pure (no database, no LegendKeeper).
+ * I1.2 (ADR 0097, part 8): the current-canon clean-up's detection and its checks, pure (no database, no LegendKeeper).
  *
  * - `detectPage`: a page's design history in current canon. **Sections** by their heading (`CLEANUP_HEADING_PATTERNS`;
  *   a matched section takes every block under it, nested sections too, and a matched section nested in an unmatched

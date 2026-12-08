@@ -1,5 +1,5 @@
 /**
- * I1.2 (ADR 0096, part 8): the current-canon clean-up's tools. Current canon states the setting as it stands; design
+ * I1.2 (ADR 0097, part 8): the current-canon clean-up's tools. Current canon states the setting as it stands; design
  * history belongs in the Legacy Canon Archive.
  *
  * - `cleanup_queue` (read): the current-canon pages with the most design history first (score, findings, sections);

@@ -136,7 +136,7 @@ export const TOOLS_ENV_SCHEMA = z.object({
   // ---- I1 (ADR 0094): agents' sweeps for inconsistencies
   /** The most inconsistencies one agent may report in one sweep run. */
   INCONSISTENCY_REPORTS_PER_RUN_MAX: intFrom(20, 1, 1_000),
-  // ---- I1.2 (ADR 0096): sweeps that decide, agents' retired descriptions, legacy era dates, the current-canon clean-up
+  // ---- I1.2 (ADR 0097): sweeps that decide, agents' retired descriptions, legacy era dates, the current-canon clean-up
   /** The most questions (reports the rules cannot decide) one agent may ask in one sweep run. */
   INCONSISTENCY_QUESTIONS_PER_RUN_MAX: intFrom(10, 1, 1_000),
   /** Terms too generic for a retired description (comma-separated), refused whoever declares them. */
@@ -352,7 +352,7 @@ export interface ToolsSettings {
   readonly skillTreeOpenSuggestionsMax?: number;
   /** I1: INCONSISTENCY_REPORTS_PER_RUN_MAX. Optional: the default (20) applies. */
   readonly inconsistencyReportsPerRunMax?: number;
-  /** I1.2 (ADR 0096): the canon settings below. Optional: their defaults apply. */
+  /** I1.2 (ADR 0097): the canon settings below. Optional: their defaults apply. */
   readonly inconsistencyQuestionsPerRunMax?: number;
   readonly retiredTermStoplist?: string;
   readonly retiredTermMinLength?: number;

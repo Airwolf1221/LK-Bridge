@@ -151,7 +151,7 @@ export async function adminPlugin(app: FastifyInstance, deps: AdminDeps): Promis
       registerReview(api, ctx); // v3 F3.4: the Review page and Revert (ADR 0055)
       registerSkillTrees(api, ctx); // T1: the Skill Tree Builder (ADR 0091)
       registerInconsistencies(api, ctx); // I1: the Inconsistencies page (ADR 0094)
-      registerCleanup(api, ctx); // I1.2: the current-canon clean-up (ADR 0096)
+      registerCleanup(api, ctx); // I1.2: the current-canon clean-up (ADR 0097)
 
       /**
        * The one live stream (docs/dashboard.md › Stream). CR-2026-11-R4: opening it is not a use of the session either

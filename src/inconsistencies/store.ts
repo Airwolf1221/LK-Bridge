@@ -32,7 +32,7 @@ const iso = (t: number) => new Date(t).toISOString();
 
 // ============================================================================================ declarations
 
-/** I1.2 (ADR 0096, part 4): what an agent's declaration rests on: the pages, and what changed on them. */
+/** I1.2 (ADR 0097, part 4): what an agent's declaration rests on: the pages, and what changed on them. */
 export interface DeclarationBasis {
   readonly pages: readonly string[];
   readonly change: string;
@@ -76,11 +76,11 @@ export interface DeclarationInput {
 
 export type ReportState = 'open' | 'intentional' | 'dismissed' | 'fixed';
 /**
- * I1.2 (ADR 0096, 0a): `fixing` while the Fix's job runs, `fixed` once it finished and verified, `fix_failed` when it
+ * I1.2 (ADR 0097, 0a): `fixing` while the Fix's job runs, `fixed` once it finished and verified, `fix_failed` when it
  * failed (the item is open again, with the error).
  */
 export type Decision = 'intentional' | 'dismissed' | 'fixing' | 'fixed' | 'fix_failed';
-/** I1.2 (ADR 0096, part 3): what a report is. */
+/** I1.2 (ADR 0097, part 3): what a report is. */
 export const REPORT_KINDS = ['stale', 'authority_outdated', 'internal', 'unowned', 'question'] as const;
 export type ReportKind = (typeof REPORT_KINDS)[number];
 /** Why the decided side is right. */
@@ -377,7 +377,7 @@ export class InconsistencyStore {
   }
 
   /**
-   * How many reports one agent has made in one run (the per-run cap). I1.2 (ADR 0096): questions are counted apart
+   * How many reports one agent has made in one run (the per-run cap). I1.2 (ADR 0097): questions are counted apart
    * (`questions: true`), against their own cap.
    */
   countInRun(
@@ -433,7 +433,7 @@ export class InconsistencyStore {
     return this.report(projectId, id)!;
   }
 
-  /** I1.2 (ADR 0096, part 3): the owner flipped the decided side, or answered a question: the passages' roles anew. */
+  /** I1.2 (ADR 0097, part 3): the owner flipped the decided side, or answered a question: the passages' roles anew. */
   setReportSide(
     projectId: string,
     id: string,
@@ -498,7 +498,7 @@ export class InconsistencyStore {
   }
 
   /**
-   * I1.2 (ADR 0096, 0b): the normalised-text keys of the items the owner decided as intentional or dismissed: a passage
+   * I1.2 (ADR 0097, 0b): the normalised-text keys of the items the owner decided as intentional or dismissed: a passage
    * that moved or was re-ided keeps its decision while its words are the same.
    */
   suppressedMatches(projectId: string): Set<string> {
@@ -512,7 +512,7 @@ export class InconsistencyStore {
     return out;
   }
 
-  /** I1.2 (ADR 0096, 0a): the Fixes still running (decision `fixing`). */
+  /** I1.2 (ADR 0097, 0a): the Fixes still running (decision `fixing`). */
   fixing(projectId?: string): StoredDecision[] {
     return (
       this.db
@@ -581,7 +581,7 @@ export class InconsistencyStore {
     return this.decision(projectId, d.itemKey)!;
   }
 
-  /** I1.2 (ADR 0096, 0a): a running Fix ended: `fixed` (verified) or `fix_failed` with the error. */
+  /** I1.2 (ADR 0097, 0a): a running Fix ended: `fixed` (verified) or `fix_failed` with the error. */
   settleFix(projectId: string, itemKey: string, outcome: 'fixed' | 'fix_failed', error: string | null): void {
     this.db
       .prepare(
@@ -637,7 +637,7 @@ export class InconsistencyStore {
            authority_digest = excluded.authority_digest`,
       )
       .run(projectId, subjectKey, digest, this.now(), by.principalId, by.label, by.run, authorityDigest);
-    // I1.2 (ADR 0096, part 5): a subject put at the front stays there until it is next checked.
+    // I1.2 (ADR 0097, part 5): a subject put at the front stays there until it is next checked.
     this.db
       .prepare('DELETE FROM inconsistency_priorities WHERE project_id = ? AND subject_key = ?')
       .run(projectId, subjectKey);

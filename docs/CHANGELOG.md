@@ -7,7 +7,8 @@
   words, so they survive a block being re-made or the same words moving.
 - **No more "Unestablished" names.** Placeholder values (Unknown, Unestablished, None, punctuation) are never a
   subject's name or key, in the sweeps, the retired descriptions or arkona_consistency. **The sweep digests change once**
-  for the subjects that had such a name, so they come due once; every other subject keeps its digest.
+  for the subjects that had such a name, so they come due once; every other subject keeps its digest. Digests stored
+  before the upgrade are worked out again in the background (the stored digests now carry their scheme), never served.
 - **Agents decide, the bridge checks.** A report says what it is (stale, authority outdated, contradicts itself, no
   authority page, or a question for you) and what decided it (the newer passage, the valid date, the canon date, the
   consensus, or the authority page). The bridge confirms each against its own evidence (each passage's changedAt from
@@ -30,9 +31,11 @@
   propose anything larger (`cleanup_propose`) for you on the new **Clean-up** page (Quality); every name, date and figure
   a removal loses must be accounted for. `CANON_ONLY_LINT` (warn by default) flags writes that add design history.
   Caps: `CLEANUP_EDITS_PER_RUN_MAX` (30), `CLEANUP_PROPOSALS_PER_RUN_MAX` (15).
+- **Never in the bridge's way.** The legacy-date and clean-up scans use the sweeps' cached world (I1.1), a page at a
+  time, sliced: a tool call waits for one page at most.
 - Nine new tools (134 bridge tools; 223 with the per-operation tools), the guide's "Inconsistency sweeps" rewritten
   with the deciding rules and a new "Current canon only" section, migration `5730`.
-  [ADR 0096](adr/0096-i12-deciding-sweeps-legacy-dates-cleanup.md)
+  [ADR 0097](adr/0097-i12-deciding-sweeps-legacy-dates-cleanup.md)
 
 ## Unreleased — I1.1 Inconsistency sweeps no longer block the bridge
 

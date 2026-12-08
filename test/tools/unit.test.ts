@@ -70,7 +70,7 @@ describe('tools configuration', () => {
       skillTreeMaxElements: 20000,
       skillTreeOpenSuggestionsMax: 5000,
       inconsistencyReportsPerRunMax: 20,
-      // I1.2 (ADR 0096): the deciding sweeps, the legacy era dates and the current-canon clean-up.
+      // I1.2 (ADR 0097): the deciding sweeps, the legacy era dates and the current-canon clean-up.
       inconsistencyQuestionsPerRunMax: 10,
       legacyEraMap: DEFAULT_LEGACY_ERA_MAP,
       retiredTermStoplist: DEFAULT_RETIRED_TERM_STOPLIST.join(', '),

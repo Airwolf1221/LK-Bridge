@@ -1,5 +1,5 @@
 /**
- * I1.2 (ADR 0096, part 6): legacy era dates. The Legacy Canon Archive dated by eras (`1E`–`4E`) that the current
+ * I1.2 (ADR 0097, part 6): legacy era dates. The Legacy Canon Archive dated by eras (`1E`–`4E`) that the current
  * calendar does not have; current pages that still carry such a date are found, converted through the calendar engine
  * (never by arithmetic of their own: the engine knows where each age starts and how long it runs) and classified:
  *

@@ -992,7 +992,7 @@ const SPECS: readonly Spec[] = [
     unit: UNITS.count,
     applies: 'now',
   },
-  // I1.2 (ADR 0096): sweeps that decide, agents' retired descriptions, legacy era dates and the current-canon clean-up.
+  // I1.2 (ADR 0097): sweeps that decide, agents' retired descriptions, legacy era dates and the current-canon clean-up.
   {
     key: 'INCONSISTENCY_QUESTIONS_PER_RUN_MAX',
     schema: 'tools',

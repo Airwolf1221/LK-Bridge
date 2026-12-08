@@ -109,7 +109,7 @@ export interface AdminRuntime {
   readonly consistency?: Consistency;
   /** I1 (ADR 0094): the Inconsistencies page (retired descriptions, agents' reports, decisions, Fix); optional for tests. */
   readonly inconsistencies?: Inconsistencies;
-  /** I1.2 (ADR 0096): legacy era dates and the current-canon clean-up. */
+  /** I1.2 (ADR 0097): legacy era dates and the current-canon clean-up. */
   readonly legacyDates?: LegacyDates;
   readonly cleanup?: Cleanup;
   /** v3 F3.4 (ADR 0055): the review queue of direct writes (the Review page); optional for tests' runtimes. */

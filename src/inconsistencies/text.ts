@@ -1,5 +1,5 @@
 /**
- * I1.2 (ADR 0096): the text helpers the inconsistencies and the clean-up share.
+ * I1.2 (ADR 0097): the text helpers the inconsistencies and the clean-up share.
  *
  * - `normHash`: a passage's text, normalised (case, accents, punctuation and white space folded), hashed. A decision
  *   keyed by it survives the passage moving or being re-ided, and lapses only when the words change.

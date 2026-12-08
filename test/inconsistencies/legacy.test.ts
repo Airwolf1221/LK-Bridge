@@ -1,5 +1,5 @@
 /**
- * I1.2 (ADR 0096, part 6): legacy era dates converted through the calendar engine, on the brief's own figures (the
+ * I1.2 (ADR 0097, part 6): legacy era dates converted through the calendar engine, on the brief's own figures (the
  * scaled oracle: 3A 1 = KCY 124,999), with the canon checks the brief lists.
  */
 import { describe, expect, it } from 'vitest';

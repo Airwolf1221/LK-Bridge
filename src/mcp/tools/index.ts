@@ -96,7 +96,7 @@ function createTools(
     ...skillTreeTools(deps),
     // I1 (ADR 0094): agents sweep for inconsistencies in free prose and report them (local data only; the owner decides).
     ...inconsistencyTools(deps),
-    // I1.2 (ADR 0096, part 8): the current-canon clean-up (small edits directly, anything larger for the owner).
+    // I1.2 (ADR 0097, part 8): the current-canon clean-up (small edits directly, anything larger for the owner).
     ...cleanupTools(deps),
     ...resourceTools(deps),
     createCharacterTool(deps),

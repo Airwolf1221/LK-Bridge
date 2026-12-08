@@ -210,7 +210,7 @@ import {
  */
 
 /** CR-2026-11-R3 (R3-65): how often the process's memory is logged ("memory"). */
-/** I1.2 (ADR 0096, 2a): the most snapshot states a passage's changedAt reads (newest first). */
+/** I1.2 (ADR 0097, 2a): the most snapshot states a passage's changedAt reads (newest first). */
 const PIECE_HISTORY_MAX = 60;
 const MEMORY_LOG_MS = 10 * 60_000;
 export interface Runtime {
@@ -269,9 +269,9 @@ export interface Runtime {
   readonly consistency: Consistency;
   /** I1 (ADR 0094): retired descriptions, agents' reports and sweeps, and the Inconsistencies page. */
   readonly inconsistencies: Inconsistencies;
-  /** I1.2 (ADR 0096, part 6): legacy era dates in current canon. */
+  /** I1.2 (ADR 0097, part 6): legacy era dates in current canon. */
   readonly legacyDates: LegacyDates;
-  /** I1.2 (ADR 0096, part 8): the current-canon clean-up. */
+  /** I1.2 (ADR 0097, part 8): the current-canon clean-up. */
   readonly cleanup: Cleanup;
   /** v3 F14 (ADR 0084): the chronology's migration maps (built from snapshots) and the prose check over them. */
   readonly migrationMaps: MigrationMaps;
@@ -1170,7 +1170,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     // I1 (ADR 0094): retired descriptions (the full-text index against the owner's declarations; free).
     retiredDescriptions: async (projectId) =>
       inconsistenciesRef.current ? inconsistenciesRef.current.retiredItems(projectId) : null,
-    // I1.2 (ADR 0096): the legacy era dates, then the clean-up's detection (which takes the legacy provenance rows).
+    // I1.2 (ADR 0097): the legacy era dates, then the clean-up's detection (which takes the legacy provenance rows).
     canonScans: async (projectId) => {
       if (!canonRef.current) return;
       // I1.2 (ADR 0097): both on the sweeps' cached world (no build of their own), sliced, under the project's lock.
@@ -1281,7 +1281,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   });
   consistencyRef.current = consistency;
   // I1 (ADR 0094): inconsistencies in free prose (free: the consistency world, the full-text index, the bridge's data).
-  // I1.2 (ADR 0096, 2a): a page piece's states, newest first, from the snapshots (a passage's changedAt reads them).
+  // I1.2 (ADR 0097, 2a): a page piece's states, newest first, from the snapshots (a passage's changedAt reads them).
   const pieceHistory = async (
     projectId: string,
     pageId: string,
@@ -1327,7 +1327,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     cacheMaxPassages: () => toolsSettings.inconsistencyCacheMaxPassages ?? DEFAULT_CACHE_MAX_PASSAGES,
     runsFor: (projectId) => projects.background(projectId),
     now: () => (o.clock ?? systemClock).now(),
-    // I1.2 (ADR 0096, 0a): a Fix is `fixed` only once its job finished (and verified); failed or cancelled: open again.
+    // I1.2 (ADR 0097, 0a): a Fix is `fixed` only once its job finished (and verified); failed or cancelled: open again.
     fixOutcome: (projectId, ref) => {
       const jobId =
         ref.jobId ?? (ref.proposalId ? (policy.proposals.get(ref.proposalId)?.jobId ?? null) : null);
@@ -1364,7 +1364,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     before?: unknown,
     after?: unknown,
   ): void => policy.store.audit(actor, action, target, before, after);
-  // I1.2 (ADR 0096, part 6): legacy era dates in current canon (free: the index, the calendar and the era map).
+  // I1.2 (ADR 0097, part 6): legacy era dates in current canon (free: the index, the calendar and the era map).
   const legacyDates = new LegacyDates({
     db: o.db,
     inconsistencies,
@@ -1373,7 +1373,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     ...(fixOutcome ? { fixOutcome } : {}),
     audit,
   });
-  // I1.2 (ADR 0096, part 8): the current-canon clean-up (free detection; its edits are ordinary journaled jobs).
+  // I1.2 (ADR 0097, part 8): the current-canon clean-up (free detection; its edits are ordinary journaled jobs).
   const cleanup = new Cleanup({
     db: o.db,
     inconsistencies,
@@ -1988,7 +1988,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   logMemory();
   const memoryTimer = setInterval(logMemory, MEMORY_LOG_MS);
   memoryTimer.unref();
-  // I1.2 (ADR 0096, 0a): the Inconsistencies page's running Fixes settle from their jobs (also on every read).
+  // I1.2 (ADR 0097, 0a): the Inconsistencies page's running Fixes settle from their jobs (also on every read).
   const fixTimer = setInterval(() => {
     try {
       inconsistencies.settleFixes();
@@ -2106,7 +2106,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
       consistency,
       // I1 (ADR 0094): agents' sweeps and reports (local database only; the owner decides and fixes).
       inconsistencies,
-      // I1.2 (ADR 0096): legacy era dates, the current-canon clean-up and the write lint.
+      // I1.2 (ADR 0097): legacy era dates, the current-canon clean-up and the write lint.
       legacyDates,
       cleanup,
       canonLint: lintCanon,
@@ -2149,7 +2149,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   consistency.setPicker(bridgePicker(toolDeps));
   // I1 (ADR 0094): the Inconsistencies page's Fix, through the chronology prose fix's plan (one job, If-Match).
   inconsistencies.setFixer(bridgeInconsistencyFixer(toolDeps));
-  // I1.2 (ADR 0096): a legacy date's accept is that Fix's path; the owner's clean-up accepts run as the owner's write.
+  // I1.2 (ADR 0097): a legacy date's accept is that Fix's path; the owner's clean-up accepts run as the owner's write.
   legacyDates.setFixer(bridgeInconsistencyFixer(toolDeps));
   cleanup.setOwnerWriter(ownerCleanupWriter(toolDeps));
   const bridgeTools = createBridgeTools(toolDeps, { exposePerOpTools: config.mcp.exposePerOpTools });

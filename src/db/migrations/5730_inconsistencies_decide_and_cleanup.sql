@@ -1,4 +1,4 @@
--- I1.2 (ADR 0096): sweeps that decide for themselves, legacy era dates, and the current-canon clean-up.
+-- I1.2 (ADR 0097): sweeps that decide for themselves, legacy era dates, and the current-canon clean-up.
 --
 -- 1. The owner's decisions gain the Fix's lifecycle and a text-hash key. A Fix is `fixing` while its job runs, `fixed`
 --    only once the job has finished and verified, and `fix_failed` (shown as open, with the error) when it failed. Each

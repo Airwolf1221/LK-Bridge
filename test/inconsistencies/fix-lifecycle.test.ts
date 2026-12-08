@@ -1,5 +1,5 @@
 /**
- * I1.2 (ADR 0096, Part 0): a Fix is `fixing` while its job runs, `fixed` only once the job finished (and verified),
+ * I1.2 (ADR 0097, Part 0): a Fix is `fixing` while its job runs, `fixed` only once the job finished (and verified),
  * and open again with the error when it failed; the owner's decisions hold by the passage's normalised words.
  */
 import { mkdtempSync, rmSync } from 'node:fs';

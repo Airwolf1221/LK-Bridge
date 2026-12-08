@@ -1,5 +1,5 @@
 /**
- * I1.2 (ADR 0096, part 6): the legacy era date scan and its decisions.
+ * I1.2 (ADR 0097, part 6): the legacy era date scan and its decisions.
  *
  * - **Scan** (`scan`): every passage of a current-canon page (Authoritative; not the Legacy Canon Archive, the Design
  *   References or the governance pages) that holds a legacy era date (`1E`–`4E`, the era map's eras). Each date is

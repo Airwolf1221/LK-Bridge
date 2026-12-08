@@ -147,7 +147,7 @@ export async function runWriteJob(
     };
     return { result: errorResult(body.error, pd), body };
   }
-  // I1.2 (ADR 0096, part 8): CANON_ONLY_LINT, on the new text this write adds to current canon.
+  // I1.2 (ADR 0097, part 8): CANON_ONLY_LINT, on the new text this write adds to current canon.
   const lint = await canonOnly(pd, tool, spec);
   if (lint.refuse) return { result: errorResult(lint.refuse.error, pd), body: lint.refuse };
   if (lint.warn) spec = { ...spec, head: { ...spec.head, canonOnly: lint.warn } };
@@ -448,7 +448,7 @@ function parseError(r: McpToolResult): unknown {
 }
 
 /**
- * I1.2 (ADR 0096, part 8): CANON_ONLY_LINT on the new text a write adds to current canon (headings and phrases of design
+ * I1.2 (ADR 0097, part 8): CANON_ONLY_LINT on the new text a write adds to current canon (headings and phrases of design
  * history, legacy era dates). `refuse`: the error body to return (nothing written or proposed); `warn`: what the result
  * carries as `canonOnly`. A failing lint never stops a write.
  */

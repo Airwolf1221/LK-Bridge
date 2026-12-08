@@ -1,5 +1,5 @@
 /**
- * I1.2 (ADR 0096, part 8): the clean-up's detection, its accounting check and its cuts, and CANON_ONLY_LINT's refuse
+ * I1.2 (ADR 0097, part 8): the clean-up's detection, its accounting check and its cuts, and CANON_ONLY_LINT's refuse
  * mode (unit level; the world test drives them through the stack).
  */
 import { describe, expect, it } from 'vitest';

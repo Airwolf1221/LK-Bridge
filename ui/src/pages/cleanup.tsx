@@ -1,5 +1,5 @@
 /**
- * I1.2 (ADR 0096, part 8): the Clean-up page (Quality). Current canon states what is true now; design history (earlier
+ * I1.2 (ADR 0097, part 8): the Clean-up page (Quality). Current canon states what is true now; design history (earlier
  * versions, retcons, "originally …") belongs in the Legacy Canon Archive or Design References. The nightly detection
  * scores each Authoritative page by its design-history sections, sentences and clauses (and its legacy-date
  * provenance).

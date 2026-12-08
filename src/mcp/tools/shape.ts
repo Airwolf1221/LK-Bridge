@@ -133,12 +133,12 @@ export interface DiscoverServices {
   };
   /** I1 (ADR 0094): agents' sweeps and reports of inconsistencies. Local database only. */
   readonly inconsistencies?: Inconsistencies;
-  /** I1.2 (ADR 0096, part 6): legacy era dates in current canon. Local database only. */
+  /** I1.2 (ADR 0097, part 6): legacy era dates in current canon. Local database only. */
   readonly legacyDates?: LegacyDates;
-  /** I1.2 (ADR 0096, part 8): the current-canon clean-up. */
+  /** I1.2 (ADR 0097, part 8): the current-canon clean-up. */
   readonly cleanup?: Cleanup;
   /**
-   * I1.2 (ADR 0096, part 8): the write-time lint (CANON_ONLY_LINT): new design history about to be written into current
+   * I1.2 (ADR 0097, part 8): the write-time lint (CANON_ONLY_LINT): new design history about to be written into current
    * canon. Null when it is off or finds nothing.
    */
   readonly canonLint?: (

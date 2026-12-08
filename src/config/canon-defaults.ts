@@ -1,5 +1,5 @@
 /**
- * I1.2 (ADR 0096): the defaults of the "current canon" settings, and the parsers that check them. Kept apart from
+ * I1.2 (ADR 0097): the defaults of the "current canon" settings, and the parsers that check them. Kept apart from
  * `./tools.ts` so the inconsistency and clean-up modules read the same defaults without importing the config loader.
  *
  * - `LEGACY_ERA_MAP`: the archive's era notation mapped to the calendar's ages. `1E=<3A` means 1E counts BACKWARDS from
