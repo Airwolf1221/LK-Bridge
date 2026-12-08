@@ -323,10 +323,15 @@ describe('Part 2: reports', () => {
   it('no tool edits, decides or fixes', async () => {
     const tools = (await (await w.stack.connect()).listTools()).tools;
     const names = tools.map((t) => t.name).filter((n) => n.startsWith('inconsistency_'));
+    // I1.2 (ADR 0096): declare_retired writes the bridge's own declaration (never a page); prioritise reorders the
+    // queue; retired_candidates reads the snapshots.
     expect(names.sort()).toEqual([
       'inconsistency_decisions',
+      'inconsistency_declare_retired',
       'inconsistency_mark_checked',
+      'inconsistency_prioritise',
       'inconsistency_report',
+      'inconsistency_retired_candidates',
       'inconsistency_subject_context',
       'inconsistency_sweep_queue',
     ]);

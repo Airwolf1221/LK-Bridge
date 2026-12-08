@@ -233,6 +233,11 @@ export interface AuditDeps {
   ) => Promise<{ readonly items: readonly ProseItem[]; readonly summary: string } | null>;
   /** I1 (ADR 0094): the retired-description findings of a project (null: none declared, or not available). Free. */
   readonly retiredDescriptions?: (projectId: string) => Promise<readonly RetiredAuditItem[] | null>;
+  /**
+   * I1.2 (ADR 0096): the canon scans that ride the audit (the legacy era dates, then the current-canon clean-up's
+   * detection). Free: the index, the calendar and the patterns. Their findings live on their own panes.
+   */
+  readonly canonScans?: (projectId: string) => Promise<void>;
   /** v3 F5a (ADR 0067, H10): the writes whose outcome the reconciler could not settle (the `writes` category). */
   readonly unknownWrites?: (projectId: string) => readonly UnknownWriteItem[];
   /**
@@ -647,6 +652,8 @@ export class Audits {
       const prose = await this.proseItems(projectId);
       await slicer.turn();
       const retired = await this.retiredItems(projectId);
+      await slicer.turn();
+      await this.runCanonScans(projectId);
       await slicer.turn();
       const ctxBase = this.context(
         projectId,
@@ -1129,6 +1136,16 @@ export class Audits {
     } catch (e) {
       this.d.log?.warn({ err: e, projectId }, 'the retired-description check could not run; it is skipped');
       return null;
+    }
+  }
+
+  /** I1.2 (ADR 0096): the legacy-date and clean-up scans; a failure is logged and the audit goes on. */
+  private async runCanonScans(projectId: string): Promise<void> {
+    if (!this.d.canonScans) return;
+    try {
+      await this.d.canonScans(projectId);
+    } catch (e) {
+      this.d.log?.warn({ err: e, projectId }, 'the canon scans could not run; they are skipped');
     }
   }
 
