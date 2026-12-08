@@ -100,7 +100,7 @@ Two more needs came with the owner's rewrite of the archive into current canon:
     the governance pages), sliced (`Slicer`). Each date is classified: a **claim** (the setting stated in an old era: a
     suggestion, converted, checked against the nearest canon date in the sentence, then the section, then the sidebar)
     or **provenance** (a source's own dating: "the old chronology dated…", a bracketed era after a current date: the
-    clean-up's). Agents reclassify with a reason (`legacy_date_reclassify`), kept across scans.
+    clean-up's). Agents set the kind with a reason (`legacy_date_set_kind`), kept across scans.
 20. The pane's **Legacy dates** view: accept (one job through the Fix's path, If-Match, with Revert), bulk accept (≤ 50),
     reject (remembered), reopen. The owner's fixtures all hold (tests, on a calendar scaled so the brief's figures are
     exact): Shuelat's 1E 13,519 → 2A 61,481 against 2A 68,111; 3E 588 against 4A 424; 3E 48–49 against 4A 94–98; 4E

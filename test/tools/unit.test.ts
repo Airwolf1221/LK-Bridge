@@ -6,6 +6,12 @@ import {
   DEFAULT_SNAPSHOT_SETTINGS,
   loadToolsConfig,
 } from '../../src/config/index.js';
+import {
+  DEFAULT_CLEANUP_HEADING_PATTERNS,
+  DEFAULT_CLEANUP_PHRASE_PATTERNS,
+  DEFAULT_LEGACY_ERA_MAP,
+  DEFAULT_RETIRED_TERM_STOPLIST,
+} from '../../src/config/canon-defaults.js';
 import { mcpOrigin, project, summarise } from '../../src/mcp/tools/shape.js';
 import type { McpToolContext } from '../../src/mcp/server.js';
 import { sniffImageType, checkTargetUrl, UploadHttpError } from '../../src/mcp/tools/upload-http.js';
@@ -64,6 +70,17 @@ describe('tools configuration', () => {
       skillTreeMaxElements: 20000,
       skillTreeOpenSuggestionsMax: 5000,
       inconsistencyReportsPerRunMax: 20,
+      // I1.2 (ADR 0096): the deciding sweeps, the legacy era dates and the current-canon clean-up.
+      inconsistencyQuestionsPerRunMax: 10,
+      legacyEraMap: DEFAULT_LEGACY_ERA_MAP,
+      retiredTermStoplist: DEFAULT_RETIRED_TERM_STOPLIST.join(', '),
+      retiredTermMinLength: 4,
+      cleanupHeadingPatterns: JSON.stringify(DEFAULT_CLEANUP_HEADING_PATTERNS),
+      cleanupPhrasePatterns: JSON.stringify(DEFAULT_CLEANUP_PHRASE_PATTERNS),
+      cleanupEditsPerRunMax: 30,
+      cleanupProposalsPerRunMax: 15,
+      cleanupSmallEditMaxWords: 60,
+      canonOnlyLint: 'warn',
       progression: {
         ledgerDocument: 'System Ledger',
         ledgerFormat: 'code',

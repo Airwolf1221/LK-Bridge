@@ -44,8 +44,8 @@ choice that matters (which restatements, whether a chronology row follows) to th
 **Many characters' identity facts → `arkona_identity_reconcile`, dry run first; one field of many pages →
 `query_facts`; label an objective's writes `workstream`, then `bridge_workstream_report`.**
 
-**Skill tree blanks → part `Skill trees`; prose contradicting canon → part `Inconsistency sweeps`** (you suggest or
-report; only the owner decides). **Design history in current canon → part `Current canon only`.**
+**Skill tree blanks → part `Skill trees`; prose contradicting canon → part `Inconsistency sweeps`; design history in
+current canon → part `Current canon only`** (you suggest or report; only the owner decides).
 
 **Which tool?**
 
@@ -1806,7 +1806,7 @@ no budget):
 - **`inconsistency_prioritise`** (read): put subjects at the front of the queue (a rename, a rewrite you just made).
 - **`inconsistency_declare_retired`** (write) and **`inconsistency_retired_candidates`** (read): see `Edit a page's text`
   (declare what you retired whenever you rewrite).
-- **`legacy_dates`** (read) and **`legacy_date_reclassify`** (write): the legacy era dates in current canon (below).
+- **`legacy_dates`** (read) and **`legacy_date_set_kind`** (write): the legacy era dates in current canon (below).
 
 **Kinds**
 
@@ -1849,7 +1849,7 @@ Age: 1E N is the Second-Age year N years before 3A 1, so with 3A 1 at KCY 124,99
 next age, and you decide from the canon around it. The bridge scans Authoritative pages for them (`legacy_dates`) and
 classifies each: a **claim** (the setting stated in an old era: a suggestion to convert, which the owner accepts) or
 **provenance** (a source's own dating, quoted as such: the clean-up's business). Reclassify one with
-`legacy_date_reclassify` and your reason; the scan keeps it.
+`legacy_date_set_kind` and your reason; the scan keeps it.
 
 **The workflow**
 

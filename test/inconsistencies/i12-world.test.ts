@@ -512,7 +512,7 @@ describe('Part 6: legacy era dates in current canon', () => {
     expect(prov.kind).toBe('provenance');
     expect(prov.conversion.converted).toBe('4A 588');
     expect(dates.every((d) => d.page.id !== P.legacyPage)).toBe(true);
-    const re = await w.call('legacy_date_reclassify', {
+    const re = await w.call('legacy_date_set_kind', {
       project: PROJECT,
       key: claim.key,
       kind: 'provenance',

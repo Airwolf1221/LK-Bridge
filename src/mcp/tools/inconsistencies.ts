@@ -16,7 +16,7 @@
  * I1.2 (ADR 0096): a report has a kind and a decided side with its basis (questions have their own cap); agents
  * declare retired descriptions (`inconsistency_declare_retired`, write) and find candidates by diffing an earlier
  * snapshot (`inconsistency_retired_candidates`, read); `inconsistency_prioritise` (read) puts subjects at the front;
- * `legacy_dates` (read) and `legacy_date_reclassify` (write) list and reclassify the legacy era dates of current canon.
+ * `legacy_dates` (read) and `legacy_date_set_kind` (write) list the legacy era dates and set their kind of current canon.
  */
 import * as z from 'zod';
 import { BASES, InconsistencyError, REPORT_KINDS } from '../../inconsistencies/store.js';
@@ -389,7 +389,7 @@ export function inconsistencyTools(deps: ToolDeps) {
       access: 'read',
       listed,
       annotations: READ_ANNOTATIONS,
-      description: `The legacy era dates (1E–4E, the archive's eras) still standing on current-canon pages: each with its passage, its conversion through the calendar engine (LEGACY_ERA_MAP; an ambiguous one with its candidates), the canon check against the nearest current date (match, mismatch), and its kind: "provenance" (where a text came from: the clean-up's) or "claim" (when something happened: a suggestion the owner accepts on the Inconsistencies page). Filter by kind and state. Reclassify one with legacy_date_reclassify. LegendKeeper request cost is zero.`,
+      description: `The legacy era dates (1E–4E, the archive's eras) still standing on current-canon pages: each with its passage, its conversion through the calendar engine (LEGACY_ERA_MAP; an ambiguous one with its candidates), the canon check against the nearest current date (match, mismatch), and its kind: "provenance" (where a text came from: the clean-up's) or "claim" (when something happened: a suggestion the owner accepts on the Inconsistencies page). Filter by kind and state. Set one's kind with legacy_date_set_kind. LegendKeeper request cost is zero.`,
       inputSchema: z.object({
         project: projectArg,
         kind: z.enum(['provenance', 'claim']).optional(),
@@ -414,7 +414,7 @@ export function inconsistencyTools(deps: ToolDeps) {
         }),
     }),
     defineTool({
-      name: 'legacy_date_reclassify',
+      name: 'legacy_date_set_kind',
       title: 'Reclassify a legacy date',
       access: 'write',
       listed,

@@ -47,6 +47,7 @@ describe('the bridge guide at scope write (R4 A2-04)', () => {
   });
 
   it('leaves “How to decide” as it was (another change trims it)', () => {
-    expect(getSection(guide, 'How to decide').markdown.length).toBeLessThan(9854);
+    // I1.2 (ADR 0096): the cap of guides.test.ts, raised by the pointer to "Current canon only" (9,854 → 9,938).
+    expect(getSection(guide, 'How to decide').markdown.length).toBeLessThan(9938);
   });
 });

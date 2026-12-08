@@ -69,7 +69,9 @@ describe('docs/bridge-guide.md', () => {
     // the task sections the section points to; no rule lost (the commit lists what moved where). The cap stays.
     // I1 (ADR 0094): the skill-tree pointer line also points to "Inconsistency sweeps", and the section list names it
     // (9,853), the cap raised by exactly what it needs (9,779 → 9,854). The five rules are unchanged.
-    expect(decide.markdown.length).toBeLessThan(9854);
+    // I1.2 (ADR 0096): the pointer line also points to "Current canon only", and the section list names it (9,937),
+    // the cap raised by exactly what it needs (9,854 → 9,938). The five rules are unchanged.
+    expect(decide.markdown.length).toBeLessThan(9938);
   });
   it('names only tools that exist', () => {
     const names = new Set(tools.map((t) => t.name));

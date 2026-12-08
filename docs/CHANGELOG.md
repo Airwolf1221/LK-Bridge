@@ -23,7 +23,7 @@
 - **Legacy era dates** in current canon are found every night and converted through the calendar (`LEGACY_ERA_MAP`:
   2E, 3E and 4E relabel; 1E counts back from the start of the Third Age, so 1E 160 is 2A 74,840). Claims are suggestions
   you accept on the Inconsistencies page's **Legacy dates** view (one by one or in bulk); provenance goes to the
-  clean-up. Tools `legacy_dates` and `legacy_date_reclassify`.
+  clean-up. Tools `legacy_dates` and `legacy_date_set_kind`.
 - **Current-canon clean-up.** The nightly scan finds design history in current canon (headings and phrases you can set:
   `CLEANUP_HEADING_PATTERNS`, `CLEANUP_PHRASE_PATTERNS`). Agents trim sentences and clauses directly (`cleanup_apply`, up
   to `CLEANUP_SMALL_EDIT_MAX_WORDS` words, one job with Revert, under the "Current-canon clean-up" workstream) and

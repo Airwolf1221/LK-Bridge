@@ -422,7 +422,8 @@ const KEYWORDS: Readonly<Record<string, string>> = {
   'Arkona owners': 'home nation polity institution place species race',
   'Inconsistency sweeps':
     'inconsistency inconsistencies sweep contradiction stale passage report decide basis question legacy era date',
-  'Current canon only': 'cleanup clean-up design history provenance retcon lint',
+  // Not "history" nor "lint": they stand for "snapshot" and "audit" (synonym groups), which keep their own sections.
+  'Current canon only': 'cleanup clean-up design provenance retcon',
   'Skill trees':
     'skill tree node blank suggestion suggest notable mastery ability improvement signature D63 D64',
   'Navigation and subject indexes': 'nav index prefix classify classification role routing',
