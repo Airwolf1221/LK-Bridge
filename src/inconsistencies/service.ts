@@ -270,7 +270,7 @@ export class Inconsistencies {
     const others = new Map<string, RetiredDeclaration[]>();
     for (const d of decls) {
       // Stored without one (before the pack's rules were approved): resolved as a new declaration is.
-      const named = [...(w.names.get(nameKeyOf(d.subject)) ?? [])];
+      const named = w.nameValue(d.subject) ? [...(w.names.get(nameKeyOf(d.subject)) ?? [])] : [];
       const id =
         d.identityPageId ??
         d.authorityPageIds.map((p) => w.ownerOf(p)).find((x): x is string => typeof x === 'string') ??
@@ -289,7 +289,8 @@ export class Inconsistencies {
       const ownOnly = new Set<string>();
       const names: string[] = [];
       const add = (t: string | null | undefined, only = false) => {
-        if (!t || t.trim() === '') return;
+        // I1.2 (ADR 0096, part 1): a never-value or placeholder ("Unknown", "None", "—") is never a name.
+        if (!t || !w.nameValue(t)) return;
         const k = nameKeyOf(t);
         if (k === '') return;
         const sharing = new Set([...(w.names.get(k) ?? []), ...(w.given.get(k) ?? [])]);
@@ -298,7 +299,7 @@ export class Inconsistencies {
         else if (!names.includes(t)) names.push(t);
       };
       for (const n of [...c.names.full, ...c.names.aliases]) add(n);
-      if (c.names.given && c.names.surname) {
+      if (c.names.given && c.names.surname && w.nameValue(c.names.given) && w.nameValue(c.names.surname)) {
         add(`${c.names.given} ${c.names.surname}`);
         add(`${c.names.surname} ${c.names.given}`);
       }
@@ -310,14 +311,14 @@ export class Inconsistencies {
       // every page, even one another character shares (Mehrana I and II share "Mehrana" and "Mehrana al-Khalid").
       for (const a of ds.flatMap((d) => d.aliases)) {
         const k = nameKeyOf(a);
-        if (k === '') continue;
+        if (k === '' || !w.nameValue(a)) continue;
         keys.add(k);
         ownOnly.delete(k);
         if (!names.includes(a)) names.push(a);
       }
       out.push({
         key: `page:${id}`,
-        name: c.subject || c.identity.name,
+        name: c.subject && w.nameValue(c.subject) ? c.subject : c.identity.name,
         identityPageId: id,
         names,
         keys,
@@ -332,12 +333,14 @@ export class Inconsistencies {
       const names: string[] = [];
       for (const n of [ds[0]!.subject, ...ds.flatMap((d) => d.aliases)]) {
         const nk = nameKeyOf(n);
-        if (nk === '') continue;
+        if (nk === '' || !w.nameValue(n)) continue;
         keys.add(nk);
         // A name a character has counts only on the subject's own (authority) pages.
         if (w.names.has(nk) || w.given.has(nk)) ownOnly.add(nk);
         else if (!names.includes(n)) names.push(n);
       }
+      // I1.2 (ADR 0096, part 1): a subject whose every name is a placeholder has nothing to be found by.
+      if (keys.size === 0) continue;
       out.push({
         key: `name:${k}`,
         name: ds[0]!.subject,
