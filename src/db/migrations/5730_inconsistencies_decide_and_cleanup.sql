@@ -183,3 +183,10 @@ CREATE TABLE inconsistency_meta (
   value               TEXT NOT NULL,
   PRIMARY KEY (project_id, key)
 );
+
+-- 8. The stored digests of I1.1 (migration 5720) get their scheme and their authority pages' own digest. I1.2 changes
+-- how some digests are made (part 1: a placeholder is never a name), so a digest is trusted only under the scheme it was
+-- made by: every row stored before this migration is scheme 1 and is worked out again (by the background precompute, or
+-- by the queue there and then), never served. `authority_digest` feeds the queue's "its authority pages changed".
+ALTER TABLE inconsistency_subject_digests ADD COLUMN scheme INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE inconsistency_subject_digests ADD COLUMN authority_digest TEXT;

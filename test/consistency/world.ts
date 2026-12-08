@@ -81,10 +81,17 @@ export async function f4bWorld(
     readonly seed?: NonNullable<Parameters<typeof f4aWorld>[0]>['seed'];
     /** v3 F12 (ADR 0081): the world's agent scope, as packWorld takes it (`seed`: write; default: propose). */
     readonly toolModes?: 'propose' | 'seed';
+    /**
+     * I1.2 (ADR 0097): tiers raised for a file whose one world takes many full snapshots (the bridge and the mock
+     * alike), as packWorld raises the per-minute ones: past a bulk pass's share of the hour, the next would wait for it.
+     */
+    readonly limits?: Readonly<Record<string, number>>;
   } = {},
 ): Promise<F4bWorld> {
+  const tiers = o.limits ? { 'key-min': 5000, 'write-min': 2000, ...o.limits } : null;
   const w = await f4aWorld({
     ...(o.toolModes ? { toolModes: o.toolModes } : {}),
+    ...(tiers ? { env: { LK_TIER_LIMITS: JSON.stringify(tiers) }, limits: tiers } : {}),
     seed: (world) => {
       const r = world.repo;
       const core = (

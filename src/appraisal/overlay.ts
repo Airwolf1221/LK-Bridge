@@ -218,8 +218,28 @@ export class AppraisalIndex {
   private readonly chains = new Map<string, Promise<unknown>>();
   private readonly cache = new Map<string, { stamp: string; pages: Map<string, OverlayPage> }>();
   private readonly background = new Set<Promise<void>>();
+  private readonly updated = new Set<(projectId: string) => void>();
 
   constructor(private readonly d: IndexDeps) {}
+
+  /**
+   * I1.1 (ADR 0096): `fn` is told, after the index of a project was built or brought up to date (its text changed). It
+   * must only schedule work: it runs inside the update's turn. Returns a detach function.
+   */
+  onUpdated(fn: (projectId: string) => void): () => void {
+    this.updated.add(fn);
+    return () => this.updated.delete(fn);
+  }
+
+  private tellUpdated(projectId: string): void {
+    for (const fn of this.updated) {
+      try {
+        fn(projectId);
+      } catch (e) {
+        this.d.log?.warn({ err: e, projectId }, 'a follower of the appraisal index failed');
+      }
+    }
+  }
 
   // ============================================================================================ reading
 
@@ -365,6 +385,7 @@ export class AppraisalIndex {
       }
       const ms = Date.now() - t0;
       this.finishUpdate(projectId, ms);
+      if (n > 0) this.tellUpdated(projectId);
       return { state: this.state(projectId), applied: n };
     });
   }
@@ -492,6 +513,7 @@ export class AppraisalIndex {
       projectId,
     );
     this.cache.delete(projectId);
+    this.tellUpdated(projectId);
     return true;
   }
 

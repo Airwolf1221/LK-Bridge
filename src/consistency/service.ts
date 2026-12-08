@@ -12,6 +12,7 @@ import { Slicer, yieldToLoop } from '../observability/slices.js';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Appraisal } from '../appraisal/service.js';
 import type { PageReader } from '../appraisal/reader.js';
+import type { IndexState } from '../appraisal/overlay.js';
 import { extractPage } from '../appraisal/extract.js';
 import type { AppraisalFinding, AppraisalReport, Group } from '../appraisal/types.js';
 import { AppraisalError, TOOL_GROUPS } from '../appraisal/types.js';
@@ -229,6 +230,7 @@ const GROUP_OF: Readonly<Record<Label, Group>> = {
 export class Consistency {
   readonly facts: FactIndex;
   private readonly calendarKeys = new WeakMap<object, string>();
+  private readonly packKeys = new WeakMap<object, string>();
   /** D6: makes the owner's pick into one proposal (set by the runtime: it needs the tool layer's deps). */
   private picker: Picker | null = null;
 
@@ -354,6 +356,63 @@ export class Consistency {
         }
       }
     return out;
+  }
+
+  /**
+   * I1.1 (ADR 0096): a stamp of everything {@link world} is built from: the index (caught up first, as `world` catches
+   * it up), the approved rules, the project's settings, the repository tree (its version moves with every node's
+   * change), the type registry, and the chronology's settings and calendar. Equal stamps, the same world, so a caller
+   * may keep the world it built until the stamp moves. Null when no world can be built (no snapshot yet, the pack's
+   * consistency rules not approved). Free: the bridge's database only.
+   */
+  async worldStamp(projectId: string): Promise<string | null> {
+    let pack: PackRules;
+    try {
+      ({ pack } = this.rules(projectId));
+    } catch {
+      return null;
+    }
+    let st: IndexState | null;
+    try {
+      st = (await this.d.appraisal.index.ensure(projectId)).state;
+    } catch {
+      return null;
+    }
+    if (!st) return null;
+    let chron: unknown = null;
+    try {
+      chron = [this.d.chronology.config(projectId), this.calendarKey(this.d.chronology.calendar(projectId))];
+    } catch {
+      // No chronology settings: none in the world either.
+    }
+    const registry = this.d.db
+      .prepare(
+        `SELECT (SELECT COUNT(*) || ':' || TOTAL(updated_at) FROM registry_types WHERE project_id = @p) AS types,
+           (SELECT COUNT(*) || ':' || TOTAL(updated_at) FROM taxonomy_entries WHERE project_id = @p) AS entries,
+           (SELECT COUNT(*) || ':' || TOTAL(updated_at) FROM registry_roles WHERE project_id = @p) AS roles`,
+      )
+      .get({ p: projectId });
+    return sha1(
+      JSON.stringify({
+        index: [st.baseSnapshotId, st.newestSnapshotId, st.updatedAt, st.builtAt, st.pages],
+        rules: this.packKey(pack),
+        settings: this.d.projectSettings(projectId),
+        tree: this.d.tree.queries.version(projectId),
+        registry,
+        chron,
+        v: 1,
+      }),
+    );
+  }
+
+  /** A pack's rules' hash, made once per rules object. */
+  private packKey(pack: PackRules): string {
+    let k = this.packKeys.get(pack);
+    if (!k) {
+      k = sha1(JSON.stringify(pack));
+      this.packKeys.set(pack, k);
+    }
+    return k;
   }
 
   /**

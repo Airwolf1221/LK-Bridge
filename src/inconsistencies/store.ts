@@ -1,6 +1,7 @@
 /**
  * I1 (ADR 0094): the inconsistencies' stored data (migration 5700). Synchronous, like every other store: the owner's
- * retired-description declarations, the agents' reports, the owner's decisions on every item and the sweeps' checks.
+ * retired-description declarations, the agents' reports, the owner's decisions on every item and the sweeps' checks;
+ * I1.1 (migration 5720): each subject's stored digest.
  */
 import { randomBytes } from 'node:crypto';
 import type { Db } from '../db/open.js';
@@ -220,7 +221,24 @@ const decisionOf = (r: Row): StoredDecision => ({
   decidedBy: String(r.decided_by),
 });
 
+/** I1.1: a subject's stored digest (migration 5720; I1.2, migration 5730: its scheme and authority digest). */
+export interface StoredDigest {
+  readonly subjectKey: string;
+  readonly generation: string;
+  readonly fingerprint: string;
+  readonly digest: string;
+  readonly passages: number;
+  /** I1.2: how the digest was made (DIGEST_SCHEME); a row of another scheme is never served. */
+  readonly scheme: number;
+  /** I1.2: the digest of its authority pages' passages (null: stored before I1.2). */
+  readonly authorityDigest: string | null;
+  readonly computedAt: number;
+}
+
 export class InconsistencyStore {
+  /** I1.1: told when a project's declarations change (the sweeps' cached subjects and digests depend on them). */
+  onDeclarationsChanged: ((projectId: string) => void) | null = null;
+
   constructor(
     private readonly db: Db,
     private readonly now: () => number,
@@ -274,6 +292,7 @@ export class InconsistencyStore {
         d.principalId ?? null,
         d.basis ? JSON.stringify(d.basis) : null,
       );
+    this.onDeclarationsChanged?.(projectId);
     return this.declaration(projectId, id)!;
   }
 
@@ -302,14 +321,16 @@ export class InconsistencyStore {
       );
     if (r.changes === 0)
       throw new InconsistencyError(404, 'DECLARATION_NOT_FOUND', `No retired description ${id}.`);
+    this.onDeclarationsChanged?.(projectId);
     return this.declaration(projectId, id)!;
   }
 
   deleteDeclaration(projectId: string, id: string): boolean {
-    return (
+    const gone =
       this.db.prepare('DELETE FROM retired_descriptions WHERE project_id = ? AND id = ?').run(projectId, id)
-        .changes > 0
-    );
+        .changes > 0;
+    if (gone) this.onDeclarationsChanged?.(projectId);
+    return gone;
   }
 
   // ------------------------------------------------------------------------------------------ reports
@@ -654,5 +675,61 @@ export class InconsistencyStore {
         .prepare('DELETE FROM inconsistency_priorities WHERE project_id = ? AND subject_key = ?')
         .run(projectId, subjectKey).changes > 0
     );
+  }
+
+  // ------------------------------------------------------------------------------------------ stored digests (I1.1)
+
+  digests(projectId: string): Map<string, StoredDigest> {
+    const rows = this.db
+      .prepare('SELECT * FROM inconsistency_subject_digests WHERE project_id = ?')
+      .all(projectId) as Row[];
+    return new Map(
+      rows.map((r) => [
+        String(r.subject_key),
+        {
+          subjectKey: String(r.subject_key),
+          generation: String(r.generation),
+          fingerprint: String(r.fingerprint),
+          digest: String(r.digest),
+          passages: Number(r.passages),
+          scheme: Number(r.scheme ?? 1),
+          authorityDigest: (r.authority_digest as string | null) ?? null,
+          computedAt: Number(r.computed_at),
+        },
+      ]),
+    );
+  }
+
+  saveDigest(projectId: string, d: Omit<StoredDigest, 'computedAt'>): void {
+    this.db
+      .prepare(
+        `INSERT INTO inconsistency_subject_digests (project_id, subject_key, generation, fingerprint, digest, passages,
+           scheme, authority_digest, computed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (project_id, subject_key) DO UPDATE SET generation = excluded.generation,
+           fingerprint = excluded.fingerprint, digest = excluded.digest, passages = excluded.passages,
+           scheme = excluded.scheme, authority_digest = excluded.authority_digest, computed_at = excluded.computed_at`,
+      )
+      .run(
+        projectId,
+        d.subjectKey,
+        d.generation,
+        d.fingerprint,
+        d.digest,
+        d.passages,
+        d.scheme,
+        d.authorityDigest,
+        this.now(),
+      );
+  }
+
+  /** The stored digests of subjects that are no longer subjects, removed. */
+  pruneDigests(projectId: string, keep: ReadonlySet<string>): number {
+    const gone = [...this.digests(projectId).keys()].filter((k) => !keep.has(k));
+    const del = this.db.prepare(
+      'DELETE FROM inconsistency_subject_digests WHERE project_id = ? AND subject_key = ?',
+    );
+    for (const k of gone) del.run(projectId, k);
+    return gone.length;
   }
 }

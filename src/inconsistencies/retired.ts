@@ -145,29 +145,66 @@ export const RETIREMENT_WORDS =
 const fold = (s: string) => s.normalize('NFKD').replace(/\p{M}+/gu, '');
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/** I1.1: the patterns made so far, by term (a sweep asks for the same few names thousands of times). */
+const PATTERNS = new Map<string, RegExp | null>();
+const PATTERNS_MAX = 5_000;
+
 /** A term's pattern: its words, a hyphen or white space between them, standing whole (a hyphenated compound counts). */
 export function termPattern(term: string): RegExp | null {
+  const hit = PATTERNS.get(term);
+  if (hit !== undefined) return hit;
   const words = fold(term)
     .split(/[\s\p{Pd}]+/u)
     .map((w) => w.trim())
     .filter((w) => w !== '');
-  if (words.length === 0) return null;
-  return new RegExp(
-    `(?<![\\p{L}\\p{N}])${words.map(escapeRe).join('[\\s\\p{Pd}]+')}(?![\\p{L}\\p{N}])`,
-    'giu',
-  );
+  const re =
+    words.length === 0
+      ? null
+      : new RegExp(
+          `(?<![\\p{L}\\p{N}])${words.map(escapeRe).join('[\\s\\p{Pd}]+')}(?![\\p{L}\\p{N}])`,
+          'giu',
+        );
+  if (PATTERNS.size >= PATTERNS_MAX) PATTERNS.clear();
+  PATTERNS.set(term, re);
+  return re;
+}
+
+/** I1.1: each non-ASCII character's folding, once (an ASCII character folds to itself). */
+const FOLDS = new Map<string, string>();
+
+/** A sentence folded (accents removed), with each folded code unit's offset in the sentence as written. */
+export interface Folded {
+  readonly flat: string;
+  /** The source offset of each code unit of `flat`, and the sentence's length after the last. */
+  readonly at: readonly number[];
 }
 
 /**
  * The sentence folded (accents removed), with each folded code unit's source offset: folding never moves a match's
  * place in the sentence as written.
  */
-function folded(sentence: string): { flat: string; at: number[] } {
+export function folded(sentence: string): Folded {
+  // I1.1: plain ASCII (most of the prose) folds to itself, one code unit for one.
+  // eslint-disable-next-line no-control-regex
+  if (/^[\x00-\x7f]*$/.test(sentence)) {
+    const at = new Array<number>(sentence.length + 1);
+    for (let i = 0; i <= sentence.length; i++) at[i] = i;
+    return { flat: sentence, at };
+  }
   let flat = '';
   const at: number[] = [];
   let i = 0;
   for (const c of sentence) {
-    const f = fold(c) || c;
+    let f: string;
+    if (c.charCodeAt(0) < 0x80) f = c;
+    else {
+      let m = FOLDS.get(c);
+      if (m === undefined) {
+        m = fold(c) || c;
+        if (FOLDS.size < 10_000) FOLDS.set(c, m);
+      }
+      f = m;
+    }
     for (let k = 0; k < f.length; k++) at.push(i);
     flat += f;
     i += c.length;
@@ -176,9 +213,40 @@ function folded(sentence: string): { flat: string; at: number[] } {
   return { flat, at };
 }
 
+/** I1.1: each term's first word, folded and in lower case, when it is plain ASCII (null: no quick test for it). */
+const FIRST_WORDS = new Map<string, string | null>();
+
+/**
+ * I1.1: whether any of the terms may match a text, from the text folded and in lower case: false only when no term's
+ * first word stands in it. Never false where {@link findTerms} would find one (a quick test before the patterns): a
+ * plain-ASCII word matches, case ignored, only letters that fold to it, and the folded text holds those as ASCII.
+ */
+export function mayHoldTerms(lowerFlat: string, terms: readonly string[]): boolean {
+  for (const term of terms) {
+    let w = FIRST_WORDS.get(term);
+    if (w === undefined) {
+      const first =
+        fold(term)
+          .split(/[\s\p{Pd}]+/u)
+          .find((x) => x.trim() !== '')
+          ?.trim() ?? '';
+      // eslint-disable-next-line no-control-regex
+      w = first !== '' && /^[\x00-\x7f]+$/.test(first) ? first.toLowerCase() : null;
+      if (FIRST_WORDS.size >= PATTERNS_MAX) FIRST_WORDS.clear();
+      FIRST_WORDS.set(term, w);
+    }
+    if (w === null || lowerFlat.includes(w)) return true;
+  }
+  return false;
+}
+
 /** Every whole match of the terms in a sentence (in order; overlapping matches keep the longer). */
-export function findTerms(sentence: string, terms: readonly string[]): TermMatch[] {
-  const { flat, at } = folded(sentence);
+export function findTerms(
+  sentence: string,
+  terms: readonly string[],
+  f: Folded = folded(sentence),
+): TermMatch[] {
+  const { flat, at } = f;
   const out: TermMatch[] = [];
   for (const term of terms) {
     const re = termPattern(term);
@@ -190,6 +258,7 @@ export function findTerms(sentence: string, terms: readonly string[]): TermMatch
       out.push({ term, text: sentence.slice(start, end), start, end });
     }
   }
+  if (out.length < 2) return out;
   out.sort((a, b) => a.start - b.start || b.end - b.start - (a.end - a.start));
   return out.filter((m, k) => !out.slice(0, k).some((x) => x.start <= m.start && m.start < x.end));
 }

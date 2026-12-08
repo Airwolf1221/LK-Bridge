@@ -162,8 +162,8 @@ describe('Part 1: never-values are no names', () => {
       const old = before.find((b) => b.key === s.key);
       if (!old || [...old.names].sort().join('|') !== [...s.names].sort().join('|')) continue;
       same++;
-      expect(Inconsistencies.digestOf(svc().subjectPassages(world, s).passages)).toBe(
-        Inconsistencies.digestOf(svc().subjectPassages(world, old).passages),
+      expect(Inconsistencies.digestOf(svc().passagesOfSubject(world, s))).toBe(
+        Inconsistencies.digestOf(svc().passagesOfSubject(world, old)),
       );
     }
     expect(same).toBeGreaterThan(3);

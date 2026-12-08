@@ -117,7 +117,11 @@ import { Audits, SPLIT_CHECK, SPLIT_VERIFY, splitChecker, splitVerifier } from '
 import { Appraisal } from './appraisal/index.js';
 import { Consistency } from './consistency/service.js';
 import { bridgePicker } from './consistency/fix.js';
-import { Inconsistencies, DEFAULT_REPORTS_PER_RUN } from './inconsistencies/service.js';
+import {
+  Inconsistencies,
+  DEFAULT_CACHE_MAX_PASSAGES,
+  DEFAULT_REPORTS_PER_RUN,
+} from './inconsistencies/service.js';
 import { bridgeInconsistencyFixer } from './inconsistencies/fix.js';
 import { LegacyDates } from './inconsistencies/legacy-scan.js';
 import type { HistoryState } from './inconsistencies/evidence.js';
@@ -1169,10 +1173,9 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     // I1.2 (ADR 0096): the legacy era dates, then the clean-up's detection (which takes the legacy provenance rows).
     canonScans: async (projectId) => {
       if (!canonRef.current) return;
-      // One consistency world for both scans: building it scans every character.
-      const world = await consistency.world(projectId);
-      await canonRef.current.legacy.scan(projectId, world);
-      await canonRef.current.cleanup.scan(projectId, world);
+      // I1.2 (ADR 0097): both on the sweeps' cached world (no build of their own), sliced, under the project's lock.
+      await canonRef.current.legacy.scan(projectId);
+      await canonRef.current.cleanup.scan(projectId);
     },
     // v3 F14 (ADR 0084): the chronology prose check, where the chronology is confirmed (free: the index and the map).
     commitWithUndated: async (project, runId, auditRows) =>
@@ -1321,6 +1324,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     retiredStoplist: () => toolsSettings.retiredTermStoplist ?? DEFAULT_RETIRED_TERM_STOPLIST.join(', '),
     retiredMinLength: () => toolsSettings.retiredTermMinLength ?? 4,
     pieceHistory,
+    cacheMaxPassages: () => toolsSettings.inconsistencyCacheMaxPassages ?? DEFAULT_CACHE_MAX_PASSAGES,
     runsFor: (projectId) => projects.background(projectId),
     now: () => (o.clock ?? systemClock).now(),
     // I1.2 (ADR 0096, 0a): a Fix is `fixed` only once its job finished (and verified); failed or cancelled: open again.
@@ -1392,6 +1396,19 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     phrasePatterns: canonSettings.phrases,
     eraMap: canonSettings.eraMap,
   });
+  // I1.1 (ADR 0096): each subject's digest worked out in the background (debounced, one run at a time, sliced) after the
+  // full-text index changes or a declaration does, so the sweep queue compares stored digests with the checks.
+  inconsistencies.setScheduler((projectId) =>
+    background.trigger(
+      `inconsistency-digests:${projectId}`,
+      'inconsistency digests',
+      (signal) => inconsistencies.precompute(projectId, { signal }),
+      { debounceMs: 5_000 },
+    ),
+  );
+  const detachInconsistencyDigests = appraisal.index.onUpdated((projectId) =>
+    inconsistencies.schedulePrecompute(projectId),
+  );
   // v3 F14 (ADR 0084): the migration maps and the chronology prose check (free: snapshots, the index and the map).
   const migrationMaps = new MigrationMaps(o.db, () => (o.clock ?? systemClock).now());
   const proseDeps = {
@@ -2369,6 +2386,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
       ms === undefined || !w.bounded ? p : w.bounded(label, p, ms);
     // v3 F6a.1: idempotent (both stops call it first); here for a caller that winds down without either.
     await run('background work', background.stop(2_000), 2_500);
+    detachInconsistencyDigests();
+    inconsistencies.setScheduler(null);
     detachPolicy();
     await run(
       'the engine',

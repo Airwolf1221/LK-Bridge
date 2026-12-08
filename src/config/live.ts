@@ -210,6 +210,8 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   CANON_ONLY_LINT: [null, 'canonOnlyLint'],
   CLEANUP_EDITS_PER_RUN_MAX: [null, 'cleanupEditsPerRunMax'],
   CLEANUP_PROPOSALS_PER_RUN_MAX: [null, 'cleanupProposalsPerRunMax'],
+  // I1.1 (ADR 0096): read on each use of the sweeps' cache.
+  INCONSISTENCY_CACHE_MAX_PASSAGES: [null, 'inconsistencyCacheMaxPassages'],
 };
 
 /** The registry's `now` settings that are read through {@link liveToolsSettings} (the rest are the pre-F8 ones). */

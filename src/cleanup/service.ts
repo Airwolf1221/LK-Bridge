@@ -19,7 +19,7 @@ import type { Db } from '../db/open.js';
 import type { World } from '../consistency/service.js';
 import { pageUnits } from '../appraisal/fts.js';
 import type { TextUnit } from '../appraisal/extract.js';
-import { Slicer } from '../observability/slices.js';
+import { drain, runSliced, Slicer, type Steps } from '../observability/slices.js';
 import {
   DEFAULT_CLEANUP_HEADING_PATTERNS,
   DEFAULT_CLEANUP_PHRASE_PATTERNS,
@@ -27,7 +27,7 @@ import {
 } from '../config/canon-defaults.js';
 import type { Inconsistencies } from '../inconsistencies/service.js';
 import { passageSentences, runOf, type Reporter } from '../inconsistencies/service.js';
-import type { LegacyDates } from '../inconsistencies/legacy-scan.js';
+import type { LegacyDates, LegacyRow } from '../inconsistencies/legacy-scan.js';
 import { InconsistencyError } from '../inconsistencies/store.js';
 import { clip, normHash, normText, wordsOf } from '../inconsistencies/text.js';
 import {
@@ -42,6 +42,22 @@ import {
 import type { CleanupCut, CleanupWrite } from './write.js';
 
 type Obj = Record<string, unknown>;
+
+/** One run of the scan: what its pages share. */
+interface CleanupScanRun {
+  readonly projectId: string;
+  readonly now: number;
+  readonly read: ReturnType<typeof pageUnits>;
+  readonly pats: { headings: RegExp[]; phrases: RegExp[] };
+  readonly rejected: ReadonlySet<string>;
+  readonly provenance: readonly LegacyRow[];
+  readonly del: { run(...args: unknown[]): unknown };
+  readonly ins: { run(...args: unknown[]): unknown };
+  readonly total: { run(...args: unknown[]): unknown };
+  readonly drop: { run(...args: unknown[]): unknown };
+  readonly known: Set<string>;
+  readonly counts: { pages: number; findings: number };
+}
 const sha1 = (s: string) => createHash('sha1').update(s).digest('hex');
 const json = <T>(s: unknown, d: T): T => {
   if (typeof s !== 'string') return d;
@@ -219,118 +235,141 @@ export class Cleanup {
 
   // ============================================================================================ scan
 
-  /** The scan (see the module's note). */
-  async scan(projectId: string, world?: World): Promise<{ pages: number; findings: number }> {
+  /**
+   * The scan (see the module's note). I1.2 (ADR 0097): on the sweeps' cached world (their generation, never a build of
+   * its own), as steps run sliced, a page at a time, each page holding the project's lock (a sweep call waits for one
+   * page at most). A page's writes are one transaction, run whole between two steps: no turn falls inside it, and every
+   * query reads its rows whole.
+   */
+  async scan(projectId: string): Promise<{ pages: number; findings: number }> {
     const inc = this.d.inconsistencies;
-    const w = world ?? (await inc.d.consistency.world(projectId));
-    const inScope = inc.d.consistency.d.appraisal.index.pages(projectId);
-    const read = pageUnits(this.d.db, 'indexed');
-    const pats = this.patterns();
-    const rejected = this.rejected(projectId);
-    const provenance = this.d.legacy?.rows(projectId, { states: ['open'], kind: 'provenance' }) ?? [];
-    const now = this.d.now();
     const slicer = new Slicer();
-    const del = this.d.db.prepare('DELETE FROM cleanup_findings WHERE project_id = ? AND page_id = ?');
-    const ins = this.d.db.prepare(
-      `INSERT OR REPLACE INTO cleanup_findings (project_id, key, page_id, kind, document_id, block_id, block_ids, heading,
-         section, text, phrase, words, score, text_hash, scanned_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    const pageIds = await inc.withGeneration(projectId, (g) =>
+      [...g.inScope.keys()].sort().filter((id) => inc.inCurrentCanon(g.w, id, g.inScope)),
     );
-    const total = this.d.db.prepare(
-      `INSERT INTO cleanup_pages (project_id, page_id, page_name, total, findings, sections, scanned_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (project_id, page_id) DO UPDATE SET page_name = excluded.page_name, total = excluded.total,
-         findings = excluded.findings, sections = excluded.sections, scanned_at = excluded.scanned_at`,
-    );
-    const drop = this.d.db.prepare('DELETE FROM cleanup_pages WHERE project_id = ? AND page_id = ?');
-    let pages = 0;
-    let count = 0;
-    const known = new Set(
-      (
-        this.d.db.prepare('SELECT page_id FROM cleanup_pages WHERE project_id = ?').all(projectId) as {
-          page_id: string;
-        }[]
-      ).map((r) => r.page_id),
-    );
-    for (const pageId of [...inScope.keys()].sort()) {
-      if (slicer.due()) await slicer.turn();
-      if (!inc.inCurrentCanon(w, pageId, inScope)) continue;
-      const units = read(projectId, pageId);
-      const found: CleanupFinding[] = detectPage(pageId, units, pats).filter(
-        (f) => !rejected.has(f.textHash),
-      );
-      for (const r of provenance.filter((x) => x.pageId === pageId)) {
-        const words = wordsOf(r.text);
-        found.push({
-          key: `cf${sha1([pageId, 'legacy_date', r.key].join('\u0001')).slice(0, 16)}`,
-          kind: 'legacy_date',
-          documentId: r.documentId,
-          blockId: r.blockId,
-          blockIds: r.blockId ? [r.blockId] : [],
-          heading: null,
-          section: r.section,
-          text: r.text,
-          phrase: `legacy date ${r.expression}`,
-          words,
-          score: words,
-          textHash: normHash(r.text),
-        });
-      }
-      this.d.db.transaction(() => {
-        del.run(projectId, pageId);
-        if (found.length === 0) {
-          if (known.has(pageId)) drop.run(projectId, pageId);
-          return;
-        }
-        for (const f of found)
-          ins.run(
-            projectId,
-            f.key,
-            pageId,
-            f.kind,
-            f.documentId,
-            f.blockId,
-            JSON.stringify(f.blockIds),
-            f.heading,
-            f.section,
-            f.text,
-            f.phrase,
-            f.words,
-            f.score,
-            f.textHash,
-            now,
-          );
-        total.run(
-          projectId,
-          pageId,
-          w.page(pageId).name,
-          found.reduce((n, f) => n + f.score, 0),
-          found.length,
-          found.filter((f) => f.kind === 'section').length,
-          now,
-        );
-      })();
-      known.delete(pageId);
-      if (found.length > 0) {
-        pages++;
-        count += found.length;
-      }
-    }
+    const now = this.d.now();
+    const run: CleanupScanRun = {
+      projectId,
+      now,
+      read: pageUnits(this.d.db, 'indexed'),
+      pats: this.patterns(),
+      rejected: this.rejected(projectId),
+      provenance: this.d.legacy?.rows(projectId, { states: ['open'], kind: 'provenance' }) ?? [],
+      del: this.d.db.prepare('DELETE FROM cleanup_findings WHERE project_id = ? AND page_id = ?'),
+      ins: this.d.db.prepare(
+        `INSERT OR REPLACE INTO cleanup_findings (project_id, key, page_id, kind, document_id, block_id, block_ids, heading,
+           section, text, phrase, words, score, text_hash, scanned_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ),
+      total: this.d.db.prepare(
+        `INSERT INTO cleanup_pages (project_id, page_id, page_name, total, findings, sections, scanned_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (project_id, page_id) DO UPDATE SET page_name = excluded.page_name, total = excluded.total,
+           findings = excluded.findings, sections = excluded.sections, scanned_at = excluded.scanned_at`,
+      ),
+      drop: this.d.db.prepare('DELETE FROM cleanup_pages WHERE project_id = ? AND page_id = ?'),
+      known: new Set(
+        (
+          this.d.db.prepare('SELECT page_id FROM cleanup_pages WHERE project_id = ?').all(projectId) as {
+            page_id: string;
+          }[]
+        ).map((r) => r.page_id),
+      ),
+      counts: { pages: 0, findings: 0 },
+    };
+    for (const pageId of pageIds)
+      await inc.withGeneration(projectId, (g) => runSliced(this.pageSteps(g, pageId, run), slicer));
     // A page no longer in current canon keeps nothing.
-    for (const id of known) {
-      del.run(projectId, id);
-      drop.run(projectId, id);
+    for (const id of run.known) {
+      run.del.run(projectId, id);
+      run.drop.run(projectId, id);
     }
     this.setMeta(projectId, 'cleanup_scanned_at', String(now));
-    return { pages, findings: count };
+    return { pages: run.counts.pages, findings: run.counts.findings };
+  }
+
+  /** One page of the scan, as steps. */
+  private *pageSteps(
+    g: { readonly w: World; readonly inScope: ReadonlyMap<string, unknown> },
+    pageId: string,
+    run: CleanupScanRun,
+  ): Steps<void> {
+    const { projectId, now } = run;
+    // The generation may have moved since the page list was made: the page is checked again (and kept, if it went).
+    if (!this.d.inconsistencies.inCurrentCanon(g.w, pageId, g.inScope)) return;
+    const units = run.read(projectId, pageId);
+    yield;
+    const found: CleanupFinding[] = detectPage(pageId, units, run.pats).filter(
+      (f) => !run.rejected.has(f.textHash),
+    );
+    yield;
+    for (const r of run.provenance.filter((x) => x.pageId === pageId)) {
+      const words = wordsOf(r.text);
+      found.push({
+        key: `cf${sha1([pageId, 'legacy_date', r.key].join('\u0001')).slice(0, 16)}`,
+        kind: 'legacy_date',
+        documentId: r.documentId,
+        blockId: r.blockId,
+        blockIds: r.blockId ? [r.blockId] : [],
+        heading: null,
+        section: r.section,
+        text: r.text,
+        phrase: `legacy date ${r.expression}`,
+        words,
+        score: words,
+        textHash: normHash(r.text),
+      });
+    }
+    this.d.db.transaction(() => {
+      run.del.run(projectId, pageId);
+      if (found.length === 0) {
+        if (run.known.has(pageId)) run.drop.run(projectId, pageId);
+        return;
+      }
+      for (const f of found)
+        run.ins.run(
+          projectId,
+          f.key,
+          pageId,
+          f.kind,
+          f.documentId,
+          f.blockId,
+          JSON.stringify(f.blockIds),
+          f.heading,
+          f.section,
+          f.text,
+          f.phrase,
+          f.words,
+          f.score,
+          f.textHash,
+          now,
+        );
+      run.total.run(
+        projectId,
+        pageId,
+        g.w.page(pageId).name,
+        found.reduce((n, f) => n + f.score, 0),
+        found.length,
+        found.filter((f) => f.kind === 'section').length,
+        now,
+      );
+    })();
+    run.known.delete(pageId);
+    if (found.length > 0) {
+      run.counts.pages++;
+      run.counts.findings += found.length;
+    }
   }
 
   private async ensureScanned(projectId: string): Promise<void> {
     if (this.meta(projectId, 'cleanup_scanned_at') === null) {
-      const w = await this.d.inconsistencies.d.consistency.world(projectId);
-      if (this.d.legacy && this.d.legacy.scannedAt(projectId) === null)
-        await this.d.legacy.scan(projectId, w);
-      await this.scan(projectId, w);
+      if (this.d.legacy && this.d.legacy.scannedAt(projectId) === null) await this.d.legacy.scan(projectId);
+      await this.scan(projectId);
     }
+  }
+
+  /** The sweeps' cached world (their generation), read under the project's lock. */
+  private world(projectId: string): Promise<World> {
+    return this.d.inconsistencies.withGeneration(projectId, (g) => g.w);
   }
 
   findings(projectId: string, pageId?: string): StoredFinding[] {
@@ -395,7 +434,7 @@ export class Cleanup {
     }
     if (phrases.length === 0 && words.length > 0) phrases.push(words.join(' '));
     for (const ph of phrases)
-      for (const id of this.d.inconsistencies.pagesHolding(w.projectId, [ph])) {
+      for (const id of drain(this.d.inconsistencies.pagesHolding(w.projectId, [ph]))) {
         const p = w.page(id);
         if (p.area === 'legacy') return { pageId: id, name: p.name };
       }
@@ -405,7 +444,7 @@ export class Cleanup {
   /** A page's findings: each with its words, the items it would lose, the archive check and whether it is a small edit. */
   async context(projectId: string, pageId: string): Promise<Obj> {
     await this.ensureScanned(projectId);
-    const w = await this.d.inconsistencies.d.consistency.world(projectId);
+    const w = await this.world(projectId);
     const max = this.d.smallEditMaxWords();
     const list = this.findings(projectId, pageId);
     const proposals = this.proposals(projectId, { pageId, states: ['open', 'applying'] });
@@ -554,7 +593,7 @@ export class Cleanup {
         'EDIT_CAP_REACHED',
         `This run (${run}) has made ${used} clean-up edits, the most one run may make (CLEANUP_EDITS_PER_RUN_MAX, ${cap}). Nothing was written.`,
       );
-    const w = await this.d.inconsistencies.d.consistency.world(projectId);
+    const w = await this.world(projectId);
     if (!this.d.inconsistencies.inCurrentCanon(w, i.pageId))
       throw new InconsistencyError(
         400,
@@ -654,7 +693,7 @@ export class Cleanup {
         'PROPOSAL_CAP_REACHED',
         `This run (${run}) has made ${used} clean-up proposals, the most one run may make (CLEANUP_PROPOSALS_PER_RUN_MAX, ${cap}).`,
       );
-    const w = await this.d.inconsistencies.d.consistency.world(projectId);
+    const w = await this.world(projectId);
     if (!this.d.inconsistencies.inCurrentCanon(w, i.pageId))
       throw new InconsistencyError(
         400,

@@ -34,7 +34,8 @@ it.each(['undated_events', 'narrative_kind'])('upgrades a database that used 550
       '5620_skill_tree_suggestions.sql', // T2 (ADR 0092): agents' suggestions
       '5700_inconsistencies.sql', // I1 (ADR 0094): retired descriptions, agents' reports, the owner's decisions
       '5710_sandbox_background.sql', // P1 (ADR 0095): the test world as a background sandbox
-      '5720_inconsistencies_decide_and_cleanup.sql', // I1.2 (ADR 0096): decided sides, legacy dates, clean-up
+      '5720_inconsistency_digests.sql', // I1.1 (ADR 0096): the stored subject digests
+      '5730_inconsistencies_decide_and_cleanup.sql', // I1.2 (ADR 0097): decided sides, legacy dates, clean-up
     ]);
     if (undated) {
       expect(db.prepare('SELECT * FROM undated_decisions').get()).toMatchObject({

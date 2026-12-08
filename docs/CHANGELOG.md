@@ -31,8 +31,27 @@
   a removal loses must be accounted for. `CANON_ONLY_LINT` (warn by default) flags writes that add design history.
   Caps: `CLEANUP_EDITS_PER_RUN_MAX` (30), `CLEANUP_PROPOSALS_PER_RUN_MAX` (15).
 - Nine new tools (134 bridge tools; 223 with the per-operation tools), the guide's "Inconsistency sweeps" rewritten
-  with the deciding rules and a new "Current canon only" section, migration `5720`.
+  with the deciding rules and a new "Current canon only" section, migration `5730`.
   [ADR 0096](adr/0096-i12-deciding-sweeps-legacy-dates-cleanup.md)
+
+## Unreleased — I1.1 Inconsistency sweeps no longer block the bridge
+
+- **The sweeps never hold the bridge.** On 8 December the nightly sweep's `inconsistency_sweep_queue` took 35 s and each
+  `inconsistency_subject_context` 6–43 s, holding the event loop for seconds at a time (a dashboard page waited 15.6 s).
+  The work is now sliced: no stretch runs much past 20 ms.
+- **Worked out once.** The consistency world and the subjects are kept until something they depend on changes; each
+  subject's passages are cached by a fingerprint of what they depend on, so paging through a context reads them once
+  and a page's change recomputes only the subjects it may name. The cache is bounded by a new setting,
+  `INCONSISTENCY_CACHE_MAX_PASSAGES` (default 50,000 passages, about 25 MB).
+- **Digests in the background.** Each subject's digest is worked out after the full-text index changes (or a retired
+  description does) and stored (migration `5720`), so the queue is a quick comparison with the checks. A restart keeps
+  them.
+- **One at a time.** The `inconsistency_*` calls of one project run one after another: parallel calls wait their turn
+  instead of piling up, and the second caller of a subject gets the first one's answer.
+- **The same answers.** The queue, the context and the digests are exactly those of before, so every subject an agent
+  marked checked stays checked. On a synthetic world of 300 subjects the whole queue went from 14.8 s to 2.6 s cold and
+  8 ms warm, and the longest stretch from 581 ms to 29 ms.
+  [ADR 0096](adr/0096-i1-1-inconsistency-sweeps-off-the-event-loop.md)
 
 ## Unreleased — P1 The test world as a background sandbox
 

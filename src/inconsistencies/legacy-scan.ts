@@ -18,7 +18,7 @@ import type { World } from '../consistency/service.js';
 import { dateShapedStarts, readLeading } from '../consistency/dates.js';
 import { parseEraMapSafe, DEFAULT_LEGACY_ERA_MAP, type EraMapEntry } from '../config/canon-defaults.js';
 import { pageUnits } from '../appraisal/fts.js';
-import { Slicer } from '../observability/slices.js';
+import { runSliced, Slicer, type Steps } from '../observability/slices.js';
 import {
   canonCheck,
   classifyLegacy,
@@ -42,6 +42,18 @@ const json = <T>(s: unknown, d: T): T => {
     return d;
   }
 };
+
+/** One run of the scan: what its pages share. */
+interface ScanRun {
+  readonly projectId: string;
+  readonly map: readonly EraMapEntry[];
+  readonly now: number;
+  readonly read: ReturnType<typeof pageUnits>;
+  readonly stored: ReadonlyMap<string, LegacyRow>;
+  readonly seen: Set<string>;
+  readonly counts: { pages: number; claims: number; provenance: number };
+  readonly upsert: { run(...args: unknown[]): unknown };
+}
 
 export type LegacyState = 'open' | 'gone' | 'fixing' | 'accepted' | 'rejected' | 'fix_failed';
 export type LegacyKind = 'provenance' | 'claim';
@@ -152,106 +164,139 @@ export class LegacyDates {
     return parseEraMapSafe(this.d.eraMap()) ?? parseEraMapSafe(DEFAULT_LEGACY_ERA_MAP)!;
   }
 
-  /** The scan: every legacy era date of current canon, stored (see the module's note). */
+  /**
+   * The scan: every legacy era date of current canon, stored (see the module's note). I1.2 (ADR 0097): on the sweeps'
+   * cached world (their generation, never a build of its own), as steps run sliced, a page at a time, each page holding
+   * the project's lock (a sweep call waits for one page at most). Its queries read their rows whole and its writes are
+   * single statements: no turn falls inside a transaction or an open iterator.
+   */
   async scan(
     projectId: string,
-    world?: World,
   ): Promise<{ pages: number; dates: number; claims: number; provenance: number }> {
     const inc = this.d.inconsistencies;
-    // The audit passes the world it built once for both canon scans (each build scans every character).
-    const w = world ?? (await inc.d.consistency.world(projectId));
     const map = this.map();
     const now = this.d.now();
-    const read = pageUnits(this.d.db, 'indexed');
-    const inScope = inc.d.consistency.d.appraisal.index.pages(projectId);
-    const pages = inc.pagesHolding(projectId, [...new Set(map.map((m) => m.era))]);
-    const stored = new Map(this.rows(projectId).map((r) => [r.key, r]));
-    const seen = new Set<string>();
     const slicer = new Slicer();
-    let claims = 0;
-    let provenance = 0;
-    let scanned = 0;
-    const upsert = this.d.db.prepare(
-      `INSERT INTO legacy_dates (project_id, key, page_id, page_name, document_id, block_id, field, section, passage_id,
-         text, expression, kind, heuristic_kind, reclassified, conversion, canon, suggestion, corrected, state,
-         first_seen_at, last_seen_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'open', ?, ?)
-       ON CONFLICT (project_id, key) DO UPDATE SET page_name = excluded.page_name, document_id = excluded.document_id,
-         block_id = excluded.block_id, field = excluded.field, section = excluded.section,
-         passage_id = excluded.passage_id, text = excluded.text, heuristic_kind = excluded.heuristic_kind,
-         kind = CASE WHEN legacy_dates.reclassified IS NULL THEN excluded.kind ELSE legacy_dates.kind END,
-         conversion = excluded.conversion, canon = excluded.canon, suggestion = excluded.suggestion,
-         corrected = excluded.corrected, last_seen_at = excluded.last_seen_at,
-         state = CASE WHEN legacy_dates.state = 'gone' THEN 'open' ELSE legacy_dates.state END`,
-    );
-    for (const pageId of [...pages].sort()) {
-      if (slicer.due()) await slicer.turn();
-      if (!w.cal || !inc.inCurrentCanon(w, pageId, inScope)) continue;
-      scanned++;
-      const units = read(projectId, pageId);
-      const info = w.page(pageId);
-      const passages = inc.passagesOf(w, units, pageId);
-      const sidebar = units.filter((u) => u.unit === 'fact').flatMap((u) => currentDates(w, u.text));
-      for (const p of passages) {
-        for (const x of findLegacyDates(p.text, map)) {
-          const key = `ld_${sha1([projectId, pageId, normHash(p.text), x.text].join('\u0001')).slice(0, 16)}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          const c = convertLegacy(w.cal, map, x);
-          const heuristic = classifyLegacy(p.text, x);
-          const prior = stored.get(key);
-          const kind = prior?.reclassified ? prior.reclassified.kind : heuristic;
-          // The canon nearest the date: the same sentence, the same section, the page's own sidebar.
-          const section = passages
-            .filter((o) => o.unit.section === p.unit.section && o.id !== p.id)
-            .flatMap((o) => currentDates(w, o.text));
-          const sentence = currentDates(w, p.text);
-          const canon = this.canonOf(w, c, [
-            ['sentence', sentence],
-            ['section', section],
-            ['sidebar', sidebar],
-          ]);
-          const conv: LegacyCandidate | null = c.ok && !c.ambiguous ? c.converted : null;
-          const suggestion = conv && kind === 'claim' && canon.result !== 'mismatch' ? conv.text : null;
-          const corrected = conv ? rewriteWith(p.text, x, conv) : null;
-          upsert.run(
-            projectId,
-            key,
-            pageId,
-            info.name,
-            p.unit.documentId,
-            p.unit.blockId,
-            p.unit.unit === 'fact' ? p.unit.field : null,
-            p.unit.section,
-            p.id,
-            p.text,
-            x.text,
-            kind,
-            heuristic,
-            JSON.stringify(c),
-            JSON.stringify(canon),
-            suggestion,
-            corrected,
-            prior?.firstSeenAt ? Date.parse(prior.firstSeenAt) : now,
-            now,
-          );
-          if (kind === 'claim') claims++;
-          else provenance++;
-        }
-      }
-    }
+    const eras = [...new Set(map.map((m) => m.era))];
+    // The pages that may hold an era (the full-text index), those of current canon (the generation's world).
+    const pages = await inc.withGeneration(projectId, async (g) => {
+      if (!g.w.cal) return [];
+      const holding = await runSliced(inc.pagesHolding(projectId, eras), slicer);
+      return [...holding].sort().filter((id) => inc.inCurrentCanon(g.w, id, g.inScope));
+    });
+    const run: ScanRun = {
+      projectId,
+      map,
+      now,
+      read: pageUnits(this.d.db, 'indexed'),
+      stored: new Map(this.rows(projectId).map((r) => [r.key, r])),
+      seen: new Set<string>(),
+      counts: { pages: 0, claims: 0, provenance: 0 },
+      upsert: this.d.db.prepare(
+        `INSERT INTO legacy_dates (project_id, key, page_id, page_name, document_id, block_id, field, section, passage_id,
+           text, expression, kind, heuristic_kind, reclassified, conversion, canon, suggestion, corrected, state,
+           first_seen_at, last_seen_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'open', ?, ?)
+         ON CONFLICT (project_id, key) DO UPDATE SET page_name = excluded.page_name, document_id = excluded.document_id,
+           block_id = excluded.block_id, field = excluded.field, section = excluded.section,
+           passage_id = excluded.passage_id, text = excluded.text, heuristic_kind = excluded.heuristic_kind,
+           kind = CASE WHEN legacy_dates.reclassified IS NULL THEN excluded.kind ELSE legacy_dates.kind END,
+           conversion = excluded.conversion, canon = excluded.canon, suggestion = excluded.suggestion,
+           corrected = excluded.corrected, last_seen_at = excluded.last_seen_at,
+           state = CASE WHEN legacy_dates.state = 'gone' THEN 'open' ELSE legacy_dates.state END`,
+      ),
+    };
+    for (const pageId of pages)
+      await inc.withGeneration(projectId, (g) => runSliced(this.pageSteps(g, pageId, run), slicer));
     // A date no longer on any current page is gone (an accepted or rejected one keeps its decision).
     const gone = this.d.db.prepare(
       `UPDATE legacy_dates SET state = 'gone' WHERE project_id = ? AND key = ? AND state IN ('open', 'fix_failed')`,
     );
-    for (const k of stored.keys()) if (!seen.has(k)) gone.run(projectId, k);
+    for (const k of run.stored.keys()) if (!run.seen.has(k)) gone.run(projectId, k);
     this.d.db
       .prepare(
         `INSERT INTO inconsistency_meta (project_id, key, value) VALUES (?, 'legacy_scanned_at', ?)
          ON CONFLICT (project_id, key) DO UPDATE SET value = excluded.value`,
       )
       .run(projectId, String(now));
-    return { pages: scanned, dates: seen.size, claims, provenance };
+    const { pages: scanned, claims, provenance } = run.counts;
+    return { pages: scanned, dates: run.seen.size, claims, provenance };
+  }
+
+  /** One page of the scan, as steps: every few passages a place the slicer may stop. */
+  private *pageSteps(
+    g: { readonly w: World; readonly inScope: ReadonlyMap<string, unknown> },
+    pageId: string,
+    run: ScanRun,
+  ): Steps<void> {
+    const inc = this.d.inconsistencies;
+    const w = g.w;
+    // The generation may have moved since the page list was made: the page is checked again.
+    if (!w.cal || !inc.inCurrentCanon(w, pageId, g.inScope)) return;
+    run.counts.pages++;
+    const { projectId, map, now } = run;
+    // The page's units are read whole (`all`): a turn never leaves a statement open.
+    const units = run.read(projectId, pageId);
+    const info = w.page(pageId);
+    const passages = inc.passagesOf(w, units, pageId);
+    yield;
+    const sidebar = units.filter((u) => u.unit === 'fact').flatMap((u) => currentDates(w, u.text));
+    // Each passage's current dates, read once; a section's are those of its other passages.
+    const own = passages.map((p) => currentDates(w, p.text));
+    const bySection = new Map<string, number[]>();
+    passages.forEach((p, i) => {
+      const k = p.unit.section ?? '';
+      bySection.set(k, [...(bySection.get(k) ?? []), i]);
+    });
+    yield;
+    let n = 0;
+    for (const [i, p] of passages.entries()) {
+      if (++n % 16 === 0) yield;
+      for (const x of findLegacyDates(p.text, map)) {
+        const key = `ld_${sha1([projectId, pageId, normHash(p.text), x.text].join('\u0001')).slice(0, 16)}`;
+        if (run.seen.has(key)) continue;
+        run.seen.add(key);
+        const c = convertLegacy(w.cal, map, x);
+        const heuristic = classifyLegacy(p.text, x);
+        const prior = run.stored.get(key);
+        const kind = prior?.reclassified ? prior.reclassified.kind : heuristic;
+        // The canon nearest the date: the same sentence, the same section, the page's own sidebar.
+        const section = (bySection.get(p.unit.section ?? '') ?? [])
+          .filter((j) => j !== i)
+          .flatMap((j) => own[j]!);
+        const canon = this.canonOf(w, c, [
+          ['sentence', own[i]!],
+          ['section', section],
+          ['sidebar', sidebar],
+        ]);
+        const conv: LegacyCandidate | null = c.ok && !c.ambiguous ? c.converted : null;
+        const suggestion = conv && kind === 'claim' && canon.result !== 'mismatch' ? conv.text : null;
+        const corrected = conv ? rewriteWith(p.text, x, conv) : null;
+        run.upsert.run(
+          projectId,
+          key,
+          pageId,
+          info.name,
+          p.unit.documentId,
+          p.unit.blockId,
+          p.unit.unit === 'fact' ? p.unit.field : null,
+          p.unit.section,
+          p.id,
+          p.text,
+          x.text,
+          kind,
+          heuristic,
+          JSON.stringify(c),
+          JSON.stringify(canon),
+          suggestion,
+          corrected,
+          prior?.firstSeenAt ? Date.parse(prior.firstSeenAt) : now,
+          now,
+        );
+        if (kind === 'claim') run.counts.claims++;
+        else run.counts.provenance++;
+      }
+    }
   }
 
   private canonOf(

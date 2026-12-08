@@ -1853,11 +1853,14 @@ classifies each: a **claim** (the setting stated in an old era: a suggestion to 
 
 **The workflow**
 
-1. Take a batch: `inconsistency_sweep_queue` (`limit` 5–10).
-2. For each subject, `inconsistency_subject_context` (page with `offset` while `nextOffset` is set). Read the authority
-   pages' passages first. A sentence counts only when it names the subject itself (or one of its `identity` names).
-3. Decide by the rules above, from the evidence in the context only. Leave out what the nightly rules already report
-   (`DUPLICATE_OF_RULE`, `DUPLICATE_REPORT`, `DECIDED_BY_OWNER`): move on.
+1. Take a batch: `inconsistency_sweep_queue` (`limit` 5–10). Do not page through everything in one go.
+2. For each subject, `inconsistency_subject_context` (page with `offset` while `nextOffset` is set), one subject at a
+   time: parallel calls are answered one after another, never sooner. Read the authority pages' passages first. A
+   sentence counts only when it names the subject itself (or one of its `identity` names); never read a pronoun's
+   sentence, or one about another named person, as the subject's.
+3. Decide by the rules above, from the evidence in the context only: nothing from memory, nothing inferred, no style or
+   tone. Leave out what the nightly rules already report (`DUPLICATE_OF_RULE`, `DUPLICATE_REPORT`,
+   `DECIDED_BY_OWNER`): move on.
 4. One report per conflict, with a correction that changes only what is wrong (the owner may edit it before Fix).
 5. `inconsistency_mark_checked` with the subjects and their `digest`, and the same `run` label on every call of one
    sweep.

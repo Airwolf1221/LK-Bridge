@@ -78,7 +78,8 @@ export function canonLint(d: LintDeps) {
     if (texts.length === 0) return null;
     let w;
     try {
-      w = await d.inconsistencies.d.consistency.world(projectId);
+      // I1.2 (ADR 0097): the sweeps' cached world (their generation), never a build per write.
+      w = await d.inconsistencies.withGeneration(projectId, (g) => g.w);
     } catch {
       return null; // no approved consistency rules: no current-canon scope to lint against
     }

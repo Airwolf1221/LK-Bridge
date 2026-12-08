@@ -81,6 +81,7 @@ describe('tools configuration', () => {
       cleanupProposalsPerRunMax: 15,
       cleanupSmallEditMaxWords: 60,
       canonOnlyLint: 'warn',
+      inconsistencyCacheMaxPassages: 50000,
       progression: {
         ledgerDocument: 'System Ledger',
         ledgerFormat: 'code',

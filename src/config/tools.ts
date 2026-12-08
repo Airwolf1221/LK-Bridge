@@ -173,6 +173,8 @@ export const TOOLS_ENV_SCHEMA = z.object({
   CLEANUP_EDITS_PER_RUN_MAX: intFrom(30, 1, 1_000),
   /** The most clean-up proposals one agent may make in one run. */
   CLEANUP_PROPOSALS_PER_RUN_MAX: intFrom(15, 1, 1_000),
+  /** I1.1: the most passages the sweeps keep cached (their subjects' passages and the pages'), across projects. */
+  INCONSISTENCY_CACHE_MAX_PASSAGES: intFrom(50_000, 0, 2_000_000),
   // ---- v2 E1a (ADR 0042): the snapshot store
   /** The snapshot store's directory (objects, manifests). Default: `snapshots/` next to the database. */
   SNAPSHOT_DIR: z.string().min(1).optional(),
@@ -361,6 +363,8 @@ export interface ToolsSettings {
   readonly canonOnlyLint?: 'off' | 'warn' | 'refuse';
   readonly cleanupEditsPerRunMax?: number;
   readonly cleanupProposalsPerRunMax?: number;
+  /** I1.1: INCONSISTENCY_CACHE_MAX_PASSAGES. Optional: the default (50,000) applies. */
+  readonly inconsistencyCacheMaxPassages?: number;
 }
 
 /** v3 F7d (ADR 0077, A1): the defaults of ART_CALL_MAX_IMAGES and ART_CALL_MAX_GROUPS. */
@@ -508,6 +512,7 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   canonOnlyLint: 'warn',
   cleanupEditsPerRunMax: 30,
   cleanupProposalsPerRunMax: 15,
+  inconsistencyCacheMaxPassages: 50_000,
 };
 
 /** Parses and validates the tool-layer environment variables. Never echoes values, only names. */
@@ -608,6 +613,7 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     canonOnlyLint: e.CANON_ONLY_LINT,
     cleanupEditsPerRunMax: e.CLEANUP_EDITS_PER_RUN_MAX,
     cleanupProposalsPerRunMax: e.CLEANUP_PROPOSALS_PER_RUN_MAX,
+    inconsistencyCacheMaxPassages: e.INCONSISTENCY_CACHE_MAX_PASSAGES,
   };
 }
 
