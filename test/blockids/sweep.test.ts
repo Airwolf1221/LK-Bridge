@@ -79,6 +79,9 @@ describe('the candidates and a normal run', () => {
   it('counts the candidates from the latest snapshot; a run journals, assigns once, verifies, and touches nothing else', async () => {
     w = await blockIdsWorld();
     await w.snapshot();
+    // The audit after the full snapshot runs in the background; the card waits only CARD_WAIT_MS for its count, which
+    // a busy machine running both at once can miss (it then shows `counting`). This test is about the count.
+    await rt().audits.settled();
     pass();
     const card = await sweep().card();
     const line = card.projects.find((p) => p.projectId === PROJECT)!;

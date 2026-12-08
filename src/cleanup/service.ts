@@ -1,0 +1,987 @@
+/**
+ * I1.2 (ADR 0097, part 8): the current-canon clean-up. Current canon states the setting as it stands; design history
+ * (provenance sections, "the former 3E 588 date", retained accounts) belongs in the Legacy Canon Archive.
+ *
+ * - **Scan** (`scan`): every current-canon page (Authoritative; never the Legacy Canon Archive, the Design References
+ *   or the governance pages) read from the full-text index, its findings and total stored (./detect.ts), with the
+ *   legacy-date scan's provenance dates as `legacy_date` findings. Free, sliced; nightly and on demand.
+ * - **Agents** (`queue`, `context`, `apply`, `propose`): the pages by total; a page's findings with the archive check
+ *   and the items each would lose; a **small edit** made directly (sentences or clauses only, no heading, at most
+ *   `CLEANUP_SMALL_EDIT_MAX_WORDS` words, every name, date, figure and quoted term accounted for and nothing "moved"),
+ *   one job journalled under "Current-canon clean-up", on the Review page with Revert; anything larger a **proposal**
+ *   for the owner, flagged (section, moved, no archive copy, over the limit). Capped per run.
+ * - **The owner** (`accept`, `reject`, `bulkAccept`, the pane): a proposal accepted (as proposed or narrowed) runs one
+ *   job with the owner's confirmation; a rejection is remembered by the removed text's hash and never proposed again.
+ *   Every decision is audited.
+ */
+import { createHash, randomBytes } from 'node:crypto';
+import type { Db } from '../db/open.js';
+import type { World } from '../consistency/service.js';
+import { pageUnits } from '../appraisal/fts.js';
+import type { TextUnit } from '../appraisal/extract.js';
+import { drain, runSliced, Slicer, type Steps } from '../observability/slices.js';
+import {
+  DEFAULT_CLEANUP_HEADING_PATTERNS,
+  DEFAULT_CLEANUP_PHRASE_PATTERNS,
+  patternListSafe,
+} from '../config/canon-defaults.js';
+import type { Inconsistencies } from '../inconsistencies/service.js';
+import { passageSentences, runOf, type Reporter } from '../inconsistencies/service.js';
+import type { LegacyDates, LegacyRow } from '../inconsistencies/legacy-scan.js';
+import { InconsistencyError } from '../inconsistencies/store.js';
+import { clip, normHash, normText, wordsOf } from '../inconsistencies/text.js';
+import {
+  checkAccounting,
+  clauseOf,
+  detectPage,
+  uniqueItems,
+  type AccountingEntry,
+  type CleanupFinding,
+  type FindingKind,
+} from './detect.js';
+import type { CleanupCut, CleanupWrite } from './write.js';
+
+type Obj = Record<string, unknown>;
+
+/** One run of the scan: what its pages share. */
+interface CleanupScanRun {
+  readonly projectId: string;
+  readonly now: number;
+  readonly read: ReturnType<typeof pageUnits>;
+  readonly pats: { headings: RegExp[]; phrases: RegExp[] };
+  readonly rejected: ReadonlySet<string>;
+  readonly provenance: readonly LegacyRow[];
+  readonly del: { run(...args: unknown[]): unknown };
+  readonly ins: { run(...args: unknown[]): unknown };
+  readonly total: { run(...args: unknown[]): unknown };
+  readonly drop: { run(...args: unknown[]): unknown };
+  readonly known: Set<string>;
+  readonly counts: { pages: number; findings: number };
+}
+const sha1 = (s: string) => createHash('sha1').update(s).digest('hex');
+const json = <T>(s: unknown, d: T): T => {
+  if (typeof s !== 'string') return d;
+  try {
+    return JSON.parse(s) as T;
+  } catch {
+    return d;
+  }
+};
+
+export const CLEANUP_TOOLS = [
+  'cleanup_queue',
+  'cleanup_context',
+  'cleanup_apply',
+  'cleanup_propose',
+] as const;
+export const DEFAULT_SMALL_EDIT_MAX_WORDS = 60;
+export const DEFAULT_EDITS_PER_RUN = 30;
+export const DEFAULT_PROPOSALS_PER_RUN = 15;
+
+/** A write the service asks for: agents' through their own connection, the owner's with the owner's confirmation. */
+export type CleanupWriter = (
+  projectId: string,
+  w: CleanupWrite,
+) => Promise<{ readonly jobId?: string; readonly proposalId?: string }>;
+
+export interface CleanupDeps {
+  readonly db: Db;
+  readonly inconsistencies: Inconsistencies;
+  readonly legacy?: LegacyDates;
+  readonly headingPatterns: () => string;
+  readonly phrasePatterns: () => string;
+  readonly smallEditMaxWords: () => number;
+  readonly editsPerRunMax: () => number;
+  readonly proposalsPerRunMax: () => number;
+  readonly now: () => number;
+  readonly fixOutcome?: (
+    projectId: string,
+    ref: { readonly jobId: string | null; readonly proposalId: string | null },
+  ) => { readonly state: 'running' | 'succeeded' | 'failed'; readonly error?: string | null };
+  readonly audit?: (
+    actor: string,
+    action: string,
+    target: string | null,
+    before?: unknown,
+    after?: unknown,
+  ) => void;
+}
+
+export interface StoredFinding extends CleanupFinding {
+  readonly pageId: string;
+}
+
+export type ProposalState = 'open' | 'applying' | 'applied' | 'rejected' | 'failed' | 'superseded';
+
+export interface CleanupProposal {
+  readonly id: string;
+  readonly pageId: string;
+  readonly pageName: string;
+  readonly documentId: string;
+  readonly cuts: readonly CleanupCut[];
+  readonly removeBlocks: readonly string[];
+  readonly accounting: Obj;
+  readonly flags: readonly string[];
+  readonly headings: readonly string[];
+  readonly removedText: string;
+  readonly textHash: string;
+  readonly reason: string;
+  readonly state: ProposalState;
+  readonly jobId: string | null;
+  readonly error: string | null;
+  readonly agent: string;
+  readonly run: string;
+  readonly createdAt: string;
+  readonly decidedAt: string | null;
+  readonly decidedBy: string | null;
+}
+
+const proposalOf = (r: Obj): CleanupProposal => {
+  const edits = json<{ cuts?: CleanupCut[]; removeBlocks?: string[] }>(r.edits, {});
+  return {
+    id: String(r.id),
+    pageId: String(r.page_id),
+    pageName: String(r.page_name),
+    documentId: String(r.document_id),
+    cuts: edits.cuts ?? [],
+    removeBlocks: edits.removeBlocks ?? [],
+    accounting: json<Obj>(r.accounting, {}),
+    flags: json<string[]>(r.flags, []),
+    headings: json<string[]>(r.headings, []),
+    removedText: String(r.removed_text),
+    textHash: String(r.text_hash),
+    reason: typeof r.reason === 'string' ? r.reason : '',
+    state: r.state as ProposalState,
+    jobId: (r.job_id as string | null) ?? null,
+    error: (r.error as string | null) ?? null,
+    agent: String(r.principal_label),
+    run: String(r.run),
+    createdAt: new Date(Number(r.created_at)).toISOString(),
+    decidedAt: typeof r.decided_at === 'number' ? new Date(r.decided_at).toISOString() : null,
+    decidedBy: (r.decided_by as string | null) ?? null,
+  };
+};
+
+const findingOf = (r: Obj): StoredFinding => ({
+  key: String(r.key),
+  pageId: String(r.page_id),
+  kind: r.kind as FindingKind,
+  documentId: (r.document_id as string | null) ?? null,
+  blockId: (r.block_id as string | null) ?? null,
+  blockIds: json<string[]>(r.block_ids, []),
+  heading: (r.heading as string | null) ?? null,
+  section: (r.section as string | null) ?? null,
+  text: String(r.text),
+  phrase: (r.phrase as string | null) ?? null,
+  words: Number(r.words),
+  score: Number(r.score),
+  textHash: String(r.text_hash),
+});
+
+/** What an agent asks to remove: findings by key, or cuts and sections named directly. */
+export interface RemovalInput {
+  readonly pageId: string;
+  readonly findings?: readonly string[];
+  readonly cuts?: readonly CleanupCut[];
+  readonly accounting: readonly AccountingEntry[];
+  readonly reason?: string;
+  readonly run?: string;
+}
+
+export class Cleanup {
+  private ownerWriter: CleanupWriter | null = null;
+  constructor(readonly d: CleanupDeps) {}
+
+  setOwnerWriter(w: CleanupWriter): void {
+    this.ownerWriter = w;
+  }
+
+  private patterns(): { headings: RegExp[]; phrases: RegExp[] } {
+    return {
+      headings:
+        patternListSafe(this.d.headingPatterns()) ??
+        patternListSafe(JSON.stringify(DEFAULT_CLEANUP_HEADING_PATTERNS))!,
+      phrases:
+        patternListSafe(this.d.phrasePatterns()) ??
+        patternListSafe(JSON.stringify(DEFAULT_CLEANUP_PHRASE_PATTERNS))!,
+    };
+  }
+
+  private meta(projectId: string, key: string): string | null {
+    const r = this.d.db
+      .prepare('SELECT value FROM inconsistency_meta WHERE project_id = ? AND key = ?')
+      .get(projectId, key) as { value: string } | undefined;
+    return r?.value ?? null;
+  }
+
+  private setMeta(projectId: string, key: string, value: string): void {
+    this.d.db
+      .prepare(
+        `INSERT INTO inconsistency_meta (project_id, key, value) VALUES (?, ?, ?)
+         ON CONFLICT (project_id, key) DO UPDATE SET value = excluded.value`,
+      )
+      .run(projectId, key, value);
+  }
+
+  private rejected(projectId: string): Set<string> {
+    return new Set(
+      (
+        this.d.db.prepare('SELECT text_hash FROM cleanup_rejections WHERE project_id = ?').all(projectId) as {
+          text_hash: string;
+        }[]
+      ).map((r) => r.text_hash),
+    );
+  }
+
+  // ============================================================================================ scan
+
+  /**
+   * The scan (see the module's note). I1.2 (ADR 0097): on the sweeps' cached world (their generation, never a build of
+   * its own), as steps run sliced, a page at a time, each page holding the project's lock (a sweep call waits for one
+   * page at most). A page's writes are one transaction, run whole between two steps: no turn falls inside it, and every
+   * query reads its rows whole.
+   */
+  async scan(projectId: string): Promise<{ pages: number; findings: number }> {
+    const inc = this.d.inconsistencies;
+    const slicer = new Slicer();
+    const pageIds = await inc.withGeneration(projectId, (g) =>
+      [...g.inScope.keys()].sort().filter((id) => inc.inCurrentCanon(g.w, id, g.inScope)),
+    );
+    const now = this.d.now();
+    const run: CleanupScanRun = {
+      projectId,
+      now,
+      read: pageUnits(this.d.db, 'indexed'),
+      pats: this.patterns(),
+      rejected: this.rejected(projectId),
+      provenance: this.d.legacy?.rows(projectId, { states: ['open'], kind: 'provenance' }) ?? [],
+      del: this.d.db.prepare('DELETE FROM cleanup_findings WHERE project_id = ? AND page_id = ?'),
+      ins: this.d.db.prepare(
+        `INSERT OR REPLACE INTO cleanup_findings (project_id, key, page_id, kind, document_id, block_id, block_ids, heading,
+           section, text, phrase, words, score, text_hash, scanned_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ),
+      total: this.d.db.prepare(
+        `INSERT INTO cleanup_pages (project_id, page_id, page_name, total, findings, sections, scanned_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (project_id, page_id) DO UPDATE SET page_name = excluded.page_name, total = excluded.total,
+           findings = excluded.findings, sections = excluded.sections, scanned_at = excluded.scanned_at`,
+      ),
+      drop: this.d.db.prepare('DELETE FROM cleanup_pages WHERE project_id = ? AND page_id = ?'),
+      known: new Set(
+        (
+          this.d.db.prepare('SELECT page_id FROM cleanup_pages WHERE project_id = ?').all(projectId) as {
+            page_id: string;
+          }[]
+        ).map((r) => r.page_id),
+      ),
+      counts: { pages: 0, findings: 0 },
+    };
+    for (const pageId of pageIds)
+      await inc.withGeneration(projectId, (g) => runSliced(this.pageSteps(g, pageId, run), slicer));
+    // A page no longer in current canon keeps nothing.
+    for (const id of run.known) {
+      run.del.run(projectId, id);
+      run.drop.run(projectId, id);
+    }
+    this.setMeta(projectId, 'cleanup_scanned_at', String(now));
+    return { pages: run.counts.pages, findings: run.counts.findings };
+  }
+
+  /** One page of the scan, as steps. */
+  private *pageSteps(
+    g: { readonly w: World; readonly inScope: ReadonlyMap<string, unknown> },
+    pageId: string,
+    run: CleanupScanRun,
+  ): Steps<void> {
+    const { projectId, now } = run;
+    // The generation may have moved since the page list was made: the page is checked again (and kept, if it went).
+    if (!this.d.inconsistencies.inCurrentCanon(g.w, pageId, g.inScope)) return;
+    const units = run.read(projectId, pageId);
+    yield;
+    const found: CleanupFinding[] = detectPage(pageId, units, run.pats).filter(
+      (f) => !run.rejected.has(f.textHash),
+    );
+    yield;
+    for (const r of run.provenance.filter((x) => x.pageId === pageId)) {
+      const words = wordsOf(r.text);
+      found.push({
+        key: `cf${sha1([pageId, 'legacy_date', r.key].join('\u0001')).slice(0, 16)}`,
+        kind: 'legacy_date',
+        documentId: r.documentId,
+        blockId: r.blockId,
+        blockIds: r.blockId ? [r.blockId] : [],
+        heading: null,
+        section: r.section,
+        text: r.text,
+        phrase: `legacy date ${r.expression}`,
+        words,
+        score: words,
+        textHash: normHash(r.text),
+      });
+    }
+    this.d.db.transaction(() => {
+      run.del.run(projectId, pageId);
+      if (found.length === 0) {
+        if (run.known.has(pageId)) run.drop.run(projectId, pageId);
+        return;
+      }
+      for (const f of found)
+        run.ins.run(
+          projectId,
+          f.key,
+          pageId,
+          f.kind,
+          f.documentId,
+          f.blockId,
+          JSON.stringify(f.blockIds),
+          f.heading,
+          f.section,
+          f.text,
+          f.phrase,
+          f.words,
+          f.score,
+          f.textHash,
+          now,
+        );
+      run.total.run(
+        projectId,
+        pageId,
+        g.w.page(pageId).name,
+        found.reduce((n, f) => n + f.score, 0),
+        found.length,
+        found.filter((f) => f.kind === 'section').length,
+        now,
+      );
+    })();
+    run.known.delete(pageId);
+    if (found.length > 0) {
+      run.counts.pages++;
+      run.counts.findings += found.length;
+    }
+  }
+
+  private async ensureScanned(projectId: string): Promise<void> {
+    if (this.meta(projectId, 'cleanup_scanned_at') === null) {
+      if (this.d.legacy && this.d.legacy.scannedAt(projectId) === null) await this.d.legacy.scan(projectId);
+      await this.scan(projectId);
+    }
+  }
+
+  /** The sweeps' cached world (their generation), read under the project's lock. */
+  private world(projectId: string): Promise<World> {
+    return this.d.inconsistencies.withGeneration(projectId, (g) => g.w);
+  }
+
+  findings(projectId: string, pageId?: string): StoredFinding[] {
+    return (
+      this.d.db
+        .prepare(
+          `SELECT * FROM cleanup_findings WHERE project_id = ? ${pageId ? 'AND page_id = ?' : ''} ORDER BY page_id, rowid`,
+        )
+        .all(...(pageId ? [projectId, pageId] : [projectId])) as Obj[]
+    ).map(findingOf);
+  }
+
+  // ============================================================================================ agents: read
+
+  /** The pages with the most design history first (offset paging). */
+  async queue(projectId: string, o: { readonly limit: number; readonly offset: number }): Promise<Obj> {
+    await this.ensureScanned(projectId);
+    const rows = this.d.db
+      .prepare(
+        `SELECT * FROM cleanup_pages WHERE project_id = ? ORDER BY total DESC, page_name LIMIT ? OFFSET ?`,
+      )
+      .all(projectId, o.limit, o.offset) as Obj[];
+    const all = (
+      this.d.db.prepare('SELECT COUNT(*) AS n FROM cleanup_pages WHERE project_id = ?').get(projectId) as {
+        n: number;
+      }
+    ).n;
+    const openProposals = new Map(
+      (
+        this.d.db
+          .prepare(
+            `SELECT page_id, COUNT(*) AS n FROM cleanup_proposals WHERE project_id = ? AND state = 'open' GROUP BY page_id`,
+          )
+          .all(projectId) as { page_id: string; n: number }[]
+      ).map((r) => [r.page_id, r.n]),
+    );
+    return {
+      pages: rows.map((r) => ({
+        page: { id: r.page_id, name: r.page_name },
+        score: r.total,
+        findings: r.findings,
+        sections: r.sections,
+        ...(openProposals.get(String(r.page_id))
+          ? { openProposals: openProposals.get(String(r.page_id)) }
+          : {}),
+      })),
+      total: all,
+      nextOffset: o.offset + rows.length < all ? o.offset + rows.length : null,
+      scannedAt: new Date(Number(this.meta(projectId, 'cleanup_scanned_at') ?? 0)).toISOString(),
+      note: 'Read a page with cleanup_context; trim sentences and clauses with cleanup_apply, propose anything larger with cleanup_propose.',
+    };
+  }
+
+  /** Whether the Legacy Canon Archive holds a copy of a text (a distinctive run of its words, through the index). */
+  archiveCopy(w: World, text: string): { pageId: string; name: string } | null {
+    const words = normText(text).split(' ');
+    const phrases: string[] = [];
+    // The longest run of words worth looking for: up to three windows of eight words.
+    for (let i = 0; i < words.length && phrases.length < 3; i += 8) {
+      const p = words.slice(i, i + 8);
+      if (p.length >= 4) phrases.push(p.join(' '));
+    }
+    if (phrases.length === 0 && words.length > 0) phrases.push(words.join(' '));
+    for (const ph of phrases)
+      for (const id of drain(this.d.inconsistencies.pagesHolding(w.projectId, [ph]))) {
+        const p = w.page(id);
+        if (p.area === 'legacy') return { pageId: id, name: p.name };
+      }
+    return null;
+  }
+
+  /** A page's findings: each with its words, the items it would lose, the archive check and whether it is a small edit. */
+  async context(projectId: string, pageId: string): Promise<Obj> {
+    await this.ensureScanned(projectId);
+    const w = await this.world(projectId);
+    const max = this.d.smallEditMaxWords();
+    const list = this.findings(projectId, pageId);
+    const proposals = this.proposals(projectId, { pageId, states: ['open', 'applying'] });
+    return {
+      page: { id: pageId, name: w.page(pageId).name, lifecycle: w.page(pageId).lifecycle },
+      currentCanon: this.d.inconsistencies.inCurrentCanon(w, pageId),
+      findings: list.map((f) => {
+        const archive = this.archiveCopy(w, f.text);
+        return {
+          key: f.key,
+          kind: f.kind,
+          ...(f.heading ? { heading: f.heading } : {}),
+          ...(f.section ? { section: f.section } : {}),
+          documentId: f.documentId,
+          blockId: f.blockId,
+          ...(f.kind === 'section' ? { blockIds: f.blockIds } : {}),
+          text: clip(f.text, 4000),
+          words: f.words,
+          ...(f.phrase ? { matched: f.phrase } : {}),
+          items: uniqueItems(f.text),
+          archiveCopy: archive,
+          smallEdit:
+            (f.kind === 'sentence' || f.kind === 'clause' || f.kind === 'legacy_date') && f.words <= max,
+        };
+      }),
+      openProposals: proposals.map((p) => ({ id: p.id, flags: p.flags, state: p.state })),
+      rules: `A small edit (cleanup_apply) trims sentences or clauses only, removes no heading, at most ${max} words, every name, date, figure and quoted term accounted for (superseded, present) and nothing moved. Anything else: cleanup_propose.`,
+    };
+  }
+
+  // ============================================================================================ agents: write
+
+  /** The cuts and sections a removal names, checked against the page's findings and its text. */
+  private resolve(
+    units: readonly TextUnit[],
+    found: readonly StoredFinding[],
+    i: RemovalInput,
+  ): { cuts: CleanupCut[]; removeBlocks: string[]; headings: string[]; documentId: string; text: string } {
+    const cuts: CleanupCut[] = [];
+    const removeBlocks: string[] = [];
+    const headings: string[] = [];
+    const docs = new Set<string>();
+    const texts: string[] = [];
+    for (const k of i.findings ?? []) {
+      const f = found.find((x) => x.key === k);
+      if (!f)
+        throw new InconsistencyError(
+          409,
+          'FINDING_NOT_FOUND',
+          `${k}: not a current finding of this page (read cleanup_context again).`,
+        );
+      if (f.documentId) docs.add(f.documentId);
+      texts.push(f.text);
+      if (f.kind === 'section') {
+        removeBlocks.push(...f.blockIds);
+        if (f.heading) headings.push(f.heading);
+      } else if (f.blockId) cuts.push({ blockId: f.blockId, text: f.text });
+    }
+    for (const c of i.cuts ?? []) {
+      const u = units.find((x) => x.blockId === c.blockId && (x.unit === 'text' || x.unit === 'heading'));
+      if (!u)
+        throw new InconsistencyError(
+          409,
+          'PASSAGE_NOT_FOUND',
+          `Block ${c.blockId} is not a paragraph of this page.`,
+        );
+      if (u.unit === 'heading')
+        throw new InconsistencyError(
+          400,
+          'REMOVES_HEADING',
+          'A cut never removes a heading (propose the section).',
+        );
+      const t = c.text.replace(/\s+/g, ' ').trim();
+      const ok = passageSentences(u.text).some((s) => {
+        if (s === t) return true;
+        const at = s.indexOf(t);
+        return at >= 0 && clauseOf(s, at, t.length) === t;
+      });
+      if (!ok)
+        throw new InconsistencyError(
+          400,
+          'NOT_A_SENTENCE',
+          `“${clip(t, 120)}” is not a whole sentence or clause of block ${c.blockId}.`,
+        );
+      if (u.documentId) docs.add(u.documentId);
+      cuts.push({ blockId: c.blockId, text: t });
+      texts.push(t);
+    }
+    if (cuts.length === 0 && removeBlocks.length === 0)
+      throw new InconsistencyError(400, 'NOTHING_TO_REMOVE', 'Name the findings (or cuts) to remove.');
+    if (docs.size !== 1)
+      throw new InconsistencyError(
+        400,
+        'ONE_DOCUMENT',
+        'One call removes text from one document of one page.',
+      );
+    return { cuts, removeBlocks, headings, documentId: [...docs][0]!, text: texts.join('\n') };
+  }
+
+  /** `present` verified: on this page once the text is gone, or on the current-canon page named. */
+  private stands(w: World, units: readonly TextUnit[], removed: string, pageId: string) {
+    const left = normText(units.map((u) => u.text).join('\n')).replace(normText(removed), ' ');
+    const read = pageUnits(this.d.db, 'indexed');
+    return (item: string, where: string | undefined): boolean => {
+      const k = normText(item);
+      if (k === '') return true;
+      if (!where || where === pageId) return ` ${left} `.includes(` ${k} `);
+      if (!this.d.inconsistencies.inCurrentCanon(w, where)) return false;
+      return ` ${normText(
+        read(w.projectId, where)
+          .map((u) => u.text)
+          .join('\n'),
+      )} `.includes(` ${k} `);
+    };
+  }
+
+  private count(
+    table: 'cleanup_edits' | 'cleanup_proposals',
+    projectId: string,
+    who: Reporter,
+    run: string,
+  ): number {
+    return (
+      this.d.db
+        .prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE project_id = ? AND principal_id = ? AND run = ?`)
+        .get(projectId, who.principalId, run) as { n: number }
+    ).n;
+  }
+
+  /**
+   * A small edit, made directly by the agent's own write (see the module's note). `write` runs it through the agent's
+   * connection; its outcome is recorded (the job settles to done or failed).
+   */
+  async apply(
+    projectId: string,
+    who: Reporter,
+    i: RemovalInput,
+    write: (w: CleanupWrite) => Promise<{ jobId?: string; proposalId?: string; body: Obj }>,
+  ): Promise<Obj> {
+    const run = runOf(who, i.run, this.d.now());
+    const cap = this.d.editsPerRunMax();
+    const used = this.count('cleanup_edits', projectId, who, run);
+    if (used >= cap)
+      throw new InconsistencyError(
+        429,
+        'EDIT_CAP_REACHED',
+        `This run (${run}) has made ${used} clean-up edits, the most one run may make (CLEANUP_EDITS_PER_RUN_MAX, ${cap}). Nothing was written.`,
+      );
+    const w = await this.world(projectId);
+    if (!this.d.inconsistencies.inCurrentCanon(w, i.pageId))
+      throw new InconsistencyError(
+        400,
+        'NOT_CURRENT_CANON',
+        'Only an Authoritative page of current canon is cleaned up (never the Legacy Canon Archive, the Design References or the governance pages).',
+      );
+    const units = pageUnits(this.d.db, 'indexed')(projectId, i.pageId);
+    const r = this.resolve(units, this.findings(projectId, i.pageId), i);
+    if (r.removeBlocks.length > 0)
+      throw new InconsistencyError(
+        400,
+        'NOT_A_SMALL_EDIT',
+        'A section is never removed directly: propose it (cleanup_propose).',
+      );
+    const max = this.d.smallEditMaxWords();
+    const words = wordsOf(r.text);
+    if (words > max)
+      throw new InconsistencyError(
+        400,
+        'NOT_A_SMALL_EDIT',
+        `${words} words, more than a small edit removes (CLEANUP_SMALL_EDIT_MAX_WORDS, ${max}): propose it (cleanup_propose).`,
+        { words, max },
+      );
+    const acc = checkAccounting(r.text, i.accounting, this.stands(w, units, r.text, i.pageId));
+    if (acc.moved.length > 0)
+      throw new InconsistencyError(
+        400,
+        'MOVED_NEEDS_PROPOSAL',
+        `${acc.moved.join(', ')}: moved elsewhere, so this is a proposal (cleanup_propose), not a small edit.`,
+      );
+    if (!acc.ok)
+      throw new InconsistencyError(
+        400,
+        'UNACCOUNTED',
+        `Nothing was written: ${[
+          ...acc.unaccounted.map((x) => `${x.kind} “${x.text}” is not accounted for`),
+          ...acc.unverified.map((x) => x.why),
+        ].join(
+          '; ',
+        )}. Account for each item as superseded (with a note), present (where it still stands) or moved.`,
+        { unaccounted: acc.unaccounted, unverified: acc.unverified },
+      );
+    const name = w.page(i.pageId).name;
+    const id = `ce_${randomBytes(8).toString('hex')}`;
+    const res = await write({
+      pageId: i.pageId,
+      pageName: name,
+      documentId: r.documentId,
+      cuts: r.cuts,
+      title: `Current-canon clean-up: ${name}: ${r.cuts.length} passage${r.cuts.length === 1 ? '' : 's'} trimmed`,
+      tool: 'cleanup_apply',
+    });
+    this.d.db
+      .prepare(
+        `INSERT INTO cleanup_edits (id, project_id, page_id, page_name, removed_text, words, job_id, state, principal_id,
+           principal_label, run, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        projectId,
+        i.pageId,
+        name,
+        r.text,
+        words,
+        res.jobId ?? null,
+        who.principalId,
+        who.label,
+        run,
+        this.d.now(),
+      );
+    this.d.audit?.(
+      who.principalId,
+      'cleanup.apply',
+      id,
+      { text: r.text },
+      {
+        projectId,
+        pageId: i.pageId,
+        jobId: res.jobId ?? null,
+        proposalId: res.proposalId ?? null,
+        accounting: acc.items,
+        run,
+      },
+    );
+    this.settle(projectId);
+    return { edit: id, ...res.body, accounting: acc.items, words, run };
+  }
+
+  /** A proposal for the owner (see the module's note): checked, flagged, recorded; nothing is written. */
+  async propose(projectId: string, who: Reporter, i: RemovalInput): Promise<CleanupProposal> {
+    const run = runOf(who, i.run, this.d.now());
+    const cap = this.d.proposalsPerRunMax();
+    const used = this.count('cleanup_proposals', projectId, who, run);
+    if (used >= cap)
+      throw new InconsistencyError(
+        429,
+        'PROPOSAL_CAP_REACHED',
+        `This run (${run}) has made ${used} clean-up proposals, the most one run may make (CLEANUP_PROPOSALS_PER_RUN_MAX, ${cap}).`,
+      );
+    const w = await this.world(projectId);
+    if (!this.d.inconsistencies.inCurrentCanon(w, i.pageId))
+      throw new InconsistencyError(
+        400,
+        'NOT_CURRENT_CANON',
+        'Only an Authoritative page of current canon is cleaned up.',
+      );
+    const units = pageUnits(this.d.db, 'indexed')(projectId, i.pageId);
+    const r = this.resolve(units, this.findings(projectId, i.pageId), i);
+    const hash = normHash(r.text);
+    const rej = this.d.db
+      .prepare('SELECT proposal_id, note FROM cleanup_rejections WHERE project_id = ? AND text_hash = ?')
+      .get(projectId, hash) as { proposal_id: string; note: string } | undefined;
+    if (rej)
+      throw new InconsistencyError(
+        409,
+        'REJECTED_BY_OWNER',
+        `The owner rejected removing this text (proposal ${rej.proposal_id}${rej.note ? `: ${rej.note}` : ''}): never propose it again.`,
+      );
+    const standing = this.proposals(projectId, { pageId: i.pageId, states: ['open', 'applying'] }).find(
+      (p) => p.textHash === hash,
+    );
+    if (standing)
+      throw new InconsistencyError(
+        409,
+        'DUPLICATE_PROPOSAL',
+        `Proposal ${standing.id} already removes this text.`,
+      );
+    const acc = checkAccounting(r.text, i.accounting, this.stands(w, units, r.text, i.pageId));
+    if (!acc.ok)
+      throw new InconsistencyError(
+        400,
+        'UNACCOUNTED',
+        `Nothing was recorded: ${[
+          ...acc.unaccounted.map((x) => `${x.kind} “${x.text}” is not accounted for`),
+          ...acc.unverified.map((x) => x.why),
+        ].join('; ')}.`,
+        { unaccounted: acc.unaccounted, unverified: acc.unverified },
+      );
+    const words = wordsOf(r.text);
+    const archive = this.archiveCopy(w, r.text);
+    const flags = [
+      ...(r.removeBlocks.length > 0 ? ['section'] : []),
+      ...(acc.moved.length > 0 ? ['moved'] : []),
+      ...(archive ? [] : ['no archive copy']),
+      ...(words > this.d.smallEditMaxWords() ? ['over the small-edit limit'] : []),
+    ];
+    const id = `cp_${randomBytes(8).toString('hex')}`;
+    const name = w.page(i.pageId).name;
+    this.d.db
+      .prepare(
+        `INSERT INTO cleanup_proposals (id, project_id, page_id, page_name, document_id, edits, accounting, flags, headings,
+           removed_text, text_hash, reason, state, principal_id, principal_label, run, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        projectId,
+        i.pageId,
+        name,
+        r.documentId,
+        JSON.stringify({ cuts: r.cuts, removeBlocks: r.removeBlocks }),
+        JSON.stringify({ items: acc.items, archiveCopy: archive, words }),
+        JSON.stringify(flags),
+        JSON.stringify(r.headings),
+        r.text,
+        hash,
+        (i.reason ?? '').trim().slice(0, 2000),
+        who.principalId,
+        who.label,
+        run,
+        this.d.now(),
+      );
+    this.d.audit?.(who.principalId, 'cleanup.propose', id, undefined, {
+      projectId,
+      pageId: i.pageId,
+      flags,
+      run,
+    });
+    return this.proposal(projectId, id);
+  }
+
+  // ============================================================================================ the owner
+
+  proposals(
+    projectId: string,
+    o: { readonly pageId?: string; readonly states?: readonly ProposalState[] } = {},
+  ): CleanupProposal[] {
+    const where = ['project_id = ?'];
+    const args: unknown[] = [projectId];
+    if (o.pageId) {
+      where.push('page_id = ?');
+      args.push(o.pageId);
+    }
+    if (o.states && o.states.length > 0) {
+      where.push(`state IN (${o.states.map(() => '?').join(', ')})`);
+      args.push(...o.states);
+    }
+    return (
+      this.d.db
+        .prepare(`SELECT * FROM cleanup_proposals WHERE ${where.join(' AND ')} ORDER BY created_at DESC`)
+        .all(...args) as Obj[]
+    ).map(proposalOf);
+  }
+
+  proposal(projectId: string, id: string): CleanupProposal {
+    const r = this.d.db
+      .prepare('SELECT * FROM cleanup_proposals WHERE project_id = ? AND id = ?')
+      .get(projectId, id) as Obj | undefined;
+    if (!r) throw new InconsistencyError(404, 'PROPOSAL_NOT_FOUND', `No clean-up proposal ${id}.`);
+    return proposalOf(r);
+  }
+
+  edits(projectId: string, limit = 200): Obj[] {
+    this.settle(projectId);
+    return (
+      this.d.db
+        .prepare('SELECT * FROM cleanup_edits WHERE project_id = ? ORDER BY created_at DESC LIMIT ?')
+        .all(projectId, limit) as Obj[]
+    ).map((r) => ({
+      id: r.id,
+      page: { id: r.page_id, name: r.page_name },
+      removed: r.removed_text,
+      words: r.words,
+      jobId: r.job_id,
+      state: r.state,
+      ...(r.error ? { error: r.error } : {}),
+      agent: r.principal_label,
+      run: r.run,
+      createdAt: new Date(Number(r.created_at)).toISOString(),
+    }));
+  }
+
+  /** The accepts and direct edits still running, settled from their jobs. */
+  settle(projectId: string): void {
+    const outcome = (jobId: string | null) =>
+      this.d.fixOutcome
+        ? this.d.fixOutcome(projectId, { jobId, proposalId: null })
+        : { state: 'succeeded' as const };
+    for (const p of this.proposals(projectId, { states: ['applying'] })) {
+      const o = outcome(p.jobId);
+      if (o.state === 'running') continue;
+      const ok = o.state === 'succeeded';
+      this.d.db
+        .prepare(
+          `UPDATE cleanup_proposals SET state = ?, error = ? WHERE project_id = ? AND id = ? AND state = 'applying'`,
+        )
+        .run(ok ? 'applied' : 'failed', ok ? null : (o.error ?? 'The job did not finish.'), projectId, p.id);
+    }
+    for (const r of this.d.db
+      .prepare(`SELECT id, job_id FROM cleanup_edits WHERE project_id = ? AND state = 'running'`)
+      .all(projectId) as { id: string; job_id: string | null }[]) {
+      if (!r.job_id) continue; // a proposal the gate made of it: the Review page decides
+      const o = outcome(r.job_id);
+      if (o.state === 'running') continue;
+      const ok = o.state === 'succeeded';
+      this.d.db
+        .prepare(`UPDATE cleanup_edits SET state = ?, error = ? WHERE project_id = ? AND id = ?`)
+        .run(ok ? 'done' : 'failed', ok ? null : (o.error ?? 'The job did not finish.'), projectId, r.id);
+    }
+  }
+
+  /**
+   * Accept (as proposed), or edit-and-accept: `keep` names cuts (by their text) or blocks the owner keeps on the page.
+   * One job with the owner's confirmation. Audited.
+   */
+  async accept(projectId: string, id: string, actor: string, keep: readonly string[] = []): Promise<Obj> {
+    if (!this.ownerWriter)
+      throw new InconsistencyError(
+        503,
+        'WRITE_UNAVAILABLE',
+        'The clean-up write is not available in this bridge build.',
+      );
+    const p = this.proposal(projectId, id);
+    if (p.state !== 'open' && p.state !== 'failed')
+      throw new InconsistencyError(409, 'NOT_OPEN', `This proposal is ${p.state}.`);
+    const kept = new Set(keep.map((k) => k.trim()));
+    const cuts = p.cuts.filter((c) => !kept.has(c.text) && !kept.has(c.blockId));
+    const removeBlocks = p.removeBlocks.filter((b) => !kept.has(b));
+    if (cuts.length === 0 && removeBlocks.length === 0)
+      throw new InconsistencyError(400, 'NOTHING_TO_REMOVE', 'Everything is kept: reject it instead.');
+    const res = await this.ownerWriter(projectId, {
+      pageId: p.pageId,
+      pageName: p.pageName,
+      documentId: p.documentId,
+      cuts,
+      removeBlocks,
+      title: `Current-canon clean-up: ${p.pageName}${p.headings.length ? `: ${p.headings.join(', ')}` : ''}`,
+      tool: 'cleanup_accept',
+    });
+    this.d.db
+      .prepare(
+        `UPDATE cleanup_proposals SET state = 'applying', job_id = ?, error = NULL, decided_at = ?, decided_by = ?
+           WHERE project_id = ? AND id = ?`,
+      )
+      .run(res.jobId ?? null, this.d.now(), actor, projectId, id);
+    this.d.audit?.(
+      actor,
+      'cleanup.accept',
+      id,
+      { state: p.state },
+      {
+        projectId,
+        jobId: res.jobId ?? null,
+        ...(kept.size > 0 ? { kept: [...kept] } : {}),
+      },
+    );
+    this.settle(projectId);
+    return { ...res, proposal: id, state: this.proposal(projectId, id).state };
+  }
+
+  /** Reject: remembered by the removed text's hash, never proposed again. Audited. */
+  reject(projectId: string, id: string, note: string, actor: string): CleanupProposal {
+    const p = this.proposal(projectId, id);
+    if (p.state !== 'open' && p.state !== 'failed')
+      throw new InconsistencyError(409, 'NOT_OPEN', `This proposal is ${p.state}.`);
+    this.d.db.transaction(() => {
+      this.d.db
+        .prepare(
+          `UPDATE cleanup_proposals SET state = 'rejected', decided_at = ?, decided_by = ? WHERE project_id = ? AND id = ?`,
+        )
+        .run(this.d.now(), actor, projectId, id);
+      this.d.db
+        .prepare(
+          `INSERT OR REPLACE INTO cleanup_rejections (project_id, text_hash, proposal_id, note, rejected_at) VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(projectId, p.textHash, id, note.trim(), this.d.now());
+    })();
+    this.d.audit?.(actor, 'cleanup.reject', id, { state: p.state }, { projectId, note: note.trim() });
+    return this.proposal(projectId, id);
+  }
+
+  /** Accepts every open proposal whose headings match a pattern (at most 50). */
+  async bulkAccept(projectId: string, pattern: string, actor: string): Promise<Obj> {
+    let re: RegExp;
+    try {
+      re = new RegExp(pattern, 'iu');
+    } catch {
+      throw new InconsistencyError(
+        400,
+        'INVALID_PATTERN',
+        'The heading pattern is not a valid regular expression.',
+      );
+    }
+    const hits = this.proposals(projectId, { states: ['open'] }).filter((p) =>
+      p.headings.some((h) => re.test(h)),
+    );
+    if (hits.length > 50)
+      throw new InconsistencyError(
+        400,
+        'TOO_MANY',
+        `${hits.length} proposals match: narrow it (at most 50).`,
+      );
+    const accepted: Obj[] = [];
+    const refused: Obj[] = [];
+    for (const p of hits) {
+      try {
+        accepted.push(await this.accept(projectId, p.id, actor));
+      } catch (e) {
+        refused.push({ proposal: p.id, error: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    this.d.audit?.(actor, 'cleanup.bulk_accept', null, undefined, {
+      projectId,
+      pattern,
+      count: accepted.length,
+    });
+    return { accepted, refused };
+  }
+}
+
+/** A proposal as the pane shows it. */
+export function proposalView(p: CleanupProposal): Obj {
+  return {
+    id: p.id,
+    page: { id: p.pageId, name: p.pageName },
+    flags: p.flags,
+    headings: p.headings,
+    cuts: p.cuts,
+    removeBlocks: p.removeBlocks,
+    removed: clip(p.removedText, 8000),
+    accounting: p.accounting,
+    reason: p.reason,
+    state: p.state,
+    ...(p.error ? { error: p.error } : {}),
+    ...(p.jobId ? { jobId: p.jobId } : {}),
+    agent: p.agent,
+    run: p.run,
+    createdAt: p.createdAt,
+    ...(p.decidedAt ? { decidedAt: p.decidedAt, decidedBy: p.decidedBy } : {}),
+  };
+}

@@ -12,9 +12,15 @@
  * - `inconsistency_decisions` (read): the owner's decisions (intentional, dismissed, fixed), never reported again.
  *
  * No tool edits a page, decides or fixes, at any scope: the owner does, on the Inconsistencies page.
+ *
+ * I1.2 (ADR 0097): a report has a kind and a decided side with its basis (questions have their own cap); agents
+ * declare retired descriptions (`inconsistency_declare_retired`, write) and find candidates by diffing an earlier
+ * snapshot (`inconsistency_retired_candidates`, read); `inconsistency_prioritise` (read) puts subjects at the front;
+ * `legacy_dates` (read) and `legacy_date_set_kind` (write) list the legacy era dates and set their kind of current canon.
  */
 import * as z from 'zod';
-import { InconsistencyError } from '../../inconsistencies/store.js';
+import { BASES, InconsistencyError, REPORT_KINDS } from '../../inconsistencies/store.js';
+import { legacyView, type LegacyDates } from '../../inconsistencies/legacy-scan.js';
 import {
   CONTEXT_MAX,
   INCLUDABLE,
@@ -54,6 +60,22 @@ const HINT: Readonly<Record<string, string>> = {
   CONSISTENCY_NOT_CONFIGURED:
     'The pack’s consistency rules are not approved for this project; tell the person.',
   INCONSISTENCIES_UNAVAILABLE: 'The inconsistency sweep is not running on this bridge; tell the person.',
+  QUESTION_CAP_REACHED:
+    'Ask no more questions in this run: report what you can decide, mark what you checked.',
+  SAME_PERSON: 'Two names of one person are no conflict: do not report it.',
+  POSSIBLE_TOTAL:
+    'Check whether one figure is the total of the other side’s; report again with notATotal: true only if both count the same thing.',
+  NEWER_UNPROVEN:
+    'Read the passages’ changedAt in inconsistency_subject_context; decide on another basis or ask a question.',
+  VALID_UNPROVEN:
+    'Read the passages’ dates in the context (valid, invalid, legacy); decide on another basis or ask.',
+  CANON_DATE_UNPROVEN: 'Read the passages’ dates in the context; decide on another basis or ask.',
+  CONSENSUS_UNPROVEN:
+    'Consensus needs the decided side on two or more Authoritative pages, more than the losing side.',
+  OWNER_UNPROVEN:
+    'Basis owner: the decided side is on the subject’s authority pages; otherwise choose another basis or ask.',
+  TERM_TOO_GENERIC: 'Retire the description itself, not a generic word.',
+  BASIS_NOT_CANON: 'Name Authoritative pages of current canon as the basis.',
 };
 
 export function inconsistencyTools(deps: ToolDeps) {
@@ -92,6 +114,16 @@ export function inconsistencyTools(deps: ToolDeps) {
   const packs = () => deps.services?.packs;
   const listed = () =>
     (packs()?.toolListed('arkona') ?? false) && packs()?.approvedRules('arkona')?.consistency !== undefined;
+  const legacy = (): LegacyDates => {
+    const l = deps.services?.legacyDates;
+    if (!l)
+      throw new InconsistencyError(
+        503,
+        'LEGACY_UNAVAILABLE',
+        'The legacy-date scan is not running on this bridge.',
+      );
+    return l;
+  };
   const who = (ctx: { principal?: { principalId: string; label: string } }) => {
     const p = ctx.principal;
     if (!p) throw new InconsistencyError(401, 'NO_PRINCIPAL', 'This connection has no identity to record.');
@@ -150,7 +182,7 @@ export function inconsistencyTools(deps: ToolDeps) {
         idempotentHint: false,
         openWorldHint: false,
       },
-      description: `Report ONE inconsistency for the owner's review, from evidence only: the subject, the aspect described ("hair colour"), what conflicts, your reasoning, the authority page, and the passages involved by their passageId from inconsistency_subject_context, each with its role: at least one "authority" passage (on the authority page, which is Authoritative) and at least one "stale" passage carrying its suggested correction (the whole passage rewritten). Recorded beside the pages; it never changes a page (no tool fixes: the owner fixes, or marks it intentional, on the Inconsistencies page). Refused when it matches an open, intentional or dismissed item (the same stale passages and aspect), a passage the owner decided, or one the retired-description check already reports; and past the per-run cap (INCONSISTENCY_REPORTS_PER_RUN_MAX). Your identity is recorded from your connection. LegendKeeper request cost is zero.`,
+      description: `Report ONE inconsistency for the owner's review, from evidence only, with the side you decided and the basis you decided it on. Kinds: "stale" (default; a passage behind the subject's authority page: name authorityPageId, the decided side on it, basis "owner" by default), "authority_outdated" (the authority page itself is behind), "internal" (one page against itself), "unowned" (a subject with no authority page), "question" (you cannot decide: name two or more passages with role "side" and the question; the owner answers on the pane; own cap INCONSISTENCY_QUESTIONS_PER_RUN_MAX). Bases, checked by the bridge: "newer" (by the passages' changedAt), "valid" (the decided side's dates read, the losing side's do not, or are legacy), "canon_date", "consensus" (two or more Authoritative pages), "owner". Decide in the guide's order: identity, valid dates, established over legacy, newer, consensus, else a question. Each passage by its passageId from inconsistency_subject_context, with its role ("decided" or "authority"; "losing" or "stale", carrying its suggested correction, the whole passage rewritten; "side" for a question). Refused: two names of one person (names), a figure that may be a total of the other side's (48,000 = 2 × 24,000) unless notATotal, a basis the evidence does not bear out, a duplicate, a passage the owner decided, and past the per-run cap (INCONSISTENCY_REPORTS_PER_RUN_MAX). It never changes a page. Your identity is recorded from your connection. LegendKeeper request cost is zero.`,
       inputSchema: z.object({
         project: projectArg,
         subject: subjectArg,
@@ -169,17 +201,33 @@ export function inconsistencyTools(deps: ToolDeps) {
           .min(1)
           .max(4000)
           .describe('Why the authority is right and the passage is stale, from the evidence.'),
-        authorityPageId: z.string().min(1).max(64),
+        authorityPageId: z.string().min(1).max(64).optional(),
+        kind: z.enum(REPORT_KINDS).default('stale'),
+        basis: z
+          .enum(BASES)
+          .optional()
+          .describe('What decided it (not for a question). Default for stale: owner.'),
+        question: z.string().min(1).max(1000).optional().describe('A question: what the owner is asked.'),
+        names: z
+          .tuple([z.string().min(1).max(200), z.string().min(1).max(200)])
+          .optional()
+          .describe(
+            'A name conflict: the two names set against each other (refused when they are one person).',
+          ),
+        notATotal: z
+          .boolean()
+          .optional()
+          .describe('The figures count the same thing (no total and its parts).'),
         passages: z
           .array(
             z.object({
               passageId: z.string().min(1).max(40),
-              role: z.enum(['authority', 'stale']),
+              role: z.enum(['decided', 'losing', 'authority', 'stale', 'side']),
               correction: z
                 .string()
                 .max(4000)
                 .optional()
-                .describe('A stale passage only: the passage rewritten as it should read.'),
+                .describe('A losing passage only: the passage rewritten as it should read.'),
             }),
           )
           .min(2)
@@ -193,12 +241,25 @@ export function inconsistencyTools(deps: ToolDeps) {
             aspect: a.aspect,
             conflict: a.conflict,
             reasoning: a.reasoning,
-            authorityPageId: a.authorityPageId,
+            ...(a.authorityPageId ? { authorityPageId: a.authorityPageId } : {}),
             passages: a.passages,
+            kind: a.kind,
+            ...(a.basis ? { basis: a.basis } : {}),
+            ...(a.question ? { question: a.question } : {}),
+            ...(a.names ? { names: a.names } : {}),
+            ...(a.notATotal ? { notATotal: true } : {}),
             ...(a.run ? { run: a.run } : {}),
           });
           return {
-            recorded: { id: r.id, subject: r.subject, aspect: r.aspect, run: r.run, state: r.state },
+            recorded: {
+              id: r.id,
+              subject: r.subject,
+              aspect: r.aspect,
+              kind: r.kind,
+              basis: r.basis,
+              run: r.run,
+              state: r.state,
+            },
             note: 'Recorded for the owner’s review on the Inconsistencies page; no page was changed.',
           };
         }),
@@ -234,7 +295,7 @@ export function inconsistencyTools(deps: ToolDeps) {
       inputSchema: z.object({
         project: projectArg,
         subject: z.string().min(1).max(300).optional(),
-        decision: z.enum(['intentional', 'dismissed', 'fixed']).optional(),
+        decision: z.enum(['intentional', 'dismissed', 'fixing', 'fixed', 'fix_failed']).optional(),
       }),
       handler: (a) =>
         call(a.project, 'read', (s, p) =>
@@ -242,6 +303,138 @@ export function inconsistencyTools(deps: ToolDeps) {
             ...(a.subject ? { subject: a.subject } : {}),
             ...(a.decision ? { decision: a.decision } : {}),
           }),
+        ),
+    }),
+    defineTool({
+      name: 'inconsistency_declare_retired',
+      title: 'Declare a retired description',
+      access: 'write',
+      listed,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+      description: `Declare a description of a subject retired (I1.2): the subject, the retired terms ("blonde", "blue-violet eyes"), what replaces them, and your basis: the Authoritative pages that now say otherwise, and what changed on them. Declare one whenever you rewrite a subject's description, so the nightly audit finds every page still using the old terms. Recorded with your identity; the owner lists, edits, disables or removes it on the Inconsistencies page. Terms on the stoplist (RETIRED_TERM_STOPLIST) or shorter than RETIRED_TERM_MIN_LENGTH are refused. It changes no page. LegendKeeper request cost is zero.`,
+      inputSchema: z.object({
+        project: projectArg,
+        subject: subjectArg,
+        terms: z.array(z.string().min(1).max(120)).min(1).max(20),
+        replacement: z.string().max(400).describe('What the subject is now ("copper-auburn").'),
+        basis: z.object({
+          pages: z.array(z.string().min(1).max(64)).min(1).max(10),
+          change: z.string().min(1).max(1000).describe('What changed on those pages (the rewrite).'),
+        }),
+        aliases: z.array(z.string().min(1).max(200)).max(20).optional(),
+      }),
+      handler: (a, ctx) =>
+        call(a.project, 'write', async (s, p) => {
+          const d = await s.declareRetired(p, who(ctx), {
+            subject: a.subject,
+            terms: a.terms,
+            replacement: a.replacement,
+            basis: a.basis,
+            ...(a.aliases ? { aliases: a.aliases } : {}),
+          });
+          return {
+            declared: {
+              id: d.id,
+              subject: d.subject,
+              terms: d.terms,
+              replacement: d.replacement,
+              basis: d.basis,
+            },
+            note: 'Recorded; the nightly audit finds what still uses the terms. No page was changed.',
+          };
+        }),
+    }),
+    defineTool({
+      name: 'inconsistency_retired_candidates',
+      title: 'Retired-description candidates',
+      access: 'read',
+      listed,
+      annotations: READ_ANNOTATIONS,
+      description: `Candidates for retired descriptions of a subject: the words an earlier snapshot of its authority pages used that they no longer use (whole sentences gone, and their words nowhere on the pages now), past the stoplist. since: an ISO date (the newest snapshot at or before it); default the earliest kept. Declare the real ones with inconsistency_declare_retired. LegendKeeper request cost is zero.`,
+      inputSchema: z.object({
+        project: projectArg,
+        subject: subjectArg,
+        since: z.string().max(40).optional(),
+      }),
+      handler: (a) =>
+        call(a.project, 'read', (s, p) =>
+          s.retiredCandidates(p, a.subject, a.since ? { since: a.since } : {}),
+        ),
+    }),
+    defineTool({
+      name: 'inconsistency_prioritise',
+      title: 'Inconsistency sweep: put subjects first',
+      access: 'read',
+      listed,
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      description: `Puts up to ${MARK_MAX} subjects at the front of the sweep queue (until they are next marked checked), with why: a subject whose authority you just rewrote, or one the person asked about. It changes no page. LegendKeeper request cost is zero.`,
+      inputSchema: z.object({
+        project: projectArg,
+        subjects: z.array(subjectArg).min(1).max(MARK_MAX),
+        reason: z.string().max(500).default(''),
+      }),
+      handler: (a, ctx) =>
+        call(a.project, 'read', async (s, p) => ({
+          prioritised: await s.prioritise(p, a.subjects, a.reason, who(ctx)),
+        })),
+    }),
+    defineTool({
+      name: 'legacy_dates',
+      title: 'Legacy era dates in current canon',
+      access: 'read',
+      listed,
+      annotations: READ_ANNOTATIONS,
+      description: `The legacy era dates (1E–4E, the archive's eras) still standing on current-canon pages: each with its passage, its conversion through the calendar engine (LEGACY_ERA_MAP; an ambiguous one with its candidates), the canon check against the nearest current date (match, mismatch), and its kind: "provenance" (where a text came from: the clean-up's) or "claim" (when something happened: a suggestion the owner accepts on the Inconsistencies page). Filter by kind and state. Set one's kind with legacy_date_set_kind. LegendKeeper request cost is zero.`,
+      inputSchema: z.object({
+        project: projectArg,
+        kind: z.enum(['provenance', 'claim']).optional(),
+        state: z.enum(['open', 'accepted', 'rejected', 'fixing', 'gone', 'all']).default('open'),
+        limit: z.number().int().min(1).max(200).default(50),
+        offset: z.number().int().min(0).default(0),
+      }),
+      handler: (a) =>
+        call(a.project, 'read', async (_s, p) => {
+          const l = legacy();
+          if (l.scannedAt(p) === null) await l.scan(p);
+          l.settle(p);
+          const rows = l.rows(p, {
+            ...(a.kind ? { kind: a.kind } : {}),
+            ...(a.state === 'all' ? {} : { states: a.state === 'open' ? ['open', 'fix_failed'] : [a.state] }),
+          });
+          return {
+            dates: rows.slice(a.offset, a.offset + a.limit).map(legacyView),
+            total: rows.length,
+            nextOffset: a.offset + a.limit < rows.length ? a.offset + a.limit : null,
+          };
+        }),
+    }),
+    defineTool({
+      name: 'legacy_date_set_kind',
+      title: 'Reclassify a legacy date',
+      access: 'write',
+      listed,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      description:
+        'Reclassifies one legacy era date as "provenance" (where a text came from: the clean-up removes or archives it) or "claim" (when something happened: the owner is offered its conversion), with your reason. Kept across scans, recorded with your identity. It changes no page. LegendKeeper request cost is zero.',
+      inputSchema: z.object({
+        project: projectArg,
+        key: z.string().min(1).max(40),
+        kind: z.enum(['provenance', 'claim']),
+        reason: z.string().min(1).max(1000),
+      }),
+      handler: (a, ctx) =>
+        call(a.project, 'write', (_s, p) =>
+          legacyView(legacy().reclassify(p, a.key, a.kind, a.reason, who(ctx).principalId)),
         ),
     }),
   ];

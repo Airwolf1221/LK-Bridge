@@ -10,11 +10,20 @@
  *   SLICE_MS (far under the watchdog's EVENT_LOOP_LAG_WARN_MS); eight parallel contexts wait their turn;
  * - **the caches**: paging and the queue reuse them; a page's change or a declaration's invalidates what depends on it;
  *   the stored digests answer the queue after a restart; the bound holds.
+ * - I1.2 (ADR 0097): the legacy-date and clean-up scans on the same world (with its legacy dates and design history)
+ *   use the sweeps' cached generation, hold the lock a page at a time and stay within the same bound.
  */
 import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SLICE_MS } from '../../src/observability/slices.js';
 import { Inconsistencies } from '../../src/inconsistencies/service.js';
+import { LegacyDates } from '../../src/inconsistencies/legacy-scan.js';
+import { Cleanup } from '../../src/cleanup/service.js';
+import {
+  DEFAULT_CLEANUP_HEADING_PATTERNS,
+  DEFAULT_CLEANUP_PHRASE_PATTERNS,
+  DEFAULT_LEGACY_ERA_MAP,
+} from '../../src/config/canon-defaults.js';
 import { longestStretch, PROJECT, scaleWorld, type ScaleWorld } from './scale-world.js';
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -53,12 +62,32 @@ async function wholeQueue(inc: Inconsistencies): Promise<any[]> {
   }
 }
 
+/** The context's rules line before I1.2 (the recorded answers hold it). */
+const RULES_BEFORE_I12 =
+  'Report only what these passages show: a stale passage against an authority passage. Never edit pages; mark the subject checked with this digest when done.';
+
+/**
+ * I1.2 (ADR 0097) added evidence to the context (the subject's identity, each passage's dates and the people it names,
+ * the reports' kind, basis and answer) and the deciding rules: taken out again, the context must be exactly the recorded
+ * one, so every passage, id, digest and count is as before. The scale world has no snapshots, so no changedAt.
+ */
+function asBefore(ctx: any): any {
+  const { identity: _identity, ...subject } = ctx.subject;
+  return {
+    ...ctx,
+    subject,
+    passages: ctx.passages.map(({ dates: _d, people: _p, ...p }: any) => p),
+    reports: ctx.reports.map(({ kind: _k, basis: _b, answer: _a, ...r }: any) => r),
+    rules: RULES_BEFORE_I12,
+  };
+}
+
 async function pagedContext(inc: Inconsistencies, key: string): Promise<any[]> {
   const pages: any[] = [];
   let offset = 0;
   for (;;) {
     const r = (await inc.context(PROJECT, key, { limit: 500, offset })) as any;
-    pages.push(r);
+    pages.push(asBefore(r));
     if (r.nextOffset === null) return pages;
     offset = r.nextOffset;
   }
@@ -96,11 +125,18 @@ describe('the same answers as before, at scale', () => {
     const wide: unknown[] = [];
     for (const key of ['page:cid00001', 'page:cid00002', 'name:the white mane', s.hero.key])
       wide.push(
-        await s.inc.context(PROJECT, key, { limit: 500, offset: 0, include: ['archived', 'pre-rewrite'] }),
+        asBefore(
+          await s.inc.context(PROJECT, key, { limit: 500, offset: 0, include: ['archived', 'pre-rewrite'] }),
+        ),
       );
     expect(hash(wide)).toBe(RECORDED.include);
     const retired = await longestStretch(() => s.inc.retiredItems(PROJECT));
-    expect(hash(retired.value)).toBe(RECORDED.retired);
+    // I1.2 (ADR 0097, 0b) adds each finding's match key (the decision by the passage's words): taken out, as recorded.
+    const recorded = retired.value!.map(({ evidence: { matchKey: _m, ...evidence }, ...x }) => ({
+      ...x,
+      evidence,
+    }));
+    expect(hash(recorded)).toBe(RECORDED.retired);
     expect(retired.maxCpuMs).toBeLessThan(MAX_STRETCH_MS);
   });
 
@@ -169,6 +205,70 @@ describe('no long stretch, cold', () => {
       expect(hash(q2)).toBe(RECORDED.queue);
       expect(again.cacheStats().results).toBe(0);
       expect(await again.precompute(PROJECT)).toMatchObject({ computed: 0 });
+    } finally {
+      s.close();
+    }
+  });
+});
+
+describe('I1.2 (ADR 0097): the legacy-date and clean-up scans on the cached world', () => {
+  it('build no world of their own, hold the lock a page at a time, and stay within the same bound', async () => {
+    const s = scaleWorld({ canonScans: true });
+    try {
+      const legacy = new LegacyDates({
+        db: s.db,
+        inconsistencies: s.inc,
+        eraMap: () => DEFAULT_LEGACY_ERA_MAP,
+        now: s.deps.now,
+      });
+      const cleanup = new Cleanup({
+        db: s.db,
+        inconsistencies: s.inc,
+        legacy,
+        headingPatterns: () => JSON.stringify(DEFAULT_CLEANUP_HEADING_PATTERNS),
+        phrasePatterns: () => JSON.stringify(DEFAULT_CLEANUP_PHRASE_PATTERNS),
+        smallEditMaxWords: () => 60,
+        editsPerRunMax: () => 30,
+        proposalsPerRunMax: () => 15,
+        now: s.deps.now,
+      });
+      // The lore pages given legacy dates and design history that are current canon (scale-world.ts: every third, less
+      // the Archived, Working, Legacy Canon Archive, Design References, other-continuity and narrative ones).
+      const dated = s.lore.filter((_, i) => i % 3 === 0 && ![1, 2, 3, 4, 5, 6].includes(i % 50)).length;
+
+      const before = s.worlds();
+      const l = await longestStretch(() => legacy.scan(PROJECT));
+      // The sweeps' generation, built once (cold) and then kept: the scan builds no world of its own.
+      expect(s.worlds() - before).toBe(1);
+      expect(l.value).toMatchObject({ pages: dated, dates: 4 * dated });
+      expect(l.value.claims + l.value.provenance).toBe(4 * dated);
+      expect(l.value.provenance).toBeGreaterThanOrEqual(dated);
+      expect(l.maxCpuMs).toBeLessThan(MAX_STRETCH_MS);
+
+      const c = await longestStretch(() => cleanup.scan(PROJECT));
+      expect(s.worlds() - before).toBe(1);
+      // Every current-canon page is read; the dated lore pages are those with design history: each with its section,
+      // its clause, its bracket and its provenance.
+      expect(c.value.pages).toBe(dated);
+      expect(c.value.findings).toBeGreaterThanOrEqual(4 * dated);
+      expect(
+        cleanup
+          .findings(PROJECT, s.lore[0])
+          .map((f) => f.kind)
+          .sort(),
+      ).toEqual(expect.arrayContaining(['section', 'legacy_date']));
+      expect(c.maxCpuMs).toBeLessThan(MAX_STRETCH_MS);
+
+      // The lock is taken a page at a time: a sweep call made while a scan runs is answered before the scan ends.
+      let scanDone = false;
+      const scan = cleanup.scan(PROJECT).then((r) => {
+        scanDone = true;
+        return r;
+      });
+      await s.inc.queue(PROJECT, { limit: 5 });
+      expect(scanDone).toBe(false);
+      expect((await scan).findings).toBe(c.value.findings);
+      expect(s.worlds() - before).toBe(1);
     } finally {
       s.close();
     }

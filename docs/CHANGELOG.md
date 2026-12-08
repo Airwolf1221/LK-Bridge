@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased — I1.2 Inconsistency sweeps that decide; legacy era dates; current-canon clean-up
+
+- **Fix tells the truth.** A Fix shows **fixing** while its job runs and **fixed** only once the job finished and its
+  write was read back; a failed job puts the item back to open with the error. Your decisions now hold by the passage's
+  words, so they survive a block being re-made or the same words moving.
+- **No more "Unestablished" names.** Placeholder values (Unknown, Unestablished, None, punctuation) are never a
+  subject's name or key, in the sweeps, the retired descriptions or arkona_consistency. **The sweep digests change once**
+  for the subjects that had such a name, so they come due once; every other subject keeps its digest. Digests stored
+  before the upgrade are worked out again in the background (the stored digests now carry their scheme), never served.
+- **Agents decide, the bridge checks.** A report says what it is (stale, authority outdated, contradicts itself, no
+  authority page, or a question for you) and what decided it (the newer passage, the valid date, the canon date, the
+  consensus, or the authority page). The bridge confirms each against its own evidence (each passage's changedAt from
+  the snapshots, each date read by the calendar, every name a subject goes by) and refuses what it cannot confirm, two
+  names of one person reported as two sides, and figures that may be a total of the other side's (48,000 = 2 × 24,000)
+  until the agent checks. Questions are capped per run (`INCONSISTENCY_QUESTIONS_PER_RUN_MAX`, 10). The pane shows the
+  decided side first, with **Flip**, **Answer…** for questions, the sums warning and **Sweep first**.
+- **Agents declare what they retired** when they rewrite (`inconsistency_declare_retired`, checked against
+  `RETIRED_TERM_STOPLIST` and `RETIRED_TERM_MIN_LENGTH`), and find candidates from an earlier snapshot
+  (`inconsistency_retired_candidates`). You see who declared each, and edit, disable or delete it.
+- **The queue's order**: subjects you or an agent put first, then those whose authority pages changed, then those never
+  checked, then those changed elsewhere (`inconsistency_prioritise`).
+- **Legacy era dates** in current canon are found every night and converted through the calendar (`LEGACY_ERA_MAP`:
+  2E, 3E and 4E relabel; 1E counts back from the start of the Third Age, so 1E 160 is 2A 74,840). Claims are suggestions
+  you accept on the Inconsistencies page's **Legacy dates** view (one by one or in bulk); provenance goes to the
+  clean-up. Tools `legacy_dates` and `legacy_date_set_kind`.
+- **Current-canon clean-up.** The nightly scan finds design history in current canon (headings and phrases you can set:
+  `CLEANUP_HEADING_PATTERNS`, `CLEANUP_PHRASE_PATTERNS`). Agents trim sentences and clauses directly (`cleanup_apply`, up
+  to `CLEANUP_SMALL_EDIT_MAX_WORDS` words, one job with Revert, under the "Current-canon clean-up" workstream) and
+  propose anything larger (`cleanup_propose`) for you on the new **Clean-up** page (Quality); every name, date and figure
+  a removal loses must be accounted for. `CANON_ONLY_LINT` (warn by default) flags writes that add design history.
+  Caps: `CLEANUP_EDITS_PER_RUN_MAX` (30), `CLEANUP_PROPOSALS_PER_RUN_MAX` (15).
+- **Never in the bridge's way.** The legacy-date and clean-up scans use the sweeps' cached world (I1.1), a page at a
+  time, sliced: a tool call waits for one page at most.
+- Nine new tools (134 bridge tools; 223 with the per-operation tools), the guide's "Inconsistency sweeps" rewritten
+  with the deciding rules and a new "Current canon only" section, migration `5730`.
+  [ADR 0097](adr/0097-i12-deciding-sweeps-legacy-dates-cleanup.md)
+
 ## Unreleased — I1.1 Inconsistency sweeps no longer block the bridge
 
 - **The sweeps never hold the bridge.** On 8 December the nightly sweep's `inconsistency_sweep_queue` took 35 s and each

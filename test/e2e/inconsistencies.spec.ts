@@ -32,7 +32,10 @@ test('an agent’s report: side by side, filtered, intentional with a note, reop
   await expect(item).toBeVisible();
   await expect(item).toContainText('reported by E2E sweeper');
   const side = item.getByTestId('side-by-side');
-  await expect(side).toContainText('Authority: Kingdom');
+  // I1.2 (ADR 0097): an agent's report shows the side it decided for (here the authority page) and the side Fix edits.
+  await expect(side).toContainText('Decided side');
+  await expect(side).toContainText('Kingdom');
+  await expect(side).toContainText('Losing side (Fix edits it)');
   await expect(side).toContainText('“Miyabi is the sister of Ren.”');
   await expect(side).toContainText('“Sister of Kaede.”');
   await expect(side).toContainText('Suggested: “Sister of Ren.”');

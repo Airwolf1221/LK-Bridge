@@ -44,6 +44,7 @@ import { WorkstreamsPage } from './pages/workstreams';
 import { EvaluationPanel } from './pages/evaluation';
 import { SkillTreesPage } from './pages/skill-trees';
 import { InconsistenciesPage } from './pages/inconsistencies';
+import { CleanupPage } from './pages/cleanup';
 
 type Theme = 'system' | 'light' | 'dark';
 
@@ -99,6 +100,8 @@ export const NAV: NavItem[] = [
   { to: '/evaluation', label: 'Evaluation', group: 'Quality' },
   // I1 (ADR 0094): the Inconsistencies page.
   { to: '/inconsistencies', label: 'Inconsistencies', group: 'Quality' },
+  // I1.2 (ADR 0097): the current-canon clean-up.
+  { to: '/cleanup', label: 'Clean-up', group: 'Quality' },
   { to: '/lifecycle', label: 'Archive and lifecycle', group: 'Repository' },
   { to: '/chronology', label: 'Chronology', group: 'Repository' },
   { to: '/tree', label: 'Repository Tree', group: 'Repository' },
@@ -179,6 +182,7 @@ export const ROUTES: { path: string; prefix?: boolean; render: (session: Session
   { path: '/templated-names', render: () => <TemplatedNamesPage /> },
   { path: '/skill-trees', prefix: true, render: () => <SkillTreesPage /> },
   { path: '/inconsistencies', render: () => <InconsistenciesPage /> },
+  { path: '/cleanup', render: () => <CleanupPage /> },
 ];
 
 /** The Evaluation helper on a page of its own (it is also a panel on Tool calls), open from the start. */

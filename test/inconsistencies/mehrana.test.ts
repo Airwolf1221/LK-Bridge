@@ -59,6 +59,9 @@ let w: F4bWorld;
 beforeAll(async () => {
   w = await f4bWorld({
     toolModes: 'seed',
+    // I1.2 (ADR 0097): with I1.1's precompute test and I1.2's moved-passage step, this one world takes more full
+    // snapshots than a bulk pass's share of the default hour: the hour is raised, as the minute is.
+    limits: { 'key-hour': 30_000, 'project-hour': 30_000 },
     seed: (world) => {
       const r = world.repo;
       const source = (id: string, name: string, parentId: string, tags = ['CANON', 'Character']) =>
@@ -346,10 +349,15 @@ describe('Part 2: reports', () => {
   it('no tool edits, decides or fixes', async () => {
     const tools = (await (await w.stack.connect()).listTools()).tools;
     const names = tools.map((t) => t.name).filter((n) => n.startsWith('inconsistency_'));
+    // I1.2 (ADR 0097): declare_retired writes the bridge's own declaration (never a page); prioritise reorders the
+    // queue; retired_candidates reads the snapshots.
     expect(names.sort()).toEqual([
       'inconsistency_decisions',
+      'inconsistency_declare_retired',
       'inconsistency_mark_checked',
+      'inconsistency_prioritise',
       'inconsistency_report',
+      'inconsistency_retired_candidates',
       'inconsistency_subject_context',
       'inconsistency_sweep_queue',
     ]);
@@ -553,6 +561,13 @@ describe('Part 3: the Inconsistencies pane', () => {
     expect(retired().some((f) => f.pageId === M.annals)).toBe(false);
     const intentional = (await list('&state=intentional&limit=500')).items as any[];
     expect(intentional.map((i) => i.key)).toContain(negated.key);
+    // I1.2 (ADR 0097, 0b): the passage moves to a new block (a new passage id), its words the same: still decided.
+    edit(M.annals, [
+      para('an0', 'A note first.'),
+      para('an9', 'Mehrana’s hair is copper-auburn, not  blonde.'),
+    ]);
+    await w.snapshot();
+    expect(retired().some((f) => f.pageId === M.annals)).toBe(false);
     // The agent cannot report the dismissed one again.
     const ps = (
       await w.callRead('inconsistency_subject_context', { project: PROJECT, subject: MEHRANA, limit: 500 })

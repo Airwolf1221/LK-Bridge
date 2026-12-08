@@ -78,6 +78,8 @@ export type ToolProjects = ProjectsRuntime & SelectableProjects & { list(): Proj
 import type { MeterStyles } from '../../progression/native/meters.js';
 import type { SkillTreeAgents } from '../../skilltrees/agents.js';
 import type { Inconsistencies } from '../../inconsistencies/service.js';
+import type { LegacyDates } from '../../inconsistencies/legacy-scan.js';
+import type { Cleanup } from '../../cleanup/service.js';
 import type { SkillTreeStore } from '../../skilltrees/store.js';
 import type { SkillTreeSuggestions } from '../../skilltrees/suggestions.js';
 
@@ -131,6 +133,25 @@ export interface DiscoverServices {
   };
   /** I1 (ADR 0094): agents' sweeps and reports of inconsistencies. Local database only. */
   readonly inconsistencies?: Inconsistencies;
+  /** I1.2 (ADR 0097, part 6): legacy era dates in current canon. Local database only. */
+  readonly legacyDates?: LegacyDates;
+  /** I1.2 (ADR 0097, part 8): the current-canon clean-up. */
+  readonly cleanup?: Cleanup;
+  /**
+   * I1.2 (ADR 0097, part 8): the write-time lint (CANON_ONLY_LINT): new design history about to be written into current
+   * canon. Null when it is off or finds nothing.
+   */
+  readonly canonLint?: (
+    projectId: string,
+    tool: string,
+    spec: {
+      readonly proposal: { readonly operation?: unknown; readonly operations?: readonly unknown[] };
+      readonly holdLock?: { readonly resourceId: string } | undefined;
+    },
+  ) => Promise<{
+    readonly mode: 'warn' | 'refuse';
+    readonly findings: readonly Record<string, unknown>[];
+  } | null>;
   /** v2 E4 (ADR 0046): the undo of a block-by-block page write that stopped part-way. */
   readonly blockwiseUndo?: BlockwiseUndo;
   /** v3 F3a (ADR 0050): the setting packs (their rules, attachments, governance and approval). */

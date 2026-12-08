@@ -1586,7 +1586,7 @@ subject's authority pages, from three sources:
 - the retired-description findings;
 - the agents' sweep reports.
 
-Filter by **Subject**, **Source** (rules or agents) and **State** (open, intentional, dismissed, fixed, all). Each item
+Filter by **Subject**, **Source** (rules or agents) and **State** (open, fixing, intentional, dismissed, fixed, all). Each item
 shows its passages side by side: the authority on one side, and on the other the stale passage with its page,
 lifecycle, section, excerpt and suggested correction. An agent's report also shows who reported it and its reasoning.
 
@@ -1613,6 +1613,39 @@ one names:
 - optionally, names that mean the subject on every page, even a name another character shares.
 
 The next nightly audit reads them.
+
+## Inconsistencies and Clean-up (I1.2)
+
+[ADR 0097](adr/0097-i12-deciding-sweeps-legacy-dates-cleanup.md). On the **Inconsistencies** page:
+
+- An agent's report shows its **decided side first** ("Decided side", then "Losing side (Fix edits it)"), its kind
+  (stale passage, authority outdated, contradicts itself, no authority page, question for you) and what decided it
+  (the newer passage, the valid date, the canon date, the consensus, or the authority page). Each passage shows when its
+  words were written, where the snapshots show it.
+- **Fix** edits the losing passage. The item reads **fixing** while its job runs, **fixed** only once the job finished
+  and its write was read back; if the job fails, the item is open again with the error ("The last fix failed: …").
+- **Flip** makes the other side the decided one, when the agent got it the wrong way round.
+- A **question** has no Fix until you answer it: **Answer…**, tick the passages that are right, add a note if you like.
+  Agents read your answer.
+- A yellow note warns when one side's figure may be a total of the other's (48,000 = 2 × 24,000): check both count the
+  same thing before you fix.
+- **Sweep first** puts the item's subject at the front of the agents' queue.
+- **State** has a **Fixing** filter. **Show: Legacy dates** lists the legacy era dates in current canon: each with its
+  conversion, the canon date near it (matches or differs), and whether it is a claim (a suggestion) or provenance (for
+  the clean-up). **Accept** writes the converted date (one job, If-Match, with Revert); tick several and **Accept
+  selected**; **Reject** is remembered; **Scan now** rescans.
+- **Retired descriptions** show who declared each (you, or an agent with its name), with **Disable** or **Enable** beside
+  Edit and Delete.
+
+The **Clean-up** page (Quality) keeps design history out of current canon:
+
+- **Proposals**: what agents propose to remove (sections, or anything beyond a small edit), with its flags ("removes a
+  section", "no archive copy", "moves an item elsewhere", over the limit) and how each name, date and figure it loses is
+  accounted for. **Accept…** (one job, If-Match, journalled under "Current-canon clean-up", with Revert), **Edit…** to
+  tick what should stay and then **Accept the rest…**, or **Reject** (with an optional note; never proposed again).
+  **Bulk accept…** takes every open proposal whose heading matches a pattern.
+- **Pages**: pages by their design-history score, with their findings; **Scan now**.
+- **Direct edits**: the small trims agents made themselves, each with **Revert**.
 
 ## Proposals, Errors and Overview: F5a (v3 F5a)
 

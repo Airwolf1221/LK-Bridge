@@ -234,7 +234,7 @@ on the page, in the same job or proposal, measured when the job runs; `lastMajor
 
 **`lk_upload_image`** `{ name, base64 | url, contentType?, description?, folderId?, waitSeconds? }`: see [Image upload](#image-upload-v1-lk_upload_image). For converted, verified and placed images use `upload_image` ([Images](#images-v2-d3)).
 
-**Per-operation tools.** With `MCP_EXPOSE_PER_OP_TOOLS=true` the bridge also registers `lk_op_<operationId>` for all 89 operations (214 tools in all with the Arkona pack's thirty-three tools, I1's five `inconsistency_*` tools, T2's four `skill_tree_*` tools, M1's `add_map_tab`, v3 F14's `chronology_prose_fix`, v3 F13's `arkona_create_territory`, v3 F6a's `arkona_reference_types`, v3 F6b's `arkona_index_classify`, v3 F7c's `upload_image_archive` and `bridge_archive_status`, v3 F3a's `arkona_create_character`, v3 F3b's four, v3 F3c's five, v3 F3d's `arkona_rename`, v3 F3e's `arkona_split_appraisal` and `arkona_split_owner`, v3 F3f's `arkona_retag_audit` and `arkona_retag_apply` and v3 F4a's `arkona_name_check` and `arkona_brief`, v3 F4b's `arkona_consistency`, `arkona_as_of`, `arkona_as_of_coverage` and `arkona_consistency_suggest`, v3 F4c's `arkona_story_create`, `arkona_chapter_plan`, `arkona_chapter_save`, `arkona_chapter_insert`, `arkona_chapter_move`, `arkona_chapter_context`, `arkona_chapter_check` and `arkona_promote_from_chapter`, v3 F5c's `arkona_identity_reconcile`, v3 F7b's `arkona_get_art`, and v3 F3d's `bridge_job_resume` and v3 F5c's `bridge_workstream`, `bridge_workstream_report` and `query_facts`; 216 with the policy layer’s two proposal tools; a generic pack tool for a data-only type, below, adds one more). Each takes the operation's own input (`path`, `query`, `ifMatch`, `body`) plus `detail` (and `allowUnsupportedLoss` / `confirm` on writes), runs through exactly the same path, and records its own name as the job's tool. `access` equals the operation's kind. Annotations come from the operation: reads are read-only and idempotent; writes are `destructiveHint: true` when the operation's risk is `destructive` or `admin`, and `idempotentHint: true` for PUT, DELETE, move, restore, assign-block-ids and delete-shapes. This lists about 600 KB of schemas, which is why it is off by default.
+**Per-operation tools.** With `MCP_EXPOSE_PER_OP_TOOLS=true` the bridge also registers `lk_op_<operationId>` for all 89 operations (223 tools in all with the Arkona pack's thirty-three tools, I1's five `inconsistency_*` tools, I1.2's nine (`inconsistency_declare_retired`, `inconsistency_retired_candidates`, `inconsistency_prioritise`, `legacy_dates`, `legacy_date_set_kind` and the four `cleanup_*` tools), T2's four `skill_tree_*` tools, M1's `add_map_tab`, v3 F14's `chronology_prose_fix`, v3 F13's `arkona_create_territory`, v3 F6a's `arkona_reference_types`, v3 F6b's `arkona_index_classify`, v3 F7c's `upload_image_archive` and `bridge_archive_status`, v3 F3a's `arkona_create_character`, v3 F3b's four, v3 F3c's five, v3 F3d's `arkona_rename`, v3 F3e's `arkona_split_appraisal` and `arkona_split_owner`, v3 F3f's `arkona_retag_audit` and `arkona_retag_apply` and v3 F4a's `arkona_name_check` and `arkona_brief`, v3 F4b's `arkona_consistency`, `arkona_as_of`, `arkona_as_of_coverage` and `arkona_consistency_suggest`, v3 F4c's `arkona_story_create`, `arkona_chapter_plan`, `arkona_chapter_save`, `arkona_chapter_insert`, `arkona_chapter_move`, `arkona_chapter_context`, `arkona_chapter_check` and `arkona_promote_from_chapter`, v3 F5c's `arkona_identity_reconcile`, v3 F7b's `arkona_get_art`, and v3 F3d's `bridge_job_resume` and v3 F5c's `bridge_workstream`, `bridge_workstream_report` and `query_facts`; 225 with the policy layer’s two proposal tools; a generic pack tool for a data-only type, below, adds one more). Each takes the operation's own input (`path`, `query`, `ifMatch`, `body`) plus `detail` (and `allowUnsupportedLoss` / `confirm` on writes), runs through exactly the same path, and records its own name as the job's tool. `access` equals the operation's kind. Annotations come from the operation: reads are read-only and idempotent; writes are `destructiveHint: true` when the operation's risk is `destructive` or `admin`, and `idempotentHint: true` for PUT, DELETE, move, restore, assign-block-ids and delete-shapes. This lists about 600 KB of schemas, which is why it is off by default.
 
 ### Bridge awareness
 
@@ -3522,6 +3522,67 @@ so the queue compares stored digests with the checks; a subject's passages are c
 depend on (bounded by `INCONSISTENCY_CACHE_MAX_PASSAGES`, default 50,000), so paging a context reads them once; the work
 is sliced (no stretch much past 20 ms); and the `inconsistency_*` calls of one project run one at a time, so parallel
 calls wait their turn. The answers and the digests are those of before: every check stays valid.
+
+## Inconsistencies that decide; legacy dates; current-canon clean-up (I1.2)
+
+[ADR 0097](adr/0097-i12-deciding-sweeps-legacy-dates-cleanup.md) · Guide sections
+[Inconsistency sweeps](bridge-guide.md#inconsistency-sweeps) and [Current canon only](bridge-guide.md#current-canon-only).
+I1.2 widens I1's report and adds nine tools, all on the bridge's own data (no LegendKeeper request, no budget) except
+`cleanup_apply`, which writes one job. They are listed as I1's are (the approved Arkona pack's consistency rules).
+
+**`inconsistency_report`, widened.** `kind`: `stale` (default), `authority_outdated`, `internal`, `unowned` or `question`.
+Roles: `decided` (or `authority`) and `losing` (or `stale`, with its `correction`); a question's passages are `side`, with
+its `question`. `basis`: `newer`, `valid`, `canon_date`, `consensus` or `owner` (default for `stale`). Optional `names`
+(two names the report rests on) and `notATotal`. `authorityPageId` is needed for `stale` only. New refusals:
+`SAME_PERSON` (the two `names` are one subject, by name, alias, display name, a titled alias or a recorded rename),
+`POSSIBLE_TOTAL` (a figure on one side is 2–10 times one on the other, or the sum of two: Aurelia's 48,000 = 2 × 24,000;
+pass `notATotal: true` once checked), `NEWER_UNPROVEN` (the snapshots do not show the decided side newer than every
+losing passage), `VALID_UNPROVEN`, `CANON_DATE_UNPROVEN`, `CONSENSUS_UNPROVEN` (fewer than two Authoritative pages, or
+no more than the losing side), `OWNER_UNPROVEN`, `NO_BASIS`, `NO_QUESTION`, `QUESTION_CAP_REACHED`
+(`INCONSISTENCY_QUESTIONS_PER_RUN_MAX`, default 10).
+
+**`inconsistency_subject_context`, widened.** The subject's `identity` (each name with how it is known and whether another
+subject shares it); per passage `changedAt` (ISO, from the snapshots; `null` with `earliestSnapshot` when the snapshots
+do not reach back, `afterSnapshots` when newer than every snapshot, `noHistory`), `dates` (each `valid`, `invalid` or
+`legacy` with its conversion) and `people` (names and whom they resolve to); reports' `kind`, `basis` and the owner's
+`answer`; `rules` (the deciding order).
+
+**`inconsistency_sweep_queue`, reordered.** Put at the front first, then authority pages changed since checked, then
+never checked, then passages changed elsewhere; `why` says which.
+
+**Placeholders are never names.** A never-value (`Unknown`, `Unestablished`, `None`, the pack's unestablished words) or a
+value with no letter or digit is no subject name or key: in the queue, the context, the retired-description attribution
+and `arkona_consistency`. Subjects that had such a name get a new digest once (they are due again); others keep theirs.
+
+| Tool                               | Scope | Inputs                                                                                                                       | Result                                                                                                                                                                                                                                       |
+| ---------------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inconsistency_declare_retired`    | write | `subject`, `terms` (1–20), `replacement`, `basis` (`pages`: the Authoritative pages rewritten, `change`), optional `aliases` | The declaration, recorded with the agent and its basis (`origin: agent`); the owner sees, edits, disables or removes it on the Inconsistencies page. Terms on `RETIRED_TERM_STOPLIST` or shorter than `RETIRED_TERM_MIN_LENGTH` are refused. |
+| `inconsistency_retired_candidates` | read  | `subject`, optional `since` (an ISO date; default the earliest snapshot)                                                     | Words and phrases the subject's authority pages held in that snapshot and no longer do (candidates to declare retired).                                                                                                                      |
+| `inconsistency_prioritise`         | read  | `subjects` (≤ 50), optional `reason`                                                                                         | The subjects put at the front of the queue until next marked checked. Audited.                                                                                                                                                               |
+| `legacy_dates`                     | read  | optional `kind` (`claim`, `provenance`), `state`, `limit`, `offset`                                                          | The legacy era dates on current-canon pages (scanned if never scanned): the expression, its conversion (or ambiguity with the overflow), the canon date nearest it and whether it matches, its kind and state.                               |
+| `legacy_date_set_kind`             | write | `key`, `kind`, `reason`                                                                                                      | The date reclassified (kept across scans). Audited.                                                                                                                                                                                          |
+| `cleanup_queue`                    | read  | optional `limit` (≤ 100), `offset`                                                                                           | Current-canon pages holding design history, highest score first: score (words), findings, sections, open proposals.                                                                                                                          |
+| `cleanup_context`                  | read  | `page`                                                                                                                       | One page's findings (`key`, kind `section`/`sentence`/`clause`/`legacy_date`, block, text, words), the items each would lose, the archive copy, whether it is a small edit.                                                                  |
+| `cleanup_apply`                    | write | `page`, `findings` or `cuts`, `accounting`, optional `reason`, `run`                                                         | One job removing sentences or clauses (≤ `CLEANUP_SMALL_EDIT_MAX_WORDS`, no heading, nothing moved), If-Match, journalled under "Current-canon clean-up", revertable. At most `CLEANUP_EDITS_PER_RUN_MAX` per run.                           |
+| `cleanup_propose`                  | write | `page`, `findings` or `cuts`, `accounting`, optional `reason`, `run`                                                         | A proposal for the owner (flags: `section`, `moved`, `no archive copy`, over the limit). At most `CLEANUP_PROPOSALS_PER_RUN_MAX` per run.                                                                                                    |
+
+**Legacy dates.** `LEGACY_ERA_MAP` (default `1E=<3A; 2E=3A; 3E=4A; 4E=5A`): `<` counts back from that age's start (1E N
+is N years before 3A 1, in the age before it); the others relabel. A year beyond its age's length is ambiguous, with the
+overflow into the next age. The scan reads Authoritative current-canon pages only and classifies each date as `claim`
+(the setting stated in an old era) or `provenance` (a source's own dating: "the old chronology dated…", a bracketed era
+after a current date). It runs with the nightly audit; provenance becomes clean-up findings.
+
+**The clean-up's accounting.** `accounting` entries are `{ item, as: superseded | present | moved, where?, note? }`. Every
+name, date, figure and quoted term the removed text holds must be accounted for (`UNACCOUNTED` lists the rest);
+`present` is verified (on this page once the text is gone, or on the current-canon page named), `moved` names its page
+and is for proposals only (`MOVED_NEEDS_PROPOSAL`). Other refusals: `NOT_A_SMALL_EDIT`, `NOT_ONE_PIECE` (split by a
+mention or formatting), `PASSAGE_CHANGED`, `UNSUPPORTED_BLOCK` (never dropped), `EDIT_CAP_REACHED`,
+`PROPOSAL_CAP_REACHED`, `REJECTED_BY_OWNER`, `DUPLICATE_PROPOSAL`, `NOT_CURRENT_CANON`.
+
+**CANON_ONLY_LINT** (`off`, `warn` (default), `refuse`). Every write tool's new text for a current-canon page (Markdown
+written, text changes' added words) is checked against the heading and phrase patterns and for legacy era dates, except
+what the page already held. `warn` adds `canonOnly` `{ warning, findings }` to the result; `refuse` returns `CANON_ONLY`
+and nothing is written or proposed. `cleanup_apply`, the owner's clean-up accepts and `inconsistency_fix` are exempt.
 
 ## Image upload (v1: `lk_upload_image`)
 

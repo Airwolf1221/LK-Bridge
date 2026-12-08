@@ -9,6 +9,12 @@
  * - **Intentional** (an optional note) or **Dismiss**: never reported again; agents read these decisions.
  *
  * Below, the owner's retired descriptions: what no longer describes a subject, and the authority pages that say so.
+ *
+ * I1.2 (ADR 0097): an agent's report shows its decided side first, with its kind and what decided it (its basis); Fix
+ * edits the losing passage; Flip makes the other side the decided one; a question is answered here. A figure on one side
+ * that may total the other's raises the sums warning. Fix shows `fixing` until its job finishes (`fixed`) or fails (open
+ * again, with the error). Sweep first puts a subject at the front of the agents' queue. The Legacy dates view lists the
+ * legacy era dates in current canon (accept one, or several at once; rejections are remembered).
  */
 import { useState } from 'react';
 import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction, useConfirm } from '../components';
@@ -16,10 +22,10 @@ import { fmtTime } from '../format';
 import { useProject, useProjectApi, useProjectReloadOn, useScopedApi } from '../project';
 import { ConsistencyPick } from './consistency-pick';
 
-type State = 'open' | 'intentional' | 'dismissed' | 'fixed';
+type State = 'open' | 'fixing' | 'intentional' | 'dismissed' | 'fixed';
 
 interface PassageView {
-  readonly role: 'authority' | 'stale';
+  readonly role: 'authority' | 'stale' | 'side';
   readonly passageId?: string;
   readonly page?: { readonly id: string; readonly name: string };
   readonly lifecycle?: string | null;
@@ -29,7 +35,10 @@ interface PassageView {
   readonly correction?: string;
   /** A consistency value. */
   readonly value?: string;
+  readonly changedAt?: string;
 }
+
+type ReportKind = 'stale' | 'authority_outdated' | 'internal' | 'unowned' | 'question';
 
 export interface ItemView {
   readonly key: string;
@@ -55,6 +64,13 @@ export interface ItemView {
   readonly fix: 'fix' | 'pick' | null;
   readonly negated?: boolean;
   readonly createdAt: string | null;
+  readonly fixError?: string | null;
+  readonly reportKind?: ReportKind;
+  readonly basis?: string | null;
+  readonly question?: string | null;
+  readonly answer?: { readonly side: readonly string[]; readonly note: string; readonly at: string } | null;
+  readonly flipped?: boolean;
+  readonly sums?: string;
 }
 
 interface ListView {
@@ -76,6 +92,9 @@ interface Declaration {
   readonly note: string;
   readonly active: boolean;
   readonly updatedAt: string;
+  readonly origin?: 'owner' | 'agent';
+  readonly createdBy?: string;
+  readonly basis?: unknown;
 }
 
 const KIND: Readonly<Record<ItemView['kind'], string>> = {
@@ -83,8 +102,23 @@ const KIND: Readonly<Record<ItemView['kind'], string>> = {
   retired: 'Retired description',
   report: 'Agent report',
 };
+const REPORT_KIND: Readonly<Record<ReportKind, string>> = {
+  stale: 'Stale passage',
+  authority_outdated: 'Authority outdated',
+  internal: 'Contradicts itself',
+  unowned: 'No authority page',
+  question: 'Question for you',
+};
+const BASIS: Readonly<Record<string, string>> = {
+  newer: 'decided: the newer passage',
+  valid: 'decided: the valid date',
+  canon_date: 'decided: the canon date',
+  consensus: 'decided: the consensus',
+  owner: 'decided: the authority page (or you)',
+};
 const STATE_TONE: Readonly<Record<State, 'warn' | 'info' | 'neutral' | 'ok'>> = {
   open: 'warn',
+  fixing: 'info',
   intentional: 'info',
   dismissed: 'neutral',
   fixed: 'ok',
@@ -97,6 +131,7 @@ export function InconsistenciesPage() {
   const [source, setSource] = useState('');
   const [state, setState] = useState<State | 'all'>('open');
   const [offset, setOffset] = useState(0);
+  const [view, setView] = useState<'items' | 'legacy'>('items');
   const q = new URLSearchParams({ state, limit: String(PAGE_SIZE), offset: String(offset) });
   if (subject) q.set('subject', subject);
   if (source) q.set('source', source);
@@ -112,63 +147,73 @@ export function InconsistenciesPage() {
         Dismiss are never reported again. Agents only report.
       </p>
       <form className="row" aria-label="Filters" onSubmit={(e) => e.preventDefault()}>
-        <label htmlFor="inc-subject">Subject</label>
-        <select
-          id="inc-subject"
-          value={subject}
-          onChange={(e) => {
-            setSubject(e.target.value);
-            setOffset(0);
-          }}
-        >
-          <option value="">All subjects</option>
-          {(list.data?.subjects ?? []).map((s) => (
-            <option key={s.key} value={s.key}>
-              {s.name}
-            </option>
-          ))}
+        <label htmlFor="inc-view">Show</label>
+        <select id="inc-view" value={view} onChange={(e) => setView(e.target.value as 'items' | 'legacy')}>
+          <option value="items">Inconsistencies</option>
+          <option value="legacy">Legacy dates</option>
         </select>
-        <label htmlFor="inc-source">Source</label>
-        <select
-          id="inc-source"
-          value={source}
-          onChange={(e) => {
-            setSource(e.target.value);
-            setOffset(0);
-          }}
-        >
-          <option value="">Rules and agents</option>
-          <option value="rule">Rules (nightly checks)</option>
-          <option value="agent">Agents (sweeps)</option>
-        </select>
-        <label htmlFor="inc-state">State</label>
-        <select
-          id="inc-state"
-          value={state}
-          onChange={(e) => {
-            setState(e.target.value as State | 'all');
-            setOffset(0);
-          }}
-        >
-          <option value="open">Open ({counts.open ?? 0})</option>
-          <option value="intentional">Intentional ({counts.intentional ?? 0})</option>
-          <option value="dismissed">Dismissed ({counts.dismissed ?? 0})</option>
-          <option value="fixed">Fixed ({counts.fixed ?? 0})</option>
-          <option value="all">All</option>
-        </select>
+        {view === 'items' && (
+          <>
+            <label htmlFor="inc-subject">Subject</label>
+            <select
+              id="inc-subject"
+              value={subject}
+              onChange={(e) => {
+                setSubject(e.target.value);
+                setOffset(0);
+              }}
+            >
+              <option value="">All subjects</option>
+              {(list.data?.subjects ?? []).map((s) => (
+                <option key={s.key} value={s.key}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <label htmlFor="inc-source">Source</label>
+            <select
+              id="inc-source"
+              value={source}
+              onChange={(e) => {
+                setSource(e.target.value);
+                setOffset(0);
+              }}
+            >
+              <option value="">Rules and agents</option>
+              <option value="rule">Rules (nightly checks)</option>
+              <option value="agent">Agents (sweeps)</option>
+            </select>
+            <label htmlFor="inc-state">State</label>
+            <select
+              id="inc-state"
+              value={state}
+              onChange={(e) => {
+                setState(e.target.value as State | 'all');
+                setOffset(0);
+              }}
+            >
+              <option value="open">Open ({counts.open ?? 0})</option>
+              <option value="fixing">Fixing ({counts.fixing ?? 0})</option>
+              <option value="intentional">Intentional ({counts.intentional ?? 0})</option>
+              <option value="dismissed">Dismissed ({counts.dismissed ?? 0})</option>
+              <option value="fixed">Fixed ({counts.fixed ?? 0})</option>
+              <option value="all">All</option>
+            </select>
+          </>
+        )}
       </form>
-      {list.data && (
+      {view === 'legacy' && <LegacyDates project={selected} />}
+      {view === 'items' && list.data && (
         <p className="small-text muted" data-testid="inc-counts">
           {counts.open ?? 0} open: {counts.rule ?? 0} from the rules, {counts.agent ?? 0} from agents.
         </p>
       )}
-      {list.error && <ErrorNote error={list.error} onRetry={list.reload} />}
-      {list.loading && !list.data && <Loading />}
-      {list.data && list.data.items.length === 0 && <Empty>Nothing here.</Empty>}
-      {list.data?.items.map((i) => (
-        <Item key={i.key} item={i} project={selected} reload={list.reload} />
-      ))}
-      {list.data && list.data.total > PAGE_SIZE && (
+      {view === 'items' && list.error && <ErrorNote error={list.error} onRetry={list.reload} />}
+      {view === 'items' && list.loading && !list.data && <Loading />}
+      {view === 'items' && list.data && list.data.items.length === 0 && <Empty>Nothing here.</Empty>}
+      {view === 'items' &&
+        list.data?.items.map((i) => <Item key={i.key} item={i} project={selected} reload={list.reload} />)}
+      {view === 'items' && list.data && list.data.total > PAGE_SIZE && (
         <div className="row">
           <Button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>
             Previous
@@ -184,7 +229,7 @@ export function InconsistenciesPage() {
           </Button>
         </div>
       )}
-      <RetiredDescriptions />
+      {view === 'items' && <RetiredDescriptions />}
     </div>
   );
 }
@@ -195,6 +240,7 @@ function Passage({ p }: { p: PassageView }) {
       {p.page && <strong>{p.page.name}</strong>}{' '}
       {p.lifecycle && <Badge tone={p.lifecycle === 'Authoritative' ? 'ok' : 'info'}>{p.lifecycle}</Badge>}
       {(p.section || p.field) && <div className="muted">{p.field ? `field ${p.field}` : p.section}</div>}
+      {p.changedAt && <div className="muted">written {fmtTime(Date.parse(p.changedAt))}</div>}
       {p.value && <div>{p.value}</div>}
       {p.excerpt ? <blockquote>“{p.excerpt}”</blockquote> : null}
     </div>
@@ -205,7 +251,8 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
   const api = useProjectApi();
   const confirm = useConfirm();
   const { run, busy } = useAction();
-  const [panel, setPanel] = useState<'fix' | 'pick' | 'intentional' | null>(null);
+  const [panel, setPanel] = useState<'fix' | 'pick' | 'intentional' | 'answer' | null>(null);
+  const [picked, setPicked] = useState<readonly string[]>([]);
   const stale = i.passages.filter((p) => p.role === 'stale' && p.passageId);
   const [which, setWhich] = useState(stale[0]?.passageId ?? '');
   const chosen = stale.find((p) => p.passageId === which) ?? stale[0];
@@ -264,6 +311,40 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
     const out = await run(() => api.post('/inconsistencies/reopen', { key: i.key }), 'Reopened.');
     if (out) reload();
   };
+  const flip = async () => {
+    const out = await run(
+      () => api.post('/inconsistencies/flip', { key: i.key }),
+      'Flipped: the other side is now the decided one.',
+    );
+    if (out) reload();
+  };
+  const answer = async () => {
+    const out = await run(
+      () =>
+        api.post('/inconsistencies/answer', {
+          key: i.key,
+          decided: picked,
+          ...(note.trim() ? { note } : {}),
+        }),
+      'Answered: Fix edits the other side.',
+    );
+    if (out) {
+      setPanel(null);
+      reload();
+    }
+  };
+  const sweepFirst = async () => {
+    await run(
+      () =>
+        api.post('/inconsistencies/prioritise', {
+          subjects: [i.subjectKey],
+          reason: 'the owner, from the pane',
+        }),
+      'At the front of the agents’ queue.',
+    );
+  };
+  const isReport = i.kind === 'report';
+  const isQuestion = i.reportKind === 'question' && !i.answer;
 
   return (
     <article className="card stack" data-item={i.key} aria-label={`${i.subject}: ${i.summary}`}>
@@ -272,25 +353,52 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
         <Badge tone={i.source === 'agent' ? 'info' : 'neutral'}>
           {i.source === 'agent' ? 'Agent' : 'Rule'}
         </Badge>
-        <Badge>{KIND[i.kind]}</Badge>
+        <Badge>{i.reportKind ? REPORT_KIND[i.reportKind] : KIND[i.kind]}</Badge>
         <Badge tone={STATE_TONE[i.state]}>{i.state}</Badge>
         {i.negated && <Badge tone="info">negated mention</Badge>}
+        {i.basis && !isQuestion && <span className="small-text muted">{BASIS[i.basis] ?? i.basis}</span>}
+        {i.flipped && <Badge tone="info">flipped by you</Badge>}
         {i.agent && <span className="small-text muted">reported by {i.agent}</span>}
         {i.createdAt && <span className="small-text muted">{fmtTime(Date.parse(i.createdAt))}</span>}
       </div>
       <p>{i.summary}</p>
+      {i.question && <p data-testid="question">{i.question}</p>}
+      {i.sums && (
+        <p className="note note-warn small-text" role="note" data-testid="sums">
+          {i.sums}
+        </p>
+      )}
+      {i.fixError && (
+        <p className="small-text" role="alert" data-testid="fix-error">
+          The last fix failed: {i.fixError}
+        </p>
+      )}
       {i.passages.length > 0 && (
         <div className="inc-side-by-side" data-testid="side-by-side">
           <div>
-            <h3 className="small-text">Authority{i.authority ? `: ${i.authority.name}` : ''}</h3>
+            <h3 className="small-text">
+              {isQuestion
+                ? 'One side'
+                : isReport
+                  ? 'Decided side'
+                  : `Authority${i.authority ? `: ${i.authority.name}` : ''}`}
+            </h3>
             {authority.length === 0 && <p className="small-text muted">The authority page.</p>}
             {authority.map((p, n) => (
               <Passage key={`a${n}`} p={p} />
             ))}
           </div>
           <div>
-            <h3 className="small-text">{i.kind === 'consistency' ? 'Restated as' : 'Stale passage'}</h3>
-            {others.map((p, n) => (
+            <h3 className="small-text">
+              {i.kind === 'consistency'
+                ? 'Restated as'
+                : isQuestion
+                  ? 'The other side'
+                  : isReport
+                    ? 'Losing side (Fix edits it)'
+                    : 'Stale passage'}
+            </h3>
+            {(isQuestion ? i.passages.filter((p) => p.role === 'side') : others).map((p, n) => (
               <div key={`s${n}`}>
                 <Passage p={p} />
                 {p.correction && p.correction !== p.excerpt && (
@@ -308,9 +416,11 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
         <p className="small-text" data-testid="decision">
           {i.decision.decision === 'fixed'
             ? 'Fixed'
-            : i.decision.decision === 'intentional'
-              ? 'Intentional'
-              : 'Dismissed'}{' '}
+            : i.decision.decision === 'fixing'
+              ? 'Fixing (the job is running)'
+              : i.decision.decision === 'intentional'
+                ? 'Intentional'
+                : 'Dismissed'}{' '}
           {fmtTime(Date.parse(i.decision.decidedAt))}
           {i.decision.note ? `: ${i.decision.note}` : ''}
           {i.decision.jobId ? ` (job ${i.decision.jobId})` : ''}
@@ -328,8 +438,19 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
               Pick the right value
             </Button>
           )}
+          {isQuestion && (
+            <Button onClick={() => setPanel(panel === 'answer' ? null : 'answer')}>Answer…</Button>
+          )}
+          {isReport && !isQuestion && (
+            <Button busy={busy} onClick={() => void flip()}>
+              Flip
+            </Button>
+          )}
           <Button onClick={() => setPanel(panel === 'intentional' ? null : 'intentional')}>
             Intentional…
+          </Button>
+          <Button busy={busy} onClick={() => void sweepFirst()}>
+            Sweep first
           </Button>
           <Button busy={busy} onClick={() => void decide('dismissed')}>
             Dismiss
@@ -411,6 +532,46 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
           <Button type="submit" busy={busy}>
             Mark intentional
           </Button>
+        </form>
+      )}
+      {panel === 'answer' && (
+        <form
+          className="stack"
+          aria-label="Answer"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void answer();
+          }}
+        >
+          <p className="small-text">Which passages are right? The others become the losing side, for Fix.</p>
+          {i.passages
+            .filter((p) => p.passageId)
+            .map((p) => (
+              <label key={p.passageId} className="inline">
+                <input
+                  type="checkbox"
+                  checked={picked.includes(p.passageId!)}
+                  onChange={(e) =>
+                    setPicked(
+                      e.target.checked ? [...picked, p.passageId!] : picked.filter((x) => x !== p.passageId),
+                    )
+                  }
+                />{' '}
+                {p.page?.name}: “{p.excerpt?.slice(0, 120)}”
+              </label>
+            ))}
+          <label htmlFor={`ans-${i.key}`}>Note (optional; agents read it)</label>
+          <input
+            id={`ans-${i.key}`}
+            value={note}
+            maxLength={2000}
+            onChange={(e) => setNote(e.target.value)}
+          />
+          <div className="row">
+            <Button type="submit" variant="primary" busy={busy} disabled={picked.length === 0}>
+              Answer
+            </Button>
+          </div>
         </form>
       )}
       {panel === 'pick' && i.findingId !== null && (
@@ -509,6 +670,23 @@ function RetiredDescriptions() {
     const out = await run(() => api.post(`/inconsistencies/declarations/${d.id}/delete`, {}), 'Deleted.');
     if (out) list.reload();
   };
+  const toggle = async (d: Declaration) => {
+    const out = await run(
+      () =>
+        api.post(`/inconsistencies/declarations/${d.id}`, {
+          subject: d.subject,
+          ...(d.identityPageId ? { identityPageId: d.identityPageId } : {}),
+          authorityPageIds: d.authorityPageIds,
+          terms: d.terms,
+          replacement: d.replacement,
+          aliases: d.aliases,
+          note: d.note,
+          active: !d.active,
+        }),
+      d.active ? 'Disabled.' : 'Enabled.',
+    );
+    if (out) list.reload();
+  };
   return (
     <section className="card stack" aria-labelledby="retired-title">
       <h2 id="retired-title">Retired descriptions</h2>
@@ -531,6 +709,7 @@ function RetiredDescriptions() {
               <tr key={d.id} data-declaration={d.id}>
                 <td>
                   {d.subject} {!d.active && <Badge>inactive</Badge>}
+                  {d.origin === 'agent' && <Badge tone="info">declared by {d.createdBy ?? 'an agent'}</Badge>}
                   {d.aliases.length > 0 && (
                     <div className="small-text muted">also: {d.aliases.join(', ')}</div>
                   )}
@@ -547,6 +726,9 @@ function RetiredDescriptions() {
                     }}
                   >
                     Edit
+                  </Button>{' '}
+                  <Button className="small" busy={busy} onClick={() => void toggle(d)}>
+                    {d.active ? 'Disable' : 'Enable'}
                   </Button>{' '}
                   <Button variant="danger" className="small" busy={busy} onClick={() => void remove(d)}>
                     Delete
@@ -627,6 +809,203 @@ function RetiredDescriptions() {
           </div>
         </form>
       )}
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------ legacy dates (I1.2)
+
+interface LegacyDateView {
+  readonly key: string;
+  readonly page: { readonly id: string; readonly name: string };
+  readonly section?: string;
+  readonly field?: string;
+  readonly excerpt: string;
+  readonly expression: string;
+  readonly kind: 'provenance' | 'claim';
+  readonly reclassified?: { readonly kind: string; readonly reason: string; readonly by: string };
+  readonly conversion:
+    | { readonly converted: string }
+    | {
+        readonly ambiguous: true;
+        readonly candidates: readonly string[];
+        readonly overflow: string | null;
+        readonly why: string;
+      }
+    | { readonly error: string };
+  readonly canon: {
+    readonly result: 'match' | 'mismatch' | 'none' | 'ambiguous';
+    readonly canon?: string;
+    readonly where?: 'sentence' | 'section' | 'sidebar';
+  };
+  readonly suggestion: string | null;
+  readonly corrected: string | null;
+  readonly state: 'open' | 'fixing' | 'accepted' | 'rejected' | 'gone';
+  readonly fixError?: string | null;
+  readonly note?: string;
+  readonly jobId?: string;
+}
+
+function LegacyDates({ project }: { project: string | null }) {
+  const api = useProjectApi();
+  const confirm = useConfirm();
+  const { run, busy } = useAction();
+  const [state, setState] = useState<'open' | 'fixing' | 'accepted' | 'rejected' | 'all'>('open');
+  const [kind, setKind] = useState<'' | 'claim' | 'provenance'>('claim');
+  const [selected, setSelected] = useState<readonly string[]>([]);
+  const q = new URLSearchParams({ state });
+  if (kind) q.set('kind', kind);
+  const list = useScopedApi<{ dates: readonly LegacyDateView[]; scannedAt: string | null; rule: string }>(
+    `/legacy-dates?${q.toString()}`,
+  );
+  useProjectReloadOn(['audits', 'job'], list.reload, 1000);
+  const acceptable = (d: LegacyDateView) => d.state === 'open' && d.suggestion !== null && d.kind === 'claim';
+  const scan = async () => {
+    const out = await run(() => api.post('/legacy-dates/scan', {}), 'Scanned.');
+    if (out) list.reload();
+  };
+  const bulk = async () => {
+    const yes = await confirm({
+      title: `Accept ${selected.length} converted dates?`,
+      message: (
+        <p>Each is one job (checked against the page as it is now, written with If-Match; with Revert).</p>
+      ),
+      confirmLabel: 'Accept',
+    });
+    if (!yes) return;
+    const out = await run(
+      () => api.post('/legacy-dates/bulk-accept', { keys: selected, confirm: true }),
+      'Accepting.',
+    );
+    if (out) {
+      setSelected([]);
+      list.reload();
+    }
+  };
+  const one = async (path: string, body: object, done: string) => {
+    const out = await run(() => api.post(path, body), done);
+    if (out) list.reload();
+  };
+  return (
+    <section className="stack" aria-label="Legacy dates">
+      {list.data && <p className="small-text muted">{list.data.rule}</p>}
+      <div className="row">
+        <label htmlFor="ld-kind">Kind</label>
+        <select id="ld-kind" value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
+          <option value="claim">Claims (suggestions)</option>
+          <option value="provenance">Provenance (to the clean-up)</option>
+          <option value="">Both</option>
+        </select>
+        <label htmlFor="ld-state">State</label>
+        <select id="ld-state" value={state} onChange={(e) => setState(e.target.value as typeof state)}>
+          <option value="open">Open</option>
+          <option value="fixing">Fixing</option>
+          <option value="accepted">Accepted</option>
+          <option value="rejected">Rejected</option>
+          <option value="all">All</option>
+        </select>
+        <Button busy={busy} disabled={!project} onClick={() => void scan()}>
+          Scan now
+        </Button>
+        <Button
+          variant="primary"
+          busy={busy}
+          disabled={!project || selected.length === 0}
+          onClick={() => void bulk()}
+        >
+          Accept selected ({selected.length})
+        </Button>
+        {list.data?.scannedAt && (
+          <span className="small-text muted">scanned {fmtTime(Date.parse(list.data.scannedAt))}</span>
+        )}
+      </div>
+      {list.error && <ErrorNote error={list.error} onRetry={list.reload} />}
+      {list.loading && !list.data && <Loading />}
+      {list.data && list.data.dates.length === 0 && <Empty>No legacy dates here.</Empty>}
+      {list.data?.dates.map((d) => (
+        <article key={d.key} className="card stack" data-legacy={d.key}>
+          <div className="row">
+            {acceptable(d) && (
+              <input
+                type="checkbox"
+                aria-label={`Select ${d.expression}`}
+                checked={selected.includes(d.key)}
+                onChange={(e) =>
+                  setSelected(e.target.checked ? [...selected, d.key] : selected.filter((x) => x !== d.key))
+                }
+              />
+            )}
+            <strong>{d.page.name}</strong>
+            <Badge tone={d.kind === 'claim' ? 'warn' : 'neutral'}>{d.kind}</Badge>
+            <Badge tone={d.state === 'accepted' ? 'ok' : d.state === 'open' ? 'warn' : 'info'}>
+              {d.state}
+            </Badge>
+            {d.reclassified && (
+              <span className="small-text muted">reclassified: {d.reclassified.reason}</span>
+            )}
+          </div>
+          {d.section && <div className="small-text muted">{d.section}</div>}
+          <blockquote className="small-text">“{d.excerpt}”</blockquote>
+          <p className="small-text">
+            <span className="mono">{d.expression}</span> →{' '}
+            {'converted' in d.conversion ? (
+              <strong>{d.conversion.converted}</strong>
+            ) : 'ambiguous' in d.conversion ? (
+              <span>
+                ambiguous ({d.conversion.why}): {d.conversion.candidates.join(' or ')}
+                {d.conversion.overflow ? `; overflow ${d.conversion.overflow}` : ''}
+              </span>
+            ) : (
+              <span className="muted">{d.conversion.error}</span>
+            )}
+          </p>
+          {d.canon.canon && (
+            <p className="small-text">
+              Canon date in the same {d.canon.where ?? 'page'}: “{d.canon.canon}”{' '}
+              {d.canon.result === 'match' ? (
+                <Badge tone="ok">matches</Badge>
+              ) : (
+                <Badge tone="warn">{d.canon.result === 'mismatch' ? 'differs' : d.canon.result}</Badge>
+              )}
+            </p>
+          )}
+          {d.fixError && (
+            <p className="small-text" role="alert">
+              The last accept failed: {d.fixError}
+            </p>
+          )}
+          {d.note && <p className="small-text muted">Rejected: {d.note}</p>}
+          <div className="row">
+            {acceptable(d) && (
+              <Button
+                busy={busy}
+                disabled={!project}
+                onClick={() =>
+                  void one('/legacy-dates/accept', { key: d.key, confirm: true }, 'Accepting: one job.')
+                }
+              >
+                Accept
+              </Button>
+            )}
+            {d.state === 'open' && (
+              <Button
+                busy={busy}
+                onClick={() => void one('/legacy-dates/reject', { key: d.key }, 'Rejected: remembered.')}
+              >
+                Reject
+              </Button>
+            )}
+            {d.state === 'rejected' && (
+              <Button
+                busy={busy}
+                onClick={() => void one('/legacy-dates/reopen', { key: d.key }, 'Reopened.')}
+              >
+                Reopen
+              </Button>
+            )}
+          </div>
+        </article>
+      ))}
     </section>
   );
 }

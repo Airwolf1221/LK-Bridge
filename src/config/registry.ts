@@ -992,6 +992,102 @@ const SPECS: readonly Spec[] = [
     unit: UNITS.count,
     applies: 'now',
   },
+  // I1.2 (ADR 0097): sweeps that decide, agents' retired descriptions, legacy era dates and the current-canon clean-up.
+  {
+    key: 'INCONSISTENCY_QUESTIONS_PER_RUN_MAX',
+    schema: 'tools',
+    group: 'automation',
+    label: 'Inconsistency questions per sweep run',
+    description:
+      'The most questions one agent may ask in one sweep run: reports the deciding rules cannot settle (same age, both dates valid, no consensus), which wait for your answer on the Inconsistencies page. Counted apart from the reports.',
+    unit: UNITS.count,
+    applies: 'now',
+  },
+  {
+    key: 'RETIRED_TERM_STOPLIST',
+    schema: 'tools',
+    group: 'automation',
+    label: 'Retired descriptions: terms too generic',
+    description:
+      'Comma-separated words no retired description may use as a term (an agent’s or yours): a sentence using one proves nothing about the old design.',
+    type: 'list',
+    applies: 'now',
+  },
+  {
+    key: 'RETIRED_TERM_MIN_LENGTH',
+    schema: 'tools',
+    group: 'automation',
+    label: 'Retired descriptions: shortest term',
+    description: 'The shortest term a retired description may use, in letters and digits.',
+    unit: UNITS.count,
+    applies: 'now',
+  },
+  {
+    key: 'LEGACY_ERA_MAP',
+    schema: 'tools',
+    group: 'chronology',
+    label: 'Legacy era map',
+    description:
+      'How the archive’s era notation maps to the calendar’s ages, for the legacy-date suggestions: “1E=<3A” counts 1E backwards from the start of 3A; “2E=3A” makes 2E N into 3A N. Entries separated by “;”.',
+    applies: 'now',
+  },
+  {
+    key: 'CLEANUP_HEADING_PATTERNS',
+    schema: 'tools',
+    group: 'automation',
+    label: 'Clean-up: heading patterns',
+    description:
+      'The headings of provenance and former-history sections the current-canon clean-up finds, as a JSON array of regular expressions (matched without case).',
+    type: 'json',
+    applies: 'now',
+  },
+  {
+    key: 'CLEANUP_PHRASE_PATTERNS',
+    schema: 'tools',
+    group: 'automation',
+    label: 'Clean-up: phrase patterns',
+    description:
+      'The design-history phrases the current-canon clean-up and the write-time lint find in a sentence, as a JSON array of regular expressions (matched without case). Phrases, never lone words: “former Caliph” is in-world.',
+    type: 'json',
+    applies: 'now',
+  },
+  {
+    key: 'CLEANUP_SMALL_EDIT_MAX_WORDS',
+    schema: 'tools',
+    group: 'automation',
+    label: 'Clean-up: small edit word limit',
+    description:
+      'The most words one small clean-up edit may remove from a page. An edit within it that only trims design-history sentences goes straight through; anything larger is a proposal for you.',
+    unit: UNITS.count,
+    applies: 'now',
+  },
+  {
+    key: 'CANON_ONLY_LINT',
+    schema: 'tools',
+    group: 'automation',
+    label: 'Current canon only: write-time lint',
+    description:
+      'Checks the text every page write adds for design-history phrases and headings (not on the Legacy Canon Archive, the Design References or the governance pages): off; warn (the findings come back with the result); refuse (the write is refused with CANON_ONLY_LINT).',
+    applies: 'now',
+  },
+  {
+    key: 'CLEANUP_EDITS_PER_RUN_MAX',
+    schema: 'tools',
+    group: 'automation',
+    label: 'Clean-up: small edits per run',
+    description: 'The most small clean-up edits one agent may make in one run.',
+    unit: UNITS.count,
+    applies: 'now',
+  },
+  {
+    key: 'CLEANUP_PROPOSALS_PER_RUN_MAX',
+    schema: 'tools',
+    group: 'automation',
+    label: 'Clean-up: proposals per run',
+    description: 'The most clean-up proposals one agent may make in one run.',
+    unit: UNITS.count,
+    applies: 'now',
+  },
   {
     key: 'INCONSISTENCY_CACHE_MAX_PASSAGES',
     schema: 'tools',

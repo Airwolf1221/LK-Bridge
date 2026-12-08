@@ -544,7 +544,13 @@ export function extractPageFacts(
     continuity: factOf('Continuity')?.text ?? null,
   };
   const facts: ExtractedFact[] = [];
-  const own = meta.subject ? { key: nameKeyOf(meta.subject), text: meta.subject } : null;
+  // I1.2 (ADR 0097, part 1): a placeholder subject ("Unknown", "—") names no one.
+  const own =
+    meta.subject &&
+    /[\p{L}\p{N}]/u.test(meta.subject) &&
+    !ctx.compiled.unestablished.has(textKey(meta.subject))
+      ? { key: nameKeyOf(meta.subject), text: meta.subject }
+      : null;
   const base = (u: Unit) => ({
     pageId,
     documentId: u.documentId,

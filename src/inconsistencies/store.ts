@@ -32,6 +32,12 @@ const iso = (t: number) => new Date(t).toISOString();
 
 // ============================================================================================ declarations
 
+/** I1.2 (ADR 0097, part 4): what an agent's declaration rests on: the pages, and what changed on them. */
+export interface DeclarationBasis {
+  readonly pages: readonly string[];
+  readonly change: string;
+}
+
 export interface RetiredDeclaration {
   readonly id: string;
   readonly subject: string;
@@ -46,6 +52,10 @@ export interface RetiredDeclaration {
   readonly createdBy: string;
   readonly updatedAt: string;
   readonly updatedBy: string;
+  /** I1.2: who declared it: the owner on the dashboard, or an agent with `inconsistency_declare_retired`. */
+  readonly origin: 'owner' | 'agent';
+  readonly principalId: string | null;
+  readonly basis: DeclarationBasis | null;
 }
 
 export interface DeclarationInput {
@@ -57,17 +67,39 @@ export interface DeclarationInput {
   readonly aliases?: readonly string[];
   readonly note?: string;
   readonly active?: boolean;
+  readonly origin?: 'owner' | 'agent';
+  readonly principalId?: string | null;
+  readonly basis?: DeclarationBasis | null;
 }
 
 // ============================================================================================ reports
 
 export type ReportState = 'open' | 'intentional' | 'dismissed' | 'fixed';
-export type Decision = 'intentional' | 'dismissed' | 'fixed';
+/**
+ * I1.2 (ADR 0097, 0a): `fixing` while the Fix's job runs, `fixed` once it finished and verified, `fix_failed` when it
+ * failed (the item is open again, with the error).
+ */
+export type Decision = 'intentional' | 'dismissed' | 'fixing' | 'fixed' | 'fix_failed';
+/** I1.2 (ADR 0097, part 3): what a report is. */
+export const REPORT_KINDS = ['stale', 'authority_outdated', 'internal', 'unowned', 'question'] as const;
+export type ReportKind = (typeof REPORT_KINDS)[number];
+/** Why the decided side is right. */
+export const BASES = ['newer', 'valid', 'canon_date', 'consensus', 'owner'] as const;
+export type Basis = (typeof BASES)[number];
+
+/** The owner's answer to a question: the side chosen, with a note. */
+export interface ReportAnswer {
+  readonly side: readonly string[];
+  readonly note: string;
+  readonly by: string;
+  readonly at: string;
+}
 
 /** One passage of a report, as the agent named it and the bridge found it. */
 export interface ReportPassage {
   readonly passageId: string;
-  readonly role: 'authority' | 'stale';
+  /** `authority`: the side judged correct (I1.2: also off the authority page); `stale`: the losing side; `side`: a question's. */
+  readonly role: 'authority' | 'stale' | 'side';
   readonly pageId: string;
   readonly pageName: string;
   readonly lifecycle: string | null;
@@ -78,6 +110,8 @@ export interface ReportPassage {
   readonly text: string;
   /** The stale passage rewritten (a stale passage only). */
   readonly correction?: string;
+  /** I1.2: when its current text first appeared (the change snapshots), or null when they do not reach back. */
+  readonly changedAt?: string | null;
 }
 
 export interface StoredReport {
@@ -95,6 +129,11 @@ export interface StoredReport {
   readonly principalLabel: string;
   readonly run: string;
   readonly createdAt: string;
+  readonly kind: ReportKind;
+  readonly basis: Basis | null;
+  readonly question: string | null;
+  readonly answer: ReportAnswer | null;
+  readonly flipped: boolean;
 }
 
 export interface StoredDecision {
@@ -106,6 +145,11 @@ export interface StoredDecision {
   readonly summary: string;
   readonly note: string;
   readonly jobId: string | null;
+  readonly proposalId: string | null;
+  /** A failed Fix's error (decision `fix_failed`). */
+  readonly error: string | null;
+  /** The normalised-text keys it is matched by (I1.2, 0b). */
+  readonly matchKeys: readonly string[];
   readonly decidedAt: string;
   readonly decidedBy: string;
 }
@@ -113,6 +157,8 @@ export interface StoredDecision {
 export interface SweepCheck {
   readonly subjectKey: string;
   readonly digest: string;
+  /** I1.2 (part 5): the digest of its authority pages' passages when it was checked (null: checked before I1.2). */
+  readonly authorityDigest: string | null;
   readonly checkedAt: string;
   readonly principalLabel: string;
   readonly run: string;
@@ -132,6 +178,9 @@ const declarationOf = (r: Row): RetiredDeclaration => ({
   createdBy: String(r.created_by),
   updatedAt: iso(Number(r.updated_at)),
   updatedBy: String(r.updated_by),
+  origin: r.origin === 'agent' ? 'agent' : 'owner',
+  principalId: (r.principal_id as string | null) ?? null,
+  basis: json<DeclarationBasis | null>(r.basis, null),
 });
 
 const reportOf = (r: Row): StoredReport => ({
@@ -149,6 +198,11 @@ const reportOf = (r: Row): StoredReport => ({
   principalLabel: String(r.principal_label),
   run: String(r.run),
   createdAt: iso(Number(r.created_at)),
+  kind: (r.kind as ReportKind | null) ?? 'stale',
+  basis: (r.basis as Basis | null) ?? null,
+  question: (r.question as string | null) ?? null,
+  answer: json<ReportAnswer | null>(r.answer, null),
+  flipped: Number(r.flipped ?? 0) === 1,
 });
 
 const decisionOf = (r: Row): StoredDecision => ({
@@ -160,17 +214,24 @@ const decisionOf = (r: Row): StoredDecision => ({
   summary: str(r.summary),
   note: str(r.note),
   jobId: (r.job_id as string | null) ?? null,
+  proposalId: (r.proposal_id as string | null) ?? null,
+  error: (r.error as string | null) ?? null,
+  matchKeys: json<string[]>(r.match_keys, []),
   decidedAt: iso(Number(r.decided_at)),
   decidedBy: String(r.decided_by),
 });
 
-/** I1.1: a subject's stored digest (migration 5720). */
+/** I1.1: a subject's stored digest (migration 5720; I1.2, migration 5730: its scheme and authority digest). */
 export interface StoredDigest {
   readonly subjectKey: string;
   readonly generation: string;
   readonly fingerprint: string;
   readonly digest: string;
   readonly passages: number;
+  /** I1.2: how the digest was made (DIGEST_SCHEME); a row of another scheme is never served. */
+  readonly scheme: number;
+  /** I1.2: the digest of its authority pages' passages (null: stored before I1.2). */
+  readonly authorityDigest: string | null;
   readonly computedAt: number;
 }
 
@@ -209,8 +270,8 @@ export class InconsistencyStore {
     this.db
       .prepare(
         `INSERT INTO retired_descriptions (id, project_id, subject, identity_page_id, authority_page_ids, terms,
-           replacement, aliases, note, active, created_at, created_by, updated_at, updated_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           replacement, aliases, note, active, created_at, created_by, updated_at, updated_by, origin, principal_id, basis)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -227,6 +288,9 @@ export class InconsistencyStore {
         by,
         t,
         by,
+        d.origin ?? 'owner',
+        d.principalId ?? null,
+        d.basis ? JSON.stringify(d.basis) : null,
       );
     this.onDeclarationsChanged?.(projectId);
     return this.declaration(projectId, id)!;
@@ -236,7 +300,8 @@ export class InconsistencyStore {
     const r = this.db
       .prepare(
         `UPDATE retired_descriptions SET subject = ?, identity_page_id = ?, authority_page_ids = ?, terms = ?,
-           replacement = ?, aliases = ?, note = ?, active = ?, updated_at = ?, updated_by = ?
+           replacement = ?, aliases = ?, note = ?, active = ?, updated_at = ?, updated_by = ?,
+           basis = COALESCE(?, basis)
          WHERE project_id = ? AND id = ?`,
       )
       .run(
@@ -250,6 +315,7 @@ export class InconsistencyStore {
         d.active === false ? 0 : 1,
         this.now(),
         by,
+        d.basis ? JSON.stringify(d.basis) : null,
         projectId,
         id,
       );
@@ -310,23 +376,40 @@ export class InconsistencyStore {
     return r ? reportOf(r) : null;
   }
 
-  /** How many reports one agent has made in one run (the per-run cap). */
-  countInRun(projectId: string, principalId: string, run: string): number {
+  /**
+   * How many reports one agent has made in one run (the per-run cap). I1.2 (ADR 0097): questions are counted apart
+   * (`questions: true`), against their own cap.
+   */
+  countInRun(
+    projectId: string,
+    principalId: string,
+    run: string,
+    o: { readonly questions?: boolean } = {},
+  ): number {
     const r = this.db
       .prepare(
-        'SELECT count(*) AS n FROM inconsistency_reports WHERE project_id = ? AND principal_id = ? AND run = ?',
+        `SELECT count(*) AS n FROM inconsistency_reports WHERE project_id = ? AND principal_id = ? AND run = ?
+           AND ${o.questions ? "kind = 'question'" : "kind <> 'question'"}`,
       )
       .get(projectId, principalId, run) as { n: number };
     return r.n;
   }
 
-  addReport(projectId: string, r: Omit<StoredReport, 'id' | 'state' | 'createdAt'>): StoredReport {
+  addReport(
+    projectId: string,
+    r: Omit<
+      StoredReport,
+      'id' | 'state' | 'createdAt' | 'answer' | 'flipped' | 'kind' | 'basis' | 'question'
+    > &
+      Partial<Pick<StoredReport, 'kind' | 'basis' | 'question'>>,
+  ): StoredReport {
     const id = `ir_${randomBytes(8).toString('hex')}`;
     this.db
       .prepare(
         `INSERT INTO inconsistency_reports (id, project_id, subject, subject_key, aspect, conflict, reasoning,
-           authority_page_id, passages, dedupe_key, state, principal_id, principal_label, run, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`,
+           authority_page_id, passages, dedupe_key, state, principal_id, principal_label, run, created_at, kind, basis,
+           question)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -343,8 +426,37 @@ export class InconsistencyStore {
         r.principalLabel,
         r.run,
         this.now(),
+        r.kind ?? 'stale',
+        r.basis ?? null,
+        r.question ?? null,
       );
     return this.report(projectId, id)!;
+  }
+
+  /** I1.2 (ADR 0097, part 3): the owner flipped the decided side, or answered a question: the passages' roles anew. */
+  setReportSide(
+    projectId: string,
+    id: string,
+    o: {
+      readonly passages: readonly ReportPassage[];
+      readonly basis: Basis | null;
+      readonly flipped?: boolean;
+      readonly answer?: ReportAnswer | null;
+    },
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE inconsistency_reports SET passages = ?, basis = ?, flipped = COALESCE(?, flipped),
+           answer = COALESCE(?, answer) WHERE project_id = ? AND id = ?`,
+      )
+      .run(
+        JSON.stringify(o.passages),
+        o.basis,
+        o.flipped === undefined ? null : o.flipped ? 1 : 0,
+        o.answer ? JSON.stringify(o.answer) : null,
+        projectId,
+        id,
+      );
   }
 
   setReportState(projectId: string, id: string, state: ReportState): void {
@@ -385,6 +497,32 @@ export class InconsistencyStore {
     ).map(decisionOf);
   }
 
+  /**
+   * I1.2 (ADR 0097, 0b): the normalised-text keys of the items the owner decided as intentional or dismissed: a passage
+   * that moved or was re-ided keeps its decision while its words are the same.
+   */
+  suppressedMatches(projectId: string): Set<string> {
+    const out = new Set<string>();
+    for (const r of this.db
+      .prepare(
+        `SELECT match_keys FROM inconsistency_decisions WHERE project_id = ? AND decision IN ('intentional', 'dismissed')`,
+      )
+      .all(projectId) as { match_keys: string }[])
+      for (const k of json<string[]>(r.match_keys, [])) out.add(k);
+    return out;
+  }
+
+  /** I1.2 (ADR 0097, 0a): the Fixes still running (decision `fixing`). */
+  fixing(projectId?: string): StoredDecision[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM inconsistency_decisions WHERE decision = 'fixing' ${projectId ? 'AND project_id = ?' : ''}`,
+        )
+        .all(...(projectId ? [projectId] : [])) as Row[]
+    ).map((r) => ({ ...decisionOf(r), projectId: String(r.project_id) }));
+  }
+
   /** The item keys the owner has decided as intentional or dismissed (never reported again). */
   suppressed(projectId: string): Set<string> {
     return new Set(
@@ -409,15 +547,19 @@ export class InconsistencyStore {
       readonly summary: string;
       readonly note: string;
       readonly jobId?: string | null;
+      readonly proposalId?: string | null;
+      readonly error?: string | null;
+      readonly matchKeys?: readonly string[];
       readonly by: string;
     },
   ): StoredDecision {
     this.db
       .prepare(
         `INSERT INTO inconsistency_decisions (project_id, item_key, source, decision, subject, subject_key, summary, note,
-           job_id, decided_at, decided_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           job_id, proposal_id, error, match_keys, decided_at, decided_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (project_id, item_key) DO UPDATE SET decision = excluded.decision, note = excluded.note,
-           summary = excluded.summary, job_id = excluded.job_id, decided_at = excluded.decided_at,
+           summary = excluded.summary, job_id = excluded.job_id, proposal_id = excluded.proposal_id,
+           error = excluded.error, match_keys = excluded.match_keys, decided_at = excluded.decided_at,
            decided_by = excluded.decided_by`,
       )
       .run(
@@ -430,10 +572,23 @@ export class InconsistencyStore {
         d.summary.slice(0, 2000),
         d.note,
         d.jobId ?? null,
+        d.proposalId ?? null,
+        d.error ?? null,
+        JSON.stringify(d.matchKeys ?? []),
         this.now(),
         d.by,
       );
     return this.decision(projectId, d.itemKey)!;
+  }
+
+  /** I1.2 (ADR 0097, 0a): a running Fix ended: `fixed` (verified) or `fix_failed` with the error. */
+  settleFix(projectId: string, itemKey: string, outcome: 'fixed' | 'fix_failed', error: string | null): void {
+    this.db
+      .prepare(
+        `UPDATE inconsistency_decisions SET decision = ?, error = ?, decided_at = ?
+           WHERE project_id = ? AND item_key = ? AND decision = 'fixing'`,
+      )
+      .run(outcome, error, this.now(), projectId, itemKey);
   }
 
   undecide(projectId: string, itemKey: string): boolean {
@@ -456,6 +611,7 @@ export class InconsistencyStore {
         {
           subjectKey: String(r.subject_key),
           digest: String(r.digest),
+          authorityDigest: (r.authority_digest as string | null) ?? null,
           checkedAt: iso(Number(r.checked_at)),
           principalLabel: String(r.principal_label),
           run: String(r.run),
@@ -469,15 +625,56 @@ export class InconsistencyStore {
     subjectKey: string,
     digest: string,
     by: { readonly principalId: string; readonly label: string; readonly run: string },
+    authorityDigest: string | null = null,
   ): void {
     this.db
       .prepare(
-        `INSERT INTO inconsistency_sweep_checks (project_id, subject_key, digest, checked_at, principal_id, principal_label, run)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO inconsistency_sweep_checks (project_id, subject_key, digest, checked_at, principal_id, principal_label,
+           run, authority_digest)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (project_id, subject_key) DO UPDATE SET digest = excluded.digest, checked_at = excluded.checked_at,
-           principal_id = excluded.principal_id, principal_label = excluded.principal_label, run = excluded.run`,
+           principal_id = excluded.principal_id, principal_label = excluded.principal_label, run = excluded.run,
+           authority_digest = excluded.authority_digest`,
       )
-      .run(projectId, subjectKey, digest, this.now(), by.principalId, by.label, by.run);
+      .run(projectId, subjectKey, digest, this.now(), by.principalId, by.label, by.run, authorityDigest);
+    // I1.2 (ADR 0097, part 5): a subject put at the front stays there until it is next checked.
+    this.db
+      .prepare('DELETE FROM inconsistency_priorities WHERE project_id = ? AND subject_key = ?')
+      .run(projectId, subjectKey);
+  }
+
+  // ------------------------------------------------------------------------------------------ priorities (I1.2)
+
+  /** The subjects put at the front of the queue, with why and by whom. */
+  priorities(projectId: string): Map<string, { reason: string; at: string; by: string }> {
+    const rows = this.db
+      .prepare('SELECT * FROM inconsistency_priorities WHERE project_id = ?')
+      .all(projectId) as Row[];
+    return new Map(
+      rows.map((r) => [
+        String(r.subject_key),
+        { reason: str(r.reason), at: iso(Number(r.requested_at)), by: String(r.requested_by) },
+      ]),
+    );
+  }
+
+  prioritise(projectId: string, subjectKey: string, reason: string, by: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO inconsistency_priorities (project_id, subject_key, reason, requested_at, requested_by)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (project_id, subject_key) DO UPDATE SET reason = excluded.reason,
+           requested_at = excluded.requested_at, requested_by = excluded.requested_by`,
+      )
+      .run(projectId, subjectKey, reason.slice(0, 500), this.now(), by);
+  }
+
+  unprioritise(projectId: string, subjectKey: string): boolean {
+    return (
+      this.db
+        .prepare('DELETE FROM inconsistency_priorities WHERE project_id = ? AND subject_key = ?')
+        .run(projectId, subjectKey).changes > 0
+    );
   }
 
   // ------------------------------------------------------------------------------------------ stored digests (I1.1)
@@ -495,6 +692,8 @@ export class InconsistencyStore {
           fingerprint: String(r.fingerprint),
           digest: String(r.digest),
           passages: Number(r.passages),
+          scheme: Number(r.scheme ?? 1),
+          authorityDigest: (r.authority_digest as string | null) ?? null,
           computedAt: Number(r.computed_at),
         },
       ]),
@@ -504,13 +703,24 @@ export class InconsistencyStore {
   saveDigest(projectId: string, d: Omit<StoredDigest, 'computedAt'>): void {
     this.db
       .prepare(
-        `INSERT INTO inconsistency_subject_digests (project_id, subject_key, generation, fingerprint, digest, passages, computed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO inconsistency_subject_digests (project_id, subject_key, generation, fingerprint, digest, passages,
+           scheme, authority_digest, computed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (project_id, subject_key) DO UPDATE SET generation = excluded.generation,
            fingerprint = excluded.fingerprint, digest = excluded.digest, passages = excluded.passages,
-           computed_at = excluded.computed_at`,
+           scheme = excluded.scheme, authority_digest = excluded.authority_digest, computed_at = excluded.computed_at`,
       )
-      .run(projectId, d.subjectKey, d.generation, d.fingerprint, d.digest, d.passages, this.now());
+      .run(
+        projectId,
+        d.subjectKey,
+        d.generation,
+        d.fingerprint,
+        d.digest,
+        d.passages,
+        d.scheme,
+        d.authorityDigest,
+        this.now(),
+      );
   }
 
   /** The stored digests of subjects that are no longer subjects, removed. */

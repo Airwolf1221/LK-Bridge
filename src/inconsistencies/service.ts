@@ -28,7 +28,7 @@ import { MAIN } from '../consistency/service.js';
 import { isNonCurrent, type MatchedAs, type NameIndex } from '../consistency/extract.js';
 import { nameKeyOf } from '../packs/naming/namesakes.js';
 import { textKey } from '../packs/engine/text.js';
-import { runSliced, Slicer, type Steps } from '../observability/slices.js';
+import { drain, runSliced, Slicer, type Steps } from '../observability/slices.js';
 import { ProjectLock, WeighedCache } from './cache.js';
 import type { AuditStore } from '../audits/store.js';
 import type { Finding } from '../audits/types.js';
@@ -40,11 +40,34 @@ import {
   retiredMentions,
   type MentionKind,
 } from './retired.js';
+import { normHash, normText, reportMatchKey, retiredMatchKey } from './text.js';
+import {
+  changedAtOf,
+  changeKey,
+  datesOf,
+  identityIndex,
+  possibleTotal,
+  namesIn,
+  resolveIdentity,
+  type ChangedAt,
+  type HistoryState,
+  type PieceHistory,
+  type Rename,
+} from './evidence.js';
+import {
+  DEFAULT_LEGACY_ERA_MAP,
+  DEFAULT_RETIRED_TERM_STOPLIST,
+  listOf,
+  parseEraMapSafe,
+  type EraMapEntry,
+} from '../config/canon-defaults.js';
 import {
   InconsistencyError,
   InconsistencyStore,
+  type Basis,
   type Decision,
   type DeclarationInput,
+  type ReportKind,
   type ReportPassage,
   type RetiredDeclaration,
   type StoredDecision,
@@ -58,6 +81,10 @@ export const RETIRED_CODES = ['retired_description', 'retired_description_negate
 export type RetiredCode = (typeof RETIRED_CODES)[number];
 /** `INCONSISTENCY_REPORTS_PER_RUN_MAX`' default. */
 export const DEFAULT_REPORTS_PER_RUN = 20;
+/** `INCONSISTENCY_QUESTIONS_PER_RUN_MAX`' default (I1.2, ADR 0097). */
+export const DEFAULT_QUESTIONS_PER_RUN = 10;
+/** `RETIRED_TERM_MIN_LENGTH`' default. */
+export const DEFAULT_RETIRED_TERM_MIN_LENGTH = 4;
 export const QUEUE_MAX = 50;
 export const CONTEXT_MAX = 500;
 export const MARK_MAX = 50;
@@ -70,6 +97,12 @@ export const DEFAULT_CACHE_MAX_PASSAGES = 50_000;
  * stored digests; the digests themselves are computed as before, so the agents' checks stay valid).
  */
 const PASSAGES_VERSION = 1;
+/**
+ * I1.2 (ADR 0097): how a stored digest is made. I1.2 changes some digests on purpose (part 1: a placeholder is never a
+ * name), so a stored digest is trusted only under this scheme: a row of an earlier one (I1.1's are scheme 1) is worked
+ * out again, never served. Part of every generation and fingerprint too. Bump it with any change that alters digests.
+ */
+export const DIGEST_SCHEME = 2;
 /** I1.1: passages handled between two places a sliced pass may stop. */
 const STEP_PASSAGES = 32;
 
@@ -162,14 +195,27 @@ export interface PaneItem {
   readonly reportId: string | null;
   readonly authority: { readonly id: string; readonly name: string } | null;
   /** The passages involved, side by side (a stale one carries its suggested correction). */
-  readonly passages: readonly (Obj & { readonly role: 'authority' | 'stale' })[];
+  readonly passages: readonly (Obj & { readonly role: 'authority' | 'stale' | 'side' })[];
   readonly reasoning: string | null;
   readonly agent: string | null;
   readonly decision: StoredDecision | null;
+  /** I1.2 (ADR 0097, 0a): the last Fix's error, when it failed (the item is open again). */
+  readonly fixError?: string | null;
   /** What the pane offers: `fix` (Fix), `pick` (arkona_consistency's "Pick the right value"). */
   readonly fix: 'fix' | 'pick' | null;
   readonly negated?: boolean;
   readonly createdAt: string | null;
+  /** I1.2 (ADR 0097, part 3): a report's kind, its basis, a question and its answer, whether the owner flipped it. */
+  readonly reportKind?: ReportKind;
+  readonly basis?: Basis | null;
+  readonly question?: string | null;
+  readonly answer?: unknown;
+  readonly flipped?: boolean;
+  /**
+   * I1.2 (ADR 0097, part 3): a figure on one side that is a multiple or a sum of the other side's (Aurelia's 48,000 =
+   * 2 × 24,000): the two may count different things. Shown as a warning before Fix.
+   */
+  readonly sums?: string;
 }
 
 /** What a Fix does (./fix.ts, set by the runtime with the tool layer). */
@@ -214,11 +260,26 @@ export interface InconsistencyDeps {
   };
   readonly audits?: () => { readonly store: AuditStore } | null;
   readonly reportsPerRunMax: () => number;
+  /** I1.2 (ADR 0097): the settings the sweep reads at each call. */
+  readonly questionsPerRunMax?: () => number;
+  readonly eraMap?: () => string;
+  readonly retiredStoplist?: () => string;
+  readonly retiredMinLength?: () => number;
+  /** I1.2 (ADR 0097, part 2a): a page piece's snapshot history (newest first), for each passage's changedAt. */
+  readonly pieceHistory?: PieceHistory;
   /** I1.1: INCONSISTENCY_CACHE_MAX_PASSAGES (read on each use). Absent: the default. */
   readonly cacheMaxPassages?: () => number;
   /** P1 (ADR 0095): whether background work may run for the project (not for a sandbox project). Absent: yes. */
   readonly runsFor?: (projectId: string) => boolean;
   readonly now: () => number;
+  /**
+   * I1.2 (ADR 0097, 0a): how a Fix's job (or the proposal standing for it) ended: `running` while it runs, `succeeded`
+   * once it finished and verified, `failed` (or cancelled) with its error. Absent: a Fix is settled as fixed at once.
+   */
+  readonly fixOutcome?: (
+    projectId: string,
+    ref: { readonly jobId: string | null; readonly proposalId: string | null },
+  ) => { readonly state: 'running' | 'succeeded' | 'failed'; readonly error?: string | null };
   readonly audit?: (
     actor: string,
     action: string,
@@ -245,10 +306,11 @@ interface PagePassage {
   readonly lower: string;
 }
 
-/** I1.1: a subject's digest and passage count (the default scope). */
+/** I1.1: a subject's digest and passage count (the default scope); I1.2: with its authority pages' own digest. */
 interface SubjectDigest {
   readonly digest: string;
   readonly passages: number;
+  readonly authorityDigest: string;
 }
 
 /**
@@ -277,25 +339,44 @@ export interface Reporter {
   readonly label: string;
 }
 
+/** A passage's role as an agent gives it: the decided side, the losing side, or a question's side. */
+export type InputRole = 'decided' | 'losing' | 'authority' | 'stale' | 'side';
+
 export interface ReportInput {
   readonly subject: string;
   readonly aspect: string;
   readonly conflict: string;
   readonly reasoning: string;
-  readonly authorityPageId: string;
+  /** A stale report's authority page (the other kinds: the decided side's page). */
+  readonly authorityPageId?: string | undefined;
   readonly passages: readonly {
     readonly passageId: string;
-    readonly role: 'authority' | 'stale';
+    readonly role: InputRole;
     readonly correction?: string | undefined;
   }[];
   readonly run?: string;
+  /** I1.2 (ADR 0097, part 3). Default `stale`. */
+  readonly kind?: ReportKind | undefined;
+  /** What decided it. Default for `stale`: `owner` (the authority page). */
+  readonly basis?: Basis | undefined;
+  /** A question's question for the owner. */
+  readonly question?: string | undefined;
+  /** The two names a name conflict sets against each other (refused when they are one person). */
+  readonly names?: readonly [string, string] | undefined;
+  /** The figures count the same thing (no total and its parts). */
+  readonly notATotal?: boolean | undefined;
 }
 
 const encodeCursor = (o: Obj) => Buffer.from(JSON.stringify(o)).toString('base64url');
-const decodeCursor = (s: string): { n: string; k: string } => {
+const decodeCursor = (s: string): { b?: number; n: string; k: string } => {
   try {
-    const o = JSON.parse(Buffer.from(s, 'base64url').toString('utf8')) as { n?: unknown; k?: unknown };
-    if (typeof o.n === 'string' && typeof o.k === 'string') return { n: o.n, k: o.k };
+    const o = JSON.parse(Buffer.from(s, 'base64url').toString('utf8')) as {
+      b?: unknown;
+      n?: unknown;
+      k?: unknown;
+    };
+    if (typeof o.n === 'string' && typeof o.k === 'string')
+      return { ...(typeof o.b === 'number' ? { b: o.b } : {}), n: o.n, k: o.k };
   } catch {
     // fall through
   }
@@ -326,6 +407,11 @@ export class Inconsistencies {
   /** I1.1: subjects' passages by fingerprint and scope, bounded by INCONSISTENCY_CACHE_MAX_PASSAGES. */
   private readonly results: WeighedCache<SubjectResult | readonly PagePassage[]>;
   private readonly scopeKeys = new WeakMap<object, string>();
+  /** I1.2: each generation's identity index, with the renames it was made with. */
+  private readonly identities = new WeakMap<
+    Generation,
+    { readonly key: string; readonly index: ReturnType<typeof identityIndex> }
+  >();
   private scheduler: ((projectId: string) => void) | null = null;
   private unitsReader: ReturnType<typeof pageUnits> | null = null;
   private rowsQuery: { get(...args: unknown[]): unknown } | null = null;
@@ -381,7 +467,7 @@ export class Inconsistencies {
     const others = new Map<string, RetiredDeclaration[]>();
     for (const d of decls) {
       // Stored without one (before the pack's rules were approved): resolved as a new declaration is.
-      const named = [...(w.names.get(nameKeyOf(d.subject)) ?? [])];
+      const named = w.nameValue(d.subject) ? [...(w.names.get(nameKeyOf(d.subject)) ?? [])] : [];
       const id =
         d.identityPageId ??
         d.authorityPageIds.map((p) => w.ownerOf(p)).find((x): x is string => typeof x === 'string') ??
@@ -400,7 +486,8 @@ export class Inconsistencies {
       const ownOnly = new Set<string>();
       const names: string[] = [];
       const add = (t: string | null | undefined, only = false) => {
-        if (!t || t.trim() === '') return;
+        // I1.2 (ADR 0097, part 1): a never-value or placeholder ("Unknown", "None", "—") is never a name.
+        if (!t || !w.nameValue(t)) return;
         const k = nameKeyOf(t);
         if (k === '') return;
         const sharing = new Set([...(w.names.get(k) ?? []), ...(w.given.get(k) ?? [])]);
@@ -409,7 +496,7 @@ export class Inconsistencies {
         else if (!names.includes(t)) names.push(t);
       };
       for (const n of [...c.names.full, ...c.names.aliases]) add(n);
-      if (c.names.given && c.names.surname) {
+      if (c.names.given && c.names.surname && w.nameValue(c.names.given) && w.nameValue(c.names.surname)) {
         add(`${c.names.given} ${c.names.surname}`);
         add(`${c.names.surname} ${c.names.given}`);
       }
@@ -421,14 +508,14 @@ export class Inconsistencies {
       // every page, even one another character shares (Mehrana I and II share "Mehrana" and "Mehrana al-Khalid").
       for (const a of ds.flatMap((d) => d.aliases)) {
         const k = nameKeyOf(a);
-        if (k === '') continue;
+        if (k === '' || !w.nameValue(a)) continue;
         keys.add(k);
         ownOnly.delete(k);
         if (!names.includes(a)) names.push(a);
       }
       out.push({
         key: `page:${id}`,
-        name: c.subject || c.identity.name,
+        name: c.subject && w.nameValue(c.subject) ? c.subject : c.identity.name,
         identityPageId: id,
         names,
         keys,
@@ -443,12 +530,14 @@ export class Inconsistencies {
       const names: string[] = [];
       for (const n of [ds[0]!.subject, ...ds.flatMap((d) => d.aliases)]) {
         const nk = nameKeyOf(n);
-        if (nk === '') continue;
+        if (nk === '' || !w.nameValue(n)) continue;
         keys.add(nk);
         // A name a character has counts only on the subject's own (authority) pages.
         if (w.names.has(nk) || w.given.has(nk)) ownOnly.add(nk);
         else if (!names.includes(n)) names.push(n);
       }
+      // I1.2 (ADR 0097, part 1): a subject whose every name is a placeholder has nothing to be found by.
+      if (keys.size === 0) continue;
       out.push({
         key: `name:${k}`,
         name: ds[0]!.subject,
@@ -515,12 +604,26 @@ export class Inconsistencies {
     return null;
   }
 
+  /**
+   * I1.2 (ADR 0097, parts 6 and 8): a page of current canon: in scope, Authoritative, outside the Legacy Canon Archive,
+   * the Design References and the repository's governance pages (the pack's `retag.excludedAreas`).
+   */
+  inCurrentCanon(w: World, pageId: string, inScope?: ReadonlyMap<string, unknown>): boolean {
+    const scope = inScope ?? this.d.consistency.d.appraisal.index.pages(w.projectId);
+    if (this.pageExclusion(w, scope, pageId)) return false;
+    const p = w.page(pageId);
+    if (p.lifecycle !== 'Authoritative') return false;
+    const governed = (w.pack.retag?.excludedAreas ?? []).map(textKey);
+    const path = p.path.split(/\s*[/>]\s*/u).map((x) => textKey(x.replace(/^\[[A-Z]+\]\s*/u, '')));
+    return !path.some((x) => governed.includes(x));
+  }
+
   private leaveOutPreRewrite(w: World): boolean {
     return w.rules.nonCurrent?.exclude === true;
   }
 
   /** A page's passages: each sentence of its text blocks, and each sidebar field. */
-  private passagesOf(
+  passagesOf(
     w: World,
     units: readonly TextUnit[],
     pageId: string,
@@ -551,7 +654,7 @@ export class Inconsistencies {
   }
 
   /** The pages whose text holds any of the phrases (the full-text index; a phrase's words in order). */
-  private *pagesHolding(projectId: string, phrases: readonly string[]): Steps<Set<string>> {
+  *pagesHolding(projectId: string, phrases: readonly string[]): Steps<Set<string>> {
     const out = new Set<string>();
     for (const p of phrases) {
       const value = p
@@ -736,9 +839,19 @@ export class Inconsistencies {
       this.results.set(key, r, Math.max(1, r.passages.length));
     }
     if (include.size === 0 && !g.digests.has(s.key)) {
-      const d = { digest: Inconsistencies.digestOf(r.passages), passages: r.passages.length };
+      const d: SubjectDigest = {
+        digest: Inconsistencies.digestOf(r.passages),
+        passages: r.passages.length,
+        authorityDigest: Inconsistencies.authorityDigestOf(r.passages),
+      };
       g.digests.set(s.key, d);
-      this.store.saveDigest(g.w.projectId, { subjectKey: s.key, generation: g.key, fingerprint: fp, ...d });
+      this.store.saveDigest(g.w.projectId, {
+        subjectKey: s.key,
+        generation: g.key,
+        fingerprint: fp,
+        scheme: DIGEST_SCHEME,
+        ...d,
+      });
     }
     return r;
   }
@@ -754,22 +867,54 @@ export class Inconsistencies {
   ): Steps<SubjectDigest> {
     const known = g.digests.get(s.key);
     if (known) return known;
-    const row = stored.get(s.key);
+    // I1.2 (ADR 0097): a row of another digest scheme (or without its authority digest) is never served.
+    const found = stored.get(s.key);
+    const row =
+      found && found.scheme === DIGEST_SCHEME && found.authorityDigest !== null
+        ? { ...found, authorityDigest: found.authorityDigest }
+        : null;
     if (row && g.kept && row.generation === g.key) {
-      const d = { digest: row.digest, passages: row.passages };
+      const d = { digest: row.digest, passages: row.passages, authorityDigest: row.authorityDigest };
       g.digests.set(s.key, d);
       return d;
     }
     const fp = yield* this.fingerprintSteps(g, s);
     if (row && row.fingerprint === fp) {
-      const d = { digest: row.digest, passages: row.passages };
+      const d = { digest: row.digest, passages: row.passages, authorityDigest: row.authorityDigest };
       g.digests.set(s.key, d);
       if (g.kept)
-        this.store.saveDigest(g.w.projectId, { subjectKey: s.key, generation: g.key, fingerprint: fp, ...d });
+        this.store.saveDigest(g.w.projectId, {
+          subjectKey: s.key,
+          generation: g.key,
+          fingerprint: fp,
+          scheme: DIGEST_SCHEME,
+          ...d,
+        });
       return d;
     }
     yield* this.resultSteps(g, s, new Set());
     return g.digests.get(s.key)!;
+  }
+
+  /**
+   * I1.2: one subject's passages (the default scope) on a given world, worked out whole and kept nowhere: for a world the
+   * sweeps do not keep (the tests set one subject's naming against another's). The sweeps use their generation.
+   */
+  passagesOfSubject(w: World, s: Subject): Passage[] {
+    const index = this.d.consistency.d.appraisal.index;
+    const g: Generation = {
+      key: `once:${randomUUID()}`,
+      kept: false,
+      w,
+      subjects: [s],
+      inScope: index.pages(w.projectId),
+      env: `once:${randomUUID()}`,
+      candidates: new Map(),
+      fingerprints: new Map(),
+      digests: new Map(),
+      rows: new Map(),
+    };
+    return drain(this.passageSteps(g, s, new Set())).passages;
   }
 
   /** The digest of a subject's passages: it changes when a passage changes, comes or goes. */
@@ -863,6 +1008,8 @@ export class Inconsistencies {
     const { w, subjects, inScope } = await this.generation(projectId);
     const names = this.nameIndex(w, subjects);
     const suppressed = this.store.suppressed(projectId);
+    // I1.2 (ADR 0097, 0b): a decision also holds by the passage's words, so it survives the passage moving or a new id.
+    const matches = this.store.suppressedMatches(projectId);
     const read = pageUnits(this.d.db, 'indexed');
     const slicer = new Slicer();
     const out: RetiredAuditItem[] = [];
@@ -901,7 +1048,12 @@ export class Inconsistencies {
               // The authority pages' own statements that the term is retired are what the declaration rests on.
               if (authority && m.kind === 'retirement') continue;
               const key = `${decl.id}:${p.id}:${textKey(m.term)}`;
-              if (seen.has(key) || suppressed.has(retiredItemKey(key))) continue;
+              if (
+                seen.has(key) ||
+                suppressed.has(retiredItemKey(key)) ||
+                matches.has(retiredMatchKey(decl.id, m.term, p.text))
+              )
+                continue;
               seen.add(key);
               const code: RetiredCode =
                 m.kind === 'plain' ? 'retired_description' : 'retired_description_negated';
@@ -925,6 +1077,7 @@ export class Inconsistencies {
                 message: `${info.name}${where} describes ${s.name} as “${m.text}”, a retired description${decl.replacement ? ` (now: ${decl.replacement})` : ''}${how}: “${clip(p.text, 200)}”`,
                 evidence: {
                   itemKey: retiredItemKey(key),
+                  matchKey: retiredMatchKey(decl.id, m.term, p.text),
                   declarationId: decl.id,
                   subject: s.name,
                   subjectKey: s.key,
@@ -952,6 +1105,33 @@ export class Inconsistencies {
 
   // -------------------------------------------------------------------------------------------- I1.1: generations
 
+  /**
+   * I1.2 (ADR 0097): runs `fn` on the project's current generation (its cached consistency world, subjects and scope),
+   * holding the project's lock: the legacy-date and clean-up scans, the declarations and the priorities read the same
+   * world the sweeps do, never a build of their own. The generation is immutable: what `fn` returns may be read after.
+   */
+  async withGeneration<T>(
+    projectId: string,
+    fn: (g: {
+      readonly w: World;
+      readonly subjects: readonly Subject[];
+      readonly inScope: ReadonlyMap<string, unknown>;
+    }) => T | Promise<T>,
+  ): Promise<T> {
+    return this.lock.run(projectId, async () => fn(await this.generation(projectId)));
+  }
+
+  /** I1.2 (part 2c): the identity index of a generation (every name each subject goes by), made once per generation. */
+  private identityOf(g: Generation): ReturnType<typeof identityIndex> {
+    const renames = this.renames(g.w.projectId);
+    const key = sha1(JSON.stringify(renames)).slice(0, 16);
+    const kept = this.identities.get(g);
+    if (kept && kept.key === key) return kept.index;
+    const index = identityIndex(g.w, renames);
+    this.identities.set(g, { key, index });
+    return index;
+  }
+
   /** The key of a scope (the pages in scope), made once per map. */
   private scopeKey(inScope: ReadonlyMap<string, unknown>): string {
     let k = this.scopeKeys.get(inScope);
@@ -960,6 +1140,11 @@ export class Inconsistencies {
       this.scopeKeys.set(inScope, k);
     }
     return k;
+  }
+
+  /** The digest of a subject's passages on its authority pages only (I1.2, part 5: "its authority changed"). */
+  static authorityDigestOf(passages: readonly Passage[]): string {
+    return Inconsistencies.digestOf(passages.filter((p) => p.authority));
   }
 
   /**
@@ -975,7 +1160,13 @@ export class Inconsistencies {
       stamp === null
         ? `once:${randomUUID()}`
         : sha1(
-            [PASSAGES_VERSION, stamp, sha1(JSON.stringify(decls)), this.scopeKey(inScope)].join('\u0001'),
+            [
+              PASSAGES_VERSION,
+              DIGEST_SCHEME,
+              stamp,
+              sha1(JSON.stringify(decls)),
+              this.scopeKey(inScope),
+            ].join('\u0001'),
           ).slice(0, 24);
     const kept = this.generations.get(projectId);
     if (kept && kept.key === key) return kept;
@@ -990,6 +1181,7 @@ export class Inconsistencies {
       env: sha1(
         JSON.stringify([
           PASSAGES_VERSION,
+          DIGEST_SCHEME,
           index.state?.(projectId)?.builtAt ?? null,
           this.leaveOutPreRewrite(w),
           w.compiled.nonCurrent,
@@ -1054,7 +1246,11 @@ export class Inconsistencies {
 
   // ============================================================================================ Part 2: sweeps
 
-  /** The next subjects due for checking (never checked, or their passages changed since), after the cursor. */
+  /**
+   * The next subjects due, I1.2 (ADR 0097, part 5) in priority order: those put at the front (the owner's pane or
+   * `inconsistency_prioritise`), then those whose authority pages changed since they were checked, then those never
+   * checked, then those whose passages changed elsewhere. By name within each; the cursor holds the place.
+   */
   async queue(projectId: string, o: { readonly limit: number; readonly cursor?: string }): Promise<Obj> {
     // P1 (ADR 0095): a sandbox project has no sweep queue, even while the owner has made it visible to agents.
     if (this.d.runsFor?.(projectId) === false)
@@ -1070,27 +1266,45 @@ export class Inconsistencies {
       const g = await this.generation(projectId);
       const subjects = g.subjects;
       const checks = this.store.checks(projectId);
-      // I1.1: the stored digests (worked out in the background) compared with the checks; one missing or outdated is
-      // worked out here, sliced.
+      const priorities = this.store.priorities(projectId);
+      // I1.1: the stored digests (worked out in the background) compared with the checks; one missing, outdated or of
+      // another digest scheme is worked out here, sliced. I1.2: each with its authority pages' own digest.
       const stored = this.store.digests(projectId);
       const slicer = new Slicer();
+      const digestOf = (s: Subject) => runSliced(this.digestSteps(g, s, stored), slicer);
+      // The buckets: 0 prioritised, 1 authority changed, 2 never checked, 3 changed elsewhere (the rest are not due).
+      const ranked: { s: Subject; b: number }[] = [];
+      for (const s of subjects) {
+        if (slicer.due()) await slicer.turn();
+        const c = checks.get(s.key);
+        if (priorities.has(s.key)) ranked.push({ s, b: 0 });
+        else if (!c) ranked.push({ s, b: 2 });
+        else {
+          const d = await digestOf(s);
+          if (c.authorityDigest !== null && d.authorityDigest !== c.authorityDigest) ranked.push({ s, b: 1 });
+          else if (d.digest !== c.digest) ranked.push({ s, b: 3 });
+        }
+      }
+      const order = (x: { s: Subject; b: number }) => `${x.b}\u0001${textKey(x.s.name)}\u0001${x.s.key}`;
+      ranked.sort((a, b) => order(a).localeCompare(order(b)));
+      const from = after
+        ? ranked.findIndex(
+            (x) => order(x).localeCompare(`${after.b ?? 0}\u0001${after.n}\u0001${after.k}`) > 0,
+          )
+        : 0;
       const due: Obj[] = [];
-      let last: Subject | null = null;
+      let last: { s: Subject; b: number } | null = null;
       let scanned = 0;
-      const ordered = subjects.filter(
-        (s) =>
-          !after ||
-          textKey(s.name).localeCompare(after.n) > 0 ||
-          (textKey(s.name) === after.n && s.key.localeCompare(after.k) > 0),
-      );
-      for (const s of ordered) {
+      const rest = from < 0 ? [] : ranked.slice(from);
+      for (const x of rest) {
         if (due.length >= o.limit) break;
         if (slicer.due()) await slicer.turn();
-        last = s;
+        last = x;
         scanned++;
-        const { digest, passages } = await runSliced(this.digestSteps(g, s, stored), slicer);
+        const s = x.s;
+        const { digest, passages } = await digestOf(s);
         const c = checks.get(s.key);
-        if (c && c.digest === digest) continue;
+        const p = priorities.get(s.key);
         due.push({
           subject: s.name,
           key: s.key,
@@ -1098,14 +1312,21 @@ export class Inconsistencies {
           digest,
           passages,
           retiredDescriptions: s.declarations.length,
-          why: c ? 'its passages changed since it was checked' : 'never checked',
+          why:
+            x.b === 0
+              ? `put at the front by ${p!.by}${p!.reason ? `: ${p!.reason}` : ''}`
+              : x.b === 1
+                ? 'its authority pages changed since it was checked'
+                : x.b === 2
+                  ? 'never checked'
+                  : 'its passages changed elsewhere since it was checked',
           ...(c ? { lastChecked: { at: c.checkedAt, by: c.principalLabel, run: c.run } } : {}),
         });
       }
-      const more = last !== null && ordered.indexOf(last) < ordered.length - 1;
+      const more = last !== null && rest.indexOf(last) < rest.length - 1;
       return {
         subjects: due,
-        nextCursor: more && last ? encodeCursor({ n: textKey(last.name), k: last.key }) : null,
+        nextCursor: more && last ? encodeCursor({ b: last.b, n: textKey(last.s.name), k: last.s.key }) : null,
         scanned,
         totalSubjects: subjects.length,
         note:
@@ -1116,6 +1337,28 @@ export class Inconsistencies {
             : 'Read each with inconsistency_subject_context, report only from evidence, then inconsistency_mark_checked with the digest you read.',
       };
     });
+  }
+
+  /** I1.2 (ADR 0097, part 5): puts subjects at the front of the queue (until they are next marked checked). Audited. */
+  async prioritise(
+    projectId: string,
+    list: readonly string[],
+    reason: string,
+    by: { readonly principalId: string; readonly label: string },
+  ): Promise<Obj[]> {
+    const { subjects } = await this.withGeneration(projectId, (g) => g);
+    const out: Obj[] = [];
+    for (const q of list) {
+      const s = this.resolveSubject(subjects, q);
+      this.store.prioritise(projectId, s.key, reason.trim(), by.label);
+      out.push({ subject: s.name, key: s.key });
+    }
+    this.d.audit?.(by.principalId, 'inconsistency.prioritise', null, undefined, {
+      projectId,
+      subjects: out.map((x) => x.key),
+      reason: reason.trim(),
+    });
+    return out;
   }
 
   /** A subject's whole context for a sweep: authority pages, every passage that mentions it, the owner's decisions. */
@@ -1146,6 +1389,25 @@ export class Inconsistencies {
       (a, b) => Number(b.authority) - Number(a.authority) || a.pageName.localeCompare(b.pageName),
     );
     const page = r.sorted.slice(o.offset, o.offset + o.limit);
+    // I1.2 (ADR 0097, part 2): each passage's evidence: when it changed (the snapshots), its dates, the people it names.
+    // The identity index is kept with the generation; the evidence is worked out a passage at a time, sliced.
+    const changed = await this.changedAts(projectId, page);
+    const map = this.eraMap();
+    const index = this.identityOf(g);
+    const evidence = new Map<string, Obj>();
+    for (const p of page) {
+      if (slicer.due()) await slicer.turn();
+      const dates = datesOf(w, p.text, map);
+      const people = namesIn(index, p.text).map((n) => ({
+        name: n.name,
+        resolvesTo: n.resolvesTo.map((h) => ({ key: h.subjectKey, subject: h.subject, via: h.via })),
+      }));
+      evidence.set(p.id, {
+        ...(this.d.pieceHistory ? changedView(changed.get(p.id)) : {}),
+        ...(dates.length > 0 ? { dates } : {}),
+        ...(people.length > 0 ? { people } : {}),
+      });
+    }
     const decisions = this.store.decisions(projectId, { subjectKey: s.key });
     const reports = this.store.reports(projectId, { subjectKey: s.key });
     return {
@@ -1154,6 +1416,17 @@ export class Inconsistencies {
         name: s.name,
         ...(s.identityPageId ? { identityPageId: s.identityPageId } : {}),
         names: s.names,
+        // I1.2 (part 2c): every name the subject goes by (names, aliases, display name, titled aliases, renames).
+        identity: [
+          ...new Map(
+            [...index]
+              .filter(([, hits]) => hits.some((h) => h.subjectKey === s.key))
+              .map(([k, hits]) => [
+                k,
+                { key: k, via: hits.find((h) => h.subjectKey === s.key)!.via, shared: hits.length > 1 },
+              ]),
+          ).values(),
+        ].slice(0, 100),
       },
       digest,
       authorityPages: [...s.authorityPageIds].map((id) => {
@@ -1181,6 +1454,7 @@ export class Inconsistencies {
         excerpt: p.text,
         ...(p.authority ? { authority: true } : {}),
         ...(!p.mentions ? { namesSubject: false } : {}),
+        ...evidence.get(p.id),
       })),
       total: passages.length,
       nextOffset: o.offset + page.length < passages.length ? o.offset + page.length : null,
@@ -1189,26 +1463,47 @@ export class Inconsistencies {
       reports: reports.map((r) => ({
         id: r.id,
         state: r.state,
+        kind: r.kind,
+        ...(r.basis ? { basis: r.basis } : {}),
         aspect: r.aspect,
         conflict: r.conflict,
         passages: r.passages.map((p) => ({ passageId: p.passageId, role: p.role })),
+        ...(r.answer ? { answer: r.answer } : {}),
       })),
       rules:
-        'Report only what these passages show: a stale passage against an authority passage. Never edit pages; mark the subject checked with this digest when done.',
+        'Decide in order: identity (two names of one person are no conflict) → valid dates (a date the calendar refuses loses) → established over legacy (a current date over an archive era) → newer (by changedAt) → consensus (two or more Authoritative pages) → otherwise ask a question. Check sums (48,000 may be 2 × 24,000). Report only from these passages; never edit pages; mark the subject checked with this digest when done.',
     };
   }
 
-  /** Part 2: one agent's report, checked and deduplicated, recorded for the owner. Never changes a page. */
+  /**
+   * Part 2, as I1.2 (ADR 0097, part 3) widened it: one agent's report, with its kind, its decided side and the basis it
+   * was decided on, checked and deduplicated, recorded for the owner. Never changes a page.
+   *
+   * - `stale`: a passage behind the subject's authority page (the decided side is on it; basis `owner` by default).
+   * - `authority_outdated`: the authority page itself is behind (the decided side elsewhere).
+   * - `internal`: one page against itself. `unowned`: a subject with no authority page.
+   * - `question`: no side decided; the owner answers on the pane (its own cap).
+   *
+   * The bridge checks the passages, the basis (`newer` by the snapshots' changedAt, `valid` by the calendar,
+   * `canon_date`, `consensus` by the pages, `owner` by the authority pages and the owner's answers), refuses two names
+   * of one person as two sides, and a figure that may be a total of the other side's (unless `notATotal`).
+   */
   async report(projectId: string, who: Reporter, i: ReportInput): Promise<StoredReport> {
     const now = this.d.now();
     const run = runOf(who, i.run, now);
-    const max = this.d.reportsPerRunMax();
-    const used = this.store.countInRun(projectId, who.principalId, run);
+    const kind: ReportKind = i.kind ?? 'stale';
+    const question = kind === 'question';
+    const max = question
+      ? (this.d.questionsPerRunMax?.() ?? DEFAULT_QUESTIONS_PER_RUN)
+      : this.d.reportsPerRunMax();
+    const used = this.store.countInRun(projectId, who.principalId, run, { questions: question });
     if (used >= max)
       throw new InconsistencyError(
         429,
-        'REPORT_CAP_REACHED',
-        `This run (${run}) has made ${used} reports, the most one run may make (INCONSISTENCY_REPORTS_PER_RUN_MAX, ${max}). Nothing was recorded: stop reporting and mark what you checked.`,
+        question ? 'QUESTION_CAP_REACHED' : 'REPORT_CAP_REACHED',
+        question
+          ? `This run (${run}) has asked ${used} questions, the most one run may ask (INCONSISTENCY_QUESTIONS_PER_RUN_MAX, ${max}). Nothing was recorded.`
+          : `This run (${run}) has made ${used} reports, the most one run may make (INCONSISTENCY_REPORTS_PER_RUN_MAX, ${max}). Nothing was recorded: stop reporting and mark what you checked.`,
         { run, max },
       );
     const aspect = tidy(i.aspect);
@@ -1220,11 +1515,18 @@ export class Inconsistencies {
         'INVALID_REPORT',
         'A report needs its aspect, the conflict and the reasoning.',
       );
-    const { w, s, passages } = await this.lock.run(projectId, async () => {
+    const questionText = tidy(i.question ?? '');
+    if (question && questionText === '')
+      throw new InconsistencyError(
+        400,
+        'NO_QUESTION',
+        'A question asks the owner something: write it (question).',
+      );
+    const { g, w, s, passages } = await this.lock.run(projectId, async () => {
       const g = await this.generation(projectId);
       const s = this.resolveSubject(g.subjects, i.subject);
       const r = await runSliced(this.resultSteps(g, s, new Set()));
-      return { w: g.w, s, passages: r.passages };
+      return { g, w: g.w, s, passages: r.passages };
     });
     const byId = new Map(passages.map((p) => [p.id, p]));
     const missing = i.passages.filter((p) => !byId.has(p.passageId)).map((p) => p.passageId);
@@ -1238,27 +1540,71 @@ export class Inconsistencies {
     const ids = i.passages.map((p) => p.passageId);
     if (new Set(ids).size !== ids.length)
       throw new InconsistencyError(400, 'INVALID_REPORT', 'A passage is named twice.');
-    const authority = i.passages.filter((p) => p.role === 'authority');
-    const stale = i.passages.filter((p) => p.role === 'stale');
-    if (authority.length === 0 || stale.length === 0)
+    // The roles: the decided side ("authority", or "decided"), the losing side ("stale", or "losing"), a question's sides.
+    const roleOf = (r: InputRole): 'authority' | 'stale' | 'side' =>
+      r === 'decided' || r === 'authority' ? 'authority' : r === 'losing' || r === 'stale' ? 'stale' : 'side';
+    const roled = i.passages.map((p) => ({ ...p, role: roleOf(p.role) }));
+    const authority = roled.filter((p) => p.role === 'authority');
+    const stale = roled.filter((p) => p.role === 'stale');
+    const sides = roled.filter((p) => p.role === 'side');
+    if (question) {
+      if (authority.length > 0 || stale.length > 0 || sides.length < 2)
+        throw new InconsistencyError(
+          400,
+          'INVALID_REPORT',
+          'A question decides no side: name at least two passages, each with role "side".',
+        );
+    } else if (authority.length === 0 || stale.length === 0 || sides.length > 0)
       throw new InconsistencyError(
         400,
         'INVALID_REPORT',
-        'A report names at least one authority passage and one stale passage (report only from evidence).',
+        'A report names its decided side (role "decided" or "authority") and its losing side (role "losing" or "stale"), at least one passage each, from evidence. Ask a question (kind "question") when you cannot decide.',
       );
-    const wrongPage = authority.filter((p) => byId.get(p.passageId)!.pageId !== i.authorityPageId);
-    if (wrongPage.length > 0)
+    const basis: Basis | null = question ? null : (i.basis ?? (kind === 'stale' ? 'owner' : null));
+    if (!question && !basis)
       throw new InconsistencyError(
         400,
-        'AUTHORITY_MISMATCH',
-        `${wrongPage.map((p) => p.passageId).join(', ')}: an authority passage is on the authority page only (${i.authorityPageId}).`,
+        'NO_BASIS',
+        'Say what decided it (basis): newer, valid, canon_date, consensus or owner.',
       );
-    const authorityInfo = w.page(i.authorityPageId);
-    if (authorityInfo.lifecycle !== null && authorityInfo.lifecycle !== 'Authoritative')
+    const authorityPageId =
+      i.authorityPageId ??
+      (kind === 'stale' ? null : byId.get((authority[0] ?? sides[0])!.passageId)!.pageId);
+    if (!authorityPageId)
       throw new InconsistencyError(
         400,
-        'AUTHORITY_NOT_CANON',
-        `${authorityInfo.name} is ${authorityInfo.lifecycle}: an authority page is Authoritative.`,
+        'INVALID_REPORT',
+        'A stale report names its authority page (authorityPageId).',
+      );
+    if (kind === 'stale') {
+      const wrongPage = authority.filter((p) => byId.get(p.passageId)!.pageId !== authorityPageId);
+      if (wrongPage.length > 0)
+        throw new InconsistencyError(
+          400,
+          'AUTHORITY_MISMATCH',
+          `${wrongPage.map((p) => p.passageId).join(', ')}: an authority passage is on the authority page only (${authorityPageId}).`,
+        );
+      const authorityInfo = w.page(authorityPageId);
+      if (authorityInfo.lifecycle !== null && authorityInfo.lifecycle !== 'Authoritative')
+        throw new InconsistencyError(
+          400,
+          'AUTHORITY_NOT_CANON',
+          `${authorityInfo.name} is ${authorityInfo.lifecycle}: an authority page is Authoritative.`,
+        );
+    }
+    if (kind === 'authority_outdated' && !stale.some((p) => byId.get(p.passageId)!.authority))
+      throw new InconsistencyError(
+        400,
+        'INVALID_REPORT',
+        'authority_outdated: the losing side is on one of the subject’s authority pages.',
+      );
+    if (kind === 'internal' && new Set(roled.map((p) => byId.get(p.passageId)!.pageId)).size !== 1)
+      throw new InconsistencyError(400, 'INVALID_REPORT', 'internal: every passage is on the same page.');
+    if (kind === 'unowned' && s.identityPageId !== null)
+      throw new InconsistencyError(
+        400,
+        'INVALID_REPORT',
+        `unowned: ${s.name} has an identity page; report it as stale or authority_outdated.`,
       );
     for (const p of stale) {
       const text = byId.get(p.passageId)!.text;
@@ -1266,7 +1612,7 @@ export class Inconsistencies {
         throw new InconsistencyError(
           400,
           'NO_CORRECTION',
-          `${p.passageId}: a stale passage carries its suggested correction (the passage rewritten).`,
+          `${p.passageId}: a losing passage carries its suggested correction (the passage rewritten).`,
         );
       if (tidy(p.correction) === tidy(text))
         throw new InconsistencyError(
@@ -1274,28 +1620,60 @@ export class Inconsistencies {
           'NO_CORRECTION',
           `${p.passageId}: the correction is the passage as it stands.`,
         );
-      if (
-        byId.get(p.passageId)!.pageId === i.authorityPageId &&
-        authority.some((a) => a.passageId === p.passageId)
-      )
+    }
+    // I1.2 (part 2c): two names of one person are no conflict.
+    if (i.names) {
+      const index = this.identityOf(g);
+      const [a, b] = i.names.map((n) => resolveIdentity(index, n));
+      const same = a!.find((x) => b!.some((y) => y.subjectKey === x.subjectKey));
+      if (same && a!.length === 1 && b!.length === 1)
         throw new InconsistencyError(
-          400,
-          'INVALID_REPORT',
-          'A passage is either the authority or stale, not both.',
+          409,
+          'SAME_PERSON',
+          `“${i.names[0]}” and “${i.names[1]}” are both ${same.subject} (${a![0]!.via}; ${b![0]!.via}): one person, not two. Nothing was recorded.`,
+          { subject: same.subjectKey, names: i.names },
         );
     }
+    const text = (xs: readonly { passageId: string }[]) => xs.map((p) => byId.get(p.passageId)!.text);
+    // I1.2 (part 3): a figure that may be a total of the other side's is not a contradiction until it is checked.
+    if (!i.notATotal) {
+      const sum = question
+        ? possibleTotal(text(sides.slice(0, 1)), text(sides.slice(1)))
+        : possibleTotal(text(authority), text(stale));
+      if (sum)
+        throw new InconsistencyError(
+          409,
+          'POSSIBLE_TOTAL',
+          `${sum.how}: one side may count a total the other counts in parts. Check that both count the same thing; pass notATotal: true if they do. Nothing was recorded.`,
+          sum,
+        );
+    }
+    let evidence: Obj = {};
+    if (basis)
+      evidence = await this.checkBasis(
+        w,
+        s,
+        basis,
+        authority.map((p) => byId.get(p.passageId)!),
+        stale.map((p) => byId.get(p.passageId)!),
+      );
     const aspectKey = textKey(aspect);
-    const staleIds = stale.map((p) => p.passageId).sort();
+    const staleIds = (question ? sides : stale).map((p) => p.passageId).sort();
     const dedupeKey = sha1([s.key, aspectKey, ...staleIds].join('\u0001')).slice(0, 24);
     // Deduplicated by the passages and the conflict: the same stale passage reported for the same aspect, open,
-    // intentional or dismissed, is refused.
+    // intentional or dismissed, is refused. I1.2 (ADR 0097, 0b): also by the passages' normalised words.
+    const staleHashes = new Set(staleIds.map((id) => normHash(byId.get(id)!.text)));
     const standing = this.store
       .reports(projectId, { subjectKey: s.key, states: ['open', 'intentional', 'dismissed'] })
       .find(
         (r) =>
           r.dedupeKey === dedupeKey ||
           (textKey(r.aspect) === aspectKey &&
-            r.passages.some((p) => p.role === 'stale' && staleIds.includes(p.passageId))),
+            r.passages.some(
+              (p) =>
+                (p.role === 'stale' || p.role === 'side') &&
+                (staleIds.includes(p.passageId) || staleHashes.has(normHash(p.text))),
+            )),
       );
     if (standing)
       throw new InconsistencyError(
@@ -1306,12 +1684,22 @@ export class Inconsistencies {
       );
     // A retired-description item on the same passage: the rule already reports it, or the owner decided it.
     const ruleKeys = [...this.store.suppressed(projectId)].filter((k) => k.startsWith('rd:'));
-    const ruleHit = staleIds.find((id) => ruleKeys.some((k) => k.includes(`:${id}:`)));
+    const matchKeys = [...this.store.suppressedMatches(projectId)];
+    const ruleHit =
+      staleIds.find((id) => ruleKeys.some((k) => k.includes(`:${id}:`))) ??
+      staleIds.find((id) => {
+        const h = normHash(byId.get(id)!.text);
+        return matchKeys.some(
+          (k) =>
+            (k.startsWith('rd:') && k.endsWith(`:h:${h}`)) ||
+            k === reportMatchKey(s.key, aspect, byId.get(id)!.text),
+        );
+      });
     if (ruleHit)
       throw new InconsistencyError(
         409,
         'DECIDED_BY_OWNER',
-        `${ruleHit}: the owner marked the retired-description finding on this passage intentional or dismissed; nothing was recorded.`,
+        `${ruleHit}: the owner marked a finding on this passage (or the same words elsewhere) intentional or dismissed; nothing was recorded.`,
       );
     const auditStore = this.d.audits?.()?.store;
     if (auditStore) {
@@ -1331,8 +1719,9 @@ export class Inconsistencies {
           `The retired-description check already reports ${String(dup.evidence.passageId)} (finding ${dup.id}): nothing was recorded.`,
         );
     }
-    const stored: ReportPassage[] = i.passages.map((x) => {
+    const stored: ReportPassage[] = roled.map((x) => {
       const p = byId.get(x.passageId)!;
+      const ev = (evidence.passages as Record<string, Obj> | undefined)?.[p.id];
       return {
         passageId: p.id,
         role: x.role,
@@ -1345,6 +1734,7 @@ export class Inconsistencies {
         section: p.section,
         text: p.text,
         ...(x.role === 'stale' && x.correction ? { correction: x.correction.trim() } : {}),
+        ...(typeof ev?.changedAt === 'string' ? { changedAt: ev.changedAt } : {}),
       };
     });
     const r = this.store.addReport(projectId, {
@@ -1353,21 +1743,157 @@ export class Inconsistencies {
       aspect,
       conflict,
       reasoning,
-      authorityPageId: i.authorityPageId,
+      authorityPageId,
       passages: stored,
       dedupeKey,
       principalId: who.principalId,
       principalLabel: who.label,
       run,
+      kind,
+      basis,
+      question: question ? questionText : null,
     });
     this.d.audit?.(who.principalId, 'inconsistency.report', r.id, undefined, {
       projectId,
       subject: s.key,
       aspect,
+      kind,
+      basis,
       passages: staleIds,
       run,
     });
     return r;
+  }
+
+  /** The recorded renames of characters (done), as the identity index reads them. */
+  private renames(projectId: string): Rename[] {
+    try {
+      return (
+        this.d.db
+          .prepare(
+            `SELECT subject_id, old_name, new_name FROM pack_renames WHERE project_id = ? AND state = 'done' AND subject_kind = 'character'`,
+          )
+          .all(projectId) as { subject_id: string; old_name: string; new_name: string }[]
+      ).map((r) => ({ subjectId: r.subject_id, oldName: r.old_name, newName: r.new_name }));
+    } catch {
+      return [];
+    }
+  }
+
+  /** The passages' changedAt (from the snapshots), by passage id; memoised per page piece. */
+  private async changedAts(projectId: string, list: readonly Passage[]): Promise<Map<string, ChangedAt>> {
+    const out = new Map<string, ChangedAt>();
+    const h = this.d.pieceHistory;
+    if (!h) return out;
+    const states = new Map<string, readonly HistoryState[]>();
+    const slicer = new Slicer();
+    for (const p of list) {
+      if (slicer.due()) await slicer.turn();
+      const k = `${p.pageId}:${p.field !== null ? '' : (p.documentId ?? '')}`;
+      let s = states.get(k);
+      if (!s) {
+        try {
+          s = await h(projectId, p.pageId, { documentId: p.field !== null ? null : p.documentId });
+        } catch {
+          s = [];
+        }
+        states.set(k, s);
+      }
+      out.set(p.id, changedAtOf(p.text, s));
+    }
+    return out;
+  }
+
+  /** Checks a report's basis against the evidence; refused with what is missing. Returns the evidence it read. */
+  private async checkBasis(
+    w: World,
+    s: Subject,
+    basis: Basis,
+    decided: readonly Passage[],
+    losing: readonly Passage[],
+  ): Promise<Obj> {
+    const map = this.eraMap();
+    if (basis === 'newer') {
+      const c = await this.changedAts(w.projectId, [...decided, ...losing]);
+      const key = (p: Passage) => changeKey(c.get(p.id) ?? { changedAt: null, noHistory: true });
+      const dk = decided.map(key);
+      const lk = losing.map(key);
+      if (dk.some((x) => x === null) || lk.some((x) => x === null))
+        throw new InconsistencyError(
+          409,
+          'NEWER_UNPROVEN',
+          'The snapshots do not show when each passage changed (no history of a page): “newer” cannot be checked. Decide on another basis, or ask a question.',
+        );
+      const oldestDecided = Math.min(...(dk as number[]));
+      const newestLosing = Math.max(...(lk as number[]));
+      if (!(oldestDecided > newestLosing))
+        throw new InconsistencyError(
+          409,
+          'NEWER_UNPROVEN',
+          'The decided side is not newer than the losing side by the snapshots (read each passage’s changedAt in the context): decide on another basis, or ask a question.',
+          {
+            changedAt: Object.fromEntries([...c].map(([k, v]) => [k, v])),
+          },
+        );
+      return { passages: Object.fromEntries([...c].map(([k, v]) => [k, v])) };
+    }
+    if (basis === 'valid' || basis === 'canon_date') {
+      const marks = (p: Passage) => datesOf(w, p.text, map);
+      const dv = decided.flatMap(marks);
+      const lv = losing.flatMap(marks);
+      if (basis === 'valid') {
+        if (dv.length === 0 || dv.some((m) => m.status !== 'valid') || !lv.some((m) => m.status !== 'valid'))
+          throw new InconsistencyError(
+            409,
+            'VALID_UNPROVEN',
+            '“valid”: every date of the decided side is one the calendar reads, and the losing side holds a date it refuses or a legacy one. That is not so here.',
+            { decided: dv, losing: lv },
+          );
+      } else if (!dv.some((m) => m.status === 'valid') || lv.length === 0)
+        throw new InconsistencyError(
+          409,
+          'CANON_DATE_UNPROVEN',
+          '“canon_date”: the decided side states a date the calendar reads, and the losing side a different one.',
+          { decided: dv, losing: lv },
+        );
+      return {};
+    }
+    if (basis === 'consensus') {
+      const pagesOf = (xs: readonly Passage[]) =>
+        new Set(xs.filter((p) => w.page(p.pageId).lifecycle === 'Authoritative').map((p) => p.pageId));
+      const d = pagesOf(decided);
+      const l = new Set(losing.map((p) => p.pageId));
+      if (d.size < 2 || d.size <= l.size)
+        throw new InconsistencyError(
+          409,
+          'CONSENSUS_UNPROVEN',
+          `“consensus”: the decided side stands on at least two Authoritative pages, more than the losing side (here ${d.size} against ${l.size}).`,
+        );
+      return {};
+    }
+    // owner: the decided side is on the subject's authority pages (the owner's own), or the owner answered it before.
+    const answered = this.store
+      .reports(w.projectId, { subjectKey: s.key })
+      .some(
+        (r) =>
+          r.answer &&
+          r.passages.some(
+            (p) => p.role === 'authority' && decided.some((x) => normHash(x.text) === normHash(p.text)),
+          ),
+      );
+    if (!decided.every((p) => s.authorityPageIds.has(p.pageId)) && !answered)
+      throw new InconsistencyError(
+        409,
+        'OWNER_UNPROVEN',
+        '“owner”: the decided side is on the subject’s authority pages (its identity page, or a page the owner named), or the owner answered it before.',
+      );
+    return {};
+  }
+
+  private eraMap(): EraMapEntry[] {
+    return (
+      parseEraMapSafe(this.d.eraMap?.() ?? DEFAULT_LEGACY_ERA_MAP) ?? parseEraMapSafe(DEFAULT_LEGACY_ERA_MAP)!
+    );
   }
 
   /** Part 2: marks subjects checked at the digest the agent read (a later change makes them due again). */
@@ -1385,18 +1911,21 @@ export class Inconsistencies {
       const marked: Obj[] = [];
       for (const x of list) {
         const s = this.resolveSubject(g.subjects, x.subject);
-        const now = (await runSliced(this.digestSteps(g, s, stored), slicer)).digest;
-        const digest = x.digest ?? now;
-        this.store.markChecked(projectId, s.key, digest, {
-          principalId: who.principalId,
-          label: who.label,
-          run,
-        });
+        const now = await runSliced(this.digestSteps(g, s, stored), slicer);
+        const digest = x.digest ?? now.digest;
+        // I1.2 (part 5): the authority pages' own digest, so a later change to them puts the subject first.
+        this.store.markChecked(
+          projectId,
+          s.key,
+          digest,
+          { principalId: who.principalId, label: who.label, run },
+          digest === now.digest ? now.authorityDigest : null,
+        );
         marked.push({
           subject: s.name,
           key: s.key,
           digest,
-          ...(digest !== now
+          ...(digest !== now.digest
             ? { dueAgain: true, why: 'its passages changed after you read them: it stays in the queue' }
             : {}),
         });
@@ -1427,6 +1956,215 @@ export class Inconsistencies {
     return { decisions: filtered.slice(0, 500).map(decisionView), total: filtered.length };
   }
 
+  // ============================================================================================ I1.2: decided sides
+
+  /**
+   * I1.2 (ADR 0097, part 3): the owner flips a report's decided side: the losing passages become the decided side and
+   * the decided ones lose (each needs a correction before its Fix; the pane asks). Basis `owner`. Audited.
+   */
+  flip(projectId: string, key: string, actor: string): StoredReport {
+    const r = this.openReport(projectId, key);
+    if (r.kind === 'question')
+      throw new InconsistencyError(409, 'IS_A_QUESTION', 'A question has no decided side: answer it.');
+    const passages = r.passages.map((p) => {
+      const { correction: _c, ...rest } = p;
+      void _c;
+      return { ...rest, role: p.role === 'authority' ? ('stale' as const) : ('authority' as const) };
+    });
+    this.store.setReportSide(projectId, r.id, { passages, basis: 'owner', flipped: !r.flipped });
+    this.d.audit?.(actor, 'inconsistency.flip', key, { basis: r.basis }, { projectId, flipped: !r.flipped });
+    return this.store.report(projectId, r.id)!;
+  }
+
+  /**
+   * I1.2 (ADR 0097, part 3): the owner answers a question: the passages named are the decided side, the rest lose
+   * (their corrections the owner writes on Fix). Basis `owner`; the answer kept, and read by agents. Audited.
+   */
+  answer(
+    projectId: string,
+    key: string,
+    decided: readonly string[],
+    note: string,
+    actor: string,
+  ): StoredReport {
+    const r = this.openReport(projectId, key);
+    const ids = new Set(decided);
+    if (ids.size === 0 || ![...ids].every((id) => r.passages.some((p) => p.passageId === id)))
+      throw new InconsistencyError(400, 'NAME_THE_SIDE', 'Name the passage (or passages) that are right.');
+    if (ids.size === r.passages.length)
+      throw new InconsistencyError(
+        400,
+        'NAME_THE_SIDE',
+        'Every passage is right: mark it intentional instead.',
+      );
+    const passages = r.passages.map((p) => ({
+      ...p,
+      role: ids.has(p.passageId) ? ('authority' as const) : ('stale' as const),
+    }));
+    this.store.setReportSide(projectId, r.id, {
+      passages,
+      basis: 'owner',
+      answer: { side: [...ids], note: note.trim(), by: actor, at: new Date(this.d.now()).toISOString() },
+    });
+    this.d.audit?.(actor, 'inconsistency.answer', key, undefined, {
+      projectId,
+      decided: [...ids],
+      note: note.trim(),
+    });
+    return this.store.report(projectId, r.id)!;
+  }
+
+  private openReport(projectId: string, key: string): StoredReport {
+    const id = key.startsWith('ir:') ? key.slice(3) : key;
+    const r = this.store.report(projectId, id);
+    if (!r) throw new InconsistencyError(404, 'ITEM_NOT_FOUND', `No report ${key}.`);
+    const d = this.store.decision(projectId, `ir:${r.id}`);
+    if (r.state !== 'open' || (d && d.decision !== 'fix_failed'))
+      throw new InconsistencyError(409, 'NOT_OPEN', `This report is ${d?.decision ?? r.state}.`);
+    return r;
+  }
+
+  // ============================================================================================ I1.2: agents' declarations
+
+  /** The terms a declaration may hold: not on the stoplist, long enough (RETIRED_TERM_STOPLIST, RETIRED_TERM_MIN_LENGTH). */
+  checkTerms(terms: readonly string[]): void {
+    const stop = new Set(
+      listOf(this.d.retiredStoplist?.() ?? DEFAULT_RETIRED_TERM_STOPLIST.join(', ')).map((t) => normText(t)),
+    );
+    const min = this.d.retiredMinLength?.() ?? DEFAULT_RETIRED_TERM_MIN_LENGTH;
+    const bad = terms
+      .map((t) => tidy(t))
+      .filter((t) => stop.has(normText(t)) || normText(t).replace(/ /g, '').length < min);
+    if (bad.length > 0)
+      throw new InconsistencyError(
+        400,
+        'TERM_TOO_GENERIC',
+        `${bad.map((t) => `“${t}”`).join(', ')}: too generic to retire (on the stoplist, or shorter than ${min} letters). Retire the description itself (“blonde”, “blue-violet eyes”).`,
+        { terms: bad, minLength: min },
+      );
+  }
+
+  /**
+   * I1.2 (ADR 0097, part 4): an agent declares a retired description it found (or made, rewriting): the subject, the
+   * terms, what replaces them, and its basis (the authority pages that say so, and what changed on them). Recorded with
+   * the agent; the nightly audit finds what still uses the terms; the owner lists, edits, disables or removes it.
+   */
+  async declareRetired(
+    projectId: string,
+    who: Reporter,
+    i: {
+      readonly subject: string;
+      readonly terms: readonly string[];
+      readonly replacement: string;
+      readonly basis: { readonly pages: readonly string[]; readonly change: string };
+      readonly aliases?: readonly string[];
+    },
+  ): Promise<RetiredDeclaration> {
+    this.checkTerms(i.terms);
+    if (tidy(i.basis.change) === '')
+      throw new InconsistencyError(400, 'NO_BASIS', 'Say what changed on the basis pages (basis.change).');
+    const { w, subjects } = await this.withGeneration(projectId, (g) => g);
+    for (const id of i.basis.pages) {
+      const p = w.page(id);
+      if (p.lifecycle !== 'Authoritative' || p.area !== null)
+        throw new InconsistencyError(
+          400,
+          'BASIS_NOT_CANON',
+          `${p.name}: a basis page is an Authoritative page of current canon (it is ${p.area ?? p.lifecycle ?? 'not indexed'}).`,
+        );
+    }
+    let identityPageId: string | null;
+    try {
+      identityPageId = this.resolveSubject(subjects, i.subject).identityPageId;
+    } catch {
+      identityPageId = null; // a subject that is no character: kept by its name
+    }
+    const input = this.checkDeclaration({
+      subject: i.subject,
+      identityPageId,
+      authorityPageIds: i.basis.pages,
+      terms: i.terms,
+      replacement: i.replacement,
+      aliases: i.aliases ?? [],
+      note: `Declared by ${who.label}: ${tidy(i.basis.change)}`,
+      origin: 'agent',
+      principalId: who.principalId,
+      basis: { pages: [...i.basis.pages], change: tidy(i.basis.change) },
+    });
+    const resolved = await this.resolveDeclarationSubject(projectId, input);
+    const d = this.store.addDeclaration(projectId, { ...input, ...resolved }, who.principalId);
+    this.d.audit?.(who.principalId, 'inconsistency.declare_retired', d.id, undefined, {
+      projectId,
+      subject: d.subject,
+      terms: d.terms,
+      basis: d.basis,
+    });
+    return d;
+  }
+
+  /**
+   * I1.2 (ADR 0097, part 4): candidates for a retired description: the words an earlier snapshot of the subject's
+   * authority pages used that they no longer use (sentences gone, and their words not elsewhere on the pages now),
+   * past the stoplist and the minimum length. Free: the snapshots and the index.
+   */
+  async retiredCandidates(projectId: string, q: string, o: { readonly since?: string } = {}): Promise<Obj> {
+    const h = this.d.pieceHistory;
+    if (!h)
+      throw new InconsistencyError(503, 'NO_HISTORY', 'The snapshots are not available on this bridge.');
+    const { w, subjects } = await this.withGeneration(projectId, (g) => g);
+    const s = this.resolveSubject(subjects, q);
+    const sinceMs = o.since ? Date.parse(o.since) : Number.NaN;
+    const stop = new Set(
+      listOf(this.d.retiredStoplist?.() ?? DEFAULT_RETIRED_TERM_STOPLIST.join(', ')).map((t) => normText(t)),
+    );
+    const min = this.d.retiredMinLength?.() ?? DEFAULT_RETIRED_TERM_MIN_LENGTH;
+    const read = pageUnits(this.d.db, 'indexed');
+    const nameWords = new Set(s.names.flatMap((n) => normText(n).split(' ')));
+    const out: Obj[] = [];
+    const slicer = new Slicer();
+    for (const pageId of s.authorityPageIds) {
+      if (slicer.due()) await slicer.turn();
+      const units = read(projectId, pageId).filter((u) => u.unit === 'text' || u.unit === 'heading');
+      const nowText = units.map((u) => u.text).join('\n');
+      const nowWords = new Set(normText(nowText).split(' '));
+      const nowSentences = new Set(units.flatMap((u) => passageSentences(u.text)).map(normHash));
+      for (const documentId of [
+        ...new Set(units.map((u) => u.documentId).filter((x): x is string => x !== null)),
+      ]) {
+        const states = await h(projectId, pageId, { documentId });
+        const then = Number.isNaN(sinceMs)
+          ? states[states.length - 1]
+          : (states.find((x) => x.takenAt <= sinceMs) ?? states[states.length - 1]);
+        if (!then?.text) continue;
+        const gone = passageSentences(then.text.replace(/\n+/g, '. ')).filter(
+          (x) => !nowSentences.has(normHash(x)),
+        );
+        for (const sentence of gone) {
+          const words = [...new Set(normText(sentence).split(' '))].filter(
+            (x) =>
+              x.length >= min && !stop.has(x) && !nowWords.has(x) && !nameWords.has(x) && !/^\d+$/u.test(x),
+          );
+          if (words.length === 0) continue;
+          out.push({
+            page: { id: pageId, name: w.page(pageId).name },
+            snapshotAt: new Date(then.takenAt).toISOString(),
+            sentence: clip(sentence, 400),
+            terms: words.slice(0, 12),
+          });
+        }
+      }
+    }
+    return {
+      subject: { key: s.key, name: s.name },
+      authorityPages: [...s.authorityPageIds].map((id) => ({ id, name: w.page(id).name })),
+      candidates: out.slice(0, 200),
+      note:
+        out.length === 0
+          ? 'No words of an earlier snapshot of its authority pages are gone from them.'
+          : 'Words the authority pages used then and no longer use. Declare those that were retired (inconsistency_declare_retired), with what replaced them; ignore the rest.',
+    };
+  }
+
   // ============================================================================================ Part 3: the pane
 
   private findings(projectId: string, categories: string[]): Finding[] {
@@ -1451,6 +2189,7 @@ export class Inconsistencies {
       readonly offset: number;
     },
   ): { items: PaneItem[]; total: number; counts: Obj; subjects: { key: string; name: string }[] } {
+    this.settleFixes(projectId);
     const decisions = new Map(this.store.decisions(projectId).map((d) => [d.itemKey, d]));
     const all: PaneItem[] = [];
     for (const x of this.findings(projectId, ['consistency'])) {
@@ -1467,7 +2206,8 @@ export class Inconsistencies {
         kind: 'consistency',
         subject,
         subjectKey: x.pageId ? `page:${x.pageId}` : '',
-        state: d?.decision ?? 'open',
+        state: stateOf(d),
+        fixError: failedWith(d),
         summary: x.message,
         code: x.code,
         findingId: x.id,
@@ -1497,7 +2237,8 @@ export class Inconsistencies {
         kind: 'retired',
         subject: typeof e.subject === 'string' ? e.subject : '',
         subjectKey: typeof e.subjectKey === 'string' ? e.subjectKey : '',
-        state: d?.decision ?? 'open',
+        state: stateOf(d),
+        fixError: failedWith(d),
         summary: x.message,
         code: x.code,
         findingId: x.id,
@@ -1541,7 +2282,8 @@ export class Inconsistencies {
         kind: 'report',
         subject: r.subject,
         subjectKey: r.subjectKey,
-        state: r.state,
+        state: d ? stateOf(d) : r.state,
+        fixError: failedWith(d),
         summary: `${r.aspect}: ${r.conflict}`,
         code: null,
         findingId: null,
@@ -1550,23 +2292,34 @@ export class Inconsistencies {
           id: r.authorityPageId,
           name: r.passages.find((p) => p.pageId === r.authorityPageId)?.pageName ?? r.authorityPageId,
         },
-        passages: r.passages.map((p) => ({
-          role: p.role,
-          passageId: p.passageId,
-          page: { id: p.pageId, name: p.pageName },
-          lifecycle: p.lifecycle,
-          section: p.section,
-          field: p.field,
-          documentId: p.documentId,
-          blockId: p.blockId,
-          excerpt: p.text,
-          ...(p.correction ? { correction: p.correction } : {}),
-        })),
+        // I1.2 (part 3): the decided side first, then the losing side (a question's sides as asked).
+        passages: [...r.passages]
+          .sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role])
+          .map((p) => ({
+            role: p.role,
+            passageId: p.passageId,
+            page: { id: p.pageId, name: p.pageName },
+            lifecycle: p.lifecycle,
+            section: p.section,
+            field: p.field,
+            documentId: p.documentId,
+            blockId: p.blockId,
+            excerpt: p.text,
+            ...(p.correction ? { correction: p.correction } : {}),
+            ...(p.changedAt ? { changedAt: p.changedAt } : {}),
+          })),
         reasoning: r.reasoning,
         agent: r.principalLabel,
         decision: d,
-        fix: 'fix',
+        // A question has no losing side to fix until the owner answers it.
+        fix: r.kind === 'question' && !r.answer ? null : 'fix',
         createdAt: r.createdAt,
+        reportKind: r.kind,
+        basis: r.basis,
+        question: r.question,
+        ...(r.answer ? { answer: r.answer } : {}),
+        flipped: r.flipped,
+        ...sumsOf(r.passages),
       });
     }
     // A rule's item the owner decided whose finding is gone since (the nightly run no longer reports it: suppressed,
@@ -1580,7 +2333,8 @@ export class Inconsistencies {
         kind: d.itemKey.startsWith('cf:') ? 'consistency' : 'retired',
         subject: d.subject,
         subjectKey: d.subjectKey,
-        state: d.decision,
+        state: stateOf(d),
+        fixError: failedWith(d),
         summary: d.summary,
         code: null,
         findingId: null,
@@ -1604,7 +2358,7 @@ export class Inconsistencies {
         (!f.source || i.source === f.source) &&
         (!q || i.subjectKey === f.subject || textKey(i.subject).includes(q)),
     );
-    const counts: Obj = { open: 0, intentional: 0, dismissed: 0, fixed: 0, rule: 0, agent: 0 };
+    const counts: Obj = { open: 0, intentional: 0, dismissed: 0, fixing: 0, fixed: 0, rule: 0, agent: 0 };
     for (const i of all) {
       counts[i.state] = Number(counts[i.state] ?? 0) + 1;
       if (i.state === 'open') counts[i.source] = Number(counts[i.source]) + 1;
@@ -1639,6 +2393,8 @@ export class Inconsistencies {
   ): StoredDecision {
     const i = this.item(projectId, key);
     const before = this.store.decision(projectId, key);
+    if (before?.decision === 'fixing')
+      throw new InconsistencyError(409, 'FIX_RUNNING', 'Its Fix is still running: wait for it to finish.');
     const d = this.store.decide(projectId, {
       itemKey: key,
       source: i.source,
@@ -1647,6 +2403,7 @@ export class Inconsistencies {
       subjectKey: i.subjectKey,
       summary: i.summary,
       note: note.trim(),
+      matchKeys: this.matchKeysOf(projectId, i),
       by: actor,
     });
     if (i.reportId) this.store.setReportState(projectId, i.reportId, decision);
@@ -1677,7 +2434,7 @@ export class Inconsistencies {
   reopen(projectId: string, key: string, actor: string): void {
     const i = this.item(projectId, key);
     const before = this.store.decision(projectId, key);
-    if (!before || before.decision === 'fixed')
+    if (!before || (before.decision !== 'intentional' && before.decision !== 'dismissed'))
       throw new InconsistencyError(
         409,
         'NOT_DECIDED',
@@ -1734,22 +2491,109 @@ export class Inconsistencies {
       title: `Inconsistencies: ${i.subject}: ${page.name}`,
     });
     const jobId = r.jobId ?? null;
+    const proposalId = r.proposalId ?? null;
+    // I1.2 (ADR 0097, 0a): `fixing` while the job runs; `fixed` only once it finished and verified (settleFixes).
     this.store.decide(projectId, {
       itemKey: key,
       source: i.source,
-      decision: 'fixed',
+      decision: 'fixing',
       subject: i.subject,
       subjectKey: i.subjectKey,
       summary: i.summary,
       note: `“${clip(before, 300)}” → “${clip(after, 300)}”`,
       jobId,
+      proposalId,
+      matchKeys: this.matchKeysOf(projectId, i),
       by: actor,
     });
-    if (i.reportId) this.store.setReportState(projectId, i.reportId, 'fixed');
-    this.d.audit?.(actor, 'inconsistency.fix', key, { text: before }, { projectId, text: after, jobId });
-    return { ...r, item: key };
+    this.d.audit?.(
+      actor,
+      'inconsistency.fix',
+      key,
+      { text: before },
+      { projectId, text: after, jobId, proposalId },
+    );
+    this.settleFixes(projectId);
+    const now = this.store.decision(projectId, key);
+    return {
+      ...r,
+      item: key,
+      state: now ? stateOf(now) : 'fixing',
+      ...(now?.decision === 'fix_failed' ? { error: now.error } : {}),
+    };
+  }
+
+  /**
+   * I1.2 (ADR 0097, 0a): the Fixes still running, settled from their jobs: `fixed` once the job finished (its verify
+   * step passed), back to open with the error when it failed or was cancelled. Run when the pane reads and on a timer.
+   */
+  settleFixes(projectId?: string): number {
+    let settled = 0;
+    for (const d of this.store.fixing(projectId)) {
+      const pid = (d as StoredDecision & { projectId?: string }).projectId ?? projectId;
+      if (!pid) continue;
+      const o = this.d.fixOutcome
+        ? this.d.fixOutcome(pid, { jobId: d.jobId, proposalId: d.proposalId })
+        : { state: 'succeeded' as const };
+      if (o.state === 'running') continue;
+      const outcome = o.state === 'succeeded' ? 'fixed' : 'fix_failed';
+      const error = o.state === 'failed' ? (o.error ?? 'The fix did not finish.') : null;
+      this.store.settleFix(pid, d.itemKey, outcome, error);
+      if (d.itemKey.startsWith('ir:') && outcome === 'fixed')
+        this.store.setReportState(pid, d.itemKey.slice(3), 'fixed');
+      this.d.audit?.(
+        'system',
+        `inconsistency.${outcome}`,
+        d.itemKey,
+        { decision: 'fixing' },
+        {
+          projectId: pid,
+          jobId: d.jobId,
+          ...(error ? { error } : {}),
+        },
+      );
+      settled++;
+    }
+    return settled;
+  }
+
+  /** I1.2 (ADR 0097, 0b): the normalised-text keys a decision on this item is matched by. */
+  private matchKeysOf(projectId: string, i: PaneItem): string[] {
+    if (i.kind === 'retired') {
+      const f = i.findingId !== null ? this.d.audits?.()?.store.get(projectId, i.findingId) : null;
+      const k = f && typeof f.evidence.matchKey === 'string' ? f.evidence.matchKey : null;
+      return k ? [k] : [];
+    }
+    if (i.kind === 'report' && i.reportId) {
+      const r = this.store.report(projectId, i.reportId);
+      if (!r) return [];
+      return r.passages
+        .filter((p) => p.role === 'stale')
+        .map((p) => reportMatchKey(r.subjectKey, r.aspect, p.text));
+    }
+    return [];
   }
 }
+
+const ROLE_ORDER: Readonly<Record<'authority' | 'stale' | 'side', number>> = {
+  authority: 0,
+  stale: 1,
+  side: 2,
+};
+
+/** A passage's changedAt as the context shows it. */
+function changedView(c: ChangedAt | undefined): Obj {
+  if (!c || c.noHistory) return { changedAt: null, history: 'no snapshot of this page' };
+  if (c.afterSnapshots) return { changedAt: null, newerThanSnapshots: true };
+  if (c.changedAt) return { changedAt: c.changedAt };
+  return { changedAt: null, earliestSnapshot: c.earliestSnapshot };
+}
+
+/** The pane's state of a decided item: a failed Fix is open again (with its error). */
+const stateOf = (d: StoredDecision | null): 'open' | Decision =>
+  !d || d.decision === 'fix_failed' ? 'open' : d.decision;
+const failedWith = (d: StoredDecision | null): string | null =>
+  d?.decision === 'fix_failed' ? (d.error ?? 'The fix did not finish.') : null;
 
 /** A decision as agents and the pane read it. */
 export function decisionView(d: StoredDecision): Obj {
@@ -1760,6 +2604,7 @@ export function decisionView(d: StoredDecision): Obj {
     subject: d.subject,
     summary: d.summary,
     ...(d.note ? { note: d.note } : {}),
+    ...(d.decision === 'fix_failed' && d.error ? { error: d.error } : {}),
     decidedAt: d.decidedAt,
   };
 }
@@ -1774,4 +2619,24 @@ export function suggestCorrection(
   if (!replacement || kind !== 'plain' || term === '') return sentence;
   const i = sentence.indexOf(term);
   return i < 0 ? sentence : `${sentence.slice(0, i)}${replacement}${sentence.slice(i + term.length)}`;
+}
+
+/** The sums warning of a report's sides (part 3), or nothing. */
+function sumsOf(passages: readonly { readonly role: string; readonly text: string }[]): { sums?: string } {
+  const decided = passages.filter((p) => p.role === 'authority').map((p) => p.text);
+  const losing = passages.filter((p) => p.role !== 'authority').map((p) => p.text);
+  const t =
+    decided.length > 0 && losing.length > 0
+      ? possibleTotal(decided, losing)
+      : passages.length > 1
+        ? possibleTotal(
+            [passages[0]!.text],
+            passages.slice(1).map((p) => p.text),
+          )
+        : null;
+  return t
+    ? {
+        sums: `${t.how}: one side may count a total the other counts in parts. Check that both count the same thing before you fix.`,
+      }
+    : {};
 }

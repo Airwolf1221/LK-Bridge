@@ -41,7 +41,7 @@ import { blocksForWrite, droppedWords, type BlocksForWrite } from '../../lk/spec
 import { blockwiseJob, validateBlockOp } from '../../pages/blockwise-job.js';
 import { defineTool } from './define.js';
 import { chronologyTableNote } from './chronology-note.js';
-import { runWriteJob } from './write-job.js';
+import { canonOnly, runWriteJob } from './write-job.js';
 import { lastMajorRevisionArg } from './schemas.js';
 import type { LmrMode } from '../../jobs/lmr-hook.js';
 import { pickDocument } from './read-document.js';
@@ -576,6 +576,10 @@ export function writePageTool(deps: ToolDeps): McpToolProvider {
             ...(args.lastMajorRevision ? { lastMajorRevision: args.lastMajorRevision } : {}),
           });
         }
+        // I1.2 (ADR 0097, part 8): CANON_ONLY_LINT on this direct path too (the block-by-block path lints in runWriteJob).
+        const lint = await canonOnly(pd, 'write_page', { proposal: { operation } });
+        if (lint.refuse) return errorResult(lint.refuse.error, pd);
+        const canonNote = lint.warn ? { canonOnly: lint.warn } : {};
         let run;
         try {
           run = await pd.engine.run(
@@ -634,6 +638,7 @@ export function writePageTool(deps: ToolDeps): McpToolProvider {
               {
                 ...head,
                 ...tableNote,
+                ...canonNote,
                 status: 'written',
                 version: newVersion,
                 previousVersion: plan.version,
