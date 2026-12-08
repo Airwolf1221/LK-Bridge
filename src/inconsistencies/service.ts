@@ -25,6 +25,7 @@ import { Slicer } from '../observability/slices.js';
 import type { AuditStore } from '../audits/store.js';
 import type { Finding } from '../audits/types.js';
 import { findTerms, isRetirementStatement, retiredMentions, type MentionKind } from './retired.js';
+import { normHash, reportMatchKey, retiredMatchKey } from './text.js';
 import {
   InconsistencyError,
   InconsistencyStore,
@@ -137,10 +138,12 @@ export interface PaneItem {
   readonly reportId: string | null;
   readonly authority: { readonly id: string; readonly name: string } | null;
   /** The passages involved, side by side (a stale one carries its suggested correction). */
-  readonly passages: readonly (Obj & { readonly role: 'authority' | 'stale' })[];
+  readonly passages: readonly (Obj & { readonly role: 'authority' | 'stale' | 'side' })[];
   readonly reasoning: string | null;
   readonly agent: string | null;
   readonly decision: StoredDecision | null;
+  /** I1.2 (ADR 0096, 0a): the last Fix's error, when it failed (the item is open again). */
+  readonly fixError?: string | null;
   /** What the pane offers: `fix` (Fix), `pick` (arkona_consistency's "Pick the right value"). */
   readonly fix: 'fix' | 'pick' | null;
   readonly negated?: boolean;
@@ -174,6 +177,14 @@ export interface InconsistencyDeps {
   /** P1 (ADR 0095): whether background work may run for the project (not for a sandbox project). Absent: yes. */
   readonly runsFor?: (projectId: string) => boolean;
   readonly now: () => number;
+  /**
+   * I1.2 (ADR 0096, 0a): how a Fix's job (or the proposal standing for it) ended: `running` while it runs, `succeeded`
+   * once it finished and verified, `failed` (or cancelled) with its error. Absent: a Fix is settled as fixed at once.
+   */
+  readonly fixOutcome?: (
+    projectId: string,
+    ref: { readonly jobId: string | null; readonly proposalId: string | null },
+  ) => { readonly state: 'running' | 'succeeded' | 'failed'; readonly error?: string | null };
   readonly audit?: (
     actor: string,
     action: string,
@@ -592,6 +603,8 @@ export class Inconsistencies {
     const names = this.nameIndex(w, subjects);
     const inScope = this.d.consistency.d.appraisal.index.pages(projectId);
     const suppressed = this.store.suppressed(projectId);
+    // I1.2 (ADR 0096, 0b): a decision also holds by the passage's words, so it survives the passage moving or a new id.
+    const matches = this.store.suppressedMatches(projectId);
     const read = pageUnits(this.d.db, 'indexed');
     const slicer = new Slicer();
     const out: RetiredAuditItem[] = [];
@@ -627,7 +640,12 @@ export class Inconsistencies {
               // The authority pages' own statements that the term is retired are what the declaration rests on.
               if (authority && m.kind === 'retirement') continue;
               const key = `${decl.id}:${p.id}:${textKey(m.term)}`;
-              if (seen.has(key) || suppressed.has(retiredItemKey(key))) continue;
+              if (
+                seen.has(key) ||
+                suppressed.has(retiredItemKey(key)) ||
+                matches.has(retiredMatchKey(decl.id, m.term, p.text))
+              )
+                continue;
               seen.add(key);
               const code: RetiredCode =
                 m.kind === 'plain' ? 'retired_description' : 'retired_description_negated';
@@ -651,6 +669,7 @@ export class Inconsistencies {
                 message: `${info.name}${where} describes ${s.name} as “${m.text}”, a retired description${decl.replacement ? ` (now: ${decl.replacement})` : ''}${how}: “${clip(p.text, 200)}”`,
                 evidence: {
                   itemKey: retiredItemKey(key),
+                  matchKey: retiredMatchKey(decl.id, m.term, p.text),
                   declarationId: decl.id,
                   subject: s.name,
                   subjectKey: s.key,
@@ -902,13 +921,17 @@ export class Inconsistencies {
     const dedupeKey = sha1([s.key, aspectKey, ...staleIds].join('\u0001')).slice(0, 24);
     // Deduplicated by the passages and the conflict: the same stale passage reported for the same aspect, open,
     // intentional or dismissed, is refused.
+    // I1.2 (ADR 0096, 0b): also by the stale passages' normalised words (a passage moved or re-ided is the same one).
+    const staleHashes = new Set(stale.map((p) => normHash(byId.get(p.passageId)!.text)));
     const standing = this.store
       .reports(projectId, { subjectKey: s.key, states: ['open', 'intentional', 'dismissed'] })
       .find(
         (r) =>
           r.dedupeKey === dedupeKey ||
           (textKey(r.aspect) === aspectKey &&
-            r.passages.some((p) => p.role === 'stale' && staleIds.includes(p.passageId))),
+            r.passages.some(
+              (p) => p.role === 'stale' && (staleIds.includes(p.passageId) || staleHashes.has(normHash(p.text))),
+            )),
       );
     if (standing)
       throw new InconsistencyError(
@@ -919,12 +942,24 @@ export class Inconsistencies {
       );
     // A retired-description item on the same passage: the rule already reports it, or the owner decided it.
     const ruleKeys = [...this.store.suppressed(projectId)].filter((k) => k.startsWith('rd:'));
-    const ruleHit = staleIds.find((id) => ruleKeys.some((k) => k.includes(`:${id}:`)));
+    const matchKeys = [...this.store.suppressedMatches(projectId)];
+    const ruleHit =
+      staleIds.find((id) => ruleKeys.some((k) => k.includes(`:${id}:`))) ??
+      stale
+        .map((p) => p.passageId)
+        .find((id) => {
+          const h = normHash(byId.get(id)!.text);
+          return matchKeys.some(
+            (k) =>
+              (k.startsWith('rd:') && k.endsWith(`:h:${h}`)) ||
+              k === reportMatchKey(s.key, aspect, byId.get(id)!.text),
+          );
+        });
     if (ruleHit)
       throw new InconsistencyError(
         409,
         'DECIDED_BY_OWNER',
-        `${ruleHit}: the owner marked the retired-description finding on this passage intentional or dismissed; nothing was recorded.`,
+        `${ruleHit}: the owner marked a finding on this passage (or the same words elsewhere) intentional or dismissed; nothing was recorded.`,
       );
     const auditStore = this.d.audits?.()?.store;
     if (auditStore) {
@@ -1060,6 +1095,7 @@ export class Inconsistencies {
       readonly offset: number;
     },
   ): { items: PaneItem[]; total: number; counts: Obj; subjects: { key: string; name: string }[] } {
+    this.settleFixes(projectId);
     const decisions = new Map(this.store.decisions(projectId).map((d) => [d.itemKey, d]));
     const all: PaneItem[] = [];
     for (const x of this.findings(projectId, ['consistency'])) {
@@ -1076,7 +1112,8 @@ export class Inconsistencies {
         kind: 'consistency',
         subject,
         subjectKey: x.pageId ? `page:${x.pageId}` : '',
-        state: d?.decision ?? 'open',
+        state: stateOf(d),
+        fixError: failedWith(d),
         summary: x.message,
         code: x.code,
         findingId: x.id,
@@ -1106,7 +1143,8 @@ export class Inconsistencies {
         kind: 'retired',
         subject: typeof e.subject === 'string' ? e.subject : '',
         subjectKey: typeof e.subjectKey === 'string' ? e.subjectKey : '',
-        state: d?.decision ?? 'open',
+        state: stateOf(d),
+        fixError: failedWith(d),
         summary: x.message,
         code: x.code,
         findingId: x.id,
@@ -1150,7 +1188,8 @@ export class Inconsistencies {
         kind: 'report',
         subject: r.subject,
         subjectKey: r.subjectKey,
-        state: r.state,
+        state: d ? stateOf(d) : r.state,
+        fixError: failedWith(d),
         summary: `${r.aspect}: ${r.conflict}`,
         code: null,
         findingId: null,
@@ -1189,7 +1228,8 @@ export class Inconsistencies {
         kind: d.itemKey.startsWith('cf:') ? 'consistency' : 'retired',
         subject: d.subject,
         subjectKey: d.subjectKey,
-        state: d.decision,
+        state: stateOf(d),
+        fixError: failedWith(d),
         summary: d.summary,
         code: null,
         findingId: null,
@@ -1213,7 +1253,7 @@ export class Inconsistencies {
         (!f.source || i.source === f.source) &&
         (!q || i.subjectKey === f.subject || textKey(i.subject).includes(q)),
     );
-    const counts: Obj = { open: 0, intentional: 0, dismissed: 0, fixed: 0, rule: 0, agent: 0 };
+    const counts: Obj = { open: 0, intentional: 0, dismissed: 0, fixing: 0, fixed: 0, rule: 0, agent: 0 };
     for (const i of all) {
       counts[i.state] = Number(counts[i.state] ?? 0) + 1;
       if (i.state === 'open') counts[i.source] = Number(counts[i.source]) + 1;
@@ -1248,6 +1288,8 @@ export class Inconsistencies {
   ): StoredDecision {
     const i = this.item(projectId, key);
     const before = this.store.decision(projectId, key);
+    if (before?.decision === 'fixing')
+      throw new InconsistencyError(409, 'FIX_RUNNING', 'Its Fix is still running: wait for it to finish.');
     const d = this.store.decide(projectId, {
       itemKey: key,
       source: i.source,
@@ -1256,6 +1298,7 @@ export class Inconsistencies {
       subjectKey: i.subjectKey,
       summary: i.summary,
       note: note.trim(),
+      matchKeys: this.matchKeysOf(projectId, i),
       by: actor,
     });
     if (i.reportId) this.store.setReportState(projectId, i.reportId, decision);
@@ -1286,7 +1329,7 @@ export class Inconsistencies {
   reopen(projectId: string, key: string, actor: string): void {
     const i = this.item(projectId, key);
     const before = this.store.decision(projectId, key);
-    if (!before || before.decision === 'fixed')
+    if (!before || (before.decision !== 'intentional' && before.decision !== 'dismissed'))
       throw new InconsistencyError(
         409,
         'NOT_DECIDED',
@@ -1343,22 +1386,83 @@ export class Inconsistencies {
       title: `Inconsistencies: ${i.subject}: ${page.name}`,
     });
     const jobId = r.jobId ?? null;
+    const proposalId = r.proposalId ?? null;
+    // I1.2 (ADR 0096, 0a): `fixing` while the job runs; `fixed` only once it finished and verified (settleFixes).
     this.store.decide(projectId, {
       itemKey: key,
       source: i.source,
-      decision: 'fixed',
+      decision: 'fixing',
       subject: i.subject,
       subjectKey: i.subjectKey,
       summary: i.summary,
       note: `“${clip(before, 300)}” → “${clip(after, 300)}”`,
       jobId,
+      proposalId,
+      matchKeys: this.matchKeysOf(projectId, i),
       by: actor,
     });
-    if (i.reportId) this.store.setReportState(projectId, i.reportId, 'fixed');
-    this.d.audit?.(actor, 'inconsistency.fix', key, { text: before }, { projectId, text: after, jobId });
-    return { ...r, item: key };
+    this.d.audit?.(actor, 'inconsistency.fix', key, { text: before }, { projectId, text: after, jobId, proposalId });
+    this.settleFixes(projectId);
+    const now = this.store.decision(projectId, key);
+    return {
+      ...r,
+      item: key,
+      state: now ? stateOf(now) : 'fixing',
+      ...(now?.decision === 'fix_failed' ? { error: now.error } : {}),
+    };
+  }
+
+  /**
+   * I1.2 (ADR 0096, 0a): the Fixes still running, settled from their jobs: `fixed` once the job finished (its verify
+   * step passed), back to open with the error when it failed or was cancelled. Run when the pane reads and on a timer.
+   */
+  settleFixes(projectId?: string): number {
+    let settled = 0;
+    for (const d of this.store.fixing(projectId)) {
+      const pid = (d as StoredDecision & { projectId?: string }).projectId ?? projectId;
+      if (!pid) continue;
+      const o = this.d.fixOutcome
+        ? this.d.fixOutcome(pid, { jobId: d.jobId, proposalId: d.proposalId })
+        : { state: 'succeeded' as const };
+      if (o.state === 'running') continue;
+      const outcome = o.state === 'succeeded' ? 'fixed' : 'fix_failed';
+      const error = o.state === 'failed' ? (o.error ?? 'The fix did not finish.') : null;
+      this.store.settleFix(pid, d.itemKey, outcome, error);
+      if (d.itemKey.startsWith('ir:') && outcome === 'fixed')
+        this.store.setReportState(pid, d.itemKey.slice(3), 'fixed');
+      this.d.audit?.('system', `inconsistency.${outcome}`, d.itemKey, { decision: 'fixing' }, {
+        projectId: pid,
+        jobId: d.jobId,
+        ...(error ? { error } : {}),
+      });
+      settled++;
+    }
+    return settled;
+  }
+
+  /** I1.2 (ADR 0096, 0b): the normalised-text keys a decision on this item is matched by. */
+  private matchKeysOf(projectId: string, i: PaneItem): string[] {
+    if (i.kind === 'retired') {
+      const f = i.findingId !== null ? this.d.audits?.()?.store.get(projectId, i.findingId) : null;
+      const k = f && typeof f.evidence.matchKey === 'string' ? f.evidence.matchKey : null;
+      return k ? [k] : [];
+    }
+    if (i.kind === 'report' && i.reportId) {
+      const r = this.store.report(projectId, i.reportId);
+      if (!r) return [];
+      return r.passages
+        .filter((p) => p.role === 'stale')
+        .map((p) => reportMatchKey(r.subjectKey, r.aspect, p.text));
+    }
+    return [];
   }
 }
+
+/** The pane's state of a decided item: a failed Fix is open again (with its error). */
+const stateOf = (d: StoredDecision | null): 'open' | Decision =>
+  !d || d.decision === 'fix_failed' ? 'open' : d.decision;
+const failedWith = (d: StoredDecision | null): string | null =>
+  d?.decision === 'fix_failed' ? (d.error ?? 'The fix did not finish.') : null;
 
 /** A decision as agents and the pane read it. */
 export function decisionView(d: StoredDecision): Obj {
@@ -1369,6 +1473,7 @@ export function decisionView(d: StoredDecision): Obj {
     subject: d.subject,
     summary: d.summary,
     ...(d.note ? { note: d.note } : {}),
+    ...(d.decision === 'fix_failed' && d.error ? { error: d.error } : {}),
     decidedAt: d.decidedAt,
   };
 }

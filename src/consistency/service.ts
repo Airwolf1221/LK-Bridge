@@ -152,6 +152,11 @@ export interface World {
   readonly given: ReadonlyMap<string, ReadonlySet<string>>;
   /** CR-2026-11-R4 (RC-19): a name's key is a title ("the Kaiser", "Kaiser"): it counts only on its own pages. */
   titleLike(key: string): boolean;
+  /**
+   * I1.2 (ADR 0096, part 1): whether a value can name anyone: not blank, no placeholder, none of the pack's never-values
+   * (`Unknown`, `Unestablished`, `None`, the rules' `Unrecorded`), not punctuation alone.
+   */
+  nameValue(v: string): boolean;
   readonly chronologyPageId: string | null;
   readonly problems: readonly string[];
   /** A page's lifecycle, area, name and path (labels from the overlay; never guessed). */
@@ -184,6 +189,17 @@ export interface CharacterFacts {
 }
 
 const sha1 = (s: string) => createHash('sha1').update(s).digest('hex');
+
+/**
+ * I1.2 (ADR 0096, part 1): the predicate every subject name is built through. `base` is the pack's `usableName` (its
+ * never-values and placeholders); `gaps` the consistency rules' deliberate-gap words (textKey'd).
+ */
+export function nameValuePredicate(base: (v: string) => boolean, gaps: ReadonlySet<string>): (v: string) => boolean {
+  return (v: string) => {
+    const t = v.trim();
+    return t !== '' && /[\p{L}\p{N}]/u.test(t) && !gaps.has(textKey(t)) && base(t);
+  };
+}
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const iso = (t: number) => new Date(t).toISOString();
 const tidyText = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -365,7 +381,9 @@ export class Consistency {
       lifecycle,
       include: new Set(['legacy', 'design']),
     });
-    const usable = usableName(pack);
+    // I1.2 (ADR 0096, part 1): a placeholder is never a name. Beside the pack's never-values and placeholders
+    // (`usableName`), the consistency rules' own gap words (`Unrecorded`) and a value with no letter or digit ("—", "?").
+    const usable = nameValuePredicate(usableName(pack), compiled.unestablished);
     const names = new Map<string, Set<string>>();
     const given = new Map<string, Set<string>>();
     const add = (m: Map<string, Set<string>>, text: string | null | undefined, id: string) => {
@@ -483,6 +501,7 @@ export class Consistency {
       byIdentity,
       names,
       given,
+      nameValue: usable,
       titleLike: (k: string) => {
         const t = compiled.words.titles;
         const bare = k.replace(/^(?:the|a|an)\s+/u, '');

@@ -10,6 +10,14 @@ import { ConfigError } from './index.js';
 import { DEFAULT_LK_ASSET_HOSTS } from '../lk/constants.js';
 import { type OutboundPortAllowlist, parseOutboundPortAllowlist } from '../auth/ports.js';
 import { bool, fraction, intFrom, numberFrom } from './schema-helpers.js';
+import {
+  DEFAULT_CLEANUP_HEADING_PATTERNS,
+  DEFAULT_CLEANUP_PHRASE_PATTERNS,
+  DEFAULT_LEGACY_ERA_MAP,
+  DEFAULT_RETIRED_TERM_STOPLIST,
+  parseEraMapSafe,
+  patternListSafe,
+} from './canon-defaults.js';
 
 export const DEFAULT_PROGRESSION_SETTINGS = {
   ledgerDocument: 'System Ledger',
@@ -128,6 +136,39 @@ export const TOOLS_ENV_SCHEMA = z.object({
   // ---- I1 (ADR 0094): agents' sweeps for inconsistencies
   /** The most inconsistencies one agent may report in one sweep run. */
   INCONSISTENCY_REPORTS_PER_RUN_MAX: intFrom(20, 1, 1_000),
+  // ---- I1.2 (ADR 0096): sweeps that decide, agents' retired descriptions, legacy era dates, the current-canon clean-up
+  /** The most questions (reports the rules cannot decide) one agent may ask in one sweep run. */
+  INCONSISTENCY_QUESTIONS_PER_RUN_MAX: intFrom(10, 1, 1_000),
+  /** Terms too generic for a retired description (comma-separated), refused whoever declares them. */
+  RETIRED_TERM_STOPLIST: z.string().max(4000).default(DEFAULT_RETIRED_TERM_STOPLIST.join(', ')),
+  /** The shortest retired term (characters, without spaces). */
+  RETIRED_TERM_MIN_LENGTH: intFrom(4, 1, 40),
+  /** The archive's era notation mapped to the calendar's ages (`1E=<3A` counts backwards from the start of 3A). */
+  LEGACY_ERA_MAP: z
+    .string()
+    .max(500)
+    .default(DEFAULT_LEGACY_ERA_MAP)
+    .refine((v) => parseEraMapSafe(v) !== null, { message: 'LEGACY_ERA_MAP: not a valid era map' }),
+  /** The clean-up's heading patterns (a JSON array of regular expressions, matched without case). */
+  CLEANUP_HEADING_PATTERNS: z
+    .string()
+    .max(20_000)
+    .default(JSON.stringify(DEFAULT_CLEANUP_HEADING_PATTERNS))
+    .refine((v) => patternListSafe(v) !== null, { message: 'CLEANUP_HEADING_PATTERNS: not a JSON array of regular expressions' }),
+  /** The clean-up's design-history phrase patterns (a JSON array of regular expressions, matched without case). */
+  CLEANUP_PHRASE_PATTERNS: z
+    .string()
+    .max(20_000)
+    .default(JSON.stringify(DEFAULT_CLEANUP_PHRASE_PATTERNS))
+    .refine((v) => patternListSafe(v) !== null, { message: 'CLEANUP_PHRASE_PATTERNS: not a JSON array of regular expressions' }),
+  /** The most words one small clean-up edit may remove from a page (beyond it the edit is a proposal). */
+  CLEANUP_SMALL_EDIT_MAX_WORDS: intFrom(60, 1, 1_000),
+  /** The write-time "current canon only" lint: off, warn (findings in the result) or refuse. */
+  CANON_ONLY_LINT: z.enum(['off', 'warn', 'refuse']).default('warn'),
+  /** The most small clean-up edits one agent may make in one run. */
+  CLEANUP_EDITS_PER_RUN_MAX: intFrom(30, 1, 1_000),
+  /** The most clean-up proposals one agent may make in one run. */
+  CLEANUP_PROPOSALS_PER_RUN_MAX: intFrom(15, 1, 1_000),
   // ---- v2 E1a (ADR 0042): the snapshot store
   /** The snapshot store's directory (objects, manifests). Default: `snapshots/` next to the database. */
   SNAPSHOT_DIR: z.string().min(1).optional(),
@@ -305,6 +346,17 @@ export interface ToolsSettings {
   readonly skillTreeOpenSuggestionsMax?: number;
   /** I1: INCONSISTENCY_REPORTS_PER_RUN_MAX. Optional: the default (20) applies. */
   readonly inconsistencyReportsPerRunMax?: number;
+  /** I1.2 (ADR 0096): the canon settings below. Optional: their defaults apply. */
+  readonly inconsistencyQuestionsPerRunMax?: number;
+  readonly retiredTermStoplist?: string;
+  readonly retiredTermMinLength?: number;
+  readonly legacyEraMap?: string;
+  readonly cleanupHeadingPatterns?: string;
+  readonly cleanupPhrasePatterns?: string;
+  readonly cleanupSmallEditMaxWords?: number;
+  readonly canonOnlyLint?: 'off' | 'warn' | 'refuse';
+  readonly cleanupEditsPerRunMax?: number;
+  readonly cleanupProposalsPerRunMax?: number;
 }
 
 /** v3 F7d (ADR 0077, A1): the defaults of ART_CALL_MAX_IMAGES and ART_CALL_MAX_GROUPS. */
@@ -442,6 +494,16 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   skillTreeMaxElements: 20_000,
   skillTreeOpenSuggestionsMax: 5_000,
   inconsistencyReportsPerRunMax: 20,
+  inconsistencyQuestionsPerRunMax: 10,
+  retiredTermStoplist: DEFAULT_RETIRED_TERM_STOPLIST.join(', '),
+  retiredTermMinLength: 4,
+  legacyEraMap: DEFAULT_LEGACY_ERA_MAP,
+  cleanupHeadingPatterns: JSON.stringify(DEFAULT_CLEANUP_HEADING_PATTERNS),
+  cleanupPhrasePatterns: JSON.stringify(DEFAULT_CLEANUP_PHRASE_PATTERNS),
+  cleanupSmallEditMaxWords: 60,
+  canonOnlyLint: 'warn',
+  cleanupEditsPerRunMax: 30,
+  cleanupProposalsPerRunMax: 15,
 };
 
 /** Parses and validates the tool-layer environment variables. Never echoes values, only names. */
@@ -532,6 +594,16 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     skillTreeMaxElements: e.SKILL_TREE_MAX_ELEMENTS,
     skillTreeOpenSuggestionsMax: e.SKILL_TREE_OPEN_SUGGESTIONS_MAX,
     inconsistencyReportsPerRunMax: e.INCONSISTENCY_REPORTS_PER_RUN_MAX,
+    inconsistencyQuestionsPerRunMax: e.INCONSISTENCY_QUESTIONS_PER_RUN_MAX,
+    retiredTermStoplist: e.RETIRED_TERM_STOPLIST,
+    retiredTermMinLength: e.RETIRED_TERM_MIN_LENGTH,
+    legacyEraMap: e.LEGACY_ERA_MAP,
+    cleanupHeadingPatterns: e.CLEANUP_HEADING_PATTERNS,
+    cleanupPhrasePatterns: e.CLEANUP_PHRASE_PATTERNS,
+    cleanupSmallEditMaxWords: e.CLEANUP_SMALL_EDIT_MAX_WORDS,
+    canonOnlyLint: e.CANON_ONLY_LINT,
+    cleanupEditsPerRunMax: e.CLEANUP_EDITS_PER_RUN_MAX,
+    cleanupProposalsPerRunMax: e.CLEANUP_PROPOSALS_PER_RUN_MAX,
   };
 }
 

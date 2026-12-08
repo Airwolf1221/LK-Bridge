@@ -199,6 +199,17 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   SKILL_TREE_MAX_ELEMENTS: [null, 'skillTreeMaxElements'],
   SKILL_TREE_OPEN_SUGGESTIONS_MAX: [null, 'skillTreeOpenSuggestionsMax'],
   INCONSISTENCY_REPORTS_PER_RUN_MAX: [null, 'inconsistencyReportsPerRunMax'],
+  // I1.2 (ADR 0096): read on each sweep report, declaration, scan, clean-up call and page write.
+  INCONSISTENCY_QUESTIONS_PER_RUN_MAX: [null, 'inconsistencyQuestionsPerRunMax'],
+  RETIRED_TERM_STOPLIST: [null, 'retiredTermStoplist'],
+  RETIRED_TERM_MIN_LENGTH: [null, 'retiredTermMinLength'],
+  LEGACY_ERA_MAP: [null, 'legacyEraMap'],
+  CLEANUP_HEADING_PATTERNS: [null, 'cleanupHeadingPatterns'],
+  CLEANUP_PHRASE_PATTERNS: [null, 'cleanupPhrasePatterns'],
+  CLEANUP_SMALL_EDIT_MAX_WORDS: [null, 'cleanupSmallEditMaxWords'],
+  CANON_ONLY_LINT: [null, 'canonOnlyLint'],
+  CLEANUP_EDITS_PER_RUN_MAX: [null, 'cleanupEditsPerRunMax'],
+  CLEANUP_PROPOSALS_PER_RUN_MAX: [null, 'cleanupProposalsPerRunMax'],
 };
 
 /** The registry's `now` settings that are read through {@link liveToolsSettings} (the rest are the pre-F8 ones). */

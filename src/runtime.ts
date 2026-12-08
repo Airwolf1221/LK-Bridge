@@ -1257,6 +1257,22 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     reportsPerRunMax: () => toolsSettings.inconsistencyReportsPerRunMax ?? DEFAULT_REPORTS_PER_RUN,
     runsFor: (projectId) => projects.background(projectId),
     now: () => (o.clock ?? systemClock).now(),
+    // I1.2 (ADR 0096, 0a): a Fix is `fixed` only once its job finished (and verified); failed or cancelled: open again.
+    fixOutcome: (projectId, ref) => {
+      const jobId = ref.jobId ?? (ref.proposalId ? (policy.proposals.get(ref.proposalId)?.jobId ?? null) : null);
+      if (!jobId) {
+        const p = ref.proposalId ? policy.proposals.get(ref.proposalId) : undefined;
+        if (p && (p.state === 'rejected' || p.state === 'expired' || p.state === 'conflicted' || p.state === 'failed'))
+          return { state: 'failed', error: `Its proposal was ${p.state}${p.rejectReason ? `: ${p.rejectReason}` : ''}.` };
+        return { state: ref.proposalId && p ? 'running' : 'failed', error: 'The fix has no job.' };
+      }
+      const j = engine.queries.getJob(projectId, jobId);
+      if (!j) return { state: 'failed', error: `Job ${jobId} is not found.` };
+      if (j.status === 'succeeded') return { state: 'succeeded' };
+      if (j.status === 'failed' || j.status === 'cancelled')
+        return { state: 'failed', error: j.lastError?.message ?? `The job was ${j.status}.` };
+      return { state: 'running' };
+    },
     audit: (actor, action, target, before, after) => policy.store.audit(actor, action, target, before, after),
   });
   inconsistenciesRef.current = inconsistencies;
@@ -1839,6 +1855,15 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   logMemory();
   const memoryTimer = setInterval(logMemory, MEMORY_LOG_MS);
   memoryTimer.unref();
+  // I1.2 (ADR 0096, 0a): the Inconsistencies page's running Fixes settle from their jobs (also on every read).
+  const fixTimer = setInterval(() => {
+    try {
+      inconsistencies.settleFixes();
+    } catch (err) {
+      log.warn({ err }, 'inconsistencies: settling running fixes failed');
+    }
+  }, 15_000);
+  fixTimer.unref();
   // v3 F6a.1 (ADR 0061 amendment 1): the next hang names itself (src/observability/watchdog.ts); its thresholds are
   // registry settings read on each check.
   const watchdog =
@@ -2231,6 +2256,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     for (const off of detachAuditCheckers) off();
     detachBlockIds();
     clearInterval(memoryTimer);
+    clearInterval(fixTimer);
     await watchdog?.stop();
     detachBlockwiseUndo();
     detachReverts();

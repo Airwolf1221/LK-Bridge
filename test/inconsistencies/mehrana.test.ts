@@ -530,6 +530,10 @@ describe('Part 3: the Inconsistencies pane', () => {
     expect(retired().some((f) => f.pageId === M.annals)).toBe(false);
     const intentional = (await list('&state=intentional&limit=500')).items as any[];
     expect(intentional.map((i) => i.key)).toContain(negated.key);
+    // I1.2 (ADR 0096, 0b): the passage moves to a new block (a new passage id), its words the same: still decided.
+    edit(M.annals, [para('an0', 'A note first.'), para('an9', 'Mehrana’s hair is copper-auburn, not  blonde.')]);
+    await w.snapshot();
+    expect(retired().some((f) => f.pageId === M.annals)).toBe(false);
     // The agent cannot report the dismissed one again.
     const ps = (
       await w.callRead('inconsistency_subject_context', { project: PROJECT, subject: MEHRANA, limit: 500 })

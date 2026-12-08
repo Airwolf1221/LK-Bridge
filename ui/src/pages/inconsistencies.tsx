@@ -19,7 +19,7 @@ import { ConsistencyPick } from './consistency-pick';
 type State = 'open' | 'intentional' | 'dismissed' | 'fixed';
 
 interface PassageView {
-  readonly role: 'authority' | 'stale';
+  readonly role: 'authority' | 'stale' | 'side';
   readonly passageId?: string;
   readonly page?: { readonly id: string; readonly name: string };
   readonly lifecycle?: string | null;
