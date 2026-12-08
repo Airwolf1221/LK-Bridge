@@ -1169,8 +1169,10 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     // I1.2 (ADR 0096): the legacy era dates, then the clean-up's detection (which takes the legacy provenance rows).
     canonScans: async (projectId) => {
       if (!canonRef.current) return;
-      await canonRef.current.legacy.scan(projectId);
-      await canonRef.current.cleanup.scan(projectId);
+      // One consistency world for both scans: building it scans every character.
+      const world = await consistency.world(projectId);
+      await canonRef.current.legacy.scan(projectId, world);
+      await canonRef.current.cleanup.scan(projectId, world);
     },
     // v3 F14 (ADR 0084): the chronology prose check, where the chronology is confirmed (free: the index and the map).
     commitWithUndated: async (project, runId, auditRows) =>

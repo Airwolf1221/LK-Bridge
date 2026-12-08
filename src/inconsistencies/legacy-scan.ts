@@ -155,9 +155,11 @@ export class LegacyDates {
   /** The scan: every legacy era date of current canon, stored (see the module's note). */
   async scan(
     projectId: string,
+    world?: World,
   ): Promise<{ pages: number; dates: number; claims: number; provenance: number }> {
     const inc = this.d.inconsistencies;
-    const w = await inc.d.consistency.world(projectId);
+    // The audit passes the world it built once for both canon scans (each build scans every character).
+    const w = world ?? (await inc.d.consistency.world(projectId));
     const map = this.map();
     const now = this.d.now();
     const read = pageUnits(this.d.db, 'indexed');

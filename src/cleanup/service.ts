@@ -220,9 +220,9 @@ export class Cleanup {
   // ============================================================================================ scan
 
   /** The scan (see the module's note). */
-  async scan(projectId: string): Promise<{ pages: number; findings: number }> {
+  async scan(projectId: string, world?: World): Promise<{ pages: number; findings: number }> {
     const inc = this.d.inconsistencies;
-    const w = await inc.d.consistency.world(projectId);
+    const w = world ?? (await inc.d.consistency.world(projectId));
     const inScope = inc.d.consistency.d.appraisal.index.pages(projectId);
     const read = pageUnits(this.d.db, 'indexed');
     const pats = this.patterns();
@@ -326,8 +326,10 @@ export class Cleanup {
 
   private async ensureScanned(projectId: string): Promise<void> {
     if (this.meta(projectId, 'cleanup_scanned_at') === null) {
-      if (this.d.legacy && this.d.legacy.scannedAt(projectId) === null) await this.d.legacy.scan(projectId);
-      await this.scan(projectId);
+      const w = await this.d.inconsistencies.d.consistency.world(projectId);
+      if (this.d.legacy && this.d.legacy.scannedAt(projectId) === null)
+        await this.d.legacy.scan(projectId, w);
+      await this.scan(projectId, w);
     }
   }
 
