@@ -139,6 +139,35 @@ export async function runWriteJob(
     };
     return { result: errorResult(body.error, pd), body };
   }
+  // I1.2 (ADR 0096, part 8): CANON_ONLY_LINT, on the new text this write adds to current canon.
+  let lint: Awaited<ReturnType<NonNullable<NonNullable<ProjectDeps['services']>['canonLint']>>> = null;
+  try {
+    lint = (await pd.services?.canonLint?.(pd.project.id, tool, spec)) ?? null;
+  } catch {
+    lint = null; // the lint never stops a write by failing
+  }
+  if (lint?.mode === 'refuse') {
+    const body = {
+      error: {
+        code: 'CANON_ONLY',
+        message: `${tool}: this write would add design history to current canon (CANON_ONLY_LINT is refuse). Nothing was written or proposed. Write the setting as it stands; design history belongs in the Legacy Canon Archive (get_bridge_guide section "Current canon only").`,
+        findings: lint.findings,
+      },
+    };
+    return { result: errorResult(body.error, pd), body };
+  }
+  if (lint?.mode === 'warn')
+    spec = {
+      ...spec,
+      head: {
+        ...spec.head,
+        canonOnly: {
+          warning:
+            'This write adds what reads as design history to current canon (CANON_ONLY_LINT). Current canon states the setting as it stands: move such text to the Legacy Canon Archive, or rewrite it (get_bridge_guide section "Current canon only").',
+          findings: lint.findings,
+        },
+      },
+    };
   let r;
   try {
     r = await pd.engine.submit({
