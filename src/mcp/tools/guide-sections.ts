@@ -168,6 +168,26 @@ export const SECTION_ALIASES: Readonly<Record<string, Readonly<Record<string, re
       'inconsistency_sweep_queue',
       'retired description',
       'contradiction in prose',
+      // I1.2 (ADR 0096): the deciding rules and the legacy era dates.
+      'deciding rules',
+      'legacy dates',
+      'legacy era dates',
+      'legacy_dates',
+      'inconsistency_declare_retired',
+      'era conversion',
+    ],
+    // I1.2 (ADR 0096): design history out of current canon.
+    'Current canon only': [
+      'current canon',
+      'clean-up',
+      'cleanup',
+      'canon clean-up',
+      'design history',
+      'cleanup_queue',
+      'cleanup_apply',
+      'cleanup_propose',
+      'CANON_ONLY',
+      'CANON_ONLY_LINT',
     ],
     // T2 (ADR 0092): agents' suggestions for the owner's skill tree drafts.
     'Skill trees': [
@@ -400,7 +420,9 @@ const KEYWORDS: Readonly<Record<string, string>> = {
   'Setting packs (Arkona)': 'package',
   'Arkona characters': 'package gate identity',
   'Arkona owners': 'home nation polity institution place species race',
-  'Inconsistency sweeps': 'inconsistency inconsistencies sweep contradiction stale passage report',
+  'Inconsistency sweeps':
+    'inconsistency inconsistencies sweep contradiction stale passage report decide basis question legacy era date',
+  'Current canon only': 'cleanup clean-up design history provenance retcon lint',
   'Skill trees':
     'skill tree node blank suggestion suggest notable mastery ability improvement signature D63 D64',
   'Navigation and subject indexes': 'nav index prefix classify classification role routing',

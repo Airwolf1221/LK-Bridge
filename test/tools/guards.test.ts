@@ -211,7 +211,9 @@ describe('the tool list', () => {
     // M1 (ADR 0093): add_map_tab (write).
     // I1 (ADR 0094): inconsistency_sweep_queue, inconsistency_subject_context, inconsistency_mark_checked,
     // inconsistency_decisions (read) and inconsistency_report (write).
-    expect(tools).toHaveLength(127);
+    // I1.2 (ADR 0096): inconsistency_retired_candidates, inconsistency_prioritise, legacy_dates, cleanup_queue and
+    // cleanup_context (read); inconsistency_declare_retired, legacy_date_reclassify, cleanup_apply and cleanup_propose (write).
+    expect(tools).toHaveLength(136);
     for (const t of tools) {
       expect(['read', 'write'], t.name).toContain(t.access);
       expect(t.annotations?.readOnlyHint, t.name).toBe(t.access === 'read');

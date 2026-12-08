@@ -45,7 +45,7 @@ choice that matters (which restatements, whether a chronology row follows) to th
 `query_facts`; label an objective's writes `workstream`, then `bridge_workstream_report`.**
 
 **Skill tree blanks → part `Skill trees`; prose contradicting canon → part `Inconsistency sweeps`** (you suggest or
-report; only the owner decides).
+report; only the owner decides). **Design history in current canon → part `Current canon only`.**
 
 **Which tool?**
 
@@ -108,6 +108,7 @@ report; only the owner decides).
 - `Snapshots and restores`
 - `Audit findings`
 - `Inconsistency sweeps`
+- `Current canon only`
 - `Skill trees`
 - `Budgets, jobs and proposals`
 - `Canon and approval`
@@ -227,6 +228,14 @@ Other refusals name what to fix: `KEEP_REGIONS_MISSING` (put the regions back, o
 `WRONG_TOOL_FOR_DOCUMENT` (maps, timelines and boards have their own tools), `PAGE_NOT_WRITABLE` (your edit would
 change, remove or re-send a block LegendKeeper's API cannot write back, such as the paragraph with an inline icon itself:
 edit another section, or tell the owner; `get_resource` and `set_facts` still work on it).
+
+**When you rewrite, declare what you retired.** A rewrite that drops a description of a subject (a hair colour, a
+title, a former name, an era date) leaves every other page that still says it behind. After the write, declare it with
+`inconsistency_declare_retired` (the subject, the retired terms, what replaced them, and the basis: the pages you
+rewrote and what changed); the nightly audit then finds every passage still using it. Unsure what you dropped? Ask
+`inconsistency_retired_candidates` for the words an earlier snapshot of the subject's authority pages held that they no
+longer do. Write current canon as it stands, never as a history of its versions (part `Current canon only`): a write
+that adds design history carries a `canonOnly` warning, or is refused (`CANON_ONLY`) where the owner set that.
 
 **A page with an inline icon** is written block by block: only the blocks your edit changes are sent, one by one, and the
 answer says so (`blockwise`). Everything else works as usual (baseVersion, sections, the verify). If such a write stops
@@ -1767,42 +1776,129 @@ audit), and page with `limit` and `offset`; `detail: "full"` adds each finding's
 ## Inconsistency sweeps
 
 A sweep reads what the repository says about one subject at a time (a current Main CANON character, or the subject of
-one of the owner's retired descriptions) and reports what contradicts its authority pages: a hair colour, an eye
-colour, a title, a description the owner has retired. **You report; you never edit; only the owner decides**, on the
-dashboard's Inconsistencies page (Fix, Intentional or Dismiss). Five tools, all free (the bridge's snapshots and its
-full-text index: no LegendKeeper request, no budget):
+one of the retired descriptions) and **decides**, from evidence, which of two passages that disagree is right. You
+report the decision; you never edit; the owner confirms it on the dashboard's Inconsistencies page (Fix, Flip,
+Intentional or Dismiss). The tools are free (the bridge's snapshots and its full-text index: no LegendKeeper request,
+no budget):
 
-- **`inconsistency_sweep_queue`** (read): the next subjects due (never checked, or a passage that names them changed
-  since), each with its `digest`; page on with `cursor`.
-- **`inconsistency_subject_context`** (read): one subject's evidence: its authority pages (its identity page, and the
-  pages the owner named in its retired descriptions), its retired descriptions, every passage of those pages and every
-  sentence elsewhere that names it (page, lifecycle, section or field, excerpt, `passageId`), what was left out
-  (archived, Legacy Canon Archive, Design References, pre-rewrite), the owner's decisions and earlier reports.
-- **`inconsistency_report`** (write): ONE inconsistency, with its passages by `passageId`: at least one `authority`
-  passage on the authority page and at least one `stale` passage with its `correction` (the passage rewritten as it
-  should read), the `aspect` ("hair colour"), the `conflict` and your `reasoning`. It never changes a page.
-- **`inconsistency_mark_checked`** (read): marks the subjects you finished at the `digest` you read.
-- **`inconsistency_decisions`** (read): the owner's decisions. Intentional and dismissed items are **never reported
-  again**, nor anything like them on the same passage; read the owner's note on an intentional one.
+- **`inconsistency_sweep_queue`** (read): the next subjects due, each with its `digest` and `why`, in this order: those
+  put at the front (by the owner or `inconsistency_prioritise`), those whose **authority pages changed** since they were
+  checked, those **never checked**, then those whose passages changed elsewhere. Page on with `cursor`.
+- **`inconsistency_subject_context`** (read): one subject's evidence. Its `identity` (every name it goes by: names,
+  aliases, the display name, titled aliases such as "Caliph Harun", and recorded renames; `shared` marks a name another
+  subject also bears), its authority pages, its retired descriptions, and every passage (page, lifecycle, section or
+  field, excerpt, `passageId`) with:
+  - **`changedAt`**: when its words first appeared, from the snapshots. `null` with `earliestSnapshot` means the
+    snapshots do not reach back further (it is at least that old); `afterSnapshots` means it is newer than every
+    snapshot.
+  - **`dates`**: each date in it, marked `valid` (the calendar reads it), `invalid` (a day or year the calendar
+    refuses), or `legacy` (an archive era, with its conversion).
+  - **`people`**: the names in it and whom each resolves to.
+
+  Then the owner's decisions and answers, earlier reports, and `rules` (the deciding order below).
+
+- **`inconsistency_report`** (write): ONE decision. `kind` (below), the passages by `passageId` with their roles
+  (`decided` and `losing`, or `side` for a question), each losing passage's `correction` (the passage rewritten), the
+  `basis` that decided it, the `aspect`, the `conflict` and your `reasoning`. The bridge checks the basis against the
+  evidence and refuses what it cannot confirm. It never changes a page.
+- **`inconsistency_mark_checked`** (read): the subjects you finished, at the `digest` you read.
+- **`inconsistency_decisions`** (read): the owner's decisions (never report an intentional or dismissed item again).
+- **`inconsistency_prioritise`** (read): put subjects at the front of the queue (a rename, a rewrite you just made).
+- **`inconsistency_declare_retired`** (write) and **`inconsistency_retired_candidates`** (read): see `Edit a page's text`
+  (declare what you retired whenever you rewrite).
+- **`legacy_dates`** (read) and **`legacy_date_reclassify`** (write): the legacy era dates in current canon (below).
+
+**Kinds**
+
+| Kind                 | When                                                                                                |
+| -------------------- | --------------------------------------------------------------------------------------------------- |
+| `stale`              | A passage elsewhere is behind the subject's authority page (name `authorityPageId`).                |
+| `authority_outdated` | The authority page itself is behind: the losing passage is on it, the decided one elsewhere.        |
+| `internal`           | One page contradicts itself (every passage on the same page).                                       |
+| `unowned`            | The subject has no identity page; the passages disagree among themselves.                           |
+| `question`           | You cannot decide: name the sides (`side`) and write the `question`. The owner answers in the pane. |
+
+**The deciding rules, in order** (the first that decides is the `basis`):
+
+1. **Identity.** Two names of one person are no conflict: "Rita von Katzen" and "Katsuragi Yamato", "Shahrazad" and
+   "Reuna al-Nakri", "Anisa al-Awal" and her later name "Wen Xiuya", "Purandukht Mithra" and the older
+   "Purandukht Khshathra". Read `identity` and each passage's `people`. Pass the two `names` when a report rests on two
+   names; the bridge refuses two names of one subject (`SAME_PERSON`).
+2. **Valid dates** (`valid`). A date the calendar refuses (`invalid`: Camue has no 51st) loses to a valid one. Every date
+   of the decided side must be valid; the losing side must hold an invalid or legacy one (`VALID_UNPROVEN` otherwise).
+3. **Established over legacy** (`canon_date`). A current-notation date beats an archive era's (1E, 2E, 3E, 4E) where the
+   two disagree after conversion (below). The decided side must state a date the calendar reads.
+4. **Newer** (`newer`). The passage whose words changed later wins, by `changedAt`. The bridge refuses it when the
+   snapshots do not show the decided side as newer than every losing passage (`NEWER_UNPROVEN`); a `null` changedAt
+   cannot prove it.
+5. **Consensus** (`consensus`). The decided side stands on at least two Authoritative pages, more than the losing side
+   (`CONSENSUS_UNPROVEN` otherwise).
+6. **Otherwise ask** (`kind: "question"`). At most `INCONSISTENCY_QUESTIONS_PER_RUN_MAX` (10) questions per run.
+
+`owner` is the basis of a `stale` report decided by the subject's authority page (its identity page, or a page the owner
+named), or by an answer the owner gave before (`OWNER_UNPROVEN` otherwise).
+
+**Check the sums.** A figure may be a total the other side counts in parts: Aurelia's 48,000 may be 2 × 24,000 (two
+legions), and 9,000 may be 5,000 + 4,000. The bridge refuses such a pair (`POSSIBLE_TOTAL`) until you have read both
+passages and pass `notATotal: true`; the pane shows the owner the same warning.
+
+**Legacy era dates.** The archive's eras map to the current ages (the `LEGACY_ERA_MAP` setting; by default
+`1E=<3A; 2E=3A; 3E=4A; 4E=5A`). 2E, 3E and 4E relabel: 3E 588 is 4A 588. **1E counts back** from the start of the Third
+Age: 1E N is the Second-Age year N years before 3A 1, so with 3A 1 at KCY 124,999, 1E 300 is 2A 74,700 and 1E 160 is
+2A 74,840. A year beyond its age's length is ambiguous: the bridge gives the relabelled year and the overflow into the
+next age, and you decide from the canon around it. The bridge scans Authoritative pages for them (`legacy_dates`) and
+classifies each: a **claim** (the setting stated in an old era: a suggestion to convert, which the owner accepts) or
+**provenance** (a source's own dating, quoted as such: the clean-up's business). Reclassify one with
+`legacy_date_reclassify` and your reason; the scan keeps it.
 
 **The workflow**
 
-1. Take a batch: `inconsistency_sweep_queue` (`limit` 5–10). Do not page through everything in one go.
+1. Take a batch: `inconsistency_sweep_queue` (`limit` 5–10).
 2. For each subject, `inconsistency_subject_context` (page with `offset` while `nextOffset` is set). Read the authority
-   pages' passages first: they are what is right. A sentence counts only when it names the subject itself; never read a
-   pronoun's sentence, or one about another named person, as the subject's.
-3. Report only from evidence: an authority passage that says one thing and a stale passage that says another about the
-   same aspect, both in the context you read. Nothing from memory, nothing inferred, no style or tone; a Working page's
-   draft against canon is worth a report only when it plainly restates the old value as current. Leave out what the
-   nightly rules already report (the retired descriptions' findings and arkona_consistency's dates and identity facts):
-   they are refused as duplicates (`DUPLICATE_OF_RULE`, `DUPLICATE_REPORT`, `DECIDED_BY_OWNER`); move on.
+   pages' passages first. A sentence counts only when it names the subject itself (or one of its `identity` names).
+3. Decide by the rules above, from the evidence in the context only. Leave out what the nightly rules already report
+   (`DUPLICATE_OF_RULE`, `DUPLICATE_REPORT`, `DECIDED_BY_OWNER`): move on.
 4. One report per conflict, with a correction that changes only what is wrong (the owner may edit it before Fix).
-5. `inconsistency_mark_checked` with the subjects you finished and the `digest` each context gave, and the same `run`
-   label on every call of one sweep. A subject whose passages changed while you read it stays due (`dueAgain`).
-6. `REPORT_CAP_REACHED`: stop reporting in this run (the cap is the owner's setting), mark what you checked, and tell
-   the person how far you got. `PASSAGE_NOT_FOUND`: a page changed; read the context again.
-7. **Never edit a page** to resolve what you found, even at write scope: the owner fixes it on the Inconsistencies page
-   (one job, If-Match, on the Review page with Revert).
+5. `inconsistency_mark_checked` with the subjects and their `digest`, and the same `run` label on every call of one
+   sweep.
+6. `REPORT_CAP_REACHED` or `QUESTION_CAP_REACHED`: stop in this run, mark what you checked, tell the person how far you
+   got. `PASSAGE_NOT_FOUND`: a page changed; read the context again. A refusal of the basis (`*_UNPROVEN`): decide on
+   the next rule, or ask.
+7. **Never edit a page** to resolve what you found: the owner fixes it on the Inconsistencies page (Fix edits the losing
+   passage as one job, If-Match, on the Review page with Revert).
+
+## Current canon only
+
+Current canon (Authoritative pages outside the Legacy Canon Archive, the Design References and the governance pages)
+states the setting **as it stands**. The history of the design (what a page used to say, a former date "not adopted",
+an "earlier design", a "Provenance" or "Design history" section, a superseded account kept for comparison) belongs in
+the Legacy Canon Archive or the Design References, never in current canon. In-world history is not design history:
+"the former Caliph" is a person in the setting, and stays.
+
+The bridge finds design history every night (heading patterns `CLEANUP_HEADING_PATTERNS`, phrase patterns
+`CLEANUP_PHRASE_PATTERNS`, and legacy-date provenance) and scores each page by the words found. Four tools:
+
+- **`cleanup_queue`** (read): the pages with the most design history first (`score`, findings, sections).
+- **`cleanup_context`** (read): one page's findings (a section by its heading, nested sections with it; a sentence or a
+  clause by its phrase), each with its `key`, block, text and words; the **items** removing it would lose (names, dates,
+  figures, quoted terms); whether the Legacy Canon Archive holds a copy; whether it is a small edit.
+- **`cleanup_apply`** (write): a **small edit**, made directly: sentences or clauses only, no heading, at most
+  `CLEANUP_SMALL_EDIT_MAX_WORDS` (60) words, nothing moved. One job (If-Match, read back), journalled under the
+  workstream "Current-canon clean-up", on the Review page with Revert. At most `CLEANUP_EDITS_PER_RUN_MAX` (30) per
+  run.
+- **`cleanup_propose`** (write): anything larger (a section, a moved item, over the word limit): a proposal the owner
+  accepts, edits and accepts, or rejects on the dashboard's Clean-up page. It is flagged where the Legacy Canon Archive
+  holds no copy of the text. At most `CLEANUP_PROPOSALS_PER_RUN_MAX` (15) per run. A rejected removal is never proposed
+  again (`REJECTED_BY_OWNER`).
+
+**Account for every item.** Both tools refuse a removal that loses a name, date, figure or quoted term you have not
+accounted for (`UNACCOUNTED`): each is `superseded` (with a `note` of what supersedes it), `present` (it still stands:
+on this page once the text is gone, or on the current-canon page you name; the bridge checks), or `moved` (to the page
+you name; proposals only). Nothing unique is lost silently.
+
+**Writing.** Whatever tool writes current canon, write it as it stands. `CANON_ONLY_LINT` (`warn` by default) adds a
+`canonOnly` warning to a write that adds design history to current canon; at `refuse`, such a write is refused
+(`CANON_ONLY`) and nothing is written. The clean-up's own edits and the owner's Fix are exempt.
 
 ## Skill trees
 
