@@ -41,7 +41,7 @@ describe('legacy era dates: conversion', () => {
     expect(x.day).toBe('Highsun 3rd');
     const c = convertLegacy(SCALED, MAP, x);
     expect(c.ok && !c.ambiguous && c.converted.text).toBe('Highsun 3rd, 2A 74,840');
-    expect(rewriteWith('He fell on Highsun 3rd, 1E 160, at dusk.', x, (c as { converted: never }).converted)).toBe(
+    expect(rewriteWith('He fell on Highsun 3rd, 1E 160, at dusk.', x, (c as unknown as { converted: never }).converted)).toBe(
       'He fell on Highsun 3rd, 2A 74,840, at dusk.',
     );
   });

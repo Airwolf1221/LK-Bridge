@@ -407,12 +407,26 @@ export class Inconsistencies {
     return null;
   }
 
+  /**
+   * I1.2 (ADR 0096, parts 6 and 8): a page of current canon: in scope, Authoritative, outside the Legacy Canon Archive,
+   * the Design References and the repository's governance pages (the pack's `retag.excludedAreas`).
+   */
+  inCurrentCanon(w: World, pageId: string, inScope?: ReadonlyMap<string, unknown>): boolean {
+    const scope = inScope ?? this.d.consistency.d.appraisal.index.pages(w.projectId);
+    if (this.pageExclusion(w, scope, pageId)) return false;
+    const p = w.page(pageId);
+    if (p.lifecycle !== 'Authoritative') return false;
+    const governed = (w.pack.retag?.excludedAreas ?? []).map(textKey);
+    const path = p.path.split(/\s*[/>]\s*/u).map((x) => textKey(x.replace(/^\[[A-Z]+\]\s*/u, '')));
+    return !path.some((x) => governed.includes(x));
+  }
+
   private leaveOutPreRewrite(w: World): boolean {
     return w.rules.nonCurrent?.exclude === true;
   }
 
   /** A page's passages: each sentence of its text blocks, and each sidebar field. */
-  private passagesOf(
+  passagesOf(
     w: World,
     units: readonly TextUnit[],
     pageId: string,
@@ -443,7 +457,7 @@ export class Inconsistencies {
   }
 
   /** The pages whose text holds any of the phrases (the full-text index; a phrase's words in order). */
-  private pagesHolding(projectId: string, phrases: readonly string[]): Set<string> {
+  pagesHolding(projectId: string, phrases: readonly string[]): Set<string> {
     const out = new Set<string>();
     for (const p of phrases) {
       const value = p

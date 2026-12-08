@@ -95,28 +95,42 @@ function find(text: string, needle: string): { at: number; len: number } | null 
   return m ? { at: m.index, len: m[0].length } : null;
 }
 
+/**
+ * The project's tool deps with the owner's confirmation on every job submitted (a job at once, on the Review page with
+ * Revert), as a dashboard action is. I1.2 (ADR 0096): the clean-up's Accept and the legacy dates' Accept share it.
+ */
+export function ownerConfirmed(
+  deps: ToolDeps,
+  projectId: string,
+  tool: string = FIX_TOOL,
+): { pd: ProjectDeps; mctx: McpToolContext } {
+  const sel = deps.selector.select(projectId, 'write');
+  if (!sel.ok) throw new InconsistencyError(409, sel.error.code, sel.error.message);
+  const origin: JobOrigin = { ...ORIGIN, tool };
+  const real = deps.engine;
+  const engine = new Proxy(real, {
+    get(target, k) {
+      if (k === 'submit') return (req: Obj) => target.submit({ ...req, origin } as never);
+      if (k === 'run')
+        return (...a: Parameters<typeof target.run>) => target.run(a[0], a[1], { ...a[2], origin });
+      const v = Reflect.get(target, k) as unknown;
+      return typeof v === 'function' ? (v as (...x: unknown[]) => unknown).bind(target) : v;
+    },
+  });
+  const pd: ProjectDeps = { ...deps, engine, project: sel.project };
+  const mctx: McpToolContext = {
+    caller: undefined,
+    signal: new AbortController().signal,
+    log: SILENT_LOG,
+    principal: SYSTEM_PRINCIPAL,
+    scope: 'write',
+  };
+  return { pd, mctx };
+}
+
 export function bridgeInconsistencyFixer(deps: ToolDeps): InconsistencyFixer {
   return async (projectId, t) => {
-    const sel = deps.selector.select(projectId, 'write');
-    if (!sel.ok) throw new InconsistencyError(409, sel.error.code, sel.error.message);
-    const real = deps.engine;
-    const engine = new Proxy(real, {
-      get(target, k) {
-        if (k === 'submit') return (req: Obj) => target.submit({ ...req, origin: ORIGIN } as never);
-        if (k === 'run')
-          return (...a: Parameters<typeof target.run>) => target.run(a[0], a[1], { ...a[2], origin: ORIGIN });
-        const v = Reflect.get(target, k) as unknown;
-        return typeof v === 'function' ? (v as (...x: unknown[]) => unknown).bind(target) : v;
-      },
-    });
-    const pd: ProjectDeps = { ...deps, engine, project: sel.project };
-    const mctx: McpToolContext = {
-      caller: undefined,
-      signal: new AbortController().signal,
-      log: SILENT_LOG,
-      principal: SYSTEM_PRINCIPAL,
-      scope: 'write',
-    };
+    const { pd, mctx } = ownerConfirmed(deps, projectId);
     const probe: ProseFixFinding = {
       id: 1,
       code: FIX_TOOL,

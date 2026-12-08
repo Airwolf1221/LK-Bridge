@@ -175,3 +175,11 @@ CREATE TABLE cleanup_edits (
 );
 CREATE INDEX cleanup_edits_run ON cleanup_edits (project_id, principal_id, run);
 CREATE INDEX cleanup_edits_created ON cleanup_edits (project_id, created_at);
+
+-- 7. Small per-project values of the scans (when the legacy-date and clean-up scans last ran).
+CREATE TABLE inconsistency_meta (
+  project_id          TEXT NOT NULL REFERENCES projects (id),
+  key                 TEXT NOT NULL,
+  value               TEXT NOT NULL,
+  PRIMARY KEY (project_id, key)
+);
