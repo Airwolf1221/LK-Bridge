@@ -122,7 +122,6 @@ export function cutBlocks(
     const runs = b.content as unknown[];
     const { text, origin } = placedText(runs);
     const edits: RunEdit[] = [];
-    let shown = text;
     for (const c of w.cuts.filter((x) => x.blockId === blockId)) {
       const hit = find(text, c.text);
       if (!hit)
@@ -157,7 +156,6 @@ export function cutBlocks(
       if (edits.some((e) => e.run === one.run && e.a < one.b && one.a < e.b))
         throw new InconsistencyError(400, 'OVERLAPPING_CUTS', 'Two cuts overlap.');
       edits.push({ ...one, to });
-      shown = shown.replace(text.slice(at, at + len), to);
     }
     const next = applyRunEdits(runs, edits).filter(isObj);
     const left = placedText(next).text.trim();
