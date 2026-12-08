@@ -128,6 +128,8 @@ export const TOOLS_ENV_SCHEMA = z.object({
   // ---- I1 (ADR 0094): agents' sweeps for inconsistencies
   /** The most inconsistencies one agent may report in one sweep run. */
   INCONSISTENCY_REPORTS_PER_RUN_MAX: intFrom(20, 1, 1_000),
+  /** I1.1: the most passages the sweeps keep cached (their subjects' passages and the pages'), across projects. */
+  INCONSISTENCY_CACHE_MAX_PASSAGES: intFrom(50_000, 0, 2_000_000),
   // ---- v2 E1a (ADR 0042): the snapshot store
   /** The snapshot store's directory (objects, manifests). Default: `snapshots/` next to the database. */
   SNAPSHOT_DIR: z.string().min(1).optional(),
@@ -305,6 +307,8 @@ export interface ToolsSettings {
   readonly skillTreeOpenSuggestionsMax?: number;
   /** I1: INCONSISTENCY_REPORTS_PER_RUN_MAX. Optional: the default (20) applies. */
   readonly inconsistencyReportsPerRunMax?: number;
+  /** I1.1: INCONSISTENCY_CACHE_MAX_PASSAGES. Optional: the default (50,000) applies. */
+  readonly inconsistencyCacheMaxPassages?: number;
 }
 
 /** v3 F7d (ADR 0077, A1): the defaults of ART_CALL_MAX_IMAGES and ART_CALL_MAX_GROUPS. */
@@ -442,6 +446,7 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   skillTreeMaxElements: 20_000,
   skillTreeOpenSuggestionsMax: 5_000,
   inconsistencyReportsPerRunMax: 20,
+  inconsistencyCacheMaxPassages: 50_000,
 };
 
 /** Parses and validates the tool-layer environment variables. Never echoes values, only names. */
@@ -532,6 +537,7 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     skillTreeMaxElements: e.SKILL_TREE_MAX_ELEMENTS,
     skillTreeOpenSuggestionsMax: e.SKILL_TREE_OPEN_SUGGESTIONS_MAX,
     inconsistencyReportsPerRunMax: e.INCONSISTENCY_REPORTS_PER_RUN_MAX,
+    inconsistencyCacheMaxPassages: e.INCONSISTENCY_CACHE_MAX_PASSAGES,
   };
 }
 

@@ -3516,6 +3516,13 @@ which change when a passage's text changes); the queue lists a subject again onl
 passage naming it changed, came or went, or an authority page changed. A page that does not name the subject changing
 leaves it checked.
 
+**I1.1 ([ADR 0096](adr/0096-i1-1-inconsistency-sweeps-off-the-event-loop.md)): the sweeps never hold the bridge.** Each
+subject's digest is worked out in the background after the full-text index changes (or a declaration does) and stored,
+so the queue compares stored digests with the checks; a subject's passages are cached by a fingerprint of what they
+depend on (bounded by `INCONSISTENCY_CACHE_MAX_PASSAGES`, default 50,000), so paging a context reads them once; the work
+is sliced (no stretch much past 20 ms); and the `inconsistency_*` calls of one project run one at a time, so parallel
+calls wait their turn. The answers and the digests are those of before: every check stays valid.
+
 ## Image upload (v1: `lk_upload_image`)
 
 `lk_upload_image` runs one `upload_image` job of three steps (it needs scope `write`: uploads are not proposable in v1, so at `propose` it, and raw `createImageUpload` / `createImageAsset` calls, are refused before anything is sent; v2 D3's `upload_image` stages instead):

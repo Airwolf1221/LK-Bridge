@@ -1788,7 +1788,8 @@ full-text index: no LegendKeeper request, no budget):
 **The workflow**
 
 1. Take a batch: `inconsistency_sweep_queue` (`limit` 5–10). Do not page through everything in one go.
-2. For each subject, `inconsistency_subject_context` (page with `offset` while `nextOffset` is set). Read the authority
+2. For each subject, `inconsistency_subject_context` (page with `offset` while `nextOffset` is set), one subject at a
+   time: parallel calls are answered one after another, never sooner. Read the authority
    pages' passages first: they are what is right. A sentence counts only when it names the subject itself; never read a
    pronoun's sentence, or one about another named person, as the subject's.
 3. Report only from evidence: an authority passage that says one thing and a stale passage that says another about the
