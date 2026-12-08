@@ -23,7 +23,8 @@ import type { McpToolContext } from '../server.js';
 const HINT: Readonly<Record<string, string>> = {
   NOT_A_SMALL_EDIT: 'Propose it with cleanup_propose (the owner decides).',
   MOVED_NEEDS_PROPOSAL: 'Propose it with cleanup_propose, naming where each moved item goes.',
-  UNACCOUNTED: 'Account for every listed item (superseded with a note, present where it still stands, or moved).',
+  UNACCOUNTED:
+    'Account for every listed item (superseded with a note, present where it still stands, or moved).',
   NOT_ONE_PIECE: 'The sentence is split by a mention or formatting: propose it with cleanup_propose.',
   EDIT_CAP_REACHED: 'Stop editing in this run; propose or tell the person how far you got.',
   PROPOSAL_CAP_REACHED: 'Stop proposing in this run; tell the person how far you got.',
@@ -50,7 +51,11 @@ const accountingArg = z
 const removalArgs = {
   project: projectArg,
   page: z.string().min(1).max(64).describe('The page id (from cleanup_queue).'),
-  findings: z.array(z.string().min(1).max(40)).max(50).optional().describe('Findings by key (cleanup_context).'),
+  findings: z
+    .array(z.string().min(1).max(40))
+    .max(50)
+    .optional()
+    .describe('Findings by key (cleanup_context).'),
   cuts: z
     .array(z.object({ blockId: z.string().min(1).max(64), text: z.string().min(1).max(4000) }))
     .max(50)
@@ -71,7 +76,11 @@ export function cleanupTools(deps: ToolDeps) {
       try {
         const c = pd.services?.cleanup;
         if (!c)
-          throw new InconsistencyError(503, 'CLEANUP_UNAVAILABLE', 'The current-canon clean-up is not running.');
+          throw new InconsistencyError(
+            503,
+            'CLEANUP_UNAVAILABLE',
+            'The current-canon clean-up is not running.',
+          );
         return render(await fn(c, pd.project.id, pd), pd);
       } catch (e) {
         const code = (e as { code?: unknown }).code;
@@ -151,7 +160,12 @@ export function cleanupTools(deps: ToolDeps) {
       title: 'Current-canon clean-up: propose a removal',
       access: 'write',
       listed,
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
       description:
         'Proposes removing design history the owner must decide: a section (by its finding), anything over the small-edit limit, or text whose items move to another page (accounting "moved", with where). Every item accounted for; flagged for the owner (section, moved, no archive copy, over the limit). Nothing is written until the owner accepts it on the Clean-up page; a rejected text is never proposed again. At most CLEANUP_PROPOSALS_PER_RUN_MAX per run. LegendKeeper request cost is zero.',
       inputSchema: z.object(removalArgs),
@@ -159,7 +173,12 @@ export function cleanupTools(deps: ToolDeps) {
         call(a.project, 'write', async (c, p) => {
           const r = await c.propose(p, who(ctx), removal(a));
           return {
-            proposed: { id: r.id, page: { id: r.pageId, name: r.pageName }, flags: r.flags, headings: r.headings },
+            proposed: {
+              id: r.id,
+              page: { id: r.pageId, name: r.pageName },
+              flags: r.flags,
+              headings: r.headings,
+            },
             note: 'Recorded for the owner on the Clean-up page; nothing was written.',
           };
         }),

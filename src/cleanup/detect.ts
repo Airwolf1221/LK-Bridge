@@ -152,18 +152,78 @@ export interface UniqueItem {
 }
 
 /** Capitalised words that open sentences and name no one. */
-const NOT_NAMES = new Set(
-  [
-    'a', 'an', 'the', 'it', 'its', 'this', 'that', 'these', 'those', 'he', 'she', 'they', 'his', 'her', 'their', 'in',
-    'on', 'at', 'as', 'but', 'and', 'or', 'when', 'after', 'before', 'under', 'until', 'since', 'while', 'some', 'many',
-    'there', 'here', 'what', 'which', 'who', 'where', 'why', 'how', 'if', 'then', 'thus', 'so', 'for', 'from', 'with',
-    'by', 'of', 'to', 'no', 'not', 'all', 'each', 'every', 'both', 'one', 'once', 'also', 'later', 'earlier', 'during',
-    'former', 'formerly', 'originally', 'previously', 'note',
-  ],
-);
+const NOT_NAMES = new Set([
+  'a',
+  'an',
+  'the',
+  'it',
+  'its',
+  'this',
+  'that',
+  'these',
+  'those',
+  'he',
+  'she',
+  'they',
+  'his',
+  'her',
+  'their',
+  'in',
+  'on',
+  'at',
+  'as',
+  'but',
+  'and',
+  'or',
+  'when',
+  'after',
+  'before',
+  'under',
+  'until',
+  'since',
+  'while',
+  'some',
+  'many',
+  'there',
+  'here',
+  'what',
+  'which',
+  'who',
+  'where',
+  'why',
+  'how',
+  'if',
+  'then',
+  'thus',
+  'so',
+  'for',
+  'from',
+  'with',
+  'by',
+  'of',
+  'to',
+  'no',
+  'not',
+  'all',
+  'each',
+  'every',
+  'both',
+  'one',
+  'once',
+  'also',
+  'later',
+  'earlier',
+  'during',
+  'former',
+  'formerly',
+  'originally',
+  'previously',
+  'note',
+]);
 const CONNECT = String.raw`(?:\s+(?:al-|bin\s+|bint\s+|ibn\s+|von\s+|van\s+|de\s+|of\s+(?:the\s+)?|the\s+)?)`;
 const NAME = new RegExp(String.raw`\p{Lu}[\p{L}'’-]+(?:${CONNECT}\p{Lu}[\p{L}'’-]+)*`, 'gu');
-const DATE = /\b(?:\p{Lu}[\p{L}'’-]+\s+\d{1,2}(?:st|nd|rd|th)?,\s*)?(?:[1-5][AE]|AA)\s+\d{1,3}(?:,\d{3})*(?:\s*[–—-]\s*(?:(?:[1-5][AE]|AA)\s+)?\d{1,3}(?:,\d{3})*)?\b/gu;
+const DATE =
+  /\b(?:\p{Lu}[\p{L}'’-]+\s+\d{1,2}(?:st|nd|rd|th)?,\s*)?(?:[1-5][AE]|AA)\s+\d{1,3}(?:,\d{3})*(?:\s*[–—-]\s*(?:(?:[1-5][AE]|AA)\s+)?\d{1,3}(?:,\d{3})*)?\b/gu;
 const FIGURE = /\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d+(?:\.\d+)?\b/gu;
 const QUOTED = /[“"‘]([^”"’]{2,120})[”"’]/gu;
 

@@ -59,7 +59,8 @@ export function newTexts(spec: {
           ? after.slice(added.start, added.end)
           : '';
       // The whole sentence it lands in, so a phrase split by the edit is still seen.
-      if (t.trim() !== '') out.push({ pageId: typeof c.pageId === 'string' ? c.pageId : id, text: after, markdown: false });
+      if (t.trim() !== '')
+        out.push({ pageId: typeof c.pageId === 'string' ? c.pageId : id, text: after, markdown: false });
     }
   }
   return out;
@@ -82,16 +83,20 @@ export function canonLint(d: LintDeps) {
       return null; // no approved consistency rules: no current-canon scope to lint against
     }
     const headings =
-      patternListSafe(d.headingPatterns()) ?? patternListSafe(JSON.stringify(DEFAULT_CLEANUP_HEADING_PATTERNS))!;
+      patternListSafe(d.headingPatterns()) ??
+      patternListSafe(JSON.stringify(DEFAULT_CLEANUP_HEADING_PATTERNS))!;
     const phrases =
-      patternListSafe(d.phrasePatterns()) ?? patternListSafe(JSON.stringify(DEFAULT_CLEANUP_PHRASE_PATTERNS))!;
+      patternListSafe(d.phrasePatterns()) ??
+      patternListSafe(JSON.stringify(DEFAULT_CLEANUP_PHRASE_PATTERNS))!;
     const map = parseEraMapSafe(d.eraMap()) ?? parseEraMapSafe(DEFAULT_LEGACY_ERA_MAP)!;
     const read = pageUnits(d.db, 'indexed');
     const findings: Obj[] = [];
     for (const t of texts) {
       if (!d.inconsistencies.inCurrentCanon(w, t.pageId)) continue;
       const units = read(projectId, t.pageId);
-      const had = new Set(units.flatMap((u) => (u.unit === 'heading' ? [u.text] : passageSentences(u.text))).map(normHash));
+      const had = new Set(
+        units.flatMap((u) => (u.unit === 'heading' ? [u.text] : passageSentences(u.text))).map(normHash),
+      );
       for (const line of t.text.split(/\n+/u)) {
         const h = t.markdown ? /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/u.exec(line) : null;
         if (h) {
@@ -107,7 +112,12 @@ export function canonLint(d: LintDeps) {
           const legacy = findLegacyDates(s, map);
           if (re) findings.push({ page: t.pageId, kind: 'phrase', text: clip(s, 300), matched: re.source });
           else if (legacy.length > 0)
-            findings.push({ page: t.pageId, kind: 'legacy_date', text: clip(s, 300), matched: legacy[0]!.text });
+            findings.push({
+              page: t.pageId,
+              kind: 'legacy_date',
+              text: clip(s, 300),
+              matched: legacy[0]!.text,
+            });
         }
       }
       if (findings.length >= 20) break;

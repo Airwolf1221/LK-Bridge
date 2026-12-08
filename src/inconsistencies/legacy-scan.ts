@@ -94,7 +94,11 @@ const rowOf = (r: Obj): LegacyRow => ({
   kind: r.kind as LegacyKind,
   heuristicKind: r.heuristic_kind as LegacyKind,
   reclassified: json(r.reclassified, null),
-  conversion: json<Conversion>(r.conversion, { ok: false, expression: String(r.expression), why: 'unreadable' }),
+  conversion: json<Conversion>(r.conversion, {
+    ok: false,
+    expression: String(r.expression),
+    why: 'unreadable',
+  }),
   canon: json<CanonResult>(r.canon, { result: 'none' }),
   suggestion: (r.suggestion as string | null) ?? null,
   corrected: (r.corrected as string | null) ?? null,
@@ -116,7 +120,13 @@ export interface LegacyDeps {
     projectId: string,
     ref: { readonly jobId: string | null; readonly proposalId: string | null },
   ) => { readonly state: 'running' | 'succeeded' | 'failed'; readonly error?: string | null };
-  readonly audit?: (actor: string, action: string, target: string | null, before?: unknown, after?: unknown) => void;
+  readonly audit?: (
+    actor: string,
+    action: string,
+    target: string | null,
+    before?: unknown,
+    after?: unknown,
+  ) => void;
 }
 
 /** The current-notation dates of a text the calendar reads, each with its text. */
@@ -143,7 +153,9 @@ export class LegacyDates {
   }
 
   /** The scan: every legacy era date of current canon, stored (see the module's note). */
-  async scan(projectId: string): Promise<{ pages: number; dates: number; claims: number; provenance: number }> {
+  async scan(
+    projectId: string,
+  ): Promise<{ pages: number; dates: number; claims: number; provenance: number }> {
     const inc = this.d.inconsistencies;
     const w = await inc.d.consistency.world(projectId);
     const map = this.map();
@@ -309,7 +321,12 @@ export class LegacyDates {
       )
       .run(
         kind,
-        JSON.stringify({ kind, reason: reason.trim().slice(0, 1000), by, at: new Date(this.d.now()).toISOString() }),
+        JSON.stringify({
+          kind,
+          reason: reason.trim().slice(0, 1000),
+          by,
+          at: new Date(this.d.now()).toISOString(),
+        }),
         conv && kind === 'claim' && before.canon.result !== 'mismatch' ? conv.text : null,
         projectId,
         key,
@@ -328,13 +345,21 @@ export class LegacyDates {
       const state: LegacyState = o.state === 'succeeded' ? 'accepted' : 'fix_failed';
       const error = o.state === 'failed' ? (o.error ?? 'The fix did not finish.') : null;
       this.d.db
-        .prepare(`UPDATE legacy_dates SET state = ?, error = ? WHERE project_id = ? AND key = ? AND state = 'fixing'`)
+        .prepare(
+          `UPDATE legacy_dates SET state = ?, error = ? WHERE project_id = ? AND key = ? AND state = 'fixing'`,
+        )
         .run(state, error, projectId, r.key);
-      this.d.audit?.('system', `legacy_date.${state === 'accepted' ? 'accepted' : 'fix_failed'}`, r.key, undefined, {
-        projectId,
-        jobId: r.jobId,
-        ...(error ? { error } : {}),
-      });
+      this.d.audit?.(
+        'system',
+        `legacy_date.${state === 'accepted' ? 'accepted' : 'fix_failed'}`,
+        r.key,
+        undefined,
+        {
+          projectId,
+          jobId: r.jobId,
+          ...(error ? { error } : {}),
+        },
+      );
     }
   }
 
@@ -370,7 +395,13 @@ export class LegacyDates {
            WHERE project_id = ? AND key = ?`,
       )
       .run(res.jobId ?? null, this.d.now(), actor, projectId, key);
-    this.d.audit?.(actor, 'legacy_date.accept', key, { text: r.text }, { projectId, text: after, jobId: res.jobId });
+    this.d.audit?.(
+      actor,
+      'legacy_date.accept',
+      key,
+      { text: r.text },
+      { projectId, text: after, jobId: res.jobId },
+    );
     this.settle(projectId);
     return { ...res, key, state: this.row(projectId, key).state };
   }
@@ -406,7 +437,8 @@ export class LegacyDates {
   /** Undoes Reject. */
   reopen(projectId: string, key: string, actor: string): LegacyRow {
     const r = this.row(projectId, key);
-    if (r.state !== 'rejected') throw new InconsistencyError(409, 'NOT_DECIDED', 'Only a rejected date reopens.');
+    if (r.state !== 'rejected')
+      throw new InconsistencyError(409, 'NOT_DECIDED', 'Only a rejected date reopens.');
     this.d.db
       .prepare(`UPDATE legacy_dates SET state = 'open', error = NULL WHERE project_id = ? AND key = ?`)
       .run(projectId, key);
@@ -430,7 +462,12 @@ export function legacyView(r: LegacyRow): Obj {
     ...(r.reclassified ? { reclassified: r.reclassified, heuristicKind: r.heuristicKind } : {}),
     conversion: c.ok
       ? c.ambiguous
-        ? { ambiguous: true, candidates: c.candidates.map((x) => x.text), overflow: c.overflow?.text ?? null, why: c.why }
+        ? {
+            ambiguous: true,
+            candidates: c.candidates.map((x) => x.text),
+            overflow: c.overflow?.text ?? null,
+            why: c.why,
+          }
         : { converted: c.converted.text }
       : { error: c.why },
     canon: r.canon,

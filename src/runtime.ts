@@ -1323,11 +1323,21 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     now: () => (o.clock ?? systemClock).now(),
     // I1.2 (ADR 0096, 0a): a Fix is `fixed` only once its job finished (and verified); failed or cancelled: open again.
     fixOutcome: (projectId, ref) => {
-      const jobId = ref.jobId ?? (ref.proposalId ? (policy.proposals.get(ref.proposalId)?.jobId ?? null) : null);
+      const jobId =
+        ref.jobId ?? (ref.proposalId ? (policy.proposals.get(ref.proposalId)?.jobId ?? null) : null);
       if (!jobId) {
         const p = ref.proposalId ? policy.proposals.get(ref.proposalId) : undefined;
-        if (p && (p.state === 'rejected' || p.state === 'expired' || p.state === 'conflicted' || p.state === 'failed'))
-          return { state: 'failed', error: `Its proposal was ${p.state}${p.rejectReason ? `: ${p.rejectReason}` : ''}.` };
+        if (
+          p &&
+          (p.state === 'rejected' ||
+            p.state === 'expired' ||
+            p.state === 'conflicted' ||
+            p.state === 'failed')
+        )
+          return {
+            state: 'failed',
+            error: `Its proposal was ${p.state}${p.rejectReason ? `: ${p.rejectReason}` : ''}.`,
+          };
         return { state: ref.proposalId && p ? 'running' : 'failed', error: 'The fix has no job.' };
       }
       const j = engine.queries.getJob(projectId, jobId);
@@ -1341,8 +1351,13 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   });
   inconsistenciesRef.current = inconsistencies;
   const fixOutcome = inconsistencies.d.fixOutcome;
-  const audit = (actor: string, action: string, target: string | null, before?: unknown, after?: unknown): void =>
-    policy.store.audit(actor, action, target, before, after);
+  const audit = (
+    actor: string,
+    action: string,
+    target: string | null,
+    before?: unknown,
+    after?: unknown,
+  ): void => policy.store.audit(actor, action, target, before, after);
   // I1.2 (ADR 0096, part 6): legacy era dates in current canon (free: the index, the calendar and the era map).
   const legacyDates = new LegacyDates({
     db: o.db,

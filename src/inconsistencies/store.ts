@@ -359,7 +359,12 @@ export class InconsistencyStore {
    * How many reports one agent has made in one run (the per-run cap). I1.2 (ADR 0096): questions are counted apart
    * (`questions: true`), against their own cap.
    */
-  countInRun(projectId: string, principalId: string, run: string, o: { readonly questions?: boolean } = {}): number {
+  countInRun(
+    projectId: string,
+    principalId: string,
+    run: string,
+    o: { readonly questions?: boolean } = {},
+  ): number {
     const r = this.db
       .prepare(
         `SELECT count(*) AS n FROM inconsistency_reports WHERE project_id = ? AND principal_id = ? AND run = ?
@@ -371,7 +376,10 @@ export class InconsistencyStore {
 
   addReport(
     projectId: string,
-    r: Omit<StoredReport, 'id' | 'state' | 'createdAt' | 'answer' | 'flipped' | 'kind' | 'basis' | 'question'> &
+    r: Omit<
+      StoredReport,
+      'id' | 'state' | 'createdAt' | 'answer' | 'flipped' | 'kind' | 'basis' | 'question'
+    > &
       Partial<Pick<StoredReport, 'kind' | 'basis' | 'question'>>,
   ): StoredReport {
     const id = `ir_${randomBytes(8).toString('hex')}`;

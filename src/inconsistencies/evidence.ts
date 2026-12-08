@@ -55,7 +55,8 @@ export function changedAtOf(text: string, states: readonly HistoryState[]): Chan
     run++;
   }
   if (run === 0) return { changedAt: null, afterSnapshots: true };
-  if (run === states.length) return { changedAt: null, earliestSnapshot: iso(states[states.length - 1]!.takenAt) };
+  if (run === states.length)
+    return { changedAt: null, earliestSnapshot: iso(states[states.length - 1]!.takenAt) };
   return { changedAt: iso(states[run - 1]!.takenAt) };
 }
 
@@ -87,7 +88,11 @@ export function datesOf(w: World, text: string, map: readonly EraMapEntry[]): Da
     const r = readLeading(w.cal, text.slice(at), w.style);
     if (r.ok) out.push({ text: r.reading.text, status: 'valid' });
     else {
-      const shown = text.slice(at).split(/[;.]\s|,\s(?=\p{Ll})/u)[0]!.slice(0, 60).trim();
+      const shown = text
+        .slice(at)
+        .split(/[;.]\s|,\s(?=\p{Ll})/u)[0]!
+        .slice(0, 60)
+        .trim();
       out.push({ text: shown, status: 'invalid', why: r.reason });
     }
   }
@@ -158,15 +163,18 @@ export function identityIndex(w: World, renames: readonly Rename[]): Map<string,
 }
 
 /** The subjects a name resolves to (none, one, or several when names are shared). */
-export function resolveIdentity(index: ReadonlyMap<string, readonly IdentityHit[]>, name: string): IdentityHit[] {
+export function resolveIdentity(
+  index: ReadonlyMap<string, readonly IdentityHit[]>,
+  name: string,
+): IdentityHit[] {
   return [...(index.get(nameKeyOf(name)) ?? [])];
 }
 
 const FIGURE = /\b\d{1,3}(?:,\d{3})+\b|\b\d{2,}\b/gu;
 const figures = (texts: readonly string[]) =>
-  [...new Set(texts.flatMap((t) => [...t.matchAll(FIGURE)].map((m) => Number(m[0].replace(/,/g, '')))))].filter(
-    (n) => n > 0,
-  );
+  [
+    ...new Set(texts.flatMap((t) => [...t.matchAll(FIGURE)].map((m) => Number(m[0].replace(/,/g, ''))))),
+  ].filter((n) => n > 0);
 
 /**
  * A figure of one side that is a multiple (2–10 ×) or the sum of two figures of the other: it may be a total, not a
@@ -193,7 +201,11 @@ export function possibleTotal(
       for (let i = 0; i < ys.length; i++)
         for (let j = i + 1; j < ys.length; j++)
           if (x === ys[i]! + ys[j]!)
-            return { total: x, parts: [ys[i]!, ys[j]!], how: `${show(x)} = ${show(ys[i]!)} + ${show(ys[j]!)}` };
+            return {
+              total: x,
+              parts: [ys[i]!, ys[j]!],
+              how: `${show(x)} = ${show(ys[i]!)} + ${show(ys[j]!)}`,
+            };
   }
   return null;
 }

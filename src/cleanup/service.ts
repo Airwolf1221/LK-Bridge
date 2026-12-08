@@ -52,7 +52,12 @@ const json = <T>(s: unknown, d: T): T => {
   }
 };
 
-export const CLEANUP_TOOLS = ['cleanup_queue', 'cleanup_context', 'cleanup_apply', 'cleanup_propose'] as const;
+export const CLEANUP_TOOLS = [
+  'cleanup_queue',
+  'cleanup_context',
+  'cleanup_apply',
+  'cleanup_propose',
+] as const;
 export const DEFAULT_SMALL_EDIT_MAX_WORDS = 60;
 export const DEFAULT_EDITS_PER_RUN = 30;
 export const DEFAULT_PROPOSALS_PER_RUN = 15;
@@ -77,7 +82,13 @@ export interface CleanupDeps {
     projectId: string,
     ref: { readonly jobId: string | null; readonly proposalId: string | null },
   ) => { readonly state: 'running' | 'succeeded' | 'failed'; readonly error?: string | null };
-  readonly audit?: (actor: string, action: string, target: string | null, before?: unknown, after?: unknown) => void;
+  readonly audit?: (
+    actor: string,
+    action: string,
+    target: string | null,
+    before?: unknown,
+    after?: unknown,
+  ) => void;
 }
 
 export interface StoredFinding extends CleanupFinding {
@@ -244,7 +255,9 @@ export class Cleanup {
       if (slicer.due()) await slicer.turn();
       if (!inc.inCurrentCanon(w, pageId, inScope)) continue;
       const units = read(projectId, pageId);
-      const found: CleanupFinding[] = detectPage(pageId, units, pats).filter((f) => !rejected.has(f.textHash));
+      const found: CleanupFinding[] = detectPage(pageId, units, pats).filter(
+        (f) => !rejected.has(f.textHash),
+      );
       for (const r of provenance.filter((x) => x.pageId === pageId)) {
         const words = wordsOf(r.text);
         found.push({
@@ -358,7 +371,9 @@ export class Cleanup {
         score: r.total,
         findings: r.findings,
         sections: r.sections,
-        ...(openProposals.get(String(r.page_id)) ? { openProposals: openProposals.get(String(r.page_id)) } : {}),
+        ...(openProposals.get(String(r.page_id))
+          ? { openProposals: openProposals.get(String(r.page_id)) }
+          : {}),
       })),
       total: all,
       nextOffset: o.offset + rows.length < all ? o.offset + rows.length : null,
@@ -410,7 +425,8 @@ export class Cleanup {
           ...(f.phrase ? { matched: f.phrase } : {}),
           items: uniqueItems(f.text),
           archiveCopy: archive,
-          smallEdit: (f.kind === 'sentence' || f.kind === 'clause' || f.kind === 'legacy_date') && f.words <= max,
+          smallEdit:
+            (f.kind === 'sentence' || f.kind === 'clause' || f.kind === 'legacy_date') && f.words <= max,
         };
       }),
       openProposals: proposals.map((p) => ({ id: p.id, flags: p.flags, state: p.state })),
@@ -449,9 +465,17 @@ export class Cleanup {
     for (const c of i.cuts ?? []) {
       const u = units.find((x) => x.blockId === c.blockId && (x.unit === 'text' || x.unit === 'heading'));
       if (!u)
-        throw new InconsistencyError(409, 'PASSAGE_NOT_FOUND', `Block ${c.blockId} is not a paragraph of this page.`);
+        throw new InconsistencyError(
+          409,
+          'PASSAGE_NOT_FOUND',
+          `Block ${c.blockId} is not a paragraph of this page.`,
+        );
       if (u.unit === 'heading')
-        throw new InconsistencyError(400, 'REMOVES_HEADING', 'A cut never removes a heading (propose the section).');
+        throw new InconsistencyError(
+          400,
+          'REMOVES_HEADING',
+          'A cut never removes a heading (propose the section).',
+        );
       const t = c.text.replace(/\s+/g, ' ').trim();
       const ok = passageSentences(u.text).some((s) => {
         if (s === t) return true;
@@ -471,7 +495,11 @@ export class Cleanup {
     if (cuts.length === 0 && removeBlocks.length === 0)
       throw new InconsistencyError(400, 'NOTHING_TO_REMOVE', 'Name the findings (or cuts) to remove.');
     if (docs.size !== 1)
-      throw new InconsistencyError(400, 'ONE_DOCUMENT', 'One call removes text from one document of one page.');
+      throw new InconsistencyError(
+        400,
+        'ONE_DOCUMENT',
+        'One call removes text from one document of one page.',
+      );
     return { cuts, removeBlocks, headings, documentId: [...docs][0]!, text: texts.join('\n') };
   }
 
@@ -484,11 +512,20 @@ export class Cleanup {
       if (k === '') return true;
       if (!where || where === pageId) return ` ${left} `.includes(` ${k} `);
       if (!this.d.inconsistencies.inCurrentCanon(w, where)) return false;
-      return ` ${normText(read(w.projectId, where).map((u) => u.text).join('\n'))} `.includes(` ${k} `);
+      return ` ${normText(
+        read(w.projectId, where)
+          .map((u) => u.text)
+          .join('\n'),
+      )} `.includes(` ${k} `);
     };
   }
 
-  private count(table: 'cleanup_edits' | 'cleanup_proposals', projectId: string, who: Reporter, run: string): number {
+  private count(
+    table: 'cleanup_edits' | 'cleanup_proposals',
+    projectId: string,
+    who: Reporter,
+    run: string,
+  ): number {
     return (
       this.d.db
         .prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE project_id = ? AND principal_id = ? AND run = ?`)
@@ -553,7 +590,9 @@ export class Cleanup {
         `Nothing was written: ${[
           ...acc.unaccounted.map((x) => `${x.kind} “${x.text}” is not accounted for`),
           ...acc.unverified.map((x) => x.why),
-        ].join('; ')}. Account for each item as superseded (with a note), present (where it still stands) or moved.`,
+        ].join(
+          '; ',
+        )}. Account for each item as superseded (with a note), present (where it still stands) or moved.`,
         { unaccounted: acc.unaccounted, unverified: acc.unverified },
       );
     const name = w.page(i.pageId).name;
@@ -571,15 +610,33 @@ export class Cleanup {
         `INSERT INTO cleanup_edits (id, project_id, page_id, page_name, removed_text, words, job_id, state, principal_id,
            principal_label, run, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?)`,
       )
-      .run(id, projectId, i.pageId, name, r.text, words, res.jobId ?? null, who.principalId, who.label, run, this.d.now());
-    this.d.audit?.(who.principalId, 'cleanup.apply', id, { text: r.text }, {
-      projectId,
-      pageId: i.pageId,
-      jobId: res.jobId ?? null,
-      proposalId: res.proposalId ?? null,
-      accounting: acc.items,
-      run,
-    });
+      .run(
+        id,
+        projectId,
+        i.pageId,
+        name,
+        r.text,
+        words,
+        res.jobId ?? null,
+        who.principalId,
+        who.label,
+        run,
+        this.d.now(),
+      );
+    this.d.audit?.(
+      who.principalId,
+      'cleanup.apply',
+      id,
+      { text: r.text },
+      {
+        projectId,
+        pageId: i.pageId,
+        jobId: res.jobId ?? null,
+        proposalId: res.proposalId ?? null,
+        accounting: acc.items,
+        run,
+      },
+    );
     this.settle(projectId);
     return { edit: id, ...res.body, accounting: acc.items, words, run };
   }
@@ -597,7 +654,11 @@ export class Cleanup {
       );
     const w = await this.d.inconsistencies.d.consistency.world(projectId);
     if (!this.d.inconsistencies.inCurrentCanon(w, i.pageId))
-      throw new InconsistencyError(400, 'NOT_CURRENT_CANON', 'Only an Authoritative page of current canon is cleaned up.');
+      throw new InconsistencyError(
+        400,
+        'NOT_CURRENT_CANON',
+        'Only an Authoritative page of current canon is cleaned up.',
+      );
     const units = pageUnits(this.d.db, 'indexed')(projectId, i.pageId);
     const r = this.resolve(units, this.findings(projectId, i.pageId), i);
     const hash = normHash(r.text);
@@ -614,7 +675,11 @@ export class Cleanup {
       (p) => p.textHash === hash,
     );
     if (standing)
-      throw new InconsistencyError(409, 'DUPLICATE_PROPOSAL', `Proposal ${standing.id} already removes this text.`);
+      throw new InconsistencyError(
+        409,
+        'DUPLICATE_PROPOSAL',
+        `Proposal ${standing.id} already removes this text.`,
+      );
     const acc = checkAccounting(r.text, i.accounting, this.stands(w, units, r.text, i.pageId));
     if (!acc.ok)
       throw new InconsistencyError(
@@ -660,7 +725,12 @@ export class Cleanup {
         run,
         this.d.now(),
       );
-    this.d.audit?.(who.principalId, 'cleanup.propose', id, undefined, { projectId, pageId: i.pageId, flags, run });
+    this.d.audit?.(who.principalId, 'cleanup.propose', id, undefined, {
+      projectId,
+      pageId: i.pageId,
+      flags,
+      run,
+    });
     return this.proposal(projectId, id);
   }
 
@@ -718,13 +788,17 @@ export class Cleanup {
   /** The accepts and direct edits still running, settled from their jobs. */
   settle(projectId: string): void {
     const outcome = (jobId: string | null) =>
-      this.d.fixOutcome ? this.d.fixOutcome(projectId, { jobId, proposalId: null }) : { state: 'succeeded' as const };
+      this.d.fixOutcome
+        ? this.d.fixOutcome(projectId, { jobId, proposalId: null })
+        : { state: 'succeeded' as const };
     for (const p of this.proposals(projectId, { states: ['applying'] })) {
       const o = outcome(p.jobId);
       if (o.state === 'running') continue;
       const ok = o.state === 'succeeded';
       this.d.db
-        .prepare(`UPDATE cleanup_proposals SET state = ?, error = ? WHERE project_id = ? AND id = ? AND state = 'applying'`)
+        .prepare(
+          `UPDATE cleanup_proposals SET state = ?, error = ? WHERE project_id = ? AND id = ? AND state = 'applying'`,
+        )
         .run(ok ? 'applied' : 'failed', ok ? null : (o.error ?? 'The job did not finish.'), projectId, p.id);
     }
     for (const r of this.d.db
@@ -746,7 +820,11 @@ export class Cleanup {
    */
   async accept(projectId: string, id: string, actor: string, keep: readonly string[] = []): Promise<Obj> {
     if (!this.ownerWriter)
-      throw new InconsistencyError(503, 'WRITE_UNAVAILABLE', 'The clean-up write is not available in this bridge build.');
+      throw new InconsistencyError(
+        503,
+        'WRITE_UNAVAILABLE',
+        'The clean-up write is not available in this bridge build.',
+      );
     const p = this.proposal(projectId, id);
     if (p.state !== 'open' && p.state !== 'failed')
       throw new InconsistencyError(409, 'NOT_OPEN', `This proposal is ${p.state}.`);
@@ -770,11 +848,17 @@ export class Cleanup {
            WHERE project_id = ? AND id = ?`,
       )
       .run(res.jobId ?? null, this.d.now(), actor, projectId, id);
-    this.d.audit?.(actor, 'cleanup.accept', id, { state: p.state }, {
-      projectId,
-      jobId: res.jobId ?? null,
-      ...(kept.size > 0 ? { kept: [...kept] } : {}),
-    });
+    this.d.audit?.(
+      actor,
+      'cleanup.accept',
+      id,
+      { state: p.state },
+      {
+        projectId,
+        jobId: res.jobId ?? null,
+        ...(kept.size > 0 ? { kept: [...kept] } : {}),
+      },
+    );
     this.settle(projectId);
     return { ...res, proposal: id, state: this.proposal(projectId, id).state };
   }
@@ -786,7 +870,9 @@ export class Cleanup {
       throw new InconsistencyError(409, 'NOT_OPEN', `This proposal is ${p.state}.`);
     this.d.db.transaction(() => {
       this.d.db
-        .prepare(`UPDATE cleanup_proposals SET state = 'rejected', decided_at = ?, decided_by = ? WHERE project_id = ? AND id = ?`)
+        .prepare(
+          `UPDATE cleanup_proposals SET state = 'rejected', decided_at = ?, decided_by = ? WHERE project_id = ? AND id = ?`,
+        )
         .run(this.d.now(), actor, projectId, id);
       this.d.db
         .prepare(
@@ -804,10 +890,21 @@ export class Cleanup {
     try {
       re = new RegExp(pattern, 'iu');
     } catch {
-      throw new InconsistencyError(400, 'INVALID_PATTERN', 'The heading pattern is not a valid regular expression.');
+      throw new InconsistencyError(
+        400,
+        'INVALID_PATTERN',
+        'The heading pattern is not a valid regular expression.',
+      );
     }
-    const hits = this.proposals(projectId, { states: ['open'] }).filter((p) => p.headings.some((h) => re.test(h)));
-    if (hits.length > 50) throw new InconsistencyError(400, 'TOO_MANY', `${hits.length} proposals match: narrow it (at most 50).`);
+    const hits = this.proposals(projectId, { states: ['open'] }).filter((p) =>
+      p.headings.some((h) => re.test(h)),
+    );
+    if (hits.length > 50)
+      throw new InconsistencyError(
+        400,
+        'TOO_MANY',
+        `${hits.length} proposals match: narrow it (at most 50).`,
+      );
     const accepted: Obj[] = [];
     const refused: Obj[] = [];
     for (const p of hits) {
@@ -817,7 +914,11 @@ export class Cleanup {
         refused.push({ proposal: p.id, error: e instanceof Error ? e.message : String(e) });
       }
     }
-    this.d.audit?.(actor, 'cleanup.bulk_accept', null, undefined, { projectId, pattern, count: accepted.length });
+    this.d.audit?.(actor, 'cleanup.bulk_accept', null, undefined, {
+      projectId,
+      pattern,
+      count: accepted.length,
+    });
     return { accepted, refused };
   }
 }

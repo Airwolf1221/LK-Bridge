@@ -97,7 +97,11 @@ export function cutBlocks(
   for (const id of remove) {
     const b = blockAt(body, id);
     if (!b)
-      throw new InconsistencyError(409, 'PASSAGE_CHANGED', `Block ${id} is no longer on the page: nothing was written.`);
+      throw new InconsistencyError(
+        409,
+        'PASSAGE_CHANGED',
+        `Block ${id} is no longer on the page: nothing was written.`,
+      );
     if (holdsUnsupported(b))
       throw new InconsistencyError(
         409,
@@ -163,7 +167,11 @@ export function cutBlocks(
   });
   for (const id of remove) {
     const b = blockAt(body, id)!;
-    changes.push({ before: Array.isArray(b.content) ? placedText(b.content).text : `(${String(b.kind)})`, after: '', blockId: id });
+    changes.push({
+      before: Array.isArray(b.content) ? placedText(b.content).text : `(${String(b.kind)})`,
+      after: '',
+      blockId: id,
+    });
   }
   return { after, changes };
 }
@@ -196,7 +204,9 @@ export async function runCleanupWrite(
   if (plan.empty) throw new InconsistencyError(400, 'NOTHING_TO_CHANGE', 'Nothing to remove.');
   const page = { id: w.pageId, name: w.pageName };
   const textChanges = changes
-    .map((c) => textChange({ page: w.pageName, pageId: w.pageId, what: 'clean-up', before: c.before, after: c.after }))
+    .map((c) =>
+      textChange({ page: w.pageName, pageId: w.pageId, what: 'clean-up', before: c.before, after: c.after }),
+    )
     .filter((c): c is TextChange => c !== null);
   const job = blockwiseJob({
     resourceId: w.pageId,
@@ -223,8 +233,21 @@ export async function runCleanupWrite(
             body: { blocks: body },
           },
         ],
-        operation: { tool: w.tool, page, workstream: CLEANUP_WORKSTREAM, blocks: plan.ops.map((x) => ({ op: x.op, id: x.id })) },
-        operations: [{ tool: w.tool, page, pageParts: ['page content'], summaryLabel: w.title.slice(0, 300), textChanges }],
+        operation: {
+          tool: w.tool,
+          page,
+          workstream: CLEANUP_WORKSTREAM,
+          blocks: plan.ops.map((x) => ({ op: x.op, id: x.id })),
+        },
+        operations: [
+          {
+            tool: w.tool,
+            page,
+            pageParts: ['page content'],
+            summaryLabel: w.title.slice(0, 300),
+            textChanges,
+          },
+        ],
       },
       head: { page, workstream: CLEANUP_WORKSTREAM },
       preview: () => ({ textChanges }),

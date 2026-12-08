@@ -149,7 +149,8 @@ function candidate(
 /** Converts one legacy date through the engine (see the module's note). */
 export function convertLegacy(cal: Calendar, map: readonly EraMapEntry[], x: LegacyExpression): Conversion {
   const entry = map.find((m) => m.era.toLowerCase() === x.era.toLowerCase());
-  if (!entry) return { ok: false, expression: x.text, why: `${x.era} is not in the era map (LEGACY_ERA_MAP).` };
+  if (!entry)
+    return { ok: false, expression: x.text, why: `${x.era} is not in the era map (LEGACY_ERA_MAP).` };
   const age = eraOf(cal, entry.age);
   if (!age) return { ok: false, expression: x.text, why: `The calendar has no age ${entry.age}.` };
   if (entry.backward) {
@@ -176,16 +177,28 @@ export function convertLegacy(cal: Calendar, map: readonly EraMapEntry[], x: Leg
     return {
       ok: true,
       expression: x.text,
-      converted: candidate(cal, lo.era, Math.min(lo.year, hi?.year ?? lo.year), hi ? Math.max(lo.year, hi.year) : null, x),
+      converted: candidate(
+        cal,
+        lo.era,
+        Math.min(lo.year, hi?.year ?? lo.year),
+        hi ? Math.max(lo.year, hi.year) : null,
+        x,
+      ),
       ambiguous: false,
     };
   }
   const len = ageLength(cal, age);
   const last = Math.max(x.from, x.to ?? x.from);
   if (last <= len)
-    return { ok: true, expression: x.text, converted: candidate(cal, age, x.from, x.to, x), ambiguous: false };
+    return {
+      ok: true,
+      expression: x.text,
+      converted: candidate(cal, age, x.from, x.to, x),
+      ambiguous: false,
+    };
   const next = cal.engine.eras[cal.engine.eras.indexOf(age) + 1] ?? null;
-  const over = next && x.from > len ? candidate(cal, next, x.from - len, x.to !== null ? x.to - len : null, x) : null;
+  const over =
+    next && x.from > len ? candidate(cal, next, x.from - len, x.to !== null ? x.to - len : null, x) : null;
   return {
     ok: true,
     expression: x.text,

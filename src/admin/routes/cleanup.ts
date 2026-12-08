@@ -24,7 +24,8 @@ const idArg = z.object({ id: z.string().min(3).max(80) });
 export const registerCleanup: Register = (api, ctx) => {
   const service = (): Cleanup => {
     const s = ctx.deps.runtime.cleanup;
-    if (!s) throw new AdminHttpError(503, 'CLEANUP_UNAVAILABLE', 'The current-canon clean-up is not running.');
+    if (!s)
+      throw new AdminHttpError(503, 'CLEANUP_UNAVAILABLE', 'The current-canon clean-up is not running.');
     return s;
   };
   const wrap = async <T>(f: () => T | Promise<T>): Promise<T> => {
@@ -70,7 +71,9 @@ export const registerCleanup: Register = (api, ctx) => {
     const q = parseInput(
       z.object({
         project: projectParam,
-        state: z.enum(['open', 'applying', 'applied', 'rejected', 'failed', 'superseded', 'all']).default('open'),
+        state: z
+          .enum(['open', 'applying', 'applied', 'rejected', 'failed', 'superseded', 'all'])
+          .default('open'),
         pageId: z.string().min(1).max(64).optional(),
       }),
       req.query,
@@ -79,10 +82,14 @@ export const registerCleanup: Register = (api, ctx) => {
     return wrap(() => {
       const s = service();
       s.settle(p.id);
-      const states = q.state === 'all' ? undefined : q.state === 'open' ? (['open', 'failed'] as const) : [q.state];
+      const states =
+        q.state === 'all' ? undefined : q.state === 'open' ? (['open', 'failed'] as const) : [q.state];
       return {
         proposals: s
-          .proposals(p.id, { ...(q.pageId ? { pageId: q.pageId } : {}), ...(states ? { states: [...states] } : {}) })
+          .proposals(p.id, {
+            ...(q.pageId ? { pageId: q.pageId } : {}),
+            ...(states ? { states: [...states] } : {}),
+          })
           .map(proposalView),
       };
     });
@@ -104,7 +111,10 @@ export const registerCleanup: Register = (api, ctx) => {
 
   api.post('/cleanup/proposals/:id/reject', (req) => {
     const { id } = parseInput(idArg, req.params);
-    const b = parseInput(z.object({ project: projectParam, note: z.string().max(2000).optional() }), req.body ?? {});
+    const b = parseInput(
+      z.object({ project: projectParam, note: z.string().max(2000).optional() }),
+      req.body ?? {},
+    );
     const p = projectFor(ctx, req, b.project);
     return wrap(() => ({ proposal: proposalView(service().reject(p.id, id, b.note ?? '', 'owner')) }));
   });

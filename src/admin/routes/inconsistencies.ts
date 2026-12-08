@@ -307,7 +307,10 @@ export const registerInconsistencies: Register = (api, ctx) => {
           : q.state === 'open'
             ? (['open', 'fix_failed'] as const)
             : ([q.state] as const);
-      const rows = l.rows(p.id, { ...(states ? { states: [...states] } : {}), ...(q.kind ? { kind: q.kind } : {}) });
+      const rows = l.rows(p.id, {
+        ...(states ? { states: [...states] } : {}),
+        ...(q.kind ? { kind: q.kind } : {}),
+      });
       const at = l.scannedAt(p.id);
       return {
         project: p.id,
