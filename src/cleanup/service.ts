@@ -134,7 +134,7 @@ const proposalOf = (r: Obj): CleanupProposal => {
     headings: json<string[]>(r.headings, []),
     removedText: String(r.removed_text),
     textHash: String(r.text_hash),
-    reason: String(r.reason ?? ''),
+    reason: typeof r.reason === 'string' ? r.reason : '',
     state: r.state as ProposalState,
     jobId: (r.job_id as string | null) ?? null,
     error: (r.error as string | null) ?? null,

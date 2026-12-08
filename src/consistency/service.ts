@@ -194,7 +194,10 @@ const sha1 = (s: string) => createHash('sha1').update(s).digest('hex');
  * I1.2 (ADR 0096, part 1): the predicate every subject name is built through. `base` is the pack's `usableName` (its
  * never-values and placeholders); `gaps` the consistency rules' deliberate-gap words (textKey'd).
  */
-export function nameValuePredicate(base: (v: string) => boolean, gaps: ReadonlySet<string>): (v: string) => boolean {
+export function nameValuePredicate(
+  base: (v: string) => boolean,
+  gaps: ReadonlySet<string>,
+): (v: string) => boolean {
   return (v: string) => {
     const t = v.trim();
     return t !== '' && /[\p{L}\p{N}]/u.test(t) && !gaps.has(textKey(t)) && base(t);

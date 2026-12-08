@@ -25,7 +25,7 @@ import { Slicer } from '../observability/slices.js';
 import type { AuditStore } from '../audits/store.js';
 import type { Finding } from '../audits/types.js';
 import { findTerms, isRetirementStatement, retiredMentions, type MentionKind } from './retired.js';
-import { normHash, normText, reportMatchKey, retiredMatchKey, wordsOf } from './text.js';
+import { normHash, normText, reportMatchKey, retiredMatchKey } from './text.js';
 import {
   changedAtOf,
   changeKey,
@@ -1599,7 +1599,7 @@ export class Inconsistencies {
           `${p.name}: a basis page is an Authoritative page of current canon (it is ${p.area ?? p.lifecycle ?? 'not indexed'}).`,
         );
     }
-    let identityPageId: string | null = null;
+    let identityPageId: string | null;
     try {
       identityPageId = this.resolveSubject(subjects, i.subject).identityPageId;
     } catch {

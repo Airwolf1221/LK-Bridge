@@ -131,10 +131,18 @@ export function cutBlocks(
           'PASSAGE_CHANGED',
           `“${c.text.slice(0, 120)}” no longer reads so in its block (the page changed): nothing was written.`,
         );
-      // Take one neighbouring space with it, so the paragraph reads on.
       let at = hit.at;
       let len = hit.len;
-      if (text[at + len] === ' ') len++;
+      let to = '';
+      const semi = /;\s*$/u.exec(text.slice(0, at));
+      const stop = /[.!?]$/u.exec(text.slice(at, at + len).trim());
+      if (semi && stop && text.slice(at + len).trim() === '') {
+        // The sentence's last clause: its semicolon becomes the full stop ("A; B." without B is "A.").
+        len = at + len - semi.index;
+        at = semi.index;
+        to = stop[0];
+      } else if (text[at + len] === ' ') len++;
+      // Otherwise one neighbouring space goes with it, so the paragraph reads on.
       else if (at > 0 && text[at - 1] === ' ') {
         at--;
         len++;
@@ -148,8 +156,8 @@ export function cutBlocks(
         );
       if (edits.some((e) => e.run === one.run && e.a < one.b && one.a < e.b))
         throw new InconsistencyError(400, 'OVERLAPPING_CUTS', 'Two cuts overlap.');
-      edits.push({ ...one, to: '' });
-      shown = shown.replace(text.slice(at, at + len), '');
+      edits.push({ ...one, to });
+      shown = shown.replace(text.slice(at, at + len), to);
     }
     const next = applyRunEdits(runs, edits).filter(isObj);
     const left = placedText(next).text.trim();

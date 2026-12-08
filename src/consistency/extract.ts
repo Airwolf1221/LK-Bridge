@@ -546,7 +546,9 @@ export function extractPageFacts(
   const facts: ExtractedFact[] = [];
   // I1.2 (ADR 0096, part 1): a placeholder subject ("Unknown", "—") names no one.
   const own =
-    meta.subject && /[\p{L}\p{N}]/u.test(meta.subject) && !ctx.compiled.unestablished.has(textKey(meta.subject))
+    meta.subject &&
+    /[\p{L}\p{N}]/u.test(meta.subject) &&
+    !ctx.compiled.unestablished.has(textKey(meta.subject))
       ? { key: nameKeyOf(meta.subject), text: meta.subject }
       : null;
   const base = (u: Unit) => ({

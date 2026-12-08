@@ -154,13 +154,17 @@ export const TOOLS_ENV_SCHEMA = z.object({
     .string()
     .max(20_000)
     .default(JSON.stringify(DEFAULT_CLEANUP_HEADING_PATTERNS))
-    .refine((v) => patternListSafe(v) !== null, { message: 'CLEANUP_HEADING_PATTERNS: not a JSON array of regular expressions' }),
+    .refine((v) => patternListSafe(v) !== null, {
+      message: 'CLEANUP_HEADING_PATTERNS: not a JSON array of regular expressions',
+    }),
   /** The clean-up's design-history phrase patterns (a JSON array of regular expressions, matched without case). */
   CLEANUP_PHRASE_PATTERNS: z
     .string()
     .max(20_000)
     .default(JSON.stringify(DEFAULT_CLEANUP_PHRASE_PATTERNS))
-    .refine((v) => patternListSafe(v) !== null, { message: 'CLEANUP_PHRASE_PATTERNS: not a JSON array of regular expressions' }),
+    .refine((v) => patternListSafe(v) !== null, {
+      message: 'CLEANUP_PHRASE_PATTERNS: not a JSON array of regular expressions',
+    }),
   /** The most words one small clean-up edit may remove from a page (beyond it the edit is a proposal). */
   CLEANUP_SMALL_EDIT_MAX_WORDS: intFrom(60, 1, 1_000),
   /** The write-time "current canon only" lint: off, warn (findings in the result) or refuse. */

@@ -20,7 +20,7 @@ export function scaledCalendarDefinition(): Record<string, unknown> {
     else if (p.abbr !== '1A') p.startsAt -= 1_125_000 * YEAR;
   }
   def.maxMinutes -= 1_125_000 * YEAR;
-  return def as unknown as Record<string, unknown>;
+  return def;
 }
 
 export const SCALED: Calendar = createCalendar(scaledCalendarDefinition());

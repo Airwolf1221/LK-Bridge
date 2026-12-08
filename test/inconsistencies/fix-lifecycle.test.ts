@@ -32,13 +32,13 @@ describe('I1.2 Part 0: the Fix lifecycle and text-keyed decisions', () => {
       consistency: {
         world: () => Promise.reject(new Error('no world in this test')),
         d: { appraisal: { index: { pages: () => new Map() } } },
-      } as never,
+      },
       reportsPerRunMax: () => 20,
       now: () => 1_700_000_000_000,
       fixOutcome: () => outcome,
       audit: (_a, action) => audits.push(action),
     });
-    svc.setFixer(async () => ({ jobId: 'job_1', summary: null }));
+    svc.setFixer(() => Promise.resolve({ jobId: 'job_1', summary: null }));
   });
   afterEach(() => {
     db.close();

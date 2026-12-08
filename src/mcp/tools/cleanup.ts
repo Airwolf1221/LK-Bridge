@@ -18,7 +18,6 @@ import type { Cleanup } from '../../cleanup/service.js';
 import { runCleanupWrite } from '../../cleanup/write.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
 import { errorResult, projectArg, render, withProject, type ToolDeps, type ProjectDeps } from './shape.js';
-import type { McpToolContext } from '../server.js';
 
 const HINT: Readonly<Record<string, string>> = {
   NOT_A_SMALL_EDIT: 'Propose it with cleanup_propose (the owner decides).',
@@ -152,7 +151,7 @@ export function cleanupTools(deps: ToolDeps) {
       inputSchema: z.object(removalArgs),
       handler: (a, ctx) =>
         call(a.project, 'write', (c, p, pd) =>
-          c.apply(p, who(ctx), removal(a), (w) => runCleanupWrite(pd, ctx as McpToolContext, w)),
+          c.apply(p, who(ctx), removal(a), (w) => runCleanupWrite(pd, ctx, w)),
         ),
     }),
     defineTool({
