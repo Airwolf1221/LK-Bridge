@@ -12,11 +12,21 @@
  *   "Pick the right value" (routes/consistency.ts).
  * - `GET  /api/admin/inconsistencies/declarations`, `POST …/declarations` (add), `POST …/declarations/:id` (update),
  *   `POST …/declarations/:id/delete`: the owner's retired descriptions (Part 1). Each audited `inconsistency.*`.
+ *
+ * I1.2 (ADR 0096):
+ * - `POST /api/admin/inconsistencies/flip` `{ key }`: the other side is the decided one (basis `owner`).
+ * - `POST /api/admin/inconsistencies/answer` `{ key, decided: [passageId], note? }`: the owner answers a question.
+ * - `GET  /api/admin/inconsistencies/priorities`, `POST …/prioritise` `{ subjects, reason? }`,
+ *   `POST …/unprioritise` `{ subject }`: subjects at the front of the sweep queue.
+ * - `GET  /api/admin/legacy-dates?state&kind`, `POST /api/admin/legacy-dates/scan`, `POST …/accept`
+ *   `{ key, text?, confirm: true }`, `POST …/bulk-accept` `{ keys, confirm: true }`, `POST …/reject` `{ key, note? }`,
+ *   `POST …/reopen` `{ key }`: legacy era dates in current canon (an accept is one job, If-Match, with Revert).
  */
 import * as z from 'zod';
 import { ConsistencyError } from '../../consistency/service.js';
 import { InconsistencyError } from '../../inconsistencies/store.js';
 import type { Inconsistencies } from '../../inconsistencies/service.js';
+import { legacyView, type LegacyDates } from '../../inconsistencies/legacy-scan.js';
 import { AdminHttpError } from '../http.js';
 import { limitSchema, parseInput, projectFor, projectParam, type Register } from './util.js';
 
@@ -64,7 +74,7 @@ export const registerInconsistencies: Register = (api, ctx) => {
         project: projectParam,
         subject: z.string().max(300).optional(),
         source: z.enum(['rule', 'agent']).optional(),
-        state: z.enum(['open', 'intentional', 'dismissed', 'fixed', 'all']).default('open'),
+        state: z.enum(['open', 'fixing', 'intentional', 'dismissed', 'fixed', 'all']).default('open'),
         limit: limitSchema(50, 500),
         offset: z.coerce.number().int().min(0).default(0),
       }),
@@ -201,5 +211,155 @@ export const registerInconsistencies: Register = (api, ctx) => {
       audit('declaration.delete', id, before, { projectId: p.id });
       return { deleted: id };
     });
+  });
+
+  // ---------------------------------------------------------------------------- I1.2: the decided side (part 3)
+
+  api.post('/inconsistencies/flip', (req) => {
+    const b = parseInput(z.object({ project: projectParam, key: keyArg }), req.body);
+    const p = projectFor(ctx, req, b.project);
+    return wrap(() => {
+      service().flip(p.id, b.key, 'owner');
+      return { item: service().item(p.id, b.key) };
+    });
+  });
+
+  api.post('/inconsistencies/answer', (req) => {
+    const b = parseInput(
+      z.object({
+        project: projectParam,
+        key: keyArg,
+        decided: z.array(z.string().min(1).max(40)).min(1).max(20),
+        note: z.string().max(2000).optional(),
+      }),
+      req.body,
+    );
+    const p = projectFor(ctx, req, b.project);
+    return wrap(() => {
+      service().answer(p.id, b.key, b.decided, b.note ?? '', 'owner');
+      return { item: service().item(p.id, b.key) };
+    });
+  });
+
+  // ---------------------------------------------------------------------------- I1.2: queue priority (part 5)
+
+  api.get('/inconsistencies/priorities', (req) => {
+    const q = parseInput(z.object({ project: projectParam }), req.query);
+    const p = ctx.project(q.project);
+    return wrap(() => ({
+      priorities: [...service().store.priorities(p.id)].map(([subject, v]) => ({ subject, ...v })),
+    }));
+  });
+
+  api.post('/inconsistencies/prioritise', (req) => {
+    const b = parseInput(
+      z.object({
+        project: projectParam,
+        subjects: z.array(z.string().trim().min(1).max(300)).min(1).max(50),
+        reason: z.string().max(500).optional(),
+      }),
+      req.body,
+    );
+    const p = projectFor(ctx, req, b.project);
+    return wrap(async () => ({
+      prioritised: await service().prioritise(p.id, b.subjects, b.reason ?? 'the owner', {
+        principalId: 'owner',
+        label: 'owner',
+      }),
+    }));
+  });
+
+  api.post('/inconsistencies/unprioritise', (req) => {
+    const b = parseInput(z.object({ project: projectParam, subject: z.string().min(1).max(300) }), req.body);
+    const p = projectFor(ctx, req, b.project);
+    return wrap(() => {
+      const removed = service().store.unprioritise(p.id, b.subject);
+      if (removed) audit('unprioritise', b.subject, undefined, { projectId: p.id });
+      return { removed };
+    });
+  });
+
+  // ---------------------------------------------------------------------------- I1.2: legacy era dates (part 6)
+
+  const legacy = (): LegacyDates => {
+    const s = ctx.deps.runtime.legacyDates;
+    if (!s) throw new AdminHttpError(503, 'LEGACY_DATES_UNAVAILABLE', 'The legacy-date scan is not running.');
+    return s;
+  };
+  const legacyKey = z.string().min(3).max(80);
+
+  api.get('/legacy-dates', (req) => {
+    const q = parseInput(
+      z.object({
+        project: projectParam,
+        state: z.enum(['open', 'fixing', 'accepted', 'rejected', 'all']).default('open'),
+        kind: z.enum(['provenance', 'claim']).optional(),
+      }),
+      req.query,
+    );
+    const p = ctx.project(q.project);
+    return wrap(() => {
+      const l = legacy();
+      l.settle(p.id);
+      const states =
+        q.state === 'all'
+          ? undefined
+          : q.state === 'open'
+            ? (['open', 'fix_failed'] as const)
+            : ([q.state] as const);
+      const rows = l.rows(p.id, { ...(states ? { states: [...states] } : {}), ...(q.kind ? { kind: q.kind } : {}) });
+      const at = l.scannedAt(p.id);
+      return {
+        project: p.id,
+        scannedAt: at ? new Date(at).toISOString() : null,
+        eraMap: l.map(),
+        dates: rows.map(legacyView),
+        rule: 'Legacy era dates in current canon, converted through the calendar (1E counts back from 3A; 2E, 3E and 4E relabel as 3A, 4A and 5A). A claim is a suggestion: accept writes the converted date as one job (If-Match, with Revert). Provenance (a source’s own date) goes to the clean-up.',
+      };
+    });
+  });
+
+  api.post('/legacy-dates/scan', (req) => {
+    const b = parseInput(z.object({ project: projectParam }), req.body ?? {});
+    const p = projectFor(ctx, req, b.project);
+    return wrap(async () => ({ scan: await legacy().scan(p.id) }));
+  });
+
+  api.post('/legacy-dates/accept', (req) => {
+    const b = parseInput(
+      z.object({
+        project: projectParam,
+        key: legacyKey,
+        text: z.string().min(1).max(4000).optional(),
+        confirm: z.literal(true),
+      }),
+      req.body,
+    );
+    const p = projectFor(ctx, req, b.project);
+    return wrap(() => legacy().accept(p.id, b.key, b.text, 'owner'));
+  });
+
+  api.post('/legacy-dates/bulk-accept', (req) => {
+    const b = parseInput(
+      z.object({ project: projectParam, keys: z.array(legacyKey).min(1).max(50), confirm: z.literal(true) }),
+      req.body,
+    );
+    const p = projectFor(ctx, req, b.project);
+    return wrap(() => legacy().bulkAccept(p.id, b.keys, 'owner'));
+  });
+
+  api.post('/legacy-dates/reject', (req) => {
+    const b = parseInput(
+      z.object({ project: projectParam, key: legacyKey, note: z.string().max(2000).optional() }),
+      req.body,
+    );
+    const p = projectFor(ctx, req, b.project);
+    return wrap(() => ({ date: legacyView(legacy().reject(p.id, b.key, b.note ?? '', 'owner')) }));
+  });
+
+  api.post('/legacy-dates/reopen', (req) => {
+    const b = parseInput(z.object({ project: projectParam, key: legacyKey }), req.body);
+    const p = projectFor(ctx, req, b.project);
+    return wrap(() => ({ date: legacyView(legacy().reopen(p.id, b.key, 'owner')) }));
   });
 };

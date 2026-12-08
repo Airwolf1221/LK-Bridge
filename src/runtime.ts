@@ -265,6 +265,10 @@ export interface Runtime {
   readonly consistency: Consistency;
   /** I1 (ADR 0094): retired descriptions, agents' reports and sweeps, and the Inconsistencies page. */
   readonly inconsistencies: Inconsistencies;
+  /** I1.2 (ADR 0096, part 6): legacy era dates in current canon. */
+  readonly legacyDates: LegacyDates;
+  /** I1.2 (ADR 0096, part 8): the current-canon clean-up. */
+  readonly cleanup: Cleanup;
   /** v3 F14 (ADR 0084): the chronology's migration maps (built from snapshots) and the prose check over them. */
   readonly migrationMaps: MigrationMaps;
   readonly chronologyProse: ChronologyProse;
@@ -2229,6 +2233,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     appraisal,
     consistency,
     inconsistencies,
+    legacyDates,
+    cleanup,
     migrationMaps,
     chronologyProse,
     undatedEvents,
