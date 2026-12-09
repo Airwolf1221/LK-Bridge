@@ -68,7 +68,6 @@ export interface FactsPlanInput {
   readonly links: readonly LinkRequest[];
   /** The template's fact keys in order, or null when the template could not be determined. */
   readonly templateKeys: readonly string[] | null;
-  readonly groupWrite?: boolean;
 }
 
 export interface PlannedWrite {
@@ -84,7 +83,6 @@ export interface PlannedWrite {
   readonly rowsBefore?: readonly SidebarRow[];
   /** The collection just before this write (collection writes; for the in-step check). */
   readonly collectionBefore?: CollectionState;
-  readonly groupBefore?: Record<string, unknown>;
 }
 
 export interface FactChange {
@@ -230,52 +228,24 @@ export function planFacts(input: FactsPlanInput): FactsPlan {
         facts.push({ key: row.key, before: text(row.content), after: text(f.value), change: 'changed' });
       }
     }
-    // The optional whole-group route sends every existing row, with the same id, rank and untouched runs.
-    if (
-      input.groupWrite &&
-      property.title === 'System Statistics' &&
-      updates.length > 0 &&
-      additions.length === 0 &&
-      removals.length === 0 &&
-      Array.isArray(property.raw.rows) &&
-      rowsBefore.every((row) => row.id && row.rank) &&
-      new Set(rowsBefore.map((row) => row.id)).size === property.raw.rows.length
-    ) {
-      const changes = new Map(updates.map((f) => [byKey.get(factKey(f.key))![0]!.id, f.value]));
-      const rawRows = property.raw.rows as Obj[];
-      const rows = rawRows.map((row) => {
-        const content = changes.get(typeof row.id === 'string' ? row.id : null);
-        if (!content) return row;
-        const { text: _oldText, ...rest } = row;
-        return { ...rest, content };
-      });
+    // 1. Changes.
+    for (const f of updates) {
+      const row = byKey.get(factKey(f.key))![0]!;
+      const before = rowsNow();
       step(
         {
-          op: 'updateProperty',
-          params: { path, body: { rows } },
-          label: `${property.title}: ${updates.length} changed`,
+          op: 'updatePropertyRow',
+          params: {
+            path: { ...path, rowId: row.id! },
+            body: f.value!.length > 0 ? { content: f.value } : { content: null },
+          },
+          label: `${row.key}: changed`,
+          factKey: row.key,
           propertyId: pid,
         },
-        { groupBefore: property.raw },
+        { rowsBefore: before },
       );
-    } else
-      for (const f of updates) {
-        const row = byKey.get(factKey(f.key))![0]!;
-        const before = rowsNow();
-        step(
-          {
-            op: 'updatePropertyRow',
-            params: {
-              path: { ...path, rowId: row.id! },
-              body: f.value!.length > 0 ? { content: f.value } : { content: null },
-            },
-            label: `${row.key}: changed`,
-            factKey: row.key,
-            propertyId: pid,
-          },
-          { rowsBefore: before },
-        );
-      }
+    }
     // 2. Additions: template facts in template order, anchored to rows that stay; the others at the bottom.
     const removed = new Set(removals.map((r) => r.row.id));
     const survivors = () => rowsNow().filter((r) => !removed.has(r.id));

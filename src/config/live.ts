@@ -14,7 +14,6 @@ import { CFG_PREFIX, CONFIG_REGISTRY, editableHere, registryEntry, type SettingE
 import {
   DEFAULT_ART_CACHE_SETTINGS,
   DEFAULT_IMAGE_SETTINGS,
-  DEFAULT_PROGRESSION_SETTINGS,
   DEFAULT_SNAPSHOT_SETTINGS,
   loadToolsConfig,
   type ToolsSettings,
@@ -127,7 +126,7 @@ export function createLiveOverrides(db: Pick<Db, 'prepare'>): LiveOverrides {
 
 // --------------------------------------------------------------------------------------- the `now` settings
 
-type Section = 'upload' | 'images' | 'snapshots' | 'progression' | null;
+type Section = 'upload' | 'images' | 'snapshots' | null;
 
 /**
  * Where each `applies: 'now'` tool setting lives in `ToolsSettings` (section, property). Every consumer reads these
@@ -135,9 +134,6 @@ type Section = 'upload' | 'images' | 'snapshots' | 'progression' | null;
  * there is enough.
  */
 export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, string]>> = {
-  PROGRESSION_LEDGER_FORMAT: ['progression', 'ledgerFormat'],
-  SYSTEM_STATISTICS_GROUP_WRITE: ['progression', 'groupWrite'],
-  PROGRESSION_NATIVE_JOB_WAIT_SECONDS: ['progression', 'nativeJobWaitSeconds'],
   UPLOAD_FETCH_TIMEOUT_MS: ['upload', 'fetchTimeoutMs'],
   UPLOAD_PUT_TIMEOUT_MS: ['upload', 'putTimeoutMs'],
   IMAGE_MAX_PIXELS: ['images', 'maxPixels'],
@@ -193,11 +189,6 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   PACK_CREATE_OWNER_BATCH_MAX: [null, 'packCreateOwnerBatchMax'],
   // M1 (ADR 0093): read on each add_map_tab call that copies features.
   MAP_TAB_COPY_MAX_FEATURES: [null, 'mapTabCopyMaxFeatures'],
-  // T1 (ADR 0091): read on each save of a skill tree draft.
-  SKILL_TREE_HISTORY_INTERVAL_SECONDS: [null, 'skillTreeHistoryIntervalSeconds'],
-  SKILL_TREE_HISTORY_MAX: [null, 'skillTreeHistoryMax'],
-  SKILL_TREE_MAX_ELEMENTS: [null, 'skillTreeMaxElements'],
-  SKILL_TREE_OPEN_SUGGESTIONS_MAX: [null, 'skillTreeOpenSuggestionsMax'],
   INCONSISTENCY_REPORTS_PER_RUN_MAX: [null, 'inconsistencyReportsPerRunMax'],
   // I1.2 (ADR 0097): read on each sweep report, declaration, scan, clean-up call and page write.
   INCONSISTENCY_QUESTIONS_PER_RUN_MAX: [null, 'inconsistencyQuestionsPerRunMax'],
@@ -244,7 +235,6 @@ export function liveToolsSettings(
     return cache.settings;
   };
   const sections = {
-    progression: { ...(base.progression ?? DEFAULT_PROGRESSION_SETTINGS) },
     upload: { ...base.upload },
     images: { ...(base.images ?? DEFAULT_IMAGE_SETTINGS) },
     snapshots: { ...(base.snapshots ?? DEFAULT_SNAPSHOT_SETTINGS) },
@@ -272,7 +262,6 @@ export function liveToolsSettings(
       },
     });
   }
-  top.progression = sections.progression;
   top.upload = sections.upload;
   top.images = sections.images;
   top.snapshots = sections.snapshots;

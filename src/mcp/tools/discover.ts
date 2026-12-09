@@ -7,7 +7,7 @@
  * status and when it was last confirmed.
  */
 import { documentMetadata, hiddenDocument } from '../../documents/hidden.js';
-import { meterView } from '../../progression/native/meters.js';
+import { meterView } from '../../facts/meters.js';
 import { stateHash } from '../../jobs/sidebar-state.js';
 import type { ImageUploadRow } from '../../images/store.js';
 import { factsVersionFrom } from '../../facts/version.js';

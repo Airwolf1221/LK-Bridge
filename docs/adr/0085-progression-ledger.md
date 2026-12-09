@@ -1,5 +1,7 @@
 # ADR 0085 — The progression ledger document
 
+**Status: Superseded** by [ADR 0098](0098-system-mechanics-retired.md) (R1, 9 December 2026). The System mechanics were removed from the bridge; this record is history, and the code and documents it links to are at commit `d82e812`. The status it had before:
+
 **Status:** Accepted for the native layer, as amended below for S2.1.
 
 A System page has one document with the exact name in `PROGRESSION_LEDGER_DOCUMENT` (default **System Ledger**). The document is an ordered sequence of events. Its format is selected by `PROGRESSION_LEDGER_FORMAT`.

@@ -1,5 +1,7 @@
 # ADR 0089 — Skills v2 with historical replay
 
+**Status: Superseded** by [ADR 0098](0098-system-mechanics-retired.md) (R1, 9 December 2026). The System mechanics were removed from the bridge; this record is history, and the code and documents it links to are at commit `d82e812`. The status it had before:
+
 **Status** Accepted for K5, 2 December 2026.
 
 ## Decision

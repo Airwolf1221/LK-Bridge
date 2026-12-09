@@ -17,7 +17,6 @@ export type JobsErrorCode =
   | 'DRAINING'
   /** CR-2026-11-R3 (fix A): the bridge is stopping for a restart and accepts no new work. */
   | 'BRIDGE_RESTARTING'
-  | 'LEDGER_APPEND_ONLY'
   | 'UNSUPPORTED_BLOCK_LOSS'
   | 'VERSION_CONFLICT'
   | 'UNCERTAIN_OUTCOME'

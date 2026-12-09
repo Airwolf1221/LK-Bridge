@@ -28,13 +28,13 @@ describe('docs/tools.md', () => {
     // arkona_promote_from_chapter, and v3 F5c's arkona_identity_reconcile, query_facts, bridge_workstream and
     // bridge_workstream_report, and v3 F7b's arkona_get_art, and v3 F7c's upload_image_archive and bridge_archive_status, and v3 F6a's arkona_reference_types, and v3 F6b's arkona_index_classify.
     // v3 F13 (ADR 0083): arkona_create_territory.
-    // v3 F14 (ADR 0084): chronology_prose_fix. S2 adds five progression tools.
-    // T2 (ADR 0092): the four skill tree tools.
+    // v3 F14 (ADR 0084): chronology_prose_fix; set_meter, read_infobox and set_infobox_row.
     // M1 (ADR 0093): add_map_tab.
     // I1 (ADR 0094): the five inconsistency_* sweep tools.
     // I1.2 (ADR 0097): nine more (three inconsistency_*, two legacy-date and four cleanup_* tools).
-    expect(createBridgeTools(deps, { exposePerOpTools: false })).toHaveLength(134);
-    expect(createBridgeTools(deps, { exposePerOpTools: true })).toHaveLength(134 + 89);
-    expect(docs).toContain('223 tools');
+    // R1 (ADR 0098): the System's ten tools are gone.
+    expect(createBridgeTools(deps, { exposePerOpTools: false })).toHaveLength(124);
+    expect(createBridgeTools(deps, { exposePerOpTools: true })).toHaveLength(124 + 89);
+    expect(docs).toContain('213 tools');
   });
 });

@@ -1,7 +1,11 @@
+/**
+ * Sidebar meters (set_meter, and get_resource's view of a meter): planning one item's change, and the memory of a
+ * removed item's style that a later "add" may reuse.
+ */
 import { z } from 'zod';
-import type { Db } from '../../db/open.js';
-import { FactsPlanError } from '../../facts/plan.js';
-import type { SidebarProperty } from '../../facts/sidebar.js';
+import type { Db } from '../db/open.js';
+import { FactsPlanError } from './plan.js';
+import type { SidebarProperty } from './sidebar.js';
 
 const id = z.string().min(1).max(256);
 const current = z.number().min(0);
@@ -99,7 +103,7 @@ export async function planMeter(
   return { items, removedStyle: edit.operation === 'remove' ? meterStyle(before[at]!) : undefined };
 }
 
-export const METER_STYLE_STORE = 'progression_meter_style';
+export const METER_STYLE_STORE = 'meter_style';
 
 export class MeterStyles {
   constructor(private readonly db: Db) {}
@@ -107,7 +111,7 @@ export class MeterStyles {
   read(project: string, resource: string, property: string, item: string): Obj | undefined {
     const row = this.db
       .prepare(
-        'SELECT style FROM progression_meter_styles WHERE project_id = ? AND resource_id = ? AND property_id = ? AND item_id = ?',
+        'SELECT style FROM meter_styles WHERE project_id = ? AND resource_id = ? AND property_id = ? AND item_id = ?',
       )
       .get(project, resource, property, item) as { style: string } | undefined;
     return row ? (JSON.parse(row.style) as Obj) : undefined;
@@ -116,7 +120,7 @@ export class MeterStyles {
   record(project: string, resource: string, property: string, item: string, style: unknown): void {
     this.db
       .prepare(
-        `INSERT INTO progression_meter_styles (project_id, resource_id, property_id, item_id, style)
+        `INSERT INTO meter_styles (project_id, resource_id, property_id, item_id, style)
        VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET style = excluded.style`,
       )
       .run(project, resource, property, item, JSON.stringify(style));

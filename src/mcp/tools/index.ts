@@ -1,4 +1,3 @@
-import { skillsTools } from './skills.js';
 /**
  * The MCP tool surface (PLAN §7): low-level `lk_api_*` tools, the composite `lk_upload_image`, the `bridge_*`
  * awareness tools and, only when MCP_EXPOSE_PER_OP_TOOLS=true, `lk_op_<operationId>` for all 89 operations.
@@ -15,7 +14,7 @@ import type { ToolDeps } from './shape.js';
 import { uploadTools } from './upload.js';
 import { imageTools } from './images.js';
 import { writePageTool } from './write-page.js';
-import { progressionNativeTools } from './progression-native.js';
+import { meterAndInfoboxTools } from './meters-infobox.js';
 import { setFactsTool } from './set-facts.js';
 import { resourceTools } from './resources.js';
 import { createCharacterTool } from './create-character.js';
@@ -40,7 +39,6 @@ import { archiveTools } from './archives.js';
 import { workstreamTools } from './workstreams.js';
 import { queryFactsTool } from './query-facts.js';
 import { identityReconcileTool } from './identity-reconcile.js';
-import { skillTreeTools } from './skill-trees.js';
 import { inconsistencyTools } from './inconsistencies.js';
 import { cleanupTools } from './cleanup.js';
 
@@ -90,10 +88,7 @@ function createTools(
     readDocumentTool(deps),
     writePageTool(deps),
     setFactsTool(deps),
-    ...progressionNativeTools(deps),
-    ...skillsTools(deps),
-    // T2 (ADR 0092): agents fill the Skill Tree Builder's typed blanks (local database only; the owner approves).
-    ...skillTreeTools(deps),
+    ...meterAndInfoboxTools(deps),
     // I1 (ADR 0094): agents sweep for inconsistencies in free prose and report them (local data only; the owner decides).
     ...inconsistencyTools(deps),
     // I1.2 (ADR 0097, part 8): the current-canon clean-up (small edits directly, anything larger for the owner).

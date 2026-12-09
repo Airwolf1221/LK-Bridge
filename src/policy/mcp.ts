@@ -47,7 +47,6 @@ export function mcpOrigin(ctx: McpToolContext, tool: string): JobOrigin {
     ...(ctx.caller?.clientId ? { client: ctx.caller.clientId } : {}),
     tool,
     principal: ctx.principal,
-    ...(ctx.skillsFence ? { skillsFence: ctx.skillsFence } : {}),
     // v3 F5c (ADR 0069, H8): the call's workstream label (its argument, else the connection's default).
     ...(ws !== null ? { workstream: ws } : {}),
   };

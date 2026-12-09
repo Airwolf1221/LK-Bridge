@@ -1,17 +1,14 @@
 import type { Db } from '../db/open.js';
-import { DEFAULT_PROGRESSION_SETTINGS, type ToolsSettings } from '../config/tools.js';
+import { DEFAULT_HIDDEN_DOCUMENT_NAME, type ToolsSettings } from '../config/tools.js';
 import { stateHash } from '../jobs/sidebar-state.js';
 import type { JobOrigin, OpParams } from '../jobs/types.js';
 
-export function isHiddenDocument(
-  name: unknown,
-  hiddenName: string = DEFAULT_PROGRESSION_SETTINGS.hiddenDocumentName,
-): boolean {
+export function isHiddenDocument(name: unknown, hiddenName: string = DEFAULT_HIDDEN_DOCUMENT_NAME): boolean {
   return typeof name === 'string' && (name === hiddenName || name.startsWith(`${hiddenName} - `));
 }
 
 export function hiddenDocument(settings: ToolsSettings, name: unknown): boolean {
-  return isHiddenDocument(name, settings.progression?.hiddenDocumentName);
+  return isHiddenDocument(name, settings.hiddenDocumentName);
 }
 
 /** Metadata safe to list in retrieval results, including for a hidden document. */

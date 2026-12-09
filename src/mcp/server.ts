@@ -1,4 +1,3 @@
-import type { SkillsFence } from '../progression/adapter/scope.js';
 import { McpServer, type CallToolResult, type McpServerFactory } from '@modelcontextprotocol/server';
 import type { FastifyBaseLogger } from 'fastify';
 import * as z from 'zod';
@@ -31,7 +30,6 @@ export interface McpToolResult {
 }
 
 export interface McpToolContext {
-  readonly skillsFence?: SkillsFence;
   /** Who is calling: the OAuth client or personal access token that authenticated the request. */
   readonly caller: CallerIdentity | undefined;
   /** Aborted when the client cancels the request or disconnects. */

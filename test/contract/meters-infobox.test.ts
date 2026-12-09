@@ -1,10 +1,10 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment -- parsed MCP responses */
+/**
+ * The generic sidebar and infobox tools (set_meter, read_infobox, set_infobox_row), hidden documents (ADR 0086) and the
+ * bridge's property versions, against the mock.
+ */
 import type { Client } from '@modelcontextprotocol/client';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
-import { DEFAULT_PROGRESSION_SETTINGS } from '../../src/config/tools.js';
-import { readFileSync } from 'node:fs';
-import type { LedgerEvent } from '../../src/progression/core/types.js';
-import { eventBlock } from '../../src/progression/native/ledger.js';
 import { CORE_TEMPLATE, factsWorld, P, SidebarModel, type FactsWorld } from '../facts/world.js';
 import { PROJECT } from '../tools/helpers.js';
 
@@ -46,7 +46,7 @@ const infobox = {
     {
       id: 'group001',
       kind: 'keyValue',
-      title: 'System',
+      title: 'Details',
       rows: [
         { id: 'row00001', key: 'Rank', rank: 'b', content: [{ text: 'A' }] },
         { id: 'row00002', key: 'Title', rank: 'c', content: [{ text: 'Keeps its style', bold: true }] },
@@ -57,17 +57,11 @@ const infobox = {
 };
 const unsupported = { id: 'unsup001', kind: 'unsupported', originalKind: 'widget' };
 
-// Historical records exercise the native block format including a correction.
-const [created, adult, correction] = JSON.parse(
-  readFileSync(new URL('../fixtures/progression-native-ledger.json', import.meta.url), 'utf8'),
-) as [LedgerEvent, LedgerEvent, LedgerEvent];
-
 let w: FactsWorld;
 let client: Client;
 let mainId: string;
 let hiddenId: string;
 let hiddenPrefixId: string;
-let ledgerId: string;
 const call = (tool: string, args: Record<string, unknown> = {}) =>
   w.stack.call(client, tool, { project: PROJECT, ...args });
 const sidebar = async () =>
@@ -77,14 +71,11 @@ const edit = (propertyVersion: unknown, change: Record<string, unknown>, dryRun 
   call('set_meter', { resource, propertyId, propertyVersion, edit: change, dryRun });
 const writes = () => w.sidebars.requests.filter((r) => r.method === 'PATCH' && r.path.includes(propertyId));
 const storedMeter = () => w.sidebars.pages.get(resource)!.props.find((p) => p.id === propertyId)!.meter!;
-const append = (event: unknown, dryRun = false) => call('append_system_ledger', { resource, event, dryRun });
-const ledger = () => w.repo.blocks.get(ledgerId)!;
 
 beforeAll(async () => {
   w = await factsWorld({
     seed: (world) => {
       mainId = world.repo.live(resource)!.docs[0]!;
-      ledgerId = world.repo.outside.addDocument(resource, 'System Ledger').id;
       hiddenId = world.repo.outside.addDocument(resource, 'Hidden').id;
       hiddenPrefixId = world.repo.outside.addDocument(resource, 'Hidden - Another secret').id;
       for (const id of [hiddenId, hiddenPrefixId])
@@ -127,9 +118,8 @@ afterAll(async () => w.close());
 beforeEach(() => {
   w.sidebars.page(resource, [
     meter(),
-    SidebarModel.kvRanked('stats001', 'System Statistics', [
+    SidebarModel.kvRanked('stats001', 'Statistics', [
       ['Rank', 'A', 'p', 'statsrow1'],
-      ['HP', '10', 'b', 'statsrow2'],
       ['Notes', 'Keep me', 'd', 'statsrow3'],
       ['Strength (STR)', '3', 'x', 'statsrow4'],
       ['Agility (AGI)', '2', 'y', 'statsrow5'],
@@ -140,9 +130,8 @@ beforeEach(() => {
   w.stack.db
     .prepare('UPDATE tree_nodes SET template_id = ? WHERE project_id = ? AND id = ?')
     .run(CORE_TEMPLATE, PROJECT, resource);
-  w.stack.db.prepare('DELETE FROM progression_meter_styles').run();
+  w.stack.db.prepare('DELETE FROM meter_styles').run();
   w.repo.blocks.set(mainId, { version: 1, blocks: [structuredClone(infobox), unsupported] });
-  w.repo.blocks.set(ledgerId, { version: 1, blocks: [] });
 });
 
 it('reads all meter flags and ordered values, and versions unsupported properties', async () => {
@@ -237,9 +226,9 @@ it('reads and conditionally updates one named infobox row, keeping other rows an
   const read = await call('read_infobox', { resource, blockId });
   expect(read.body, read.text).toMatchObject({
     version: 'v1',
-    groups: [{ title: 'System', rows: [{ key: 'Rank' }, { key: 'Title' }] }],
+    groups: [{ title: 'Details', rows: [{ key: 'Rank' }, { key: 'Title' }] }],
   });
-  const args = { resource, blockId, property: 'System', row: 'Rank', text: 'B', baseVersion: 'v1' };
+  const args = { resource, blockId, property: 'Details', row: 'Rank', text: 'B', baseVersion: 'v1' };
   expect((await call('set_infobox_row', { ...args, dryRun: true })).body).toMatchObject({
     status: 'dry_run',
   });
@@ -255,146 +244,13 @@ it('reads and conditionally updates one named infobox row, keeping other rows an
   });
 });
 
-it('appends ledger events and corrections atomically, and returns the same event on replay', async () => {
-  const first = created;
-  expect((await append(first, true)).body).toMatchObject({ status: 'dry_run' });
-  expect(ledger().blocks).toHaveLength(0);
-  for (const event of [first, adult, correction]) {
-    const result = await append(event);
-    expect(result.body, result.text).toMatchObject({ status: 'written', verified: true });
-  }
-  expect(ledger().blocks).toEqual(
-    [first, adult, correction].map((event) => ({
-      ...eventBlock('code', event),
-      id: expect.any(String),
-    })),
-  );
-  for (const block of ledger().blocks as { text: string }[])
-    expect(block.text.startsWith('{"summary":')).toBe(true);
-  const stored = await call('read_system_ledger', { resource });
-  expect(stored.body).toMatchObject({
-    format: 'code',
-    valid: true,
-    events: [first, adult, correction],
-    issues: [],
-    warnings: [],
-  });
-  const raw = await call('read_document', { resource, document: ledgerId, format: 'json' });
-  expect(raw.body.content.blocks).toEqual(ledger().blocks);
-  const markdown = await call('read_document', { resource, document: ledgerId });
-  expect(markdown.body.markdown).toEqual(expect.any(String));
-  expect((markdown.body.markdown as string).match(/^```json$/gm)).toHaveLength(3);
-  expect((await append(first)).body).toMatchObject({ status: 'duplicate', event: first });
-  const id = (ledger().blocks[0] as { id: string }).id;
-  const del = await call('lk_api_write', {
-    operationId: 'deleteBlock',
-    params: { path: { resourceId: resource, documentId: ledgerId, blockId: id } },
-  });
-  expect(del.isError, del.text).toBe(true);
-  expect(del.text).toMatch(/append-only/);
-  expect(ledger().blocks).toHaveLength(3);
-});
-
-it('rejects the former callout shape at mock LK and round-trips a standalone code block', async () => {
-  const code = eventBlock('code', created);
-  const path = { resourceId: resource, documentId: mainId };
-  const opts = {
-    project: PROJECT,
-    origin: { kind: 'test', client: 'contract', tool: 'ledger-code' },
-  } as const;
-  await expect(
-    w.stack.runtime.engine.run(
-      'insertBlock',
-      {
-        path,
-        ifMatch: 'v1',
-        body: {
-          block: {
-            kind: 'callout',
-            tone: 'note',
-            children: [{ kind: 'paragraph', content: [{ text: 'Summary' }] }, code],
-          },
-        },
-      },
-      opts,
-    ),
-  ).rejects.toMatchObject({
-    lkCode: 'INVALID_CONTENT',
-    message: expect.stringContaining('callout cannot contain paragraph, code here'),
-  });
-  expect(w.repo.blocks.get(mainId)).toEqual({ version: 1, blocks: [infobox, unsupported] });
-  expect((await append(created)).body).toMatchObject({ status: 'written', verified: true });
-  expect(ledger().blocks).toEqual([{ ...code, id: expect.any(String) }]);
-});
-
-it('warns about an edited summary without breaking the hash chain or blocking a subsequent append', async () => {
-  const first = created;
-  const second = adult;
-  const block = eventBlock('code', first);
-  block.text = block.text!.replace('1. core.create', 'Edited summary for core.create');
-  ledger().blocks.push(block);
-  const result = await append(second);
-  expect(result.body, result.text).toMatchObject({ status: 'written', verified: true });
-  expect((await call('read_system_ledger', { resource })).body).toMatchObject({
-    events: [first, second],
-    valid: true,
-    issues: [],
-    warnings: [{ block: 1, eventId: first.eventId, message: expect.stringMatching(/summary/) }],
-  });
-});
-
-it('refuses a 412 after an external edit between the ledger read and send', async () => {
-  const route = new RegExp(`/docs/${ledgerId}/blocks$`);
-  w.overrides.set(route, (req) => {
-    if (req.method === 'POST') {
-      expect(req.headers['if-match']).toBe('v1');
-      ledger().version++;
-      ledger().blocks.push(unsupported);
-    }
-    return w.repo.respond(req);
-  });
-  try {
-    const response = await append(created);
-    expect(response.body, response.text).toMatchObject({ error: { code: 'VERSION_CONFLICT' } });
-    expect(ledger().blocks).toEqual([unsupported]);
-  } finally {
-    w.overrides.delete(route);
-  }
-});
-
-it('reports each malformed ledger block and refuses to append past it', async () => {
-  const edited = eventBlock('code', created);
-  edited.text += ' ';
-  ledger().blocks.push(edited, unsupported);
-  const result = await call('read_system_ledger', { resource });
-  expect(result.body).toMatchObject({ valid: false, issues: [{ block: 1 }, { block: 2 }] });
-  expect((await append(created)).body).toMatchObject({ error: { code: 'MALFORMED_LEDGER' } });
-  expect(ledger().blocks).toHaveLength(2);
-});
-
-it('round-trips the table format through the same ledger tools', async () => {
-  const live = w.stack.runtime.configSettings.live;
-  live.set('PROGRESSION_LEDGER_FORMAT', 'table', 'owner', Date.now());
-  try {
-    const result = await append(created);
-    expect(result.body, result.text).toMatchObject({ verified: true, format: 'table' });
-    expect(ledger().blocks[0]).toMatchObject({ kind: 'table' });
-    expect((await call('read_system_ledger', { resource })).body).toMatchObject({
-      valid: true,
-      events: [created],
-    });
-  } finally {
-    live.set('PROGRESSION_LEDGER_FORMAT', null, 'owner', Date.now());
-  }
-});
-
 it.each(['STR', 'strength (str)', 'agi'])(
   'refuses a near match for the named property row %s',
   async (key) => {
     const start = w.sidebars.requests.length;
     const result = await call('set_facts', {
       page: resource,
-      property: 'System Statistics',
+      property: 'Statistics',
       facts: { [key]: '12' },
       dryRun: true,
     });
@@ -405,32 +261,6 @@ it.each(['STR', 'strength (str)', 'agi'])(
     expect(w.sidebars.requests.slice(start).map((r) => r.method)).toEqual(['GET']);
   },
 );
-
-it('keeps System Statistics ids, ranks and untouched rows in one optional updateProperty', async () => {
-  const live = w.stack.runtime.configSettings.live;
-  expect(DEFAULT_PROGRESSION_SETTINGS.groupWrite).toBe(false);
-  w.sidebars.preserveGroupRanks = true;
-  live.set('SYSTEM_STATISTICS_GROUP_WRITE', true, 'owner', Date.now());
-  try {
-    const start = w.sidebars.requests.length;
-    const rows = structuredClone(w.sidebars.rows(resource, 'System Statistics'));
-    const result = await call('set_facts', {
-      page: resource,
-      property: 'System Statistics',
-      facts: { 'Strength (STR)': '12', 'Agility (AGI)': '13' },
-    });
-    expect(result.body, result.text).toMatchObject({ status: 'written', verified: true });
-    const patches = w.sidebars.requests.slice(start).filter((r) => r.method === 'PATCH');
-    expect(patches).toHaveLength(1);
-    expect(patches[0]!.path).toMatch(/\/properties\/stats001\/?$/);
-    const actual = w.sidebars.rows(resource, 'System Statistics');
-    expect(actual.map(({ id, rank }) => ({ id, rank }))).toEqual(rows.map(({ id, rank }) => ({ id, rank })));
-    expect(actual.find((r) => r.key === 'Notes')).toEqual(rows.find((r) => r.key === 'Notes'));
-  } finally {
-    live.set('SYSTEM_STATISTICS_GROUP_WRITE', null, 'owner', Date.now());
-    w.sidebars.preserveGroupRanks = false;
-  }
-});
 
 it('redacts named hidden documents and authenticates and audits the explicit reveal', async () => {
   for (const document of [hiddenId, hiddenPrefixId]) {
@@ -457,26 +287,6 @@ it('redacts named hidden documents and authenticates and audits the explicit rev
   const search = await call('search', { query: 'umbrachronicle', content: 'live' });
   expect(search.body).toMatchObject({ total: 0 });
   expect(search.text).not.toContain(secret);
-});
-
-it('returns the existing ledger event if another job appended it before the fenced read', async () => {
-  const route = new RegExp(`/docs/${ledgerId}/blocks$`);
-  let reads = 0;
-  w.overrides.set(route, (req) => {
-    const reply = w.repo.respond(req);
-    if (req.method === 'GET' && reads++ === 0) {
-      ledger().blocks.push(eventBlock('code', created));
-      ledger().version++;
-    }
-    return reply;
-  });
-  try {
-    const result = await append(created);
-    expect(result.body, result.text).toMatchObject({ status: 'duplicate', event: created });
-    expect(ledger().blocks).toHaveLength(1);
-  } finally {
-    w.overrides.delete(route);
-  }
 });
 
 it('does not return hidden content through low-level reads or after a live rename', async () => {
@@ -513,17 +323,4 @@ it('validates the bridge property version on direct property writes', async () =
   });
   expect(write.body, write.text).toMatchObject({ error: { code: 'VERSION_CONFLICT' } });
   expect(writes()).toHaveLength(n);
-});
-
-it('keeps the per-row System Statistics writes when the probe setting is off', async () => {
-  const start = w.sidebars.requests.length;
-  const result = await call('set_facts', {
-    page: resource,
-    property: 'System Statistics',
-    facts: { 'Strength (STR)': '12', 'Agility (AGI)': '13' },
-  });
-  expect(result.body, result.text).toMatchObject({ status: 'written', verified: true });
-  const patches = w.sidebars.requests.slice(start).filter((r) => r.method === 'PATCH');
-  expect(patches).toHaveLength(2);
-  expect(patches.every((r) => r.path.includes('/properties/stats001/rows/'))).toBe(true);
 });
