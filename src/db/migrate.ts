@@ -263,6 +263,12 @@ function main(): void {
         ? `Applied ${result.applied.length} migration(s): ${result.applied.join(', ')}\n`
         : 'Database is up to date.\n',
     );
+  } catch (err) {
+    // A refused migration (R1: the System archive failing before 5740) is one clear line and exit status 1, as at the
+    // bridge's start, so deploy.sh stops with the reason.
+    if (!(err instanceof MigrationError)) throw err;
+    process.stderr.write(`${err.message}\n`);
+    process.exitCode = 1;
   } finally {
     db.close();
   }
