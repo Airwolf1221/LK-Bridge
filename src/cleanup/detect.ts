@@ -30,6 +30,12 @@ export interface CleanupFinding {
   readonly text: string;
   /** The pattern that matched. */
   readonly phrase: string | null;
+  /** C1.1 (ADR 0099): the words the pattern matched (what "Not design history" excludes). */
+  readonly matched?: string | null;
+  /** C1.1: design history only outside an in-world context ("rewrite"): a proposal, never a small edit. */
+  readonly ambiguous?: boolean;
+  /** C1.1: the Inconsistencies item this finding is also (a negated retired mention): one underlying item. */
+  readonly itemKey?: string | null;
   readonly words: number;
   readonly score: number;
   readonly textHash: string;
@@ -71,19 +77,71 @@ export function clauseOf(sentence: string, at: number, len: number): string | nu
 export interface DetectOptions {
   readonly headings: readonly RegExp[];
   readonly phrases: readonly RegExp[];
+  /**
+   * C1.1 (ADR 0099, addendum 11): headings and phrases that are design history only outside an in-world context
+   * ("rewrite", "pre-rewrite": the Spark's rewriting of history is in-world). Never flagged where the passage or its
+   * section names one of `inWorld`; elsewhere flagged **ambiguous** (a proposal for the owner, never a small edit).
+   */
+  readonly ambiguous?: readonly RegExp[];
+  readonly inWorld?: readonly RegExp[];
+  /** C1.1: a heading that opens a retained account; the sections after it are design history until `resumes`. */
+  readonly retained?: RegExp;
+  /** C1.1: a heading where the current account resumes (ending a retained account's run of sections). */
+  readonly resumes?: RegExp;
+  /** C1.1: the owner's "Not design history" (the matched words, lower case, on this page or everywhere). */
+  readonly excluded?: (matched: string) => boolean;
 }
+
+/** The matched words as an exclusion holds them: lower case, spaces collapsed. */
+export const exclusionKey = (matched: string): string => matched.replace(/\s+/gu, ' ').trim().toLowerCase();
+
+const once = (re: RegExp) => new RegExp(re.source, re.flags.replace('g', ''));
+
+/** The first pattern's match in `text` that the owner has not excluded. */
+function firstMatch(
+  res: readonly RegExp[],
+  text: string,
+  excluded: (m: string) => boolean,
+): { re: RegExp; at: number; len: number; matched: string } | null {
+  for (const re of res) {
+    const m = once(re).exec(text);
+    if (m && m[0] !== '' && !excluded(exclusionKey(m[0])))
+      return { re, at: m.index, len: m[0].length, matched: m[0] };
+  }
+  return null;
+}
+
+const depthOf = (path: string) => path.split(' > ').length;
+const parentOf = (path: string) => path.split(' > ').slice(0, -1).join(' > ');
 
 /** A page's findings (see the module's note), in the page's order. */
 export function detectPage(pageId: string, units: readonly TextUnit[], o: DetectOptions): CleanupFinding[] {
   const out: CleanupFinding[] = [];
   const sections: string[] = [];
-  for (const h of units) {
-    if (h.unit !== 'heading' || !h.section) continue;
-    if (sections.some((p) => within(h.section, p))) continue; // nested in a section already found
-    const own = lastOf(h.section);
-    const re = o.headings.find((r) => r.test(own));
-    if (!re) continue;
-    sections.push(h.section);
+  const excluded = o.excluded ?? (() => false);
+  const inWorld = o.inWorld ?? [];
+  // The text of each section (its heading and every block under it, nested ones too), for the in-world check.
+  const sectionText = new Map<string, string>();
+  const textOfSection = (path: string | null): string => {
+    if (!path) return '';
+    let t = sectionText.get(path);
+    if (t === undefined) {
+      t = units
+        .filter((u) => within(u.section, path))
+        .map((u) => u.text)
+        .join('\n');
+      sectionText.set(path, t);
+    }
+    return t;
+  };
+  const isInWorld = (...texts: string[]) => inWorld.some((re) => texts.some((t) => once(re).test(t)));
+  const section = (
+    h: TextUnit,
+    own: string,
+    phrase: string,
+    matched: string,
+    ambiguous: boolean,
+  ): CleanupFinding => {
     const members = units.filter(
       (u) => u.documentId === h.documentId && within(u.section, h.section!) && u.blockId !== null,
     );
@@ -93,7 +151,7 @@ export function detectPage(pageId: string, units: readonly TextUnit[], o: Detect
       .map((u) => u.text)
       .join('\n');
     const words = wordsOf(text);
-    out.push({
+    return {
       key: keyOf(pageId, 'section', text, h.section),
       kind: 'section',
       documentId: h.documentId,
@@ -102,22 +160,68 @@ export function detectPage(pageId: string, units: readonly TextUnit[], o: Detect
       heading: own,
       section: h.section,
       text,
-      phrase: re.source,
+      phrase,
+      matched,
+      ...(ambiguous ? { ambiguous: true } : {}),
       words,
       score: words,
       textHash: normHash(text),
-    });
+    };
+  };
+  // A retained account's heading: the sections after it, at its level under the same parent, are design history until
+  // the current account resumes ("Late Second-Age State" after "Retained Account" on Dhu-Qar).
+  let retained: { parent: string; depth: number; documentId: string | null; heading: string } | null = null;
+  for (const h of units) {
+    if (h.unit !== 'heading' || !h.section) continue;
+    if (sections.some((p) => within(h.section, p))) continue; // nested in a section already found
+    const own = lastOf(h.section);
+    const depth = depthOf(h.section);
+    const parent = parentOf(h.section);
+    if (
+      retained &&
+      (h.documentId !== retained.documentId ||
+        depth < retained.depth ||
+        (depth === retained.depth && parent !== retained.parent))
+    )
+      retained = null;
+    const hit = firstMatch(o.headings, own, excluded);
+    if (hit) {
+      sections.push(h.section);
+      out.push(section(h, own, hit.re.source, hit.matched, false));
+      if (o.retained && once(o.retained).test(own))
+        retained = { parent, depth, documentId: h.documentId, heading: own };
+      continue;
+    }
+    const amb = o.ambiguous ? firstMatch(o.ambiguous, own, excluded) : null;
+    if (amb) {
+      if (!isInWorld(textOfSection(h.section))) {
+        sections.push(h.section);
+        out.push(section(h, own, amb.re.source, amb.matched, true));
+      }
+      continue;
+    }
+    if (retained && depth === retained.depth && parent === retained.parent) {
+      if (o.resumes && once(o.resumes).test(own)) {
+        retained = null;
+        continue;
+      }
+      if (excluded(exclusionKey(own))) continue;
+      sections.push(h.section);
+      out.push(section(h, own, `after the retained account “${retained.heading}”`, own, false));
+    }
   }
   for (const u of units) {
     if (u.unit !== 'text') continue;
     if (sections.some((p) => within(u.section, p))) continue;
     for (const s of passageSentences(u.text)) {
-      let hit: { re: RegExp; at: number; len: number } | null = null;
-      for (const re of o.phrases) {
-        const m = new RegExp(re.source, re.flags.replace('g', '')).exec(s);
-        if (m) {
-          hit = { re, at: m.index, len: m[0].length };
-          break;
+      let hit = firstMatch(o.phrases, s, excluded);
+      let ambiguous = false;
+      if (!hit && o.ambiguous) {
+        const a = firstMatch(o.ambiguous, s, excluded);
+        // In-world where the passage (its block) or its section names the in-world context.
+        if (a && !isInWorld(u.text, textOfSection(u.section))) {
+          hit = a;
+          ambiguous = true;
         }
       }
       if (!hit) continue;
@@ -134,6 +238,8 @@ export function detectPage(pageId: string, units: readonly TextUnit[], o: Detect
         section: u.section,
         text,
         phrase: hit.re.source,
+        matched: hit.matched,
+        ...(ambiguous ? { ambiguous: true } : {}),
         words,
         score: words,
         textHash: normHash(text),

@@ -37,6 +37,7 @@ it.each(['undated_events', 'narrative_kind'])('upgrades a database that used 550
       '5720_inconsistency_digests.sql', // I1.1 (ADR 0096): the stored subject digests
       '5730_inconsistencies_decide_and_cleanup.sql', // I1.2 (ADR 0097): decided sides, legacy dates, clean-up
       '5740_retire_system.sql', // R1 (ADR 0098): the System's tables archived and dropped
+      '5750_edits_on_formatted_text.sql', // C1.1 (ADR 0099): clean-up exclusions, negated-mention links, re-planned items
     ]);
     if (undated) {
       expect(db.prepare('SELECT * FROM undated_decisions').get()).toMatchObject({

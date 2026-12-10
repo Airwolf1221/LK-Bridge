@@ -154,13 +154,29 @@ export function inconsistencyTools(deps: ToolDeps) {
       access: 'read',
       listed,
       annotations: READ_ANNOTATIONS,
-      description: `One subject's evidence: its authority pages (its identity page and those the owner named), its retired descriptions, every passage of its authority pages and every sentence elsewhere that names it (from the full-text index of the snapshots: page, lifecycle, section or field, excerpt and a passageId), the owner's decisions on it (intentional and dismissed items are never to be reported again) and earlier reports. Archived pages, the Legacy Canon Archive, the Design References and pre-rewrite sections are left out (counted in excluded) unless include asks. Paged (limit up to ${CONTEXT_MAX}, offset; nextOffset). LegendKeeper request cost is zero.`,
+      description: `One subject's evidence: its authority pages (its identity page and those the owner named), its retired descriptions, every passage of its authority pages and every sentence elsewhere that names it (from the full-text index of the snapshots: page, lifecycle, section or field, excerpt and a passageId), the owner's decisions on it (intentional and dismissed items are never to be reported again) and earlier reports. Archived pages, the Legacy Canon Archive, the Design References and pre-rewrite sections are left out (counted in excluded) unless include asks. Paged (limit up to ${CONTEXT_MAX}, offset; nextOffset), quick at any offset. Narrow a large subject with page (one page's passages, by id or name), where (authority or elsewhere) or term (passages holding a word or phrase). LegendKeeper request cost is zero.`,
       inputSchema: z.object({
         project: projectArg,
         subject: subjectArg,
         limit: z.number().int().min(1).max(CONTEXT_MAX).default(200),
         offset: z.number().int().min(0).default(0),
         include: z.array(z.enum(INCLUDABLE)).max(4).optional(),
+        page: z
+          .string()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe('Only the passages on this page (its id or name).'),
+        where: z
+          .enum(['authority', 'elsewhere'])
+          .optional()
+          .describe('Only the authority pages’ passages, or only the rest.'),
+        term: z
+          .string()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe('Only the passages holding this word or phrase.'),
       }),
       handler: (a) =>
         call(a.project, 'read', (s, p) =>
@@ -168,6 +184,9 @@ export function inconsistencyTools(deps: ToolDeps) {
             limit: a.limit,
             offset: a.offset,
             ...(a.include ? { include: a.include } : {}),
+            ...(a.page ? { page: a.page } : {}),
+            ...(a.where ? { where: a.where } : {}),
+            ...(a.term ? { term: a.term } : {}),
           }),
         ),
     }),

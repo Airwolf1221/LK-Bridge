@@ -24,7 +24,8 @@ const HINT: Readonly<Record<string, string>> = {
   MOVED_NEEDS_PROPOSAL: 'Propose it with cleanup_propose, naming where each moved item goes.',
   UNACCOUNTED:
     'Account for every listed item (superseded with a note, present where it still stands, or moved).',
-  NOT_ONE_PIECE: 'The sentence is split by a mention or formatting: propose it with cleanup_propose.',
+  NEEDS_EDIT:
+    'The bridge could not make this edit by itself (see the message). Propose it with cleanup_propose: the owner can edit and apply it on the Clean-up page.',
   EDIT_CAP_REACHED: 'Stop editing in this run; propose or tell the person how far you got.',
   PROPOSAL_CAP_REACHED: 'Stop proposing in this run; tell the person how far you got.',
   REJECTED_BY_OWNER: 'The owner rejected removing this text: leave it.',
@@ -63,6 +64,15 @@ const removalArgs = {
   accounting: accountingArg,
   reason: z.string().max(2000).optional(),
   run: z.string().min(1).max(64).optional(),
+};
+const applyArgs = {
+  ...removalArgs,
+  dryRun: z
+    .boolean()
+    .default(false)
+    .describe(
+      'Plan only: each block the edit touches, whole, before and after (as Markdown), so you can check what is left reads properly. Nothing is written.',
+    ),
 };
 
 export function cleanupTools(deps: ToolDeps) {
@@ -104,13 +114,14 @@ export function cleanupTools(deps: ToolDeps) {
     if (!p) throw new InconsistencyError(401, 'NO_PRINCIPAL', 'This connection has no identity to record.');
     return { principalId: p.principalId, label: p.label };
   };
-  const removal = (a: z.infer<z.ZodObject<typeof removalArgs>>) => ({
+  const removal = (a: z.infer<z.ZodObject<typeof removalArgs>> & { dryRun?: boolean }) => ({
     pageId: a.page,
     ...(a.findings ? { findings: a.findings } : {}),
     ...(a.cuts ? { cuts: a.cuts } : {}),
     accounting: a.accounting,
     ...(a.reason ? { reason: a.reason } : {}),
     ...(a.run ? { run: a.run } : {}),
+    ...(a.dryRun ? { dryRun: true } : {}),
   });
 
   return [
@@ -147,11 +158,11 @@ export function cleanupTools(deps: ToolDeps) {
       listed,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       description:
-        'Removes design history from one page directly, when it is a small edit: sentences or clauses only (by finding key, or named as cuts), no heading, at most CLEANUP_SMALL_EDIT_MAX_WORDS words in all, and every name, date, figure and quoted term it loses accounted for as superseded (with a note) or present (verified where it still stands); nothing moved. One job (the document read live, If-Match on each block, read back), journalled under the workstream "Current-canon clean-up", on the Review page with Revert. Anything else is refused: use cleanup_propose. At most CLEANUP_EDITS_PER_RUN_MAX per run. Costs a few LegendKeeper requests.',
-      inputSchema: z.object(removalArgs),
+        'Removes design history from one page directly, when it is a small edit: sentences or clauses only (by finding key, or named as cuts), no heading, at most CLEANUP_SMALL_EDIT_MAX_WORDS words in all, and every name, date, figure and quoted term it loses accounted for as superseded (with a note) or present (verified where it still stands); nothing moved. A sentence split by bold, italics, a link, a mention or a line break is cut all the same (the marks of what is left kept, the seam tidied). dryRun first shows each block whole before and after. One job (the document read live, If-Match on each block, read back), journalled under the workstream "Current-canon clean-up", on the Review page with Revert. Anything larger (a section, over the limit, moved items) is refused: use cleanup_propose. At most CLEANUP_EDITS_PER_RUN_MAX per run. Costs a few LegendKeeper requests.',
+      inputSchema: z.object(applyArgs),
       handler: (a, ctx) =>
         call(a.project, 'write', (c, p, pd) =>
-          c.apply(p, who(ctx), removal(a), (w) => runCleanupWrite(pd, ctx, w)),
+          c.apply(p, who(ctx), removal(a), (w) => runCleanupWrite(pd, ctx, w, { dryRun: a.dryRun })),
         ),
     }),
     defineTool({

@@ -146,3 +146,6 @@ export function stubResolver(table: Readonly<Record<string, string | readonly st
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null;
 }
+
+export { editableInline, runsFromEditable, KEEP_TOKEN_RE, type EditableInline } from './inline-edit.js';
+export { parseInlineText } from './parse.js';

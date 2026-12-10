@@ -716,7 +716,10 @@ function ImageRestore({ snapshots }: { snapshots: SnapshotRowView[] }) {
                     {ref.documents.length > 0 &&
                       `: ${ref.documents.map((d) => `${d.name} (${d.what})`).join(', ')}`}
                     {ref.byHand.length > 0 && (
-                      <span className="muted"> — change by hand: {ref.byHand.join(', ')}</span>
+                      <span className="muted">
+                        {' '}
+                        — not changed by the restore (edit in LegendKeeper): {ref.byHand.join(', ')}
+                      </span>
                     )}
                   </li>
                 ))}

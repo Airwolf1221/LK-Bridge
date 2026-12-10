@@ -109,11 +109,11 @@ import {
   DEFAULT_CACHE_MAX_PASSAGES,
   DEFAULT_REPORTS_PER_RUN,
 } from './inconsistencies/service.js';
-import { bridgeInconsistencyFixer } from './inconsistencies/fix.js';
+import { bridgeInconsistencyEditor, bridgeInconsistencyFixer } from './inconsistencies/fix.js';
 import { LegacyDates } from './inconsistencies/legacy-scan.js';
 import type { HistoryState } from './inconsistencies/evidence.js';
 import { Cleanup } from './cleanup/service.js';
-import { ownerCleanupWriter } from './cleanup/write.js';
+import { ownerCleanupEditor, ownerCleanupWriter } from './cleanup/write.js';
 import { canonLint } from './cleanup/lint.js';
 import {
   DEFAULT_CLEANUP_HEADING_PATTERNS,
@@ -2104,9 +2104,14 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   consistency.setPicker(bridgePicker(toolDeps));
   // I1 (ADR 0094): the Inconsistencies page's Fix, through the chronology prose fix's plan (one job, If-Match).
   inconsistencies.setFixer(bridgeInconsistencyFixer(toolDeps));
+  // C1.1 (ADR 0099): Edit and apply, where an automatic Fix stops (and whenever the owner wants their own text).
+  inconsistencies.setEditor(bridgeInconsistencyEditor(toolDeps));
+  legacyDates.setEditor(bridgeInconsistencyEditor(toolDeps));
   // I1.2 (ADR 0097): a legacy date's accept is that Fix's path; the owner's clean-up accepts run as the owner's write.
   legacyDates.setFixer(bridgeInconsistencyFixer(toolDeps));
   cleanup.setOwnerWriter(ownerCleanupWriter(toolDeps));
+  // C1.1 (ADR 0099): the owner's Edit and apply (on the Clean-up and Inconsistencies pages).
+  cleanup.setOwnerEditor(ownerCleanupEditor(toolDeps));
   const bridgeTools = createBridgeTools(toolDeps, { exposePerOpTools: config.mcp.exposePerOpTools });
   // The agent-facing proposal tools (read-only, own proposals only, per project), with the budget footer like every
   // tool.

@@ -17,10 +17,21 @@
  * legacy era dates in current canon (accept one, or several at once; rejections are remembered).
  */
 import { useState } from 'react';
-import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction, useConfirm } from '../components';
+import {
+  Badge,
+  Button,
+  Empty,
+  ErrorNote,
+  Loading,
+  PageHeader,
+  useAction,
+  useConfirm,
+  useToast,
+} from '../components';
 import { fmtTime } from '../format';
 import { useProject, useProjectApi, useProjectReloadOn, useScopedApi } from '../project';
 import { ConsistencyPick } from './consistency-pick';
+import { draftFrom, EditAndApply, type EditDraft, type EditedBlock } from './edit-apply';
 
 type State = 'open' | 'fixing' | 'intentional' | 'dismissed' | 'fixed';
 
@@ -33,6 +44,9 @@ interface PassageView {
   readonly field?: string | null;
   readonly excerpt?: string;
   readonly correction?: string;
+  /** Where the passage stands (a block of the page's text; none for a sidebar field). */
+  readonly documentId?: string | null;
+  readonly blockId?: string | null;
   /** A consistency value. */
   readonly value?: string;
   readonly changedAt?: string;
@@ -260,6 +274,46 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
   const [note, setNote] = useState('');
   const authority = i.passages.filter((p) => p.role === 'authority');
   const others = i.passages.filter((p) => p.role === 'stale');
+  const toast = useToast();
+  // C1.1 (ADR 0099): Edit and apply (also Remove's preview, and where a Fix cannot be planned by itself).
+  const [draft, setDraft] = useState<{ draft: EditDraft; removing: boolean } | null>(null);
+  const [drafting, setDrafting] = useState(false);
+  const inBlock = Boolean(chosen?.blockId);
+  const openEditor = async (remove: boolean) => {
+    if (!chosen) return;
+    setDrafting(true);
+    try {
+      const r = await api.post<{ draft: EditDraft }>('/inconsistencies/draft', {
+        key: i.key,
+        passageId: chosen.passageId,
+        ...(remove ? { remove: true } : text.trim() && text.trim() !== chosen.excerpt ? { text } : {}),
+      });
+      setPanel(null);
+      setDraft({ draft: r.draft, removing: remove });
+    } catch (e) {
+      toast('error', e instanceof Error ? e.message : String(e));
+    } finally {
+      setDrafting(false);
+    }
+  };
+  const editApply = async (blocks: readonly EditedBlock[], documentId: string) => {
+    try {
+      await api.post('/inconsistencies/edit-apply', {
+        key: i.key,
+        passageId: chosen?.passageId,
+        documentId,
+        blocks,
+        confirm: true,
+      });
+      toast('ok', 'Applying your text: follow the job on the Jobs page.');
+      setDraft(null);
+      reload();
+    } catch (e) {
+      const d = draftFrom(e);
+      if (d) setDraft({ draft: d, removing: false });
+      toast('error', e instanceof Error ? e.message : String(e));
+    }
+  };
 
   const fix = async () => {
     if (!chosen) return;
@@ -282,17 +336,27 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
       confirmLabel: 'Fix',
     });
     if (!yes) return;
-    const out = await run(
-      () =>
-        api.post<{ jobId?: string }>('/inconsistencies/fix', {
+    const out = await run(async () => {
+      try {
+        return await api.post<{ jobId?: string }>('/inconsistencies/fix', {
           key: i.key,
           passageId: chosen.passageId,
           text,
           confirm: true,
-        }),
-      'Fixing: follow the job on the Jobs page.',
-    );
+        });
+      } catch (e) {
+        // Never a dead end: what the bridge cannot plan by itself opens Edit and apply, the change made as far as it could be.
+        const d = draftFrom(e);
+        if (d) {
+          setPanel(null);
+          setDraft({ draft: d, removing: false });
+          return undefined;
+        }
+        throw e;
+      }
+    });
     if (out) {
+      toast('ok', 'Fixing: follow the job on the Jobs page.');
       setPanel(null);
       reload();
     }
@@ -426,11 +490,32 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
           {i.decision.jobId ? ` (job ${i.decision.jobId})` : ''}
         </p>
       )}
-      {i.state === 'open' && (
+      {draft && i.state === 'open' && (
+        <div className="stack" data-testid={draft.removing ? 'remove-preview' : 'edit-and-apply'}>
+          {draft.removing && (
+            <p className="small-text">
+              Remove takes out the negated clause, or the whole sentence where nothing else would stand. Check
+              the block as it would read, change it if you like, then apply.
+            </p>
+          )}
+          <EditAndApply draft={draft.draft} onApply={editApply} onCancel={() => setDraft(null)} />
+        </div>
+      )}
+      {i.state === 'open' && !draft && (
         <div className="row">
+          {i.negated && stale.length > 0 && inBlock && (
+            <Button busy={drafting} disabled={!project} onClick={() => void openEditor(true)}>
+              Remove…
+            </Button>
+          )}
           {i.fix === 'fix' && stale.length > 0 && (
             <Button disabled={!project} onClick={() => setPanel(panel === 'fix' ? null : 'fix')}>
               Fix…
+            </Button>
+          )}
+          {i.fix === 'fix' && stale.length > 0 && inBlock && (
+            <Button busy={drafting} disabled={!project} onClick={() => void openEditor(false)}>
+              Edit and apply…
             </Button>
           )}
           {i.fix === 'pick' && i.findingId !== null && (
@@ -882,9 +967,43 @@ function LegacyDates({ project }: { project: string | null }) {
       list.reload();
     }
   };
+  const toast = useToast();
+  // C1.1 (ADR 0099): Edit and apply of a date's block; also where Accept cannot be planned by itself.
+  const [draft, setDraft] = useState<{ key: string; draft: EditDraft } | null>(null);
   const one = async (path: string, body: object, done: string) => {
-    const out = await run(() => api.post(path, body), done);
-    if (out) list.reload();
+    const key = (body as { key?: string }).key ?? '';
+    const out = await run(async () => {
+      try {
+        return await api.post(path, body);
+      } catch (e) {
+        const d = draftFrom(e);
+        if (d) {
+          setDraft({ key, draft: d });
+          return undefined;
+        }
+        throw e;
+      }
+    });
+    if (out) {
+      toast('ok', done);
+      list.reload();
+    }
+  };
+  const openEditor = async (key: string) => {
+    const out = await run(() => api.post<{ draft: EditDraft }>('/legacy-dates/draft', { key }));
+    if (out) setDraft({ key, draft: out.draft });
+  };
+  const editApply = async (key: string, blocks: readonly EditedBlock[], documentId: string) => {
+    try {
+      await api.post('/legacy-dates/edit-apply', { key, documentId, blocks, confirm: true });
+      toast('ok', 'Applying your text: one job.');
+      setDraft(null);
+      list.reload();
+    } catch (e) {
+      const d = draftFrom(e);
+      if (d) setDraft({ key, draft: d });
+      toast('error', e instanceof Error ? e.message : String(e));
+    }
   };
   return (
     <section className="stack" aria-label="Legacy dates">
@@ -975,7 +1094,19 @@ function LegacyDates({ project }: { project: string | null }) {
             </p>
           )}
           {d.note && <p className="small-text muted">Rejected: {d.note}</p>}
+          {draft?.key === d.key && d.state === 'open' && (
+            <EditAndApply
+              draft={draft.draft}
+              onApply={(blocks, documentId) => editApply(d.key, blocks, documentId)}
+              onCancel={() => setDraft(null)}
+            />
+          )}
           <div className="row">
+            {d.state === 'open' && !d.field && draft?.key !== d.key && (
+              <Button busy={busy} disabled={!project} onClick={() => void openEditor(d.key)}>
+                Edit and apply…
+              </Button>
+            )}
             {acceptable(d) && (
               <Button
                 busy={busy}

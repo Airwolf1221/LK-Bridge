@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return -- parsed JSON */
+/* eslint-disable @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-assignment -- parsed JSON */
 /**
  * CR-2026-11-R4 pass 2: "Pick the right value" on a sidebar field (ADR 0064 D6.2: "a sidebar field's date replaced inside
  * the field, the rest of the field kept"; "an identity field's whole value"). The attempts: a Temporal Scope with several
@@ -171,16 +171,18 @@ describe('a sidebar field: its date replaced inside the field, the rest kept (AD
     ]);
   });
 
-  it('PK-20 a field holding a mention: not planned (change it by hand), nothing proposed or written', async () => {
+  it('PK-20 a field holding a mention (C1.1, ADR 0099): the date changes, the mention is kept', async () => {
     const f = findingOf(w, TOVA.name, 'consistency_birth');
     const before = proposalCount(w);
-    const runs = rowRuns(w, coreOf(TOVA), 'Temporal Scope');
     const { r } = await pickPage(w, f, 'tovareg1');
-    expect(r.status, JSON.stringify(r.json)).toBe(409);
-    expect(r.json.error.code).toBe('NOTHING_TO_PROPOSE');
-    expect(JSON.stringify(r.json.error.details)).toMatch(/holds a mention/);
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    const done = await pickDone(w, r.json);
+    expect(done.job?.status, JSON.stringify(done.job?.lastError ?? null)).toBe('succeeded');
     expect(proposalCount(w)).toBe(before);
-    expect(rowRuns(w, coreOf(TOVA), 'Temporal Scope')).toEqual(runs);
+    expect(rowRuns(w, coreOf(TOVA), 'Temporal Scope')).toEqual([
+      { text: 'Born 4A 163; see ' },
+      { mention: expect.objectContaining({ resourceId: 'tovareg1', text: 'the register' }) },
+    ]);
   });
 
   it('PK-21 an identity value with a qualifier ("Elf; raised among Humans …"): only the principal value is replaced', async () => {

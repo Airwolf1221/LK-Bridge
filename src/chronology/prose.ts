@@ -44,7 +44,8 @@ import { dateShapedStarts, readLeading, type DateReading } from '../consistency/
 import { isNonCurrent, sentenceSpans } from '../consistency/extract.js';
 import { insideQuotes } from '../packs/rename/text.js';
 import { Slicer } from '../observability/slices.js';
-import { locate, occurrences, oneRun, partsOf, type RunsPart } from '../text/runs.js';
+import { locate, occurrences, partsOf, type RunsPart } from '../text/runs.js';
+import { editRunsAt } from '../text/span-edit.js';
 import { pageUnits } from '../appraisal/fts.js';
 import type { TextUnit } from '../appraisal/extract.js';
 import type { PageReader } from '../appraisal/reader.js';
@@ -1284,7 +1285,7 @@ export class ChronologyProse {
           ...item,
           code: 'chronology_prose_unreadable',
           to: null,
-          message: `“${item.text}” ${where} cannot be edited safely: ${split}. The fix would be “${item.to}”; change it by hand.`,
+          message: `“${item.text}” ${where} cannot be edited automatically: ${split}. The fix would be “${item.to}”.`,
           evidence: {
             ...item.evidence,
             why: 'split',
@@ -1305,9 +1306,9 @@ export class ChronologyProse {
             'chronology_prose_unreadable',
             d,
             d.why === 'unknown_era'
-              ? `“${d.text}” ${where} looks like a date of another reckoning (former-source provenance): ${d.reason}. It is not converted; check it by hand.`
+              ? `“${d.text}” ${where} looks like a date of another reckoning (former-source provenance): ${d.reason}. It is not converted: check it against the source.`
               : d.why === 'reversed'
-                ? `“${d.text}” ${where} cannot be read: the ${d.reason}, even with its end read in full; check it by hand.`
+                ? `“${d.text}” ${where} cannot be read: the ${d.reason}, even with its end read in full: check the range on the page.`
                 : `“${d.text}” ${where} looks like a date, but neither the calendar nor the structural reader can read it (${d.reason ?? 'not a date'}).`,
             null,
             { why: d.why ?? 'unreadable', reason: d.reason },
@@ -1618,16 +1619,11 @@ export class ChronologyProse {
     if (!parts) return null; // not in the snapshot's pieces: the fix re-locates it live
     const hit = locate(parts, item.text, item.occurrence);
     if (!hit) return null;
-    const where = oneRun(hit.origin, hit.at, item.text.length);
-    if (where) return null;
-    const chars = hit.origin.slice(hit.at, hit.at + item.text.length);
-    if (chars.some((c) => c.off < 0)) {
-      const breaks = parts[hit.part]!.runs.some(
-        (r, i) => isObj(r) && r.break === true && chars.some((c) => c.run === i),
-      );
-      return breaks ? 'it spans a line break' : 'it is inside or across a mention';
-    }
-    return 'it spans more than one text run (formatting or a link changes inside it)';
+    // C1.1 (ADR 0099): the shared editor decides: a split by bold, a link, a mention or a line break no longer stops
+    // the fix; only what it cannot do (an inline element it cannot write inside the date) does.
+    const r = editRunsAt(parts[hit.part]!.runs, hit.at, item.text.length, item.to ?? item.text);
+    if (r.ok || r.code === 'NOT_FOUND') return null;
+    return r.why;
   }
 
   private async partsOfUnit(page: OverlayPage, unit: ProseUnit): Promise<RunsPart[] | null> {

@@ -13,6 +13,7 @@
  * - **sums** (`possibleTotal`): a figure that is a multiple or a sum of the other side's (48,000 = 2 × 24,000) may be a
  *   total, not a contradiction.
  */
+import { isSharedOffice } from '../config/canon-defaults.js';
 import type { World } from '../consistency/service.js';
 import { dateShapedStarts, readLeading } from '../consistency/dates.js';
 import type { EraMapEntry } from '../config/canon-defaults.js';
@@ -47,11 +48,31 @@ export interface ChangedAt {
 const iso = (t: number) => new Date(t).toISOString();
 
 export function changedAtOf(text: string, states: readonly HistoryState[]): ChangedAt {
+  return changedAtIn(text, normalisedHistory(states));
+}
+
+/** A piece's states with their text normalised once (C1.1: never once per passage). */
+export interface NormState {
+  readonly takenAt: number;
+  /** ` ${normText(text)} `, or null for a state where the piece was gone. */
+  readonly norm: string | null;
+}
+
+export function normalisedHistory(states: readonly HistoryState[]): NormState[] {
+  return states.map((s) => ({ takenAt: s.takenAt, norm: s.text === null ? null : ` ${normText(s.text)} ` }));
+}
+
+/**
+ * `changedAtOf` on states already normalised. C1.1 (ADR 0099, addendum 10): a large subject's deep offsets read
+ * thousands of passages on long pages; normalising every snapshot of the page for every passage made a page of the
+ * context take minutes, so a page's history is normalised once and kept.
+ */
+export function changedAtIn(text: string, states: readonly NormState[]): ChangedAt {
   if (states.length === 0) return { changedAt: null, noHistory: true };
   const k = ` ${normText(text)} `;
   let run = 0;
   for (const s of states) {
-    if (s.text === null || !` ${normText(s.text)} `.includes(k)) break;
+    if (s.norm === null || !s.norm.includes(k)) break;
     run++;
   }
   if (run === 0) return { changedAt: null, afterSnapshots: true };
@@ -148,7 +169,9 @@ export function identityIndex(w: World, renames: readonly Rename[]): Map<string,
       // A titled alias ("Shahbanu Purandukht Khshathra"): the name inside it names them too.
       const ws = a.split(/\s+/u);
       let i = 0;
-      while (i < ws.length - 1 && titles.has(nameKeyOf(ws[i]!))) i++;
+      while (i < ws.length - 1 && (titles.has(nameKeyOf(ws[i]!)) || isSharedOffice(ws[i]!))) i++;
+      // "Valide Sultan Nurbanu": a two-word office.
+      if (i === 0 && ws.length > 2 && isSharedOffice(`${ws[0]} ${ws[1]}`)) i = 2;
       if (i > 0) add(ws.slice(i).join(' '), h('title'));
     }
   }
@@ -167,6 +190,8 @@ export function resolveIdentity(
   index: ReadonlyMap<string, readonly IdentityHit[]>,
   name: string,
 ): IdentityHit[] {
+  // C1.1 (ADR 0099, addendum 9): an office several people hold never resolves to one person.
+  if (isSharedOffice(name)) return [];
   return [...(index.get(nameKeyOf(name)) ?? [])];
 }
 

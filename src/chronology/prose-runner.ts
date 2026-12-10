@@ -87,7 +87,7 @@ export function namedFindings(
         .map((f) => `${f.id} (${f.code})`)
         .join(
           ', ',
-        )}: only chronology_prose_kcy and chronology_prose_old_date findings are fixed here. A review finding is the author’s: edit it with the ordinary write tools, one page at a time; an unreadable one is changed by hand. Nothing was run.`,
+        )}: only chronology_prose_kcy and chronology_prose_old_date findings are fixed here. A review finding is the author’s: edit it with the ordinary write tools, one page at a time; an unreadable one is the author’s to reword. Nothing was run.`,
       { findings: [...notFixable, ...notProse].map((f) => ({ id: f.id, code: f.code })) },
     );
   const gone = fs.filter((f) => f.state !== 'open');

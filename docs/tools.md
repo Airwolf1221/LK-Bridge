@@ -3520,7 +3520,7 @@ and `arkona_consistency`. Subjects that had such a name get a new digest once (t
 | `legacy_date_set_kind`             | write | `key`, `kind`, `reason`                                                                                                      | The date reclassified (kept across scans). Audited.                                                                                                                                                                                          |
 | `cleanup_queue`                    | read  | optional `limit` (≤ 100), `offset`                                                                                           | Current-canon pages holding design history, highest score first: score (words), findings, sections, open proposals.                                                                                                                          |
 | `cleanup_context`                  | read  | `page`                                                                                                                       | One page's findings (`key`, kind `section`/`sentence`/`clause`/`legacy_date`, block, text, words), the items each would lose, the archive copy, whether it is a small edit.                                                                  |
-| `cleanup_apply`                    | write | `page`, `findings` or `cuts`, `accounting`, optional `reason`, `run`                                                         | One job removing sentences or clauses (≤ `CLEANUP_SMALL_EDIT_MAX_WORDS`, no heading, nothing moved), If-Match, journalled under "Current-canon clean-up", revertable. At most `CLEANUP_EDITS_PER_RUN_MAX` per run.                           |
+| `cleanup_apply`                    | write | `page`, `findings` or `cuts`, `accounting`, optional `reason`, `run`, `dryRun`                                               | One job removing sentences or clauses (≤ `CLEANUP_SMALL_EDIT_MAX_WORDS`, no heading, nothing moved), If-Match, journalled under "Current-canon clean-up", revertable. At most `CLEANUP_EDITS_PER_RUN_MAX` per run.                           |
 | `cleanup_propose`                  | write | `page`, `findings` or `cuts`, `accounting`, optional `reason`, `run`                                                         | A proposal for the owner (flags: `section`, `moved`, `no archive copy`, over the limit). At most `CLEANUP_PROPOSALS_PER_RUN_MAX` per run.                                                                                                    |
 
 **Legacy dates.** `LEGACY_ERA_MAP` (default `1E=<3A; 2E=3A; 3E=4A; 4E=5A`): `<` counts back from that age's start (1E N
@@ -3532,9 +3532,22 @@ after a current date). It runs with the nightly audit; provenance becomes clean-
 **The clean-up's accounting.** `accounting` entries are `{ item, as: superseded | present | moved, where?, note? }`. Every
 name, date, figure and quoted term the removed text holds must be accounted for (`UNACCOUNTED` lists the rest);
 `present` is verified (on this page once the text is gone, or on the current-canon page named), `moved` names its page
-and is for proposals only (`MOVED_NEEDS_PROPOSAL`). Other refusals: `NOT_A_SMALL_EDIT`, `NOT_ONE_PIECE` (split by a
-mention or formatting), `PASSAGE_CHANGED`, `UNSUPPORTED_BLOCK` (never dropped), `EDIT_CAP_REACHED`,
+and is for proposals only (`MOVED_NEEDS_PROPOSAL`). Other refusals: `NOT_A_SMALL_EDIT`, `AMBIGUOUS_NEEDS_PROPOSAL` ("rewrite" and
+"pre-rewrite" outside a mention of Yue Bailu: propose it), `PASSAGE_CHANGED`, `NEEDS_EDIT` (the cut would split an inline
+icon or a mention; the affected blocks come back as a draft for the owner), `UNSUPPORTED_BLOCK` (never dropped), `EDIT_CAP_REACHED`,
 `PROPOSAL_CAP_REACHED`, `REJECTED_BY_OWNER`, `DUPLICATE_PROPOSAL`, `NOT_CURRENT_CANON`.
+
+**C1.1: formatted text** ([ADR 0099](adr/0099-c1-1-edits-on-formatted-text.md)). Every planner that changes prose
+(`cleanup_apply`, the owner's accepts, `inconsistency_fix`, legacy-date accepts, the consistency pick, the chronology
+prose fixes) matches its text across runs: bold, italic, links and mentions no longer stop it (`NOT_ONE_PIECE` is gone).
+Marks are kept; a mention or link whose label goes is removed whole and listed (`alsoRemoves` in `cleanup_apply`'s
+result, "removes the mention of …" in the pick's change); an inline icon is never cut. `cleanup_apply` with `dryRun: true` returns each changed block
+whole, `before`/`after` and `beforeMarkdown`/`afterMarkdown`, with `alsoRemoves`; nothing is written.
+`inconsistency_subject_context` takes `page` (id or name), `where` (`authority` or `elsewhere`) and `term`, and echoes
+`filter` and the `unfiltered` total when filtered. A shared office (Hanimsultan, Sultan, Valide Sultan and the others
+the bridge knows) is never a subject or one person (`OFFICE_NOT_A_PERSON`); placeholder names ("Undefined", "None
+established", "N/A") are never names or aliases. Negated retired mentions also arrive as clean-up findings (phrase
+"negated retired description", with the item's key); the owner settles them once for both.
 
 **CANON_ONLY_LINT** (`off`, `warn` (default), `refuse`). Every write tool's new text for a current-canon page (Markdown
 written, text changes' added words) is checked against the heading and phrase patterns and for legacy era dates, except

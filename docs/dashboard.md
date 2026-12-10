@@ -1571,6 +1571,35 @@ The **Clean-up** page (Quality) keeps design history out of current canon:
 - **Pages**: pages by their design-history score, with their findings; **Scan now**.
 - **Direct edits**: the small trims agents made themselves, each with **Revert**.
 
+## Edit and apply, negated mentions and Not design history (C1.1)
+
+[ADR 0099](adr/0099-c1-1-edits-on-formatted-text.md). Automatic changes now work on formatted text: a sentence across
+bold dates, italics, links or mentions is cut or corrected in place, its formatting kept. A mention whose name the
+change removes goes whole, and the preview says so ("removes the mention of …").
+
+Where the bridge still cannot make a change by itself, the item is never a dead end:
+
+- **Edit and apply…** opens the affected block (or blocks) as Markdown, with the suggested change already applied as far
+  as it could be and the reason it stopped. Mentions read as `[[Name]]`; a `⟦keep N⟧` piece is something Markdown
+  cannot show: move it if you like, never delete it. Leave a block empty to remove it. **Apply** writes it as one job
+  (If-Match, journalled, on the Review page with Revert). If the page changed meanwhile, nothing is written and the
+  block opens again as it now reads.
+  - Offered on the **Clean-up** page for every proposal, on the **Inconsistencies** page for every item with a Fix, and
+    for legacy dates in the passage text. When a Fix or Accept cannot be planned, Edit and apply opens by itself.
+  - A block holding an inline icon is shown read-only, with the reason: LegendKeeper's API cannot write it back, so only
+    the LegendKeeper app can change it.
+- **Negated retired mentions** ("copper-auburn, not blonde") on the Inconsistencies page: **Remove…** previews the
+  sentence with the negated clause gone, then applies it through Edit and apply. **Edit and apply…**, **Intentional**
+  and **Dismiss** are there too. The same mention is a clean-up finding (badged "negated mention"); settling it on
+  either page settles it on both.
+- **Not design history (this page)** and **(everywhere)** on a Clean-up finding: the finding goes, the phrase is never
+  flagged again on that page (or anywhere), and a linked inconsistency is marked intentional. **Exclusions** lists
+  them, each with **Remove**.
+- A finding marked **ambiguous** ("rewrite", "pre-rewrite" outside any mention of Yue Bailu) is only ever a proposal for
+  you to decide.
+
+Items that failed before this release with "not in one piece", "split by formatting" or "by hand" are open again.
+
 ## Proposals, Errors and Overview: F5a (v3 F5a)
 
 [ADR 0067](adr/0067-v3-f5a-supplementary-tags-rulings-bulk-actions-and-unknown-outcomes.md).

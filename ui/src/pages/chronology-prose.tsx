@@ -254,7 +254,7 @@ const CODE: Record<string, { label: string; tone: 'ok' | 'warn' | 'bad' | 'info'
   chronology_prose_kcy: { label: 'KCY', tone: 'warn' },
   chronology_prose_old_date: { label: 'Old date', tone: 'warn' },
   chronology_prose_review: { label: 'For the author', tone: 'info' },
-  chronology_prose_unreadable: { label: 'By hand', tone: 'neutral' },
+  chronology_prose_unreadable: { label: 'Unreadable', tone: 'neutral' },
 };
 
 export function ProseCard({ project }: { project: string | null }) {

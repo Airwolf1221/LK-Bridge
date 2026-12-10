@@ -20,6 +20,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import type { Db } from '../db/open.js';
+import type { EditDraft, OwnerBlockEdit } from '../text/block-write.js';
 import { pageUnits } from '../appraisal/fts.js';
 import { FullText } from '../appraisal/fts.js';
 import type { TextUnit } from '../appraisal/extract.js';
@@ -39,10 +40,13 @@ import {
   mayHoldTerms,
   retiredMentions,
   type MentionKind,
+  withoutNegatedClause,
 } from './retired.js';
 import { normHash, normText, reportMatchKey, retiredMatchKey } from './text.js';
 import {
-  changedAtOf,
+  changedAtIn,
+  normalisedHistory,
+  type NormState,
   changeKey,
   datesOf,
   identityIndex,
@@ -57,6 +61,7 @@ import {
 import {
   DEFAULT_LEGACY_ERA_MAP,
   DEFAULT_RETIRED_TERM_STOPLIST,
+  isSharedOffice,
   listOf,
   parseEraMapSafe,
   type EraMapEntry,
@@ -233,6 +238,31 @@ export type InconsistencyFixer = (
   },
 ) => Promise<{ readonly jobId?: string; readonly proposalId?: string; readonly summary: string | null }>;
 
+/** C1.1 (ADR 0099): the Edit and apply of a stale passage's block (./fix.ts, set by the runtime with the tool layer). */
+export interface InconsistencyEditor {
+  draft(
+    projectId: string,
+    t: {
+      readonly pageId: string;
+      readonly pageName: string;
+      readonly documentId: string;
+      readonly blockId: string;
+      readonly before: string;
+      readonly after: string;
+    },
+  ): Promise<EditDraft>;
+  edit(
+    projectId: string,
+    e: {
+      readonly pageId: string;
+      readonly pageName: string;
+      readonly documentId: string;
+      readonly blocks: readonly OwnerBlockEdit[];
+      readonly title: string;
+    },
+  ): Promise<{ readonly jobId?: string; readonly proposalId?: string }>;
+}
+
 /** I1.1: what a page's entry in the overlay says of its content (the hashes of its pieces). */
 interface PageContent {
   readonly resourceSha?: string | null;
@@ -295,7 +325,22 @@ interface SubjectResult {
   readonly excluded: Partial<Record<Exclusion, number>>;
   /** The passages as the context lists them (authority pages first, then by page), made once. */
   sorted?: readonly Passage[];
+  /** C1.1 (ADR 0099, addendum 10): each listed passage's changedAt, worked out once. */
+  changed?: Map<string, ChangedAt>;
 }
+
+/** The context's paging and its C1.1 filters (one page, the authority pages or the rest, a word or phrase). */
+export interface ContextOptions {
+  readonly limit: number;
+  readonly offset: number;
+  readonly include?: readonly Includable[];
+  readonly page?: string;
+  readonly where?: 'authority' | 'elsewhere';
+  readonly term?: string;
+}
+
+/** C1.1 (ADR 0099, addendum 10): how many page pieces' normalised histories are kept. */
+const HISTORY_CACHE_PIECES = 400;
 
 /** I1.1: one passage of a page as the sweeps read it (cached per page content), with its text folded in lower case. */
 interface PagePassage {
@@ -400,6 +445,14 @@ export class Inconsistencies {
   readonly store: InconsistencyStore;
   private readonly fts: FullText;
   private fixer: InconsistencyFixer | null = null;
+  private editor: InconsistencyEditor | null = null;
+  /**
+   * C1.1 (ADR 0099, addendum 10): each page piece's history, normalised once (bounded; emptied with each new generation,
+   * as a new snapshot makes one).
+   */
+  private readonly histories = new Map<string, NormState[]>();
+  /** C1.1 (ADR 0099, part 4): told when an item is decided or its fix starts (the clean-up drops its twin finding). */
+  private readonly resolvedListeners: ((projectId: string, key: string) => void)[] = [];
   /** I1.1: one inconsistency computation per project at a time. */
   private readonly lock = new ProjectLock();
   /** I1.1: each project's current generation. */
@@ -443,6 +496,10 @@ export class Inconsistencies {
   /** I1.1: what is cached now (the measurements and the tests). */
   cacheStats(): { readonly results: number; readonly passages: number; readonly generations: number } {
     return { results: this.results.size, passages: this.results.weight, generations: this.generations.size };
+  }
+
+  setEditor(e: InconsistencyEditor): void {
+    this.editor = e;
   }
 
   setFixer(f: InconsistencyFixer): void {
@@ -492,7 +549,7 @@ export class Inconsistencies {
         if (k === '') return;
         const sharing = new Set([...(w.names.get(k) ?? []), ...(w.given.get(k) ?? [])]);
         keys.add(k);
-        if (only || sharing.size > 1 || w.titleLike(k)) ownOnly.add(k);
+        if (only || sharing.size > 1 || w.titleLike(k) || isSharedOffice(t)) ownOnly.add(k);
         else if (!names.includes(t)) names.push(t);
       };
       for (const n of [...c.names.full, ...c.names.aliases]) add(n);
@@ -557,6 +614,13 @@ export class Inconsistencies {
     const t = q.trim();
     const exact = subjects.find((s) => s.key === t || s.identityPageId === t || s.key === `page:${t}`);
     if (exact) return exact;
+    // C1.1 (ADR 0099, addendum 9): an office several people hold names no one subject.
+    if (isSharedOffice(t))
+      throw new InconsistencyError(
+        409,
+        'OFFICE_NOT_A_PERSON',
+        `“${t}” is an office several people hold, so it names no one subject: name the person.`,
+      );
     const k = nameKeyOf(t);
     const hits = subjects.filter((s) => s.keys.has(k) && !s.ownOnly.has(k));
     const loose = hits.length > 0 ? hits : subjects.filter((s) => s.keys.has(k));
@@ -1192,8 +1256,13 @@ export class Inconsistencies {
       digests: new Map(),
       rows: new Map(),
     };
-    if (g.kept) this.generations.set(projectId, g);
-    else this.generations.delete(projectId);
+    if (g.kept) {
+      // A new generation (a new snapshot among its causes): the page pieces' histories are read again.
+      if (this.generations.get(projectId)?.key !== g.key)
+        for (const k of [...this.histories.keys()])
+          if (k.startsWith(`${projectId}:`)) this.histories.delete(k);
+      this.generations.set(projectId, g);
+    } else this.generations.delete(projectId);
     return g;
   }
 
@@ -1362,19 +1431,11 @@ export class Inconsistencies {
   }
 
   /** A subject's whole context for a sweep: authority pages, every passage that mentions it, the owner's decisions. */
-  async context(
-    projectId: string,
-    q: string,
-    o: { readonly limit: number; readonly offset: number; readonly include?: readonly Includable[] },
-  ): Promise<Obj> {
+  async context(projectId: string, q: string, o: ContextOptions): Promise<Obj> {
     return this.lock.run(projectId, () => this.contextOf(projectId, q, o));
   }
 
-  private async contextOf(
-    projectId: string,
-    q: string,
-    o: { readonly limit: number; readonly offset: number; readonly include?: readonly Includable[] },
-  ): Promise<Obj> {
+  private async contextOf(projectId: string, q: string, o: ContextOptions): Promise<Obj> {
     const g = await this.generation(projectId);
     const w = g.w;
     const s = this.resolveSubject(g.subjects, q);
@@ -1388,10 +1449,22 @@ export class Inconsistencies {
     r.sorted ??= [...passages].sort(
       (a, b) => Number(b.authority) - Number(a.authority) || a.pageName.localeCompare(b.pageName),
     );
-    const page = r.sorted.slice(o.offset, o.offset + o.limit);
+    // C1.1 (ADR 0099, addendum 10): narrowed by page, by authority or elsewhere, or by a word or phrase.
+    const term = o.term ? normText(o.term) : '';
+    const filtered =
+      o.page || o.where || term
+        ? r.sorted.filter(
+            (p) =>
+              (!o.page || p.pageId === o.page || textKey(p.pageName) === textKey(o.page)) &&
+              (!o.where || (o.where === 'authority') === p.authority) &&
+              (!term || ` ${normText(p.text)} `.includes(` ${term} `)),
+          )
+        : r.sorted;
+    const page = filtered.slice(o.offset, o.offset + o.limit);
     // I1.2 (ADR 0097, part 2): each passage's evidence: when it changed (the snapshots), its dates, the people it names.
-    // The identity index is kept with the generation; the evidence is worked out a passage at a time, sliced.
-    const changed = await this.changedAts(projectId, page);
+    // The identity index is kept with the generation; the evidence is worked out a passage at a time, sliced. C1.1: the
+    // changedAt of a passage already listed comes from the subject's cached passages.
+    const changed = await this.changedAts(projectId, page, (r.changed ??= new Map()));
     const map = this.eraMap();
     const index = this.identityOf(g);
     const evidence = new Map<string, Obj>();
@@ -1423,7 +1496,13 @@ export class Inconsistencies {
               .filter(([, hits]) => hits.some((h) => h.subjectKey === s.key))
               .map(([k, hits]) => [
                 k,
-                { key: k, via: hits.find((h) => h.subjectKey === s.key)!.via, shared: hits.length > 1 },
+                {
+                  key: k,
+                  via: hits.find((h) => h.subjectKey === s.key)!.via,
+                  // C1.1 (ADR 0099, addendum 9): an office several people hold is always shared.
+                  shared: hits.length > 1 || isSharedOffice(k),
+                  ...(isSharedOffice(k) ? { office: true } : {}),
+                },
               ]),
           ).values(),
         ].slice(0, 100),
@@ -1456,8 +1535,18 @@ export class Inconsistencies {
         ...(!p.mentions ? { namesSubject: false } : {}),
         ...evidence.get(p.id),
       })),
-      total: passages.length,
-      nextOffset: o.offset + page.length < passages.length ? o.offset + page.length : null,
+      total: filtered.length,
+      ...(filtered !== r.sorted
+        ? {
+            filter: {
+              ...(o.page ? { page: o.page } : {}),
+              ...(o.where ? { where: o.where } : {}),
+              ...(o.term ? { term: o.term } : {}),
+            },
+            unfiltered: passages.length,
+          }
+        : {}),
+      nextOffset: o.offset + page.length < filtered.length ? o.offset + page.length : null,
       excluded,
       ownerDecisions: decisions.map(decisionView),
       reports: reports.map((r) => ({
@@ -1781,25 +1870,41 @@ export class Inconsistencies {
   }
 
   /** The passages' changedAt (from the snapshots), by passage id; memoised per page piece. */
-  private async changedAts(projectId: string, list: readonly Passage[]): Promise<Map<string, ChangedAt>> {
+  private async changedAts(
+    projectId: string,
+    list: readonly Passage[],
+    known?: Map<string, ChangedAt>,
+  ): Promise<Map<string, ChangedAt>> {
     const out = new Map<string, ChangedAt>();
     const h = this.d.pieceHistory;
     if (!h) return out;
-    const states = new Map<string, readonly HistoryState[]>();
     const slicer = new Slicer();
     for (const p of list) {
       if (slicer.due()) await slicer.turn();
-      const k = `${p.pageId}:${p.field !== null ? '' : (p.documentId ?? '')}`;
-      let s = states.get(k);
-      if (!s) {
-        try {
-          s = await h(projectId, p.pageId, { documentId: p.field !== null ? null : p.documentId });
-        } catch {
-          s = [];
-        }
-        states.set(k, s);
+      // C1.1 (ADR 0099, addendum 10): a passage's changedAt is kept with the subject's cached passages.
+      const had = known?.get(p.id);
+      if (had) {
+        out.set(p.id, had);
+        continue;
       }
-      out.set(p.id, changedAtOf(p.text, s));
+      const k = `${projectId}:${p.pageId}:${p.field !== null ? '' : (p.documentId ?? '')}`;
+      let s = this.histories.get(k);
+      if (!s) {
+        let raw: readonly HistoryState[];
+        try {
+          raw = await h(projectId, p.pageId, { documentId: p.field !== null ? null : p.documentId });
+        } catch {
+          raw = [];
+        }
+        s = normalisedHistory(raw);
+        this.histories.set(k, s);
+        // Bounded: the oldest piece's history goes first.
+        while (this.histories.size > HISTORY_CACHE_PIECES)
+          this.histories.delete(this.histories.keys().next().value!);
+      }
+      const c = changedAtIn(p.text, s);
+      known?.set(p.id, c);
+      out.set(p.id, c);
     }
     return out;
   }
@@ -2407,6 +2512,7 @@ export class Inconsistencies {
       by: actor,
     });
     if (i.reportId) this.store.setReportState(projectId, i.reportId, decision);
+    this.resolved(projectId, key);
     // The Audits page hides a rule finding the owner decided (its acknowledgement), as the pane does.
     if (i.findingId !== null)
       this.d
@@ -2428,6 +2534,60 @@ export class Inconsistencies {
       },
     );
     return d;
+  }
+
+  /** C1.1 (ADR 0099, part 4): `f` is told when an item is decided, or a fix of it starts. */
+  onResolved(f: (projectId: string, key: string) => void): void {
+    this.resolvedListeners.push(f);
+  }
+
+  private resolved(projectId: string, key: string): void {
+    for (const f of this.resolvedListeners) f(projectId, key);
+  }
+
+  /**
+   * C1.1 (ADR 0099, part 4): an item resolved from the clean-up pane (one underlying item): the clean-up's write of its
+   * passage (`fixing` on its job, settled as a Fix) or the owner's "Not design history" there (`intentional`). Quiet
+   * when the item is no longer open.
+   */
+  resolvedElsewhere(
+    projectId: string,
+    key: string,
+    how:
+      | { readonly kind: 'written'; readonly jobId: string | null; readonly proposalId: string | null }
+      | { readonly kind: 'intentional'; readonly note: string },
+    actor: string,
+  ): void {
+    let i: PaneItem;
+    try {
+      i = this.item(projectId, key);
+    } catch {
+      return;
+    }
+    if (i.state !== 'open') return;
+    if (how.kind === 'intentional') {
+      this.decide(projectId, key, 'intentional', how.note, actor);
+      return;
+    }
+    this.store.decide(projectId, {
+      itemKey: key,
+      source: i.source,
+      decision: 'fixing',
+      subject: i.subject,
+      subjectKey: i.subjectKey,
+      summary: i.summary,
+      note: 'removed by the current-canon clean-up',
+      jobId: how.jobId,
+      proposalId: how.proposalId,
+      matchKeys: this.matchKeysOf(projectId, i),
+      by: actor,
+    });
+    this.d.audit?.(actor, 'inconsistency.resolved_by_cleanup', key, undefined, {
+      projectId,
+      jobId: how.jobId,
+      proposalId: how.proposalId,
+    });
+    this.settleFixes(projectId);
   }
 
   /** Undoes Intentional or Dismiss: the item is open again. */
@@ -2513,6 +2673,7 @@ export class Inconsistencies {
       { text: before },
       { projectId, text: after, jobId, proposalId },
     );
+    this.resolved(projectId, key);
     this.settleFixes(projectId);
     const now = this.store.decision(projectId, key);
     return {
@@ -2521,6 +2682,124 @@ export class Inconsistencies {
       state: now ? stateOf(now) : 'fixing',
       ...(now?.decision === 'fix_failed' ? { error: now.error } : {}),
     };
+  }
+
+  /** C1.1 (ADR 0099): the stale passage an action on an item edits (named, or the only one). */
+  private stalePassage(i: PaneItem, passageId?: string): Obj & { role: string } {
+    const stale = i.passages.filter((p) => p.role === 'stale');
+    const p = passageId
+      ? stale.find((x) => x.passageId === passageId)
+      : stale.length === 1
+        ? stale[0]
+        : undefined;
+    if (!p)
+      throw new InconsistencyError(
+        400,
+        'NAME_THE_PASSAGE',
+        'Name the stale passage (this item has several).',
+      );
+    return p;
+  }
+
+  /**
+   * C1.1 (ADR 0099): Edit and apply's draft for an item: the stale passage's block as Markdown, the suggested text (or
+   * `text`, the owner's) applied as far as it can be, and why an automatic Fix would stop (empty when it would not).
+   */
+  async draft(
+    projectId: string,
+    key: string,
+    o: { readonly passageId?: string; readonly text?: string; readonly remove?: boolean } = {},
+  ): Promise<EditDraft> {
+    if (!this.editor)
+      throw new InconsistencyError(503, 'FIX_UNAVAILABLE', 'The fix is not available in this bridge build.');
+    const i = this.item(projectId, key);
+    const p = this.stalePassage(i, o.passageId);
+    const page = p.page as { id: string; name: string };
+    const documentId = (p.documentId as string | null | undefined) ?? null;
+    const blockId = (p.blockId as string | null | undefined) ?? null;
+    if (!documentId || !blockId)
+      throw new InconsistencyError(
+        400,
+        'NOT_A_BLOCK',
+        'This passage is in the sidebar: edit it with Fix (the field’s text).',
+      );
+    const before = typeof p.excerpt === 'string' ? p.excerpt : '';
+    if (o.remove && !i.negated)
+      throw new InconsistencyError(
+        400,
+        'NOT_NEGATED',
+        'Remove is for a negated mention of a retired description; use Fix for this one.',
+      );
+    // C1.1 (ADR 0099, part 4): Remove takes out the negated clause, or the whole sentence when nothing else stands.
+    const removed = o.remove ? withoutNegatedClause(before, typeof p.term === 'string' ? p.term : '') : null;
+    const suggested =
+      removed !== null
+        ? removed
+        : typeof p.suggested === 'string'
+          ? p.suggested
+          : typeof p.correction === 'string'
+            ? p.correction
+            : before;
+    return this.editor.draft(projectId, {
+      pageId: page.id,
+      pageName: page.name,
+      documentId,
+      blockId,
+      before,
+      after: (removed !== null ? removed : (o.text ?? suggested)).replace(/\s+/g, ' ').trim(),
+    });
+  }
+
+  /**
+   * C1.1 (ADR 0099): Edit and apply: the owner's own text for the passage's block(s), one job with the owner's
+   * confirmation; the item is `fixing` while it runs, `fixed` once it finished (as a Fix). Audited.
+   */
+  async editApply(
+    projectId: string,
+    key: string,
+    e: {
+      readonly passageId?: string;
+      readonly documentId?: string;
+      readonly blocks: readonly OwnerBlockEdit[];
+    },
+    actor: string,
+  ): Promise<Obj> {
+    if (!this.editor)
+      throw new InconsistencyError(503, 'FIX_UNAVAILABLE', 'The fix is not available in this bridge build.');
+    const i = this.item(projectId, key);
+    if (i.state !== 'open') throw new InconsistencyError(409, 'NOT_OPEN', `This item is ${i.state}.`);
+    const p = this.stalePassage(i, e.passageId);
+    const page = p.page as { id: string; name: string };
+    const documentId = e.documentId ?? (p.documentId as string | null | undefined) ?? null;
+    if (!documentId)
+      throw new InconsistencyError(400, 'NOT_A_BLOCK', 'This passage is in the sidebar: edit it with Fix.');
+    const r = await this.editor.edit(projectId, {
+      pageId: page.id,
+      pageName: page.name,
+      documentId,
+      blocks: e.blocks,
+      title: `Inconsistencies (edited): ${i.subject}: ${page.name}`,
+    });
+    const jobId = r.jobId ?? null;
+    const proposalId = r.proposalId ?? null;
+    this.store.decide(projectId, {
+      itemKey: key,
+      source: i.source,
+      decision: 'fixing',
+      subject: i.subject,
+      subjectKey: i.subjectKey,
+      summary: i.summary,
+      note: `edited and applied: ${e.blocks.map((b) => `“${clip(b.markdown, 200)}”`).join('; ')}`,
+      jobId,
+      proposalId,
+      matchKeys: this.matchKeysOf(projectId, i),
+      by: actor,
+    });
+    this.d.audit?.(actor, 'inconsistency.edit_apply', key, undefined, { projectId, jobId, proposalId });
+    this.resolved(projectId, key);
+    this.settleFixes(projectId);
+    const now = this.store.decision(projectId, key);
+    return { ...r, item: key, state: now ? stateOf(now) : 'fixing' };
   }
 
   /**

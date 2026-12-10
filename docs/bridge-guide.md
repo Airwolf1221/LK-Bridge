@@ -1785,7 +1785,8 @@ no budget):
   checked, those **never checked**, then those whose passages changed elsewhere. Page on with `cursor`.
 - **`inconsistency_subject_context`** (read): one subject's evidence. Its `identity` (every name it goes by: names,
   aliases, the display name, titled aliases such as "Caliph Harun", and recorded renames; `shared` marks a name another
-  subject also bears), its authority pages, its retired descriptions, and every passage (page, lifecycle, section or
+  subject also bears, and an office or title several people hold, such as "Hanimsultan", "Sultan" or "Valide Sultan",
+  is always `shared`: it never names one person, so never use it for identity or `SAME_PERSON`), its authority pages, its retired descriptions, and every passage (page, lifecycle, section or
   field, excerpt, `passageId`) with:
   - **`changedAt`**: when its words first appeared, from the snapshots. `null` with `earliestSnapshot` means the
     snapshots do not reach back further (it is at least that old); `afterSnapshots` means it is newer than every
@@ -1794,7 +1795,9 @@ no budget):
     refuses), or `legacy` (an archive era, with its conversion).
   - **`people`**: the names in it and whom each resolves to.
 
-  Then the owner's decisions and answers, earlier reports, and `rules` (the deciding order below).
+  Then the owner's decisions and answers, earlier reports, and `rules` (the deciding order below). A large subject
+  (thousands of passages) pages quickly at any `offset`; narrow it with `page` (one page's passages), `where`
+  (`authority` or `elsewhere`) or `term` (passages holding a word or phrase).
 
 - **`inconsistency_report`** (write): ONE decision. `kind` (below), the passages by `passageId` with their roles
   (`decided` and `losing`, or `side` for a question), each losing passage's `correction` (the passage rewritten), the
@@ -1854,9 +1857,16 @@ classifies each: a **claim** (the setting stated in an old era: a suggestion to 
 
 1. Take a batch: `inconsistency_sweep_queue` (`limit` 5–10). Do not page through everything in one go.
 2. For each subject, `inconsistency_subject_context` (page with `offset` while `nextOffset` is set), one subject at a
-   time: parallel calls are answered one after another, never sooner. Read the authority pages' passages first. A
-   sentence counts only when it names the subject itself (or one of its `identity` names); never read a pronoun's
-   sentence, or one about another named person, as the subject's.
+   time: parallel calls are answered one after another, never sooner. Read the authority pages' passages first.
+   **Whose sentence it is:**
+   - A sentence counts for **every subject it names explicitly** (by any of their `identity` names), not only the first.
+   - A pronoun ("she", "his") counts for the person it refers to only when the same passage or paragraph makes the
+     antecedent unambiguous (one person it can be). Otherwise the sentence is no one's evidence.
+   - Unsure whose it is, or whether it conflicts at all: make it a `question`, never a note in another report.
+   - A span the authority page **withdraws** ("this account is retired", a struck or superseded passage) makes every
+     detail inside it stale, whatever it says.
+   - A conflict about **another subject** found while reading this one is reported under that subject (its own
+     `subject`), never folded into this one's report.
 3. Decide by the rules above, from the evidence in the context only: nothing from memory, nothing inferred, no style or
    tone. Leave out what the nightly rules already report (`DUPLICATE_OF_RULE`, `DUPLICATE_REPORT`,
    `DECIDED_BY_OWNER`): move on.
@@ -1867,7 +1877,10 @@ classifies each: a **claim** (the setting stated in an old era: a suggestion to 
    got. `PASSAGE_NOT_FOUND`: a page changed; read the context again. A refusal of the basis (`*_UNPROVEN`): decide on
    the next rule, or ask.
 7. **Never edit a page** to resolve what you found: the owner fixes it on the Inconsistencies page (Fix edits the losing
-   passage as one job, If-Match, on the Review page with Revert).
+   passage as one job, If-Match, on the Review page with Revert). Fix works on formatted text: a passage split by bold
+   dates, italics, links or mentions is edited where it stands, its formatting and mentions kept; where it cannot be
+   (an inline icon in the way), the owner gets Edit and apply with the block as Markdown. So never hold back a report,
+   or rewrite a correction, because the passage is formatted.
 
 ## Current canon only
 
@@ -1878,7 +1891,25 @@ the Legacy Canon Archive or the Design References, never in current canon. In-wo
 "the former Caliph" is a person in the setting, and stays.
 
 The bridge finds design history every night (heading patterns `CLEANUP_HEADING_PATTERNS`, phrase patterns
-`CLEANUP_PHRASE_PATTERNS`, and legacy-date provenance) and scores each page by the words found. Four tools:
+`CLEANUP_PHRASE_PATTERNS`, and legacy-date provenance) and scores each page by the words found:
+
+- **Headings**: "Design history", "Archived National Detail - …", "Original National Archive - …", "Retired …",
+  "Retained account", "Non-current", "author-facing" notes and the like. Never a bare "Provenance": Provenance Magic, a
+  race's provenance or "Visual Provenance" are in-world; only the provenance of the text itself ("Design provenance",
+  "Provenance notes") is design history. The sections **after a retained account's heading** ("Late Second-Age State"
+  after "Retained account") are design history too, until a heading where the current account resumes ("Current…",
+  "Present-day…").
+- **Phrases**: "the former 3E 588 date", "not adopted", "supersedes the old", "the discarded", "is retired", "the
+  removed …", "author-facing" (always design material), and the rest of the list.
+- **"Rewrite" and "pre-rewrite"** are in-world where the passage or its section mentions Yue Bailu (the Spark's
+  rewriting of history), and never flagged there; anywhere else they are design history, found as **ambiguous**:
+  propose them, never trim them directly (`AMBIGUOUS_NEEDS_PROPOSAL`).
+- **Negated retired mentions** ("copper-auburn, not blonde") are findings too, and the same item as on the
+  Inconsistencies page: removing one there or here resolves both.
+- The owner's **"Not design history"** on a finding excludes its words on that page or everywhere: they are never found
+  again.
+
+Four tools:
 
 - **`cleanup_queue`** (read): the pages with the most design history first (`score`, findings, sections).
 - **`cleanup_context`** (read): one page's findings (a section by its heading, nested sections with it; a sentence or a
@@ -1887,8 +1918,11 @@ The bridge finds design history every night (heading patterns `CLEANUP_HEADING_P
 - **`cleanup_apply`** (write): a **small edit**, made directly: sentences or clauses only, no heading, at most
   `CLEANUP_SMALL_EDIT_MAX_WORDS` (60) words, nothing moved. One job (If-Match, read back), journalled under the
   workstream "Current-canon clean-up", on the Review page with Revert. At most `CLEANUP_EDITS_PER_RUN_MAX` (30) per
-  run.
-- **`cleanup_propose`** (write): anything larger (a section, a moved item, over the word limit): a proposal the owner
+  run. It cuts formatted text as it stands: a sentence with bold dates, italics, links or mentions is cut all the same,
+  its neighbours' formatting kept, the seam tidied (no double spaces, no orphaned commas, a closing full stop). Pass
+  `dryRun: true` to see each block whole, before and after, as Markdown, with nothing written.
+- **`cleanup_propose`** (write): anything larger (a section, a moved item, over the word limit, an ambiguous finding,
+  no archive copy): a proposal the owner
   accepts, edits and accepts, or rejects on the dashboard's Clean-up page. It is flagged where the Legacy Canon Archive
   holds no copy of the text. At most `CLEANUP_PROPOSALS_PER_RUN_MAX` (15) per run. A rejected removal is never proposed
   again (`REJECTED_BY_OWNER`).

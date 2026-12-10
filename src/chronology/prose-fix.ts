@@ -9,8 +9,10 @@
  * - **Re-located, never searched for**: each finding's exact old text at its occurrence index among the whole
  *   occurrences of that text in the live block (or field), placed in its runs as the full-text index reads them. Not
  *   there: the finding is SKIPPED, changed since the audit, and nothing is written for it.
- * - **Edited in one text run** (`applyRunEdits`, src/text/runs.ts, shared with the consistency fix): every other run,
- *   mark, link and mention, and every other block, exactly as it was.
+ * - **Edited with the shared editor** (C1.1, ADR 0099: `editRunsAt`, src/text/span-edit.ts): the change made wherever
+ *   marks, links, mentions and line breaks fall in it; the text around it, with its marks, links and mentions, and every
+ *   other block, exactly as it was. An inline element the bridge cannot write inside the change stops it (refused, with
+ *   the block as Markdown for the dashboard's Edit and apply).
  * - **Written as the bridge writes**: the blocks through the block-by-block path (`planBlockwise`, `blockwiseJob`: the
  *   document compared whole inside the lock, If-Match chained, the whole document read back against the plan), the
  *   fields through `set_facts`' own plan with the WHOLE sidebar asserted at its factsVersion inside the lock (the
@@ -32,7 +34,8 @@ import { shiftStep } from '../packs/engine/job.js';
 import { textKey } from '../packs/engine/text.js';
 import { planBlockwise } from '../pages/blockwise.js';
 import { blockwiseJob, validateBlockOp } from '../pages/blockwise-job.js';
-import { applyRunEdits, locate, oneRun, partsOf, placedText, type RunEdit } from '../text/runs.js';
+import { locate, partsOf, placedText } from '../text/runs.js';
+import { editRunsAt, partMarkdown, type SpanPlanStopped } from '../text/span-edit.js';
 import { historyNow, pageCheck, type PageNow } from '../consistency/fix.js';
 import { treeSettingsFrom } from '../tree/classify.js';
 import type { McpToolContext } from '../mcp/server.js';
@@ -93,6 +96,11 @@ export interface ProseOutcome {
   /** The finding's evidence, as the Propose card shows it: the map and the chronology rows it came from. */
   readonly evidence: { readonly mapId: string | null; readonly rows: readonly string[] };
   readonly why?: string;
+  /**
+   * C1.1 (ADR 0099): where the shared editor stopped (an inline element it cannot write, a mention cut in part): the
+   * block as Markdown with the change applied as far as it could be, for the dashboard's Edit and apply.
+   */
+  readonly draft?: { readonly documentId: string; readonly blocks: SpanPlanStopped['blocks'] };
 }
 
 /** The page as read live: what every plan of it (the whole, or the agent's choice) is built from. */
@@ -178,10 +186,9 @@ function withContent(list: readonly unknown[], id: string, content: unknown[]): 
   });
 }
 
-const overlaps = (
-  list: readonly (RunEdit & { block: string | null })[],
-  e: RunEdit & { block: string | null },
-) => list.some((x) => x.block === e.block && x.run === e.run && x.a < e.b && e.a < x.b);
+/** C1.1 (ADR 0099): a correction written with formatting of its own (`**4A 600**`, `[[Name]]`) is read as Markdown. */
+export const carriesMarkdown = (s: string): boolean =>
+  /\*\*[^*\s][^*]*\*\*|(?<![\w*])\*[^*\s][^*]*\*(?![\w*])/u.test(s);
 
 const itemOf = (f: ProseFixFinding) => `finding:${f.id}`;
 
@@ -223,7 +230,12 @@ export function planProseFix(
       .map((r) => (typeof r.rowId === 'string' ? r.rowId : ''))
       .filter((x) => x !== ''),
   });
-  const skip = (f: ProseFixFinding, why: string, outcome: 'skipped' | 'refused' = 'skipped') =>
+  const skip = (
+    f: ProseFixFinding,
+    why: string,
+    outcome: 'skipped' | 'refused' = 'skipped',
+    draft?: ProseOutcome['draft'],
+  ) =>
     outcomes.push({
       findingId: f.id,
       code: f.code,
@@ -233,6 +245,7 @@ export function planProseFix(
       outcome,
       why,
       evidence: evidenceOf(f),
+      ...(draft ? { draft } : {}),
     });
   const planned = (f: ProseFixFinding, before: string, after: string, what: string) => {
     outcomes.push({
@@ -282,7 +295,7 @@ export function planProseFix(
     for (const f of tableFindings)
       skip(
         f,
-        'it is on the chronology page (an age table): the prose fix never writes into a table; change it there by hand.',
+        'it is on the chronology page (an age table): the prose fix never writes into a table; the chronology’s own tools change it there.',
         'refused',
       );
     if (tableFindings.length === findings.length) return empty();
@@ -333,10 +346,16 @@ export function planProseFix(
       const runs = row.content.filter(isObj);
       if (runs.some((r) => typeof r.text !== 'string' && r.break !== true && !isObj(r.mention))) {
         for (const f of list)
-          skip(f, `${f.field} holds something the bridge does not write back: change it by hand`);
+          skip(
+            f,
+            `${f.field} holds an inline element the bridge does not write back (an icon or embed), so the field is left as it is`,
+            'refused',
+          );
         continue;
       }
-      const edits: (RunEdit & { block: string | null })[] = [];
+      // C1.1 (ADR 0099): every finding of the field located first, then edited right to left with the shared editor
+      // (marks, links and mentions kept wherever they fall).
+      const located: { f: ProseFixFinding; at: number; len: number }[] = [];
       const { text } = placedText(runs);
       for (const f of list) {
         const hit = locate([{ blockId: null, runs }], f.from, f.occurrence);
@@ -347,25 +366,29 @@ export function planProseFix(
           );
           continue;
         }
-        const one = oneRun(hit.origin, hit.at, f.from.length);
-        if (!one) {
-          skip(f, `“${f.from}” in ${f.field} is not in one piece of text now: change it by hand`);
-          continue;
-        }
-        const e = { ...one, to: f.to, block: null };
-        if (overlaps(edits, e)) {
+        if (located.some((x) => x.at < hit.at + f.from.length && hit.at < x.at + x.len)) {
           skip(f, 'another finding of this page changes the same text');
           continue;
         }
-        edits.push(e);
+        located.push({ f, at: hit.at, len: f.from.length });
+      }
+      let value: Obj[] = runs;
+      let edited = 0;
+      for (const x of [...located].sort((a, b) => b.at - a.at)) {
+        const r = editRunsAt(value, x.at, x.len, x.f.to, { markdown: carriesMarkdown(x.f.to) });
+        if (!r.ok) {
+          skip(x.f, `“${x.f.from}” in ${x.f.field} cannot be changed automatically: ${r.why}`, 'refused');
+          continue;
+        }
+        value = r.runs;
+        edited++;
         planned0.push({
-          f,
+          f: x.f,
           before: text,
-          after: `${text.slice(0, hit.at)}${f.to}${text.slice(hit.at + f.from.length)}`,
+          after: `${text.slice(0, x.at)}${x.f.to}${text.slice(x.at + x.len)}`,
         });
       }
-      if (edits.length === 0) continue;
-      const value = applyRunEdits(runs, edits).filter(isObj);
+      if (edited === 0) continue;
       requests.push({ key: row.key, value });
       shown[row.key] = placedText(value).text;
     }
@@ -431,9 +454,13 @@ export function planProseFix(
       continue;
     }
     let after: Obj[] = [...body];
-    const edits: (RunEdit & { block: string | null })[] = [];
-    const byBlock = new Map<string, (RunEdit & { block: string | null })[]>();
-    const runsOf = new Map<string, readonly unknown[]>();
+    // C1.1 (ADR 0099): each finding located in its block's part, then each part's findings edited right to left with
+    // the shared editor (marks, links and mentions kept wherever they fall; an inline element the bridge cannot write
+    // stops it, with the block as Markdown for Edit and apply).
+    const byBlock = new Map<
+      string,
+      { runs: readonly unknown[]; list: { f: ProseFixFinding; at: number; text: string }[] }
+    >();
     const docPlanned: { f: ProseFixFinding; before: string; after: string }[] = [];
     for (const f of list) {
       const block = f.blockId ? findBlock(body, f.blockId) : null;
@@ -451,31 +478,53 @@ export function planProseFix(
         continue;
       }
       const part = ps[hit.part]!;
-      const one = oneRun(hit.origin, hit.at, f.from.length);
-      if (!one || !part.blockId) {
-        skip(
-          f,
-          `“${f.from}” is not in one piece of text now (split by a mention, a line break or formatting): change it by hand`,
-        );
+      if (!part.blockId) {
+        skip(f, 'its paragraph has no id to write it by: changed since the audit (nothing written for it)');
         continue;
       }
-      const e = { ...one, to: f.to, block: part.blockId };
-      if (overlaps(edits, e)) {
+      const entry = byBlock.get(part.blockId) ?? { runs: part.runs, list: [] };
+      if (entry.list.some((x) => x.at < hit.at + f.from.length && hit.at < x.at + x.f.from.length)) {
         skip(f, 'another finding of this page changes the same text');
         continue;
       }
-      edits.push(e);
-      byBlock.set(part.blockId, [...(byBlock.get(part.blockId) ?? []), e]);
-      runsOf.set(part.blockId, part.runs);
-      docPlanned.push({
-        f,
-        before: hit.text,
-        after: `${hit.text.slice(0, hit.at)}${f.to}${hit.text.slice(hit.at + f.from.length)}`,
-      });
+      entry.list.push({ f, at: hit.at, text: hit.text });
+      byBlock.set(part.blockId, entry);
     }
-    for (const [blockId, es] of byBlock)
-      after = withContent(after, blockId, applyRunEdits(runsOf.get(blockId)!, es));
-    if (byBlock.size === 0) continue;
+    const contents = new Map<string, Obj[]>();
+    for (const [blockId, { runs, list: es }] of byBlock) {
+      let cur: Obj[] = runs.filter(isObj);
+      let n = 0;
+      for (const x of [...es].sort((a, b) => b.at - a.at)) {
+        const r = editRunsAt(cur, x.at, x.f.from.length, x.f.to, { markdown: carriesMarkdown(x.f.to) });
+        if (!r.ok) {
+          const forced = editRunsAt(runs, x.at, x.f.from.length, x.f.to, {
+            markdown: carriesMarkdown(x.f.to),
+            force: true,
+          });
+          skip(x.f, `“${x.f.from}” cannot be changed automatically: ${r.why}`, 'refused', {
+            documentId,
+            blocks: [
+              {
+                blockId,
+                markdown: partMarkdown(runs),
+                suggested: forced.ok ? partMarkdown(forced.runs) : partMarkdown(runs),
+              },
+            ],
+          });
+          continue;
+        }
+        cur = r.runs;
+        n++;
+        docPlanned.push({
+          f: x.f,
+          before: x.text,
+          after: `${x.text.slice(0, x.at)}${x.f.to}${x.text.slice(x.at + x.f.from.length)}`,
+        });
+      }
+      if (n > 0) contents.set(blockId, cur);
+    }
+    for (const [blockId, c] of contents) after = withContent(after, blockId, c);
+    if (contents.size === 0) continue;
     const plan = planBlockwise(body, after, {
       unwritable: unwritableIds(body),
       validate: (op) => validateBlockOp(page.pageId, documentId, op),
