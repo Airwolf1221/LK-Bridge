@@ -5,8 +5,8 @@
  *
  * - **a sidebar field** (a Temporal Scope's date, a Life State's, an identity field): `set_facts`' plan, the date's text
  *   replaced inside the field (the rest of the field kept), or the identity field's principal part;
- * - **a sentence**: `write_page`'s block-by-block path, the date's text replaced in its one text run (a date split by a
- *   mention or by formatting is not planned, and said);
+ * - **a sentence**: `write_page`'s block-by-block path, the date's text replaced with the shared editor (C1.1, ADR 0098:
+ *   wherever bold, a link or a mention falls in it);
  * - **a chronology row**: `update_timeline_event`'s own plan (`planEventChange`), so the row's Date and KCY cells and its
  *   timeline event change together.
  *
@@ -14,14 +14,15 @@
  *
  * - **A sentence** is found again by the sentence the check read it from (`StoredFact.place`: its SHA-1, and the date's
  *   offset in it) among the live paragraph's sentences, split exactly as the extractor splits them. It must be there
- *   exactly once, with the date at its offset, standing whole ("4A 10" is never the start of "4A 100") and inside ONE
- *   text run; only that run's text is edited, and only there. A sentence written more than once in its paragraph (which
- *   is meant cannot be told), a sentence changed since the check, a date inside a quotation (ADR 0058 D1 (a): quotations
- *   are never edited) or a date split by a mention or formatting is not planned, and is listed with why.
+ *   exactly once, with the date at its offset, standing whole ("4A 10" is never the start of "4A 100"); only the date
+ *   is edited, and only there (C1.1: across marks, links and mentions; an inline element the bridge cannot write inside
+ *   it stops it). A sentence written more than once in its paragraph (which is meant cannot be told), a sentence changed
+ *   since the check or a date inside a quotation (ADR 0058 D1 (a): quotations are never edited) is not planned, and is
+ *   listed with why.
  * - **A field**: the `;` clause the check read (its SHA-1) among the live field's clauses, exactly once, the date at its
  *   offset; the run holding the date is edited in place and every other run (a line break, bold, a link) is sent back as
  *   it is. An identity value must still read as the check read it; only its principal part (before the first `;`, `(`
- *   or spaced dash, ADR 0064 amendment 1 E) is replaced and its qualifier kept. A field holding a mention is not planned.
+ *   or spaced dash, ADR 0064 amendment 1 E) is replaced and its qualifier kept. C1.1: a mention in the field is kept.
  * - **A chronology row**: its live Date cell (and its Historical Event) must read what the check read, else it is not
  *   planned (the newer date is kept, and shown); inside the lock the row is compared whole (`rowBlocks`).
  * - **Each page's name, parent and tags are read live**: a page Archived, or filed under the Archived area, the Legacy
@@ -57,7 +58,8 @@ import type { ProjectDeps, ToolDeps } from '../mcp/tools/shape.js';
 import { chrono, freshCalendar, planEventChange } from '../mcp/tools/timelines.js';
 import { classifyName, treeSettingsFrom } from '../tree/classify.js';
 import { placeSha, principalValue, sentenceSpans, standsWhole, type FactPlace } from './extract.js';
-import { applyRunEdits, oneRun, placedText, type RunEdit } from '../text/runs.js';
+import { placedText } from '../text/runs.js';
+import { applyPlacedEdits, placedOverlap, type PlacedEdit } from '../text/span-edit.js';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -175,8 +177,7 @@ const clip = (s: string, n = 200) => (s.length > n ? `${s.slice(0, n - 1)}…` :
 // ============================================================================================ text, placed
 
 /** Whether a new edit overlaps one already planned in the same runs. */
-const overlaps = (list: readonly RunEdit[], e: RunEdit) =>
-  list.some((x) => x.run === e.run && x.a < e.b && e.a < x.b);
+const overlaps = placedOverlap;
 
 /** A field's `;` clauses with where each stands in its text, as the extractor reads them (each trimmed). */
 function clauseSpans(text: string): { start: number; text: string }[] {
@@ -384,7 +385,7 @@ async function proposeEdits(
             left(
               e,
               rows.length > 1
-                ? `${e.field} is on the page more than once: which one is meant cannot be told; change it by hand`
+                ? `${e.field} is on the page more than once: which one is meant cannot be told, so neither is changed`
                 : `${e.field} is no longer on the page`,
             );
             continue;
@@ -396,21 +397,18 @@ async function proposeEdits(
         const shown: Record<string, string> = {};
         for (const { row, list } of byField.values()) {
           const runs = row.content.filter(isObj);
-          if (runs.some((r) => isObj(r.mention))) {
-            for (const e of list) left(e, `${e.field} holds a mention: change it by hand`);
-            continue;
-          }
-          if (runs.some((r) => typeof r.text !== 'string' && r.break !== true)) {
+          // C1.1 (ADR 0098): a mention, a link, bold or a line break in the field no longer stops the edit.
+          if (runs.some((r) => typeof r.text !== 'string' && r.break !== true && !isObj(r.mention))) {
             for (const e of list)
               left(
                 e,
-                `${e.field} holds something the bridge does not write back (not text): change it by hand`,
+                `${e.field} holds an inline element the bridge does not write back (an icon or embed), so the field is left as it is`,
               );
             continue;
           }
-          const { text, origin } = placedText(runs);
-          const runEdits: RunEdit[] = [];
-          const fieldChanges: Change[] = [];
+          const { text } = placedText(runs);
+          const runEdits: PlacedEdit[] = [];
+          const planned: { e: (typeof list)[number]; change: Change; label: string }[] = [];
           for (const e of list) {
             let p: number;
             let len: number;
@@ -436,7 +434,7 @@ async function proposeEdits(
                   e,
                   hits.length === 0
                     ? `${e.field} no longer reads as the check read it (changed since): nothing is planned for it`
-                    : `${e.field} holds the same clause more than once: which one is meant cannot be told; change it by hand`,
+                    : `${e.field} holds the same clause more than once: which one is meant cannot be told, so neither is changed`,
                   text,
                 );
                 continue;
@@ -449,34 +447,37 @@ async function proposeEdits(
                 continue;
               }
             }
-            const where = oneRun(origin, p, len);
-            if (!where) {
-              left(
-                e,
-                `the value “${e.from}” in ${e.field} is not in one piece of text (split by a line break or formatting): change it by hand`,
-                text,
-              );
-              continue;
-            }
-            const re: RunEdit = { ...where, to: e.to };
+            const re: PlacedEdit = { at: p, len, to: e.to };
             if (overlaps(runEdits, re)) {
               left(e, `another edit of this pick changes the same text of ${e.field}`, text);
               continue;
             }
             runEdits.push(re);
             const at = p - clause.start;
-            fieldChanges.push({
-              what: e.field,
-              before: clause.text,
-              after: `${clause.text.slice(0, at)}${e.to}${clause.text.slice(at + len)}`,
+            planned.push({
+              e,
+              change: {
+                what: e.field,
+                before: clause.text,
+                after: `${clause.text.slice(0, at)}${e.to}${clause.text.slice(at + len)}`,
+              },
+              label: `${e.from} → ${e.to}`,
             });
-            labels.push(`${e.from} → ${e.to}`);
           }
           if (runEdits.length === 0) continue;
-          const value = applyRunEdits(runs, runEdits).filter(isObj);
+          const made = applyPlacedEdits(runs, runEdits);
+          if (!made.ok) {
+            for (const x of planned)
+              left(x.e, `${x.e.field} cannot be changed automatically: ${made.why}`, text);
+            continue;
+          }
+          const value = made.runs;
           requests.push({ key: row.key, value });
           shown[row.key] = placedText(value).text;
-          changes.push(...fieldChanges);
+          changes.push(...planned.map((x) => x.change));
+          labels.push(...planned.map((x) => x.label));
+          // C1.1 (ADR 0098): a mention or link whose words the change replaces goes, and says so.
+          if (made.removed.length > 0) labels.push(`removes ${made.removed.join(', ')}`);
         }
         if (requests.length > 0)
           try {
@@ -530,10 +531,12 @@ async function proposeEdits(
           continue;
         }
         const runs = found.block.content as unknown[];
-        const { text, origin } = placedText(runs);
+        const { text } = placedText(runs);
         const spans = sentenceSpans(text);
         const quoteBlock = found.within.some((k) => /^(?:quote|blockquote)$/iu.test(k));
-        const runEdits: RunEdit[] = [];
+        const runEdits: PlacedEdit[] = [];
+        const sentencePlanned: { e: (typeof inBlock)[number]; change: Change; label: string; s: string }[] =
+          [];
         for (const e of inBlock) {
           if (!e.sentence) {
             left(
@@ -549,7 +552,7 @@ async function proposeEdits(
               e,
               hits.length === 0
                 ? `the sentence no longer reads as the check read it (“${clip(e.context)}”): changed since; nothing is planned for it`
-                : 'the sentence is written more than once in its paragraph: which one is meant cannot be told; change it by hand',
+                : 'the sentence is written more than once in its paragraph: which one is meant cannot be told, so neither is changed',
               clip(text),
             );
             continue;
@@ -569,35 +572,43 @@ async function proposeEdits(
           if (quoteBlock || insideQuotes(text, p)) {
             left(
               e,
-              'inside a quotation: a quotation is never edited (ADR 0058 D1 (a)); change it by hand if wanted',
+              'inside a quotation: a quotation is never edited automatically (ADR 0058 D1 (a))',
               s.text,
             );
             continue;
           }
-          const where = oneRun(origin, p, len);
-          if (!where) {
-            left(
-              e,
-              `the date “${e.from}” is not in one piece of text (split by a mention or formatting): change it by hand`,
-              s.text,
-            );
-            continue;
-          }
-          const re: RunEdit = { ...where, to: e.to };
+          const re: PlacedEdit = { at: p, len, to: e.to };
           if (overlaps(runEdits, re)) {
             left(e, 'another edit of this pick changes the same text', s.text);
             continue;
           }
           runEdits.push(re);
           const at = p - s.start;
-          docChanges.push({
-            what: 'the sentence',
-            before: s.text,
-            after: `${s.text.slice(0, at)}${e.to}${s.text.slice(at + len)}`,
+          sentencePlanned.push({
+            e,
+            s: s.text,
+            change: {
+              what: 'the sentence',
+              before: s.text,
+              after: `${s.text.slice(0, at)}${e.to}${s.text.slice(at + len)}`,
+            },
+            label: `${e.from} → ${e.to}`,
           });
-          labels.push(`${e.from} → ${e.to}`);
         }
-        if (runEdits.length > 0) after = withContent(after, blockId, applyRunEdits(runs, runEdits));
+        if (runEdits.length > 0) {
+          // C1.1 (ADR 0098): the shared editor, wherever bold, a link or a mention falls in the date.
+          const made = applyPlacedEdits(runs, runEdits);
+          if (!made.ok) {
+            for (const x of sentencePlanned)
+              left(x.e, `it cannot be changed automatically: ${made.why}`, x.s);
+            continue;
+          }
+          after = withContent(after, blockId, made.runs);
+          docChanges.push(...sentencePlanned.map((x) => x.change));
+          labels.push(...sentencePlanned.map((x) => x.label));
+          // C1.1 (ADR 0098): a mention or link whose words the change replaces goes, and says so.
+          if (made.removed.length > 0) labels.push(`removes ${made.removed.join(', ')}`);
+        }
       }
       if (after === body) continue;
       const plan = planBlockwise(body, after, {

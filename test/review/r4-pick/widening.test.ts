@@ -272,16 +272,16 @@ describe('the sentence’s date, and nothing else (ADR 0064 D6.2)', () => {
     );
   });
 
-  it('PK-06 a date split by a bold run: not planned, nothing proposed, the paragraph as it was', async () => {
+  it('PK-06 a date split by a bold run (C1.1, ADR 0098): only the date changes, the bold kept where it was', async () => {
     const f = findingOf(w, FENN.name, 'consistency_birth');
     const before = proposalCount(w);
     const runs = runsOf(w, 'fennreg1', 'fennp1');
     const { r } = await pickPage(w, f, coreOf(FENN));
-    expect(r.status, JSON.stringify(r.json)).toBe(409);
-    expect(r.json.error.code).toBe('NOTHING_TO_PROPOSE');
-    expect(JSON.stringify(r.json.error.details)).toMatch(/one piece of text/);
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    const done = await pickDone(w, r.json);
+    expect(done.job?.status, JSON.stringify(done.job?.lastError ?? null)).toBe('succeeded');
     expect(proposalCount(w)).toBe(before);
-    expect(runsOf(w, 'fennreg1', 'fennp1')).toEqual(runs);
+    expect(runsOf(w, 'fennreg1', 'fennp1')).toEqual([runs[0], { text: 'Camue 1st', bold: true }, runs[2]]);
   });
 
   it('PK-07 the found sentence’s date is split by bold, and the same date sits whole in an earlier sentence', async () => {
@@ -424,17 +424,19 @@ describe('depth: what else the first occurrence reaches, and the block guards', 
     expect(textOf(w, 'listreg1', 'listp2')).toBe('Lise Toft was born in 4A 100.');
   });
 
-  it('PK-71 a date split by a mention (its day and month are the mention’s label): not planned, nothing written', async () => {
+  it('PK-71 a date split by a mention whose label is the day and month (C1.1, ADR 0098): the label’s words change, so the mention goes, and the pick says so', async () => {
     const f = findingOf(w, MENA.name, 'consistency_birth');
     const values = await valuesOf(w, f);
     expect(values.map((v) => v.value)).toContain('Camue 2nd, 4A 100');
-    const runs = runsOf(w, 'menareg1', 'menap1');
     const before = proposalCount(w);
     const { r } = await pickPage(w, f, coreOf(MENA));
-    expect(r.status, JSON.stringify(r.json)).toBe(409);
-    expect(r.json.error.code).toBe('NOTHING_TO_PROPOSE');
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(JSON.stringify(r.json.items)).toMatch(/removes the mention of Camue 2nd/);
+    const done = await pickDone(w, r.json);
+    expect(done.job?.status, JSON.stringify(done.job?.lastError ?? null)).toBe('succeeded');
     expect(proposalCount(w)).toBe(before);
-    expect(runsOf(w, 'menareg1', 'menap1')).toEqual(runs);
+    expect(textOf(w, 'menareg1', 'menap1')).toBe('Mena Rook was born on Camue 1st, 4A 100.');
+    expect(JSON.stringify(runsOf(w, 'menareg1', 'menap1'))).not.toContain('mention');
   });
 
   it('PK-72 the confirmed pick runs at once as one job (v3 F12, no proposal): it writes the found sentence only', async () => {

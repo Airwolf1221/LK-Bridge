@@ -36,6 +36,7 @@ it.each(['undated_events', 'narrative_kind'])('upgrades a database that used 550
       '5710_sandbox_background.sql', // P1 (ADR 0095): the test world as a background sandbox
       '5720_inconsistency_digests.sql', // I1.1 (ADR 0096): the stored subject digests
       '5730_inconsistencies_decide_and_cleanup.sql', // I1.2 (ADR 0097): decided sides, legacy dates, clean-up
+      '5740_edits_on_formatted_text.sql', // C1.1 (ADR 0098): clean-up exclusions, negated-mention links, re-planned items
     ]);
     if (undated) {
       expect(db.prepare('SELECT * FROM undated_decisions').get()).toMatchObject({

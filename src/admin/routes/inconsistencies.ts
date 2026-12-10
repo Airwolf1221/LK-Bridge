@@ -21,6 +21,13 @@
  * - `GET  /api/admin/legacy-dates?state&kind`, `POST /api/admin/legacy-dates/scan`, `POST …/accept`
  *   `{ key, text?, confirm: true }`, `POST …/bulk-accept` `{ keys, confirm: true }`, `POST …/reject` `{ key, note? }`,
  *   `POST …/reopen` `{ key }`: legacy era dates in current canon (an accept is one job, If-Match, with Revert).
+ *
+ * C1.1 (ADR 0098): never a dead end. A Fix or Accept the bridge cannot make by itself answers `NEEDS_EDIT` with
+ * `details.draft` (the affected blocks as Markdown, the change applied as far as it could be, and why it stopped);
+ * Edit and apply writes the owner's own text:
+ * - `POST /api/admin/inconsistencies/draft` `{ key, passageId?, text?, remove? }` (`remove`: a negated mention's Remove), `POST …/edit-apply`
+ *   `{ key, passageId?, documentId?, blocks: [{ blockId, base, markdown }], confirm: true }`;
+ * - `POST /api/admin/legacy-dates/draft` `{ key, text? }`, `POST /api/admin/legacy-dates/edit-apply` (the same body).
  */
 import * as z from 'zod';
 import { ConsistencyError } from '../../consistency/service.js';
@@ -29,6 +36,7 @@ import type { Inconsistencies } from '../../inconsistencies/service.js';
 import { legacyView, type LegacyDates } from '../../inconsistencies/legacy-scan.js';
 import { AdminHttpError } from '../http.js';
 import { limitSchema, parseInput, projectFor, projectParam, type Register } from './util.js';
+import { ownerEditArgs } from './cleanup.js';
 
 const keyArg = z.string().min(3).max(300);
 const declarationBody = z.object({
@@ -140,6 +148,53 @@ export const registerInconsistencies: Register = (api, ctx) => {
         p.id,
         b.key,
         { ...(b.passageId ? { passageId: b.passageId } : {}), text: b.text },
+        'owner',
+      ),
+    );
+  });
+
+  api.post('/inconsistencies/draft', (req) => {
+    const b = parseInput(
+      z.object({
+        project: projectParam,
+        key: keyArg,
+        passageId: z.string().min(1).max(40).optional(),
+        text: z.string().min(1).max(4000).optional(),
+        remove: z.boolean().optional(),
+      }),
+      req.body,
+    );
+    const p = projectFor(ctx, req, b.project);
+    return wrap(async () => ({
+      draft: await service().draft(p.id, b.key, {
+        ...(b.passageId ? { passageId: b.passageId } : {}),
+        ...(b.text ? { text: b.text } : {}),
+        ...(b.remove ? { remove: true } : {}),
+      }),
+    }));
+  });
+
+  api.post('/inconsistencies/edit-apply', (req) => {
+    const b = parseInput(
+      z.object({
+        project: projectParam,
+        key: keyArg,
+        passageId: z.string().min(1).max(40).optional(),
+        ...ownerEditArgs,
+        confirm: z.literal(true),
+      }),
+      req.body,
+    );
+    const p = projectFor(ctx, req, b.project);
+    return wrap(() =>
+      service().editApply(
+        p.id,
+        b.key,
+        {
+          ...(b.passageId ? { passageId: b.passageId } : {}),
+          ...(b.documentId ? { documentId: b.documentId } : {}),
+          blocks: b.blocks,
+        },
         'owner',
       ),
     );
@@ -340,6 +395,31 @@ export const registerInconsistencies: Register = (api, ctx) => {
     );
     const p = projectFor(ctx, req, b.project);
     return wrap(() => legacy().accept(p.id, b.key, b.text, 'owner'));
+  });
+
+  api.post('/legacy-dates/draft', (req) => {
+    const b = parseInput(
+      z.object({ project: projectParam, key: legacyKey, text: z.string().min(1).max(4000).optional() }),
+      req.body,
+    );
+    const p = projectFor(ctx, req, b.project);
+    return wrap(async () => ({ draft: await legacy().draft(p.id, b.key, b.text) }));
+  });
+
+  api.post('/legacy-dates/edit-apply', (req) => {
+    const b = parseInput(
+      z.object({ project: projectParam, key: legacyKey, ...ownerEditArgs, confirm: z.literal(true) }),
+      req.body,
+    );
+    const p = projectFor(ctx, req, b.project);
+    return wrap(() =>
+      legacy().editApply(
+        p.id,
+        b.key,
+        { ...(b.documentId ? { documentId: b.documentId } : {}), blocks: b.blocks },
+        'owner',
+      ),
+    );
   });
 
   api.post('/legacy-dates/bulk-accept', (req) => {

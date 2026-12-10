@@ -1,6 +1,7 @@
 /**
  * I1.2 (ADR 0097, part 8): the clean-up's write. One job per page: the document read live once, the sentences and
- * clauses cut from their blocks (only where each stands in one piece of text; a block left empty goes), the sections'
+ * clauses cut from their blocks (C1.1, ADR 0098: through the shared editor, wherever marks, links and mentions fall;
+ * the seam tidied; a block left empty goes), the sections'
  * blocks removed (a section holding an `unsupported` block is refused: it is never dropped), planned block by block
  * (`planBlockwise`) and written with If-Match chained, read back and journalled under the workstream "Current-canon
  * clean-up". The gate decides as for any write: at the caller's scope directly, on the Review page with Revert.
@@ -11,15 +12,30 @@
 import type { McpToolContext } from '../mcp/server.js';
 import type { ProjectDeps, ToolDeps } from '../mcp/tools/shape.js';
 import { ownerConfirmed } from '../inconsistencies/fix.js';
-import { liveRead } from '../mcp/tools/repo.js';
-import { runWriteJob } from '../mcp/tools/write-job.js';
 import { planBlockwise } from '../pages/blockwise.js';
-import { blockwiseJob, validateBlockOp } from '../pages/blockwise-job.js';
+import { validateBlockOp } from '../pages/blockwise-job.js';
 import { unwritableIds } from '../appraisal/fixes.js';
-import { applyRunEdits, oneRun, placedText, type RunEdit } from '../text/runs.js';
-import { textChange, type TextChange } from '../jobs/text-change.js';
-import { withWorkstream } from '../workstreams/context.js';
+import { placedText } from '../text/runs.js';
+import type { TextChange } from '../jobs/text-change.js';
 import { InconsistencyError } from '../inconsistencies/store.js';
+import {
+  applyContents,
+  editRuns,
+  findBlockIn,
+  partMarkdown,
+  planSpan,
+  type SpanPlanStopped,
+} from '../text/span-edit.js';
+import {
+  applyOwnerEdit,
+  draftOf,
+  draftOfBlock,
+  markUnwritable,
+  NeedsEditError,
+  readBody,
+  runBodyEdit,
+  type EditDraft,
+} from '../text/block-write.js';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -43,32 +59,8 @@ export interface CleanupWrite {
   readonly tool: string;
 }
 
-/** Where `needle` stands in `text`, exactly or with any white space for each space. */
-function find(text: string, needle: string): { at: number; len: number } | null {
-  const i = text.indexOf(needle);
-  if (i >= 0) return { at: i, len: needle.length };
-  const re = new RegExp(
-    needle
-      .trim()
-      .split(/\s+/u)
-      .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-      .join('\\s+'),
-    'u',
-  );
-  const m = re.exec(text);
-  return m ? { at: m.index, len: m[0].length } : null;
-}
-
 function blockAt(list: readonly unknown[], id: string): Obj | null {
-  for (const b of list) {
-    if (!isObj(b)) continue;
-    if (b.id === id) return b;
-    if (Array.isArray(b.children)) {
-      const hit = blockAt(b.children as unknown[], id);
-      if (hit) return hit;
-    }
-  }
-  return null;
+  return findBlockIn(list, id);
 }
 
 function mapBlocks(list: readonly unknown[], f: (b: Obj) => Obj | null): Obj[] {
@@ -88,11 +80,25 @@ const holdsUnsupported = (b: Obj): boolean =>
   b.kind === 'unsupported' ||
   (Array.isArray(b.children) && (b.children as unknown[]).some((c) => isObj(c) && holdsUnsupported(c)));
 
-/** The body with the cuts and removals made (refused, with the reason, where one cannot be made). */
+/** One block's change, as the plan (and a dry run) shows it: the whole block before and after. */
+export interface CleanupBlockChange {
+  readonly blockId: string;
+  readonly before: string;
+  readonly after: string;
+  readonly beforeMarkdown?: string;
+  readonly afterMarkdown?: string;
+  readonly removedBlock?: boolean;
+}
+
+/**
+ * The body with the cuts and removals made. C1.1 (ADR 0098): each cut through the shared editor (`planSpan`), wherever
+ * marks, links and mentions fall; where it stops, a `NeedsEditError` carrying the affected blocks for Edit and apply.
+ */
 export function cutBlocks(
   body: readonly Obj[],
-  w: Pick<CleanupWrite, 'cuts' | 'removeBlocks'>,
-): { after: Obj[]; changes: { before: string; after: string; blockId: string }[] } {
+  w: Pick<CleanupWrite, 'cuts' | 'removeBlocks'> &
+    Partial<Pick<CleanupWrite, 'pageId' | 'pageName' | 'documentId'>>,
+): { after: Obj[]; changes: CleanupBlockChange[]; removed: string[] } {
   const remove = new Set(w.removeBlocks ?? []);
   for (const id of remove) {
     const b = blockAt(body, id);
@@ -106,172 +112,139 @@ export function cutBlocks(
       throw new InconsistencyError(
         409,
         'UNSUPPORTED_BLOCK',
-        `Block ${id} is or holds an embed the bridge cannot write (unsupported): it is never dropped. Remove it by hand.`,
+        `Block ${id} is or holds an embed the bridge cannot write (unsupported): it is never dropped. Edit the section on the page to keep the embed and remove the rest.`,
       );
   }
-  const changes: { before: string; after: string; blockId: string }[] = [];
-  const content = new Map<string, unknown[] | null>();
-  for (const blockId of [...new Set(w.cuts.map((c) => c.blockId))]) {
-    const b = blockAt(body, blockId);
-    if (!b || !Array.isArray(b.content))
-      throw new InconsistencyError(
-        409,
-        'PASSAGE_CHANGED',
-        `Block ${blockId} is no longer on the page as a paragraph: nothing was written.`,
-      );
-    const runs = b.content as unknown[];
-    const { text, origin } = placedText(runs);
-    const edits: RunEdit[] = [];
-    for (const c of w.cuts.filter((x) => x.blockId === blockId)) {
-      const hit = find(text, c.text);
-      if (!hit)
+  const page = { pageId: w.pageId ?? '', pageName: w.pageName ?? '', documentId: w.documentId ?? '' };
+  const changes: CleanupBlockChange[] = [];
+  const removed: string[] = [];
+  // Each cut in turn on the body as the cuts before it left it; the change of a block shown against the page as read.
+  let cur: Obj[] = [...body];
+  const firstSeen = new Map<string, unknown[]>();
+  for (let k = 0; k < w.cuts.length; k++) {
+    const c = w.cuts[k]!;
+    const plan = planSpan(cur, { blockId: c.blockId, target: c.text, replacement: '', occurrence: 'first' });
+    if (!plan.ok) {
+      if (plan.code === 'BLOCK_GONE' || plan.code === 'NOT_FOUND')
         throw new InconsistencyError(
           409,
           'PASSAGE_CHANGED',
           `“${c.text.slice(0, 120)}” no longer reads so in its block (the page changed): nothing was written.`,
+          {
+            draft: draftOfBlock(
+              page,
+              body,
+              c.blockId,
+              'the text no longer reads as it did (the page changed)',
+            ),
+          },
         );
-      let at = hit.at;
-      let len = hit.len;
-      let to = '';
-      const semi = /;\s*$/u.exec(text.slice(0, at));
-      const stop = /[.!?]$/u.exec(text.slice(at, at + len).trim());
-      if (semi && stop && text.slice(at + len).trim() === '') {
-        // The sentence's last clause: its semicolon becomes the full stop ("A; B." without B is "A.").
-        len = at + len - semi.index;
-        at = semi.index;
-        to = stop[0];
-      } else if (text[at + len] === ' ') len++;
-      // Otherwise one neighbouring space goes with it, so the paragraph reads on.
-      else if (at > 0 && text[at - 1] === ' ') {
-        at--;
-        len++;
-      }
-      const one = oneRun(origin, at, len);
-      if (!one)
-        throw new InconsistencyError(
-          409,
-          'NOT_ONE_PIECE',
-          `“${c.text.slice(0, 120)}” is split by a mention, a link or formatting: propose it (cleanup_propose) or change it by hand.`,
-        );
-      if (edits.some((e) => e.run === one.run && e.a < one.b && one.a < e.b))
-        throw new InconsistencyError(400, 'OVERLAPPING_CUTS', 'Two cuts overlap.');
-      edits.push({ ...one, to });
+      throw new NeedsEditError(suggestionFor(page, body, w.cuts, plan), undefined, body);
     }
-    const next = applyRunEdits(runs, edits).filter(isObj);
-    const left = placedText(next).text.trim();
-    content.set(blockId, left === '' ? null : next);
-    changes.push({ before: text, after: left, blockId });
+    for (const ch of plan.changes) {
+      const was = findBlockIn(body, ch.blockId);
+      if (!firstSeen.has(ch.blockId) && was && Array.isArray(was.content))
+        firstSeen.set(ch.blockId, was.content as unknown[]);
+    }
+    removed.push(...plan.removed);
+    cur = applyContents(cur, plan.content);
   }
-  const after = mapBlocks(body, (b) => {
-    const id = typeof b.id === 'string' ? b.id : '';
-    if (remove.has(id)) return null;
-    if (content.has(id)) {
-      const c = content.get(id);
-      return c === null ? null : { ...b, content: c };
-    }
-    return b;
-  });
+  for (const [blockId, runs] of firstSeen) {
+    const now = findBlockIn(cur, blockId);
+    const after = now && Array.isArray(now.content) ? (now.content as unknown[]) : null;
+    changes.push({
+      blockId,
+      before: placedText(runs).text,
+      after: after ? placedText(after).text : '',
+      beforeMarkdown: partMarkdown(runs),
+      afterMarkdown: after ? partMarkdown(after) : '',
+      ...(after ? {} : { removedBlock: true }),
+    });
+  }
+  const after = mapBlocks(cur, (b) => (remove.has(typeof b.id === 'string' ? b.id : '') ? null : b));
   for (const id of remove) {
     const b = blockAt(body, id)!;
     changes.push({
       before: Array.isArray(b.content) ? placedText(b.content).text : `(${String(b.kind)})`,
       after: '',
       blockId: id,
+      removedBlock: true,
     });
   }
-  return { after, changes };
+  return { after, changes, removed: [...new Set(removed)] };
 }
 
-/** Plans and runs the write (see the module's note). */
+/** The draft for Edit and apply: the stopped cut's blocks, every cut of them applied as far as it can be. */
+function suggestionFor(
+  page: { pageId: string; pageName: string; documentId: string },
+  body: readonly Obj[],
+  cuts: readonly CleanupCut[],
+  stopped: SpanPlanStopped,
+): EditDraft {
+  const blocks = stopped.blocks.map((x) => {
+    const b = findBlockIn(body, x.blockId);
+    let runs: unknown[] = b && Array.isArray(b.content) ? (b.content as unknown[]) : [];
+    const markdown = partMarkdown(runs);
+    let gone = false;
+    for (const c of cuts) {
+      const r = editRuns(runs, c.text, '', { force: true, occurrence: 'first' });
+      if (r.ok) {
+        runs = r.runs;
+        gone = r.empty;
+      }
+    }
+    return { blockId: x.blockId, markdown, suggested: gone ? '' : partMarkdown(runs) };
+  });
+  return draftOf(page, { why: stopped.why, blocks });
+}
+
+/** Plans and runs the write (see the module's note). `dryRun`: the plan only, each block whole, nothing written. */
 export async function runCleanupWrite(
   pd: ProjectDeps,
   mctx: McpToolContext,
   w: CleanupWrite,
-  o: { readonly forceProposal?: boolean } = {},
+  o: { readonly forceProposal?: boolean; readonly dryRun?: boolean } = {},
 ): Promise<{ jobId?: string; proposalId?: string; body: Obj; changes: TextChange[] }> {
-  const read = await liveRead(pd, mctx, w.tool, 'getDocumentBlocks', {
-    path: { resourceId: w.pageId, documentId: w.documentId },
-  });
-  const body =
-    read.ok && isObj(read.value) && Array.isArray(read.value.blocks) ? (read.value.blocks as Obj[]) : null;
-  if (!body)
-    throw new InconsistencyError(409, 'DOCUMENT_UNREADABLE', 'The page’s document could not be read now.');
-  const { after, changes } = cutBlocks(body, w);
-  const plan = planBlockwise(body, after, {
-    unwritable: unwritableIds(body),
-    validate: (op) => validateBlockOp(w.pageId, w.documentId, op),
-  });
-  if (!plan.ok)
-    throw new InconsistencyError(
-      409,
-      'NOT_PLANNED',
-      `It cannot be written block by block: ${plan.refusal.message} Nothing was written.`,
-    );
-  if (plan.empty) throw new InconsistencyError(400, 'NOTHING_TO_CHANGE', 'Nothing to remove.');
-  const page = { id: w.pageId, name: w.pageName };
-  const textChanges = changes
-    .map((c) =>
-      textChange({ page: w.pageName, pageId: w.pageId, what: 'clean-up', before: c.before, after: c.after }),
-    )
-    .filter((c): c is TextChange => c !== null);
-  const job = blockwiseJob({
-    resourceId: w.pageId,
+  const body = await readBody(pd, mctx, w.tool, w.pageId, w.documentId);
+  const { after, changes, removed } = cutBlocks(body, w);
+  if (o.dryRun) {
+    const plan = planBlockwise(body, after, {
+      unwritable: unwritableIds(body),
+      validate: (op) => validateBlockOp(w.pageId, w.documentId, op),
+    });
+    if (!plan.ok)
+      throw new InconsistencyError(
+        409,
+        'NOT_PLANNED',
+        `It cannot be written block by block: ${plan.refusal.message}`,
+      );
+    return {
+      body: {
+        dryRun: true,
+        blocks: changes,
+        ...(removed.length > 0 ? { alsoRemoves: removed } : {}),
+        note: 'Nothing was written. Each block is shown whole before and after: check that what is left reads properly, then call again without dryRun.',
+      },
+      changes: [],
+    };
+  }
+  const run = await runBodyEdit(pd, mctx, {
+    pageId: w.pageId,
+    pageName: w.pageName,
     documentId: w.documentId,
     before: body,
     after,
-    ops: plan.ops,
-    journalOperation: { tool: w.tool, page, workstream: CLEANUP_WORKSTREAM },
+    changes: changes.map((c) => ({ before: c.before, after: c.after, what: 'clean-up' })),
+    title: w.title,
+    tool: w.tool,
+    workstream: CLEANUP_WORKSTREAM,
+    ...(o.forceProposal ? { forceProposal: true } : {}),
   });
-  const run = await withWorkstream({ label: CLEANUP_WORKSTREAM, source: 'argument' }, () =>
-    runWriteJob(pd, mctx, w.tool, {
-      steps: job.steps,
-      labels: job.labels,
-      title: w.title.slice(0, 300),
-      holdLock: { resourceId: w.pageId },
-      holdDocuments: [w.documentId],
-      ...(o.forceProposal ? { forceProposal: true } : {}),
-      proposal: {
-        summary: w.title.slice(0, 500),
-        prefetched: [
-          {
-            op: 'getDocumentBlocks',
-            path: { resourceId: w.pageId, documentId: w.documentId },
-            body: { blocks: body },
-          },
-        ],
-        operation: {
-          tool: w.tool,
-          page,
-          workstream: CLEANUP_WORKSTREAM,
-          blocks: plan.ops.map((x) => ({ op: x.op, id: x.id })),
-        },
-        operations: [
-          {
-            tool: w.tool,
-            page,
-            pageParts: ['page content'],
-            summaryLabel: w.title.slice(0, 300),
-            textChanges,
-          },
-        ],
-      },
-      head: { page, workstream: CLEANUP_WORKSTREAM },
-      preview: () => ({ textChanges }),
-    }),
-  );
-  if (isObj(run.body.error)) {
-    const err = run.body.error;
-    throw new InconsistencyError(
-      409,
-      typeof err.code === 'string' ? err.code : 'WRITE_REFUSED',
-      typeof err.message === 'string' ? err.message : 'The write was refused.',
-    );
-  }
   return {
     ...(run.jobId ? { jobId: run.jobId } : {}),
     ...(run.proposalId ? { proposalId: run.proposalId } : {}),
-    body: run.body,
-    changes: textChanges,
+    body: { ...run.body, ...(removed.length > 0 ? { alsoRemoves: removed } : {}) },
+    changes: run.changes,
   };
 }
 
@@ -283,5 +256,64 @@ export function ownerCleanupWriter(
     const { pd, mctx } = ownerConfirmed(deps, projectId, w.tool);
     const r = await runCleanupWrite(pd, mctx, w);
     return { ...(r.jobId ? { jobId: r.jobId } : {}), ...(r.proposalId ? { proposalId: r.proposalId } : {}) };
+  };
+}
+
+/**
+ * C1.1 (ADR 0098): the draft for a proposal's Edit and apply: the blocks its cuts touch, as Markdown, with the cuts
+ * applied as far as they can be (the reason, where the automatic plan stops).
+ */
+export async function cleanupDraft(
+  pd: ProjectDeps,
+  mctx: McpToolContext,
+  w: CleanupWrite,
+): Promise<EditDraft> {
+  const body = await readBody(pd, mctx, w.tool, w.pageId, w.documentId);
+  const page = { pageId: w.pageId, pageName: w.pageName, documentId: w.documentId };
+  try {
+    const { changes } = cutBlocks(body, { ...w, removeBlocks: [] });
+    return markUnwritable(
+      {
+        ...page,
+        reason: '',
+        blocks: changes
+          .filter((c) => c.beforeMarkdown !== undefined)
+          .map((c) => ({
+            blockId: c.blockId,
+            markdown: c.beforeMarkdown!,
+            suggested: c.afterMarkdown ?? '',
+          })),
+      },
+      body,
+    );
+  } catch (e) {
+    if (e instanceof NeedsEditError) return e.draft;
+    const d = e instanceof InconsistencyError ? (e.details.draft as EditDraft | null | undefined) : undefined;
+    if (d) return markUnwritable(d, body);
+    throw e;
+  }
+}
+
+/** The owner's clean-up actions on the dashboard: Accept, the Edit and apply draft, and Edit and apply. */
+export function ownerCleanupEditor(deps: ToolDeps): {
+  draft: (projectId: string, w: CleanupWrite) => Promise<EditDraft>;
+  edit: (
+    projectId: string,
+    e: Parameters<typeof applyOwnerEdit>[2],
+  ) => Promise<{ jobId?: string; proposalId?: string }>;
+} {
+  return {
+    draft: async (projectId, w) => {
+      const { pd, mctx } = ownerConfirmed(deps, projectId, w.tool);
+      return cleanupDraft(pd, mctx, w);
+    },
+    edit: async (projectId, e) => {
+      const { pd, mctx } = ownerConfirmed(deps, projectId, e.tool);
+      const r = await applyOwnerEdit(pd, mctx, { ...e, workstream: CLEANUP_WORKSTREAM });
+      return {
+        ...(r.jobId ? { jobId: r.jobId } : {}),
+        ...(r.proposalId ? { proposalId: r.proposalId } : {}),
+      };
+    },
   };
 }

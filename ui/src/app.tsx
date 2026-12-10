@@ -135,6 +135,8 @@ export const SUB_PAGES: { module: string; parent: string }[] = [
   { module: 'undated-events', parent: '/chronology' },
   // v3 F4b (ADR 0064): "Pick the right value" on a consistency finding of the Audits page.
   { module: 'consistency-pick', parent: '/audits' },
+  // C1.1 (ADR 0098): Edit and apply, on the Clean-up and Inconsistencies pages.
+  { module: 'edit-apply', parent: '/cleanup' },
   { module: 'registry', parent: '/mappings' },
   // v3 F6c (ADR 0080): the Territories and nations card of Repository Mappings.
   { module: 'territories', parent: '/mappings' },

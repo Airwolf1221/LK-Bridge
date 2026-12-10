@@ -21,6 +21,10 @@ import { pageUnits } from '../appraisal/fts.js';
 import type { TextUnit } from '../appraisal/extract.js';
 import { drain, runSliced, Slicer, type Steps } from '../observability/slices.js';
 import {
+  CLEANUP_AMBIGUOUS_PATTERNS,
+  CLEANUP_IN_WORLD_CONTEXT,
+  CLEANUP_RESUMES_HEADING,
+  CLEANUP_RETAINED_HEADING,
   DEFAULT_CLEANUP_HEADING_PATTERNS,
   DEFAULT_CLEANUP_PHRASE_PATTERNS,
   patternListSafe,
@@ -30,16 +34,20 @@ import { passageSentences, runOf, type Reporter } from '../inconsistencies/servi
 import type { LegacyDates, LegacyRow } from '../inconsistencies/legacy-scan.js';
 import { InconsistencyError } from '../inconsistencies/store.js';
 import { clip, normHash, normText, wordsOf } from '../inconsistencies/text.js';
+import { negatedClauseSpan } from '../inconsistencies/retired.js';
 import {
   checkAccounting,
   clauseOf,
   detectPage,
+  exclusionKey,
+  type DetectOptions,
   uniqueItems,
   type AccountingEntry,
   type CleanupFinding,
   type FindingKind,
 } from './detect.js';
 import type { CleanupCut, CleanupWrite } from './write.js';
+import type { EditDraft, OwnerBlockEdit } from '../text/block-write.js';
 
 type Obj = Record<string, unknown>;
 
@@ -48,9 +56,13 @@ interface CleanupScanRun {
   readonly projectId: string;
   readonly now: number;
   readonly read: ReturnType<typeof pageUnits>;
-  readonly pats: { headings: RegExp[]; phrases: RegExp[] };
+  readonly pats: Omit<DetectOptions, 'excluded'>;
   readonly rejected: ReadonlySet<string>;
   readonly provenance: readonly LegacyRow[];
+  /** C1.1 (ADR 0098): the owner's "Not design history" exclusions. */
+  readonly exclusions: readonly Exclusion[];
+  /** C1.1 (ADR 0098, part 4): the open negated retired mentions, findings here too (one underlying item). */
+  readonly negated: readonly NegatedMention[];
   readonly del: { run(...args: unknown[]): unknown };
   readonly ins: { run(...args: unknown[]): unknown };
   readonly total: { run(...args: unknown[]): unknown };
@@ -58,6 +70,28 @@ interface CleanupScanRun {
   readonly known: Set<string>;
   readonly counts: { pages: number; findings: number };
 }
+/** C1.1 (ADR 0098): the owner's "Not design history": matched words on one page (pageId) or everywhere (null). */
+export interface Exclusion {
+  readonly id: string;
+  readonly phrase: string;
+  readonly pageId: string | null;
+  readonly textHash: string | null;
+  readonly note: string;
+  readonly createdAt: string;
+  readonly createdBy: string;
+}
+
+/** C1.1 (ADR 0098, part 4): a negated retired mention, as the clean-up scan takes it. */
+interface NegatedMention {
+  readonly itemKey: string;
+  readonly pageId: string;
+  readonly documentId: string;
+  readonly blockId: string;
+  readonly section: string | null;
+  readonly sentence: string;
+  readonly term: string;
+}
+
 const sha1 = (s: string) => createHash('sha1').update(s).digest('hex');
 const json = <T>(s: unknown, d: T): T => {
   if (typeof s !== 'string') return d;
@@ -173,6 +207,9 @@ const findingOf = (r: Obj): StoredFinding => ({
   section: (r.section as string | null) ?? null,
   text: String(r.text),
   phrase: (r.phrase as string | null) ?? null,
+  matched: (r.matched as string | null) ?? null,
+  ...(r.ambiguous ? { ambiguous: true } : {}),
+  itemKey: (r.item_key as string | null) ?? null,
   words: Number(r.words),
   score: Number(r.score),
   textHash: String(r.text_hash),
@@ -186,18 +223,224 @@ export interface RemovalInput {
   readonly accounting: readonly AccountingEntry[];
   readonly reason?: string;
   readonly run?: string;
+  /** C1.1 (ADR 0098): cleanup_apply's dry run: the plan, each block whole before and after; nothing written. */
+  readonly dryRun?: boolean;
+}
+
+/** C1.1 (ADR 0098): the owner's Edit and apply (the draft of a proposal's blocks, and the write of the owner's text). */
+export interface CleanupEditor {
+  draft(projectId: string, w: CleanupWrite): Promise<EditDraft>;
+  edit(
+    projectId: string,
+    e: {
+      readonly pageId: string;
+      readonly pageName: string;
+      readonly documentId: string;
+      readonly blocks: readonly OwnerBlockEdit[];
+      readonly title: string;
+      readonly tool: string;
+    },
+  ): Promise<{ readonly jobId?: string; readonly proposalId?: string }>;
 }
 
 export class Cleanup {
   private ownerWriter: CleanupWriter | null = null;
-  constructor(readonly d: CleanupDeps) {}
+  private ownerEditor: CleanupEditor | null = null;
+  constructor(readonly d: CleanupDeps) {
+    // C1.1 (ADR 0098, part 4): an Inconsistencies item decided or fixed there takes its clean-up finding with it.
+    d.inconsistencies.onResolved?.((projectId, key) => {
+      this.d.db
+        .prepare('DELETE FROM cleanup_findings WHERE project_id = ? AND item_key = ?')
+        .run(projectId, key);
+    });
+  }
+
+  /** C1.1 (ADR 0098): the owner's "Not design history" exclusions, newest first. */
+  exclusions(projectId: string): Exclusion[] {
+    return (
+      this.d.db
+        .prepare('SELECT * FROM cleanup_exclusions WHERE project_id = ? ORDER BY created_at DESC, id')
+        .all(projectId) as Obj[]
+    ).map((r) => ({
+      id: String(r.id),
+      phrase: String(r.phrase),
+      pageId: (r.page_id as string | null) ?? null,
+      textHash: (r.finding_text_hash as string | null) ?? null,
+      note: typeof r.note === 'string' ? r.note : '',
+      createdAt: new Date(Number(r.created_at)).toISOString(),
+      createdBy: String(r.created_by),
+    }));
+  }
+
+  /** C1.1 (ADR 0098, part 4): the open negated retired mentions standing in a block of a page's text. */
+  private negatedMentions(projectId: string): NegatedMention[] {
+    const out: NegatedMention[] = [];
+    const items = this.d.inconsistencies.items(projectId, { state: 'open', limit: 100_000, offset: 0 }).items;
+    for (const i of items) {
+      if (i.kind !== 'retired' || !i.negated) continue;
+      for (const p of i.passages) {
+        if (p.role !== 'stale') continue;
+        const page = p.page as { id?: string } | undefined;
+        const excerpt = typeof p.excerpt === 'string' ? p.excerpt : '';
+        if (!page?.id || typeof p.documentId !== 'string' || typeof p.blockId !== 'string' || excerpt === '')
+          continue;
+        if (excerpt.length >= 1000 && excerpt.endsWith('…')) continue; // clipped: never cut a part of it
+        out.push({
+          itemKey: i.key,
+          pageId: page.id,
+          documentId: p.documentId,
+          blockId: p.blockId,
+          section: typeof p.section === 'string' ? p.section : null,
+          sentence: excerpt,
+          term: typeof p.term === 'string' ? p.term : '',
+        });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * C1.1 (ADR 0098, addendum 11): the owner's "Not design history" on a finding: its matched words are never flagged
+   * again, on this page or everywhere; the finding goes now. A negated retired mention's finding marks the
+   * Inconsistencies item intentional too (one underlying item). Audited.
+   */
+  notDesignHistory(
+    projectId: string,
+    key: string,
+    o: { readonly scope: 'page' | 'everywhere'; readonly note?: string },
+    actor: string,
+  ): Obj {
+    const row = this.d.db
+      .prepare('SELECT * FROM cleanup_findings WHERE project_id = ? AND key = ?')
+      .get(projectId, key) as Obj | undefined;
+    if (!row)
+      throw new InconsistencyError(
+        404,
+        'FINDING_NOT_FOUND',
+        'No such finding (scan again: it may be gone since).',
+      );
+    const f = findingOf(row);
+    const phrase = exclusionKey(f.matched ?? f.heading ?? f.text);
+    const id = `cx_${randomBytes(8).toString('hex')}`;
+    const note = (o.note ?? '').trim();
+    this.d.db
+      .prepare(
+        `INSERT INTO cleanup_exclusions (id, project_id, phrase, page_id, finding_text_hash, note, created_at, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        projectId,
+        phrase,
+        o.scope === 'page' ? f.pageId : null,
+        f.textHash,
+        note,
+        this.d.now(),
+        actor,
+      );
+    this.d.db.prepare('DELETE FROM cleanup_findings WHERE project_id = ? AND key = ?').run(projectId, key);
+    this.retotal(projectId, f.pageId);
+    if (f.itemKey)
+      this.d.inconsistencies.resolvedElsewhere(
+        projectId,
+        f.itemKey,
+        { kind: 'intentional', note: `Not design history (clean-up)${note ? `: ${note}` : ''}` },
+        actor,
+      );
+    this.d.audit?.(
+      actor,
+      'cleanup.not_design_history',
+      key,
+      { text: f.text },
+      {
+        projectId,
+        exclusion: id,
+        phrase,
+        scope: o.scope,
+        pageId: f.pageId,
+        itemKey: f.itemKey ?? null,
+      },
+    );
+    return { exclusion: id, phrase, scope: o.scope, ...(f.itemKey ? { item: f.itemKey } : {}) };
+  }
+
+  /** C1.1 (ADR 0098): an exclusion taken back: its words are flagged again from the next scan. Audited. */
+  removeExclusion(projectId: string, id: string, actor: string): void {
+    const r = this.d.db
+      .prepare('DELETE FROM cleanup_exclusions WHERE project_id = ? AND id = ?')
+      .run(projectId, id) as { changes: number };
+    if (r.changes === 0) throw new InconsistencyError(404, 'EXCLUSION_NOT_FOUND', 'No such exclusion.');
+    this.d.audit?.(actor, 'cleanup.exclusion_removed', id, undefined, { projectId });
+  }
+
+  /** A page's total and counts, again from its stored findings. */
+  private retotal(projectId: string, pageId: string): void {
+    const left = this.findings(projectId, pageId);
+    if (left.length === 0) {
+      this.d.db
+        .prepare('DELETE FROM cleanup_pages WHERE project_id = ? AND page_id = ?')
+        .run(projectId, pageId);
+      return;
+    }
+    this.d.db
+      .prepare(
+        'UPDATE cleanup_pages SET total = ?, findings = ?, sections = ? WHERE project_id = ? AND page_id = ?',
+      )
+      .run(
+        left.reduce((n, f) => n + f.score, 0),
+        left.length,
+        left.filter((f) => f.kind === 'section').length,
+        projectId,
+        pageId,
+      );
+  }
+
+  /**
+   * C1.1 (ADR 0098, part 4): the Inconsistencies items a clean-up write resolves (a negated mention's finding whose
+   * text the write removes): `fixing` on its job there, settled as a Fix.
+   */
+  private resolveLinked(
+    projectId: string,
+    pageId: string,
+    gone: (f: StoredFinding) => boolean,
+    ref: { readonly jobId?: string | null; readonly proposalId?: string | null },
+    actor: string,
+  ): void {
+    for (const f of this.findings(projectId, pageId))
+      if (f.itemKey && gone(f))
+        this.d.inconsistencies.resolvedElsewhere(
+          projectId,
+          f.itemKey,
+          { kind: 'written', jobId: ref.jobId ?? null, proposalId: ref.proposalId ?? null },
+          actor,
+        );
+  }
+
+  /** A finding a write's cuts and removed blocks take out. */
+  private static removedBy(w: CleanupWrite): (f: StoredFinding) => boolean {
+    const cut = w.cuts.map((c) => ({ blockId: c.blockId, t: normText(c.text) }));
+    const blocks = new Set(w.removeBlocks ?? []);
+    return (f) => {
+      if (f.blockId && blocks.has(f.blockId)) return true;
+      const t = normText(f.text);
+      return t !== '' && cut.some((c) => c.blockId === f.blockId && c.t.includes(t));
+    };
+  }
 
   setOwnerWriter(w: CleanupWriter): void {
     this.ownerWriter = w;
   }
 
-  private patterns(): { headings: RegExp[]; phrases: RegExp[] } {
+  setOwnerEditor(e: CleanupEditor): void {
+    this.ownerEditor = e;
+  }
+
+  private patterns(): Omit<DetectOptions, 'excluded'> {
     return {
+      ambiguous: patternListSafe(JSON.stringify(CLEANUP_AMBIGUOUS_PATTERNS))!,
+      inWorld: patternListSafe(JSON.stringify(CLEANUP_IN_WORLD_CONTEXT))!,
+      retained: new RegExp(CLEANUP_RETAINED_HEADING, 'iu'),
+      resumes: new RegExp(CLEANUP_RESUMES_HEADING, 'iu'),
       headings:
         patternListSafe(this.d.headingPatterns()) ??
         patternListSafe(JSON.stringify(DEFAULT_CLEANUP_HEADING_PATTERNS))!,
@@ -255,10 +498,13 @@ export class Cleanup {
       pats: this.patterns(),
       rejected: this.rejected(projectId),
       provenance: this.d.legacy?.rows(projectId, { states: ['open'], kind: 'provenance' }) ?? [],
+      exclusions: this.exclusions(projectId),
+      negated: this.negatedMentions(projectId),
       del: this.d.db.prepare('DELETE FROM cleanup_findings WHERE project_id = ? AND page_id = ?'),
       ins: this.d.db.prepare(
         `INSERT OR REPLACE INTO cleanup_findings (project_id, key, page_id, kind, document_id, block_id, block_ids, heading,
-           section, text, phrase, words, score, text_hash, scanned_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           section, text, phrase, words, score, text_hash, scanned_at, matched, ambiguous, item_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ),
       total: this.d.db.prepare(
         `INSERT INTO cleanup_pages (project_id, page_id, page_name, total, findings, sections, scanned_at)
@@ -298,10 +544,38 @@ export class Cleanup {
     if (!this.d.inconsistencies.inCurrentCanon(g.w, pageId, g.inScope)) return;
     const units = run.read(projectId, pageId);
     yield;
-    const found: CleanupFinding[] = detectPage(pageId, units, run.pats).filter(
-      (f) => !run.rejected.has(f.textHash),
-    );
+    const ex = run.exclusions.filter((x) => x.pageId === null || x.pageId === pageId);
+    const phrases = new Set(ex.map((x) => x.phrase));
+    const hashes = new Set(ex.flatMap((x) => (x.textHash ? [x.textHash] : [])));
+    const found: CleanupFinding[] = detectPage(pageId, units, {
+      ...run.pats,
+      excluded: (m) => phrases.has(m),
+    }).filter((f) => !run.rejected.has(f.textHash) && !hashes.has(f.textHash));
     yield;
+    // C1.1 (ADR 0098, part 4): a negated retired mention is a finding too (what Remove would take out), the same item.
+    for (const n of run.negated.filter((x) => x.pageId === pageId)) {
+      const { start, end } = negatedClauseSpan(n.sentence, n.term);
+      const text = n.sentence.slice(start, end).trim();
+      const whole = start === 0 && end === n.sentence.length;
+      if (text === '' || hashes.has(normHash(text)) || run.rejected.has(normHash(text))) continue;
+      const words = wordsOf(text);
+      found.push({
+        key: `cf${sha1([pageId, 'negated', n.itemKey].join('\u0001')).slice(0, 16)}`,
+        kind: whole ? 'sentence' : 'clause',
+        documentId: n.documentId,
+        blockId: n.blockId,
+        blockIds: [n.blockId],
+        heading: null,
+        section: n.section,
+        text: whole ? n.sentence : n.sentence.slice(start, end),
+        phrase: `negated retired description “${n.term}”`,
+        matched: n.term,
+        itemKey: n.itemKey,
+        words,
+        score: words,
+        textHash: normHash(text),
+      });
+    }
     for (const r of run.provenance.filter((x) => x.pageId === pageId)) {
       const words = wordsOf(r.text);
       found.push({
@@ -342,6 +616,9 @@ export class Cleanup {
           f.score,
           f.textHash,
           now,
+          f.matched ?? null,
+          f.ambiguous ? 1 : 0,
+          f.itemKey ?? null,
         );
       run.total.run(
         projectId,
@@ -464,10 +741,19 @@ export class Cleanup {
           text: clip(f.text, 4000),
           words: f.words,
           ...(f.phrase ? { matched: f.phrase } : {}),
+          ...(f.ambiguous
+            ? {
+                ambiguous:
+                  'design history only outside an in-world context (the Spark’s rewriting of history is in-world): propose it for the owner',
+              }
+            : {}),
+          ...(f.itemKey ? { inconsistency: f.itemKey } : {}),
           items: uniqueItems(f.text),
           archiveCopy: archive,
           smallEdit:
-            (f.kind === 'sentence' || f.kind === 'clause' || f.kind === 'legacy_date') && f.words <= max,
+            !f.ambiguous &&
+            (f.kind === 'sentence' || f.kind === 'clause' || f.kind === 'legacy_date') &&
+            f.words <= max,
         };
       }),
       openProposals: proposals.map((p) => ({ id: p.id, flags: p.flags, state: p.state })),
@@ -587,7 +873,7 @@ export class Cleanup {
     const run = runOf(who, i.run, this.d.now());
     const cap = this.d.editsPerRunMax();
     const used = this.count('cleanup_edits', projectId, who, run);
-    if (used >= cap)
+    if (used >= cap && !i.dryRun)
       throw new InconsistencyError(
         429,
         'EDIT_CAP_REACHED',
@@ -601,7 +887,15 @@ export class Cleanup {
         'Only an Authoritative page of current canon is cleaned up (never the Legacy Canon Archive, the Design References or the governance pages).',
       );
     const units = pageUnits(this.d.db, 'indexed')(projectId, i.pageId);
-    const r = this.resolve(units, this.findings(projectId, i.pageId), i);
+    const pageFindings = this.findings(projectId, i.pageId);
+    const r = this.resolve(units, pageFindings, i);
+    const ambiguous = pageFindings.filter((f) => f.ambiguous && (i.findings ?? []).includes(f.key));
+    if (ambiguous.length > 0)
+      throw new InconsistencyError(
+        400,
+        'AMBIGUOUS_NEEDS_PROPOSAL',
+        `${ambiguous.map((f) => `“${clip(f.matched ?? f.text, 60)}”`).join(', ')} is design history only outside an in-world context (the Spark’s rewriting of history is in-world): propose it (cleanup_propose) for the owner to decide. Nothing was written.`,
+      );
     if (r.removeBlocks.length > 0)
       throw new InconsistencyError(
         400,
@@ -646,6 +940,14 @@ export class Cleanup {
       title: `Current-canon clean-up: ${name}: ${r.cuts.length} passage${r.cuts.length === 1 ? '' : 's'} trimmed`,
       tool: 'cleanup_apply',
     });
+    if (i.dryRun) return { ...res.body, accounting: acc.items, words, run };
+    this.resolveLinked(
+      projectId,
+      i.pageId,
+      Cleanup.removedBy({ ...r, pageId: i.pageId, pageName: name, title: '', tool: 'cleanup_apply' }),
+      res,
+      who.principalId,
+    );
     this.d.db
       .prepare(
         `INSERT INTO cleanup_edits (id, project_id, page_id, page_name, removed_text, words, job_id, state, principal_id,
@@ -870,19 +1172,10 @@ export class Cleanup {
     if (p.state !== 'open' && p.state !== 'failed')
       throw new InconsistencyError(409, 'NOT_OPEN', `This proposal is ${p.state}.`);
     const kept = new Set(keep.map((k) => k.trim()));
-    const cuts = p.cuts.filter((c) => !kept.has(c.text) && !kept.has(c.blockId));
-    const removeBlocks = p.removeBlocks.filter((b) => !kept.has(b));
-    if (cuts.length === 0 && removeBlocks.length === 0)
+    const w = this.writeOf(p, keep, 'cleanup_accept');
+    if (w.cuts.length === 0 && (w.removeBlocks ?? []).length === 0)
       throw new InconsistencyError(400, 'NOTHING_TO_REMOVE', 'Everything is kept: reject it instead.');
-    const res = await this.ownerWriter(projectId, {
-      pageId: p.pageId,
-      pageName: p.pageName,
-      documentId: p.documentId,
-      cuts,
-      removeBlocks,
-      title: `Current-canon clean-up: ${p.pageName}${p.headings.length ? `: ${p.headings.join(', ')}` : ''}`,
-      tool: 'cleanup_accept',
-    });
+    const res = await this.ownerWriter(projectId, w);
     this.d.db
       .prepare(
         `UPDATE cleanup_proposals SET state = 'applying', job_id = ?, error = NULL, decided_at = ?, decided_by = ?
@@ -899,6 +1192,96 @@ export class Cleanup {
         jobId: res.jobId ?? null,
         ...(kept.size > 0 ? { kept: [...kept] } : {}),
       },
+    );
+    this.resolveLinked(projectId, p.pageId, Cleanup.removedBy(w), res, actor);
+    this.settle(projectId);
+    return { ...res, proposal: id, state: this.proposal(projectId, id).state };
+  }
+
+  /** The write a proposal stands for (its cuts, less those the owner keeps). */
+  private writeOf(p: CleanupProposal, keep: readonly string[], tool: string): CleanupWrite {
+    const kept = new Set(keep.map((k) => k.trim()));
+    return {
+      pageId: p.pageId,
+      pageName: p.pageName,
+      documentId: p.documentId,
+      cuts: p.cuts.filter((c) => !kept.has(c.text) && !kept.has(c.blockId)),
+      removeBlocks: p.removeBlocks.filter((b) => !kept.has(b)),
+      title: `Current-canon clean-up: ${p.pageName}${p.headings.length ? `: ${p.headings.join(', ')}` : ''}`,
+      tool,
+    };
+  }
+
+  /**
+   * C1.1 (ADR 0098): the Edit and apply draft of a proposal: the blocks its cuts touch as Markdown, the cuts applied as
+   * far as they can be, and why the automatic plan stops (empty when it does not).
+   */
+  async draft(projectId: string, id: string): Promise<EditDraft> {
+    if (!this.ownerEditor)
+      throw new InconsistencyError(
+        503,
+        'WRITE_UNAVAILABLE',
+        'The clean-up write is not available in this bridge build.',
+      );
+    const p = this.proposal(projectId, id);
+    if (p.cuts.length === 0)
+      throw new InconsistencyError(
+        400,
+        'SECTIONS_ONLY',
+        'This proposal removes whole sections only: Accept or Reject it (keep any block you want to stay).',
+      );
+    return this.ownerEditor.draft(projectId, this.writeOf(p, [], 'cleanup_accept'));
+  }
+
+  /**
+   * C1.1 (ADR 0098): Edit and apply: the owner's own text for the proposal's blocks, one job with the owner's
+   * confirmation (If-Match, journalled, Revert on the Review page). The proposal is applied by it. Audited.
+   */
+  async editApply(
+    projectId: string,
+    id: string,
+    e: { readonly documentId?: string; readonly blocks: readonly OwnerBlockEdit[] },
+    actor: string,
+  ): Promise<Obj> {
+    if (!this.ownerEditor)
+      throw new InconsistencyError(
+        503,
+        'WRITE_UNAVAILABLE',
+        'The clean-up write is not available in this bridge build.',
+      );
+    const p = this.proposal(projectId, id);
+    if (p.state !== 'open' && p.state !== 'failed')
+      throw new InconsistencyError(409, 'NOT_OPEN', `This proposal is ${p.state}.`);
+    const res = await this.ownerEditor.edit(projectId, {
+      pageId: p.pageId,
+      pageName: p.pageName,
+      documentId: e.documentId ?? p.documentId,
+      blocks: e.blocks,
+      title: `Current-canon clean-up (edited): ${p.pageName}`,
+      tool: 'cleanup_accept',
+    });
+    this.d.db
+      .prepare(
+        `UPDATE cleanup_proposals SET state = 'applying', job_id = ?, error = NULL, decided_at = ?, decided_by = ?
+           WHERE project_id = ? AND id = ?`,
+      )
+      .run(res.jobId ?? null, this.d.now(), actor, projectId, id);
+    this.d.audit?.(
+      actor,
+      'cleanup.edit_apply',
+      id,
+      { state: p.state },
+      { projectId, jobId: res.jobId ?? null },
+    );
+    // The owner's text no longer holding a negated mention's words resolves its Inconsistencies item too.
+    const written = new Map(e.blocks.map((b) => [b.blockId, normText(b.markdown)]));
+    this.resolveLinked(
+      projectId,
+      p.pageId,
+      (f) =>
+        f.blockId !== null && written.has(f.blockId) && !written.get(f.blockId)!.includes(normText(f.text)),
+      res,
+      actor,
     );
     this.settle(projectId);
     return { ...res, proposal: id, state: this.proposal(projectId, id).state };

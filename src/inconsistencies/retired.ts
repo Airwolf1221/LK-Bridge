@@ -391,3 +391,52 @@ export function retiredMentions(
   }
   return out;
 }
+
+const CLAUSE_NEGATION = /^\s*(?:(?:but|and)\s+)?(?:not|never|nor|no\s+longer|rather\s+than|instead\s+of)\b/iu;
+
+/**
+ * C1.1 (ADR 0098): what Remove takes out of a sentence holding a negated retired mention: the negated clause alone when
+ * the rest stands as a sentence (", not blonde" from "Her hair is copper-auburn, not blonde."; " rather than blonde"
+ * from "copper-auburn rather than blonde"; ", never blonde," from a parenthetical), else the whole sentence ("She was
+ * never blonde."). The span `[start, end)` of the sentence.
+ */
+export function negatedClauseSpan(sentence: string, term: string): { start: number; end: number } {
+  const whole = { start: 0, end: sentence.length };
+  const at = term === '' ? -1 : sentence.toLowerCase().indexOf(term.toLowerCase());
+  if (at < 0) return whole;
+  const end = at + term.length;
+  // The clause's end: the next clause mark, or the sentence's closing punctuation.
+  const rest = sentence.slice(end);
+  const stop = rest.search(/[,;:—–(]|[.!?…]["'”’)]*\s*$/u);
+  const clauseEnd = end + (stop < 0 ? rest.length : stop);
+  const before = sentence.slice(0, at);
+  // A clause opened by a mark: ", not blonde", "; never blonde".
+  const mark = Math.max(
+    before.lastIndexOf(','),
+    before.lastIndexOf(';'),
+    before.lastIndexOf('—'),
+    before.lastIndexOf('–'),
+  );
+  if (mark > 0 && CLAUSE_NEGATION.test(before.slice(mark + 1)) && /\p{L}/u.test(before.slice(0, mark)))
+    // A parenthetical (", never blonde,") takes its closing comma with it.
+    return { start: mark, end: clauseEnd + (sentence[mark] === ',' && sentence[clauseEnd] === ',' ? 1 : 0) };
+  // A clause with no mark: "copper-auburn rather than blonde".
+  const inline =
+    /\s+(?:rather\s+than|instead\s+of|and\s+not|but\s+not|not)(?:\s+[\p{L}'’-]+){0,2}\s*$/iu.exec(before);
+  if (
+    inline &&
+    /\p{L}/u.test(before.slice(0, inline.index)) &&
+    !/\b(?:is|was|were|are|be|been)\s*$/iu.test(before.slice(0, inline.index))
+  )
+    return { start: inline.index, end: clauseEnd };
+  return whole;
+}
+
+/** The sentence as it reads once Remove took the negated clause out (empty when the whole sentence goes). */
+export function withoutNegatedClause(sentence: string, term: string): string {
+  const { start, end } = negatedClauseSpan(sentence, term);
+  if (start === 0 && end === sentence.length) return '';
+  return `${sentence.slice(0, start).replace(/\s+$/u, '')}${sentence.slice(end)}`
+    .replace(/\s{2,}/gu, ' ')
+    .trim();
+}

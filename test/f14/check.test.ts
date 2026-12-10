@@ -151,9 +151,9 @@ describe('rule 3: for the author’s judgement (chronology_prose_review)', () =>
 });
 
 describe('rule 4: cannot be edited safely (chronology_prose_unreadable)', () => {
-  it('split across runs, and date-shaped junk', () => {
-    expect(one('pb16', 'Camue 3rd, 4A 400')).toMatchObject({ code: 'chronology_prose_unreadable' });
-    expect(one('pb16', 'Camue 3rd, 4A 400')!.evidence.why).toBe('split');
+  it('date-shaped junk; a date split across runs is editable since C1.1 (ADR 0098)', () => {
+    // C1.1: the shared span editor edits across marks, so a split date is an ordinary old date now.
+    expect(one('pb16', 'Camue 3rd, 4A 400')).toMatchObject({ code: 'chronology_prose_old_date' });
     expect(one('pb17', '4A 1,23')!.evidence.why).toBe('unreadable');
   });
 });

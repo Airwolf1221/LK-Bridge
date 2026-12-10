@@ -56,7 +56,10 @@ export const DEFAULT_RETIRED_TERM_STOPLIST: readonly string[] = [
  * the heading's own text.
  */
 export const DEFAULT_CLEANUP_HEADING_PATTERNS: readonly string[] = [
-  String.raw`\bprovenance\b`,
+  // C1.1 (ADR 0098): never a bare "Provenance" (Provenance Magic, a race's provenance, "Visual Provenance" are in-world):
+  // only the provenance of the text itself.
+  String.raw`\b(?:design|source|canon|editorial|page|text|archive|archival|document) provenance\b`,
+  String.raw`\bprovenance (?:notes?|records?|of (?:the |this )?(?:page|text|account|entry|design|canon|dating|dates?))\b`,
   String.raw`\bformer (?:national |state |regional |dynastic )?history\b`,
   String.raw`\barchive appraisal\b`,
   String.raw`\bhistorical national archive\b`,
@@ -64,9 +67,13 @@ export const DEFAULT_CLEANUP_HEADING_PATTERNS: readonly string[] = [
   String.raw`\bnon-current\b`,
   String.raw`\bretained (?:source|account|history|material|version)s?\b`,
   String.raw`\bdesign history\b`,
-  String.raw`\bpre-rewrite\b`,
   String.raw`\blegacy (?:account|version|history|material|canon)\b`,
   String.raw`\bsuperseded (?:account|version|history|material)\b`,
+  // C1.1 (ADR 0098): "Archived National Detail - …", "Original National Archive - …", "Retired …", author-facing notes.
+  String.raw`\barchived (?:national |state |regional |dynastic )?details?\b`,
+  String.raw`\boriginal (?:national |state |regional )?archives?\b`,
+  String.raw`^\s*retired\b`,
+  String.raw`\bauthor-facing\b`,
 ];
 
 /** Design-history phrases inside a sentence (each a phrase, never a lone word). */
@@ -76,7 +83,6 @@ export const DEFAULT_CLEANUP_PHRASE_PATTERNS: readonly string[] = [
   String.raw`\bsuperseded (?:account|version|date|dating|draft|design|material|canon|text|detail)s?\b`,
   String.raw`\b(?:is|was|are|were|been) superseded by (?:the )?(?:current|new|later|revised|present|rewritten) (?:canon|account|version|design|chronology|dating|material)\b`,
   String.raw`\bobsolete (?:account|version|date|dating|draft|design|material|canon|text|detail)s?\b`,
-  String.raw`\bpre-rewrite\b`,
   String.raw`\bthe archive['’]s\b`,
   String.raw`\bearlier (?:designs?|drafts?|versions? of (?:the )?(?:canon|setting|page))\b`,
   String.raw`\boriginal designs?\b`,
@@ -87,7 +93,31 @@ export const DEFAULT_CLEANUP_PHRASE_PATTERNS: readonly string[] = [
   String.raw`\bno longer canon(?:ical)?\b`,
   String.raw`\bnon-current (?:canon|account|version|material|detail)s?\b`,
   String.raw`\b(?:archived|obsolete) (?:canon|account|version)\b`,
+  // C1.1 (ADR 0098): the owner's additions (10 December 2026).
+  String.raw`\bsupersedes the (?:old|older|earlier|former|previous)\b`,
+  String.raw`\bthe discarded\b`,
+  String.raw`\b(?:is|was|are|were|has been|have been) retired\b`,
+  String.raw`\bthe removed\b`,
+  String.raw`\bauthor-facing\b`,
 ];
+
+/**
+ * C1.1 (ADR 0098): words that are design history only outside an in-world context: "rewrite" and "pre-rewrite" (the
+ * Spark's rewriting of history is in-world). Matched in headings and sentences, after the patterns above; a match is
+ * never flagged where the passage or its section names `CLEANUP_IN_WORLD_CONTEXT`, and elsewhere is **ambiguous**
+ * (a proposal for the owner, never a small edit).
+ */
+export const CLEANUP_AMBIGUOUS_PATTERNS: readonly string[] = [
+  String.raw`\bpre-rewrite\b`,
+  String.raw`\brewrit(?:e|es|ten|ing)\b`,
+];
+
+/** C1.1: the names that make "rewrite" in-world (the Spark's rewriting of history). */
+export const CLEANUP_IN_WORLD_CONTEXT: readonly string[] = [String.raw`\bYue\s+Bailu\b`];
+
+/** C1.1: a heading that opens a retained account (the sections after it follow it), and one where current canon resumes. */
+export const CLEANUP_RETAINED_HEADING = String.raw`\bretained (?:source|account|history|material|version)s?\b|\bnon-current\b|\b(?:legacy|superseded|archived|former) (?:account|version)s?\b`;
+export const CLEANUP_RESUMES_HEADING = String.raw`\b(?:current|present(?:-day)?|today|as it stands|now)\b`;
 
 /** One entry of the era map: an archive era and the age it maps to (backward: counted back from that age's start). */
 export interface EraMapEntry {
@@ -146,3 +176,47 @@ export const listOf = (raw: string): string[] =>
     .split(',')
     .map((x) => x.trim().toLowerCase())
     .filter((x) => x !== '');
+
+/**
+ * C1.1 (ADR 0098, addendum 9): offices and titles several people hold at once or in turn. Such a name never resolves to
+ * one person (even when only one sidebar lists it as an alias, as Leyla al-Azraq's lists "Hanimsultan"): it is always
+ * shared, never identity evidence, never a ground for SAME_PERSON, and a titled alias ("Valide Sultan Nurbanu") still
+ * names the person inside it.
+ */
+export const SHARED_OFFICES: readonly string[] = [
+  'Hanimsultan',
+  'Sultan',
+  'Sultana',
+  'Valide Sultan',
+  'Haseki Sultan',
+  'Caliph',
+  'Shah',
+  'Shahbanu',
+  'Shahanshah',
+  'Kaiser',
+  'Kaiserin',
+  'Emperor',
+  'Empress',
+  'King',
+  'Queen',
+  'Queen Mother',
+  'Khan',
+  'Khatun',
+  'Emir',
+  'Vizier',
+  'Grand Vizier',
+];
+
+const OFFICE_KEYS = new Set(SHARED_OFFICES.map((o) => o.toLowerCase()));
+/** Whether a name (any case, "the" before it or not) is one of the shared offices. */
+export function isSharedOffice(name: string): boolean {
+  const k = name
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s'’-]/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .replace(/^(?:the|a|an)\s+/u, '');
+  return OFFICE_KEYS.has(k);
+}

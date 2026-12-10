@@ -22,6 +22,7 @@
  *
  * D1.1's `sync_timeline_event` fix goes through the chronology module's own "Propose a fix".
  */
+import { editRuns } from '../text/span-edit.js';
 import { inSiblingOrder } from '../tree/rank.js';
 import { textChangeEntry, type PlanItem } from '../jobs/items.js';
 import { stateHash } from '../jobs/sidebar-state.js';
@@ -1823,13 +1824,16 @@ async function fixArtLayout(d: FixDeps, projectId: string, f: Finding): Promise<
       const block = findBlock(isObj(doc) && Array.isArray(doc.blocks) ? doc.blocks : [], blockId);
       if (!block || !version) throw stale(`The line ${blockId} is no longer in the document.`);
       const runs = Array.isArray(block.content) ? (block.content as Obj[]) : [];
-      const at = runs.findIndex((r) => typeof r.text === 'string' && r.text.includes(from));
-      if (at < 0)
+      // C1.1 (ADR 0098): the shared editor, wherever formatting, a link or a mention falls in the path.
+      const edit = editRuns(runs, from, to, { occurrence: 'first' });
+      if (!edit.ok)
         throw new AuditError(
           'FIX_NOT_APPLICABLE',
-          'The stale path is no longer in one piece of the line’s text (edited, or split by formatting); nothing was proposed. Update it by hand.',
+          edit.code === 'NOT_FOUND'
+            ? 'The stale path is no longer in the line’s text (the line was edited since the audit); nothing was proposed.'
+            : `The stale path cannot be changed automatically (${edit.why}); nothing was proposed.`,
         );
-      const content = runs.map((r, i) => (i === at ? { ...r, text: String(r.text).replace(from, to) } : r));
+      const content = edit.runs;
       // Amendment 1 to ADR 0072: the line before and after, the path that changes marked.
       const lineChange = textChange({
         page: String(res.name),

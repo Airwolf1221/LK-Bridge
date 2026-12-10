@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased — C1.1 Automatic edits on formatted text; every dashboard item actionable
+
+- **Formatting no longer stops a change.** One editor now serves every automatic change to prose: the clean-up's cuts,
+  every Fix on the Inconsistencies page, legacy-date Accept, Pick the right value's sentence edits and the chronology
+  prose fixes. A sentence across bold dates, italics, links or mentions is cut or corrected in place: the formatting
+  stays, a mention whose name survives stays, one whose name goes is removed whole and listed. Inline icons are never
+  cut. `NOT_ONE_PIECE` is gone; `cleanup_apply` has a `dryRun`.
+- **Edit and apply.** Where the bridge still cannot plan a change, the dashboard opens the block as Markdown with the
+  suggestion pre-filled and the reason, and writes your text as one job with If-Match and Revert. Blocks holding an
+  inline icon are shown read-only (only the LegendKeeper app can change them). No dashboard message says "by hand" or
+  names an agent tool on these paths.
+- **Negated retired mentions** have Remove, Edit and apply, Intentional and Dismiss, and appear in the clean-up as the
+  same item. **Not design history** (this page or everywhere) settles both and is listed under Exclusions.
+- **Whose sentence it is**, placeholder names ("Undefined", "None established", "N/A" …) never names, and shared offices
+  (Hanimsultan, Sultan, Valide Sultan …) never one person.
+- **Large subjects**: `inconsistency_subject_context` no longer times out deep into a subject with thousands of passages
+  (each passage's changedAt is worked out once from a cached history), and takes `page`, `where` and `term` filters.
+- **Clean-up detection**: no bare "Provenance"; retained accounts carry over to the sections after them; new headings
+  and phrases ("author-facing", "the discarded", "is retired" …); "rewrite" is in-world beside Yue Bailu, and otherwise
+  only proposed.
+- Items that failed with the old split or by-hand errors are open again after the upgrade. Migration `5740`.
+  [ADR 0098](adr/0098-c1-1-edits-on-formatted-text.md)
+
 ## Unreleased — I1.2 Inconsistency sweeps that decide; legacy era dates; current-canon clean-up
 
 - **Fix tells the truth.** A Fix shows **fixing** while its job runs and **fixed** only once the job finished and its

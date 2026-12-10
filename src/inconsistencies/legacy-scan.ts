@@ -28,7 +28,8 @@ import {
   type Conversion,
   type LegacyCandidate,
 } from './legacy.js';
-import type { Inconsistencies, InconsistencyFixer } from './service.js';
+import type { Inconsistencies, InconsistencyEditor, InconsistencyFixer } from './service.js';
+import type { EditDraft, OwnerBlockEdit } from '../text/block-write.js';
 import { InconsistencyError } from './store.js';
 import { normHash, clip } from './text.js';
 
@@ -155,6 +156,65 @@ function currentDates(w: World, text: string): string[] {
 export class LegacyDates {
   private fixer: InconsistencyFixer | null = null;
   constructor(readonly d: LegacyDeps) {}
+
+  private editor: InconsistencyEditor | null = null;
+  /** C1.1 (ADR 0098): the Edit and apply of a legacy date's block. */
+  setEditor(e: InconsistencyEditor): void {
+    this.editor = e;
+  }
+
+  /** C1.1 (ADR 0098): Edit and apply's draft: the date's block as Markdown, the conversion (or `text`) applied. */
+  async draft(projectId: string, key: string, text?: string): Promise<EditDraft> {
+    if (!this.editor)
+      throw new InconsistencyError(503, 'FIX_UNAVAILABLE', 'The fix is not available in this bridge build.');
+    const r = this.row(projectId, key);
+    if (!r.documentId || !r.blockId)
+      throw new InconsistencyError(
+        400,
+        'NOT_A_BLOCK',
+        'This date is in the sidebar: accept it with its text.',
+      );
+    return this.editor.draft(projectId, {
+      pageId: r.pageId,
+      pageName: r.pageName,
+      documentId: r.documentId,
+      blockId: r.blockId,
+      before: r.text,
+      after: (text ?? r.corrected ?? r.text).replace(/\s+/g, ' ').trim(),
+    });
+  }
+
+  /** C1.1 (ADR 0098): Edit and apply: the owner's text for the date's block, one job (as Accept). Audited. */
+  async editApply(
+    projectId: string,
+    key: string,
+    e: { readonly documentId?: string; readonly blocks: readonly OwnerBlockEdit[] },
+    actor: string,
+  ): Promise<Obj> {
+    if (!this.editor)
+      throw new InconsistencyError(503, 'FIX_UNAVAILABLE', 'The fix is not available in this bridge build.');
+    const r = this.row(projectId, key);
+    if (r.state !== 'open' && r.state !== 'fix_failed')
+      throw new InconsistencyError(409, 'NOT_OPEN', `This legacy date is ${r.state}.`);
+    const documentId = e.documentId ?? r.documentId;
+    if (!documentId) throw new InconsistencyError(400, 'NOT_A_BLOCK', 'This date is in the sidebar.');
+    const res = await this.editor.edit(projectId, {
+      pageId: r.pageId,
+      pageName: r.pageName,
+      documentId,
+      blocks: e.blocks,
+      title: `Legacy dates (edited): ${r.pageName}: ${r.expression}`,
+    });
+    this.d.db
+      .prepare(
+        `UPDATE legacy_dates SET state = 'fixing', job_id = ?, error = NULL, decided_at = ?, decided_by = ?
+           WHERE project_id = ? AND key = ?`,
+      )
+      .run(res.jobId ?? null, this.d.now(), actor, projectId, key);
+    this.d.audit?.(actor, 'legacy_date.edit_apply', key, { text: r.text }, { projectId, jobId: res.jobId });
+    this.settle(projectId);
+    return { ...res, key, state: this.row(projectId, key).state };
+  }
 
   setFixer(f: InconsistencyFixer): void {
     this.fixer = f;

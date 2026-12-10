@@ -141,6 +141,11 @@ class Parser {
     private readonly opts: ParseOptions,
   ) {}
 
+  /** C1.1: the `[[names]]` that did not resolve to exactly one page (after `inline`). */
+  unresolvedNames(): string[] {
+    return this.wikiProblems.map((p) => p.name);
+  }
+
   warn(code: MarkdownWarning['code'], message: string, at?: string): void {
     this.warnings.push({ code, message, ...(at !== undefined ? { at } : {}) });
   }
@@ -895,6 +900,45 @@ export function parseInlineLine(md: string): Obj[] | null {
     return null;
   }
   return null;
+}
+
+/**
+ * C1.1 (ADR 0098): one line of inline Markdown, as the owner or a planner wrote it, into LegendKeeper runs, with
+ * `[[names]]` resolved through `resolve`. Null runs (and the reason) when it is not one line of inline text or a name
+ * does not resolve to exactly one page.
+ */
+export function parseInlineText(
+  md: string,
+  resolve?: ResolveMention,
+): { runs: Obj[]; unresolved: string[] } | { runs: null; why: string } {
+  if (md.trim() === '') return { runs: [], unresolved: [] };
+  let root: Root;
+  try {
+    root = parseMdast(md);
+  } catch (e) {
+    return { runs: null, why: e instanceof Error ? e.message : 'it cannot be read as Markdown' };
+  }
+  if (root.children.length !== 1 || root.children[0]!.type !== 'paragraph')
+    return {
+      runs: null,
+      why: 'it is not one paragraph of text (a blank line, a heading or a list starts in it)',
+    };
+  const only = root.children[0];
+  if (only.children.some((c) => c.type === 'image' || c.type === 'imageReference'))
+    return { runs: null, why: 'it holds an image' };
+  const p = new Parser(md, resolve ? { resolveMention: resolve } : {});
+  try {
+    const runs = p.inline(only.children);
+    const unresolved = p.unresolvedNames();
+    if (unresolved.length > 0)
+      return {
+        runs: null,
+        why: `${unresolved.map((n) => `[[${n}]]`).join(', ')} does not name exactly one page`,
+      };
+    return { runs, unresolved };
+  } catch (e) {
+    return { runs: null, why: e instanceof Error ? e.message : 'it cannot be read as Markdown' };
+  }
 }
 
 /** Parses one table cell's inline Markdown, in a one-cell table, back into runs. Null when it is not one cell. */

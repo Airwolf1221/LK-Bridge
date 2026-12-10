@@ -1691,8 +1691,8 @@ function RecordsCard({ project, r }: { project: string | null; r: Resource<Chron
       title: 'Mark this change resolved?',
       message: (
         <p>
-          “{x.summary}” stopped part-way. Mark it resolved only if you have finished or undone it by hand; it
-          is then no longer listed as incomplete.
+          “{x.summary}” stopped part-way. Mark it resolved only if you have finished or undone it yourself in
+          LegendKeeper; it is then no longer listed as incomplete.
         </p>
       ),
       confirmLabel: 'Mark resolved',
@@ -1711,7 +1711,7 @@ function RecordsCard({ project, r }: { project: string | null; r: Resource<Chron
       </h2>
       <p className="muted small-text">
         Every chronology change the timeline tools made, newest first. A change that stopped part-way is
-        finished by the same request again; mark it resolved only after fixing it by hand.
+        finished by the same request again; mark it resolved only after fixing it yourself in LegendKeeper.
       </p>
       {records.length === 0 ? (
         <Empty>No chronology change yet.</Empty>

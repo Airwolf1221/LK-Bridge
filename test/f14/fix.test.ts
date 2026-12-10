@@ -161,8 +161,14 @@ describe('the tool: chronology_prose_fix', () => {
     // v3 F14.2 (A1): pb9's words ("bells") are the old row's ("The bells ring", now Camue 3rd, 4A 150), not the
     // current row's ("The siege of the gate"): an old date now, fixed with the rest.
     expect(block(doc, 'pb9').content).toEqual([{ text: 'The bells rang on Camue 3rd, 4A 150.' }]);
+    // C1.1: the date split across a bold run is fixed, and the bold kept where the span begins.
+    expect(block(doc, 'pb16').content).toEqual([
+      { text: 'The walls fell on Camue 3rd, 4A ' },
+      { text: '200', bold: true },
+      { text: ' at dusk.' },
+    ]);
     // The review and unreadable blocks, the quotation and the non-current section: untouched.
-    for (const id of ['pb4', 'pb6', 'pb8', 'pb10', 'pb14', 'pb15', 'pb16', 'pb17', 'pb18'])
+    for (const id of ['pb4', 'pb6', 'pb8', 'pb10', 'pb14', 'pb15', 'pb17', 'pb18'])
       expect(block(doc, id)).toEqual(before.find((x) => x.id === id));
     expect(scope(K14.prose).content).toEqual([{ text: 'Founded Camue 1st, 4A 50; still standing' }]);
     expect((body.leftForReview as Obj[]).length).toBeGreaterThan(0);

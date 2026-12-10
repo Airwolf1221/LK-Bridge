@@ -9,9 +9,16 @@
  * - `GET  /api/admin/cleanup/proposals?state&pageId`: agents' proposals, with their flags and accounting.
  * - `POST /api/admin/cleanup/proposals/:id/accept` `{ keep?, confirm: true }`: accept (or edit and accept: `keep` names
  *   the cuts or blocks to leave as they are).
+ * - `POST /api/admin/cleanup/proposals/:id/draft`: C1.1 (ADR 0098), Edit and apply's draft: the blocks the proposal's
+ *   cuts touch as Markdown, the cuts applied as far as they can be, and why an automatic plan stops (if it does).
+ * - `POST /api/admin/cleanup/proposals/:id/edit-apply` `{ documentId?, blocks: [{ blockId, base, markdown }], confirm }`:
+ *   the owner's own text for those blocks, one job (If-Match, journalled, Revert on the Review page).
  * - `POST /api/admin/cleanup/proposals/:id/reject` `{ note? }`: remembered by the removed text's hash.
  * - `POST /api/admin/cleanup/bulk-accept` `{ pattern, confirm: true }`: every open proposal whose headings match.
  * - `GET  /api/admin/cleanup/edits`: agents' direct small edits, each with its job (Revert from the Review page).
+ * - `POST /api/admin/cleanup/findings/:key/not-design-history` `{ scope: 'page' | 'everywhere', note? }`: C1.1, the
+ *   finding's matched words are never flagged again there (a negated retired mention's finding also marks its
+ *   Inconsistencies item intentional). `GET /api/admin/cleanup/exclusions`, `POST /api/admin/cleanup/exclusions/:id/remove`.
  */
 import * as z from 'zod';
 import { InconsistencyError } from '../../inconsistencies/store.js';
@@ -20,6 +27,21 @@ import { AdminHttpError } from '../http.js';
 import { limitSchema, parseInput, projectFor, projectParam, type Register } from './util.js';
 
 const idArg = z.object({ id: z.string().min(3).max(80) });
+
+/** C1.1 (ADR 0098): an Edit and apply's blocks (each the Markdown the owner started from and their text). */
+export const ownerEditArgs = {
+  documentId: z.string().min(1).max(64).optional(),
+  blocks: z
+    .array(
+      z.object({
+        blockId: z.string().min(1).max(64),
+        base: z.string().max(40_000),
+        markdown: z.string().max(40_000),
+      }),
+    )
+    .min(1)
+    .max(20),
+};
 
 export const registerCleanup: Register = (api, ctx) => {
   const service = (): Cleanup => {
@@ -109,6 +131,30 @@ export const registerCleanup: Register = (api, ctx) => {
     return wrap(() => service().accept(p.id, id, 'owner', b.keep ?? []));
   });
 
+  api.post('/cleanup/proposals/:id/draft', (req) => {
+    const { id } = parseInput(idArg, req.params);
+    const b = parseInput(z.object({ project: projectParam }), req.body ?? {});
+    const p = projectFor(ctx, req, b.project);
+    return wrap(async () => ({ draft: await service().draft(p.id, id) }));
+  });
+
+  api.post('/cleanup/proposals/:id/edit-apply', (req) => {
+    const { id } = parseInput(idArg, req.params);
+    const b = parseInput(
+      z.object({ project: projectParam, ...ownerEditArgs, confirm: z.literal(true) }),
+      req.body,
+    );
+    const p = projectFor(ctx, req, b.project);
+    return wrap(() =>
+      service().editApply(
+        p.id,
+        id,
+        { ...(b.documentId ? { documentId: b.documentId } : {}), blocks: b.blocks },
+        'owner',
+      ),
+    );
+  });
+
   api.post('/cleanup/proposals/:id/reject', (req) => {
     const { id } = parseInput(idArg, req.params);
     const b = parseInput(
@@ -132,5 +178,37 @@ export const registerCleanup: Register = (api, ctx) => {
     const q = parseInput(z.object({ project: projectParam, limit: limitSchema(200, 1000) }), req.query);
     const p = ctx.project(q.project);
     return wrap(() => ({ edits: service().edits(p.id, q.limit) }));
+  });
+
+  api.post('/cleanup/findings/:key/not-design-history', (req) => {
+    const { key } = parseInput(z.object({ key: z.string().min(3).max(80) }), req.params);
+    const b = parseInput(
+      z.object({
+        project: projectParam,
+        scope: z.enum(['page', 'everywhere']),
+        note: z.string().max(2000).optional(),
+      }),
+      req.body,
+    );
+    const p = projectFor(ctx, req, b.project);
+    return wrap(() =>
+      service().notDesignHistory(p.id, key, { scope: b.scope, ...(b.note ? { note: b.note } : {}) }, 'owner'),
+    );
+  });
+
+  api.get('/cleanup/exclusions', (req) => {
+    const q = parseInput(z.object({ project: projectParam }), req.query);
+    const p = ctx.project(q.project);
+    return wrap(() => ({ exclusions: service().exclusions(p.id) }));
+  });
+
+  api.post('/cleanup/exclusions/:id/remove', (req) => {
+    const { id } = parseInput(idArg, req.params);
+    const b = parseInput(z.object({ project: projectParam }), req.body ?? {});
+    const p = projectFor(ctx, req, b.project);
+    return wrap(() => {
+      service().removeExclusion(p.id, id, 'owner');
+      return { removed: id };
+    });
   });
 };

@@ -9,11 +9,24 @@
  *   flags (no archive copy, a section, an item moved elsewhere, over the word limit) and how every name, date and
  *   figure it loses is accounted for. Accept (one job, If-Match, journaled under "Current-canon clean-up", with Revert),
  *   edit and accept (keep some of its cuts), or reject (remembered: never proposed again). Bulk accept takes every open
- *   proposal whose heading matches a pattern.
+ *   proposal whose heading matches a pattern. C1.1 (ADR 0098): sentences split by bold dates, links or mentions are cut
+ *   all the same; where the bridge still cannot make it (an inline icon inside it), Accept opens Edit and apply with the
+ *   blocks as Markdown, and Edit and apply is always there for your own text.
  * - **Direct edits**: the small trims agents made themselves (sentences and clauses only), each with Revert.
  */
 import { useState } from 'react';
-import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction, useConfirm } from '../components';
+import {
+  Badge,
+  Button,
+  Empty,
+  ErrorNote,
+  Loading,
+  PageHeader,
+  useAction,
+  useConfirm,
+  useToast,
+} from '../components';
+import { draftFrom, EditAndApply, type EditDraft, type EditedBlock } from './edit-apply';
 import { fmtTime } from '../format';
 import { useProject, useProjectApi, useProjectReloadOn, useScopedApi } from '../project';
 import { RevertButton } from './review';
@@ -33,7 +46,21 @@ interface Finding {
   readonly section: string | null;
   readonly text: string;
   readonly phrase: string | null;
+  /** C1.1: the words the pattern matched (what "Not design history" excludes). */
+  readonly matched?: string | null;
+  /** C1.1: design history only outside an in-world context: a proposal, never a small edit. */
+  readonly ambiguous?: boolean;
+  /** C1.1: the Inconsistencies item this finding also is (a negated retired mention). */
+  readonly itemKey?: string | null;
   readonly words: number;
+}
+
+interface Exclusion {
+  readonly id: string;
+  readonly phrase: string;
+  readonly pageId: string | null;
+  readonly note: string;
+  readonly createdAt: string;
 }
 
 interface Cut {
@@ -190,6 +217,32 @@ function ProposalCard({ p, project, reload }: { p: Proposal; project: string | n
   const [editing, setEditing] = useState(false);
   const [keep, setKeep] = useState<readonly string[]>([]);
   const [note, setNote] = useState('');
+  const toast = useToast();
+  const [draft, setDraft] = useState<EditDraft | null>(null);
+  const [drafting, setDrafting] = useState(false);
+  const openEditor = async () => {
+    setDrafting(true);
+    try {
+      const r = await api.post<{ draft: EditDraft }>(`/cleanup/proposals/${p.id}/draft`, {});
+      setDraft(r.draft);
+    } catch (e) {
+      toast('error', e instanceof Error ? e.message : String(e));
+    } finally {
+      setDrafting(false);
+    }
+  };
+  const editApply = async (blocks: readonly EditedBlock[], documentId: string) => {
+    try {
+      await api.post(`/cleanup/proposals/${p.id}/edit-apply`, { confirm: true, documentId, blocks });
+      toast('ok', 'Applying your text: one job.');
+      setDraft(null);
+      reload();
+    } catch (e) {
+      const d = draftFrom(e);
+      if (d) setDraft(d);
+      toast('error', e instanceof Error ? e.message : String(e));
+    }
+  };
   const accept = async () => {
     const yes = await confirm({
       title: 'Accept this clean-up?',
@@ -207,12 +260,24 @@ function ProposalCard({ p, project, reload }: { p: Proposal; project: string | n
       confirmLabel: 'Accept',
     });
     if (!yes) return;
-    const out = await run(
-      () =>
-        api.post(`/cleanup/proposals/${p.id}/accept`, { confirm: true, ...(keep.length ? { keep } : {}) }),
-      'Accepting: one job.',
-    );
+    const out = await run(async () => {
+      try {
+        return await api.post(`/cleanup/proposals/${p.id}/accept`, {
+          confirm: true,
+          ...(keep.length ? { keep } : {}),
+        });
+      } catch (e) {
+        // Never a dead end: what the bridge cannot cut by itself opens Edit and apply.
+        const d = draftFrom(e);
+        if (d) {
+          setDraft(d);
+          return undefined;
+        }
+        throw e;
+      }
+    });
     if (out) {
+      toast('ok', 'Accepting: one job.');
       setEditing(false);
       reload();
     }
@@ -287,12 +352,18 @@ function ProposalCard({ p, project, reload }: { p: Proposal; project: string | n
           ))}
         </fieldset>
       )}
-      {open && (
+      {draft && open && <EditAndApply draft={draft} onApply={editApply} onCancel={() => setDraft(null)} />}
+      {open && !draft && (
         <div className="row">
           <Button variant="primary" busy={busy} disabled={!project} onClick={() => void accept()}>
             {editing && keep.length > 0 ? 'Accept the rest…' : 'Accept…'}
           </Button>
           <Button onClick={() => setEditing(!editing)}>{editing ? 'Done editing' : 'Edit…'}</Button>
+          {p.cuts.length > 0 && (
+            <Button busy={drafting} disabled={!project} onClick={() => void openEditor()}>
+              Edit and apply…
+            </Button>
+          )}
           <input
             aria-label="Rejection note"
             value={note}
@@ -352,21 +423,82 @@ function Pages({ project }: { project: string | null }) {
               <PageLine
                 key={r.page.id}
                 r={r}
+                project={project}
                 open={open === r.page.id}
                 onToggle={() => setOpen(open === r.page.id ? null : r.page.id)}
+                onChanged={list.reload}
               />
             ))}
           </tbody>
         </table>
       )}
+      <Exclusions project={project} />
     </section>
   );
 }
 
-function PageLine({ r, open, onToggle }: { r: PageRow; open: boolean; onToggle: () => void }) {
+/** C1.1 (ADR 0098): the owner's "Not design history" exclusions, each one taken back with Remove. */
+function Exclusions({ project }: { project: string | null }) {
+  const api = useProjectApi();
+  const { run, busy } = useAction();
+  const list = useScopedApi<{ exclusions: readonly Exclusion[] }>('/cleanup/exclusions');
+  if (!list.data || list.data.exclusions.length === 0) return null;
+  const remove = async (id: string) => {
+    const out = await run(
+      () => api.post(`/cleanup/exclusions/${id}/remove`, {}),
+      'Removed: flagged again from the next scan.',
+    );
+    if (out) list.reload();
+  };
+  return (
+    <details>
+      <summary>Not design history ({list.data.exclusions.length})</summary>
+      <ul className="small-text">
+        {list.data.exclusions.map((x) => (
+          <li key={x.id}>
+            “{x.phrase}” {x.pageId ? 'on one page' : 'everywhere'}
+            {x.note ? `: ${x.note}` : ''} <span className="muted">{fmtTime(Date.parse(x.createdAt))}</span>{' '}
+            <Button className="small" busy={busy} disabled={!project} onClick={() => void remove(x.id)}>
+              Remove
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function PageLine({
+  r,
+  project,
+  open,
+  onToggle,
+  onChanged,
+}: {
+  r: PageRow;
+  project: string | null;
+  open: boolean;
+  onToggle: () => void;
+  onChanged: () => void;
+}) {
+  const api = useProjectApi();
+  const { run, busy } = useAction();
   const findings = useScopedApi<{ findings: readonly Finding[] }>(
     open ? `/cleanup/findings?pageId=${encodeURIComponent(r.page.id)}` : null,
   );
+  // C1.1 (ADR 0098, addendum 11): "Not design history": the matched words are never flagged again (here, or everywhere).
+  const notDesign = async (f: Finding, scope: 'page' | 'everywhere') => {
+    const out = await run(
+      () => api.post(`/cleanup/findings/${f.key}/not-design-history`, { scope }),
+      f.itemKey
+        ? 'Not design history: the Inconsistencies item is marked intentional too.'
+        : 'Not design history.',
+    );
+    if (out) {
+      findings.reload();
+      onChanged();
+    }
+  };
   return (
     <>
       <tr data-page={r.page.id}>
@@ -386,10 +518,30 @@ function PageLine({ r, open, onToggle }: { r: PageRow; open: boolean; onToggle: 
           <td colSpan={6}>
             {findings.loading && !findings.data && <Loading />}
             {findings.data?.findings.map((f) => (
-              <div key={f.key} className="small-text">
-                <Badge>{f.kind}</Badge> {f.heading ?? f.section ?? ''}{' '}
-                <span className="muted">({f.words} words)</span>
+              <div key={f.key} className="small-text" data-finding={f.key}>
+                <Badge>{f.kind}</Badge> {f.ambiguous && <Badge tone="warn">ambiguous</Badge>}{' '}
+                {f.itemKey && <Badge tone="info">negated mention (also on Inconsistencies)</Badge>}{' '}
+                {f.heading ?? f.section ?? ''} <span className="muted">({f.words} words)</span>
+                {f.matched && <span className="muted"> matched “{f.matched}”</span>}
                 <blockquote>{f.text.length > 400 ? `${f.text.slice(0, 400)}…` : f.text}</blockquote>
+                <div className="row">
+                  <Button
+                    className="small"
+                    busy={busy}
+                    disabled={!project}
+                    onClick={() => void notDesign(f, 'page')}
+                  >
+                    Not design history (this page)
+                  </Button>
+                  <Button
+                    className="small"
+                    busy={busy}
+                    disabled={!project}
+                    onClick={() => void notDesign(f, 'everywhere')}
+                  >
+                    Not design history (everywhere)
+                  </Button>
+                </div>
               </div>
             ))}
           </td>

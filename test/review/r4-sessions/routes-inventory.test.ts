@@ -371,6 +371,15 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/cleanup/proposals/:id/accept': { kind: 'no' },
   'POST /api/admin/cleanup/proposals/:id/reject': { kind: 'no' },
   'POST /api/admin/cleanup/bulk-accept': { kind: 'no' },
+  // C1.1 (ADR 0098): Edit and apply (drafts and the owner's own text, each one job with Revert), "Not design history".
+  'POST /api/admin/cleanup/proposals/:id/draft': { kind: 'no' },
+  'POST /api/admin/cleanup/proposals/:id/edit-apply': { kind: 'no' },
+  'POST /api/admin/cleanup/findings/:key/not-design-history': { kind: 'no' },
+  'POST /api/admin/cleanup/exclusions/:id/remove': { kind: 'no' },
+  'POST /api/admin/inconsistencies/draft': { kind: 'no' },
+  'POST /api/admin/inconsistencies/edit-apply': { kind: 'no' },
+  'POST /api/admin/legacy-dates/draft': { kind: 'no' },
+  'POST /api/admin/legacy-dates/edit-apply': { kind: 'no' },
   // ---- review
   'POST /api/admin/review/mark': { kind: 'no' },
   'POST /api/admin/review/mark-all': { kind: 'no' },

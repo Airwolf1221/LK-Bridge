@@ -7,6 +7,7 @@
  * on (one read each). Neither ever writes, repairs or picks a winner (Repository Automation's Default Boundary: report,
  * never repair); the only write is the owner's own pick (design D6, ./fix.ts), made into one ordinary proposal.
  */
+import { isSharedOffice } from '../config/canon-defaults.js';
 import { allTableDocumentIds, tableDocumentIds } from '../chronology/parts.js';
 import { Slicer, yieldToLoop } from '../observability/slices.js';
 import { createHash, randomBytes } from 'node:crypto';
@@ -201,9 +202,18 @@ export function nameValuePredicate(
 ): (v: string) => boolean {
   return (v: string) => {
     const t = v.trim();
-    return t !== '' && /[\p{L}\p{N}]/u.test(t) && !gaps.has(textKey(t)) && base(t);
+    return t !== '' && /[\p{L}\p{N}]/u.test(t) && !gaps.has(textKey(t)) && !isPlaceholderName(t) && base(t);
   };
 }
+
+/**
+ * C1.1 (ADR 0098, addendum 8): a sidebar's way of saying "no name": "Undefined", "Not established", "N/A", and any
+ * "None <word>" ("None established", "None given", "None recorded"). Never a name or an alias of anyone.
+ */
+const PLACEHOLDER_NAME =
+  /^(?:undefined|undetermined|unnamed|not\s+(?:yet\s+)?(?:established|defined|given|known|named|recorded|set|determined|decided)|n\s*\/\s*a|none(?:\s+[\p{L}'’-]+)?|tbd|tbc|to\s+be\s+(?:determined|decided|confirmed))[.!]?$/iu;
+export const isPlaceholderName = (v: string): boolean =>
+  PLACEHOLDER_NAME.test(v.replace(/\s+/gu, ' ').trim());
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const iso = (t: number) => new Date(t).toISOString();
 const tidyText = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -567,7 +577,8 @@ export class Consistency {
       titleLike: (k: string) => {
         const t = compiled.words.titles;
         const bare = k.replace(/^(?:the|a|an)\s+/u, '');
-        return t.has(k) || t.has(bare);
+        // C1.1 (ADR 0098, addendum 9): an office several people hold counts as a title.
+        return t.has(k) || t.has(bare) || isSharedOffice(bare);
       },
       chronologyPageId,
       problems: [
@@ -1919,7 +1930,7 @@ export class Consistency {
           page: v.page.name,
           value: v.value,
           why: v.gap
-            ? 'a deliberate gap: edit it by hand if wanted'
+            ? 'a deliberate gap: edit the page if wanted'
             : v.inherited
               ? 'inherited from Main CANON: not this continuity’s page'
               : 'its date cannot be read',
