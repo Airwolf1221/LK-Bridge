@@ -275,7 +275,7 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
   const authority = i.passages.filter((p) => p.role === 'authority');
   const others = i.passages.filter((p) => p.role === 'stale');
   const toast = useToast();
-  // C1.1 (ADR 0098): Edit and apply (also Remove's preview, and where a Fix cannot be planned by itself).
+  // C1.1 (ADR 0099): Edit and apply (also Remove's preview, and where a Fix cannot be planned by itself).
   const [draft, setDraft] = useState<{ draft: EditDraft; removing: boolean } | null>(null);
   const [drafting, setDrafting] = useState(false);
   const inBlock = Boolean(chosen?.blockId);
@@ -968,7 +968,7 @@ function LegacyDates({ project }: { project: string | null }) {
     }
   };
   const toast = useToast();
-  // C1.1 (ADR 0098): Edit and apply of a date's block; also where Accept cannot be planned by itself.
+  // C1.1 (ADR 0099): Edit and apply of a date's block; also where Accept cannot be planned by itself.
   const [draft, setDraft] = useState<{ key: string; draft: EditDraft } | null>(null);
   const one = async (path: string, body: object, done: string) => {
     const key = (body as { key?: string }).key ?? '';

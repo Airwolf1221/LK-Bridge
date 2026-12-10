@@ -5,7 +5,7 @@
  *
  * - **a sidebar field** (a Temporal Scope's date, a Life State's, an identity field): `set_facts`' plan, the date's text
  *   replaced inside the field (the rest of the field kept), or the identity field's principal part;
- * - **a sentence**: `write_page`'s block-by-block path, the date's text replaced with the shared editor (C1.1, ADR 0098:
+ * - **a sentence**: `write_page`'s block-by-block path, the date's text replaced with the shared editor (C1.1, ADR 0099:
  *   wherever bold, a link or a mention falls in it);
  * - **a chronology row**: `update_timeline_event`'s own plan (`planEventChange`), so the row's Date and KCY cells and its
  *   timeline event change together.
@@ -397,7 +397,7 @@ async function proposeEdits(
         const shown: Record<string, string> = {};
         for (const { row, list } of byField.values()) {
           const runs = row.content.filter(isObj);
-          // C1.1 (ADR 0098): a mention, a link, bold or a line break in the field no longer stops the edit.
+          // C1.1 (ADR 0099): a mention, a link, bold or a line break in the field no longer stops the edit.
           if (runs.some((r) => typeof r.text !== 'string' && r.break !== true && !isObj(r.mention))) {
             for (const e of list)
               left(
@@ -476,7 +476,7 @@ async function proposeEdits(
           shown[row.key] = placedText(value).text;
           changes.push(...planned.map((x) => x.change));
           labels.push(...planned.map((x) => x.label));
-          // C1.1 (ADR 0098): a mention or link whose words the change replaces goes, and says so.
+          // C1.1 (ADR 0099): a mention or link whose words the change replaces goes, and says so.
           if (made.removed.length > 0) labels.push(`removes ${made.removed.join(', ')}`);
         }
         if (requests.length > 0)
@@ -596,7 +596,7 @@ async function proposeEdits(
           });
         }
         if (runEdits.length > 0) {
-          // C1.1 (ADR 0098): the shared editor, wherever bold, a link or a mention falls in the date.
+          // C1.1 (ADR 0099): the shared editor, wherever bold, a link or a mention falls in the date.
           const made = applyPlacedEdits(runs, runEdits);
           if (!made.ok) {
             for (const x of sentencePlanned)
@@ -606,7 +606,7 @@ async function proposeEdits(
           after = withContent(after, blockId, made.runs);
           docChanges.push(...sentencePlanned.map((x) => x.change));
           labels.push(...sentencePlanned.map((x) => x.label));
-          // C1.1 (ADR 0098): a mention or link whose words the change replaces goes, and says so.
+          // C1.1 (ADR 0099): a mention or link whose words the change replaces goes, and says so.
           if (made.removed.length > 0) labels.push(`removes ${made.removed.join(', ')}`);
         }
       }

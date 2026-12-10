@@ -9,7 +9,7 @@
  *   flags (no archive copy, a section, an item moved elsewhere, over the word limit) and how every name, date and
  *   figure it loses is accounted for. Accept (one job, If-Match, journaled under "Current-canon clean-up", with Revert),
  *   edit and accept (keep some of its cuts), or reject (remembered: never proposed again). Bulk accept takes every open
- *   proposal whose heading matches a pattern. C1.1 (ADR 0098): sentences split by bold dates, links or mentions are cut
+ *   proposal whose heading matches a pattern. C1.1 (ADR 0099): sentences split by bold dates, links or mentions are cut
  *   all the same; where the bridge still cannot make it (an inline icon inside it), Accept opens Edit and apply with the
  *   blocks as Markdown, and Edit and apply is always there for your own text.
  * - **Direct edits**: the small trims agents made themselves (sentences and clauses only), each with Revert.
@@ -437,7 +437,7 @@ function Pages({ project }: { project: string | null }) {
   );
 }
 
-/** C1.1 (ADR 0098): the owner's "Not design history" exclusions, each one taken back with Remove. */
+/** C1.1 (ADR 0099): the owner's "Not design history" exclusions, each one taken back with Remove. */
 function Exclusions({ project }: { project: string | null }) {
   const api = useProjectApi();
   const { run, busy } = useAction();
@@ -486,7 +486,7 @@ function PageLine({
   const findings = useScopedApi<{ findings: readonly Finding[] }>(
     open ? `/cleanup/findings?pageId=${encodeURIComponent(r.page.id)}` : null,
   );
-  // C1.1 (ADR 0098, addendum 11): "Not design history": the matched words are never flagged again (here, or everywhere).
+  // C1.1 (ADR 0099, addendum 11): "Not design history": the matched words are never flagged again (here, or everywhere).
   const notDesign = async (f: Finding, scope: 'page' | 'everywhere') => {
     const out = await run(
       () => api.post(`/cleanup/findings/${f.key}/not-design-history`, { scope }),

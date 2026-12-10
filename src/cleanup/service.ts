@@ -59,9 +59,9 @@ interface CleanupScanRun {
   readonly pats: Omit<DetectOptions, 'excluded'>;
   readonly rejected: ReadonlySet<string>;
   readonly provenance: readonly LegacyRow[];
-  /** C1.1 (ADR 0098): the owner's "Not design history" exclusions. */
+  /** C1.1 (ADR 0099): the owner's "Not design history" exclusions. */
   readonly exclusions: readonly Exclusion[];
-  /** C1.1 (ADR 0098, part 4): the open negated retired mentions, findings here too (one underlying item). */
+  /** C1.1 (ADR 0099, part 4): the open negated retired mentions, findings here too (one underlying item). */
   readonly negated: readonly NegatedMention[];
   readonly del: { run(...args: unknown[]): unknown };
   readonly ins: { run(...args: unknown[]): unknown };
@@ -70,7 +70,7 @@ interface CleanupScanRun {
   readonly known: Set<string>;
   readonly counts: { pages: number; findings: number };
 }
-/** C1.1 (ADR 0098): the owner's "Not design history": matched words on one page (pageId) or everywhere (null). */
+/** C1.1 (ADR 0099): the owner's "Not design history": matched words on one page (pageId) or everywhere (null). */
 export interface Exclusion {
   readonly id: string;
   readonly phrase: string;
@@ -81,7 +81,7 @@ export interface Exclusion {
   readonly createdBy: string;
 }
 
-/** C1.1 (ADR 0098, part 4): a negated retired mention, as the clean-up scan takes it. */
+/** C1.1 (ADR 0099, part 4): a negated retired mention, as the clean-up scan takes it. */
 interface NegatedMention {
   readonly itemKey: string;
   readonly pageId: string;
@@ -223,11 +223,11 @@ export interface RemovalInput {
   readonly accounting: readonly AccountingEntry[];
   readonly reason?: string;
   readonly run?: string;
-  /** C1.1 (ADR 0098): cleanup_apply's dry run: the plan, each block whole before and after; nothing written. */
+  /** C1.1 (ADR 0099): cleanup_apply's dry run: the plan, each block whole before and after; nothing written. */
   readonly dryRun?: boolean;
 }
 
-/** C1.1 (ADR 0098): the owner's Edit and apply (the draft of a proposal's blocks, and the write of the owner's text). */
+/** C1.1 (ADR 0099): the owner's Edit and apply (the draft of a proposal's blocks, and the write of the owner's text). */
 export interface CleanupEditor {
   draft(projectId: string, w: CleanupWrite): Promise<EditDraft>;
   edit(
@@ -247,7 +247,7 @@ export class Cleanup {
   private ownerWriter: CleanupWriter | null = null;
   private ownerEditor: CleanupEditor | null = null;
   constructor(readonly d: CleanupDeps) {
-    // C1.1 (ADR 0098, part 4): an Inconsistencies item decided or fixed there takes its clean-up finding with it.
+    // C1.1 (ADR 0099, part 4): an Inconsistencies item decided or fixed there takes its clean-up finding with it.
     d.inconsistencies.onResolved?.((projectId, key) => {
       this.d.db
         .prepare('DELETE FROM cleanup_findings WHERE project_id = ? AND item_key = ?')
@@ -255,7 +255,7 @@ export class Cleanup {
     });
   }
 
-  /** C1.1 (ADR 0098): the owner's "Not design history" exclusions, newest first. */
+  /** C1.1 (ADR 0099): the owner's "Not design history" exclusions, newest first. */
   exclusions(projectId: string): Exclusion[] {
     return (
       this.d.db
@@ -272,7 +272,7 @@ export class Cleanup {
     }));
   }
 
-  /** C1.1 (ADR 0098, part 4): the open negated retired mentions standing in a block of a page's text. */
+  /** C1.1 (ADR 0099, part 4): the open negated retired mentions standing in a block of a page's text. */
   private negatedMentions(projectId: string): NegatedMention[] {
     const out: NegatedMention[] = [];
     const items = this.d.inconsistencies.items(projectId, { state: 'open', limit: 100_000, offset: 0 }).items;
@@ -300,7 +300,7 @@ export class Cleanup {
   }
 
   /**
-   * C1.1 (ADR 0098, addendum 11): the owner's "Not design history" on a finding: its matched words are never flagged
+   * C1.1 (ADR 0099, addendum 11): the owner's "Not design history" on a finding: its matched words are never flagged
    * again, on this page or everywhere; the finding goes now. A negated retired mention's finding marks the
    * Inconsistencies item intentional too (one underlying item). Audited.
    */
@@ -364,7 +364,7 @@ export class Cleanup {
     return { exclusion: id, phrase, scope: o.scope, ...(f.itemKey ? { item: f.itemKey } : {}) };
   }
 
-  /** C1.1 (ADR 0098): an exclusion taken back: its words are flagged again from the next scan. Audited. */
+  /** C1.1 (ADR 0099): an exclusion taken back: its words are flagged again from the next scan. Audited. */
   removeExclusion(projectId: string, id: string, actor: string): void {
     const r = this.d.db
       .prepare('DELETE FROM cleanup_exclusions WHERE project_id = ? AND id = ?')
@@ -396,7 +396,7 @@ export class Cleanup {
   }
 
   /**
-   * C1.1 (ADR 0098, part 4): the Inconsistencies items a clean-up write resolves (a negated mention's finding whose
+   * C1.1 (ADR 0099, part 4): the Inconsistencies items a clean-up write resolves (a negated mention's finding whose
    * text the write removes): `fixing` on its job there, settled as a Fix.
    */
   private resolveLinked(
@@ -552,7 +552,7 @@ export class Cleanup {
       excluded: (m) => phrases.has(m),
     }).filter((f) => !run.rejected.has(f.textHash) && !hashes.has(f.textHash));
     yield;
-    // C1.1 (ADR 0098, part 4): a negated retired mention is a finding too (what Remove would take out), the same item.
+    // C1.1 (ADR 0099, part 4): a negated retired mention is a finding too (what Remove would take out), the same item.
     for (const n of run.negated.filter((x) => x.pageId === pageId)) {
       const { start, end } = negatedClauseSpan(n.sentence, n.term);
       const text = n.sentence.slice(start, end).trim();
@@ -1213,7 +1213,7 @@ export class Cleanup {
   }
 
   /**
-   * C1.1 (ADR 0098): the Edit and apply draft of a proposal: the blocks its cuts touch as Markdown, the cuts applied as
+   * C1.1 (ADR 0099): the Edit and apply draft of a proposal: the blocks its cuts touch as Markdown, the cuts applied as
    * far as they can be, and why the automatic plan stops (empty when it does not).
    */
   async draft(projectId: string, id: string): Promise<EditDraft> {
@@ -1234,7 +1234,7 @@ export class Cleanup {
   }
 
   /**
-   * C1.1 (ADR 0098): Edit and apply: the owner's own text for the proposal's blocks, one job with the owner's
+   * C1.1 (ADR 0099): Edit and apply: the owner's own text for the proposal's blocks, one job with the owner's
    * confirmation (If-Match, journalled, Revert on the Review page). The proposal is applied by it. Audited.
    */
   async editApply(

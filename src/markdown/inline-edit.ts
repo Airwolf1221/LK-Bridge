@@ -1,5 +1,5 @@
 /**
- * C1.1 (ADR 0098): one text block's inline content as an editable line of Markdown, and back. The dashboard's "Edit and
+ * C1.1 (ADR 0099): one text block's inline content as an editable line of Markdown, and back. The dashboard's "Edit and
  * apply" holds a block this way:
  *
  * - marks and links as Markdown (`**bold**`, `[text](url)`), written by the converter's own renderer (checked against

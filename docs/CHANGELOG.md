@@ -20,8 +20,27 @@
 - **Clean-up detection**: no bare "Provenance"; retained accounts carry over to the sections after them; new headings
   and phrases ("author-facing", "the discarded", "is retired" …); "rewrite" is in-world beside Yue Bailu, and otherwise
   only proposed.
-- Items that failed with the old split or by-hand errors are open again after the upgrade. Migration `5740`.
-  [ADR 0098](adr/0098-c1-1-edits-on-formatted-text.md)
+- Items that failed with the old split or by-hand errors are open again after the upgrade. Migration `5750`.
+  [ADR 0099](adr/0099-c1-1-edits-on-formatted-text.md)
+
+## Unreleased — R1 System mechanics retired
+
+- **The System's mechanics are gone from the bridge** ([ADR 0098](adr/0098-system-mechanics-retired.md)). Removed: the
+  progression engine and its ledger, Skills System Records, the Skill Tree Builder and agents' suggestions for it; the
+  ten tools `progression_read`, `progression_plan`, `progression_commit`, `progression_reconcile`,
+  `read_system_ledger`, `append_system_ledger`, `skill_tree_list`, `skill_tree_nodes`, `skill_tree_node` and
+  `skill_tree_suggest`; the dashboard's Skill Trees pages and the **Progression** navigation group; the System
+  Statistics group write; and eight settings (`PROGRESSION_LEDGER_DOCUMENT`, `PROGRESSION_LEDGER_FORMAT`,
+  `SYSTEM_STATISTICS_GROUP_WRITE`, `PROGRESSION_NATIVE_JOB_WAIT_SECONDS` and the four `SKILL_TREE_*`). The tools version
+  changes: 90 tools by default, 124 with every tool, 213 with the per-operation tools. The System stays in the lore;
+  the last commit with its mechanics is `d82e812`.
+- **Archived before it is dropped.** At the first start (or `npm run db:migrate`) every row of the System's tables is
+  written to `archives/system-v1-<UTC timestamp>.json.gz` beside the database, with a manifest of each table's rows and
+  schema, read back and counted, recorded in the audit log (`system_mechanics.archive`, with its SHA-256) and copied
+  offsite with the next backup. Only then does migration `5740` drop the tables. If the archive fails, the bridge stops
+  before dropping anything and says why. A database without System rows writes no archive.
+- **Kept, under plainer names:** `set_meter`, `read_infobox` and `set_infobox_row` work as before. The meter style
+  table is now `meter_styles` (rows kept) and `HIDDEN_DOCUMENT_NAME` is unchanged.
 
 ## Unreleased — I1.2 Inconsistency sweeps that decide; legacy era dates; current-canon clean-up
 
@@ -248,7 +267,7 @@
 - V2 floors calculated XP, effective attributes and pool maxima, and shows only whole current resource points.
   It accepts additive percentage bonuses to maxima and preserves exact recovery and debit accounting.
 - New builds use the canon racial arrays or an immutable Nephilim or Devil variant. K6 will supply durable
-  variant storage. [ADR 0089](adr/0089-skills-v2.md) · [K5 guide](progression/skills-v2.md)
+  variant storage. [ADR 0089](adr/0089-skills-v2.md) · K5 guide (removed in R1; at `d82e812`)
 
 ## Unreleased — K4.2 Skills XP display and promotion verification
 
@@ -285,7 +304,7 @@
   with an audited `read_document` reveal. The settings and live probes are documented below.
 
 [Ledger format](adr/0085-progression-ledger.md) · [Hidden documents](adr/0086-hidden-documents.md) ·
-[Live probe steps](progression/live-probe.md)
+live probe steps (removed in R1; at `d82e812`)
 
 ## Unreleased: consent hand-off for Gemini (Chrome's form-action on a redirect chain)
 

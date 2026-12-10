@@ -3,6 +3,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { openDatabase, type Db } from './open.js';
+import {
+  type ArchiveOutcome,
+  archiveSystemTables,
+  defaultArchiveDir,
+  SYSTEM_DROP_MIGRATION,
+} from './system-archive.js';
 
 /**
  * Minimal migration runner shared by every chunk.
@@ -29,6 +35,8 @@ export interface Migration {
 export interface MigrationResult {
   readonly applied: readonly string[];
   readonly alreadyApplied: readonly string[];
+  /** R1 (ADR 0098): the System archive taken before migration 5740, when this run applied it. */
+  readonly systemArchive?: ArchiveOutcome;
 }
 
 /**
@@ -40,6 +48,11 @@ export type MigrationContext = Readonly<Record<string, string | null | undefined
 
 export interface MigrationOptions {
   readonly context?: MigrationContext;
+  /**
+   * R1 (ADR 0098): where the System archive is written before migration 5740 (default: `archives/` next to the
+   * database file; an in-memory database has none, which is refused only when the System tables hold rows).
+   */
+  readonly archiveDir?: string;
 }
 
 export class MigrationError extends Error {
@@ -101,16 +114,30 @@ export function runMigrations(
   );
   const done: string[] = [];
   const already: string[] = [];
+  let systemArchive: ArchiveOutcome | undefined;
+  // R1 (ADR 0098): every System row is archived, read back and counted immediately before 5740 drops the tables. A
+  // failure stops here: 5740 is not applied and nothing is dropped.
+  const before = (m: Migration) => {
+    if (m.file !== SYSTEM_DROP_MIGRATION) return;
+    try {
+      systemArchive = archiveSystemTables(db, { dir: options.archiveDir ?? defaultArchiveDir(db) });
+    } catch (e) {
+      throw new MigrationError(
+        `Stopped before migration ${m.file}: the System archive failed (${e instanceof Error ? e.message : String(e)}). ` +
+          'Nothing was dropped; the System tables are as they were. Fix the cause and start again.',
+      );
+    }
+  };
   db.exec('CREATE TEMP TABLE IF NOT EXISTS migration_context (key TEXT PRIMARY KEY, value TEXT)');
   db.exec('DELETE FROM temp.migration_context');
   const put = db.prepare('INSERT INTO temp.migration_context (key, value) VALUES (?, ?)');
   for (const [k, v] of Object.entries(options.context ?? {})) put.run(k, v ?? null);
   try {
-    for (const m of loadMigrations(dir)) applyOne(db, m, applied, record, done, already);
+    for (const m of loadMigrations(dir)) applyOne(db, m, applied, record, done, already, before);
   } finally {
     db.exec('DROP TABLE IF EXISTS temp.migration_context');
   }
-  return { applied: done, alreadyApplied: already };
+  return { applied: done, alreadyApplied: already, ...(systemArchive ? { systemArchive } : {}) };
 }
 
 function applyOne(
@@ -120,6 +147,7 @@ function applyOne(
   record: { run(...args: unknown[]): unknown },
   done: string[],
   already: string[],
+  before: (m: Migration) => void,
 ): void {
   const prior = applied.get(m.version)?.checksum;
   if (prior !== undefined) {
@@ -131,6 +159,7 @@ function applyOne(
     already.push(m.file);
     return;
   }
+  before(m);
   try {
     db.transaction(() => {
       db.exec(m.sql);
@@ -209,6 +238,14 @@ export function cliMigrationContext(env: NodeJS.ProcessEnv = process.env): {
   return { context: fromEnv, source: 'none' };
 }
 
+/** The line the bridge and `npm run db:migrate` print once the System archive is written (R1, ADR 0098). */
+export function systemArchiveLine(a: ArchiveOutcome): string {
+  const counts = Object.entries(a.counts)
+    .map(([t, n]) => `${t} ${n}`)
+    .join(', ');
+  return `System mechanics archived before migration ${SYSTEM_DROP_MIGRATION}: ${a.path} (${a.bytes} bytes, sha256 ${a.sha256}; ${counts}).`;
+}
+
 /** `npm run db:migrate`: applies pending migrations to DB_PATH (default ./data/bridge.db). */
 function main(): void {
   const path = process.env.DB_PATH ?? './data/bridge.db';
@@ -216,6 +253,8 @@ function main(): void {
   try {
     const { context, source } = cliMigrationContext();
     const result = runMigrations(db, defaultMigrationsDir(), { context });
+    const archived = result.systemArchive;
+    if (archived?.path) process.stdout.write(`${systemArchiveLine(archived)}\n`);
     if (source === 'env file' && result.applied.length > 0) {
       process.stdout.write(`LK_PROJECT_ID was read from ${process.env.LKB_ENV_FILE ?? DEFAULT_ENV_FILE}.\n`);
     }
@@ -224,6 +263,12 @@ function main(): void {
         ? `Applied ${result.applied.length} migration(s): ${result.applied.join(', ')}\n`
         : 'Database is up to date.\n',
     );
+  } catch (err) {
+    // A refused migration (R1: the System archive failing before 5740) is one clear line and exit status 1, as at the
+    // bridge's start, so deploy.sh stops with the reason.
+    if (!(err instanceof MigrationError)) throw err;
+    process.stderr.write(`${err.message}\n`);
+    process.exitCode = 1;
   } finally {
     db.close();
   }

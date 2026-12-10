@@ -171,7 +171,7 @@ describe('a sidebar field: its date replaced inside the field, the rest kept (AD
     ]);
   });
 
-  it('PK-20 a field holding a mention (C1.1, ADR 0098): the date changes, the mention is kept', async () => {
+  it('PK-20 a field holding a mention (C1.1, ADR 0099): the date changes, the mention is kept', async () => {
     const f = findingOf(w, TOVA.name, 'consistency_birth');
     const before = proposalCount(w);
     const { r } = await pickPage(w, f, 'tovareg1');

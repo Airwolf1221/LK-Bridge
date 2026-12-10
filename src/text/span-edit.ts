@@ -1,5 +1,5 @@
 /**
- * C1.1 (ADR 0098): the ONE block-level text editor every planner uses (the clean-up, the Inconsistencies Fix, the
+ * C1.1 (ADR 0099): the ONE block-level text editor every planner uses (the clean-up, the Inconsistencies Fix, the
  * consistency pick, the chronology prose fix, the audits' line fixes). Arkona's pages bold dates and names, link and
  * mention inside most sentences, so an edit made only inside a single text run left most findings un-actionable; this
  * edits a span of a block's text WHEREVER its marks, links, mentions and line breaks fall.

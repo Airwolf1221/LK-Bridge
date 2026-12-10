@@ -30,7 +30,7 @@ export interface CleanupFinding {
   readonly text: string;
   /** The pattern that matched. */
   readonly phrase: string | null;
-  /** C1.1 (ADR 0098): the words the pattern matched (what "Not design history" excludes). */
+  /** C1.1 (ADR 0099): the words the pattern matched (what "Not design history" excludes). */
   readonly matched?: string | null;
   /** C1.1: design history only outside an in-world context ("rewrite"): a proposal, never a small edit. */
   readonly ambiguous?: boolean;
@@ -78,7 +78,7 @@ export interface DetectOptions {
   readonly headings: readonly RegExp[];
   readonly phrases: readonly RegExp[];
   /**
-   * C1.1 (ADR 0098, addendum 11): headings and phrases that are design history only outside an in-world context
+   * C1.1 (ADR 0099, addendum 11): headings and phrases that are design history only outside an in-world context
    * ("rewrite", "pre-rewrite": the Spark's rewriting of history is in-world). Never flagged where the passage or its
    * section names one of `inWorld`; elsewhere flagged **ambiguous** (a proposal for the owner, never a small edit).
    */

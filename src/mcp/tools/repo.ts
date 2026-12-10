@@ -342,8 +342,6 @@ export function finish(
   body: Record<string, unknown>,
   preview: () => unknown,
 ): McpToolResult {
-  // An internal Skills operation consumes the S2 outcome before shaping its own MCP result.
-  if (ctx.skillsFence) return { content: [], structuredContent: body };
   const named = { project: pd.project.name, ...body };
   const text = JSON.stringify(named);
   if (text.length <= pd.settings.resultMaxChars) return render(body, pd);

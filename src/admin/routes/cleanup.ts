@@ -9,7 +9,7 @@
  * - `GET  /api/admin/cleanup/proposals?state&pageId`: agents' proposals, with their flags and accounting.
  * - `POST /api/admin/cleanup/proposals/:id/accept` `{ keep?, confirm: true }`: accept (or edit and accept: `keep` names
  *   the cuts or blocks to leave as they are).
- * - `POST /api/admin/cleanup/proposals/:id/draft`: C1.1 (ADR 0098), Edit and apply's draft: the blocks the proposal's
+ * - `POST /api/admin/cleanup/proposals/:id/draft`: C1.1 (ADR 0099), Edit and apply's draft: the blocks the proposal's
  *   cuts touch as Markdown, the cuts applied as far as they can be, and why an automatic plan stops (if it does).
  * - `POST /api/admin/cleanup/proposals/:id/edit-apply` `{ documentId?, blocks: [{ blockId, base, markdown }], confirm }`:
  *   the owner's own text for those blocks, one job (If-Match, journalled, Revert on the Review page).
@@ -28,7 +28,7 @@ import { limitSchema, parseInput, projectFor, projectParam, type Register } from
 
 const idArg = z.object({ id: z.string().min(3).max(80) });
 
-/** C1.1 (ADR 0098): an Edit and apply's blocks (each the Markdown the owner started from and their text). */
+/** C1.1 (ADR 0099): an Edit and apply's blocks (each the Markdown the owner started from and their text). */
 export const ownerEditArgs = {
   documentId: z.string().min(1).max(64).optional(),
   blocks: z

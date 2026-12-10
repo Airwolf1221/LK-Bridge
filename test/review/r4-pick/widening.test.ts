@@ -272,7 +272,7 @@ describe('the sentence’s date, and nothing else (ADR 0064 D6.2)', () => {
     );
   });
 
-  it('PK-06 a date split by a bold run (C1.1, ADR 0098): only the date changes, the bold kept where it was', async () => {
+  it('PK-06 a date split by a bold run (C1.1, ADR 0099): only the date changes, the bold kept where it was', async () => {
     const f = findingOf(w, FENN.name, 'consistency_birth');
     const before = proposalCount(w);
     const runs = runsOf(w, 'fennreg1', 'fennp1');
@@ -424,7 +424,7 @@ describe('depth: what else the first occurrence reaches, and the block guards', 
     expect(textOf(w, 'listreg1', 'listp2')).toBe('Lise Toft was born in 4A 100.');
   });
 
-  it('PK-71 a date split by a mention whose label is the day and month (C1.1, ADR 0098): the label’s words change, so the mention goes, and the pick says so', async () => {
+  it('PK-71 a date split by a mention whose label is the day and month (C1.1, ADR 0099): the label’s words change, so the mention goes, and the pick says so', async () => {
     const f = findingOf(w, MENA.name, 'consistency_birth');
     const values = await valuesOf(w, f);
     expect(values.map((v) => v.value)).toContain('Camue 2nd, 4A 100');

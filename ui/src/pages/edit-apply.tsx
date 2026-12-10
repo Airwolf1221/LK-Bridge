@@ -1,5 +1,5 @@
 /**
- * C1.1 (ADR 0098): Edit and apply, the dashboard's answer wherever the bridge cannot make a change by itself. It holds
+ * C1.1 (ADR 0099): Edit and apply, the dashboard's answer wherever the bridge cannot make a change by itself. It holds
  * the affected block (or blocks) as Markdown, pre-filled with the suggested change applied as far as it could be, and
  * the reason the automatic plan stopped. Mentions read as [[Name]]; a piece the bridge cannot write (an inline icon) is
  * a ⟦keep N⟧ token, which can be moved but never deleted. Apply writes through the same job path as any Fix (If-Match,

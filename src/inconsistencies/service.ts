@@ -238,7 +238,7 @@ export type InconsistencyFixer = (
   },
 ) => Promise<{ readonly jobId?: string; readonly proposalId?: string; readonly summary: string | null }>;
 
-/** C1.1 (ADR 0098): the Edit and apply of a stale passage's block (./fix.ts, set by the runtime with the tool layer). */
+/** C1.1 (ADR 0099): the Edit and apply of a stale passage's block (./fix.ts, set by the runtime with the tool layer). */
 export interface InconsistencyEditor {
   draft(
     projectId: string,
@@ -325,7 +325,7 @@ interface SubjectResult {
   readonly excluded: Partial<Record<Exclusion, number>>;
   /** The passages as the context lists them (authority pages first, then by page), made once. */
   sorted?: readonly Passage[];
-  /** C1.1 (ADR 0098, addendum 10): each listed passage's changedAt, worked out once. */
+  /** C1.1 (ADR 0099, addendum 10): each listed passage's changedAt, worked out once. */
   changed?: Map<string, ChangedAt>;
 }
 
@@ -339,7 +339,7 @@ export interface ContextOptions {
   readonly term?: string;
 }
 
-/** C1.1 (ADR 0098, addendum 10): how many page pieces' normalised histories are kept. */
+/** C1.1 (ADR 0099, addendum 10): how many page pieces' normalised histories are kept. */
 const HISTORY_CACHE_PIECES = 400;
 
 /** I1.1: one passage of a page as the sweeps read it (cached per page content), with its text folded in lower case. */
@@ -447,11 +447,11 @@ export class Inconsistencies {
   private fixer: InconsistencyFixer | null = null;
   private editor: InconsistencyEditor | null = null;
   /**
-   * C1.1 (ADR 0098, addendum 10): each page piece's history, normalised once (bounded; emptied with each new generation,
+   * C1.1 (ADR 0099, addendum 10): each page piece's history, normalised once (bounded; emptied with each new generation,
    * as a new snapshot makes one).
    */
   private readonly histories = new Map<string, NormState[]>();
-  /** C1.1 (ADR 0098, part 4): told when an item is decided or its fix starts (the clean-up drops its twin finding). */
+  /** C1.1 (ADR 0099, part 4): told when an item is decided or its fix starts (the clean-up drops its twin finding). */
   private readonly resolvedListeners: ((projectId: string, key: string) => void)[] = [];
   /** I1.1: one inconsistency computation per project at a time. */
   private readonly lock = new ProjectLock();
@@ -614,7 +614,7 @@ export class Inconsistencies {
     const t = q.trim();
     const exact = subjects.find((s) => s.key === t || s.identityPageId === t || s.key === `page:${t}`);
     if (exact) return exact;
-    // C1.1 (ADR 0098, addendum 9): an office several people hold names no one subject.
+    // C1.1 (ADR 0099, addendum 9): an office several people hold names no one subject.
     if (isSharedOffice(t))
       throw new InconsistencyError(
         409,
@@ -1449,7 +1449,7 @@ export class Inconsistencies {
     r.sorted ??= [...passages].sort(
       (a, b) => Number(b.authority) - Number(a.authority) || a.pageName.localeCompare(b.pageName),
     );
-    // C1.1 (ADR 0098, addendum 10): narrowed by page, by authority or elsewhere, or by a word or phrase.
+    // C1.1 (ADR 0099, addendum 10): narrowed by page, by authority or elsewhere, or by a word or phrase.
     const term = o.term ? normText(o.term) : '';
     const filtered =
       o.page || o.where || term
@@ -1499,7 +1499,7 @@ export class Inconsistencies {
                 {
                   key: k,
                   via: hits.find((h) => h.subjectKey === s.key)!.via,
-                  // C1.1 (ADR 0098, addendum 9): an office several people hold is always shared.
+                  // C1.1 (ADR 0099, addendum 9): an office several people hold is always shared.
                   shared: hits.length > 1 || isSharedOffice(k),
                   ...(isSharedOffice(k) ? { office: true } : {}),
                 },
@@ -1881,7 +1881,7 @@ export class Inconsistencies {
     const slicer = new Slicer();
     for (const p of list) {
       if (slicer.due()) await slicer.turn();
-      // C1.1 (ADR 0098, addendum 10): a passage's changedAt is kept with the subject's cached passages.
+      // C1.1 (ADR 0099, addendum 10): a passage's changedAt is kept with the subject's cached passages.
       const had = known?.get(p.id);
       if (had) {
         out.set(p.id, had);
@@ -2536,7 +2536,7 @@ export class Inconsistencies {
     return d;
   }
 
-  /** C1.1 (ADR 0098, part 4): `f` is told when an item is decided, or a fix of it starts. */
+  /** C1.1 (ADR 0099, part 4): `f` is told when an item is decided, or a fix of it starts. */
   onResolved(f: (projectId: string, key: string) => void): void {
     this.resolvedListeners.push(f);
   }
@@ -2546,7 +2546,7 @@ export class Inconsistencies {
   }
 
   /**
-   * C1.1 (ADR 0098, part 4): an item resolved from the clean-up pane (one underlying item): the clean-up's write of its
+   * C1.1 (ADR 0099, part 4): an item resolved from the clean-up pane (one underlying item): the clean-up's write of its
    * passage (`fixing` on its job, settled as a Fix) or the owner's "Not design history" there (`intentional`). Quiet
    * when the item is no longer open.
    */
@@ -2684,7 +2684,7 @@ export class Inconsistencies {
     };
   }
 
-  /** C1.1 (ADR 0098): the stale passage an action on an item edits (named, or the only one). */
+  /** C1.1 (ADR 0099): the stale passage an action on an item edits (named, or the only one). */
   private stalePassage(i: PaneItem, passageId?: string): Obj & { role: string } {
     const stale = i.passages.filter((p) => p.role === 'stale');
     const p = passageId
@@ -2702,7 +2702,7 @@ export class Inconsistencies {
   }
 
   /**
-   * C1.1 (ADR 0098): Edit and apply's draft for an item: the stale passage's block as Markdown, the suggested text (or
+   * C1.1 (ADR 0099): Edit and apply's draft for an item: the stale passage's block as Markdown, the suggested text (or
    * `text`, the owner's) applied as far as it can be, and why an automatic Fix would stop (empty when it would not).
    */
   async draft(
@@ -2730,7 +2730,7 @@ export class Inconsistencies {
         'NOT_NEGATED',
         'Remove is for a negated mention of a retired description; use Fix for this one.',
       );
-    // C1.1 (ADR 0098, part 4): Remove takes out the negated clause, or the whole sentence when nothing else stands.
+    // C1.1 (ADR 0099, part 4): Remove takes out the negated clause, or the whole sentence when nothing else stands.
     const removed = o.remove ? withoutNegatedClause(before, typeof p.term === 'string' ? p.term : '') : null;
     const suggested =
       removed !== null
@@ -2751,7 +2751,7 @@ export class Inconsistencies {
   }
 
   /**
-   * C1.1 (ADR 0098): Edit and apply: the owner's own text for the passage's block(s), one job with the owner's
+   * C1.1 (ADR 0099): Edit and apply: the owner's own text for the passage's block(s), one job with the owner's
    * confirmation; the item is `fixing` while it runs, `fixed` once it finished (as a Fix). Audited.
    */
   async editApply(

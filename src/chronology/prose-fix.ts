@@ -9,7 +9,7 @@
  * - **Re-located, never searched for**: each finding's exact old text at its occurrence index among the whole
  *   occurrences of that text in the live block (or field), placed in its runs as the full-text index reads them. Not
  *   there: the finding is SKIPPED, changed since the audit, and nothing is written for it.
- * - **Edited with the shared editor** (C1.1, ADR 0098: `editRunsAt`, src/text/span-edit.ts): the change made wherever
+ * - **Edited with the shared editor** (C1.1, ADR 0099: `editRunsAt`, src/text/span-edit.ts): the change made wherever
  *   marks, links, mentions and line breaks fall in it; the text around it, with its marks, links and mentions, and every
  *   other block, exactly as it was. An inline element the bridge cannot write inside the change stops it (refused, with
  *   the block as Markdown for the dashboard's Edit and apply).
@@ -97,7 +97,7 @@ export interface ProseOutcome {
   readonly evidence: { readonly mapId: string | null; readonly rows: readonly string[] };
   readonly why?: string;
   /**
-   * C1.1 (ADR 0098): where the shared editor stopped (an inline element it cannot write, a mention cut in part): the
+   * C1.1 (ADR 0099): where the shared editor stopped (an inline element it cannot write, a mention cut in part): the
    * block as Markdown with the change applied as far as it could be, for the dashboard's Edit and apply.
    */
   readonly draft?: { readonly documentId: string; readonly blocks: SpanPlanStopped['blocks'] };
@@ -186,7 +186,7 @@ function withContent(list: readonly unknown[], id: string, content: unknown[]): 
   });
 }
 
-/** C1.1 (ADR 0098): a correction written with formatting of its own (`**4A 600**`, `[[Name]]`) is read as Markdown. */
+/** C1.1 (ADR 0099): a correction written with formatting of its own (`**4A 600**`, `[[Name]]`) is read as Markdown. */
 export const carriesMarkdown = (s: string): boolean =>
   /\*\*[^*\s][^*]*\*\*|(?<![\w*])\*[^*\s][^*]*\*(?![\w*])/u.test(s);
 
@@ -353,7 +353,7 @@ export function planProseFix(
           );
         continue;
       }
-      // C1.1 (ADR 0098): every finding of the field located first, then edited right to left with the shared editor
+      // C1.1 (ADR 0099): every finding of the field located first, then edited right to left with the shared editor
       // (marks, links and mentions kept wherever they fall).
       const located: { f: ProseFixFinding; at: number; len: number }[] = [];
       const { text } = placedText(runs);
@@ -454,7 +454,7 @@ export function planProseFix(
       continue;
     }
     let after: Obj[] = [...body];
-    // C1.1 (ADR 0098): each finding located in its block's part, then each part's findings edited right to left with
+    // C1.1 (ADR 0099): each finding located in its block's part, then each part's findings edited right to left with
     // the shared editor (marks, links and mentions kept wherever they fall; an inline element the bridge cannot write
     // stops it, with the block as Markdown for Edit and apply).
     const byBlock = new Map<

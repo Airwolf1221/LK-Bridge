@@ -1,5 +1,5 @@
 /**
- * C1.1 (ADR 0098): the shared block-level text editor, against formatted fixtures: bold, italic and both inside a
+ * C1.1 (ADR 0099): the shared block-level text editor, against formatted fixtures: bold, italic and both inside a
  * sentence, mentions kept and removed, a link, a hard line break, marks crossing both ends, an unsupported inline node
  * in and next to the span, seam tidying, and a span running across two blocks.
  */

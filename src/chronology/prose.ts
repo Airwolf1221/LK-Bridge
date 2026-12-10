@@ -1619,7 +1619,7 @@ export class ChronologyProse {
     if (!parts) return null; // not in the snapshot's pieces: the fix re-locates it live
     const hit = locate(parts, item.text, item.occurrence);
     if (!hit) return null;
-    // C1.1 (ADR 0098): the shared editor decides: a split by bold, a link, a mention or a line break no longer stops
+    // C1.1 (ADR 0099): the shared editor decides: a split by bold, a link, a mention or a line break no longer stops
     // the fix; only what it cannot do (an inline element it cannot write inside the date) does.
     const r = editRunsAt(parts[hit.part]!.runs, hit.at, item.text.length, item.to ?? item.text);
     if (r.ok || r.code === 'NOT_FOUND') return null;

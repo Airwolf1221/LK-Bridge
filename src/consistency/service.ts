@@ -207,7 +207,7 @@ export function nameValuePredicate(
 }
 
 /**
- * C1.1 (ADR 0098, addendum 8): a sidebar's way of saying "no name": "Undefined", "Not established", "N/A", and any
+ * C1.1 (ADR 0099, addendum 8): a sidebar's way of saying "no name": "Undefined", "Not established", "N/A", and any
  * "None <word>" ("None established", "None given", "None recorded"). Never a name or an alias of anyone.
  */
 const PLACEHOLDER_NAME =
@@ -577,7 +577,7 @@ export class Consistency {
       titleLike: (k: string) => {
         const t = compiled.words.titles;
         const bare = k.replace(/^(?:the|a|an)\s+/u, '');
-        // C1.1 (ADR 0098, addendum 9): an office several people hold counts as a title.
+        // C1.1 (ADR 0099, addendum 9): an office several people hold counts as a title.
         return t.has(k) || t.has(bare) || isSharedOffice(bare);
       },
       chronologyPageId,

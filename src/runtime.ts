@@ -1,6 +1,4 @@
-import { skillsWriteGuard } from './progression/adapter/scope.js';
 import { allTableDocumentIds } from './chronology/parts.js';
-import { SkillsJournal } from './progression/adapter/journal.js';
 import { IndexClassifyService } from './packs/indextax/service.js';
 import { approvedIndexTaxonomy, navOrderingInForce } from './packs/indextax/rules.js';
 import { approvedMapRules } from './packs/maps-rules.js';
@@ -43,18 +41,10 @@ import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { applyStoredSettings } from './admin/index.js';
-import { DEFAULT_PROGRESSION_SETTINGS } from './config/tools.js';
+import { DEFAULT_HIDDEN_DOCUMENT_NAME } from './config/tools.js';
 import { invalidateTextIndexForVisibility, isHiddenDocument, protectRawReads } from './documents/hidden.js';
-import {
-  INFOBOX_VERIFY,
-  LEDGER_APPEND_CHECK,
-  LEDGER_VERIFY,
-  infoboxVerifier,
-  ledgerAppendChecker,
-  ledgerVerifier,
-} from './progression/native/checks.js';
-import { ledgerGuard } from './progression/native/guard.js';
-import { METER_STYLE_STORE, MeterStyles } from './progression/native/meters.js';
+import { INFOBOX_VERIFY, infoboxVerifier } from './facts/infobox.js';
+import { METER_STYLE_STORE, MeterStyles } from './facts/meters.js';
 import type { ConfigSettingsRuntime } from './admin/config-settings.js';
 import { createRestartControl } from './admin/restart.js';
 import { createLiveOverrides, liveToolsSettings } from './config/live.js';
@@ -105,9 +95,6 @@ import { RenameService } from './packs/rename/service.js';
 import { subjectRenameRefusal } from './packs/rename/guard.js';
 import { createMaintenance, type Maintenance } from './maintenance/index.js';
 import { createMappings, type Mappings } from './mappings/index.js';
-import { SkillTreeStore } from './skilltrees/store.js';
-import { SkillTreeAgents } from './skilltrees/agents.js';
-import { SkillTreeSuggestions } from './skilltrees/suggestions.js';
 import { createPolicy, type Policy } from './policy/index.js';
 import { systemClock } from './lk/index.js';
 import { createAssets, type AssetService } from './assets/index.js';
@@ -239,10 +226,6 @@ export interface Runtime {
   readonly maintenance: Maintenance;
   /** Repository mappings: data model and owner commands (chunk 6). */
   readonly mappings: Mappings;
-  /** T1 (ADR 0091): the Skill Tree Builder's drafts, their history, import and export. */
-  readonly skillTrees: SkillTreeStore;
-  /** T2 (ADR 0092): agents' suggestions for the trees' nodes (kept apart from the drafts). */
-  readonly skillTreeSuggestions: SkillTreeSuggestions;
   /** v2 A2: the repository tree of each project's AI REPOSITORY (build, after-write updates, sweep, check, queries). */
   readonly tree: TreeService;
   /** v2 A3: the type registry and taxonomy, name resolution, ordering and character placement, per project. */
@@ -426,8 +409,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   const settingsEnv = o.settingsEnv ?? process.env;
   const configLive = createLiveOverrides(o.db);
   const toolsSettings = liveToolsSettings(o.toolsSettings, configLive, settingsEnv);
-  const progression = toolsSettings.progression ?? DEFAULT_PROGRESSION_SETTINGS;
-  const hidden = (name: unknown) => isHiddenDocument(name, progression.hiddenDocumentName);
+  const hiddenDocumentName = toolsSettings.hiddenDocumentName ?? DEFAULT_HIDDEN_DOCUMENT_NAME;
+  const hidden = (name: unknown) => isHiddenDocument(name, hiddenDocumentName);
   const meterStyles = new MeterStyles(o.db);
   const logOptions = { level: o.logLevel ?? config.logLevel, base: { component: 'engine' } };
   const log = o.logStream ? pino(logOptions, o.logStream) : pino(logOptions);
@@ -465,7 +448,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
       'took over the database from a bridge process that is no longer running',
     );
   }
-  invalidateTextIndexForVisibility(o.db, progression.hiddenDocumentName, (o.clock ?? systemClock).now());
+  invalidateTextIndexForVisibility(o.db, hiddenDocumentName, (o.clock ?? systemClock).now());
   // v2 A1: one governor per project (its key's tiers and its project tier), with counts that survive a restart
   // (governor_counters, one row per project). Each project's key is checked below, without blocking start-up.
   // OPS2: the encrypted secret store. A missing or wrong master key only makes the secrets it cannot open unavailable
@@ -805,13 +788,6 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     combineGuards(
       // C2d (ADR 0036 decision 5): an approval covers only the pages it listed (checked again inside the lock).
       new PageScopeGuard(),
-      skillsWriteGuard((id) => lifecycleFrom(projectStore.byId(id)?.settings)),
-      ledgerGuard(
-        (projectId, resourceId, documentId) =>
-          tree.queries.node(projectId, resourceId).data?.documents.find((d) => d.id === documentId)?.name,
-        progression.ledgerDocument,
-      ),
-
       new CanonicalGuard({
         settings: (projectId) => projectStore.byId(projectId)?.settings,
         templateOf,
@@ -1460,8 +1436,6 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   });
   const detachBlockIds = blockIds.attach();
   const detachAuditCheckers = [
-    engine.registerAsyncChecker(LEDGER_APPEND_CHECK, ledgerAppendChecker),
-    engine.registerChecker(LEDGER_VERIFY, ledgerVerifier),
     engine.registerAsyncChecker(INFOBOX_VERIFY, infoboxVerifier),
     engine.registerRecordHandler((job, _step, params) => {
       const { resourceId, propertyId, itemId, style } = (
@@ -2021,23 +1995,6 @@ export function createRuntime(o: RuntimeOptions): Runtime {
           thread: o.watchdog?.thread === true,
         });
   watchdog?.start();
-  // T1 (ADR 0091): the Skill Tree Builder's drafts; its three settings are read on each save.
-  const skillTrees = new SkillTreeStore(
-    o.db,
-    () => (o.clock ?? systemClock).now(),
-    () => ({
-      historyIntervalMs: (toolsSettings.skillTreeHistoryIntervalSeconds ?? 300) * 1000,
-      historyMax: toolsSettings.skillTreeHistoryMax ?? 200,
-      maxElements: toolsSettings.skillTreeMaxElements ?? 20_000,
-    }),
-  );
-  // T2 (ADR 0092): agents' suggestions, kept apart from the drafts; read and written by the skill_tree_* tools.
-  const skillTreeSuggestions = new SkillTreeSuggestions(
-    o.db,
-    () => (o.clock ?? systemClock).now(),
-    () => ({ openMax: toolsSettings.skillTreeOpenSuggestionsMax ?? 5_000 }),
-  );
-  const skillTreeAgents = new SkillTreeAgents(o.db, skillTrees, skillTreeSuggestions);
   const mappings = createMappings({
     db: o.db,
     engine,
@@ -2066,7 +2023,6 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     uploadGuard,
     services: {
       meterStyles,
-      skillsJournal: new SkillsJournal(o.db),
       auditReveal: (actor, projectId, resourceId, documentId) =>
         policy.store.audit(actor, 'read_document.reveal', documentId, undefined, { projectId, resourceId }),
       tree,
@@ -2095,7 +2051,6 @@ export function createRuntime(o: RuntimeOptions): Runtime {
       // v2 E2: the audits (audit_findings).
       audits,
       undatedEvents,
-      skillTrees: { store: skillTrees, agents: skillTreeAgents, suggestions: skillTreeSuggestions },
       // v2 E4: the undo of a block-by-block write that stopped part-way.
       blockwiseUndo,
       // v3 F3a (ADR 0050): the setting packs.
@@ -2149,13 +2104,13 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   consistency.setPicker(bridgePicker(toolDeps));
   // I1 (ADR 0094): the Inconsistencies page's Fix, through the chronology prose fix's plan (one job, If-Match).
   inconsistencies.setFixer(bridgeInconsistencyFixer(toolDeps));
-  // C1.1 (ADR 0098): Edit and apply, where an automatic Fix stops (and whenever the owner wants their own text).
+  // C1.1 (ADR 0099): Edit and apply, where an automatic Fix stops (and whenever the owner wants their own text).
   inconsistencies.setEditor(bridgeInconsistencyEditor(toolDeps));
   legacyDates.setEditor(bridgeInconsistencyEditor(toolDeps));
   // I1.2 (ADR 0097): a legacy date's accept is that Fix's path; the owner's clean-up accepts run as the owner's write.
   legacyDates.setFixer(bridgeInconsistencyFixer(toolDeps));
   cleanup.setOwnerWriter(ownerCleanupWriter(toolDeps));
-  // C1.1 (ADR 0098): the owner's Edit and apply (on the Clean-up and Inconsistencies pages).
+  // C1.1 (ADR 0099): the owner's Edit and apply (on the Clean-up and Inconsistencies pages).
   cleanup.setOwnerEditor(ownerCleanupEditor(toolDeps));
   const bridgeTools = createBridgeTools(toolDeps, { exposePerOpTools: config.mcp.exposePerOpTools });
   // The agent-facing proposal tools (read-only, own proposals only, per project), with the budget footer like every
@@ -2257,8 +2212,6 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     evaluation,
     maintenance,
     mappings,
-    skillTrees,
-    skillTreeSuggestions,
     tree,
     registry,
     assets,

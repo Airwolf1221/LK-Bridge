@@ -903,7 +903,7 @@ export function parseInlineLine(md: string): Obj[] | null {
 }
 
 /**
- * C1.1 (ADR 0098): one line of inline Markdown, as the owner or a planner wrote it, into LegendKeeper runs, with
+ * C1.1 (ADR 0099): one line of inline Markdown, as the owner or a planner wrote it, into LegendKeeper runs, with
  * `[[names]]` resolved through `resolve`. Null runs (and the reason) when it is not one line of inline text or a name
  * does not resolve to exactly one page.
  */

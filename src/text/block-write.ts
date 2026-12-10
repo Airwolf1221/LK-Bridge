@@ -1,5 +1,5 @@
 /**
- * C1.1 (ADR 0098): the write every text planner shares, and the dashboard's "Edit and apply".
+ * C1.1 (ADR 0099): the write every text planner shares, and the dashboard's "Edit and apply".
  *
  * - `runBodyEdit`: a document's body, as read live, and the body after the edit, written as the bridge writes a page:
  *   block by block (`planBlockwise`: unchanged blocks keep their ids and every field), the document compared whole

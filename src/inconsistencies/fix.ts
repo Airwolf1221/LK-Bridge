@@ -5,7 +5,7 @@
  * - **Live read** of the page and the passage's document (or its sidebar), once, as every fix plans.
  * - **Located, never searched for**: the passage as the index held it is found again in its block (or field); not there
  *   (the page changed since): refused, nothing written. The owner's text is compared with it and only the words that
- *   differ are replaced (widened to whole words). C1.1 (ADR 0098): with the shared editor, wherever marks, links and
+ *   differ are replaced (widened to whole words). C1.1 (ADR 0099): with the shared editor, wherever marks, links and
  *   mentions fall; where it still stops (an inline element it cannot write, the page changed), the block comes back as
  *   Markdown (`NeedsEditError`) for the owner's Edit and apply.
  * - **Written as the bridge writes**: block by block with the document compared inside the lock and If-Match chained,
@@ -169,7 +169,7 @@ export function bridgeInconsistencyFixer(deps: ToolDeps): InconsistencyFixer {
     }
     const page = { pageId: t.pageId, pageName: t.pageName, documentId: t.documentId ?? '' };
     const liveBody = t.documentId ? live.documents.get(t.documentId) : null;
-    /** C1.1 (ADR 0098): never a dead end: the block as it stands (or as far as the change could go), for Edit and apply. */
+    /** C1.1 (ADR 0099): never a dead end: the block as it stands (or as far as the change could go), for Edit and apply. */
     const stop = (reason: string, code: string, message: string): never => {
       const draft =
         t.field === null && liveBody && t.blockId ? draftOfBlock(page, liveBody, t.blockId, reason) : null;
@@ -266,7 +266,7 @@ export function bridgeInconsistencyFixer(deps: ToolDeps): InconsistencyFixer {
 }
 
 /**
- * C1.1 (ADR 0098): the Inconsistencies page's Edit and apply: the draft of a stale passage's block (the suggested text
+ * C1.1 (ADR 0099): the Inconsistencies page's Edit and apply: the draft of a stale passage's block (the suggested text
  * applied as far as it can be), and the owner's edited blocks written as one job with the owner's confirmation.
  */
 export function bridgeInconsistencyEditor(deps: ToolDeps): {

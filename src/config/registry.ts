@@ -40,7 +40,6 @@ export const SETTING_GROUPS = [
   { id: 'proposals', label: 'Proposals and policy' },
   { id: 'automation', label: 'Audits and automation' },
   { id: 'chronology', label: 'Chronology' },
-  { id: 'skilltrees', label: 'Skill Tree Builder' },
   { id: 'snapshots', label: 'Snapshots, backups and the journal' },
   { id: 'mcp', label: 'MCP and tools' },
   { id: 'dashboard', label: 'Dashboard and auth' },
@@ -511,48 +510,6 @@ const SPECS: readonly Spec[] = [
     applies: 'now',
   },
 
-  // ---------------------------------------------------------------- Skill Tree Builder (T1, ADR 0091)
-  {
-    key: 'SKILL_TREE_HISTORY_INTERVAL_SECONDS',
-    schema: 'tools',
-    group: 'skilltrees',
-    label: 'Time between automatic history entries',
-    description:
-      'The Skill Tree Builder saves a draft a moment after every change; it keeps a copy in the tree’s history at most this often (0: at every save). The owner’s checkpoints, imports and restores are always kept.',
-    unit: UNITS.secondsAsMinutes,
-    applies: 'now',
-  },
-  {
-    key: 'SKILL_TREE_HISTORY_MAX',
-    schema: 'tools',
-    group: 'skilltrees',
-    label: 'History entries kept per tree',
-    description:
-      'The most saved states one skill tree keeps. Above it the oldest automatic entries are removed first, then the oldest of the rest.',
-    unit: UNITS.count,
-    applies: 'now',
-  },
-  {
-    key: 'SKILL_TREE_MAX_ELEMENTS',
-    schema: 'tools',
-    group: 'skilltrees',
-    label: 'Roots and nodes per tree',
-    description:
-      'The most roots and nodes one skill tree draft may hold; a save or import above it is refused. The canvas is measured smooth at 3,000 nodes and 4,000 links.',
-    unit: UNITS.count,
-    applies: 'now',
-  },
-  {
-    key: 'SKILL_TREE_OPEN_SUGGESTIONS_MAX',
-    schema: 'tools',
-    group: 'skilltrees',
-    label: 'Open suggestions per tree',
-    description:
-      'The most open agent suggestions and questions one skill tree may hold awaiting your review; an agent’s submission past it is refused until you have reviewed some. A brake on a runaway agent, never on your own edits.',
-    unit: UNITS.count,
-    applies: 'now',
-  },
-
   // ---------------------------------------------------------------- Jobs and engine
   {
     key: 'LK_READ_ONLY',
@@ -775,49 +732,12 @@ const SPECS: readonly Spec[] = [
   },
 
   {
-    key: 'PROGRESSION_LEDGER_DOCUMENT',
-    schema: 'tools',
-    group: 'mcp',
-    label: 'Progression ledger document',
-    description: 'Name of the append-only progression ledger document.',
-    applies: 'next_start',
-  },
-  {
-    key: 'PROGRESSION_LEDGER_FORMAT',
-    schema: 'tools',
-    group: 'mcp',
-    label: 'Progression ledger format',
-    description:
-      'Store each event in one JSON code block by default. Table is the fallback for an empty ledger.',
-    applies: 'now',
-  },
-  {
     key: 'HIDDEN_DOCUMENT_NAME',
     schema: 'tools',
     group: 'mcp',
     label: 'Hidden document name',
     description: 'The bridge hides this exact document name and names starting with it followed by “ - ”.',
     applies: 'next_start',
-  },
-  {
-    key: 'SYSTEM_STATISTICS_GROUP_WRITE',
-    schema: 'tools',
-    group: 'mcp',
-    label: 'Write System Statistics as a group',
-    description:
-      'Send existing System Statistics row changes in one updateProperty call. Enable after the live probe.',
-    applies: 'now',
-  },
-
-  {
-    key: 'PROGRESSION_NATIVE_JOB_WAIT_SECONDS',
-    schema: 'tools',
-    group: 'mcp',
-    label: 'Skills wait per queued native job',
-    description:
-      'How long a Skills commit or reconcile waits for each queued native job before returning it as pending.',
-    unit: UNITS.seconds,
-    applies: 'now',
   },
 
   // ---------------------------------------------------------------- Snapshots, backups and the journal

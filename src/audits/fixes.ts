@@ -1824,7 +1824,7 @@ async function fixArtLayout(d: FixDeps, projectId: string, f: Finding): Promise<
       const block = findBlock(isObj(doc) && Array.isArray(doc.blocks) ? doc.blocks : [], blockId);
       if (!block || !version) throw stale(`The line ${blockId} is no longer in the document.`);
       const runs = Array.isArray(block.content) ? (block.content as Obj[]) : [];
-      // C1.1 (ADR 0098): the shared editor, wherever formatting, a link or a mention falls in the path.
+      // C1.1 (ADR 0099): the shared editor, wherever formatting, a link or a mention falls in the path.
       const edit = editRuns(runs, from, to, { occurrence: 'first' });
       if (!edit.ok)
         throw new AuditError(

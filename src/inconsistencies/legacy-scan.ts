@@ -158,12 +158,12 @@ export class LegacyDates {
   constructor(readonly d: LegacyDeps) {}
 
   private editor: InconsistencyEditor | null = null;
-  /** C1.1 (ADR 0098): the Edit and apply of a legacy date's block. */
+  /** C1.1 (ADR 0099): the Edit and apply of a legacy date's block. */
   setEditor(e: InconsistencyEditor): void {
     this.editor = e;
   }
 
-  /** C1.1 (ADR 0098): Edit and apply's draft: the date's block as Markdown, the conversion (or `text`) applied. */
+  /** C1.1 (ADR 0099): Edit and apply's draft: the date's block as Markdown, the conversion (or `text`) applied. */
   async draft(projectId: string, key: string, text?: string): Promise<EditDraft> {
     if (!this.editor)
       throw new InconsistencyError(503, 'FIX_UNAVAILABLE', 'The fix is not available in this bridge build.');
@@ -184,7 +184,7 @@ export class LegacyDates {
     });
   }
 
-  /** C1.1 (ADR 0098): Edit and apply: the owner's text for the date's block, one job (as Accept). Audited. */
+  /** C1.1 (ADR 0099): Edit and apply: the owner's text for the date's block, one job (as Accept). Audited. */
   async editApply(
     projectId: string,
     key: string,

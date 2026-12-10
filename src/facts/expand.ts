@@ -18,7 +18,7 @@
  * page once, when the job ends.
  */
 import { EXPECT_STEP, VERIFY_STEP, type ExpectCheck, type VerifyTarget } from '../jobs/internal-steps.js';
-import { rowsContentHash, stateHash, type SidebarPropertyState } from '../jobs/sidebar-state.js';
+import { rowsContentHash, type SidebarPropertyState } from '../jobs/sidebar-state.js';
 import type { StepSpec } from '../jobs/types.js';
 import { rowStates, type FactsPlan, type LinkTarget } from './plan.js';
 import type { SidebarProperty } from './sidebar.js';
@@ -117,8 +117,7 @@ export function expandFacts(
   };
   const kvLabel = plan.property ? plan.property.title : 'facts';
   const rowWrites = plan.writes.filter((w) => w.op !== 'updateProperty');
-  const groupWrites = plan.writes.filter((w) => w.groupBefore !== undefined);
-  const collWrites = plan.writes.filter((w) => w.op === 'updateProperty' && !w.groupBefore);
+  const collWrites = plan.writes.filter((w) => w.op === 'updateProperty');
   const checks: ExpectCheck[] = Object.entries(o.propertyVersions ?? {}).map(
     ([propertyId, propertyVersion]) => ({
       kind: 'propertyVersion',
@@ -128,17 +127,6 @@ export function expandFacts(
       propertyVersion,
     }),
   );
-  for (const w of groupWrites) {
-    const property = sidebar.find((p) => p.id === w.propertyId)!;
-    if (!o.propertyVersions?.[property.id])
-      checks.push({
-        kind: 'propertyVersion',
-        label: property.title,
-        resourceId: page.id,
-        propertyId: property.id,
-        propertyVersion: property.propertyVersion,
-      });
-  }
   if (o.wholeSidebar) {
     checks.push({
       label: 'sidebar',
@@ -186,16 +174,6 @@ export function expandFacts(
       ...(i === 0 && preImage ? { journalPreImage: preImage } : {}),
     });
   });
-  for (const w of groupWrites) {
-    steps.push({
-      op: w.op,
-      params: w.params,
-      expectCurrent: { state: 'property', hash: stateHash(w.groupBefore), label: kvLabel },
-      journalPreImage: w.groupBefore,
-      deferTreeReread: true,
-      journalOperation: { ...journalOperation, write: w.label },
-    });
-  }
   for (const w of collWrites) {
     const title = plan.links.find((l) => l.propertyId === w.propertyId)?.title ?? w.propertyId;
     steps.push({
@@ -211,7 +189,7 @@ export function expandFacts(
     });
   }
   const properties = [
-    ...(plan.property && (rowWrites.length > 0 || groupWrites.length > 0)
+    ...(plan.property && rowWrites.length > 0
       ? [{ id: plan.property.id, title: plan.property.title, rows: rowStates(plan.rowsAfter) }]
       : []),
     ...plan.links

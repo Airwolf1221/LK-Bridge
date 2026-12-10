@@ -1,5 +1,5 @@
 /**
- * C1.1 (ADR 0098): the pure rules beside the shared editor. The clean-up's detection as the owner corrected it
+ * C1.1 (ADR 0099): the pure rules beside the shared editor. The clean-up's detection as the owner corrected it
  * (addendum 11 and the mid-turn note on "rewrite"), Remove's negated clause (part 4), placeholder names (addendum 8),
  * offices several people hold (addendum 9), and Edit and apply's Markdown round trip.
  */

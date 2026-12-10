@@ -22,7 +22,7 @@
  *   `{ key, text?, confirm: true }`, `POST …/bulk-accept` `{ keys, confirm: true }`, `POST …/reject` `{ key, note? }`,
  *   `POST …/reopen` `{ key }`: legacy era dates in current canon (an accept is one job, If-Match, with Revert).
  *
- * C1.1 (ADR 0098): never a dead end. A Fix or Accept the bridge cannot make by itself answers `NEEDS_EDIT` with
+ * C1.1 (ADR 0099): never a dead end. A Fix or Accept the bridge cannot make by itself answers `NEEDS_EDIT` with
  * `details.draft` (the affected blocks as Markdown, the change applied as far as it could be, and why it stopped);
  * Edit and apply writes the owner's own text:
  * - `POST /api/admin/inconsistencies/draft` `{ key, passageId?, text?, remove? }` (`remove`: a negated mention's Remove), `POST …/edit-apply`

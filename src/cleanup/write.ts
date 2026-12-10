@@ -1,6 +1,6 @@
 /**
  * I1.2 (ADR 0097, part 8): the clean-up's write. One job per page: the document read live once, the sentences and
- * clauses cut from their blocks (C1.1, ADR 0098: through the shared editor, wherever marks, links and mentions fall;
+ * clauses cut from their blocks (C1.1, ADR 0099: through the shared editor, wherever marks, links and mentions fall;
  * the seam tidied; a block left empty goes), the sections'
  * blocks removed (a section holding an `unsupported` block is refused: it is never dropped), planned block by block
  * (`planBlockwise`) and written with If-Match chained, read back and journalled under the workstream "Current-canon
@@ -91,7 +91,7 @@ export interface CleanupBlockChange {
 }
 
 /**
- * The body with the cuts and removals made. C1.1 (ADR 0098): each cut through the shared editor (`planSpan`), wherever
+ * The body with the cuts and removals made. C1.1 (ADR 0099): each cut through the shared editor (`planSpan`), wherever
  * marks, links and mentions fall; where it stops, a `NeedsEditError` carrying the affected blocks for Edit and apply.
  */
 export function cutBlocks(
@@ -260,7 +260,7 @@ export function ownerCleanupWriter(
 }
 
 /**
- * C1.1 (ADR 0098): the draft for a proposal's Edit and apply: the blocks its cuts touch, as Markdown, with the cuts
+ * C1.1 (ADR 0099): the draft for a proposal's Edit and apply: the blocks its cuts touch, as Markdown, with the cuts
  * applied as far as they can be (the reason, where the automatic plan stops).
  */
 export async function cleanupDraft(

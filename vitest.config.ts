@@ -56,9 +56,8 @@ const INCLUDE = [
   'test/m1/**/*.test.ts', // M1: map pages and their tabs (ADR 0093)
   'test/snapshots-scale/**/*.test.ts', // the Snapshots freeze at Arkona's scale (ADR 0042 amendment 2)
   'test/sandbox-mock/**/*.test.ts', // CR-2026-11-R4 (S): every sandbox check, run against the mock in the ordinary suite
-  'test/skilltrees/**/*.test.ts', // T1: the Skill Tree Builder (ADR 0091)
   'test/inconsistencies/**/*.test.ts', // I1: inconsistencies (ADR 0094)
-  'test/c11/**/*.test.ts', // C1.1: automatic edits on formatted text (ADR 0098)
+  'test/c11/**/*.test.ts', // C1.1: automatic edits on formatted text (ADR 0099)
   'test/ui/**/*.test.{ts,tsx}',
 ];
 

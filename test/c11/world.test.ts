@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument -- parsed JSON */
 /**
- * C1.1 (ADR 0098) against the REAL stack on the mock LegendKeeper (test/consistency/world.ts; never the live bridge,
+ * C1.1 (ADR 0099) against the REAL stack on the mock LegendKeeper (test/consistency/world.ts; never the live bridge,
  * never LegendKeeper): every wired path writes on formatted text, and every dashboard item has an action.
  *
  * - The owner's first example (a sentence split by bold dates and a mention): cleanup_apply's dry run, then the cut;

@@ -63,7 +63,7 @@ export function normalisedHistory(states: readonly HistoryState[]): NormState[] 
 }
 
 /**
- * `changedAtOf` on states already normalised. C1.1 (ADR 0098, addendum 10): a large subject's deep offsets read
+ * `changedAtOf` on states already normalised. C1.1 (ADR 0099, addendum 10): a large subject's deep offsets read
  * thousands of passages on long pages; normalising every snapshot of the page for every passage made a page of the
  * context take minutes, so a page's history is normalised once and kept.
  */
@@ -190,7 +190,7 @@ export function resolveIdentity(
   index: ReadonlyMap<string, readonly IdentityHit[]>,
   name: string,
 ): IdentityHit[] {
-  // C1.1 (ADR 0098, addendum 9): an office several people hold never resolves to one person.
+  // C1.1 (ADR 0099, addendum 9): an office several people hold never resolves to one person.
   if (isSharedOffice(name)) return [];
   return [...(index.get(nameKeyOf(name)) ?? [])];
 }

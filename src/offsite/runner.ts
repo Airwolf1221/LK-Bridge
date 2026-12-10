@@ -59,6 +59,11 @@ export interface RunnerOptions {
   readonly dbPath: string;
   readonly snapshotDir: string;
   readonly backupDir: string;
+  /**
+   * R1 (ADR 0098): the archives directory next to the database (the System archive). Copied, never synced, when it
+   * exists, so a file once on Drive stays there.
+   */
+  readonly archiveDir?: string;
   readonly requestDir: string;
   /** BRIDGE_PUBLIC_URL (names the default folder). */
   readonly publicUrl?: string;
@@ -453,6 +458,10 @@ export class OffsiteRunner {
               'offsite-*.db.gz',
             ],
           });
+        }
+        const archives = this.o.archiveDir;
+        if (archives && (await exists(archives))) {
+          plan.push({ name: 'archives', args: () => ['copy', archives, `${CRYPT_REMOTE}:archives`] });
         }
         for (const p of plan) {
           const r = await s.rc([...p.args(), ...s.common]);

@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- the service's JSON answers */
 /**
- * C1.1 (ADR 0098, addendum 10): a large subject's context at every offset. Mehrana al-Khalid has 6,633 passages, and
+ * C1.1 (ADR 0099, addendum 10): a large subject's context at every offset. Mehrana al-Khalid has 6,633 passages, and
  * inconsistency_subject_context timed out from offset 3,000: each passage's changedAt normalised every snapshot of its
  * page again, so a page of the context on long, much-snapshotted pages took minutes. Here a subject named in 7,000
  * passages (80 long pages of 100 sentences each, some archived, every page with 30 snapshots of about 15 kB): the whole context pages

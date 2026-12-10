@@ -234,7 +234,7 @@ on the page, in the same job or proposal, measured when the job runs; `lastMajor
 
 **`lk_upload_image`** `{ name, base64 | url, contentType?, description?, folderId?, waitSeconds? }`: see [Image upload](#image-upload-v1-lk_upload_image). For converted, verified and placed images use `upload_image` ([Images](#images-v2-d3)).
 
-**Per-operation tools.** With `MCP_EXPOSE_PER_OP_TOOLS=true` the bridge also registers `lk_op_<operationId>` for all 89 operations (223 tools in all with the Arkona pack's thirty-three tools, I1's five `inconsistency_*` tools, I1.2's nine (`inconsistency_declare_retired`, `inconsistency_retired_candidates`, `inconsistency_prioritise`, `legacy_dates`, `legacy_date_set_kind` and the four `cleanup_*` tools), T2's four `skill_tree_*` tools, M1's `add_map_tab`, v3 F14's `chronology_prose_fix`, v3 F13's `arkona_create_territory`, v3 F6a's `arkona_reference_types`, v3 F6b's `arkona_index_classify`, v3 F7c's `upload_image_archive` and `bridge_archive_status`, v3 F3a's `arkona_create_character`, v3 F3b's four, v3 F3c's five, v3 F3d's `arkona_rename`, v3 F3e's `arkona_split_appraisal` and `arkona_split_owner`, v3 F3f's `arkona_retag_audit` and `arkona_retag_apply` and v3 F4a's `arkona_name_check` and `arkona_brief`, v3 F4b's `arkona_consistency`, `arkona_as_of`, `arkona_as_of_coverage` and `arkona_consistency_suggest`, v3 F4c's `arkona_story_create`, `arkona_chapter_plan`, `arkona_chapter_save`, `arkona_chapter_insert`, `arkona_chapter_move`, `arkona_chapter_context`, `arkona_chapter_check` and `arkona_promote_from_chapter`, v3 F5c's `arkona_identity_reconcile`, v3 F7b's `arkona_get_art`, and v3 F3d's `bridge_job_resume` and v3 F5c's `bridge_workstream`, `bridge_workstream_report` and `query_facts`; 225 with the policy layer’s two proposal tools; a generic pack tool for a data-only type, below, adds one more). Each takes the operation's own input (`path`, `query`, `ifMatch`, `body`) plus `detail` (and `allowUnsupportedLoss` / `confirm` on writes), runs through exactly the same path, and records its own name as the job's tool. `access` equals the operation's kind. Annotations come from the operation: reads are read-only and idempotent; writes are `destructiveHint: true` when the operation's risk is `destructive` or `admin`, and `idempotentHint: true` for PUT, DELETE, move, restore, assign-block-ids and delete-shapes. This lists about 600 KB of schemas, which is why it is off by default.
+**Per-operation tools.** With `MCP_EXPOSE_PER_OP_TOOLS=true` the bridge also registers `lk_op_<operationId>` for all 89 operations (213 tools in all with the Arkona pack's thirty-three tools, I1's five `inconsistency_*` tools, I1.2's nine (`inconsistency_declare_retired`, `inconsistency_retired_candidates`, `inconsistency_prioritise`, `legacy_dates`, `legacy_date_set_kind` and the four `cleanup_*` tools), M1's `add_map_tab`, v3 F14's `chronology_prose_fix`, v3 F13's `arkona_create_territory`, v3 F6a's `arkona_reference_types`, v3 F6b's `arkona_index_classify`, v3 F7c's `upload_image_archive` and `bridge_archive_status`, v3 F3a's `arkona_create_character`, v3 F3b's four, v3 F3c's five, v3 F3d's `arkona_rename`, v3 F3e's `arkona_split_appraisal` and `arkona_split_owner`, v3 F3f's `arkona_retag_audit` and `arkona_retag_apply` and v3 F4a's `arkona_name_check` and `arkona_brief`, v3 F4b's `arkona_consistency`, `arkona_as_of`, `arkona_as_of_coverage` and `arkona_consistency_suggest`, v3 F4c's `arkona_story_create`, `arkona_chapter_plan`, `arkona_chapter_save`, `arkona_chapter_insert`, `arkona_chapter_move`, `arkona_chapter_context`, `arkona_chapter_check` and `arkona_promote_from_chapter`, v3 F5c's `arkona_identity_reconcile`, v3 F7b's `arkona_get_art`, and v3 F3d's `bridge_job_resume` and v3 F5c's `bridge_workstream`, `bridge_workstream_report` and `query_facts`; 215 with the policy layer’s two proposal tools; a generic pack tool for a data-only type, below, adds one more). Each takes the operation's own input (`path`, `query`, `ifMatch`, `body`) plus `detail` (and `allowUnsupportedLoss` / `confirm` on writes), runs through exactly the same path, and records its own name as the job's tool. `access` equals the operation's kind. Annotations come from the operation: reads are read-only and idempotent; writes are `destructiveHint: true` when the operation's risk is `destructive` or `admin`, and `idempotentHint: true` for PUT, DELETE, move, restore, assign-block-ids and delete-shapes. This lists about 600 KB of schemas, which is why it is off by default.
 
 ### Bridge awareness
 
@@ -380,60 +380,17 @@ live document visibility before the body read. A hidden document returns its nam
 { "resource": "Asagiri Miyabi", "section": "Biography" }
 ```
 
-### Progression native tools
+### Meters and infoboxes
 
 `get_resource` returns a `propertyVersion` with each sidebar property. Meters include their mode, display flags and
 ordered items. The properties in the low-level reads have the same version. `set_facts` accepts `propertyVersions`
-as a map from property id to version. With `SYSTEM_STATISTICS_GROUP_WRITE` enabled, edits to existing System Statistics
-rows can use one whole-group update while keeping the rows' ids and ranks.
+as a map from property id to version.
 
-| Tool                   | Inputs                                                                                                  | Result                                                                                                                                                                                           |
-| ---------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `set_meter`            | `resource`, `propertyId`, `propertyVersion`, `edit`, optional `dryRun`                                  | Plan or verified job for one item. `edit.operation` is `set`, `remove` or `add`. All take `itemId`. `set` and `add` take `current` and `max`. `add` also takes `name` and zero-based `position`. |
-| `read_infobox`         | `resource`, optional `document`, `blockId`                                                              | Named key-value groups and rows, with the document version.                                                                                                                                      |
-| `set_infobox_row`      | `resource`, optional `document`, `blockId`, `property`, `row`, `text`, `baseVersion`, optional `dryRun` | Plan or conditional write and readback of the named row.                                                                                                                                         |
-| `read_system_ledger`   | `resource`                                                                                              | Parsed events, version, selected format, malformed entries and display-summary warnings.                                                                                                         |
-| `append_system_ledger` | `resource`, S1 `event`, optional `dryRun`                                                               | Conditional append with verified readback or the already stored event on an exact replay.                                                                                                        |
-
-[Ledger format](adr/0085-progression-ledger.md) · [Live probe steps](progression/live-probe.md)
-
-### Skills System Records
-
-| Tool                    | Input                                                                   | Result                                                                                                                                     |
-| ----------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `progression_read`      | `page`, `view: author or holder`, optional `project`                    | Engine head and replayed view. Author reads include rule and graph revisions, facts, native versions and differences.                      |
-| `progression_plan`      | `page`, `source`, optional `project`                                    | Author dry run with full before/after projections, event, native differences and a plan token. A refusal gives its reasons.                |
-| `progression_commit`    | `page`, `source`, `planToken`, optional `project`                       | Re-plan, append once, sync, independently verify and mark the sequence. Requires a write connection to Arkona.                             |
-| `progression_reconcile` | `page`, optional `project`, optional `restoreProjection` decision token | Repair unfinished projections or return drift with both values. Pass the returned decision token only after the owner selects restoration. |
-
-Progress shows the XP into the current interval and its cost in both System Statistics and the Skills infobox, or
-`At cap`. Regime is managed only in the infobox. If a page still shows the previous ratio format, the author read
-reports expected Progress drift. The owner's `restoreProjection` decision updates the display without changing the ledger.
-Unversioned commands on new ledgers use `skills-v2`, which shows whole XP and whole current pool points. Existing
-ledgers inherit their current rule version when a command omits it. [K5 guide](progression/skills-v2.md)
-
-A fixture source has the shape `{"kind":"fixture","scenario":"S1","seq":"1"}`. Scenarios range from S1 to S5 and sequences are positive decimal strings. A private source has the shape `{"kind":"hidden","digest":"<sha256>"}` and names a canonical K3 command in a JSON code block in Hidden. Both write tools require the confirmed Working navigation, BWRK prefix and Working lifecycle on the live page. [Adapter ADR](adr/0088-skills-native-adapter.md) · [Owner probe](progression/k4-live-probe.md)
-
-### Skill trees (T2)
-
-The owner's Skill Tree Builder drafts (ADR 0091), and agents' suggestions for their blank nodes. All four work on the
-bridge's own database: no LegendKeeper request and no budget. A tree is named by its id (`st_…`), `graphId@version`, or
-a graphId held at one version only.
-
-| Tool                 | Scope | Inputs                                                                                                                                     | Result                                                                                                                                                                                                                                                                                  |
-| -------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `skill_tree_list`    | read  | optional `project`                                                                                                                         | Each tree: id, graphId, version, name, the owner's description, kind, currency, rule set, node counts by status and category, open suggestions and questions.                                                                                                                           |
-| `skill_tree_nodes`   | read  | `tree`, optional `region` (`""`: none), `category`, `status`, `hasSuggestions`, `hasRejections`, `hasQuestions`, `limit` (≤ 200), `offset` | The nodes sorted by id: id, category, region, label, status, intent, a summary of the content, suggestion counts; `total`, `nextOffset`.                                                                                                                                                |
-| `skill_tree_node`    | read  | `tree`, `node`, optional `steps` (1–4, default 2)                                                                                          | The node's whole context: format and rules for its category (D63, D64), intent, region and its note, content, neighbours, elements within `steps`, the roots that reach it with the cheapest cost, approved notables nearby, the tree's description, earlier suggestions and questions. |
-| `skill_tree_suggest` | write | `tree`, and `node` with `content` and `rationale` (optional `revision`, `replaces`) or with `question`; or `items` (up to 20 of those)     | `recorded`: each suggestion's id, node and kind. Nothing changes the tree; the owner approves in the builder. A refusal is `SUGGESTION_REFUSED` with `refusals` (node, code, message) and nothing of the batch stored.                                                                  |
-
-Refusal codes in `refusals`: `NODE_NOT_FOUND`, `ROOT_NOT_SUGGESTABLE`, `RATIONALE_REQUIRED`, `NODE_APPROVED` (an
-approved node without `revision: true`), `REPLACES_INVALID` (not your own open suggestion for that node),
-`INVALID_CONTENT` (the shape), `CONTENT_FORMAT` (the category's format) and `ENGINE_REFUSED` (the engine's rule, by its
-name: `integral flat required: …`). Other errors: `TREE_NOT_FOUND`, `TREE_AMBIGUOUS`, `TOO_MANY_OPEN` (the tree's open
-items are at `SKILL_TREE_OPEN_SUGGESTIONS_MAX`) and `INVALID_INPUT`. No tool approves, at any scope. The submitter is
-recorded from the connection (the profile's label and the token kind). [ADR 0092](adr/0092-skill-tree-agent-suggestions.md)
-· [Guide section](bridge-guide.md#skill-trees)
+| Tool              | Inputs                                                                                                  | Result                                                                                                                                                                                           |
+| ----------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `set_meter`       | `resource`, `propertyId`, `propertyVersion`, `edit`, optional `dryRun`                                  | Plan or verified job for one item. `edit.operation` is `set`, `remove` or `add`. All take `itemId`. `set` and `add` take `current` and `max`. `add` also takes `name` and zero-based `position`. |
+| `read_infobox`    | `resource`, optional `document`, `blockId`                                                              | Named key-value groups and rows, with the document version.                                                                                                                                      |
+| `set_infobox_row` | `resource`, optional `document`, `blockId`, `property`, `row`, `text`, `baseVersion`, optional `dryRun` | Plan or conditional write and readback of the named row.                                                                                                                                         |
 
 ### The guides
 
@@ -3580,7 +3537,7 @@ and is for proposals only (`MOVED_NEEDS_PROPOSAL`). Other refusals: `NOT_A_SMALL
 icon or a mention; the affected blocks come back as a draft for the owner), `UNSUPPORTED_BLOCK` (never dropped), `EDIT_CAP_REACHED`,
 `PROPOSAL_CAP_REACHED`, `REJECTED_BY_OWNER`, `DUPLICATE_PROPOSAL`, `NOT_CURRENT_CANON`.
 
-**C1.1: formatted text** ([ADR 0098](adr/0098-c1-1-edits-on-formatted-text.md)). Every planner that changes prose
+**C1.1: formatted text** ([ADR 0099](adr/0099-c1-1-edits-on-formatted-text.md)). Every planner that changes prose
 (`cleanup_apply`, the owner's accepts, `inconsistency_fix`, legacy-date accepts, the consistency pick, the chronology
 prose fixes) matches its text across runs: bold, italic, links and mentions no longer stop it (`NOT_ONE_PIECE` is gone).
 Marks are kept; a mention or link whose label goes is removed whole and listed (`alsoRemoves` in `cleanup_apply`'s
