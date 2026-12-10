@@ -435,6 +435,8 @@ export const baseRoutes = (): Routes => ({
   },
   // v3 F3.4 (ADR 0055): the Review badge (direct writes not reviewed yet).
   'GET /review/counts': { unreviewed: 0, byProject: {} },
+  // C1.2 (ADR 0100): the Settings badge (settings whose built-in defaults changed since the owner looked).
+  'GET /settings/attention': { count: 0, keys: [] },
   'GET /clients': {
     profiles,
     defaultScope: 'read',

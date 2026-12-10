@@ -129,6 +129,7 @@ export const configView = (over: Record<string, unknown> = {}) => ({
   pendingRestart: 1,
   restart: { available: true, reason: null, last: null, inProgress: false },
   dropped: [],
+  attention: [],
   ...over,
 });
 

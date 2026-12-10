@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased — C1.2 List settings layered over their defaults
+
+- **Your list settings no longer freeze the defaults.** `CLEANUP_PHRASE_PATTERNS`, `CLEANUP_HEADING_PATTERNS` and
+  `RETIRED_TERM_STOPLIST` are stored as your additions (each with an optional note) and removals over the built-in
+  defaults. The list the bridge uses is the defaults less your removals, then your additions. Defaults added in code
+  reach you at once.
+- **Converted for you, once.** At the first start, a stored full copy becomes additions and removals, judged against
+  the defaults it was saved with, and each conversion is in the audit log. Your `CLEANUP_PHRASE_PATTERNS` (the defaults
+  plus two System patterns) becomes exactly those two additions, with nothing removed: C1.1's new phrases now apply,
+  and its retired `pre-rewrite` is dropped from the list.
+- **The Settings page** shows each such setting in three parts: the built-in defaults (Remove / Restore), your additions
+  with their notes, and **New since you last looked** (Acknowledge), plus the effective list, read-only. The Settings
+  entry in the navigation has a badge while anything is new.
+- **Scalars**: a setting you overrode whose default has changed since shows "the default changed from X to Y since you
+  set this" until acknowledged. Its value is unchanged.
+- Consumers (the clean-up scan, the write-time lint, the retired-term checks) read the effective list through one
+  helper, `effectiveList`. [ADR 0100](adr/0100-c1-2-layered-list-settings.md)
+
 ## Unreleased — C1.1 Automatic edits on formatted text; every dashboard item actionable
 
 - **Formatting no longer stops a change.** One editor now serves every automatic change to prose: the clean-up's cuts,

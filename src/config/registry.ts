@@ -929,7 +929,7 @@ const SPECS: readonly Spec[] = [
     group: 'automation',
     label: 'Retired descriptions: terms too generic',
     description:
-      'Comma-separated words no retired description may use as a term (an agent’s or yours): a sentence using one proves nothing about the old design.',
+      'Words no retired description may use as a term (an agent’s or yours): a sentence using one proves nothing about the old design. Kept as your additions and removals over the built-in list, so words added to it later reach you.',
     type: 'list',
     applies: 'now',
   },
@@ -957,7 +957,7 @@ const SPECS: readonly Spec[] = [
     group: 'automation',
     label: 'Clean-up: heading patterns',
     description:
-      'The headings of provenance and former-history sections the current-canon clean-up finds, as a JSON array of regular expressions (matched without case).',
+      'The headings of provenance and former-history sections the current-canon clean-up finds: regular expressions, matched without case. Kept as your additions and removals over the built-in patterns, so patterns added to them later reach you.',
     type: 'json',
     applies: 'now',
   },
@@ -967,7 +967,7 @@ const SPECS: readonly Spec[] = [
     group: 'automation',
     label: 'Clean-up: phrase patterns',
     description:
-      'The design-history phrases the current-canon clean-up and the write-time lint find in a sentence, as a JSON array of regular expressions (matched without case). Phrases, never lone words: “former Caliph” is in-world.',
+      'The design-history phrases the current-canon clean-up and the write-time lint find in a sentence: regular expressions, matched without case. Phrases, never lone words: “former Caliph” is in-world. Kept as your additions and removals over the built-in patterns, so patterns added to them later reach you.',
     type: 'json',
     applies: 'now',
   },

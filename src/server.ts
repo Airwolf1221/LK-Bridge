@@ -40,6 +40,8 @@ import {
 import { InstanceLockError } from './projects/index.js';
 import { RESTART_EXIT_CODE } from './admin/restart.js';
 import { loadEffectiveConfiguration } from './config/effective.js';
+import { convertStoredListSettings } from './config/layered-lists.js';
+import { baselineScalarDefaults } from './config/default-notices.js';
 import { type Db, openDatabase, optimizeDatabase, type OptimizeResult } from './db/open.js';
 import {
   type BridgeInfo,
@@ -593,6 +595,13 @@ async function main(): Promise<void> {
     // v3 F8 (ADR 0073): the Settings page's values on top of the environment (dashboard → environment → default).
     // Bootstrap settings and secrets are never stored there, so DB_PATH, the listen address and the keys are the
     // environment's alone. A stored value that no longer loads is left out (named, never its value).
+    // C1.2 (ADR 0100): list settings stored as plain copies become layered over their defaults, once, audited.
+    for (const c of convertStoredListSettings(db, Date.now())) {
+      process.stdout.write(
+        `Converted ${c.key} to additions and removals over its defaults: ${c.added.length} added, ${c.removed.length} removed.\n`,
+      );
+    }
+    baselineScalarDefaults(db, Date.now());
     const effective = loadEffectiveConfiguration(process.env, db);
     ({ config, authConfig, policySettings, toolsSettings, adminSettings, maintenanceSettings } =
       effective.bundle);

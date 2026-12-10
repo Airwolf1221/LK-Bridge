@@ -12,13 +12,8 @@ import type { Inconsistencies } from '../inconsistencies/service.js';
 import { passageSentences } from '../inconsistencies/service.js';
 import { findLegacyDates } from '../inconsistencies/legacy.js';
 import { normHash, clip } from '../inconsistencies/text.js';
-import {
-  DEFAULT_CLEANUP_HEADING_PATTERNS,
-  DEFAULT_CLEANUP_PHRASE_PATTERNS,
-  DEFAULT_LEGACY_ERA_MAP,
-  parseEraMapSafe,
-  patternListSafe,
-} from '../config/canon-defaults.js';
+import { DEFAULT_LEGACY_ERA_MAP, parseEraMapSafe } from '../config/canon-defaults.js';
+import { compilePatterns } from '../config/layered-lists.js';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -30,8 +25,9 @@ export interface LintDeps {
   readonly db: Db;
   readonly inconsistencies: Inconsistencies;
   readonly mode: () => 'off' | 'warn' | 'refuse';
-  readonly headingPatterns: () => string;
-  readonly phrasePatterns: () => string;
+  /** C1.2 (ADR 0100): the effective lists (`effectiveList`), read on each use. */
+  readonly headingPatterns: () => readonly string[];
+  readonly phrasePatterns: () => readonly string[];
   readonly eraMap: () => string;
 }
 
@@ -83,12 +79,8 @@ export function canonLint(d: LintDeps) {
     } catch {
       return null; // no approved consistency rules: no current-canon scope to lint against
     }
-    const headings =
-      patternListSafe(d.headingPatterns()) ??
-      patternListSafe(JSON.stringify(DEFAULT_CLEANUP_HEADING_PATTERNS))!;
-    const phrases =
-      patternListSafe(d.phrasePatterns()) ??
-      patternListSafe(JSON.stringify(DEFAULT_CLEANUP_PHRASE_PATTERNS))!;
+    const headings = compilePatterns(d.headingPatterns());
+    const phrases = compilePatterns(d.phrasePatterns());
     const map = parseEraMapSafe(d.eraMap()) ?? parseEraMapSafe(DEFAULT_LEGACY_ERA_MAP)!;
     const read = pageUnits(d.db, 'indexed');
     const findings: Obj[] = [];

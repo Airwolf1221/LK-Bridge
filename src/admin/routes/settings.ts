@@ -115,6 +115,44 @@ export const registerSettings: Register = (api, ctx) => {
       entry: need().set(key, 'amount' in b ? { amount: b.amount, unit: b.unit } : { value: b.value }),
     };
   });
+  /**
+   * C1.2 (ADR 0100): a list setting layered over its defaults: `{ add: [{ value, note }], remove: [...] }`, or a plain
+   * list (converted: an entry in the defaults is implied, one not in them added, a default missing from it removed).
+   */
+  const listBody = z.object({
+    value: z.union([
+      z.object({
+        add: z
+          .array(
+            z.union([
+              z.string().max(1_000),
+              z.object({ value: z.string().max(1_000), note: z.string().max(500).nullish() }).strict(),
+            ]),
+          )
+          .max(1_000)
+          .optional(),
+        remove: z.array(z.string().max(1_000)).max(1_000).optional(),
+      }),
+      z.array(z.string().max(1_000)).max(1_000),
+      z.string().max(200_000),
+    ]),
+    confirm,
+  });
+  api.put('/settings/config/:key/list', (req) => {
+    const { key } = parseInput(keyParam, req.params);
+    const b = parseInput(listBody, req.body);
+    return { entry: need().set(key, { value: b.value }) };
+  });
+  /** C1.2: the owner has looked at the defaults that changed (a list's new defaults, a scalar's changed default). */
+  api.post('/settings/config/:key/acknowledge', (req) => {
+    const { key } = parseInput(keyParam, req.params);
+    return { entry: need().acknowledge(key) };
+  });
+  /** C1.2: the settings with news in their defaults (the Settings navigation badge). */
+  api.get('/settings/attention', () => {
+    const keys = model ? model.attention() : [];
+    return { count: keys.length, keys };
+  });
   api.post('/settings/config/:key/reset', (req) => {
     const { key } = parseInput(keyParam, req.params);
     parseInput(z.object({ confirm }), req.body);

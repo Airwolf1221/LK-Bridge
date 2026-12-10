@@ -4,7 +4,7 @@ import { PROJECT_STATUS_LABELS, fmtAgo } from './format';
 import { Link, Router, useRoute } from './router';
 import { Sidebar, type NavItem } from './sidebar';
 import { StreamProvider, useStream, useStreamEvent, type SourceFactory } from './stream';
-import { useNow, useReloadOn } from './hooks';
+import { useApi, useNow, useReloadOn } from './hooks';
 import { ProjectProvider, useProject, useScopedApi } from './project';
 import { ReauthProvider } from './reauth';
 import type { ProposalCounts, ReviewCounts, SessionInfo } from './types';
@@ -307,6 +307,10 @@ function Shell({ session }: { session: SessionInfo }) {
   const review = useScopedApi<ReviewCounts>('/review/counts');
   useReloadOn(['job', 'policy', 'project'], review.reload, 800);
   const unreviewed = review.data?.unreviewed ?? 0;
+  // C1.2 (ADR 0100): settings whose built-in defaults changed since the owner last looked; a save or Acknowledge clears it.
+  const attention = useApi<{ count: number }>('/settings/attention');
+  useReloadOn(['policy'], attention.reload, 800);
+  const settingsNews = attention.data?.count ?? 0;
   const [, setTick] = useState(0);
   useStreamEvent('unauthenticated', () => setTick((n) => n + 1));
   const live = {
@@ -331,8 +335,8 @@ function Shell({ session }: { session: SessionInfo }) {
           top={TOP_NAV}
           items={NAV}
           path={path}
-          badges={{ '/proposals': pending, '/review': unreviewed }}
-          badgeWords={{ '/review': 'unreviewed' }}
+          badges={{ '/proposals': pending, '/review': unreviewed, '/settings': settingsNews }}
+          badgeWords={{ '/review': 'unreviewed', '/settings': 'with changed defaults' }}
         />
         <div className="sidebar-foot">
           <span className="live" role="status" aria-label={`Live updates: ${live}`}>
