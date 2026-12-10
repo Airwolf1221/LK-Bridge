@@ -76,7 +76,8 @@ it('archives every System row, reads it back, records it, then drops the tables 
   fill(db);
   const archiveDir = join(tmp('archives-'), 'archives');
   const result = runMigrations(db, defaultMigrationsDir(), { archiveDir });
-  expect(result.applied).toEqual(['5740_retire_system.sql']);
+  // The migrations after it (5750 on: C1.1, ADR 0099) apply in the same run.
+  expect(result.applied[0]).toBe('5740_retire_system.sql');
   const a = result.systemArchive!;
   expect(a.path).toMatch(/archives\/system-v1-\d{8}T\d{6}Z\.json\.gz$/);
   expect(a.counts).toEqual({
