@@ -121,11 +121,9 @@ describe('list settings layered over their defaults (C1.2)', () => {
       within(list).getByRole('button', { name: `Restore the default pattern ${DEFAULTS[1]}` }),
     ).toBeTruthy();
     expect(
-      (
-        within(list).getByLabelText('Note', {
-          selector: '#list-CLEANUP_PHRASE_PATTERNS-note-0',
-        }) as HTMLInputElement
-      ).value,
+      within(list).getByLabelText<HTMLInputElement>('Note', {
+        selector: '#list-CLEANUP_PHRASE_PATTERNS-note-0',
+      }).value,
     ).toBe('Retired in R1');
     const news = within(list).getByTestId('list-new-CLEANUP_PHRASE_PATTERNS');
     expect(news).toHaveTextContent('New since you last looked');
@@ -184,7 +182,7 @@ describe('list settings layered over their defaults (C1.2)', () => {
     const user = userEvent.setup();
     await user.type(within(list).getByLabelText('New pattern'), '\\b[[(open');
     expect(within(list).getByRole('alert')).toHaveTextContent('Not a regular expression');
-    expect((within(list).getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(list).getByRole<HTMLButtonElement>('button', { name: 'Add' }).disabled).toBe(true);
   });
 
   it('Acknowledge sends the acknowledgement, for a list and for a scalar’s changed default', async () => {
