@@ -189,15 +189,6 @@ export const SECTION_ALIASES: Readonly<Record<string, Readonly<Record<string, re
       'CANON_ONLY',
       'CANON_ONLY_LINT',
     ],
-    // T2 (ADR 0092): agents' suggestions for the owner's skill tree drafts.
-    'Skill trees': [
-      'skill tree',
-      'skill tree builder',
-      'skill_tree_suggest',
-      'skill_tree_node',
-      'blank nodes',
-      'suggest a node',
-    ],
     'Arkona characters': [
       'Make an Arkona character, or add pages to one',
       'Setting packs (Arkona characters)',
@@ -424,8 +415,6 @@ const KEYWORDS: Readonly<Record<string, string>> = {
     'inconsistency inconsistencies sweep contradiction stale passage report decide basis question legacy era date',
   // Not "history" nor "lint": they stand for "snapshot" and "audit" (synonym groups), which keep their own sections.
   'Current canon only': 'cleanup clean-up design provenance retcon',
-  'Skill trees':
-    'skill tree node blank suggestion suggest notable mastery ability improvement signature D63 D64',
   'Navigation and subject indexes': 'nav index prefix classify classification role routing',
   // v3 F6c (ADR 0080): "nation" also names Arkona owners, so the subindex words lead here.
   'Territories, nations and their subindexes':

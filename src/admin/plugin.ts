@@ -42,7 +42,6 @@ import { registerEvaluation } from './routes/evaluation.js';
 import { registerChronology } from './routes/chronology.js';
 import { registerSnapshots } from './routes/snapshots.js';
 import { registerOffsite } from './routes/offsite.js';
-import { registerSkillTrees } from './routes/skill-trees.js';
 import { registerInconsistencies } from './routes/inconsistencies.js';
 import { registerCleanup } from './routes/cleanup.js';
 import { CALLBACK_PATH, OffsiteError } from '../offsite/service.js';
@@ -149,7 +148,6 @@ export async function adminPlugin(app: FastifyInstance, deps: AdminDeps): Promis
       registerAutomation(api, ctx); // v3 F5b (ADR 0068)
       registerWorkstreams(api, ctx); // v3 F5c (ADR 0069, H8): the workstreams and their reports (read-only)
       registerReview(api, ctx); // v3 F3.4: the Review page and Revert (ADR 0055)
-      registerSkillTrees(api, ctx); // T1: the Skill Tree Builder (ADR 0091)
       registerInconsistencies(api, ctx); // I1: the Inconsistencies page (ADR 0094)
       registerCleanup(api, ctx); // I1.2: the current-canon clean-up (ADR 0097)
 

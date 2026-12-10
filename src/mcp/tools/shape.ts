@@ -1,4 +1,3 @@
-import type { SkillsJournal } from '../../progression/adapter/journal.js';
 import type { UndatedEvents } from '../../chronology/undated.js';
 /**
  * Result shaping shared by every tool (PLAN §7):
@@ -75,17 +74,13 @@ export type ToolProjects = ProjectsRuntime & SelectableProjects & { list(): Proj
  * The bridge's models the Discover and Read tools answer from (v2 B2): the repository tree, the type registry and the
  * asset tree. Optional so the tool list can be built without them (tests); a tool that needs one says so when called.
  */
-import type { MeterStyles } from '../../progression/native/meters.js';
-import type { SkillTreeAgents } from '../../skilltrees/agents.js';
+import type { MeterStyles } from '../../facts/meters.js';
 import type { Inconsistencies } from '../../inconsistencies/service.js';
 import type { LegacyDates } from '../../inconsistencies/legacy-scan.js';
 import type { Cleanup } from '../../cleanup/service.js';
-import type { SkillTreeStore } from '../../skilltrees/store.js';
-import type { SkillTreeSuggestions } from '../../skilltrees/suggestions.js';
 
 export interface DiscoverServices {
   readonly meterStyles?: MeterStyles;
-  readonly skillsJournal?: SkillsJournal;
   readonly auditReveal?: (actor: string, projectId: string, resourceId: string, documentId: string) => void;
   readonly tree: { readonly queries: TreeQueries };
   readonly registry: Pick<Registry, 'forProject'>;
@@ -125,12 +120,6 @@ export interface DiscoverServices {
   /** v2 E2 (ADR 0044): the audits (audit_findings). */
   readonly audits?: Audits;
   readonly undatedEvents?: UndatedEvents;
-  /** T2 (ADR 0092): the Skill Tree Builder's drafts as agents read them, and their suggestions. Local database only. */
-  readonly skillTrees?: {
-    readonly store: SkillTreeStore;
-    readonly agents: SkillTreeAgents;
-    readonly suggestions: SkillTreeSuggestions;
-  };
   /** I1 (ADR 0094): agents' sweeps and reports of inconsistencies. Local database only. */
   readonly inconsistencies?: Inconsistencies;
   /** I1.2 (ADR 0097, part 6): legacy era dates in current canon. Local database only. */

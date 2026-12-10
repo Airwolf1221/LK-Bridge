@@ -19,31 +19,12 @@ import {
   patternListSafe,
 } from './canon-defaults.js';
 
-export const DEFAULT_PROGRESSION_SETTINGS = {
-  ledgerDocument: 'System Ledger',
-  ledgerFormat: 'code',
-  hiddenDocumentName: 'Hidden',
-  groupWrite: false,
-  nativeJobWaitSeconds: 120,
-} as const;
+/** HIDDEN_DOCUMENT_NAME's default (ADR 0086). */
+export const DEFAULT_HIDDEN_DOCUMENT_NAME = 'Hidden';
 
 /** The tool layer's schema (`loadToolsConfig`). Exported for the settings registry (v3 F8, ADR 0073). */
 export const TOOLS_ENV_SCHEMA = z.object({
-  PROGRESSION_LEDGER_DOCUMENT: z
-    .string()
-    .trim()
-    .min(1)
-    .max(500)
-    .default(DEFAULT_PROGRESSION_SETTINGS.ledgerDocument),
-  PROGRESSION_LEDGER_FORMAT: z.enum(['code', 'table']).default(DEFAULT_PROGRESSION_SETTINGS.ledgerFormat),
-  HIDDEN_DOCUMENT_NAME: z
-    .string()
-    .trim()
-    .min(1)
-    .max(500)
-    .default(DEFAULT_PROGRESSION_SETTINGS.hiddenDocumentName),
-  SYSTEM_STATISTICS_GROUP_WRITE: bool(DEFAULT_PROGRESSION_SETTINGS.groupWrite),
-  PROGRESSION_NATIVE_JOB_WAIT_SECONDS: intFrom(DEFAULT_PROGRESSION_SETTINGS.nativeJobWaitSeconds, 1, 600),
+  HIDDEN_DOCUMENT_NAME: z.string().trim().min(1).max(500).default(DEFAULT_HIDDEN_DOCUMENT_NAME),
   /** Largest image the bridge will upload (decoded bytes), from base64 or a URL. */
   UPLOAD_MAX_BYTES: intFrom(10 * 1024 * 1024, 1024, 100 * 1024 * 1024),
   /** `lk_upload_image` may fetch a public https URL. Set false to accept base64 only. */
@@ -123,16 +104,6 @@ export const TOOLS_ENV_SCHEMA = z.object({
   PACK_CREATE_OWNER_BATCH_MAX: intFrom(25, 1, 100),
   // M1 (ADR 0093): the most features one add_map_tab call copies into its new tab (one job).
   MAP_TAB_COPY_MAX_FEATURES: intFrom(2000, 1, 10000),
-  // ---- T1 (ADR 0091): the Skill Tree Builder
-  /** The least time (seconds) between two automatic history entries of a tree (0: every save). */
-  SKILL_TREE_HISTORY_INTERVAL_SECONDS: intFrom(300, 0, 86_400),
-  /** The most history entries kept per tree. */
-  SKILL_TREE_HISTORY_MAX: intFrom(200, 10, 5_000),
-  /** The most roots and nodes one tree may hold. */
-  SKILL_TREE_MAX_ELEMENTS: intFrom(20_000, 100, 100_000),
-  // ---- T2 (ADR 0092): agents' suggestions
-  /** The most open suggestions and questions one tree may hold. */
-  SKILL_TREE_OPEN_SUGGESTIONS_MAX: intFrom(5_000, 10, 100_000),
   // ---- I1 (ADR 0094): agents' sweeps for inconsistencies
   /** The most inconsistencies one agent may report in one sweep run. */
   INCONSISTENCY_REPORTS_PER_RUN_MAX: intFrom(20, 1, 1_000),
@@ -270,13 +241,8 @@ export const DEFAULT_AUTOMATION_BUDGET_MAX_WAIT_SECONDS = 600;
 export const DEFAULT_AUTOMATION_RUN_MAX_MINUTES = 120;
 
 export interface ToolsSettings {
-  readonly progression?: {
-    readonly ledgerDocument: string;
-    readonly ledgerFormat: 'code' | 'table';
-    readonly hiddenDocumentName: string;
-    readonly groupWrite: boolean;
-    readonly nativeJobWaitSeconds: number;
-  };
+  /** HIDDEN_DOCUMENT_NAME (ADR 0086). Optional: the default (Hidden) applies. */
+  readonly hiddenDocumentName?: string;
   readonly upload: {
     readonly maxBytes: number;
     readonly allowUrlSource: boolean;
@@ -342,14 +308,6 @@ export interface ToolsSettings {
   readonly packCreateOwnerBatchMax?: number;
   /** M1 (ADR 0093): MAP_TAB_COPY_MAX_FEATURES. Optional: the default (2,000) applies. */
   readonly mapTabCopyMaxFeatures?: number;
-  /** T1 (ADR 0091): SKILL_TREE_HISTORY_INTERVAL_SECONDS. Optional: the default (300) applies. */
-  readonly skillTreeHistoryIntervalSeconds?: number;
-  /** T1: SKILL_TREE_HISTORY_MAX. Optional: the default (200) applies. */
-  readonly skillTreeHistoryMax?: number;
-  /** T1: SKILL_TREE_MAX_ELEMENTS. Optional: the default (20,000) applies. */
-  readonly skillTreeMaxElements?: number;
-  /** T2: SKILL_TREE_OPEN_SUGGESTIONS_MAX. Optional: the default (5,000) applies. */
-  readonly skillTreeOpenSuggestionsMax?: number;
   /** I1: INCONSISTENCY_REPORTS_PER_RUN_MAX. Optional: the default (20) applies. */
   readonly inconsistencyReportsPerRunMax?: number;
   /** I1.2 (ADR 0097): the canon settings below. Optional: their defaults apply. */
@@ -469,7 +427,7 @@ export const DEFAULT_IMAGE_SETTINGS: ImageSettings = {
 };
 
 export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
-  progression: DEFAULT_PROGRESSION_SETTINGS,
+  hiddenDocumentName: DEFAULT_HIDDEN_DOCUMENT_NAME,
   upload: { maxBytes: 10 * 1024 * 1024, allowUrlSource: true, fetchTimeoutMs: 15_000, putTimeoutMs: 120_000 },
   resultMaxChars: 40_000,
   outboundExtraPorts: new Set<string>(),
@@ -497,10 +455,6 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   artCallMaxGroups: DEFAULT_ART_CALL_MAX_GROUPS,
   packCreateOwnerBatchMax: DEFAULT_PACK_CREATE_OWNER_BATCH_MAX,
   mapTabCopyMaxFeatures: DEFAULT_MAP_TAB_COPY_MAX_FEATURES,
-  skillTreeHistoryIntervalSeconds: 300,
-  skillTreeHistoryMax: 200,
-  skillTreeMaxElements: 20_000,
-  skillTreeOpenSuggestionsMax: 5_000,
   inconsistencyReportsPerRunMax: 20,
   inconsistencyQuestionsPerRunMax: 10,
   retiredTermStoplist: DEFAULT_RETIRED_TERM_STOPLIST.join(', '),
@@ -529,13 +483,7 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     throw new ConfigError([(err as Error).message]);
   }
   return {
-    progression: {
-      ledgerDocument: e.PROGRESSION_LEDGER_DOCUMENT,
-      ledgerFormat: e.PROGRESSION_LEDGER_FORMAT,
-      hiddenDocumentName: e.HIDDEN_DOCUMENT_NAME,
-      groupWrite: e.SYSTEM_STATISTICS_GROUP_WRITE,
-      nativeJobWaitSeconds: e.PROGRESSION_NATIVE_JOB_WAIT_SECONDS,
-    },
+    hiddenDocumentName: e.HIDDEN_DOCUMENT_NAME,
     upload: {
       maxBytes: e.UPLOAD_MAX_BYTES,
       allowUrlSource: e.UPLOAD_ALLOW_URL_SOURCE,
@@ -598,10 +546,6 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     artCallMaxGroups: e.ART_CALL_MAX_GROUPS,
     packCreateOwnerBatchMax: e.PACK_CREATE_OWNER_BATCH_MAX,
     mapTabCopyMaxFeatures: e.MAP_TAB_COPY_MAX_FEATURES,
-    skillTreeHistoryIntervalSeconds: e.SKILL_TREE_HISTORY_INTERVAL_SECONDS,
-    skillTreeHistoryMax: e.SKILL_TREE_HISTORY_MAX,
-    skillTreeMaxElements: e.SKILL_TREE_MAX_ELEMENTS,
-    skillTreeOpenSuggestionsMax: e.SKILL_TREE_OPEN_SUGGESTIONS_MAX,
     inconsistencyReportsPerRunMax: e.INCONSISTENCY_REPORTS_PER_RUN_MAX,
     inconsistencyQuestionsPerRunMax: e.INCONSISTENCY_QUESTIONS_PER_RUN_MAX,
     retiredTermStoplist: e.RETIRED_TERM_STOPLIST,

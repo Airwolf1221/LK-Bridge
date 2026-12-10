@@ -31,7 +31,6 @@ import {
   type Manifest,
 } from '../../src/snapshots/index.js';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { sampleTree } from '../skilltrees/sample.js';
 
 const PORT = Number(process.env.E2E_PORT ?? 8799);
 export const OWNER_PASSWORD = 'e2e-password-not-a-secret';
@@ -580,55 +579,6 @@ createServer((req, res) => {
       // (manifests and index; the pieces are hashes only: browsing reads no object). 120 pages in a full snapshot an
       // hour ago, then three change snapshots of "E2E Page 007".
       res.end(JSON.stringify({ snapshots: await seedSnapshots() }));
-    } else if (url.pathname === '/skill-tree-fixture') {
-      // T1 (ADR 0091): a sample Combat tree for the Skill Tree Builder, written through the real store. `clusters` per
-      // region (60, dense: about 3,000 nodes and 4,000 links, for the drawing measurement).
-      const clusters = Number(url.searchParams.get('clusters') ?? 3);
-      const draft = sampleTree({ clusters, dense: url.searchParams.get('dense') === '1' });
-      const graphId = url.searchParams.get('graph') ?? `combat-sample-${clusters}`;
-      const made = runtime.skillTrees.create(
-        PROJECT,
-        { graphId, kind: 'combat', title: draft.title },
-        'owner',
-      );
-      const saved = runtime.skillTrees.save(PROJECT, made.id, made.revision, { ...draft, graphId }, 'owner');
-      res.end(
-        JSON.stringify({
-          id: made.id,
-          roots: draft.roots.length,
-          nodes: draft.nodes.length,
-          edges: draft.edges.length,
-          ...saved.check.counts,
-        }),
-      );
-    } else if (url.pathname === '/skill-tree-suggest-fixture') {
-      // T2 (ADR 0092): an agent's suggestion and question on a tree, recorded through the real suggestions store as
-      // the MCP tool records them (the tools themselves are tested through the MCP server).
-      const id = url.searchParams.get('tree') ?? '';
-      const { draft } = runtime.skillTrees.get(PROJECT, id);
-      const made = runtime.skillTreeSuggestions.submit(
-        { id, draft },
-        [
-          {
-            node: 'str-g0-notable',
-            rationale: 'A brute-force opener, as the intent asks.',
-            content: {
-              effects: [
-                {
-                  target: { type: 'grant', abilityId: 'iron-fist' },
-                  stackGroup: 'skill',
-                  kind: 'flat',
-                  value: '1',
-                },
-              ],
-              ability: { name: 'Iron Fist', description: 'A hammer blow.', cost: '10 AP' },
-            },
-          },
-          { node: 'agi-g0-notable', question: 'Is this a reaction or an action?' },
-        ],
-        { principalId: 'pr_e2e_agent', label: 'E2E agent (PAT)' },
-      );
-      res.end(JSON.stringify({ made }));
     } else if (url.pathname === '/inconsistency-fixture') {
       // I1 (ADR 0094): an agent's report, recorded through the real store as inconsistency_report records one (the tool
       // itself, its checks and the Fix are tested on the real stack: test/inconsistencies/mehrana.test.ts).

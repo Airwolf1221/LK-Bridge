@@ -42,7 +42,6 @@ import { TemplatedNamesPage } from './pages/templated-names';
 import { AutomationPage } from './pages/automation';
 import { WorkstreamsPage } from './pages/workstreams';
 import { EvaluationPanel } from './pages/evaluation';
-import { SkillTreesPage } from './pages/skill-trees';
 import { InconsistenciesPage } from './pages/inconsistencies';
 import { CleanupPage } from './pages/cleanup';
 
@@ -106,8 +105,6 @@ export const NAV: NavItem[] = [
   { to: '/chronology', label: 'Chronology', group: 'Repository' },
   { to: '/tree', label: 'Repository Tree', group: 'Repository' },
   { to: '/tagging', label: 'Tagging', group: 'Repository' },
-  // T1 (ADR 0091): the Skill Tree Builder.
-  { to: '/skill-trees', label: 'Skill Trees', group: 'Progression' },
   { to: '/maintenance', label: 'Maintenance Jobs', group: 'Setup' },
   { to: '/packs', label: 'Packs', group: 'Setup' },
   { to: '/projects', label: 'Projects', group: 'Setup' },
@@ -180,7 +177,6 @@ export const ROUTES: { path: string; prefix?: boolean; render: (session: Session
   { path: '/index-classification', render: () => <IndexClassificationPage /> },
   { path: '/nation-subindexes', render: () => <NationSubindexesPage /> },
   { path: '/templated-names', render: () => <TemplatedNamesPage /> },
-  { path: '/skill-trees', prefix: true, render: () => <SkillTreesPage /> },
   { path: '/inconsistencies', render: () => <InconsistenciesPage /> },
   { path: '/cleanup', render: () => <CleanupPage /> },
 ];

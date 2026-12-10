@@ -57,14 +57,8 @@ describe('the MCP surface with the official client', () => {
         // showLowLevelTools (v2 E3b, ADR 0045).
         'query_facts', // v3 F5c (ADR 0069, H7)
         'read_document',
-        'progression_read',
-        'progression_plan',
-        'progression_commit',
-        'progression_reconcile',
-        // S2 progression native tools.
-        'append_system_ledger',
+        // The generic meter and infobox tools.
         'read_infobox',
-        'read_system_ledger',
         'set_infobox_row',
         'set_meter',
         'search',
@@ -146,11 +140,6 @@ describe('the MCP surface with the official client', () => {
         'undated_events',
         'undated_event_report',
         'undated_event_resolve',
-        // T2 (ADR 0092): agents fill the Skill Tree Builder's typed blanks
-        'skill_tree_list',
-        'skill_tree_nodes',
-        'skill_tree_node',
-        'skill_tree_suggest',
       ].sort(),
     );
     const by = Object.fromEntries(tools.map((t) => [t.name, t]));

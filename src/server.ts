@@ -35,6 +35,7 @@ import {
   defaultMigrationsDir,
   migrationContextFromEnv,
   runMigrations,
+  systemArchiveLine,
 } from './db/migrate.js';
 import { InstanceLockError } from './projects/index.js';
 import { RESTART_EXIT_CODE } from './admin/restart.js';
@@ -584,7 +585,11 @@ async function main(): Promise<void> {
   try {
     // v2 A1: migration 0600 assigns rows written before multi-project support to the single-project form's project.
     // (LK_PROJECT_ID and LK_PROJECT_NAME, the same values `npm run db:migrate` and deploy.sh use; not secrets.)
-    runMigrations(db, defaultMigrationsDir(), { context: migrationContextFromEnv(process.env) });
+    const migrated = runMigrations(db, defaultMigrationsDir(), {
+      context: migrationContextFromEnv(process.env),
+    });
+    // R1 (ADR 0098): the System archive taken before migration 5740 (path, size, checksum, counts).
+    if (migrated.systemArchive?.path) process.stdout.write(`${systemArchiveLine(migrated.systemArchive)}\n`);
     // v3 F8 (ADR 0073): the Settings page's values on top of the environment (dashboard → environment → default).
     // Bootstrap settings and secrets are never stored there, so DB_PATH, the listen address and the keys are the
     // environment's alone. A stored value that no longer loads is left out (named, never its value).

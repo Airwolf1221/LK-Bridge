@@ -44,8 +44,8 @@ choice that matters (which restatements, whether a chronology row follows) to th
 **Many characters' identity facts → `arkona_identity_reconcile`, dry run first; one field of many pages →
 `query_facts`; label an objective's writes `workstream`, then `bridge_workstream_report`.**
 
-**Skill tree blanks → part `Skill trees`; prose contradicting canon → part `Inconsistency sweeps`; design history in
-current canon → part `Current canon only`** (you suggest or report; only the owner decides).
+**Prose contradicting canon → part `Inconsistency sweeps`; design history in current canon → part `Current canon
+only`** (you suggest or report; only the owner decides).
 
 **Which tool?**
 
@@ -109,7 +109,6 @@ current canon → part `Current canon only`** (you suggest or report; only the o
 - `Audit findings`
 - `Inconsistency sweeps`
 - `Current canon only`
-- `Skill trees`
 - `Budgets, jobs and proposals`
 - `Canon and approval`
 - `At write scope`
@@ -1902,73 +1901,6 @@ you name; proposals only). Nothing unique is lost silently.
 **Writing.** Whatever tool writes current canon, write it as it stands. `CANON_ONLY_LINT` (`warn` by default) adds a
 `canonOnly` warning to a write that adds design history to current canon; at `refuse`, such a write is refused
 (`CANON_ONLY`) and nothing is written. The clean-up's own edits and the owner's Fix are exempt.
-
-## Skill trees
-
-The owner designs skill trees in the dashboard's **Skill Tree Builder**: the shape (regions, roots, nodes, links, prices)
-and, for many nodes, only a category and an intent note ("A STR notable for cluster 1"). These blanks are where you
-help. **You suggest; the owner approves.** Four tools, all on the bridge's own database (no LegendKeeper request, no
-budget):
-
-- **`skill_tree_list`** (read): the project's trees, with node counts by category and status and the open suggestions
-  and questions waiting for the owner.
-- **`skill_tree_nodes`** (read): one tree's nodes, sorted by id and paged (`limit`, `offset`, `nextOffset`). Filter by
-  `region`, `category`, `status` (`blank`, `drafted`, `approved`), `hasSuggestions`, `hasRejections`, `hasQuestions`.
-  Blanks to fill: `status: "blank"`.
-- **`skill_tree_node`** (read): one node's whole context. Read it before every suggestion: the category's format and
-  the rules that bind it, the owner's intent and region note, neighbours and nearby elements, the roots that reach it,
-  approved abilities and notables nearby, and every earlier suggestion with the owner's rejection notes and answers.
-- **`skill_tree_suggest`** (write): content for one node (`node`, `content`, `rationale`) or up to 20 (`items`), or a
-  `question` on a node for what only the owner can decide. It is recorded beside the tree and **never changes the
-  tree**: the owner reviews it in the builder and approves, edits and approves, or rejects it with a note. No tool
-  approves, at any scope. Your identity is recorded from your connection.
-
-**The workflow**
-
-1. Read the canon first (below), then `skill_tree_list`, then `skill_tree_nodes` for the blanks you will fill.
-2. For each node, `skill_tree_node`: follow its intent, fit its neighbours and the approved notables near it, and read
-   any rejection note: the owner said why, so do not send the same thing again.
-3. `skill_tree_suggest` with a `rationale` (why this fits: the intent, the neighbours, the canon). The content is
-   checked first against the category's format, then by the engine: the whole tree, with the node filled, must still
-   load under the tree's rule set. A refusal (`SUGGESTION_REFUSED`) names each node and the engine's reason, and
-   **nothing of the batch is stored**: correct those items and send the batch once more.
-4. A better idea for a node you already suggested for: send it with `replaces` (your earlier suggestion's id). A node
-   already approved takes a suggestion only with `revision: true`, and only when a change is wanted.
-5. Something only the owner can decide (which Pillar grants it, whether it is an action or a reaction): leave a
-   `question` on the node instead of guessing. Answers come back in `skill_tree_node`.
-6. `TOO_MANY_OPEN` means the owner has a backlog on this tree: stop and tell the person.
-
-**The node format, by category** (`skill_tree_node` gives the same for the node in hand). An effect is
-`{ target, stackGroup: "skill" | "system" | "mastery", kind: "flat" | "percent", value: a decimal string ("1",
-"12.5"), applicability: [facts] }` (empty applicability: always applies).
-
-| Category    | Content                                                                                                                                                                                                                   |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Stat node   | `effects` on STR, AGI, END, INT, MND (attributes), SKL_HP, SKL_AP, SKL_STA (pool maxima), apRate, staRate (recovery rates). A flat on an attribute or pool is a whole number.                                             |
-| Ability     | `effects` with a `{ type: "grant", abilityId }` target, and `ability`: `{ name, description, cost?, duration?, cooldown?, upkeep?, interruption?, stackingStage? }` (the abilityId may be left out: the grant's is used). |
-| Improvement | `effects` with a `{ type: "improvement", abilityIds, change, evolution? }` target, and a `description` of how the abilities are improved.                                                                                 |
-| Mastery     | `mastery: { options: [{ id, effect }] }` (at least one option, ids unique), and no effects of its own. Its qualifiers are the nodes linked to it on the canvas.                                                           |
-| Signature   | a `description`, and `effects` on stats or abilities.                                                                                                                                                                     |
-| System node | a `description`, and `effects` (they stack in group `system`). Only in Combat and Profession trees; granted, never bought.                                                                                                |
-
-`name`, `purchasePredicates`, `continuingPredicates` and (Divine trees) `domains` are optional everywhere.
-
-**The rules every suggestion is bound by**
-
-- **D63 (stacking):** same-target percentages from every group (skill, system, mastery) add together and apply once to
-  the base; flats are added afterwards and are never scaled.
-- **D64 (rounding):** every quantity rounds down (effective attributes are floored at the end of the percentage stage,
-  pool maxima before their flats). Percentage bonuses to pool maxima are allowed (under `skills-v2`; `skills-v1` refuses
-  them: `no approved rounding rule`). Recovery rates are not rounded.
-- **Rule numbers are locked.** A change to a rule is a decision the owner takes, proposed to them in conversation,
-  never a node's content.
-- **An ability's own contract belongs to the ability:** its cost, duration, cooldown, upkeep, interruption and any
-  special stacking stage go in `ability`, never into the tree as a rule.
-
-**Canon to read first**: the Skills System sources under AI REPOSITORY › Setting Framework › The System (`search` and
-`read_document` them; reads cost budget as usual, and the skill tree tools do not). For a Xiulian node, read also
-"Xiulian (Cultivation) - Magical Tradition". Suggestions follow the canon; where the canon and an intent note disagree,
-ask with a `question`.
 
 ## Budgets, jobs and proposals
 

@@ -64,11 +64,6 @@ describe('tools configuration', () => {
       automationCapPerRun: 100,
       artCallMaxGroups: 40,
       packCreateOwnerBatchMax: 25,
-      // T1 (ADR 0091): the Skill Tree Builder's history and size.
-      skillTreeHistoryIntervalSeconds: 300,
-      skillTreeHistoryMax: 200,
-      skillTreeMaxElements: 20000,
-      skillTreeOpenSuggestionsMax: 5000,
       inconsistencyReportsPerRunMax: 20,
       // I1.2 (ADR 0097): the deciding sweeps, the legacy era dates and the current-canon clean-up.
       inconsistencyQuestionsPerRunMax: 10,
@@ -82,13 +77,7 @@ describe('tools configuration', () => {
       cleanupSmallEditMaxWords: 60,
       canonOnlyLint: 'warn',
       inconsistencyCacheMaxPassages: 50000,
-      progression: {
-        ledgerDocument: 'System Ledger',
-        ledgerFormat: 'code',
-        hiddenDocumentName: 'Hidden',
-        groupWrite: false,
-        nativeJobWaitSeconds: 120,
-      },
+      hiddenDocumentName: 'Hidden',
     });
     expect(loadToolsConfig({ ART_CACHE_DIR: '/srv/art', ART_CACHE_MAX_MB: '20' }).artCache).toEqual({
       dir: '/srv/art',

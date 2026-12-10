@@ -80,6 +80,26 @@ describe('a copy', () => {
     expect(w.store.folder(1)!.lastGoodCopyAt).not.toBeNull();
   });
 
+  it('R1 (ADR 0098): copies the archives directory beside the database when it exists, and only copies (never syncs)', async () => {
+    const archiveDir = join(w.dir, 'data', 'archives');
+    // No directory: no step.
+    await w.runner({ archiveDir }).copy('request');
+    expect(dataCalls().map((c) => `${c.cmd} ${c.argv[2]}`)).not.toContain('copy lkcrypt:archives');
+    mkdirSync(archiveDir, { recursive: true });
+    const name = 'system-v1-20261209T120000Z.json.gz';
+    writeFileSync(join(archiveDir, name), gzipSync('{"format":"lk-bridge-system-archive"}'));
+    const id = await w.runner({ archiveDir }).copy('request');
+    expect(w.store.run(id)!.state).toBe('succeeded');
+    const steps = dataCalls().map((c) => `${c.cmd} ${c.argv[2]}`);
+    expect(steps.at(-1)).toBe('copy lkcrypt:archives');
+    expect(steps).not.toContain('sync lkcrypt:archives');
+    expect(readdirSync(join(w.remote, 'archives'))).toEqual([name]);
+    // A file removed locally stays on Drive.
+    rmSync(join(archiveDir, name));
+    await w.runner({ archiveDir }).copy('request');
+    expect(readdirSync(join(w.remote, 'archives'))).toEqual([name]);
+  });
+
   it('E4 (backlog 3): takes a fresh database copy first, and carries it to Drive beside the nightly ones', async () => {
     const order: string[] = [];
     const runner = w.runner({

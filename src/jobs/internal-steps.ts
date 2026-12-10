@@ -611,11 +611,10 @@ export const recordParamsSchema = z
         record: z.record(z.string(), z.unknown()),
         /**
          * v2 D1: which record (`lifecycle`, the default, or `chronology`); v3 F3a: `pack` (a setting pack's); v3 F6c
-         * (ADR 0080): `registry_roles` (a role binding, once the job that made its index succeeded).
+         * (ADR 0080): `registry_roles` (a role binding, once the job that made its index succeeded); `meter_style` (the
+         * style of a meter item set_meter removed, for a later "add").
          */
-        store: z
-          .enum(['lifecycle', 'chronology', 'pack', 'registry_roles', 'progression_meter_style'])
-          .optional(),
+        store: z.enum(['lifecycle', 'chronology', 'pack', 'registry_roles', 'meter_style']).optional(),
       })
       .strict(),
   })

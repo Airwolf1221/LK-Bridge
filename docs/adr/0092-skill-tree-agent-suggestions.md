@@ -1,5 +1,7 @@
 # ADR 0092 — T2: agents draft the blank nodes, the owner approves
 
+**Status: Superseded** by [ADR 0098](0098-system-mechanics-retired.md) (R1, 9 December 2026). The System mechanics were removed from the bridge; this record is history, and the code and documents it links to are at commit `d82e812`. The status it had before:
+
 **Status** Accepted, 3 December 2026. It replaces the T2 plan in ADR 0091's "What T2 and T3 need" (agents writing
 `content` and `status = 'drafted'` into the draft through its revision lock).
 

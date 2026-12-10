@@ -206,14 +206,14 @@ describe('the tool list', () => {
     // v3 F6b (ADR 0079): one more, arkona_index_classify (read).
     // v3 F13 (ADR 0083): one more, arkona_create_territory (write).
     // v3 F14 (ADR 0084): one more, chronology_prose_fix (write).
-    // K4 adds two read tools and two Working-only writers.
-    // T2 (ADR 0092): skill_tree_list, skill_tree_nodes, skill_tree_node (read) and skill_tree_suggest (write).
+    // set_meter, read_infobox and set_infobox_row.
     // M1 (ADR 0093): add_map_tab (write).
     // I1 (ADR 0094): inconsistency_sweep_queue, inconsistency_subject_context, inconsistency_mark_checked,
     // inconsistency_decisions (read) and inconsistency_report (write).
     // I1.2 (ADR 0097): inconsistency_retired_candidates, inconsistency_prioritise, legacy_dates, cleanup_queue and
     // cleanup_context (read); inconsistency_declare_retired, legacy_date_set_kind, cleanup_apply and cleanup_propose (write).
-    expect(tools).toHaveLength(136);
+    // R1 (ADR 0098): the System's ten tools are gone.
+    expect(tools).toHaveLength(126);
     for (const t of tools) {
       expect(['read', 'write'], t.name).toContain(t.access);
       expect(t.annotations?.readOnlyHint, t.name).toBe(t.access === 'read');
@@ -235,9 +235,9 @@ describe('the tool list', () => {
       // v3 F5c: query_facts, bridge_workstream, bridge_workstream_report and arkona_identity_reconcile.
       // v3 F7b: arkona_get_art.
       // v3 F13: arkona_create_territory. v3 F14: chronology_prose_fix.
-      // S2 adds five high-level progression tools. T2 (ADR 0092): the four skill tree tools.
-      // M1 (ADR 0093): add_map_tab.
-      expect(tools).toHaveLength(88 + 3 + 3 + 2 + 4 + 4 + 1 + 89);
+      // set_meter, read_infobox and set_infobox_row. M1 (ADR 0093): add_map_tab.
+      // R1 (ADR 0098): the System's ten tools are gone (105 before).
+      expect(tools).toHaveLength(95 + 89);
       const perOp = tools.filter((t) => t.name.startsWith('lk_op_'));
       expect(perOp).toHaveLength(89);
       const by = Object.fromEntries(tools.map((t) => [t.name, t]));

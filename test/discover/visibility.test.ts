@@ -55,14 +55,8 @@ describe('showLowLevelTools, per profile', () => {
         'lk_api_read',
         'lk_api_write',
         'read_document',
-        // S2 progression native tools.
-        'progression_read',
-        'progression_plan',
-        'progression_commit',
-        'progression_reconcile',
-        'append_system_ledger',
+        // The generic meter and infobox tools.
         'read_infobox',
-        'read_system_ledger',
         'set_infobox_row',
         'set_meter',
         'search',
@@ -141,11 +135,6 @@ describe('showLowLevelTools, per profile', () => {
         'undated_events',
         'undated_event_report',
         'undated_event_resolve',
-        // T2 (ADR 0092): agents fill the Skill Tree Builder's typed blanks
-        'skill_tree_list',
-        'skill_tree_nodes',
-        'skill_tree_node',
-        'skill_tree_suggest',
       ].sort(),
     );
   });
@@ -170,7 +159,7 @@ describe('showLowLevelTools, per profile', () => {
     expect(await list(a.token)).not.toContain('lk_api_list_operations');
   });
 
-  it('lists 100 tools by default and adds the low-level tools when enabled', async () => {
+  it('lists 90 tools by default and adds the low-level tools when enabled', async () => {
     const t = w.stack.newToken('counting', 'write');
     // 61 before v2 E3b; get_resources, bridge_proposals_mine and bridge_job_wait were merged (-3) and lk_upload_image and
     // create_bare_resource are hidden by default (-2); v3 F3b's four pack tools (+4); v3 F3c's five appraisal tools (+5);
@@ -180,12 +169,12 @@ describe('showLowLevelTools, per profile', () => {
     // v3 F5c (ADR 0069): bridge_workstream, bridge_workstream_report, query_facts and arkona_identity_reconcile (+4).
     // v3 F7b (ADR 0071): arkona_get_art (+1).
     // v3 F13 (ADR 0083): arkona_create_territory (+1).
-    // v3 F14 (ADR 0084): chronology_prose_fix (+1) and S2 progression (+5).
-    // T2 (ADR 0092): skill_tree_list, skill_tree_nodes, skill_tree_node and skill_tree_suggest (+4).
+    // v3 F14 (ADR 0084): chronology_prose_fix (+1); set_meter, read_infobox and set_infobox_row (+3).
     // M1 (ADR 0093): add_map_tab (+1).
-    expect(await list(t.token)).toHaveLength(100);
+    // R1 (ADR 0098): the System's tools are gone (-10).
+    expect(await list(t.token)).toHaveLength(90);
     w.stack.policy.commands.setShowLowLevelTools('owner', t.profileId, true);
-    expect(await list(t.token)).toHaveLength(100 + LOW.length + RARE.length + operations.length);
+    expect(await list(t.token)).toHaveLength(90 + LOW.length + RARE.length + operations.length);
   });
 
   it('leaves call-time enforcement exactly as it was: a hidden tool is still allowed or refused by policy', async () => {

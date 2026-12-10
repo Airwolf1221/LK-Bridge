@@ -149,12 +149,6 @@ describe('the registry agrees with the schemas', () => {
         .map((e) => [e.key, [e.default, e.min, e.max]]),
     );
     expect(table).toEqual({
-      PROGRESSION_NATIVE_JOB_WAIT_SECONDS: [120, 1, 600],
-      // T1 (ADR 0091): the Skill Tree Builder.
-      SKILL_TREE_HISTORY_INTERVAL_SECONDS: [300, 0, 86400],
-      SKILL_TREE_HISTORY_MAX: [200, 10, 5000],
-      SKILL_TREE_MAX_ELEMENTS: [20000, 100, 100000],
-      SKILL_TREE_OPEN_SUGGESTIONS_MAX: [5000, 10, 100000],
       INCONSISTENCY_REPORTS_PER_RUN_MAX: [20, 1, 1000],
       // I1.2 (ADR 0097): questions, retired terms and the current-canon clean-up.
       INCONSISTENCY_QUESTIONS_PER_RUN_MAX: [10, 1, 1000],

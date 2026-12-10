@@ -335,21 +335,6 @@ const ROUTES: Record<string, Route> = {
   // v3 F6d (ADR 0082): "Keep this name" and its undo (never asked: after ADR 0081).
   'POST /api/admin/templated-names/keep': { kind: 'no' },
   'POST /api/admin/templated-names/undo': { kind: 'no' },
-  // T1 (ADR 0091): the Skill Tree Builder's drafts (on the bridge only, never LegendKeeper; restore, import over a
-  // tree and delete are confirmed, and none asks).
-  'POST /api/admin/skill-trees': { kind: 'no' },
-  'PUT /api/admin/skill-trees/:id': { kind: 'no' },
-  'POST /api/admin/skill-trees/check': { kind: 'no' },
-  'POST /api/admin/skill-trees/:id/paths': { kind: 'no' },
-  'POST /api/admin/skill-trees/:id/checkpoint': { kind: 'no' },
-  'POST /api/admin/skill-trees/:id/restore': { kind: 'no' },
-  'POST /api/admin/skill-trees/import': { kind: 'no' },
-  'POST /api/admin/skill-trees/import/preview': { kind: 'no' },
-  'POST /api/admin/skill-trees/:id/delete': { kind: 'no' },
-  // T2 (ADR 0092): the owner's decisions on agents' suggestions and questions.
-  'POST /api/admin/skill-trees/:id/suggestions/:sid/reject': { kind: 'no' },
-  'POST /api/admin/skill-trees/:id/suggestions/:sid/answer': { kind: 'no' },
-  'POST /api/admin/skill-trees/:id/suggestions/:sid/reopen': { kind: 'no' },
   // ---- I1 (ADR 0094): the Inconsistencies page (the Fix is the owner's confirmed action: one job, ADR 0081)
   'POST /api/admin/inconsistencies/decide': { kind: 'no' },
   'POST /api/admin/inconsistencies/reopen': { kind: 'no' },

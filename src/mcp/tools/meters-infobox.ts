@@ -1,32 +1,16 @@
+/**
+ * Generic sidebar and infobox tools: `set_meter` (one meter item), `read_infobox` and `set_infobox_row` (named rows of
+ * an infobox block). Each write is one conditional job with a read-back.
+ */
 import { z } from 'zod';
-import { DEFAULT_PROGRESSION_SETTINGS } from '../../config/tools.js';
 import { hiddenDocument } from '../../documents/hidden.js';
+import { INFOBOX_VERIFY, infoboxGroups } from '../../facts/infobox.js';
+import { METER_STYLE_STORE, meterEdit, meterStyle, meterView, planMeter } from '../../facts/meters.js';
 import { FactsPlanError } from '../../facts/plan.js';
 import { sidebarFrom } from '../../facts/sidebar.js';
-import { expectStep, RECORD_STEP, verifyStep } from '../../jobs/internal-steps.js';
+import { RECORD_STEP, verifyStep } from '../../jobs/internal-steps.js';
 import { stateHash } from '../../jobs/sidebar-state.js';
 import type { StepSpec } from '../../jobs/types.js';
-import {
-  checkLedgerAppend,
-  eventBlock,
-  ledgerEventOf,
-  ledgerEventSchema,
-  parseLedger,
-} from '../../progression/native/ledger.js';
-import {
-  INFOBOX_VERIFY,
-  LEDGER_APPEND_CHECK,
-  LEDGER_ITEM,
-  LEDGER_VERIFY,
-  infoboxGroups,
-} from '../../progression/native/checks.js';
-import {
-  METER_STYLE_STORE,
-  meterEdit,
-  meterStyle,
-  meterView,
-  planMeter,
-} from '../../progression/native/meters.js';
 import type { McpToolContext, McpToolProvider } from '../server.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
 import { pickDocument } from './read-document.js';
@@ -43,7 +27,7 @@ function planError(error: unknown, pd: RepoCtx['pd']) {
   return errorResult({ code: error.code, message: error.message, ...error.details }, pd);
 }
 
-function nativeJob(
+function sidebarJob(
   ctx: RepoCtx,
   mctx: McpToolContext,
   tool: string,
@@ -110,15 +94,6 @@ function meterTool(deps: ToolDeps): McpToolProvider {
         const edit = args.edit;
         try {
           const { items, removedStyle } = await planMeter(property, edit, async (add) => {
-            if (mctx.skillsFence) {
-              const recorded = pd.services?.meterStyles?.read(
-                ctx.projectId,
-                resourceId,
-                property.id,
-                add.itemId,
-              );
-              return recorded?.name === add.name ? recorded : undefined;
-            }
             const templateId = page.node.templateId;
             if (templateId) {
               const t = await liveRead(pd, mctx, tool, 'listProperties', {
@@ -192,7 +167,7 @@ function meterTool(deps: ToolDeps): McpToolProvider {
           );
           labels.push('verify');
           return (
-            await nativeJob(
+            await sidebarJob(
               ctx,
               mctx,
               tool,
@@ -339,7 +314,7 @@ function infoboxTools(deps: ToolDeps): McpToolProvider[] {
           };
           if (args.dryRun) return finish(pd, mctx, tool, { ...head, status: 'dry_run' }, () => r.path);
           return (
-            await nativeJob(
+            await sidebarJob(
               rc.ctx,
               mctx,
               tool,
@@ -374,183 +349,6 @@ function infoboxTools(deps: ToolDeps): McpToolProvider[] {
   ];
 }
 
-function ledgerTools(deps: ToolDeps): McpToolProvider[] {
-  async function read(args: { resource: string }, ctx: RepoCtx, mctx: McpToolContext, tool: string) {
-    const page = resolvePage(ctx, args.resource);
-    if (!page.ok) return page;
-    const config = ctx.pd.settings.progression ?? DEFAULT_PROGRESSION_SETTINGS;
-    const path = { resourceId: page.node.id };
-    const docs = await liveRead(ctx.pd, mctx, tool, 'listDocuments', { path });
-    if (!docs.ok) return docs;
-    const matches = (
-      (docs.value as { data?: { id: string; name: string; deletedAt?: unknown }[] }).data ?? []
-    ).filter((d) => !d.deletedAt && d.name === config.ledgerDocument);
-    if (matches.length !== 1)
-      return {
-        ok: false as const,
-        result: errorResult(
-          {
-            code: 'LEDGER_UNRESOLVED',
-            message: `Expected one document named “${config.ledgerDocument}”, found ${matches.length}.`,
-          },
-          ctx.pd,
-        ),
-      };
-    if (hiddenDocument(ctx.pd.settings, config.ledgerDocument))
-      return {
-        ok: false as const,
-        result: errorResult(
-          { code: 'HIDDEN_DOCUMENT', message: 'The ledger is hidden. Use read_document with reveal: true.' },
-          ctx.pd,
-        ),
-      };
-    const docPath = { ...path, documentId: matches[0]!.id };
-    const body = await liveRead(ctx.pd, mctx, tool, 'getDocumentBlocks', { path: docPath });
-    if (!body.ok) return body;
-    const { version, blocks } = body.value as { version?: string; blocks?: unknown[] };
-    if (!version || !Array.isArray(blocks))
-      return {
-        ok: false as const,
-        result: errorResult(
-          { code: 'LEDGER_UNREADABLE', message: 'LegendKeeper returned no versioned ledger blocks.' },
-          ctx.pd,
-        ),
-      };
-    const format = config.ledgerFormat;
-    return {
-      ok: true as const,
-      path: docPath,
-      name: config.ledgerDocument,
-      format,
-      version,
-      ...parseLedger(format, blocks),
-    };
-  }
-  return [
-    defineTool({
-      name: 'read_system_ledger',
-      title: 'Read the System Ledger',
-      access: 'read',
-      description:
-        'Read progression events, report malformed entries and warn about mismatched display summaries. Costs two reads.',
-      inputSchema: z.strictObject(pageArgs),
-      annotations: READ_ANNOTATIONS,
-      handler: (args, mctx) =>
-        withProject(deps, args.project, 'read', async (pd) => {
-          const rc = repoContext(pd);
-          if (!rc.ok) return rc.result;
-          const r = await read(args, rc.ctx, mctx, 'read_system_ledger');
-          if (!r.ok) return r.result;
-          const { path, format, version, events, issues, warnings } = r;
-          return finish(
-            pd,
-            mctx,
-            'read_system_ledger',
-            { ...path, format, version, events, issues, warnings, valid: issues.length === 0 },
-            () => ({ ...path, version, issues, warnings }),
-          );
-        }),
-    }),
-    defineTool({
-      name: 'append_system_ledger',
-      title: 'Append a System Ledger event',
-      access: 'write',
-      description:
-        'Append one planned S1 event. An exact event replay returns the existing event. Corrections append a new event with supersedes. Dry run validates without writing. Costs one conditional write plus reads.',
-      inputSchema: z.strictObject({ ...pageArgs, event: ledgerEventSchema, dryRun: z.boolean().optional() }),
-      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
-      handler: (args, mctx) =>
-        withProject(deps, args.project, 'write', async (pd) => {
-          const tool = 'append_system_ledger';
-          const rc = repoContext(pd);
-          if (!rc.ok) return rc.result;
-          const r = await read(args, rc.ctx, mctx, tool);
-          if (!r.ok) return r.result;
-          if (r.issues.length)
-            return errorResult(
-              {
-                code: 'MALFORMED_LEDGER',
-                message: 'The ledger contains malformed or edited entries.',
-                issues: r.issues,
-              },
-              pd,
-            );
-          const event = ledgerEventOf(args.event);
-          let decision;
-          try {
-            decision = checkLedgerAppend(r.events, event);
-          } catch (error) {
-            return errorResult({ code: 'VERSION_CONFLICT', message: (error as Error).message }, pd);
-          }
-          const head = { ...r.path, format: r.format, event };
-          if (decision === 'duplicate')
-            return finish(
-              pd,
-              mctx,
-              tool,
-              { ...head, status: 'duplicate', event: r.events.find((e) => e.eventId === event.eventId) },
-              () => head,
-            );
-          if (args.dryRun)
-            return finish(pd, mctx, tool, { ...head, status: 'dry_run', version: r.version }, () => head);
-          const label = 'ledger';
-          const outcome = await nativeJob(
-            rc.ctx,
-            mctx,
-            tool,
-            r.path.resourceId,
-            `Append ledger event ${event.eventId}`,
-            head,
-            [
-              expectStep([
-                {
-                  kind: 'registered',
-                  label,
-                  resourceId: r.path.resourceId,
-                  checker: LEDGER_APPEND_CHECK,
-                  input: { path: r.path, name: r.name, format: r.format, event },
-                },
-              ]),
-              {
-                op: 'insertBlock',
-                params: { path: r.path, body: { block: eventBlock(r.format, event) }, ifMatch: r.version },
-                ifMatchFrom: { step: 1, key: label },
-                items: [LEDGER_ITEM],
-                journalOperation: { tool, eventId: event.eventId },
-              },
-              verifyStep([
-                {
-                  kind: 'checked',
-                  label,
-                  ...r.path,
-                  checker: LEDGER_VERIFY,
-                  input: { format: r.format, event },
-                },
-              ]),
-            ],
-            ['check', 'append event', 'verify'],
-            r.path.documentId,
-          );
-          if (outcome.jobId && outcome.body.status === 'written') {
-            const check = pd.engine.stepResults(pd.project.id, outcome.jobId)?.[0];
-            const duplicate = (
-              check?.value as { observed?: { ledger?: { duplicate?: unknown } } } | undefined
-            )?.observed?.ledger?.duplicate;
-            if (duplicate)
-              return finish(
-                pd,
-                mctx,
-                tool,
-                { ...head, status: 'duplicate', event: duplicate, jobId: outcome.jobId },
-                () => head,
-              );
-          }
-          return outcome.result;
-        }),
-    }),
-  ];
-}
-
-export function progressionNativeTools(deps: ToolDeps): McpToolProvider[] {
-  return [meterTool(deps), ...infoboxTools(deps), ...ledgerTools(deps)];
+export function meterAndInfoboxTools(deps: ToolDeps): McpToolProvider[] {
+  return [meterTool(deps), ...infoboxTools(deps)];
 }

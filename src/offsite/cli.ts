@@ -145,6 +145,8 @@ export async function runOffsiteCli(
       dbPath: ctx.dbPath,
       snapshotDir: env.SNAPSHOT_DIR || join(dataDir, 'snapshots'),
       backupDir: env.BACKUP_DIR || join(dataDir, 'backups'),
+      // R1 (ADR 0098): the System archive (archives/ next to the database).
+      archiveDir: join(dataDir, 'archives'),
       requestDir: requestDir(ctx.dbPath),
       ...(env.BRIDGE_PUBLIC_URL ? { publicUrl: env.BRIDGE_PUBLIC_URL } : {}),
       rcloneBin: process.env.LKB_RCLONE || 'rclone',
