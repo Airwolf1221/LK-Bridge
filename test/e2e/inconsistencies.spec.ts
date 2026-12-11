@@ -1,7 +1,7 @@
 /**
  * I1 (ADR 0094, Part 3): the Inconsistencies page in a real browser, against the real bridge (mock LegendKeeper; the
  * page reads the bridge's own tables). An agent's report shown with its passages side by side, filtered, marked
- * intentional with a note and reopened; a retired description added. The Fix (one job, If-Match) runs on the real
+ * Not a conflict (I1.3, ADR 0102: was Intentional) with a note and reopened; a retired description added. The Fix (one job, If-Match) runs on the real
  * stack in test/inconsistencies/mehrana.test.ts: this harness builds no repository tree.
  */
 import { expect, test, type Page } from '@playwright/test';
@@ -18,7 +18,7 @@ async function signIn(page: Page, path: string) {
   await page.getByRole('button', { name: 'Sign in' }).click();
 }
 
-test('an agent’s report: side by side, filtered, intentional with a note, reopened; a retired description added', async ({
+test('an agent’s report: side by side, filtered, not a conflict with a note, reopened; a retired description added', async ({
   page,
 }) => {
   const problems: string[] = [];
@@ -49,10 +49,10 @@ test('an agent’s report: side by side, filtered, intentional with a note, reop
   await page.getByLabel('Source').selectOption('agent');
   await expect(item).toBeVisible();
 
-  // Intentional, with a note: off the open list, on the intentional one.
-  await item.getByRole('button', { name: 'Intentional…' }).click();
+  // Not a conflict, with a note: off the open list, on the Not a conflict one.
+  await item.getByRole('button', { name: 'Not a conflict…' }).click();
   await item.getByLabel('Note (optional)').fill('Ren is her half-brother: both are right.');
-  await item.getByRole('button', { name: 'Mark intentional' }).click();
+  await item.getByRole('button', { name: 'Mark not a conflict' }).click();
   await expect(item).toHaveCount(0);
   await page.getByLabel('State').selectOption('intentional');
   await expect(item.getByTestId('decision')).toContainText('Ren is her half-brother: both are right.');
