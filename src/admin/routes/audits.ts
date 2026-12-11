@@ -6,7 +6,8 @@
  * - "Run an audit now" (reads the snapshot store and the bridge's own database; never LegendKeeper), the runs with their
  *   duration and snapshot;
  * - acknowledge (with a reason) and un-acknowledge;
- * - "Propose a fix" and "Re-check now": the only two requests that read LegendKeeper, each for one finding, each audited;
+ * - "Propose a fix" and "Re-check" / "Run this check now" (A1, ADR 0101: each finding says which it offers, or none and
+ *   why): the only requests that read LegendKeeper, each for one finding, each audited;
  *   a fix becomes an ordinary proposal on the Proposals page, never applied by the audit;
  * - the rules editor, the tag-definition source and the audit settings: saving is audited (ADR 0081: no fresh code).
  */
@@ -34,6 +35,8 @@ const STATUS: Readonly<Record<string, number>> = {
   FIX_NOT_APPLICABLE: 409,
   NOT_PROPOSED: 502,
   RECHECK_UNSUPPORTED: 409,
+  RECHECK_TOO_MANY_PAGES: 409, // A1 (ADR 0101): details.offer is 'check'
+  CHECK_RUNNING: 409,
   NO_SNAPSHOT: 409,
   CHECK_FAILED: 500,
   NOT_ALLOWABLE: 409,
@@ -148,7 +151,10 @@ export const registerAudits: Register = (api, ctx) => {
               .values(),
           ]
         : undefined;
-    return { project: p, ...r, ...(groups ? { groups } : {}), now: ctx.now() };
+    // A1 (ADR 0101): each finding says which re-check it offers (pages, check, or none with the reason).
+    const a = audits();
+    const findings = r.findings.map((f) => ({ ...f, recheck: a.recheckOf(p.id, f) }));
+    return { project: p, ...r, findings, ...(groups ? { groups } : {}), now: ctx.now() };
   });
 
   api.get('/audits/findings/:id', (req) => {
@@ -157,7 +163,7 @@ export const registerAudits: Register = (api, ctx) => {
     const p = ctx.project(q.project);
     const f = audits().store.get(p.id, id);
     if (!f) throw new AdminHttpError(404, 'NOT_FOUND', `No finding ${id}.`);
-    return { project: p, finding: f, now: ctx.now() };
+    return { project: p, finding: { ...f, recheck: audits().recheckOf(p.id, f) }, now: ctx.now() };
   });
 
   /** Runs an audit now, in the background (GET /audits follows it). Reads the snapshot store only. */
@@ -302,12 +308,24 @@ export const registerAudits: Register = (api, ctx) => {
     );
   });
 
-  /** "Re-check now": reads the finding's page live and runs its check again. */
+  /**
+   * A1 (ADR 0101): "Re-check" reads the pages the finding involves live and runs its check again; "Run this check now"
+   * (`mode: 'check'`, or a finding whose re-check is a check) runs that one check over the current snapshot.
+   */
   api.post('/audits/findings/:id/recheck', async (req) => {
     const { id } = parseInput(idParam, req.params);
-    const b = parseInput(z.object({ confirm: z.literal(true), project: projectParam }), req.body);
+    const b = parseInput(
+      z.object({ confirm: z.literal(true), project: projectParam, mode: z.enum(['check']).optional() }),
+      req.body,
+    );
     const p = projectFor(ctx, req, b.project);
-    return wrap(() => audits().recheck('owner', p.id, id));
+    return wrap(async () => {
+      const r = await audits().recheck('owner', p.id, id, b.mode ? { mode: b.mode } : {});
+      return {
+        ...r,
+        finding: r.finding ? { ...r.finding, recheck: audits().recheckOf(p.id, r.finding) } : null,
+      };
+    });
   });
 
   // ------------------------------------------------------------------------------------------ rules and settings

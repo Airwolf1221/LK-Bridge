@@ -30,8 +30,9 @@ import type {
  * - Summary: findings by category and severity; a row filters the list below.
  * - Findings: filters (category, code, severity, page path, new, acknowledged, resolved), per-page grouping, each
  *   finding's evidence, source snapshot (with a link to the page's snapshot history) and age, acknowledging with a
- *   reason, "Apply fix" (v3 F12, ADR 0081: confirmed in a dialog, then one job at once; the audit itself never applies anything) and "Re-check now" (the only two
- *   requests that read LegendKeeper).
+ *   reason, "Apply fix" (v3 F12, ADR 0081: confirmed in a dialog, then one job at once; the audit itself never applies anything) and "Re-check" (A1, ADR
+ *   0101: the pages it involves read live), "Run this check now" (its check over the current snapshot) or, where neither
+ *   applies, no button and the reason as a tooltip (the only requests that read LegendKeeper).
  * - Runs: each with its duration and snapshot.
  * - Rules and settings: the rules editor, the tag-definition source and the audit settings (ADR 0081: no fresh code).
  */
@@ -730,16 +731,29 @@ function FindingRow({
       setNote(fixOutcome(r));
     });
   };
-  const recheck = () =>
-    void run(() =>
-      api.post<AuditRecheckResponse>(`/audits/findings/${f.id}/recheck`, { confirm: true, project }),
-    ).then((r) => {
+  // A1 (ADR 0101): "Re-check" reads the pages the finding involves live; "Run this check now" runs its check over the
+  // current snapshot. A finding over the page cap is offered the check instead, with the reason.
+  const [overCap, setOverCap] = useState<string | null>(null);
+  const rc = f.recheck;
+  const recheck = (mode?: 'check') =>
+    void run(async () => {
+      try {
+        return await api.post<AuditRecheckResponse>(`/audits/findings/${f.id}/recheck`, {
+          confirm: true,
+          project,
+          ...(mode ? { mode } : {}),
+        });
+      } catch (e) {
+        if (e instanceof ApiError && e.code === 'RECHECK_TOO_MANY_PAGES') {
+          setOverCap(e.message);
+          return undefined;
+        }
+        throw e;
+      }
+    }).then((r) => {
       if (!r) return;
-      setNote(
-        r.status === 'gone'
-          ? 'Re-checked live: this finding is gone.'
-          : `Re-checked live (${r.reads} reads): it is still there.`,
-      );
+      setOverCap(null);
+      setNote(r.message);
       reload();
     });
   const acknowledge = () =>
@@ -883,14 +897,37 @@ function FindingRow({
                 {picking ? 'Hide the values' : 'Pick the right value'}
               </button>
             )}
-            {f.state === 'open' &&
-              f.category !== 'governance' &&
-              f.category !== 'consistency' &&
-              f.category !== 'writes' && (
-                <Button className="small" busy={busy} disabled={!project} onClick={recheck}>
-                  Re-check now
-                </Button>
-              )}
+            {f.state === 'open' && rc?.mode === 'pages' && !overCap && (
+              <Button
+                className="small"
+                busy={busy}
+                disabled={!project}
+                title={`Reads ${rc.pages ?? 1} page${rc.pages === 1 ? '' : 's'} live from LegendKeeper and runs the check again`}
+                onClick={() => recheck()}
+              >
+                Re-check
+              </Button>
+            )}
+            {f.state === 'open' && (rc?.mode === 'check' || overCap) && (
+              <Button
+                className="small"
+                busy={busy}
+                disabled={!project}
+                title={overCap ?? rc?.reason}
+                onClick={() => recheck('check')}
+              >
+                Run this check now
+              </Button>
+            )}
+            {f.state === 'open' && rc?.mode === 'none' && (
+              <span
+                className="small-text muted recheck-none"
+                title={rc.reason}
+                aria-label={`No re-check: ${rc.reason ?? ''}`}
+              >
+                ⓘ
+              </span>
+            )}
             {f.state === 'open' && f.code === 'category_home_mismatch' && (
               <button
                 type="button"
@@ -940,6 +977,7 @@ function FindingRow({
               onCreateNew={() => void choose({ createNew: true })}
             />
           )}
+          {overCap && <div className="small-text note">{overCap}</div>}
           {note && <div className="small-text note note-ok">{note}</div>}
         </td>
       </tr>

@@ -76,7 +76,29 @@ import {
   type DocumentScan,
   type Ref,
 } from './model.js';
-import { buildModel, sourceOf, type AuditModel, type SnapshotSource } from './reader.js';
+import {
+  buildModel,
+  mapTabOf,
+  sortMapTabs,
+  sourceOf,
+  type AuditModel,
+  type MapTabPiece,
+  type SnapshotSource,
+} from './reader.js';
+import { documentPieceOf } from '../snapshots/capture.js';
+import { isNotFound } from '../jobs/lk-call.js';
+import { LkOperationError } from '../jobs/errors.js';
+import {
+  CHECK_LABEL,
+  MODEL_CHECKS,
+  involvedPages,
+  overCapReason,
+  recheckSpecOf,
+  recheckViewOf,
+  type RecheckCheck,
+  type RecheckView,
+  type TreeLookup,
+} from './recheck.js';
 import { sidebarPiece } from '../snapshots/canonical.js';
 import { classifyName } from '../tree/classify.js';
 import {
@@ -182,7 +204,8 @@ export interface AuditDeps {
   readonly db: Db;
   readonly snapshots: SnapshotService;
   readonly registry: Pick<Registry, 'forProject'>;
-  readonly chronology: Pick<Chronology, 'config' | 'readiness' | 'store' | 'proposeFix'>;
+  readonly chronology: Pick<Chronology, 'config' | 'readiness' | 'store' | 'proposeFix'> &
+    Partial<Pick<Chronology, 'check'>>;
   readonly tree: {
     readonly queries: {
       tombstone(projectId: string, id: string): { observedAt: number; reason: string } | null;
@@ -192,6 +215,9 @@ export interface AuditDeps {
         name: string,
       ): { data: readonly { node: { id: string; kind: string } }[] };
       subtree?(projectId: string, id: string): { data: { entries: readonly { node: { id: string } }[] } };
+      /** A1 (ADR 0101): where a page sits, for the findings API's re-check estimate (absent: its own page only). */
+      node?(projectId: string, id: string): { data: { readonly parentId: string | null } | null };
+      children?(projectId: string, id: string): { data: readonly { readonly id: string }[] };
     };
   };
   readonly engine: Pick<JobEngine, 'internalRead' | 'submit' | 'queries' | 'wait'>;
@@ -284,6 +310,15 @@ export interface AuditDeps {
     },
     rows: readonly TemplatedRow[],
   ) => void;
+  /** A1 (ADR 0101): AUDIT_RECHECK_MAX_PAGES, read on each use (absent: 25). */
+  readonly recheckMaxPages?: () => number;
+  /**
+   * A1: the pages the bridge itself wrote since `since` (ms), newest first, from its write journal: "Run this check now"
+   * reads them live (at most AUDIT_RECHECK_MAX_PAGES) over the snapshot.
+   */
+  readonly recentlyChanged?: (projectId: string, since: number) => readonly string[];
+  /** A1: the undated-events scan run again (it commits its own category), for "Run this check now". */
+  readonly undatedScan?: (projectId: string) => Promise<unknown>;
   /** Test seam: a snapshot source other than the service's own. */
   readonly source?: (projectId: string) => SnapshotSource;
 }
@@ -296,18 +331,62 @@ export interface AuditOutcome {
   readonly skipped?: boolean;
 }
 
-/** The check that owns each page-local category (a re-check runs it again on the page read live). */
-const RECHECKABLE: Partial<Record<string, Check>> = {
-  rules: rulesCheck,
-  template: rulesCheck,
-  tags: rulesCheck,
-  references: referencesCheck,
-  unclassified: unclassifiedCheck,
-  ordering: orderingCheck,
-  facts: factsCheck,
-  lifecycle: lifecycleCheck,
-  keep_regions: keepRegionsCheck,
-};
+/** A1 (ADR 0101): the default of AUDIT_RECHECK_MAX_PAGES. */
+export const DEFAULT_RECHECK_MAX_PAGES = 25;
+
+/** What a re-check did (the dashboard shows `message`). */
+export interface RecheckResult {
+  /** `started`: the chronology check runs in the background, and the finding is updated when it ends. */
+  readonly status: 'still_present' | 'gone' | 'started';
+  readonly mode: 'pages' | 'check';
+  readonly finding: Finding | null;
+  /** Requests made to LegendKeeper. */
+  readonly reads: number;
+  /** Pages read live. */
+  readonly pages: number;
+  /** The check that ran, as the owner reads it. */
+  readonly check: string;
+  readonly message: string;
+}
+
+/** A re-check's model as it is being read live. */
+interface LiveState {
+  readonly pages: Map<string, AuditPage>;
+  readonly blocks: Map<string, readonly unknown[]>;
+  readonly maps: Map<string, readonly MapTabPiece[]>;
+  readonly deleted: Map<
+    string,
+    { readonly takenAt: number; readonly snapshotId: string; readonly name: string }
+  >;
+  /** Pages read live so far. */
+  readonly read: Set<string>;
+  reads: number;
+}
+
+/** What a re-check starts from. */
+interface RecheckPrep {
+  readonly model: AuditModel;
+  readonly settings: Readonly<ProjectSettings>;
+  readonly cfg: AuditConfig;
+  readonly types: ReturnType<ReturnType<Registry['forProject']>['store']['listTypes']>;
+  readonly treeSettings: ReturnType<typeof treeSettingsFrom>;
+  readonly governance: GovernanceAuditHook | null;
+  readonly characterPages: Set<string>;
+  readonly mapsIn: MapAuditInput | null;
+  readonly keepBlocks: (p: { readonly id: string; readonly name: string }) => boolean;
+  readonly keepMaps: ((p: { name: string; referenceType: string | null }) => boolean) | null;
+}
+
+/** A LegendKeeper 404, as the engine's internal read throws it. */
+const notFound = (e: unknown): boolean =>
+  isNotFound(e) || (e instanceof LkOperationError && isNotFound(e.lk));
+
+/** A page's children in the model, by id. */
+function childrenIn(pages: ReadonlyMap<string, AuditPage>, id: string): string[] {
+  const out: string[] = [];
+  for (const p of pages.values()) if (p.parentId === id) out.push(p.id);
+  return out;
+}
 
 export class Audits {
   readonly store: AuditStore;
@@ -947,125 +1026,487 @@ export class Audits {
 
   // ============================================================================================ re-check
 
+  /** A1 (ADR 0101): AUDIT_RECHECK_MAX_PAGES, read on each use. */
+  recheckMaxPages(): number {
+    const n = this.d.recheckMaxPages?.();
+    return typeof n === 'number' && Number.isFinite(n) && n >= 1 ? Math.floor(n) : DEFAULT_RECHECK_MAX_PAGES;
+  }
+
   /**
-   * "Re-check this finding now": the finding's page is read live (P1: its settings, sidebar and page documents; for an
-   * ordering finding also its parent's children), swapped into the snapshot's model, and the check that made the finding
-   * runs again. The finding is then still present (its evidence and source updated: the source says "live") or gone.
-   * Only page-local findings can be re-checked; the rest say why. A re-check that finds a finding gone while the snapshot
-   * still shows it brings it back as new at the next run, until the next full snapshot has the change.
+   * A1 (ADR 0101): the re-check a finding offers, for the findings API (`recheck`): `pages` with how many pages it
+   * reads live, `check` ("Run this check now") or `none`, with the reason. Where its pages sit is the bridge's tree
+   * (free: no request).
+   */
+  recheckOf(projectId: string, f: Finding): RecheckView {
+    return recheckViewOf(f, this.treeLookup(projectId), this.recheckMaxPages());
+  }
+
+  /** Where a page sits, from the bridge's tree (a listing's estimate; the re-check itself uses the snapshot model). */
+  private treeLookup(projectId: string): TreeLookup {
+    const q = this.d.tree.queries;
+    return {
+      parentOf: (id) => {
+        try {
+          return q.node?.(projectId, id).data?.parentId ?? null;
+        } catch {
+          return null;
+        }
+      },
+      childrenOf: (id) => {
+        try {
+          return (q.children?.(projectId, id).data ?? []).map((n) => n.id);
+        } catch {
+          return [];
+        }
+      },
+    };
+  }
+
+  /**
+   * "Re-check" (A1, ADR 0101). What it does depends on the finding's code (src/audits/recheck.ts):
+   *
+   * - **pages**: every page the finding involves (its page and those its evidence names, with the parents and siblings
+   *   its check compares) is read live (P1: settings, sidebar and documents; the parents' children listed), swapped into
+   *   the snapshot's model, and the check that made the finding runs again. More pages than `AUDIT_RECHECK_MAX_PAGES`
+   *   are refused (`RECHECK_TOO_MANY_PAGES`, offering the check instead).
+   * - **check** ("Run this check now", or `mode: 'check'` for any finding with a check): that one check runs again over
+   *   the current snapshot, with the pages the bridge wrote since it was taken read live. The chronology check is the
+   *   Chronology page's own, started in the background (`started`); the undated events are their scan's.
+   *
+   * The finding is then still present (its evidence and message updated; the source says "live" when pages were read)
+   * or gone. A re-check that finds a finding gone while the snapshot still shows it brings it back as new at the next
+   * run, until a snapshot has the change. Audited `audits.recheck`.
    */
   async recheck(
     actor: string,
     projectId: string,
     findingId: number,
-  ): Promise<{ status: 'still_present' | 'gone'; finding: Finding | null; reads: number }> {
+    o: { readonly mode?: 'check' } = {},
+  ): Promise<RecheckResult> {
     const f = this.store.get(projectId, findingId);
     if (!f) throw new AuditError('NOT_FOUND', `No finding ${findingId}.`);
     if (f.state !== 'open') throw new AuditError('FINDING_GONE', 'This finding is no longer present.');
-    const check = RECHECKABLE[f.category];
-    if (!check || f.pageId === null)
+    const spec = recheckSpecOf(f.code);
+    if (!spec || spec.mode === 'none')
       throw new AuditError(
         'RECHECK_UNSUPPORTED',
-        f.category === 'chronology'
-          ? 'Chronology findings are re-checked by the chronology check itself (Chronology page: “Run the check now”).'
-          : f.category === 'governance'
-            ? 'Governance findings are checked against the whole repository and the bridge’s tools, so they are not re-checked from one page: run the audit again once the snapshots hold the edited governance page (the next change snapshot or full snapshot).'
-            : 'This finding is about more than one page (or about the audit itself), so it cannot be re-checked from one page. Run the audit again after the next full snapshot.',
+        spec?.why ?? 'This finding’s code is not known to this version of the bridge.',
       );
+    const check = spec.check;
+    if (check === 'chronology') return this.recheckChronology(actor, projectId, f);
+    if (check === 'undated') return this.recheckUndated(actor, projectId, f);
+    const prep = await this.recheckPrep(projectId, check);
+    const cap = this.recheckMaxPages();
+    const pages = new Map(prep.model.pages);
+    const live: LiveState = {
+      pages,
+      blocks: new Map(prep.model.blocks ?? []),
+      maps: new Map(prep.model.maps ?? []),
+      deleted: new Map(prep.model.deleted),
+      read: new Set(),
+      reads: 0,
+    };
+    const lookup: TreeLookup = {
+      parentOf: (id) => pages.get(id)?.parentId ?? null,
+      childrenOf: (id) => childrenIn(pages, id),
+    };
+    let mode: 'pages' | 'check' = 'check';
+    if (spec.mode === 'pages' && o.mode !== 'check') {
+      const inv = involvedPages(f, spec.involves, lookup);
+      if (inv.pages.length > cap)
+        throw new AuditError('RECHECK_TOO_MANY_PAGES', overCapReason(inv.pages.length, cap, check), {
+          pages: inv.pages.length,
+          cap,
+          offer: 'check',
+        });
+      if (inv.pages.length > 0) {
+        mode = 'pages';
+        const [primary, ...others] = inv.pages;
+        const res = await this.liveResource(live, projectId, primary!);
+        if (!res) {
+          // The page is gone from LegendKeeper: whatever the finding said about it is moot.
+          this.store.markGone(projectId, findingId, `recheck:${this.d.now()}`);
+          this.d.audit(actor, 'audits.recheck', projectId, null, {
+            finding: findingId,
+            code: f.code,
+            mode,
+            result: 'gone (the page no longer exists)',
+          });
+          return {
+            status: 'gone',
+            mode,
+            finding: this.store.get(projectId, findingId),
+            reads: live.reads,
+            pages: 1,
+            check: CHECK_LABEL[check],
+            message: 'Re-checked live: the page no longer exists, so this finding is gone.',
+          };
+        }
+        await this.swapLive(live, projectId, prep, primary!, res);
+        for (const id of others) await this.readLivePage(live, projectId, prep, id);
+        for (const parent of inv.lists) await this.listLive(live, projectId, prep, parent, cap);
+      }
+    }
+    if (mode === 'check' && MODEL_CHECKS.has(check) && this.d.recentlyChanged) {
+      // "plus live reads of recently changed pages": the pages the bridge itself wrote since the newest snapshot.
+      let since: readonly string[];
+      try {
+        since = this.d.recentlyChanged(projectId, prep.model.newest.takenAt);
+      } catch {
+        since = [];
+      }
+      for (const id of since.slice(0, cap)) await this.readLivePage(live, projectId, prep, id);
+    }
+    const model: AuditModel = {
+      ...prep.model,
+      pages: live.pages,
+      deleted: live.deleted,
+      ...(prep.model.blocks ? { blocks: live.blocks } : {}),
+      ...(prep.model.maps ? { maps: live.maps } : {}),
+    };
+    const ctx = await this.recheckContext(projectId, check, model, prep);
+    const entry = CHECKS.find((c) => c.id === check);
+    if (!entry) throw new AuditError('RECHECK_UNSUPPORTED', `There is no ${check} check to run.`);
+    let drafts: FindingDraft[];
+    try {
+      drafts = entry.steps ? await runSliced(entry.steps(ctx), new Slicer()) : entry.run(ctx);
+    } catch (e) {
+      throw new AuditError(
+        'CHECK_FAILED',
+        `The ${check} check failed: ${e instanceof Error ? e.message : String(e)}. The finding is unchanged.`,
+      );
+    }
+    const hit = drafts.map((d) => this.stored(ctx, d)).find((d) => d.fingerprint === f.fingerprint);
+    const now = this.d.now();
+    if (hit)
+      this.store.touch(projectId, findingId, {
+        evidence: hit.evidence,
+        message: hit.message,
+        source:
+          mode === 'pages' || live.read.size > 0
+            ? { kind: 'live', takenAt: now, ageMs: 0, baseSnapshotId: prep.model.base.id }
+            : hit.source,
+      });
+    else this.store.markGone(projectId, findingId, `recheck:${now}`);
+    const finding = this.store.get(projectId, findingId);
+    this.d.audit(actor, 'audits.recheck', projectId, null, {
+      finding: findingId,
+      code: f.code,
+      page: f.pageName,
+      mode,
+      pages: live.read.size,
+      result: hit ? 'still present' : 'gone',
+    });
+    const pagesRead = live.read.size;
+    const how =
+      mode === 'pages'
+        ? `Re-checked live (${pagesRead} page${pagesRead === 1 ? '' : 's'}, ${live.reads} read${live.reads === 1 ? '' : 's'})`
+        : `Ran ${CHECK_LABEL[check]} over the current snapshot${pagesRead > 0 ? `, with ${pagesRead} page${pagesRead === 1 ? '' : 's'} the bridge wrote since read live` : ''}`;
+    return {
+      status: hit ? 'still_present' : 'gone',
+      mode,
+      finding,
+      reads: live.reads,
+      pages: pagesRead,
+      check: CHECK_LABEL[check],
+      message: `${how}: ${hit ? 'it is still there.' : 'this finding is gone.'}`,
+    };
+  }
+
+  /** The chronology's findings: its own check, started now in the background; the finding is updated when it ends. */
+  private recheckChronology(actor: string, projectId: string, f: Finding): RecheckResult {
+    const chron = this.d.chronology;
+    const ready = chron.readiness(projectId);
+    if (!ready.ok) throw new AuditError('RECHECK_UNSUPPORTED', ready.message);
+    if (!chron.check)
+      throw new AuditError('RECHECK_UNSUPPORTED', 'The chronology check is not available here.');
+    if (chron.store.runningCheck?.(projectId))
+      throw new AuditError(
+        'CHECK_RUNNING',
+        'The chronology check is already running; this finding is updated at the next audit after it.',
+      );
+    const run = chron.check(projectId, 'recheck', 'P2').then(async () => {
+      const latest = this.store.get(projectId, f.id);
+      if (!latest || latest.state !== 'open') return;
+      const prep = await this.recheckPrep(projectId, 'chronology');
+      const ctx = await this.recheckContext(projectId, 'chronology', prep.model, prep);
+      const hit = chronologyCheck(ctx)
+        .map((d) => this.stored(ctx, d))
+        .find((d) => d.fingerprint === f.fingerprint);
+      if (hit)
+        this.store.touch(projectId, f.id, {
+          evidence: hit.evidence,
+          message: hit.message,
+          source: hit.source,
+        });
+      else this.store.markGone(projectId, f.id, `recheck:${this.d.now()}`);
+      this.d.audit(actor, 'audits.recheck', projectId, null, {
+        finding: f.id,
+        code: f.code,
+        mode: 'check',
+        result: hit ? 'still present' : 'gone',
+      });
+    });
+    const p = run
+      .catch((e: unknown) =>
+        this.d.log?.warn({ err: e, projectId }, 'the chronology check of a re-check failed'),
+      )
+      .then(() => undefined)
+      .finally(() => this.background.delete(p));
+    this.background.add(p);
+    return {
+      status: 'started',
+      mode: 'check',
+      finding: f,
+      reads: 0,
+      pages: 0,
+      check: CHECK_LABEL.chronology,
+      message:
+        'The chronology check is running (the same as “Run the check now” on the Chronology page); this finding is updated when it finishes.',
+    };
+  }
+
+  /** The undated events: their scan, run again now (it commits its own category). */
+  private async recheckUndated(actor: string, projectId: string, f: Finding): Promise<RecheckResult> {
+    if (!this.d.undatedScan)
+      throw new AuditError('RECHECK_UNSUPPORTED', 'The undated-events scan is not available here.');
+    await this.d.undatedScan(projectId);
+    const finding = this.store.get(projectId, f.id);
+    const gone = !finding || finding.state !== 'open';
+    this.d.audit(actor, 'audits.recheck', projectId, null, {
+      finding: f.id,
+      code: f.code,
+      mode: 'check',
+      result: gone ? 'gone' : 'still present',
+    });
+    return {
+      status: gone ? 'gone' : 'still_present',
+      mode: 'check',
+      finding,
+      reads: 0,
+      pages: 0,
+      check: CHECK_LABEL.undated,
+      message: `Ran ${CHECK_LABEL.undated} over the current snapshot: ${gone ? 'this finding is gone.' : 'it is still there.'}`,
+    };
+  }
+
+  /** The model a re-check starts from (as a run builds it, for the blocks and maps its check reads) and its inputs. */
+  private async recheckPrep(projectId: string, check: RecheckCheck): Promise<RecheckPrep> {
     const settings = this.d.projectSettings(projectId);
     const cfg = this.store.config(projectId);
     const types = this.d.registry.forProject(projectId).store.listTypes();
     const treeSettings = treeSettingsFrom(settings);
     const source = this.d.source ? this.d.source(projectId) : sourceOf(this.d.snapshots);
+    const governance = check === 'governance' ? this.governanceHook(projectId) : null;
+    const characterPages =
+      check === 'art-layout' || check === 'templated-names'
+        ? await this.characterPageIds(projectId)
+        : new Set<string>();
+    const mapsIn = this.mapsInput(projectId);
+    const roots = new Set(governance?.roots ?? []);
+    const keepBlocks = (p: { readonly id: string; readonly name: string }): boolean =>
+      roots.has(p.id) || characterPages.has(p.id) || CORE_OR_ART_PAGE.test(p.name);
+    const keepMaps = mapsIn
+      ? (p: { name: string; referenceType: string | null }) =>
+          isMapPage(mapsIn.rules, {
+            displayName: classifyName(p.name).displayName,
+            referenceType: p.referenceType,
+          })
+      : null;
     const built = await buildModel(source, projectId, {
+      ...(keepMaps ? { keepMapsWhere: keepMaps } : {}),
       hidden: this.d.hidden ?? isHiddenDocument,
       propertiesName: treeSettings.propertiesName,
       tagSource: cfg.tagSource,
+      keepBlocksWhere: keepBlocks,
     });
     if (!built.ok) throw new AuditError('NO_SNAPSHOT', 'There is no complete full snapshot to compare with.');
-    let reads = 0;
-    const read = async (op: string, params: Record<string, unknown>): Promise<unknown> => {
-      reads++;
-      return this.d.engine.internalRead(projectId, op, params, { priority: 'P1' });
+    return {
+      model: built.model,
+      settings,
+      cfg,
+      types,
+      treeSettings,
+      governance,
+      characterPages,
+      mapsIn,
+      keepBlocks,
+      keepMaps,
     };
-    const pages = new Map(built.model.pages);
-    const old = pages.get(f.pageId);
-    const res = (await read('getResource', { path: { resourceId: f.pageId } })) as
-      Record<string, unknown> | undefined;
-    if (!res || typeof res !== 'object') {
-      // The page is gone from LegendKeeper: whatever the finding said about it is moot.
-      this.store.markGone(projectId, findingId, `recheck:${this.d.now()}`);
-      this.d.audit(actor, 'audits.recheck', projectId, null, {
-        finding: findingId,
-        code: f.code,
-        result: 'gone (the page no longer exists)',
-      });
-      return { status: 'gone', finding: this.store.get(projectId, findingId), reads };
-    }
-    const tagDoc = cfg.tagSource && cfg.tagSource.pageId === f.pageId ? cfg.tagSource.documentId : null;
-    const live = await this.livePage(read, res, old, treeSettings.propertiesName, tagDoc);
-    pages.set(f.pageId, live);
-    if (f.category === 'ordering') {
-      const parentId = String((f.evidence.parent as { id?: string } | undefined)?.id ?? live.parentId ?? '');
-      let cursor: string | undefined;
-      for (let i = 0; i < 100; i++) {
-        const r = (await read('listResources', {
-          query: { parentId, limit: 100, ...(cursor ? { cursor } : {}) },
-        })) as { data?: unknown[]; hasMore?: unknown; nextCursor?: unknown } | undefined;
-        for (const x of r?.data ?? []) {
-          const o = x as Record<string, unknown>;
-          const p = typeof o.id === 'string' ? pages.get(o.id) : undefined;
-          if (p && typeof o.name === 'string')
-            pages.set(p.id, {
-              ...p,
-              parentId: typeof o.parentId === 'string' ? o.parentId : p.parentId,
-              rank: typeof o.rank === 'string' ? o.rank : p.rank,
-              rawName: o.name,
-              displayName: classifyName(o.name).displayName,
-              kind: classifyName(o.name).kind,
-            });
-        }
-        if (r?.hasMore !== true || typeof r.nextCursor !== 'string') break;
-        cursor = r.nextCursor;
-      }
-    }
-    const model: AuditModel = { ...built.model, pages };
-    const ctx = this.context(projectId, model, cfg, types, treeSettings, settings);
-    const drafts = check(ctx).map((d) => this.stored(ctx, d));
-    const hit = drafts.find((d) => d.fingerprint === f.fingerprint);
-    const now = this.d.now();
-    let finding: Finding | null;
-    if (hit) {
-      this.store.touch(projectId, findingId, {
-        evidence: hit.evidence,
-        message: hit.message,
-        source: { kind: 'live', takenAt: now, ageMs: 0, baseSnapshotId: built.model.base.id },
-      });
-      finding = this.store.get(projectId, findingId);
-    } else {
-      this.store.markGone(projectId, findingId, `recheck:${now}`);
-      finding = this.store.get(projectId, findingId);
-    }
-    this.d.audit(actor, 'audits.recheck', projectId, null, {
-      finding: findingId,
-      code: f.code,
-      page: f.pageName,
-      result: hit ? 'still present' : 'gone',
-    });
-    return { status: hit ? 'still_present' : 'gone', finding, reads };
   }
 
-  /** A page read live, as an `AuditPage` (its settings, sidebar and page documents). */
+  /** A re-check's context: as a run's, with the inputs its one check reads. */
+  private async recheckContext(
+    projectId: string,
+    check: RecheckCheck,
+    model: AuditModel,
+    prep: RecheckPrep,
+  ): Promise<AuditContext> {
+    const governanceIn = prep.governance ? governanceInput(prep.governance, model, prep.cfg) : null;
+    const consistency = check === 'consistency' ? await this.consistencyItems(projectId) : null;
+    const nations = check === 'nation-taxonomy' ? await this.nationTaxonomyInput(projectId) : null;
+    const templated =
+      check === 'templated-names' ? this.templatedNamesInput(projectId, prep.characterPages) : null;
+    const prose = check === 'chronology-prose' ? await this.proseItems(projectId) : null;
+    const retired = check === 'retired-descriptions' ? await this.retiredItems(projectId) : null;
+    const base = this.context(
+      projectId,
+      model,
+      prep.cfg,
+      prep.types,
+      prep.treeSettings,
+      prep.settings,
+      governanceIn,
+      consistency,
+      nations,
+      templated,
+    );
+    return {
+      ...base,
+      ...(prose ? { chronologyProse: prose.items } : {}),
+      ...(retired ? { retiredDescriptions: retired } : {}),
+      ...(prep.mapsIn ? { maps: prep.mapsIn } : {}),
+    };
+  }
+
+  /** One page's resource read live, or null when LegendKeeper no longer has it. */
+  private async liveResource(
+    live: LiveState,
+    projectId: string,
+    id: string,
+  ): Promise<Record<string, unknown> | null> {
+    live.reads++;
+    try {
+      const res = await this.d.engine.internalRead(
+        projectId,
+        'getResource',
+        { path: { resourceId: id } },
+        { priority: 'P1', notFoundIsAnswer: true },
+      );
+      return res && typeof res === 'object' ? (res as Record<string, unknown>) : null;
+    } catch (e) {
+      if (notFound(e)) return null;
+      throw e;
+    }
+  }
+
+  /** One page read live and swapped into the model (removed from it when LegendKeeper no longer has it). */
+  private async readLivePage(
+    live: LiveState,
+    projectId: string,
+    prep: RecheckPrep,
+    id: string,
+  ): Promise<void> {
+    if (live.read.has(id)) return;
+    const res = await this.liveResource(live, projectId, id);
+    if (!res) {
+      live.read.add(id);
+      const old = live.pages.get(id);
+      for (const d of old?.documents ?? []) live.blocks.delete(d.id);
+      live.pages.delete(id);
+      live.maps.delete(id);
+      // A page the snapshot held is deleted now; one it never held stays unknown (as the snapshot has it).
+      if (old) live.deleted.set(id, { takenAt: this.d.now(), snapshotId: 'live', name: old.rawName });
+      return;
+    }
+    await this.swapLive(live, projectId, prep, id, res);
+  }
+
+  private async swapLive(
+    live: LiveState,
+    projectId: string,
+    prep: RecheckPrep,
+    id: string,
+    res: Record<string, unknown>,
+  ): Promise<void> {
+    live.read.add(id);
+    const old = live.pages.get(id);
+    const read = async (op: string, params: Record<string, unknown>): Promise<unknown> => {
+      live.reads++;
+      try {
+        return await this.d.engine.internalRead(projectId, op, params, {
+          priority: 'P1',
+          notFoundIsAnswer: true,
+        });
+      } catch (e) {
+        if (notFound(e)) return undefined;
+        throw e;
+      }
+    };
+    const tagDoc =
+      prep.cfg.tagSource && prep.cfg.tagSource.pageId === id ? prep.cfg.tagSource.documentId : null;
+    const got = await this.livePage(read, res, old, prep, tagDoc);
+    for (const d of old?.documents ?? []) live.blocks.delete(d.id);
+    live.deleted.delete(id);
+    live.pages.set(id, got.page);
+    for (const [docId, b] of got.blocks) live.blocks.set(docId, b);
+    if (got.maps) live.maps.set(id, got.maps);
+    else live.maps.delete(id);
+  }
+
+  /**
+   * A parent's children listed live: each child's name, rank and parent updated in the model; a child the snapshot
+   * did not hold, and one it held there that the listing no longer shows (moved or deleted), read live, while the cap
+   * allows.
+   */
+  private async listLive(
+    live: LiveState,
+    projectId: string,
+    prep: RecheckPrep,
+    parentId: string,
+    cap: number,
+  ): Promise<void> {
+    const listed = new Set<string>();
+    let cursor: string | undefined;
+    for (let i = 0; i < 100; i++) {
+      live.reads++;
+      const r = (await this.d.engine.internalRead(
+        projectId,
+        'listResources',
+        { query: { parentId, limit: 100, ...(cursor ? { cursor } : {}) } },
+        { priority: 'P1' },
+      )) as { data?: unknown[]; hasMore?: unknown; nextCursor?: unknown } | undefined;
+      for (const x of r?.data ?? []) {
+        const o = x as Record<string, unknown>;
+        if (typeof o.id !== 'string') continue;
+        listed.add(o.id);
+        const p = live.pages.get(o.id);
+        if (p && typeof o.name === 'string')
+          live.pages.set(p.id, {
+            ...p,
+            parentId: typeof o.parentId === 'string' ? o.parentId : p.parentId,
+            rank: typeof o.rank === 'string' ? o.rank : p.rank,
+            rawName: o.name,
+            displayName: classifyName(o.name).displayName,
+            kind: p.kind === 'root' ? 'root' : classifyName(o.name).kind,
+          });
+      }
+      if (r?.hasMore !== true || typeof r.nextCursor !== 'string') break;
+      cursor = r.nextCursor;
+    }
+    const unknown = [...listed].filter((id) => !live.pages.has(id) && !live.read.has(id));
+    const left = childrenIn(live.pages, parentId).filter((id) => !listed.has(id) && !live.read.has(id));
+    for (const id of [...unknown, ...left]) {
+      if (live.read.size >= cap) break;
+      await this.readLivePage(live, projectId, prep, id);
+    }
+  }
+
+  /** A page read live, as an `AuditPage` (its settings, sidebar and page documents), with the blocks and map tabs kept. */
   private async livePage(
     read: (op: string, params: Record<string, unknown>) => Promise<unknown>,
     res: Record<string, unknown>,
     old: AuditPage | undefined,
-    propertiesName: string,
+    prep: RecheckPrep,
     tagDoc: string | null,
-  ): Promise<AuditPage> {
+  ): Promise<{
+    page: AuditPage;
+    blocks: Map<string, readonly unknown[]>;
+    maps: MapTabPiece[] | null;
+  }> {
     const id = String(res.id);
     const rawName = typeof res.name === 'string' ? res.name : (old?.rawName ?? id);
-    const side = extractSidebar(sidebarPiece(res.properties ?? []), propertiesName);
+    const side = extractSidebar(sidebarPiece(res.properties ?? []), prep.treeSettings.propertiesName);
     const { tags, aliases } = extractResource(res);
     const docsRaw = (Array.isArray(res.documents) ? res.documents : []).filter(
       (x): x is Record<string, unknown> =>
@@ -1079,37 +1520,57 @@ export class Audits {
       name: typeof x.name === 'string' ? x.name : null,
       type: typeof x.type === 'string' ? x.type : 'blank',
     }));
+    const keepBlocks = prep.keepBlocks({ id, name: rawName });
+    const wantMaps =
+      prep.keepMaps?.({ name: rawName, referenceType: side.facts.get('reference type')?.text ?? null }) ===
+      true;
     const refs: Ref[] = [...side.refs];
     const scans: DocumentScan[] = [];
-    for (const d of documents) {
+    const blocks = new Map<string, readonly unknown[]>();
+    const tabs: MapTabPiece[] = [];
+    for (let i = 0; i < documents.length; i++) {
+      const d = documents[i]!;
+      if (wantMaps && d.type === 'map') {
+        const piece = await documentPieceOf(
+          (op, params) => read(op, params as Record<string, unknown>),
+          id,
+          docsRaw[i]!,
+        );
+        if (piece !== undefined) tabs.push(mapTabOf(d, piece));
+        continue;
+      }
       if (d.type !== 'page' || (this.d.hidden ?? isHiddenDocument)(d.name)) continue;
       const body = (await read('getDocumentBlocks', { path: { resourceId: id, documentId: d.id } })) as
         { blocks?: unknown[] } | undefined;
-      const { scan, refs: r } = scanDocument(d, Array.isArray(body?.blocks) ? body.blocks : [], {
-        keepCode: tagDoc === d.id,
-      });
+      const list = Array.isArray(body?.blocks) ? body.blocks : [];
+      const { scan, refs: r } = scanDocument(d, list, { keepCode: tagDoc === d.id });
       scans.push(scan);
       refs.push(...r);
+      if (keepBlocks) blocks.set(d.id, list);
     }
     const { kind, displayName } = classifyName(rawName);
     return {
-      id,
-      parentId: typeof res.parentId === 'string' ? res.parentId : null,
-      rank: typeof res.rank === 'string' ? res.rank : (old?.rank ?? null),
-      rawName,
-      displayName,
-      kind: old?.kind === 'root' ? 'root' : kind,
-      tags,
-      aliases,
-      properties: side.properties,
-      facts: side.facts,
-      hasProperties: side.hasProperties,
-      documents,
-      scans,
-      refs,
-      sourceSnapshotId: old?.sourceSnapshotId ?? '',
-      sourceTakenAt: this.d.now(),
-      unreadable: [],
+      page: {
+        id,
+        parentId: typeof res.parentId === 'string' ? res.parentId : null,
+        rank: typeof res.rank === 'string' ? res.rank : (old?.rank ?? null),
+        rawName,
+        displayName,
+        kind: old?.kind === 'root' ? 'root' : kind,
+        tags,
+        aliases,
+        properties: side.properties,
+        facts: side.facts,
+        hasProperties: side.hasProperties,
+        documents,
+        scans,
+        refs,
+        sourceSnapshotId: old?.sourceSnapshotId ?? '',
+        sourceTakenAt: this.d.now(),
+        unreadable: [],
+      },
+      blocks,
+      maps: wantMaps ? sortMapTabs(tabs) : null,
     };
   }
 

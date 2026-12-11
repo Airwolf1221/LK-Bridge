@@ -41,7 +41,7 @@ import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { applyStoredSettings } from './admin/index.js';
-import { DEFAULT_HIDDEN_DOCUMENT_NAME } from './config/tools.js';
+import { DEFAULT_AUDIT_RECHECK_MAX_PAGES, DEFAULT_HIDDEN_DOCUMENT_NAME } from './config/tools.js';
 import { invalidateTextIndexForVisibility, isHiddenDocument, protectRawReads } from './documents/hidden.js';
 import { INFOBOX_VERIFY, infoboxVerifier } from './facts/infobox.js';
 import { METER_STYLE_STORE, MeterStyles } from './facts/meters.js';
@@ -1150,6 +1150,18 @@ export function createRuntime(o: RuntimeOptions): Runtime {
       await canonRef.current.cleanup.scan(projectId);
     },
     // v3 F14 (ADR 0084): the chronology prose check, where the chronology is confirmed (free: the index and the map).
+    // A1 (ADR 0101): the re-check's cap (read on each use), the pages the bridge wrote since a snapshot (its journal,
+    // for "Run this check now") and the undated-events scan run again.
+    recheckMaxPages: () => toolsSettings.auditRecheckMaxPages ?? DEFAULT_AUDIT_RECHECK_MAX_PAGES,
+    recentlyChanged: (projectId, since) => {
+      const ids: string[] = [];
+      for (const e of engine.journal.lookup(projectId, { since, includePreImage: false, limit: 500 })) {
+        const id = e.resourceId ?? e.targetId;
+        if (id && e.outcome !== 'not_applied' && !ids.includes(id)) ids.push(id);
+      }
+      return ids;
+    },
+    undatedScan: (projectId) => undatedEvents.scan(projectId),
     commitWithUndated: async (project, runId, auditRows) =>
       (await undatedEvents.scan(project, { runId, auditRows })).counts,
     chronologyProse: async (projectId) => {

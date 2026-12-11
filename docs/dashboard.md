@@ -1066,9 +1066,18 @@ each nightly full snapshot completes, and **Run an audit now** runs one at once.
     too), `set_facts` for a Reference Type or Subject only where the right value is unambiguous, `move_resource` to re-place a
     page alphabetically under the same parent, adding a missing required tag (never removing one), and the chronology's
     `sync_timeline_event`. If the page has changed since the audit, it says so and changes nothing.
-  - **Re-check now**: reads the finding's page live (a few requests) and runs its check again; the finding is still there (its
-    source becomes "read live") or gone. Findings about more than one page cannot be re-checked, nor can governance findings
-    (the next run checks them).
+  - **Re-check** (A1, [ADR 0101](adr/0101-a1-recheck-multi-page-findings.md)): reads every page the finding involves live
+    (its own page and those its code names: a link's target, an ordering's neighbour and parent listing, a story's acts,
+    chapters and plans, the governance pages…; the tooltip says how many) and runs the check that made it again; the
+    finding is still there (its source becomes "read live") or gone. One re-check reads at most
+    `AUDIT_RECHECK_MAX_PAGES` pages (default 25, Settings → Audits and automation); above that the button is
+    **Run this check now** and says why.
+  - **Run this check now**: for a finding no set of pages can re-check (the chronology, assets, consistency, chronology
+    prose, retired descriptions, write outcomes, undated events) or one over the cap: runs that check over the current
+    snapshot, with the pages the bridge wrote since read live. Chronology findings run the chronology check itself (the
+    same as **Run the check now** on the Chronology page); the finding is updated when it finishes.
+  - **No button**: the finding cannot be re-checked at all (only "the snapshot is old"); the ⓘ beside it gives the
+    reason as a tooltip.
   - **Allow this name** (v3 F4a, [ADR 0063](adr/0063-v3-f4a-governance-drift-names-and-briefs.md)), on a governance
     finding naming an external skill (`governance_external_name`): after a confirmation, the name joins the allowed names
     in the audit settings and is never reported again (its findings go at once). Audited (`audits.allow_name`). Remove a

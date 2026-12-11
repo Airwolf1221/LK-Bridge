@@ -2,7 +2,7 @@
 /**
  * v2 E2 (ADR 0044) on the dashboard: the Audits page. The latest run (its snapshot and age, a stale snapshot flagged), the
  * summary by category and severity, the filters, per-page grouping, each finding's evidence, source and link to the page's
- * snapshot history, acknowledging with a reason, "Propose a fix" and "Re-check now", the runs, and the rules editor.
+ * snapshot history, acknowledging with a reason, "Propose a fix", "Re-check" and "Run this check now" (A1), the runs, and the rules editor.
  */
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -48,6 +48,7 @@ const finding = (over: Record<string, unknown> = {}) => ({
   resolvedAt: null,
   acknowledgement: null,
   acknowledgementLapsed: false,
+  recheck: { mode: 'pages', pages: 1 },
   ...over,
 });
 const second = finding({
@@ -504,7 +505,7 @@ describe('the Audits page', () => {
     expect(await screen.findByText('evidence changed')).toBeInTheDocument();
   });
 
-  it('offers "Apply fix…" only where there is one, confirmed in a dialog, then one job (v3 F12); Re-check now says what it found', async () => {
+  it('offers "Apply fix…" only where there is one, confirmed in a dialog, then one job (v3 F12); Re-check says what it found', async () => {
     const api = installApi(
       routes({
         'POST /audits/findings/1/propose-fix': {
@@ -513,7 +514,15 @@ describe('the Audits page', () => {
           summary: 'x',
           fix: 'split_paragraph',
         },
-        'POST /audits/findings/1/recheck': { status: 'gone', finding: finding({ state: 'gone' }), reads: 2 },
+        'POST /audits/findings/1/recheck': {
+          status: 'gone',
+          mode: 'pages',
+          finding: finding({ state: 'gone' }),
+          reads: 2,
+          pages: 1,
+          check: 'the keep regions check',
+          message: 'Re-checked live (1 page, 2 reads): this finding is gone.',
+        },
       }),
     );
     const user = userEvent.setup();
@@ -535,9 +544,125 @@ describe('the Audits page', () => {
     expect(
       await within(r1).findByText(/Applying: job job_77 \(follow it on the Jobs page\)\./),
     ).toBeInTheDocument();
-    await user.click(within(r1).getByRole('button', { name: 'Re-check now' }));
+    await user.click(within(r1).getByRole('button', { name: 'Re-check' }));
     await waitFor(() => expect(api.find('POST', '/audits/findings/1/recheck')).toHaveLength(1));
-    expect(await screen.findByText(/Re-checked live: this finding is gone\./)).toBeInTheDocument();
+    expect(api.find('POST', '/audits/findings/1/recheck')[0]!.body).toEqual({
+      confirm: true,
+      project: 'baisheng',
+    });
+    expect(
+      await screen.findByText(/Re-checked live \(1 page, 2 reads\): this finding is gone\./),
+    ).toBeInTheDocument();
+  });
+
+  it('A1: “Re-check” only for a page finding, “Run this check now” for a check, and no button (the reason as a tooltip) otherwise', async () => {
+    const check = finding({
+      id: 7,
+      code: 'duplicate_asset_folders',
+      category: 'assets',
+      fix: null,
+      recheck: {
+        mode: 'check',
+        reason: 'This finding is about the asset library’s folders, not a bounded set of pages.',
+      },
+    });
+    const none = finding({
+      id: 8,
+      code: 'stale_snapshot',
+      category: 'audit',
+      pageId: null,
+      fix: null,
+      recheck: {
+        mode: 'none',
+        reason: 'This finding is about the age of the snapshot the audit read, not a page.',
+      },
+    });
+    const api = installApi(
+      routes({
+        'GET /audits/findings': findings([finding({ recheck: { mode: 'pages', pages: 3 } }), check, none]),
+        'POST /audits/findings/7/recheck': {
+          status: 'still_present',
+          mode: 'check',
+          finding: check,
+          reads: 0,
+          pages: 0,
+          check: 'the asset library check',
+          message: 'Ran the asset library check over the current snapshot: it is still there.',
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp('/ui/audits');
+    const table = await screen.findByRole('table', { name: 'Findings' });
+    const r1 = table.querySelector('[data-finding="1"]') as HTMLElement;
+    const r7 = table.querySelector('[data-finding="7"]') as HTMLElement;
+    const r8 = table.querySelector('[data-finding="8"]') as HTMLElement;
+    expect(within(r1).getByRole('button', { name: 'Re-check' })).toHaveAttribute(
+      'title',
+      'Reads 3 pages live from LegendKeeper and runs the check again',
+    );
+    expect(within(r1).queryByRole('button', { name: 'Run this check now' })).toBeNull();
+    expect(within(r7).queryByRole('button', { name: 'Re-check' })).toBeNull();
+    const run = within(r7).getByRole('button', { name: 'Run this check now' });
+    expect(run).toHaveAttribute('title', expect.stringMatching(/asset library/));
+    expect(within(r8).queryByRole('button', { name: /Re-check|Run this check now/ })).toBeNull();
+    expect(
+      within(r8).getByLabelText(/^No re-check: This finding is about the age of the snapshot/),
+    ).toHaveAttribute('title', expect.stringMatching(/age of the snapshot/));
+    // No owner-facing message tells the owner to wait for a snapshot where an action exists.
+    expect(table.textContent ?? '').not.toMatch(/after the next full snapshot/);
+    await user.click(run);
+    await waitFor(() => expect(api.find('POST', '/audits/findings/7/recheck')).toHaveLength(1));
+    expect(api.find('POST', '/audits/findings/7/recheck')[0]!.body).toEqual({
+      confirm: true,
+      project: 'baisheng',
+      mode: 'check',
+    });
+    expect(
+      await within(r7).findByText(/Ran the asset library check over the current snapshot/),
+    ).toBeInTheDocument();
+  });
+
+  it('A1: a re-check refused over the page cap says why and offers “Run this check now” instead', async () => {
+    let posts = 0;
+    const api = installApi(
+      routes({
+        'GET /audits/findings': findings([finding()]),
+        'POST /audits/findings/1/recheck': () =>
+          ++posts === 1
+            ? {
+                status: 409,
+                body: {
+                  error: {
+                    code: 'RECHECK_TOO_MANY_PAGES',
+                    message:
+                      'This finding involves 40 pages, more than the 25 a re-check reads live (AUDIT_RECHECK_MAX_PAGES on the Settings page). “Run this check now” runs the keep regions check again over the current snapshot instead, with the pages the bridge wrote since read live.',
+                    details: { pages: 40, cap: 25, offer: 'check' },
+                  },
+                },
+              }
+            : {
+                status: 'gone',
+                mode: 'check',
+                finding: finding({ state: 'gone' }),
+                reads: 0,
+                pages: 0,
+                check: 'the keep regions check',
+                message: 'Ran the keep regions check over the current snapshot: this finding is gone.',
+              },
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp('/ui/audits');
+    const table = await screen.findByRole('table', { name: 'Findings' });
+    const r1 = table.querySelector('[data-finding="1"]') as HTMLElement;
+    await user.click(within(r1).getByRole('button', { name: 'Re-check' }));
+    expect(await within(r1).findByText(/involves 40 pages, more than the 25/)).toBeInTheDocument();
+    expect(within(r1).queryByRole('button', { name: 'Re-check' })).toBeNull();
+    await user.click(within(r1).getByRole('button', { name: 'Run this check now' }));
+    await waitFor(() => expect(api.find('POST', '/audits/findings/1/recheck')).toHaveLength(2));
+    expect(api.find('POST', '/audits/findings/1/recheck')[1]!.body).toMatchObject({ mode: 'check' });
+    expect(await within(r1).findByText(/this finding is gone/)).toBeInTheDocument();
   });
 
   it('a chronology event in a tie offers “Pair with this row” per candidate, never a delete (v3 F2.1)', async () => {

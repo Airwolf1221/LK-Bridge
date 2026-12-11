@@ -359,7 +359,11 @@ function storyChecks(
           pageId: nodes[0]!.id,
           key: `${what}:${n}`,
           message: `“${story.displayName}” has ${nodes.length} ${what}s numbered ${n}: ${nodes.map((x) => x.displayName).join(', ')}.`,
-          evidence: { number: n, pages: nodes.map((x) => ({ id: x.id, name: x.displayName })) },
+          evidence: {
+            number: n,
+            pages: nodes.map((x) => ({ id: x.id, name: x.displayName })),
+            story: story.id,
+          },
         });
   };
   dup(l.chapters, 'chapter');
@@ -383,7 +387,7 @@ function storyChecks(
         code: 'narrative_number_mismatch',
         pageId: p.id,
         message: `“${p.rawName}” is number ${x.n} by its name, but its ${f.chapterNumber} says “${v}”.`,
-        evidence: { name: x.n, field: v },
+        evidence: { name: x.n, field: v, story: story.id },
         fix: {
           kind: 'set_facts',
           args: {
@@ -406,7 +410,7 @@ function storyChecks(
           code: 'narrative_wrong_act',
           pageId: p.id,
           message: `“${p.rawName}” sits in “${c.act.node.displayName}” but its ${f.act} says “${v}”.`,
-          evidence: { act: c.act.n, field: v },
+          evidence: { act: c.act.n, field: v, story: story.id },
         });
     }
   }
@@ -420,7 +424,7 @@ function storyChecks(
         code: 'narrative_chapter_without_plan',
         pageId: ch.id,
         message: `“${ch.rawName}” has no Chapter ${c.n} Plan.`,
-        evidence: { number: c.n },
+        evidence: { number: c.n, story: story.id },
       });
     } else {
       const pl = page(plan.node.id);
@@ -446,7 +450,7 @@ function storyChecks(
         code: 'narrative_plan_drafted_without_chapter',
         pageId: pl.id,
         message: `“${pl.rawName}” is marked ${rules.planning.drafted}, but “${story.displayName}” has no chapter ${p.n}.`,
-        evidence: { number: p.n },
+        evidence: { number: p.n, story: story.id },
       });
   }
   // Dates.
@@ -531,7 +535,7 @@ function storyChecks(
         code: 'narrative_date_backwards',
         pageId: ch.id,
         message: `“${ch.rawName}” (${d}) is dated earlier than “${prev.name}” before it, and is not tagged ${rules.tags.flashback}.`,
-        evidence: { date: d, previous: prev.name },
+        evidence: { date: d, previous: prev.name, story: story.id },
       });
     prev = { n: c.n, from: s.from, name: ch.rawName };
     const actMap = c.act ? l.actMaps.find((m) => m.n === c.act!.n) : null;
@@ -549,7 +553,7 @@ function storyChecks(
           pageId: ch.id,
           key: nkey(what),
           message: `“${ch.rawName}” (${d}) is outside its ${what} (${range.text}).`,
-          evidence: { date: d, span: range.text, field: what },
+          evidence: { date: d, span: range.text, field: what, story: story.id },
         });
     }
   }

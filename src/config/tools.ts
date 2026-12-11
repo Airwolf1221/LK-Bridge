@@ -110,6 +110,9 @@ export const TOOLS_ENV_SCHEMA = z.object({
   // ---- v3 F13 (ADR 0083, C1): arkona_create_owner's batch form
   /** The most owners one arkona_create_owner call with `owners` may make. */
   PACK_CREATE_OWNER_BATCH_MAX: intFrom(25, 1, 100),
+  // ---- A1 (ADR 0101): the audits' re-check
+  /** The most pages one "Re-check" of a finding reads live; a finding involving more offers "Run this check now". */
+  AUDIT_RECHECK_MAX_PAGES: intFrom(25, 1, 500),
   // M1 (ADR 0093): the most features one add_map_tab call copies into its new tab (one job).
   MAP_TAB_COPY_MAX_FEATURES: intFrom(2000, 1, 10000),
   // ---- I1 (ADR 0094): agents' sweeps for inconsistencies
@@ -305,6 +308,8 @@ export interface ToolsSettings {
   readonly artCallMaxGroups?: number;
   /** v3 F13 (ADR 0083, C1): PACK_CREATE_OWNER_BATCH_MAX. Optional: the default (25) applies. */
   readonly packCreateOwnerBatchMax?: number;
+  /** A1 (ADR 0101): AUDIT_RECHECK_MAX_PAGES. Optional: the default (25) applies. */
+  readonly auditRecheckMaxPages?: number;
   /** M1 (ADR 0093): MAP_TAB_COPY_MAX_FEATURES. Optional: the default (2,000) applies. */
   readonly mapTabCopyMaxFeatures?: number;
   /** I1: INCONSISTENCY_REPORTS_PER_RUN_MAX. Optional: the default (20) applies. */
@@ -330,6 +335,8 @@ export const DEFAULT_ART_CALL_MAX_GROUPS = 40;
 /** v3 F13 (ADR 0083, C1): the default of PACK_CREATE_OWNER_BATCH_MAX (and the schema's hard ceiling). */
 export const DEFAULT_PACK_CREATE_OWNER_BATCH_MAX = 25;
 export const PACK_CREATE_OWNER_BATCH_CEILING = 100;
+/** A1 (ADR 0101): the default of AUDIT_RECHECK_MAX_PAGES. */
+export const DEFAULT_AUDIT_RECHECK_MAX_PAGES = 25;
 /** M1 (ADR 0093): the default of MAP_TAB_COPY_MAX_FEATURES. */
 export const DEFAULT_MAP_TAB_COPY_MAX_FEATURES = 2000;
 
@@ -453,6 +460,7 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   artCallMaxImages: DEFAULT_ART_CALL_MAX_IMAGES,
   artCallMaxGroups: DEFAULT_ART_CALL_MAX_GROUPS,
   packCreateOwnerBatchMax: DEFAULT_PACK_CREATE_OWNER_BATCH_MAX,
+  auditRecheckMaxPages: DEFAULT_AUDIT_RECHECK_MAX_PAGES,
   mapTabCopyMaxFeatures: DEFAULT_MAP_TAB_COPY_MAX_FEATURES,
   inconsistencyReportsPerRunMax: 20,
   inconsistencyQuestionsPerRunMax: 10,
@@ -544,6 +552,7 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     artCallMaxImages: e.ART_CALL_MAX_IMAGES,
     artCallMaxGroups: e.ART_CALL_MAX_GROUPS,
     packCreateOwnerBatchMax: e.PACK_CREATE_OWNER_BATCH_MAX,
+    auditRecheckMaxPages: e.AUDIT_RECHECK_MAX_PAGES,
     mapTabCopyMaxFeatures: e.MAP_TAB_COPY_MAX_FEATURES,
     inconsistencyReportsPerRunMax: e.INCONSISTENCY_REPORTS_PER_RUN_MAX,
     inconsistencyQuestionsPerRunMax: e.INCONSISTENCY_QUESTIONS_PER_RUN_MAX,

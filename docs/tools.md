@@ -3375,7 +3375,10 @@ snapshot).
 
 **Costs.** `audit_findings`: none (no request to LegendKeeper). The dashboard's "Apply fix…" re-reads its page first (a
 paragraph split 2 reads, a Reference Type fix 3, a re-placement 2 plus 1 per 100 siblings, a tag fix 1), then runs the
-fix's own writes as one job once the owner confirms it; "Re-check now" reads the page live (1 read plus one per page document).
+fix's own writes as one job once the owner confirms it; "Re-check" reads every page the finding involves live (1 read
+plus one per page document per page, plus one per listed parent; at most `AUDIT_RECHECK_MAX_PAGES` pages), and "Run
+this check now" reads the pages written since the snapshot. Each finding's `recheck` (`mode` `pages` with `pages`, `check`
+or `none`, with a `reason`) says which the owner is offered.
 
 ## Chronology prose (v3 F14)
 

@@ -80,6 +80,7 @@ describe('tools configuration', () => {
       canonOnlyLint: 'warn',
       inconsistencyCacheMaxPassages: 50000,
       hiddenDocumentName: 'Hidden',
+      auditRecheckMaxPages: 25,
     });
     // …and the effective lists they read are the built-in defaults.
     const t = loadToolsConfig({});
