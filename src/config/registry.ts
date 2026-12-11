@@ -1069,6 +1069,16 @@ const SPECS: readonly Spec[] = [
     applies: 'now',
   },
   {
+    key: 'AUDIT_RECHECK_MAX_PAGES',
+    schema: 'tools',
+    group: 'automation',
+    label: 'Audits: most pages one re-check reads',
+    description:
+      'The most pages one “Re-check” of an audit finding reads live from LegendKeeper (the finding’s page and every page its evidence names, with the parents and siblings its check compares). A finding involving more offers “Run this check now” instead: its check runs again over the current snapshot.',
+    unit: UNITS.count,
+    applies: 'now',
+  },
+  {
     key: 'AUTOMATION_CAP_PER_CODE',
     schema: 'tools',
     group: 'automation',

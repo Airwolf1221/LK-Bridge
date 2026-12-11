@@ -7,6 +7,7 @@
 import * as z from 'zod';
 import { CATEGORIES, SEVERITIES, CODES } from '../../audits/types.js';
 import type { Finding } from '../../audits/types.js';
+import type { RecheckView } from '../../audits/recheck.js';
 import type { McpToolProvider } from '../server.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
 import { errorResult, projectArg, render, withProject, type ToolDeps } from './shape.js';
@@ -23,7 +24,7 @@ const csvArg = (what: string) =>
 const list = (v: string | string[] | undefined): string[] | undefined =>
   v === undefined ? undefined : (Array.isArray(v) ? v : v.split(',')).map((s) => s.trim()).filter(Boolean);
 
-const view = (f: Finding, full: boolean, latestRun: string | null) => ({
+const view = (f: Finding, full: boolean, latestRun: string | null, recheck: RecheckView) => ({
   id: f.id,
   code: f.code,
   category: f.category,
@@ -46,6 +47,8 @@ const view = (f: Finding, full: boolean, latestRun: string | null) => ({
   ...(f.acknowledgement ? { acknowledged: { reason: f.acknowledgement.reason } } : {}),
   ...(f.acknowledgementLapsed ? { acknowledgementLapsed: true } : {}),
   ...(f.fix ? { fixAvailable: f.fix.summary } : {}),
+  // A1 (ADR 0101): the owner's re-check on the dashboard: pages (how many read live), check, or none (and why).
+  recheck,
 });
 
 function auditFindingsTool(deps: ToolDeps): McpToolProvider {
@@ -54,7 +57,7 @@ function auditFindingsTool(deps: ToolDeps): McpToolProvider {
     title: 'Read the audit findings',
     access: 'read',
     description:
-      'Reads the findings of the bridge’s audits (findings only: an audit changes nothing). They come from the nightly snapshot and say how old it is, so they may not show later edits: read the page (get_resource, read_document) before acting. Filters: category, code, severity, page (a name, a path fragment or an id), `new`, `acknowledged` (hidden by default) and `state`; page with `limit` and `offset`; detail "full" adds evidence. Fix with the ordinary tools (set_facts, move_resource, write_page, update_resource: proposals as usual). Chronology prose (v3 F14): chronology_prose_kcy and chronology_prose_old_date (fixable: chronology_prose_fix, one job per page), chronology_prose_review (for the author: detail "full" gives evidence.suggestions, as text) and chronology_prose_unreadable (by hand); filter by code and page. Leave lifecycle and canon findings to the owner: never edit a prefix, Status or status tag to make a finding go away. You cannot run, edit or acknowledge an audit. Cost: none.',
+      'Reads the findings of the bridge’s audits (findings only: an audit changes nothing). They come from the nightly snapshot and say how old it is, so they may not show later edits: read the page (get_resource, read_document) before acting. Filters: category, code, severity, page (a name, a path fragment or an id), `new`, `acknowledged` (hidden by default) and `state`; page with `limit` and `offset`; detail "full" adds evidence. Fix with the ordinary tools (set_facts, move_resource, write_page, update_resource: proposals as usual). Chronology prose (v3 F14): chronology_prose_kcy and chronology_prose_old_date (fixable: chronology_prose_fix, one job per page), chronology_prose_review (for the author: detail "full" gives evidence.suggestions, as text) and chronology_prose_unreadable (by hand); filter by code and page. Leave lifecycle and canon findings to the owner: never edit a prefix, Status or status tag to make a finding go away. Each finding carries `recheck`: the owner’s re-check on the dashboard, `pages` (reads that many pages live and runs its check again), `check` (“Run this check now”: the check runs again over the current snapshot) or `none` (with `reason`: what clears it); after you fix a finding, tell the owner which. You cannot run, edit, re-check or acknowledge an audit. Cost: none.',
     inputSchema: z.object({
       category: csvArg(`One or more of: ${CATEGORIES.join(', ')}.`),
       code: csvArg(
@@ -153,7 +156,7 @@ function auditFindingsTool(deps: ToolDeps): McpToolProvider {
             ),
             total: r.total,
             count: r.findings.length,
-            findings: r.findings.map((f) => view(f, full, r.latestRun)),
+            findings: r.findings.map((f) => view(f, full, r.latestRun, audits.recheckOf(pd.project.id, f))),
             ...(next < r.total ? { nextOffset: next } : {}),
             hint:
               run === null

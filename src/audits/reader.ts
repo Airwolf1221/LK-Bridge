@@ -88,6 +88,33 @@ export interface MapTabPiece {
   readonly features: readonly Record<string, unknown>[];
 }
 
+/** M1: a map document's piece (its settings and features, as the snapshots and a live read give it) as a tab. */
+export function mapTabOf(
+  d: { readonly id: string; readonly name: string | null },
+  piece: unknown,
+): MapTabPiece {
+  const mp = (piece && typeof piece === 'object' ? piece : {}) as { settings?: unknown; features?: unknown };
+  const st = (mp.settings && typeof mp.settings === 'object' ? mp.settings : {}) as Record<string, unknown>;
+  return {
+    id: d.id,
+    name: d.name ?? '',
+    rank: typeof st.rank === 'string' ? st.rank : null,
+    mapImage: st.mapImage ?? null,
+    features: Array.isArray(mp.features)
+      ? (mp.features as unknown[]).filter(
+          (f): f is Record<string, unknown> => !!f && typeof f === 'object' && !Array.isArray(f),
+        )
+      : [],
+  };
+}
+
+/** M1: a map page's tabs in tab order (rank, then id). */
+export function sortMapTabs(tabs: MapTabPiece[]): MapTabPiece[] {
+  return tabs.sort((a, b) =>
+    (a.rank ?? '') < (b.rank ?? '') ? -1 : (a.rank ?? '') > (b.rank ?? '') ? 1 : a.id < b.id ? -1 : 1,
+  );
+}
+
 export type ModelResult =
   { readonly ok: true; readonly model: AuditModel } | { readonly ok: false; readonly reason: 'no_snapshot' };
 
@@ -239,25 +266,9 @@ export async function buildModel(
     for (const d of w.docs.values()) {
       documents.push({ id: d.id, name: d.name, type: d.type });
       if (wantMaps && d.type === 'map') {
-        const mp = (await source.piece(d.sha256)) as { settings?: unknown; features?: unknown } | null;
+        const mp = await source.piece(d.sha256);
         if (mp === null) unreadablePieces.push(`document ${d.id}`);
-        else {
-          const st = (mp.settings && typeof mp.settings === 'object' ? mp.settings : {}) as Record<
-            string,
-            unknown
-          >;
-          mapTabs.push({
-            id: d.id,
-            name: d.name ?? '',
-            rank: typeof st.rank === 'string' ? st.rank : null,
-            mapImage: st.mapImage ?? null,
-            features: Array.isArray(mp.features)
-              ? (mp.features as unknown[]).filter(
-                  (f): f is Record<string, unknown> => !!f && typeof f === 'object' && !Array.isArray(f),
-                )
-              : [],
-          });
-        }
+        else mapTabs.push(mapTabOf(d, mp));
         continue;
       }
       if (d.type !== 'page' || (o.hidden ?? isHiddenDocument)(d.name)) continue;
@@ -274,13 +285,7 @@ export async function buildModel(
       if (o.keepBlocksOf?.has(w.entry.id) || o.keepBlocksWhere?.({ id: w.entry.id, name: w.entry.name }))
         kept.set(d.id, Array.isArray(piece.blocks) ? piece.blocks : []);
     }
-    if (wantMaps)
-      maps.set(
-        w.entry.id,
-        mapTabs.sort((a, b) =>
-          (a.rank ?? '') < (b.rank ?? '') ? -1 : (a.rank ?? '') > (b.rank ?? '') ? 1 : a.id < b.id ? -1 : 1,
-        ),
-      );
+    if (wantMaps) maps.set(w.entry.id, sortMapTabs(mapTabs));
     unreadable += unreadablePieces.length;
     const { kind: classified, displayName } = classifyName(w.entry.name);
     return {

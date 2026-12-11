@@ -1763,6 +1763,11 @@ audit), and page with `limit` and `offset`; `detail: "full"` adds each finding's
   `write_page` cannot change it as text: tell the owner (the dashboard splits it, block by block). A page with inline
   icons (`inline_icon_page`) is refused by `write_page`: do not try to rewrite it.
 - Acknowledged findings are hidden by default (the owner decided they are fine as they are); do not "fix" them.
+- **Each finding's `recheck`** says what the owner can do to confirm it now: `mode: "pages"` (the dashboard's
+  **Re-check** reads the `pages` it involves live and runs its check again), `mode: "check"` (**Run this check now**
+  runs its check over the current snapshot plus the pages written since; `reason` says why it is not a page re-check),
+  or `mode: "none"` (nothing to run; `reason` says why). You cannot re-check: after you fix a page, tell the owner the
+  finding's button will confirm it, rather than that they must wait for the next snapshot.
 - **Governance findings** (`category: "governance"`, on a project whose pack governs it) compare the governance pages
   with the bridge: a tool name it does not have, or an old bridge call (`governance_unknown_tool`, with the bridge's
   equivalent where the pack knows one: the old write_lk with job_action guide is `get_bridge_guide`), an external skill name

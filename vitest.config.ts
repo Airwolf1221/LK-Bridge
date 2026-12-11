@@ -59,6 +59,7 @@ const INCLUDE = [
   'test/inconsistencies/**/*.test.ts', // I1: inconsistencies (ADR 0094)
   'test/c11/**/*.test.ts', // C1.1: automatic edits on formatted text (ADR 0099)
   'test/c12/**/*.test.ts', // C1.2: list settings layered over their defaults (ADR 0100)
+  'test/a1/**/*.test.ts', // A1: re-checking multi-page findings; the button only where it works (ADR 0101)
   'test/ui/**/*.test.{ts,tsx}',
 ];
 

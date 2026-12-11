@@ -187,6 +187,8 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   ART_CALL_MAX_GROUPS: [null, 'artCallMaxGroups'],
   // v3 F13 (ADR 0083, C1): read on each arkona_create_owner call with `owners`.
   PACK_CREATE_OWNER_BATCH_MAX: [null, 'packCreateOwnerBatchMax'],
+  // A1 (ADR 0101): read on each re-check of a finding and each findings listing.
+  AUDIT_RECHECK_MAX_PAGES: [null, 'auditRecheckMaxPages'],
   // M1 (ADR 0093): read on each add_map_tab call that copies features.
   MAP_TAB_COPY_MAX_FEATURES: [null, 'mapTabCopyMaxFeatures'],
   INCONSISTENCY_REPORTS_PER_RUN_MAX: [null, 'inconsistencyReportsPerRunMax'],

@@ -6,7 +6,7 @@
  * the root's AI Bootstrap tab, and the Tagging Standard, only part of a tab's name; its Diagnostic Workflows naming the
  * old skills). The run after a full snapshot
  * reports the `governance` category; `audit_findings` reads it; "Allow this name" silences an external skill for good;
- * and the categories that existed before are unchanged by it. Nothing reads LegendKeeper.
+ * and the categories that existed before are unchanged by it. Nothing reads LegendKeeper but the owner's re-check (A1).
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ADMIN_CSRF_PURPOSE } from '../../src/admin/guard.js';
@@ -139,13 +139,12 @@ describe('the governance category in the nightly audit (v3 F4a)', () => {
       'governance_unknown_tool',
     ]);
     expect((r.body.findings as any[]).every((f) => f.fixAvailable === undefined)).toBe(true);
-    // "Re-check now" explains that a governance finding is checked by the next run.
+    // A1 (ADR 0101): "Re-check" reads the governance page live (its tabs) and runs the governance check again.
     const o = owner();
     const id = byName('write_lk')[0]!.id;
     const re = await o.post(`/audits/findings/${id}/recheck?project=test`, { confirm: true });
-    expect(re.status).toBe(409);
-    expect(re.json.error.code).toBe('RECHECK_UNSUPPORTED');
-    expect(re.json.error.message).toMatch(/Governance findings/);
+    expect(re.status, JSON.stringify(re.json)).toBe(200);
+    expect(re.json).toMatchObject({ status: 'still_present', mode: 'pages', pages: 1 });
   });
 
   it('“Allow this name” silences an external skill for good (audited); other findings cannot be allowed', async () => {

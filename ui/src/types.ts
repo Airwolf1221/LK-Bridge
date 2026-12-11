@@ -2182,6 +2182,17 @@ export interface AuditFindingView {
   resolvedAt: number | null;
   acknowledgement: { reason: string; by: string; at: number } | null;
   acknowledgementLapsed: boolean;
+  /**
+   * A1 (ADR 0101): the re-check this finding offers: `pages` ("Re-check": that many pages read live), `check` ("Run this
+   * check now") or `none` (no button; the reason as a tooltip). Absent from a server before A1.
+   */
+  recheck?: AuditRecheckView;
+}
+
+export interface AuditRecheckView {
+  mode: 'pages' | 'check' | 'none';
+  pages?: number;
+  reason?: string;
 }
 
 export interface AuditRunCounts {
@@ -2300,9 +2311,14 @@ export type AuditProposeFixResponse =
   | { status: 'nothing_to_do'; message: string };
 
 export interface AuditRecheckResponse {
-  status: 'still_present' | 'gone';
+  /** `started`: the chronology check runs in the background; the finding is updated when it ends. */
+  status: 'still_present' | 'gone' | 'started';
+  mode: 'pages' | 'check';
   finding: AuditFindingView | null;
   reads: number;
+  pages: number;
+  check: string;
+  message: string;
 }
 
 // ------------------------------------------------------------------------------------------------ Tool calls (v2 E3)

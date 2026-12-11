@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased — A1 Re-check works for multi-page findings; the button only where it works
+
+- **Re-check reads every page a finding involves.** Each finding code says which pages: a link's target, an
+  ordering's neighbour and its parent's listing, a story's acts, chapters, maps and plans, the governance pages. They
+  are read live, the check that made the finding runs again over them, and the finding is still there or gone.
+  Governance findings re-check too.
+- **New setting `AUDIT_RECHECK_MAX_PAGES`** (default 25, Settings → Audits and automation): the most pages one re-check
+  reads. Above it the dashboard offers **Run this check now** and says why.
+- **Run this check now**, for findings no page set can re-check (chronology, assets, consistency, chronology prose,
+  retired descriptions, write outcomes, undated events): runs the check over the current snapshot with the pages the
+  bridge wrote since read live. Chronology findings run the chronology check itself.
+- **The button only where it works.** The findings API and `audit_findings` return `recheck: {mode, pages, reason}` on
+  every finding; a finding with nothing to run shows its reason as a tooltip and no button. No message tells you to
+  wait for a snapshot where an action exists.
+- A test now guards the layered lists' defaults: changing one without recording the previous list as an earlier
+  generation fails with instructions. [ADR 0101](adr/0101-a1-recheck-multi-page-findings.md)
+
 ## Unreleased — C1.2 List settings layered over their defaults
 
 - **Your list settings no longer freeze the defaults.** `CLEANUP_PHRASE_PATTERNS`, `CLEANUP_HEADING_PATTERNS` and
