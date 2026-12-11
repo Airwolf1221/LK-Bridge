@@ -326,17 +326,35 @@ const NOT_NAMES = new Set([
   'previously',
   'note',
 ]);
-const CONNECT = String.raw`(?:\s+(?:al-|bin\s+|bint\s+|ibn\s+|von\s+|van\s+|de\s+|of\s+(?:the\s+)?|the\s+)?)`;
+const CONNECT = String.raw`(?:[ \t]+(?:al-|bin[ \t]+|bint[ \t]+|ibn[ \t]+|von[ \t]+|van[ \t]+|de[ \t]+|of[ \t]+(?:the[ \t]+)?|the[ \t]+)?)`;
 const NAME = new RegExp(String.raw`\p{Lu}[\p{L}'’-]+(?:${CONNECT}\p{Lu}[\p{L}'’-]+)*`, 'gu');
 const DATE =
   /\b(?:\p{Lu}[\p{L}'’-]+\s+\d{1,2}(?:st|nd|rd|th)?,\s*)?(?:[1-5][AE]|AA)\s+\d{1,3}(?:,\d{3})*(?:\s*[–—-]\s*(?:(?:[1-5][AE]|AA)\s+)?\d{1,3}(?:,\d{3})*)?\b/gu;
 const FIGURE = /\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d+(?:\.\d+)?\b/gu;
 const QUOTED = /[“"‘]([^”"’]{2,120})[”"’]/gu;
 
-/** What a removal could lose (each once, in order): names, dates, figures and quoted terms. */
-export function uniqueItems(text: string): UniqueItem[] {
+/**
+ * What a removal could lose (each once, in order): names, dates, figures and quoted terms.
+ *
+ * I1.3 (ADR 0102, part 6): read a block at a time (the removed text holds one block per line), never across a heading
+ * and the text after it, so a heading's last words and the next sentence's first word are never one "name"; a line that
+ * is only a heading being removed (`headings`) is no item at all; each item once (a figure that is part of a date is the
+ * date's).
+ */
+export function uniqueItems(text: string, o: { readonly headings?: readonly string[] } = {}): UniqueItem[] {
   const out: UniqueItem[] = [];
   const seen = new Set<string>();
+  const headings = new Set((o.headings ?? []).map((h) => normText(h)).filter((h) => h !== ''));
+  for (const line of text.split(/\n+/u)) {
+    if (line.trim() === '' || headings.has(normText(line))) continue;
+    itemsOfBlock(line, out, seen);
+  }
+  // A figure that is part of a date found in another block is that date's.
+  const dates = out.filter((x) => x.kind === 'date').map((x) => ` ${normText(x.text)} `);
+  return out.filter((x) => x.kind !== 'figure' || !dates.some((d) => d.includes(` ${normText(x.text)} `)));
+}
+
+function itemsOfBlock(text: string, out: UniqueItem[], seen: Set<string>): void {
   const push = (kind: ItemKind, t: string) => {
     const k = `${kind}:${normText(t)}`;
     if (normText(t) === '' || seen.has(k)) return;
@@ -363,7 +381,6 @@ export function uniqueItems(text: string): UniqueItem[] {
     if (/^(?:[1-5][AE]|AA)$/u.test(t)) continue;
     push('name', t);
   }
-  return out;
 }
 
 export type Accounted = 'superseded' | 'present' | 'moved';
@@ -397,8 +414,9 @@ export function checkAccounting(
   removed: string,
   entries: readonly AccountingEntry[],
   stands: (item: string, where: string | undefined) => boolean,
+  o: { readonly headings?: readonly string[] } = {},
 ): AccountingCheck {
-  const items = uniqueItems(removed);
+  const items = uniqueItems(removed, o);
   const byKey = new Map(entries.map((e) => [normText(e.item), e]));
   const unaccounted: UniqueItem[] = [];
   const unverified: { item: string; why: string }[] = [];

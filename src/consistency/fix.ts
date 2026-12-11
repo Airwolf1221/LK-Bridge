@@ -51,6 +51,7 @@ import { shiftStep } from '../packs/engine/job.js';
 import { textKey } from '../packs/engine/text.js';
 import { insideQuotes } from '../packs/rename/text.js';
 import { planBlockwise } from '../pages/blockwise.js';
+import { prepareEdit } from '../text/normalise.js';
 import { blockwiseJob, validateBlockOp } from '../pages/blockwise-job.js';
 import type { McpToolContext } from '../mcp/server.js';
 import { liveRead } from '../mcp/tools/repo.js';
@@ -611,6 +612,13 @@ async function proposeEdits(
         }
       }
       if (after === body) continue;
+      // I1.3 (ADR 0102, part 5): normalised and checked as LegendKeeper checks it before anything is sent.
+      const prepared = prepareEdit(body, after);
+      if (!prepared.ok) {
+        for (const e of list) left(e, `it cannot be written: ${prepared.why}`);
+        continue;
+      }
+      after = prepared.after;
       const plan = planBlockwise(body, after, {
         unwritable: unwritableIds(body),
         validate: (op) => validateBlockOp(pageId, documentId, op),

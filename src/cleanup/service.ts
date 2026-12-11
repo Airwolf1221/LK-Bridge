@@ -744,7 +744,7 @@ export class Cleanup {
               }
             : {}),
           ...(f.itemKey ? { inconsistency: f.itemKey } : {}),
-          items: uniqueItems(f.text),
+          items: uniqueItems(f.text, { headings: f.heading ? [f.heading] : [] }),
           archiveCopy: archive,
           smallEdit:
             !f.ambiguous &&
@@ -907,7 +907,9 @@ export class Cleanup {
         `${words} words, more than a small edit removes (CLEANUP_SMALL_EDIT_MAX_WORDS, ${max}): propose it (cleanup_propose).`,
         { words, max },
       );
-    const acc = checkAccounting(r.text, i.accounting, this.stands(w, units, r.text, i.pageId));
+    const acc = checkAccounting(r.text, i.accounting, this.stands(w, units, r.text, i.pageId), {
+      headings: r.headings,
+    });
     if (acc.moved.length > 0)
       throw new InconsistencyError(
         400,
@@ -1019,7 +1021,9 @@ export class Cleanup {
         'DUPLICATE_PROPOSAL',
         `Proposal ${standing.id} already removes this text.`,
       );
-    const acc = checkAccounting(r.text, i.accounting, this.stands(w, units, r.text, i.pageId));
+    const acc = checkAccounting(r.text, i.accounting, this.stands(w, units, r.text, i.pageId), {
+      headings: r.headings,
+    });
     if (!acc.ok)
       throw new InconsistencyError(
         400,
@@ -1343,6 +1347,23 @@ export class Cleanup {
   }
 }
 
+/**
+ * I1.3 (ADR 0102, part 6): a proposal's accounting as the pane shows it: only the items its removed text holds, read a
+ * block at a time and never from a removed heading (a proposal stored before I1.3 may list junk such as "Original
+ * Ak-Orda The", made across a heading and the sentence after it: it is not shown).
+ */
+function accountingView(p: CleanupProposal): Obj {
+  const items = p.accounting.items;
+  if (!Array.isArray(items)) return p.accounting;
+  const real = new Set(uniqueItems(p.removedText, { headings: p.headings }).map((x) => `${x.kind}:${normText(x.text)}`));
+  return {
+    ...p.accounting,
+    items: (items as { kind?: unknown; text?: unknown }[]).filter(
+      (x) => typeof x.text === 'string' && real.has(`${String(x.kind)}:${normText(x.text)}`),
+    ),
+  };
+}
+
 /** A proposal as the pane shows it. */
 export function proposalView(p: CleanupProposal): Obj {
   return {
@@ -1353,7 +1374,7 @@ export function proposalView(p: CleanupProposal): Obj {
     cuts: p.cuts,
     removeBlocks: p.removeBlocks,
     removed: clip(p.removedText, 8000),
-    accounting: p.accounting,
+    accounting: accountingView(p),
     reason: p.reason,
     state: p.state,
     ...(p.error ? { error: p.error } : {}),

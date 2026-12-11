@@ -33,6 +33,7 @@ import { factsVersionFrom } from '../facts/version.js';
 import { shiftStep } from '../packs/engine/job.js';
 import { textKey } from '../packs/engine/text.js';
 import { planBlockwise } from '../pages/blockwise.js';
+import { prepareEdit } from '../text/normalise.js';
 import { blockwiseJob, validateBlockOp } from '../pages/blockwise-job.js';
 import { locate, partsOf, placedText } from '../text/runs.js';
 import { editRunsAt, partMarkdown, type SpanPlanStopped } from '../text/span-edit.js';
@@ -525,6 +526,19 @@ export function planProseFix(
     }
     for (const [blockId, c] of contents) after = withContent(after, blockId, c);
     if (contents.size === 0) continue;
+    // I1.3 (ADR 0102, part 5): normalised and checked as LegendKeeper checks it; a refusal stops with the block shown.
+    const prepared = prepareEdit(body, after);
+    if (!prepared.ok) {
+      const blockId = prepared.blockId && contents.has(prepared.blockId) ? prepared.blockId : [...contents.keys()][0]!;
+      const runs = byBlock.get(blockId)?.runs ?? [];
+      for (const x of docPlanned)
+        skip(x.f, `it cannot be written: ${prepared.why}`, 'refused', {
+          documentId,
+          blocks: [{ blockId, markdown: partMarkdown(runs), suggested: partMarkdown(runs) }],
+        });
+      continue;
+    }
+    after = prepared.after;
     const plan = planBlockwise(body, after, {
       unwritable: unwritableIds(body),
       validate: (op) => validateBlockOp(page.pageId, documentId, op),
