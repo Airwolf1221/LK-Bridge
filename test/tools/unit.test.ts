@@ -12,6 +12,7 @@ import {
   DEFAULT_LEGACY_ERA_MAP,
   DEFAULT_RETIRED_TERM_STOPLIST,
 } from '../../src/config/canon-defaults.js';
+import { EMPTY_LAYERED_TEXT, effectiveList } from '../../src/config/layered-lists.js';
 import { mcpOrigin, project, summarise } from '../../src/mcp/tools/shape.js';
 import type { McpToolContext } from '../../src/mcp/server.js';
 import { sniffImageType, checkTargetUrl, UploadHttpError } from '../../src/mcp/tools/upload-http.js';
@@ -68,10 +69,11 @@ describe('tools configuration', () => {
       // I1.2 (ADR 0097): the deciding sweeps, the legacy era dates and the current-canon clean-up.
       inconsistencyQuestionsPerRunMax: 10,
       legacyEraMap: DEFAULT_LEGACY_ERA_MAP,
-      retiredTermStoplist: DEFAULT_RETIRED_TERM_STOPLIST.join(', '),
+      // C1.2 (ADR 0100): layered over the defaults; nothing added or removed.
+      retiredTermStoplist: EMPTY_LAYERED_TEXT,
       retiredTermMinLength: 4,
-      cleanupHeadingPatterns: JSON.stringify(DEFAULT_CLEANUP_HEADING_PATTERNS),
-      cleanupPhrasePatterns: JSON.stringify(DEFAULT_CLEANUP_PHRASE_PATTERNS),
+      cleanupHeadingPatterns: EMPTY_LAYERED_TEXT,
+      cleanupPhrasePatterns: EMPTY_LAYERED_TEXT,
       cleanupEditsPerRunMax: 30,
       cleanupProposalsPerRunMax: 15,
       cleanupSmallEditMaxWords: 60,
@@ -79,6 +81,17 @@ describe('tools configuration', () => {
       inconsistencyCacheMaxPassages: 50000,
       hiddenDocumentName: 'Hidden',
     });
+    // …and the effective lists they read are the built-in defaults.
+    const t = loadToolsConfig({});
+    expect(effectiveList('RETIRED_TERM_STOPLIST', t.retiredTermStoplist)).toEqual([
+      ...DEFAULT_RETIRED_TERM_STOPLIST,
+    ]);
+    expect(effectiveList('CLEANUP_HEADING_PATTERNS', t.cleanupHeadingPatterns)).toEqual([
+      ...DEFAULT_CLEANUP_HEADING_PATTERNS,
+    ]);
+    expect(effectiveList('CLEANUP_PHRASE_PATTERNS', t.cleanupPhrasePatterns)).toEqual([
+      ...DEFAULT_CLEANUP_PHRASE_PATTERNS,
+    ]);
     expect(loadToolsConfig({ ART_CACHE_DIR: '/srv/art', ART_CACHE_MAX_MB: '20' }).artCache).toEqual({
       dir: '/srv/art',
       maxBytes: 20 * 1024 * 1024,
