@@ -233,31 +233,45 @@ export function normaliseEdit(
       }
       out.push(b);
     }
-    return dropDanglingRules(out, list);
+    return dropDanglingRules(out, ruleNeighbours);
   };
+  // Where each separator stood on the page as read (its neighbours), to tell one the edit left dangling from the page's own.
+  const ruleNeighbours = new Map<string, readonly [string, string]>();
+  const mapRules = (list: readonly unknown[]) => {
+    const xs = list.filter(isObj);
+    xs.forEach((b, i) => {
+      const id = idOf(b);
+      if (b.kind === 'rule' && id) ruleNeighbours.set(id, neighboursOf(xs, i));
+      if (Array.isArray(b.children)) mapRules(b.children as unknown[]);
+    });
+  };
+  mapRules(before);
   const result = walk(after, null);
   return { after: result, stopped };
 }
 
 /** A separator left at the start or end of its container, or beside another, by the edit (it was not so before). */
-function dropDanglingRules(now: Obj[], had: readonly unknown[]): Obj[] {
-  if (!now.some((b) => b.kind === 'rule')) return now;
-  const neighbours = (xs: readonly Obj[], i: number) => [
+/** A block's neighbours in its list: `^` and `$` at the ends, `rule` for a separator, else the neighbour's id. */
+function neighboursOf(xs: readonly Obj[], i: number): readonly [string, string] {
+  return [
     i === 0 ? '^' : xs[i - 1]!.kind === 'rule' ? 'rule' : (idOf(xs[i - 1]!) ?? '?'),
     i === xs.length - 1 ? '$' : xs[i + 1]!.kind === 'rule' ? 'rule' : (idOf(xs[i + 1]!) ?? '?'),
   ];
-  const old = had.filter(isObj);
+}
+
+function dropDanglingRules(now: Obj[], had: ReadonlyMap<string, readonly [string, string]>): Obj[] {
+  if (!now.some((b) => b.kind === 'rule')) return now;
   const out = [...now];
   for (let i = 0; i < out.length; i++) {
     const b = out[i]!;
     if (b.kind !== 'rule') continue;
-    const [l, r] = neighbours(out, i);
+    const [l, r] = neighboursOf(out, i);
     const dangling = l === '^' || r === '$' || l === 'rule' || r === 'rule';
     if (!dangling) continue;
-    const j = old.findIndex((x) => idOf(x) !== null && idOf(x) === idOf(b));
-    const [ol, or] = j >= 0 ? neighbours(old, j) : ['', ''];
+    const id = idOf(b);
+    const old = id ? had.get(id) : undefined;
     // Only a separator the edit left dangling (its neighbours changed): one that already stood so is the page's own.
-    if (j >= 0 && ol === l && or === r) continue;
+    if (old && old[0] === l && old[1] === r) continue;
     out.splice(i, 1);
     i--;
   }
