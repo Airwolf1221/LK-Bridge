@@ -217,7 +217,7 @@ describe('the Inconsistencies page (I1)', () => {
     await waitFor(() => expect(card(intentional.key)).toBeTruthy());
     const i = card(intentional.key);
     expect(within(i).getByText('negated mention')).toBeInTheDocument();
-    expect(within(i).getByTestId('decision')).toHaveTextContent('Intentional');
+    expect(within(i).getByTestId('decision')).toHaveTextContent('Not a conflict');
     expect(within(i).getByTestId('decision')).toHaveTextContent('Contrast on purpose.');
     expect(within(i).queryByRole('button', { name: 'Fix…' })).toBeNull();
   });
@@ -261,26 +261,33 @@ describe('the Inconsistencies page (I1)', () => {
     expect(api.find('POST', '/inconsistencies/fix')).toHaveLength(0);
   });
 
-  it('Intentional with a note, and Dismiss', async () => {
+  it('I1.3: Not a conflict with a note, and Not now (Dismiss is gone), each with its tooltip', async () => {
     const api = installApi(routes({ 'POST /inconsistencies/decide': { decision: {} } }));
     const user = userEvent.setup();
     renderApp('/ui/inconsistencies');
     await waitFor(() => expect(card(retired.key)).toBeTruthy());
     const r = card(retired.key);
-    await user.click(within(r).getByRole('button', { name: 'Intentional…' }));
+    expect(within(r).queryByRole('button', { name: 'Dismiss' })).toBeNull();
+    expect(within(r).queryByRole('button', { name: 'Intentional…' })).toBeNull();
+    const nac = within(r).getByRole('button', { name: 'Not a conflict…' });
+    expect(nac.getAttribute('title')).toMatch(/never raises this again for these passages/);
+    expect(within(r).getByRole('button', { name: 'Not now' }).getAttribute('title')).toMatch(
+      /raised again if any of these passages change/,
+    );
+    await user.click(nac);
     await user.type(within(r).getByLabelText('Note (optional)'), 'The herders misremember.');
-    await user.click(within(r).getByRole('button', { name: 'Mark intentional' }));
+    await user.click(within(r).getByRole('button', { name: 'Mark not a conflict' }));
     await waitFor(() => expect(api.find('POST', '/inconsistencies/decide')).toHaveLength(1));
     expect(api.find('POST', '/inconsistencies/decide')[0]!.body).toEqual({
       key: retired.key,
       decision: 'intentional',
       note: 'The herders misremember.',
     });
-    await user.click(within(card(report.key)).getByRole('button', { name: 'Dismiss' }));
+    await user.click(within(card(report.key)).getByRole('button', { name: 'Not now' }));
     await waitFor(() => expect(api.find('POST', '/inconsistencies/decide')).toHaveLength(2));
     expect(api.find('POST', '/inconsistencies/decide')[1]!.body).toEqual({
       key: report.key,
-      decision: 'dismissed',
+      decision: 'not_now',
     });
   });
 

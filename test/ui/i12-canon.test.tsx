@@ -180,14 +180,126 @@ describe('the Inconsistencies page (I1.2)', () => {
     expect(within(q).getByTestId('question')).toHaveTextContent('Is Harun Caliph or Sultan in 3A 900?');
     expect(within(q).queryByRole('button', { name: 'Fix…' })).toBeNull();
     expect(within(q).queryByRole('button', { name: 'Flip' })).toBeNull();
-    await user.click(within(q).getByRole('button', { name: 'Answer…' }));
-    await user.click(within(q).getByRole('checkbox', { name: /Sultan Harun/ }));
-    await user.click(within(q).getByRole('button', { name: 'Answer' }));
+    // I1.3 (ADR 0102): each side has its own "This side is right"; the side's passages come pre-ticked.
+    expect(within(q).queryByText('The authority page.')).toBeNull();
+    const war = q.querySelector('[data-side="ps_war"]') as HTMLElement;
+    expect(war).toHaveTextContent('Sultan Harun.');
+    await user.click(within(war).getByRole('button', { name: 'This side is right…' }));
+    expect(within(q).getByRole('checkbox', { name: /Sultan Harun/ })).toBeChecked();
+    expect(within(q).getByRole('checkbox', { name: /Caliph of the Sands/ })).not.toBeChecked();
+    await user.click(within(q).getByRole('button', { name: 'This side is right' }));
     await waitFor(() => expect(api.find('POST', '/inconsistencies/answer')).toHaveLength(1));
     expect(api.find('POST', '/inconsistencies/answer')[0]!.body).toEqual({
       key: question.key,
+      kind: 'side',
       decided: ['ps_war'],
     });
+  });
+
+  it('I1.3: a question answered "Both stand" or "Something else" in the owner’s words', async () => {
+    const api = installApi(routes({ 'POST /inconsistencies/answer': { item: question } }));
+    const user = userEvent.setup();
+    renderApp('/ui/inconsistencies');
+    await waitFor(() => expect(card(question.key)).toBeTruthy());
+    const q = card(question.key);
+    await user.click(within(q).getByRole('button', { name: 'Both stand: not a conflict…' }));
+    await user.type(within(q).getByLabelText(/Note/), 'Two offices in two places.');
+    await user.click(within(q).getByRole('button', { name: 'Both stand: not a conflict' }));
+    await waitFor(() => expect(api.find('POST', '/inconsistencies/answer')).toHaveLength(1));
+    expect(api.find('POST', '/inconsistencies/answer')[0]!.body).toEqual({
+      key: question.key,
+      kind: 'both',
+      note: 'Two offices in two places.',
+    });
+    await user.click(within(q).getByRole('button', { name: 'Something else…' }));
+    await user.type(within(q).getByLabelText(/What is right/), 'He was Caliph until 3A 905, then Sultan.');
+    await user.click(within(q).getByRole('button', { name: 'Send my answer' }));
+    await waitFor(() => expect(api.find('POST', '/inconsistencies/answer')).toHaveLength(2));
+    expect(api.find('POST', '/inconsistencies/answer')[1]!.body).toEqual({
+      key: question.key,
+      kind: 'other',
+      text: 'He was Caliph until 3A 905, then Sultan.',
+    });
+  });
+
+  it('I1.3: an answered question awaits corrections, each losing passage with its own Fix and Edit and apply', async () => {
+    const answered = {
+      ...question,
+      key: 'ir:ir_11',
+      reportId: 'ir_11',
+      state: 'answered',
+      fix: 'fix',
+      answer: { kind: 'side', side: ['ps_core'], note: 'The withdrawal stands.', at: '2026-12-11T10:00:00Z' },
+      passages: [
+        { ...report.passages[0], role: 'authority', excerpt: 'The episode was withdrawn.' },
+        {
+          ...report.passages[1],
+          passageId: 'ps_l1',
+          role: 'stale',
+          page: { id: 'p1', name: 'Mehrana' },
+          blockId: 'b1',
+          documentId: 'd1',
+          excerpt: 'Mehrana’s MSO crisis shook the court.',
+          correctionState: 'pending',
+        },
+        {
+          ...report.passages[1],
+          passageId: 'ps_l2',
+          role: 'stale',
+          page: { id: 'p2', name: 'Nahla' },
+          blockId: 'b2',
+          documentId: 'd2',
+          excerpt: 'Nahla’s MSO support saved her.',
+          correction: 'Nahla stood by Mehrana.',
+          correctionBy: 'nightly-sweeper',
+          correctionState: 'pending',
+        },
+        {
+          ...report.passages[1],
+          passageId: 'ps_l3',
+          role: 'stale',
+          page: { id: 'p3', name: 'Court' },
+          excerpt: 'The MSO crisis was settled.',
+          correctionState: 'corrected',
+        },
+      ],
+    };
+    const api = installApi(
+      routes({
+        'GET /inconsistencies': listOf([answered]),
+        'POST /inconsistencies/draft': {
+          draft: {
+            pageId: 'p2',
+            pageName: 'Nahla',
+            documentId: 'd2',
+            reason: '',
+            blocks: [{ blockId: 'b2', markdown: 'Nahla’s MSO support saved her.', suggested: 'Nahla stood by Mehrana.' }],
+          },
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp('/ui/inconsistencies');
+    await waitFor(() => expect(card(answered.key)).toBeTruthy());
+    const a = card(answered.key);
+    expect(within(a).getByText('answered: awaiting corrections')).toBeInTheDocument();
+    expect(within(a).getByTestId('answer')).toHaveTextContent('This side is right: The withdrawal stands.');
+    expect(within(a).getByTestId('answer')).toHaveTextContent('Awaiting corrections: 2 of 3');
+    const l2 = a.querySelector('[data-losing="ps_l2"]') as HTMLElement;
+    expect(l2).toHaveTextContent('correction by nightly-sweeper');
+    expect(l2).toHaveTextContent('Suggested: “Nahla stood by Mehrana.”');
+    const l3 = a.querySelector('[data-losing="ps_l3"]') as HTMLElement;
+    expect(l3).toHaveTextContent('corrected');
+    expect(within(l3).queryByRole('button', { name: 'Fix…' })).toBeNull();
+    // Never a Fix without a correction to write: each pending passage has its own.
+    expect(within(a).getAllByRole('button', { name: 'Fix…' })).toHaveLength(2);
+    await user.click(within(l2).getByRole('button', { name: 'Edit and apply…' }));
+    await waitFor(() => expect(api.find('POST', '/inconsistencies/draft')).toHaveLength(1));
+    expect(api.find('POST', '/inconsistencies/draft')[0]!.body).toMatchObject({
+      key: answered.key,
+      passageId: 'ps_l2',
+    });
+    expect(await within(a).findByTestId('edit-and-apply')).toBeInTheDocument();
   });
 
   it('the Legacy dates view: conversions beside the canon, bulk accept and reject', async () => {
