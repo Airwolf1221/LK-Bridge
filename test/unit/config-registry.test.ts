@@ -150,6 +150,8 @@ describe('the registry agrees with the schemas', () => {
     );
     expect(table).toEqual({
       INCONSISTENCY_REPORTS_PER_RUN_MAX: [20, 1, 1000],
+      // A1 (ADR 0101): the most pages one re-check reads.
+      AUDIT_RECHECK_MAX_PAGES: [25, 1, 500],
       // I1.2 (ADR 0097): questions, retired terms and the current-canon clean-up.
       INCONSISTENCY_QUESTIONS_PER_RUN_MAX: [10, 1, 1000],
       RETIRED_TERM_MIN_LENGTH: [4, 1, 40],
