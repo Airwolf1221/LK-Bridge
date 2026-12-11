@@ -25,6 +25,7 @@ import { runsFromEditable } from '../markdown/index.js';
 import { pageConverterContext } from '../pages/index.js';
 import { placedText } from './runs.js';
 import { applyContents, findBlockIn, partMarkdown, textPartsOf, type SpanPlanStopped } from './span-edit.js';
+import { prepareEdit } from './normalise.js';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -107,6 +108,25 @@ export function draftOfBlock(
   };
 }
 
+/**
+ * I1.3 (ADR 0102, part 5): a planned document LegendKeeper would refuse, or that the bridge refused itself: never a dead
+ * end. The affected block (or the text blocks inside it, or the nearest block the bridge can show) comes back for the
+ * owner's Edit and apply, with the reason; nothing is written.
+ */
+export function refusedDraft(
+  page: { readonly pageId: string; readonly pageName: string; readonly documentId: string },
+  body: readonly unknown[],
+  r: { readonly blockId: string | null; readonly why: string },
+): InconsistencyError {
+  const reason = r.why;
+  const d = r.blockId ? draftOfBlock(page, body, r.blockId, reason) : null;
+  if (d && d.blocks.length > 0)
+    return new NeedsEditError(d, `Not written: ${reason}. Use Edit and apply on the block.`, body);
+  return new InconsistencyError(409, 'INVALID_CONTENT', `Not written: ${reason}.`, {
+    ...(r.blockId ? { blockId: r.blockId } : {}),
+  });
+}
+
 /** Reads a document's blocks live (the plan's read). */
 export async function readBody(
   pd: ProjectDeps,
@@ -144,7 +164,16 @@ export async function runBodyEdit(
   mctx: McpToolContext,
   w: BodyEdit,
 ): Promise<{ jobId?: string; proposalId?: string; body: Obj; changes: TextChange[] }> {
-  const plan = planBlockwise(w.before, w.after, {
+  // I1.3 (ADR 0102, part 5): normalised and checked with the markdown model's rules before anything is sent.
+  const prepared = prepareEdit(w.before, w.after);
+  if (!prepared.ok)
+    throw refusedDraft(
+      { pageId: w.pageId, pageName: w.pageName, documentId: w.documentId },
+      w.before,
+      prepared,
+    );
+  const after = prepared.after;
+  const plan = planBlockwise(w.before, after, {
     unwritable: unwritableIds(w.before),
     validate: (op) => validateBlockOp(w.pageId, w.documentId, op),
   });
@@ -172,7 +201,7 @@ export async function runBodyEdit(
     resourceId: w.pageId,
     documentId: w.documentId,
     before: w.before,
-    after: w.after,
+    after,
     ops: plan.ops,
     journalOperation: journal,
   });

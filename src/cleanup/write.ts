@@ -17,6 +17,7 @@ import { validateBlockOp } from '../pages/blockwise-job.js';
 import { unwritableIds } from '../appraisal/fixes.js';
 import { placedText } from '../text/runs.js';
 import type { TextChange } from '../jobs/text-change.js';
+import { prepareEdit } from '../text/normalise.js';
 import { InconsistencyError } from '../inconsistencies/store.js';
 import {
   applyContents,
@@ -33,6 +34,7 @@ import {
   markUnwritable,
   NeedsEditError,
   readBody,
+  refusedDraft,
   runBodyEdit,
   type EditDraft,
 } from '../text/block-write.js';
@@ -57,6 +59,11 @@ export interface CleanupWrite {
   readonly removeBlocks?: readonly string[];
   readonly title: string;
   readonly tool: string;
+  /**
+   * I1.3 (ADR 0102, part 5): blocks LegendKeeper refused on an earlier write, with why: the Edit and apply draft
+   * always offers them, whatever the cuts touch.
+   */
+  readonly refused?: readonly { readonly blockId: string | null; readonly why: string }[];
 }
 
 function blockAt(list: readonly unknown[], id: string): Obj | null {
@@ -149,19 +156,24 @@ export function cutBlocks(
     removed.push(...plan.removed);
     cur = applyContents(cur, plan.content);
   }
+  // I1.3 (ADR 0102, part 5): the sections' blocks removed, then the document normalised (no empty text or block, no
+  // list item without its paragraph, no separator left dangling) and checked as LegendKeeper would check it.
+  const removedAll = mapBlocks(cur, (b) => (remove.has(typeof b.id === 'string' ? b.id : '') ? null : b));
+  const prepared = prepareEdit(body, removedAll);
+  if (!prepared.ok) throw refusedDraft(page, body, prepared);
+  const after = prepared.after;
   for (const [blockId, runs] of firstSeen) {
-    const now = findBlockIn(cur, blockId);
-    const after = now && Array.isArray(now.content) ? (now.content as unknown[]) : null;
+    const now = findBlockIn(after, blockId);
+    const afterRuns = now && Array.isArray(now.content) ? (now.content as unknown[]) : null;
     changes.push({
       blockId,
       before: placedText(runs).text,
-      after: after ? placedText(after).text : '',
+      after: afterRuns ? placedText(afterRuns).text : '',
       beforeMarkdown: partMarkdown(runs),
-      afterMarkdown: after ? partMarkdown(after) : '',
-      ...(after ? {} : { removedBlock: true }),
+      afterMarkdown: afterRuns ? partMarkdown(afterRuns) : '',
+      ...(afterRuns ? {} : { removedBlock: true }),
     });
   }
-  const after = mapBlocks(cur, (b) => (remove.has(typeof b.id === 'string' ? b.id : '') ? null : b));
   for (const id of remove) {
     const b = blockAt(body, id)!;
     changes.push({
@@ -270,26 +282,43 @@ export async function cleanupDraft(
 ): Promise<EditDraft> {
   const body = await readBody(pd, mctx, w.tool, w.pageId, w.documentId);
   const page = { pageId: w.pageId, pageName: w.pageName, documentId: w.documentId };
-  try {
-    const { changes } = cutBlocks(body, { ...w, removeBlocks: [] });
+  const refused = (w.refused ?? []).filter((r) => r.blockId);
+  // I1.3 (ADR 0102, part 5): the blocks LegendKeeper refused are always in the draft, with why.
+  const withRefused = (d: EditDraft): EditDraft => {
+    if (refused.length === 0) return d;
+    const have = new Set(d.blocks.map((b) => b.blockId));
+    const extra = refused.flatMap(
+      (r) => draftOfBlock(page, body, r.blockId!, r.why)?.blocks.filter((b) => !have.has(b.blockId)) ?? [],
+    );
+    const why = refused.map((r) => `LegendKeeper refused block ${r.blockId}: ${r.why}`).join('; ');
     return markUnwritable(
-      {
-        ...page,
-        reason: '',
-        blocks: changes
-          .filter((c) => c.beforeMarkdown !== undefined)
-          .map((c) => ({
-            blockId: c.blockId,
-            markdown: c.beforeMarkdown!,
-            suggested: c.afterMarkdown ?? '',
-          })),
-      },
+      { ...d, reason: d.reason ? `${d.reason}; ${why}` : why, blocks: [...d.blocks, ...extra] },
       body,
     );
+  };
+  try {
+    const { changes } = cutBlocks(body, { ...w, removeBlocks: [] });
+    return withRefused(
+      markUnwritable(
+        {
+          ...page,
+          reason: '',
+          blocks: changes
+            .filter((c) => c.beforeMarkdown !== undefined)
+            .map((c) => ({
+              blockId: c.blockId,
+              markdown: c.beforeMarkdown!,
+              suggested: c.afterMarkdown ?? '',
+            })),
+        },
+        body,
+      ),
+    );
   } catch (e) {
-    if (e instanceof NeedsEditError) return e.draft;
+    if (e instanceof NeedsEditError) return withRefused(e.draft);
     const d = e instanceof InconsistencyError ? (e.details.draft as EditDraft | null | undefined) : undefined;
-    if (d) return markUnwritable(d, body);
+    if (d) return withRefused(markUnwritable(d, body));
+    if (refused.length > 0) return withRefused({ ...page, reason: '', blocks: [] });
     throw e;
   }
 }

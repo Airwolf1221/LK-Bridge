@@ -323,6 +323,9 @@ export interface AuditDeps {
   readonly source?: (projectId: string) => SnapshotSource;
 }
 
+/** I1.3 (ADR 0102, part 7): the most listing reads "Run this check now" makes to find the pages updated since. */
+export const RECHECK_LIST_PAGES = 30;
+
 export interface AuditOutcome {
   readonly runId: string;
   readonly state: AuditRun['state'];
@@ -1095,8 +1098,49 @@ export class Audits {
     const check = spec.check;
     if (check === 'chronology') return this.recheckChronology(actor, projectId, f);
     if (check === 'undated') return this.recheckUndated(actor, projectId, f);
-    const prep = await this.recheckPrep(projectId, check);
+    let prep = await this.recheckPrep(projectId, check);
     const cap = this.recheckMaxPages();
+    // A1 follow-up (I1.3, ADR 0102, part 7): "Run this check now" counts the owner's own edits in the app. The pages that
+    // may have changed since the snapshot (the finding's own pages, those the bridge wrote, and those LegendKeeper
+    // reports updated) are read live; more than AUDIT_RECHECK_MAX_PAGES take a change snapshot first instead.
+    const checkMode = !(spec.mode === 'pages' && o.mode !== 'check');
+    let fresh: { readonly live: readonly string[]; readonly snapshot: number; readonly listed: number } = {
+      live: [],
+      snapshot: 0,
+      listed: 0,
+    };
+    if (checkMode && MODEL_CHECKS.has(check)) {
+      const since = prep.model.newest.takenAt;
+      const want = new Set<string>();
+      const tree: TreeLookup = {
+        parentOf: (id) => prep.model.pages.get(id)?.parentId ?? null,
+        childrenOf: (id) => childrenIn(prep.model.pages, id),
+      };
+      if (f.pageId) want.add(f.pageId);
+      if (spec.mode === 'pages') for (const id of involvedPages(f, spec.involves, tree).pages) want.add(id);
+      if (this.d.recentlyChanged) {
+        try {
+          for (const id of this.d.recentlyChanged(projectId, since)) want.add(id);
+        } catch {
+          // the journal is a hint
+        }
+      }
+      const listed = await this.updatedSince(projectId, since);
+      for (const id of listed) want.add(id);
+      const ids = [...want];
+      if (ids.length > cap) {
+        try {
+          await this.d.snapshots.capturePages(projectId, ids, {
+            trigger: { kind: 'audit_recheck', finding: findingId, pages: ids.length },
+            priority: 'P1',
+          });
+          prep = await this.recheckPrep(projectId, check);
+          fresh = { live: [], snapshot: ids.length, listed: listed.length };
+        } catch {
+          fresh = { live: ids.slice(0, cap), snapshot: 0, listed: listed.length };
+        }
+      } else fresh = { live: ids, snapshot: 0, listed: listed.length };
+    }
     const pages = new Map(prep.model.pages);
     const live: LiveState = {
       pages,
@@ -1147,16 +1191,9 @@ export class Audits {
         for (const parent of inv.lists) await this.listLive(live, projectId, prep, parent, cap);
       }
     }
-    if (mode === 'check' && MODEL_CHECKS.has(check) && this.d.recentlyChanged) {
-      // "plus live reads of recently changed pages": the pages the bridge itself wrote since the newest snapshot.
-      let since: readonly string[];
-      try {
-        since = this.d.recentlyChanged(projectId, prep.model.newest.takenAt);
-      } catch {
-        since = [];
-      }
-      for (const id of since.slice(0, cap)) await this.readLivePage(live, projectId, prep, id);
-    }
+    if (mode === 'check' && MODEL_CHECKS.has(check))
+      // The pages that may have changed since the snapshot (above), read live over it.
+      for (const id of fresh.live) await this.readLivePage(live, projectId, prep, id);
     const model: AuditModel = {
       ...prep.model,
       pages: live.pages,
@@ -1201,7 +1238,13 @@ export class Audits {
     const how =
       mode === 'pages'
         ? `Re-checked live (${pagesRead} page${pagesRead === 1 ? '' : 's'}, ${live.reads} read${live.reads === 1 ? '' : 's'})`
-        : `Ran ${CHECK_LABEL[check]} over the current snapshot${pagesRead > 0 ? `, with ${pagesRead} page${pagesRead === 1 ? '' : 's'} the bridge wrote since read live` : ''}`;
+        : `Ran ${CHECK_LABEL[check]} over the current snapshot${
+            fresh.snapshot > 0
+              ? `, after a change snapshot of ${fresh.snapshot} page${fresh.snapshot === 1 ? '' : 's'} that may have changed since (your edits in the app included)`
+              : pagesRead > 0
+                ? `, with ${pagesRead} page${pagesRead === 1 ? '' : 's'} that may have changed since read live (your edits in the app included)`
+                : ''
+          }`;
     return {
       status: hit ? 'still_present' : 'gone',
       mode,
@@ -1367,6 +1410,38 @@ export class Audits {
       ...(retired ? { retiredDescriptions: retired } : {}),
       ...(prep.mapsIn ? { maps: prep.mapsIn } : {}),
     };
+  }
+
+  /**
+   * I1.3 (ADR 0102, part 7): the pages LegendKeeper reports updated since `since` (ms), from its resource listing (at
+   * P1, at most RECHECK_LIST_PAGES listing reads). LegendKeeper's `updatedAt` moves with a page's settings, not always
+   * with its text, so the re-check also reads the finding's own pages. Empty when the listing cannot be read.
+   */
+  private async updatedSince(projectId: string, since: number): Promise<string[]> {
+    const out: string[] = [];
+    let cursor: string | null = null;
+    const seen = new Set<string>();
+    try {
+      for (let n = 0; n < RECHECK_LIST_PAGES; n++) {
+        const page = (await this.d.engine.internalRead(
+          projectId,
+          'listResources',
+          { query: { limit: 100, ...(cursor ? { cursor } : {}) } },
+          { priority: 'P1' },
+        )) as { data?: unknown; hasMore?: unknown; nextCursor?: unknown } | null;
+        if (!page || !Array.isArray(page.data)) break;
+        for (const item of page.data as { id?: unknown; updatedAt?: unknown }[]) {
+          const at = typeof item?.updatedAt === 'string' ? Date.parse(item.updatedAt) : NaN;
+          if (typeof item?.id === 'string' && Number.isFinite(at) && at > since) out.push(item.id);
+        }
+        if (page.hasMore !== true || typeof page.nextCursor !== 'string' || seen.has(page.nextCursor)) break;
+        cursor = page.nextCursor;
+        seen.add(cursor);
+      }
+    } catch {
+      // a hint only: the finding's own pages are read all the same
+    }
+    return out;
   }
 
   /** One page's resource read live, or null when LegendKeeper no longer has it. */

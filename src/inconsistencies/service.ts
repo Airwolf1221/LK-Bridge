@@ -74,6 +74,8 @@ import {
   type ReportKind,
   type ReportPassage,
   type RetiredDeclaration,
+  type ReportAnswer,
+  type StoredCorrection,
   type StoredDecision,
   type StoredDigest,
   type StoredReport,
@@ -192,7 +194,7 @@ export interface PaneItem {
   readonly kind: 'consistency' | 'retired' | 'report';
   readonly subject: string;
   readonly subjectKey: string;
-  readonly state: 'open' | Decision;
+  readonly state: PaneState;
   readonly summary: string;
   readonly code: string | null;
   readonly findingId: number | null;
@@ -220,6 +222,40 @@ export interface PaneItem {
    * 2 × 24,000): the two may count different things. Shown as a warning before Fix.
    */
   readonly sums?: string;
+  /**
+   * I1.3 (ADR 0102): each losing passage of a decided report, with its own correction and its own write (pending,
+   * fixing, corrected, or changed on the page by other means). The item closes when every one is corrected or changed.
+   */
+  readonly corrections?: readonly Obj[];
+  /** I1.3: the answered item this report acts on (the sweep filing the owner's answer), or null. */
+  readonly linked?: { readonly key: string; readonly summary: string } | null;
+  /** I1.3: the follow-up reports filed for this answered item. */
+  readonly followUps?: readonly string[];
+}
+
+/**
+ * I1.3 (ADR 0102): the pane's states. `answered`: the owner answered a question and it awaits its corrections (or the
+ * sweep acting on the owner's words); `not_now`: closed, raised again once its passages change; `intentional` is shown
+ * as "Not a conflict" (and `dismissed`, from before I1.3, with it).
+ */
+export type PaneState = 'open' | Decision;
+
+/** I1.3 (ADR 0102): the owner's answer to a question, as the pane sends it. */
+export type OwnerAnswer =
+  | { readonly kind: 'side'; readonly decided: readonly string[]; readonly note?: string }
+  | { readonly kind: 'both'; readonly note?: string }
+  | { readonly kind: 'other'; readonly text: string };
+
+/**
+ * How a Fix's job (or the proposal standing for it) ended. I1.3 (ADR 0102, part 5): a failed one names the block
+ * LegendKeeper refused, when a block's write failed, and the error's code and status.
+ */
+export interface FixOutcome {
+  readonly state: 'running' | 'succeeded' | 'failed';
+  readonly error?: string | null;
+  readonly code?: string;
+  readonly status?: number;
+  readonly blockId?: string;
 }
 
 /** What a Fix does (./fix.ts, set by the runtime with the tool layer). */
@@ -309,7 +345,7 @@ export interface InconsistencyDeps {
   readonly fixOutcome?: (
     projectId: string,
     ref: { readonly jobId: string | null; readonly proposalId: string | null },
-  ) => { readonly state: 'running' | 'succeeded' | 'failed'; readonly error?: string | null };
+  ) => FixOutcome;
   readonly audit?: (
     actor: string,
     action: string,
@@ -376,6 +412,8 @@ interface Generation {
   readonly digests: Map<string, SubjectDigest>;
   /** Each page's full-text rows (first, last, count), read once. */
   readonly rows: Map<string, string>;
+  /** I1.3 (ADR 0102): every in-scope passage's page, by passage id (built on the first citation from elsewhere). */
+  passageIndex?: Map<string, string>;
 }
 
 /** A principal reporting or marking (from the connection's token). */
@@ -398,8 +436,20 @@ export interface ReportInput {
     readonly passageId: string;
     readonly role: InputRole;
     readonly correction?: string | undefined;
+    /**
+     * I1.3 (ADR 0102): the page the passage is on, when it is not one of the subject's own passages (a page that
+     * withdraws or decides, wherever it is). Optional: any current-canon passage id is found without it.
+     */
+    readonly pageId?: string | undefined;
+    /** I1.3: a question's side the passage belongs to (passages with one label are one side; default: its own). */
+    readonly side?: string | undefined;
   }[];
   readonly run?: string;
+  /**
+   * I1.3 (ADR 0102): the answered item (`ir:…`) this report acts on: the owner's answer decides it (basis `owner`), and
+   * its corrections are the answer's awaited corrections.
+   */
+  readonly answering?: string | undefined;
   /** I1.2 (ADR 0097, part 3). Default `stale`. */
   readonly kind?: ReportKind | undefined;
   /** What decided it. Default for `stale`: `owner` (the authority page). */
@@ -890,6 +940,78 @@ export class Inconsistencies {
       yield;
     }
     return { passages, excluded };
+  }
+
+  /**
+   * I1.3 (ADR 0102, part 2): passages cited from anywhere in scope (a page that withdraws or decides, wherever it is),
+   * found by their ids: on the page named with it, else through every in-scope page's passages (indexed once per
+   * generation). Those not on a current-canon page (Authoritative, outside the archives and governance pages, not a
+   * pre-rewrite section) come back in `notCanon`.
+   */
+  private *citedSteps(
+    g: Generation,
+    s: Subject,
+    wanted: readonly { readonly passageId: string; readonly pageId?: string | undefined }[],
+  ): Steps<{ found: Map<string, Passage>; notCanon: string[] }> {
+    const found = new Map<string, Passage>();
+    const notCanon: string[] = [];
+    const take = (pageId: string, ids: ReadonlySet<string>) => {
+      const info = g.w.page(pageId);
+      const canon = this.inCurrentCanon(g.w, pageId, g.inScope);
+      for (const p of this.pagePassages(g, pageId)) {
+        if (!ids.has(p.id) || found.has(p.id)) continue;
+        if (!canon || p.nonCurrent) {
+          notCanon.push(p.id);
+          continue;
+        }
+        found.set(p.id, {
+          id: p.id,
+          pageId,
+          pageName: info.name,
+          lifecycle: info.lifecycle,
+          documentId: p.unit.documentId,
+          blockId: p.unit.blockId,
+          field: p.unit.unit === 'fact' ? p.unit.field : null,
+          section: p.unit.section,
+          text: p.text,
+          authority: s.authorityPageIds.has(pageId),
+          mentions: false,
+        });
+      }
+    };
+    const group = (xs: readonly { passageId: string; pageId: string | undefined }[]) => {
+      const byPage = new Map<string, Set<string>>();
+      for (const x of xs) {
+        if (!x.pageId || !g.inScope.has(x.pageId)) continue;
+        const set = byPage.get(x.pageId) ?? new Set<string>();
+        set.add(x.passageId);
+        byPage.set(x.pageId, set);
+      }
+      return byPage;
+    };
+    for (const [pageId, ids] of group(wanted.map((x) => ({ passageId: x.passageId, pageId: x.pageId })))) {
+      take(pageId, ids);
+      yield;
+    }
+    const rest = wanted.filter((x) => !found.has(x.passageId) && !notCanon.includes(x.passageId));
+    if (rest.length === 0) return { found, notCanon };
+    if (!g.passageIndex) {
+      const index = new Map<string, string>();
+      let n = 0;
+      for (const pageId of g.inScope.keys()) {
+        for (const p of this.pagePassages(g, pageId)) index.set(p.id, pageId);
+        if (++n % 20 === 0) yield;
+      }
+      g.passageIndex = index;
+    }
+    const indexed = g.passageIndex;
+    for (const [pageId, ids] of group(
+      rest.map((x) => ({ passageId: x.passageId, pageId: indexed.get(x.passageId) })),
+    )) {
+      take(pageId, ids);
+      yield;
+    }
+    return { found, notCanon };
   }
 
   /** A subject's passages in a scope: from the cache when its fingerprint is unchanged, else worked out (and kept). */
@@ -1481,8 +1603,14 @@ export class Inconsistencies {
         ...(people.length > 0 ? { people } : {}),
       });
     }
+    this.settleFixes(projectId);
     const decisions = this.store.decisions(projectId, { subjectKey: s.key });
     const reports = this.store.reports(projectId, { subjectKey: s.key });
+    // I1.3 (ADR 0102): the owner's answers about this subject still awaiting corrections or action.
+    const ownerAnswers = decisions
+      .filter((d) => d.decision === 'answered')
+      .map((d) => this.answerView(projectId, d.itemKey))
+      .filter((x) => Object.keys(x).length > 0);
     return {
       subject: {
         key: s.key,
@@ -1548,6 +1676,7 @@ export class Inconsistencies {
         : {}),
       nextOffset: o.offset + page.length < filtered.length ? o.offset + page.length : null,
       excluded,
+      ...(ownerAnswers.length > 0 ? { ownerAnswers } : {}),
       ownerDecisions: decisions.map(decisionView),
       reports: reports.map((r) => ({
         id: r.id,
@@ -1558,9 +1687,10 @@ export class Inconsistencies {
         conflict: r.conflict,
         passages: r.passages.map((p) => ({ passageId: p.passageId, role: p.role })),
         ...(r.answer ? { answer: r.answer } : {}),
+        ...(r.linkedItem ? { answering: r.linkedItem } : {}),
       })),
       rules:
-        'Decide in order: identity (two names of one person are no conflict) → valid dates (a date the calendar refuses loses) → established over legacy (a current date over an archive era) → newer (by changedAt) → consensus (two or more Authoritative pages) → otherwise ask a question. Check sums (48,000 may be 2 × 24,000). Report only from these passages; never edit pages; mark the subject checked with this digest when done.',
+        'The owner’s answers (ownerAnswers) beat every other rule: file the corrections they await first (answering). Then decide in order: identity (two names of one person are no conflict) → valid dates (a date the calendar refuses loses) → established over legacy (a current date over an archive era) → newer (by changedAt) → consensus (two or more Authoritative pages) → otherwise ask a question. Check sums (48,000 may be 2 × 24,000). Report only from these passages; cite a passage from any current-canon page when it is what decides (the page that withdraws or decides, with its pageId); never a side without a passage; never edit pages; mark the subject checked with this digest when done.',
     };
   }
 
@@ -1611,19 +1741,35 @@ export class Inconsistencies {
         'NO_QUESTION',
         'A question asks the owner something: write it (question).',
       );
-    const { g, w, s, passages } = await this.lock.run(projectId, async () => {
+    const { g, w, s, passages, cited } = await this.lock.run(projectId, async () => {
       const g = await this.generation(projectId);
       const s = this.resolveSubject(g.subjects, i.subject);
       const r = await runSliced(this.resultSteps(g, s, new Set()));
-      return { g, w: g.w, s, passages: r.passages };
+      // I1.3 (ADR 0102, part 2): a passage that is not the subject's own (the page that withdraws or decides,
+      // wherever it is) is found by its id anywhere in current canon.
+      const own = new Set(r.passages.map((p) => p.id));
+      const elsewhere = i.passages.filter((p) => !own.has(p.passageId));
+      const cited =
+        elsewhere.length > 0
+          ? await runSliced(this.citedSteps(g, s, elsewhere))
+          : { found: new Map<string, Passage>(), notCanon: [] as string[] };
+      return { g, w: g.w, s, passages: r.passages, cited };
     });
     const byId = new Map(passages.map((p) => [p.id, p]));
+    for (const [id, p] of cited.found) byId.set(id, p);
+    if (cited.notCanon.length > 0)
+      throw new InconsistencyError(
+        409,
+        'PASSAGE_NOT_CANON',
+        `${cited.notCanon.join(', ')}: not on a current-canon page (Authoritative, outside the archives and the governance pages, not a pre-rewrite section). Nothing was recorded.`,
+        { notCanon: cited.notCanon },
+      );
     const missing = i.passages.filter((p) => !byId.has(p.passageId)).map((p) => p.passageId);
     if (missing.length > 0)
       throw new InconsistencyError(
         409,
         'PASSAGE_NOT_FOUND',
-        `${missing.join(', ')}: not a current passage of ${s.name} (a page changed, or it is out of scope). Nothing was recorded: read inconsistency_subject_context again.`,
+        `${missing.join(', ')}: not a current passage of ${s.name}, nor of any current-canon page (a page changed, or it is out of scope). Nothing was recorded: read inconsistency_subject_context again.`,
         { missing },
       );
     const ids = i.passages.map((p) => p.passageId);
@@ -1637,11 +1783,12 @@ export class Inconsistencies {
     const stale = roled.filter((p) => p.role === 'stale');
     const sides = roled.filter((p) => p.role === 'side');
     if (question) {
-      if (authority.length > 0 || stale.length > 0 || sides.length < 2)
+      const sideCount = new Set(sides.map((p) => p.side?.trim() || p.passageId)).size;
+      if (authority.length > 0 || stale.length > 0 || sides.length < 2 || sideCount < 2)
         throw new InconsistencyError(
           400,
           'INVALID_REPORT',
-          'A question decides no side: name at least two passages, each with role "side".',
+          'A question decides no side: name at least two passages, each with role "side" (passages with one `side` label are one side; at least two sides).',
         );
     } else if (authority.length === 0 || stale.length === 0 || sides.length > 0)
       throw new InconsistencyError(
@@ -1649,7 +1796,13 @@ export class Inconsistencies {
         'INVALID_REPORT',
         'A report names its decided side (role "decided" or "authority") and its losing side (role "losing" or "stale"), at least one passage each, from evidence. Ask a question (kind "question") when you cannot decide.',
       );
-    const basis: Basis | null = question ? null : (i.basis ?? (kind === 'stale' ? 'owner' : null));
+    // I1.3 (ADR 0102): a report acting on the owner's answer to a question (`answering`): the answer decides it.
+    const parent = i.answering ? this.answeredParent(projectId, i.answering, s, question) : null;
+    const basis: Basis | null = parent
+      ? 'owner'
+      : question
+        ? null
+        : (i.basis ?? (kind === 'stale' ? 'owner' : null));
     if (!question && !basis)
       throw new InconsistencyError(
         400,
@@ -1695,6 +1848,29 @@ export class Inconsistencies {
         'INVALID_REPORT',
         `unowned: ${s.name} has an identity page; report it as stale or authority_outdated.`,
       );
+    if (parent && parent.answer.kind !== 'other') {
+      const awaiting = parent.rows.filter((r) => r.state === 'pending');
+      const off = stale.filter(
+        (p) =>
+          !awaiting.some(
+            (r) => r.passageId === p.passageId || normHash(r.text) === normHash(byId.get(p.passageId)!.text),
+          ),
+      );
+      if (off.length > 0)
+        throw new InconsistencyError(
+          409,
+          'NOT_AWAITING',
+          `${off.map((p) => p.passageId).join(', ')}: not a losing passage of ${parent.key} still awaiting its correction (${awaiting.map((r) => r.passageId).join(', ') || 'none'}). Nothing was recorded.`,
+          { awaiting: awaiting.map((r) => r.passageId) },
+        );
+    }
+    for (const p of sides)
+      if (p.correction !== undefined && tidy(p.correction) === tidy(byId.get(p.passageId)!.text))
+        throw new InconsistencyError(
+          400,
+          'NO_CORRECTION',
+          `${p.passageId}: the correction is the passage as it stands.`,
+        );
     for (const p of stale) {
       const text = byId.get(p.passageId)!.text;
       if (p.correction === undefined || tidy(p.correction) === '')
@@ -1738,7 +1914,7 @@ export class Inconsistencies {
         );
     }
     let evidence: Obj = {};
-    if (basis)
+    if (basis && !parent)
       evidence = await this.checkBasis(
         w,
         s,
@@ -1753,37 +1929,41 @@ export class Inconsistencies {
     // intentional or dismissed, is refused. I1.2 (ADR 0097, 0b): also by the passages' normalised words.
     const staleHashes = new Set(staleIds.map((id) => normHash(byId.get(id)!.text)));
     const standing = this.store
-      .reports(projectId, { subjectKey: s.key, states: ['open', 'intentional', 'dismissed'] })
+      .reports(projectId, { subjectKey: s.key, states: ['open', 'intentional', 'dismissed', 'not_now'] })
       .find(
         (r) =>
-          r.dedupeKey === dedupeKey ||
-          (textKey(r.aspect) === aspectKey &&
-            r.passages.some(
-              (p) =>
-                (p.role === 'stale' || p.role === 'side') &&
-                (staleIds.includes(p.passageId) || staleHashes.has(normHash(p.text))),
-            )),
+          r.id !== parent?.report.id &&
+          (r.dedupeKey === dedupeKey ||
+            (textKey(r.aspect) === aspectKey &&
+              r.passages.some(
+                (p) =>
+                  (p.role === 'stale' || p.role === 'side') &&
+                  (staleIds.includes(p.passageId) || staleHashes.has(normHash(p.text))),
+              ))),
       );
     if (standing)
       throw new InconsistencyError(
         409,
         'DUPLICATE_REPORT',
-        `This matches report ${standing.id} (${standing.state}${standing.state === 'open' ? ', awaiting the owner' : ', decided by the owner'}): nothing was recorded.`,
+        this.store.decision(projectId, `ir:${standing.id}`)?.decision === 'answered'
+          ? `This matches report ${standing.id}, which the owner answered: file its corrections with answering: "ir:${standing.id}" (basis owner). Nothing was recorded.`
+          : `This matches report ${standing.id} (${standing.state === 'not_now' ? 'closed for now by the owner, until its passages change' : standing.state}${standing.state === 'open' ? ', awaiting the owner' : standing.state === 'not_now' ? '' : ', decided by the owner'}): nothing was recorded.`,
         { report: standing.id, state: standing.state },
       );
     // A retired-description item on the same passage: the rule already reports it, or the owner decided it.
     const ruleKeys = [...this.store.suppressed(projectId)].filter((k) => k.startsWith('rd:'));
     const matchKeys = [...this.store.suppressedMatches(projectId)];
-    const ruleHit =
-      staleIds.find((id) => ruleKeys.some((k) => k.includes(`:${id}:`))) ??
-      staleIds.find((id) => {
-        const h = normHash(byId.get(id)!.text);
-        return matchKeys.some(
-          (k) =>
-            (k.startsWith('rd:') && k.endsWith(`:h:${h}`)) ||
-            k === reportMatchKey(s.key, aspect, byId.get(id)!.text),
-        );
-      });
+    const ruleHit = parent
+      ? undefined
+      : (staleIds.find((id) => ruleKeys.some((k) => k.includes(`:${id}:`))) ??
+        staleIds.find((id) => {
+          const h = normHash(byId.get(id)!.text);
+          return matchKeys.some(
+            (k) =>
+              (k.startsWith('rd:') && k.endsWith(`:h:${h}`)) ||
+              k === reportMatchKey(s.key, aspect, byId.get(id)!.text),
+          );
+        }));
     if (ruleHit)
       throw new InconsistencyError(
         409,
@@ -1822,7 +2002,10 @@ export class Inconsistencies {
         field: p.field,
         section: p.section,
         text: p.text,
-        ...(x.role === 'stale' && x.correction ? { correction: x.correction.trim() } : {}),
+        ...((x.role === 'stale' || x.role === 'side') && x.correction
+          ? { correction: x.correction.trim() }
+          : {}),
+        ...(x.role === 'side' && x.side?.trim() ? { side: x.side.trim().slice(0, 80) } : {}),
         ...(typeof ev?.changedAt === 'string' ? { changedAt: ev.changedAt } : {}),
       };
     });
@@ -1841,7 +2024,22 @@ export class Inconsistencies {
       kind,
       basis,
       question: question ? questionText : null,
+      linkedItem: parent?.key ?? null,
     });
+    // I1.3: the corrections it carries are the answer's awaited corrections (each losing passage's own row).
+    if (parent && parent.answer.kind !== 'other')
+      for (const p of stale) {
+        const row = parent.rows.find(
+          (x) =>
+            x.state === 'pending' &&
+            (x.passageId === p.passageId || normHash(x.text) === normHash(byId.get(p.passageId)!.text)),
+        )!;
+        this.store.suggestCorrection(projectId, parent.key, row.passageId, {
+          correction: p.correction!.trim(),
+          by: who.label,
+          reportId: r.id,
+        });
+      }
     this.d.audit?.(who.principalId, 'inconsistency.report', r.id, undefined, {
       projectId,
       subject: s.key,
@@ -1850,8 +2048,40 @@ export class Inconsistencies {
       basis,
       passages: staleIds,
       run,
+      ...(parent ? { answering: parent.key } : {}),
     });
     return r;
+  }
+
+  /** I1.3 (ADR 0102): the answered item a report acts on, checked (answered, awaiting, the same subject). */
+  private answeredParent(
+    projectId: string,
+    ref: string,
+    s: Subject,
+    question: boolean,
+  ): { key: string; report: StoredReport; answer: ReportAnswer; rows: StoredCorrection[] } {
+    const key = ref.startsWith('ir:') ? ref : `ir:${ref}`;
+    const report = this.store.report(projectId, key.slice(3));
+    const d = this.store.decision(projectId, key);
+    if (!report || !report.answer || d?.decision !== 'answered')
+      throw new InconsistencyError(
+        409,
+        'NOT_ANSWERED',
+        `${key} is not a question the owner answered that still awaits its corrections (read ownerAnswers in inconsistency_subject_context). Nothing was recorded.`,
+      );
+    if (report.subjectKey !== s.key)
+      throw new InconsistencyError(
+        400,
+        'OTHER_SUBJECT',
+        `${key} is about ${report.subject}, not ${s.name}. Nothing was recorded.`,
+      );
+    if (question)
+      throw new InconsistencyError(
+        400,
+        'INVALID_REPORT',
+        'A report acting on the owner’s answer decides: it is not a question. Nothing was recorded.',
+      );
+    return { key, report, answer: report.answer, rows: this.store.corrections(projectId, key) };
   }
 
   /** The recorded renames of characters (done), as the identity index reads them. */
@@ -2047,9 +2277,13 @@ export class Inconsistencies {
 
   /** The owner's decisions, as agents read them (intentional and dismissed items are never reported again). */
   agentDecisions(projectId: string, o: { readonly subject?: string; readonly decision?: Decision }): Obj {
-    const list = this.store.decisions(projectId, {
-      ...(o.decision ? { decisions: [o.decision] } : {}),
-    });
+    this.settleFixes(projectId);
+    const want: Decision[] | null = o.decision
+      ? o.decision === 'intentional' || o.decision === 'dismissed'
+        ? ['intentional', 'dismissed']
+        : [o.decision]
+      : null;
+    const list = this.store.decisions(projectId, { ...(want ? { decisions: want } : {}) });
     const filtered = o.subject
       ? list.filter(
           (d) =>
@@ -2058,7 +2292,67 @@ export class Inconsistencies {
             d.subjectKey === `page:${o.subject}`,
         )
       : list;
-    return { decisions: filtered.slice(0, 500).map(decisionView), total: filtered.length };
+    return {
+      decisions: filtered.slice(0, 500).map((d) => ({
+        ...decisionView(d),
+        ...(d.decision === 'answered' ? this.answerView(projectId, d.itemKey) : {}),
+      })),
+      total: filtered.length,
+    };
+  }
+
+  /**
+   * I1.3 (ADR 0102): an answered question as agents read it: the owner's answer in their own words, the side decided,
+   * and the losing passages still awaiting their corrections (file them with inconsistency_report's `answering`).
+   */
+  private answerView(projectId: string, itemKey: string): Obj {
+    const r = this.store.report(projectId, itemKey.slice(3));
+    if (!r?.answer) return {};
+    const rows = this.store.corrections(projectId, itemKey);
+    const kind = r.answer.kind ?? 'side';
+    return {
+      item: itemKey,
+      question: r.question ?? `${r.aspect}: ${r.conflict}`,
+      answer: {
+        kind,
+        ...(kind === 'other' ? { ownerWords: r.answer.note } : r.answer.note ? { note: r.answer.note } : {}),
+        by: r.answer.by,
+        at: r.answer.at,
+      },
+      ...(kind === 'side'
+        ? {
+            decided: r.passages
+              .filter((p) => p.role === 'authority')
+              .map((p) => ({
+                passageId: p.passageId,
+                page: { id: p.pageId, name: p.pageName },
+                excerpt: p.text,
+              })),
+            awaitingCorrection: rows
+              .filter((c) => c.state === 'pending')
+              .map((c) => ({
+                passageId: c.passageId,
+                page: { id: c.pageId, name: c.pageName },
+                excerpt: c.text,
+                ...(c.correction ? { correctionFiled: c.correction } : {}),
+              })),
+          }
+        : {}),
+      ...(kind === 'other'
+        ? {
+            sides: r.passages.map((p) => ({
+              passageId: p.passageId,
+              page: { id: p.pageId, name: p.pageName },
+              excerpt: p.text,
+            })),
+            followUps: this.store.linkedReports(projectId, itemKey).map((x) => `ir:${x.id}`),
+          }
+        : {}),
+      instruction:
+        kind === 'side'
+          ? 'The owner decided this. Report each losing passage still awaiting its correction as kind "stale", answering this item (basis owner), the decided passages as the decided side, each losing passage with its correction. Never argue the answer.'
+          : 'The owner’s words decide this: act on them before any other rule. Report what they make stale (answering this item, basis owner), each losing passage with its correction; cite the page that decides wherever it is.',
+    };
   }
 
   // ============================================================================================ I1.2: decided sides
@@ -2077,31 +2371,83 @@ export class Inconsistencies {
       return { ...rest, role: p.role === 'authority' ? ('stale' as const) : ('authority' as const) };
     });
     this.store.setReportSide(projectId, r.id, { passages, basis: 'owner', flipped: !r.flipped });
+    // I1.3 (ADR 0102): the new losing side, each passage its own correction (none yet: the owner writes it, or the
+    // next sweep files it).
+    this.store.setCorrections(projectId, `ir:${r.id}`, this.rowsOf(r, passages));
     this.d.audit?.(actor, 'inconsistency.flip', key, { basis: r.basis }, { projectId, flipped: !r.flipped });
     return this.store.report(projectId, r.id)!;
   }
 
   /**
-   * I1.2 (ADR 0097, part 3): the owner answers a question: the passages named are the decided side, the rest lose
-   * (their corrections the owner writes on Fix). Basis `owner`; the answer kept, and read by agents. Audited.
+   * I1.2 (ADR 0097, part 3), as I1.3 (ADR 0102, part 1) widened it: the owner answers a question (or overrules a
+   * report). Every answer is an owner decision the sweep reads, with the owner's words:
+   *
+   * - `side` ("This side is right"): the passages named are the decided side, every other passage loses, each its own
+   *   correction row (pre-filled with the agent's correction when it gave one) with its own Fix or Edit and apply. The
+   *   item is `answered` (awaiting corrections) until every losing passage is corrected or changed; the subject goes to
+   *   the front of the sweep queue, and the next sweep files the missing corrections (`answering`).
+   * - `both` ("Both stand: not a conflict"): Not a conflict, with the owner's note.
+   * - `other` ("Something else"): the owner's own words, which the next sweep acts on as its deciding instruction; the
+   *   item is `answered` until the reports filed for it are settled.
+   *
+   * Audited.
    */
-  answer(
-    projectId: string,
-    key: string,
-    decided: readonly string[],
-    note: string,
-    actor: string,
-  ): StoredReport {
+  answer(projectId: string, key: string, a: OwnerAnswer, actor: string): StoredReport {
     const r = this.openReport(projectId, key);
-    const ids = new Set(decided);
+    const itemKey = `ir:${r.id}`;
+    const at = new Date(this.d.now()).toISOString();
+    const summary = `${r.aspect}: ${r.conflict}`;
+    if (a.kind === 'both') {
+      const note = (a.note ?? '').trim();
+      this.store.setReportSide(projectId, r.id, {
+        passages: r.passages,
+        basis: r.basis,
+        answer: { kind: 'both', side: [], note, by: actor, at },
+      });
+      this.decide(projectId, itemKey, 'intentional', note || 'Both stand: not a conflict.', actor);
+      return this.store.report(projectId, r.id)!;
+    }
+    if (a.kind === 'other') {
+      const text = a.text.trim();
+      if (text === '')
+        throw new InconsistencyError(400, 'SAY_WHAT', 'Say what is right (your words decide it).');
+      this.store.setReportSide(projectId, r.id, {
+        passages: r.passages,
+        basis: r.basis,
+        answer: { kind: 'other', side: [], note: text, by: actor, at },
+      });
+      this.store.setCorrections(projectId, itemKey, []);
+      this.store.decide(projectId, {
+        itemKey,
+        source: 'agent',
+        decision: 'answered',
+        subject: r.subject,
+        subjectKey: r.subjectKey,
+        summary,
+        note: text,
+        matchKeys: this.matchKeysOfReport(r),
+        by: actor,
+      });
+      this.store.prioritise(
+        projectId,
+        r.subjectKey,
+        `The owner answered ${itemKey}: ${clip(text, 200)}`,
+        actor,
+      );
+      this.d.audit?.(actor, 'inconsistency.answer', itemKey, undefined, { projectId, kind: 'other', text });
+      this.resolved(projectId, itemKey);
+      return this.store.report(projectId, r.id)!;
+    }
+    const ids = new Set(a.decided);
     if (ids.size === 0 || ![...ids].every((id) => r.passages.some((p) => p.passageId === id)))
       throw new InconsistencyError(400, 'NAME_THE_SIDE', 'Name the passage (or passages) that are right.');
     if (ids.size === r.passages.length)
       throw new InconsistencyError(
         400,
         'NAME_THE_SIDE',
-        'Every passage is right: mark it intentional instead.',
+        'Every passage is right: answer “Both stand: not a conflict” instead.',
       );
+    const note = (a.note ?? '').trim();
     const passages = r.passages.map((p) => ({
       ...p,
       role: ids.has(p.passageId) ? ('authority' as const) : ('stale' as const),
@@ -2109,14 +2455,56 @@ export class Inconsistencies {
     this.store.setReportSide(projectId, r.id, {
       passages,
       basis: 'owner',
-      answer: { side: [...ids], note: note.trim(), by: actor, at: new Date(this.d.now()).toISOString() },
+      answer: { kind: 'side', side: [...ids], note, by: actor, at },
     });
-    this.d.audit?.(actor, 'inconsistency.answer', key, undefined, {
+    this.store.setCorrections(projectId, itemKey, this.rowsOf(r, passages));
+    const decided = passages.filter((p) => p.role === 'authority');
+    const words = `This side is right: ${decided.map((p) => `“${clip(p.text, 160)}” (${p.pageName})`).join('; ')}${note ? `. ${note}` : ''}`;
+    this.store.decide(projectId, {
+      itemKey,
+      source: 'agent',
+      decision: 'answered',
+      subject: r.subject,
+      subjectKey: r.subjectKey,
+      summary,
+      note: words,
+      matchKeys: this.matchKeysOfReport(r),
+      by: actor,
+    });
+    this.store.prioritise(
       projectId,
+      r.subjectKey,
+      `The owner answered ${itemKey}: ${passages.length - decided.length} losing passage(s) await their corrections.`,
+      actor,
+    );
+    this.d.audit?.(actor, 'inconsistency.answer', itemKey, undefined, {
+      projectId,
+      kind: 'side',
       decided: [...ids],
-      note: note.trim(),
+      note,
     });
+    this.resolved(projectId, itemKey);
+    this.settleFixes(projectId);
     return this.store.report(projectId, r.id)!;
+  }
+
+  /** I1.3 (ADR 0102): a report's losing passages as correction rows (with the agent's correction, if it gave one). */
+  private rowsOf(r: StoredReport, passages: readonly ReportPassage[] = r.passages) {
+    return passages
+      .filter((p) => p.role === 'stale')
+      .map((p) => ({
+        passageId: p.passageId,
+        pageId: p.pageId,
+        pageName: p.pageName,
+        lifecycle: p.lifecycle,
+        documentId: p.documentId,
+        blockId: p.blockId,
+        field: p.field,
+        section: p.section,
+        text: p.text,
+        correction: p.correction ?? null,
+        correctionBy: p.correction ? r.principalLabel : null,
+      }));
   }
 
   private openReport(projectId: string, key: string): StoredReport {
@@ -2378,17 +2766,26 @@ export class Inconsistencies {
         createdAt: new Date(x.firstSeenAt).toISOString(),
       });
     }
-    for (const r of this.store.reports(projectId)) {
+    const reports = this.store.reports(projectId);
+    const reportsById = new Map(reports.map((r) => [r.id, r]));
+    const corrections = this.store.allCorrections(projectId);
+    for (const r of reports) {
       const key = `ir:${r.id}`;
       const d = decisions.get(key) ?? null;
+      // I1.3 (ADR 0102): a report filed for an answered question's corrections is shown in its question's item.
+      const parent = r.linkedItem ? reportsById.get(r.linkedItem.slice(3)) : undefined;
+      if (parent && parent.answer?.kind !== 'other') continue;
+      const rows = corrections.get(key) ?? [];
+      const rowOf = new Map(rows.map((c) => [c.passageId, c]));
+      const followUps = reports.filter((x) => x.linkedItem === key).map((x) => `ir:${x.id}`);
       all.push({
         key,
         source: 'agent',
         kind: 'report',
         subject: r.subject,
         subjectKey: r.subjectKey,
-        state: d ? stateOf(d) : r.state,
-        fixError: failedWith(d),
+        state: reportState(r, d, rows),
+        fixError: failedWith(d) ?? rows.find((c) => c.state === 'pending' && c.error)?.error ?? null,
         summary: `${r.aspect}: ${r.conflict}`,
         code: null,
         findingId: null,
@@ -2400,30 +2797,52 @@ export class Inconsistencies {
         // I1.2 (part 3): the decided side first, then the losing side (a question's sides as asked).
         passages: [...r.passages]
           .sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role])
-          .map((p) => ({
-            role: p.role,
-            passageId: p.passageId,
-            page: { id: p.pageId, name: p.pageName },
-            lifecycle: p.lifecycle,
-            section: p.section,
-            field: p.field,
-            documentId: p.documentId,
-            blockId: p.blockId,
-            excerpt: p.text,
-            ...(p.correction ? { correction: p.correction } : {}),
-            ...(p.changedAt ? { changedAt: p.changedAt } : {}),
-          })),
+          .map((p) => {
+            const c = p.role === 'stale' ? rowOf.get(p.passageId) : undefined;
+            const correction = c?.correction ?? p.correction;
+            return {
+              role: p.role,
+              passageId: p.passageId,
+              page: { id: p.pageId, name: p.pageName },
+              lifecycle: p.lifecycle,
+              section: p.section,
+              field: p.field,
+              documentId: p.documentId,
+              blockId: p.blockId,
+              excerpt: p.text,
+              ...(correction ? { correction } : {}),
+              ...(c
+                ? { correctionState: c.state, ...(c.correctionBy ? { correctionBy: c.correctionBy } : {}) }
+                : {}),
+              ...(c?.error && c.state === 'pending' ? { error: c.error } : {}),
+              ...(p.side ? { side: p.side } : {}),
+              ...(p.changedAt ? { changedAt: p.changedAt } : {}),
+            };
+          }),
         reasoning: r.reasoning,
         agent: r.principalLabel,
         decision: d,
-        // A question has no losing side to fix until the owner answers it.
-        fix: r.kind === 'question' && !r.answer ? null : 'fix',
+        // A question has no losing side to fix until the owner answers it (I1.3: with a side).
+        fix:
+          r.kind === 'question' && (!r.answer || r.answer.kind === 'other' || r.answer.kind === 'both')
+            ? null
+            : 'fix',
         createdAt: r.createdAt,
         reportKind: r.kind,
         basis: r.basis,
         question: r.question,
         ...(r.answer ? { answer: r.answer } : {}),
         flipped: r.flipped,
+        ...(rows.length > 0 ? { corrections: rows.map(correctionView) } : {}),
+        ...(r.linkedItem
+          ? {
+              linked: {
+                key: r.linkedItem,
+                summary: parent ? `${parent.aspect}: ${parent.conflict}` : r.linkedItem,
+              },
+            }
+          : {}),
+        ...(followUps.length > 0 ? { followUps } : {}),
         ...sumsOf(r.passages),
       });
     }
@@ -2457,16 +2876,26 @@ export class Inconsistencies {
     for (const i of all) if (i.subjectKey) subjects.set(i.subjectKey, i.subject);
     const want = f.state ?? 'open';
     const q = f.subject ? textKey(f.subject) : null;
+    // I1.3 (ADR 0102): "open" lists what needs the owner, answered questions awaiting corrections with it.
     const filtered = all.filter(
       (i) =>
-        (want === 'all' || i.state === want) &&
+        (want === 'all' || i.state === want || (want === 'open' && i.state === 'answered')) &&
         (!f.source || i.source === f.source) &&
         (!q || i.subjectKey === f.subject || textKey(i.subject).includes(q)),
     );
-    const counts: Obj = { open: 0, intentional: 0, dismissed: 0, fixing: 0, fixed: 0, rule: 0, agent: 0 };
+    const counts: Obj = {
+      open: 0,
+      answered: 0,
+      intentional: 0,
+      not_now: 0,
+      fixing: 0,
+      fixed: 0,
+      rule: 0,
+      agent: 0,
+    };
     for (const i of all) {
       counts[i.state] = Number(counts[i.state] ?? 0) + 1;
-      if (i.state === 'open') counts[i.source] = Number(counts[i.source]) + 1;
+      if (i.state === 'open' || i.state === 'answered') counts[i.source] = Number(counts[i.source]) + 1;
     }
     return {
       items: filtered.slice(f.offset, f.offset + f.limit),
@@ -2480,30 +2909,42 @@ export class Inconsistencies {
 
   /** One item by its key (any state). */
   item(projectId: string, key: string): PaneItem {
-    const found = this.items(projectId, { state: 'all', limit: 100_000, offset: 0 }).items.find(
-      (i) => i.key === key,
-    );
+    const all = this.items(projectId, { state: 'all', limit: 100_000, offset: 0 }).items;
+    let found = all.find((i) => i.key === key);
+    // I1.3: a report filed for an answered question's corrections is shown (and acted on) in its question's item.
+    if (!found && key.startsWith('ir:')) {
+      const linked = this.store.report(projectId, key.slice(3))?.linkedItem;
+      if (linked) found = all.find((i) => i.key === linked);
+    }
     if (!found)
       throw new InconsistencyError(404, 'ITEM_NOT_FOUND', `No inconsistency ${key} (it may be gone since).`);
     return found;
   }
 
-  /** Intentional (with an optional note) or Dismiss: recorded, audited, never reported again. */
+  /**
+   * I1.3 (ADR 0102, part 4): "Not a conflict" (`intentional`, with an optional note: both stand, never raised again for
+   * these passages) or "Not now" (`not_now`: closed, raised again once its passages change). `dismissed`, from before
+   * I1.3, is recorded as Not a conflict, which is what it meant. Audited.
+   */
   decide(
     projectId: string,
     key: string,
-    decision: 'intentional' | 'dismissed',
+    decision: 'intentional' | 'not_now' | 'dismissed',
     note: string,
     actor: string,
   ): StoredDecision {
+    const as: 'intentional' | 'not_now' = decision === 'not_now' ? 'not_now' : 'intentional';
     const i = this.item(projectId, key);
     const before = this.store.decision(projectId, key);
-    if (before?.decision === 'fixing')
+    if (
+      before?.decision === 'fixing' ||
+      (i.kind === 'report' && this.store.corrections(projectId, key).some((c) => c.state === 'fixing'))
+    )
       throw new InconsistencyError(409, 'FIX_RUNNING', 'Its Fix is still running: wait for it to finish.');
     const d = this.store.decide(projectId, {
       itemKey: key,
       source: i.source,
-      decision,
+      decision: as,
       subject: i.subject,
       subjectKey: i.subjectKey,
       summary: i.summary,
@@ -2511,7 +2952,7 @@ export class Inconsistencies {
       matchKeys: this.matchKeysOf(projectId, i),
       by: actor,
     });
-    if (i.reportId) this.store.setReportState(projectId, i.reportId, decision);
+    if (i.reportId) this.store.setReportState(projectId, i.reportId, as);
     this.resolved(projectId, key);
     // The Audits page hides a rule finding the owner decided (its acknowledgement), as the pane does.
     if (i.findingId !== null)
@@ -2520,19 +2961,13 @@ export class Inconsistencies {
         ?.store.acknowledge(
           projectId,
           i.findingId,
-          `${decision === 'intentional' ? 'Intentional' : 'Dismissed'} on the Inconsistencies page${note.trim() ? `: ${note.trim()}` : ''}`,
+          `${as === 'intentional' ? 'Not a conflict' : 'Not now'} on the Inconsistencies page${note.trim() ? `: ${note.trim()}` : ''}`,
           actor,
         );
-    this.d.audit?.(
-      actor,
-      `inconsistency.${decision === 'intentional' ? 'intentional' : 'dismiss'}`,
-      key,
-      before,
-      {
-        projectId,
-        note: note.trim(),
-      },
-    );
+    this.d.audit?.(actor, `inconsistency.${as}`, key, before, {
+      projectId,
+      note: note.trim(),
+    });
     return d;
   }
 
@@ -2594,11 +3029,14 @@ export class Inconsistencies {
   reopen(projectId: string, key: string, actor: string): void {
     const i = this.item(projectId, key);
     const before = this.store.decision(projectId, key);
-    if (!before || (before.decision !== 'intentional' && before.decision !== 'dismissed'))
+    if (
+      !before ||
+      (before.decision !== 'intentional' && before.decision !== 'dismissed' && before.decision !== 'not_now')
+    )
       throw new InconsistencyError(
         409,
         'NOT_DECIDED',
-        'Only an item marked intentional or dismissed can be reopened.',
+        'Only an item marked “Not a conflict” or “Not now” can be reopened.',
       );
     this.store.undecide(projectId, key);
     if (i.reportId) this.store.setReportState(projectId, i.reportId, 'open');
@@ -2622,6 +3060,7 @@ export class Inconsistencies {
         'NOT_FIXABLE_HERE',
         'A consistency finding is fixed with “Pick the right value”.',
       );
+    if (i.kind === 'report') return this.writeCorrection(projectId, i, { kind: 'fix', ...o }, actor);
     if (i.state !== 'open') throw new InconsistencyError(409, 'NOT_OPEN', `This item is ${i.state}.`);
     const stale = i.passages.filter((p) => p.role === 'stale');
     const p = o.passageId
@@ -2767,6 +3206,7 @@ export class Inconsistencies {
     if (!this.editor)
       throw new InconsistencyError(503, 'FIX_UNAVAILABLE', 'The fix is not available in this bridge build.');
     const i = this.item(projectId, key);
+    if (i.kind === 'report') return this.writeCorrection(projectId, i, { kind: 'edit', ...e }, actor);
     if (i.state !== 'open') throw new InconsistencyError(409, 'NOT_OPEN', `This item is ${i.state}.`);
     const p = this.stalePassage(i, e.passageId);
     const page = p.page as { id: string; name: string };
@@ -2803,11 +3243,275 @@ export class Inconsistencies {
   }
 
   /**
+   * I1.3 (ADR 0102, part 3): a report's losing passage written: its Fix (the corrected text) or its Edit and apply (the
+   * owner's blocks), one job with the owner's confirmation each. The passage is `fixing` while it runs and `corrected`
+   * once it finished; the item stays open (or answered) until every losing passage is corrected or changed, then it is
+   * fixed. Audited.
+   */
+  private async writeCorrection(
+    projectId: string,
+    i: PaneItem,
+    w:
+      | { readonly kind: 'fix'; readonly passageId?: string; readonly text: string }
+      | {
+          readonly kind: 'edit';
+          readonly passageId?: string;
+          readonly documentId?: string;
+          readonly blocks: readonly OwnerBlockEdit[];
+        },
+    actor: string,
+  ): Promise<Obj> {
+    if (i.state !== 'open' && i.state !== 'answered')
+      throw new InconsistencyError(409, 'NOT_OPEN', `This item is ${i.state}.`);
+    if (i.fix !== 'fix')
+      throw new InconsistencyError(
+        409,
+        'ANSWER_FIRST',
+        'This question has no losing side yet: answer it (“This side is right”) first.',
+      );
+    const rows = this.store.corrections(projectId, i.key);
+    const pending = rows.filter((c) => c.state === 'pending');
+    const row = w.passageId
+      ? rows.find((c) => c.passageId === w.passageId)
+      : pending.length === 1
+        ? pending[0]
+        : undefined;
+    if (!row)
+      throw new InconsistencyError(
+        400,
+        'NAME_THE_PASSAGE',
+        'Name the losing passage to correct (this item has several).',
+      );
+    if (row.state !== 'pending')
+      throw new InconsistencyError(
+        409,
+        'NOT_PENDING',
+        `This passage is ${row.state === 'fixing' ? 'being written' : row.state}.`,
+      );
+    let res: { readonly jobId?: string; readonly proposalId?: string; readonly summary?: string | null };
+    let note: string;
+    if (w.kind === 'fix') {
+      if (!this.fixer)
+        throw new InconsistencyError(
+          503,
+          'FIX_UNAVAILABLE',
+          'The fix is not available in this bridge build.',
+        );
+      const after = w.text.replace(/\s+/g, ' ').trim();
+      if (after === '' || after === tidy(row.text))
+        throw new InconsistencyError(400, 'NOTHING_TO_CHANGE', 'The new text is the passage as it stands.');
+      res = await this.fixer(projectId, {
+        pageId: row.pageId,
+        pageName: row.pageName,
+        documentId: row.documentId,
+        blockId: row.blockId,
+        field: row.field,
+        before: row.text,
+        after,
+        title: `Inconsistencies: ${i.subject}: ${row.pageName}`,
+      });
+      note = `“${clip(row.text, 300)}” → “${clip(after, 300)}”`;
+    } else {
+      if (!this.editor)
+        throw new InconsistencyError(
+          503,
+          'FIX_UNAVAILABLE',
+          'The fix is not available in this bridge build.',
+        );
+      const documentId = w.documentId ?? row.documentId;
+      if (!documentId)
+        throw new InconsistencyError(400, 'NOT_A_BLOCK', 'This passage is in the sidebar: edit it with Fix.');
+      res = await this.editor.edit(projectId, {
+        pageId: row.pageId,
+        pageName: row.pageName,
+        documentId,
+        blocks: w.blocks,
+        title: `Inconsistencies (edited): ${i.subject}: ${row.pageName}`,
+      });
+      note = `edited and applied: ${w.blocks.map((b) => `“${clip(b.markdown, 200)}”`).join('; ')}`;
+    }
+    const jobId = res.jobId ?? null;
+    const proposalId = res.proposalId ?? null;
+    this.store.setCorrectionState(projectId, i.key, row.passageId, {
+      state: 'fixing',
+      jobId,
+      proposalId,
+      error: null,
+    });
+    this.d.audit?.(
+      actor,
+      w.kind === 'fix' ? 'inconsistency.fix' : 'inconsistency.edit_apply',
+      i.key,
+      { text: row.text },
+      { projectId, passageId: row.passageId, pageId: row.pageId, note, jobId, proposalId },
+    );
+    this.resolved(projectId, i.key);
+    this.settleFixes(projectId);
+    const now = this.item(projectId, i.key);
+    const after = this.store.corrections(projectId, i.key).find((c) => c.passageId === row.passageId);
+    return {
+      ...res,
+      item: i.key,
+      passageId: row.passageId,
+      state: now.state,
+      passage: after?.state ?? 'fixing',
+      ...(after?.error ? { error: after.error } : {}),
+    };
+  }
+
+  /**
+   * I1.3 (ADR 0102, part 1): the corrections' writes settled from their jobs (`corrected`, or `pending` again with the
+   * error), every open report given its losing passages' rows, a losing passage whose text changed on its page by other
+   * means marked `changed`, and an item closed (`fixed`) once every losing passage is corrected or changed; an answer in
+   * the owner's own words once the reports filed for it are settled.
+   */
+  private settleCorrections(projectId?: string): number {
+    let settled = 0;
+    const touched = new Set<string>(projectId ? [projectId] : []);
+    for (const c of this.store.correctionsFixing(projectId)) {
+      const o = this.d.fixOutcome
+        ? this.d.fixOutcome(c.projectId, { jobId: c.jobId, proposalId: c.proposalId })
+        : { state: 'succeeded' as const };
+      if (o.state === 'running') continue;
+      const ok = o.state === 'succeeded';
+      // I1.3 (ADR 0102, part 5): never a dead end: pending again with the reason and the block refused.
+      const error = ok
+        ? null
+        : `${o.error ?? 'The fix did not finish.'}${o.blockId ? ` (LegendKeeper refused block ${o.blockId}: Edit and apply it)` : ''}`;
+      this.store.setCorrectionState(c.projectId, c.itemKey, c.passageId, {
+        state: ok ? 'corrected' : 'pending',
+        error,
+      });
+      this.d.audit?.(
+        'system',
+        ok ? 'inconsistency.corrected' : 'inconsistency.fix_failed',
+        c.itemKey,
+        { passageId: c.passageId, state: 'fixing' },
+        { projectId: c.projectId, jobId: c.jobId, ...(error ? { error } : {}) },
+      );
+      touched.add(c.projectId);
+      settled++;
+    }
+    for (const pid of touched) settled += this.closeCorrected(pid);
+    return settled;
+  }
+
+  /** One project's corrections brought up to date and its corrected items closed (see settleCorrections). */
+  private closeCorrected(projectId: string): number {
+    let closed = 0;
+    const decisions = new Map(this.store.decisions(projectId).map((d) => [d.itemKey, d]));
+    const finished = (d: StoredDecision | undefined) =>
+      !!d &&
+      (d.decision === 'intentional' ||
+        d.decision === 'dismissed' ||
+        d.decision === 'not_now' ||
+        d.decision === 'fixed' ||
+        d.decision === 'fixing');
+    let rows = this.store.allCorrections(projectId);
+    // Every open report's losing passages get their rows (a report from before I1.3, or a new one).
+    for (const r of this.store.reports(projectId, { states: ['open'] })) {
+      const key = `ir:${r.id}`;
+      if (rows.has(key) || finished(decisions.get(key))) continue;
+      if (r.kind === 'question' && r.answer?.kind !== 'side') continue;
+      if (r.linkedItem && this.store.report(projectId, r.linkedItem.slice(3))?.answer?.kind !== 'other')
+        continue;
+      const own = this.rowsOf(r);
+      if (own.length > 0) this.store.setCorrections(projectId, key, own);
+    }
+    rows = this.store.allCorrections(projectId);
+    const units = new Map<string, Set<string> | null>();
+    const standing = (pageId: string): Set<string> | null => {
+      if (units.has(pageId)) return units.get(pageId)!;
+      this.unitsReader ??= pageUnits(this.d.db, 'indexed');
+      const ids = new Set<string>();
+      for (const u of this.unitsReader(projectId, pageId)) {
+        if (u.unit !== 'text' && u.unit !== 'fact') continue;
+        for (const text of u.unit === 'fact' ? [tidy(u.text)] : passageSentences(u.text))
+          if (text !== '')
+            ids.add(
+              passageId(projectId, pageId, u.documentId, u.blockId, u.unit === 'fact' ? u.field : null, text),
+            );
+      }
+      const out = ids.size > 0 ? ids : null;
+      units.set(pageId, out);
+      return out;
+    };
+    for (const [key, list] of rows) {
+      if (finished(decisions.get(key))) continue;
+      const r = this.store.report(projectId, key.slice(3));
+      if (!r || r.state !== 'open') continue;
+      for (const c of list) {
+        if (c.state !== 'pending') continue;
+        // Its text is no longer on the page (the owner edited it in the app, or another write): changed.
+        const ids = standing(c.pageId);
+        if (ids && !ids.has(c.passageId)) {
+          this.store.setCorrectionState(projectId, key, c.passageId, { state: 'changed', error: null });
+          this.d.audit?.('system', 'inconsistency.passage_changed', key, undefined, {
+            projectId,
+            passageId: c.passageId,
+            pageId: c.pageId,
+          });
+        }
+      }
+      const now = this.store.corrections(projectId, key);
+      if (now.length > 0 && now.every((c) => c.state === 'corrected' || c.state === 'changed')) {
+        this.closeItem(projectId, r, now);
+        closed++;
+      }
+    }
+    // An answer in the owner's own words: closed once the reports filed for it are settled.
+    for (const d of decisions.values()) {
+      if (d.decision !== 'answered') continue;
+      const r = this.store.report(projectId, d.itemKey.slice(3));
+      if (!r || r.answer?.kind !== 'other' || r.state !== 'open') continue;
+      const linked = this.store.linkedReports(projectId, d.itemKey);
+      const done = (x: StoredReport) => {
+        if (x.state !== 'open') return true;
+        const xd = this.store.decision(projectId, `ir:${x.id}`);
+        return !!xd && xd.decision !== 'fix_failed' && xd.decision !== 'answered' && xd.decision !== 'fixing';
+      };
+      if (linked.length > 0 && linked.every(done)) {
+        this.closeItem(projectId, r, []);
+        closed++;
+      }
+    }
+    return closed;
+  }
+
+  /** An item every losing passage of which is corrected or changed: fixed (with the reports filed for it). Audited. */
+  private closeItem(projectId: string, r: StoredReport, rows: readonly StoredCorrection[]): void {
+    const key = `ir:${r.id}`;
+    this.store.decide(projectId, {
+      itemKey: key,
+      source: 'agent',
+      decision: 'fixed',
+      subject: r.subject,
+      subjectKey: r.subjectKey,
+      summary: `${r.aspect}: ${r.conflict}`,
+      note:
+        rows.length > 0
+          ? `Every losing passage corrected (${rows.filter((c) => c.state === 'corrected').length}) or changed on its page (${rows.filter((c) => c.state === 'changed').length}).`
+          : 'The reports filed for the owner’s answer are settled.',
+      matchKeys: this.matchKeysOfReport(r),
+      by: 'system',
+    });
+    this.store.setReportState(projectId, r.id, 'fixed');
+    for (const x of this.store.linkedReports(projectId, key))
+      if (x.state === 'open' && r.answer?.kind !== 'other')
+        this.store.setReportState(projectId, x.id, 'fixed');
+    this.d.audit?.('system', 'inconsistency.fixed', key, undefined, {
+      projectId,
+      corrections: rows.map((c) => ({ passageId: c.passageId, state: c.state })),
+    });
+  }
+
+  /**
    * I1.2 (ADR 0097, 0a): the Fixes still running, settled from their jobs: `fixed` once the job finished (its verify
    * step passed), back to open with the error when it failed or was cancelled. Run when the pane reads and on a timer.
+   * I1.3 (ADR 0102): with each losing passage's own correction (settleCorrections).
    */
   settleFixes(projectId?: string): number {
-    let settled = 0;
+    let settled = this.settleCorrections(projectId);
     for (const d of this.store.fixing(projectId)) {
       const pid = (d as StoredDecision & { projectId?: string }).projectId ?? projectId;
       if (!pid) continue;
@@ -2845,12 +3549,16 @@ export class Inconsistencies {
     }
     if (i.kind === 'report' && i.reportId) {
       const r = this.store.report(projectId, i.reportId);
-      if (!r) return [];
-      return r.passages
-        .filter((p) => p.role === 'stale')
-        .map((p) => reportMatchKey(r.subjectKey, r.aspect, p.text));
+      return r ? this.matchKeysOfReport(r) : [];
     }
     return [];
+  }
+
+  /** A report's match keys: its losing passages' (a question's: every side's) normalised words. */
+  private matchKeysOfReport(r: StoredReport): string[] {
+    return r.passages
+      .filter((p) => p.role === 'stale' || p.role === 'side')
+      .map((p) => reportMatchKey(r.subjectKey, r.aspect, p.text));
   }
 }
 
@@ -2869,17 +3577,64 @@ function changedView(c: ChangedAt | undefined): Obj {
 }
 
 /** The pane's state of a decided item: a failed Fix is open again (with its error). */
-const stateOf = (d: StoredDecision | null): 'open' | Decision =>
-  !d || d.decision === 'fix_failed' ? 'open' : d.decision;
+const stateOf = (d: StoredDecision | null): PaneState =>
+  !d || d.decision === 'fix_failed' ? 'open' : d.decision === 'dismissed' ? 'intentional' : d.decision;
+
+/**
+ * I1.3 (ADR 0102): a report's state on the pane: the owner's decision (Not a conflict, Not now, fixed), else from its
+ * losing passages: `fixing` while every one not yet corrected is being written, `answered` while an answered question
+ * awaits corrections, `open` otherwise.
+ */
+function reportState(
+  r: StoredReport,
+  d: StoredDecision | null,
+  rows: readonly StoredCorrection[],
+): PaneState {
+  if (d && d.decision !== 'fix_failed' && d.decision !== 'answered') return stateOf(d);
+  if (r.state !== 'open') return r.state === 'dismissed' ? 'intentional' : r.state;
+  const pending = rows.filter((c) => c.state === 'pending');
+  if (rows.length > 0 && pending.length === 0 && rows.some((c) => c.state === 'fixing')) return 'fixing';
+  return d?.decision === 'answered' ? 'answered' : 'open';
+}
+
+/** I1.3: a losing passage's correction as the pane and agents read it. */
+function correctionView(c: StoredCorrection): Obj {
+  return {
+    passageId: c.passageId,
+    page: { id: c.pageId, name: c.pageName },
+    lifecycle: c.lifecycle,
+    ...(c.section ? { section: c.section } : {}),
+    ...(c.field ? { field: c.field } : {}),
+    documentId: c.documentId,
+    blockId: c.blockId,
+    excerpt: c.text,
+    ...(c.correction ? { correction: c.correction } : {}),
+    ...(c.correctionBy ? { correctionBy: c.correctionBy } : {}),
+    ...(c.reportId ? { report: `ir:${c.reportId}` } : {}),
+    state: c.state,
+    ...(c.error && c.state === 'pending' ? { error: c.error } : {}),
+    ...(c.jobId ? { jobId: c.jobId } : {}),
+  };
+}
 const failedWith = (d: StoredDecision | null): string | null =>
   d?.decision === 'fix_failed' ? (d.error ?? 'The fix did not finish.') : null;
 
+/** I1.3 (ADR 0102): what each decision means to an agent. */
+const DECISION_MEANING: Readonly<Partial<Record<Decision, string>>> = {
+  intentional: 'Not a conflict: both stand. Never report these passages again.',
+  not_now: 'Closed for now: report it again only once its passages change.',
+  answered: 'The owner answered: their words decide it, above every other rule.',
+  fixed: 'Fixed.',
+};
+
 /** A decision as agents and the pane read it. */
 export function decisionView(d: StoredDecision): Obj {
+  const decision = d.decision === 'dismissed' ? 'intentional' : d.decision;
   return {
     item: d.itemKey,
     source: d.source,
-    decision: d.decision,
+    decision,
+    ...(DECISION_MEANING[decision] ? { meaning: DECISION_MEANING[decision] } : {}),
     subject: d.subject,
     summary: d.summary,
     ...(d.note ? { note: d.note } : {}),

@@ -152,7 +152,45 @@ describe('A1: a re-check reads every page the finding involves', () => {
     w.stack.db.prepare("DELETE FROM snapshots WHERE project_id = ? AND kind = 'change'").run(PROJECT);
     const r = await audits().recheck('owner', PROJECT, f.id, { mode: 'check' });
     expect(r).toMatchObject({ status: 'gone', mode: 'check', pages: 1 });
-    expect(r.message).toMatch(/with 1 page the bridge wrote since read live: this finding is gone\.$/);
+    expect(r.message).toMatch(
+      /with 1 page that may have changed since read live \(your edits in the app included\): this finding is gone\.$/,
+    );
+  }, 120_000);
+
+  it('I1.3 (ADR 0102, part 7): “Run this check now” counts the owner’s own edit in the app (no bridge write)', async () => {
+    w = await auditsWorld();
+    await w.snapshotAndAudit();
+    const f = open('line_break_paragraph', A.breaks, (x) => x.blockId === 'bp1');
+    // The owner joins the lines in the app: LegendKeeper has it, the snapshot and the bridge's journal do not.
+    const bp1 = w.blocksOf(A.breaks).find((b) => b.id === 'bp1')!;
+    (bp1 as { content: unknown }).content = [{ text: 'first line, second line' }];
+    const before = w.stack.mock.calls.length;
+    const r = await audits().recheck('owner', PROJECT, f.id, { mode: 'check' });
+    expect(r).toMatchObject({ status: 'gone', mode: 'check' });
+    expect(r.message).toMatch(/read live \(your edits in the app included\): this finding is gone\.$/);
+    // Only reads: the finding's page, and LegendKeeper's listing of what it reports updated.
+    const calls = gets(before);
+    expect(calls).toEqual(expect.arrayContaining([`GET /resources/${A.breaks}`, 'GET /resources']));
+    expect(calls.every((c) => c.startsWith('GET '))).toBe(true);
+  }, 120_000);
+
+  it('I1.3 (ADR 0102, part 7): more pages than the cap take a change snapshot first, then the check runs', async () => {
+    w = await auditsWorld({ tools: { auditRecheckMaxPages: 2 } });
+    await w.snapshotAndAudit();
+    const f = open('out_of_order', A.cherry);
+    const snaps = () =>
+      (
+        w!.stack.db
+          .prepare("SELECT count(*) AS n FROM snapshots WHERE project_id = ? AND kind = 'change'")
+          .get(PROJECT) as { n: number }
+      ).n;
+    const had = snaps();
+    // Renamed in the app so that it sorts first: only a fresh read of the page can tell.
+    w.repo.live(A.cherry)!.name = '[BSRC] Aardvark';
+    const r = await audits().recheck('owner', PROJECT, f.id, { mode: 'check' });
+    expect(r.message).toMatch(/after a change snapshot of 3 pages that may have changed since/);
+    expect(snaps()).toBeGreaterThan(had);
+    expect(r).toMatchObject({ status: 'gone', mode: 'check' });
   }, 120_000);
 });
 

@@ -33,6 +33,8 @@ export interface EditorRule {
 const parentKind = (c: RuleContext): string => c.ancestors[c.ancestors.length - 1]?.kind ?? 'root';
 const LISTS = new Set(['bulletList', 'orderedList']);
 const textMarks = ['bold', 'italic', 'underline', 'strike', 'sub', 'sup', 'link', 'color', 'highlight'];
+/** I1.3 (ADR 0102): the containers the editor refuses empty. */
+const EMPTY_REFUSED = new Set(['bulletList', 'orderedList', 'listItem', 'taskList', 'table', 'tableRow']);
 
 function runs(b: LkBlock): Record<string, unknown>[] {
   return Array.isArray(b.content) ? (b.content as unknown[]).filter(isObj) : [];
@@ -146,6 +148,22 @@ export const EDITOR_RULES: readonly EditorRule[] = [
     message: 'Text is subscript or superscript, not both.',
     source: 'Spec Run: "a run carries at most one of sub and sup".',
     breaks: (b) => runs(b).some((r) => r.sub === true && r.sup === true),
+  },
+  {
+    id: 'run.emptyText',
+    message:
+      'A text run holds at least one character (the editor refuses empty text, with or without formatting).',
+    source:
+      'I1.3 (ADR 0102): LegendKeeper answered INVALID_CONTENT to a clean-up write (Ayullid Caliphate - Polity, 11 December 2026); the editor has no empty text node.',
+    breaks: (b) => runs(b).some((r) => typeof r.text === 'string' && r.text === ''),
+  },
+  {
+    id: 'container.empty',
+    message: 'A list, list item, task list, table or table row holds at least one block.',
+    source:
+      "I1.3 (ADR 0102): the editor's content rules (a list holds one item or more; a list item starts with a paragraph; a table one row or more).",
+    breaks: (b) =>
+      EMPTY_REFUSED.has(b.kind) && (!Array.isArray(b.children) || (b.children as unknown[]).length === 0),
   },
 ];
 

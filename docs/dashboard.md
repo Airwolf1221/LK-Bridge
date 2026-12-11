@@ -1074,7 +1074,9 @@ each nightly full snapshot completes, and **Run an audit now** runs one at once.
     **Run this check now** and says why.
   - **Run this check now**: for a finding no set of pages can re-check (the chronology, assets, consistency, chronology
     prose, retired descriptions, write outcomes, undated events) or one over the cap: runs that check over the current
-    snapshot, with the pages the bridge wrote since read live. Chronology findings run the chronology check itself (the
+    snapshot, with the pages that may have changed since read live first: the finding's pages, those the bridge wrote
+    and those LegendKeeper lists as updated (so your edits in the app count; I1.3). Over `AUDIT_RECHECK_MAX_PAGES` it
+    takes a change snapshot of them instead. The message says which. Chronology findings run the chronology check itself (the
     same as **Run the check now** on the Chronology page); the finding is updated when it finishes.
   - **No button**: the finding cannot be re-checked at all (only "the snapshot is old"); the ⓘ beside it gives the
     reason as a tooltip.
@@ -1542,7 +1544,8 @@ subject's authority pages, from three sources:
 - the retired-description findings;
 - the agents' sweep reports.
 
-Filter by **Subject**, **Source** (rules or agents) and **State** (open, fixing, intentional, dismissed, fixed, all). Each item
+Filter by **Subject**, **Source** (rules or agents) and **State** (open, answered, fixing, not a conflict, not now,
+fixed, all). Each item
 shows its passages side by side: the authority on one side, and on the other the stale passage with its page,
 lifecycle, section, excerpt and suggested correction. An agent's report also shows who reported it and its reasoning.
 
@@ -1553,9 +1556,10 @@ What you can do with an item:
   one job: checked against the page as it is now, written with If-Match, on the Review page with Revert. If the page
   changed since the passage was read, nothing is written (reload the item).
 - **Pick the right value** stays the way to settle a consistency finding (see below).
-- **Intentional…** takes an optional note, then **Mark intentional**. **Dismiss** takes nothing. Either way the item
-  is never reported again, by the nightly check or by an agent, and agents can read the decision and its note.
-- **Reopen** undoes Intentional or Dismiss.
+- **Not a conflict…** takes an optional note, then **Mark not a conflict**: the item is never reported again, by the
+  nightly check or by an agent, and agents can read the decision and its note. **Not now** closes it until one of its
+  passages changes. (I1.3 replaced Dismiss with these two; earlier dismissals are now Not a conflict.)
+- **Reopen** undoes Not a conflict or Not now.
 
 Every decision is in the audit log (`inconsistency.*`).
 
@@ -1581,8 +1585,7 @@ The next nightly audit reads them.
 - **Fix** edits the losing passage. The item reads **fixing** while its job runs, **fixed** only once the job finished
   and its write was read back; if the job fails, the item is open again with the error ("The last fix failed: …").
 - **Flip** makes the other side the decided one, when the agent got it the wrong way round.
-- A **question** has no Fix until you answer it: **Answer…**, tick the passages that are right, add a note if you like.
-  Agents read your answer.
+- A **question** has no Fix until you answer it (I1.3, below).
 - A yellow note warns when one side's figure may be a total of the other's (48,000 = 2 × 24,000): check both count the
   same thing before you fix.
 - **Sweep first** puts the item's subject at the front of the agents' queue.
@@ -1621,8 +1624,8 @@ Where the bridge still cannot make a change by itself, the item is never a dead 
   - A block holding an inline icon is shown read-only, with the reason: LegendKeeper's API cannot write it back, so only
     the LegendKeeper app can change it.
 - **Negated retired mentions** ("copper-auburn, not blonde") on the Inconsistencies page: **Remove…** previews the
-  sentence with the negated clause gone, then applies it through Edit and apply. **Edit and apply…**, **Intentional**
-  and **Dismiss** are there too. The same mention is a clean-up finding (badged "negated mention"); settling it on
+  sentence with the negated clause gone, then applies it through Edit and apply. **Edit and apply…**, **Not a
+  conflict** and **Not now** are there too. The same mention is a clean-up finding (badged "negated mention"); settling it on
   either page settles it on both.
 - **Not design history (this page)** and **(everywhere)** on a Clean-up finding: the finding goes, the phrase is never
   flagged again on that page (or anywhere), and a linked inconsistency is marked intentional. **Exclusions** lists
@@ -1631,6 +1634,31 @@ Where the bridge still cannot make a change by itself, the item is never a dead 
   you to decide.
 
 Items that failed before this release with "not in one piece", "split by formatting" or "by hand" are open again.
+
+## Answers, corrections and refused writes (I1.3)
+
+[ADR 0102](adr/0102-i13-answers-corrections-refused-writes.md). On the **Inconsistencies** page, a **question** is
+answered in one of three ways, each recorded as your decision in your words:
+
+- **This side is right…** beside each side (an optional note): the other sides' passages are wrong. The item reads
+  **answered: awaiting corrections** and lists each losing passage on its own, with its page, its state (awaiting its
+  correction, being written, corrected, changed on its page) and **Fix…** and **Edit and apply…**, pre-filled with the
+  correction an agent filed. Its subject goes to the front of the sweep, and the next sweep files the corrections.
+  Correct each passage when you like; editing one in the LegendKeeper app counts too (it reads **changed** after the
+  next snapshot). The item closes when every passage is corrected or changed.
+- **Both stand: not a conflict…** (with a note): marked Not a conflict.
+- **Something else…**: write what should happen ("the withdrawal stands, but keep the letters as written"). The agents
+  act on your words; the reports they file show under the item, and it closes once they are settled.
+
+A side always shows its passage, wherever in current canon it stands, even on a page that does not name the subject.
+
+**Not a conflict** and **Not now** replace Dismiss, each with a tooltip: Not a conflict means both stand and the item is
+never raised again; Not now closes it until one of its passages changes, when it may be raised again.
+
+On the **Clean-up** page, a write LegendKeeper refuses is never a dead end: the proposal is open again with
+"Refused: block X (why)", **Edit and apply…** opens that block, and **Accept…** tries again. Every edit is tidied and
+checked before it is sent, so this is rare. Proposals that failed with "invalid content" before this release are open
+again. The items a removal would lose are found per block: headings are no longer items, and nothing is listed twice.
 
 ## Proposals, Errors and Overview: F5a (v3 F5a)
 

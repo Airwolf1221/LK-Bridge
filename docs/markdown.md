@@ -263,6 +263,8 @@ of LegendKeeper's `INVALID_CONTENT`:
 | `map.ids`                                                                    | A map block names both its resource and document, or neither.   |
 | `run.codeAlone`                                                              | Inline code carries no other formatting.                        |
 | `run.subSup`                                                                 | Text is subscript or superscript, not both.                     |
+| `run.emptyText`                                                              | A text run holds at least one character.                        |
+| `container.empty`                                                            | A list, list item, task list, table or row holds a block.       |
 
 Field limits come from LegendKeeper's schema: 100,000 characters of text per run or code block, 2,048 for a link or
 an expand title, 500 for alt text, 10,000 blocks on a page or in one container, blocks nested at most 64 levels deep.

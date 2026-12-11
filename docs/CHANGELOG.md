@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased — I1.3 Questions you can answer and action; clean-up writes LegendKeeper accepts
+
+- **Answer a question three ways.** **This side is right** beside each side, **Both stand: not a conflict**, or
+  **Something else** in your own words. Each is your decision, recorded with your words, and it beats every rule the
+  agents follow.
+- **Each losing passage is corrected on its own.** After "This side is right", the item reads "answered: awaiting
+  corrections" and lists every losing passage, on whatever page, with **Fix…** and **Edit and apply…** (pre-filled with
+  the correction an agent filed). Its subject goes to the front of the sweep, and the next sweep files the corrections
+  (`inconsistency_report`'s new `answering`, basis owner). The item closes when every passage is corrected or changed
+  on its page, your edits in the app included. "Something else" sends the agents your text to act on.
+- **A side always shows its passage.** Agents may cite any passage in current canon (a ruling page that never names the
+  subject included); a passage off current canon is refused (`PASSAGE_NOT_CANON`).
+- **Dismiss is gone.** **Not a conflict** is never raised again; **Not now** closes the item until a passage changes.
+  Both have tooltips. Everything you dismissed before is now Not a conflict.
+- **Clean-up writes LegendKeeper accepts.** Every edit is tidied (runs merged, empty runs and containers dropped, rule
+  separators left dangling by a cut removed; unsupported blocks always kept) and checked before it is sent. If
+  LegendKeeper still refuses, the proposal is open again with the block and why, and Edit and apply opens that block.
+  Proposals that failed with INVALID_CONTENT (Ayullid Caliphate - Polity among them) are open again.
+- **No more junk items.** The items a clean-up would lose are found block by block: headings are not items, words are
+  never joined across lines, and nothing is listed twice ("Original Non-current Sources Retained" and friends are gone).
+- **Run this check now counts your app edits**: it reads the pages updated since the snapshot live first, or takes a
+  change snapshot of them when there are more than `AUDIT_RECHECK_MAX_PAGES`.
+- Migration 5760. [ADR 0102](adr/0102-i13-answers-corrections-refused-writes.md)
+
 ## Unreleased — A1 Re-check works for multi-page findings; the button only where it works
 
 - **Re-check reads every page a finding involves.** Each finding code says which pages: a link's target, an

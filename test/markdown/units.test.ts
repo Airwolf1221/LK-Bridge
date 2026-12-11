@@ -248,6 +248,27 @@ describe('editor rules', () => {
       { kind: 'paragraph', content: [{ text: 'x', sup: true }] },
       at([]),
     ],
+    // I1.3 (ADR 0102): the shapes a cut can leave that LegendKeeper answers INVALID_CONTENT to.
+    [
+      'run.emptyText',
+      {
+        kind: 'paragraph',
+        content: [
+          { text: 'Lead.', bold: true },
+          { text: '', bold: true },
+        ],
+      },
+      at([]),
+      { kind: 'paragraph', content: [{ text: 'Lead.', bold: true }] },
+      at([]),
+    ],
+    [
+      'container.empty',
+      { kind: 'bulletList', children: [] },
+      at([]),
+      { kind: 'bulletList', children: [{ kind: 'listItem', children: [para] }] },
+      at([]),
+    ],
   ];
   it('every rule has a test, an explanation and a source', () => {
     expect(cases.map((c) => c[0]).sort()).toEqual(EDITOR_RULES.map((r) => r.id).sort());

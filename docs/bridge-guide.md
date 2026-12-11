@@ -1782,7 +1782,7 @@ audit), and page with `limit` and `offset`; `detail: "full"` adds each finding's
 A sweep reads what the repository says about one subject at a time (a current Main CANON character, or the subject of
 one of the retired descriptions) and **decides**, from evidence, which of two passages that disagree is right. You
 report the decision; you never edit; the owner confirms it on the dashboard's Inconsistencies page (Fix, Flip,
-Intentional or Dismiss). The tools are free (the bridge's snapshots and its full-text index: no LegendKeeper request,
+Not a conflict or Not now). The tools are free (the bridge's snapshots and its full-text index: no LegendKeeper request,
 no budget):
 
 - **`inconsistency_sweep_queue`** (read): the next subjects due, each with its `digest` and `why`, in this order: those
@@ -1808,8 +1808,15 @@ no budget):
   (`decided` and `losing`, or `side` for a question), each losing passage's `correction` (the passage rewritten), the
   `basis` that decided it, the `aspect`, the `conflict` and your `reasoning`. The bridge checks the basis against the
   evidence and refuses what it cannot confirm. It never changes a page.
+  - **Cite any current-canon passage.** A passage that decides it may stand on a page that never names the subject (a
+    ruling that withdraws an episode, say): cite it by its `passageId` with that page's `pageId`, read from
+    `inconsistency_subject_context` with `page`. A passage off current canon (archived, Legacy, Design References,
+    non-current) is refused (`PASSAGE_NOT_CANON`). Every side of a question needs a passage, and a question needs two
+    sides at least.
+  - **`answering`**: the key of an item the owner answered (below): your report files the corrections it awaits.
 - **`inconsistency_mark_checked`** (read): the subjects you finished, at the `digest` you read.
-- **`inconsistency_decisions`** (read): the owner's decisions (never report an intentional or dismissed item again).
+- **`inconsistency_decisions`** (read): the owner's decisions, each with what it means: **Not a conflict** (never report
+  it again), **Not now** (report it again only once its passages change), **answered** (below), fixed.
 - **`inconsistency_prioritise`** (read): put subjects at the front of the queue (a rename, a rewrite you just made).
 - **`inconsistency_declare_retired`** (write) and **`inconsistency_retired_candidates`** (read): see `Edit a page's text`
   (declare what you retired whenever you rewrite).
@@ -1824,6 +1831,23 @@ no budget):
 | `internal`           | One page contradicts itself (every passage on the same page).                                       |
 | `unowned`            | The subject has no identity page; the passages disagree among themselves.                           |
 | `question`           | You cannot decide: name the sides (`side`) and write the `question`. The owner answers in the pane. |
+
+**The owner's answers beat every rule.** The owner answers a question in one of three ways, and the answer is in the
+context's `ownerAnswers` and in `inconsistency_decisions` (`answered`, with the question, the answer in the owner's
+words and the passages still awaiting correction):
+
+- **This side is right**: the other sides' passages are wrong. Each is a row on the item awaiting its correction; the
+  item stays **answered: awaiting corrections** and its subject comes first in your queue. File the corrections:
+  `inconsistency_report` with `answering` set to the item's key, the passage the owner chose as `decided` and each
+  losing passage with its `correction`. The basis is the owner's (you need not prove it). A passage that is no longer
+  awaiting one is refused (`NOT_AWAITING`): the owner corrected it, or it changed. The owner then fixes each passage on
+  its own; the item closes when every one is corrected or changed on its page.
+- **Something else**: the owner's own words are the instruction (correct this and not that; the ruling holds for
+  these pages only). Do what it says, with reports that pass `answering`; the item closes once they are settled.
+- **Both stand: not a conflict**: never report it again.
+
+`DUPLICATE_REPORT` on an answered item means: pass `answering`. `NOT_ANSWERED`: the item has no answer yet (wait for
+it); `OTHER_SUBJECT`: it is another subject's.
 
 **The deciding rules, in order** (the first that decides is the `basis`):
 
@@ -1874,7 +1898,7 @@ classifies each: a **claim** (the setting stated in an old era: a suggestion to 
      `subject`), never folded into this one's report.
 3. Decide by the rules above, from the evidence in the context only: nothing from memory, nothing inferred, no style or
    tone. Leave out what the nightly rules already report (`DUPLICATE_OF_RULE`, `DUPLICATE_REPORT`,
-   `DECIDED_BY_OWNER`): move on.
+   `DECIDED_BY_OWNER`): move on. Act first on the owner's answers (`ownerAnswers`): file what they await.
 4. One report per conflict, with a correction that changes only what is wrong (the owner may edit it before Fix).
 5. `inconsistency_mark_checked` with the subjects and their `digest`, and the same `run` label on every call of one
    sweep.
@@ -1933,13 +1957,20 @@ Four tools:
   again (`REJECTED_BY_OWNER`).
 
 **Account for every item.** Both tools refuse a removal that loses a name, date, figure or quoted term you have not
-accounted for (`UNACCOUNTED`): each is `superseded` (with a `note` of what supersedes it), `present` (it still stands:
+accounted for (`UNACCOUNTED`). Items are found within each block, line by line, never joined across lines, and once
+each; a heading the removal takes is not an item: each is `superseded` (with a `note` of what supersedes it), `present` (it still stands:
 on this page once the text is gone, or on the current-canon page you name; the bridge checks), or `moved` (to the page
 you name; proposals only). Nothing unique is lost silently.
 
 **Writing.** Whatever tool writes current canon, write it as it stands. `CANON_ONLY_LINT` (`warn` by default) adds a
 `canonOnly` warning to a write that adds design history to current canon; at `refuse`, such a write is refused
 (`CANON_ONLY`) and nothing is written. The clean-up's own edits and the owner's Fix are exempt.
+
+**What LegendKeeper accepts.** Every edit is tidied before it is sent (runs with the same marks merged; empty runs,
+empty lists and tables, and rule separators a cut left dangling dropped; unsupported blocks always kept) and checked
+against the editor's rules. A block that would still be refused is not sent. If LegendKeeper refuses a proposal's
+write all the same, the proposal is open again with the block and why, and the owner gets Edit and apply on it: never
+propose the same removal again because an Accept failed.
 
 ## Budgets, jobs and proposals
 

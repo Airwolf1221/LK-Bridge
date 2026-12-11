@@ -88,6 +88,8 @@ interface Proposal {
   readonly reason: string;
   readonly state: string;
   readonly error?: string;
+  /** I1.3 (ADR 0102, part 5): the blocks LegendKeeper refused on the last write, and why. */
+  readonly refused?: readonly { readonly blockId: string | null; readonly why: string }[];
   readonly jobId?: string;
   readonly agent: string;
   readonly createdAt: string;
@@ -335,6 +337,19 @@ function ProposalCard({ p, project, reload }: { p: Proposal; project: string | n
           {p.error}
         </p>
       )}
+      {(p.refused ?? []).filter((r) => r.blockId).length > 0 && (
+        <p className="small-text" data-testid="refused">
+          Refused:{' '}
+          {(p.refused ?? [])
+            .filter((r) => r.blockId)
+            .map((r) => (
+              <span key={r.blockId}>
+                block <span className="mono">{r.blockId}</span> ({r.why}){' '}
+              </span>
+            ))}
+          — Edit and apply shows it.
+        </p>
+      )}
       {editing && (
         <fieldset className="stack">
           <legend className="small-text">Keep (tick what should stay)</legend>
@@ -359,7 +374,7 @@ function ProposalCard({ p, project, reload }: { p: Proposal; project: string | n
             {editing && keep.length > 0 ? 'Accept the rest…' : 'Accept…'}
           </Button>
           <Button onClick={() => setEditing(!editing)}>{editing ? 'Done editing' : 'Edit…'}</Button>
-          {p.cuts.length > 0 && (
+          {(p.cuts.length > 0 || (p.refused ?? []).some((r) => r.blockId)) && (
             <Button busy={drafting} disabled={!project} onClick={() => void openEditor()}>
               Edit and apply…
             </Button>

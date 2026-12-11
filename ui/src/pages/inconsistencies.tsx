@@ -6,7 +6,12 @@
  *
  * - **Fix**: the stale passage edited (the suggested correction pre-filled, editable) and confirmed: ONE job, written
  *   with If-Match, on the Review page with Revert. A consistency finding keeps its own "Pick the right value".
- * - **Intentional** (an optional note) or **Dismiss**: never reported again; agents read these decisions.
+ * - **Not a conflict** (an optional note; I1.3, ADR 0102, was Intentional and Dismiss) or **Not now** (raised again
+ *   once its passages change); agents read these decisions.
+ *
+ * I1.3 (ADR 0102): a question is answered per side ("This side is right"), "Both stand: not a conflict" or "Something
+ * else" (the owner's words, which the next sweep acts on); each losing passage is its own row with its own Fix and Edit
+ * and apply, and the item stays "answered: awaiting corrections" until every one is corrected or changed.
  *
  * Below, the owner's retired descriptions: what no longer describes a subject, and the authority pages that say so.
  *
@@ -33,7 +38,7 @@ import { useProject, useProjectApi, useProjectReloadOn, useScopedApi } from '../
 import { ConsistencyPick } from './consistency-pick';
 import { draftFrom, EditAndApply, type EditDraft, type EditedBlock } from './edit-apply';
 
-type State = 'open' | 'fixing' | 'intentional' | 'dismissed' | 'fixed';
+type State = 'open' | 'answered' | 'fixing' | 'intentional' | 'not_now' | 'dismissed' | 'fixed';
 
 interface PassageView {
   readonly role: 'authority' | 'stale' | 'side';
@@ -50,6 +55,11 @@ interface PassageView {
   /** A consistency value. */
   readonly value?: string;
   readonly changedAt?: string;
+  /** I1.3 (ADR 0102): a question's side label; a losing passage's own correction state, by whom, and its last error. */
+  readonly side?: string;
+  readonly correctionState?: 'pending' | 'fixing' | 'corrected' | 'changed';
+  readonly correctionBy?: string;
+  readonly error?: string;
 }
 
 type ReportKind = 'stale' | 'authority_outdated' | 'internal' | 'unowned' | 'question';
@@ -82,9 +92,16 @@ export interface ItemView {
   readonly reportKind?: ReportKind;
   readonly basis?: string | null;
   readonly question?: string | null;
-  readonly answer?: { readonly side: readonly string[]; readonly note: string; readonly at: string } | null;
+  readonly answer?: {
+    readonly kind?: 'side' | 'both' | 'other';
+    readonly side: readonly string[];
+    readonly note: string;
+    readonly at: string;
+  } | null;
   readonly flipped?: boolean;
   readonly sums?: string;
+  readonly linked?: { readonly key: string; readonly summary: string } | null;
+  readonly followUps?: readonly string[];
 }
 
 interface ListView {
@@ -132,10 +149,29 @@ const BASIS: Readonly<Record<string, string>> = {
 };
 const STATE_TONE: Readonly<Record<State, 'warn' | 'info' | 'neutral' | 'ok'>> = {
   open: 'warn',
+  answered: 'warn',
   fixing: 'info',
   intentional: 'info',
-  dismissed: 'neutral',
+  not_now: 'neutral',
+  dismissed: 'info',
   fixed: 'ok',
+};
+/** I1.3 (ADR 0102): the states as the owner reads them ("Dismiss" is gone: it read as "this is fine"). */
+const STATE_LABEL: Readonly<Record<State, string>> = {
+  open: 'open',
+  answered: 'answered: awaiting corrections',
+  fixing: 'fixing',
+  intentional: 'not a conflict',
+  not_now: 'not now',
+  dismissed: 'not a conflict',
+  fixed: 'fixed',
+};
+const DECISION_LABEL: Readonly<Record<string, string>> = {
+  fixed: 'Fixed',
+  fixing: 'Fixing (the job is running)',
+  intentional: 'Not a conflict',
+  dismissed: 'Not a conflict',
+  not_now: 'Not now',
 };
 const PAGE_SIZE = 50;
 
@@ -157,8 +193,10 @@ export function InconsistenciesPage() {
       <PageHeader title="Inconsistencies" project={selected} />
       <p className="muted">
         What the nightly checks and the agents’ sweeps found contradicting a subject’s authority pages. You
-        decide: Fix edits the stale passage as one job (on the Review page, with Revert); Intentional and
-        Dismiss are never reported again. Agents only report.
+        decide: Fix or Edit and apply corrects one losing passage as one job (on the Review page, with
+        Revert), and an item closes once every losing passage is corrected. Answer a question with the side
+        that is right, or in your own words. Not a conflict is never raised again; Not now closes it until its
+        passages change. Agents only report.
       </p>
       <form className="row" aria-label="Filters" onSubmit={(e) => e.preventDefault()}>
         <label htmlFor="inc-view">Show</label>
@@ -206,10 +244,11 @@ export function InconsistenciesPage() {
                 setOffset(0);
               }}
             >
-              <option value="open">Open ({counts.open ?? 0})</option>
+              <option value="open">Open ({(counts.open ?? 0) + (counts.answered ?? 0)})</option>
+              <option value="answered">Answered: awaiting corrections ({counts.answered ?? 0})</option>
               <option value="fixing">Fixing ({counts.fixing ?? 0})</option>
-              <option value="intentional">Intentional ({counts.intentional ?? 0})</option>
-              <option value="dismissed">Dismissed ({counts.dismissed ?? 0})</option>
+              <option value="intentional">Not a conflict ({counts.intentional ?? 0})</option>
+              <option value="not_now">Not now ({counts.not_now ?? 0})</option>
               <option value="fixed">Fixed ({counts.fixed ?? 0})</option>
               <option value="all">All</option>
             </select>
@@ -219,7 +258,9 @@ export function InconsistenciesPage() {
       {view === 'legacy' && <LegacyDates project={selected} />}
       {view === 'items' && list.data && (
         <p className="small-text muted" data-testid="inc-counts">
-          {counts.open ?? 0} open: {counts.rule ?? 0} from the rules, {counts.agent ?? 0} from agents.
+          {(counts.open ?? 0) + (counts.answered ?? 0)} open: {counts.rule ?? 0} from the rules,{' '}
+          {counts.agent ?? 0} from agents
+          {counts.answered ? `; ${counts.answered} answered, awaiting corrections` : ''}.
         </p>
       )}
       {view === 'items' && list.error && <ErrorNote error={list.error} onRetry={list.reload} />}
@@ -261,35 +302,76 @@ function Passage({ p }: { p: PassageView }) {
   );
 }
 
+/** I1.3 (ADR 0102): a question's sides: passages with one `side` label are one side (default: each its own). */
+function sidesOf(
+  passages: readonly PassageView[],
+): { readonly label: string; readonly passages: PassageView[] }[] {
+  const out = new Map<string, PassageView[]>();
+  for (const p of passages) {
+    if (p.role !== 'side' || !p.passageId) continue;
+    const label = p.side ?? p.passageId;
+    out.set(label, [...(out.get(label) ?? []), p]);
+  }
+  return [...out].map(([label, ps]) => ({ label, passages: ps }));
+}
+
+const CORRECTION_LABEL: Readonly<Record<NonNullable<PassageView['correctionState']>, string>> = {
+  pending: 'awaiting its correction',
+  fixing: 'being written',
+  corrected: 'corrected',
+  changed: 'changed on its page',
+};
+const CORRECTION_TONE: Readonly<Record<NonNullable<PassageView['correctionState']>, 'warn' | 'info' | 'ok'>> =
+  {
+    pending: 'warn',
+    fixing: 'info',
+    corrected: 'ok',
+    changed: 'ok',
+  };
+
+const NOT_A_CONFLICT_TIP =
+  'Both stand as written: the bridge never raises this again for these passages, and agents read your note.';
+const NOT_NOW_TIP =
+  'Close it for now: it is raised again if any of these passages change. Nothing is decided.';
+
 function Item({ item: i, project, reload }: { item: ItemView; project: string | null; reload: () => void }) {
   const api = useProjectApi();
   const confirm = useConfirm();
   const { run, busy } = useAction();
-  const [panel, setPanel] = useState<'fix' | 'pick' | 'intentional' | 'answer' | null>(null);
+  const [panel, setPanel] = useState<'fix' | 'pick' | 'not-a-conflict' | 'answer' | null>(null);
+  const [answerKind, setAnswerKind] = useState<'side' | 'both' | 'other'>('side');
   const [picked, setPicked] = useState<readonly string[]>([]);
   const stale = i.passages.filter((p) => p.role === 'stale' && p.passageId);
-  const [which, setWhich] = useState(stale[0]?.passageId ?? '');
-  const chosen = stale.find((p) => p.passageId === which) ?? stale[0];
+  // I1.3 (ADR 0102, part 3): each losing passage is written on its own; only those awaiting a correction are offered.
+  const writable = stale.filter((p) => !p.correctionState || p.correctionState === 'pending');
+  const [which, setWhich] = useState(writable[0]?.passageId ?? stale[0]?.passageId ?? '');
+  const chosen = stale.find((p) => p.passageId === which) ?? writable[0] ?? stale[0];
   const [text, setText] = useState(chosen?.correction ?? chosen?.excerpt ?? '');
   const [note, setNote] = useState('');
+  const [other, setOther] = useState('');
   const authority = i.passages.filter((p) => p.role === 'authority');
-  const others = i.passages.filter((p) => p.role === 'stale');
   const toast = useToast();
   // C1.1 (ADR 0099): Edit and apply (also Remove's preview, and where a Fix cannot be planned by itself).
-  const [draft, setDraft] = useState<{ draft: EditDraft; removing: boolean } | null>(null);
+  const [draft, setDraft] = useState<{ draft: EditDraft; removing: boolean; passageId?: string } | null>(
+    null,
+  );
   const [drafting, setDrafting] = useState(false);
-  const inBlock = Boolean(chosen?.blockId);
-  const openEditor = async (remove: boolean) => {
-    if (!chosen) return;
+  const choose = (p: PassageView) => {
+    setWhich(p.passageId ?? '');
+    setText(p.correction ?? p.excerpt ?? '');
+  };
+  const openEditor = async (remove: boolean, p: PassageView | undefined = chosen) => {
+    if (!p) return;
     setDrafting(true);
     try {
+      const own = p === chosen && text.trim() && text.trim() !== p.excerpt ? text : null;
       const r = await api.post<{ draft: EditDraft }>('/inconsistencies/draft', {
         key: i.key,
-        passageId: chosen.passageId,
-        ...(remove ? { remove: true } : text.trim() && text.trim() !== chosen.excerpt ? { text } : {}),
+        passageId: p.passageId,
+        ...(remove ? { remove: true } : own ? { text: own } : {}),
       });
       setPanel(null);
-      setDraft({ draft: r.draft, removing: remove });
+      setDraft({ draft: r.draft, removing: remove, ...(p.passageId ? { passageId: p.passageId } : {}) });
     } catch (e) {
       toast('error', e instanceof Error ? e.message : String(e));
     } finally {
@@ -297,10 +379,11 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
     }
   };
   const editApply = async (blocks: readonly EditedBlock[], documentId: string) => {
+    const passageId = draft?.passageId ?? chosen?.passageId;
     try {
       await api.post('/inconsistencies/edit-apply', {
         key: i.key,
-        passageId: chosen?.passageId,
+        passageId,
         documentId,
         blocks,
         confirm: true,
@@ -310,7 +393,7 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
       reload();
     } catch (e) {
       const d = draftFrom(e);
-      if (d) setDraft({ draft: d, removing: false });
+      if (d) setDraft({ draft: d, removing: false, ...(passageId ? { passageId } : {}) });
       toast('error', e instanceof Error ? e.message : String(e));
     }
   };
@@ -349,7 +432,11 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
         const d = draftFrom(e);
         if (d) {
           setPanel(null);
-          setDraft({ draft: d, removing: false });
+          setDraft({
+            draft: d,
+            removing: false,
+            ...(chosen.passageId ? { passageId: chosen.passageId } : {}),
+          });
           return undefined;
         }
         throw e;
@@ -361,10 +448,15 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
       reload();
     }
   };
-  const decide = async (decision: 'intentional' | 'dismissed') => {
+  const decide = async (decision: 'intentional' | 'not_now') => {
     const out = await run(
-      () => api.post('/inconsistencies/decide', { key: i.key, decision, ...(note.trim() ? { note } : {}) }),
-      decision === 'intentional' ? 'Marked intentional.' : 'Dismissed.',
+      () =>
+        api.post('/inconsistencies/decide', {
+          key: i.key,
+          decision,
+          ...(decision === 'intentional' && note.trim() ? { note } : {}),
+        }),
+      decision === 'intentional' ? 'Not a conflict: it will not be raised again.' : 'Closed for now.',
     );
     if (out) {
       setPanel(null);
@@ -383,19 +475,29 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
     if (out) reload();
   };
   const answer = async () => {
+    const body =
+      answerKind === 'side'
+        ? { key: i.key, kind: 'side', decided: picked, ...(note.trim() ? { note } : {}) }
+        : answerKind === 'both'
+          ? { key: i.key, kind: 'both', ...(note.trim() ? { note } : {}) }
+          : { key: i.key, kind: 'other', text: other };
     const out = await run(
-      () =>
-        api.post('/inconsistencies/answer', {
-          key: i.key,
-          decided: picked,
-          ...(note.trim() ? { note } : {}),
-        }),
-      'Answered: Fix edits the other side.',
+      () => api.post('/inconsistencies/answer', body),
+      answerKind === 'side'
+        ? 'Answered: correct each losing passage, or the next sweep files the corrections.'
+        : answerKind === 'both'
+          ? 'Answered: not a conflict.'
+          : 'Answered: the next sweep acts on your words.',
     );
     if (out) {
       setPanel(null);
       reload();
     }
+  };
+  const startAnswer = (kind: 'side' | 'both' | 'other', side: readonly string[] = []) => {
+    setAnswerKind(kind);
+    setPicked(side);
+    setPanel('answer');
   };
   const sweepFirst = async () => {
     await run(
@@ -409,6 +511,17 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
   };
   const isReport = i.kind === 'report';
   const isQuestion = i.reportKind === 'question' && !i.answer;
+  const sides = isQuestion ? sidesOf(i.passages) : [];
+  const actionable = i.state === 'open' || i.state === 'answered';
+  const answerWords =
+    i.answer?.kind === 'other'
+      ? `Something else: “${i.answer.note}”`
+      : i.answer?.kind === 'both'
+        ? `Both stand: not a conflict${i.answer.note ? ` (${i.answer.note})` : ''}`
+        : i.answer
+          ? `This side is right${i.answer.note ? `: ${i.answer.note}` : ''}`
+          : null;
+  const awaiting = stale.filter((p) => p.correctionState === 'pending').length;
 
   return (
     <article className="card stack" data-item={i.key} aria-label={`${i.subject}: ${i.summary}`}>
@@ -418,7 +531,7 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
           {i.source === 'agent' ? 'Agent' : 'Rule'}
         </Badge>
         <Badge>{i.reportKind ? REPORT_KIND[i.reportKind] : KIND[i.kind]}</Badge>
-        <Badge tone={STATE_TONE[i.state]}>{i.state}</Badge>
+        <Badge tone={STATE_TONE[i.state]}>{STATE_LABEL[i.state]}</Badge>
         {i.negated && <Badge tone="info">negated mention</Badge>}
         {i.basis && !isQuestion && <span className="small-text muted">{BASIS[i.basis] ?? i.basis}</span>}
         {i.flipped && <Badge tone="info">flipped by you</Badge>}
@@ -427,6 +540,23 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
       </div>
       <p>{i.summary}</p>
       {i.question && <p data-testid="question">{i.question}</p>}
+      {i.linked && (
+        <p className="small-text muted" data-testid="linked">
+          Acting on your answer to: {i.linked.summary}
+        </p>
+      )}
+      {answerWords && (
+        <p className="small-text" data-testid="answer">
+          <strong>You answered:</strong> {answerWords}
+          {i.answer?.at ? ` (${fmtTime(Date.parse(i.answer.at))})` : ''}
+          {i.state === 'answered' && i.answer?.kind !== 'other' && stale.length > 0
+            ? `. Awaiting corrections: ${awaiting} of ${stale.length}.`
+            : ''}
+          {i.state === 'answered' && i.answer?.kind === 'other'
+            ? `. The next sweep acts on your words${i.followUps?.length ? ` (${i.followUps.length} report${i.followUps.length === 1 ? '' : 's'} filed)` : ''}.`
+            : ''}
+        </p>
+      )}
       {i.sums && (
         <p className="note note-warn small-text" role="note" data-testid="sums">
           {i.sums}
@@ -437,17 +567,42 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
           The last fix failed: {i.fixError}
         </p>
       )}
-      {i.passages.length > 0 && (
+      {isQuestion && sides.length > 0 && (
+        <div className="inc-side-by-side" data-testid="sides">
+          {sides.map((s, n) => (
+            <div key={s.label} data-side={s.label}>
+              <h3 className="small-text">
+                {sides.length === 2 ? (n === 0 ? 'One side' : 'The other side') : `Side ${n + 1}`}
+              </h3>
+              {s.passages.map((p) => (
+                <div key={p.passageId}>
+                  <Passage p={p} />
+                </div>
+              ))}
+              {actionable && (
+                <Button
+                  disabled={!project}
+                  title="These passages are right: every other passage loses and needs its correction."
+                  onClick={() =>
+                    startAnswer(
+                      'side',
+                      s.passages.map((p) => p.passageId!),
+                    )
+                  }
+                >
+                  This side is right…
+                </Button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {!isQuestion && i.passages.length > 0 && (
         <div className="inc-side-by-side" data-testid="side-by-side">
           <div>
             <h3 className="small-text">
-              {isQuestion
-                ? 'One side'
-                : isReport
-                  ? 'Decided side'
-                  : `Authority${i.authority ? `: ${i.authority.name}` : ''}`}
+              {isReport ? 'Decided side' : `Authority${i.authority ? `: ${i.authority.name}` : ''}`}
             </h3>
-            {authority.length === 0 && <p className="small-text muted">The authority page.</p>}
             {authority.map((p, n) => (
               <Passage key={`a${n}`} p={p} />
             ))}
@@ -456,41 +611,79 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
             <h3 className="small-text">
               {i.kind === 'consistency'
                 ? 'Restated as'
-                : isQuestion
-                  ? 'The other side'
-                  : isReport
-                    ? 'Losing side (Fix edits it)'
-                    : 'Stale passage'}
+                : isReport
+                  ? stale.length > 1
+                    ? `Losing side (${stale.length} passages, each corrected on its own)`
+                    : 'Losing side (Fix edits it)'
+                  : 'Stale passage'}
             </h3>
-            {(isQuestion ? i.passages.filter((p) => p.role === 'side') : others).map((p, n) => (
-              <div key={`s${n}`}>
+            {stale.map((p, n) => (
+              <div key={`s${n}`} className="stack" data-losing={p.passageId ?? ''}>
                 <Passage p={p} />
+                {p.correctionState && (
+                  <div className="row">
+                    <Badge tone={CORRECTION_TONE[p.correctionState]}>
+                      {CORRECTION_LABEL[p.correctionState]}
+                    </Badge>
+                    {p.correctionBy && (
+                      <span className="small-text muted">correction by {p.correctionBy}</span>
+                    )}
+                  </div>
+                )}
                 {p.correction && p.correction !== p.excerpt && (
                   <div className="small-text">
                     <span className="muted">Suggested:</span> “{p.correction}”
                   </div>
                 )}
+                {p.error && (
+                  <p className="small-text" role="alert">
+                    Not written: {p.error}
+                  </p>
+                )}
+                {isReport &&
+                  actionable &&
+                  i.fix === 'fix' &&
+                  !draft &&
+                  (!p.correctionState || p.correctionState === 'pending') && (
+                    <div className="row">
+                      <Button
+                        disabled={!project}
+                        onClick={() => {
+                          choose(p);
+                          setPanel(panel === 'fix' && which === p.passageId ? null : 'fix');
+                        }}
+                      >
+                        Fix…
+                      </Button>
+                      {p.blockId && (
+                        <Button
+                          busy={drafting}
+                          disabled={!project}
+                          onClick={() => {
+                            choose(p);
+                            void openEditor(false, p);
+                          }}
+                        >
+                          Edit and apply…
+                        </Button>
+                      )}
+                    </div>
+                  )}
               </div>
             ))}
           </div>
         </div>
       )}
       {i.reasoning && <p className="small-text muted">{i.reasoning}</p>}
-      {i.decision && (
+      {i.decision && i.decision.decision !== 'answered' && (
         <p className="small-text" data-testid="decision">
-          {i.decision.decision === 'fixed'
-            ? 'Fixed'
-            : i.decision.decision === 'fixing'
-              ? 'Fixing (the job is running)'
-              : i.decision.decision === 'intentional'
-                ? 'Intentional'
-                : 'Dismissed'}{' '}
+          {DECISION_LABEL[i.decision.decision] ?? i.decision.decision}{' '}
           {fmtTime(Date.parse(i.decision.decidedAt))}
           {i.decision.note ? `: ${i.decision.note}` : ''}
           {i.decision.jobId ? ` (job ${i.decision.jobId})` : ''}
         </p>
       )}
-      {draft && i.state === 'open' && (
+      {draft && actionable && (
         <div className="stack" data-testid={draft.removing ? 'remove-preview' : 'edit-and-apply'}>
           {draft.removing && (
             <p className="small-text">
@@ -501,19 +694,19 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
           <EditAndApply draft={draft.draft} onApply={editApply} onCancel={() => setDraft(null)} />
         </div>
       )}
-      {i.state === 'open' && !draft && (
+      {actionable && !draft && (
         <div className="row">
-          {i.negated && stale.length > 0 && inBlock && (
+          {i.negated && stale.length > 0 && chosen?.blockId && (
             <Button busy={drafting} disabled={!project} onClick={() => void openEditor(true)}>
               Remove…
             </Button>
           )}
-          {i.fix === 'fix' && stale.length > 0 && (
+          {!isReport && i.fix === 'fix' && stale.length > 0 && (
             <Button disabled={!project} onClick={() => setPanel(panel === 'fix' ? null : 'fix')}>
               Fix…
             </Button>
           )}
-          {i.fix === 'fix' && stale.length > 0 && inBlock && (
+          {!isReport && i.fix === 'fix' && stale.length > 0 && chosen?.blockId && (
             <Button busy={drafting} disabled={!project} onClick={() => void openEditor(false)}>
               Edit and apply…
             </Button>
@@ -524,25 +717,43 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
             </Button>
           )}
           {isQuestion && (
-            <Button onClick={() => setPanel(panel === 'answer' ? null : 'answer')}>Answer…</Button>
+            <>
+              <Button
+                title="Both passages are right as written: it is not a conflict, and it is never raised again."
+                onClick={() => startAnswer('both')}
+              >
+                Both stand: not a conflict…
+              </Button>
+              <Button
+                title="Say what is right in your own words: the next sweep acts on them before any other rule."
+                onClick={() => startAnswer('other')}
+              >
+                Something else…
+              </Button>
+            </>
           )}
-          {isReport && !isQuestion && (
+          {isReport && !isQuestion && i.state === 'open' && !i.answer && (
             <Button busy={busy} onClick={() => void flip()}>
               Flip
             </Button>
           )}
-          <Button onClick={() => setPanel(panel === 'intentional' ? null : 'intentional')}>
-            Intentional…
+          {!isQuestion && (
+            <Button
+              title={NOT_A_CONFLICT_TIP}
+              onClick={() => setPanel(panel === 'not-a-conflict' ? null : 'not-a-conflict')}
+            >
+              Not a conflict…
+            </Button>
+          )}
+          <Button busy={busy} title={NOT_NOW_TIP} onClick={() => void decide('not_now')}>
+            Not now
           </Button>
           <Button busy={busy} onClick={() => void sweepFirst()}>
             Sweep first
           </Button>
-          <Button busy={busy} onClick={() => void decide('dismissed')}>
-            Dismiss
-          </Button>
         </div>
       )}
-      {(i.state === 'intentional' || i.state === 'dismissed') && (
+      {(i.state === 'intentional' || i.state === 'dismissed' || i.state === 'not_now') && (
         <div className="row">
           <Button busy={busy} onClick={() => void reopen()}>
             Reopen
@@ -558,15 +769,14 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
             void fix();
           }}
         >
-          {stale.length > 1 && (
+          {!isReport && stale.length > 1 && (
             <label>
               Passage{' '}
               <select
                 value={which}
                 onChange={(e) => {
-                  setWhich(e.target.value);
                   const p = stale.find((x) => x.passageId === e.target.value);
-                  setText(p?.correction ?? p?.excerpt ?? '');
+                  if (p) choose(p);
                 }}
               >
                 {stale.map((p) => (
@@ -576,6 +786,11 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
                 ))}
               </select>
             </label>
+          )}
+          {isReport && stale.length > 1 && (
+            <p className="small-text muted">
+              {chosen.page?.name}: “{chosen.excerpt}”
+            </p>
           )}
           <label htmlFor={`fix-${i.key}`}>The passage as it should read</label>
           <textarea
@@ -597,10 +812,10 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
           </div>
         </form>
       )}
-      {panel === 'intentional' && (
+      {panel === 'not-a-conflict' && (
         <form
           className="row"
-          aria-label="Intentional"
+          aria-label="Not a conflict"
           onSubmit={(e) => {
             e.preventDefault();
             void decide('intentional');
@@ -612,10 +827,10 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
             value={note}
             maxLength={2000}
             onChange={(e) => setNote(e.target.value)}
-            placeholder="Why it is meant this way"
+            placeholder="Why both stand"
           />
-          <Button type="submit" busy={busy}>
-            Mark intentional
+          <Button type="submit" busy={busy} title={NOT_A_CONFLICT_TIP}>
+            Mark not a conflict
           </Button>
         </form>
       )}
@@ -628,34 +843,75 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
             void answer();
           }}
         >
-          <p className="small-text">Which passages are right? The others become the losing side, for Fix.</p>
-          {i.passages
-            .filter((p) => p.passageId)
-            .map((p) => (
-              <label key={p.passageId} className="inline">
-                <input
-                  type="checkbox"
-                  checked={picked.includes(p.passageId!)}
-                  onChange={(e) =>
-                    setPicked(
-                      e.target.checked ? [...picked, p.passageId!] : picked.filter((x) => x !== p.passageId),
-                    )
-                  }
-                />{' '}
-                {p.page?.name}: “{p.excerpt?.slice(0, 120)}”
-              </label>
-            ))}
-          <label htmlFor={`ans-${i.key}`}>Note (optional; agents read it)</label>
-          <input
-            id={`ans-${i.key}`}
-            value={note}
-            maxLength={2000}
-            onChange={(e) => setNote(e.target.value)}
-          />
+          {answerKind === 'side' && (
+            <>
+              <p className="small-text">
+                These passages are right. Every other passage loses: each gets its own correction (Fix or Edit
+                and apply), or the next sweep files one for you.
+              </p>
+              {i.passages
+                .filter((p) => p.passageId)
+                .map((p) => (
+                  <label key={p.passageId} className="inline">
+                    <input
+                      type="checkbox"
+                      checked={picked.includes(p.passageId!)}
+                      onChange={(e) =>
+                        setPicked(
+                          e.target.checked
+                            ? [...picked, p.passageId!]
+                            : picked.filter((x) => x !== p.passageId),
+                        )
+                      }
+                    />{' '}
+                    {p.page?.name}: “{p.excerpt?.slice(0, 120)}”
+                  </label>
+                ))}
+            </>
+          )}
+          {answerKind === 'both' && (
+            <p className="small-text">Both stand as written: not a conflict. It is never raised again.</p>
+          )}
+          {answerKind !== 'other' && (
+            <>
+              <label htmlFor={`ans-${i.key}`}>Note (optional; agents read it)</label>
+              <input
+                id={`ans-${i.key}`}
+                value={note}
+                maxLength={2000}
+                onChange={(e) => setNote(e.target.value)}
+              />
+            </>
+          )}
+          {answerKind === 'other' && (
+            <>
+              <label htmlFor={`other-${i.key}`}>What is right (the next sweep acts on your words)</label>
+              <textarea
+                id={`other-${i.key}`}
+                value={other}
+                rows={3}
+                maxLength={4000}
+                onChange={(e) => setOther(e.target.value)}
+              />
+            </>
+          )}
           <div className="row">
-            <Button type="submit" variant="primary" busy={busy} disabled={picked.length === 0}>
-              Answer
+            <Button
+              type="submit"
+              variant="primary"
+              busy={busy}
+              disabled={
+                (answerKind === 'side' && picked.length === 0) ||
+                (answerKind === 'other' && other.trim() === '')
+              }
+            >
+              {answerKind === 'side'
+                ? 'This side is right'
+                : answerKind === 'both'
+                  ? 'Both stand: not a conflict'
+                  : 'Send my answer'}
             </Button>
+            <Button onClick={() => setPanel(null)}>Cancel</Button>
           </div>
         </form>
       )}
