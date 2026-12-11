@@ -10,14 +10,22 @@ import { ConfigError } from './index.js';
 import { DEFAULT_LK_ASSET_HOSTS } from '../lk/constants.js';
 import { type OutboundPortAllowlist, parseOutboundPortAllowlist } from '../auth/ports.js';
 import { bool, fraction, intFrom, numberFrom } from './schema-helpers.js';
-import {
-  DEFAULT_CLEANUP_HEADING_PATTERNS,
-  DEFAULT_CLEANUP_PHRASE_PATTERNS,
-  DEFAULT_LEGACY_ERA_MAP,
-  DEFAULT_RETIRED_TERM_STOPLIST,
-  parseEraMapSafe,
-  patternListSafe,
-} from './canon-defaults.js';
+import { DEFAULT_LEGACY_ERA_MAP, parseEraMapSafe } from './canon-defaults.js';
+import { EMPTY_LAYERED_TEXT, listSettingIssue } from './layered-lists.js';
+
+/**
+ * C1.2 (ADR 0100): a list setting layered over its defaults. The value is text: `{"add":[…],"remove":[…]}` (the
+ * default: nothing added or removed), or a plain list, read as a full list. Read only through `effectiveList`.
+ */
+const layeredListField = (key: string) =>
+  z
+    .string()
+    .max(200_000)
+    .default(EMPTY_LAYERED_TEXT)
+    .superRefine((v, ctx) => {
+      const issue = listSettingIssue(key, v);
+      if (issue !== null) ctx.addIssue({ code: 'custom', message: issue });
+    });
 
 /** HIDDEN_DOCUMENT_NAME's default (ADR 0086). */
 export const DEFAULT_HIDDEN_DOCUMENT_NAME = 'Hidden';
@@ -110,8 +118,11 @@ export const TOOLS_ENV_SCHEMA = z.object({
   // ---- I1.2 (ADR 0097): sweeps that decide, agents' retired descriptions, legacy era dates, the current-canon clean-up
   /** The most questions (reports the rules cannot decide) one agent may ask in one sweep run. */
   INCONSISTENCY_QUESTIONS_PER_RUN_MAX: intFrom(10, 1, 1_000),
-  /** Terms too generic for a retired description (comma-separated), refused whoever declares them. */
-  RETIRED_TERM_STOPLIST: z.string().max(4000).default(DEFAULT_RETIRED_TERM_STOPLIST.join(', ')),
+  /**
+   * Terms too generic for a retired description, refused whoever declares them. C1.2 (ADR 0100): layered over the
+   * defaults (`{"add":[…],"remove":[…]}`); a plain comma-separated line or JSON array is still read, as a full list.
+   */
+  RETIRED_TERM_STOPLIST: layeredListField('RETIRED_TERM_STOPLIST'),
   /** The shortest retired term (characters, without spaces). */
   RETIRED_TERM_MIN_LENGTH: intFrom(4, 1, 40),
   /** The archive's era notation mapped to the calendar's ages (`1E=<3A` counts backwards from the start of 3A). */
@@ -120,22 +131,10 @@ export const TOOLS_ENV_SCHEMA = z.object({
     .max(500)
     .default(DEFAULT_LEGACY_ERA_MAP)
     .refine((v) => parseEraMapSafe(v) !== null, { message: 'LEGACY_ERA_MAP: not a valid era map' }),
-  /** The clean-up's heading patterns (a JSON array of regular expressions, matched without case). */
-  CLEANUP_HEADING_PATTERNS: z
-    .string()
-    .max(20_000)
-    .default(JSON.stringify(DEFAULT_CLEANUP_HEADING_PATTERNS))
-    .refine((v) => patternListSafe(v) !== null, {
-      message: 'CLEANUP_HEADING_PATTERNS: not a JSON array of regular expressions',
-    }),
-  /** The clean-up's design-history phrase patterns (a JSON array of regular expressions, matched without case). */
-  CLEANUP_PHRASE_PATTERNS: z
-    .string()
-    .max(20_000)
-    .default(JSON.stringify(DEFAULT_CLEANUP_PHRASE_PATTERNS))
-    .refine((v) => patternListSafe(v) !== null, {
-      message: 'CLEANUP_PHRASE_PATTERNS: not a JSON array of regular expressions',
-    }),
+  /** The clean-up's heading patterns (regular expressions, matched without case), layered over the defaults (C1.2). */
+  CLEANUP_HEADING_PATTERNS: layeredListField('CLEANUP_HEADING_PATTERNS'),
+  /** The clean-up's design-history phrase patterns, layered over the defaults (C1.2). */
+  CLEANUP_PHRASE_PATTERNS: layeredListField('CLEANUP_PHRASE_PATTERNS'),
   /** The most words one small clean-up edit may remove from a page (beyond it the edit is a proposal). */
   CLEANUP_SMALL_EDIT_MAX_WORDS: intFrom(60, 1, 1_000),
   /** The write-time "current canon only" lint: off, warn (findings in the result) or refuse. */
@@ -457,11 +456,11 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   mapTabCopyMaxFeatures: DEFAULT_MAP_TAB_COPY_MAX_FEATURES,
   inconsistencyReportsPerRunMax: 20,
   inconsistencyQuestionsPerRunMax: 10,
-  retiredTermStoplist: DEFAULT_RETIRED_TERM_STOPLIST.join(', '),
+  retiredTermStoplist: EMPTY_LAYERED_TEXT,
   retiredTermMinLength: 4,
   legacyEraMap: DEFAULT_LEGACY_ERA_MAP,
-  cleanupHeadingPatterns: JSON.stringify(DEFAULT_CLEANUP_HEADING_PATTERNS),
-  cleanupPhrasePatterns: JSON.stringify(DEFAULT_CLEANUP_PHRASE_PATTERNS),
+  cleanupHeadingPatterns: EMPTY_LAYERED_TEXT,
+  cleanupPhrasePatterns: EMPTY_LAYERED_TEXT,
   cleanupSmallEditMaxWords: 60,
   canonOnlyLint: 'warn',
   cleanupEditsPerRunMax: 30,

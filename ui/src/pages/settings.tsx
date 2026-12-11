@@ -4,7 +4,7 @@ import { Badge, Button, ErrorNote, Loading, PageHeader, useAction, useConfirm } 
 import { fmtTime } from '../format';
 import { useApi, useReloadOn } from '../hooks';
 import { Link } from '../router';
-import type { AuditEntry, ConfigEntry, ConfigView, SettingsView } from '../types';
+import type { AuditEntry, ConfigEntry, ConfigListView, ConfigView, SettingsView } from '../types';
 
 type Tri = 'env' | 'on' | 'off';
 const toTri = (v: boolean | null): Tri => (v === null ? 'env' : v ? 'on' : 'off');
@@ -50,6 +50,7 @@ export function SettingsPage() {
   if (!s.data || !c.data) return <Loading />;
   const v = s.data.settings;
   const cfg = c.data;
+  const attention = cfg.attention ?? [];
   return (
     <>
       <PageHeader title="Settings" />
@@ -71,6 +72,13 @@ export function SettingsPage() {
         />
         {q !== '' && <span className="muted small-text">{shown.length} found</span>}
       </div>
+      {attention.length > 0 && (
+        <p className="note note-warn" role="status" data-testid="settings-attention">
+          Built-in defaults changed since you last looked at{' '}
+          {attention.map((k) => cfg.entries.find((x) => x.key === k)?.label ?? k).join(', ')}. Each is marked
+          below.
+        </p>
+      )}
       {cfg.dropped.length > 0 && (
         <p className="note note-bad" role="alert">
           Saved here but left out at this start (they no longer load with the environment):{' '}
@@ -230,9 +238,10 @@ function SettingRow({ e, onSaved }: { e: ConfigEntry; onSaved: () => void }) {
         </span>
       </div>
       <p className="muted small-text">{e.description}</p>
+      {e.defaultChanged && <DefaultChangedNote e={e} onSaved={onSaved} />}
       <p className="muted small-text">
         {rangeText(e) && <>Range: {rangeText(e)}. </>}
-        {!e.secret && e.default !== null && e.default !== undefined && (
+        {!e.secret && !e.list && e.default !== null && e.default !== undefined && (
           <>Default: {shownValue(e, e.default)}. </>
         )}
         {APPLIES[e.applies]}.
@@ -266,6 +275,8 @@ function SettingRow({ e, onSaved }: { e: ConfigEntry; onSaved: () => void }) {
         </p>
       ) : e.key === 'LK_READ_ONLY' ? (
         <p className="small-text">Changed with the Read-only mode card at the top of this page.</p>
+      ) : e.list ? (
+        <ListSettingEditor e={e} list={e.list} onSaved={onSaved} />
       ) : e.key === 'LK_TIER_LIMITS' ? null : editing ? (
         <EditForm e={e} onDone={() => setEditing(false)} onSaved={onSaved} />
       ) : (
@@ -654,6 +665,324 @@ function TierCard({ v, onSaved }: { v: SettingsView; onSaved: () => void }) {
           Save tier limits
         </Button>
       </div>
+    </div>
+  );
+}
+
+/** C1.2 (ADR 0100): the default of a setting the owner overrode has changed in code since; nothing else changes. */
+function DefaultChangedNote({ e, onSaved }: { e: ConfigEntry; onSaved: () => void }) {
+  const { run, busy } = useAction();
+  const c = e.defaultChanged!;
+  return (
+    <p className="note note-warn small-text" role="status" data-testid={`default-changed-${e.key}`}>
+      The default changed from {shownValue(e, c.from)} to {shownValue(e, c.to)} since you set this. Your value
+      still applies.{' '}
+      <Button
+        className="small"
+        busy={busy}
+        aria-label={`Acknowledge the changed default of ${e.label}`}
+        onClick={() =>
+          void run(() => api.post(`/settings/config/${e.key}/acknowledge`, {}), 'Acknowledged.').then((r) => {
+            if (r !== undefined) onSaved();
+          })
+        }
+      >
+        Acknowledge
+      </Button>
+    </p>
+  );
+}
+
+interface Addition {
+  value: string;
+  note: string;
+}
+
+/** The problem with one entry (null: none), as the bridge would word it. */
+function entryProblem(list: ConfigListView, value: string): string | null {
+  const v = value.trim();
+  if (v === '') return 'Enter a value.';
+  if (v.length > list.maxLength) return `Longer than ${list.maxLength} characters.`;
+  if (list.kind === 'patterns') {
+    try {
+      new RegExp(v, 'iu');
+    } catch (err) {
+      return `Not a regular expression: ${err instanceof Error ? err.message : String(err)}`;
+    }
+  } else if (v.includes(',')) return 'One term per entry, without commas.';
+  return null;
+}
+
+const keyOf = (list: ConfigListView, v: string) =>
+  list.kind === 'terms' ? v.trim().toLowerCase() : v.trim();
+
+/**
+ * C1.2 (ADR 0100): a list setting layered over its built-in defaults, in three parts: the defaults (each with Remove or
+ * Restore), the owner's additions (each with its note), and what is new in the defaults since the owner last looked
+ * (Acknowledge). The effective list is shown read-only for checking. Saving stores only the additions and removals.
+ */
+function ListSettingEditor({
+  e,
+  list,
+  onSaved,
+}: {
+  e: ConfigEntry;
+  list: ConfigListView;
+  onSaved: () => void;
+}) {
+  const initialRemoved = useMemo(
+    () => new Set(list.defaults.filter((d) => d.removed).map((d) => d.value)),
+    [list],
+  );
+  const initialAdds = useMemo<Addition[]>(
+    () => list.additions.map((a) => ({ value: a.value, note: a.note ?? '' })),
+    [list],
+  );
+  const [removed, setRemoved] = useState<Set<string>>(initialRemoved);
+  const [adds, setAdds] = useState<Addition[]>(initialAdds);
+  const [draft, setDraft] = useState<Addition>({ value: '', note: '' });
+  useEffect(() => {
+    setRemoved(initialRemoved);
+    setAdds(initialAdds);
+  }, [initialRemoved, initialAdds]);
+  const { run, busy } = useAction();
+  const ack = useAction();
+  const confirm = useConfirm();
+  const id = `list-${e.key}`;
+  const noun = list.kind === 'patterns' ? 'pattern' : 'term';
+  const dirty =
+    removed.size !== initialRemoved.size ||
+    [...removed].some((r) => !initialRemoved.has(r)) ||
+    JSON.stringify(adds) !== JSON.stringify(initialAdds);
+  const problems = adds
+    .map((a, i) => {
+      const p = entryProblem(list, a.value);
+      return p ? `Addition ${i + 1} (“${a.value.slice(0, 60)}”): ${p}` : null;
+    })
+    .filter((x): x is string => x !== null);
+  const defaultKeys = new Set(list.defaults.map((d) => keyOf(list, d.value)));
+  const draftProblem =
+    draft.value.trim() === ''
+      ? null
+      : (entryProblem(list, draft.value) ??
+        (defaultKeys.has(keyOf(list, draft.value)) && !removed.has(draft.value)
+          ? 'Already a built-in default.'
+          : adds.some((a) => keyOf(list, a.value) === keyOf(list, draft.value))
+            ? 'Already one of your additions.'
+            : null));
+  const toggle = (v: string) =>
+    setRemoved((s) => {
+      const n = new Set(s);
+      if (n.has(v)) n.delete(v);
+      else n.add(v);
+      return n;
+    });
+  const save = () => {
+    const body = {
+      value: {
+        add: adds.map((a) =>
+          a.note.trim() ? { value: a.value.trim(), note: a.note.trim() } : { value: a.value.trim() },
+        ),
+        remove: list.defaults.filter((d) => removed.has(d.value)).map((d) => d.value),
+      },
+      confirm: true,
+    };
+    void confirm({
+      title: `Save “${e.label}”?`,
+      message: (
+        <p>
+          {body.value.add.length} addition{body.value.add.length === 1 ? '' : 's'} and{' '}
+          {body.value.remove.length} built-in default{body.value.remove.length === 1 ? '' : 's'} removed.
+          Defaults added to the bridge later still reach this list. {APPLIES[e.applies]}.
+        </p>
+      ),
+      confirmLabel: 'Save',
+    }).then((ok) => {
+      if (ok)
+        void run(() => api.put(`/settings/config/${e.key}/list`, body), `${e.label} saved.`).then((r) => {
+          if (r !== undefined) onSaved();
+        });
+    });
+  };
+  return (
+    <div className="list-setting" data-testid={`list-setting-${e.key}`}>
+      {list.form === 'plain' && (
+        <p className="note note-warn small-text" role="status">
+          {e.source === 'environment' ? 'The environment sets' : 'This is stored as'} a full list, so built-in
+          defaults added later do not reach it. Saving here keeps it as your additions and removals over the
+          defaults.
+        </p>
+      )}
+      {list.newSince.length > 0 && (
+        <section className="note note-warn" aria-labelledby={`${id}-new-h`} data-testid={`list-new-${e.key}`}>
+          <h3 id={`${id}-new-h`} className="small-heading">
+            New since you last looked
+          </h3>
+          <ul className="plain">
+            {list.newSince.map((n) => (
+              <li key={n.value}>
+                <code>{n.value}</code>
+                {n.replaces.length > 0 && (
+                  <span className="muted small-text">
+                    {' '}
+                    (changed from{' '}
+                    {n.replaces.map((r) => (
+                      <code key={r}>{r}</code>
+                    ))}
+                    )
+                  </span>
+                )}
+                {removed.has(n.value) && <Badge tone="neutral">removed by you</Badge>}
+              </li>
+            ))}
+          </ul>
+          <Button
+            className="small"
+            busy={ack.busy}
+            aria-label={`Acknowledge the new defaults of ${e.label}`}
+            onClick={() =>
+              void ack
+                .run(() => api.post(`/settings/config/${e.key}/acknowledge`, {}), 'Acknowledged.')
+                .then((r) => {
+                  if (r !== undefined) onSaved();
+                })
+            }
+          >
+            Acknowledge
+          </Button>
+        </section>
+      )}
+      <details open={removed.size > 0 || list.newSince.length > 0}>
+        <summary>
+          Built-in defaults ({list.defaults.length - removed.size} of {list.defaults.length} in use)
+        </summary>
+        <ul className="plain config-list">
+          {list.defaults.map((d) => (
+            <li key={d.value} className={`row row-between${d.isNew ? ' highlight' : ''}`}>
+              <span>
+                <code className={removed.has(d.value) ? 'struck' : undefined}>{d.value}</code>{' '}
+                {d.isNew && <Badge tone="warn">new</Badge>}
+                {removed.has(d.value) && <Badge tone="neutral">removed</Badge>}
+              </span>
+              <Button
+                className="small"
+                aria-label={`${removed.has(d.value) ? 'Restore' : 'Remove'} the default ${noun} ${d.value}`}
+                onClick={() => toggle(d.value)}
+              >
+                {removed.has(d.value) ? 'Restore' : 'Remove'}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      </details>
+      <h3 className="small-heading">Your additions</h3>
+      {adds.length === 0 ? (
+        <p className="muted small-text">None.</p>
+      ) : (
+        <ul className="plain config-list">
+          {adds.map((a, i) => (
+            <li key={i} className="field-row">
+              <div>
+                <label htmlFor={`${id}-add-${i}`}>{noun === 'pattern' ? 'Pattern' : 'Term'}</label>
+                <input
+                  id={`${id}-add-${i}`}
+                  size={40}
+                  value={a.value}
+                  onChange={(ev) =>
+                    setAdds((xs) => xs.map((x, j) => (j === i ? { ...x, value: ev.target.value } : x)))
+                  }
+                />
+              </div>
+              <div>
+                <label htmlFor={`${id}-note-${i}`}>Note</label>
+                <input
+                  id={`${id}-note-${i}`}
+                  size={30}
+                  value={a.note}
+                  placeholder="Why it is here (optional)"
+                  onChange={(ev) =>
+                    setAdds((xs) => xs.map((x, j) => (j === i ? { ...x, note: ev.target.value } : x)))
+                  }
+                />
+              </div>
+              <Button
+                className="small"
+                aria-label={`Remove your addition ${a.value}`}
+                onClick={() => setAdds((xs) => xs.filter((_, j) => j !== i))}
+              >
+                Remove
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form
+        className="field-row"
+        onSubmit={(ev) => {
+          ev.preventDefault();
+          if (draft.value.trim() === '' || draftProblem) return;
+          setAdds((xs) => [...xs, { value: draft.value.trim(), note: draft.note.trim() }]);
+          setDraft({ value: '', note: '' });
+        }}
+      >
+        <div>
+          <label htmlFor={`${id}-new`}>New {noun}</label>
+          <input
+            id={`${id}-new`}
+            size={40}
+            value={draft.value}
+            onChange={(ev) => setDraft((x) => ({ ...x, value: ev.target.value }))}
+          />
+        </div>
+        <div>
+          <label htmlFor={`${id}-new-note`}>Note</label>
+          <input
+            id={`${id}-new-note`}
+            size={30}
+            value={draft.note}
+            placeholder="Why it is here (optional)"
+            onChange={(ev) => setDraft((x) => ({ ...x, note: ev.target.value }))}
+          />
+        </div>
+        <Button type="submit" className="small" disabled={draft.value.trim() === '' || draftProblem !== null}>
+          Add
+        </Button>
+        {draftProblem && (
+          <p className="note note-bad small-text" role="alert">
+            {draftProblem}
+          </p>
+        )}
+      </form>
+      {problems.length > 0 && (
+        <p className="note note-bad small-text" role="alert">
+          {problems.join(' ')}
+        </p>
+      )}
+      <div className="row">
+        <Button variant="primary" busy={busy} disabled={!dirty || problems.length > 0} onClick={save}>
+          Save changes
+        </Button>
+        <Button
+          disabled={!dirty}
+          onClick={() => {
+            setRemoved(initialRemoved);
+            setAdds(initialAdds);
+          }}
+        >
+          Discard changes
+        </Button>
+        {e.source === 'dashboard' && <ResetButton e={e} onSaved={onSaved} />}
+      </div>
+      <details>
+        <summary>The effective list ({list.effective.length} entries, read-only)</summary>
+        <ol className="small-text" data-testid={`list-effective-${e.key}`}>
+          {list.effective.map((v) => (
+            <li key={v}>
+              <code>{v}</code>
+            </li>
+          ))}
+        </ol>
+      </details>
     </div>
   );
 }

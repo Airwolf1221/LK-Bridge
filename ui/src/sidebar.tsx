@@ -174,7 +174,12 @@ export function Sidebar({
               <ul id={listId} className="nav-group-items" role="list" hidden={!isOpen}>
                 {g.items.map((item) => (
                   <li key={item.to}>
-                    <NavLink item={item} path={path} badge={badgeOf(item.to)} />
+                    <NavLink
+                      item={item}
+                      path={path}
+                      badge={badgeOf(item.to)}
+                      {...(badgeWords[item.to] ? { word: badgeWords[item.to] } : {})}
+                    />
                   </li>
                 ))}
               </ul>

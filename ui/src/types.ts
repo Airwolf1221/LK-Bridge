@@ -914,6 +914,22 @@ export interface ConfigEntry {
   pendingRestart: boolean;
   isSet?: boolean;
   setIn?: 'environment' | 'secret store' | null;
+  /** C1.2 (ADR 0100): a list layered over its defaults. */
+  list?: ConfigListView;
+  /** C1.2: a scalar the owner overrode whose default changed in code since (until acknowledged). */
+  defaultChanged?: { from: unknown; to: unknown };
+}
+
+/** C1.2 (ADR 0100): a list setting layered over its built-in defaults. */
+export interface ConfigListView {
+  kind: 'patterns' | 'terms';
+  form: 'layered' | 'plain';
+  defaults: { value: string; removed: boolean; isNew: boolean; replaces: string[] }[];
+  additions: { value: string; note: string | null }[];
+  effective: string[];
+  newSince: { value: string; replaces: string[] }[];
+  maxEntries: number;
+  maxLength: number;
 }
 
 export interface RestartStatus {
@@ -929,6 +945,8 @@ export interface ConfigView {
   pendingRestart: number;
   restart: RestartStatus;
   dropped: string[];
+  /** C1.2: the settings with news in their defaults (absent from a bridge before C1.2). */
+  attention?: string[];
 }
 
 export interface AuditEntry {

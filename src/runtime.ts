@@ -115,12 +115,8 @@ import type { HistoryState } from './inconsistencies/evidence.js';
 import { Cleanup } from './cleanup/service.js';
 import { ownerCleanupEditor, ownerCleanupWriter } from './cleanup/write.js';
 import { canonLint } from './cleanup/lint.js';
-import {
-  DEFAULT_CLEANUP_HEADING_PATTERNS,
-  DEFAULT_CLEANUP_PHRASE_PATTERNS,
-  DEFAULT_LEGACY_ERA_MAP,
-  DEFAULT_RETIRED_TERM_STOPLIST,
-} from './config/canon-defaults.js';
+import { DEFAULT_LEGACY_ERA_MAP } from './config/canon-defaults.js';
+import { effectiveList } from './config/layered-lists.js';
 import { renderDocument, renderSidebar } from './snapshots/diff.js';
 import type { DocumentPiece, SidebarPiece } from './snapshots/canonical.js';
 import { createDeleteCopier } from './snapshots/delete-copy.js';
@@ -1287,8 +1283,9 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   };
   const canonSettings = {
     eraMap: () => toolsSettings.legacyEraMap ?? DEFAULT_LEGACY_ERA_MAP,
-    headings: () => toolsSettings.cleanupHeadingPatterns ?? JSON.stringify(DEFAULT_CLEANUP_HEADING_PATTERNS),
-    phrases: () => toolsSettings.cleanupPhrasePatterns ?? JSON.stringify(DEFAULT_CLEANUP_PHRASE_PATTERNS),
+    // C1.2 (ADR 0100): the effective lists (the defaults, less the owner's removals, then their additions).
+    headings: () => effectiveList('CLEANUP_HEADING_PATTERNS', toolsSettings.cleanupHeadingPatterns),
+    phrases: () => effectiveList('CLEANUP_PHRASE_PATTERNS', toolsSettings.cleanupPhrasePatterns),
   };
   const inconsistencies = new Inconsistencies({
     db: o.db,
@@ -1297,7 +1294,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     reportsPerRunMax: () => toolsSettings.inconsistencyReportsPerRunMax ?? DEFAULT_REPORTS_PER_RUN,
     questionsPerRunMax: () => toolsSettings.inconsistencyQuestionsPerRunMax ?? 10,
     eraMap: canonSettings.eraMap,
-    retiredStoplist: () => toolsSettings.retiredTermStoplist ?? DEFAULT_RETIRED_TERM_STOPLIST.join(', '),
+    retiredStoplist: () => effectiveList('RETIRED_TERM_STOPLIST', toolsSettings.retiredTermStoplist),
     retiredMinLength: () => toolsSettings.retiredTermMinLength ?? 4,
     pieceHistory,
     cacheMaxPassages: () => toolsSettings.inconsistencyCacheMaxPassages ?? DEFAULT_CACHE_MAX_PASSAGES,

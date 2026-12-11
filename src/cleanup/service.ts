@@ -25,10 +25,9 @@ import {
   CLEANUP_IN_WORLD_CONTEXT,
   CLEANUP_RESUMES_HEADING,
   CLEANUP_RETAINED_HEADING,
-  DEFAULT_CLEANUP_HEADING_PATTERNS,
-  DEFAULT_CLEANUP_PHRASE_PATTERNS,
   patternListSafe,
 } from '../config/canon-defaults.js';
+import { compilePatterns } from '../config/layered-lists.js';
 import type { Inconsistencies } from '../inconsistencies/service.js';
 import { passageSentences, runOf, type Reporter } from '../inconsistencies/service.js';
 import type { LegacyDates, LegacyRow } from '../inconsistencies/legacy-scan.js';
@@ -122,8 +121,9 @@ export interface CleanupDeps {
   readonly db: Db;
   readonly inconsistencies: Inconsistencies;
   readonly legacy?: LegacyDates;
-  readonly headingPatterns: () => string;
-  readonly phrasePatterns: () => string;
+  /** C1.2 (ADR 0100): the effective lists (`effectiveList`), read on each use. */
+  readonly headingPatterns: () => readonly string[];
+  readonly phrasePatterns: () => readonly string[];
   readonly smallEditMaxWords: () => number;
   readonly editsPerRunMax: () => number;
   readonly proposalsPerRunMax: () => number;
@@ -441,12 +441,8 @@ export class Cleanup {
       inWorld: patternListSafe(JSON.stringify(CLEANUP_IN_WORLD_CONTEXT))!,
       retained: new RegExp(CLEANUP_RETAINED_HEADING, 'iu'),
       resumes: new RegExp(CLEANUP_RESUMES_HEADING, 'iu'),
-      headings:
-        patternListSafe(this.d.headingPatterns()) ??
-        patternListSafe(JSON.stringify(DEFAULT_CLEANUP_HEADING_PATTERNS))!,
-      phrases:
-        patternListSafe(this.d.phrasePatterns()) ??
-        patternListSafe(JSON.stringify(DEFAULT_CLEANUP_PHRASE_PATTERNS))!,
+      headings: compilePatterns(this.d.headingPatterns()),
+      phrases: compilePatterns(this.d.phrasePatterns()),
     };
   }
 

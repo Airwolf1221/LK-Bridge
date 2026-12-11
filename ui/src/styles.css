@@ -1149,3 +1149,16 @@ ins.tc-mark {
   padding-left: 0.75rem;
   border-left: 3px solid var(--line);
 }
+
+/* C1.2 (ADR 0100): list settings layered over their defaults. */
+.list-setting .small-heading {
+  font-size: 0.95rem;
+  margin: 0.75rem 0 0.25rem;
+}
+.list-setting code.struck {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+.list-setting li.highlight {
+  background: var(--warn-bg, rgba(255, 196, 0, 0.12));
+}

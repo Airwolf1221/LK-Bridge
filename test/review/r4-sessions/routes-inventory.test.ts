@@ -93,6 +93,16 @@ const ROUTES: Record<string, Route> = {
     params: { key: 'IMAGE_MAX_PIXELS' },
     body: { confirm: true },
   },
+  // C1.2 (ADR 0100): a list setting's additions and removals, and acknowledging changed defaults (never asked).
+  'PUT /api/admin/settings/config/:key/list': {
+    kind: 'no',
+    params: { key: 'RETIRED_TERM_STOPLIST' },
+    body: { value: { add: [], remove: [] }, confirm: true },
+  },
+  'POST /api/admin/settings/config/:key/acknowledge': {
+    kind: 'no',
+    params: { key: 'RETIRED_TERM_STOPLIST' },
+  },
   'POST /api/admin/bridge/restart': { kind: 'was-asked', body: { confirm: true } },
   // ---- maintenance
   'POST /api/admin/maintenance/assign-block-ids-sweep/dry-run': { kind: 'no' },

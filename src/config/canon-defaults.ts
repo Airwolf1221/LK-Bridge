@@ -102,6 +102,72 @@ export const DEFAULT_CLEANUP_PHRASE_PATTERNS: readonly string[] = [
 ];
 
 /**
+ * C1.2 (ADR 0100): one generation of a list setting's built-in defaults. The settings are layered over their
+ * defaults (`./layered-lists.ts`); a plain list saved before is converted against the generation it was saved with,
+ * so a default added in code since is not taken as refused, and one retired since is not taken as the owner's.
+ *
+ * When a default list changes, add the list as it was before the change here (keep the old generation's values
+ * exactly as they were), then change the list above. `layered-lists.ts` says which new default replaces an old one.
+ */
+export interface DefaultsGeneration {
+  readonly id: string;
+  readonly label: string;
+  readonly values: readonly string[];
+}
+
+/** The I1.2 defaults (ADR 0097, 8 December 2026), as they were before C1.1 changed them. */
+const I12_HEADING_PATTERNS: readonly string[] = [
+  String.raw`\bprovenance\b`,
+  String.raw`\bformer (?:national |state |regional |dynastic )?history\b`,
+  String.raw`\barchive appraisal\b`,
+  String.raw`\bhistorical national archive\b`,
+  String.raw`\bdistinct former detail\b`,
+  String.raw`\bnon-current\b`,
+  String.raw`\bretained (?:source|account|history|material|version)s?\b`,
+  String.raw`\bdesign history\b`,
+  String.raw`\bpre-rewrite\b`,
+  String.raw`\blegacy (?:account|version|history|material|canon)\b`,
+  String.raw`\bsuperseded (?:account|version|history|material)\b`,
+];
+const I12_PHRASE_PATTERNS: readonly string[] = [
+  String.raw`\bthe former\s+(?:[1-5][AE]\s+[\d,]+|date|dating|name|naming|version|account|design|draft|spelling|reading)\b`,
+  String.raw`\bnot (?:been )?adopted\b`,
+  String.raw`\bsuperseded (?:account|version|date|dating|draft|design|material|canon|text|detail)s?\b`,
+  String.raw`\b(?:is|was|are|were|been) superseded by (?:the )?(?:current|new|later|revised|present|rewritten) (?:canon|account|version|design|chronology|dating|material)\b`,
+  String.raw`\bobsolete (?:account|version|date|dating|draft|design|material|canon|text|detail)s?\b`,
+  String.raw`\bpre-rewrite\b`,
+  String.raw`\bthe archive['’]s\b`,
+  String.raw`\bearlier (?:designs?|drafts?|versions? of (?:the )?(?:canon|setting|page))\b`,
+  String.raw`\boriginal designs?\b`,
+  String.raw`\bretained\b[^.;]{0,60}\bfor (?:appraisal|reference|comparison)\b`,
+  String.raw`\bnot mechanically converted\b`,
+  String.raw`\bnot relabell?ed\b`,
+  String.raw`\blegacy (?:canon|archive|account|version|material|dating|dates?)\b`,
+  String.raw`\bno longer canon(?:ical)?\b`,
+  String.raw`\bnon-current (?:canon|account|version|material|detail)s?\b`,
+  String.raw`\b(?:archived|obsolete) (?:canon|account|version)\b`,
+];
+
+/** Every generation of the clean-up's pattern defaults, oldest first; the last is this version's. */
+export const CLEANUP_DEFAULTS_GENERATIONS: Readonly<
+  Record<'heading' | 'phrase', readonly DefaultsGeneration[]>
+> = {
+  heading: [
+    { id: 'i1.2', label: 'I1.2 (8 December 2026)', values: I12_HEADING_PATTERNS },
+    { id: 'c1.1', label: 'C1.1 (10 December 2026)', values: DEFAULT_CLEANUP_HEADING_PATTERNS },
+  ],
+  phrase: [
+    { id: 'i1.2', label: 'I1.2 (8 December 2026)', values: I12_PHRASE_PATTERNS },
+    { id: 'c1.1', label: 'C1.1 (10 December 2026)', values: DEFAULT_CLEANUP_PHRASE_PATTERNS },
+  ],
+};
+
+/** The retired-term stoplist's generations (unchanged since I1.2). */
+export const RETIRED_TERM_STOPLIST_GENERATIONS: readonly DefaultsGeneration[] = [
+  { id: 'i1.2', label: 'I1.2 (8 December 2026)', values: DEFAULT_RETIRED_TERM_STOPLIST },
+];
+
+/**
  * C1.1 (ADR 0099): words that are design history only outside an in-world context: "rewrite" and "pre-rewrite" (the
  * Spark's rewriting of history is in-world). Matched in headings and sentences, after the patterns above; a match is
  * never flagged where the passage or its section names `CLEANUP_IN_WORLD_CONTEXT`, and elsewhere is **ambiguous**

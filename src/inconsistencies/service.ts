@@ -60,12 +60,11 @@ import {
 } from './evidence.js';
 import {
   DEFAULT_LEGACY_ERA_MAP,
-  DEFAULT_RETIRED_TERM_STOPLIST,
   isSharedOffice,
-  listOf,
   parseEraMapSafe,
   type EraMapEntry,
 } from '../config/canon-defaults.js';
+import { effectiveList } from '../config/layered-lists.js';
 import {
   InconsistencyError,
   InconsistencyStore,
@@ -293,7 +292,8 @@ export interface InconsistencyDeps {
   /** I1.2 (ADR 0097): the settings the sweep reads at each call. */
   readonly questionsPerRunMax?: () => number;
   readonly eraMap?: () => string;
-  readonly retiredStoplist?: () => string;
+  /** C1.2 (ADR 0100): the effective stoplist (`effectiveList`), read on each use. */
+  readonly retiredStoplist?: () => readonly string[];
   readonly retiredMinLength?: () => number;
   /** I1.2 (ADR 0097, part 2a): a page piece's snapshot history (newest first), for each passage's changedAt. */
   readonly pieceHistory?: PieceHistory;
@@ -2134,7 +2134,7 @@ export class Inconsistencies {
   /** The terms a declaration may hold: not on the stoplist, long enough (RETIRED_TERM_STOPLIST, RETIRED_TERM_MIN_LENGTH). */
   checkTerms(terms: readonly string[]): void {
     const stop = new Set(
-      listOf(this.d.retiredStoplist?.() ?? DEFAULT_RETIRED_TERM_STOPLIST.join(', ')).map((t) => normText(t)),
+      (this.d.retiredStoplist?.() ?? effectiveList('RETIRED_TERM_STOPLIST', null)).map((t) => normText(t)),
     );
     const min = this.d.retiredMinLength?.() ?? DEFAULT_RETIRED_TERM_MIN_LENGTH;
     const bad = terms
@@ -2220,7 +2220,7 @@ export class Inconsistencies {
     const s = this.resolveSubject(subjects, q);
     const sinceMs = o.since ? Date.parse(o.since) : Number.NaN;
     const stop = new Set(
-      listOf(this.d.retiredStoplist?.() ?? DEFAULT_RETIRED_TERM_STOPLIST.join(', ')).map((t) => normText(t)),
+      (this.d.retiredStoplist?.() ?? effectiveList('RETIRED_TERM_STOPLIST', null)).map((t) => normText(t)),
     );
     const min = this.d.retiredMinLength?.() ?? DEFAULT_RETIRED_TERM_MIN_LENGTH;
     const read = pageUnits(this.d.db, 'indexed');

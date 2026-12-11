@@ -24,6 +24,28 @@ import {
   type SettingEntry,
 } from '../config/registry.js';
 import { UnitConversionError, fromDisplay } from '../config/units.js';
+import {
+  ListSettingError,
+  convertPlain,
+  currentSeen,
+  effectiveListOf,
+  entryKey,
+  layeredListDef,
+  layeredText,
+  normaliseLayered,
+  parseListSetting,
+  readMeta,
+  writeMeta,
+  type LayeredListDef,
+  type ParsedListSetting,
+} from '../config/layered-lists.js';
+import {
+  listNews,
+  scalarDefaultChange,
+  settingsNeedingAttention,
+  tracksScalarDefault,
+  type DefaultChange,
+} from '../config/default-notices.js';
 import type { Db } from '../db/open.js';
 import type { createAdminActions } from './actions.js';
 import { AdminHttpError } from './http.js';
@@ -84,6 +106,31 @@ export interface ConfigEntryView {
   /** Secrets only: whether a value is set, and where. */
   readonly isSet?: boolean;
   readonly setIn?: 'environment' | 'secret store' | null;
+  /** C1.2 (ADR 0100): a list layered over its defaults. */
+  readonly list?: ListView;
+  /** C1.2: a scalar the owner overrode whose default has changed in code since (until acknowledged). */
+  readonly defaultChanged?: DefaultChange;
+}
+
+/** C1.2 (ADR 0100): a layered list setting on the Settings page. */
+export interface ListView {
+  readonly kind: LayeredListDef['kind'];
+  /** Where the list comes from, and its form there (a plain list from the environment is a full list). */
+  readonly form: 'layered' | 'plain';
+  /** The built-in defaults, each removed or kept, and whether it is new since the owner last looked. */
+  readonly defaults: readonly {
+    readonly value: string;
+    readonly removed: boolean;
+    readonly isNew: boolean;
+    readonly replaces: readonly string[];
+  }[];
+  readonly additions: readonly { readonly value: string; readonly note: string | null }[];
+  /** The list the bridge uses. */
+  readonly effective: readonly string[];
+  /** Defaults added or changed in code since the owner last saved or acknowledged the setting. */
+  readonly newSince: readonly { readonly value: string; readonly replaces: readonly string[] }[];
+  readonly maxEntries: number;
+  readonly maxLength: number;
 }
 
 export interface ConfigView {
@@ -92,6 +139,8 @@ export interface ConfigView {
   readonly pendingRestart: number;
   readonly restart: RestartStatus;
   readonly dropped: readonly string[];
+  /** C1.2 (ADR 0100): the settings with news in their defaults (the badge on the Settings navigation entry). */
+  readonly attention: readonly string[];
 }
 
 type Actions = ReturnType<typeof createAdminActions>;
@@ -337,6 +386,9 @@ export function createConfigSettings(d: {
       dashboard !== null ? 'dashboard' : environment !== null ? 'environment' : 'default';
     const value = dashboard ?? environment ?? e.default;
     const running = e.applies === 'now' ? value : (startDash ?? environment ?? e.default);
+    const meta = readMeta(db, e.key);
+    const def = layeredListDef(e.key);
+    const changed = tracksScalarDefault(e) ? scalarDefaultChange(e, meta, dashboard !== null) : null;
     return {
       ...base,
       value,
@@ -345,6 +397,44 @@ export function createConfigSettings(d: {
       dashboard,
       running,
       pendingRestart: e.applies === 'next_start' && !same(dashboard, startDash),
+      ...(def ? { list: listView(def, typeof value === 'string' ? value : null) } : {}),
+      ...(changed ? { defaultChanged: changed } : {}),
+    };
+  };
+
+  /** C1.2: a layered list as the page shows it. */
+  const listView = (def: LayeredListDef, raw: string | null): ListView => {
+    let parsed: ParsedListSetting | null;
+    try {
+      parsed = raw === null || raw.trim() === '' ? null : parseListSetting(def, raw);
+    } catch {
+      parsed = null;
+    }
+    const news = listNews(def.key, readMeta(db, def.key));
+    const newKeys = new Set(news.map((n) => entryKey(def, n.value)));
+    const effective = effectiveListOf(def, parsed);
+    const kept = new Set(effective.map((v) => entryKey(def, v)));
+    const value = parsed?.form === 'layered' ? parsed.value : null;
+    const defaultKeys = new Set(def.defaults.map((d) => entryKey(def, d)));
+    return {
+      kind: def.kind,
+      form: parsed?.form ?? 'layered',
+      defaults: def.defaults.map((d) => ({
+        value: d,
+        removed: !kept.has(entryKey(def, d)),
+        isNew: newKeys.has(entryKey(def, d)),
+        replaces: def.replaces[d] ?? [],
+      })),
+      additions:
+        value !== null
+          ? value.add.map((a) => ({ value: a.value, note: a.note ?? null }))
+          : effective
+              .filter((v) => !defaultKeys.has(entryKey(def, v)))
+              .map((v) => ({ value: v, note: null })),
+      effective,
+      newSince: news,
+      maxEntries: def.maxEntries,
+      maxLength: def.maxLength,
     };
   };
 
@@ -356,8 +446,12 @@ export function createConfigSettings(d: {
       pendingRestart: entries.filter((x) => x.pendingRestart).length,
       restart: cfg.restart.status(),
       dropped: cfg.dropped ?? [],
+      attention: attention(),
     };
   };
+
+  /** C1.2: the settings with news in their defaults. */
+  const attention = (): string[] => settingsNeedingAttention(db, (key) => cfg.live.get(key) !== undefined);
 
   const entryOr404 = (key: string): SettingEntry => {
     const e = registryEntry(key);
@@ -543,16 +637,71 @@ export function createConfigSettings(d: {
       setLegacy(e, value);
       return viewOf(e);
     }
+    const def = layeredListDef(e.key);
     const before = describe(e);
     let v: OverrideValue;
+    let converted: ReturnType<typeof layeredInput> | null = null;
     try {
-      v = validateSettingValue(e, value, env, cfg.live.all());
+      if (def) {
+        converted = layeredInput(def, value);
+        v = validateSettingValue(e, converted.text, env, cfg.live.all());
+      } else v = validateSettingValue(e, value, env, cfg.live.all());
     } catch (err) {
+      if (err instanceof ListSettingError) throw new AdminHttpError(400, 'INVALID_INPUT', err.message);
       return bad(err);
     }
     cfg.live.set(e.key, v, 'owner', d.now());
     const after = describe(e);
-    audit('settings.config', e.key, before, { ...after, applies: e.applies });
+    if (def) {
+      // Saving is looking: the defaults as they are now have been seen.
+      writeMeta(db, e.key, { ...(readMeta(db, e.key) ?? {}), seen: currentSeen(def) }, 'owner', d.now());
+      audit('settings.config', e.key, before, {
+        ...after,
+        applies: e.applies,
+        ...(converted?.fromPlain ? { convertedFromPlain: true } : {}),
+      });
+    } else {
+      if (tracksScalarDefault(e)) writeMeta(db, e.key, { defaultAtSet: e.default }, 'owner', d.now());
+      audit('settings.config', e.key, before, { ...after, applies: e.applies });
+    }
+    return viewOf(e);
+  };
+
+  /**
+   * C1.2: a list setting's input as the text to store: `{add, remove}` (an object, or its JSON), or a plain list (a
+   * JSON array, an array, or for terms a comma-separated line), converted against the defaults it matches.
+   */
+  const layeredInput = (def: LayeredListDef, value: unknown): { text: string; fromPlain: boolean } => {
+    let parsed: ParsedListSetting;
+    if (typeof value === 'string') parsed = parseListSetting(def, value);
+    else if (Array.isArray(value)) parsed = parseListSetting(def, JSON.stringify(value));
+    else parsed = { form: 'layered', value: normaliseLayered(def, value) };
+    if (parsed.form === 'plain')
+      return { text: layeredText(convertPlain(def, parsed.values).value), fromPlain: true };
+    return { text: layeredText(parsed.value), fromPlain: false };
+  };
+
+  /** C1.2: the owner has looked at what changed in a setting's defaults. */
+  const acknowledge = (key: string): ConfigEntryView => {
+    const e = entryOr404(key);
+    refuseIfNotEditable(e);
+    const def = layeredListDef(e.key);
+    const meta = readMeta(db, e.key) ?? {};
+    if (def) {
+      const news = listNews(e.key, meta).map((n) => n.value);
+      writeMeta(db, e.key, { ...meta, seen: currentSeen(def) }, 'owner', d.now());
+      if (news.length > 0) audit('settings.acknowledged', e.key, { newDefaults: news }, null);
+    } else if (tracksScalarDefault(e)) {
+      const changed = scalarDefaultChange(e, meta, cfg.live.get(e.key) !== undefined);
+      writeMeta(db, e.key, { ...meta, acknowledged: e.default }, 'owner', d.now());
+      if (changed) audit('settings.acknowledged', e.key, { defaultChanged: changed }, null);
+    } else {
+      throw new AdminHttpError(
+        409,
+        'NOTHING_TO_ACKNOWLEDGE',
+        `${e.key} has no default changes to acknowledge.`,
+      );
+    }
     return viewOf(e);
   };
 
@@ -565,12 +714,22 @@ export function createConfigSettings(d: {
     }
     const before = describe(e);
     cfg.live.set(e.key, null, 'owner', d.now());
+    const def = layeredListDef(e.key);
+    if (def)
+      writeMeta(db, e.key, { ...(readMeta(db, e.key) ?? {}), seen: currentSeen(def) }, 'owner', d.now());
     const after = describe(e);
     audit('settings.config_reset', e.key, before, { ...after, applies: e.applies });
     return viewOf(e);
   };
 
-  return { list, set, reset, entry: (key: string) => viewOf(entryOr404(key)) };
+  return {
+    list,
+    set,
+    reset,
+    acknowledge,
+    attention,
+    entry: (key: string) => viewOf(entryOr404(key)),
+  };
 }
 
 export type ConfigSettings = ReturnType<typeof createConfigSettings>;
