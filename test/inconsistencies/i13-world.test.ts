@@ -117,11 +117,10 @@ const waitJob = async (jobId: string) => {
   expect(j.status, JSON.stringify(j.lastError)).toBe('succeeded');
   expect(j.origin).toMatchObject({ ownerConfirmed: true });
 };
-const item = async (key: string) => (await owner.get(`/inconsistencies/item?project=${PROJECT}&key=${key}`)).json.item;
+const item = async (key: string) =>
+  (await owner.get(`/inconsistencies/item?project=${PROJECT}&key=${key}`)).json.item;
 const audited = (action: string) =>
-  (
-    w.stack.db.prepare('SELECT count(*) AS n FROM audit_log WHERE action = ?').get(action) as { n: number }
-  ).n;
+  (w.stack.db.prepare('SELECT count(*) AS n FROM audit_log WHERE action = ?').get(action) as { n: number }).n;
 
 describe('I1.3: a question the owner can answer and action (the MSO case)', () => {
   let key = '';
@@ -190,7 +189,12 @@ describe('I1.3: a question the owner can answer and action (the MSO case)', () =
     expect(i.fix).toBeNull();
     // Never a side without a passage: the ruling stands on its page, with its words.
     const ruling = i.passages.find((p: any) => p.passageId === rulingId());
-    expect(ruling).toMatchObject({ role: 'side', side: 'withdrawn', excerpt: RULING, page: { id: X.rulings } });
+    expect(ruling).toMatchObject({
+      role: 'side',
+      side: 'withdrawn',
+      excerpt: RULING,
+      page: { id: X.rulings },
+    });
     expect(i.passages.filter((p: any) => p.side === 'it happened')).toHaveLength(4);
   });
 

@@ -273,7 +273,13 @@ describe('the Inconsistencies page (I1.2)', () => {
             pageName: 'Nahla',
             documentId: 'd2',
             reason: '',
-            blocks: [{ blockId: 'b2', markdown: 'Nahla’s MSO support saved her.', suggested: 'Nahla stood by Mehrana.' }],
+            blocks: [
+              {
+                blockId: 'b2',
+                markdown: 'Nahla’s MSO support saved her.',
+                suggested: 'Nahla stood by Mehrana.',
+              },
+            ],
           },
         },
       }),

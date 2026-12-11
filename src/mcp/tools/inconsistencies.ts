@@ -274,7 +274,9 @@ export function inconsistencyTools(deps: ToolDeps) {
                 .min(1)
                 .max(64)
                 .optional()
-                .describe('The page the passage is on, when it is not in the subject’s context (any current canon).'),
+                .describe(
+                  'The page the passage is on, when it is not in the subject’s context (any current canon).',
+                ),
               side: z
                 .string()
                 .min(1)

@@ -1934,12 +1934,12 @@ export class Inconsistencies {
         (r) =>
           r.id !== parent?.report.id &&
           (r.dedupeKey === dedupeKey ||
-          (textKey(r.aspect) === aspectKey &&
-            r.passages.some(
-              (p) =>
-                (p.role === 'stale' || p.role === 'side') &&
-                (staleIds.includes(p.passageId) || staleHashes.has(normHash(p.text))),
-            ))),
+            (textKey(r.aspect) === aspectKey &&
+              r.passages.some(
+                (p) =>
+                  (p.role === 'stale' || p.role === 'side') &&
+                  (staleIds.includes(p.passageId) || staleHashes.has(normHash(p.text))),
+              ))),
       );
     if (standing)
       throw new InconsistencyError(
@@ -1955,15 +1955,15 @@ export class Inconsistencies {
     const matchKeys = [...this.store.suppressedMatches(projectId)];
     const ruleHit = parent
       ? undefined
-      : staleIds.find((id) => ruleKeys.some((k) => k.includes(`:${id}:`))) ??
-      staleIds.find((id) => {
-        const h = normHash(byId.get(id)!.text);
-        return matchKeys.some(
-          (k) =>
-            (k.startsWith('rd:') && k.endsWith(`:h:${h}`)) ||
-            k === reportMatchKey(s.key, aspect, byId.get(id)!.text),
-        );
-      });
+      : (staleIds.find((id) => ruleKeys.some((k) => k.includes(`:${id}:`))) ??
+        staleIds.find((id) => {
+          const h = normHash(byId.get(id)!.text);
+          return matchKeys.some(
+            (k) =>
+              (k.startsWith('rd:') && k.endsWith(`:h:${h}`)) ||
+              k === reportMatchKey(s.key, aspect, byId.get(id)!.text),
+          );
+        }));
     if (ruleHit)
       throw new InconsistencyError(
         409,
@@ -2323,7 +2323,11 @@ export class Inconsistencies {
         ? {
             decided: r.passages
               .filter((p) => p.role === 'authority')
-              .map((p) => ({ passageId: p.passageId, page: { id: p.pageId, name: p.pageName }, excerpt: p.text })),
+              .map((p) => ({
+                passageId: p.passageId,
+                page: { id: p.pageId, name: p.pageName },
+                excerpt: p.text,
+              })),
             awaitingCorrection: rows
               .filter((c) => c.state === 'pending')
               .map((c) => ({
@@ -2424,7 +2428,12 @@ export class Inconsistencies {
         matchKeys: this.matchKeysOfReport(r),
         by: actor,
       });
-      this.store.prioritise(projectId, r.subjectKey, `The owner answered ${itemKey}: ${clip(text, 200)}`, actor);
+      this.store.prioritise(
+        projectId,
+        r.subjectKey,
+        `The owner answered ${itemKey}: ${clip(text, 200)}`,
+        actor,
+      );
       this.d.audit?.(actor, 'inconsistency.answer', itemKey, undefined, { projectId, kind: 'other', text });
       this.resolved(projectId, itemKey);
       return this.store.report(projectId, r.id)!;
@@ -2802,7 +2811,9 @@ export class Inconsistencies {
               blockId: p.blockId,
               excerpt: p.text,
               ...(correction ? { correction } : {}),
-              ...(c ? { correctionState: c.state, ...(c.correctionBy ? { correctionBy: c.correctionBy } : {}) } : {}),
+              ...(c
+                ? { correctionState: c.state, ...(c.correctionBy ? { correctionBy: c.correctionBy } : {}) }
+                : {}),
               ...(c?.error && c.state === 'pending' ? { error: c.error } : {}),
               ...(p.side ? { side: p.side } : {}),
               ...(p.changedAt ? { changedAt: p.changedAt } : {}),
@@ -2812,7 +2823,10 @@ export class Inconsistencies {
         agent: r.principalLabel,
         decision: d,
         // A question has no losing side to fix until the owner answers it (I1.3: with a side).
-        fix: r.kind === 'question' && (!r.answer || r.answer.kind === 'other' || r.answer.kind === 'both') ? null : 'fix',
+        fix:
+          r.kind === 'question' && (!r.answer || r.answer.kind === 'other' || r.answer.kind === 'both')
+            ? null
+            : 'fix',
         createdAt: r.createdAt,
         reportKind: r.kind,
         basis: r.basis,
@@ -3278,7 +3292,11 @@ export class Inconsistencies {
     let note: string;
     if (w.kind === 'fix') {
       if (!this.fixer)
-        throw new InconsistencyError(503, 'FIX_UNAVAILABLE', 'The fix is not available in this bridge build.');
+        throw new InconsistencyError(
+          503,
+          'FIX_UNAVAILABLE',
+          'The fix is not available in this bridge build.',
+        );
       const after = w.text.replace(/\s+/g, ' ').trim();
       if (after === '' || after === tidy(row.text))
         throw new InconsistencyError(400, 'NOTHING_TO_CHANGE', 'The new text is the passage as it stands.');
@@ -3295,7 +3313,11 @@ export class Inconsistencies {
       note = `“${clip(row.text, 300)}” → “${clip(after, 300)}”`;
     } else {
       if (!this.editor)
-        throw new InconsistencyError(503, 'FIX_UNAVAILABLE', 'The fix is not available in this bridge build.');
+        throw new InconsistencyError(
+          503,
+          'FIX_UNAVAILABLE',
+          'The fix is not available in this bridge build.',
+        );
       const documentId = w.documentId ?? row.documentId;
       if (!documentId)
         throw new InconsistencyError(400, 'NOT_A_BLOCK', 'This passage is in the sidebar: edit it with Fix.');
@@ -3379,14 +3401,20 @@ export class Inconsistencies {
     let closed = 0;
     const decisions = new Map(this.store.decisions(projectId).map((d) => [d.itemKey, d]));
     const finished = (d: StoredDecision | undefined) =>
-      !!d && (d.decision === 'intentional' || d.decision === 'dismissed' || d.decision === 'not_now' || d.decision === 'fixed' || d.decision === 'fixing');
+      !!d &&
+      (d.decision === 'intentional' ||
+        d.decision === 'dismissed' ||
+        d.decision === 'not_now' ||
+        d.decision === 'fixed' ||
+        d.decision === 'fixing');
     let rows = this.store.allCorrections(projectId);
     // Every open report's losing passages get their rows (a report from before I1.3, or a new one).
     for (const r of this.store.reports(projectId, { states: ['open'] })) {
       const key = `ir:${r.id}`;
       if (rows.has(key) || finished(decisions.get(key))) continue;
       if (r.kind === 'question' && r.answer?.kind !== 'side') continue;
-      if (r.linkedItem && this.store.report(projectId, r.linkedItem.slice(3))?.answer?.kind !== 'other') continue;
+      if (r.linkedItem && this.store.report(projectId, r.linkedItem.slice(3))?.answer?.kind !== 'other')
+        continue;
       const own = this.rowsOf(r);
       if (own.length > 0) this.store.setCorrections(projectId, key, own);
     }
@@ -3469,7 +3497,8 @@ export class Inconsistencies {
     });
     this.store.setReportState(projectId, r.id, 'fixed');
     for (const x of this.store.linkedReports(projectId, key))
-      if (x.state === 'open' && r.answer?.kind !== 'other') this.store.setReportState(projectId, x.id, 'fixed');
+      if (x.state === 'open' && r.answer?.kind !== 'other')
+        this.store.setReportState(projectId, x.id, 'fixed');
     this.d.audit?.('system', 'inconsistency.fixed', key, undefined, {
       projectId,
       corrections: rows.map((c) => ({ passageId: c.passageId, state: c.state })),

@@ -259,7 +259,8 @@ export function InconsistenciesPage() {
       {view === 'items' && list.data && (
         <p className="small-text muted" data-testid="inc-counts">
           {(counts.open ?? 0) + (counts.answered ?? 0)} open: {counts.rule ?? 0} from the rules,{' '}
-          {counts.agent ?? 0} from agents{counts.answered ? `; ${counts.answered} answered, awaiting corrections` : ''}.
+          {counts.agent ?? 0} from agents
+          {counts.answered ? `; ${counts.answered} answered, awaiting corrections` : ''}.
         </p>
       )}
       {view === 'items' && list.error && <ErrorNote error={list.error} onRetry={list.reload} />}
@@ -302,7 +303,9 @@ function Passage({ p }: { p: PassageView }) {
 }
 
 /** I1.3 (ADR 0102): a question's sides: passages with one `side` label are one side (default: each its own). */
-function sidesOf(passages: readonly PassageView[]): { readonly label: string; readonly passages: PassageView[] }[] {
+function sidesOf(
+  passages: readonly PassageView[],
+): { readonly label: string; readonly passages: PassageView[] }[] {
   const out = new Map<string, PassageView[]>();
   for (const p of passages) {
     if (p.role !== 'side' || !p.passageId) continue;
@@ -318,12 +321,13 @@ const CORRECTION_LABEL: Readonly<Record<NonNullable<PassageView['correctionState
   corrected: 'corrected',
   changed: 'changed on its page',
 };
-const CORRECTION_TONE: Readonly<Record<NonNullable<PassageView['correctionState']>, 'warn' | 'info' | 'ok'>> = {
-  pending: 'warn',
-  fixing: 'info',
-  corrected: 'ok',
-  changed: 'ok',
-};
+const CORRECTION_TONE: Readonly<Record<NonNullable<PassageView['correctionState']>, 'warn' | 'info' | 'ok'>> =
+  {
+    pending: 'warn',
+    fixing: 'info',
+    corrected: 'ok',
+    changed: 'ok',
+  };
 
 const NOT_A_CONFLICT_TIP =
   'Both stand as written: the bridge never raises this again for these passages, and agents read your note.';
@@ -348,7 +352,9 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
   const authority = i.passages.filter((p) => p.role === 'authority');
   const toast = useToast();
   // C1.1 (ADR 0099): Edit and apply (also Remove's preview, and where a Fix cannot be planned by itself).
-  const [draft, setDraft] = useState<{ draft: EditDraft; removing: boolean; passageId?: string } | null>(null);
+  const [draft, setDraft] = useState<{ draft: EditDraft; removing: boolean; passageId?: string } | null>(
+    null,
+  );
   const [drafting, setDrafting] = useState(false);
   const choose = (p: PassageView) => {
     setWhich(p.passageId ?? '');
@@ -426,7 +432,11 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
         const d = draftFrom(e);
         if (d) {
           setPanel(null);
-          setDraft({ draft: d, removing: false, ...(chosen.passageId ? { passageId: chosen.passageId } : {}) });
+          setDraft({
+            draft: d,
+            removing: false,
+            ...(chosen.passageId ? { passageId: chosen.passageId } : {}),
+          });
           return undefined;
         }
         throw e;
@@ -561,7 +571,9 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
         <div className="inc-side-by-side" data-testid="sides">
           {sides.map((s, n) => (
             <div key={s.label} data-side={s.label}>
-              <h3 className="small-text">{sides.length === 2 ? (n === 0 ? 'One side' : 'The other side') : `Side ${n + 1}`}</h3>
+              <h3 className="small-text">
+                {sides.length === 2 ? (n === 0 ? 'One side' : 'The other side') : `Side ${n + 1}`}
+              </h3>
               {s.passages.map((p) => (
                 <div key={p.passageId}>
                   <Passage p={p} />
@@ -571,7 +583,12 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
                 <Button
                   disabled={!project}
                   title="These passages are right: every other passage loses and needs its correction."
-                  onClick={() => startAnswer('side', s.passages.map((p) => p.passageId!))}
+                  onClick={() =>
+                    startAnswer(
+                      'side',
+                      s.passages.map((p) => p.passageId!),
+                    )
+                  }
                 >
                   This side is right…
                 </Button>
@@ -605,8 +622,12 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
                 <Passage p={p} />
                 {p.correctionState && (
                   <div className="row">
-                    <Badge tone={CORRECTION_TONE[p.correctionState]}>{CORRECTION_LABEL[p.correctionState]}</Badge>
-                    {p.correctionBy && <span className="small-text muted">correction by {p.correctionBy}</span>}
+                    <Badge tone={CORRECTION_TONE[p.correctionState]}>
+                      {CORRECTION_LABEL[p.correctionState]}
+                    </Badge>
+                    {p.correctionBy && (
+                      <span className="small-text muted">correction by {p.correctionBy}</span>
+                    )}
                   </div>
                 )}
                 {p.correction && p.correction !== p.excerpt && (
@@ -619,31 +640,35 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
                     Not written: {p.error}
                   </p>
                 )}
-                {isReport && actionable && i.fix === 'fix' && !draft && (!p.correctionState || p.correctionState === 'pending') && (
-                  <div className="row">
-                    <Button
-                      disabled={!project}
-                      onClick={() => {
-                        choose(p);
-                        setPanel(panel === 'fix' && which === p.passageId ? null : 'fix');
-                      }}
-                    >
-                      Fix…
-                    </Button>
-                    {p.blockId && (
+                {isReport &&
+                  actionable &&
+                  i.fix === 'fix' &&
+                  !draft &&
+                  (!p.correctionState || p.correctionState === 'pending') && (
+                    <div className="row">
                       <Button
-                        busy={drafting}
                         disabled={!project}
                         onClick={() => {
                           choose(p);
-                          void openEditor(false, p);
+                          setPanel(panel === 'fix' && which === p.passageId ? null : 'fix');
                         }}
                       >
-                        Edit and apply…
+                        Fix…
                       </Button>
-                    )}
-                  </div>
-                )}
+                      {p.blockId && (
+                        <Button
+                          busy={drafting}
+                          disabled={!project}
+                          onClick={() => {
+                            choose(p);
+                            void openEditor(false, p);
+                          }}
+                        >
+                          Edit and apply…
+                        </Button>
+                      )}
+                    </div>
+                  )}
               </div>
             ))}
           </div>
@@ -652,7 +677,8 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
       {i.reasoning && <p className="small-text muted">{i.reasoning}</p>}
       {i.decision && i.decision.decision !== 'answered' && (
         <p className="small-text" data-testid="decision">
-          {DECISION_LABEL[i.decision.decision] ?? i.decision.decision} {fmtTime(Date.parse(i.decision.decidedAt))}
+          {DECISION_LABEL[i.decision.decision] ?? i.decision.decision}{' '}
+          {fmtTime(Date.parse(i.decision.decidedAt))}
           {i.decision.note ? `: ${i.decision.note}` : ''}
           {i.decision.jobId ? ` (job ${i.decision.jobId})` : ''}
         </p>
@@ -875,7 +901,8 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
               variant="primary"
               busy={busy}
               disabled={
-                (answerKind === 'side' && picked.length === 0) || (answerKind === 'other' && other.trim() === '')
+                (answerKind === 'side' && picked.length === 0) ||
+                (answerKind === 'other' && other.trim() === '')
               }
             >
               {answerKind === 'side'

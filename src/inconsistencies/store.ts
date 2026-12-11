@@ -81,13 +81,7 @@ export type ReportState = 'open' | 'intentional' | 'dismissed' | 'not_now' | 'fi
  * failed (the item is open again, with the error).
  */
 export type Decision =
-  | 'intentional'
-  | 'dismissed'
-  | 'not_now'
-  | 'answered'
-  | 'fixing'
-  | 'fixed'
-  | 'fix_failed';
+  'intentional' | 'dismissed' | 'not_now' | 'answered' | 'fixing' | 'fixed' | 'fix_failed';
 /** I1.2 (ADR 0097, part 3): what a report is. */
 export const REPORT_KINDS = ['stale', 'authority_outdated', 'internal', 'unowned', 'question'] as const;
 export type ReportKind = (typeof REPORT_KINDS)[number];

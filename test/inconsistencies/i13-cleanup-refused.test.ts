@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument -- parsed JSON */
+/* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-argument -- parsed JSON */
 /**
  * I1.3 (ADR 0102, part 5) against the REAL stack on the mock LegendKeeper (never the live bridge, never LegendKeeper):
  * a clean-up write LegendKeeper refuses is never a dead end. The mock answers the Accept's write 400 INVALID_CONTENT;
@@ -17,7 +17,12 @@ const t = (text: string) => ({ text });
 const b = (text: string) => ({ text, bold: true });
 const i = (text: string) => ({ text, italic: true });
 const para = (id: string, ...content: unknown[]) => ({ id, kind: 'paragraph', content });
-const canon = { Status: 'Authoritative', 'Continuity Type': 'CANON', Continuity: 'Main', Inheritance: 'None' };
+const canon = {
+  Status: 'Authoritative',
+  'Continuity Type': 'CANON',
+  Continuity: 'Main',
+  Inheritance: 'None',
+};
 
 let w: F4bWorld;
 let owner: ReturnType<typeof ownerClient>;
@@ -57,7 +62,8 @@ beforeAll(async () => {
         (k) =>
           [
             k,
-            ({ ...canon, Subject: 'Coronation Registers', 'Reference Type': 'General Source' } as any)[k] ?? '',
+            ({ ...canon, Subject: 'Coronation Registers', 'Reference Type': 'General Source' } as any)[k] ??
+              '',
           ] as [string, string],
       ),
     ),
@@ -96,7 +102,11 @@ describe('I1.3: a refused clean-up write is never a dead end', () => {
       project: PROJECT,
       page: PAGE,
       findings: [f.key],
-      accounting: ((f.items ?? []) as any[]).map((x) => ({ item: x.text, as: 'superseded', note: 'withdrawn' })),
+      accounting: ((f.items ?? []) as any[]).map((x) => ({
+        item: x.text,
+        as: 'superseded',
+        note: 'withdrawn',
+      })),
       reason: 'Withdrawn records.',
       run: 'i13-ref',
     });
@@ -136,7 +146,9 @@ describe('I1.3: a refused clean-up write is never a dead end', () => {
 
     // Accept again: written, with If-Match, and the refusal cleared.
     const before = w.stack.mock.calls.length;
-    const again = await owner.post(`/cleanup/proposals/${prop.id}/accept?project=${PROJECT}`, { confirm: true });
+    const again = await owner.post(`/cleanup/proposals/${prop.id}/accept?project=${PROJECT}`, {
+      confirm: true,
+    });
     expect(again.status, JSON.stringify(again.json)).toBe(200);
     expect(await finished(again.json.jobId as string)).toBe('succeeded');
     w.stack.runtime.cleanup.settle(PROJECT);

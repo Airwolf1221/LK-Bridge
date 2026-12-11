@@ -3557,6 +3557,33 @@ written, text changes' added words) is checked against the heading and phrase pa
 what the page already held. `warn` adds `canonOnly` `{ warning, findings }` to the result; `refuse` returns `CANON_ONLY`
 and nothing is written or proposed. `cleanup_apply`, the owner's clean-up accepts and `inconsistency_fix` are exempt.
 
+## Answers the agents action; refused clean-up writes (I1.3)
+
+[ADR 0102](adr/0102-i13-answers-corrections-refused-writes.md) · Guide section
+[Inconsistency sweeps](bridge-guide.md#inconsistency-sweeps). No new tools; still on the bridge's own data.
+
+**`inconsistency_report`, widened.**
+
+- `answering`: the key of an item the owner answered. The report is linked to it, its `basis` is `owner` (no basis
+  check), and its corrections fill the item's rows awaiting them. Refusals: `NOT_ANSWERED` (no answer yet),
+  `OTHER_SUBJECT`, `NOT_AWAITING` (a losing passage the item no longer awaits: corrected, or changed on its page),
+  `INVALID_REPORT` (a question cannot answer one). `DUPLICATE_REPORT` on an answered item says to pass `answering`.
+- A passage may stand anywhere in current canon: pass its `pageId` with its `passageId` (a page that does not name the
+  subject, such as a ruling that withdraws an episode). Off current canon it is refused (`PASSAGE_NOT_CANON`). A
+  question's passages each name their `side` label, at least two sides.
+- The result carries `answering`.
+
+**`inconsistency_subject_context`.** `ownerAnswers` (each answered question with the owner's words and the passages
+awaiting correction) and `rules`, which begin with "The owner's answers beat every other rule".
+
+**`inconsistency_decisions`.** `decision` takes `intentional` (Not a conflict), `not_now`, `answered`, `fixed`
+(`dismissed` reads as Not a conflict); each decision says what it means, and an answered item gives its question,
+answer (`kind`: `side`, `both`, `other`), the sides or follow-ups, the passages awaiting a correction and what to do.
+
+**Clean-up.** Every edit is normalised and validated before it is sent; a block that would be refused is not sent
+(`NEEDS_EDIT`, with the block in the draft). A proposal LegendKeeper refuses is open again with `refused` (the block
+and why) on the dashboard. The items a removal would lose are found per block; headings are not items.
+
 ## Image upload (v1: `lk_upload_image`)
 
 `lk_upload_image` runs one `upload_image` job of three steps (it needs scope `write`: uploads are not proposable in v1, so at `propose` it, and raw `createImageUpload` / `createImageAsset` calls, are refused before anything is sent; v2 D3's `upload_image` stages instead):

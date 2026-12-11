@@ -529,7 +529,8 @@ export function planProseFix(
     // I1.3 (ADR 0102, part 5): normalised and checked as LegendKeeper checks it; a refusal stops with the block shown.
     const prepared = prepareEdit(body, after);
     if (!prepared.ok) {
-      const blockId = prepared.blockId && contents.has(prepared.blockId) ? prepared.blockId : [...contents.keys()][0]!;
+      const blockId =
+        prepared.blockId && contents.has(prepared.blockId) ? prepared.blockId : [...contents.keys()][0]!;
       const runs = byBlock.get(blockId)?.runs ?? [];
       for (const x of docPlanned)
         skip(x.f, `it cannot be written: ${prepared.why}`, 'refused', {

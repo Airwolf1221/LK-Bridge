@@ -151,7 +151,8 @@ export const EDITOR_RULES: readonly EditorRule[] = [
   },
   {
     id: 'run.emptyText',
-    message: 'A text run holds at least one character (the editor refuses empty text, with or without formatting).',
+    message:
+      'A text run holds at least one character (the editor refuses empty text, with or without formatting).',
     source:
       'I1.3 (ADR 0102): LegendKeeper answered INVALID_CONTENT to a clean-up write (Ayullid Caliphate - Polity, 11 December 2026); the editor has no empty text node.',
     breaks: (b) => runs(b).some((r) => typeof r.text === 'string' && r.text === ''),
@@ -160,7 +161,7 @@ export const EDITOR_RULES: readonly EditorRule[] = [
     id: 'container.empty',
     message: 'A list, list item, task list, table or table row holds at least one block.',
     source:
-      'I1.3 (ADR 0102): the editor\'s content rules (a list holds one item or more; a list item starts with a paragraph; a table one row or more).',
+      "I1.3 (ADR 0102): the editor's content rules (a list holds one item or more; a list item starts with a paragraph; a table one row or more).",
     breaks: (b) =>
       EMPTY_REFUSED.has(b.kind) && (!Array.isArray(b.children) || (b.children as unknown[]).length === 0),
   },

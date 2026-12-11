@@ -1164,7 +1164,10 @@ export class Cleanup {
       const ok = o.state === 'succeeded';
       if (!ok && contentRefusal(o)) {
         // I1.3 (ADR 0102, part 5): never a dead end: open again, with the block refused and why.
-        this.refuse(projectId, p.id, { blockId: o.blockId ?? null, why: o.error ?? 'LegendKeeper refused it.' });
+        this.refuse(projectId, p.id, {
+          blockId: o.blockId ?? null,
+          why: o.error ?? 'LegendKeeper refused it.',
+        });
         continue;
       }
       this.d.db
@@ -1423,7 +1426,9 @@ export class Cleanup {
 function accountingView(p: CleanupProposal): Obj {
   const items = p.accounting.items;
   if (!Array.isArray(items)) return p.accounting;
-  const real = new Set(uniqueItems(p.removedText, { headings: p.headings }).map((x) => `${x.kind}:${normText(x.text)}`));
+  const real = new Set(
+    uniqueItems(p.removedText, { headings: p.headings }).map((x) => `${x.kind}:${normText(x.text)}`),
+  );
   return {
     ...p.accounting,
     items: (items as { kind?: unknown; text?: unknown }[]).filter(

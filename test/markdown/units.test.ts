@@ -251,7 +251,13 @@ describe('editor rules', () => {
     // I1.3 (ADR 0102): the shapes a cut can leave that LegendKeeper answers INVALID_CONTENT to.
     [
       'run.emptyText',
-      { kind: 'paragraph', content: [{ text: 'Lead.', bold: true }, { text: '', bold: true }] },
+      {
+        kind: 'paragraph',
+        content: [
+          { text: 'Lead.', bold: true },
+          { text: '', bold: true },
+        ],
+      },
       at([]),
       { kind: 'paragraph', content: [{ text: 'Lead.', bold: true }] },
       at([]),

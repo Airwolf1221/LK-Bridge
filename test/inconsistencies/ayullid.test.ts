@@ -132,7 +132,9 @@ describe('I1.3: the Ayullid clean-up writes a document LegendKeeper accepts', ()
     expect(refused.ok).toBe(false);
     if (!refused.ok) {
       expect(refused.blockId).toBe('at0000009');
-      expect(refused.why).toMatch(/LegendKeeper would refuse it: .*container\.empty|holds at least one block/u);
+      expect(refused.why).toMatch(
+        /LegendKeeper would refuse it: .*container\.empty|holds at least one block/u,
+      );
     }
   });
 
@@ -158,7 +160,11 @@ describe('I1.3: the Ayullid item list holds real items only', () => {
 
   it('no heading’s words, nothing run across a heading and the text after it, no duplicates', () => {
     const items = uniqueItems(removed, { headings: RETAINED }).map((i) => i.text);
-    for (const junk of ['Original Non-current Sources Retained', 'Original Ak-Orda The', 'History Legacy Source'])
+    for (const junk of [
+      'Original Non-current Sources Retained',
+      'Original Ak-Orda The',
+      'History Legacy Source',
+    ])
       expect(items).not.toContain(junk);
     expect(items.some((i) => /\n/u.test(i))).toBe(false);
     expect(items).toEqual(expect.arrayContaining(['Ak-Orda', '2A 400', '2A 407']));

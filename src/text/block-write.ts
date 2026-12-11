@@ -167,7 +167,11 @@ export async function runBodyEdit(
   // I1.3 (ADR 0102, part 5): normalised and checked with the markdown model's rules before anything is sent.
   const prepared = prepareEdit(w.before, w.after);
   if (!prepared.ok)
-    throw refusedDraft({ pageId: w.pageId, pageName: w.pageName, documentId: w.documentId }, w.before, prepared);
+    throw refusedDraft(
+      { pageId: w.pageId, pageName: w.pageName, documentId: w.documentId },
+      w.before,
+      prepared,
+    );
   const after = prepared.after;
   const plan = planBlockwise(w.before, after, {
     unwritable: unwritableIds(w.before),

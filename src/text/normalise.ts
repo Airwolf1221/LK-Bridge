@@ -148,7 +148,8 @@ function indexOf(list: readonly unknown[]): Map<string, { content: string; child
 /** The block with a fresh id on it and on every block inside it. */
 function reminted(b: Obj, mint: () => string): Obj {
   const out: Obj = { ...b, ...(typeof b.id === 'string' ? { id: mint() } : {}) };
-  if (Array.isArray(b.children)) out.children = (b.children as unknown[]).filter(isObj).map((c) => reminted(c, mint));
+  if (Array.isArray(b.children))
+    out.children = (b.children as unknown[]).filter(isObj).map((c) => reminted(c, mint));
   return out;
 }
 
@@ -297,7 +298,12 @@ export function validateEdit(beforeRead: readonly unknown[], afterRead: readonly
   const old = new Map<string, { problems: Set<string>; own: string }>();
   const ownKey = (b: Obj) =>
     canon(Object.fromEntries(Object.entries(b).filter(([k]) => k !== 'children'))) +
-    (Array.isArray(b.children) ? `|${(b.children as unknown[]).filter(isObj).map((c) => idOf(c) ?? '?').join(',')}` : '');
+    (Array.isArray(b.children)
+      ? `|${(b.children as unknown[])
+          .filter(isObj)
+          .map((c) => idOf(c) ?? '?')
+          .join(',')}`
+      : '');
   const visit = (
     list: readonly unknown[],
     ancestors: LkBlock[],
@@ -316,14 +322,14 @@ export function validateEdit(beforeRead: readonly unknown[], afterRead: readonly
     const ps = [...editorProblems(b, { ancestors, index }), ...fieldProblems(b, depth)];
     old.set(id, {
       problems: new Set(ps.map((p) => `${p.rule ?? p.code}:${p.path ?? ''}`)),
-      own: ownKey(b as unknown as Obj),
+      own: ownKey(b),
     });
   });
   const out: EditProblem[] = [];
   visit(after, [], (b, ancestors, index, depth) => {
     const id = typeof b.id === 'string' ? b.id : null;
     const was = id ? old.get(id) : undefined;
-    if (was && was.own === ownKey(b as unknown as Obj)) {
+    if (was && was.own === ownKey(b)) {
       // Unchanged itself: only a structural rule its new place breaks (a parent emptied around it, say).
       for (const p of editorProblems(b, { ancestors, index }))
         if (!was.problems.has(`${p.rule ?? p.code}:${p.path ?? ''}`)) out.push(view(p));

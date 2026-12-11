@@ -27,7 +27,11 @@ it('reopens INVALID_CONTENT proposals with the reason; Dismissed becomes Not a c
        VALUES (?, 'p1', 'ayul0001', 'Ayullid Caliphate - Polity', 'doc1', '{}', '{}', 'x', ?, 'failed', ?, 'job_1',
          'agent', 'Agent', 'r1', 0)`,
     );
-    proposal.run('cp_bad', 'h1', 'LegendKeeper answered 400 INVALID_CONTENT: Invalid content for block ap0000001.');
+    proposal.run(
+      'cp_bad',
+      'h1',
+      'LegendKeeper answered 400 INVALID_CONTENT: Invalid content for block ap0000001.',
+    );
     proposal.run('cp_412', 'h2', 'The page changed since it was read (412).');
     db.prepare(
       `INSERT INTO inconsistency_decisions (project_id, item_key, source, decision, decided_at, decided_by)
@@ -49,19 +53,23 @@ it('reopens INVALID_CONTENT proposals with the reason; Dismissed becomes Not a c
         refused: string;
       };
     expect(row('cp_bad')).toMatchObject({ state: 'open', job_id: null, refused: '[]' });
-    expect(row('cp_bad').error).toMatch(/^Reopened: LegendKeeper refused the earlier write \(.*INVALID_CONTENT/u);
+    expect(row('cp_bad').error).toMatch(
+      /^Reopened: LegendKeeper refused the earlier write \(.*INVALID_CONTENT/u,
+    );
     expect(row('cp_bad').error).toMatch(/Accept again, or Edit and apply\.$/u);
     expect(row('cp_412')).toMatchObject({ state: 'failed', job_id: 'job_1' });
     expect(
-      (db.prepare("SELECT decision FROM inconsistency_decisions WHERE item_key = 'ir:ir_1'").get() as {
-        decision: string;
-      }).decision,
+      (
+        db.prepare("SELECT decision FROM inconsistency_decisions WHERE item_key = 'ir:ir_1'").get() as {
+          decision: string;
+        }
+      ).decision,
     ).toBe('intentional');
     expect(
-      (db.prepare("SELECT state, linked_item FROM inconsistency_reports WHERE id = 'ir_1'").get() as {
+      db.prepare("SELECT state, linked_item FROM inconsistency_reports WHERE id = 'ir_1'").get() as {
         state: string;
         linked_item: string | null;
-      }),
+      },
     ).toEqual({ state: 'intentional', linked_item: null });
     expect(db.pragma('foreign_key_check')).toEqual([]);
   } finally {
