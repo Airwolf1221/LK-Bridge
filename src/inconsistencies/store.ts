@@ -74,12 +74,20 @@ export interface DeclarationInput {
 
 // ============================================================================================ reports
 
-export type ReportState = 'open' | 'intentional' | 'dismissed' | 'fixed';
+/** I1.3 (ADR 0102): `not_now` (closed; raised again once its passages change). `dismissed` is read as intentional. */
+export type ReportState = 'open' | 'intentional' | 'dismissed' | 'not_now' | 'fixed';
 /**
  * I1.2 (ADR 0097, 0a): `fixing` while the Fix's job runs, `fixed` once it finished and verified, `fix_failed` when it
  * failed (the item is open again, with the error).
  */
-export type Decision = 'intentional' | 'dismissed' | 'fixing' | 'fixed' | 'fix_failed';
+export type Decision =
+  | 'intentional'
+  | 'dismissed'
+  | 'not_now'
+  | 'answered'
+  | 'fixing'
+  | 'fixed'
+  | 'fix_failed';
 /** I1.2 (ADR 0097, part 3): what a report is. */
 export const REPORT_KINDS = ['stale', 'authority_outdated', 'internal', 'unowned', 'question'] as const;
 export type ReportKind = (typeof REPORT_KINDS)[number];
@@ -87,12 +95,41 @@ export type ReportKind = (typeof REPORT_KINDS)[number];
 export const BASES = ['newer', 'valid', 'canon_date', 'consensus', 'owner'] as const;
 export type Basis = (typeof BASES)[number];
 
-/** The owner's answer to a question: the side chosen, with a note. */
+/**
+ * The owner's answer to a question. I1.3 (ADR 0102): `side` (this side is right: the passages named are decided, the
+ * rest lose and each needs its correction), `both` (both stand: not a conflict) or `other` (something else: the owner's
+ * own words, which the sweep acts on). Answers stored before I1.3 have no kind: they are `side` answers.
+ */
 export interface ReportAnswer {
+  readonly kind?: 'side' | 'both' | 'other';
   readonly side: readonly string[];
   readonly note: string;
   readonly by: string;
   readonly at: string;
+}
+
+/** I1.3 (ADR 0102): one losing passage of a decided item, with its own correction and its own write. */
+export type CorrectionState = 'pending' | 'fixing' | 'corrected' | 'changed';
+export interface StoredCorrection {
+  readonly itemKey: string;
+  readonly passageId: string;
+  readonly pageId: string;
+  readonly pageName: string;
+  readonly lifecycle: string | null;
+  readonly documentId: string | null;
+  readonly blockId: string | null;
+  readonly field: string | null;
+  readonly section: string | null;
+  readonly text: string;
+  readonly correction: string | null;
+  readonly correctionBy: string | null;
+  readonly reportId: string | null;
+  readonly state: CorrectionState;
+  readonly jobId: string | null;
+  readonly proposalId: string | null;
+  readonly error: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
 }
 
 /** One passage of a report, as the agent named it and the bridge found it. */
@@ -108,8 +145,10 @@ export interface ReportPassage {
   readonly field: string | null;
   readonly section: string | null;
   readonly text: string;
-  /** The stale passage rewritten (a stale passage only). */
+  /** The stale passage rewritten (a stale passage; I1.3: a question's side, for when the owner decides against it). */
   readonly correction?: string;
+  /** I1.3 (ADR 0102): the question's side it belongs to (passages with one label are one side). */
+  readonly side?: string;
   /** I1.2: when its current text first appeared (the change snapshots), or null when they do not reach back. */
   readonly changedAt?: string | null;
 }
@@ -134,6 +173,8 @@ export interface StoredReport {
   readonly question: string | null;
   readonly answer: ReportAnswer | null;
   readonly flipped: boolean;
+  /** I1.3 (ADR 0102): the answered item this report corrects (the sweep filing the owner's answer), or null. */
+  readonly linkedItem: string | null;
 }
 
 export interface StoredDecision {
@@ -203,6 +244,29 @@ const reportOf = (r: Row): StoredReport => ({
   question: (r.question as string | null) ?? null,
   answer: json<ReportAnswer | null>(r.answer, null),
   flipped: Number(r.flipped ?? 0) === 1,
+  linkedItem: (r.linked_item as string | null) ?? null,
+});
+
+const correctionOf = (r: Row): StoredCorrection => ({
+  itemKey: String(r.item_key),
+  passageId: String(r.passage_id),
+  pageId: String(r.page_id),
+  pageName: String(r.page_name),
+  lifecycle: (r.lifecycle as string | null) ?? null,
+  documentId: (r.document_id as string | null) ?? null,
+  blockId: (r.block_id as string | null) ?? null,
+  field: (r.field as string | null) ?? null,
+  section: (r.section as string | null) ?? null,
+  text: String(r.text),
+  correction: (r.correction as string | null) ?? null,
+  correctionBy: (r.correction_by as string | null) ?? null,
+  reportId: (r.report_id as string | null) ?? null,
+  state: r.state as CorrectionState,
+  jobId: (r.job_id as string | null) ?? null,
+  proposalId: (r.proposal_id as string | null) ?? null,
+  error: (r.error as string | null) ?? null,
+  createdAt: iso(Number(r.created_at)),
+  updatedAt: iso(Number(r.updated_at)),
 });
 
 const decisionOf = (r: Row): StoredDecision => ({
@@ -370,7 +434,7 @@ export class InconsistencyStore {
     const r = this.db
       .prepare(
         `SELECT * FROM inconsistency_reports WHERE project_id = ? AND dedupe_key = ?
-           AND state IN ('open', 'intentional', 'dismissed') ORDER BY created_at LIMIT 1`,
+           AND state IN ('open', 'intentional', 'dismissed', 'not_now') ORDER BY created_at LIMIT 1`,
       )
       .get(projectId, dedupeKey) as Row | undefined;
     return r ? reportOf(r) : null;
@@ -399,17 +463,17 @@ export class InconsistencyStore {
     projectId: string,
     r: Omit<
       StoredReport,
-      'id' | 'state' | 'createdAt' | 'answer' | 'flipped' | 'kind' | 'basis' | 'question'
+      'id' | 'state' | 'createdAt' | 'answer' | 'flipped' | 'kind' | 'basis' | 'question' | 'linkedItem'
     > &
-      Partial<Pick<StoredReport, 'kind' | 'basis' | 'question'>>,
+      Partial<Pick<StoredReport, 'kind' | 'basis' | 'question' | 'linkedItem'>>,
   ): StoredReport {
     const id = `ir_${randomBytes(8).toString('hex')}`;
     this.db
       .prepare(
         `INSERT INTO inconsistency_reports (id, project_id, subject, subject_key, aspect, conflict, reasoning,
            authority_page_id, passages, dedupe_key, state, principal_id, principal_label, run, created_at, kind, basis,
-           question)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)`,
+           question, linked_item)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -429,6 +493,7 @@ export class InconsistencyStore {
         r.kind ?? 'stale',
         r.basis ?? null,
         r.question ?? null,
+        r.linkedItem ?? null,
       );
     return this.report(projectId, id)!;
   }
@@ -505,7 +570,8 @@ export class InconsistencyStore {
     const out = new Set<string>();
     for (const r of this.db
       .prepare(
-        `SELECT match_keys FROM inconsistency_decisions WHERE project_id = ? AND decision IN ('intentional', 'dismissed')`,
+        `SELECT match_keys FROM inconsistency_decisions WHERE project_id = ?
+           AND decision IN ('intentional', 'dismissed', 'not_now')`,
       )
       .all(projectId) as { match_keys: string }[])
       for (const k of json<string[]>(r.match_keys, [])) out.add(k);
@@ -529,7 +595,8 @@ export class InconsistencyStore {
       (
         this.db
           .prepare(
-            `SELECT item_key FROM inconsistency_decisions WHERE project_id = ? AND decision IN ('intentional', 'dismissed')`,
+            `SELECT item_key FROM inconsistency_decisions WHERE project_id = ?
+               AND decision IN ('intentional', 'dismissed', 'not_now')`,
           )
           .all(projectId) as { item_key: string }[]
       ).map((r) => r.item_key),
@@ -597,6 +664,158 @@ export class InconsistencyStore {
         .prepare('DELETE FROM inconsistency_decisions WHERE project_id = ? AND item_key = ?')
         .run(projectId, itemKey).changes > 0
     );
+  }
+
+  // ------------------------------------------------------------------------------------------ corrections
+
+  /** I1.3 (ADR 0102): an item's losing passages, each with its correction and its write (in the order decided). */
+  corrections(projectId: string, itemKey: string): StoredCorrection[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM inconsistency_corrections WHERE project_id = ? AND item_key = ? ORDER BY ordinal, passage_id`,
+        )
+        .all(projectId, itemKey) as Row[]
+    ).map(correctionOf);
+  }
+
+  /** Every item's corrections in one read (the pane's list). */
+  allCorrections(projectId: string): Map<string, StoredCorrection[]> {
+    const out = new Map<string, StoredCorrection[]>();
+    for (const r of this.db
+      .prepare(
+        `SELECT * FROM inconsistency_corrections WHERE project_id = ? ORDER BY item_key, ordinal, passage_id`,
+      )
+      .all(projectId) as Row[]) {
+      const c = correctionOf(r);
+      const list = out.get(c.itemKey) ?? [];
+      list.push(c);
+      out.set(c.itemKey, list);
+    }
+    return out;
+  }
+
+  /** The corrections whose writes are running (every project when none is named). */
+  correctionsFixing(projectId?: string): (StoredCorrection & { readonly projectId: string })[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM inconsistency_corrections WHERE state = 'fixing' ${projectId ? 'AND project_id = ?' : ''}`,
+        )
+        .all(...(projectId ? [projectId] : [])) as Row[]
+    ).map((r) => ({ ...correctionOf(r), projectId: String(r.project_id) }));
+  }
+
+  /**
+   * Replaces an item's losing passages (an answer, a flip): rows of passages no longer losing go, rows kept keep their
+   * state and correction unless a new correction is given.
+   */
+  setCorrections(
+    projectId: string,
+    itemKey: string,
+    rows: readonly (Omit<
+      StoredCorrection,
+      'itemKey' | 'state' | 'jobId' | 'proposalId' | 'error' | 'createdAt' | 'updatedAt' | 'reportId'
+    > & { readonly reportId?: string | null })[],
+  ): void {
+    const now = this.now();
+    this.db.transaction(() => {
+      const keep = new Set(rows.map((r) => r.passageId));
+      for (const old of this.corrections(projectId, itemKey))
+        if (!keep.has(old.passageId))
+          this.db
+            .prepare(
+              'DELETE FROM inconsistency_corrections WHERE project_id = ? AND item_key = ? AND passage_id = ?',
+            )
+            .run(projectId, itemKey, old.passageId);
+      rows.forEach((r, n) =>
+        this.db
+          .prepare(
+            `INSERT INTO inconsistency_corrections (project_id, item_key, passage_id, page_id, page_name, lifecycle,
+               document_id, block_id, field, section, text, correction, correction_by, report_id, state, ordinal,
+               created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+             ON CONFLICT (project_id, item_key, passage_id) DO UPDATE SET
+               correction = COALESCE(excluded.correction, correction),
+               correction_by = CASE WHEN excluded.correction IS NULL THEN correction_by ELSE excluded.correction_by END,
+               ordinal = excluded.ordinal, updated_at = excluded.updated_at`,
+          )
+          .run(
+            projectId,
+            itemKey,
+            r.passageId,
+            r.pageId,
+            r.pageName,
+            r.lifecycle,
+            r.documentId,
+            r.blockId,
+            r.field,
+            r.section,
+            r.text,
+            r.correction,
+            r.correction === null ? null : r.correctionBy,
+            r.reportId ?? null,
+            n,
+            now,
+            now,
+          ),
+      );
+    })();
+  }
+
+  /** A correction a follow-up report carries (the sweep filing the owner's answer). */
+  suggestCorrection(
+    projectId: string,
+    itemKey: string,
+    passageId: string,
+    s: { readonly correction: string; readonly by: string; readonly reportId: string },
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE inconsistency_corrections SET correction = ?, correction_by = ?, report_id = ?, updated_at = ?
+           WHERE project_id = ? AND item_key = ? AND passage_id = ?`,
+      )
+      .run(s.correction, s.by, s.reportId, this.now(), projectId, itemKey, passageId);
+  }
+
+  /** A correction's write started, finished or failed (failed: pending again, with the error). */
+  setCorrectionState(
+    projectId: string,
+    itemKey: string,
+    passageId: string,
+    o: {
+      readonly state: CorrectionState;
+      readonly jobId?: string | null;
+      readonly proposalId?: string | null;
+      readonly error?: string | null;
+    },
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE inconsistency_corrections SET state = ?, job_id = COALESCE(?, job_id), proposal_id = COALESCE(?, proposal_id),
+           error = ?, updated_at = ? WHERE project_id = ? AND item_key = ? AND passage_id = ?`,
+      )
+      .run(
+        o.state,
+        o.jobId ?? null,
+        o.proposalId ?? null,
+        o.error ?? null,
+        this.now(),
+        projectId,
+        itemKey,
+        passageId,
+      );
+  }
+
+  /** The follow-up reports filed for an answered item. */
+  linkedReports(projectId: string, itemKey: string): StoredReport[] {
+    return (
+      this.db
+        .prepare(
+          'SELECT * FROM inconsistency_reports WHERE project_id = ? AND linked_item = ? ORDER BY created_at, id',
+        )
+        .all(projectId, itemKey) as Row[]
+    ).map(reportOf);
   }
 
   // ------------------------------------------------------------------------------------------ sweeps

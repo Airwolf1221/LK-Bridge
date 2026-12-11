@@ -28,7 +28,7 @@ import {
   patternListSafe,
 } from '../config/canon-defaults.js';
 import { compilePatterns } from '../config/layered-lists.js';
-import type { Inconsistencies } from '../inconsistencies/service.js';
+import type { FixOutcome, Inconsistencies } from '../inconsistencies/service.js';
 import { passageSentences, runOf, type Reporter } from '../inconsistencies/service.js';
 import type { LegacyDates, LegacyRow } from '../inconsistencies/legacy-scan.js';
 import { InconsistencyError } from '../inconsistencies/store.js';
@@ -131,7 +131,7 @@ export interface CleanupDeps {
   readonly fixOutcome?: (
     projectId: string,
     ref: { readonly jobId: string | null; readonly proposalId: string | null },
-  ) => { readonly state: 'running' | 'succeeded' | 'failed'; readonly error?: string | null };
+  ) => FixOutcome;
   readonly audit?: (
     actor: string,
     action: string,
@@ -168,6 +168,29 @@ export interface CleanupProposal {
   readonly createdAt: string;
   readonly decidedAt: string | null;
   readonly decidedBy: string | null;
+  /** I1.3 (ADR 0102, part 5): the blocks LegendKeeper refused on the last write, and why (Edit and apply offers them). */
+  readonly refused: readonly RefusedBlock[];
+}
+
+/** I1.3 (ADR 0102, part 5): a block a write was refused on. */
+export interface RefusedBlock {
+  readonly blockId: string | null;
+  readonly why: string;
+}
+
+/**
+ * I1.3 (ADR 0102, part 5): a write LegendKeeper (or the bridge's own check of its rules) refused for its content: the
+ * proposal goes back to open with the reason, and Edit and apply is offered on the block.
+ */
+export function contentRefusal(o: {
+  readonly code?: string | null | undefined;
+  readonly status?: number | undefined;
+  readonly error?: string | null | undefined;
+  readonly blockId?: string | null | undefined;
+}): boolean {
+  if (o.code === 'INVALID_CONTENT' || o.code === 'NEEDS_EDIT' || o.code === 'VALIDATION_ERROR') return true;
+  if (/invalid[ _]content|would refuse it|schema validation/iu.test(o.error ?? '')) return true;
+  return (o.status === 400 || o.status === 422) && !!o.blockId;
 }
 
 const proposalOf = (r: Obj): CleanupProposal => {
@@ -193,6 +216,7 @@ const proposalOf = (r: Obj): CleanupProposal => {
     createdAt: new Date(Number(r.created_at)).toISOString(),
     decidedAt: typeof r.decided_at === 'number' ? new Date(r.decided_at).toISOString() : null,
     decidedBy: (r.decided_by as string | null) ?? null,
+    refused: json<RefusedBlock[]>(r.refused, []),
   };
 };
 
@@ -1135,12 +1159,17 @@ export class Cleanup {
         ? this.d.fixOutcome(projectId, { jobId, proposalId: null })
         : { state: 'succeeded' as const };
     for (const p of this.proposals(projectId, { states: ['applying'] })) {
-      const o = outcome(p.jobId);
+      const o: FixOutcome = outcome(p.jobId);
       if (o.state === 'running') continue;
       const ok = o.state === 'succeeded';
+      if (!ok && contentRefusal(o)) {
+        // I1.3 (ADR 0102, part 5): never a dead end: open again, with the block refused and why.
+        this.refuse(projectId, p.id, { blockId: o.blockId ?? null, why: o.error ?? 'LegendKeeper refused it.' });
+        continue;
+      }
       this.d.db
         .prepare(
-          `UPDATE cleanup_proposals SET state = ?, error = ? WHERE project_id = ? AND id = ? AND state = 'applying'`,
+          `UPDATE cleanup_proposals SET state = ?, error = ?, refused = '[]' WHERE project_id = ? AND id = ? AND state = 'applying'`,
         )
         .run(ok ? 'applied' : 'failed', ok ? null : (o.error ?? 'The job did not finish.'), projectId, p.id);
     }
@@ -1154,6 +1183,40 @@ export class Cleanup {
       this.d.db
         .prepare(`UPDATE cleanup_edits SET state = ?, error = ? WHERE project_id = ? AND id = ?`)
         .run(ok ? 'done' : 'failed', ok ? null : (o.error ?? 'The job did not finish.'), projectId, r.id);
+    }
+  }
+
+  /**
+   * I1.3 (ADR 0102, part 5): a write refused for its content (by LegendKeeper, or by the bridge's check of the editor's
+   * rules before sending): the proposal is open again with the block and why, and Edit and apply offers that block.
+   * Audited.
+   */
+  private refuse(projectId: string, id: string, r: RefusedBlock): void {
+    const why = r.why.replace(/^Not written:\s*/u, '').replace(/\.?\s*Use Edit and apply.*$/u, '');
+    const error = `LegendKeeper refused ${r.blockId ? `block ${r.blockId}` : 'the write'}: ${why}. Edit and apply it (the block is in the draft), or Accept again.`;
+    this.d.db
+      .prepare(
+        `UPDATE cleanup_proposals SET state = 'open', job_id = NULL, error = ?, refused = ? WHERE project_id = ? AND id = ?`,
+      )
+      .run(error, JSON.stringify([{ blockId: r.blockId, why }]), projectId, id);
+    this.d.audit?.('system', 'cleanup.refused', id, undefined, { projectId, blockId: r.blockId, why });
+  }
+
+  /** Runs an owner's write of a proposal; a content refusal before any job is recorded on the proposal and rethrown. */
+  private async refusing<T>(projectId: string, id: string, f: () => Promise<T>): Promise<T> {
+    try {
+      return await f();
+    } catch (e) {
+      if (e instanceof InconsistencyError && contentRefusal({ code: e.code, error: e.message })) {
+        const draft = e.details.draft as { blocks?: { blockId?: string }[] } | undefined;
+        const blockId =
+          (typeof e.details.blockId === 'string' ? e.details.blockId : null) ??
+          draft?.blocks?.[0]?.blockId ??
+          null;
+        if (e.code !== 'NEEDS_EDIT' || /LegendKeeper would refuse/u.test(e.message))
+          this.refuse(projectId, id, { blockId, why: e.message });
+      }
+      throw e;
     }
   }
 
@@ -1175,11 +1238,12 @@ export class Cleanup {
     const w = this.writeOf(p, keep, 'cleanup_accept');
     if (w.cuts.length === 0 && (w.removeBlocks ?? []).length === 0)
       throw new InconsistencyError(400, 'NOTHING_TO_REMOVE', 'Everything is kept: reject it instead.');
-    const res = await this.ownerWriter(projectId, w);
+    const writer = this.ownerWriter;
+    const res = await this.refusing(projectId, id, () => writer(projectId, w));
     this.d.db
       .prepare(
-        `UPDATE cleanup_proposals SET state = 'applying', job_id = ?, error = NULL, decided_at = ?, decided_by = ?
-           WHERE project_id = ? AND id = ?`,
+        `UPDATE cleanup_proposals SET state = 'applying', job_id = ?, error = NULL, refused = '[]', decided_at = ?,
+           decided_by = ? WHERE project_id = ? AND id = ?`,
       )
       .run(res.jobId ?? null, this.d.now(), actor, projectId, id);
     this.d.audit?.(
@@ -1209,6 +1273,7 @@ export class Cleanup {
       removeBlocks: p.removeBlocks.filter((b) => !kept.has(b)),
       title: `Current-canon clean-up: ${p.pageName}${p.headings.length ? `: ${p.headings.join(', ')}` : ''}`,
       tool,
+      ...(p.refused.length > 0 ? { refused: p.refused } : {}),
     };
   }
 
@@ -1224,7 +1289,7 @@ export class Cleanup {
         'The clean-up write is not available in this bridge build.',
       );
     const p = this.proposal(projectId, id);
-    if (p.cuts.length === 0)
+    if (p.cuts.length === 0 && p.refused.every((r) => !r.blockId))
       throw new InconsistencyError(
         400,
         'SECTIONS_ONLY',
@@ -1252,18 +1317,21 @@ export class Cleanup {
     const p = this.proposal(projectId, id);
     if (p.state !== 'open' && p.state !== 'failed')
       throw new InconsistencyError(409, 'NOT_OPEN', `This proposal is ${p.state}.`);
-    const res = await this.ownerEditor.edit(projectId, {
-      pageId: p.pageId,
-      pageName: p.pageName,
-      documentId: e.documentId ?? p.documentId,
-      blocks: e.blocks,
-      title: `Current-canon clean-up (edited): ${p.pageName}`,
-      tool: 'cleanup_accept',
-    });
+    const editor = this.ownerEditor;
+    const res = await this.refusing(projectId, id, () =>
+      editor.edit(projectId, {
+        pageId: p.pageId,
+        pageName: p.pageName,
+        documentId: e.documentId ?? p.documentId,
+        blocks: e.blocks,
+        title: `Current-canon clean-up (edited): ${p.pageName}`,
+        tool: 'cleanup_accept',
+      }),
+    );
     this.d.db
       .prepare(
-        `UPDATE cleanup_proposals SET state = 'applying', job_id = ?, error = NULL, decided_at = ?, decided_by = ?
-           WHERE project_id = ? AND id = ?`,
+        `UPDATE cleanup_proposals SET state = 'applying', job_id = ?, error = NULL, refused = '[]', decided_at = ?,
+           decided_by = ? WHERE project_id = ? AND id = ?`,
       )
       .run(res.jobId ?? null, this.d.now(), actor, projectId, id);
     this.d.audit?.(
@@ -1378,6 +1446,7 @@ export function proposalView(p: CleanupProposal): Obj {
     reason: p.reason,
     state: p.state,
     ...(p.error ? { error: p.error } : {}),
+    ...(p.refused.length > 0 ? { refused: p.refused } : {}),
     ...(p.jobId ? { jobId: p.jobId } : {}),
     agent: p.agent,
     run: p.run,

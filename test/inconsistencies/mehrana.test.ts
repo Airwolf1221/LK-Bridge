@@ -539,7 +539,7 @@ describe('Part 3: the Inconsistencies pane', () => {
     expect(retired().some((f) => f.evidence.excerpt === 'Mehrana is blonde, the herders say.')).toBe(false);
   });
 
-  it('Intentional (with a note) and Dismiss: never reported again, audited, and readable by agents', async () => {
+  it('Not a conflict (with a note) and a legacy Dismiss (read as Not a conflict): never reported again, audited, and readable by agents', async () => {
     const open = (await list(`&subject=${encodeURIComponent(MEHRANA)}&limit=500`)).items as any[];
     const negated = open.find((i) => i.kind === 'retired' && i.negated);
     const agentItem = open.find((i) => i.kind === 'report' && /eye colour/.test(i.summary));
@@ -554,8 +554,9 @@ describe('Part 3: the Inconsistencies pane', () => {
       decision: 'dismissed',
     });
     expect(b.status).toBe(200);
-    expect(audited('inconsistency.intentional').n).toBe(1);
-    expect(audited('inconsistency.dismiss').n).toBe(1);
+    // I1.3 (ADR 0102, part 4): "Dismiss" read as "this is fine": it is recorded as Not a conflict.
+    expect(b.json.decision.decision).toBe('intentional');
+    expect(audited('inconsistency.intentional').n).toBe(2);
     // The rule's finding is gone from the next run, the item kept (intentional, with its note).
     await w.snapshot();
     expect(retired().some((f) => f.pageId === M.annals)).toBe(false);
@@ -597,7 +598,8 @@ describe('Part 3: the Inconsistencies pane', () => {
     const decisions = JSON.stringify(d.body);
     expect(decisions).toContain('intentional');
     expect(decisions).toContain('The annals contrast her with the old design on purpose.');
-    expect(decisions).toContain('dismissed');
+    expect(decisions).toContain('Not a conflict: both stand');
+    expect(decisions).not.toContain('dismissed');
     expect(decisions).toContain('fixed');
   });
 

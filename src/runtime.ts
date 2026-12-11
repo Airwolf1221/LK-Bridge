@@ -1334,8 +1334,32 @@ export function createRuntime(o: RuntimeOptions): Runtime {
       const j = engine.queries.getJob(projectId, jobId);
       if (!j) return { state: 'failed', error: `Job ${jobId} is not found.` };
       if (j.status === 'succeeded') return { state: 'succeeded' };
-      if (j.status === 'failed' || j.status === 'cancelled')
-        return { state: 'failed', error: j.lastError?.message ?? `The job was ${j.status}.` };
+      if (j.status === 'failed' || j.status === 'cancelled') {
+        // I1.3 (ADR 0102, part 5): which block LegendKeeper refused (the failed step's), and its error code, so the
+        // item goes back to open with the reason and Edit and apply on that block.
+        const e = j.lastError;
+        const stepNo = typeof e?.stepNo === 'number' ? e.stepNo : null;
+        const step = stepNo === null ? undefined : j.steps.find((x) => x.stepNo === stepNo);
+        const params = (step?.params ?? null) as {
+          path?: { blockId?: unknown };
+          body?: { id?: unknown; block?: { id?: unknown } };
+        } | null;
+        const blockId =
+          typeof params?.path?.blockId === 'string'
+            ? params.path.blockId
+            : typeof params?.body?.id === 'string'
+              ? params.body.id
+              : typeof params?.body?.block?.id === 'string'
+                ? params.body.block.id
+                : null;
+        return {
+          state: 'failed',
+          error: e?.message ?? `The job was ${j.status}.`,
+          ...(e?.code ? { code: e.code } : {}),
+          ...(typeof e?.status === 'number' ? { status: e.status } : {}),
+          ...(blockId ? { blockId } : {}),
+        };
+      }
       return { state: 'running' };
     },
     audit: (actor, action, target, before, after) => policy.store.audit(actor, action, target, before, after),

@@ -9,7 +9,10 @@
  *   descriptions, and the owner's decisions and earlier reports on it;
  * - `inconsistency_report` (write): one inconsistency, from evidence, deduplicated, capped per run;
  * - `inconsistency_mark_checked` (read): marks subjects checked at the digest read, so the queue moves on;
- * - `inconsistency_decisions` (read): the owner's decisions (intentional, dismissed, fixed), never reported again.
+ * - `inconsistency_decisions` (read): the owner's decisions (not a conflict, not now, answered, fixed).
+ *
+ * I1.3 (ADR 0102): a report may cite any current-canon passage as a side (the page that withdraws or decides, wherever
+ * it is), and may act on the owner's answer to a question (`answering`: the corrections the answer awaits, basis owner).
  *
  * No tool edits a page, decides or fixes, at any scope: the owner does, on the Inconsistencies page.
  *
@@ -50,10 +53,19 @@ const runArg = z
 const HINT: Readonly<Record<string, string>> = {
   REPORT_CAP_REACHED:
     'Stop reporting in this run: mark what you checked and tell the person how far you got.',
-  DUPLICATE_REPORT: 'Already reported or decided by the owner: do not report it again; move on.',
+  DUPLICATE_REPORT:
+    'Already reported or decided by the owner: do not report it again; move on (if the owner answered it, file its corrections with answering).',
   DUPLICATE_OF_RULE: 'The nightly retired-description check already reports it: move on.',
   DECIDED_BY_OWNER: 'The owner decided this passage: never report it again.',
-  PASSAGE_NOT_FOUND: 'Read inconsistency_subject_context again and use its passage ids (a page changed).',
+  PASSAGE_NOT_FOUND:
+    'Read inconsistency_subject_context again and use its passage ids (a page changed); a passage from another page: pass its pageId with it.',
+  PASSAGE_NOT_CANON:
+    'Cite only current canon (an Authoritative page outside the archives and governance pages, not a pre-rewrite section).',
+  NOT_ANSWERED:
+    'Read ownerAnswers in inconsistency_subject_context: only an answered question awaiting corrections is answered this way.',
+  NOT_AWAITING:
+    'Name only the losing passages the answer still awaits (ownerAnswers[].awaitingCorrection); the rest are corrected.',
+  OTHER_SUBJECT: 'The answered question is about another subject: report under that subject.',
   SUBJECT_AMBIGUOUS: 'Pass the subject’s key (page:<id>) from the queue.',
   SUBJECT_NOT_FOUND: 'Take subjects from inconsistency_sweep_queue.',
   INVALID_CURSOR: 'Call inconsistency_sweep_queue without a cursor.',
@@ -154,7 +166,7 @@ export function inconsistencyTools(deps: ToolDeps) {
       access: 'read',
       listed,
       annotations: READ_ANNOTATIONS,
-      description: `One subject's evidence: its authority pages (its identity page and those the owner named), its retired descriptions, every passage of its authority pages and every sentence elsewhere that names it (from the full-text index of the snapshots: page, lifecycle, section or field, excerpt and a passageId), the owner's decisions on it (intentional and dismissed items are never to be reported again) and earlier reports. Archived pages, the Legacy Canon Archive, the Design References and pre-rewrite sections are left out (counted in excluded) unless include asks. Paged (limit up to ${CONTEXT_MAX}, offset; nextOffset), quick at any offset. Narrow a large subject with page (one page's passages, by id or name), where (authority or elsewhere) or term (passages holding a word or phrase). LegendKeeper request cost is zero.`,
+      description: `One subject's evidence: its authority pages (its identity page and those the owner named), its retired descriptions, every passage of its authority pages and every sentence elsewhere that names it (from the full-text index of the snapshots: page, lifecycle, section or field, excerpt and a passageId), the owner's answers to questions about it (ownerAnswers: they beat every other rule; file the corrections they await with inconsistency_report's answering), the owner's decisions on it ("Not a conflict" is never to be reported again; "Not now" only once its passages change) and earlier reports. Archived pages, the Legacy Canon Archive, the Design References and pre-rewrite sections are left out (counted in excluded) unless include asks. Paged (limit up to ${CONTEXT_MAX}, offset; nextOffset), quick at any offset. Narrow a large subject with page (one page's passages, by id or name), where (authority or elsewhere) or term (passages holding a word or phrase). LegendKeeper request cost is zero.`,
       inputSchema: z.object({
         project: projectArg,
         subject: subjectArg,
@@ -201,7 +213,7 @@ export function inconsistencyTools(deps: ToolDeps) {
         idempotentHint: false,
         openWorldHint: false,
       },
-      description: `Report ONE inconsistency for the owner's review, from evidence only, with the side you decided and the basis you decided it on. Kinds: "stale" (default; a passage behind the subject's authority page: name authorityPageId, the decided side on it, basis "owner" by default), "authority_outdated" (the authority page itself is behind), "internal" (one page against itself), "unowned" (a subject with no authority page), "question" (you cannot decide: name two or more passages with role "side" and the question; the owner answers on the pane; own cap INCONSISTENCY_QUESTIONS_PER_RUN_MAX). Bases, checked by the bridge: "newer" (by the passages' changedAt), "valid" (the decided side's dates read, the losing side's do not, or are legacy), "canon_date", "consensus" (two or more Authoritative pages), "owner". Decide in the guide's order: identity, valid dates, established over legacy, newer, consensus, else a question. Each passage by its passageId from inconsistency_subject_context, with its role ("decided" or "authority"; "losing" or "stale", carrying its suggested correction, the whole passage rewritten; "side" for a question). Refused: two names of one person (names), a figure that may be a total of the other side's (48,000 = 2 × 24,000) unless notATotal, a basis the evidence does not bear out, a duplicate, a passage the owner decided, and past the per-run cap (INCONSISTENCY_REPORTS_PER_RUN_MAX). It never changes a page. Your identity is recorded from your connection. LegendKeeper request cost is zero.`,
+      description: `Report ONE inconsistency for the owner's review, from evidence only, with the side you decided and the basis you decided it on. Kinds: "stale" (default; a passage behind the subject's authority page: name authorityPageId, the decided side on it, basis "owner" by default), "authority_outdated" (the authority page itself is behind), "internal" (one page against itself), "unowned" (a subject with no authority page), "question" (you cannot decide: name two or more passages with role "side" and the question; the owner answers on the pane; own cap INCONSISTENCY_QUESTIONS_PER_RUN_MAX). Bases, checked by the bridge: "newer" (by the passages' changedAt), "valid" (the decided side's dates read, the losing side's do not, or are legacy), "canon_date", "consensus" (two or more Authoritative pages), "owner". Decide in the guide's order: identity, valid dates, established over legacy, newer, consensus, else a question. Each passage by its passageId from inconsistency_subject_context, with its role ("decided" or "authority"; "losing" or "stale", carrying its suggested correction, the whole passage rewritten; "side" for a question, with a side label when several passages make one side). A side may be any current-canon passage, wherever it is (the page that withdraws or decides): pass its pageId with it when it is not in the subject's context. Never leave a side without a passage. The owner's answers beat every other rule: to file the corrections an answered question awaits (ownerAnswers), report kind "stale" with answering set to its item (basis owner), each losing passage with its correction. Refused: two names of one person (names), a figure that may be a total of the other side's (48,000 = 2 × 24,000) unless notATotal, a basis the evidence does not bear out, a duplicate, a passage the owner decided, and past the per-run cap (INCONSISTENCY_REPORTS_PER_RUN_MAX). It never changes a page. Your identity is recorded from your connection. LegendKeeper request cost is zero.`,
       inputSchema: z.object({
         project: projectArg,
         subject: subjectArg,
@@ -225,7 +237,15 @@ export function inconsistencyTools(deps: ToolDeps) {
         basis: z
           .enum(BASES)
           .optional()
-          .describe('What decided it (not for a question). Default for stale: owner.'),
+          .describe('What decided it (not for a question). Default for stale: owner; with answering: owner.'),
+        answering: z
+          .string()
+          .min(4)
+          .max(64)
+          .optional()
+          .describe(
+            'The answered question (its item, ir:…, from ownerAnswers) this report files corrections for: the owner’s answer decides it.',
+          ),
         question: z.string().min(1).max(1000).optional().describe('A question: what the owner is asked.'),
         names: z
           .tuple([z.string().min(1).max(200), z.string().min(1).max(200)])
@@ -246,7 +266,21 @@ export function inconsistencyTools(deps: ToolDeps) {
                 .string()
                 .max(4000)
                 .optional()
-                .describe('A losing passage only: the passage rewritten as it should read.'),
+                .describe(
+                  'A losing passage: the passage rewritten as it should read (a question’s side: how it would read if the owner decides against it).',
+                ),
+              pageId: z
+                .string()
+                .min(1)
+                .max(64)
+                .optional()
+                .describe('The page the passage is on, when it is not in the subject’s context (any current canon).'),
+              side: z
+                .string()
+                .min(1)
+                .max(80)
+                .optional()
+                .describe('A question: the side this passage belongs to (one label per side).'),
             }),
           )
           .min(2)
@@ -268,6 +302,7 @@ export function inconsistencyTools(deps: ToolDeps) {
             ...(a.names ? { names: a.names } : {}),
             ...(a.notATotal ? { notATotal: true } : {}),
             ...(a.run ? { run: a.run } : {}),
+            ...(a.answering ? { answering: a.answering } : {}),
           });
           return {
             recorded: {
@@ -278,6 +313,7 @@ export function inconsistencyTools(deps: ToolDeps) {
               basis: r.basis,
               run: r.run,
               state: r.state,
+              ...(r.linkedItem ? { answering: r.linkedItem } : {}),
             },
             note: 'Recorded for the owner’s review on the Inconsistencies page; no page was changed.',
           };
@@ -310,11 +346,13 @@ export function inconsistencyTools(deps: ToolDeps) {
       listed,
       annotations: READ_ANNOTATIONS,
       description:
-        'The owner’s decisions on inconsistencies (the nightly rules’ findings and agents’ reports): intentional (with the owner’s note: never report it again, nor anything like it on the same passage), dismissed (never report it again) and fixed. Filter by subject (key or name) and decision. LegendKeeper request cost is zero.',
+        'The owner’s decisions on inconsistencies (the nightly rules’ findings and agents’ reports): intentional, shown as “Not a conflict” (both stand, with the owner’s note: never report it again, nor anything like it on the same passage), not_now (closed for now: report it again only once its passages change), answered (the owner answered a question: the owner’s words and the corrections it awaits; they beat every other rule) and fixed. Filter by subject (key or name) and decision. LegendKeeper request cost is zero.',
       inputSchema: z.object({
         project: projectArg,
         subject: z.string().min(1).max(300).optional(),
-        decision: z.enum(['intentional', 'dismissed', 'fixing', 'fixed', 'fix_failed']).optional(),
+        decision: z
+          .enum(['intentional', 'not_now', 'answered', 'dismissed', 'fixing', 'fixed', 'fix_failed'])
+          .optional(),
       }),
       handler: (a) =>
         call(a.project, 'read', (s, p) =>

@@ -59,6 +59,11 @@ export interface CleanupWrite {
   readonly removeBlocks?: readonly string[];
   readonly title: string;
   readonly tool: string;
+  /**
+   * I1.3 (ADR 0102, part 5): blocks LegendKeeper refused on an earlier write, with why: the Edit and apply draft
+   * always offers them, whatever the cuts touch.
+   */
+  readonly refused?: readonly { readonly blockId: string | null; readonly why: string }[];
 }
 
 function blockAt(list: readonly unknown[], id: string): Obj | null {
@@ -277,26 +282,43 @@ export async function cleanupDraft(
 ): Promise<EditDraft> {
   const body = await readBody(pd, mctx, w.tool, w.pageId, w.documentId);
   const page = { pageId: w.pageId, pageName: w.pageName, documentId: w.documentId };
-  try {
-    const { changes } = cutBlocks(body, { ...w, removeBlocks: [] });
+  const refused = (w.refused ?? []).filter((r) => r.blockId);
+  // I1.3 (ADR 0102, part 5): the blocks LegendKeeper refused are always in the draft, with why.
+  const withRefused = (d: EditDraft): EditDraft => {
+    if (refused.length === 0) return d;
+    const have = new Set(d.blocks.map((b) => b.blockId));
+    const extra = refused.flatMap(
+      (r) => draftOfBlock(page, body, r.blockId!, r.why)?.blocks.filter((b) => !have.has(b.blockId)) ?? [],
+    );
+    const why = refused.map((r) => `LegendKeeper refused block ${r.blockId}: ${r.why}`).join('; ');
     return markUnwritable(
-      {
-        ...page,
-        reason: '',
-        blocks: changes
-          .filter((c) => c.beforeMarkdown !== undefined)
-          .map((c) => ({
-            blockId: c.blockId,
-            markdown: c.beforeMarkdown!,
-            suggested: c.afterMarkdown ?? '',
-          })),
-      },
+      { ...d, reason: d.reason ? `${d.reason}; ${why}` : why, blocks: [...d.blocks, ...extra] },
       body,
     );
+  };
+  try {
+    const { changes } = cutBlocks(body, { ...w, removeBlocks: [] });
+    return withRefused(
+      markUnwritable(
+        {
+          ...page,
+          reason: '',
+          blocks: changes
+            .filter((c) => c.beforeMarkdown !== undefined)
+            .map((c) => ({
+              blockId: c.blockId,
+              markdown: c.beforeMarkdown!,
+              suggested: c.afterMarkdown ?? '',
+            })),
+        },
+        body,
+      ),
+    );
   } catch (e) {
-    if (e instanceof NeedsEditError) return e.draft;
+    if (e instanceof NeedsEditError) return withRefused(e.draft);
     const d = e instanceof InconsistencyError ? (e.details.draft as EditDraft | null | undefined) : undefined;
-    if (d) return markUnwritable(d, body);
+    if (d) return withRefused(markUnwritable(d, body));
+    if (refused.length > 0) return withRefused({ ...page, reason: '', blocks: [] });
     throw e;
   }
 }

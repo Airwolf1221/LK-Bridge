@@ -5,8 +5,10 @@
  * - `GET  /api/admin/inconsistencies?subject&source&state&limit&offset`: one list of the consistency findings, the
  *   retired-description findings and the agents' reports, with counts and the subjects to filter by.
  * - `GET  /api/admin/inconsistencies/item?key=`: one item, its passages side by side with the authority.
- * - `POST /api/admin/inconsistencies/decide` `{ key, decision: intentional|dismissed, note? }`: never reported again.
- * - `POST /api/admin/inconsistencies/reopen` `{ key }`: undoes Intentional or Dismiss.
+ * - `POST /api/admin/inconsistencies/decide` `{ key, decision: intentional|not_now, note? }`: I1.3 (ADR 0102) "Not a
+ *   conflict" (`intentional`: both stand, never raised again for these passages) or "Not now" (closed, raised again once
+ *   its passages change). `dismissed` is still taken, as Not a conflict.
+ * - `POST /api/admin/inconsistencies/reopen` `{ key }`: undoes Not a conflict or Not now.
  * - `POST /api/admin/inconsistencies/fix` `{ key, passageId?, text, confirm: true }`: ONE job editing the stale passage
  *   to the owner's text (the owner's confirmation is the approval, ADR 0081). A consistency finding keeps its own
  *   "Pick the right value" (routes/consistency.ts).
@@ -15,7 +17,10 @@
  *
  * I1.2 (ADR 0097):
  * - `POST /api/admin/inconsistencies/flip` `{ key }`: the other side is the decided one (basis `owner`).
- * - `POST /api/admin/inconsistencies/answer` `{ key, decided: [passageId], note? }`: the owner answers a question.
+ * - `POST /api/admin/inconsistencies/answer` `{ key, kind: side|both|other, decided?, note?, text? }`: the owner
+ *   answers a question (I1.3, ADR 0102): "This side is right" (`side`, the passages of the side), "Both stand: not a
+ *   conflict" (`both`, an optional note) or "Something else" (`other`, the owner's words). `{ key, decided, note? }`
+ *   without a kind is a `side` answer.
  * - `GET  /api/admin/inconsistencies/priorities`, `POST …/prioritise` `{ subjects, reason? }`,
  *   `POST …/unprioritise` `{ subject }`: subjects at the front of the sweep queue.
  * - `GET  /api/admin/legacy-dates?state&kind`, `POST /api/admin/legacy-dates/scan`, `POST …/accept`
@@ -82,7 +87,9 @@ export const registerInconsistencies: Register = (api, ctx) => {
         project: projectParam,
         subject: z.string().max(300).optional(),
         source: z.enum(['rule', 'agent']).optional(),
-        state: z.enum(['open', 'fixing', 'intentional', 'dismissed', 'fixed', 'all']).default('open'),
+        state: z
+          .enum(['open', 'answered', 'fixing', 'intentional', 'not_now', 'dismissed', 'fixed', 'all'])
+          .default('open'),
         limit: limitSchema(50, 500),
         offset: z.coerce.number().int().min(0).default(0),
       }),
@@ -94,11 +101,11 @@ export const registerInconsistencies: Register = (api, ctx) => {
       ...service().items(p.id, {
         ...(q.subject ? { subject: q.subject } : {}),
         ...(q.source ? { source: q.source } : {}),
-        state: q.state,
+        state: q.state === 'dismissed' ? 'intentional' : q.state,
         limit: q.limit,
         offset: q.offset,
       }),
-      rule: 'Fix edits the stale passage as one job (If-Match, on the Review page with Revert); Intentional and Dismiss are never reported again. Agents report; only you decide.',
+      rule: 'Fix and Edit and apply write one losing passage each, as one job (If-Match, on the Review page with Revert); the item closes when every losing passage is corrected or changed. Not a conflict is never raised again for these passages; Not now closes it until its passages change. Agents report; only you decide.',
     }));
   });
 
@@ -113,7 +120,7 @@ export const registerInconsistencies: Register = (api, ctx) => {
       z.object({
         project: projectParam,
         key: keyArg,
-        decision: z.enum(['intentional', 'dismissed']),
+        decision: z.enum(['intentional', 'not_now', 'dismissed']),
         note: z.string().max(2000).optional(),
       }),
       req.body,
@@ -284,14 +291,27 @@ export const registerInconsistencies: Register = (api, ctx) => {
       z.object({
         project: projectParam,
         key: keyArg,
-        decided: z.array(z.string().min(1).max(40)).min(1).max(20),
+        kind: z.enum(['side', 'both', 'other']).default('side'),
+        decided: z.array(z.string().min(1).max(40)).min(1).max(50).optional(),
         note: z.string().max(2000).optional(),
+        text: z.string().max(4000).optional(),
       }),
       req.body,
     );
     const p = projectFor(ctx, req, b.project);
     return wrap(() => {
-      service().answer(p.id, b.key, b.decided, b.note ?? '', 'owner');
+      if (b.kind === 'side' && !b.decided)
+        throw new InconsistencyError(400, 'NAME_THE_SIDE', 'Name the passage (or passages) that are right.');
+      service().answer(
+        p.id,
+        b.key,
+        b.kind === 'side'
+          ? { kind: 'side', decided: b.decided!, note: b.note ?? '' }
+          : b.kind === 'both'
+            ? { kind: 'both', note: b.note ?? '' }
+            : { kind: 'other', text: b.text ?? b.note ?? '' },
+        'owner',
+      );
       return { item: service().item(p.id, b.key) };
     });
   });
