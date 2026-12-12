@@ -46,6 +46,7 @@ import {
 import { cleanTextDate, eventDate, readingDate, textPoint, textDate } from './dates.js';
 import { ImagePass, type AuthorityRuling } from './images.js';
 import { unresolvedItems } from './questions.js';
+import type { WikiView } from '../views.js';
 import {
   effectiveRulings,
   pageMatcher,
@@ -83,6 +84,9 @@ const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 
 export const IMPORTER = 'importer';
 /** Bumped when the mapping changes, so a re-run re-imports everything once. */
+/** W2b (part 4 item 2): the identity fields a relationship page copies from its participants. */
+const IDENTITY_COPY = new Set(['culture', 'surname', 'given_name']);
+
 export const IMPORT_VERSION = 'w2b-1';
 const NOTE = 'imported without dates';
 const PLACEHOLDERS = new Set([
@@ -440,6 +444,7 @@ export class Importer {
       await this.writeImages();
       await this.compareOnly();
     }
+    this.checkIdentityCopies();
     finishReport(this.report, Date.now() - t0);
     if (!this.o.dryRun || this.wikiExists()) this.recordRun();
     return this.report;
@@ -1212,6 +1217,10 @@ export class Importer {
         const s = this.subjects.get(this.plans.get(resourceId)?.subject ?? '');
         return { entity: e, name: s?.name ?? '' };
       }
+      // W2b (part 4 item 3): the generated Universal Chronology (and the pages generated from it) is the wiki's own
+      // generated chronology view: the words kept, linked to wiki:view/chronology.
+      const g = this.plans.get(resourceId);
+      if (g?.disposition === 'generated') return { view: 'chronology' as const, name: classifyName(g.rawName).displayName };
       const wd = resourceId !== this.world.rootId ? this.wikiDocs.get(resourceId)?.[0] : undefined;
       return wd ? { document: wd.uid, name: wd.name } : null;
     };
@@ -1609,6 +1618,11 @@ export class Importer {
 
   // ----------------------------------------------------------------------------------------- images (W2b)
 
+  /** W2b (part 4 item 2): relationship pages' copies of a participant's identity, by page, key and value. */
+  private readonly identityCopies = new Map<
+    string,
+    { page: string; key: string; property: string; value: string; participants: string[] }
+  >();
   private imagePass: ImagePass | null = null;
   private readonly localOf: LocalImageOf = (url) => this.imagePass?.localOf(url) ?? null;
 
@@ -1878,6 +1892,43 @@ export class Importer {
     }
   }
 
+  /**
+   * W2b (part 4 item 2): the relationship pages' identity copies, each counted as a dropped duplicate, and listed where
+   * it disagrees with its participants' own facts: its value is none of theirs (a participant's lives included).
+   */
+  private checkIdentityCopies() {
+    const out = this.report.facts.identityCopies;
+    out.dropped = this.identityCopies.size;
+    out.disagree = [];
+    if (!this.wikiExists()) return;
+    const theirs = this.svc.db.prepare<[string, string, string], { value_text: string | null }>(
+      `SELECT DISTINCT f.value_text FROM facts f JOIN entities s ON s.id = f.subject_id
+        WHERE f.property = ? AND f.deleted = 0 AND s.deleted = 0
+          AND (s.uid = ? OR s.person_id = (SELECT id FROM entities WHERE uid = ?))`,
+    );
+    const norm = (x: string) => x.trim().toLowerCase();
+    for (const c of this.identityCopies.values()) {
+      const parts = c.participants.map((uid) => {
+        let name = uid;
+        try {
+          name = this.svc.store.entity(uid).display_name;
+        } catch {
+          // not written (a dry run before the first import): its uid stands
+        }
+        return {
+          participant: name,
+          values: theirs
+            .all(c.property, uid, uid)
+            .map((r) => r.value_text)
+            .filter((v): v is string => v !== null),
+        };
+      });
+      if (!parts.some((p) => p.values.some((v) => norm(v) === norm(c.value))))
+        out.disagree.push({ page: c.page, key: c.key, value: c.value, participants: parts });
+    }
+    out.disagree.sort((a, b) => a.page.localeCompare(b.page) || a.key.localeCompare(b.key));
+  }
+
   /** A subject's facts: sidebar rows mapped by the table, life dates, former names; a timeline event's date and participants. */
   private factsOf(s: Subject) {
     const facts = new Map<
@@ -1969,6 +2020,21 @@ export class Importer {
         }
         // A Dependencies or Related Sources row: a typed link, written by the links pass (W2a.2, `linksOf`).
         if (t.as === 'link') continue;
+        // W2b (ADR 0108, part 4 item 2): a relationship page's copy of a participant's identity (Naming Culture, Family /
+        // Surname, Personal / Given Name) is a duplicate of the participant's own fact: dropped as such, and checked
+        // against the participants' own facts after the run (identityCopies).
+        if (s.type === 'relationship' && IDENTITY_COPY.has(t.property)) {
+          const k = `${plan.id}|${r.key}|${r.text}`;
+          if (!this.identityCopies.has(k))
+            this.identityCopies.set(k, {
+              page: plan.rawName,
+              key: r.key,
+              property: t.property,
+              value: r.text,
+              participants: [...s.participants],
+            });
+          continue;
+        }
         if (!def.fields.some((f) => f.key === t.property)) {
           this.report.facts.unmapped.push({
             page: plan.rawName,
@@ -2551,11 +2617,11 @@ export class Importer {
    */
   private linksOf(
     s: Subject,
-  ): { rel: 'depends_on' | 'related'; entity: string | null; document: string | null }[] {
+  ): { rel: 'depends_on' | 'related'; entity: string | null; document: string | null; view?: WikiView }[] {
     const own = this.entityUid(s.key);
     const out = new Map<
       string,
-      { rel: 'depends_on' | 'related'; entity: string | null; document: string | null }
+      { rel: 'depends_on' | 'related'; entity: string | null; document: string | null; view?: WikiView }
     >();
     const tl = this.report.typedLinks;
     const add = (
@@ -2582,6 +2648,14 @@ export class Importer {
             item.resourceId !== this.world.rootId ? this.wikiDocs.get(item.resourceId)?.[0] : undefined;
           if (first) document = first.uid;
         }
+      }
+      if (!entity && !document && this.plans.get(item.resourceId)?.disposition === 'generated') {
+        // W2b (part 4 item 3): a link to the generated Universal Chronology points at the wiki's chronology view.
+        tl.toView++;
+        const k = `${rel}|view:chronology`;
+        if (out.has(k)) tl.duplicates++;
+        else out.set(k, { rel, entity: null, document: null, view: 'chronology' });
+        return;
       }
       if (!entity && !document) {
         const t = this.plans.get(item.resourceId);
@@ -2674,7 +2748,7 @@ export class Importer {
     db.transaction(() => {
       const del = db.prepare('DELETE FROM links WHERE wiki_id = ? AND from_entity = ?');
       const put = db.prepare(
-        'INSERT OR IGNORE INTO links (wiki_id, from_entity, rel, to_entity, to_document) VALUES (?, ?, ?, ?, ?)',
+        'INSERT OR IGNORE INTO links (wiki_id, from_entity, rel, to_entity, to_document, to_view) VALUES (?, ?, ?, ?, ?, ?)',
       );
       for (const [s, links] of all) {
         const from = entId(this.entityUid(s.key));
@@ -2683,8 +2757,8 @@ export class Importer {
         for (const l of links) {
           const te = entId(l.entity);
           const td = docId(l.document);
-          if (te === null && td === null) continue;
-          put.run(w, from, l.rel, te, td);
+          if (te === null && td === null && !l.view) continue;
+          put.run(w, from, l.rel, te, td, l.view ?? null);
           n++;
         }
       }
@@ -3093,6 +3167,7 @@ export class Importer {
       this.report.content.images += st.images;
       this.report.content.links += st.links;
       this.report.content.pageLinks += st.pageLinks;
+      this.report.content.viewLinks += st.viewLinks;
       this.report.mentions.total += st.mentions;
       this.report.mentions.resolved += st.mentionsResolved;
       for (const u of st.unresolved) {

@@ -45,6 +45,8 @@ export interface ImportReport {
     byRel: Record<string, number>;
     /** Links that name a document (an entity's, or a wiki-level one). */
     toDocuments: number;
+    /** W2b (part 4 item 3): links to the generated Universal Chronology, now to the wiki's chronology view. */
+    toView: number;
     unknownTitles: Map<string, { collections: number; items: number; pages: string[] }>;
     unresolved: { page: string; collection: string; target: string; why: string }[];
     /** Items naming the page's own entity (no link to itself). */
@@ -87,6 +89,8 @@ export interface ImportReport {
     images: number;
     links: number;
     pageLinks: number;
+    /** W2b (part 4 item 3): mentions and page links to the generated Universal Chronology, now to its view. */
+    viewLinks: number;
   };
   sidebarImages: { page: string; asset: string | null; local: boolean }[];
   images: { inDocuments: number; inSidebars: number; library: number };
@@ -132,6 +136,19 @@ export interface ImportReport {
     dropped: Map<string, number>;
     unknownFields: Map<string, { count: number; pages: string[] }>;
     unmapped: { page: string; key: string; value: string; why: string }[];
+    /**
+     * W2b (ADR 0108, part 4 item 2): a relationship page's copies of its participants' identity (Naming Culture, Family /
+     * Surname, Personal / Given Name), dropped as duplicates; listed where the copy is none of its participants' own.
+     */
+    identityCopies: {
+      dropped: number;
+      disagree: {
+        page: string;
+        key: string;
+        value: string;
+        participants: { participant: string; values: string[] }[];
+      }[];
+    };
   };
   lifeDates: {
     imported: number;
@@ -191,6 +208,7 @@ export function emptyReport(wiki: string, kind: ImportReport['kind']): ImportRep
       items: 0,
       byRel: {},
       toDocuments: 0,
+      toView: 0,
       unknownTitles: new Map(),
       unresolved: [],
       self: 0,
@@ -220,6 +238,7 @@ export function emptyReport(wiki: string, kind: ImportReport['kind']): ImportRep
       images: 0,
       links: 0,
       pageLinks: 0,
+      viewLinks: 0,
     },
     sidebarImages: [],
     images: { inDocuments: 0, inSidebars: 0, library: 0 },
@@ -235,6 +254,7 @@ export function emptyReport(wiki: string, kind: ImportReport['kind']): ImportRep
       dropped: new Map(),
       unknownFields: new Map(),
       unmapped: [],
+      identityCopies: { dropped: 0, disagree: [] },
     },
     lifeDates: { imported: 0, conflicting: [], unreadable: [], legacy: [], gaps: 0, other: [] },
     names: { former: 0 },
@@ -323,6 +343,16 @@ export function detailLines(r: ImportReport): string[] {
         `  - ${k}: ${n([...m.values()].reduce((x, y) => x + y, 0))} (${[...m.entries()].map(([w, c]) => `${n(c)} ${w}`).join('; ')})`,
       );
   }
+  const ic = r.facts.identityCopies;
+  if (ic.dropped) {
+    lines.push(
+      `Identity copies on relationship pages (${n(ic.dropped)}; Naming Culture, Family / Surname, Personal / Given Name): dropped as duplicates of the participants' own facts; ${n(ic.disagree.length)} disagree with them${ic.disagree.length ? ':' : '.'}`,
+    );
+    for (const d of ic.disagree)
+      lines.push(
+        `  - ${d.page}: ${d.key} “${d.value}”; ${d.participants.map((p) => `${p.participant}: ${p.values.length ? p.values.map((v) => `“${v}”`).join(', ') : 'none'}`).join('; ')}`,
+      );
+  }
   if (r.mentions.unresolved.length) {
     lines.push(
       `Unresolved mentions (${n(r.mentions.unresolved.length)}), by reason (their words are kept as text):`,
@@ -336,7 +366,7 @@ export function detailLines(r: ImportReport): string[] {
         .sort()
         .map(([k, v]) => `${k} ${n(v)}`)
         .join(', ') || 'none'
-    }; ${n(tl.toDocuments)} name a document; ${n(tl.self)} items naming the page's own entity and ${n(tl.duplicates)} repeats skipped; ${n(tl.unresolved.length)} items not linked.`,
+    }; ${n(tl.toDocuments)} name a document; ${n(tl.toView)} point at the generated chronology view (wiki:view/chronology); ${n(tl.self)} items naming the page's own entity and ${n(tl.duplicates)} repeats skipped; ${n(tl.unresolved.length)} items not linked.`,
   );
   if (tl.unresolved.length)
     for (const [why, c] of count(tl.unresolved, (u) => u.why)) lines.push(`  - not linked, ${why}: ${n(c)}`);

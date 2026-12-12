@@ -288,3 +288,31 @@ describe('wiki_read on a block larger than a page (W2a.1)', () => {
     expect(r.isError).toBe(true);
   });
 });
+
+describe('W2b (ADR 0108) in the tools', () => {
+  it('wiki_read: the generated chronology by its link, paged by nextFrom', async () => {
+    const r = await call('wiki_read', { document: 'wiki:view/chronology' });
+    expect(r.isError).toBe(false);
+    expect(r.body.view).toBe('chronology');
+    expect(r.body.markdown).toMatch(/^# Chronology \(generated from the wiki's dated events; 1–\d+ of \d+\)/);
+    expect(r.body.markdown).toContain('[[Coronation of Ashar]]');
+    const bad = await call('wiki_read', { document: 'wiki:view/chronology', from: 'b_x' });
+    expect(bad.isError).toBe(true);
+  });
+
+  it('wiki_impact: an entity’s answer says what it covered, and lists unlinked text apart', async () => {
+    const r = await call('wiki_impact', { item: 'Mehrana al-Khalid' });
+    expect(r.isError).toBe(false);
+    expect(r.body.covered.statement).toMatch(/^Searched mentions, typed links, facts with it as their value, event participation pointing at Mehrana al-Khalid/);
+    expect(r.body.unlinkedText.label).toBe('unlinked text');
+    expect(Array.isArray(r.body.links)).toBe(true);
+    expect(Array.isArray(r.body.events)).toBe(true);
+  });
+
+  it('wiki_as_of: lists the events an entity took part in within the date’s window, labelled as events', async () => {
+    const r = await call('wiki_as_of', { entity: 'Kingdom of Ashar', date: '5A 900' });
+    expect(r.isError).toBe(false);
+    for (const e of r.body.events ?? []) expect(e.kind).toBe('event');
+    expect((r.body.facts as { property: string }[]).some((f) => f.property === 'participant')).toBe(false);
+  });
+});

@@ -20,6 +20,7 @@ import {
 } from './dates.js';
 import { openWikiDatabase, type OpenWikiOptions } from './db.js';
 import { entityImpact, impactOf, type EntityImpact, type Impact } from './impact.js';
+import { viewHref, type WikiView } from './views.js';
 import { Revisions, type ApplyResult } from './revisions.js';
 import {
   WikiError,
@@ -121,6 +122,20 @@ export interface LinkView {
   readonly name?: string;
   readonly type?: string;
   readonly document?: { readonly uid: string; readonly name: string; readonly kind: string };
+  /** W2b (ADR 0108): a generated view of the wiki (the chronology), with the address `wiki_read` reads. */
+  readonly view?: { readonly name: WikiView; readonly href: string };
+}
+
+/** W2b (ADR 0108, part 4 item 3): the wiki's generated chronology, a page of it. */
+export interface ChronologyView {
+  readonly view: 'chronology';
+  readonly href: string;
+  /** Dated events, in date order (the earliest moment each could be); `offset` and `limit` page them. */
+  readonly total: number;
+  readonly offset: number;
+  readonly events: readonly { uid: string; name: string; date: string; participants: string[] }[];
+  /** Events with no date, or an unknown one: listed beside the chronology, never placed on it. */
+  readonly undated: { readonly count: number; readonly names: readonly string[] };
 }
 
 const normName = (s: string) =>
@@ -737,10 +752,11 @@ export class WikiService {
       doc_uid: string | null;
       doc_name: string | null;
       doc_kind: string | null;
+      to_view: WikiView | null;
     };
     const out = this.db
       .prepare<[number, number], Row>(
-        `SELECT l.rel, e.uid, e.display_name, e.type_key, d.uid AS doc_uid, d.name AS doc_name, d.kind AS doc_kind
+        `SELECT l.rel, e.uid, e.display_name, e.type_key, d.uid AS doc_uid, d.name AS doc_name, d.kind AS doc_kind, l.to_view
            FROM links l LEFT JOIN entities e ON e.id = l.to_entity LEFT JOIN documents d ON d.id = l.to_document
           WHERE l.wiki_id = ? AND l.from_entity = ? AND (e.id IS NULL OR e.deleted = 0) AND (d.id IS NULL OR d.deleted = 0)
           ORDER BY l.rel, ifnull(e.display_name, d.name), d.name`,
@@ -748,7 +764,7 @@ export class WikiService {
       .all(w.id, e.id);
     const inc = this.db
       .prepare<[number, number], Row>(
-        `SELECT l.rel, e.uid, e.display_name, e.type_key, d.uid AS doc_uid, d.name AS doc_name, d.kind AS doc_kind
+        `SELECT l.rel, e.uid, e.display_name, e.type_key, d.uid AS doc_uid, d.name AS doc_name, d.kind AS doc_kind, NULL AS to_view
            FROM links l JOIN entities e ON e.id = l.from_entity LEFT JOIN documents d ON d.id = l.to_document
           WHERE l.wiki_id = ? AND l.to_entity = ? AND e.deleted = 0
           ORDER BY l.rel, e.display_name`,
@@ -760,8 +776,55 @@ export class WikiService {
       ...(!incoming && r.doc_uid
         ? { document: { uid: r.doc_uid, name: r.doc_name ?? '', kind: r.doc_kind ?? 'entity' } }
         : {}),
+      ...(!incoming && r.to_view ? { view: { name: r.to_view, href: viewHref(r.to_view) } } : {}),
     });
     return { outgoing: out.map((r) => view(r, false)), incoming: inc.map((r) => view(r, true)) };
+  }
+
+  /**
+   * W2b (ADR 0108, part 4 item 3): the wiki's generated chronology (`wiki:view/chronology`): every dated event in date
+   * order, with its participants, paged; events with no date or an unknown one listed beside it.
+   */
+  chronologyView(wiki: string, o: { offset?: number; limit?: number } = {}): ChronologyView {
+    const w = this.wiki(wiki);
+    const say = describer(this.store, w.id);
+    const offset = Math.max(0, o.offset ?? 0);
+    const limit = Math.min(500, Math.max(1, o.limit ?? 100));
+    const dated = `FROM entities ev JOIN facts d ON d.subject_id = ev.id AND d.property = 'date' AND d.deleted = 0
+       WHERE ev.wiki_id = ? AND ev.type_key = 'event' AND ev.deleted = 0 AND d.value_lo IS NOT NULL
+         AND json_extract(d.value_date, '$.kind') <> 'unknown'`;
+    const total = (this.db.prepare<[number], { n: number }>(`SELECT COUNT(*) AS n ${dated}`).get(w.id) ?? { n: 0 }).n;
+    const rows = this.db
+      .prepare<[number, number, number], { id: number; uid: string; display_name: string; value_date: string }>(
+        `SELECT ev.id, ev.uid, ev.display_name, d.value_date ${dated} ORDER BY d.value_lo, d.value_hi, ev.display_name LIMIT ? OFFSET ?`,
+      )
+      .all(w.id, limit, offset);
+    const parts = this.db.prepare<[number], { display_name: string }>(
+      `SELECT e.display_name FROM facts f JOIN entities e ON e.id = f.value_entity
+        WHERE f.subject_id = ? AND f.property = 'participant' AND f.deleted = 0 AND e.deleted = 0 ORDER BY e.display_name`,
+    );
+    const undated = this.db
+      .prepare<[number], { display_name: string }>(
+        `SELECT ev.display_name FROM entities ev WHERE ev.wiki_id = ? AND ev.type_key = 'event' AND ev.deleted = 0
+           AND NOT EXISTS (SELECT 1 FROM facts d WHERE d.subject_id = ev.id AND d.property = 'date' AND d.deleted = 0
+                           AND d.value_lo IS NOT NULL AND json_extract(d.value_date, '$.kind') <> 'unknown')
+         ORDER BY ev.display_name`,
+      )
+      .all(w.id)
+      .map((r) => r.display_name);
+    return {
+      view: 'chronology',
+      href: viewHref('chronology'),
+      total,
+      offset,
+      events: rows.map((r) => ({
+        uid: r.uid,
+        name: r.display_name,
+        date: say.date(JSON.parse(r.value_date) as DateSpec),
+        participants: parts.all(r.id).map((p) => p.display_name),
+      })),
+      undated: { count: undated.length, names: undated.slice(0, 50) },
+    };
   }
 
   /** An entity's free tags (W2a.2: themes, motifs, favourites; tags that facts or the type give are generated). */

@@ -24,6 +24,7 @@
  * block's position (`#0.3.1`). The wiki block's uid is derived from the document id and that key, so the same snapshot
  * gives the same uids; the key ↔ uid map is recorded both ways for W6.
  */
+import { viewHref, type WikiView } from '../views.js';
 import { createHash } from 'node:crypto';
 import { blockIdCounts, SAFE_ID_RE } from '../../markdown/model.js';
 import type { BlockContent, Frame, Inline, ListContent, ListItem, Mark } from '../content.js';
@@ -60,7 +61,12 @@ export function derivedUid(kind: 'e' | 'f' | 'b' | 'd' | 'w', key: string): stri
 export type Resolver = (
   resourceId: string,
   documentId?: string | null,
-) => { entity: string; name: string } | { document: string; name: string } | null;
+) =>
+  | { entity: string; name: string }
+  | { document: string; name: string }
+  /** W2b (ADR 0108): a generated view of the wiki (the chronology), linked by its address with the words kept. */
+  | { view: WikiView; name: string }
+  | null;
 
 /** W2a.2: the address a link to a wiki-level document takes (`wiki_read` reads it by the uid). */
 export const documentHref = (uid: string): string => `wiki:document/${uid}`;
@@ -103,6 +109,8 @@ export interface ConvertStats {
   pageLinks: number;
   /** W2a.2: mentions of pages imported as wiki-level documents, kept as links to those documents. */
   documentLinks: number;
+  /** W2b: mentions and page links resolved to a generated view (the chronology), kept as links with their words. */
+  viewLinks: number;
   /** W2a.2: body collections converted to lists of mentions, and dropped as navigation (with the evidence). */
   collections: { converted: number; items: number; navigation: Map<string, number> };
 }
@@ -121,6 +129,7 @@ export const newStats = (): ConvertStats => ({
   links: 0,
   pageLinks: 0,
   documentLinks: 0,
+  viewLinks: 0,
   collections: { converted: 0, items: 0, navigation: new Map() },
 });
 
@@ -165,7 +174,11 @@ export function convertRuns(runs: unknown, resolve: Resolver, stats: ConvertStat
   const mention = (resourceId: string, words: string, documentId: string | null = null) => {
     stats.mentions++;
     const r = resolve(resourceId, documentId);
-    if (r && 'document' in r) {
+    if (r && 'view' in r) {
+      stats.mentionsResolved++;
+      stats.viewLinks++;
+      push({ type: 'text', text: words !== '' ? words : r.name, href: viewHref(r.view) });
+    } else if (r && 'document' in r) {
       stats.mentionsResolved++;
       stats.documentLinks++;
       push({ type: 'text', text: words !== '' ? words : r.name, href: documentHref(r.document) });
