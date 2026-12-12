@@ -241,6 +241,19 @@ export class Appraisal {
     return this.approvedRules() ?? pack.rules;
   }
 
+  /**
+   * A3: what {@link rules} would read, without reading it (its result is the same while this is): the attachment and
+   * the pack's version, approved version and last change (each of the pack store's updates sets `updated_at`; a stored
+   * version never changes), as the tool lists compare (LD-07). Null when the store cannot say (no `head`): never kept.
+   */
+  rulesKey(projectId: string): string | null {
+    const head = this.d.packs.store?.head?.(PACK_ID);
+    if (head === undefined) return null;
+    if (head === null) return 'none';
+    const attached = this.d.packs.attachment(PACK_ID, projectId) ? 1 : 0;
+    return `${attached}|${head.version}|${head.approvedVersion ?? ''}|${head.updatedAt}`;
+  }
+
   /** CR-2026-11-R2 (R2-32): the approved version's rules, or null when none is approved (or it cannot be read). */
   approvedRules(): PackRules | null {
     const pack = this.d.packs.get(PACK_ID);

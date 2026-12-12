@@ -112,7 +112,8 @@ export class ConsistencyError extends Error {
 
 export interface ConsistencyDeps {
   readonly db: Db;
-  readonly appraisal: Pick<Appraisal, 'rules' | 'reader' | 'index' | 'store' | 'freshness'>;
+  readonly appraisal: Pick<Appraisal, 'rules' | 'reader' | 'index' | 'store' | 'freshness'> &
+    Partial<Pick<Appraisal, 'rulesKey'>>;
   readonly tree: { readonly queries: TreeQueries };
   readonly registry: { forProject(projectId: string): ProjectTypes };
   readonly chronology: Pick<Chronology, 'config' | 'calendar'> & Partial<Pick<Chronology, 'loadCalendar'>>;
@@ -252,6 +253,15 @@ export class Consistency {
   readonly facts: FactIndex;
   private readonly calendarKeys = new WeakMap<object, string>();
   private readonly packKeys = new WeakMap<object, string>();
+  /**
+   * A3: the runs open on each project ({@link stampRun}) and, while one is, the stamp of its rules as of their key
+   * (`appraisal.rulesKey`): a scan asks for the world's stamp once per page, and reading the rules (a parse of the whole
+   * pack) and hashing them was most of the stamp's cost.
+   */
+  private readonly stampRuns = new Map<
+    string,
+    { depth: number; rules?: { readonly key: string; readonly value: string | null } }
+  >();
   /** D6: makes the owner's pick into one proposal (set by the runtime: it needs the tool layer's deps). */
   private picker: Picker | null = null;
 
@@ -387,12 +397,8 @@ export class Consistency {
    * consistency rules not approved). Free: the bridge's database only.
    */
   async worldStamp(projectId: string): Promise<string | null> {
-    let pack: PackRules;
-    try {
-      ({ pack } = this.rules(projectId));
-    } catch {
-      return null;
-    }
+    const rules = this.rulesStamp(projectId);
+    if (rules === null) return null;
     let st: IndexState | null;
     try {
       st = (await this.d.appraisal.index.ensure(projectId)).state;
@@ -416,7 +422,7 @@ export class Consistency {
     return sha1(
       JSON.stringify({
         index: [st.baseSnapshotId, st.newestSnapshotId, st.updatedAt, st.builtAt, st.pages],
-        rules: this.packKey(pack),
+        rules,
         settings: this.d.projectSettings(projectId),
         tree: this.d.tree.queries.version(projectId),
         registry,
@@ -424,6 +430,41 @@ export class Consistency {
         v: 1,
       }),
     );
+  }
+
+  /**
+   * A3: runs `fn` as one run of the project (a scan): while it runs, {@link worldStamp} reads and hashes the rules only
+   * when their key moves (a change to the pack, its approval or its attachment), and works out the rest of the stamp
+   * (the index, the settings, the tree, the registry, the chronology) every time, as before. Runs may overlap and nest;
+   * the kept stamp goes with the last of them.
+   */
+  async stampRun<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
+    let run = this.stampRuns.get(projectId);
+    if (!run) {
+      run = { depth: 0 };
+      this.stampRuns.set(projectId, run);
+    }
+    run.depth++;
+    try {
+      return await fn();
+    } finally {
+      if (--run.depth === 0) this.stampRuns.delete(projectId);
+    }
+  }
+
+  /** The rules' part of the world's stamp: null when no world can be built from them (see {@link worldStamp}). */
+  private rulesStamp(projectId: string): string | null {
+    const run = this.stampRuns.get(projectId);
+    const key = run ? (this.d.appraisal.rulesKey?.(projectId) ?? null) : null;
+    if (run?.rules && key !== null && run.rules.key === key) return run.rules.value;
+    let value: string | null;
+    try {
+      value = this.packKey(this.rules(projectId).pack);
+    } catch {
+      value = null;
+    }
+    if (run && key !== null) run.rules = { key, value };
+    return value;
   }
 
   /** A pack's rules' hash, made once per rules object. */
