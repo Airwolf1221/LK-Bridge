@@ -20,6 +20,14 @@
     "allowJs": true,
     "checkJs": true
   },
-  "include": ["src", "scripts", "test", "deploy/*.mjs", "vitest.config.ts", "vitest.sandbox.config.ts"],
+  "include": [
+    "src",
+    "scripts",
+    "test",
+    "deploy/*.mjs",
+    "vitest.config.ts",
+    "vitest.sandbox.config.ts",
+    "vitest.perf.config.ts"
+  ],
   "exclude": ["ui", "test/ui"]
 }

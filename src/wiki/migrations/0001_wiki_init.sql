@@ -128,7 +128,7 @@ CREATE TABLE questions (
   id            INTEGER PRIMARY KEY,
   uid           TEXT NOT NULL UNIQUE,
   wiki_id       INTEGER NOT NULL REFERENCES wikis (id),
-  kind          TEXT NOT NULL CHECK (kind IN ('open', 'revert_overlap', 'calendar_date')),
+  kind          TEXT NOT NULL CHECK (kind IN ('open', 'revert_overlap', 'calendar_date', 'date_conflict')),
   text          TEXT NOT NULL,
   details       TEXT NOT NULL DEFAULT '{}',
   state         TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'answered')),
@@ -218,7 +218,10 @@ CREATE VIRTUAL TABLE blocks_fts USING fts5 (
   text,
   content = 'blocks',
   content_rowid = 'id',
-  tokenize = 'unicode61 remove_diacritics 2'
+  tokenize = 'unicode61 remove_diacritics 2',
+  -- Prefix indexes for the last word of a query (matched as a prefix): measured on the 3x fixture world, a two-word
+  -- query ending in a short prefix went from 65 to 30 ms, for 6% more file.
+  prefix = '2 3'
 );
 CREATE TRIGGER blocks_fts_insert AFTER INSERT ON blocks WHEN new.deleted = 0 BEGIN
   INSERT INTO blocks_fts (rowid, text) VALUES (new.id, new.text);
@@ -291,17 +294,13 @@ CREATE TRIGGER facts_fts_update AFTER UPDATE OF value_text, deleted ON facts BEG
     SELECT new.id, new.value_text WHERE new.deleted = 0 AND new.value_text IS NOT NULL;
 END;
 
--- When each fact is true (the as-of index; ADR 0104 decision 8 records why this shape, from the harness): an R*Tree
--- over [earliest start, latest end] per fact, kept by the triggers below. Its coordinates are 32-bit floats rounded
--- outwards, so it is a filter: the exact positions on `facts` decide.
-CREATE VIRTUAL TABLE facts_when USING rtree (id, lo, hi);
-CREATE TRIGGER facts_when_insert AFTER INSERT ON facts WHEN new.deleted = 0 BEGIN
-  INSERT INTO facts_when (id, lo, hi) VALUES (new.id, new.start_lo, new.end_hi);
-END;
-CREATE TRIGGER facts_when_update AFTER UPDATE OF start_lo, end_hi, deleted ON facts BEGIN
-  DELETE FROM facts_when WHERE id = old.id;
-  INSERT INTO facts_when (id, lo, hi) SELECT new.id, new.start_lo, new.end_hi WHERE new.deleted = 0;
-END;
+-- When each fact is true (the as-of index; ADR 0104 records the measurement behind this shape). A B-tree on property,
+-- earliest start and latest end: "which facts of a property may hold at a date" is a range on start_lo with end_hi
+-- checked inside the index. Measured on the 3x fixture world against an R*Tree over [start_lo, end_hi] and against no
+-- interval index: p95 0.1-2.5 ms here, 2-17 ms for the R*Tree (it has no property dimension and its 32-bit float
+-- coordinates need a recheck), 7-10 ms scanning; and a sixth of the R*Tree's write cost. One entity's facts as of a
+-- date use facts_subject instead.
+CREATE INDEX facts_when ON facts (wiki_id, property, start_lo, end_hi) WHERE deleted = 0;
 
 -- References both ways (impact analysis; design: "follows links stored both ways"): a block's mentions and fact
 -- references, a fact's entity value, a deduction's sources, the rulings a fact cites, and event anchors.

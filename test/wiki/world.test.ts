@@ -312,6 +312,53 @@ describe('moving the wedding', () => {
     expect(w.history(refs.$t2!)).toHaveLength(1);
   });
 
+  it('turns an anchored span the move makes impossible into a question, and answers it when the move is undone', () => {
+    const w = freshWiki();
+    const { refs } = w.edit(WIKI, { author: 'owner' }, [
+      { op: 'create_entity', ref: '$m', type: 'character', name: 'Mehrana al-Azraq', firstLife: '$m1' },
+      { op: 'create_entity', ref: '$wed', type: 'event', name: 'The wedding' },
+      { op: 'set_fact', ref: '$date', subject: '$wed', property: 'date', value: { date: day(Y, 'feb', 3) } },
+      {
+        op: 'set_fact',
+        ref: '$b',
+        subject: '$m1',
+        property: 'title',
+        value: { text: 'Betrothed' },
+        start: yearOf(Y - 1),
+        end: at('$wed'),
+      },
+    ]);
+    // Written directly, a span that ends before it begins is refused.
+    expect(() =>
+      w.edit(WIKI, { author: 'owner' }, [
+        {
+          op: 'set_fact',
+          subject: refs.$m1,
+          property: 'title',
+          value: { text: 'x' },
+          start: yearOf(Y),
+          end: yearOf(Y - 5),
+        },
+      ]),
+    ).toThrow(/ends before it begins/);
+    // Moved by its event, it becomes a question; the move stands and the title's dates are kept as written.
+    w.edit(WIKI, { author: 'owner' }, [
+      { op: 'set_fact', fact: refs.$date, value: { date: day(Y - 10, 'feb', 3) } },
+    ]);
+    const q = w.openQuestions(WIKI);
+    expect(q.map((x) => [x.kind, x.items])).toEqual([['date_conflict', [refs.$b]]]);
+    expect(q[0]!.text).toContain('ends before it begins');
+    expect(w.why(refs.$b!).fact).toMatchObject({ start: '4A 610', end: 'at The wedding' });
+    const t = w
+      .asOf(WIKI, refs.$m!, yearOf(Y - 1))
+      .incarnations[0]!.facts.find((f) => f.property === 'title')!;
+    expect(t.truth).toBe('possibly');
+    w.edit(WIKI, { author: 'owner' }, [
+      { op: 'set_fact', fact: refs.$date, value: { date: day(Y, 'feb', 3) } },
+    ]);
+    expect(w.openQuestions(WIKI)).toEqual([]);
+  });
+
   it('refuses a loop of events anchored to each other', () => {
     const w = freshWiki();
     expect(() =>

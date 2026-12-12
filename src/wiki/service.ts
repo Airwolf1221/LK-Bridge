@@ -174,42 +174,23 @@ export class WikiService {
           ).lastInsertRowid,
       );
       const questions: string[] = [];
-      const problemsBefore = new Map(
-        db
-          .prepare<[number], { id: number; date_problem: number }>(
-            'SELECT id, date_problem FROM facts WHERE wiki_id = ? AND date_problem IS NOT NULL',
-          )
-          .all(w.id)
-          .map((r) => [r.id, r.date_problem]),
-      );
       const onProblem = (f: FactRow, p: Error & { code?: string }) => {
-        const uid = this.store.uid('q');
-        const id = Number(
-          db
-            .prepare(
-              "INSERT INTO questions (uid, wiki_id, kind, text, details, created_rev, created_at) VALUES (?, ?, 'calendar_date', ?, ?, ?, ?)",
-            )
-            .run(
-              uid,
-              w.id,
-              `Calendar version ${version} no longer has a date of fact ${f.uid} (${this.store.entity(f.subject_id).display_name}: ${f.property}): ${p.message} The date is kept as written; what should it be?`,
-              JSON.stringify({
-                fact: f.uid,
-                start: f.start_date,
-                end: f.end_date,
-                value: f.value_date,
-                code: p.code,
-                calendarVersion: version,
-              }),
-              rev,
-              this.store.now(),
-            ).lastInsertRowid,
+        const id = this.store.openDateQuestion(
+          w.id,
+          rev,
+          f,
+          'calendar_date',
+          `Calendar version ${version} no longer has a date of fact ${f.uid} (${this.store.entity(f.subject_id).display_name}: ${f.property}): ${p.message} The date is kept as written; what should it be?`,
+          {
+            fact: f.uid,
+            start: f.start_date,
+            end: f.end_date,
+            value: f.value_date,
+            code: p.code,
+            calendarVersion: version,
+          },
         );
-        db.prepare("INSERT INTO question_items (question_id, item_kind, item_id) VALUES (?, 'fact', ?)").run(
-          id,
-          f.id,
-        );
-        questions.push(uid);
+        questions.push(this.store.uidOf('question', id));
         return id;
       };
       let recalculated = 0;
@@ -228,12 +209,6 @@ export class WikiService {
         if (changed === 0) break;
         ids = anchored.all(w.id).map((r) => r.id);
       }
-      // A date the calendar has again: its question is answered by the calendar itself.
-      for (const [factId, q] of problemsBefore)
-        if (this.store.fact(factId).date_problem === null)
-          db.prepare(
-            "UPDATE questions SET state = 'answered', answer = ?, answered_at = ? WHERE id = ? AND state = 'open'",
-          ).run(`Calendar version ${version} has this date again.`, this.store.now(), q);
       return { version, recalculated, questions };
     })();
   }
@@ -478,19 +453,19 @@ export class WikiService {
 
   /**
    * Every fact of a property that holds (or may hold) at a date, across the wiki: who ruled where, who was alive. Uses
-   * the as-of index (`facts_when`, an R*Tree) as a filter; the exact positions decide.
+   * the as-of index (`facts_when`: property, earliest start, latest end) to find the candidates; the judgement decides.
    */
   holdersAsOf(wiki: string, property: string, date: DateSpec, o: { limit?: number } = {}): FactAt[] {
     const w = this.wiki(wiki);
     const say = describer(this.store, w.id);
     const q = this.queryRange(w, date);
     const rows = this.db
-      .prepare<[number, number, number, string, number], FactRow>(
-        `SELECT f.* FROM facts_when t JOIN facts f ON f.id = t.id
-         WHERE t.lo < ? AND t.hi > ? AND f.wiki_id = ? AND f.property = ? AND f.deleted = 0
-         ORDER BY f.id LIMIT ?`,
+      .prepare<[number, string, number, number, number], FactRow>(
+        `SELECT * FROM facts INDEXED BY facts_when
+         WHERE wiki_id = ? AND property = ? AND deleted = 0 AND start_lo < ? AND end_hi > ?
+         ORDER BY id LIMIT ?`,
       )
-      .all(q.hi, q.lo, w.id, property, o.limit ?? 1000);
+      .all(w.id, property, q.hi, q.lo, o.limit ?? 1000);
     const out: FactAt[] = [];
     for (const f of rows) {
       const j = judge(this.store, f, q, say);
@@ -735,7 +710,9 @@ export class WikiService {
 export function ftsQuery(text: string): string | null {
   const words = text.normalize('NFKC').match(/[\p{L}\p{N}]+/gu) ?? [];
   if (words.length === 0) return null;
-  return words.map((w, i) => `"${w}"${i === words.length - 1 ? '*' : ''}`).join(' ');
+  // The last word may be unfinished, so it matches as a prefix, from three letters: a one- or two-letter prefix
+  // matches most of the wiki and ranking that many blocks broke the search budget (ADR 0104, the harness).
+  return words.map((w, i) => `"${w}"${i === words.length - 1 && [...w].length >= 3 ? '*' : ''}`).join(' ');
 }
 
 /** A name as an FTS5 phrase (exact words in order). */

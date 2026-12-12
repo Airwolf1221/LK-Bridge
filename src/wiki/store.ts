@@ -279,6 +279,7 @@ export class WikiStore {
   ) {
     this.now = options.now ?? Date.now;
     this.random = options.random;
+    cacheStatements(db);
     this.stmt = this.prepare();
   }
 
@@ -591,11 +592,11 @@ export class WikiStore {
   ): { start: Range; end: Range; value: Range | null } {
     const cal = this.calendar(wikiId);
     const ev = this.eventResolver(wikiId);
-    return {
-      start: s.start ? rangeOf(cal, s.start, ev) : { lo: POS_MIN, hi: POS_MIN },
-      end: s.end ? rangeOf(cal, s.end, ev) : { lo: POS_MAX, hi: POS_MAX },
-      value: s.value ? rangeOf(cal, s.value, ev) : null,
-    };
+    const start = s.start ? rangeOf(cal, s.start, ev) : { lo: POS_MIN, hi: POS_MIN };
+    const end = s.end ? rangeOf(cal, s.end, ev) : { lo: POS_MAX, hi: POS_MAX };
+    // Every moment its end could be is before every moment its start could be: a span that cannot be.
+    if (end.hi <= start.lo) throw new DateProblem('DATE_INVALID', 'It ends before it begins.');
+    return { start, end, value: s.value ? rangeOf(cal, s.value, ev) : null };
   }
 
   /** Whether event `from`'s date depends, through anchors, on event `target` (a loop if `target` anchors to `from`). */
@@ -723,7 +724,8 @@ export class WikiStore {
         value: s.value.kind === 'date' ? s.value.date : null,
       });
     } catch (e) {
-      if (e instanceof DateProblem) throw new WikiError('DATE_GONE', e.message, { code: e.code });
+      if (e instanceof DateProblem)
+        throw new WikiError(e.code === 'DATE_INVALID' ? 'INVALID' : 'DATE_GONE', e.message, { code: e.code });
       throw e;
     }
     const questionId = s.question !== null ? this.question(s.question).id : null;
@@ -974,7 +976,16 @@ export class WikiStore {
       for (const { from_id } of this.stmt.anchoredTo.all(ev)) {
         const f = this.fact(from_id);
         if (f.deleted) continue;
-        const changed = this.recompute(wikiId, f);
+        const changed = this.recompute(wikiId, f, (fact, p) =>
+          this.openDateQuestion(
+            wikiId,
+            rev,
+            fact,
+            'date_conflict',
+            `After ${this.entity(ev).display_name}'s date changed, fact ${fact.uid} (${this.entity(fact.subject_id).display_name}: ${fact.property}) no longer fits: ${p.message} Its dates are kept as written; what should they be?`,
+            { fact: fact.uid, event: this.entity(ev).uid, code: p.code },
+          ),
+        );
         if (changed) {
           moved++;
           if (f.property === 'date') queue.push(f.subject_id);
@@ -991,7 +1002,35 @@ export class WikiStore {
     return { moved, stale };
   }
 
-  /** Recomputes one fact's derived positions; true when they changed. A date the calendar lacks keeps a question. */
+  /**
+   * Opens a question about a fact whose dates cannot be placed (a calendar change, or an event it is anchored to
+   * moved), naming the fact; returns its id. The fact's stored dates are never changed.
+   */
+  openDateQuestion(
+    wikiId: number,
+    rev: number,
+    f: FactRow,
+    kind: 'calendar_date' | 'date_conflict',
+    text: string,
+    details: Record<string, unknown>,
+  ): number {
+    const id = Number(
+      this.db
+        .prepare(
+          'INSERT INTO questions (uid, wiki_id, kind, text, details, created_rev, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run(this.uid('q'), wikiId, kind, text, JSON.stringify(details), rev, this.now()).lastInsertRowid,
+    );
+    this.db
+      .prepare("INSERT INTO question_items (question_id, item_kind, item_id) VALUES (?, 'fact', ?)")
+      .run(id, f.id);
+    return id;
+  }
+
+  /**
+   * Recomputes one fact's derived positions; true when they changed. A date that cannot be placed keeps (or opens,
+   * through `onProblem`) a question; one that can be placed again answers it.
+   */
   recompute(wikiId: number, f: FactRow, onProblem?: (f: FactRow, p: DateProblem) => number): boolean {
     let start: Range;
     let end: Range;
@@ -1021,6 +1060,12 @@ export class WikiStore {
       f.value_hi === (value?.hi ?? null) &&
       f.date_problem === problem;
     if (same) return false;
+    if (f.date_problem !== null && problem === null)
+      this.db
+        .prepare(
+          "UPDATE questions SET state = 'answered', answer = ?, answered_at = ? WHERE id = ? AND state = 'open'",
+        )
+        .run('The dates can be placed again.', this.now(), f.date_problem);
     this.stmt.setPositions.run(
       start.lo,
       start.hi,
@@ -1053,6 +1098,30 @@ export class WikiStore {
     const a = this.stmt.addressOf.get(wikiId, slug);
     return a ? this.entity(a.entity_id) : null;
   }
+}
+
+const CACHED = new WeakSet<Db>();
+
+/**
+ * Prepares each SQL text once per connection and reuses the statement. The wiki prepares its queries where it uses
+ * them; uncached, every call compiled a new statement whose native memory outlived it until a garbage collection the
+ * small JavaScript heap rarely triggered: the harness's steady workload reached 620 MB resident, nearly all of it
+ * statements. None of the wiki's statements is iterated or switched to pluck, raw or expand mode, which a shared
+ * statement could not allow.
+ */
+function cacheStatements(db: Db): void {
+  if (CACHED.has(db)) return;
+  CACHED.add(db);
+  const prepare = db.prepare.bind(db);
+  const cache = new Map<string, ReturnType<Db['prepare']>>();
+  (db as { prepare: Db['prepare'] }).prepare = ((sql: string) => {
+    let s = cache.get(sql);
+    if (!s) {
+      s = prepare(sql);
+      cache.set(sql, s);
+    }
+    return s;
+  }) as Db['prepare'];
 }
 
 export { POS_MAX, POS_MIN };
