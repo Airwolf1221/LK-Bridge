@@ -10,6 +10,10 @@
 # integrity_check (unpacked to DIR/bridge.db). It never touches the live database or store: when the check passes it
 # prints the commands that move them into place.
 #
+# W2b (ADR 0108): when the copy holds the wiki, also its images (DIR/wiki-images) and its newest database copy (unpacked
+# to DIR/wiki.db after SQLite's integrity_check and a check that it is the wiki's), and then that every image the wiki
+# refers to was pulled and hashes to its name.
+#
 # Needs: rclone installed, and the Drive client, the connection and the encryption keys entered (on the dashboard, or
 # with `offsite.sh set-client`, `connect` and `set-keys` when the dashboard is not up yet). The folder defaults to the
 # one the database names; `offsite.sh generations` lists the copy-<n> folders on Drive.
@@ -60,6 +64,21 @@ fi
 db_path="$(env_file_get DB_PATH)"
 db_path="${db_path:-${LKB_DATA_DIR}/bridge.db}"
 data_dir="$(dirname "$db_path")"
+wiki_db="$(env_file_get WIKI_DB_PATH)"
+wiki_db="${wiki_db:-${data_dir}/wiki.db}"
+wiki_images="$(env_file_get WIKI_IMAGE_DIR)"
+wiki_images="${wiki_images:-${data_dir}/wiki-images}"
+wiki_aside=""
+wiki_in=""
+if [[ -f "${dest}/wiki.db" ]]; then
+  wiki_aside=" ${wiki_db} ${wiki_db}-wal ${wiki_db}-shm ${wiki_images}"
+  wiki_in="
+  sudo -u ${LKB_SERVICE_USER} mv ${dest}/wiki.db ${wiki_db}"
+  if [[ -d "${dest}/wiki-images" ]]; then
+    wiki_in="${wiki_in}
+  sudo -u ${LKB_SERVICE_USER} mv ${dest}/wiki-images ${wiki_images}"
+  fi
+fi
 cat <<NEXT
 
 Everything pulled from Drive checked out. To put it in place (the bridge stopped; nothing is deleted, the current files
@@ -67,9 +86,9 @@ are moved aside):
 
   sudo systemctl stop lk-bridge
   sudo -u ${LKB_SERVICE_USER} mkdir -p ${data_dir}/restore-aside
-  sudo -u ${LKB_SERVICE_USER} sh -c 'for f in ${db_path} ${db_path}-wal ${db_path}-shm ${data_dir}/snapshots; do [ -e "\$f" ] && mv "\$f" ${data_dir}/restore-aside/; done; true'
+  sudo -u ${LKB_SERVICE_USER} sh -c 'for f in ${db_path} ${db_path}-wal ${db_path}-shm ${data_dir}/snapshots${wiki_aside}; do [ -e "\$f" ] && mv "\$f" ${data_dir}/restore-aside/; done; true'
   sudo -u ${LKB_SERVICE_USER} mv ${dest}/bridge.db ${db_path}
-  sudo -u ${LKB_SERVICE_USER} mv ${dest}/snapshots ${data_dir}/snapshots
+  sudo -u ${LKB_SERVICE_USER} mv ${dest}/snapshots ${data_dir}/snapshots${wiki_in}
   sudo systemctl start lk-bridge
   sudo -u ${LKB_SERVICE_USER} /opt/lk-bridge/app/deploy/healthcheck.sh
 

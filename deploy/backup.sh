@@ -13,6 +13,11 @@
 # rehearsals. The snapshots' manifests and pieces are files in the snapshot store (/var/lib/lk-bridge/snapshots), not
 # in the database; E1b copies the store and these copies off the server. The Snapshots page lists these copies and
 # their age (BACKUP_DIR, default backups/ next to the database, as here).
+# W2b (ADR 0108): the wiki's own database too, when there is one (WIKI_DB_PATH, default wiki.db next to DB_PATH): the
+# same `.backup`, integrity check and retention, as wiki-<label>-<UTC timestamp>.db.gz, and refused unless the copy is
+# the wiki's (its SQLite application_id). The wiki's images are files named by their fingerprint
+# (WIKI_IMAGE_DIR, default wiki-images/ next to the database): they never change, so they are not copied here; the
+# off-site copy sends each one to Google Drive once.
 set -euo pipefail
 
 label="${1:-nightly}"
@@ -41,30 +46,53 @@ command -v sqlite3 >/dev/null 2>&1 || {
 umask 077
 mkdir -p "$dir"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-tmp="${dir}/.${label}-${stamp}.db.partial"
-final="${dir}/${label}-${stamp}.db.gz"
-trap 'rm -f "$tmp" "${tmp}.gz"' EXIT
+partials=()
+trap 'rm -f "${partials[@]}"' EXIT
 
-# `.timeout` waits for a busy writer instead of failing at once. The path is passed through a dot-command argument,
-# so a single quote in it would break it; the paths here are fixed and contain none.
-sqlite3 "$db" ".timeout 30000" ".backup '${tmp}'"
+# copy_db <source> <name prefix> [<expected application_id>]: one checked, compressed copy, then that prefix's retention.
+copy_db() {
+  local src="$1" prefix="$2" app_id="${3:-}"
+  local tmp="${dir}/.${prefix}-${stamp}.db.partial"
+  local final="${dir}/${prefix}-${stamp}.db.gz"
+  partials+=("$tmp" "${tmp}.gz")
+  # `.timeout` waits for a busy writer instead of failing at once. The path is passed through a dot-command argument,
+  # so a single quote in it would break it; the paths here are fixed and contain none.
+  sqlite3 "$src" ".timeout 30000" ".backup '${tmp}'"
 
-result="$(sqlite3 "$tmp" 'PRAGMA integrity_check;')"
-[[ "$result" == "ok" ]] || {
-  echo "ERROR: the backup failed SQLite's integrity check; it was discarded." >&2
-  exit 1
+  local result
+  result="$(sqlite3 "$tmp" 'PRAGMA integrity_check;')"
+  [[ "$result" == "ok" ]] || {
+    echo "ERROR: the backup of ${src} failed SQLite's integrity check; it was discarded." >&2
+    exit 1
+  }
+  if [[ -n "$app_id" ]]; then
+    [[ "$(sqlite3 "$tmp" 'PRAGMA application_id;')" == "$app_id" ]] || {
+      echo "ERROR: ${src} is not the wiki's database (its application_id is not the wiki's); its copy was discarded." >&2
+      exit 1
+    }
+  fi
+
+  gzip --best --stdout "$tmp" >"${tmp}.gz"
+  mv "${tmp}.gz" "$final"
+  rm -f "$tmp"
+  chmod 0600 "$final"
+  echo "Backup written: ${final} ($(stat -c %s "$final") bytes)"
+
+  # Retention: names sort by timestamp, so everything but the last $keep goes.
+  local all old
+  mapfile -t all < <(find "$dir" -maxdepth 1 -type f -name "${prefix}-*.db.gz" -printf '%f\n' | sort)
+  if ((${#all[@]} > keep)); then
+    for old in "${all[@]:0:${#all[@]}-keep}"; do
+      rm -f -- "${dir}/${old}"
+      echo "Removed old backup: ${old}"
+    done
+  fi
 }
 
-gzip --best --stdout "$tmp" >"${tmp}.gz"
-mv "${tmp}.gz" "$final"
-chmod 0600 "$final"
-echo "Backup written: ${final} ($(stat -c %s "$final") bytes)"
+copy_db "$db" "$label"
 
-# Retention: names sort by timestamp, so everything but the last $keep goes.
-mapfile -t all < <(find "$dir" -maxdepth 1 -type f -name "${label}-*.db.gz" -printf '%f\n' | sort)
-if ((${#all[@]} > keep)); then
-  for old in "${all[@]:0:${#all[@]}-keep}"; do
-    rm -f -- "${dir}/${old}"
-    echo "Removed old backup: ${old}"
-  done
+# W2b (ADR 0108): the wiki's database (its application_id is 0x574b4931, "WKI1", 1464551729), when it exists.
+wiki="${WIKI_DB_PATH:-$(dirname "$db")/wiki.db}"
+if [[ -f "$wiki" ]]; then
+  copy_db "$wiki" "wiki-${label}" 1464551729
 fi

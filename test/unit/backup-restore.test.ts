@@ -4,7 +4,7 @@
  * has them; skipped with a reason where they are not installed).
  */
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -123,5 +123,78 @@ describe.skipIf(!tools)('backup.sh and restore.sh (chunk 8)', () => {
     }
     expect(readdirSync(dir).some((f) => f.startsWith('restore-aside-'))).toBe(false);
     expect(readdirSync(dir).some((f) => f.startsWith('.restore-'))).toBe(false);
+  });
+});
+
+describe.skipIf(!tools)('backup.sh and restore.sh --wiki (W2b, ADR 0108)', () => {
+  it('backs up the wiki beside the bridge, and restores it only when every image it refers to is there and whole', async () => {
+    const { WikiService } = await import('../../src/wiki/service.js');
+    const { WikiImageFiles, relativePathOf } = await import('../../src/wiki/images/store.js');
+    const { ARKONA_CALENDAR } = await import('../wiki/helpers.js');
+    const sharp = (await import('sharp')).default;
+    dir = mkdtempSync(join(tmpdir(), 'lkb-restore-'));
+    const dbPath = join(dir, 'bridge.db');
+    const wikiPath = join(dir, 'wiki.db');
+    const images = join(dir, 'wiki-images');
+    const backups = join(dir, 'backups');
+    const stopped = join(dir, 'systemctl-stopped');
+    writeFileSync(stopped, '#!/usr/bin/env bash\nexit 3\n');
+    chmodSync(stopped, 0o755);
+    const env = { DB_PATH: dbPath, BACKUP_DIR: backups, LKB_ENV_FILE: join(dir, 'none.env'), LKB_SYSTEMCTL: stopped };
+    const bridge = openDatabase(dbPath);
+    runMigrations(bridge);
+    bridge.close();
+
+    // The wiki, open, in WAL mode, with two images.
+    const svc = WikiService.open(wikiPath);
+    svc.createWiki('arkona', 'Arkona', ARKONA_CALENDAR);
+    const files = new WikiImageFiles(svc.db, images);
+    const shas: string[] = [];
+    for (const r of [20, 200]) {
+      const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: { r, g: 0, b: 0 } } })
+        .png()
+        .toBuffer();
+      shas.push((await files.put(png)).sha256);
+    }
+    const b = sh('backup.sh', ['nightly'], env);
+    expect(b.status, b.err).toBe(0);
+    const names = readdirSync(backups).sort();
+    expect(names).toHaveLength(2);
+    expect(names[0]).toMatch(/^nightly-\d{8}T\d{6}Z\.db\.gz$/);
+    expect(names[1]).toMatch(/^wiki-nightly-\d{8}T\d{6}Z\.db\.gz$/);
+    const copy = join(backups, names[1]!);
+    expect(statSync(copy).mode & 0o777).toBe(0o600);
+    svc.edit('arkona', { author: 'test' }, [{ op: 'create_entity', type: 'polity', name: 'After the backup' }]);
+    svc.close();
+
+    // A missing image refuses the restore, touching nothing.
+    const one = join(images, relativePathOf(shas[0]!));
+    const kept = readFileSync(one);
+    rmSync(one);
+    const refused = sh('restore.sh', ['--wiki', copy], env);
+    expect(refused.status).not.toBe(0);
+    expect(refused.err).toMatch(/1 of the wiki's 2 images are missing and 0 damaged/);
+    expect(readdirSync(dir).some((f) => f.startsWith('restore-aside-'))).toBe(false);
+    // A damaged one too.
+    writeFileSync(one, 'damaged');
+    expect(sh('restore.sh', ['--wiki', copy], env).err).toMatch(/0 of the wiki's 2 images are missing and 1 damaged/);
+    writeFileSync(one, kept);
+
+    // The bridge's copy is not the wiki's.
+    const foreign = sh('restore.sh', ['--wiki', join(backups, names[0]!)], env);
+    expect(foreign.err).toMatch(/not the wiki's database/);
+
+    const r = sh('restore.sh', ['--wiki', copy], env);
+    expect(r.status, r.err).toBe(0);
+    expect(r.err + r.out).toMatch(/All 2 images the wiki refers to are in/);
+    const aside = readdirSync(dir).find((f) => f.startsWith('restore-aside-'))!;
+    expect(readdirSync(join(dir, aside))).toContain('wiki.db');
+    expect(existsSync(dbPath)).toBe(true); // the bridge's database is untouched
+    const back = WikiService.open(wikiPath);
+    try {
+      expect(() => back.entity('arkona', 'After the backup')).toThrow();
+    } finally {
+      back.close();
+    }
   });
 });

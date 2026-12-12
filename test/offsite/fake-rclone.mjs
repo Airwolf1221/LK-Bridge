@@ -194,6 +194,11 @@ const oldEnough = (p) => !minAgeMs || Date.now() - statSync(p).mtimeMs >= minAge
 const stats = { bytes: 0, transfers: 0, errors: 0, checks: 0, deletes: 0 };
 function put(from, to) {
   const s = statSync(from);
+  // --ignore-existing (W2b: the wiki's images): a file already there is never sent again, whatever its size or time.
+  if (flags['--ignore-existing'] && existsSync(to)) {
+    stats.checks++;
+    return;
+  }
   if (existsSync(to)) {
     const t = statSync(to);
     if (t.size === s.size && Math.abs(t.mtimeMs - s.mtimeMs) < 1000) {
