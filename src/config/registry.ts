@@ -1337,6 +1337,17 @@ const SPECS: readonly Spec[] = [
     ),
   },
   {
+    key: 'WIKI_SHADOW_SYNC',
+    schema: 'main',
+    group: 'server',
+    label: 'Wiki shadow sync',
+    description:
+      'W2a (ADR 0105): with the wiki store on, keep the wiki in step with LegendKeeper during the shadow period: each new change snapshot re-imports only the pages it took (as importer revisions), and each new full snapshot is checked against the wiki with any drift reported. Reads the snapshots and the bridge’s database read-only; never a LegendKeeper request. Off by default.',
+    ...B(
+      'It decides at start whether the snapshot hooks feed the wiki; switch it on on the server after the first import, with WIKI_ENABLED.',
+    ),
+  },
+  {
     key: 'WIKI_DB_PATH',
     schema: 'main',
     group: 'server',

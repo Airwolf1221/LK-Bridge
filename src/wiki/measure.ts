@@ -76,8 +76,13 @@ function distribution(values: number[]): Distribution {
   };
 }
 
-/** The text characters under a block (its runs' `text`), its mentions, and its blocks at any depth. */
-function walk(
+/**
+ * The text characters under a block (its runs' `text`), its mentions, and its blocks at any depth. A block's inline
+ * runs are in `content` and its nested blocks (list items, table rows and cells, layout columns) in `children`, as the
+ * bridge's documents hold them (src/markdown/limits.ts); W1's walk followed `content` only, so lists, tables and layouts
+ * were never entered (W2a part 1).
+ */
+export function walk(
   block: unknown,
   acc: { chars: number; mentions: number; blocks: number; rows: number; tables: number },
 ) {
@@ -90,6 +95,7 @@ function walk(
   if (typeof block.text === 'string') acc.chars += block.text.length;
   if (isObj(block.mention)) acc.mentions++;
   if (Array.isArray(block.content)) for (const c of block.content) walk(c, acc);
+  if (Array.isArray(block.children)) for (const c of block.children) walk(c, acc);
 }
 
 export interface MeasureOptions {

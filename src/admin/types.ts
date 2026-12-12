@@ -1,3 +1,4 @@
+import type { WikiRuntime } from '../wiki/runtime.js';
 import type { UndatedEvents } from '../chronology/undated.js';
 import type { MigrationMaps } from '../chronology/migration-map.js';
 import type { ChronologyProse } from '../chronology/prose.js';
@@ -84,6 +85,8 @@ export interface AdminRuntime {
   readonly images?: ImageService;
   /** v2 E1a: snapshots, restores and the rehearsal (the Snapshots page); optional for tests' runtimes. */
   readonly snapshots?: SnapshotService;
+  /** W2a (ADR 0105): the wiki and its shadow sync (absent in tests of the dashboard alone). */
+  readonly wiki?: WikiRuntime;
   readonly restores?: Restores;
   readonly rehearsals?: Rehearsals;
   /** v2 E2: the audits (the Audits page); optional for tests' runtimes. */

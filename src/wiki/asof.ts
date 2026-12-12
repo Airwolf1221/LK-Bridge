@@ -98,5 +98,7 @@ export function judge(store: WikiStore, f: FactRow, q: Range, say: Describer): J
         : `it may have ended before this date (it ends ${e})`,
     );
   }
+  // W2a (ADR 0105): a fact's note says why its dates are as they are ("imported without dates").
+  if (f.note) reasons.push(f.note);
   return { truth: 'possibly', reason: reasons.join('; ') || 'the dates are not precise enough to decide' };
 }

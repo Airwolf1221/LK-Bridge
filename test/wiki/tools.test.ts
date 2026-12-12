@@ -1,0 +1,195 @@
+/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-argument -- tool JSON */
+/**
+ * W2a (ADR 0105; design 5B): the wiki's read-only MCP tools, on the imported fixture world. The tools get a tool
+ * context with no LegendKeeper client at all: they read the wiki's database and nothing else.
+ */
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { McpToolProvider } from '../../src/mcp/server.js';
+import type { ToolDeps } from '../../src/mcp/tools/shape.js';
+import { WIKI_READ_MAX_CHARS, wikiTools } from '../../src/mcp/tools/wiki.js';
+import { runImport } from '../../src/wiki/import/importer.js';
+import { BridgeReader } from '../../src/wiki/import/source.js';
+import { WikiService } from '../../src/wiki/service.js';
+import { buildFixture, PROJECT } from './import/fixture.js';
+
+const deps = {
+  selector: { select: () => ({ ok: true, project: { id: PROJECT, name: 'arkona', isDefault: true } }) },
+  projects: { anyClient: () => undefined, agentDefault: () => ({ id: PROJECT, name: 'arkona' }) },
+} as unknown as ToolDeps;
+
+let svc: WikiService;
+let tools: Map<string, McpToolProvider>;
+
+beforeAll(async () => {
+  const f = buildFixture();
+  svc = WikiService.open(':memory:');
+  await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona' });
+  tools = new Map(wikiTools(deps, () => svc).map((t) => [t.name, t]));
+});
+
+async function call(name: string, args: Record<string, unknown>): Promise<{ body: any; isError: boolean }> {
+  const t = tools.get(name)!;
+  const input = t.inputSchema.parse(args);
+  const r = await t.handler(input, {} as never);
+  const text = (r.content[0] as { text: string }).text;
+  return { body: JSON.parse(text.split('\n')[0]!), isError: r.isError === true };
+}
+
+describe('the wiki tools', () => {
+  it('are seven, all read-only, each with a short description', () => {
+    expect([...tools.keys()]).toEqual([
+      'wiki_entity',
+      'wiki_read',
+      'wiki_search',
+      'wiki_as_of',
+      'wiki_impact',
+      'wiki_why',
+      'wiki_open_questions',
+    ]);
+    for (const t of tools.values()) {
+      expect(t.access).toBe('read');
+      expect(t.annotations?.readOnlyHint).toBe(true);
+      expect(t.description.length).toBeLessThan(900);
+    }
+  });
+
+  it('answer "not open" when the wiki is not open, and "not imported" for a project without a wiki', async () => {
+    const closed = wikiTools(deps, () => null)[0]!;
+    const r = await closed.handler(closed.inputSchema.parse({ entity: 'x' }), {} as never);
+    expect(r.isError).toBe(true);
+    expect((r.content[0] as { text: string }).text).toContain('WIKI_UNAVAILABLE');
+    const empty = WikiService.open(':memory:');
+    const none = wikiTools(deps, () => empty)[0]!;
+    const r2 = await none.handler(none.inputSchema.parse({ entity: 'x' }), {} as never);
+    expect((r2.content[0] as { text: string }).text).toContain('WIKI_NOT_IMPORTED');
+  });
+
+  it('wiki_entity: by name, with documents, facts as of the present, relationships and typed links', async () => {
+    const { body } = await call('wiki_entity', { entity: 'Mehrana al-Khalid' });
+    expect(body.project).toBe('arkona');
+    expect(body.type).toBe('character');
+    expect(body.documents.map((d: any) => d.name)).toEqual(['Index', 'Character Core', 'Biography']);
+    expect(body.asOf).toBe('5A 931');
+    expect(body.lives[0].facts.map((f: any) => f.property)).toEqual(
+      expect.arrayContaining(['species', 'born']),
+    );
+    expect(body.relationships).toEqual([
+      expect.objectContaining({ name: 'Mehrana al-Khalid & Tarek Voss', participation: 'true' }),
+    ]);
+    expect(body.links.outgoing.map((l: any) => [l.rel, l.name])).toEqual([
+      ['depends_on', 'Tarek Voss'],
+      ['related', 'Battle of Red Ford'],
+    ]);
+  });
+
+  it('wiki_entity: found by a former name, labelled', async () => {
+    const { body } = await call('wiki_entity', { entity: 'Ashari Realm' });
+    expect(body.name).toBe('Kingdom of Ashar');
+    expect(body.foundBy).toBe('formerly Ashari Realm');
+    expect(body.names).toContainEqual({
+      name: 'Ashari Realm',
+      formerly: true,
+      start: 'unknown',
+      end: 'unknown (by 5A 931)',
+    });
+  });
+
+  it('wiki_as_of: an undated fact is true at the present and only "possibly" before it, with the reason', async () => {
+    const now = await call('wiki_as_of', { entity: 'Kingdom of Ashar' });
+    expect(now.body.date).toBe('5A 931');
+    const name = (b: any) =>
+      b.facts.find((f: any) => f.property === 'name' && f.value === 'Kingdom of Ashar');
+    expect(name(now.body)).toMatchObject({
+      truth: 'true',
+      start: 'unknown (by 5A 931)',
+      note: 'imported without dates',
+    });
+    const before = await call('wiki_as_of', { entity: 'Kingdom of Ashar', date: '5A 900' });
+    expect(before.body.date).toBe('5A 900');
+    expect(name(before.body).truth).toBe('possibly');
+    expect(name(before.body).reason).toContain('imported without dates');
+  });
+
+  it('wiki_as_of: refuses a date the calendar cannot read', async () => {
+    const r = await call('wiki_as_of', { entity: 'Kingdom of Ashar', date: 'next Tuesday' });
+    expect(r.isError).toBe(true);
+    expect(r.body.error.code).toBe('INVALID_DATE');
+  });
+
+  it('wiki_read: annotated Markdown with anchors, mentions with the words written, paged within the limit', async () => {
+    const whole = await call('wiki_read', {
+      document: 'Mehrana al-Khalid',
+      documentName: 'Character Core',
+      maxChars: WIKI_READ_MAX_CHARS,
+    });
+    const md: string = whole.body.markdown;
+    expect(md).toMatch(/^<!-- b_[0-9a-z]{16} -->\n## Overview/);
+    expect(md).toContain('[[Mehrana al-Khalid|biography]]');
+    expect(md).toContain('[[Kingdom of Ashar|the kingdom]]');
+    expect(md).toContain('[Archive of Tides](https://example.org/tides)');
+    expect(md).toContain('image awaiting download');
+    expect(md).toContain('> [!WARNING]');
+    expect(whole.body.nextBlock).toBeUndefined();
+    expect(whole.body.blocks).toBe(whole.body.totalBlocks);
+    // Paged: small pages, each within the limit, together the same blocks.
+    let from: string | undefined;
+    const anchors: string[] = [];
+    let pages = 0;
+    do {
+      const p = await call('wiki_read', {
+        document: 'Mehrana al-Khalid',
+        documentName: 'Character Core',
+        maxChars: 500,
+        ...(from ? { from } : {}),
+      });
+      expect(p.body.markdown.length).toBeLessThanOrEqual(500);
+      anchors.push(...(p.body.markdown.match(/<!-- (b_[0-9a-z]{16})/g) ?? []));
+      from = p.body.nextBlock;
+      pages++;
+    } while (from && pages < 50);
+    expect(pages).toBeGreaterThan(1);
+    expect(anchors).toEqual(md.match(/<!-- (b_[0-9a-z]{16})/g));
+  });
+
+  it('wiki_read: a governance document by name, and a heading’s section by its block', async () => {
+    const gov = await call('wiki_read', { document: 'Source Formatting' });
+    expect(gov.body.kind).toBe('governance');
+    expect(gov.body.markdown).toContain('# Page Names and Templates');
+    expect(gov.body.markdown).toContain('`Subject - Role`');
+    const heading = svc.document(gov.body.document).blocks[0]!.uid;
+    const section = await call('wiki_read', { block: heading, section: true });
+    expect(section.body.blocks).toBe(2);
+    const one = await call('wiki_read', { block: heading });
+    expect(one.body.blocks).toBe(1);
+    expect(one.body.nextBlock).toBeDefined();
+  });
+
+  it('wiki_search: passages and facts, former names marked', async () => {
+    const r = await call('wiki_search', { text: 'duellist' });
+    expect(r.body.passages).toEqual([
+      expect.objectContaining({ entityName: 'Tarek Voss', documentName: 'Character Core' }),
+    ]);
+    const former = await call('wiki_search', { text: 'Ashari' });
+    expect(former.body.facts).toContainEqual(
+      expect.objectContaining({ entityName: 'Kingdom of Ashar', value: 'Ashari Realm', formerly: true }),
+    );
+  });
+
+  it('wiki_impact: what depends on an entity (the mentions of it)', async () => {
+    const r = await call('wiki_impact', { item: 'Tarek Voss' });
+    expect(r.body.entries.map((e: any) => e.rel)).toContain('mention');
+  });
+
+  it('wiki_why: a fact’s history, by the importer', async () => {
+    const e = await call('wiki_entity', { entity: 'Tarek Voss' });
+    const species = e.body.lives[0].facts.find((f: any) => f.property === 'species');
+    const r = await call('wiki_why', { fact: species.fact });
+    expect(r.body.fact.value).toBe('Elf');
+    expect(r.body.history.map((h: any) => h.author)).toEqual(['importer']);
+  });
+
+  it('wiki_open_questions: paged (none after a clean import)', async () => {
+    const r = await call('wiki_open_questions', {});
+    expect(r.body).toMatchObject({ total: 0, offset: 0, questions: [] });
+  });
+});

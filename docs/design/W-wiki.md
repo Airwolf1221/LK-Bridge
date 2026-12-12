@@ -470,6 +470,45 @@ Stages are short tasks, each ending with tests and a report for review:
 - W3: the write path and live checks; agents switch over.
 - Then: the reading view and editor; maps, timelines and the gallery; the LegendKeeper tie; and removal of the old code.
 
+## Changes since W1 (12 December 2026)
+
+> Added by stage W2a ([ADR 0105](../adr/0105-w2a-structural-import-and-read-tools.md)), copied word for word from the
+> W2a brief's part 0, dated 12 December 2026. Where this section and an earlier one differ, this section wins. Two
+> sentences of the brief that were instructions to the stage rather than design (to change W1's code and add tests,
+> and to update PLAN-v4's stage numbering) are carried out, not copied.
+
+### Ages
+
+Each Age begins at a named date, not at a point in time. Most Ages begin partway through a year, so an Age's start is
+stored the same way as any other date: KCY year, month identity and day. If the length of a year or a month changes,
+the boundary stays on the same named day and no date's Age label shifts. Years within an Age after a mid-year start are
+numbered exactly as the current calendar numbers them.
+
+### Stages
+
+There are seven stages:
+
+- W1: the foundation;
+- W2: import, read tools and images, split into W2a and W2b;
+- W3: the write path and live checks;
+- W4: the reading view and editor;
+- W5: maps, timelines and the gallery;
+- W6: the LegendKeeper tie;
+- W7: removal of the old code.
+
+Images arrive in W2, not W4. The import processes in batches under a memory limit.
+
+### Arkona as measured on 12 December 2026
+
+- 1,607 pages and 1,636 documents;
+- 36,166 top-level blocks and 9.66 million characters (the largest document is 153,682 characters);
+- 2,321 mentions;
+- 406 page images (315 MB) and 384 library assets;
+- 15,476 infobox rows and 7,635 linked-page items;
+- 1,356 timeline events.
+
+W1's test world is larger than three times this on every count, so its budget results stand.
+
 ## Open
 
 Topic 6, still to settle: the method for publishing scaffolding and the export levels for each type. These will be
