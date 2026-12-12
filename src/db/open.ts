@@ -5,13 +5,28 @@ import Database from 'better-sqlite3';
 export type Db = Database.Database;
 
 /**
+ * W1 (ADR 0104): the stamp in SQLite's header of the wiki's own database (`src/wiki/db.ts`, `WIKI_APPLICATION_ID`).
+ * Repeated here so the bridge's opener needs nothing from the wiki: the bridge never opens the wiki's file.
+ */
+const WIKI_APPLICATION_ID = 0x574b4931;
+
+export interface OpenDatabaseOptions {
+  /** Only the wiki's own opener sets this: every other caller is refused a wiki database. */
+  readonly allowWiki?: boolean;
+}
+
+/**
  * Opens the bridge database with the pragmas every chunk relies on: WAL journalling, foreign keys
  * enforced, and a busy timeout so a short write lock never surfaces as an error.
- * `:memory:` is accepted for tests.
+ * `:memory:` is accepted for tests. A file stamped as the wiki's database (W1, ADR 0104) is refused.
  */
-export function openDatabase(path: string): Db {
+export function openDatabase(path: string, options: OpenDatabaseOptions = {}): Db {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path);
+  if (options.allowWiki !== true && db.pragma('application_id', { simple: true }) === WIKI_APPLICATION_ID) {
+    db.close();
+    throw new Error(`${path} is the wiki's database (ADR 0104): the bridge never opens it. Check DB_PATH.`);
+  }
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   db.pragma('busy_timeout = 5000');

@@ -8,12 +8,13 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node -e \"require('node:fs').cpSync('src/db/migrations','dist/db/migrations',{recursive:true})\" && npm run build:ui",
+    "build": "tsc -p tsconfig.build.json && node -e \"require('node:fs').cpSync('src/db/migrations','dist/db/migrations',{recursive:true});require('node:fs').cpSync('src/wiki/migrations','dist/wiki/migrations',{recursive:true})\" && npm run build:ui",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p ui/tsconfig.json && tsc --noEmit -p test/ui/tsconfig.json",
     "lint": "eslint .",
     "format": "prettier --check .",
     "format:write": "prettier --write .",
     "test": "vitest run",
+    "test:perf": "vitest run --config vitest.perf.config.ts",
     "test:sandbox": "vitest run --config vitest.sandbox.config.ts --configLoader runner --passWithNoTests",
     "soak:sandbox": "tsx scripts/soak-sandbox.ts",
     "rehearse:write-scope": "tsx scripts/rehearse-write-scope.ts",
@@ -30,6 +31,7 @@
     "setup:owner": "node dist/auth/cli/setup-owner.js",
     "pat": "node dist/auth/cli/pat.js",
     "projects": "node dist/projects/cli.js",
+    "wiki:measure": "node dist/wiki/measure.js",
     "secrets": "node dist/secrets/cli.js",
     "images": "node dist/images/cli.js",
     "build:ui": "vite build --config ui/vite.config.ts",

@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased — W1 The wiki's foundation, its performance harness, and a shorter CI
+
+- **The bridge is becoming the wiki.** The design settled on 12 December is now the plan: the bridge will host its own
+  wiki as the store of record for AI work, with LegendKeeper kept as your writing space and tied to it. The design
+  record is kept word for word in `docs/design/W-wiki.md`; the stages and their exit criteria are in `docs/PLAN-v4.md`.
+  Nothing changes for you yet: the wiki is off unless `WIKI_ENABLED` is set, and the bridge works exactly as before.
+- **The wiki's store.** Its own database, beside the bridge's (`WIKI_DB_PATH`), holding entities with permanent
+  addresses (old names redirect), persons and their lives, names and facts with their dates, relationships with phases,
+  events, the four ways places relate, contested claims, open questions, rulings, workstreams, and documents made of
+  blocks. Changes are revisions: applied whole or not at all, refused only when someone else changed the same block or
+  fact (named), each one revertible even after later edits, with overlaps turned into questions rather than overwritten.
+- **Time.** Dates keep their precision (exact, month, year, approximate, between two dates, at or after an event,
+  unknown). Facts tied to an event move with it. "As of a date" answers true, false, possibly (saying why), unresolved
+  or contested, never more certain than the record. A calendar change that removes a date asks you about it and never
+  moves it.
+- **Measuring Arkona.** `npm run wiki:measure` on the server counts pages, documents, blocks, text, images, facts and
+  chronology events from the snapshots, read-only, printing numbers only (command in `docs/PLAN-v4.md`).
+- **Performance budgets.** A generated world three times Arkona's estimated size, and a test for each budget
+  (`npm run test:perf`, and its own CI job): every budget passes with a wide margin.
+- **Shorter CI.** The test shards are balanced by how long each test file takes, nine of them instead of four, and
+  installed packages are cached. The first run on this plan took 8.2 minutes in all, its longest shard 8.0.
+  One test file (F6c's 10% rule, two to three times slower since I1.4) takes 8 to 10 minutes alone and has a shard
+  to itself.
+- [ADR 0104](adr/0104-the-bridge-becomes-the-wiki.md)
+
 ## Unreleased — I1.4 Lessons of the first full sweep and clean-up runs
 
 - **Fix never pastes an explanation.** A retired description now has a **replacement term** (optional: a drop-in such
