@@ -1,0 +1,26 @@
+# W1 (ADR 0104, part 4): every CI job's set-up, in one place. Node from .nvmrc (exactly the server's version; the job
+# fails at once on another major), then node_modules: restored from the cache when package-lock.json, .nvmrc and the
+# runner's OS are unchanged (better-sqlite3's native build belongs to that Node), installed with `npm ci` otherwise. A
+# hit saves the 50-60 s `npm ci` took in every job.
+name: Set up Node and node_modules
+description: Node from .nvmrc, and node_modules from the cache or npm ci.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version-file: .nvmrc
+        cache: npm
+    - name: Node is 24 (the server's version)
+      shell: bash
+      run: node -e "const m=+process.versions.node.split('.')[0]; console.log('node', process.versions.node); if (m !== 24) { console.error('expected Node 24'); process.exit(1); }"
+    - name: Cache node_modules (keyed on the lockfile and Node)
+      id: modules
+      uses: actions/cache@v4
+      with:
+        path: node_modules
+        key: node-modules-${{ runner.os }}-${{ hashFiles('.nvmrc') }}-${{ hashFiles('package-lock.json') }}
+    - name: npm ci (cache miss)
+      if: steps.modules.outputs.cache-hit != 'true'
+      shell: bash
+      run: npm ci

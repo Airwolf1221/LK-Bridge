@@ -15,7 +15,13 @@ describe('the Node version CI uses', () => {
     )?.[1];
     expect(nvmrc).toBe(installer);
     expect(nvmrc).toMatch(/^v24\./);
-    expect(file('.github/workflows/ci.yml')).toMatch(/node-version-file: \.nvmrc/);
+    // W1: every job sets Node up through the shared action, which reads .nvmrc.
+    expect(file('.github/actions/setup/action.yml')).toMatch(/node-version-file: \.nvmrc/);
+    const ci = file('.github/workflows/ci.yml');
+    expect(ci).not.toMatch(/actions\/setup-node/);
+    expect(ci.match(/- uses: \.\/\.github\/actions\/setup$/gm)?.length).toBe(
+      ci.match(/^ {2}[a-z0-9-]+:\n {4}runs-on/gm)!.length - 1,
+    );
     expect((JSON.parse(file('package.json')) as { engines: { node: string } }).engines.node).toBe('>=24');
   });
 });

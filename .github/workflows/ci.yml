@@ -14,8 +14,13 @@ concurrency:
 permissions:
   contents: read
 # 23 November 2026 (v3 F5b): one job had grown past its 30-minute timeout (GitHub cancelled the run), so the work runs as
-# parallel jobs: the static checks and the build; the test suite in four shards; the browser tests. `check`, the
-# job a required status names, waits for all three and fails unless every one succeeded.
+# parallel jobs: the static checks and the build; the test suite in shards; the browser tests. `check`, the job a
+# required status names, waits for all of them and fails unless every one succeeded.
+#
+# 12 December 2026 (W1, ADR 0104): the test shards took 8 to 21 minutes (Vitest's --shard splits files by a hash, and the
+# long files gathered by chance). Now seven shards, balanced by each file's measured duration (scripts/ci-shard.ts,
+# test/ci-timings.json; refresh as the script says), aiming at about 7 minutes of tests each; node_modules is cached on
+# the lockfile; and the wiki's performance budgets have their own job, `perf`.
 jobs:
   static:
     runs-on: ubuntu-latest
@@ -23,14 +28,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # v2 E4 (backlog 7): exactly the server's Node (deploy/install-node.sh pins v24.22.2; PLAN section 3.1), from .nvmrc,
-      # so CI, the server and a developer's nvm agree. Keep the two in step. The run fails at once on another major.
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - name: Node is 24 (the server's version)
-        run: node -e "const m=+process.versions.node.split('.')[0]; console.log('node', process.versions.node); if (m !== 24) { console.error('expected Node 24'); process.exit(1); }"
-      - run: npm ci
+      # so CI, the server and a developer's nvm agree. Keep the two in step. The set-up fails at once on another major.
+      # W1: node_modules comes from a cache keyed on the lockfile (.github/actions/setup).
+      - uses: ./.github/actions/setup
       - name: Deployment scripts pass shellcheck (preinstalled on ubuntu-latest)
         run: shellcheck -x deploy/*.sh
       - run: npm run typecheck
@@ -48,32 +48,53 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
-    name: test (shard ${{ matrix.shard }}/4)
+        shard: [1, 2, 3, 4, 5, 6, 7]
+    name: test (shard ${{ matrix.shard }}/7)
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup
+      # Every file the suite would run is in exactly one shard (the script checks this before printing); an empty list
+      # fails here rather than letting a bare `vitest run` run everything.
+      - name: This shard's test files (balanced by duration)
+        run: |
+          set -euo pipefail
+          npx tsx scripts/ci-shard.ts files ${{ matrix.shard }} 7 > "$RUNNER_TEMP/shard-files.txt"
+          test -s "$RUNNER_TEMP/shard-files.txt"
+          echo "$(wc -l < "$RUNNER_TEMP/shard-files.txt") files"
+      - name: Unit and contract tests, shard ${{ matrix.shard }} of 7 (sandbox tests are opt-in and never run here)
+        run: |
+          set -euo pipefail
+          mapfile -t files < "$RUNNER_TEMP/shard-files.txt"
+          npx vitest run --reporter=default --reporter=json --outputFile.json=test-results/vitest-shard-${{ matrix.shard }}.json "${files[@]}"
+      # The per-file durations, for refreshing test/ci-timings.json (scripts/ci-shard.ts refresh).
+      - name: Keep this shard's timings
+        if: success()
+        uses: actions/upload-artifact@v4
         with:
-          node-version-file: .nvmrc
-          cache: npm
-      - name: Node is 24 (the server's version)
-        run: node -e "const m=+process.versions.node.split('.')[0]; console.log('node', process.versions.node); if (m !== 24) { console.error('expected Node 24'); process.exit(1); }"
-      - run: npm ci
-      - name: Unit and contract tests, shard ${{ matrix.shard }} of 4 (sandbox tests are opt-in and never run here)
-        run: npx vitest run --shard=${{ matrix.shard }}/4
+          name: test-timings-${{ matrix.shard }}
+          path: test-results/vitest-shard-${{ matrix.shard }}.json
+          retention-days: 14
+
+  # W1 (ADR 0104; docs/PLAN-v4.md, "Performance budgets"): the wiki's budgets at p95 on the fixture world at three times
+  # Arkona's estimated size. A shared runner is slower and noisier than the server, so each budget is doubled here
+  # (WIKI_PERF_MULTIPLIER); the raw numbers are in the job summary either way.
+  perf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - name: Wiki performance budgets (fixture world, no LegendKeeper)
+        env:
+          WIKI_PERF_MULTIPLIER: '2'
+        run: npm run test:perf
 
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - name: Node is 24 (the server's version)
-        run: node -e "const m=+process.versions.node.split('.')[0]; console.log('node', process.versions.node); if (m !== 24) { console.error('expected Node 24'); process.exit(1); }"
-      - run: npm ci
+      - uses: ./.github/actions/setup
       # Playwright's browsers are cached, keyed on the installed Playwright version (a new version brings its own
       # Chromium, so a new key): a cache hit downloads no browser and installs only the system libraries Chromium needs.
       - name: Playwright version (the browser cache's key)
@@ -102,7 +123,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: [static, test, e2e]
+    needs: [static, test, perf, e2e]
     if: always()
     steps:
       - name: Every job succeeded
