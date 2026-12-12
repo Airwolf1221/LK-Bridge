@@ -11,10 +11,14 @@
  * exactly one shard: the plan is checked for that before anything is printed. A file the timings do not know yet (new
  * since the last refresh) counts as the median duration.
  *
- * The model: within a shard, the `suite` project's files run in parallel (four workers on a four-core runner, about
- * PARALLELISM times faster than one after one: measured from the CI logs), and the `timing` project's files run after
- * them, alone (vitest.config.ts). A shard's time is the larger of its longest suite file and its suite files' sum over
- * PARALLELISM, plus its timing files' sum. Files are placed longest first, each on the shard it lengthens least.
+ * The model (calibrated on the per-file reports of CI run 48926445070, 12 December 2026; its numbers are in
+ * test/ci-timings.json): within a shard the `suite` project's files run in parallel, about `parallelism` times faster
+ * than one after one, and the `timing` project's files run after them, alone (vitest.config.ts). A long suite file may
+ * start late, while the others share the remaining workers, so a shard's suite part takes the larger of its sum over
+ * `parallelism` and its longest file plus the rest over `parallelism + 1`. Each timing file adds its own duration and
+ * `timingFileOverhead` (its world's set-up outside the file's reported time), and every shard pays `startup` once.
+ * That is the test step only: the job's own set-up comes on top (about a minute on a cache miss). Files are placed
+ * longest first, each on the shard it lengthens least, so a file longer than a fair share ends up alone.
  *
  * Refreshing the timings (when the shards drift apart, or after many new tests): every CI test shard uploads its Vitest
  * JSON report as an artefact (`test-timings-<n>`). Download a green run's and refresh:
@@ -26,12 +30,10 @@
  */
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const TIMINGS_FILE = 'test/ci-timings.json';
-/** How much faster the suite project's files run together than one after another, on a CI runner (logs, Dec 2026). */
-export const PARALLELISM = 2.4;
 
 export interface TestFile {
   /** Repository-relative path. */
@@ -39,9 +41,15 @@ export interface TestFile {
   readonly project: 'suite' | 'timing';
 }
 
-export interface Timings {
-  readonly note: string;
+/** The shard model's constants, in seconds (see the header). */
+export interface Model {
   readonly parallelism: number;
+  readonly startup: number;
+  readonly timingFileOverhead: number;
+}
+
+export interface Timings extends Model {
+  readonly note: string;
   /** Seconds per repository-relative test file. */
   readonly files: Readonly<Record<string, number>>;
 }
@@ -51,10 +59,16 @@ export interface Shard {
   suite: number;
   longest: number;
   timing: number;
+  timingFiles: number;
 }
 
-export const shardTime = (s: Pick<Shard, 'suite' | 'longest' | 'timing'>, p = PARALLELISM): number =>
-  Math.max(s.longest, s.suite / p) + s.timing;
+/** A shard's estimated test step, in seconds (the model in the header). */
+export function shardTime(s: Pick<Shard, 'suite' | 'longest' | 'timing' | 'timingFiles'>, m: Model): number {
+  const p = m.parallelism;
+  const suite = s.suite > 0 ? Math.max(s.suite / p, s.longest + (s.suite - s.longest) / (p + 1)) : 0;
+  const timing = s.timing + s.timingFiles * m.timingFileOverhead;
+  return suite + timing > 0 ? m.startup + suite + timing : 0;
+}
 
 const median = (xs: number[]): number => {
   const v = [...xs].sort((a, b) => a - b);
@@ -66,7 +80,13 @@ export function plan(files: readonly TestFile[], timings: Timings, n: number): S
   const known = Object.values(timings.files);
   const fallback = median(known);
   const seconds = (f: TestFile) => timings.files[f.file] ?? fallback;
-  const shards: Shard[] = Array.from({ length: n }, () => ({ files: [], suite: 0, longest: 0, timing: 0 }));
+  const shards: Shard[] = Array.from({ length: n }, () => ({
+    files: [],
+    suite: 0,
+    longest: 0,
+    timing: 0,
+    timingFiles: 0,
+  }));
   const order = [...files].sort((a, b) => seconds(b) - seconds(a) || (a.file < b.file ? -1 : 1));
   for (const f of order) {
     const d = seconds(f);
@@ -75,8 +95,8 @@ export function plan(files: readonly TestFile[], timings: Timings, n: number): S
     shards.forEach((s, i) => {
       const t =
         f.project === 'timing'
-          ? shardTime({ ...s, timing: s.timing + d }, timings.parallelism)
-          : shardTime({ ...s, suite: s.suite + d, longest: Math.max(s.longest, d) }, timings.parallelism);
+          ? shardTime({ ...s, timing: s.timing + d, timingFiles: s.timingFiles + 1 }, timings)
+          : shardTime({ ...s, suite: s.suite + d, longest: Math.max(s.longest, d) }, timings);
       if (t < bestTime - 1e-9) {
         bestTime = t;
         best = i;
@@ -84,8 +104,10 @@ export function plan(files: readonly TestFile[], timings: Timings, n: number): S
     });
     const s = shards[best]!;
     s.files.push(f);
-    if (f.project === 'timing') s.timing += d;
-    else {
+    if (f.project === 'timing') {
+      s.timing += d;
+      s.timingFiles += 1;
+    } else {
       s.suite += d;
       s.longest = Math.max(s.longest, d);
     }
@@ -120,6 +142,19 @@ export function readTimings(root = process.cwd()): Timings {
   return JSON.parse(readFileSync(join(root, TIMINGS_FILE), 'utf8')) as Timings;
 }
 
+/**
+ * A report's file path as a repository-relative key. Reports written here are under `root`; those downloaded from CI
+ * name the runner's checkout (`/home/runner/work/<repo>/<repo>/test/…`), so a path outside `root` keeps the part from
+ * its first `test/` directory on.
+ */
+export function reportKey(name: string, root = process.cwd()): string {
+  const rel = relative(root, name).split('\\').join('/');
+  if (!rel.startsWith('../') && !isAbsolute(rel)) return rel;
+  const full = name.split('\\').join('/');
+  const at = full.indexOf('/test/');
+  return at >= 0 ? full.slice(at + 1) : rel;
+}
+
 /** Per-file seconds from Vitest JSON reports (`--reporter=json`), averaged over every report a file appears in. */
 export function timingsFromReports(paths: readonly string[], root = process.cwd()): Record<string, number> {
   const sums = new Map<string, number[]>();
@@ -136,7 +171,7 @@ export function timingsFromReports(paths: readonly string[], root = process.cwd(
       testResults?: { name: string; startTime: number; endTime: number }[];
     };
     for (const t of j.testResults ?? []) {
-      const file = relative(root, t.name).split('\\').join('/');
+      const file = reportKey(t.name, root);
       const s = (t.endTime - t.startTime) / 1000;
       if (!(s >= 0)) continue;
       sums.set(file, [...(sums.get(file) ?? []), s]);
@@ -165,7 +200,7 @@ function main(argv: readonly string[]): void {
     const t = readTimings(root);
     shards.forEach((s, i) =>
       console.log(
-        `shard ${i + 1}/${n}: ~${Math.round(shardTime(s, t.parallelism))} s (suite ${Math.round(s.suite)} s over ${t.parallelism}, longest ${Math.round(s.longest)} s; timing ${Math.round(s.timing)} s), ${s.files.length} files`,
+        `shard ${i + 1}/${n}: ~${Math.round(shardTime(s, t))} s of tests (suite ${Math.round(s.suite)} s, longest ${Math.round(s.longest)} s; timing ${Math.round(s.timing)} s in ${s.timingFiles} files), ${s.files.length} files`,
       ),
     );
     return;
@@ -176,7 +211,17 @@ function main(argv: readonly string[]): void {
     const old = readTimings(root);
     writeFileSync(
       join(root, TIMINGS_FILE),
-      `${JSON.stringify({ note: old.note, parallelism: old.parallelism, files }, null, 1)}\n`,
+      `${JSON.stringify(
+        {
+          note: old.note,
+          parallelism: old.parallelism,
+          startup: old.startup,
+          timingFileOverhead: old.timingFileOverhead,
+          files,
+        },
+        null,
+        1,
+      )}\n`,
     );
     console.log(`${TIMINGS_FILE}: ${Object.keys(files).length} files.`);
     return;

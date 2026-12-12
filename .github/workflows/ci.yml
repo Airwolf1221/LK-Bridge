@@ -18,9 +18,10 @@ permissions:
 # required status names, waits for all of them and fails unless every one succeeded.
 #
 # 12 December 2026 (W1, ADR 0104): the test shards took 8 to 21 minutes (Vitest's --shard splits files by a hash, and the
-# long files gathered by chance). Now seven shards, balanced by each file's measured duration (scripts/ci-shard.ts,
-# test/ci-timings.json; refresh as the script says), aiming at about 7 minutes of tests each; node_modules is cached on
-# the lockfile; and the wiki's performance budgets have their own job, `perf`.
+# long files gathered by chance). Now nine shards, balanced by each file's measured duration (scripts/ci-shard.ts,
+# test/ci-timings.json; refresh as the script says), about 8 minutes of tests each; the one file that takes longer
+# alone (test/f6c/scale's 10% rule, about 9 minutes since I1.4) has a shard to itself. node_modules is cached on the
+# lockfile, and the wiki's performance budgets have their own job, `perf`.
 jobs:
   static:
     runs-on: ubuntu-latest
@@ -48,8 +49,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7]
-    name: test (shard ${{ matrix.shard }}/7)
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    name: test (shard ${{ matrix.shard }}/9)
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -58,10 +59,10 @@ jobs:
       - name: This shard's test files (balanced by duration)
         run: |
           set -euo pipefail
-          npx tsx scripts/ci-shard.ts files ${{ matrix.shard }} 7 > "$RUNNER_TEMP/shard-files.txt"
+          npx tsx scripts/ci-shard.ts files ${{ matrix.shard }} 9 > "$RUNNER_TEMP/shard-files.txt"
           test -s "$RUNNER_TEMP/shard-files.txt"
           echo "$(wc -l < "$RUNNER_TEMP/shard-files.txt") files"
-      - name: Unit and contract tests, shard ${{ matrix.shard }} of 7 (sandbox tests are opt-in and never run here)
+      - name: Unit and contract tests, shard ${{ matrix.shard }} of 9 (sandbox tests are opt-in and never run here)
         run: |
           set -euo pipefail
           mapfile -t files < "$RUNNER_TEMP/shard-files.txt"

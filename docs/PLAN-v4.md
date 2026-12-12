@@ -50,7 +50,8 @@ Exit criteria:
   reported.
 - With `WIKI_ENABLED` off the bridge starts exactly as before; the full unit and contract suite passes.
 - The CI test job's wall clock is at most 10 minutes per shard with no test dropped, and `check` remains the single
-  required status.
+  required status. (Not met by one shard at W1: `test/f6c/scale.test.ts` alone takes about 9 minutes of tests since
+  I1.4, so its shard takes about 11 with set-up. See ADR 0104, Consequences. The owner decides.)
 - The owner has the command to measure Arkona on the server.
 
 ### W2: structural import and read tools (the shadow period begins)

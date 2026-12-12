@@ -11,6 +11,7 @@ import {
   listFiles,
   plan,
   readTimings,
+  reportKey,
   shardTime,
   timingsFromReports,
   type TestFile,
@@ -20,6 +21,8 @@ import {
 const timings: Timings = {
   note: '',
   parallelism: 2,
+  startup: 0,
+  timingFileOverhead: 0,
   files: {
     'a.test.ts': 100,
     'b.test.ts': 60,
@@ -41,18 +44,25 @@ describe('the duration-balanced shards', () => {
     expect(p.flatMap((s) => s.files.map((f) => f.file)).sort()).toEqual(files.map((f) => f.file).sort());
     expect(plan(files, timings, 2)).toEqual(p);
     expect(p.map((s) => s.files.filter((f) => f.project === 'timing').length)).toEqual([1, 1]);
-    // The model: the larger of the longest suite file and the suite's sum over the parallelism, plus the timing files.
-    expect(shardTime({ suite: 100, longest: 80, timing: 10 }, 2)).toBe(90);
+    // The model: the larger of the suite's sum over the parallelism and its longest file plus the rest over the
+    // parallelism + 1; then the timing files, each with its overhead; and the start-up once, unless the shard is empty.
+    const m = { parallelism: 2, startup: 30, timingFileOverhead: 40 };
+    expect(shardTime({ suite: 100, longest: 10, timing: 0, timingFiles: 0 }, m)).toBe(80);
+    expect(shardTime({ suite: 100, longest: 70, timing: 0, timingFiles: 0 }, m)).toBe(110);
+    expect(shardTime({ suite: 0, longest: 0, timing: 200, timingFiles: 1 }, m)).toBe(270);
+    expect(shardTime({ suite: 0, longest: 0, timing: 0, timingFiles: 0 }, m)).toBe(0);
   });
 
-  it('covers the real suite: every file Vitest lists, in seven shards, none estimated past ten minutes', () => {
+  // Ten minutes a shard less about a minute of the job's own set-up. One file alone may take longer (test/f6c/scale's
+  // 10% rule, since I1.4): the plan then gives it a shard to itself, and no other shard is held up by it.
+  it('covers the real suite: every file Vitest lists, in nine shards, none past nine minutes unless alone', () => {
     const all = listFiles();
     expect(all.length).toBeGreaterThan(800);
     expect(all.some((f) => f.project === 'timing')).toBe(true);
     const t = readTimings();
-    const p = plan(all, t, 7);
+    const p = plan(all, t, 9);
     expect(p.reduce((n, s) => n + s.files.length, 0)).toBe(all.length);
-    for (const s of p) expect(shardTime(s, t.parallelism)).toBeLessThan(600);
+    for (const s of p) if (s.files.length > 1) expect(shardTime(s, t)).toBeLessThan(540);
   });
 
   it('refreshes the timings from Vitest JSON reports, averaging a file over the reports it is in', () => {
@@ -64,6 +74,11 @@ describe('the duration-balanced shards', () => {
       writeFileSync(join(dir, 'one.json'), JSON.stringify(report(2_000)));
       writeFileSync(join(dir, 'two.json'), JSON.stringify(report(4_000)));
       expect(timingsFromReports([dir])).toEqual({ 'test/x.test.ts': 3 });
+      // A report downloaded from CI names the runner's checkout; the key is still the repository-relative path.
+      expect(
+        reportKey('/home/runner/work/LK-Bridge/LK-Bridge/test/f6c/scale.test.ts', '/elsewhere/LK-Bridge'),
+      ).toBe('test/f6c/scale.test.ts');
+      expect(reportKey(join(process.cwd(), 'test/unit/a.test.ts'))).toBe('test/unit/a.test.ts');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
