@@ -245,7 +245,7 @@ describe('wiki_read on a block larger than a page (W2a.1)', () => {
   const read = async (args: Record<string, unknown>) => {
     const t = big.get('wiki_read')!;
     const r = await t.handler(t.inputSchema.parse(args), {} as never);
-    return JSON.parse((r.content[0] as { text: string }).text.split('\n')[0]!) as any;
+    return JSON.parse((r.content[0] as { text: string }).text.split('\n')[0]!);
   };
 
   it('serves a large table by ranges of rows under its head, and a long block by ranges of characters', async () => {

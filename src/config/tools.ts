@@ -334,6 +334,10 @@ export interface ToolsSettings {
   readonly cleanupProposalsPerRunMax?: number;
   /** I1.1: INCONSISTENCY_CACHE_MAX_PASSAGES. Optional: the default (50,000) applies. */
   readonly inconsistencyCacheMaxPassages?: number;
+  /** W2a.1 (ADR 0106): the wiki import's sanity guard. Optional: the defaults (100, 0.05, 0.9) apply. */
+  readonly wikiImportGuardMinPages?: number;
+  readonly wikiImportMaxGovernanceShare?: number;
+  readonly wikiImportMaxDispositionShare?: number;
 }
 
 /** v3 F7d (ADR 0077, A1): the defaults of ART_CALL_MAX_IMAGES and ART_CALL_MAX_GROUPS. */
@@ -481,6 +485,9 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   cleanupEditsPerRunMax: 30,
   cleanupProposalsPerRunMax: 15,
   inconsistencyCacheMaxPassages: 50_000,
+  wikiImportGuardMinPages: 100,
+  wikiImportMaxGovernanceShare: 0.05,
+  wikiImportMaxDispositionShare: 0.9,
 };
 
 /** Parses and validates the tool-layer environment variables. Never echoes values, only names. */
@@ -573,6 +580,9 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     cleanupEditsPerRunMax: e.CLEANUP_EDITS_PER_RUN_MAX,
     cleanupProposalsPerRunMax: e.CLEANUP_PROPOSALS_PER_RUN_MAX,
     inconsistencyCacheMaxPassages: e.INCONSISTENCY_CACHE_MAX_PASSAGES,
+    wikiImportGuardMinPages: e.WIKI_IMPORT_GUARD_MIN_PAGES,
+    wikiImportMaxGovernanceShare: e.WIKI_IMPORT_MAX_GOVERNANCE_SHARE,
+    wikiImportMaxDispositionShare: e.WIKI_IMPORT_MAX_DISPOSITION_SHARE,
   };
 }
 

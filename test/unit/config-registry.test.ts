@@ -160,6 +160,10 @@ describe('the registry agrees with the schemas', () => {
       CLEANUP_PROPOSALS_PER_RUN_MAX: [15, 1, 1000],
       // I1.1 (ADR 0096): the sweeps' cache.
       INCONSISTENCY_CACHE_MAX_PASSAGES: [50000, 0, 2000000],
+      // W2a.1 (ADR 0106): the wiki import's sanity guard.
+      WIKI_IMPORT_GUARD_MIN_PAGES: [100, 0, 10000000],
+      WIKI_IMPORT_MAX_GOVERNANCE_SHARE: [0.05, 0, 1],
+      WIKI_IMPORT_MAX_DISPOSITION_SHARE: [0.9, 0, 1],
       UPLOAD_MAX_BYTES: [10485760, 1024, 104857600],
       UPLOAD_FETCH_TIMEOUT_MS: [15000, 1000, 120000],
       UPLOAD_PUT_TIMEOUT_MS: [120000, 5000, 600000],
