@@ -1,0 +1,1127 @@
+/**
+ * The wiki's store (W1, ADR 0104): rows, the canonical state of every versioned record, and the four writers every
+ * change goes through, an operation's and a revert's alike. A writer takes a record's whole target state, derives what
+ * is derived (a date's positions, a block's plain text), bumps the version, records the change with its state before
+ * and after, and keeps the indexes current in the same transaction: references both ways, event anchors, full-text
+ * search (triggers) and the as-of index (triggers). Nothing is rebuilt by scanning.
+ *
+ * The store is synchronous (better-sqlite3); callers own the transaction (`src/wiki/revisions.ts`).
+ */
+import type { Db } from '../db/open.js';
+import { blockContentSchema, plainText, referencesOf, type BlockContent } from './content.js';
+import {
+  anchorsOf,
+  dateSpecSchema,
+  DateProblem,
+  POS_MAX,
+  POS_MIN,
+  rangeOf,
+  WikiCalendar,
+  type DateSpec,
+  type Range,
+} from './dates.js';
+import { newUid, slugify, type UidKind } from './ids.js';
+import {
+  fieldOf,
+  STARTER_TYPES,
+  typeDefinitionSchema,
+  type TypeDefinition,
+  type ValueKind,
+} from './types.js';
+
+// ----------------------------------------------------------------------------------------------------- errors
+
+export type WikiErrorCode =
+  | 'NOT_FOUND'
+  | 'INVALID'
+  | 'CONFLICT'
+  | 'DATE_GONE'
+  | 'DATE_LOOP'
+  | 'NOT_A_FIELD'
+  | 'IN_USE'
+  | 'REVISION_STATE'
+  | 'NOT_HOUSEKEEPING';
+
+export class WikiError extends Error {
+  constructor(
+    readonly code: WikiErrorCode,
+    message: string,
+    readonly details?: unknown,
+  ) {
+    super(message);
+    this.name = 'WikiError';
+  }
+}
+
+// ------------------------------------------------------------------------------------------- canonical states
+
+/** A fact's value, as stored in history and returned by the service. */
+export type FactValue =
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'entity'; readonly entity: string }
+  | { readonly kind: 'date'; readonly date: DateSpec }
+  | { readonly kind: 'number'; readonly number: number }
+  | { readonly kind: 'enum'; readonly value: string };
+
+export type FactStatus = 'established' | 'deduction' | 'unresolved';
+
+export interface FactState {
+  readonly subject: string;
+  readonly property: string;
+  readonly role: string | null;
+  readonly value: FactValue;
+  readonly start: DateSpec | null;
+  readonly end: DateSpec | null;
+  readonly status: FactStatus;
+  readonly question: string | null;
+  readonly contest: string | null;
+  readonly document: string | null;
+  readonly sources: readonly string[];
+  readonly rulings: readonly string[];
+  readonly deleted: boolean;
+}
+
+export interface EntityState {
+  readonly type: string;
+  readonly person: string | null;
+  readonly ordinal: number | null;
+  readonly slug: string;
+  readonly displayName: string;
+  readonly deleted: boolean;
+}
+
+export interface DocumentState {
+  readonly entity: string;
+  readonly name: string;
+  readonly scope: readonly string[];
+  readonly deleted: boolean;
+}
+
+export interface BlockState {
+  readonly document: string;
+  readonly position: string;
+  readonly content: BlockContent;
+  readonly deleted: boolean;
+}
+
+export type ItemKind = 'entity' | 'fact' | 'document' | 'block';
+export type ItemState = EntityState | FactState | DocumentState | BlockState;
+
+/** The words an entity's address is made from: an incarnation's carries its life (`mehrana-al-azraq-life-2`). */
+export const addressName = (name: string, ordinal: number | null): string =>
+  ordinal !== null ? `${name} life ${ordinal}` : name;
+
+/** Canonical JSON (sorted keys) for comparing two states. */
+export function canonical(x: unknown): string {
+  if (x === null || typeof x !== 'object') return JSON.stringify(x);
+  if (Array.isArray(x)) return `[${x.map(canonical).join(',')}]`;
+  const o = x as Record<string, unknown>;
+  return `{${Object.keys(o)
+    .filter((k) => o[k] !== undefined)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`)
+    .join(',')}}`;
+}
+
+// --------------------------------------------------------------------------------------------------- rows
+
+export interface WikiRow {
+  readonly id: number;
+  readonly slug: string;
+  readonly name: string;
+  readonly calendar_version: number | null;
+}
+
+export interface EntityRow {
+  readonly id: number;
+  readonly uid: string;
+  readonly wiki_id: number;
+  readonly type_key: string;
+  readonly person_id: number | null;
+  readonly ordinal: number | null;
+  readonly slug: string;
+  readonly display_name: string;
+  readonly version: number;
+  readonly deleted: number;
+  readonly created_rev: number | null;
+  readonly updated_rev: number | null;
+}
+
+export interface FactRow {
+  readonly id: number;
+  readonly uid: string;
+  readonly wiki_id: number;
+  readonly subject_id: number;
+  readonly property: string;
+  readonly role: string | null;
+  readonly value_kind: ValueKind;
+  readonly value_text: string | null;
+  readonly value_entity: number | null;
+  readonly value_number: number | null;
+  readonly value_date: string | null;
+  readonly value_lo: number | null;
+  readonly value_hi: number | null;
+  readonly start_date: string | null;
+  readonly end_date: string | null;
+  readonly start_lo: number;
+  readonly start_hi: number;
+  readonly end_lo: number;
+  readonly end_hi: number;
+  readonly date_problem: number | null;
+  readonly status: FactStatus;
+  readonly question_id: number | null;
+  readonly contest_id: number | null;
+  readonly document_id: number | null;
+  readonly sources: string;
+  readonly rulings: string;
+  readonly stale: number;
+  readonly version: number;
+  readonly deleted: number;
+  readonly created_rev: number | null;
+  readonly updated_rev: number | null;
+}
+
+export interface DocumentRow {
+  readonly id: number;
+  readonly uid: string;
+  readonly wiki_id: number;
+  readonly entity_id: number;
+  readonly name: string;
+  readonly scope: string;
+  readonly version: number;
+  readonly deleted: number;
+  readonly created_rev: number | null;
+  readonly updated_rev: number | null;
+}
+
+export interface BlockRow {
+  readonly id: number;
+  readonly uid: string;
+  readonly document_id: number;
+  readonly position: string;
+  readonly content: string;
+  readonly text: string;
+  readonly version: number;
+  readonly deleted: number;
+  readonly created_rev: number | null;
+  readonly updated_rev: number | null;
+}
+
+export interface QuestionRow {
+  readonly id: number;
+  readonly uid: string;
+  readonly wiki_id: number;
+  readonly kind: 'open' | 'revert_overlap' | 'calendar_date';
+  readonly text: string;
+  readonly details: string;
+  readonly state: 'open' | 'answered';
+  readonly answer: string | null;
+  readonly created_rev: number | null;
+  readonly created_at: number;
+}
+
+const TABLE: Record<ItemKind, string> = {
+  entity: 'entities',
+  fact: 'facts',
+  document: 'documents',
+  block: 'blocks',
+};
+
+const PREFIX_KIND: Record<
+  string,
+  'entity' | 'fact' | 'document' | 'block' | 'question' | 'ruling' | 'contest'
+> = {
+  e: 'entity',
+  f: 'fact',
+  d: 'document',
+  b: 'block',
+  q: 'question',
+  ru: 'ruling',
+  c: 'contest',
+};
+
+/** The kind of record a uid names, from its prefix (null for a local `$ref` or anything else). */
+export function kindOfUid(uid: string) {
+  const m = /^([a-z]+)_/.exec(uid);
+  return m ? (PREFIX_KIND[m[1]!] ?? null) : null;
+}
+
+export interface StoreOptions {
+  readonly now?: () => number;
+  /** Random bytes for uids (seeded in the fixture generator and the tests). */
+  readonly random?: () => Buffer;
+}
+
+/** What one apply touched, for the cascade and the result. */
+export interface Touched {
+  /** Entities whose `date` fact changed: everything anchored to them is recomputed. */
+  readonly events: Set<number>;
+  /** Entities whose name facts changed: their current name and address are refreshed. */
+  readonly names: Set<number>;
+  /** Facts whose content changed (deductions citing them become stale). */
+  readonly facts: Set<number>;
+}
+
+export const newTouched = (): Touched => ({ events: new Set(), names: new Set(), facts: new Set() });
+
+// ------------------------------------------------------------------------------------------------- the store
+
+export class WikiStore {
+  readonly now: () => number;
+  private readonly random: (() => Buffer) | undefined;
+  private readonly calendars = new Map<string, WikiCalendar>();
+  private readonly types = new Map<string, TypeDefinition | null>();
+  private readonly stmt: ReturnType<WikiStore['prepare']>;
+
+  constructor(
+    readonly db: Db,
+    options: StoreOptions = {},
+  ) {
+    this.now = options.now ?? Date.now;
+    this.random = options.random;
+    cacheStatements(db);
+    this.stmt = this.prepare();
+  }
+
+  private prepare() {
+    const d = this.db;
+    return {
+      entityById: d.prepare<[number], EntityRow>('SELECT * FROM entities WHERE id = ?'),
+      entityByUid: d.prepare<[string], EntityRow>('SELECT * FROM entities WHERE uid = ?'),
+      factById: d.prepare<[number], FactRow>('SELECT * FROM facts WHERE id = ?'),
+      factByUid: d.prepare<[string], FactRow>('SELECT * FROM facts WHERE uid = ?'),
+      docById: d.prepare<[number], DocumentRow>('SELECT * FROM documents WHERE id = ?'),
+      docByUid: d.prepare<[string], DocumentRow>('SELECT * FROM documents WHERE uid = ?'),
+      blockById: d.prepare<[number], BlockRow>('SELECT * FROM blocks WHERE id = ?'),
+      blockByUid: d.prepare<[string], BlockRow>('SELECT * FROM blocks WHERE uid = ?'),
+      questionByUid: d.prepare<[string], QuestionRow>('SELECT * FROM questions WHERE uid = ?'),
+      questionById: d.prepare<[number], QuestionRow>('SELECT * FROM questions WHERE id = ?'),
+      idByUid: {
+        ruling: d.prepare<[string], { id: number }>('SELECT id FROM rulings WHERE uid = ?'),
+        contest: d.prepare<[string], { id: number }>('SELECT id FROM contests WHERE uid = ?'),
+      },
+      uidById: {
+        entity: d.prepare<[number], { uid: string }>('SELECT uid FROM entities WHERE id = ?'),
+        fact: d.prepare<[number], { uid: string }>('SELECT uid FROM facts WHERE id = ?'),
+        document: d.prepare<[number], { uid: string }>('SELECT uid FROM documents WHERE id = ?'),
+        block: d.prepare<[number], { uid: string }>('SELECT uid FROM blocks WHERE id = ?'),
+        question: d.prepare<[number], { uid: string }>('SELECT uid FROM questions WHERE id = ?'),
+        contest: d.prepare<[number], { uid: string }>('SELECT uid FROM contests WHERE id = ?'),
+      },
+      eventDate: d.prepare<
+        [number],
+        { value_lo: number | null; value_hi: number | null; date_problem: number | null }
+      >(
+        "SELECT value_lo, value_hi, date_problem FROM facts WHERE subject_id = ? AND property = 'date' AND deleted = 0 ORDER BY id LIMIT 1",
+      ),
+      eventDateFacts: d.prepare<[number], { id: number; value_date: string | null }>(
+        "SELECT id, value_date FROM facts WHERE subject_id = ? AND property = 'date' AND deleted = 0",
+      ),
+      anchoredTo: d.prepare<[number], { from_id: number }>(
+        "SELECT from_id FROM refs WHERE to_kind = 'entity' AND to_id = ? AND rel = 'anchor' AND from_kind = 'fact'",
+      ),
+      sourcesOf: d.prepare<[number], { from_id: number }>(
+        "SELECT from_id FROM refs WHERE to_kind = 'fact' AND to_id = ? AND rel = 'source' AND from_kind = 'fact'",
+      ),
+      deleteRefs: d.prepare<[string, number]>('DELETE FROM refs WHERE from_kind = ? AND from_id = ?'),
+      insertRef: d.prepare<[string, number, string, number, string]>(
+        'INSERT OR IGNORE INTO refs (from_kind, from_id, to_kind, to_id, rel) VALUES (?, ?, ?, ?, ?)',
+      ),
+      insertChange: d.prepare<[number, string, number, string | null, string | null, number | null, number]>(
+        'INSERT INTO changes (revision_id, item_kind, item_id, before, after, before_version, after_version) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      ),
+      names: d.prepare<[number], { value_text: string; start_lo: number; end_hi: number; id: number }>(
+        "SELECT value_text, start_lo, end_hi, id FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0",
+      ),
+      addressOf: d.prepare<[number, string], { entity_id: number }>(
+        'SELECT entity_id FROM addresses WHERE wiki_id = ? AND slug = ?',
+      ),
+      insertAddress: d.prepare<[number, string, number]>(
+        'INSERT OR IGNORE INTO addresses (wiki_id, slug, entity_id) VALUES (?, ?, ?)',
+      ),
+      setPositions: d.prepare<
+        [number, number, number, number, number | null, number | null, number | null, number]
+      >(
+        'UPDATE facts SET start_lo = ?, start_hi = ?, end_lo = ?, end_hi = ?, value_lo = ?, value_hi = ?, date_problem = ? WHERE id = ?',
+      ),
+      markStale: d.prepare<[number]>("UPDATE facts SET stale = 1 WHERE id = ? AND status = 'deduction'"),
+    };
+  }
+
+  uid(kind: UidKind): string {
+    return newUid(kind, this.random);
+  }
+
+  // --------------------------------------------------------------------------------------------- wikis
+
+  createWiki(slug: string, name: string, calendar: unknown): WikiRow {
+    const cal = new WikiCalendar(1, calendar); // refuses a calendar the engine or the wiki cannot use
+    const now = this.now();
+    return this.db.transaction(() => {
+      const id = Number(
+        this.db
+          .prepare('INSERT INTO wikis (slug, name, calendar_version, created_at) VALUES (?, ?, 1, ?)')
+          .run(slug, name, now).lastInsertRowid,
+      );
+      this.db
+        .prepare(
+          'INSERT INTO calendars (wiki_id, version, definition, note, created_at) VALUES (?, 1, ?, ?, ?)',
+        )
+        .run(id, JSON.stringify(cal.definition), 'the first calendar', now);
+      for (const [key, def] of Object.entries(STARTER_TYPES))
+        this.db
+          .prepare(
+            'INSERT INTO types (wiki_id, key, version, definition, approved, created_at) VALUES (?, ?, 1, ?, 0, ?)',
+          )
+          .run(id, key, JSON.stringify(def), now);
+      return this.wikiById(id);
+    })();
+  }
+
+  wikiById(id: number): WikiRow {
+    const w = this.db.prepare<[number], WikiRow>('SELECT * FROM wikis WHERE id = ?').get(id);
+    if (!w) throw new WikiError('NOT_FOUND', `No wiki ${id}.`);
+    return w;
+  }
+
+  wikiBySlug(slug: string): WikiRow {
+    const w = this.db.prepare<[string], WikiRow>('SELECT * FROM wikis WHERE slug = ?').get(slug);
+    if (!w) throw new WikiError('NOT_FOUND', `No wiki “${slug}”.`);
+    return w;
+  }
+
+  /** The wiki's current calendar (cached per version). */
+  calendar(wikiId: number): WikiCalendar {
+    const w = this.wikiById(wikiId);
+    const key = `${wikiId}:${w.calendar_version}`;
+    let c = this.calendars.get(key);
+    if (!c) {
+      const row = this.db
+        .prepare<[number, number], { definition: string }>(
+          'SELECT definition FROM calendars WHERE wiki_id = ? AND version = ?',
+        )
+        .get(wikiId, w.calendar_version!);
+      if (!row) throw new WikiError('NOT_FOUND', `Wiki ${w.slug} has no calendar ${w.calendar_version}.`);
+      c = new WikiCalendar(w.calendar_version!, JSON.parse(row.definition));
+      this.calendars.set(key, c);
+    }
+    return c;
+  }
+
+  // --------------------------------------------------------------------------------------------- types
+
+  /** The type definition facts are checked against: the newest approved version, else the newest draft. */
+  typeDef(wikiId: number, key: string): TypeDefinition | null {
+    const k = `${wikiId}:${key}`;
+    if (this.types.has(k)) return this.types.get(k)!;
+    const row = this.db
+      .prepare<[number, string], { definition: string }>(
+        'SELECT definition FROM types WHERE wiki_id = ? AND key = ? ORDER BY approved DESC, version DESC LIMIT 1',
+      )
+      .get(wikiId, key);
+    const def = row ? typeDefinitionSchema.parse(JSON.parse(row.definition)) : null;
+    this.types.set(k, def);
+    return def;
+  }
+
+  /** A new version of a type (adding a type or a field is an edit, not a release). */
+  defineType(wikiId: number, key: string, definition: unknown, approved: boolean): number {
+    const def = typeDefinitionSchema.parse(definition);
+    const v =
+      (this.db
+        .prepare<[number, string], { v: number | null }>(
+          'SELECT MAX(version) AS v FROM types WHERE wiki_id = ? AND key = ?',
+        )
+        .get(wikiId, key)?.v ?? 0) + 1;
+    this.db
+      .prepare(
+        'INSERT INTO types (wiki_id, key, version, definition, approved, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      )
+      .run(wikiId, key, v, JSON.stringify(def), approved ? 1 : 0, this.now());
+    this.types.delete(`${wikiId}:${key}`);
+    return v;
+  }
+
+  // --------------------------------------------------------------------------------------------- lookups
+
+  entity(ref: string | number): EntityRow {
+    const r = typeof ref === 'number' ? this.stmt.entityById.get(ref) : this.stmt.entityByUid.get(ref);
+    if (!r) throw new WikiError('NOT_FOUND', `No entity ${ref}.`);
+    return r;
+  }
+  fact(ref: string | number): FactRow {
+    const r = typeof ref === 'number' ? this.stmt.factById.get(ref) : this.stmt.factByUid.get(ref);
+    if (!r) throw new WikiError('NOT_FOUND', `No fact ${ref}.`);
+    return r;
+  }
+  document(ref: string | number): DocumentRow {
+    const r = typeof ref === 'number' ? this.stmt.docById.get(ref) : this.stmt.docByUid.get(ref);
+    if (!r) throw new WikiError('NOT_FOUND', `No document ${ref}.`);
+    return r;
+  }
+  block(ref: string | number): BlockRow {
+    const r = typeof ref === 'number' ? this.stmt.blockById.get(ref) : this.stmt.blockByUid.get(ref);
+    if (!r) throw new WikiError('NOT_FOUND', `No block ${ref}.`);
+    return r;
+  }
+  question(ref: string | number): QuestionRow {
+    const r = typeof ref === 'number' ? this.stmt.questionById.get(ref) : this.stmt.questionByUid.get(ref);
+    if (!r) throw new WikiError('NOT_FOUND', `No question ${ref}.`);
+    return r;
+  }
+  rulingId(uid: string): number {
+    const r = this.stmt.idByUid.ruling.get(uid);
+    if (!r) throw new WikiError('NOT_FOUND', `No ruling ${uid}.`);
+    return r.id;
+  }
+  contestId(uid: string): number {
+    const r = this.stmt.idByUid.contest.get(uid);
+    if (!r) throw new WikiError('NOT_FOUND', `No contest ${uid}.`);
+    return r.id;
+  }
+  uidOf(kind: 'entity' | 'fact' | 'document' | 'block' | 'question' | 'contest', id: number): string {
+    const r = this.stmt.uidById[kind].get(id);
+    if (!r) throw new WikiError('NOT_FOUND', `No ${kind} ${id}.`);
+    return r.uid;
+  }
+
+  /** The current version of a record (null when it does not exist). */
+  versionOf(kind: ItemKind, uid: string): number | null {
+    const r = this.db
+      .prepare<[string], { version: number }>(`SELECT version FROM ${TABLE[kind]} WHERE uid = ?`)
+      .get(uid);
+    return r?.version ?? null;
+  }
+
+  // --------------------------------------------------------------------------------------------- states
+
+  factState(f: FactRow): FactState {
+    const value: FactValue =
+      f.value_kind === 'text'
+        ? { kind: 'text', text: f.value_text ?? '' }
+        : f.value_kind === 'entity'
+          ? { kind: 'entity', entity: this.uidOf('entity', f.value_entity!) }
+          : f.value_kind === 'date'
+            ? { kind: 'date', date: JSON.parse(f.value_date!) as DateSpec }
+            : f.value_kind === 'number'
+              ? { kind: 'number', number: f.value_number! }
+              : { kind: 'enum', value: f.value_text ?? '' };
+    return {
+      subject: this.uidOf('entity', f.subject_id),
+      property: f.property,
+      role: f.role,
+      value,
+      start: f.start_date ? (JSON.parse(f.start_date) as DateSpec) : null,
+      end: f.end_date ? (JSON.parse(f.end_date) as DateSpec) : null,
+      status: f.status,
+      question: f.question_id !== null ? this.uidOf('question', f.question_id) : null,
+      contest: f.contest_id !== null ? this.uidOf('contest', f.contest_id) : null,
+      document: f.document_id !== null ? this.uidOf('document', f.document_id) : null,
+      sources: JSON.parse(f.sources) as string[],
+      rulings: JSON.parse(f.rulings) as string[],
+      deleted: f.deleted === 1,
+    };
+  }
+
+  entityState(e: EntityRow): EntityState {
+    return {
+      type: e.type_key,
+      person: e.person_id !== null ? this.uidOf('entity', e.person_id) : null,
+      ordinal: e.ordinal,
+      slug: e.slug,
+      displayName: e.display_name,
+      deleted: e.deleted === 1,
+    };
+  }
+
+  documentState(d: DocumentRow): DocumentState {
+    return {
+      entity: this.uidOf('entity', d.entity_id),
+      name: d.name,
+      scope: JSON.parse(d.scope) as string[],
+      deleted: d.deleted === 1,
+    };
+  }
+
+  blockState(b: BlockRow): BlockState {
+    return {
+      document: this.uidOf('document', b.document_id),
+      position: b.position,
+      content: JSON.parse(b.content) as BlockContent,
+      deleted: b.deleted === 1,
+    };
+  }
+
+  stateOf(kind: ItemKind, id: number): ItemState {
+    switch (kind) {
+      case 'entity':
+        return this.entityState(this.entity(id));
+      case 'fact':
+        return this.factState(this.fact(id));
+      case 'document':
+        return this.documentState(this.document(id));
+      case 'block':
+        return this.blockState(this.block(id));
+    }
+  }
+
+  // --------------------------------------------------------------------------------------------- positions
+
+  /** An event's positions: those of its `date` fact's value; null when it has none, or one the calendar lacks. */
+  eventRange(eventId: number): Range | null {
+    const r = this.stmt.eventDate.get(eventId);
+    if (!r || r.value_lo === null || r.value_hi === null || r.date_problem !== null) return null;
+    return { lo: r.value_lo, hi: r.value_hi };
+  }
+
+  private eventResolver(wikiId: number) {
+    return (uid: string): Range | null => {
+      const e = this.stmt.entityByUid.get(uid);
+      if (!e || e.wiki_id !== wikiId) throw new WikiError('NOT_FOUND', `No event ${uid}.`);
+      return this.eventRange(e.id);
+    };
+  }
+
+  /**
+   * The derived positions of a fact's dates under the current calendar. Throws {@link DateProblem} for a date the
+   * calendar does not have (the caller decides: refused on a write, a question after a calendar change).
+   */
+  positionsOf(
+    wikiId: number,
+    s: { start: DateSpec | null; end: DateSpec | null; value: DateSpec | null },
+  ): { start: Range; end: Range; value: Range | null } {
+    const cal = this.calendar(wikiId);
+    const ev = this.eventResolver(wikiId);
+    const start = s.start ? rangeOf(cal, s.start, ev) : { lo: POS_MIN, hi: POS_MIN };
+    const end = s.end ? rangeOf(cal, s.end, ev) : { lo: POS_MAX, hi: POS_MAX };
+    // Every moment its end could be is before every moment its start could be: a span that cannot be.
+    if (end.hi <= start.lo) throw new DateProblem('DATE_INVALID', 'It ends before it begins.');
+    return { start, end, value: s.value ? rangeOf(cal, s.value, ev) : null };
+  }
+
+  /** Whether event `from`'s date depends, through anchors, on event `target` (a loop if `target` anchors to `from`). */
+  private anchorReaches(wikiId: number, from: number, target: number, seen = new Set<number>()): boolean {
+    if (from === target) return true;
+    if (seen.has(from)) return false;
+    seen.add(from);
+    for (const f of this.stmt.eventDateFacts.all(from)) {
+      if (!f.value_date) continue;
+      for (const uid of anchorsOf(JSON.parse(f.value_date) as DateSpec)) {
+        const e = this.stmt.entityByUid.get(uid);
+        if (e && this.anchorReaches(wikiId, e.id, target, seen)) return true;
+      }
+    }
+    return false;
+  }
+
+  // --------------------------------------------------------------------------------------------- history
+
+  private record(
+    rev: number,
+    kind: ItemKind,
+    id: number,
+    before: ItemState | null,
+    after: ItemState,
+    bv: number | null,
+    av: number,
+  ) {
+    this.stmt.insertChange.run(
+      rev,
+      kind,
+      id,
+      before ? JSON.stringify(before) : null,
+      JSON.stringify(after),
+      bv,
+      av,
+    );
+  }
+
+  /** A slug no other entity of the wiki has had (an entity keeps its own former ones). */
+  uniqueSlug(wikiId: number, name: string, entityId: number | null): string {
+    const base = slugify(name);
+    for (let n = 1; ; n++) {
+      const s = n === 1 ? base : `${base}-${n}`;
+      const owner = this.stmt.addressOf.get(wikiId, s);
+      if (!owner || owner.entity_id === entityId) return s;
+    }
+  }
+
+  // --------------------------------------------------------------------------------------------- writers
+
+  writeEntity(wikiId: number, rev: number, id: number | null, s: EntityState, uid?: string): EntityRow {
+    if (!this.typeDef(wikiId, s.type)) throw new WikiError('INVALID', `This wiki has no type “${s.type}”.`);
+    const person = s.person !== null ? this.entity(s.person) : null;
+    if (person && person.wiki_id !== wikiId) throw new WikiError('NOT_FOUND', `No entity ${s.person}.`);
+    const prev = id !== null ? this.entity(id) : null;
+    const before = prev ? this.entityState(prev) : null;
+    let rowId: number;
+    if (prev) {
+      this.db
+        .prepare(
+          'UPDATE entities SET type_key = ?, person_id = ?, ordinal = ?, slug = ?, display_name = ?, version = version + 1, deleted = ?, updated_rev = ? WHERE id = ?',
+        )
+        .run(s.type, person?.id ?? null, s.ordinal, s.slug, s.displayName, s.deleted ? 1 : 0, rev, prev.id);
+      rowId = prev.id;
+    } else {
+      rowId = Number(
+        this.db
+          .prepare(
+            'INSERT INTO entities (uid, wiki_id, type_key, person_id, ordinal, slug, display_name, deleted, created_rev, updated_rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          )
+          .run(
+            uid ?? this.uid('e'),
+            wikiId,
+            s.type,
+            person?.id ?? null,
+            s.ordinal,
+            s.slug,
+            s.displayName,
+            s.deleted ? 1 : 0,
+            rev,
+            rev,
+          ).lastInsertRowid,
+      );
+    }
+    this.stmt.insertAddress.run(wikiId, s.slug, rowId);
+    const row = this.entity(rowId);
+    this.record(rev, 'entity', rowId, before, this.entityState(row), prev?.version ?? null, row.version);
+    return row;
+  }
+
+  writeFact(
+    wikiId: number,
+    rev: number,
+    id: number | null,
+    s: FactState,
+    touched: Touched,
+    uid?: string,
+  ): FactRow {
+    const prev = id !== null ? this.fact(id) : null;
+    const before = prev ? this.factState(prev) : null;
+    const subject = this.entity(s.subject);
+    if (subject.wiki_id !== wikiId) throw new WikiError('NOT_FOUND', `No entity ${s.subject}.`);
+    if (!s.deleted) this.checkField(wikiId, subject, s);
+    const valueEntity = s.value.kind === 'entity' ? this.entity(s.value.entity) : null;
+    if (valueEntity && valueEntity.wiki_id !== wikiId)
+      throw new WikiError('NOT_FOUND', `No entity ${valueEntity.uid}.`);
+    for (const d of [s.start, s.end, s.value.kind === 'date' ? s.value.date : null])
+      if (d) dateSpecSchema.parse(d);
+    // An event's date anchored (through other events) to itself would never settle.
+    if (s.property === 'date' && s.value.kind === 'date' && !s.deleted)
+      for (const a of anchorsOf(s.value.date)) {
+        const e = this.entity(a);
+        if (this.anchorReaches(wikiId, e.id, subject.id))
+          throw new WikiError(
+            'DATE_LOOP',
+            `${subject.display_name}'s date would be anchored, through ${e.display_name}, to itself.`,
+          );
+      }
+    let pos;
+    try {
+      pos = this.positionsOf(wikiId, {
+        start: s.start,
+        end: s.end,
+        value: s.value.kind === 'date' ? s.value.date : null,
+      });
+    } catch (e) {
+      if (e instanceof DateProblem)
+        throw new WikiError(e.code === 'DATE_INVALID' ? 'INVALID' : 'DATE_GONE', e.message, { code: e.code });
+      throw e;
+    }
+    const questionId = s.question !== null ? this.question(s.question).id : null;
+    const contestId = s.contest !== null ? this.contestId(s.contest) : null;
+    const documentId = s.document !== null ? this.document(s.document).id : null;
+    const sources = s.sources.map((u) => this.fact(u));
+    const rulings = s.rulings.map((u) => this.rulingId(u));
+    const cols = [
+      subject.id,
+      s.property,
+      s.role,
+      s.value.kind,
+      s.value.kind === 'text' ? s.value.text : s.value.kind === 'enum' ? s.value.value : null,
+      valueEntity?.id ?? null,
+      s.value.kind === 'number' ? s.value.number : null,
+      s.value.kind === 'date' ? JSON.stringify(s.value.date) : null,
+      pos.value?.lo ?? null,
+      pos.value?.hi ?? null,
+      s.start ? JSON.stringify(s.start) : null,
+      s.end ? JSON.stringify(s.end) : null,
+      pos.start.lo,
+      pos.start.hi,
+      pos.end.lo,
+      pos.end.hi,
+      s.status,
+      questionId,
+      contestId,
+      documentId,
+      JSON.stringify(s.sources),
+      JSON.stringify(s.rulings),
+      s.deleted ? 1 : 0,
+    ] as const;
+    let rowId: number;
+    if (prev) {
+      this.db
+        .prepare(
+          `UPDATE facts SET subject_id = ?, property = ?, role = ?, value_kind = ?, value_text = ?, value_entity = ?,
+             value_number = ?, value_date = ?, value_lo = ?, value_hi = ?, start_date = ?, end_date = ?, start_lo = ?,
+             start_hi = ?, end_lo = ?, end_hi = ?, status = ?, question_id = ?, contest_id = ?, document_id = ?,
+             sources = ?, rulings = ?, deleted = ?, date_problem = NULL, stale = 0, version = version + 1, updated_rev = ?
+           WHERE id = ?`,
+        )
+        .run(...cols, rev, prev.id);
+      rowId = prev.id;
+    } else {
+      rowId = Number(
+        this.db
+          .prepare(
+            `INSERT INTO facts (subject_id, property, role, value_kind, value_text, value_entity, value_number, value_date,
+               value_lo, value_hi, start_date, end_date, start_lo, start_hi, end_lo, end_hi, status, question_id,
+               contest_id, document_id, sources, rulings, deleted, uid, wiki_id, created_rev, updated_rev)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(...cols, uid ?? this.uid('f'), wikiId, rev, rev).lastInsertRowid,
+      );
+    }
+    // The reference index (both ways), for impact analysis.
+    this.stmt.deleteRefs.run('fact', rowId);
+    if (!s.deleted) {
+      if (valueEntity) this.stmt.insertRef.run('fact', rowId, 'entity', valueEntity.id, 'value');
+      for (const f of sources) this.stmt.insertRef.run('fact', rowId, 'fact', f.id, 'source');
+      for (const r of rulings) this.stmt.insertRef.run('fact', rowId, 'ruling', r, 'ruling');
+      const anchors = new Set([
+        ...anchorsOf(s.start),
+        ...anchorsOf(s.end),
+        ...(s.value.kind === 'date' ? anchorsOf(s.value.date) : []),
+      ]);
+      for (const a of anchors) this.stmt.insertRef.run('fact', rowId, 'entity', this.entity(a).id, 'anchor');
+    }
+    const row = this.fact(rowId);
+    const after = this.factState(row);
+    this.record(rev, 'fact', rowId, before, after, prev?.version ?? null, row.version);
+    if (s.property === 'date' || before?.property === 'date') touched.events.add(subject.id);
+    if (s.property === 'name' || before?.property === 'name') touched.names.add(subject.id);
+    if (before && before.subject !== s.subject) touched.names.add(this.entity(before.subject).id);
+    touched.facts.add(rowId);
+    return row;
+  }
+
+  /** A fact's property must be a field of its subject's type, with the field's value kind and level. */
+  private checkField(wikiId: number, subject: EntityRow, s: FactState) {
+    const def = this.typeDef(wikiId, subject.type_key);
+    const field = def ? fieldOf(def, s.property) : null;
+    if (!def || !field)
+      throw new WikiError(
+        'NOT_A_FIELD',
+        `“${s.property}” is not a field of the type “${subject.type_key}”${def ? ` (its fields: name, ${def.fields.map((f) => f.key).join(', ')})` : ''}.`,
+      );
+    if (field.value !== s.value.kind)
+      throw new WikiError('INVALID', `“${s.property}” holds a ${field.value} value, not a ${s.value.kind}.`);
+    if (
+      field.value === 'enum' &&
+      s.value.kind === 'enum' &&
+      field.values &&
+      !field.values.includes(s.value.value)
+    )
+      throw new WikiError('INVALID', `“${s.property}” is one of ${field.values.join(', ')}.`);
+    if (field.roles && s.role !== null && !field.roles.includes(s.role))
+      throw new WikiError('INVALID', `“${s.property}” takes the roles ${field.roles.join(', ')}.`);
+    if (field.entityTypes && s.value.kind === 'entity') {
+      const t = this.entity(s.value.entity).type_key;
+      if (!field.entityTypes.includes(t))
+        throw new WikiError(
+          'INVALID',
+          `“${s.property}” points at a ${field.entityTypes.join(' or ')}, not a ${t}.`,
+        );
+    }
+    // Design 1E: a person-level fact belongs to the person, an incarnation-level one to a life (where the type has lives).
+    if (field.level === 'person' && subject.person_id !== null)
+      throw new WikiError('INVALID', `“${s.property}” belongs to the person, not to one incarnation.`);
+    if (field.level === 'incarnation' && def.incarnations === true)
+      throw new WikiError(
+        'INVALID',
+        `“${s.property}” belongs to one incarnation of ${subject.display_name}, not to the person.`,
+      );
+  }
+
+  writeDocument(wikiId: number, rev: number, id: number | null, s: DocumentState, uid?: string): DocumentRow {
+    const entity = this.entity(s.entity);
+    if (entity.wiki_id !== wikiId) throw new WikiError('NOT_FOUND', `No entity ${s.entity}.`);
+    const prev = id !== null ? this.document(id) : null;
+    const before = prev ? this.documentState(prev) : null;
+    if (!s.deleted) {
+      const clash = this.db
+        .prepare<[number, string, number], { id: number }>(
+          'SELECT id FROM documents WHERE entity_id = ? AND name = ? AND deleted = 0 AND id != ?',
+        )
+        .get(entity.id, s.name, prev?.id ?? -1);
+      if (clash) throw new WikiError('INVALID', `${entity.display_name} already has a document “${s.name}”.`);
+    }
+    let rowId: number;
+    if (prev) {
+      this.db
+        .prepare(
+          'UPDATE documents SET entity_id = ?, name = ?, scope = ?, deleted = ?, version = version + 1, updated_rev = ? WHERE id = ?',
+        )
+        .run(entity.id, s.name, JSON.stringify(s.scope), s.deleted ? 1 : 0, rev, prev.id);
+      rowId = prev.id;
+    } else {
+      rowId = Number(
+        this.db
+          .prepare(
+            'INSERT INTO documents (uid, wiki_id, entity_id, name, scope, deleted, created_rev, updated_rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          )
+          .run(
+            uid ?? this.uid('d'),
+            wikiId,
+            entity.id,
+            s.name,
+            JSON.stringify(s.scope),
+            s.deleted ? 1 : 0,
+            rev,
+            rev,
+          ).lastInsertRowid,
+      );
+    }
+    const row = this.document(rowId);
+    this.record(rev, 'document', rowId, before, this.documentState(row), prev?.version ?? null, row.version);
+    return row;
+  }
+
+  writeBlock(wikiId: number, rev: number, id: number | null, s: BlockState, uid?: string): BlockRow {
+    const doc = this.document(s.document);
+    if (doc.wiki_id !== wikiId) throw new WikiError('NOT_FOUND', `No document ${s.document}.`);
+    const parsed = blockContentSchema.safeParse(s.content);
+    if (!parsed.success)
+      throw new WikiError(
+        'INVALID',
+        `The block does not fit the wiki's schema: ${parsed.error.issues[0]?.message ?? ''}`,
+      );
+    const content = parsed.data;
+    const refs = referencesOf(content);
+    const entityIds = refs.entities.map((u) => this.entity(u).id);
+    const factIds = refs.facts.map((u) => this.fact(u).id);
+    const prev = id !== null ? this.block(id) : null;
+    const before = prev ? this.blockState(prev) : null;
+    const text = plainText(content);
+    let rowId: number;
+    if (prev) {
+      this.db
+        .prepare(
+          'UPDATE blocks SET document_id = ?, position = ?, content = ?, text = ?, deleted = ?, version = version + 1, updated_rev = ? WHERE id = ?',
+        )
+        .run(doc.id, s.position, JSON.stringify(content), text, s.deleted ? 1 : 0, rev, prev.id);
+      rowId = prev.id;
+    } else {
+      rowId = Number(
+        this.db
+          .prepare(
+            'INSERT INTO blocks (uid, document_id, position, content, text, deleted, created_rev, updated_rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          )
+          .run(
+            uid ?? this.uid('b'),
+            doc.id,
+            s.position,
+            JSON.stringify(content),
+            text,
+            s.deleted ? 1 : 0,
+            rev,
+            rev,
+          ).lastInsertRowid,
+      );
+    }
+    this.stmt.deleteRefs.run('block', rowId);
+    if (!s.deleted) {
+      for (const e of entityIds) this.stmt.insertRef.run('block', rowId, 'entity', e, 'mention');
+      for (const f of factIds) this.stmt.insertRef.run('block', rowId, 'fact', f, 'factref');
+    }
+    const row = this.block(rowId);
+    this.record(rev, 'block', rowId, before, this.blockState(row), prev?.version ?? null, row.version);
+    return row;
+  }
+
+  /** Writes any record from its state (a revert's restore). */
+  writeState(wikiId: number, rev: number, kind: ItemKind, id: number, s: ItemState, touched: Touched): void {
+    switch (kind) {
+      case 'entity':
+        this.writeEntity(wikiId, rev, id, s as EntityState);
+        return;
+      case 'fact':
+        this.writeFact(wikiId, rev, id, s as FactState, touched);
+        return;
+      case 'document':
+        this.writeDocument(wikiId, rev, id, s as DocumentState);
+        return;
+      case 'block':
+        this.writeBlock(wikiId, rev, id, s as BlockState);
+        return;
+    }
+  }
+
+  // --------------------------------------------------------------------------------------------- after the operations
+
+  /**
+   * What follows from the operations, in the same transaction: everything anchored to a moved event is recalculated
+   * (transitively: an event anchored to a moved event moves too), deductions whose sources changed are flagged, and
+   * renamed entities get their current name and address.
+   */
+  settle(wikiId: number, rev: number, touched: Touched): { moved: number; stale: number } {
+    let moved = 0;
+    const queue = [...touched.events];
+    const done = new Map<number, number>();
+    while (queue.length > 0) {
+      const ev = queue.shift()!;
+      const n = (done.get(ev) ?? 0) + 1;
+      if (n > 50) throw new WikiError('DATE_LOOP', 'Dates anchored to one another form a loop.');
+      done.set(ev, n);
+      for (const { from_id } of this.stmt.anchoredTo.all(ev)) {
+        const f = this.fact(from_id);
+        if (f.deleted) continue;
+        const changed = this.recompute(wikiId, f, (fact, p) =>
+          this.openDateQuestion(
+            wikiId,
+            rev,
+            fact,
+            'date_conflict',
+            `After ${this.entity(ev).display_name}'s date changed, fact ${fact.uid} (${this.entity(fact.subject_id).display_name}: ${fact.property}) no longer fits: ${p.message} Its dates are kept as written; what should they be?`,
+            { fact: fact.uid, event: this.entity(ev).uid, code: p.code },
+          ),
+        );
+        if (changed) {
+          moved++;
+          if (f.property === 'date') queue.push(f.subject_id);
+        }
+      }
+    }
+    let stale = 0;
+    for (const id of touched.facts)
+      for (const { from_id } of this.stmt.sourcesOf.all(id)) {
+        if (touched.facts.has(from_id)) continue;
+        stale += this.stmt.markStale.run(from_id).changes;
+      }
+    for (const e of touched.names) this.refreshName(wikiId, rev, e);
+    return { moved, stale };
+  }
+
+  /**
+   * Opens a question about a fact whose dates cannot be placed (a calendar change, or an event it is anchored to
+   * moved), naming the fact; returns its id. The fact's stored dates are never changed.
+   */
+  openDateQuestion(
+    wikiId: number,
+    rev: number,
+    f: FactRow,
+    kind: 'calendar_date' | 'date_conflict',
+    text: string,
+    details: Record<string, unknown>,
+  ): number {
+    const id = Number(
+      this.db
+        .prepare(
+          'INSERT INTO questions (uid, wiki_id, kind, text, details, created_rev, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run(this.uid('q'), wikiId, kind, text, JSON.stringify(details), rev, this.now()).lastInsertRowid,
+    );
+    this.db
+      .prepare("INSERT INTO question_items (question_id, item_kind, item_id) VALUES (?, 'fact', ?)")
+      .run(id, f.id);
+    return id;
+  }
+
+  /**
+   * Recomputes one fact's derived positions; true when they changed. A date that cannot be placed keeps (or opens,
+   * through `onProblem`) a question; one that can be placed again answers it.
+   */
+  recompute(wikiId: number, f: FactRow, onProblem?: (f: FactRow, p: DateProblem) => number): boolean {
+    let start: Range;
+    let end: Range;
+    let value: Range | null;
+    let problem: number | null = null;
+    try {
+      const p = this.positionsOf(wikiId, {
+        start: f.start_date ? (JSON.parse(f.start_date) as DateSpec) : null,
+        end: f.end_date ? (JSON.parse(f.end_date) as DateSpec) : null,
+        value: f.value_date ? (JSON.parse(f.value_date) as DateSpec) : null,
+      });
+      ({ start, end, value } = p);
+    } catch (e) {
+      if (!(e instanceof DateProblem) || !onProblem) throw e;
+      problem = f.date_problem ?? onProblem(f, e);
+      // Never moved: the stored date stands; its position is unknown until the owner answers.
+      start = f.start_date ? { lo: POS_MIN, hi: POS_MAX } : { lo: POS_MIN, hi: POS_MIN };
+      end = f.end_date ? { lo: POS_MIN, hi: POS_MAX } : { lo: POS_MAX, hi: POS_MAX };
+      value = f.value_date ? { lo: POS_MIN, hi: POS_MAX } : null;
+    }
+    const same =
+      f.start_lo === start.lo &&
+      f.start_hi === start.hi &&
+      f.end_lo === end.lo &&
+      f.end_hi === end.hi &&
+      f.value_lo === (value?.lo ?? null) &&
+      f.value_hi === (value?.hi ?? null) &&
+      f.date_problem === problem;
+    if (same) return false;
+    if (f.date_problem !== null && problem === null)
+      this.db
+        .prepare(
+          "UPDATE questions SET state = 'answered', answer = ?, answered_at = ? WHERE id = ? AND state = 'open'",
+        )
+        .run('The dates can be placed again.', this.now(), f.date_problem);
+    this.stmt.setPositions.run(
+      start.lo,
+      start.hi,
+      end.lo,
+      end.hi,
+      value?.lo ?? null,
+      value?.hi ?? null,
+      problem,
+      f.id,
+    );
+    return true;
+  }
+
+  /** The entity's current name: an open-ended name fact, the latest begun; its address follows (old ones redirect). */
+  refreshName(wikiId: number, rev: number, entityId: number): void {
+    const e = this.entity(entityId);
+    const names = this.stmt.names.all(entityId);
+    if (names.length === 0) return;
+    const open = names.filter((n) => n.end_hi === POS_MAX);
+    const pool = open.length > 0 ? open : names;
+    pool.sort((a, b) => (open.length > 0 ? b.start_lo - a.start_lo : b.end_hi - a.end_hi) || b.id - a.id);
+    const name = pool[0]!.value_text;
+    if (name === e.display_name) return;
+    const slug = this.uniqueSlug(wikiId, addressName(name, e.ordinal), e.id);
+    this.writeEntity(wikiId, rev, e.id, { ...this.entityState(e), displayName: name, slug });
+  }
+
+  /** Resolves a readable address (a current or a former one) to its entity: old names redirect. */
+  entityByAddress(wikiId: number, slug: string): EntityRow | null {
+    const a = this.stmt.addressOf.get(wikiId, slug);
+    return a ? this.entity(a.entity_id) : null;
+  }
+}
+
+const CACHED = new WeakSet<Db>();
+
+/**
+ * Prepares each SQL text once per connection and reuses the statement. The wiki prepares its queries where it uses
+ * them; uncached, every call compiled a new statement whose native memory outlived it until a garbage collection the
+ * small JavaScript heap rarely triggered: the harness's steady workload reached 620 MB resident, nearly all of it
+ * statements. None of the wiki's statements is iterated or switched to pluck, raw or expand mode, which a shared
+ * statement could not allow.
+ */
+function cacheStatements(db: Db): void {
+  if (CACHED.has(db)) return;
+  CACHED.add(db);
+  const prepare = db.prepare.bind(db);
+  const cache = new Map<string, ReturnType<Db['prepare']>>();
+  (db as { prepare: Db['prepare'] }).prepare = ((sql: string) => {
+    let s = cache.get(sql);
+    if (!s) {
+      s = prepare(sql);
+      cache.set(sql, s);
+    }
+    return s;
+  }) as Db['prepare'];
+}
+
+export { POS_MAX, POS_MIN };

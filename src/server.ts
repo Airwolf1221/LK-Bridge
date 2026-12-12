@@ -42,6 +42,7 @@ import { RESTART_EXIT_CODE } from './admin/restart.js';
 import { loadEffectiveConfiguration } from './config/effective.js';
 import { convertStoredListSettings } from './config/layered-lists.js';
 import { baselineScalarDefaults } from './config/default-notices.js';
+import { WikiService } from './wiki/service.js';
 import { type Db, openDatabase, optimizeDatabase, type OptimizeResult } from './db/open.js';
 import {
   type BridgeInfo,
@@ -636,6 +637,10 @@ async function main(): Promise<void> {
     throw err;
   }
   const { app, runtime } = created;
+  // W1 (ADR 0104): the wiki's own store, only when WIKI_ENABLED. Its own file and migrations; nothing else uses it yet.
+  const wiki = config.wiki.enabled
+    ? openWikiAtStart(config.wiki.dbPath, config.server.dbPath, app.log)
+    : null;
   // CR-2026-11-R3 (fix A): SIGTERM (a deploy, `systemctl stop`) stops the bridge for a restart, every stage bounded,
   // well inside systemd's stop timeout: no new requests (503 BRIDGE_RESTARTING), every job parked at its next step
   // boundary for the next start (requests in flight finish), every wait ended, HTTP and the database closed. A watchdog
@@ -661,6 +666,7 @@ async function main(): Promise<void> {
     watchdog.unref();
     stopBridgeForRestart({ app, runtime, db }).then(
       (r) => {
+        wiki?.close();
         app.log.info(
           {
             signal,
@@ -688,6 +694,26 @@ async function main(): Promise<void> {
   process.once('SIGINT', () => shutdown('SIGINT'));
   await app.listen({ host: config.server.host, port: config.server.port });
   app.log.info({ mcp: authConfig.mcpUrl }, 'LK-Bridge listening');
+}
+
+/**
+ * W1 (ADR 0104): opens and migrates the wiki's own database at start. A failure stops the start (the owner switched it
+ * on); the cold start is logged against its budget (under 10 s, docs/design/W-wiki.md).
+ */
+function openWikiAtStart(
+  path: string,
+  bridgeDbPath: string,
+  log: { info: (o: object, m: string) => void },
+): WikiService {
+  const t0 = performance.now();
+  try {
+    const wiki = WikiService.open(path, { bridgeDbPath });
+    log.info({ path, ms: Math.round(performance.now() - t0) }, 'wiki store opened');
+    return wiki;
+  } catch (err) {
+    process.stderr.write(`The wiki store could not be opened (${path}): ${(err as Error).message}\n`);
+    process.exit(1);
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

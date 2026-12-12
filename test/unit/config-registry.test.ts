@@ -328,6 +328,8 @@ describe('the registry’s own rules', () => {
         'PORT',
         'SNAPSHOT_DIR',
         'TRUST_PROXY',
+        'WIKI_DB_PATH', // W1 (ADR 0104)
+        'WIKI_ENABLED', // W1 (ADR 0104)
       ].sort(),
     );
   });

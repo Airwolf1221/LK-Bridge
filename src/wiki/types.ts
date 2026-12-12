@@ -1,0 +1,117 @@
+/**
+ * Types as data (W1, design 1A and 1F; ADR 0104 decision 4). A type is a versioned record per wiki: its fields (each a
+ * property with a value kind), its lifecycle stages where it has them (each stage an event in that role), whether its
+ * entities have incarnations, and room for export levels (topic 6, defined later). Adding a type or a field is an edit
+ * (a new version), not a release; the owner approves a version as the pack's types are approved now.
+ *
+ * A fact's property must be a field of its subject's type (or `name`, which every type has), with the field's value
+ * kind: the store refuses anything else, so a typo never becomes a new property silently.
+ */
+import * as z from 'zod';
+
+export const VALUE_KINDS = ['text', 'entity', 'date', 'number', 'enum'] as const;
+export type ValueKind = (typeof VALUE_KINDS)[number];
+
+export const fieldSchema = z
+  .object({
+    key: z.string().regex(/^[a-z][a-z0-9_]*$/),
+    label: z.string().min(1),
+    value: z.enum(VALUE_KINDS),
+    /** An enum field's values. */
+    values: z.array(z.string().min(1)).optional(),
+    /** For an entity field: the types its value may be (any when absent). */
+    entityTypes: z.array(z.string().min(1)).optional(),
+    /** Where the fact belongs for a type with incarnations (design 1E): the person, one life, or either. */
+    level: z.enum(['person', 'incarnation', 'any']).optional(),
+    /** Roles a fact of this field may carry (a participant's role); any when absent. */
+    roles: z.array(z.string().min(1)).optional(),
+  })
+  .strict();
+export type FieldDef = z.infer<typeof fieldSchema>;
+
+export const typeDefinitionSchema = z
+  .object({
+    label: z.string().min(1),
+    fields: z.array(fieldSchema),
+    /** Lifecycle stages (design 1F), in their usual order: each is an event in which the entity takes that role. */
+    lifecycle: z.array(z.string().min(1)).optional(),
+    /** Its entities are persons with incarnations (design 1E). */
+    incarnations: z.boolean().optional(),
+    /** What publishing scaffolding exports for this type (design topic 6; open, defined in a later stage). */
+    exportLevels: z.record(z.string(), z.unknown()).optional(),
+  })
+  .strict();
+export type TypeDefinition = z.infer<typeof typeDefinitionSchema>;
+
+/** The name field every type has: names are facts with the dates they apply (design 1C). */
+export const NAME_FIELD: FieldDef = { key: 'name', label: 'Name', value: 'text', level: 'any' };
+
+/** The four place relations (design 4A), each its own kind of fact. */
+export const PLACE_RELATIONS = ['contained_in', 'controlled_by', 'sovereign', 'claimed_by'] as const;
+
+const placeFields: FieldDef[] = [
+  { key: 'contained_in', label: 'Physically within', value: 'entity', entityTypes: ['place'] },
+  { key: 'controlled_by', label: 'Under the effective control of', value: 'entity' },
+  { key: 'sovereign', label: 'Under the legal sovereignty of', value: 'entity' },
+  { key: 'claimed_by', label: 'Claimed by', value: 'entity' },
+];
+
+const personFields: FieldDef[] = [
+  { key: 'species', label: 'Race', value: 'text', level: 'incarnation' },
+  { key: 'culture', label: 'Culture', value: 'text', level: 'incarnation' },
+  { key: 'nationality', label: 'Nationality', value: 'entity', level: 'incarnation' },
+  { key: 'residence', label: 'Residence', value: 'entity', level: 'incarnation' },
+  { key: 'allegiance', label: 'Allegiance', value: 'entity', level: 'incarnation' },
+  { key: 'title', label: 'Title', value: 'text', level: 'incarnation' },
+  { key: 'office', label: 'Office held', value: 'entity', level: 'incarnation' },
+  { key: 'member_of', label: 'Member of', value: 'entity', level: 'incarnation' },
+  { key: 'divinity', label: 'Divinity', value: 'text', level: 'person' },
+  { key: 'soul', label: 'Soul', value: 'text', level: 'person' },
+  { key: 'living', label: 'Living', value: 'enum', values: ['alive'], level: 'incarnation' },
+  { key: 'fate', label: 'Fate', value: 'text', level: 'incarnation' },
+  { key: 'born', label: 'Born', value: 'date', level: 'incarnation' },
+  { key: 'died', label: 'Died', value: 'date', level: 'incarnation' },
+];
+
+/**
+ * The starting types of a new wiki: a draft for the owner to approve and change, never fixed in code. Everything about
+ * Arkona specifically arrives with the structural import (W2).
+ */
+export const STARTER_TYPES: Readonly<Record<string, TypeDefinition>> = {
+  character: { label: 'Character', incarnations: true, fields: personFields },
+  incarnation: { label: 'Incarnation', fields: personFields },
+  polity: {
+    label: 'Polity',
+    fields: [...placeFields, { key: 'capital', label: 'Capital', value: 'entity', entityTypes: ['place'] }],
+    lifecycle: ['founded', 'reformed', 'dissolved'],
+  },
+  place: { label: 'Place', fields: placeFields },
+  office: { label: 'Office', fields: [{ key: 'of', label: 'Office of', value: 'entity' }] },
+  relationship: {
+    label: 'Relationship',
+    fields: [
+      { key: 'participant', label: 'Participant', value: 'entity' },
+      { key: 'phase', label: 'Phase', value: 'text' },
+    ],
+  },
+  event: {
+    label: 'Event',
+    fields: [
+      { key: 'date', label: 'Date', value: 'date' },
+      { key: 'participant', label: 'Participant', value: 'entity' },
+      { key: 'place', label: 'Place', value: 'entity' },
+    ],
+  },
+  institution: {
+    label: 'Institution',
+    fields: [...placeFields, { key: 'seat', label: 'Seat', value: 'entity' }],
+    lifecycle: ['conceived', 'planned', 'established', 'activated', 'relocated', 'reformed', 'dissolved'],
+  },
+  artefact: { label: 'Artefact', fields: [{ key: 'held_by', label: 'Held by', value: 'entity' }] },
+};
+
+/** A type's field by key (`name` on every type), or null. */
+export function fieldOf(def: TypeDefinition, key: string): FieldDef | null {
+  if (key === 'name') return NAME_FIELD;
+  return def.fields.find((f) => f.key === key) ?? null;
+}

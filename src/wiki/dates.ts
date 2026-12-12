@@ -1,0 +1,384 @@
+/**
+ * The wiki's dates (W1, ADR 0104 decision 5; design topic 2). A date is stored as the named date, never as a position:
+ * the KCY year, the month by its identity (the calendar's month id, not its place in the year) and the day, with a
+ * precision. Its earliest and latest positions on the timeline (minutes from the calendar's epoch) are DERIVED through
+ * the bridge's calendar engine (`src/calendar/`, reused unchanged) and recalculated when the calendar changes.
+ *
+ * Precisions: exact (to the day, or to the time of day), month, year, approximate (a centre with a tolerance), bounded
+ * (between two dates), relative (after or before events), at an event, and unknown. The kind is kept and shown: no date
+ * is presented as more precise than the owner made it.
+ *
+ * Positions are a half-open interval [lo, hi) of minutes: every moment the date could denote. An open side is
+ * {@link POS_MIN} or {@link POS_MAX}, so index range scans need no NULL handling.
+ */
+import * as z from 'zod';
+import { CalendarError, createCalendar, type Calendar, type CalendarDefinition } from '../calendar/index.js';
+import type { Era } from '../calendar/definition.js';
+
+export const POS_MIN = -Number.MAX_SAFE_INTEGER;
+export const POS_MAX = Number.MAX_SAFE_INTEGER;
+
+// --------------------------------------------------------------------------------------------------- the schema
+
+const year = z.number().int();
+const monthId = z.string().min(1);
+
+const exact = z
+  .object({
+    kind: z.literal('exact'),
+    year,
+    month: monthId,
+    day: z.number().int().min(1),
+    hour: z.number().int().min(0).optional(),
+    minute: z.number().int().min(0).optional(),
+  })
+  .strict();
+const month = z.object({ kind: z.literal('month'), year, month: monthId }).strict();
+const yearOnly = z.object({ kind: z.literal('year'), year }).strict();
+const point = z.discriminatedUnion('kind', [exact, month, yearOnly]);
+
+export const dateSpecSchema = z.discriminatedUnion('kind', [
+  exact,
+  month,
+  yearOnly,
+  z
+    .object({
+      kind: z.literal('approximate'),
+      year,
+      month: monthId.optional(),
+      day: z.number().int().min(1).optional(),
+      tolerance: z.object({ amount: z.number().int().min(0), unit: z.enum(['years', 'days']) }).strict(),
+    })
+    .strict(),
+  z.object({ kind: z.literal('bounded'), from: point, to: point }).strict(),
+  z.object({ kind: z.literal('event'), event: z.string().min(1) }).strict(),
+  z
+    .object({
+      kind: z.literal('relative'),
+      after: z.array(z.string().min(1)).optional(),
+      before: z.array(z.string().min(1)).optional(),
+    })
+    .strict()
+    .refine((r) => (r.after?.length ?? 0) + (r.before?.length ?? 0) > 0, {
+      message: 'a relative date names at least one event it is after or before',
+    }),
+  z.object({ kind: z.literal('unknown') }).strict(),
+]);
+export type DateSpec = z.infer<typeof dateSpecSchema>;
+export type DatePoint = z.infer<typeof point>;
+
+/** The events a date is anchored to (the anchor index, both ways). */
+export function anchorsOf(d: DateSpec | null | undefined): string[] {
+  if (!d) return [];
+  if (d.kind === 'event') return [d.event];
+  if (d.kind === 'relative') return [...(d.after ?? []), ...(d.before ?? [])];
+  return [];
+}
+
+/** Rewrites the events a date names (a revision's local `$refs` to uids). */
+export function mapAnchors(d: DateSpec, f: (ref: string) => string): DateSpec {
+  if (d.kind === 'event') return { ...d, event: f(d.event) };
+  if (d.kind === 'relative')
+    return {
+      ...d,
+      ...(d.after ? { after: d.after.map(f) } : {}),
+      ...(d.before ? { before: d.before.map(f) } : {}),
+    };
+  return d;
+}
+
+// ------------------------------------------------------------------------------------------------- the calendar
+
+export type DateProblemCode = 'DATE_YEAR_GONE' | 'DATE_MONTH_GONE' | 'DATE_DAY_GONE' | 'DATE_INVALID';
+
+/** A date that does not exist in the calendar (refused on a write; a question for the owner after a calendar change). */
+export class DateProblem extends Error {
+  constructor(
+    readonly code: DateProblemCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'DateProblem';
+  }
+}
+
+export interface Range {
+  readonly lo: number;
+  readonly hi: number;
+}
+
+/**
+ * One version of a wiki's calendar, over the bridge's calendar engine. KCY is the engine's continuous year (its epoch
+ * frame); the Ages are only how a year is displayed. A calendar whose eras restart the whole date (`resetMode:
+ * 'calendar'`) has no single KCY year for a month and day, so it is refused for a wiki.
+ */
+export class WikiCalendar {
+  readonly calendar: Calendar;
+  private readonly monthIndexById = new Map<string, number>();
+
+  constructor(
+    readonly version: number,
+    definition: unknown,
+  ) {
+    this.calendar = createCalendar(definition);
+    const def = this.calendar.engine.definition;
+    if (this.calendar.engine.eras.some((e) => e.resetMode === 'calendar'))
+      throw new CalendarError(
+        'CALENDAR_UNSUPPORTED',
+        'A wiki calendar cannot have an era that restarts the whole date: wiki dates are held as KCY years.',
+      );
+    def.months.forEach((m, i) => this.monthIndexById.set(m.id, i));
+  }
+
+  get definition(): CalendarDefinition {
+    return this.calendar.engine.definition;
+  }
+
+  get minutesPerDay(): number {
+    return this.calendar.engine.minutesPerDay;
+  }
+
+  /** The month's current name (its label; renaming a month changes only this). */
+  monthName(id: string): string | null {
+    const i = this.monthIndexById.get(id);
+    return i === undefined ? null : this.definition.months[i]!.name;
+  }
+
+  private monthIndex(id: string): number {
+    const i = this.monthIndexById.get(id);
+    if (i === undefined)
+      throw new DateProblem('DATE_MONTH_GONE', `The calendar has no month with id “${id}”.`);
+    return i;
+  }
+
+  private pieces(kcy: number) {
+    try {
+      return this.calendar.engine.yearsOfKcy(kcy);
+    } catch (e) {
+      if (e instanceof CalendarError)
+        throw new DateProblem('DATE_YEAR_GONE', `KCY ${kcy} is not a year of this calendar: ${e.message}`);
+      throw e;
+    }
+  }
+
+  /** Every minute of the KCY year. */
+  yearRange(kcy: number): Range {
+    const p = this.pieces(kcy);
+    return { lo: p[0]!.from, hi: p[p.length - 1]!.to + 1 };
+  }
+
+  /** The era and era year to compose a day of a KCY year with (the epoch frame: any era of the year gives the same minute). */
+  private eraYear(kcy: number): { era: Era; year: number } {
+    const p = this.pieces(kcy)[0]!;
+    return { era: p.era, year: p.year };
+  }
+
+  private compose(kcy: number, monthId: string, day: number, hour = 0, minute = 0): number {
+    const { era, year: y } = this.eraYear(kcy);
+    const monthIndex = this.monthIndex(monthId);
+    try {
+      return this.calendar.engine.compose({ era, year: y, monthIndex, day, hour, minute });
+    } catch (e) {
+      if (e instanceof CalendarError) {
+        const code: DateProblemCode =
+          e.code === 'DATE_IMPOSSIBLE_DAY'
+            ? 'DATE_DAY_GONE'
+            : e.code === 'DATE_INVALID_YEAR'
+              ? 'DATE_YEAR_GONE'
+              : 'DATE_INVALID';
+        throw new DateProblem(code, e.message);
+      }
+      throw e;
+    }
+  }
+
+  monthRange(kcy: number, monthId: string): Range {
+    const lo = this.compose(kcy, monthId, 1);
+    const { era, year: y } = this.eraYear(kcy);
+    const len = this.calendar.engine.monthLength(era, y, this.monthIndex(monthId));
+    return { lo, hi: lo + len * this.minutesPerDay };
+  }
+
+  dayRange(kcy: number, monthId: string, day: number): Range {
+    const lo = this.compose(kcy, monthId, day);
+    return { lo, hi: lo + this.minutesPerDay };
+  }
+
+  minuteRange(kcy: number, monthId: string, day: number, hour: number, minute: number): Range {
+    const lo = this.compose(kcy, monthId, day, hour, minute);
+    return { lo, hi: lo + 1 };
+  }
+
+  /** KCY `kcy` moved by `n` years (a calendar without a year 0 skips it). */
+  shiftYear(kcy: number, n: number): number {
+    if (this.definition.hasZeroYear === true) return kcy + n;
+    // Labels …, -2, -1, 1, 2, … as indices …, -2, -1, 0, 1, … (the engine's year frame).
+    const index = (kcy > 0 ? kcy - 1 : kcy) + n;
+    return index >= 0 ? index + 1 : index;
+  }
+
+  /** A minute as the calendar writes it, at a detail (1 year, 2 month, 3 day, 4 time): the Ages are display only. */
+  format(minute: number, detail: 1 | 2 | 3 | 4): string {
+    return this.calendar.engine.format(minute, detail);
+  }
+}
+
+// -------------------------------------------------------------------------------------------- deriving positions
+
+/** The positions of the events a date may be anchored to: null when the event has no date, or an unknown one. */
+export type EventPositions = (event: string, seen: ReadonlySet<string>) => Range | null;
+
+const pointRange = (cal: WikiCalendar, p: DatePoint): Range => {
+  switch (p.kind) {
+    case 'exact':
+      return p.hour !== undefined
+        ? cal.minuteRange(p.year, p.month, p.day, p.hour, p.minute ?? 0)
+        : cal.dayRange(p.year, p.month, p.day);
+    case 'month':
+      return cal.monthRange(p.year, p.month);
+    case 'year':
+      return cal.yearRange(p.year);
+  }
+};
+
+/**
+ * Every moment a date could denote, as [lo, hi). Throws {@link DateProblem} for a date the calendar does not have. An
+ * unknown date, or one anchored to an event with no date, is the whole timeline.
+ */
+export function rangeOf(
+  cal: WikiCalendar,
+  d: DateSpec,
+  events: EventPositions,
+  seen: ReadonlySet<string> = new Set(),
+): Range {
+  switch (d.kind) {
+    case 'exact':
+    case 'month':
+    case 'year':
+      return pointRange(cal, d);
+    case 'approximate': {
+      const centre =
+        d.month === undefined
+          ? cal.yearRange(d.year)
+          : d.day === undefined
+            ? cal.monthRange(d.year, d.month)
+            : cal.dayRange(d.year, d.month, d.day);
+      if (d.tolerance.unit === 'days') {
+        const span = d.tolerance.amount * cal.minutesPerDay;
+        return { lo: centre.lo - span, hi: centre.hi + span };
+      }
+      const n = d.tolerance.amount;
+      if (n === 0) return centre;
+      return {
+        lo: cal.yearRange(cal.shiftYear(d.year, -n)).lo,
+        hi: cal.yearRange(cal.shiftYear(d.year, n)).hi,
+      };
+    }
+    case 'bounded': {
+      const a = pointRange(cal, d.from);
+      const b = pointRange(cal, d.to);
+      if (b.hi <= a.lo) throw new DateProblem('DATE_INVALID', 'A bounded date’s end is before its start.');
+      return { lo: a.lo, hi: b.hi };
+    }
+    case 'event':
+      return events(d.event, seen) ?? { lo: POS_MIN, hi: POS_MAX };
+    case 'relative': {
+      let lo = POS_MIN;
+      let hi = POS_MAX;
+      for (const e of d.after ?? []) {
+        const r = events(e, seen);
+        if (r && r.lo > lo) lo = r.lo;
+      }
+      for (const e of d.before ?? []) {
+        const r = events(e, seen);
+        if (r && r.hi < hi) hi = r.hi;
+      }
+      if (hi <= lo)
+        throw new DateProblem('DATE_INVALID', 'A relative date’s events leave no time between them.');
+      return { lo, hi };
+    }
+    case 'unknown':
+      return { lo: POS_MIN, hi: POS_MAX };
+  }
+}
+
+const ordinalDay = (cal: WikiCalendar, p: { year: number; month: string; day: number }) =>
+  cal.format(cal.dayRange(p.year, p.month, p.day).lo, 3);
+
+/** A date as the owner wrote it, never more precise: `Kumikas 17th, 4A 611`, `c. 4A 611 (± 5 years)`, `after the wedding`. */
+export function describeDate(cal: WikiCalendar, d: DateSpec, eventName: (uid: string) => string): string {
+  try {
+    switch (d.kind) {
+      case 'exact':
+        return d.hour !== undefined
+          ? cal.format(cal.minuteRange(d.year, d.month, d.day, d.hour, d.minute ?? 0).lo, 4)
+          : ordinalDay(cal, d);
+      case 'month':
+        return cal.format(cal.monthRange(d.year, d.month).lo, 2);
+      case 'year':
+        return cal.format(cal.yearRange(d.year).lo, 1);
+      case 'approximate': {
+        const c =
+          d.month === undefined
+            ? cal.format(cal.yearRange(d.year).lo, 1)
+            : d.day === undefined
+              ? cal.format(cal.monthRange(d.year, d.month).lo, 2)
+              : ordinalDay(cal, { year: d.year, month: d.month, day: d.day });
+        return `c. ${c} (± ${d.tolerance.amount} ${d.tolerance.unit === 'years' ? (d.tolerance.amount === 1 ? 'year' : 'years') : d.tolerance.amount === 1 ? 'day' : 'days'})`;
+      }
+      case 'bounded':
+        return `between ${describeDate(cal, d.from, eventName)} and ${describeDate(cal, d.to, eventName)}`;
+      case 'event':
+        return `at ${eventName(d.event)}`;
+      case 'relative': {
+        const parts: string[] = [];
+        if (d.after?.length) parts.push(`after ${d.after.map(eventName).join(' and ')}`);
+        if (d.before?.length) parts.push(`before ${d.before.map(eventName).join(' and ')}`);
+        return parts.join(', ');
+      }
+      case 'unknown':
+        return 'unknown';
+    }
+  } catch (e) {
+    if (e instanceof DateProblem) return `${writtenDate(cal, d)} (not in this calendar)`;
+    throw e;
+  }
+}
+
+const nth = (n: number) => {
+  const t = n % 100;
+  return `${n}${t >= 11 && t <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th')}`;
+};
+
+/**
+ * A date the current calendar does not have, as it was written (design 2A: kept, never moved): the month by its name
+ * where the calendar still has it (else its id), the day as written, the year in eras where it still exists (else as
+ * a KCY year).
+ */
+function writtenDate(cal: WikiCalendar, d: DateSpec): string {
+  const year = (kcy: number) => {
+    try {
+      return cal.format(cal.yearRange(kcy).lo, 1);
+    } catch {
+      return `KCY ${kcy}`;
+    }
+  };
+  const point = (p: { year: number; month?: string | undefined; day?: number | undefined }) =>
+    p.month === undefined
+      ? year(p.year)
+      : p.day === undefined
+        ? `${cal.monthName(p.month) ?? p.month} ${year(p.year)}`
+        : `${cal.monthName(p.month) ?? p.month} ${nth(p.day)}, ${year(p.year)}`;
+  switch (d.kind) {
+    case 'exact':
+    case 'month':
+    case 'year':
+      return point(d);
+    case 'approximate':
+      return `c. ${point(d)} (± ${d.tolerance.amount} ${d.tolerance.unit})`;
+    case 'bounded':
+      return `between ${point(d.from)} and ${point(d.to)}`;
+    default:
+      return 'a date';
+  }
+}
