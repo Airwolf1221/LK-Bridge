@@ -84,12 +84,46 @@ export interface DetectOptions {
    */
   readonly ambiguous?: readonly RegExp[];
   readonly inWorld?: readonly RegExp[];
-  /** C1.1: a heading that opens a retained account; the sections after it are design history until `resumes`. */
+  /**
+   * C1.1: a heading that opens a retained account. I1.4 (ADR 0103, part 7): the sections beneath it are its own; the
+   * same-level sections after it run on with it only while they are another retained heading or match `runOn` ("Late …
+   * State"); the first other heading (or a `resumes` one) ends the run.
+   */
   readonly retained?: RegExp;
+  /** I1.4: the form of a same-level heading that runs on with a retained account (`CLEANUP_RETAINED_RUN_ON`). */
+  readonly runOn?: RegExp;
   /** C1.1: a heading where the current account resumes (ending a retained account's run of sections). */
   readonly resumes?: RegExp;
   /** C1.1: the owner's "Not design history" (the matched words, lower case, on this page or everywhere). */
   readonly excluded?: (matched: string) => boolean;
+  /**
+   * I1.4 (ADR 0103, part 10): the page itself is in the in-world context (`pageInWorldContext`): an `ambiguous` heading
+   * or phrase is never flagged anywhere on it.
+   */
+  readonly pageInWorld?: boolean;
+}
+
+/** I1.4: what `pageInWorldContext` reads of a page. */
+export interface PageContextInfo {
+  readonly name: string;
+  readonly path: string;
+  /** The character whose set holds the page: its names, subject and index name. */
+  readonly owner?: { readonly names: readonly string[] } | null;
+  /** The page's text (read only for a relationship page). */
+  readonly text?: () => string;
+}
+
+/**
+ * I1.4 (ADR 0103, part 10): whether a page is in an in-world context as a whole: its title or path names it (Yue
+ * Bailu's index and every page under it, a page whose title includes "Bailu"), the character whose set holds it is
+ * named by it (her own pages, wherever they stand), or it is a relationship page whose text names her.
+ */
+export function pageInWorldContext(p: PageContextInfo, inWorld: readonly RegExp[]): boolean {
+  if (inWorld.length === 0) return false;
+  const test = (t: string) => inWorld.some((re) => once(re).test(t));
+  if (test(p.name) || test(p.path)) return true;
+  if (p.owner && p.owner.names.some(test)) return true;
+  return /\brelationships?\b/iu.test(`${p.name} ${p.path}`) && p.text !== undefined && test(p.text());
 }
 
 /** The matched words as an exclusion holds them: lower case, spaces collapsed. */
@@ -134,7 +168,8 @@ export function detectPage(pageId: string, units: readonly TextUnit[], o: Detect
     }
     return t;
   };
-  const isInWorld = (...texts: string[]) => inWorld.some((re) => texts.some((t) => once(re).test(t)));
+  const isInWorld = (...texts: string[]) =>
+    o.pageInWorld === true || inWorld.some((re) => texts.some((t) => once(re).test(t)));
   const section = (
     h: TextUnit,
     own: string,
@@ -168,8 +203,8 @@ export function detectPage(pageId: string, units: readonly TextUnit[], o: Detect
       textHash: normHash(text),
     };
   };
-  // A retained account's heading: the sections after it, at its level under the same parent, are design history until
-  // the current account resumes ("Late Second-Age State" after "Retained Account" on Dhu-Qar).
+  // A retained account's heading: the sections after it, at its level under the same parent, run on with it while they
+  // are of its kind ("Late Second-Age State" after "Retained Account" on Dhu-Qar), until the first other heading.
   let retained: { parent: string; depth: number; documentId: string | null; heading: string } | null = null;
   for (const h of units) {
     if (h.unit !== 'heading' || !h.section) continue;
@@ -201,7 +236,12 @@ export function detectPage(pageId: string, units: readonly TextUnit[], o: Detect
       continue;
     }
     if (retained && depth === retained.depth && parent === retained.parent) {
-      if (o.resumes && once(o.resumes).test(own)) {
+      // I1.4 (ADR 0103, part 7): only another retained heading, or the "Late … State" form, runs on; the first other
+      // heading ends the run ("Offices and Ranks" after the Saray Oratrice's retained account is current canon).
+      const runsOn =
+        (o.retained !== undefined && once(o.retained).test(own)) ||
+        (o.runOn !== undefined && once(o.runOn).test(own));
+      if ((o.resumes && once(o.resumes).test(own)) || !runsOn) {
         retained = null;
         continue;
       }

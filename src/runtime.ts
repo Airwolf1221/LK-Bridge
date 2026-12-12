@@ -1142,6 +1142,9 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     // I1 (ADR 0094): retired descriptions (the full-text index against the owner's declarations; free).
     retiredDescriptions: async (projectId) =>
       inconsistenciesRef.current ? inconsistenciesRef.current.retiredItems(projectId) : null,
+    // I1.4 (ADR 0103, part 6): citations of a page by a title it no longer has (the rename history and the index; free).
+    stalePageNames: async (projectId) =>
+      inconsistenciesRef.current ? inconsistenciesRef.current.stalePageNameItems(projectId) : null,
     // I1.2 (ADR 0097): the legacy era dates, then the clean-up's detection (which takes the legacy provenance rows).
     canonScans: async (projectId) => {
       if (!canonRef.current) return;

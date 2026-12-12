@@ -68,7 +68,8 @@ export interface ProseFixFinding {
 
 /** A stored audit finding as the fix takes it, or null (not a fixable prose finding). */
 export function proseFindingOf(f: Finding): ProseFixFinding | null {
-  if (!f.fix || f.fix.kind !== 'chronology_prose' || !f.pageId) return null;
+  // I1.4 (ADR 0103, part 6): a stale title citation's fix is the same plan (`page_name`).
+  if (!f.fix || (f.fix.kind !== 'chronology_prose' && f.fix.kind !== 'page_name') || !f.pageId) return null;
   const a = f.fix.args;
   if (typeof a.from !== 'string' || typeof a.to !== 'string') return null;
   return {

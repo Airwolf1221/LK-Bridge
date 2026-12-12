@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased — I1.4 Lessons of the first full sweep and clean-up runs
+
+- **Fix never pastes an explanation.** A retired description now has a **replacement term** (optional: a drop-in such
+  as "Mehrana al-Azraq" or "Qishen", at most four words, no sentence punctuation) and an **explanation** (what replaced
+  the terms, for you and the agents, never written into a page). Fix substitutes only the replacement term; with none,
+  the item has no Fix and waits for the sweep's correction or your Edit and apply. Your existing declarations were
+  converted: every replacement is now the explanation, and the term too where it was a drop-in.
+- **A name is not a retired term.** Declaring "Velara" (the name of a current page) is refused; you can still keep such
+  a term after a confirmation.
+- **"Fixed" means every passage.** A report with five losing passages stays open, "2 of 5 corrected", until each is
+  corrected. Reports marked fixed too early are open again.
+- **Better names and dates.** "Not applicable – …" and sentence-like values are never names; "Velara" no longer matches
+  inside "Velara-born" or "Velara Annals". "Azaakh 22nd" with no year takes the year of an earlier date in the passage,
+  or is _partial_, never invalid; "Jehet 11th–18th, 4A 424" is read as a range; "Azah 19th 4A 51" is valid with a style
+  note.
+- **Owner pages are subjects.** Velara, Dar al-Khuld or any current polity, place, institution, event or conflict can be
+  prioritised and reported on (`owner:<page id>`).
+- **Stale page titles.** New audit finding "Page text cites another page by a title it no longer has", with **Apply
+  fix** writing the current title (one job, If-Match). "(formerly …)" mentions are left alone.
+- **The clean-up stops where the retained account ends.** It runs on only through other retained headings and "Late …
+  State" sections; "Offices and Ranks" after them is current canon.
+- **The Bailu rule counts the page.** Every page of Yue Bailu's set is in-world, "Bailu" alone counts, and a proposal
+  resting only on "rewrite" there is refused.
+- **Readable proposals and questions.** A clean-up proposal has a one-sentence summary, an optional question and a
+  short context, and shows what it removes as it reads on the page: headings, paragraphs, lists, each cut struck
+  through in its block. A question is one sentence of at most 200 characters with a context of at most 300, its sides
+  under their labels, each side's passage shown as its block. Over-long text from an agent is refused with how to
+  shorten it.
+- **`read_document`** with `section` and `format: "json"` returns that section's raw blocks.
+- **Disable and Remove** work on every declaration, whatever it holds; the tool's and the dashboard's limits agree.
+- Migration 5770. [ADR 0103](adr/0103-i14-lessons-of-the-first-full-sweep.md)
+
 ## Unreleased — I1.3 Questions you can answer and action; clean-up writes LegendKeeper accepts
 
 - **Answer a question three ways.** **This side is right** beside each side, **Both stand: not a conflict**, or

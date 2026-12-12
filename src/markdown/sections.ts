@@ -231,3 +231,18 @@ export function getSection(md: string, path: string): Section {
     endLine,
   };
 }
+
+/**
+ * I1.4 (ADR 0103, part 8): one section of a page's raw blocks, by heading path: its heading and every top-level block
+ * up to the next heading of its level or higher (the same extent `getSection` gives as Markdown). Typed errors as
+ * `findSection`.
+ */
+export function sectionBlocks(
+  blocks: readonly LkBlock[],
+  path: string,
+): { readonly heading: HeadingRef; readonly blocks: LkBlock[] } {
+  const headings = blockHeadings(blocks);
+  const h = findSection(headings, path);
+  const [a, b] = sectionRange(headings, h, blocks.length);
+  return { heading: h, blocks: blocks.slice(a, b) };
+}

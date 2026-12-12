@@ -85,6 +85,7 @@ import {
   type LifeMark,
   type LivesInput,
 } from './lives.js';
+import { NOT_APPLICABLE, readsAsSentence } from '../inconsistencies/limits.js';
 
 type Obj = Record<string, unknown>;
 
@@ -202,7 +203,17 @@ export function nameValuePredicate(
 ): (v: string) => boolean {
   return (v: string) => {
     const t = v.trim();
-    return t !== '' && /[\p{L}\p{N}]/u.test(t) && !gaps.has(textKey(t)) && !isPlaceholderName(t) && base(t);
+    return (
+      t !== '' &&
+      /[\p{L}\p{N}]/u.test(t) &&
+      !gaps.has(textKey(t)) &&
+      !isPlaceholderName(t) &&
+      // I1.4 (ADR 0103, part 3): "Not applicable…" (Kulu Menkhet's "Not applicable – Kulu Menkhet is an indivisible
+      // sacred divine name"), and any value that reads as a sentence, are no names.
+      !NOT_APPLICABLE.test(t) &&
+      !readsAsSentence(t) &&
+      base(t)
+    );
   };
 }
 

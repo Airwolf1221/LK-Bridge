@@ -34,8 +34,10 @@ import { ProjectLock, WeighedCache } from './cache.js';
 import type { AuditStore } from '../audits/store.js';
 import type { Finding } from '../audits/types.js';
 import {
+  findNames,
   findTerms,
   folded,
+  phraseKey,
   isRetirementStatement,
   mayHoldTerms,
   retiredMentions,
@@ -43,6 +45,18 @@ import {
   withoutNegatedClause,
 } from './retired.js';
 import { normHash, normText, reportMatchKey, retiredMatchKey } from './text.js';
+import {
+  CONTEXT_MAX_CHARS,
+  EXPLANATION_MAX_CHARS,
+  isDropIn,
+  QUESTION_MAX_CHARS,
+  REPLACEMENT_TERM_MAX_CHARS,
+  REPLACEMENT_TERM_MAX_WORDS,
+  RETIRED_TERM_MAX_CHARS,
+  sentenceCount,
+} from './limits.js';
+import { topBlockOf, viewBlock } from './blocks-view.js';
+import { nameKey as treeNameKey } from '../tree/classify.js';
 import {
   changedAtIn,
   normalisedHistory,
@@ -102,13 +116,13 @@ export const DEFAULT_CACHE_MAX_PASSAGES = 50_000;
  * I1.1: the version of the passages' computation, part of every generation and fingerprint (a change here recomputes the
  * stored digests; the digests themselves are computed as before, so the agents' checks stay valid).
  */
-const PASSAGES_VERSION = 1;
+const PASSAGES_VERSION = 2;
 /**
  * I1.2 (ADR 0097): how a stored digest is made. I1.2 changes some digests on purpose (part 1: a placeholder is never a
  * name), so a stored digest is trusted only under this scheme: a row of an earlier one (I1.1's are scheme 1) is worked
  * out again, never served. Part of every generation and fingerprint too. Bump it with any change that alters digests.
  */
-export const DIGEST_SCHEME = 2;
+export const DIGEST_SCHEME = 3;
 /** I1.1: passages handled between two places a sliced pass may stop. */
 const STEP_PASSAGES = 32;
 
@@ -161,7 +175,11 @@ export type Exclusion = 'archived' | 'legacy' | 'design' | 'pre-rewrite' | 'narr
 export const INCLUDABLE = ['archived', 'legacy', 'design', 'pre-rewrite'] as const;
 export type Includable = (typeof INCLUDABLE)[number];
 
-/** A subject: a current character (by its identity page), or a subject of a retired description that is none. */
+/**
+ * A subject: a current character (by its identity page), a subject of a retired description that is none, or (I1.4,
+ * ADR 0103, part 5) a current owner page that is no character's: a polity, place, institution, event or conflict
+ * (`owner:<pageId>`).
+ */
 export interface Subject {
   readonly key: string;
   readonly name: string;
@@ -174,6 +192,25 @@ export interface Subject {
   readonly ownOnly: ReadonlySet<string>;
   readonly authorityPageIds: ReadonlySet<string>;
   readonly declarations: readonly RetiredDeclaration[];
+}
+
+/**
+ * I1.4 (ADR 0103, part 6): a page's text citing another page by a title it no longer has, as the audits receive it
+ * (`stale_page_name`): where it stands, the old title as the text has it, and the page's current title (the Fix).
+ */
+export interface StaleNameAuditItem {
+  readonly code: 'stale_page_name';
+  readonly key: string;
+  readonly pageId: string;
+  readonly documentId: string | null;
+  readonly blockId: string | null;
+  readonly field: string | null;
+  readonly message: string;
+  /** The old title as the text has it, the current title, and which of the old title's matches in the block it is. */
+  readonly from: string;
+  readonly to: string;
+  readonly occurrence: number;
+  readonly evidence: Readonly<Record<string, unknown>>;
 }
 
 /** One finding of Part 1, as the audits receive it. */
@@ -215,6 +252,8 @@ export interface PaneItem {
   readonly reportKind?: ReportKind;
   readonly basis?: Basis | null;
   readonly question?: string | null;
+  /** I1.4 (ADR 0103, part 11): a question's context. */
+  readonly context?: string;
   readonly answer?: unknown;
   readonly flipped?: boolean;
   /**
@@ -227,6 +266,11 @@ export interface PaneItem {
    * fixing, corrected, or changed on the page by other means). The item closes when every one is corrected or changed.
    */
   readonly corrections?: readonly Obj[];
+  /**
+   * I1.4 (ADR 0103, part 2): how far its corrections are: `done` (corrected or changed) of `total` losing passages.
+   * "Fixed" only when every one is: the item stays open showing "2 of 5" until then.
+   */
+  readonly progress?: { readonly done: number; readonly total: number };
   /** I1.3: the answered item this report acts on (the sweep filing the owner's answer), or null. */
   readonly linked?: { readonly key: string; readonly summary: string } | null;
   /** I1.3: the follow-up reports filed for this answered item. */
@@ -401,6 +445,10 @@ interface SubjectDigest {
 interface Generation {
   /** What it was built from (the world's stamp, the declarations, the scope); unique when it cannot be kept. */
   readonly key: string;
+  /** I1.4: the key without the owner pages (a new owner subject keeps the world, and builds the subjects again). */
+  readonly baseKey: string;
+  /** I1.4 (ADR 0103, part 5): owner subjects made for a tool call in this generation (by page id). */
+  readonly owners: Map<string, Subject>;
   readonly kept: boolean;
   readonly w: World;
   readonly subjects: readonly Subject[];
@@ -414,6 +462,8 @@ interface Generation {
   readonly rows: Map<string, string>;
   /** I1.3 (ADR 0102): every in-scope passage's page, by passage id (built on the first citation from elsewhere). */
   passageIndex?: Map<string, string>;
+  /** I1.4 (ADR 0103, part 3): the world's proper names by first word (page names, their Subjects, people's names). */
+  properNames?: Map<string, string[]>;
 }
 
 /** A principal reporting or marking (from the connection's token). */
@@ -454,8 +504,10 @@ export interface ReportInput {
   readonly kind?: ReportKind | undefined;
   /** What decided it. Default for `stale`: `owner` (the authority page). */
   readonly basis?: Basis | undefined;
-  /** A question's question for the owner. */
+  /** A question's question for the owner (I1.4: one sentence, at most QUESTION_MAX_CHARS). */
   readonly question?: string | undefined;
+  /** I1.4 (ADR 0103, part 11): what the owner needs to know to answer (at most CONTEXT_MAX_CHARS). */
+  readonly context?: string | undefined;
   /** The two names a name conflict sets against each other (refused when they are one person). */
   readonly names?: readonly [string, string] | undefined;
   /** The figures count the same thing (no total and its parts). */
@@ -561,15 +613,19 @@ export class Inconsistencies {
   /** The name index `resolveName` reads: every character's names and given names, and the declarations' own subjects. */
   private nameIndex(w: World, extra: readonly Subject[]): NameIndex {
     const more = new Set<string>();
-    for (const s of extra) if (!s.identityPageId) for (const k of s.keys) more.add(k);
+    // I1.4: an owner page's names are no retired-description subject's (they never govern a retired mention).
+    for (const s of extra) if (s.key.startsWith('name:')) for (const k of s.keys) more.add(k);
     return {
       lookup: (k: string): MatchedAs | null =>
         w.names.has(k) || more.has(k) ? 'name' : w.given.has(k) ? 'given' : null,
     };
   }
 
-  /** Every subject: the current characters of Main CANON, and each declaration's subject that is no character. */
-  subjects(w: World, decls: readonly RetiredDeclaration[]): Subject[] {
+  /**
+   * Every subject: the current characters of Main CANON, each declaration's subject that is no character, and (I1.4)
+   * the owner pages given (those prioritised or reported).
+   */
+  subjects(w: World, decls: readonly RetiredDeclaration[], ownerPages: readonly string[] = []): Subject[] {
     const byIdentity = new Map<string, RetiredDeclaration[]>();
     const others = new Map<string, RetiredDeclaration[]>();
     for (const d of decls) {
@@ -656,7 +712,103 @@ export class Inconsistencies {
         declarations: ds,
       });
     }
+    for (const id of ownerPages) {
+      const o = this.ownerSubject(w, id);
+      if (o) out.push(o);
+    }
     return out.sort((a, b) => textKey(a.name).localeCompare(textKey(b.name)) || a.key.localeCompare(b.key));
+  }
+
+  /**
+   * I1.4 (ADR 0103, part 5): an owner page as a subject (`owner:<pageId>`): a current-canon page that is no character's
+   * (a polity, place, institution, event or conflict), found by its name (the Subject part of a templated title, its
+   * prefix left out: "[BSRC] Velara - Polity Reference" is "Velara") and with itself as its authority page. Null for a
+   * page that is not current canon, or is in a character's set.
+   */
+  ownerSubject(w: World, pageId: string): Subject | null {
+    if (w.ownerOf(pageId) !== null || w.byIdentity.has(pageId)) return null;
+    if (!this.inCurrentCanon(w, pageId)) return null;
+    const full = w
+      .page(pageId)
+      .name.replace(/^\[[A-Z]+\]\s*/u, '')
+      .trim();
+    const dash = full.indexOf(' - ');
+    const name = dash > 0 ? full.slice(0, dash).trim() : full;
+    const keys = new Set<string>();
+    const ownOnly = new Set<string>();
+    const names: string[] = [];
+    for (const n of [name, full]) {
+      const k = nameKeyOf(n);
+      if (k === '' || !w.nameValue(n) || keys.has(k)) continue;
+      keys.add(k);
+      // A name a character has counts only on the page itself.
+      if (w.names.has(k) || w.given.has(k)) ownOnly.add(k);
+      else names.push(n);
+    }
+    if (keys.size === 0) return null;
+    return {
+      key: `owner:${pageId}`,
+      name,
+      identityPageId: null,
+      names,
+      keys,
+      ownOnly,
+      authorityPageIds: new Set([pageId]),
+      declarations: [],
+    };
+  }
+
+  /**
+   * I1.4 (ADR 0103, part 5): the subject a caller named, owner pages too: a character or retired-description subject
+   * first (`resolveSubject`); else a current owner page, by its id, `owner:<id>` or its name (refused when several
+   * pages have it). A page of a character's set names that character. Made once per generation.
+   */
+  private subjectFor(g: Generation, q: string): Subject {
+    try {
+      return this.resolveSubject(g.subjects, q);
+    } catch (e) {
+      if (!(e instanceof InconsistencyError) || e.code !== 'SUBJECT_NOT_FOUND') throw e;
+      const t = q.trim();
+      const id = t.startsWith('owner:') ? t.slice('owner:'.length) : t;
+      let ids: string[];
+      if (g.inScope.has(id)) ids = [id];
+      else {
+        const k = textKey(t);
+        ids = [...g.inScope.keys()].filter((pid) => {
+          const full = g.w
+            .page(pid)
+            .name.replace(/^\[[A-Z]+\]\s*/u, '')
+            .trim();
+          const dash = full.indexOf(' - ');
+          return (
+            textKey(g.w.page(pid).name) === k ||
+            textKey(full) === k ||
+            (dash > 0 && textKey(full.slice(0, dash)) === k)
+          );
+        });
+        ids = ids.filter((pid) => this.inCurrentCanon(g.w, pid, g.inScope));
+      }
+      if (ids.length === 1) {
+        const pid = ids[0]!;
+        const owner = g.w.ownerOf(pid);
+        if (owner) {
+          const c = g.subjects.find((s) => s.identityPageId === owner);
+          if (c) return c;
+        }
+        const kept = g.owners.get(pid) ?? g.subjects.find((s) => s.key === `owner:${pid}`);
+        if (kept) return kept;
+        const made = this.ownerSubject(g.w, pid);
+        if (made) {
+          g.owners.set(pid, made);
+          return made;
+        }
+      }
+      if (ids.length > 1)
+        throw new InconsistencyError(409, 'SUBJECT_AMBIGUOUS', `“${q}” names several pages: pass one’s id.`, {
+          candidates: ids.slice(0, 20).map((pid) => ({ key: `owner:${pid}`, name: g.w.page(pid).name })),
+        });
+      throw e;
+    }
   }
 
   /** The subject a caller named: an identity page id, `page:<id>`, `name:<key>`, or a name (refused when ambiguous). */
@@ -687,7 +839,7 @@ export class Inconsistencies {
     throw new InconsistencyError(
       404,
       'SUBJECT_NOT_FOUND',
-      `No current Main CANON character or retired-description subject is named “${q}”.`,
+      `No current Main CANON character, current owner page or retired-description subject is named “${q}”.`,
     );
   }
 
@@ -781,6 +933,34 @@ export class Inconsistencies {
       yield;
     }
     return out;
+  }
+
+  /**
+   * I1.4 (ADR 0103, part 3): the world's proper names that start with a word (folded, lower case, words joined by a
+   * space): every in-scope page's name and the Subject part of a templated name ("Azar-Shahr - Polity" gives
+   * "azar shahr"), and every current character's names. Made once per generation.
+   */
+  private longerNames(g: Generation): (firstWord: string) => readonly string[] {
+    if (!g.properNames) {
+      const m = new Map<string, Set<string>>();
+      const add = (n: string | null | undefined) => {
+        if (!n) return;
+        const k = phraseKey(n.replace(/^\[[A-Z]+\]\s*/u, ''));
+        if (!k.includes(' ')) return;
+        const first = k.split(' ')[0]!;
+        m.set(first, (m.get(first) ?? new Set<string>()).add(k));
+      };
+      for (const id of g.inScope.keys()) {
+        const name = g.w.page(id).name;
+        add(name);
+        const dash = name.indexOf(' - ');
+        if (dash > 0) add(name.slice(0, dash));
+      }
+      for (const c of g.w.characters) for (const n of [...c.names.full, ...c.names.aliases]) add(n);
+      g.properNames = new Map([...m].map(([k, v]) => [k, [...v]]));
+    }
+    const names = g.properNames;
+    return (first) => names.get(first) ?? [];
   }
 
   /** The texts a subject is found by: its names, and on its own pages the names it shares too. */
@@ -896,6 +1076,7 @@ export class Inconsistencies {
   ): Steps<{ passages: Passage[]; excluded: Partial<Record<Exclusion, number>> }> {
     const w = g.w;
     const nameTexts = this.nameTexts(s);
+    const longer = this.longerNames(g);
     const pages = yield* this.candidatePages(g, s);
     const excluded: Partial<Record<Exclusion, number>> = {};
     const passages: Passage[] = [];
@@ -914,10 +1095,11 @@ export class Inconsistencies {
       // The page's units are read whole (`all`): a turn inside the loop never leaves a statement open.
       for (const p of this.pagePassages(g, pageId)) {
         if (++n % STEP_PASSAGES === 0) yield;
-        // A quick test first (no name's first word in it: no mention), then the names' patterns.
+        // A quick test first (no name's first word in it: no mention), then the names' patterns. I1.4 (ADR 0103, part
+        // 3): never inside a hyphenated compound or a longer proper name ("Azar" in "Azar-Shahr").
         const mentions =
           mayHoldTerms(p.lower, names) &&
-          findTerms(p.text, names).some((m) => accept(nameKeyOf(m.text), 'name'));
+          findNames(p.text, names, longer, nameTexts).some((m) => accept(nameKeyOf(m.text), 'name'));
         if (!own && !mentions) continue;
         if (p.nonCurrent && this.leaveOutPreRewrite(w) && !include.has('pre-rewrite')) {
           excluded['pre-rewrite'] = (excluded['pre-rewrite'] ?? 0) + 1;
@@ -1088,8 +1270,11 @@ export class Inconsistencies {
    */
   passagesOfSubject(w: World, s: Subject): Passage[] {
     const index = this.d.consistency.d.appraisal.index;
+    const once = `once:${randomUUID()}`;
     const g: Generation = {
-      key: `once:${randomUUID()}`,
+      key: once,
+      baseKey: once,
+      owners: new Map(),
       kept: false,
       w,
       subjects: [s],
@@ -1146,15 +1331,116 @@ export class Inconsistencies {
         'Name at least one authority page: a page that says the description is retired.',
       );
     if (tidy(d.subject) === '') throw new InconsistencyError(400, 'NO_SUBJECT', 'Name the subject.');
+    const long = terms.filter((t) => t.length > RETIRED_TERM_MAX_CHARS);
+    if (long.length > 0)
+      throw new InconsistencyError(
+        400,
+        'TERM_TOO_LONG',
+        `${long.map((t) => `“${t.slice(0, 40)}…”`).join(', ')}: a retired term is at most ${RETIRED_TERM_MAX_CHARS} characters (the words themselves, “blonde”, not a description of them).`,
+      );
+    // I1.4 (ADR 0103, part 1): a drop-in replacement term, and an explanation that is never pasted into prose.
+    const replacementTerm = tidy(d.replacementTerm ?? '');
+    const explanation = (d.explanation ?? '').replace(/\s+/gu, ' ').trim();
+    if (replacementTerm !== '' && !isDropIn(replacementTerm))
+      throw new InconsistencyError(
+        400,
+        'NOT_A_DROP_IN',
+        `“${replacementTerm.slice(0, 60)}${replacementTerm.length > 60 ? '…' : ''}” cannot stand where the retired term stood: a replacement term is a short name-like phrase (at most ${REPLACEMENT_TERM_MAX_WORDS} words and ${REPLACEMENT_TERM_MAX_CHARS} characters, no sentence punctuation), such as “Mehrana al-Azraq” or “Qishen”. Put a longer account in explanation, and leave replacementTerm empty when nothing can stand in the term’s place.`,
+      );
+    if (explanation.length > EXPLANATION_MAX_CHARS)
+      throw new InconsistencyError(
+        400,
+        'EXPLANATION_TOO_LONG',
+        `The explanation is ${explanation.length} characters, more than ${EXPLANATION_MAX_CHARS}: say what replaced the terms in a sentence or two, and leave the detail on the authority pages.`,
+      );
     return {
       ...d,
       subject: tidy(d.subject),
       terms,
       authorityPageIds,
-      replacement: tidy(d.replacement ?? ''),
+      replacementTerm,
+      explanation,
       aliases: [...new Set((d.aliases ?? []).map(tidy).filter((x) => x !== ''))],
       note: (d.note ?? '').trim(),
     };
+  }
+
+  /**
+   * I1.4 (ADR 0103, part 1): the declared terms that are the name or an alias of an existing current page (a page's
+   * title, its display name, an alias, its Canonical Display Name, the Subject part of a templated name, or a current
+   * character's name): retiring one would flag every mention of a living page ("Kamil al-Sahra"). Free: the tree and
+   * the consistency world.
+   */
+  async termsNamingPages(
+    projectId: string,
+    terms: readonly string[],
+  ): Promise<{ readonly term: string; readonly pages: readonly { id: string; name: string }[] }[]> {
+    if (terms.length === 0) return [];
+    let g: { w: World; inScope: ReadonlyMap<string, unknown> } | null = null;
+    try {
+      g = await this.withGeneration(projectId, (x) => ({ w: x.w, inScope: x.inScope }));
+    } catch {
+      g = null; // the pack's consistency rules are not approved yet: the tree alone answers
+    }
+    const wanted = new Map<string, string>();
+    for (const t of terms) {
+      const k = treeNameKey(tidy(t));
+      if (k !== '') wanted.set(k, t);
+    }
+    const hits = new Map<string, Map<string, string>>();
+    const hit = (term: string, id: string, name: string) => {
+      if (g && !this.inCurrentCanon(g.w, id, g.inScope)) return;
+      const m = hits.get(term) ?? new Map<string, string>();
+      m.set(id, name);
+      hits.set(term, m);
+    };
+    let rows: { node_id: string; name: string; field: string; display: string | null }[] = [];
+    try {
+      rows = this.d.db
+        .prepare(
+          `SELECT m.node_id, m.name, m.field, n.display_name AS display FROM tree_names m
+           JOIN tree_nodes n ON n.project_id = m.project_id AND n.id = m.node_id
+           WHERE m.project_id = ?`,
+        )
+        .all(projectId) as typeof rows;
+    } catch {
+      rows = [];
+    }
+    for (const r of rows) {
+      const forms = [r.name];
+      // A templated name's Subject: "Azar-Shahr - Polity" names Azar-Shahr.
+      const dash = r.name.indexOf(' - ');
+      if (r.field !== 'alias' && dash > 0) forms.push(r.name.slice(0, dash));
+      for (const f of forms) {
+        const term = wanted.get(treeNameKey(f.replace(/^\[[A-Z]+\]\s*/u, '').trim()));
+        if (term) hit(term, r.node_id, r.display ?? r.name);
+      }
+    }
+    if (g)
+      for (const t of terms) {
+        for (const id of g.w.names.get(nameKeyOf(t)) ?? []) hit(t, id, g.w.page(id).name);
+      }
+    return [...hits].map(([term, pages]) => ({
+      term,
+      pages: [...pages].map(([id, name]) => ({ id, name })).slice(0, 10),
+    }));
+  }
+
+  /** I1.4 (ADR 0103, part 1): refuses a declaration whose terms name a current page, unless the owner said so. */
+  async refuseNameTerms(projectId: string, terms: readonly string[], allow: boolean): Promise<void> {
+    if (allow) return;
+    const named = await this.termsNamingPages(projectId, terms);
+    if (named.length === 0) return;
+    throw new InconsistencyError(
+      409,
+      'TERM_IS_A_NAME',
+      `${named
+        .map((n) => `“${n.term}” is the name of ${n.pages.map((p) => p.name).join(', ')}`)
+        .join(
+          '; ',
+        )}: retiring it would flag every mention of a current page. Retire the description itself, or rename the page first.`,
+      { terms: named },
+    );
   }
 
   /**
@@ -1181,6 +1467,143 @@ export class Inconsistencies {
     const k = nameKeyOf(d.subject);
     const ids = [...(w.names.get(k) ?? [])];
     return { subject: d.subject, identityPageId: ids.length === 1 ? ids[0]! : null };
+  }
+
+  /**
+   * I1.4 (ADR 0103, part 6): the titles pages no longer have (the tree's recorded name changes, the lifecycle's
+   * previous names, the owner renames of templated titles), each with its page's current title. A title counts only while
+   * no page has it now (by its name, its name without the prefix, or its Subject part), and only when it is at least two
+   * words: a lone word is a name, never a citation of a title.
+   */
+  formerTitles(projectId: string): { pageId: string; old: string; current: string }[] {
+    const strip = (n: string) => n.replace(/^\[[A-Z]+\]\s*/u, '').trim();
+    const db = this.d.db;
+    const rows: { pageId: string; old: string }[] = [];
+    const read = <T>(sql: string, ...args: unknown[]): T[] => {
+      try {
+        return db.prepare(sql).all(...args) as T[];
+      } catch {
+        return []; // a table this bridge does not have yet
+      }
+    };
+    for (const r of read<{ node_id: string; old_value: string | null }>(
+      `SELECT node_id, old_value FROM tree_log WHERE project_id = ? AND change = 'updated' AND field = 'name'`,
+      projectId,
+    )) {
+      try {
+        const v = r.old_value ? (JSON.parse(r.old_value) as unknown) : null;
+        if (typeof v === 'string') rows.push({ pageId: r.node_id, old: v });
+      } catch {
+        // not JSON: left out
+      }
+    }
+    for (const r of read<{ page_id: string; previous_name: string }>(
+      'SELECT page_id, previous_name FROM lifecycle_records WHERE project_id = ?',
+      projectId,
+    ))
+      rows.push({ pageId: r.page_id, old: r.previous_name });
+    for (const r of read<{ subject_id: string; old_name: string }>(
+      `SELECT subject_id, old_name FROM pack_renames WHERE project_id = ? AND state = 'done' AND subject_kind = 'owner'`,
+      projectId,
+    ))
+      if (r.old_name.includes(' - ')) rows.push({ pageId: r.subject_id, old: r.old_name });
+    const nodes = read<{ id: string; raw_name: string; display_name: string }>(
+      'SELECT id, raw_name, display_name FROM tree_nodes WHERE project_id = ?',
+      projectId,
+    );
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const taken = new Set<string>();
+    for (const n of nodes)
+      for (const x of [n.raw_name, n.display_name, strip(n.raw_name)]) {
+        taken.add(textKey(x));
+        const dash = x.indexOf(' - ');
+        if (dash > 0) taken.add(textKey(x.slice(0, dash)));
+      }
+    const out = new Map<string, { pageId: string; old: string; current: string }>();
+    for (const r of rows) {
+      const old = strip(r.old);
+      const node = byId.get(r.pageId);
+      if (!node) continue; // the page is gone: nothing to cite it by now
+      const current = node.display_name;
+      if (old === '' || textKey(old) === textKey(current) || taken.has(textKey(old))) continue;
+      if (old.split(/\s+/u).length < 2) continue;
+      out.set(`${r.pageId}\u0001${textKey(old)}`, { pageId: r.pageId, old, current });
+    }
+    return [...out.values()].sort((a, b) => a.old.localeCompare(b.old) || a.pageId.localeCompare(b.pageId));
+  }
+
+  /**
+   * I1.4 (ADR 0103, part 6): every current-canon passage that cites a page by a title it no longer has (the audit's
+   * `stale_page_name`), with the current title as its Fix. Found through the full-text index (the old title as a
+   * phrase), then in each block or field: never where the text says it is a former title ("formerly …", "renamed
+   * from …"), never inside a longer title that is current, never in a pre-rewrite section. Free.
+   */
+  async stalePageNameItems(projectId: string): Promise<StaleNameAuditItem[] | null> {
+    const former = this.formerTitles(projectId);
+    if (former.length === 0) return [];
+    return this.lock.run(projectId, async () => {
+      const g = await this.generation(projectId);
+      const w = g.w;
+      const read = pageUnits(this.d.db, 'indexed');
+      const slicer = new Slicer();
+      const out: StaleNameAuditItem[] = [];
+      const seen = new Set<string>();
+      const FORMER =
+        /\b(?:formerly|previously|once|old(?:er)?\s+(?:name|title)|renamed\s+from|was\s+called|then\s+called)\b[^.;]{0,40}$/iu;
+      for (const t of former) {
+        const holding = await runSliced(this.pagesHolding(projectId, [t.old]), slicer);
+        const pattern = new RegExp(
+          `(?<![\\p{L}\\p{N}])${t.old.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&').replace(/\s+/gu, '\\s+')}(?![\\p{L}\\p{N}])`,
+          'giu',
+        );
+        for (const pageId of [...holding].sort()) {
+          if (slicer.due()) await slicer.turn();
+          if (!this.inCurrentCanon(w, pageId, g.inScope)) continue;
+          const units = read(projectId, pageId);
+          const nonCurrent = new Set(
+            this.passagesOf(w, units, pageId)
+              .filter((p) => p.nonCurrent)
+              .map((p) => p.unit),
+          );
+          const info = w.page(pageId);
+          for (const u of units) {
+            if (nonCurrent.has(u)) continue;
+            let n = -1;
+            for (const m of u.text.matchAll(pattern)) {
+              n++;
+              const at = m.index;
+              // The current title starting here (the old one is its beginning): no citation of the old one.
+              if (u.text.slice(at, at + t.current.length).toLowerCase() === t.current.toLowerCase()) continue;
+              if (FORMER.test(u.text.slice(Math.max(0, at - 60), at))) continue;
+              const where = u.unit === 'fact' ? `field:${u.field ?? ''}` : `block:${u.blockId ?? ''}`;
+              const key = `${pageId}:${where}:${textKey(t.old)}:${n}`;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              out.push({
+                code: 'stale_page_name',
+                key,
+                pageId,
+                documentId: u.unit === 'fact' ? null : u.documentId,
+                blockId: u.unit === 'fact' ? null : u.blockId,
+                field: u.unit === 'fact' ? u.field : null,
+                message: `${info.name} cites “${m[0]}”, a title ${t.pageId === pageId ? 'this page' : w.page(t.pageId).name || t.current} no longer has: it is now “${t.current}”.`,
+                from: m[0],
+                to: t.current,
+                occurrence: n,
+                evidence: {
+                  oldTitle: t.old,
+                  currentTitle: t.current,
+                  citedPageId: t.pageId,
+                  excerpt: clip(u.text, 400),
+                  ...(u.section ? { section: u.section } : {}),
+                },
+              });
+            }
+          }
+        }
+      }
+      return out;
+    });
   }
 
   /** Part 1: every finding of the active declarations (the audit's `retired_descriptions` category). Free. */
@@ -1260,7 +1683,7 @@ export class Inconsistencies {
                 pageId,
                 documentId: p.unit.documentId,
                 blockId: p.unit.blockId,
-                message: `${info.name}${where} describes ${s.name} as “${m.text}”, a retired description${decl.replacement ? ` (now: ${decl.replacement})` : ''}${how}: “${clip(p.text, 200)}”`,
+                message: `${info.name}${where} describes ${s.name} as “${m.text}”, a retired description${decl.replacementTerm ? ` (now: ${decl.replacementTerm})` : decl.explanation ? ` (${clip(decl.explanation, 120)})` : ''}${how}: “${clip(p.text, 200)}”`,
                 evidence: {
                   itemKey: retiredItemKey(key),
                   matchKey: retiredMatchKey(decl.id, m.term, p.text),
@@ -1277,7 +1700,9 @@ export class Inconsistencies {
                   lifecycle: info.lifecycle,
                   pageName: info.name,
                   authorityPages: authorities,
-                  replacement: decl.replacement,
+                  // I1.4 (ADR 0103, part 1): only the drop-in is ever substituted; the explanation is for reading.
+                  replacementTerm: decl.replacementTerm,
+                  explanation: decl.explanation,
                   onAuthorityPage: authority,
                 },
               });
@@ -1342,7 +1767,7 @@ export class Inconsistencies {
     const decls = this.store.declarations(projectId, { activeOnly: true });
     const index = this.d.consistency.d.appraisal.index;
     const inScope = index.pages(projectId);
-    const key =
+    const baseKey =
       stamp === null
         ? `once:${randomUUID()}`
         : sha1(
@@ -1354,12 +1779,18 @@ export class Inconsistencies {
               this.scopeKey(inScope),
             ].join('\u0001'),
           ).slice(0, 24);
+    // I1.4 (ADR 0103, part 5): the owner pages that are subjects (prioritised or reported) are part of the key; a change
+    // to them alone keeps the world and its scope.
+    const ownerPages = this.store.ownerSubjectPages(projectId);
+    const key = stamp === null ? baseKey : `${baseKey}:${sha1(ownerPages.join(',')).slice(0, 12)}`;
     const kept = this.generations.get(projectId);
     if (kept && kept.key === key) return kept;
-    const w = await this.d.consistency.world(projectId);
-    const subjects = this.subjects(w, decls);
+    const w = kept && kept.baseKey === baseKey ? kept.w : await this.d.consistency.world(projectId);
+    const subjects = this.subjects(w, decls, ownerPages);
     const g: Generation = {
       key,
+      baseKey,
+      owners: new Map(),
       kept: stamp !== null,
       w,
       subjects,
@@ -1537,10 +1968,13 @@ export class Inconsistencies {
     reason: string,
     by: { readonly principalId: string; readonly label: string },
   ): Promise<Obj[]> {
-    const { subjects } = await this.withGeneration(projectId, (g) => g);
+    // I1.4 (ADR 0103, part 5): an owner page too (a polity, place, institution, event or conflict).
+    const subjectsOf = await this.lock.run(projectId, async () => {
+      const g = await this.generation(projectId);
+      return list.map((q) => this.subjectFor(g, q));
+    });
     const out: Obj[] = [];
-    for (const q of list) {
-      const s = this.resolveSubject(subjects, q);
+    for (const s of subjectsOf) {
       this.store.prioritise(projectId, s.key, reason.trim(), by.label);
       out.push({ subject: s.name, key: s.key });
     }
@@ -1560,7 +1994,7 @@ export class Inconsistencies {
   private async contextOf(projectId: string, q: string, o: ContextOptions): Promise<Obj> {
     const g = await this.generation(projectId);
     const w = g.w;
-    const s = this.resolveSubject(g.subjects, q);
+    const s = this.subjectFor(g, q);
     const include = new Set(o.include ?? []);
     const slicer = new Slicer();
     // I1.1: each page of offset paging reads the cached passages, worked out once per fingerprint and scope.
@@ -1648,7 +2082,8 @@ export class Inconsistencies {
       retiredDescriptions: s.declarations.map((d) => ({
         id: d.id,
         terms: d.terms,
-        replacement: d.replacement,
+        replacementTerm: d.replacementTerm,
+        explanation: d.explanation,
         authorityPageIds: d.authorityPageIds,
         note: d.note,
       })),
@@ -1741,9 +2176,25 @@ export class Inconsistencies {
         'NO_QUESTION',
         'A question asks the owner something: write it (question).',
       );
+    // I1.4 (ADR 0103, part 11): a question the owner can read at a glance; the sides are its options.
+    if (question && (questionText.length > QUESTION_MAX_CHARS || sentenceCount(questionText) > 1))
+      throw new InconsistencyError(
+        400,
+        'QUESTION_TOO_LONG',
+        `The question is ${questionText.length > QUESTION_MAX_CHARS ? `${questionText.length} characters` : `${sentenceCount(questionText)} sentences`}: ask it in one sentence of at most ${QUESTION_MAX_CHARS} characters, naming only what the owner chooses between (the sides are the options: never list them in it). Put what the owner needs to know in context (at most ${CONTEXT_MAX_CHARS} characters) and your reasoning in reasoning. Nothing was recorded.`,
+        { length: questionText.length, max: QUESTION_MAX_CHARS },
+      );
+    const contextText = tidy(i.context ?? '');
+    if (contextText.length > CONTEXT_MAX_CHARS)
+      throw new InconsistencyError(
+        400,
+        'CONTEXT_TOO_LONG',
+        `The context is ${contextText.length} characters: keep it to at most ${CONTEXT_MAX_CHARS}, only what the owner needs to know to answer (each side's passage is shown with it, whole). Put the rest in reasoning. Nothing was recorded.`,
+        { length: contextText.length, max: CONTEXT_MAX_CHARS },
+      );
     const { g, w, s, passages, cited } = await this.lock.run(projectId, async () => {
       const g = await this.generation(projectId);
-      const s = this.resolveSubject(g.subjects, i.subject);
+      const s = this.subjectFor(g, i.subject);
       const r = await runSliced(this.resultSteps(g, s, new Set()));
       // I1.3 (ADR 0102, part 2): a passage that is not the subject's own (the page that withdraws or decides,
       // wherever it is) is found by its id anywhere in current canon.
@@ -1988,7 +2439,7 @@ export class Inconsistencies {
           `The retired-description check already reports ${String(dup.evidence.passageId)} (finding ${dup.id}): nothing was recorded.`,
         );
     }
-    const stored: ReportPassage[] = roled.map((x) => {
+    const stored: ReportPassage[] = roled.map((x): ReportPassage => {
       const p = byId.get(x.passageId)!;
       const ev = (evidence.passages as Record<string, Obj> | undefined)?.[p.id];
       return {
@@ -2009,6 +2460,25 @@ export class Inconsistencies {
         ...(typeof ev?.changedAt === 'string' ? { changedAt: ev.changedAt } : {}),
       };
     });
+    // I1.4 (ADR 0103, part 11): each side of a question carries its passage's block as the owner reads it.
+    if (question) {
+      const pages = new Map<string, Awaited<ReturnType<World['reader']['load']>>>();
+      for (let n = 0; n < stored.length; n++) {
+        const p = stored[n]!;
+        if (p.role !== 'side' || !p.blockId) continue;
+        if (!pages.has(p.pageId)) {
+          try {
+            pages.set(p.pageId, await w.reader.load(p.pageId));
+          } catch {
+            pages.set(p.pageId, null);
+          }
+        }
+        const body = pages.get(p.pageId)?.body;
+        if (!body || body.documentId !== p.documentId) continue;
+        const top = topBlockOf(body.blocks, p.blockId);
+        if (top) stored[n] = { ...p, blocks: [viewBlock(top)] };
+      }
+    }
     const r = this.store.addReport(projectId, {
       subject: s.name,
       subjectKey: s.key,
@@ -2025,6 +2495,7 @@ export class Inconsistencies {
       basis,
       question: question ? questionText : null,
       linkedItem: parent?.key ?? null,
+      context: contextText,
     });
     // I1.3: the corrections it carries are the answer's awaited corrections (each losing passage's own row).
     if (parent && parent.answer.kind !== 'other')
@@ -2177,7 +2648,9 @@ export class Inconsistencies {
       const dv = decided.flatMap(marks);
       const lv = losing.flatMap(marks);
       if (basis === 'valid') {
-        if (dv.length === 0 || dv.some((m) => m.status !== 'valid') || !lv.some((m) => m.status !== 'valid'))
+        // I1.4: a partial date (day and month, no year) is neither read nor refused: it proves nothing either way.
+        const refused = (m: { status: string }) => m.status === 'invalid' || m.status === 'legacy';
+        if (!dv.some((m) => m.status === 'valid') || dv.some(refused) || !lv.some(refused))
           throw new InconsistencyError(
             409,
             'VALID_UNPROVEN',
@@ -2245,7 +2718,7 @@ export class Inconsistencies {
       const slicer = new Slicer();
       const marked: Obj[] = [];
       for (const x of list) {
-        const s = this.resolveSubject(g.subjects, x.subject);
+        const s = this.subjectFor(g, x.subject);
         const now = await runSliced(this.digestSteps(g, s, stored), slicer);
         const digest = x.digest ?? now.digest;
         // I1.2 (part 5): the authority pages' own digest, so a later change to them puts the subject first.
@@ -2548,12 +3021,18 @@ export class Inconsistencies {
     i: {
       readonly subject: string;
       readonly terms: readonly string[];
-      readonly replacement: string;
+      /** I1.4 (ADR 0103, part 1): a drop-in that can stand where the term stood, or nothing. */
+      readonly replacementTerm?: string;
+      /** I1.4: what replaced the terms, for people and agents. */
+      readonly explanation?: string;
+      /** Before I1.4: one field for both. Read as the explanation, and as the term too when it is a drop-in. */
+      readonly replacement?: string;
       readonly basis: { readonly pages: readonly string[]; readonly change: string };
       readonly aliases?: readonly string[];
     },
   ): Promise<RetiredDeclaration> {
     this.checkTerms(i.terms);
+    await this.refuseNameTerms(projectId, i.terms, false);
     if (tidy(i.basis.change) === '')
       throw new InconsistencyError(400, 'NO_BASIS', 'Say what changed on the basis pages (basis.change).');
     const { w, subjects } = await this.withGeneration(projectId, (g) => g);
@@ -2577,7 +3056,9 @@ export class Inconsistencies {
       identityPageId,
       authorityPageIds: i.basis.pages,
       terms: i.terms,
-      replacement: i.replacement,
+      replacementTerm:
+        i.replacementTerm ?? (i.replacement !== undefined && isDropIn(i.replacement) ? i.replacement : ''),
+      explanation: i.explanation ?? i.replacement ?? '',
       aliases: i.aliases ?? [],
       note: `Declared by ${who.label}: ${tidy(i.basis.change)}`,
       origin: 'agent',
@@ -2717,12 +3198,27 @@ export class Inconsistencies {
         createdAt: new Date(x.firstSeenAt).toISOString(),
       });
     }
+    // I1.4 (ADR 0103, part 1): a sweep's correction of a passage a retired-description finding names (a stale report
+    // filing the rewritten sentence) is the finding's suggestion when the declaration has no drop-in term.
+    const filed = new Map<string, { correction: string; by: string }>();
+    for (const r of this.store.reports(projectId, { states: ['open'] }))
+      for (const p of r.passages)
+        if (p.role === 'stale' && p.correction && !filed.has(p.passageId))
+          filed.set(p.passageId, { correction: p.correction, by: r.principalLabel });
     for (const x of this.findings(projectId, ['retired_descriptions'])) {
       const e = x.evidence;
       const key = typeof e.itemKey === 'string' ? e.itemKey : `rd:${x.fingerprint}`;
       const d = decisions.get(key) ?? null;
       const excerpt = typeof e.excerpt === 'string' ? e.excerpt : '';
-      const replacement = typeof e.replacement === 'string' ? e.replacement : '';
+      // I1.4 (ADR 0103, part 1): only a drop-in term is substituted. A finding stored before I1.4 carries `replacement`
+      // (possibly an explanation): it is read, never pasted.
+      const term = typeof e.replacementTerm === 'string' ? e.replacementTerm : '';
+      const explanation =
+        typeof e.explanation === 'string'
+          ? e.explanation
+          : typeof e.replacement === 'string'
+            ? e.replacement
+            : '';
       const authorities = (e.authorityPages as { id: string; name: string }[] | undefined) ?? [];
       all.push({
         key,
@@ -2750,15 +3246,32 @@ export class Inconsistencies {
             blockId: x.blockId,
             excerpt,
             term: e.text ?? e.term,
-            correction: suggestCorrection(
-              excerpt,
-              typeof e.text === 'string' ? e.text : typeof e.term === 'string' ? e.term : '',
-              replacement,
-              e.kind as MentionKind,
-            ),
+            ...(term === '' && typeof e.passageId === 'string' && filed.has(e.passageId)
+              ? {
+                  correction: filed.get(e.passageId)!.correction,
+                  correctionBy: filed.get(e.passageId)!.by,
+                }
+              : term === '' && e.kind === 'plain'
+                ? // I1.4 (ADR 0103, part 1): nothing can stand in the term's place: no correction until the sweep files
+                  // one (or the owner writes it in Edit and apply).
+                  {}
+                : {
+                    correction: suggestCorrection(
+                      excerpt,
+                      typeof e.text === 'string' ? e.text : typeof e.term === 'string' ? e.term : '',
+                      term,
+                      e.kind as MentionKind,
+                    ),
+                  }),
+            // No drop-in: Fix has nothing to substitute; Edit and apply, or a sweep's correction, rewrites it.
+            ...(term === '' && e.kind === 'plain' ? { noDropIn: true } : {}),
           },
         ],
-        reasoning: replacement ? `Retired; now: ${replacement}.` : 'Retired.',
+        reasoning: term
+          ? `Retired; now: ${term}.${explanation && explanation !== term ? ` ${explanation}` : ''}`
+          : explanation
+            ? `Retired. ${explanation} (No drop-in term: rewrite the sentence with Edit and apply, or let a sweep file its correction.)`
+            : 'Retired.',
         agent: null,
         decision: d,
         fix: 'fix',
@@ -2816,6 +3329,7 @@ export class Inconsistencies {
                 : {}),
               ...(c?.error && c.state === 'pending' ? { error: c.error } : {}),
               ...(p.side ? { side: p.side } : {}),
+              ...(p.blocks && p.blocks.length > 0 ? { blocks: p.blocks } : {}),
               ...(p.changedAt ? { changedAt: p.changedAt } : {}),
             };
           }),
@@ -2831,9 +3345,18 @@ export class Inconsistencies {
         reportKind: r.kind,
         basis: r.basis,
         question: r.question,
+        ...(r.context ? { context: r.context } : {}),
         ...(r.answer ? { answer: r.answer } : {}),
         flipped: r.flipped,
         ...(rows.length > 0 ? { corrections: rows.map(correctionView) } : {}),
+        ...(rows.length > 1
+          ? {
+              progress: {
+                done: rows.filter((c) => c.state === 'corrected' || c.state === 'changed').length,
+                total: rows.length,
+              },
+            }
+          : {}),
         ...(r.linkedItem
           ? {
               linked: {
@@ -3002,6 +3525,12 @@ export class Inconsistencies {
     if (i.state !== 'open') return;
     if (how.kind === 'intentional') {
       this.decide(projectId, key, 'intentional', how.note, actor);
+      return;
+    }
+    // I1.4 (ADR 0103, part 2): a report is never closed whole by one write: its passages settle on their own rows (the
+    // one the clean-up removed reads "changed" once the page is indexed again).
+    if (i.kind === 'report') {
+      this.settleFixes(projectId);
       return;
     }
     this.store.decide(projectId, {
@@ -3521,6 +4050,25 @@ export class Inconsistencies {
       if (o.state === 'running') continue;
       const outcome = o.state === 'succeeded' ? 'fixed' : 'fix_failed';
       const error = o.state === 'failed' ? (o.error ?? 'The fix did not finish.') : null;
+      // I1.4 (ADR 0103, part 2): a whole-item Fix of a report with several losing passages (from before I1.3) settles
+      // one passage only: the item opens again and its rows settle the rest (the written one reads "changed").
+      const r = d.itemKey.startsWith('ir:') ? this.store.report(pid, d.itemKey.slice(3)) : null;
+      if (r && outcome === 'fixed' && r.passages.filter((p) => p.role === 'stale').length > 1) {
+        this.store.undecide(pid, d.itemKey);
+        this.d.audit?.(
+          'system',
+          'inconsistency.passage_written',
+          d.itemKey,
+          { decision: 'fixing' },
+          {
+            projectId: pid,
+            jobId: d.jobId,
+            note: 'one of several losing passages written; the item stays open until each is corrected or changed',
+          },
+        );
+        settled++;
+        continue;
+      }
       this.store.settleFix(pid, d.itemKey, outcome, error);
       if (d.itemKey.startsWith('ir:') && outcome === 'fixed')
         this.store.setReportState(pid, d.itemKey.slice(3), 'fixed');
@@ -3643,7 +4191,10 @@ export function decisionView(d: StoredDecision): Obj {
   };
 }
 
-/** The pane's pre-filled correction of a retired-description finding: the term replaced (plain mentions only). */
+/**
+ * The pane's pre-filled correction of a retired-description finding: the term replaced by the declaration's drop-in
+ * replacement term (plain mentions only; I1.4: never an explanation, so with none the sentence is left as it reads).
+ */
 export function suggestCorrection(
   sentence: string,
   term: string,

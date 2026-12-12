@@ -20,7 +20,7 @@ import type {
 } from './types.js';
 
 export { toMarkdown, projectDocument } from './render.js';
-export { outline, getSection } from './sections.js';
+export { outline, getSection, sectionBlocks } from './sections.js';
 export {
   renderMap,
   renderTimeline,

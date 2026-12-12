@@ -11,6 +11,7 @@ import {
   CLEANUP_IN_WORLD_CONTEXT,
   CLEANUP_RESUMES_HEADING,
   CLEANUP_RETAINED_HEADING,
+  CLEANUP_RETAINED_RUN_ON,
   DEFAULT_CLEANUP_HEADING_PATTERNS,
   DEFAULT_CLEANUP_PHRASE_PATTERNS,
   isSharedOffice,
@@ -28,6 +29,7 @@ const base = {
   inWorld: re(CLEANUP_IN_WORLD_CONTEXT),
   retained: new RegExp(CLEANUP_RETAINED_HEADING, 'iu'),
   resumes: new RegExp(CLEANUP_RESUMES_HEADING, 'iu'),
+  runOn: new RegExp(CLEANUP_RETAINED_RUN_ON, 'iu'),
 };
 let n = 0;
 const h = (text: string, section: string): TextUnit => ({
@@ -108,7 +110,7 @@ describe('clean-up detection (addendum 11)', () => {
     ]);
   });
 
-  it('the sections after a retained account’s heading, until the current account resumes', () => {
+  it('the sections after a retained account’s heading, while they are of its kind', () => {
     const units = [
       h('Dhu-Qar', 'Dhu-Qar'),
       h('Retained account', 'Dhu-Qar > Retained account'),
@@ -123,11 +125,9 @@ describe('clean-up detection (addendum 11)', () => {
       p('Dates and salt.', 'Dhu-Qar > Trade'),
     ];
     const found = detectPage('pg', units, base);
-    expect(found.map((f) => f.heading)).toEqual([
-      'Retained account',
-      'Late Second-Age State',
-      'Bagh-e-Sitar Alchemical Inheritance',
-    ]);
+    // I1.4 (ADR 0103, part 7): only the "Late … State" form runs on; "Bagh-e-Sitar Alchemical Inheritance", the first
+    // other heading, ends the run (before I1.4 it ran on to "Current administration").
+    expect(found.map((f) => f.heading)).toEqual(['Retained account', 'Late Second-Age State']);
     expect(found[1]!.phrase).toMatch(/after the retained account/);
   });
 

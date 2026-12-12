@@ -13,7 +13,10 @@
  *   to the owner's text (the owner's confirmation is the approval, ADR 0081). A consistency finding keeps its own
  *   "Pick the right value" (routes/consistency.ts).
  * - `GET  /api/admin/inconsistencies/declarations`, `POST …/declarations` (add), `POST …/declarations/:id` (update),
+ *   `POST …/declarations/:id/active` `{ active }` (Disable or Enable, whatever the other fields hold; I1.4),
  *   `POST …/declarations/:id/delete`: the owner's retired descriptions (Part 1). Each audited `inconsistency.*`.
+ *   I1.4 (ADR 0103): `replacementTerm` (a drop-in, the only text a Fix substitutes) and `explanation` (for reading);
+ *   a term naming a current page answers `TERM_IS_A_NAME` until the body carries `allowNameTerms: true`.
  *
  * I1.2 (ADR 0097):
  * - `POST /api/admin/inconsistencies/flip` `{ key }`: the other side is the decided one (basis `owner`).
@@ -42,6 +45,11 @@ import { legacyView, type LegacyDates } from '../../inconsistencies/legacy-scan.
 import { AdminHttpError } from '../http.js';
 import { limitSchema, parseInput, projectFor, projectParam, type Register } from './util.js';
 import { ownerEditArgs } from './cleanup.js';
+import {
+  EXPLANATION_MAX_CHARS,
+  REPLACEMENT_TERM_MAX_CHARS,
+  RETIRED_TERM_MAX_CHARS,
+} from '../../inconsistencies/limits.js';
 
 const keyArg = z.string().min(3).max(300);
 const declarationBody = z.object({
@@ -49,11 +57,15 @@ const declarationBody = z.object({
   subject: z.string().trim().min(1).max(200),
   identityPageId: z.string().trim().min(1).max(64).nullable().optional(),
   authorityPageIds: z.array(z.string().trim().min(1).max(64)).min(1).max(20),
-  terms: z.array(z.string().max(80)).min(1).max(20),
-  replacement: z.string().max(300).optional(),
+  terms: z.array(z.string().max(RETIRED_TERM_MAX_CHARS)).min(1).max(20),
+  // I1.4 (ADR 0103, parts 1 and 9): the same limits as the agents' tool (src/inconsistencies/limits.ts).
+  replacementTerm: z.string().max(REPLACEMENT_TERM_MAX_CHARS).optional(),
+  explanation: z.string().max(EXPLANATION_MAX_CHARS).optional(),
   aliases: z.array(z.string().max(200)).max(20).optional(),
   note: z.string().max(2000).optional(),
   active: z.boolean().optional(),
+  /** I1.4: the owner keeps a term that is a current page's name, having been warned. */
+  allowNameTerms: z.boolean().optional(),
 });
 
 export const registerInconsistencies: Register = (api, ctx) => {
@@ -225,11 +237,14 @@ export const registerInconsistencies: Register = (api, ctx) => {
       identityPageId: b.identityPageId ?? null,
       authorityPageIds: b.authorityPageIds,
       terms: b.terms,
-      ...(b.replacement !== undefined ? { replacement: b.replacement } : {}),
+      ...(b.replacementTerm !== undefined ? { replacementTerm: b.replacementTerm } : {}),
+      ...(b.explanation !== undefined ? { explanation: b.explanation } : {}),
       ...(b.aliases !== undefined ? { aliases: b.aliases } : {}),
       ...(b.note !== undefined ? { note: b.note } : {}),
       ...(b.active !== undefined ? { active: b.active } : {}),
     });
+    // I1.4 (ADR 0103, part 1): a term that names a current page is refused until the owner keeps it knowingly.
+    await s.refuseNameTerms(projectId, checked.terms, b.allowNameTerms === true);
     const r = await s.resolveDeclarationSubject(projectId, checked);
     return { ...checked, identityPageId: r.identityPageId };
   };
@@ -258,6 +273,28 @@ export const registerInconsistencies: Register = (api, ctx) => {
         terms: d.terms,
         active: d.active,
       });
+      return { declaration: d };
+    });
+  });
+
+  // I1.4 (ADR 0103, part 9): Disable and Enable work whatever the record's other fields hold.
+  api.post('/inconsistencies/declarations/:id/active', (req) => {
+    const { id } = parseInput(z.object({ id: z.string().min(1).max(64) }), req.params);
+    const b = parseInput(z.object({ project: projectParam, active: z.boolean() }), req.body);
+    const p = projectFor(ctx, req, b.project);
+    return wrap(() => {
+      const before = service().store.declaration(p.id, id);
+      if (!before) throw new AdminHttpError(404, 'NOT_FOUND', `No retired description ${id}.`);
+      const d = service().store.setDeclarationActive(p.id, id, b.active, 'owner');
+      audit(
+        b.active ? 'declaration.enable' : 'declaration.disable',
+        id,
+        { active: before.active },
+        {
+          projectId: p.id,
+          active: d.active,
+        },
+      );
       return { declaration: d };
     });
   });

@@ -28,6 +28,7 @@ import {
 } from '../components';
 import { draftFrom, EditAndApply, type EditDraft, type EditedBlock } from './edit-apply';
 import { fmtTime } from '../format';
+import { ReadableBlocks, type BlockView } from '../readable-blocks';
 import { useProject, useProjectApi, useProjectReloadOn, useScopedApi } from '../project';
 import { RevertButton } from './review';
 
@@ -86,6 +87,11 @@ interface Proposal {
   readonly removed: string;
   readonly accounting: { readonly items?: readonly AccountedItem[]; readonly archive?: unknown };
   readonly reason: string;
+  /** I1.4 (ADR 0103, part 11): the proposal's own account, and what goes as readable blocks. */
+  readonly summary?: string;
+  readonly question?: string;
+  readonly context?: string;
+  readonly removedBlocks?: readonly BlockView[];
   readonly state: string;
   readonly error?: string;
   /** I1.3 (ADR 0102, part 5): the blocks LegendKeeper refused on the last write, and why. */
@@ -307,9 +313,19 @@ function ProposalCard({ p, project, reload }: { p: Proposal; project: string | n
           proposed by {p.agent}, {fmtTime(Date.parse(p.createdAt))}
         </span>
       </div>
+      {p.summary && <p className="proposal-summary">{p.summary}</p>}
       {p.headings.length > 0 && <p className="small-text">Sections: {p.headings.join(', ')}</p>}
-      {p.reason && <p className="small-text muted">{p.reason}</p>}
-      <blockquote className="small-text">{p.removed}</blockquote>
+      {p.question && (
+        <p className="small-text">
+          <strong>Question:</strong> {p.question}
+        </p>
+      )}
+      {(p.context || p.reason) && <p className="small-text muted">{p.context || p.reason}</p>}
+      {p.removedBlocks && p.removedBlocks.length > 0 ? (
+        <ReadableBlocks blocks={p.removedBlocks} label="What it removes" />
+      ) : (
+        <blockquote className="small-text">{p.removed}</blockquote>
+      )}
       {p.accounting.items && p.accounting.items.length > 0 && (
         <table aria-label="What it loses">
           <thead>

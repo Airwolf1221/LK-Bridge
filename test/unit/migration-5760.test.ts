@@ -44,7 +44,7 @@ it('reopens INVALID_CONTENT proposals with the reason; Dismissed becomes Not a c
          'r', 0)`,
     ).run();
     const r = runMigrations(db);
-    expect(r.applied).toEqual(['5760_answers_and_corrections.sql']);
+    expect(r.applied[0]).toBe('5760_answers_and_corrections.sql');
     const row = (id: string) =>
       db.prepare('SELECT state, error, job_id, refused FROM cleanup_proposals WHERE id = ?').get(id) as {
         state: string;

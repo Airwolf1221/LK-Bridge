@@ -3,7 +3,7 @@
  * lifecycle records and the chronology check's last run. Built once per run by the audit service; checks are pure
  * functions of it, so each is tested with a hand-made context.
  */
-import type { RetiredAuditItem } from '../inconsistencies/service.js';
+import type { RetiredAuditItem, StaleNameAuditItem } from '../inconsistencies/service.js';
 import type { NationAuditInput } from '../packs/nations/service.js';
 import type { IndexTaxonomyAuditInput } from '../packs/indextax/service.js';
 import type { OutfitRecord } from '../art/store.js';
@@ -161,6 +161,11 @@ export interface AuditContext {
    * free); null or absent: no retired descriptions declared here.
    */
   readonly retiredDescriptions?: readonly RetiredAuditItem[] | null;
+  /**
+   * I1.4 (ADR 0103, part 6): citations of a page by a title it no longer has (computed by the inconsistencies service
+   * from the rename history, the tree and the full-text index, free); null or absent: none here.
+   */
+  readonly stalePageNames?: readonly StaleNameAuditItem[] | null;
   /** v3 F4c: every page under Narratives (narrative pages: E2's exemptions), worked out by `makeContext`. */
   readonly narrativeIds?: ReadonlySet<string>;
 }

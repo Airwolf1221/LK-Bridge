@@ -263,6 +263,50 @@ export function findTerms(
   return out.filter((m, k) => !out.slice(0, k).some((x) => x.start <= m.start && m.start < x.end));
 }
 
+/**
+ * I1.4 (ADR 0103, part 3): the mentions of a subject's NAMES in a sentence. A retired term matches inside a hyphenated
+ * compound ("blonde-haired"); a name never does: "Azar" is not a mention in "Azar-Shahr" or "Azar-Aman" (a place), nor
+ * in "Qal-Azar" (a capitalised word joined to it), nor at the start of a longer proper name the world knows ("Azar
+ * Kel", a page's name) unless that longer name is itself one of the names sought. A lower-case particle joined before
+ * it stands ("al-Azraq"). `longer(word)` gives the known proper names that start with a name's words (folded, lower
+ * case, words joined by a space).
+ */
+export function findNames(
+  sentence: string,
+  names: readonly string[],
+  longer: (firstWord: string) => readonly string[] = () => [],
+  own: readonly string[] = [],
+  f: Folded = folded(sentence),
+): TermMatch[] {
+  // The subject's own longer names never count against it ("Azar al-Nafir" is hers, wherever "Azar" is sought).
+  const sought = new Set([...names, ...own].map((n) => phraseKey(n)));
+  const flatLower = f.flat.toLowerCase();
+  return findTerms(sentence, names, f).filter((m) => {
+    const after = sentence.slice(m.end);
+    if (/^[\p{Pd}]\p{L}/u.test(after)) return false;
+    const before = sentence.slice(0, m.start);
+    if (/(?:^|[^\p{L}])\p{Lu}[\p{L}'’]*[\p{Pd}]$/u.test(before)) return false;
+    const key = phraseKey(m.text);
+    const first = key.split(' ')[0] ?? '';
+    const startFlat = f.at.indexOf(m.start);
+    if (startFlat < 0) return true;
+    const rest = phraseKey(flatLower.slice(startFlat, startFlat + 120));
+    for (const l of longer(first)) {
+      if (l.length <= key.length || sought.has(l) || !l.startsWith(`${key} `)) continue;
+      if (rest === l || rest.startsWith(`${l} `)) return false;
+    }
+    return true;
+  });
+}
+
+/** A phrase's words folded, in lower case, joined by single spaces (a hyphen counts as a space). */
+export function phraseKey(s: string): string {
+  return fold(s)
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}'’]+/gu, ' ')
+    .trim();
+}
+
 /** The words of a text, each with where it starts. */
 function wordsWithin(text: string): { w: string; at: number }[] {
   return [...text.matchAll(/[\p{L}\p{N}'’-]+/gu)].map((m) => ({ w: m[0], at: m.index }));

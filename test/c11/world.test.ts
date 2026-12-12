@@ -164,7 +164,7 @@ beforeAll(async () => {
       identityPageId: C.mehrana1,
       authorityPageIds: [X.continuity],
       terms: ['blonde'],
-      replacement: 'copper-auburn',
+      replacementTerm: 'copper-auburn',
       aliases: ['Mehrana', 'Mehrana al-Khalid'],
     },
     'owner',

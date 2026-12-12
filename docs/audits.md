@@ -386,6 +386,24 @@ or dismisses it, on the Inconsistencies page. An intentional or dismissed findin
 acknowledged here at once and skipped by the next run. A finding clears when its sentence no longer uses the term.
 Computed from the full-text index of the snapshots: no LegendKeeper request.
 
+## Stale page-name citations (`stale_page_name`, category References)
+
+I1.4 ([ADR 0103](adr/0103-i14-lessons-of-the-first-full-sweep.md), part 6). A page's text names another page by a title
+it no longer has: "founded under the charter in Azar-Shahr - Founding Polity & Succession Reform" after that page was
+renamed "Azar-Shahr - Polity Reference".
+
+- **Former titles** come from the bridge's records: renames in the tree log, lifecycle renames (`previous_name`) and
+  pack renames of owner pages. Prefixes are set aside. A former title that any page has now (raw, display, stripped, or
+  its Subject part), a title of one word, and a page no longer in the tree are skipped.
+- **Matches** are whole phrases in current-canon text (body blocks and sidebar fields), outside non-current sections. A
+  mention that starts the page's own current title, or that follows "formerly", "previously" or "renamed from" within
+  60 characters, is the old title named as such and is left alone.
+- **Fix** (`page_name`): "Apply fix" replaces that occurrence with the current title, as the chronology prose fix does
+  (one job, the block read live, If-Match, read back), journalled as "Page names". The finding carries `from`, `to`,
+  `occurrence`, the block or field and the evidence.
+- **Re-check**: the check `stale-page-names` (Run this check now). Computed from the full-text index: no LegendKeeper
+  request.
+
 ## Narratives (category Narratives; v3 F4c)
 
 [ADR 0065](adr/0065-v3-f4c-fiction.md), design E4 and E8: the Narrative Integrity audit, Repository Automation's
