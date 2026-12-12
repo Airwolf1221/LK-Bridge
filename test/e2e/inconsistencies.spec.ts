@@ -67,10 +67,13 @@ test('an agent’s report: side by side, filtered, not a conflict with a note, r
   await form.getByLabel(/^Subject/).fill('Asagiri Miyabi');
   await form.getByLabel(/^Authority pages/).fill('res2');
   await form.getByLabel(/^Retired terms/).fill('raven-haired, violet-eyed');
-  await form.getByLabel(/^What replaced them/).fill('silver-haired');
+  // I1.4 (ADR 0103, part 1): a drop-in replacement term, and an explanation that is never pasted into a page.
+  await form.getByLabel(/^Replacement term/).fill('silver-haired');
+  await form.getByLabel(/^Explanation/).fill('Silver hair and amber eyes since her awakening.');
   await form.getByRole('button', { name: 'Save' }).click();
   const table = page.getByRole('table', { name: 'Retired descriptions' });
   await expect(table).toContainText('raven-haired, violet-eyed');
   await expect(table).toContainText('silver-haired');
+  await expect(table).toContainText('Silver hair and amber eyes since her awakening.');
   expect(problems).toEqual([]);
 });
