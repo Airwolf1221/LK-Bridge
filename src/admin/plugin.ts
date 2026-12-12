@@ -45,6 +45,7 @@ import { registerOffsite } from './routes/offsite.js';
 import { registerInconsistencies } from './routes/inconsistencies.js';
 import { registerCleanup } from './routes/cleanup.js';
 import { registerWiki } from './routes/wiki.js';
+import { registerWikiImages } from '../wiki/images/serve.js';
 import { CALLBACK_PATH, OffsiteError } from '../offsite/service.js';
 import type { RouteContext } from './routes/util.js';
 import { StreamHub } from './stream.js';
@@ -239,6 +240,13 @@ export async function adminPlugin(app: FastifyInstance, deps: AdminDeps): Promis
       }
     }
     return reply.code(303).header('location', target).send();
+  });
+
+  // W2b (ADR 0108): the wiki's images, to the owner only (src/wiki/images/serve.ts).
+  registerWikiImages(app, {
+    owner: deps.services.owner,
+    imageDir: () => (deps.runtime.wiki?.wiki() ? deps.runtime.wiki.imageDir : null),
+    mode: () => deps.runtime.wiki?.imageServing ?? 'bridge',
   });
 
   registerUi(app, deps.services, deps.uiDir);

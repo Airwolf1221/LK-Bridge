@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased — W2b Images, the wiki's backups and the import's refinements
+
+- **Every image comes into the wiki.** The import's image pass brings in the asset library, the images in documents,
+  map base images and sidebar images, taking the bytes from the snapshot store first; the running bridge's shadow sync
+  fetches anything still missing through the governor (the command line never fetches). Each image is stored once, as
+  WebP at quality 90, or exactly as received when it is already WebP, under the fingerprint of its bytes, and never
+  converted or read twice. New settings: `WIKI_IMAGE_DIR`, `WIKI_IMAGE_SERVING` and `WIKI_IMAGE_CONCURRENCY`.
+- **Images are entities**: what they depict (Character Art its character; relationship art the relationship and both
+  participants), their authority (Unreviewed unless the owner has ruled), outfit and period (from "Visual State /
+  Period", dated only where it parses cleanly). Links between images and region notes are in the schema for the
+  gallery.
+- **The completeness report** (`wiki:images`, and `GET /api/admin/wiki/images`) says plainly whether every image is
+  local, every image block opens a whole local file and no LegendKeeper image address remains. W3 waits until it is
+  clean.
+- **Images are private to the signed-in owner**, cached for a year by the browser. The bridge sends them by default;
+  an optional Caddy block lets Caddy send them from disk once the bridge has granted each request (runbook, "Wiki
+  images").
+- **Backups.** The nightly backup copies the wiki's database too; each image goes off-site once; `restore.sh --wiki`
+  and `offsite-restore.sh` check that every image the wiki refers to is present and whole before anything is
+  touched. The restore rehearsal is in the runbook.
+- **The owner's rulings** come from a rulings file (`--rulings`): identity and incarnations (the Mehrana ruling is in
+  `docs/rulings/wiki-rulings.json`), and image authority. Incarnations are never inferred; similar characters are
+  listed as candidates.
+- **Subjects are resolved** past a descriptor or an alias, which explains the rise from 316 to 366 characters (pages
+  W2a.2 split off by a literal Subject check); the report lists the pages rejoined and the likely splits left, and
+  never merges.
+- **Reads.** `wiki_impact` covers mentions, typed links, value facts, event participation and unlinked text for an
+  entity, its documents and its incarnations, and says what it covered; `wiki_as_of` lists the dated events in the
+  date's window; each "Unresolved Material" item becomes an open question.
+- **Refinements.** Navigation Context is dropped; identity copies on relationship pages are counted as duplicates (and
+  disagreements listed); mentions and links to the Universal Chronology point at the wiki's generated chronology view;
+  [NAV] mentions go to the one subject where there plainly is one; targets missing from the snapshots are listed; a
+  year-only Age-year is clipped to the Age; converted collections are compared by the pages they list, so a clean
+  shadow comparison reads no differences.
+- The import version is now `w2b-1`, so the next import writes every page again. Import into a fresh wiki file.
+- [ADR 0108](adr/0108-w2b-images-backups-and-import-refinements.md)
+
 ## Unreleased — W2a.2 Links, tags, collections and the material for agents
 
 - **Sidebar link collections become typed links.** "Dependencies" become dependency links and "Related Sources" related

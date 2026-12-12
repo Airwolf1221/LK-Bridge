@@ -52,6 +52,7 @@ import { takeRequests, type OffsiteRequest } from './requests.js';
 import { isDue, latestDailySlot, latestMonthlySlot } from './schedule.js';
 import { serverNameOf, type OffsiteSettings } from './settings.js';
 import { hostname } from 'node:os';
+import { checkImageDir } from '../wiki/images/verify.js';
 
 export interface RunnerOptions {
   readonly db: Db;
@@ -83,17 +84,29 @@ export interface RunnerOptions {
    * The default runs the script; tests pass their own. Resolves with what to log; rejects when no copy was made.
    */
   readonly takeDatabaseCopy?: () => Promise<string>;
+  /** W2b (ADR 0108): the wiki's database (WIKI_DB_PATH), copied by backup.sh beside the bridge's. */
+  readonly wikiDbPath?: string;
+  /**
+   * W2b (ADR 0108): the wiki's images (WIKI_IMAGE_DIR). Each file is named by its fingerprint and never changes, so it is
+   * copied with `--ignore-existing`: sent once, never again, and never deleted from Drive.
+   */
+  readonly wikiImageDir?: string;
 }
 
 /** v2 E4: the default database copy: `deploy/backup.sh offsite` (sqlite3 .backup, integrity_check, the newest 3 kept). */
-function backupScriptCopy(o: { dbPath: string; backupDir: string }): Promise<string> {
+function backupScriptCopy(o: { dbPath: string; backupDir: string; wikiDbPath?: string }): Promise<string> {
   const script = fileURLToPath(new URL('../../deploy/backup.sh', import.meta.url));
   return new Promise((resolve, reject) => {
     execFile(
       'bash',
       [script, 'offsite'],
       {
-        env: { PATH: process.env.PATH ?? '/usr/bin:/bin', DB_PATH: o.dbPath, BACKUP_DIR: o.backupDir },
+        env: {
+          PATH: process.env.PATH ?? '/usr/bin:/bin',
+          DB_PATH: o.dbPath,
+          BACKUP_DIR: o.backupDir,
+          ...(o.wikiDbPath ? { WIKI_DB_PATH: o.wikiDbPath } : {}),
+        },
         timeout: 10 * 60_000,
         maxBuffer: 1024 * 1024,
       },
@@ -130,6 +143,9 @@ const OBJECT_PATH = /^objects\/([0-9a-f]{2})\/([0-9a-f]{64})\.gz$/;
 const MANIFEST_PATH = /^manifests\/[^/]+\/[^/]+\.json\.gz$/;
 // v2 E4: `offsite` copies too (taken at the start of each copy run); the newest copy of any label wins.
 const DB_COPY = /^(nightly|pre-deploy|offsite)-(\d{8}T\d{6}Z)\.db\.gz$/;
+// W2b (ADR 0108): the wiki's database copies (backup.sh), beside the bridge's and never mistaken for them.
+const WIKI_COPY = /^wiki-(nightly|pre-deploy|offsite)-(\d{8}T\d{6}Z)\.db\.gz$/;
+const WIKI_APPLICATION_ID = 0x574b4931;
 const DELETED_DIR = /^(\d{4}-\d{2}-\d{2})\/?$/;
 
 interface Session {
@@ -456,6 +472,29 @@ export class OffsiteRunner {
               'pre-deploy-*.db.gz',
               '--include',
               'offsite-*.db.gz',
+              // W2b (ADR 0108): the wiki's database copies.
+              '--include',
+              'wiki-nightly-*.db.gz',
+              '--include',
+              'wiki-pre-deploy-*.db.gz',
+              '--include',
+              'wiki-offsite-*.db.gz',
+            ],
+          });
+        }
+        // W2b (ADR 0108): the wiki's images, each sent once (a file never changes; its name is its fingerprint). Only
+        // finished files (*.webp), never one still being written.
+        const images = this.o.wikiImageDir;
+        if (images && (await exists(images))) {
+          plan.push({
+            name: 'wiki-images',
+            args: () => [
+              'copy',
+              images,
+              `${CRYPT_REMOTE}:wiki-images`,
+              '--ignore-existing',
+              '--include',
+              '*.webp',
             ],
           });
         }
@@ -718,7 +757,32 @@ export class OffsiteRunner {
           if (r.code !== 0) throw new Error(`rclone could not pull the database copy ${db}.`);
           report.push(`pulled the newest database copy: ${db}`);
         }
-        return { steps, dbFile, dbName: db };
+        // W2b (ADR 0108): the wiki's images and its newest database copy, when the copy has them.
+        let wikiFile: string | null = null;
+        let wikiImages = false;
+        const imgs = await s.rc(['lsf', '--max-depth', '1', `${CRYPT_REMOTE}:wiki-images`, ...s.common]);
+        if (imgs.code === 0 && imgs.stdout.trim() !== '') {
+          const r = await s.rc([
+            'copy',
+            `${CRYPT_REMOTE}:wiki-images`,
+            join(o.dest, 'wiki-images'),
+            ...s.common,
+          ]);
+          steps.push(stepOf('wiki-images', r));
+          report.push(`pulled wiki-images: exit ${r.code ?? r.signal}, ${r.stats?.files ?? 0} files`);
+          if (r.code !== 0) throw new Error(`rclone wiki-images failed: ${r.logTail.slice(-2).join(' | ')}`);
+          wikiImages = true;
+        }
+        const wikiDb = await newestDatabase(s, WIKI_COPY);
+        if (wikiDb) {
+          await mkdir(backupsDir, { recursive: true, mode: 0o700 });
+          wikiFile = join(backupsDir, wikiDb);
+          const r = await s.rc(['copyto', `${CRYPT_REMOTE}:database/${wikiDb}`, wikiFile, ...s.common]);
+          steps.push(stepOf('wiki-database', r));
+          if (r.code !== 0) throw new Error(`rclone could not pull the wiki's database copy ${wikiDb}.`);
+          report.push(`pulled the newest wiki database copy: ${wikiDb}`);
+        }
+        return { steps, dbFile, dbName: db, wikiFile, wikiName: wikiDb, wikiImages };
       });
       const check = await checkLocalStore(storeDir);
       const findings = [...check.findings];
@@ -729,6 +793,18 @@ export class OffsiteRunner {
         else findings.push({ kind: 'database_bad', path: out.dbName, detail: d.detail });
       } else
         findings.push({ kind: 'database_missing', path: 'database/', detail: 'no database copy on Drive' });
+      // W2b (ADR 0108): the wiki's database checked, then every image it refers to present and whole.
+      let wikiLine: string | null = null;
+      if (out.wikiFile) {
+        const w = await checkWikiCopy(out.wikiFile, join(o.dest, 'wiki.db'), join(o.dest, 'wiki-images'));
+        findings.push(...w.findings);
+        wikiLine = w.line;
+      } else if (out.wikiImages)
+        findings.push({
+          kind: 'database_missing',
+          path: 'database/wiki-*',
+          detail: 'the copy holds wiki images but no copy of the wiki’s database',
+        });
       await chmodTree(o.dest);
       this.store.addFindings(runId, findings);
       const ok = findings.length === 0;
@@ -739,6 +815,7 @@ export class OffsiteRunner {
         report.push(
           `database copy ${out.dbName}: ${dbOk ? 'integrity_check ok, unpacked to bridge.db' : 'FAILED its check'}`,
         );
+      if (wikiLine) report.push(`wiki database copy ${out.wikiName}: ${wikiLine}`);
       for (const f of findings.slice(0, 20))
         report.push(`  ${f.kind}: ${f.path ?? ''} ${f.detail ?? ''}`.trimEnd());
       this.store.finishRun(runId, {
@@ -787,7 +864,7 @@ interface RemoteCheck {
   counts: Record<string, number | string | null>;
 }
 
-async function newestDatabase(s: Session): Promise<string | null> {
+async function newestDatabase(s: Session, pattern: RegExp = DB_COPY): Promise<string | null> {
   const r = await s.rc(['lsjson', '--files-only', `${CRYPT_REMOTE}:database`, ...s.common]);
   if (r.code !== 0) return null;
   let list: { Path?: unknown; Name?: unknown }[] = [];
@@ -798,12 +875,15 @@ async function newestDatabase(s: Session): Promise<string | null> {
   }
   const names = list
     .map((x) => (typeof x.Path === 'string' ? x.Path : typeof x.Name === 'string' ? x.Name : ''))
-    .filter((n) => DB_COPY.test(n));
+    .filter((n) => pattern.test(n));
   // v2 E4: the newest by its time, whatever its label (nightly, pre-deploy or offsite); of one second, nightly first.
-  const rank = (n: string) => (n.startsWith('nightly') ? 0 : n.startsWith('offsite') ? 1 : 2);
+  const rank = (n: string) => {
+    const label = pattern.exec(n)![1]!;
+    return label === 'nightly' ? 0 : label === 'offsite' ? 1 : 2;
+  };
   names.sort((a, b) => {
-    const ta = DB_COPY.exec(a)![2]!;
-    const tb = DB_COPY.exec(b)![2]!;
+    const ta = pattern.exec(a)![2]!;
+    const tb = pattern.exec(b)![2]!;
     return ta === tb ? rank(a) - rank(b) : tb.localeCompare(ta);
   });
   return names[0] ?? null;
@@ -995,6 +1075,55 @@ async function checkDatabaseCopy(gz: string, out: string): Promise<{ ok: boolean
     return { ok: true, detail: 'ok' };
   } catch (e) {
     return { ok: false, detail: `SQLite cannot open it: ${shortErr(e)}` };
+  } finally {
+    db?.close();
+  }
+}
+
+/**
+ * W2b (ADR 0108): the wiki's database copy unpacked and checked (integrity_check, the wiki's application_id), then every
+ * image it refers to checked in the pulled image directory (present, and hashing to its name).
+ */
+async function checkWikiCopy(
+  gz: string,
+  out: string,
+  imageDir: string,
+): Promise<{ findings: Finding[]; line: string }> {
+  const bad = (detail: string) => ({
+    findings: [{ kind: 'database_bad' as const, path: gz.split('/').pop() ?? gz, detail }],
+    line: `FAILED its check (${detail})`,
+  });
+  try {
+    await writeFile(out, gunzipSync(await readFile(gz)), { mode: 0o600 });
+  } catch (e) {
+    return bad(`does not unpack: ${shortErr(e)}`);
+  }
+  let db: Database.Database | undefined;
+  try {
+    db = new Database(out, { readonly: true, fileMustExist: true });
+    const r = db.pragma('integrity_check', { simple: true });
+    if (r !== 'ok') return bad(`integrity_check: ${String(r).slice(0, 200)}`);
+    if (db.pragma('application_id', { simple: true }) !== WIKI_APPLICATION_ID)
+      return bad('not the wiki’s database');
+    const c = checkImageDir(db, imageDir);
+    const findings: Finding[] = [
+      ...c.missing.map((p) => ({
+        kind: 'missing' as const,
+        path: `wiki-images/${p}`,
+        detail: 'an image the wiki refers to',
+      })),
+      ...c.corrupt.map((p) => ({
+        kind: 'corrupt' as const,
+        path: `wiki-images/${p}`,
+        detail: 'does not hash to its name',
+      })),
+    ];
+    return {
+      findings,
+      line: `integrity_check ok, unpacked to wiki.db; ${c.referenced} referenced image${c.referenced === 1 ? '' : 's'}: ${c.missing.length} missing, ${c.corrupt.length} corrupt`,
+    };
+  } catch (e) {
+    return bad(`SQLite cannot open it: ${shortErr(e)}`);
   } finally {
     db?.close();
   }

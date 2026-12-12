@@ -41,7 +41,7 @@ const blocksOf = (entity: string, doc: string) => {
 
 describe('the import version', () => {
   it('is bumped, so every page is written again', () => {
-    expect(IMPORT_VERSION).toBe('w2a-3');
+    expect(IMPORT_VERSION).toBe('w2b-1');
   });
 });
 

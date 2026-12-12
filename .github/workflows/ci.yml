@@ -78,10 +78,11 @@ jobs:
 
   # W1 (ADR 0104; docs/PLAN-v4.md, "Performance budgets"): the wiki's budgets at p95 on the fixture world at three times
   # Arkona's estimated size. A shared runner is slower and noisier than the server, so each budget is doubled here
-  # (WIKI_PERF_MULTIPLIER); the raw numbers are in the job summary either way.
+  # (WIKI_PERF_MULTIPLIER); the raw numbers are in the job summary either way. W2b (ADR 0108) adds the image pass at
+  # 1× and 3× (about 2,800 images generated and converted), hence the longer limit.
   perf:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup

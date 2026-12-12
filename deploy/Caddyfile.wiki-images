@@ -1,0 +1,29 @@
+	# W2b (ADR 0108), OPTIONAL: Caddy sends the wiki's images straight from disk, once the bridge has granted each request.
+	# Paste these lines inside the lk.ottomoons.co.uk block, ABOVE its `reverse_proxy 127.0.0.1:8787 { … }`, then set
+	# WIKI_IMAGE_SERVING=caddy and restart the bridge (docs/runbook-deploy.md, "Wiki images"). Without them the bridge
+	# sends the images itself (WIKI_IMAGE_SERVING=bridge, the default), and nothing here is needed.
+	#
+	# How it keeps images private: every /wiki-images/ request still goes to the bridge first. The bridge checks the
+	# owner's session (and refuses another site, and any path that is not an exact fingerprint) and answers either a
+	# refusal, which Caddy passes on unchanged, or an empty 200 carrying `X-Wiki-Image: granted`. Only then does Caddy
+	# serve the file, from /var/lib/lk-bridge + the request path (/wiki-images/aa/bb/<sha256>.webp), with the bridge's
+	# Cache-Control copied across. A client cannot forge the grant: it is a header on the bridge's response, not the
+	# request. Nothing else under /var/lib/lk-bridge is reachable, because only this path is matched and the bridge grants
+	# only exact fingerprint paths.
+	#
+	# It keeps the block's rules: no `header`, `rewrite`, `handle_path`, `uri`, `try_files`, `encode` or `forward_auth`.
+	# The path matcher written inline (not a named matcher) makes Caddy order this `reverse_proxy` before the general one.
+	#
+	# Caddy needs read access (files 0640, folders 0750, group lkbridge, as the bridge writes them):
+	#   sudo usermod -aG lkbridge caddy && sudo chmod g+x /var/lib/lk-bridge && sudo systemctl restart caddy
+	# This assumes the default WIKI_IMAGE_DIR (wiki-images beside DB_PATH, so /var/lib/lk-bridge/wiki-images).
+	reverse_proxy /wiki-images/* 127.0.0.1:8787 {
+		@granted header X-Wiki-Image granted
+		handle_response @granted {
+			root * /var/lib/lk-bridge
+			copy_response_headers {
+				include Cache-Control
+			}
+			file_server
+		}
+	}

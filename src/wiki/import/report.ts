@@ -2,6 +2,7 @@
  * W2a (ADR 0105): the import report. Everything the import did not bring into the wiki is here with its reason (the
  * wiki's version of "never drop unsupported blocks"), and everything it did is counted.
  */
+import type { ImagesReport } from './images.js';
 import { dispositionTable, summarisePlan, type PlanSummary } from './plan.js';
 
 export interface ImportReport {
@@ -44,6 +45,8 @@ export interface ImportReport {
     byRel: Record<string, number>;
     /** Links that name a document (an entity's, or a wiki-level one). */
     toDocuments: number;
+    /** W2b (part 4 item 3): links to the generated Universal Chronology, now to the wiki's chronology view. */
+    toView: number;
     unknownTitles: Map<string, { collections: number; items: number; pages: string[] }>;
     unresolved: { page: string; collection: string; target: string; why: string }[];
     /** Items naming the page's own entity (no link to itself). */
@@ -86,9 +89,39 @@ export interface ImportReport {
     images: number;
     links: number;
     pageLinks: number;
+    /** W2b (part 4 item 3): mentions and page links to the generated Universal Chronology, now to its view. */
+    viewLinks: number;
   };
-  sidebarImages: { page: string; url: string | null; asset: string | null }[];
+  sidebarImages: { page: string; asset: string | null; local: boolean }[];
   images: { inDocuments: number; inSidebars: number; library: number };
+  /** W2b (ADR 0108): the owner's identity rulings obeyed, and other characters with the same pattern (candidates). */
+  identity: {
+    rulings: {
+      ruling: string;
+      person: string;
+      applied: boolean;
+      why: string;
+      incarnations: { name: string; pages: string[] }[];
+      person_pages?: string[];
+      merged: string[];
+      unmatched: string[];
+    }[];
+    candidates: { subject: string; why: string; pages: string[] }[];
+    /** Rulings this run recorded in the wiki (new, or a new version). */
+    recorded?: string[];
+  };
+  /**
+   * W2b (part 4, item 6; amendment A): pages W2a.2's whole-string Subject comparison split from their index and the
+   * resolved Subject joined again, and the standing list of likely splits (never merged).
+   */
+  grouping: {
+    rejoined: { page: string; subject: string; joined: string; how: string }[];
+    likelySplits: { type: string; names: [string, string]; why: string }[];
+  };
+  /** W2b (amendment D): open questions made from pages' "Unresolved Material" sections, by page. */
+  questions: { created: number; pages: { page: string; count: number }[] };
+  /** W2b: the image pass (absent when it did not run). */
+  imagePass?: ImagesReport;
   mentions: {
     total: number;
     resolved: number;
@@ -103,6 +136,19 @@ export interface ImportReport {
     dropped: Map<string, number>;
     unknownFields: Map<string, { count: number; pages: string[] }>;
     unmapped: { page: string; key: string; value: string; why: string }[];
+    /**
+     * W2b (ADR 0108, part 4 item 2): a relationship page's copies of its participants' identity (Naming Culture, Family /
+     * Surname, Personal / Given Name), dropped as duplicates; listed where the copy is none of its participants' own.
+     */
+    identityCopies: {
+      dropped: number;
+      disagree: {
+        page: string;
+        key: string;
+        value: string;
+        participants: { participant: string; values: string[] }[];
+      }[];
+    };
   };
   lifeDates: {
     imported: number;
@@ -162,6 +208,7 @@ export function emptyReport(wiki: string, kind: ImportReport['kind']): ImportRep
       items: 0,
       byRel: {},
       toDocuments: 0,
+      toView: 0,
       unknownTitles: new Map(),
       unresolved: [],
       self: 0,
@@ -191,9 +238,13 @@ export function emptyReport(wiki: string, kind: ImportReport['kind']): ImportRep
       images: 0,
       links: 0,
       pageLinks: 0,
+      viewLinks: 0,
     },
     sidebarImages: [],
     images: { inDocuments: 0, inSidebars: 0, library: 0 },
+    identity: { rulings: [], candidates: [] },
+    grouping: { rejoined: [], likelySplits: [] },
+    questions: { created: 0, pages: [] },
     mentions: { total: 0, resolved: 0, unresolved: [] },
     facts: {
       mapped: 0,
@@ -203,6 +254,7 @@ export function emptyReport(wiki: string, kind: ImportReport['kind']): ImportRep
       dropped: new Map(),
       unknownFields: new Map(),
       unmapped: [],
+      identityCopies: { dropped: 0, disagree: [] },
     },
     lifeDates: { imported: 0, conflicting: [], unreadable: [], legacy: [], gaps: 0, other: [] },
     names: { former: 0 },
@@ -266,6 +318,25 @@ const top = (o: Record<string, number>, k = 8): string =>
  * by field, the unresolved mentions by reason, the typed links, the free tags, the collections, the wiki-level documents
  * and the event pairs.
  */
+/** W2b (part 4 item 5): the mentions and typed links whose target page is not in the snapshots. */
+export function missingTargets(r: ImportReport): {
+  mentions: { page: string; words: string; target: string }[];
+  links: { page: string; collection: string; target: string }[];
+} {
+  return {
+    mentions: r.mentions.unresolved
+      .filter((u) => u.why === 'target missing (not in the snapshots)')
+      .map((u) => ({
+        page: u.page,
+        words: u.words,
+        target: u.target.replace(/ \(not in the snapshot\)$/, ''),
+      })),
+    links: r.typedLinks.unresolved
+      .filter((u) => u.why === 'missing: the page is not in the snapshots')
+      .map((u) => ({ page: u.page, collection: u.collection, target: u.target })),
+  };
+}
+
 export function detailLines(r: ImportReport): string[] {
   const n = (x: number) => x.toLocaleString('en-GB');
   const lines: string[] = [];
@@ -291,6 +362,53 @@ export function detailLines(r: ImportReport): string[] {
         `  - ${k}: ${n([...m.values()].reduce((x, y) => x + y, 0))} (${[...m.entries()].map(([w, c]) => `${n(c)} ${w}`).join('; ')})`,
       );
   }
+  const ic = r.facts.identityCopies;
+  if (ic.dropped) {
+    lines.push(
+      `Identity copies on relationship pages (${n(ic.dropped)}; Naming Culture, Family / Surname, Personal / Given Name): dropped as duplicates of the participants' own facts; ${n(ic.disagree.length)} disagree with them${ic.disagree.length ? ':' : '.'}`,
+    );
+    for (const d of ic.disagree)
+      lines.push(
+        `  - ${d.page}: ${d.key} “${d.value}”; ${d.participants.map((p) => `${p.participant}: ${p.values.length ? p.values.map((v) => `“${v}”`).join(', ') : 'none'}`).join('; ')}`,
+      );
+  }
+  // W2b (part 4 item 6; amendment A): pages rejoined to their subject, and the likely splits left (never merged).
+  if (r.grouping.rejoined.length) {
+    lines.push(
+      `Pages rejoined to their subject by resolving the Subject (${n(r.grouping.rejoined.length)}; W2a.2's literal Subject check had made each its own entity):`,
+    );
+    for (const g of r.grouping.rejoined)
+      lines.push(`  - ${g.page} → ${g.joined} (Subject “${g.subject}”: ${g.how})`);
+  }
+  if (r.grouping.likelySplits.length) {
+    lines.push(`Likely splits (${n(r.grouping.likelySplits.length)}; never merged, for the owner):`);
+    for (const g of r.grouping.likelySplits)
+      lines.push(`  - ${g.type}: ${g.names[0]} / ${g.names[1]} (${g.why})`);
+  }
+  // W2b (amendment B): the owner's identity rulings, and characters that look alike (candidates, never inferred).
+  for (const x of r.identity.rulings)
+    lines.push(
+      `Identity ruling “${x.ruling}”: ${x.applied ? 'applied' : 'NOT applied'} to ${x.person}${x.why ? ` (${x.why})` : ''}; incarnations ${x.incarnations.map((i) => `${i.name} (${i.pages.length} pages)`).join(', ') || 'none'}${x.unmatched.length ? `; names matching no page: ${x.unmatched.join(', ')}` : ''}.`,
+    );
+  if (r.identity.candidates.length) {
+    lines.push(
+      `Characters that may be one person in several lives (${n(r.identity.candidates.length)}; candidates for an owner's ruling, never inferred):`,
+    );
+    for (const c of r.identity.candidates) lines.push(`  - ${c.subject}: ${c.why}`);
+  }
+  if (r.questions.created)
+    lines.push(
+      `Open questions from “Unresolved Material”: ${n(r.questions.created)} on ${n(r.questions.pages.length)} pages.`,
+    );
+  // W2b (ADR 0108, part 4 item 5): every mention and typed link whose target is not in the snapshots, with its page.
+  const gone = missingTargets(r);
+  if (gone.mentions.length || gone.links.length) {
+    lines.push(
+      `Targets not in the snapshots (${n(gone.mentions.length)} mentions, ${n(gone.links.length)} typed links; the words are kept as text):`,
+    );
+    for (const m of gone.mentions) lines.push(`  - mention on ${m.page}: “${m.words}” → ${m.target}`);
+    for (const l of gone.links) lines.push(`  - link on ${l.page} (${l.collection}) → ${l.target}`);
+  }
   if (r.mentions.unresolved.length) {
     lines.push(
       `Unresolved mentions (${n(r.mentions.unresolved.length)}), by reason (their words are kept as text):`,
@@ -304,7 +422,7 @@ export function detailLines(r: ImportReport): string[] {
         .sort()
         .map(([k, v]) => `${k} ${n(v)}`)
         .join(', ') || 'none'
-    }; ${n(tl.toDocuments)} name a document; ${n(tl.self)} items naming the page's own entity and ${n(tl.duplicates)} repeats skipped; ${n(tl.unresolved.length)} items not linked.`,
+    }; ${n(tl.toDocuments)} name a document; ${n(tl.toView)} point at the generated chronology view (wiki:view/chronology); ${n(tl.self)} items naming the page's own entity and ${n(tl.duplicates)} repeats skipped; ${n(tl.unresolved.length)} items not linked.`,
   );
   if (tl.unresolved.length)
     for (const [why, c] of count(tl.unresolved, (u) => u.why)) lines.push(`  - not linked, ${why}: ${n(c)}`);
@@ -407,9 +525,30 @@ export function summarise(r: ImportReport): string {
   lines.push(
     `Events: ${n(r.events.total)} (${n(r.events.dated)} dated; ${n(r.events.fromTableRows)} from chronology table rows with no timeline event; ${n(r.events.placeholders)} timeline placeholders skipped). Life dates: ${r.lifeDates.imported} imported, ${r.lifeDates.conflicting.length} conflicting, ${r.lifeDates.unreadable.length} unreadable, ${r.lifeDates.gaps} gaps. Former names: ${r.names.former}. Rulings: ${r.rulings.imported}. Retired descriptions: ${r.retired}.`,
   );
-  lines.push(
-    `Images preserved: ${n(r.images.inDocuments)} in documents, ${n(r.images.inSidebars)} in sidebars (awaiting W2b); ${n(r.images.library)} library assets.`,
-  );
+  const ip = r.imagePass;
+  if (!ip)
+    lines.push(
+      `Images: ${n(r.images.inDocuments)} in documents, ${n(r.images.inSidebars)} in sidebars, ${n(r.images.library)} library assets; no image pass ran (they stay awaiting download).`,
+    );
+  else {
+    // W2b (ADR 0108): the image pass, plainly.
+    lines.push(
+      `Images: ${n(ip.listed.total)} listed (library ${n(ip.listed.library)}, documents ${n(ip.listed.document)}, maps ${n(ip.listed.map)}, sidebars ${n(ip.listed.sidebar)}, page entries only ${n(ip.listed.page)}); ${n(ip.local)} local, ${n(ip.missing.length)} missing, ${n(ip.refused.length)} refused. Bytes: ${n(ip.bytes.fromSnapshots)} from the snapshots, ${n(ip.bytes.fetched)} fetched through the governor, ${n(ip.bytes.reused)} already held. Files: ${n(ip.files.written)} written (${n(ip.files.converted)} converted to WebP, ${n(ip.files.webpPassthrough)} WebP kept byte for byte), ${n(ip.files.total)} in all, ${n(ip.files.shared)} shared by several assets. ${(ip.ms.total / 1000).toFixed(1)} s.`,
+      `Image entities: ${n(ip.entities.total)} (${n(ip.entities.created)} new, ${n(ip.entities.updated)} changed, ${n(ip.entities.unchanged)} unchanged); depicting someone ${n(ip.depicts.images)}, nobody yet ${n(ip.depicts.none)}; authority: ${n(ip.authority.unreviewed)} Unreviewed, ${n(ip.authority.ruled)} ruled by the owner${ip.authority.rulingsUsed.length ? ` (${ip.authority.rulingsUsed.join(', ')})` : ' (no approval record exists)'}; period: ${n(ip.period.images)} with one, ${n(ip.period.dated)} dated.`,
+    );
+    for (const m of ip.missing.slice(0, 20))
+      lines.push(
+        `  - missing: ${m.asset ?? m.ref} on ${m.pages.slice(0, 2).join('; ') || 'the library'}: ${m.why}`,
+      );
+    if (ip.missing.length > 20)
+      lines.push(`  … and ${n(ip.missing.length - 20)} more missing (in the JSON).`);
+    for (const m of ip.refused.slice(0, 20))
+      lines.push(
+        `  - refused: ${m.asset ?? m.ref} on ${m.pages.slice(0, 2).join('; ') || 'the library'}: ${m.why}`,
+      );
+    for (const u of ip.period.undated.slice(0, 20))
+      lines.push(`  - period kept undated: ${u.page}: “${u.text}”`);
+  }
   lines.push(...detailLines(r));
   for (const x of r.notImported)
     lines.push(`Not imported — ${x.disposition}: ${n(x.count)} pages (${x.reason}).`);

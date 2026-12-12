@@ -70,6 +70,11 @@ export const MAIN_ENV_SCHEMA = z.object({
   // W2a (ADR 0105): the shadow period's sync. Off by default; with WIKI_ENABLED, each change snapshot re-imports the
   // pages it took and each full snapshot is checked against the wiki (drift reported). Never a LegendKeeper request.
   WIKI_SHADOW_SYNC: bool(false),
+  // W2b (ADR 0108): the wiki's image store, one WebP file per fingerprint (fanned out by its first hex digits); unset:
+  // wiki-images/ next to DB_PATH. And who sends the files: the bridge (default, after its session check) or Caddy
+  // (from disk, once the bridge has said yes; docs/runbook-deploy.md, "Wiki images").
+  WIKI_IMAGE_DIR: z.string().min(1).optional(),
+  WIKI_IMAGE_SERVING: z.enum(['bridge', 'caddy']).default('bridge'),
 
   // LegendKeeper. The projects themselves (LK_PROJECTS and each LK_PROJECT_<NAME>_API_KEY, or the single-project
   // form's LK_API_KEY / LK_PROJECT_ID / LK_PROJECT_NAME) are read by `projectsFrom` below: their names are dynamic.
@@ -134,6 +139,10 @@ export interface Config {
     readonly dbPath: string;
     /** W2a (ADR 0105): keep the wiki in step with new snapshots (WIKI_SHADOW_SYNC; only with WIKI_ENABLED). */
     readonly shadowSync: boolean;
+    /** W2b (ADR 0108): the image store's directory (WIKI_IMAGE_DIR, or wiki-images/ next to DB_PATH). */
+    readonly imageDir: string;
+    /** W2b: who sends an image's bytes once the session is checked (WIKI_IMAGE_SERVING). */
+    readonly imageServing: 'bridge' | 'caddy';
   };
   readonly lk: {
     /** The configured projects (v2 A1), in LK_PROJECTS order. Keys are secrets: never log or show them. */
@@ -410,6 +419,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       enabled: e.WIKI_ENABLED,
       dbPath: wikiDbPath(e.DB_PATH, e.WIKI_DB_PATH),
       shadowSync: e.WIKI_ENABLED && e.WIKI_SHADOW_SYNC,
+      imageDir: wikiImageDir(e.DB_PATH, e.WIKI_IMAGE_DIR),
+      imageServing: e.WIKI_IMAGE_SERVING,
     },
     lk: {
       projects: projects.projects,
@@ -466,6 +477,12 @@ export { defaultPolicySettings, loadPolicyConfig, PolicyConfigError, type Policy
 export * from './tools.js';
 export * from './admin.js';
 export * from './maintenance.js';
+
+/** W2b (ADR 0108): the wiki's image store: WIKI_IMAGE_DIR, or `wiki-images/` next to the bridge's database. */
+export function wikiImageDir(dbPath: string, dir: string | undefined): string {
+  if (dir !== undefined && dir.trim() !== '') return dir;
+  return join(dbPath === ':memory:' ? '.' : dirname(dbPath), 'wiki-images');
+}
 
 /** W1 (ADR 0104): the wiki's database path: WIKI_DB_PATH, or `wiki.db` next to the bridge's database. */
 export function wikiDbPath(dbPath: string, wikiPath: string | undefined): string {

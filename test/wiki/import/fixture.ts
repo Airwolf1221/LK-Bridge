@@ -47,6 +47,22 @@ export class FixtureWorld implements SnapshotSource {
   readonly pieces = new Map<string, unknown>();
   readonly manifests = new Map<string, Manifest>();
   readonly snapshots: { id: string; kind: 'full' | 'change'; takenAt: number }[] = [];
+  /** W2b: image bytes the snapshot store holds, by their SHA-256. */
+  readonly objects = new Map<string, Uint8Array>();
+  /** W2b: the asset library of the next full snapshot (default: one asset whose bytes no snapshot holds). */
+  library: { assetId: string; url: string; bytes?: Uint8Array; name?: string }[] = [
+    { assetId: 'as_lib1', url: 'https://assets.example/lib1.png' },
+  ];
+
+  /** W2b: stores image bytes as the snapshot store would, returning their fingerprint. */
+  putBytes(b: Uint8Array): { sha256: string; size: number } {
+    const sha256 = createHash('sha256').update(b).digest('hex');
+    this.objects.set(sha256, b);
+    return { sha256, size: b.length };
+  }
+  bytes(sha: string): Promise<Uint8Array | null> {
+    return Promise.resolve(this.objects.get(sha) ?? null);
+  }
 
   put(piece: unknown): { sha256: string; size: number } {
     const s = JSON.stringify(piece);
@@ -92,9 +108,27 @@ export class FixtureWorld implements SnapshotSource {
       library:
         kind === 'full'
           ? {
-              piece: null,
+              piece: this.put({
+                folders: [],
+                assets: this.library.map((a) => ({
+                  id: a.assetId,
+                  name: a.name ?? null,
+                  type: 'image',
+                  folderId: null,
+                  isHidden: false,
+                  description: null,
+                  url: a.url,
+                  width: null,
+                  height: null,
+                  sha256: a.bytes ? createHash('sha256').update(a.bytes).digest('hex') : null,
+                })),
+              }),
               folders: 1,
-              images: [{ assetId: 'as_lib1', url: 'https://assets.example/lib1.png', sha256: null, size: 0 }],
+              images: this.library.map((a) => ({
+                assetId: a.assetId,
+                url: a.url,
+                ...(a.bytes ? this.putBytes(a.bytes) : { sha256: null, size: 0 }),
+              })),
             }
           : null,
       counts: {
@@ -127,8 +161,18 @@ export interface PageSpec {
   parentId: string | null;
   name: string;
   rows?: unknown[];
-  docs?: { id: string; name: string; type?: string; blocks?: unknown[]; events?: unknown[]; rank?: string }[];
-  images?: { url: string; assetId: string }[];
+  docs?: {
+    id: string;
+    name: string;
+    type?: string;
+    blocks?: unknown[];
+    events?: unknown[];
+    rank?: string;
+    /** W2b: a map tab's base image (settings.mapImage). */
+    mapImage?: { url: string; assetId: string; width: number; height: number };
+  }[];
+  /** Images the page names (W2b: with the bytes the snapshot holds, when given). */
+  images?: { url: string; assetId: string | null; bytes?: Uint8Array }[];
   extraSidebar?: unknown[];
   /** W2a.2: the page's tags as the snapshot's copy of the page holds them. */
   tags?: string[];
@@ -143,7 +187,20 @@ export function entryOf(w: FixtureWorld, s: PageSpec): PageEntry {
             lanes: [{ id: 'lane1', name: 'Main' }],
             events: d.events ?? [],
           }
-        : { settings: { name: d.name, type: d.type ?? 'page', rank: d.rank ?? 'a' }, blocks: d.blocks ?? [] };
+        : d.type === 'map'
+          ? {
+              settings: {
+                name: d.name,
+                type: 'map',
+                rank: d.rank ?? 'a',
+                ...(d.mapImage ? { mapImage: d.mapImage } : {}),
+              },
+              pins: [],
+            }
+          : {
+              settings: { name: d.name, type: d.type ?? 'page', rank: d.rank ?? 'a' },
+              blocks: d.blocks ?? [],
+            };
     return { id: d.id, type: d.type ?? 'page', name: d.name, ...w.put(piece) };
   });
   const sb =
@@ -159,7 +216,11 @@ export function entryOf(w: FixtureWorld, s: PageSpec): PageEntry {
     resource: w.put({ name: s.name, tags: s.tags ?? [] }),
     ...(sb ? { sidebar: w.put(sb) } : {}),
     documents: docs,
-    images: (s.images ?? []).map((i) => ({ url: i.url, assetId: i.assetId, sha256: null, size: 0 })),
+    images: (s.images ?? []).map((i) => ({
+      url: i.url,
+      assetId: i.assetId,
+      ...(i.bytes ? w.putBytes(i.bytes) : { sha256: null, size: 0 }),
+    })),
   };
 }
 
@@ -493,6 +554,7 @@ export function buildFixture(
               { name: 'Character Biography', role: 'Biography' },
               { name: 'Joint Character Relationship Reference', role: 'Relationship' },
               { name: 'Character Personality & Lifestyle Reference', role: 'Personality & Lifestyle' },
+              { name: 'Character Art', role: 'Character Art' },
             ],
           },
           { category: 'Polity', types: [{ name: 'Polity Reference', role: 'Polity Reference' }] },

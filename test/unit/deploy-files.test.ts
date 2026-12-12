@@ -682,6 +682,46 @@ describe('Caddyfile.lk-bridge', () => {
   });
 });
 
+describe('Caddyfile.wiki-images (W2b, ADR 0108; optional)', () => {
+  const directives = read('Caddyfile.wiki-images')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l !== '' && !l.startsWith('#'));
+
+  it('serves a file only after the bridge granted the request, and only under /wiki-images/', () => {
+    expect(directives).toEqual([
+      'reverse_proxy /wiki-images/* 127.0.0.1:8787 {',
+      '@granted header X-Wiki-Image granted',
+      'handle_response @granted {',
+      'root * /var/lib/lk-bridge',
+      'copy_response_headers {',
+      'include Cache-Control',
+      '}',
+      'file_server',
+      '}',
+      '}',
+    ]);
+  });
+
+  it('keeps the site block’s rules: no redirect, rewrite, compression, header or auth directive', () => {
+    for (const forbidden of [
+      'redir',
+      'rewrite',
+      'handle_path',
+      'uri',
+      'try_files',
+      'encode',
+      'header',
+      'forward_auth',
+      'basic_auth',
+    ])
+      expect(
+        directives.filter((d) => d === forbidden || d.startsWith(`${forbidden} `)),
+        forbidden,
+      ).toEqual([]);
+  });
+});
+
 describe('migrate-to-build-user.sh: the GitHub check (v1.0.1 hotfix)', () => {
   const migrate = read('migrate-to-build-user.sh');
   const deploy = read('deploy.sh');

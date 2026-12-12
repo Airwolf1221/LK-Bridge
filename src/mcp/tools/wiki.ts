@@ -13,7 +13,8 @@ import { blocksToMarkdown, tableLines, type MarkdownContext } from '../../wiki/m
 import type { WikiService } from '../../wiki/service.js';
 import { type FactView } from '../../wiki/service.js';
 import { WikiError } from '../../wiki/store.js';
-import { textPoint } from '../../wiki/import/dates.js';
+import { textDate } from '../../wiki/import/dates.js';
+import { viewOf } from '../../wiki/views.js';
 import type { McpToolProvider } from '../server.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
 import { errorResult, projectArg, render, withProject, type ProjectDeps, type ToolDeps } from './shape.js';
@@ -82,7 +83,7 @@ function dateOf(svc: WikiService, slug: string, text: string | undefined): DateS
     if (!p) throw new DateArgError('This wiki has no present set: name a date.');
     return p.date;
   }
-  const r = textPoint(svc.calendar(slug), text);
+  const r = textDate(svc.calendar(slug), text);
   if ('why' in r) throw new DateArgError(`“${text}” is not a date this calendar reads: ${r.why}`);
   return r.date;
 }
@@ -214,10 +215,10 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
     name: 'wiki_read',
     title: 'Read a wiki document as annotated Markdown (read-only)',
     access: 'read',
-    description: `A wiki document as annotated Markdown, paged: each block after a quiet anchor <!-- b_… --> (its permanent uid), mentions as [[Entity|words written]], fact references as {{f_…|value}}, containers as block quotes. Name a document (d_…), an entity (its first document, or the one named by documentName), a wiki-level document (governance, guide, narrative) by name or by its link wiki:document/d_…, or a block (b_…; with section true, that heading's section). Pages of at most ${WIKI_READ_MAX_CHARS} characters: pass nextBlock back as from to read on (with nextRow as fromRow, or nextChar as fromChar, when a block larger than a page continues: a large table comes by ranges of rows under its head). ${SHADOW} Cost: none.`,
+    description: `A wiki document as annotated Markdown, paged: each block after an anchor <!-- b_… --> (its permanent uid), mentions as [[Entity|words written]], fact references as {{f_…|value}}, containers as block quotes. Name a document (d_…), an entity (its first document, or the one named by documentName), a wiki-level document (governance, guide, narrative) by name or by its link wiki:document/d_…, wiki:view/chronology (the generated chronology; page by nextFrom), or a block (b_…; with section true, that heading's section). Pages of at most ${WIKI_READ_MAX_CHARS} characters: pass nextBlock back as from to read on (with nextRow as fromRow, or nextChar as fromChar, when a large block continues; a table comes by ranges of rows under its head). ${SHADOW} Cost: none.`,
     inputSchema: z.object({
       document: ref(
-        'A document uid (d_… or a wiki:document/d_… link), an entity (uid or any name), or a wiki-level document’s name (governance, guide or narrative; “folder › name” where two share a name).',
+        'A document uid (d_… or a wiki:document/d_… link), an entity (uid or any name), a wiki-level document’s name (governance, guide or narrative; “folder › name” where two share a name), or wiki:view/chronology (the generated chronology).',
       ).optional(),
       documentName: z.string().min(1).max(200).optional().describe('With an entity: which of its documents.'),
       block: ref('A block uid (b_…): read from it (or only its section, with section true).').optional(),
@@ -255,6 +256,36 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
       call(a.project, ({ svc, slug }) => {
+        // W2b (ADR 0108): a generated view (wiki:view/chronology): the wiki's chronology, paged by event.
+        if (a.document && viewOf(a.document)) {
+          const from = a.from === undefined ? 0 : Number(a.from);
+          if (!Number.isInteger(from) || from < 0)
+            throw new WikiError(
+              'INVALID',
+              'For the chronology view, from is a number: a previous page’s nextFrom.',
+            );
+          const v = svc.chronologyView(slug, { offset: from, limit: 100 });
+          const end = v.offset + v.events.length;
+          return {
+            view: v.view,
+            href: v.href,
+            markdown: [
+              `# Chronology (generated from the wiki's dated events; ${v.offset + 1}–${end} of ${v.total})`,
+              '',
+              ...v.events.map(
+                (e) =>
+                  `- ${e.date}: [[${e.name}]]${e.participants.length ? ` (${e.participants.join(', ')})` : ''}`,
+              ),
+              ...(v.undated.count && end >= v.total
+                ? [
+                    '',
+                    `Undated events (${v.undated.count}; not placed on the chronology): ${v.undated.names.join(', ')}${v.undated.count > v.undated.names.length ? ', …' : ''}`,
+                  ]
+                : []),
+            ].join('\n'),
+            ...(end < v.total ? { nextFrom: String(end) } : {}),
+          };
+        }
         let docUid: string | null = null;
         if (a.block) docUid = svc.store.uidOf('document', svc.store.block(a.block).document_id);
         else if (a.document && /^d_[0-9a-z]{16}$/.test(a.document)) docUid = a.document;
@@ -354,7 +385,7 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
     name: 'wiki_as_of',
     title: 'An entity as of a date (read-only)',
     access: 'read',
-    description: `An entity's state at a date (default the world's present): each fact judged true, possibly (with the reason, e.g. a fact imported without dates is possibly true before the present), unresolved or contested; the names it went by then; a person's lives; relationships with their phases. includeFalse adds the facts that do not hold. ${SHADOW} Cost: none.`,
+    description: `An entity's state at a date (default the world's present): each fact judged true, possibly (with the reason, e.g. a fact imported without dates is possibly true before the present), unresolved or contested; the names it went by then; a person's lives; relationships with their phases; and, as "events" (each labelled kind "event", not facts), the dated events it or one of its lives took part in within the date's precision window. includeFalse adds the facts that do not hold. ${SHADOW} Cost: none.`,
     inputSchema: z.object({
       entity: ref('Entity uid, address or any name, current or former.'),
       date: dateArg,
@@ -382,6 +413,7 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
               }
             : {}),
           relationships: r.relationships.map((x) => ({ ...x, phases: x.phases.map(factLine) })),
+          ...(r.events.length ? { events: r.events } : {}),
         };
       }),
   });
@@ -390,7 +422,7 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
     name: 'wiki_impact',
     title: 'What depends on a wiki item (read-only)',
     access: 'read',
-    description: `What depends on an entity, fact or block, through mentions, fact references, values, sources and anchors, to a depth (default 3): what a change to it would reach. ${SHADOW} Cost: none.`,
+    description: `What depends on an entity, fact or block, to a depth (default 3): what a change to it would reach. For an entity: everything pointing at it, its documents and its incarnations (mentions, typed links, facts with it as their value, events it took part in); then, apart, "unlinked text": blocks naming it in words without linking it (full-text search; the name may be another's). "covered" says what was searched, so an empty answer never reads as "nothing depends on this". ${SHADOW} Cost: none.`,
     inputSchema: z.object({
       item: ref('An entity (uid or any name), a fact (f_…) or a block (b_…).'),
       depth: z.number().int().min(1).max(6).optional(),
@@ -400,8 +432,23 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
       call(a.project, ({ svc, slug }) => {
-        const uid = /^[fb]_[0-9a-z]{16}$/.test(a.item) ? a.item : svc.entity(slug, a.item).uid;
-        return svc.impact(uid, { depth: a.depth ?? 3, limit: a.limit ?? 200 });
+        const depth = a.depth ?? 3;
+        const limit = a.limit ?? 200;
+        if (!/^[fb]_[0-9a-z]{16}$/.test(a.item)) {
+          return svc.entityImpact(svc.entity(slug, a.item).uid, { depth, limit });
+        }
+        const r = svc.impact(a.item, { depth, limit });
+        const what = a.item.startsWith('f_') ? 'fact' : 'block';
+        return {
+          ...r,
+          covered: {
+            statement:
+              `Searched what depends on this ${what} through the reference index (${what === 'fact' ? 'blocks citing it, deductions using it as a source, facts anchored to it' : 'nothing in the wiki refers to a block by reference, so a block has no dependants to find'}), to depth ${depth}: ` +
+              `${r.entries.length} entr${r.entries.length === 1 ? 'y' : 'ies'}${r.truncated ? ' (stopped at the limit: there may be more)' : ''}. ` +
+              'Not covered: prose that restates it without citing it.',
+            depth,
+          },
+        };
       }),
   });
 

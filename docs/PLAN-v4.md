@@ -115,10 +115,77 @@ Each runs as the service user through `lk-run.sh` (which exports `DB_PATH`). If 
    settings (Settings shows them; they take effect at the next start). With the bridge running, the same report is at
    `GET /api/admin/wiki/shadow` and the sync's runs at `GET /api/admin/wiki/sync` (owner session).
 
-### W2b: images
+### W2b: images, the wiki's backups and the import's refinements (this stage)
 
-Scope: the image store (WebP at quality 90, fingerprinted), the full art download and its completeness report (design
-8C). The image blocks the import left awaiting download are filled in without touching the content again.
+Scope ([ADR 0108](adr/0108-w2b-images-backups-and-import-refinements.md)): the image store (WebP at quality 90, WebP
+byte for byte, fingerprinted), the full art download from the snapshot store first and the governor after, images as
+entities, and the completeness report (design 8C). The image blocks the import left awaiting download are filled in
+without touching their documents' other content. The wiki's database and images join the backups. With the owner's
+amendment of 12 December 2026: subjects resolved past descriptors and aliases, the owner's rulings file (identity and
+incarnations, image authority), `wiki_impact` coverage, events in `wiki_as_of`, open questions from "Unresolved
+Material", and the eight refinements of part 4.
+
+Exit criteria: every image listed ends local, missing or refused, with its reason; the completeness report says plainly
+whether it is clean, and **W3 is blocked until it is clean**; a full import of a LegendKeeper-shaped world with all its
+images stays under 1 GB of peak memory at 1× and 3× Arkona, and an unchanged re-run takes under 30 s, writing nothing
+and converting nothing (measured by `npm run test:perf`: 1× 66.3 s first run and 343 MB, 3× 207.6 s and 570 MB; re-runs 1.0 s and 3.3 s); the
+restore checks every referenced image; W1's and W2a's budgets still pass.
+
+#### W2b: the owner's commands on the server
+
+Each runs as the service user through `lk-run.sh`. None of them makes a LegendKeeper request or writes to the bridge's
+database or the snapshot store (which they read without writing). A scratch folder keeps everything apart from the live
+wiki: the images go beside the `--wiki` file unless `--images` says otherwise.
+
+1. **The plan** (writes nothing at all; prints the classification and whether an import would refuse):
+
+   ```bash
+   sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run --silent wiki:import -- --plan
+   ```
+
+2. **An import with images into a fresh scratch file.** Writes only `/var/lib/lk-bridge/w2b-scratch/wiki.db` (created),
+   the images under `/var/lib/lk-bridge/w2b-scratch/wiki-images/`, and the full report to the `--report` file; records
+   the rulings file's rulings in that wiki before obeying them:
+
+   ```bash
+   sudo -u lkbridge mkdir -p /var/lib/lk-bridge/w2b-scratch
+   ```
+
+   ```bash
+   sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run --silent wiki:import -- --wiki /var/lib/lk-bridge/w2b-scratch/wiki.db --rulings /opt/lk-bridge/app/docs/rulings/wiki-rulings.json --report /var/lib/lk-bridge/w2b-scratch/import-report.json
+   ```
+
+   The summary it prints names the images (listed, local, missing, refused, converted, kept as WebP), the pages
+   rejoined to their subjects and the likely splits (the 316 → 366 characters, by name), the identity copies, the
+   chronology links, the [NAV] mentions and the targets missing from the snapshots; the JSON holds every list. Images no
+   snapshot holds stay missing here (this process never fetches): the running bridge's shadow sync fetches them through
+   the governor.
+
+3. **The completeness report** (writes nothing; exits 0 when clean, 1 when not; `--quick` skips hashing each file,
+   `--report <file>` writes the JSON to that file):
+
+   ```bash
+   sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run --silent wiki:images -- --wiki /var/lib/lk-bridge/w2b-scratch/wiki.db
+   ```
+
+4. **The shadow comparison** (writes nothing; converted collections now compare by the pages they list):
+
+   ```bash
+   sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run --silent wiki:shadow -- --wiki /var/lib/lk-bridge/w2b-scratch/wiki.db
+   ```
+
+5. **Caddy sending images from disk** (optional; changes `/etc/caddy/Caddyfile`, the `caddy` user's groups and the data
+   folder's mode): the diff and the apply, validate and restart steps are in the runbook,
+   [Wiki images](runbook-deploy.md#wiki-images-w2b-), "Who sends the bytes". Without it the bridge sends the images.
+
+6. **The backup rehearsal with a scratch restore** (writes only a new folder under
+   `/var/lib/lk-bridge/offsite-restore/`): the runbook, [Wiki images](runbook-deploy.md#wiki-images-w2b-), "The
+   restore rehearsal".
+
+7. **Making it live**, once the scratch import and the report read well: import into the live wiki file and image
+   folder (step 2 with `--wiki /var/lib/lk-bridge/wiki.db` and no scratch folder, so the images go to
+   `/var/lib/lk-bridge/wiki-images`, the default `WIKI_IMAGE_DIR`), then restart the bridge so the sync and the serving
+   use them. Remove the scratch folder when done: `sudo rm -rf /var/lib/lk-bridge/w2b-scratch`.
 
 ### W3: the write path and live checks (agents switch over)
 

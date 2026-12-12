@@ -147,6 +147,9 @@ export async function runOffsiteCli(
       backupDir: env.BACKUP_DIR || join(dataDir, 'backups'),
       // R1 (ADR 0098): the System archive (archives/ next to the database).
       archiveDir: join(dataDir, 'archives'),
+      // W2b (ADR 0108): the wiki's database and images (their defaults beside the database, as the bridge's own).
+      wikiDbPath: env.WIKI_DB_PATH || join(dataDir, 'wiki.db'),
+      wikiImageDir: env.WIKI_IMAGE_DIR || join(dataDir, 'wiki-images'),
       requestDir: requestDir(ctx.dbPath),
       ...(env.BRIDGE_PUBLIC_URL ? { publicUrl: env.BRIDGE_PUBLIC_URL } : {}),
       rcloneBin: process.env.LKB_RCLONE || 'rclone',

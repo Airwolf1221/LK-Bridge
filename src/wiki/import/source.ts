@@ -323,6 +323,7 @@ export function storeSource(reader: BridgeReader, dir: string): SnapshotSource {
       return row ? store.readManifest(row.path) : null;
     },
     piece: (sha) => store.getJson<unknown>(sha),
+    bytes: (sha) => store.get(sha),
   };
 }
 
@@ -340,6 +341,22 @@ export interface World {
   readonly assets: ReadonlyMap<string, string>;
   /** Library assets (W2b downloads them). */
   readonly libraryAssets: number;
+  /**
+   * W2b: every image the snapshots name (pages' and the library's), by address: its asset id, and the fingerprint of
+   * its bytes in the snapshot store (the newest snapshot that took them), or null when no snapshot holds them.
+   */
+  readonly images: ReadonlyMap<string, WorldImage>;
+  /** W2b: the asset library's images, by address (the newest snapshot's list, with assets later ones named). */
+  readonly library: ReadonlySet<string>;
+  /** W2b: the newest library piece (its assets' names and sizes), or null. */
+  readonly libraryPiece: string | null;
+}
+
+export interface WorldImage {
+  readonly url: string;
+  readonly assetId: string | null;
+  readonly sha256: string | null;
+  readonly size: number;
 }
 
 /**
@@ -359,9 +376,31 @@ export async function layWorld(
   const pages = new Map<string, Working>();
   const deleted = new Map<string, { name: string; snapshotId: string }>();
   const assets = new Map<string, string>();
+  const images = new Map<string, WorldImage>();
+  const library = new Set<string>();
+  let libraryPiece: string | null = null;
+  const seen = (i: { url: string; assetId: string | null; sha256: string | null; size: number }) => {
+    const had = images.get(i.url);
+    images.set(i.url, {
+      url: i.url,
+      assetId: i.assetId ?? had?.assetId ?? null,
+      // A later snapshot that did not take the bytes (deferred, or missing) keeps an earlier one's.
+      sha256: i.sha256 ?? had?.sha256 ?? null,
+      size: i.sha256 ? i.size : (had?.size ?? i.size),
+    });
+  };
   const note = (m: Manifest) => {
-    for (const p of m.pages) for (const i of p.images ?? []) if (i.assetId) assets.set(i.url, i.assetId);
-    for (const i of m.library?.images ?? []) assets.set(i.url, i.assetId);
+    for (const p of m.pages)
+      for (const i of p.images ?? []) {
+        if (i.assetId) assets.set(i.url, i.assetId);
+        seen(i);
+      }
+    if (m.library?.piece) libraryPiece = m.library.piece.sha256;
+    for (const i of m.library?.images ?? []) {
+      assets.set(i.url, i.assetId);
+      seen(i);
+      library.add(i.url);
+    }
   };
   for (const e of base.pages) if (!e.deleted) layOver(pages, e, baseRow);
   note(base);
@@ -394,6 +433,9 @@ export async function layWorld(
     deleted,
     assets,
     libraryAssets: base.library?.images.length ?? 0,
+    images,
+    library,
+    libraryPiece,
   };
 }
 

@@ -61,6 +61,8 @@ export type FieldTarget =
   | { readonly as: 'scope' }
   /** A typed link: Dependencies and Related Sources stay distinct. */
   | { readonly as: 'link'; readonly rel: 'depends_on' | 'related' }
+  /** W2b: a Character Art page's "Visual State / Period": the period of the page's images (ADR 0108). */
+  | { readonly as: 'image_period' }
   /** Not imported: repository metadata or a lifecycle tag. */
   | { readonly as: 'drop'; readonly why: string };
 
@@ -78,12 +80,19 @@ export const SIDEBAR_FIELDS: Readonly<Record<string, FieldTarget>> = {
   'Related Sources': { as: 'link', rel: 'related' },
   'Canonical Display Name': { as: 'name' },
   Aliases: { as: 'alias' },
+  // W2b: the period of a Character Art page's images.
+  'Visual State / Period': { as: 'image_period' },
   // Dropped.
   Status: { as: 'drop', why: LIFECYCLE },
   'Continuity Type': { as: 'drop', why: LIFECYCLE },
   Continuity: { as: 'drop', why: LIFECYCLE },
   Inheritance: { as: 'drop', why: META },
   'Last Major Revision': { as: 'drop', why: META },
+  // W2b (ADR 0108): where an index sits in LegendKeeper's navigation (113 rows on the first real import).
+  'Navigation Context': {
+    as: 'drop',
+    why: 'page metadata: where the page sits in LegendKeeper’s navigation, not a fact about the world',
+  },
   Supersedes: {
     as: 'drop',
     why: 'which page this one replaced: repository history, not a fact about the world',
@@ -183,4 +192,19 @@ export const IMPORT_TYPES: Readonly<Record<string, TypeDefinition>> = {
   condition: simple('Condition'),
   ceremony: simple('Ceremony'),
   unclassified: simple('Unclassified (type not yet determined)'),
+  // W2b (ADR 0108; design topic 7): an image is an entity. Its file is a record (images); these are its facts.
+  image: {
+    label: 'Image',
+    fields: [
+      { key: 'depicts', label: 'Depicts', value: 'entity' },
+      {
+        key: 'authority',
+        label: 'Authority',
+        value: 'enum',
+        values: ['approved_reference', 'alternative', 'mood', 'retired', 'unreviewed'],
+      },
+      { key: 'outfit', label: 'Outfit', value: 'text' },
+      { key: 'period', label: 'Period or form', value: 'text' },
+    ],
+  },
 };

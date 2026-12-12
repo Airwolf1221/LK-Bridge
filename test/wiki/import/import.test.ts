@@ -206,7 +206,8 @@ describe('the first import', () => {
     expect(r.content.notImported.map((n) => n.kind).sort()).toEqual(['embed', 'unsupported']);
     expect(r.content.droppedMarks).toEqual({ colour: 1 });
     expect(r.sidebarImages).toEqual([
-      expect.objectContaining({ url: 'https://assets.example/portrait.png' }),
+      // W2b: the report keeps no LegendKeeper image address.
+      expect.objectContaining({ page: '[BSRC] Mehrana al-Khalid - Character Core', local: false }),
     ]);
   });
 

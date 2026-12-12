@@ -718,6 +718,142 @@ sudo ls -l /etc/lk-bridge/
   the backup in place with mode 0600. Nothing is deleted: remove the `restore-aside-…` directory when you are sure. A
   backup from an older release is fine: the bridge applies the missing migrations when it starts.
 
+## Wiki images (W2b) ✋
+
+[ADR 0108](adr/0108-w2b-images-backups-and-import-refinements.md). The wiki's images are files on this server, one
+per fingerprint: WebP at quality 90, or the WebP LegendKeeper held, byte for byte. They live in `WIKI_IMAGE_DIR`
+(default `/var/lib/lk-bridge/wiki-images`), as `<aa>/<bb>/<sha256>.webp` (the first two pairs of hex digits of the
+file's SHA-256), files 0640 and folders 0750, group `lkbridge`. They are written only by the wiki import (and by the
+shadow sync, when a change snapshot brings a new image) and never changed afterwards.
+
+Signed-in readers' browsers ask for `/wiki-images/<aa>/<bb>/<sha256>.webp`. Only the owner's live session gets an
+image (no session: 401; a request from another site: 403; anything but an exact fingerprint path: 404). The answer
+carries `Cache-Control: private, max-age=31536000, immutable` and the fingerprint as its ETag, so a browser fetches each
+image once.
+
+### Who sends the bytes
+
+- **`WIKI_IMAGE_SERVING=bridge` (the default):** the bridge checks the session and sends the file itself. Nothing to set
+  up.
+- **`WIKI_IMAGE_SERVING=caddy`:** the design wants images "served straight from disk by the web server, not through
+  Node". The bridge still checks every request (so images stay private), but answers only an empty 200 with
+  `X-Wiki-Image: granted`; Caddy then sends the file from disk. The steps, in this order:
+
+  1. Back up the Caddyfile, as in [the Caddy site block](#10-the-caddy-site-block):
+
+     ```bash
+     sudo cp -a /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.bak-$(date +%Y%m%d-%H%M%S)"
+     ```
+
+  2. `sudoedit /etc/caddy/Caddyfile` and paste the lines of `/opt/lk-bridge/app/deploy/Caddyfile.wiki-images` (the
+     comments may go) inside the `lk.ottomoons.co.uk` block, **above** its `reverse_proxy 127.0.0.1:8787 { … }`. The
+     block then reads:
+
+     ```diff
+      lk.ottomoons.co.uk {
+     +	reverse_proxy /wiki-images/* 127.0.0.1:8787 {
+     +		@granted header X-Wiki-Image granted
+     +		handle_response @granted {
+     +			root * /var/lib/lk-bridge
+     +			copy_response_headers {
+     +				include Cache-Control
+     +			}
+     +			file_server
+     +		}
+     +	}
+      	reverse_proxy 127.0.0.1:8787 {
+      		flush_interval -1
+      	}
+      }
+     ```
+
+     (`root` is the folder that holds `wiki-images`: change it only if `WIKI_IMAGE_DIR` is not the default.)
+
+  3. Let Caddy read the images (group `lkbridge`, and passage through the data folder; it still cannot list that folder
+     or read anything else in it, all of which is 0600):
+
+     ```bash
+     sudo usermod -aG lkbridge caddy
+     sudo chmod g+x /var/lib/lk-bridge
+     ```
+
+  4. Check the file and **restart** Caddy (a reload does not pick up the new group):
+
+     ```bash
+     sudo -u caddy caddy validate --config /etc/caddy/Caddyfile
+     sudo systemctl restart caddy
+     sudo journalctl -u caddy -n 30 --no-pager
+     ```
+
+  5. Tell the bridge, with `sudoedit /etc/lk-bridge/lk-bridge.env`: `WIKI_IMAGE_SERVING=caddy`, then
+     `sudo systemctl restart lk-bridge`.
+
+  6. Check: `curl -sI https://lk.ottomoons.co.uk/wiki-images/00/00/0000000000000000000000000000000000000000000000000000000000000000.webp`
+     answers 401 (no session), and a page with images loads them in your signed-in browser (its network panel shows
+     the images with `Cache-Control: private, max-age=31536000, immutable`).
+
+  To go back: `WIKI_IMAGE_SERVING=bridge` and restart the bridge. The Caddy lines may stay: without the grant header
+  Caddy passes the bridge's answer through unchanged. (Or restore the `.bak-…` copy and restart Caddy.)
+
+### Backups of the wiki
+
+- `deploy/backup.sh` copies the wiki's database too, when it exists (`WIKI_DB_PATH`, default `wiki.db` next to the
+  bridge's): the same `sqlite3 .backup`, `integrity_check` and retention, as
+  `/var/lib/lk-bridge/backups/wiki-<label>-<UTC time>.db.gz`, refused unless the copy is the wiki's (its SQLite
+  `application_id`). The nightly timer's unit reads no env file, so if `WIKI_DB_PATH` is not the default, add
+  `Environment=WIKI_DB_PATH=…` to `lk-bridge-backup.service` with `sudo systemctl edit lk-bridge-backup`.
+- The images are not copied into `backups/` (they never change). Each off-site run copies the new ones to Drive
+  (`wiki-images/` in the encrypted copy) with `--ignore-existing`: **each image goes off-site once**, never again.
+- **Test a wiki copy without touching production** (as `lkbridge`): it should print `ok`, `1464551729` and a count.
+
+  ```bash
+  sudo -u lkbridge sh -c 'gunzip -c /var/lib/lk-bridge/backups/wiki-<file>.db.gz > "$HOME/wiki-test.db" && sqlite3 "$HOME/wiki-test.db" "PRAGMA integrity_check; PRAGMA application_id; SELECT count(*) FROM image_files;"; rm -f "$HOME/wiki-test.db"'
+  ```
+
+- **Restore** the wiki (the bridge stopped; this replaces the live wiki file):
+
+  ```bash
+  sudo systemctl stop lk-bridge
+  sudo -u lkbridge /opt/lk-bridge/app/deploy/restore.sh --wiki /var/lib/lk-bridge/backups/wiki-<file>.db.gz
+  sudo systemctl start lk-bridge
+  ```
+
+  Before touching anything it checks the copy (`integrity_check`, the wiki's `application_id`) and that **every image
+  the wiki refers to** is in `WIKI_IMAGE_DIR` and hashes to its name; one missing or damaged image stops it ("N of the
+  wiki's T images are missing and C damaged … Nothing was changed."). Pull the images from Drive first in that case
+  (below). Then `wiki.db` and its `-wal` and `-shm` move to `restore-aside-<UTC time>/` and the copy goes in place.
+
+### The restore rehearsal (scratch, touches nothing live)
+
+Do it once after W2b is deployed and the first off-site run with the wiki has finished, and again whenever the backup
+format changes. It writes only into a new folder under `/var/lib/lk-bridge/offsite-restore/`:
+
+1. Pull and check everything from Drive into a scratch folder:
+
+   ```bash
+   sudo -u lkbridge /opt/lk-bridge/app/deploy/offsite-restore.sh --dest /var/lib/lk-bridge/offsite-restore/rehearsal-$(date -u +%Y%m%d)
+   ```
+
+   It pulls the snapshot store, the newest bridge database copy, `wiki-images/` and the newest wiki copy; checks every
+   snapshot object and manifest, both databases (`integrity_check`; the wiki's `application_id`), and that every image
+   the wiki copy refers to was pulled and hashes to its name. It prints each finding, and on success the commands that
+   would move the files into place: **do not run them** in a rehearsal.
+
+2. Compare with the live wiki (read-only):
+
+   ```bash
+   sudo -u lkbridge sqlite3 /var/lib/lk-bridge/offsite-restore/rehearsal-<date>/wiki.db "SELECT count(*) FROM image_files; SELECT count(*) FROM entities;"
+   sudo -u lkbridge sqlite3 /var/lib/lk-bridge/wiki.db "SELECT count(*) FROM image_files; SELECT count(*) FROM entities;"
+   sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run --silent wiki:images -- --wiki /var/lib/lk-bridge/offsite-restore/rehearsal-<date>/wiki.db --images /var/lib/lk-bridge/offsite-restore/rehearsal-<date>/wiki-images
+   ```
+
+   The counts match the live wiki as of the copy's time (newer images arrive with the next run), and the completeness
+   report on the restored copy reads clean.
+
+3. Remove the scratch folder: `sudo rm -rf /var/lib/lk-bridge/offsite-restore/rehearsal-<date>`.
+
+Record the date and the counts in the deploy log.
+
 ## Rollback
 
 Each deploy prints the previous commit. To go back (🔒 sudo):

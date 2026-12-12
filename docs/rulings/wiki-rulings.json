@@ -1,0 +1,28 @@
+{
+  "rulings": [
+    {
+      "kind": "identity",
+      "key": "mehrana-al-khalid",
+      "summary": "Mehrana al-Khalid: one person, two incarnations",
+      "words": "Mehrana al-Khalid is one person. Her first incarnation is Mehrana al-Ulkun, the Founder al-Khalid (the “Mehrana I al-Khalid” pages and the First Incarnation Historical Reference); her second is Mehrana al-Azraq, born 4A 492 (the “Mehrana II al-Khalid” pages). The Core, Personality & Lifestyle, Reincarnational Continuity and Character Art pages belong to the person. (Owner's amendment of 12 December 2026, from Mehrana's own Character Core.)",
+      "decidedOn": "2026-12-12",
+      "person": {
+        "name": "Mehrana al-Khalid",
+        "pages": [
+          "Mehrana al-Khalid - Character Core",
+          "Mehrana al-Khalid - Personality & Lifestyle",
+          "Mehrana al-Khalid - Reincarnational Continuity",
+          "Mehrana al-Khalid - Character Art"
+        ]
+      },
+      "incarnations": [
+        {
+          "name": "Mehrana al-Ulkun",
+          "aliases": ["Founder al-Khalid"],
+          "pages": ["Mehrana I al-Khalid - *", "Mehrana al-Khalid - First Incarnation Historical Reference"]
+        },
+        { "name": "Mehrana al-Azraq", "born": "4A 492", "pages": ["Mehrana II al-Khalid - *"] }
+      ]
+    }
+  ]
+}

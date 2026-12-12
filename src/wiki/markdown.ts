@@ -12,6 +12,7 @@
  *   and a secret named once where the container begins; a layout column is announced by a comment.
  * - An image awaiting download says so in its anchor.
  */
+import { imageUrlOf } from './images/store.js';
 import type { BlockContent, Frame, Inline, ListContent } from './content.js';
 
 export interface MarkdownContext {
@@ -101,7 +102,7 @@ export function blockBody(c: BlockContent, ctx: MarkdownContext): string {
     case 'rule':
       return '---';
     case 'image':
-      return `![${esc(c.alt ?? '')}](${c.file ?? c.source}${c.title ? ` "${c.title.replace(/"/g, '\\"')}"` : ''})`;
+      return `![${esc(c.alt ?? '')}](${c.file ? imageUrlOf(c.file) : (c.source ?? '')}${c.title ? ` "${c.title.replace(/"/g, '\\"')}"` : ''})`;
   }
 }
 

@@ -82,6 +82,7 @@ describe('tools configuration', () => {
       wikiImportGuardMinPages: 100,
       wikiImportMaxGovernanceShare: 0.05,
       wikiImportMaxDispositionShare: 0.9,
+      wikiImageConcurrency: 2,
       hiddenDocumentName: 'Hidden',
       auditRecheckMaxPages: 25,
     });
