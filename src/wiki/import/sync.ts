@@ -102,6 +102,44 @@ export class ShadowSync {
     });
   }
 
+  /**
+   * W2b.1 (ADR 0109): the owner's "fetch the missing images now", without waiting for a snapshot. The wiki is imported
+   * again from the snapshots it already has, here in the running bridge (subjects whose pages are unchanged are
+   * skipped by their fingerprint, so this is cheap), and every image no snapshot holds is fetched through the
+   * project's governor (P4, paced and budgeted like every other read) and stored. A change snapshot fetches only its
+   * own pages' images; this fetches all of them. Queued behind any sync already running; false when the wiki has not
+   * been imported yet (the first import is the owner's command) or there is no image pass.
+   */
+  fetchMissingImages(projectId: string): boolean {
+    const svc = this.o.wiki();
+    const slug = this.o.slugOf(projectId);
+    if (!svc || !slug || !this.imported(svc, slug) || !this.o.images) return false;
+    this.chain = this.chain.then(async () => {
+      try {
+        const r = await runImport(svc, this.o.bridge(), this.o.source(projectId), {
+          wiki: slug,
+          project: projectId,
+          kind: 'full',
+          ...(this.o.images?.(projectId) ?? {}),
+        });
+        this.keep(r);
+        this.o.log?.info(
+          {
+            project: projectId,
+            fetched: r.imagePass?.bytes.fetched ?? 0,
+            missing: r.imagePass?.missing.length ?? 0,
+            failures: r.failures.length,
+            ms: r.ms,
+          },
+          'wiki: missing images fetched through the governor',
+        );
+      } catch (e) {
+        this.o.log?.warn({ project: projectId, err: e }, 'wiki: fetching the missing images failed');
+      }
+    });
+    return true;
+  }
+
   afterFull(projectId: string): void {
     this.chain = this.chain.then(async () => {
       const svc = this.o.wiki();

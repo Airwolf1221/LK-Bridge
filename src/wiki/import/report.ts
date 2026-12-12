@@ -91,6 +91,8 @@ export interface ImportReport {
     pageLinks: number;
     /** W2b (part 4 item 3): mentions and page links to the generated Universal Chronology, now to its view. */
     viewLinks: number;
+    /** W2b.1: LegendKeeper image addresses in the words, rewritten to the wiki's own image (held locally). */
+    proseAddresses: number;
   };
   sidebarImages: { page: string; asset: string | null; local: boolean }[];
   images: { inDocuments: number; inSidebars: number; library: number };
@@ -142,6 +144,8 @@ export interface ImportReport {
      */
     identityCopies: {
       dropped: number;
+      /** W2b.1: copies that are placeholders (“Not applicable …”, “jointly owned”), agreeing with everyone. */
+      placeholders: number;
       disagree: {
         page: string;
         key: string;
@@ -173,7 +177,12 @@ export interface ImportReport {
   rulings: { imported: number; skipped: { item: string; why: string }[] };
   retired: number;
   revisions: number;
-  failures: { subject: string; why: string }[];
+  /** A subject that could not be written; `pages` (W2b.1): the pages it leaves out of the wiki, after a second try. */
+  failures: { subject: string; why: string; pages?: string[] }[];
+  /** W2b.1: subjects that failed at first and were written on the second try (what they referred to came later). */
+  retried: string[];
+  /** W2b.1: references to a subject merged away (by an identity ruling) sent to the entity it was merged into. */
+  redirected: number;
   /** The drift check: subjects whose pages changed since the import. */
   drift: { subject: string; why: string }[];
   warnings: string[];
@@ -239,6 +248,7 @@ export function emptyReport(wiki: string, kind: ImportReport['kind']): ImportRep
       links: 0,
       pageLinks: 0,
       viewLinks: 0,
+      proseAddresses: 0,
     },
     sidebarImages: [],
     images: { inDocuments: 0, inSidebars: 0, library: 0 },
@@ -254,7 +264,7 @@ export function emptyReport(wiki: string, kind: ImportReport['kind']): ImportRep
       dropped: new Map(),
       unknownFields: new Map(),
       unmapped: [],
-      identityCopies: { dropped: 0, disagree: [] },
+      identityCopies: { dropped: 0, placeholders: 0, disagree: [] },
     },
     lifeDates: { imported: 0, conflicting: [], unreadable: [], legacy: [], gaps: 0, other: [] },
     names: { former: 0 },
@@ -263,6 +273,8 @@ export function emptyReport(wiki: string, kind: ImportReport['kind']): ImportRep
     retired: 0,
     revisions: 0,
     failures: [],
+    retried: [],
+    redirected: 0,
     drift: [],
     warnings: [],
     plan: null,
@@ -365,7 +377,7 @@ export function detailLines(r: ImportReport): string[] {
   const ic = r.facts.identityCopies;
   if (ic.dropped) {
     lines.push(
-      `Identity copies on relationship pages (${n(ic.dropped)}; Naming Culture, Family / Surname, Personal / Given Name): dropped as duplicates of the participants' own facts; ${n(ic.disagree.length)} disagree with them${ic.disagree.length ? ':' : '.'}`,
+      `Identity copies on relationship pages (${n(ic.dropped)}; Naming Culture, Family / Surname, Personal / Given Name): dropped as duplicates of the participants' own facts; ${n(ic.placeholders ?? 0)} placeholders; ${n(ic.disagree.length)} genuinely disagree with them (canon inconsistencies for the sweep)${ic.disagree.length ? ':' : '.'}`,
     );
     for (const d of ic.disagree)
       lines.push(
@@ -526,6 +538,10 @@ export function summarise(r: ImportReport): string {
     `Events: ${n(r.events.total)} (${n(r.events.dated)} dated; ${n(r.events.fromTableRows)} from chronology table rows with no timeline event; ${n(r.events.placeholders)} timeline placeholders skipped). Life dates: ${r.lifeDates.imported} imported, ${r.lifeDates.conflicting.length} conflicting, ${r.lifeDates.unreadable.length} unreadable, ${r.lifeDates.gaps} gaps. Former names: ${r.names.former}. Rulings: ${r.rulings.imported}. Retired descriptions: ${r.retired}.`,
   );
   const ip = r.imagePass;
+  if (r.content.proseAddresses)
+    lines.push(
+      `LegendKeeper image addresses in the words rewritten to the wiki's own image: ${n(r.content.proseAddresses)} (any left, for images not held, are counted by the completeness report).`,
+    );
   if (!ip)
     lines.push(
       `Images: ${n(r.images.inDocuments)} in documents, ${n(r.images.inSidebars)} in sidebars, ${n(r.images.library)} library assets; no image pass ran (they stay awaiting download).`,
@@ -536,6 +552,11 @@ export function summarise(r: ImportReport): string {
       `Images: ${n(ip.listed.total)} listed (library ${n(ip.listed.library)}, documents ${n(ip.listed.document)}, maps ${n(ip.listed.map)}, sidebars ${n(ip.listed.sidebar)}, page entries only ${n(ip.listed.page)}); ${n(ip.local)} local, ${n(ip.missing.length)} missing, ${n(ip.refused.length)} refused. Bytes: ${n(ip.bytes.fromSnapshots)} from the snapshots, ${n(ip.bytes.fetched)} fetched through the governor, ${n(ip.bytes.reused)} already held. Files: ${n(ip.files.written)} written (${n(ip.files.converted)} converted to WebP, ${n(ip.files.webpPassthrough)} WebP kept byte for byte), ${n(ip.files.total)} in all, ${n(ip.files.shared)} shared by several assets. ${(ip.ms.total / 1000).toFixed(1)} s.`,
       `Image entities: ${n(ip.entities.total)} (${n(ip.entities.created)} new, ${n(ip.entities.updated)} changed, ${n(ip.entities.unchanged)} unchanged); depicting someone ${n(ip.depicts.images)}, nobody yet ${n(ip.depicts.none)}; authority: ${n(ip.authority.unreviewed)} Unreviewed, ${n(ip.authority.ruled)} ruled by the owner${ip.authority.rulingsUsed.length ? ` (${ip.authority.rulingsUsed.join(', ')})` : ' (no approval record exists)'}; period: ${n(ip.period.images)} with one, ${n(ip.period.dated)} dated.`,
     );
+    // W2b.1 (ADR 0109): the images each ruling covers.
+    for (const b of ip.authority.byRuling ?? [])
+      lines.push(
+        `  - ruling ${b.key} (${b.form === 'page_type' ? `page type, ${n(b.pages ?? 0)} pages` : 'one entity'}): covers ${n(b.covers)} images, decides ${n(b.decides)}${b.covers > b.decides ? ` (${n(b.covers - b.decides)} decided by another ruling)` : ''}.`,
+      );
     for (const m of ip.missing.slice(0, 20))
       lines.push(
         `  - missing: ${m.asset ?? m.ref} on ${m.pages.slice(0, 2).join('; ') || 'the library'}: ${m.why}`,
@@ -566,7 +587,12 @@ export function summarise(r: ImportReport): string {
     if (table.length) lines.push('Pages by type and disposition:', ...table.map((l) => `  ${l}`));
   }
   if (r.drift.length) lines.push(`Drift: ${r.drift.length} subjects differ from the wiki.`);
-  for (const f of r.failures) lines.push(`FAILED: ${f.subject}: ${f.why}`);
+  for (const f of r.failures)
+    lines.push(
+      `FAILED: ${f.subject}: ${f.why}${f.pages?.length ? ` Not in the wiki: its ${f.pages.length} page${f.pages.length === 1 ? '' : 's'} (${f.pages.join('; ')}).` : ''}`,
+    );
+  if (r.retried.length) lines.push(`Written on a second try (${r.retried.length}): ${r.retried.join('; ')}.`);
+  if (r.redirected) lines.push(`References to merged subjects redirected: ${r.redirected}.`);
   for (const w of r.warnings) lines.push(`Warning: ${w}`);
   return lines.join('\n');
 }

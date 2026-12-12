@@ -455,8 +455,20 @@ describe('the shipped rulings file', () => {
     const [m, ...rest] = readRulingsFile(
       new URL('../../../docs/rulings/wiki-rulings.json', import.meta.url).pathname,
     );
-    expect(rest).toEqual([]);
     expect(m).toMatchObject({ kind: 'identity', key: 'mehrana-al-khalid', person: MEHRANA_RULING.person });
     expect(m!.kind === 'identity' && m!.incarnations).toEqual(MEHRANA_RULING.incarnations);
+    // W2b.1 (ADR 0109): the owner's page-type image ruling, in the owner's exact words.
+    expect(rest).toEqual([
+      {
+        kind: 'image_authority',
+        key: 'authoritative-character-art',
+        summary: 'Images on Authoritative Character Art pages: approved references',
+        words:
+          "Images on an Authoritative Character Art page are approved references. This covers all 34 such pages, including Nesrin Karahan's, whose Scope does not use the word 'approved'. Images anywhere else arrive as Unreviewed. (Owner's ruling, 12 December 2026.)",
+        decidedOn: '2026-12-12',
+        pageType: { referenceType: 'Character Art', lifecycle: 'Authoritative' },
+        authority: 'approved_reference',
+      },
+    ]);
   });
 });

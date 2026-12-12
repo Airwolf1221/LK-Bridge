@@ -78,18 +78,55 @@ jobs:
 
   # W1 (ADR 0104; docs/PLAN-v4.md, "Performance budgets"): the wiki's budgets at p95 on the fixture world at three times
   # Arkona's estimated size. A shared runner is slower and noisier than the server, so each budget is doubled here
-  # (WIKI_PERF_MULTIPLIER); the raw numbers are in the job summary either way. W2b (ADR 0108) adds the image pass at
-  # 1× and 3× (about 2,800 images generated and converted), hence the longer limit.
+  # (WIKI_PERF_MULTIPLIER); the raw numbers are in the job summary either way. W2b.1 (ADR 0109): the W1 and W2a budgets
+  # run here every time; the image pass's (W2b, ADR 0108: about 2,800 images generated and converted) have their own
+  # job, `perf-images`, below.
   perf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - name: Wiki performance budgets, images aside (fixture world, no LegendKeeper)
+        env:
+          WIKI_PERF_MULTIPLIER: '2'
+        run: npm run test:perf -- --exclude test/wiki/perf/images.perf.ts
+
+  # W2b.1 (ADR 0109): whether this run touches the image code (scripts/ci-image-changes.ts lists it: the image pass, the
+  # image store and pipeline, the image perf world and budgets, and this workflow). A manual run, or anything the script
+  # cannot compare, counts as touching it.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      images: ${{ steps.decide.outputs.images }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - name: Does this run touch the image code?
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.sha }}
+        run: npx tsx scripts/ci-image-changes.ts "$EVENT" "$BASE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
+
+  # W2b (ADR 0108): the image pass's budgets at 1× and 3×, only when the image code changed (W2b.1, ADR 0109). Skipped
+  # otherwise, which `check` counts as passing because `changes` said so.
+  perf-images:
+    needs: changes
+    if: needs.changes.outputs.images == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
-      - name: Wiki performance budgets (fixture world, no LegendKeeper)
+      - name: Wiki image performance budgets (fixture world, no LegendKeeper)
         env:
           WIKI_PERF_MULTIPLIER: '2'
-        run: npm run test:perf
+        run: npm run test:perf -- test/wiki/perf/images.perf.ts
 
   e2e:
     runs-on: ubuntu-latest
@@ -121,11 +158,12 @@ jobs:
         run: npm run test:e2e -- --trace off
 
   # The status a branch rule requires: green only when every job above succeeded (a failed, cancelled or skipped one
-  # fails it).
+  # fails it). The one exception (W2b.1, ADR 0109): `perf-images` may be skipped, and only when `changes` succeeded and
+  # found no image code changed.
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: [static, test, perf, e2e]
+    needs: [static, test, perf, changes, perf-images, e2e]
     if: always()
     steps:
       - name: Every job succeeded
@@ -133,4 +171,4 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           echo "$RESULTS"
-          node -e "const n = JSON.parse(process.env.RESULTS); const bad = Object.entries(n).filter(([, v]) => v.result !== 'success'); for (const [k, v] of Object.entries(n)) console.log(k + ': ' + v.result); if (bad.length) { console.error('not every job succeeded: ' + bad.map(([k, v]) => k + ' ' + v.result).join(', ')); process.exit(1); }"
+          node -e "const n = JSON.parse(process.env.RESULTS); const imagesSkippable = n.changes?.result === 'success' && n.changes.outputs?.images === 'false'; const ok = (k, v) => v.result === 'success' || (k === 'perf-images' && v.result === 'skipped' && imagesSkippable); const bad = Object.entries(n).filter(([k, v]) => !ok(k, v)); for (const [k, v] of Object.entries(n)) console.log(k + ': ' + v.result + (ok(k, v) && v.result === 'skipped' ? ' (no image code changed)' : '')); if (bad.length) { console.error('not every job succeeded: ' + bad.map(([k, v]) => k + ' ' + v.result).join(', ')); process.exit(1); }"

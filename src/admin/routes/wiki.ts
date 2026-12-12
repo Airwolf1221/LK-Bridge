@@ -1,10 +1,13 @@
 /**
  * W2a (ADR 0105): the wiki's shadow period, as JSON for the owner (no dashboard page yet), behind the owner session
- * like every admin route. Read-only: neither route writes the wiki or the bridge, nor makes a LegendKeeper request.
+ * like every admin route. The GET routes are read-only: they write neither the wiki nor the bridge, and make no
+ * LegendKeeper request.
  *
  * - `GET /wiki/shadow?project=`: the shadow comparison report: the newest snapshots against the wiki, page by page
  *   (matching exactly, or differing with the first difference), and the last import's mentions, facts, unclassified
  *   pages and what was not imported.
+ * - `POST /wiki/images/fetch?project=` (W2b.1, ADR 0109): the one route here that writes: the running bridge imports
+ *   the wiki again and fetches every image no snapshot holds through the governor (queued behind the sync).
  * - `GET /wiki/sync`: the shadow sync's latest runs (re-imports after change snapshots, drift checks after full ones).
  * - `GET /wiki/images?project=&quick=1`: W2b (ADR 0108), the image completeness report: whether every LegendKeeper image
  *   is held, every image block is filled, every file is present and whole (re-hashed, unless `quick`), and no
@@ -76,6 +79,33 @@ export const registerWiki: Register = (api, ctx) => {
       ...(hosts?.length ? { hosts } : {}),
       verifyBytes: q.quick !== '1' && q.quick !== 'true',
     });
+  });
+
+  // W2b.1 (ADR 0109): the owner's trigger for images no snapshot holds (added after the last full snapshot): the running
+  // bridge imports the wiki again and fetches every missing image through the governor. Its run appears in
+  // `GET /wiki/sync`; the completeness report then says whether anything is still missing.
+  api.post('/wiki/images/fetch', (req, reply) => {
+    wiki();
+    const p = ctx.project((req.query as { project?: string }).project);
+    const sync = rt.wiki?.sync;
+    if (!sync)
+      throw new AdminHttpError(
+        503,
+        'WIKI_SYNC_OFF',
+        'The shadow sync is off in this bridge (WIKI_SHADOW_SYNC): it is what fetches images through the governor.',
+      );
+    if (!sync.fetchMissingImages(p.id))
+      throw new AdminHttpError(
+        409,
+        'WIKI_NOT_IMPORTED',
+        `There is no imported wiki for ${p.name} with an image directory yet: run the first import first.`,
+      );
+    void reply.code(202);
+    return {
+      queued: true,
+      project: p.name,
+      next: 'GET /api/admin/wiki/sync for the run, then GET /api/admin/wiki/images for the completeness report.',
+    };
   });
 
   api.get('/wiki/sync', () => {
