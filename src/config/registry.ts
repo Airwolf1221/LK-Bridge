@@ -1326,6 +1326,28 @@ const SPECS: readonly Spec[] = [
     ),
   },
   {
+    key: 'WIKI_ENABLED',
+    schema: 'main',
+    group: 'server',
+    label: 'Wiki store',
+    description:
+      'W1 (ADR 0104): open the wiki’s own store at start. Off by default; while off the bridge starts and behaves exactly as before.',
+    ...B(
+      'It decides at start whether the wiki’s own database is opened and migrated; a failure there stops the start, so it is switched on the server, with WIKI_DB_PATH.',
+    ),
+  },
+  {
+    key: 'WIKI_DB_PATH',
+    schema: 'main',
+    group: 'server',
+    label: 'Wiki database file',
+    description:
+      'The wiki’s own SQLite file (never the bridge’s database), inside /var/lib/lk-bridge. Unset: wiki.db next to the database.',
+    ...B(
+      'Read before any database opens, and systemd lets the service write only under /var/lib/lk-bridge; the wiki refuses the bridge’s own file.',
+    ),
+  },
+  {
     key: 'LK_BASE_URL',
     schema: 'main',
     group: 'server',

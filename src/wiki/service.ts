@@ -1,0 +1,747 @@
+/**
+ * The wiki's service layer (W1, ADR 0104): the TypeScript API W2's tools will call. No MCP tools and no HTTP routes yet.
+ *
+ * Read: an entity (by uid, by address current or former, or by any name it has ever had), a document's blocks, an
+ * entity's state as of a date, everyone holding a property at a date, impact, search, a record's history, why a fact
+ * stands, open questions, an institution's lifecycle. Write: open a revision (optionally in a workstream), add
+ * operations, preview, apply, revert; `edit` wraps a single change in a revision. Calendars and types are versioned data.
+ */
+import { judge, describer, type Judgement } from './asof.js';
+import {
+  dateSpecSchema,
+  POS_MAX,
+  POS_MIN,
+  rangeOf,
+  WikiCalendar,
+  type DateSpec,
+  type Range,
+} from './dates.js';
+import { openWikiDatabase, type OpenWikiOptions } from './db.js';
+import { impactOf, type Impact } from './impact.js';
+import { Revisions, type ApplyResult } from './revisions.js';
+import {
+  WikiError,
+  WikiStore,
+  type BlockRow,
+  type EntityRow,
+  type FactRow,
+  type FactState,
+  type ItemKind,
+  type StoreOptions,
+  type WikiRow,
+} from './store.js';
+import type { BlockContent } from './content.js';
+import type { Db } from '../db/open.js';
+
+// ------------------------------------------------------------------------------------------------------ views
+
+export interface FactView {
+  readonly fact: string;
+  readonly subject: string;
+  readonly property: string;
+  readonly role: string | null;
+  /** The value as written: text, an entity's uid and current name, a date as written, a number or an enum value. */
+  readonly value:
+    | string
+    | number
+    | { readonly entity: string; readonly name: string }
+    | { readonly date: DateSpec; readonly text: string };
+  readonly start: string | null;
+  readonly end: string | null;
+  /** Established is the default and is never marked (design 3A). */
+  readonly canon: 'established' | 'deduction' | 'unresolved';
+  readonly sources?: readonly string[];
+  /** A deduction one of whose sources changed since. */
+  readonly stale?: true;
+  readonly question?: string;
+  readonly contest?: string;
+  readonly rulings?: readonly string[];
+  readonly document?: string;
+}
+
+export interface FactAt extends FactView, Judgement {}
+
+export interface EntityView {
+  readonly uid: string;
+  readonly type: string;
+  readonly name: string;
+  readonly address: string;
+  readonly formerAddresses: readonly string[];
+  readonly names: readonly { name: string; start: string | null; end: string | null; current: boolean }[];
+  readonly person: { uid: string; name: string } | null;
+  readonly incarnations: readonly { uid: string; ordinal: number; name: string }[];
+  readonly documents: readonly { uid: string; name: string; scope: readonly string[] }[];
+}
+
+export interface AsOf {
+  readonly entity: { uid: string; type: string; currentName: string };
+  readonly date: { text: string; lo: number; hi: number };
+  /** The names it went by then (true or possibly). */
+  readonly names: readonly { name: string; truth: string; reason?: string }[];
+  readonly facts: readonly FactAt[];
+  /** A person's lives, each with its own facts at the date. */
+  readonly incarnations: readonly { uid: string; ordinal: number; name: string; facts: readonly FactAt[] }[];
+  /** Relationships it takes part in, with the phase(s) that apply at the date. */
+  readonly relationships: readonly {
+    uid: string;
+    name: string;
+    role: string | null;
+    participation: string;
+    phases: readonly FactAt[];
+  }[];
+}
+
+export interface SearchHit {
+  readonly blocks: readonly {
+    block: string;
+    document: string;
+    documentName: string;
+    entity: string;
+    entityName: string;
+    snippet: string;
+  }[];
+  readonly facts: readonly (FactView & { entityName: string; formerly: boolean })[];
+}
+
+// ---------------------------------------------------------------------------------------------- the service
+
+export class WikiService {
+  readonly store: WikiStore;
+  readonly revisions: Revisions;
+
+  constructor(db: Db, options: StoreOptions = {}) {
+    this.store = new WikiStore(db, options);
+    this.revisions = new Revisions(this.store);
+  }
+
+  /** Opens the wiki's own database (creating and migrating it) and the service over it. */
+  static open(path: string, options: StoreOptions & OpenWikiOptions = {}): WikiService {
+    const { db } = openWikiDatabase(path, options);
+    return new WikiService(db, options);
+  }
+
+  get db(): Db {
+    return this.store.db;
+  }
+
+  close(): void {
+    this.store.db.close();
+  }
+
+  // --------------------------------------------------------------------------------------------- wikis
+
+  createWiki(slug: string, name: string, calendar: unknown): WikiRow {
+    return this.store.createWiki(slug, name, calendar);
+  }
+
+  wiki(slug: string): WikiRow {
+    return this.store.wikiBySlug(slug);
+  }
+
+  defineType(wiki: string, key: string, definition: unknown, o: { approved?: boolean } = {}): number {
+    return this.store.defineType(this.wiki(wiki).id, key, definition, o.approved === true);
+  }
+
+  /**
+   * A new calendar version (design 2A). Every derived position is recalculated; a date the new calendar does not have
+   * becomes a question for the owner and is never moved. Returns how many positions changed and the questions opened.
+   */
+  setCalendar(
+    wiki: string,
+    definition: unknown,
+    note = '',
+  ): { version: number; recalculated: number; questions: string[] } {
+    const w = this.wiki(wiki);
+    const cal = new WikiCalendar((w.calendar_version ?? 0) + 1, definition);
+    const db = this.db;
+    return db.transaction(() => {
+      const version = cal.version;
+      db.prepare(
+        'INSERT INTO calendars (wiki_id, version, definition, note, created_at) VALUES (?, ?, ?, ?, ?)',
+      ).run(w.id, version, JSON.stringify(cal.definition), note, this.store.now());
+      db.prepare('UPDATE wikis SET calendar_version = ? WHERE id = ?').run(version, w.id);
+      const rev = Number(
+        db
+          .prepare(
+            "INSERT INTO revisions (uid, wiki_id, author, summary, state, housekeeping, created_at, applied_at) VALUES (?, ?, 'calendar', ?, 'applied', 1, ?, ?)",
+          )
+          .run(
+            this.store.uid('r'),
+            w.id,
+            `Calendar version ${version}${note ? `: ${note}` : ''}`,
+            this.store.now(),
+            this.store.now(),
+          ).lastInsertRowid,
+      );
+      const questions: string[] = [];
+      const problemsBefore = new Map(
+        db
+          .prepare<[number], { id: number; date_problem: number }>(
+            'SELECT id, date_problem FROM facts WHERE wiki_id = ? AND date_problem IS NOT NULL',
+          )
+          .all(w.id)
+          .map((r) => [r.id, r.date_problem]),
+      );
+      const onProblem = (f: FactRow, p: Error & { code?: string }) => {
+        const uid = this.store.uid('q');
+        const id = Number(
+          db
+            .prepare(
+              "INSERT INTO questions (uid, wiki_id, kind, text, details, created_rev, created_at) VALUES (?, ?, 'calendar_date', ?, ?, ?, ?)",
+            )
+            .run(
+              uid,
+              w.id,
+              `Calendar version ${version} no longer has a date of fact ${f.uid} (${this.store.entity(f.subject_id).display_name}: ${f.property}): ${p.message} The date is kept as written; what should it be?`,
+              JSON.stringify({
+                fact: f.uid,
+                start: f.start_date,
+                end: f.end_date,
+                value: f.value_date,
+                code: p.code,
+                calendarVersion: version,
+              }),
+              rev,
+              this.store.now(),
+            ).lastInsertRowid,
+        );
+        db.prepare("INSERT INTO question_items (question_id, item_kind, item_id) VALUES (?, 'fact', ?)").run(
+          id,
+          f.id,
+        );
+        questions.push(uid);
+        return id;
+      };
+      let recalculated = 0;
+      const all = db.prepare<[number], { id: number }>(
+        'SELECT id FROM facts WHERE wiki_id = ? AND deleted = 0 AND (start_date IS NOT NULL OR end_date IS NOT NULL OR value_date IS NOT NULL)',
+      );
+      const anchored = db.prepare<[number], { id: number }>(
+        "SELECT DISTINCT f.id FROM facts f JOIN refs r ON r.from_kind = 'fact' AND r.from_id = f.id AND r.rel = 'anchor' WHERE f.wiki_id = ? AND f.deleted = 0",
+      );
+      // Pass 1: every dated fact. Later passes: anchored facts only, until their events stop moving.
+      let ids = all.all(w.id).map((r) => r.id);
+      for (let pass = 0; pass < 50 && ids.length > 0; pass++) {
+        let changed = 0;
+        for (const id of ids) if (this.store.recompute(w.id, this.store.fact(id), onProblem)) changed++;
+        recalculated += changed;
+        if (changed === 0) break;
+        ids = anchored.all(w.id).map((r) => r.id);
+      }
+      // A date the calendar has again: its question is answered by the calendar itself.
+      for (const [factId, q] of problemsBefore)
+        if (this.store.fact(factId).date_problem === null)
+          db.prepare(
+            "UPDATE questions SET state = 'answered', answer = ?, answered_at = ? WHERE id = ? AND state = 'open'",
+          ).run(`Calendar version ${version} has this date again.`, this.store.now(), q);
+      return { version, recalculated, questions };
+    })();
+  }
+
+  // --------------------------------------------------------------------------------------------- resolving
+
+  private entityRow(w: WikiRow, ref: string): EntityRow {
+    if (/^e_[0-9a-z]{16}$/.test(ref)) {
+      const e = this.store.entity(ref);
+      if (e.wiki_id !== w.id) throw new WikiError('NOT_FOUND', `No entity ${ref}.`);
+      return e;
+    }
+    const byAddress = this.store.entityByAddress(w.id, ref);
+    if (byAddress) return byAddress;
+    const byName = this.findByName(w, ref);
+    if (byName.length === 1) return this.store.entity(byName[0]!.uid);
+    if (byName.length > 1)
+      throw new WikiError(
+        'INVALID',
+        `“${ref}” names ${byName.length} entities: ${byName.map((e) => `${e.name} (${e.uid})`).join(', ')}.`,
+      );
+    throw new WikiError('NOT_FOUND', `No entity “${ref}”.`);
+  }
+
+  /** Entities with a name fact (current or former) exactly `name` (case and accents ignored). */
+  private findByName(w: WikiRow, name: string): { uid: string; name: string }[] {
+    const q = ftsPhrase(name);
+    if (!q) return [];
+    const norm = (s: string) => s.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+    const rows = this.db
+      .prepare<[string, number], { uid: string; display_name: string; value_text: string }>(
+        `SELECT DISTINCT e.uid, e.display_name, f.value_text FROM facts_fts
+           JOIN facts f ON f.id = facts_fts.rowid JOIN entities e ON e.id = f.subject_id
+         WHERE facts_fts MATCH ? AND f.property = 'name' AND f.deleted = 0 AND e.deleted = 0 AND f.wiki_id = ? LIMIT 50`,
+      )
+      .all(q, w.id);
+    const seen = new Map<string, string>();
+    for (const r of rows) if (norm(r.value_text) === norm(name)) seen.set(r.uid, r.display_name);
+    // A person and their own lives often share a name: the name means the person.
+    const persons = new Set(
+      [...seen.keys()]
+        .map((u) => this.store.entity(u))
+        .filter((e) => e.person_id === null)
+        .map((e) => e.id),
+    );
+    for (const u of [...seen.keys()]) {
+      const e = this.store.entity(u);
+      if (e.person_id !== null && persons.has(e.person_id)) seen.delete(u);
+    }
+    return [...seen].map(([uid, n]) => ({ uid, name: n }));
+  }
+
+  // --------------------------------------------------------------------------------------------- reading
+
+  /** An entity found by uid, by any address it has had, or by any name it has ever had. */
+  entity(wiki: string, ref: string): EntityView {
+    const w = this.wiki(wiki);
+    const e = this.entityRow(w, ref);
+    const say = describer(this.store, w.id);
+    const names = this.db
+      .prepare<[number], FactRow>(
+        "SELECT * FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0 ORDER BY start_lo, id",
+      )
+      .all(e.id)
+      .map((f) => ({
+        name: f.value_text ?? '',
+        start: f.start_date ? say.date(JSON.parse(f.start_date) as DateSpec) : null,
+        end: f.end_date ? say.date(JSON.parse(f.end_date) as DateSpec) : null,
+        current: f.value_text === e.display_name && f.end_hi === POS_MAX,
+      }));
+    const person = e.person_id !== null ? this.store.entity(e.person_id) : null;
+    return {
+      uid: e.uid,
+      type: e.type_key,
+      name: e.display_name,
+      address: e.slug,
+      formerAddresses: this.db
+        .prepare<[number, string], { slug: string }>(
+          'SELECT slug FROM addresses WHERE entity_id = ? AND slug != ? ORDER BY slug',
+        )
+        .all(e.id, e.slug)
+        .map((r) => r.slug),
+      names,
+      person: person ? { uid: person.uid, name: person.display_name } : null,
+      incarnations: this.db
+        .prepare<[number], { uid: string; ordinal: number; display_name: string }>(
+          'SELECT uid, ordinal, display_name FROM entities WHERE person_id = ? AND deleted = 0 ORDER BY ordinal',
+        )
+        .all(e.id)
+        .map((r) => ({ uid: r.uid, ordinal: r.ordinal, name: r.display_name })),
+      documents: this.db
+        .prepare<[number], { uid: string; name: string; scope: string }>(
+          'SELECT uid, name, scope FROM documents WHERE entity_id = ? AND deleted = 0 ORDER BY id',
+        )
+        .all(e.id)
+        .map((d) => ({ uid: d.uid, name: d.name, scope: JSON.parse(d.scope) as string[] })),
+    };
+  }
+
+  /** A document's blocks in order, each with its permanent uid. */
+  document(uid: string): {
+    uid: string;
+    name: string;
+    entity: string;
+    blocks: { uid: string; content: BlockContent; text: string }[];
+  } {
+    const d = this.store.document(uid);
+    if (d.deleted) throw new WikiError('NOT_FOUND', `Document ${uid} has been deleted.`);
+    const blocks = this.db
+      .prepare<[number], BlockRow>(
+        'SELECT * FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position',
+      )
+      .all(d.id);
+    return {
+      uid: d.uid,
+      name: d.name,
+      entity: this.store.uidOf('entity', d.entity_id),
+      blocks: blocks.map((b) => ({
+        uid: b.uid,
+        content: JSON.parse(b.content) as BlockContent,
+        text: b.text,
+      })),
+    };
+  }
+
+  factView(f: FactRow, say = describer(this.store, f.wiki_id)): FactView {
+    const s: FactState = this.store.factState(f);
+    const value: FactView['value'] =
+      s.value.kind === 'text'
+        ? s.value.text
+        : s.value.kind === 'enum'
+          ? s.value.value
+          : s.value.kind === 'number'
+            ? s.value.number
+            : s.value.kind === 'entity'
+              ? { entity: s.value.entity, name: this.store.entity(s.value.entity).display_name }
+              : { date: s.value.date, text: say.date(s.value.date) };
+    return {
+      fact: f.uid,
+      subject: s.subject,
+      property: f.property,
+      role: f.role,
+      value,
+      start: s.start ? say.date(s.start) : null,
+      end: s.end ? say.date(s.end) : null,
+      canon: f.status,
+      ...(s.sources.length ? { sources: s.sources } : {}),
+      ...(f.stale ? { stale: true as const } : {}),
+      ...(s.question ? { question: s.question } : {}),
+      ...(s.contest ? { contest: s.contest } : {}),
+      ...(s.rulings.length ? { rulings: s.rulings } : {}),
+      ...(s.document ? { document: s.document } : {}),
+    };
+  }
+
+  /** The query interval of a date (any precision): the moments it could denote. */
+  private queryRange(w: WikiRow, date: DateSpec): Range {
+    const d = dateSpecSchema.parse(date);
+    return rangeOf(this.store.calendar(w.id), d, (uid) => this.store.eventRange(this.store.entity(uid).id));
+  }
+
+  private factsAt(
+    entityId: number,
+    q: Range,
+    say: ReturnType<typeof describer>,
+    includeFalse: boolean,
+  ): FactAt[] {
+    const rows = this.db
+      .prepare<[number], FactRow>(
+        'SELECT * FROM facts WHERE subject_id = ? AND deleted = 0 ORDER BY property, start_lo, id',
+      )
+      .all(entityId);
+    const out: FactAt[] = [];
+    for (const f of rows) {
+      const j = judge(this.store, f, q, say);
+      if (j.truth === 'false' && !includeFalse) continue;
+      out.push({ ...this.factView(f, say), ...j });
+    }
+    return out;
+  }
+
+  /**
+   * An entity's state as of a date (design 2D): every fact judged true, possibly, unresolved or contested (false ones
+   * left out unless asked for), its names then, a person's lives, and its relationships with the phases that apply.
+   */
+  asOf(wiki: string, ref: string, date: DateSpec, o: { includeFalse?: boolean } = {}): AsOf {
+    const w = this.wiki(wiki);
+    const e = this.entityRow(w, ref);
+    const say = describer(this.store, w.id);
+    const q = this.queryRange(w, date);
+    const facts = this.factsAt(e.id, q, say, o.includeFalse === true);
+    const lives = this.db
+      .prepare<[number], { id: number; uid: string; ordinal: number; display_name: string }>(
+        'SELECT id, uid, ordinal, display_name FROM entities WHERE person_id = ? AND deleted = 0 ORDER BY ordinal',
+      )
+      .all(e.id);
+    const relationships: AsOf['relationships'][number][] = [];
+    const parts = this.db
+      .prepare<[number], FactRow>(
+        "SELECT f.* FROM facts f JOIN entities r ON r.id = f.subject_id WHERE f.value_entity = ? AND f.property = 'participant' AND f.deleted = 0 AND r.type_key = 'relationship' AND r.deleted = 0",
+      )
+      .all(e.id);
+    for (const p of parts) {
+      const j = judge(this.store, p, q, say);
+      if (j.truth === 'false') continue;
+      const rel = this.store.entity(p.subject_id);
+      const phases = this.db
+        .prepare<[number], FactRow>(
+          "SELECT * FROM facts WHERE subject_id = ? AND property = 'phase' AND deleted = 0 ORDER BY start_lo, id",
+        )
+        .all(rel.id)
+        .map((f) => ({ ...this.factView(f, say), ...judge(this.store, f, q, say) }))
+        .filter((f) => f.truth !== 'false');
+      relationships.push({
+        uid: rel.uid,
+        name: rel.display_name,
+        role: p.role,
+        participation: j.truth,
+        phases,
+      });
+    }
+    return {
+      entity: { uid: e.uid, type: e.type_key, currentName: e.display_name },
+      date: { text: say.date(date), lo: q.lo, hi: q.hi },
+      names: facts
+        .filter((f) => f.property === 'name')
+        .map((f) => ({
+          name: typeof f.value === 'string' ? f.value : '',
+          truth: f.truth,
+          ...(f.reason ? { reason: f.reason } : {}),
+        })),
+      facts,
+      incarnations: lives.map((l) => ({
+        uid: l.uid,
+        ordinal: l.ordinal,
+        name: l.display_name,
+        facts: this.factsAt(l.id, q, say, o.includeFalse === true),
+      })),
+      relationships,
+    };
+  }
+
+  /**
+   * Every fact of a property that holds (or may hold) at a date, across the wiki: who ruled where, who was alive. Uses
+   * the as-of index (`facts_when`, an R*Tree) as a filter; the exact positions decide.
+   */
+  holdersAsOf(wiki: string, property: string, date: DateSpec, o: { limit?: number } = {}): FactAt[] {
+    const w = this.wiki(wiki);
+    const say = describer(this.store, w.id);
+    const q = this.queryRange(w, date);
+    const rows = this.db
+      .prepare<[number, number, number, string, number], FactRow>(
+        `SELECT f.* FROM facts_when t JOIN facts f ON f.id = t.id
+         WHERE t.lo < ? AND t.hi > ? AND f.wiki_id = ? AND f.property = ? AND f.deleted = 0
+         ORDER BY f.id LIMIT ?`,
+      )
+      .all(q.hi, q.lo, w.id, property, o.limit ?? 1000);
+    const out: FactAt[] = [];
+    for (const f of rows) {
+      const j = judge(this.store, f, q, say);
+      if (j.truth !== 'false') out.push({ ...this.factView(f, say), ...j });
+    }
+    return out;
+  }
+
+  /** An institution's lifecycle (design 1F): the events in which it takes a role its type lists, in date order. */
+  lifecycle(
+    wiki: string,
+    ref: string,
+  ): { event: string; name: string; stage: string; date: string | null }[] {
+    const w = this.wiki(wiki);
+    const e = this.entityRow(w, ref);
+    const stages = this.store.typeDef(w.id, e.type_key)?.lifecycle ?? [];
+    const say = describer(this.store, w.id);
+    return this.db
+      .prepare<[number], { event_id: number; role: string }>(
+        "SELECT f.subject_id AS event_id, f.role FROM facts f JOIN entities ev ON ev.id = f.subject_id WHERE f.value_entity = ? AND f.property = 'participant' AND f.deleted = 0 AND ev.type_key = 'event' AND ev.deleted = 0",
+      )
+      .all(e.id)
+      .filter((r) => r.role !== null && stages.includes(r.role))
+      .map((r) => {
+        const date = this.db
+          .prepare<[number], { value_date: string; value_lo: number }>(
+            "SELECT value_date, value_lo FROM facts WHERE subject_id = ? AND property = 'date' AND deleted = 0 LIMIT 1",
+          )
+          .get(r.event_id);
+        return {
+          event: this.store.uidOf('entity', r.event_id),
+          name: this.store.entity(r.event_id).display_name,
+          stage: r.role ?? '',
+          date: date ? say.date(JSON.parse(date.value_date) as DateSpec) : null,
+          at: date?.value_lo ?? POS_MAX,
+        };
+      })
+      .sort((a, b) => a.at - b.at || stages.indexOf(a.stage) - stages.indexOf(b.stage))
+      .map(({ at: _at, ...r }) => r);
+  }
+
+  impact(uid: string, o: { depth?: number; limit?: number } = {}): Impact {
+    return impactOf(this.store, uid, o);
+  }
+
+  /**
+   * Full-text search (design 4E): passages, and facts (every name an entity has ever had, earlier ones labelled
+   * "formerly"). Each hit points at the exact block or fact.
+   */
+  search(wiki: string, text: string, o: { limit?: number } = {}): SearchHit {
+    const w = this.wiki(wiki);
+    const q = ftsQuery(text);
+    if (!q) return { blocks: [], facts: [] };
+    const limit = o.limit ?? 20;
+    const blocks = this.db
+      .prepare<
+        [string, number, number],
+        { buid: string; duid: string; dname: string; euid: string; ename: string; snip: string }
+      >(
+        `SELECT b.uid AS buid, d.uid AS duid, d.name AS dname, e.uid AS euid, e.display_name AS ename,
+                snippet(blocks_fts, 0, '[', ']', '…', 12) AS snip
+           FROM blocks_fts JOIN blocks b ON b.id = blocks_fts.rowid
+           JOIN documents d ON d.id = b.document_id JOIN entities e ON e.id = d.entity_id
+          WHERE blocks_fts MATCH ? AND d.wiki_id = ? ORDER BY rank LIMIT ?`,
+      )
+      .all(q, w.id, limit)
+      .map((r) => ({
+        block: r.buid,
+        document: r.duid,
+        documentName: r.dname,
+        entity: r.euid,
+        entityName: r.ename,
+        snippet: r.snip,
+      }));
+    const say = describer(this.store, w.id);
+    const facts = this.db
+      .prepare<[string, number, number], FactRow>(
+        `SELECT f.* FROM facts_fts JOIN facts f ON f.id = facts_fts.rowid
+          WHERE facts_fts MATCH ? AND f.wiki_id = ? AND f.deleted = 0 ORDER BY rank LIMIT ?`,
+      )
+      .all(q, w.id, limit)
+      .map((f) => ({
+        ...this.factView(f, say),
+        entityName: this.store.entity(f.subject_id).display_name,
+        formerly: f.property === 'name' && f.end_hi !== POS_MAX,
+      }));
+    return { blocks, facts };
+  }
+
+  /** A record's history: every change, oldest first, with the revision that made it. */
+  history(
+    uid: string,
+  ): { revision: string; author: string; appliedAt: number | null; before: unknown; after: unknown }[] {
+    const kind: ItemKind | null = uid.startsWith('e_')
+      ? 'entity'
+      : uid.startsWith('f_')
+        ? 'fact'
+        : uid.startsWith('d_')
+          ? 'document'
+          : uid.startsWith('b_')
+            ? 'block'
+            : null;
+    if (!kind)
+      throw new WikiError('INVALID', `${uid} has no history (entities, facts, documents and blocks do).`);
+    const id =
+      kind === 'entity'
+        ? this.store.entity(uid).id
+        : kind === 'fact'
+          ? this.store.fact(uid).id
+          : kind === 'document'
+            ? this.store.document(uid).id
+            : this.store.block(uid).id;
+    return this.db
+      .prepare<
+        [string, number],
+        { uid: string; author: string; applied_at: number | null; before: string | null; after: string }
+      >(
+        'SELECT r.uid, r.author, r.applied_at, c.before, c.after FROM changes c JOIN revisions r ON r.id = c.revision_id WHERE c.item_kind = ? AND c.item_id = ? ORDER BY c.id',
+      )
+      .all(kind, id)
+      .map((c) => ({
+        revision: c.uid,
+        author: c.author,
+        appliedAt: c.applied_at,
+        before: c.before ? (JSON.parse(c.before) as unknown) : null,
+        after: JSON.parse(c.after) as unknown,
+      }));
+  }
+
+  /** Why a fact stands (design 5D's `why`): the rulings it cites, the facts a deduction follows from, its history. */
+  why(uid: string) {
+    const f = this.store.fact(uid);
+    const s = this.store.factState(f);
+    const rulings = s.rulings.map((r) =>
+      this.db
+        .prepare<[string], { uid: string; decided_on: string; summary: string; words: string }>(
+          'SELECT uid, decided_on, summary, words FROM rulings WHERE uid = ?',
+        )
+        .get(r)!,
+    );
+    return {
+      fact: this.factView(f),
+      rulings,
+      sources: s.sources.map((x) => this.factView(this.store.fact(x))),
+      history: this.history(uid),
+    };
+  }
+
+  openQuestions(wiki: string): { question: string; kind: string; text: string; items: string[] }[] {
+    const w = this.wiki(wiki);
+    return this.db
+      .prepare<[number], { id: number; uid: string; kind: string; text: string }>(
+        "SELECT id, uid, kind, text FROM questions WHERE wiki_id = ? AND state = 'open' ORDER BY id",
+      )
+      .all(w.id)
+      .map((q) => ({
+        question: q.uid,
+        kind: q.kind,
+        text: q.text,
+        // The records it names, and the unresolved facts attached to it (design 3A).
+        items: this.db
+          .prepare<[number, number], { item_kind: 'entity' | 'fact' | 'block'; item_id: number }>(
+            `SELECT item_kind, item_id FROM question_items WHERE question_id = ?
+             UNION SELECT 'fact', id FROM facts WHERE question_id = ? AND deleted = 0`,
+          )
+          .all(q.id, q.id)
+          .map((i) => this.store.uidOf(i.item_kind, i.item_id)),
+      }));
+  }
+
+  // --------------------------------------------------------------------------------------------- writing
+
+  workstream(wiki: string, title: string): string {
+    const w = this.wiki(wiki);
+    const uid = this.store.uid('w');
+    this.db
+      .prepare('INSERT INTO workstreams (uid, wiki_id, title, created_at) VALUES (?, ?, ?, ?)')
+      .run(uid, w.id, title, this.store.now());
+    return uid;
+  }
+
+  /** Records a creative decision agreed in conversation on a workstream (the durable hand-off, design 3C). */
+  decide(workstream: string, text: string): void {
+    const row = this.db
+      .prepare<[string], { id: number; decisions: string }>(
+        'SELECT id, decisions FROM workstreams WHERE uid = ?',
+      )
+      .get(workstream);
+    if (!row) throw new WikiError('NOT_FOUND', `No workstream ${workstream}.`);
+    const decisions = JSON.parse(row.decisions) as { text: string; at: number }[];
+    decisions.push({ text, at: this.store.now() });
+    this.db
+      .prepare('UPDATE workstreams SET decisions = ? WHERE id = ?')
+      .run(JSON.stringify(decisions), row.id);
+  }
+
+  openRevision(
+    wiki: string,
+    o: { author: string; summary?: string; workstream?: string; housekeeping?: boolean },
+  ): string {
+    return this.revisions.open(this.wiki(wiki).id, o);
+  }
+
+  addOperations(revision: string, ops: readonly unknown[]) {
+    return this.revisions.add(revision, ops);
+  }
+
+  preview(revision: string) {
+    return this.revisions.preview(revision);
+  }
+
+  apply(revision: string): ApplyResult {
+    return this.revisions.apply(revision);
+  }
+
+  /** A change wrapped in a revision of its own, applied at once (design 5D: "a single edit is wrapped automatically"). */
+  edit(
+    wiki: string,
+    o: { author: string; summary?: string; workstream?: string; housekeeping?: boolean },
+    ops: readonly unknown[],
+  ): ApplyResult {
+    const rev = this.openRevision(wiki, o);
+    try {
+      this.addOperations(rev, ops);
+      return this.apply(rev);
+    } catch (e) {
+      this.db.prepare("UPDATE revisions SET state = 'abandoned' WHERE uid = ? AND state = 'draft'").run(rev);
+      throw e;
+    }
+  }
+
+  revert(
+    wiki: string,
+    revision: string,
+    o: { author: string; summary?: string; workstream?: string },
+  ): ApplyResult {
+    return this.revisions.revert(this.wiki(wiki).id, revision, o);
+  }
+}
+
+/** A user's words as an FTS5 query: each word quoted (no operators), the last one a prefix. */
+export function ftsQuery(text: string): string | null {
+  const words = text.normalize('NFKC').match(/[\p{L}\p{N}]+/gu) ?? [];
+  if (words.length === 0) return null;
+  return words.map((w, i) => `"${w}"${i === words.length - 1 ? '*' : ''}`).join(' ');
+}
+
+/** A name as an FTS5 phrase (exact words in order). */
+function ftsPhrase(text: string): string | null {
+  const words = text.normalize('NFKC').match(/[\p{L}\p{N}]+/gu) ?? [];
+  return words.length ? `"${words.join(' ')}"` : null;
+}
+
+export { POS_MAX, POS_MIN };

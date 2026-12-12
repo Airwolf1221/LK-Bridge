@@ -1,3 +1,4 @@
+import { dirname, join, resolve } from 'node:path';
 import * as z from 'zod';
 import { DEFAULT_LK_BASE_URL } from '../lk/constants.js';
 import { TIER_IDS, type TierId } from '../lk/registry-types.js';
@@ -62,6 +63,10 @@ export const MAIN_ENV_SCHEMA = z.object({
   PORT: intFrom(8787, 1, 65535),
   BRIDGE_PUBLIC_URL: z.url(),
   DB_PATH: z.string().min(1).default('./data/bridge.db'),
+  // W1 (ADR 0104): the wiki's own store. Off by default: with it off the bridge starts and behaves exactly as before.
+  WIKI_ENABLED: bool(false),
+  // The wiki's own SQLite file (never the bridge's); unset: wiki.db next to DB_PATH.
+  WIKI_DB_PATH: z.string().min(1).optional(),
 
   // LegendKeeper. The projects themselves (LK_PROJECTS and each LK_PROJECT_<NAME>_API_KEY, or the single-project
   // form's LK_API_KEY / LK_PROJECT_ID / LK_PROJECT_NAME) are read by `projectsFrom` below: their names are dynamic.
@@ -117,6 +122,12 @@ export interface Config {
     readonly host: string;
     readonly port: number;
     readonly publicUrl: string;
+    readonly dbPath: string;
+  };
+  /** W1 (ADR 0104): the wiki's own store, opened at start only when enabled. */
+  readonly wiki: {
+    readonly enabled: boolean;
+    /** WIKI_DB_PATH, or wiki.db next to DB_PATH. */
     readonly dbPath: string;
   };
   readonly lk: {
@@ -381,10 +392,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
   const dayOrder = dayOrderMessage(dayReserveFloors);
   if (dayOrder !== null) throw new ConfigError([`RESERVE_DAY_FLOOR_*: ${dayOrder}`]);
+  // W1 (ADR 0104): the wiki never shares the bridge's file.
+  if (e.WIKI_ENABLED && resolve(wikiDbPath(e.DB_PATH, e.WIKI_DB_PATH)) === resolve(e.DB_PATH))
+    throw new ConfigError([
+      'WIKI_DB_PATH: must not be the bridge database (DB_PATH): the wiki keeps its own file',
+    ]);
   return {
     env: e.NODE_ENV,
     logLevel: e.LOG_LEVEL,
     server: { host: e.HOST, port: e.PORT, publicUrl: e.BRIDGE_PUBLIC_URL, dbPath: e.DB_PATH },
+    wiki: { enabled: e.WIKI_ENABLED, dbPath: wikiDbPath(e.DB_PATH, e.WIKI_DB_PATH) },
     lk: {
       projects: projects.projects,
       defaultProject: projects.defaultProject,
@@ -440,3 +457,9 @@ export { defaultPolicySettings, loadPolicyConfig, PolicyConfigError, type Policy
 export * from './tools.js';
 export * from './admin.js';
 export * from './maintenance.js';
+
+/** W1 (ADR 0104): the wiki's database path: WIKI_DB_PATH, or `wiki.db` next to the bridge's database. */
+export function wikiDbPath(dbPath: string, wikiPath: string | undefined): string {
+  if (wikiPath !== undefined && wikiPath.trim() !== '') return wikiPath;
+  return dbPath === ':memory:' ? ':memory:' : join(dirname(dbPath), 'wiki.db');
+}
