@@ -18,7 +18,7 @@
  *   worked out again (precompute and queue alike), never served.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { Inconsistencies } from '../../src/inconsistencies/service.js';
+import { DIGEST_SCHEME, Inconsistencies } from '../../src/inconsistencies/service.js';
 import { CLEANUP_WORKSTREAM } from '../../src/cleanup/write.js';
 import { IDENTITY_KEYS } from '../packs/world.js';
 import { SidebarModel } from '../resources/world.js';
@@ -698,7 +698,7 @@ describe('I1.1 reconciliation: the digest scheme', () => {
       (inc as any).results.clear();
       return was;
     };
-    const noOldRows = () => [...inc.store.digests(PROJECT).values()].every((r) => r.scheme === 2);
+    const noOldRows = () => [...inc.store.digests(PROJECT).values()].every((r) => r.scheme === DIGEST_SCHEME);
 
     const was = await plantOld();
     expect(was.get(TITANIA)).toBeTruthy();
@@ -711,7 +711,7 @@ describe('I1.1 reconciliation: the digest scheme', () => {
     const after = inc.store.digests(PROJECT);
     for (const s of now) {
       const row = after.get(s.key)!;
-      expect(row.scheme, s.name).toBe(2);
+      expect(row.scheme, s.name).toBe(DIGEST_SCHEME);
       expect(row.authorityDigest, s.name).not.toBeNull();
       expect(row.digest, s.name).toBe(fresh.get(s.key));
     }
@@ -727,7 +727,10 @@ describe('I1.1 reconciliation: the digest scheme', () => {
       cursor = page.nextCursor ?? undefined;
     } while (cursor);
     for (const s of due) if (fresh.has(s.key)) expect(s.digest, s.subject).toBe(fresh.get(s.key));
-    expect(inc.store.digests(PROJECT).get(TITANIA)).toMatchObject({ scheme: 2, digest: fresh.get(TITANIA) });
+    expect(inc.store.digests(PROJECT).get(TITANIA)).toMatchObject({
+      scheme: DIGEST_SCHEME,
+      digest: fresh.get(TITANIA),
+    });
     expect(noOldRows()).toBe(true);
   });
 });

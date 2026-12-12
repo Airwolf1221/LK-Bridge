@@ -111,8 +111,9 @@ import {
 } from './store.js';
 import { consistencyCheck } from './checks/consistency.js';
 import { chronologyProseCheck } from './checks/chronology-prose.js';
+import { stalePageNameCheck } from './checks/stale-page-names.js';
 import { retiredDescriptionCheck } from './checks/retired-descriptions.js';
-import type { RetiredAuditItem } from '../inconsistencies/service.js';
+import type { RetiredAuditItem, StaleNameAuditItem } from '../inconsistencies/service.js';
 import type { ProseItem } from '../chronology/prose.js';
 import { narrativeCheck } from './checks/narrative.js';
 import { writesCheck } from './checks/writes.js';
@@ -180,6 +181,8 @@ export const CHECKS: readonly {
   { id: 'chronology-prose', run: chronologyProseCheck },
   // I1 (ADR 0094): retired descriptions (computed by the inconsistencies service from the full-text index).
   { id: 'retired-descriptions', run: retiredDescriptionCheck },
+  // I1.4 (ADR 0103, part 6): citations of a page by a title it no longer has (the inconsistencies service's, free).
+  { id: 'stale-page-names', run: stalePageNameCheck },
   // M1 (ADR 0093): map pages and their tabs (report only).
   { id: 'maps', run: mapsCheck },
 ];
@@ -259,6 +262,8 @@ export interface AuditDeps {
   ) => Promise<{ readonly items: readonly ProseItem[]; readonly summary: string } | null>;
   /** I1 (ADR 0094): the retired-description findings of a project (null: none declared, or not available). Free. */
   readonly retiredDescriptions?: (projectId: string) => Promise<readonly RetiredAuditItem[] | null>;
+  /** I1.4 (ADR 0103, part 6): the stale title citations of a project (null: not available). Free. */
+  readonly stalePageNames?: (projectId: string) => Promise<readonly StaleNameAuditItem[] | null>;
   /**
    * I1.2 (ADR 0097): the canon scans that ride the audit (the legacy era dates, then the current-canon clean-up's
    * detection). Free: the index, the calendar and the patterns. Their findings live on their own panes.
@@ -735,6 +740,8 @@ export class Audits {
       await slicer.turn();
       const retired = await this.retiredItems(projectId);
       await slicer.turn();
+      const staleNames = await this.staleNameItems(projectId);
+      await slicer.turn();
       await this.runCanonScans(projectId);
       await slicer.turn();
       const ctxBase = this.context(
@@ -751,7 +758,8 @@ export class Audits {
       );
       const ctx0: AuditContext = prose ? { ...ctxBase, chronologyProse: prose.items } : ctxBase;
       const ctx1: AuditContext = retired ? { ...ctx0, retiredDescriptions: retired } : ctx0;
-      const ctx: AuditContext = mapsIn ? { ...ctx1, maps: mapsIn } : ctx1;
+      const ctx2: AuditContext = staleNames ? { ...ctx1, stalePageNames: staleNames } : ctx1;
+      const ctx: AuditContext = mapsIn ? { ...ctx2, maps: mapsIn } : ctx2;
       const drafts: FindingDraft[] = [];
       for (const c of CHECKS) {
         // v3 F6a.1 (ADR 0076 amendment 1): the run yields to the event loop between the checks; R4 B12 (A8-01): and
@@ -1392,6 +1400,7 @@ export class Audits {
       check === 'templated-names' ? this.templatedNamesInput(projectId, prep.characterPages) : null;
     const prose = check === 'chronology-prose' ? await this.proseItems(projectId) : null;
     const retired = check === 'retired-descriptions' ? await this.retiredItems(projectId) : null;
+    const staleNames = check === 'stale-page-names' ? await this.staleNameItems(projectId) : null;
     const base = this.context(
       projectId,
       model,
@@ -1408,6 +1417,7 @@ export class Audits {
       ...base,
       ...(prose ? { chronologyProse: prose.items } : {}),
       ...(retired ? { retiredDescriptions: retired } : {}),
+      ...(staleNames ? { stalePageNames: staleNames } : {}),
       ...(prep.mapsIn ? { maps: prep.mapsIn } : {}),
     };
   }
@@ -1671,6 +1681,17 @@ export class Audits {
       return await this.d.retiredDescriptions(projectId);
     } catch (e) {
       this.d.log?.warn({ err: e, projectId }, 'the retired-description check could not run; it is skipped');
+      return null;
+    }
+  }
+
+  /** I1.4 (ADR 0103, part 6): the stale title citations, or null (not available, or they could not be read: logged). */
+  private async staleNameItems(projectId: string): Promise<readonly StaleNameAuditItem[] | null> {
+    if (!this.d.stalePageNames) return null;
+    try {
+      return await this.d.stalePageNames(projectId);
+    } catch (e) {
+      this.d.log?.warn({ err: e, projectId }, 'the stale page-name check could not run; it is skipped');
       return null;
     }
   }

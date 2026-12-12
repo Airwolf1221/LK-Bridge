@@ -149,7 +149,8 @@ const declaration = {
   identityPageId: 'mehr1cor',
   authorityPageIds: ['mehrrcon', 'mehrrvis', 'mehrrper'],
   terms: ['blonde', 'blue-violet'],
-  replacement: 'copper-auburn',
+  replacementTerm: 'copper-auburn',
+  explanation: 'copper-auburn hair and amber eyes',
   aliases: ['Mehrana', 'Mehrana al-Khalid'],
   note: '',
   active: true,
@@ -333,14 +334,16 @@ describe('the Inconsistencies page (I1)', () => {
     await user.type(within(form).getByLabelText(/^Subject/), 'Mehrana II al-Khalid');
     await user.type(within(form).getByLabelText(/^Authority pages/), 'mehr2cor, mehr2vis');
     await user.type(within(form).getByLabelText(/^Retired terms/), 'silver, grey-eyed');
-    await user.type(within(form).getByLabelText(/^What replaced them/), 'black');
+    await user.type(within(form).getByLabelText(/^Replacement term/), 'black');
+    await user.type(within(form).getByLabelText(/^Explanation/), 'black hair, dark eyes');
     await user.click(within(form).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.find('POST', '/inconsistencies/declarations')).toHaveLength(1));
     expect(api.find('POST', '/inconsistencies/declarations')[0]!.body).toEqual({
       subject: 'Mehrana II al-Khalid',
       authorityPageIds: ['mehr2cor', 'mehr2vis'],
       terms: ['silver', 'grey-eyed'],
-      replacement: 'black',
+      replacementTerm: 'black',
+      explanation: 'black hair, dark eyes',
       aliases: [],
       note: '',
       active: true,

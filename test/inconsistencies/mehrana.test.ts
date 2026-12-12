@@ -118,7 +118,7 @@ beforeAll(async () => {
       identityPageId: C.mehrana1,
       authorityPageIds: [M.continuity, M.visual, M.personality],
       terms: ['blonde', 'blue-violet'],
-      replacement: 'copper-auburn',
+      replacementTerm: 'copper-auburn',
       aliases: ['Mehrana', 'Mehrana al-Khalid'],
     },
     'owner',
@@ -153,7 +153,7 @@ describe('Part 1: retired descriptions (the nightly audit)', () => {
       kind: 'plain',
       section: 'White Mane and the Ulkun',
       pageName: '[BSRC] Nomad Frontier - Region',
-      replacement: 'copper-auburn',
+      replacementTerm: 'copper-auburn',
     });
     expect((f.evidence.authorityPages as { id: string }[]).map((a) => a.id)).toEqual([
       M.continuity,

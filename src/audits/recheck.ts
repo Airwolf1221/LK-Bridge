@@ -52,6 +52,8 @@ export type RecheckCheck =
   | 'writes'
   | 'chronology-prose'
   | 'retired-descriptions'
+  /** I1.4 (ADR 0103, part 6): citations of a page by a title it no longer has. */
+  | 'stale-page-names'
   | 'maps'
   /** The undated-events scan (its own category, committed by the scan). */
   | 'undated';
@@ -99,6 +101,7 @@ export const CHECK_LABEL: Readonly<Record<RecheckCheck, string>> = {
   writes: 'the unsettled writes check',
   'chronology-prose': 'the chronology prose check',
   'retired-descriptions': 'the retired descriptions check',
+  'stale-page-names': 'the stale page-name check',
   maps: 'the map pages check',
   undated: 'the undated events scan',
 };
@@ -285,6 +288,11 @@ export const RECHECK: Readonly<Record<FindingCode, RecheckSpec>> = {
   // ---- retired descriptions
   retired_description: run('retired-descriptions', RETIRED_WHY),
   retired_description_negated: run('retired-descriptions', RETIRED_WHY),
+  // ---- I1.4: stale title citations
+  stale_page_name: run(
+    'stale-page-names',
+    'This finding comes from the rename history and the full-text index; the check is run again over them as they are now.',
+  ),
   // ---- maps
   map_page_name_nonstandard: own('maps', { parent: 'read' }),
   map_tab_name_nonstandard: own('maps'),

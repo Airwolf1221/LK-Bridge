@@ -75,6 +75,10 @@ export function bridgeProseFixer(deps: ToolDeps): ProseFixer {
     const r = await runProseFix(pd, mctx, audits.store, {
       pageId: f.pageId,
       ...(o.codes ? { codes: o.codes } : {}),
+      // I1.4 (ADR 0103, part 6): a stale title citation's fix, under its own name and group.
+      ...(o.codes?.includes('stale_page_name')
+        ? { as: { name: 'page_name_fix', group: 'Page names', noun: ['page-name fix', 'page-name fixes'] } }
+        : {}),
       dryRun: false,
       tool: PROSE_FIX_TOOL,
     });

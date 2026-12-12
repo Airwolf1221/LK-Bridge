@@ -179,10 +179,19 @@ export const CLEANUP_AMBIGUOUS_PATTERNS: readonly string[] = [
 ];
 
 /** C1.1: the names that make "rewrite" in-world (the Spark's rewriting of history). */
-export const CLEANUP_IN_WORLD_CONTEXT: readonly string[] = [String.raw`\bYue\s+Bailu\b`];
+/**
+ * I1.4 (ADR 0103, part 10): "Bailu" alone counts as well as "Yue Bailu"; and the rule counts the page as well as the
+ * passage: every page of her set (`pageInWorldContext`) is in-world throughout.
+ */
+export const CLEANUP_IN_WORLD_CONTEXT: readonly string[] = [String.raw`\b(?:Yue\s+)?Bailu\b`];
 
 /** C1.1: a heading that opens a retained account (the sections after it follow it), and one where current canon resumes. */
 export const CLEANUP_RETAINED_HEADING = String.raw`\bretained (?:source|account|history|material|version)s?\b|\bnon-current\b|\b(?:legacy|superseded|archived|former) (?:account|version)s?\b`;
+/**
+ * I1.4 (ADR 0103, part 7): a same-level section after a retained account runs on with it only while its heading is
+ * another retained heading or of the "Late … State" form ("Late Second-Age State"); the first other heading ends it.
+ */
+export const CLEANUP_RETAINED_RUN_ON = String.raw`^\s*late\b[\p{L}\p{N}\s'’-]*\bstate\b`;
 export const CLEANUP_RESUMES_HEADING = String.raw`\b(?:current|present(?:-day)?|today|as it stands|now)\b`;
 
 /** One entry of the era map: an archive era and the age it maps to (backward: counted back from that age's start). */

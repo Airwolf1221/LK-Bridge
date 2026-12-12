@@ -168,6 +168,8 @@ An `AMBIGUOUS` answer for one character's pages lists each with its role and say
   names or ids) instead of `resource` to do several pages as one job.
 - `read_document` returns a page's document as Markdown, with the document version and the list of keep regions.
   `outline: true` returns just the headings; `section: "Biography > Early Life"` just that section. Use them on long pages.
+  `format: "json"` with `section` returns that section's raw blocks (`content.blocks`, with their ids, unsupported
+  blocks included), for block-by-block tools; `format: "json"` with `outline` is refused.
   Maps, timelines and boards come back as read-only Markdown.
 - Long results are stored and returned as a **handle**: read them with `bridge_result_page`. Results are summaries unless
   you pass `detail: "full"` where a tool offers it.
@@ -230,8 +232,18 @@ edit another section, or tell the owner; `get_resource` and `set_facts` still wo
 
 **When you rewrite, declare what you retired.** A rewrite that drops a description of a subject (a hair colour, a
 title, a former name, an era date) leaves every other page that still says it behind. After the write, declare it with
-`inconsistency_declare_retired` (the subject, the retired terms, what replaced them, and the basis: the pages you
-rewrote and what changed); the nightly audit then finds every passage still using it. Unsure what you dropped? Ask
+`inconsistency_declare_retired` (the subject, the retired terms, and the basis: the pages you rewrote and what
+changed); the nightly audit then finds every passage still using it. What replaced the terms goes in two fields:
+
+- **`replacementTerm`** (optional): a drop-in that can stand where the old term stood, word for word ("Mehrana
+  al-Azraq", "Qishen", "copper-auburn"): at most four words and 80 characters, no sentence punctuation. Fix substitutes
+  only this. A sentence is refused (`NOT_A_DROP_IN`): put it in the explanation.
+- **`explanation`** (optional, at most 1,000 characters): what replaced them, for the owner and agents. It is **never
+  pasted into a page**. With no drop-in, the owner's item offers no Fix: it waits for a sweep's correction (a report
+  whose correction rewrites the passage) or the owner's Edit and apply.
+
+A retired term that is the name of a current page ("Velara", "Dar al-Khuld") is refused (`TERM_IS_A_NAME`): the audit
+would flag every mention of the page. Only the owner can keep one. Unsure what you dropped? Ask
 `inconsistency_retired_candidates` for the words an earlier snapshot of the subject's authority pages held that they no
 longer do. Write current canon as it stands, never as a history of its versions (part `Current canon only`): a write
 that adds design history carries a `canonOnly` warning, or is refused (`CANON_ONLY`) where the owner set that.
@@ -1763,6 +1775,10 @@ audit), and page with `limit` and `offset`; `detail: "full"` adds each finding's
   `write_page` cannot change it as text: tell the owner (the dashboard splits it, block by block). A page with inline
   icons (`inline_icon_page`) is refused by `write_page`: do not try to rewrite it.
 - Acknowledged findings are hidden by default (the owner decided they are fine as they are); do not "fix" them.
+- **A page cited by a title it no longer has** (`stale_page_name`): the text names another page by a former title
+  (from a rename the bridge saw, a lifecycle rename or a pack rename). The finding gives the current title, and the
+  owner's "Apply fix" replaces it (one job, If-Match). A sentence that names the old title as such ("formerly …",
+  "renamed from …") is left alone, and so is a title another page has now.
 - **Each finding's `recheck`** says what the owner can do to confirm it now: `mode: "pages"` (the dashboard's
   **Re-check** reads the `pages` it involves live and runs its check again), `mode: "check"` (**Run this check now**
   runs its check over the current snapshot plus the pages written since; `reason` says why it is not a page re-check),
@@ -1779,8 +1795,9 @@ audit), and page with `limit` and `offset`; `detail: "full"` adds each finding's
 
 ## Inconsistency sweeps
 
-A sweep reads what the repository says about one subject at a time (a current Main CANON character, or the subject of
-one of the retired descriptions) and **decides**, from evidence, which of two passages that disagree is right. You
+A sweep reads what the repository says about one subject at a time (a current Main CANON character, the subject of
+one of the retired descriptions, or an **owner page**: a polity, place, institution, event or conflict of current
+canon, once it is put at the front or reported; name it by its name, its page id or `owner:<page id>`) and **decides**, from evidence, which of two passages that disagree is right. You
 report the decision; you never edit; the owner confirms it on the dashboard's Inconsistencies page (Fix, Flip,
 Not a conflict or Not now). The tools are free (the bridge's snapshots and its full-text index: no LegendKeeper request,
 no budget):
@@ -1797,7 +1814,12 @@ no budget):
     snapshots do not reach back further (it is at least that old); `afterSnapshots` means it is newer than every
     snapshot.
   - **`dates`**: each date in it, marked `valid` (the calendar reads it), `invalid` (a day or year the calendar
-    refuses), or `legacy` (an archive era, with its conversion).
+    refuses), `legacy` (an archive era, with its conversion) or `partial` (a day and month with no year the passage
+    gives: never invalid). A day and month without a year take the year of the nearest earlier date in the passage
+    (`yearFrom: "inferred"`); a range ("Jehet 11th–18th, 4A 424") is read whole (`yearFrom: "range"`, with `read`); a
+    missing comma before the year is a `style` note, never invalid.
+  - **Names** are matched as whole names: never inside a hyphenated compound ("Velara-born") or a longer proper name
+    ("Velara Annals"). An identity value that is "Not applicable…" or reads as a sentence is no name.
   - **`people`**: the names in it and whom each resolves to.
 
   Then the owner's decisions and answers, earlier reports, and `rules` (the deciding order below). A large subject
@@ -1814,10 +1836,19 @@ no budget):
     non-current) is refused (`PASSAGE_NOT_CANON`). Every side of a question needs a passage, and a question needs two
     sides at least.
   - **`answering`**: the key of an item the owner answered (below): your report files the corrections it awaits.
+  - **A question is short.** The sides are the options: give each its passage and a `side` label (at most 80
+    characters). The `question` is one sentence of at most 200 characters naming only what the owner chooses between,
+    never listing the sides; what the owner needs to know goes in `context` (at most 300 characters); your reasoning in
+    `reasoning`. Over-long text is refused (`QUESTION_TOO_LONG`, `CONTEXT_TOO_LONG`) with how to shorten it, and
+    nothing is recorded. The owner sees each side's passage as its block (a paragraph, a list), never a run of text.
+  - **A report is fixed only when every losing passage is.** With several losing passages, the item stays open and shows
+    how many are corrected ("2 of 5").
 - **`inconsistency_mark_checked`** (read): the subjects you finished, at the `digest` you read.
 - **`inconsistency_decisions`** (read): the owner's decisions, each with what it means: **Not a conflict** (never report
   it again), **Not now** (report it again only once its passages change), **answered** (below), fixed.
-- **`inconsistency_prioritise`** (read): put subjects at the front of the queue (a rename, a rewrite you just made).
+- **`inconsistency_prioritise`** (read): put subjects at the front of the queue (a rename, a rewrite you just made). An
+  owner page (a polity such as Velara, a place, an institution, an event, a conflict) is a subject too: prioritise it
+  by its name or `owner:<page id>`; a Legacy or archived page is refused.
 - **`inconsistency_declare_retired`** (write) and **`inconsistency_retired_candidates`** (read): see `Edit a page's text`
   (declare what you retired whenever you rewrite).
 - **`legacy_dates`** (read) and **`legacy_date_set_kind`** (write): the legacy era dates in current canon (below).
@@ -1925,13 +1956,15 @@ The bridge finds design history every night (heading patterns `CLEANUP_HEADING_P
 - **Headings**: "Design history", "Archived National Detail - …", "Original National Archive - …", "Retired …",
   "Retained account", "Non-current", "author-facing" notes and the like. Never a bare "Provenance": Provenance Magic, a
   race's provenance or "Visual Provenance" are in-world; only the provenance of the text itself ("Design provenance",
-  "Provenance notes") is design history. The sections **after a retained account's heading** ("Late Second-Age State"
-  after "Retained account") are design history too, until a heading where the current account resumes ("Current…",
-  "Present-day…").
+  "Provenance notes") is design history. A retained account takes its own subsections, and the same-level sections
+  after it **only while** they are another retained heading or of the **"Late … State"** form ("Late Second-Age
+  State"); the first other heading ("Offices and Ranks", "Structure") ends it, and is current canon.
 - **Phrases**: "the former 3E 588 date", "not adopted", "supersedes the old", "the discarded", "is retired", "the
   removed …", "author-facing" (always design material), and the rest of the list.
-- **"Rewrite" and "pre-rewrite"** are in-world where the passage or its section mentions Yue Bailu (the Spark's
-  rewriting of history), and never flagged there; anywhere else they are design history, found as **ambiguous**:
+- **"Rewrite" and "pre-rewrite"** are in-world on **every page of Yue Bailu's set** (her index and the pages under it,
+  her own pages, a page titled for her, a relationship page naming her) and wherever a passage or its section names
+  her ("Bailu" alone counts as well as "Yue Bailu"): the Spark's rewriting of history, never flagged there, and a
+  proposal resting on them alone is refused (`IN_WORLD_CONTEXT`); anywhere else they are design history, found as **ambiguous**:
   propose them, never trim them directly (`AMBIGUOUS_NEEDS_PROPOSAL`).
 - **Negated retired mentions** ("copper-auburn, not blonde") are findings too, and the same item as on the
   Inconsistencies page: removing one there or here resolves both.
@@ -1954,7 +1987,12 @@ Four tools:
   no archive copy): a proposal the owner
   accepts, edits and accepts, or rejects on the dashboard's Clean-up page. It is flagged where the Legacy Canon Archive
   holds no copy of the text. At most `CLEANUP_PROPOSALS_PER_RUN_MAX` (15) per run. A rejected removal is never proposed
-  again (`REJECTED_BY_OWNER`).
+  again (`REJECTED_BY_OWNER`). **Keep it short and structured:** a `summary` of what it does in one sentence of at most
+  200 characters ("Removes the author-facing notes on the Saray Oratrice."), a `question` only if the owner must decide
+  more than accept or reject (one sentence, at most 200), and a `context` of at most 300 characters. Never quote what
+  goes: the owner sees it as its blocks (the heading, the paragraphs, a list with its items, each cut as its block before
+  and after). Over-long text is refused (`SUMMARY_TOO_LONG`, `QUESTION_TOO_LONG`, `CONTEXT_TOO_LONG`, and a legacy
+  `reason` over 300 characters `REASON_TOO_LONG`) with how to shorten it.
 
 **Account for every item.** Both tools refuse a removal that loses a name, date, figure or quoted term you have not
 accounted for (`UNACCOUNTED`). Items are found within each block, line by line, never joined across lines, and once

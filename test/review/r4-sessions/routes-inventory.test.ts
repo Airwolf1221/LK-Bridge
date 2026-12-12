@@ -352,6 +352,7 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/inconsistencies/declarations': { kind: 'no' },
   'POST /api/admin/inconsistencies/declarations/:id': { kind: 'no' },
   'POST /api/admin/inconsistencies/declarations/:id/delete': { kind: 'no' },
+  'POST /api/admin/inconsistencies/declarations/:id/active': { kind: 'no' },
   // ---- I1.2 (ADR 0097): the decided side, queue priority, legacy dates and the clean-up (accepts: the owner's action)
   'POST /api/admin/inconsistencies/flip': { kind: 'no' },
   'POST /api/admin/inconsistencies/answer': { kind: 'no' },
