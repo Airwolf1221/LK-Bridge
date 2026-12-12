@@ -646,8 +646,7 @@ export function generateWorld(size: WorldSize, o: GenerateOptions = {}): World {
   const block = (): BlockContent => {
     const r = rnd();
     const chars = heavy(size.meanBlockChars, 6_000);
-    if (r < 0.1)
-      return { type: 'heading', level: int(2, 3), content: [{ type: 'text', text: name() }] };
+    if (r < 0.1) return { type: 'heading', level: int(2, 3), content: [{ type: 'text', text: name() }] };
     if (r < 0.15)
       return {
         type: 'list',
