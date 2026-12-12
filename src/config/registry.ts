@@ -1340,7 +1340,7 @@ const SPECS: readonly Spec[] = [
     key: 'WIKI_DB_PATH',
     schema: 'main',
     group: 'server',
-    label: 'Wiki database file',
+    label: 'Wiki store file',
     description:
       'The wiki’s own SQLite file (never the bridge’s database), inside /var/lib/lk-bridge. Unset: wiki.db next to the database.',
     ...B(
