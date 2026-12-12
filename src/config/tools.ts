@@ -155,6 +155,8 @@ export const TOOLS_ENV_SCHEMA = z.object({
   WIKI_IMPORT_MAX_GOVERNANCE_SHARE: fraction(0.05),
   /** An import refuses when one disposition would take more than this share of the pages. */
   WIKI_IMPORT_MAX_DISPOSITION_SHARE: fraction(0.9),
+  /** W2b (ADR 0108): image conversions the wiki import runs at once (each holds one decoded image in memory). */
+  WIKI_IMAGE_CONCURRENCY: intFrom(2, 1, 4),
   // ---- v2 E1a (ADR 0042): the snapshot store
   /** The snapshot store's directory (objects, manifests). Default: `snapshots/` next to the database. */
   SNAPSHOT_DIR: z.string().min(1).optional(),
@@ -338,6 +340,7 @@ export interface ToolsSettings {
   readonly wikiImportGuardMinPages?: number;
   readonly wikiImportMaxGovernanceShare?: number;
   readonly wikiImportMaxDispositionShare?: number;
+  readonly wikiImageConcurrency?: number;
 }
 
 /** v3 F7d (ADR 0077, A1): the defaults of ART_CALL_MAX_IMAGES and ART_CALL_MAX_GROUPS. */
@@ -488,6 +491,7 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   wikiImportGuardMinPages: 100,
   wikiImportMaxGovernanceShare: 0.05,
   wikiImportMaxDispositionShare: 0.9,
+  wikiImageConcurrency: 2,
 };
 
 /** Parses and validates the tool-layer environment variables. Never echoes values, only names. */
@@ -583,6 +587,7 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     wikiImportGuardMinPages: e.WIKI_IMPORT_GUARD_MIN_PAGES,
     wikiImportMaxGovernanceShare: e.WIKI_IMPORT_MAX_GOVERNANCE_SHARE,
     wikiImportMaxDispositionShare: e.WIKI_IMPORT_MAX_DISPOSITION_SHARE,
+    wikiImageConcurrency: e.WIKI_IMAGE_CONCURRENCY,
   };
 }
 

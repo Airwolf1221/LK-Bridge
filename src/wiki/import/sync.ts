@@ -10,7 +10,7 @@
  */
 import type { SnapshotSource } from '../../audits/reader.js';
 import type { WikiService } from '../service.js';
-import { runImport } from './importer.js';
+import { runImport, type ImportOptions } from './importer.js';
 import type { ImportReport } from './report.js';
 import type { BridgeReader } from './source.js';
 
@@ -20,6 +20,15 @@ export interface ShadowSyncOptions {
   readonly source: (projectId: string) => SnapshotSource;
   /** The wiki's slug for a project (its name). */
   readonly slugOf: (projectId: string) => string | null;
+  /**
+   * W2b (ADR 0108): the image pass's settings for a project: the image directory, conversions at once, the converter's
+   * limits, and the governed fetch of an image no snapshot holds (a change snapshot never downloads one). Absent: no
+   * image pass.
+   */
+  readonly images?: (projectId: string) => Pick<
+    ImportOptions,
+    'imageDir' | 'imageConcurrency' | 'imageLimits' | 'fetchImage'
+  >;
   readonly log?: { info(o: object, m: string): void; warn(o: object, m: string): void };
 }
 
@@ -75,6 +84,7 @@ export class ShadowSync {
           project: projectId,
           only: pages,
           kind: 'change',
+          ...(this.o.images?.(projectId) ?? {}),
         });
         this.keep(r);
         if (r.refused.length)
@@ -104,6 +114,7 @@ export class ShadowSync {
           project: projectId,
           dryRun: true,
           kind: 'check',
+          ...(this.o.images?.(projectId) ?? {}),
         });
         this.keep(r);
         this.o.log?.info(

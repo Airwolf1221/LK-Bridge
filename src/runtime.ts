@@ -968,6 +968,23 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     source: () => sourceOf(snapshots),
     projectName: (projectId) => projectStore.byId(projectId)?.name ?? null,
     log: { info: (obj, msg) => log.info(obj, msg), warn: (obj, msg) => log.warn(obj, msg) },
+    // W2b (ADR 0108): the sync's image pass. An image no snapshot holds (a change snapshot never downloads one) is
+    // fetched through the snapshot service's governed fetcher (paced and budgeted, P4), stored in the snapshot store,
+    // and read from there.
+    imageDir: config.wiki.imageDir,
+    images: (projectId) => {
+      const fetch = snapshots.imageFetcher(projectId, 'P4');
+      return {
+        imageDir: config.wiki.imageDir,
+        imageConcurrency: toolsSettings.wikiImageConcurrency ?? 2,
+        imageLimits: {
+          maxPixels: imageSettings.maxPixels,
+          maxFrames: imageSettings.maxFrames,
+          timeoutMs: imageSettings.convertTimeoutMs,
+        },
+        fetchImage: async (url) => snapshots.store.get((await fetch(url)).sha256),
+      };
+    },
   });
   const snapshots = new SnapshotService({
     db: o.db,

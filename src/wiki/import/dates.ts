@@ -112,3 +112,17 @@ export function textPoint(
     return { why: e instanceof Error ? e.message : String(e) };
   }
 }
+
+/**
+ * W2b: a date only where the whole text is one (the calendar's own parser, strictly): "4A 300" reads, "mortal, before
+ * the Fall" does not, and nothing is read out of the middle of a sentence. Null: no date (the text is kept as it is).
+ */
+export function cleanTextDate(cal: WikiCalendar, text: string): DateSpec | null {
+  const parser = new DateParser(cal.calendar.engine);
+  try {
+    const d = parser.parse(text);
+    return pointAt(cal, d.start, DETAIL[d.detail] ?? 'day');
+  } catch {
+    return null;
+  }
+}

@@ -96,6 +96,8 @@ export interface ConvertStats {
   mentionsResolved: number;
   unresolved: { resourceId: string; words: string }[];
   images: number;
+  /** W2b: images that point at a local file. */
+  localImages: number;
   links: number;
   /** `lk://` links to pages that became mentions. */
   pageLinks: number;
@@ -115,6 +117,7 @@ export const newStats = (): ConvertStats => ({
   mentionsResolved: 0,
   unresolved: [],
   images: 0,
+  localImages: 0,
   links: 0,
   pageLinks: 0,
   documentLinks: 0,
@@ -237,11 +240,15 @@ function deepText(b: unknown): string {
   return [own, ...kids].filter((t) => t !== '').join(' ');
 }
 
+/** W2b: the wiki's own copy of an image address (its stored file's fingerprint and its image entity's uid), if held. */
+export type LocalImageOf = (url: string) => { readonly file: string; readonly image: string } | null;
+
 interface Ctx {
   readonly resolve: Resolver;
   readonly stats: ConvertStats;
   readonly ids: ReadonlyMap<string, number>;
   readonly assetOf: (url: string) => string | null;
+  readonly localOf: LocalImageOf;
   readonly judge: CollectionJudge;
   readonly out: ConvertedBlock[];
 }
@@ -395,13 +402,16 @@ function block(b: unknown, path: string, frames: Frame[], ctx: Ctx): void {
       }
       ctx.stats.images++;
       const asset = ctx.assetOf(url);
+      // W2b (ADR 0108): an image the wiki holds points at its stored file and image entity, and keeps no LegendKeeper
+      // address; one not held yet still awaits download and keeps it.
+      const local = ctx.localOf(url);
+      if (local) ctx.stats.localImages++;
       emit(
         ctx,
         key,
         {
           type: 'image',
-          source: url,
-          state: 'awaiting_download',
+          ...(local ? { state: 'local', file: local.file, image: local.image } : { source: url, state: 'awaiting_download' }),
           ...(asset ? { asset } : {}),
           ...(str(b.alt) ? { alt: str(b.alt)! } : {}),
           ...(str(b.title) ? { title: str(b.title)! } : {}),
@@ -581,8 +591,9 @@ export function convertBlocks(
   stats: ConvertStats,
   assetOf: (url: string) => string | null = () => null,
   judge: CollectionJudge = () => null,
+  localOf: LocalImageOf = () => null,
 ): ConvertedBlock[] {
-  const ctx: Ctx = { resolve, stats, ids: blockIdCounts(blocks), assetOf, judge, out: [] };
+  const ctx: Ctx = { resolve, stats, ids: blockIdCounts(blocks), assetOf, localOf, judge, out: [] };
   blocks.forEach((b, i) => block(b, String(i), [], ctx));
   return ctx.out;
 }

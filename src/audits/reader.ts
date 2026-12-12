@@ -30,6 +30,8 @@ export interface SnapshotSource {
   manifest(id: string): Promise<Manifest | null>;
   /** One stored piece, or null when it is missing or damaged. */
   piece(sha256: string): Promise<unknown>;
+  /** W2b: a stored object's bytes (an image's), or null when missing or damaged. Absent: the source holds none. */
+  bytes?(sha256: string): Promise<Uint8Array | null>;
 }
 
 export function sourceOf(svc: SnapshotService): SnapshotSource {
@@ -47,6 +49,7 @@ export function sourceOf(svc: SnapshotService): SnapshotSource {
         .map((s) => ({ id: s.id, takenAt: s.takenAt })),
     manifest: (id) => svc.manifest(id),
     piece: (sha) => svc.store.getJson<unknown>(sha),
+    bytes: (sha) => svc.store.get(sha),
   };
 }
 

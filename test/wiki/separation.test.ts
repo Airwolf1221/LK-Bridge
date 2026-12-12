@@ -68,7 +68,13 @@ describe('the wiki’s own database', () => {
 describe('settings', () => {
   it('leaves the wiki off by default, with its database beside the bridge’s', () => {
     const c = loadConfig({ ...base, DB_PATH: '/var/lib/lk-bridge/bridge.db' });
-    expect(c.wiki).toEqual({ enabled: false, dbPath: '/var/lib/lk-bridge/wiki.db', shadowSync: false });
+    expect(c.wiki).toEqual({
+      enabled: false,
+      dbPath: '/var/lib/lk-bridge/wiki.db',
+      shadowSync: false,
+      imageDir: '/var/lib/lk-bridge/wiki-images',
+      imageServing: 'bridge',
+    });
     expect(wikiDbPath(':memory:', undefined)).toBe(':memory:');
   });
 
@@ -88,6 +94,9 @@ describe('settings', () => {
       enabled: true,
       dbPath: '/srv/w.db',
       shadowSync: false,
+      // W2b: the image directory beside the bridge's database by default, served by the bridge.
+      imageDir: '/srv/wiki-images',
+      imageServing: 'bridge',
     });
   });
 

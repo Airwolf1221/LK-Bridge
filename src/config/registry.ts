@@ -1190,6 +1190,16 @@ const SPECS: readonly Spec[] = [
     unit: UNITS.percent,
     applies: 'now',
   },
+  {
+    key: 'WIKI_IMAGE_CONCURRENCY',
+    schema: 'tools',
+    group: 'wiki',
+    label: 'Image conversions at once (wiki import)',
+    description:
+      'W2b (ADR 0108): how many images the wiki import converts to WebP at the same time. Each holds one decoded image in memory; two keep a full import of Arkona’s images well under its memory budget.',
+    unit: UNITS.count,
+    applies: 'now',
+  },
 
   // ---------------------------------------------------------------- Dashboard and auth
   {
@@ -1378,6 +1388,26 @@ const SPECS: readonly Spec[] = [
       'W2a (ADR 0105): with the wiki store on, keep the wiki in step with LegendKeeper during the shadow period: each new change snapshot re-imports only the pages it took (as importer revisions), and each new full snapshot is checked against the wiki with any drift reported. Reads the snapshots and the bridge’s database read-only; never a LegendKeeper request. Off by default.',
     ...B(
       'It decides at start whether the snapshot hooks feed the wiki; switch it on on the server after the first import, with WIKI_ENABLED.',
+    ),
+  },
+  {
+    key: 'WIKI_IMAGE_DIR',
+    schema: 'main',
+    group: 'server',
+    label: 'Wiki image store',
+    description:
+      'W2b (ADR 0108): the wiki’s images, one WebP file per fingerprint, inside /var/lib/lk-bridge. Unset: wiki-images/ next to the database. Backed up with the wiki (deploy/backup.sh) and copied off-site once per file.',
+    ...B(DIR_REASON),
+  },
+  {
+    key: 'WIKI_IMAGE_SERVING',
+    schema: 'main',
+    group: 'server',
+    label: 'Who sends wiki images',
+    description:
+      'W2b (ADR 0108): `bridge` (the default) checks the owner’s session and sends the file itself; `caddy` checks the session and leaves the bytes to Caddy, which then sends the file from disk (only after the Caddy change in docs/runbook-deploy.md, “Wiki images”, is in place).',
+    ...B(
+      'It must change together with the Caddy site block and the image directory’s permissions on the server; set from the dashboard alone, images would stop loading.',
     ),
   },
   {

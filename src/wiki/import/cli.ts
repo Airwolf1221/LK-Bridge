@@ -14,6 +14,14 @@
  *   writing import whose plan is implausible (the sanity guard; thresholds WIKI_IMPORT_*) writes nothing and exits 3
  *   with the reasons.
  * - `wiki:shadow`: the shadow comparison report (the snapshots against the wiki, page by page). Writes nothing.
+ * - W2b (ADR 0108): `wiki:import` also brings every image in, from the snapshot store's bytes, into the image
+ *   directory: --images <dir>, default `wiki-images` beside the --wiki file (so a scratch import never touches the live
+ *   image directory); --no-images skips the image pass. This process holds no LegendKeeper client, so an image no
+ *   snapshot holds stays missing and listed; the running bridge's shadow sync fetches it through the governor.
+ *   --rulings <file.json> records the owner's rulings (identity, image authority) in the wiki before the import obeys
+ *   them (ADR 0108).
+ * - `wiki:images`: the image completeness report (clean, or what is not). Writes nothing. --quick checks that each file
+ *   exists without hashing it. Exits 0 when clean, 1 when not.
  *
  * Both read the bridge's database (DB_PATH, default ./data/bridge.db) read-only and the snapshot store's files
  * (--snapshots, or SNAPSHOT_DIR, or `snapshots` beside the database) without writing them, and make no LegendKeeper
@@ -24,7 +32,9 @@ import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { WikiService } from '../service.js';
+import { completenessReport, summariseCompleteness } from '../images/completeness.js';
 import { runImport } from './importer.js';
+import { readRulingsFile } from './rulings.js';
 import { summarisePlan } from './plan.js';
 import { reportJson, summarise } from './report.js';
 import { shadowCompare, summariseShadow } from './shadow.js';
@@ -59,9 +69,41 @@ export async function main(command: string, argv: readonly string[]): Promise<nu
   try {
     const reader = new BridgeReader(bridgeDb);
     const source = storeSource(reader, snapshots);
+    const images = argv.includes('--no-images')
+      ? undefined
+      : (arg(argv, '--images') ?? join(dirname(wikiPath === ':memory:' ? '.' : wikiPath), 'wiki-images'));
+    if (command === 'images') {
+      const p = reader.project(project);
+      const slug = arg(argv, '--wiki-slug') ?? p.name;
+      const hosts = String(reader.setting('LK_ASSET_HOSTS') ?? '')
+        .split(',')
+        .map((h) => h.trim().toLowerCase())
+        .filter(Boolean);
+      const r = completenessReport(svc.db, slug, images ?? join(dirname(wikiPath), 'wiki-images'), {
+        ...(hosts.length ? { hosts } : {}),
+        verifyBytes: !argv.includes('--quick'),
+      });
+      if (reportFile) writeFileSync(reportFile, `${JSON.stringify(r, null, 2)}\n`);
+      process.stdout.write(json ? `${JSON.stringify(r)}\n` : `${summariseCompleteness(r)}\n`);
+      return r.clean ? 0 : 1;
+    }
     if (command === 'import') {
       const check = argv.includes('--check');
+      const rulingsFile = arg(argv, '--rulings');
+      const rulings = rulingsFile ? readRulingsFile(rulingsFile) : undefined;
+      const num = (key: string, dflt: number) => {
+        const v = Number(reader.setting(key));
+        return Number.isFinite(v) && v > 0 ? v : dflt;
+      };
       const r = await runImport(svc, reader, source, {
+        ...(rulings ? { rulings } : {}),
+        ...(images && !planOnly ? { imageDir: images } : {}),
+        imageConcurrency: Math.min(4, num('WIKI_IMAGE_CONCURRENCY', 2)),
+        imageLimits: {
+          maxPixels: num('IMAGE_MAX_PIXELS', 100_000_000),
+          maxFrames: num('IMAGE_MAX_FRAMES', 300),
+          timeoutMs: num('IMAGE_CONVERT_TIMEOUT_MS', 60_000),
+        },
         ...(project ? { project } : {}),
         ...(batch ? { batch: Number(batch) } : {}),
         ...(check ? { dryRun: true, kind: 'check' as const } : {}),
@@ -93,7 +135,7 @@ export async function main(command: string, argv: readonly string[]): Promise<nu
       process.stdout.write(json ? `${JSON.stringify(r)}\n` : `${summariseShadow(r)}\n`);
       return 0;
     }
-    process.stderr.write(`Unknown command ${command}: import or shadow.\n`);
+    process.stderr.write(`Unknown command ${command}: import, shadow or images.\n`);
     return 2;
   } finally {
     svc.close();

@@ -2,6 +2,7 @@
  * W2a (ADR 0105): the import report. Everything the import did not bring into the wiki is here with its reason (the
  * wiki's version of "never drop unsupported blocks"), and everything it did is counted.
  */
+import type { ImagesReport } from './images.js';
 import { dispositionTable, summarisePlan, type PlanSummary } from './plan.js';
 
 export interface ImportReport {
@@ -87,8 +88,26 @@ export interface ImportReport {
     links: number;
     pageLinks: number;
   };
-  sidebarImages: { page: string; url: string | null; asset: string | null }[];
+  sidebarImages: { page: string; asset: string | null; local: boolean }[];
   images: { inDocuments: number; inSidebars: number; library: number };
+  /** W2b (ADR 0108): the owner's identity rulings obeyed, and other characters with the same pattern (candidates). */
+  identity: {
+    rulings: {
+      ruling: string;
+      person: string;
+      applied: boolean;
+      why: string;
+      incarnations: { name: string; pages: string[] }[];
+      person_pages?: string[];
+      merged: string[];
+      unmatched: string[];
+    }[];
+    candidates: { subject: string; why: string; pages: string[] }[];
+    /** Rulings this run recorded in the wiki (new, or a new version). */
+    recorded?: string[];
+  };
+  /** W2b: the image pass (absent when it did not run). */
+  imagePass?: ImagesReport;
   mentions: {
     total: number;
     resolved: number;
@@ -194,6 +213,7 @@ export function emptyReport(wiki: string, kind: ImportReport['kind']): ImportRep
     },
     sidebarImages: [],
     images: { inDocuments: 0, inSidebars: 0, library: 0 },
+    identity: { rulings: [], candidates: [] },
     mentions: { total: 0, resolved: 0, unresolved: [] },
     facts: {
       mapped: 0,

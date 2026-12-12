@@ -209,6 +209,8 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   WIKI_IMPORT_GUARD_MIN_PAGES: [null, 'wikiImportGuardMinPages'],
   WIKI_IMPORT_MAX_GOVERNANCE_SHARE: [null, 'wikiImportMaxGovernanceShare'],
   WIKI_IMPORT_MAX_DISPOSITION_SHARE: [null, 'wikiImportMaxDispositionShare'],
+  // W2b (ADR 0108): read by the import's image pass on each run.
+  WIKI_IMAGE_CONCURRENCY: [null, 'wikiImageConcurrency'],
 };
 
 /** The registry's `now` settings that are read through {@link liveToolsSettings} (the rest are the pre-F8 ones). */

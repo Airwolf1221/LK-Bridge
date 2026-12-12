@@ -10,7 +10,7 @@
  */
 import type { SnapshotSource } from '../audits/reader.js';
 import type { Db } from '../db/open.js';
-import { ShadowSync } from './import/sync.js';
+import { ShadowSync, type ShadowSyncOptions } from './import/sync.js';
 import { BridgeReader, openBridgeReadOnly } from './import/source.js';
 import type { WikiService } from './service.js';
 
@@ -24,6 +24,10 @@ export interface WikiRuntimeOptions {
   /** A project's name (the wiki's slug), or null when the bridge does not know it. */
   readonly projectName: (projectId: string) => string | null;
   readonly log?: { info(o: object, m: string): void; warn(o: object, m: string): void };
+  /** W2b: the shadow sync's image pass (ShadowSyncOptions.images). */
+  readonly images?: ShadowSyncOptions['images'];
+  /** W2b: the image directory (WIKI_IMAGE_DIR), for the completeness report and serving. */
+  readonly imageDir?: string;
 }
 
 export interface WikiRuntime {
@@ -31,6 +35,8 @@ export interface WikiRuntime {
   wiki(): WikiService | null;
   attach(svc: WikiService | null): void;
   readonly sync: ShadowSync | null;
+  /** W2b: the image directory (WIKI_IMAGE_DIR), or null. */
+  readonly imageDir: string | null;
   close(): Promise<void>;
 }
 
@@ -55,6 +61,7 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
         source: o.source,
         slugOf: o.projectName,
         ...(o.log ? { log: o.log } : {}),
+        ...(o.images ? { images: o.images } : {}),
       })
     : null;
   return {
@@ -63,6 +70,7 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
       current = svc;
     },
     sync,
+    imageDir: o.imageDir ?? null,
     close: async () => {
       await sync?.idle();
       readOnly?.close();
