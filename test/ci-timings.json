@@ -61,7 +61,7 @@
     "test/audits/r4-b10-governance-text.test.ts": 0.0,
     "test/audits/rules.test.ts": 0.0,
     "test/audits/sandbox-dryrun.test.ts": 2.9,
-    "test/audits/scale.test.ts": 92.4,
+    "test/audits/scale.test.ts": 47.4,
     "test/audits/store.test.ts": 2.9,
     "test/audits/world.test.ts": 19.0,
     "test/auth/background-requests.test.ts": 1.9,

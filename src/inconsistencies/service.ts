@@ -357,6 +357,8 @@ export interface InconsistencyDeps {
      * built or is not to be kept. Absent: the world is built for every call.
      */
     readonly worldStamp?: (projectId: string) => Promise<string | null>;
+    /** A3: runs `fn` as one run of the project, the world's stamp quicker within it. Absent: `fn` alone. */
+    readonly stampRun?: <T>(projectId: string, fn: () => Promise<T>) => Promise<T>;
     readonly d: {
       readonly appraisal: {
         readonly index: {
@@ -1730,6 +1732,15 @@ export class Inconsistencies {
     }) => T | Promise<T>,
   ): Promise<T> {
     return this.lock.run(projectId, async () => fn(await this.generation(projectId)));
+  }
+
+  /**
+   * A3: runs `fn` as one run of the project (a scan calling {@link withGeneration} page by page): the world's stamp,
+   * worked out on every call, is quicker within it, and the same (Consistency.stampRun).
+   */
+  async scanRun<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
+    const c = this.d.consistency;
+    return c.stampRun ? c.stampRun(projectId, fn) : fn();
   }
 
   /** I1.2 (part 2c): the identity index of a generation (every name each subject goes by), made once per generation. */

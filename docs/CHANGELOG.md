@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — A3 The canon scans read the pack's rules once per run
+
+- **The audit is quicker again.** The clean-up and legacy-date scans check, for every page, that the world they read
+  is still current, and each check read the Arkona pack's rules afresh (a parse of the whole pack, then a hash): about
+  1,600 times a run on the 1,500-page test world, over a third of the run's CPU. Within one scan the rules are now read
+  again only when the pack, its approval or its attachment changes; everything else the check covers (the index, the
+  settings, the tree, the type registry, the chronology) is still looked at every time. An audit run on that world
+  takes 8.5 s of CPU instead of 14.1 s (the median of seven runs each).
+- **Nothing you see changes.** Every audit finding, clean-up item and legacy date is the same as before, on every
+  audit, clean-up and legacy-date test.
+
 ## Unreleased — A2 The nightly audit is as quick as before I1.4
 
 - **The audit no longer takes twice as long.** Since I1.4 an audit run after a new snapshot (every nightly audit) cost
