@@ -557,6 +557,11 @@ export class Cleanup {
    * query reads its rows whole.
    */
   async scan(projectId: string): Promise<{ pages: number; findings: number }> {
+    // A3: one run, so the world's stamp is quick on each page's call.
+    return this.d.inconsistencies.scanRun(projectId, () => this.scanPages(projectId));
+  }
+
+  private async scanPages(projectId: string): Promise<{ pages: number; findings: number }> {
     const inc = this.d.inconsistencies;
     const slicer = new Slicer();
     const pageIds = await inc.withGeneration(projectId, (g) =>

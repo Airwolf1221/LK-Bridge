@@ -233,6 +233,13 @@ export class LegacyDates {
   async scan(
     projectId: string,
   ): Promise<{ pages: number; dates: number; claims: number; provenance: number }> {
+    // A3: one run, so the world's stamp is quick on each page's call.
+    return this.d.inconsistencies.scanRun(projectId, () => this.scanPages(projectId));
+  }
+
+  private async scanPages(
+    projectId: string,
+  ): Promise<{ pages: number; dates: number; claims: number; provenance: number }> {
     const inc = this.d.inconsistencies;
     const map = this.map();
     const now = this.d.now();
