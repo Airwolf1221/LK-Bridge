@@ -6,10 +6,14 @@
  *   (matching exactly, or differing with the first difference), and the last import's mentions, facts, unclassified
  *   pages and what was not imported.
  * - `GET /wiki/sync`: the shadow sync's latest runs (re-imports after change snapshots, drift checks after full ones).
+ * - `GET /wiki/images?project=&quick=1`: W2b (ADR 0108), the image completeness report: whether every LegendKeeper image
+ *   is held, every image block is filled, every file is present and whole (re-hashed, unless `quick`), and no
+ *   LegendKeeper image address is left. `clean` says plainly whether it is; the switch-over (W3) waits for it.
  */
 import { sourceOf } from '../../audits/reader.js';
 import { shadowCompare } from '../../wiki/import/shadow.js';
 import { reportJson } from '../../wiki/import/report.js';
+import { completenessReport } from '../../wiki/images/completeness.js';
 import { AdminHttpError } from '../http.js';
 import type { Register } from './util.js';
 
@@ -45,6 +49,25 @@ export const registerWiki: Register = (api, ctx) => {
         'The snapshot store is not running in this bridge.',
       );
     return shadowCompare(svc, sourceOf(rt.snapshots), p.id, p.name);
+  });
+
+  api.get('/wiki/images', (req) => {
+    const svc = wiki();
+    const q = req.query as { project?: string; quick?: string };
+    const p = ctx.project(q.project);
+    try {
+      svc.wiki(p.name);
+    } catch {
+      throw new AdminHttpError(404, 'WIKI_NOT_IMPORTED', `There is no wiki for ${p.name} yet: import it first.`);
+    }
+    const dir = rt.wiki?.imageDir;
+    if (!dir)
+      throw new AdminHttpError(503, 'WIKI_IMAGES_UNAVAILABLE', 'The wiki’s image directory is not set in this bridge.');
+    const hosts = rt.wiki?.assetHosts;
+    return completenessReport(svc.db, p.name, dir, {
+      ...(hosts?.length ? { hosts } : {}),
+      verifyBytes: q.quick !== '1' && q.quick !== 'true',
+    });
   });
 
   api.get('/wiki/sync', () => {

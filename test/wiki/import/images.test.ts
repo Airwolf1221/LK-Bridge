@@ -358,3 +358,62 @@ describe('the image pass', () => {
     ).toEqual({ words: 'The court-dress art is the reference for Mehrana.', decided_on: '2026-12-12' });
   });
 });
+
+describe('the shadow sync brings in an image a change snapshot adds (WIKI_SHADOW_SYNC)', () => {
+  it('re-imports the page with the new image held locally, fetched through the governor', async () => {
+    const { ShadowSync } = await import('../../../src/wiki/import/sync.js');
+    const { entryOf, PROJECT } = await import('./fixture.js');
+    const g = buildFixture();
+    const wiki = WikiService.open(':memory:');
+    const where = mkdtempSync(join(tmpdir(), 'lkb-wiki-images-'));
+    try {
+      await runImport(wiki, new BridgeReader(g.db), g.world, { wiki: WIKI, imageDir: where });
+      const before = (wiki.db.prepare('SELECT COUNT(*) AS n FROM images').get() as { n: number }).n;
+      const added = await png(10, 140, 220);
+      const bio = { ...g.specs.get('bio')! };
+      bio.docs = [
+        {
+          id: 'd-bio',
+          name: 'Main',
+          blocks: [
+            { id: 'b1', kind: 'paragraph', content: [t('Mehrana in later life.')] },
+            img('bi', 'https://assets.example/later.png', 'Later life'),
+          ],
+        },
+      ];
+      // A change snapshot does not download images: the bytes come through the (mock) governor.
+      bio.images = [{ url: 'https://assets.example/later.png', assetId: 'as_later' }];
+      g.world.addSnapshot('change', Date.UTC(2026, 11, 12, 5), [entryOf(g.world, bio)]);
+      const calls: string[] = [];
+      const lk = mockLk(new Map([['https://assets.example/later.png', added]]), calls);
+      const sync = new ShadowSync({
+        wiki: () => wiki,
+        bridge: () => new BridgeReader(g.db),
+        source: () => g.world,
+        slugOf: () => WIKI,
+        images: () => ({
+          imageDir: where,
+          fetchImage: async (url) =>
+            (await downloadAsset(lk, url, { hosts: HOSTS, priority: 'P4', opId: 'snapshot.image' })).bytes,
+        }),
+      });
+      sync.afterChange(PROJECT, ['bio']);
+      await sync.idle();
+      const r = sync.recent()[0]!;
+      expect(r.failures).toEqual([]);
+      expect(calls).toEqual(['snapshot.image']);
+      expect(r.imagePass!.bytes.fetched).toBe(1);
+      expect((wiki.db.prepare('SELECT COUNT(*) AS n FROM images').get() as { n: number }).n).toBe(before + 1);
+      const doc = wiki.entity(WIKI, 'Mehrana al-Khalid').documents.find((d) => d.name === 'Biography')!;
+      const block = wiki.document(doc.uid).blocks.find((b) => b.content.type === 'image')!.content as {
+        state: string;
+        file: string;
+      };
+      expect(block.state).toBe('local');
+      expect(existsSync(join(where, relativePathOf(block.file)))).toBe(true);
+    } finally {
+      wiki.close();
+      rmSync(where, { recursive: true, force: true });
+    }
+  });
+});

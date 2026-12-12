@@ -28,6 +28,10 @@ export interface WikiRuntimeOptions {
   readonly images?: ShadowSyncOptions['images'];
   /** W2b: the image directory (WIKI_IMAGE_DIR), for the completeness report and serving. */
   readonly imageDir?: string;
+  /** W2b: who sends an image's bytes (WIKI_IMAGE_SERVING): the bridge itself, or Caddy after the bridge grants it. */
+  readonly imageServing?: 'bridge' | 'caddy';
+  /** W2b: LegendKeeper's asset hosts (LK_ASSET_HOSTS), for the completeness report's address scan. */
+  readonly assetHosts?: readonly string[];
 }
 
 export interface WikiRuntime {
@@ -37,6 +41,8 @@ export interface WikiRuntime {
   readonly sync: ShadowSync | null;
   /** W2b: the image directory (WIKI_IMAGE_DIR), or null. */
   readonly imageDir: string | null;
+  readonly imageServing: 'bridge' | 'caddy';
+  readonly assetHosts: readonly string[] | null;
   close(): Promise<void>;
 }
 
@@ -71,6 +77,8 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
     },
     sync,
     imageDir: o.imageDir ?? null,
+    imageServing: o.imageServing ?? 'bridge',
+    assetHosts: o.assetHosts ?? null,
     close: async () => {
       await sync?.idle();
       readOnly?.close();

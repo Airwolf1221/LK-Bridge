@@ -1633,6 +1633,7 @@ export class Importer {
       files,
       concurrency: this.o.imageConcurrency ?? 2,
       ...(this.o.fetchImage ? { fetch: this.o.fetchImage } : {}),
+      ...(this.o.only ? { fetchOnly: new Set(this.o.only) } : {}),
       pageInfo: (id) => {
         const plan = this.plans.get(id);
         if (!plan) return null;

@@ -972,6 +972,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     // fetched through the snapshot service's governed fetcher (paced and budgeted, P4), stored in the snapshot store,
     // and read from there.
     imageDir: config.wiki.imageDir,
+    imageServing: config.wiki.imageServing,
+    assetHosts: imageSettings.assetHosts,
     images: (projectId) => {
       const fetch = snapshots.imageFetcher(projectId, 'P4');
       return {

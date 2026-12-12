@@ -81,6 +81,11 @@ export interface ImagePassOptions {
   readonly concurrency: number;
   /** The governed fetch of an image no snapshot holds (the running bridge's); absent: such an image stays missing. */
   readonly fetch?: (url: string) => Promise<Uint8Array | null>;
+  /**
+   * A change run's pages: only an image on one of them is fetched (a sync re-imports a few pages, and must not spend
+   * the budget again on every image still missing elsewhere: those wait for their own page's change or the owner's run).
+   */
+  readonly fetchOnly?: ReadonlySet<string>;
   readonly pageInfo: (pageId: string) => ImagePageInfo | null;
   readonly rulings: readonly AuthorityRuling[];
   /** Plan and compare only: read and count, store and write nothing. */
@@ -379,13 +384,19 @@ export class ImagePass {
       fromSnapshot = bytes !== null;
     }
     let fetchWhy: string | null = null;
-    if (!bytes && this.o.fetch) {
+    const mayFetch = !this.o.fetchOnly || [...r.pages].some((p) => this.o.fetchOnly!.has(p));
+    if (!bytes && this.o.fetch && mayFetch) {
       try {
         bytes = await this.o.fetch([...r.urls][0]!);
         if (!bytes) fetchWhy = 'LegendKeeper no longer has it';
       } catch (e) {
         fetchWhy = e instanceof Error ? e.message : String(e);
       }
+    }
+    if (!bytes && this.o.fetch && !mayFetch) {
+      r.state = 'missing';
+      r.why = `${r.snapshotSha ? 'its snapshot copy cannot be read from the store' : 'no snapshot holds its bytes'}; not fetched by this change run (its page was not changed): the next run over its page fetches it`;
+      return;
     }
     if (!bytes) {
       r.state = 'missing';

@@ -165,7 +165,11 @@ function ensureDir(d: string): void {
     if (!statSync(d).isDirectory()) throw new Error(`${d} is not a directory.`);
     return;
   }
-  mkdirSync(d, { recursive: true, mode: 0o750 });
+  // Each level made here gets 0750 (the service's umask, 0077, would leave a recursively made parent at 0700, which a
+  // web server in the bridge's group could not traverse: WIKI_IMAGE_SERVING=caddy).
+  const parent = dirname(d);
+  if (parent !== d) ensureDir(parent);
+  mkdirSync(d, { mode: 0o750 });
   chmodSync(d, 0o750);
 }
 
