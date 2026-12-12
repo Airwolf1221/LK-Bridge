@@ -1,5 +1,5 @@
 {
-  "note": "Seconds per test file on a GitHub-hosted ubuntu-latest runner: the mean of four CI runs' test shards (runs 48688683688, 48809661725 and 48862783283, weighted three to one with run 48926445070's per-file reports), except test/f6c/scale.test.ts, which I1.4 made about three times slower (its audit run 12 s of CPU before, 35 s after): the mean of the two runs since (48919772608 and 48926445070). The model's constants were fitted to run 48926445070's shards (scripts/ci-shard.ts, its header). Read by scripts/ci-shard.ts; refresh as its header says.",
+  "note": "Seconds per test file on a GitHub-hosted ubuntu-latest runner: the mean of four CI runs' test shards (runs 48688683688, 48809661725 and 48862783283, weighted three to one with run 48926445070's per-file reports), except test/f6c/scale.test.ts: run 48945001705 alone, since A2 brought its audit run back from 35 s of CPU (I1.4) to 10 s. The model's constants were fitted to run 48926445070's shards (scripts/ci-shard.ts, its header). Read by scripts/ci-shard.ts; refresh as its header says.",
   "parallelism": 2,
   "startup": 30,
   "timingFileOverhead": 40,
@@ -257,7 +257,7 @@
     "test/f6c/r4-a1-17-mappings.test.ts": 3.8,
     "test/f6c/r4-b15-deferred.test.ts": 4.0,
     "test/f6c/roles.test.ts": 0.0,
-    "test/f6c/scale.test.ts": 541.5,
+    "test/f6c/scale.test.ts": 159.4,
     "test/f6c/territory-check.test.ts": 0.0,
     "test/f6c/world.test.ts": 63.3,
     "test/f6d/automation-apply.test.ts": 0.0,

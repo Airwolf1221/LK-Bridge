@@ -9,7 +9,9 @@
   tree again, one by one. Those reads are now made once per audit, and the run takes 15.2 s.
 - **Nothing you see changes.** Every finding, clean-up item and legacy date is the same as before, on every audit and
   inconsistency test.
-- The CI shard plan has the F6c scale test's new duration (`test/ci-timings.json`).
+- **CI is quicker too.** On CI the same audit run takes 10 s of CPU (35 s after I1.4, about 12 s before), and F6c's
+  10% rule takes about 3 minutes instead of 9, so it no longer needs a shard to itself (`test/ci-timings.json`, from
+  CI run 48945001705).
 
 ## Unreleased — W1 The wiki's foundation, its performance harness, and a shorter CI
 
