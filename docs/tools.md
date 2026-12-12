@@ -3620,6 +3620,26 @@ Bailu's set a removal resting only on "rewrite" is refused (`IN_WORLD_CONTEXT`).
 `stale-page-names`): a page's text cites another page by a former title. "Apply fix" replaces it with the current title
 (the prose-fix job: live read, If-Match, read-back).
 
+## The wiki's read tools (W2a)
+
+Registered only while `WIKI_ENABLED` is on ([ADR 0105](adr/0105-w2a-structural-import-and-read-tools.md)); read scope,
+the same authentication as every other tool, and no LegendKeeper request (they read the wiki's own database). A project's
+wiki is the one named after it. During W2 the wiki is a shadow copy of LegendKeeper: read and compare, write nothing to
+it (there are no wiki write tools before W3). Every tool takes the optional `project`.
+
+| Tool                  | What it answers                                                                                                                                                                                                                           |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `wiki_entity`         | An entity by uid, address or any name it has had (a former name labelled `foundBy`): type, names with dates, documents with scopes, facts as of a date (default the present), relationships, typed links, open questions.                 |
+| `wiki_read`           | A document as annotated Markdown (anchors `<!-- b_… -->`, `[[Entity\|words]]`, `{{f_…\|value}}`, containers as quotes), paged at block boundaries (at most 40,000 characters; `nextBlock` to read on); one block, or a heading's section. |
+| `wiki_search`         | Full-text search: passages (block, document, entity) and facts, former names marked `formerly`.                                                                                                                                           |
+| `wiki_as_of`          | An entity at a date (default the present): each fact true, possibly (with the reason), unresolved or contested; names then; lives; relationships and phases.                                                                              |
+| `wiki_impact`         | What depends on an entity, fact or block, to a depth.                                                                                                                                                                                     |
+| `wiki_why`            | Why a fact stands: rulings, sources, history (the import's revisions are by `importer`).                                                                                                                                                  |
+| `wiki_open_questions` | The wiki's open questions, paged.                                                                                                                                                                                                         |
+
+Errors: `WIKI_UNAVAILABLE` (the wiki is not open), `WIKI_NOT_IMPORTED` (no wiki for the project yet), `NOT_FOUND`,
+`INVALID` (a name that matches several entities lists them), `INVALID_DATE`.
+
 ## Image upload (v1: `lk_upload_image`)
 
 `lk_upload_image` runs one `upload_image` job of three steps (it needs scope `write`: uploads are not proposable in v1, so at `propose` it, and raw `createImageUpload` / `createImageAsset` calls, are refused before anything is sent; v2 D3's `upload_image` stages instead):

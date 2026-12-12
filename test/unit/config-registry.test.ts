@@ -330,6 +330,7 @@ describe('the registry’s own rules', () => {
         'TRUST_PROXY',
         'WIKI_DB_PATH', // W1 (ADR 0104)
         'WIKI_ENABLED', // W1 (ADR 0104)
+        'WIKI_SHADOW_SYNC', // W2a (ADR 0105)
       ].sort(),
     );
   });

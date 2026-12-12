@@ -102,6 +102,9 @@ import { createImages, imageDataDir, type ImageService } from './images/service.
 import { ArtCache, artCacheDir } from './art/view/cache.js';
 import { Audits, SPLIT_CHECK, SPLIT_VERIFY, splitChecker, splitVerifier } from './audits/index.js';
 import { Appraisal } from './appraisal/index.js';
+import { sourceOf } from './audits/reader.js';
+import { wikiTools } from './mcp/tools/wiki.js';
+import { createWikiRuntime, type WikiRuntime } from './wiki/runtime.js';
 import { Consistency } from './consistency/service.js';
 import { bridgePicker } from './consistency/fix.js';
 import {
@@ -240,6 +243,8 @@ export interface Runtime {
   readonly images: ImageService;
   /** v2 E1a (ADR 0042): snapshots (the store, full and change snapshots, retention, verify, restore, rehearsal). */
   readonly snapshots: SnapshotService;
+  /** W2a (ADR 0105): the wiki (attached once open, WIKI_ENABLED) and its shadow sync (WIKI_SHADOW_SYNC). */
+  readonly wiki: WikiRuntime;
   /** v2 E2 (ADR 0044): the audits: findings only, read from the snapshots. */
   readonly audits: Audits;
   /** v3 F3c (ADR 0054): the appraisal tools and the full-text index (read-only; fixes are proposals). */
@@ -954,6 +959,16 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     log: { warn: (obj, msg) => log.warn(obj, msg), debug: (obj, msg) => log.debug(obj, msg) },
     debounceMs: 2_000,
   });
+  // W2a (ADR 0105): the wiki, attached by the server once it is open (WIKI_ENABLED); the shadow sync follows the
+  // snapshots below (WIKI_SHADOW_SYNC). Neither makes a LegendKeeper request.
+  const wikiRuntime = createWikiRuntime({
+    shadowSync: config.wiki.shadowSync,
+    bridgeDbPath: runtimeDbPath,
+    bridgeDb: o.db,
+    source: () => sourceOf(snapshots),
+    projectName: (projectId) => projectStore.byId(projectId)?.name ?? null,
+    log: { info: (obj, msg) => log.info(obj, msg), warn: (obj, msg) => log.warn(obj, msg) },
+  });
   const snapshots = new SnapshotService({
     db: o.db,
     runner: background,
@@ -980,9 +995,16 @@ export function createRuntime(o: RuntimeOptions): Runtime {
       audits?.afterFullSnapshot(projectId);
       // v3 F3c (ADR 0054): the appraisal's overlay and full-text index rebuilt from it (likewise).
       appraisal?.afterFullSnapshot(projectId);
+      // W2a: the wiki checked against it for drift (in the background; it writes nothing).
+      wikiRuntime.sync?.afterFull(projectId);
     },
     afterChange: (projectId, change) => {
       afterEditRef.current?.(projectId, change);
+      // W2a: the pages the change snapshot took, re-imported into the wiki (in the background).
+      wikiRuntime.sync?.afterChange(
+        projectId,
+        change.pages.map((p) => p.pageId),
+      );
     },
   });
   // v3 F12 (ADR 0081, D3): a restorable copy before every agent's (and Revert's) page or document delete.
@@ -2151,7 +2173,12 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   const bridgeTools = createBridgeTools(toolDeps, { exposePerOpTools: config.mcp.exposePerOpTools });
   // The agent-facing proposal tools (read-only, own proposals only, per project), with the budget footer like every
   // tool.
-  const tools: McpToolProvider[] = [...bridgeTools, ...policy.tools];
+  const tools: McpToolProvider[] = [
+    ...bridgeTools,
+    ...policy.tools,
+    // W2a (ADR 0105): the wiki's read tools, only when WIKI_ENABLED.
+    ...(config.wiki.enabled ? wikiTools(toolDeps, () => wikiRuntime.wiki()) : []),
+  ];
   // v3 F4a (ADR 0063): the same array, kept current as pack tools join and leave it.
   toolsRef.current = tools;
   // v3 F3a (ADR 0050): a pack's tools follow its data: every tool name its types name besides the explicit ones gets the
@@ -2257,6 +2284,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     chronology,
     images,
     snapshots,
+    wiki: wikiRuntime,
     audits,
     appraisal,
     consistency,
@@ -2318,7 +2346,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
         chronology.stop();
         // R4 A5-04: the snapshot store's start (its reindex) and the image service's work (the archive worker's pass,
         // the sweeps) are waited for with the rest, inside this bound: each writes the database.
-        const stores = [snapshots.stop(), images.stop()];
+        const stores = [snapshots.stop(), images.stop(), wikiRuntime.close()];
         await Promise.allSettled([
           ...stores,
           automation.stop(o.backgroundMs ?? 10_000),

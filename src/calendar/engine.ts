@@ -373,6 +373,23 @@ export class CalendarEngine {
     return [this.kcyOf(era.startsAt), this.kcyOf(this.eraLast(era))];
   }
 
+  /**
+   * The first minute of a named day of a KCY year, by the epoch frame alone: no era is consulted, so the answer depends
+   * only on the year and month structure (W2a, ADR 0105: the wiki's Ages begin at a named date, and an Age's first minute
+   * is derived from it this way). Null when the calendar has no such day (no such year, the month does not occur that
+   * year, or the day is past its end).
+   */
+  kcyDayStart(kcy: number, monthIndex: number, day: number): number | null {
+    if (!Number.isInteger(kcy) || !Number.isInteger(day) || day < 1) return null;
+    const y0 = this.epoch.indexOf(kcy);
+    if (y0 === null || monthIndex < 0 || monthIndex >= this.definition.months.length) return null;
+    const len = this.rules.monthLength(kcy, monthIndex);
+    if (day > len) return null;
+    return (
+      (this.epoch.startDay(y0) + this.rules.daysBeforeMonth(kcy, monthIndex) + day - 1) * this.minutesPerDay
+    );
+  }
+
   /** For a KCY (a year of the epoch frame), the era years it holds: one, or several where an era begins that year. */
   yearsOfKcy(kcy: number): { era: Era; year: number; from: number; to: number }[] {
     if (!Number.isInteger(kcy))

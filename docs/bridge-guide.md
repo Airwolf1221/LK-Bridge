@@ -2099,6 +2099,24 @@ move, delete, document, event or map job belongs to its own tool.
 - The high-level tools work only inside the AI REPOSITORY; the low-level tools can reach a page outside it, with the same
   guards and budget.
 
+## The wiki (read-only shadow copy)
+
+When the owner has switched the wiki on, you also see `wiki_entity`, `wiki_read`, `wiki_search`, `wiki_as_of`,
+`wiki_impact`, `wiki_why` and `wiki_open_questions`. The wiki is the bridge's own store, imported from LegendKeeper's
+snapshots and kept in step with them. During this stage it is a **shadow copy**: LegendKeeper stays the source of
+truth, and you write nothing to the wiki (there are no tools that could).
+
+- **Read and compare.** Read a subject in both (`wiki_entity` or `wiki_read`, then `get_resource` or `read_document`)
+  and tell the owner where they differ. Never "fix" either side to make them agree.
+- **Names.** `wiki_entity` finds an entity by any name it has had; a former name says `foundBy: "formerly …"`.
+- **Dates.** A fact imported without dates began at an unknown time by the world's present: as of the present it is
+  true; as of an earlier date it is only "possibly", and the reason says it was imported without dates. Do not read that
+  as a date.
+- **Markdown.** `wiki_read` gives annotated Markdown: `<!-- b_… -->` before each block (its permanent id),
+  `[[Entity|words written]]` for a mention, `{{f_…|value}}` for a fact. Long documents come in pages: pass `nextBlock`
+  back as `from`.
+- **Cost:** none of them makes a LegendKeeper request.
+
 ## Reference
 
 Its parts: `What the bridge is`, `Projects`, `The repository tree`, `The tools you are shown` and `When something goes

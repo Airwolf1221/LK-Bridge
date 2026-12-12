@@ -68,7 +68,7 @@ describe('the wiki’s own database', () => {
 describe('settings', () => {
   it('leaves the wiki off by default, with its database beside the bridge’s', () => {
     const c = loadConfig({ ...base, DB_PATH: '/var/lib/lk-bridge/bridge.db' });
-    expect(c.wiki).toEqual({ enabled: false, dbPath: '/var/lib/lk-bridge/wiki.db' });
+    expect(c.wiki).toEqual({ enabled: false, dbPath: '/var/lib/lk-bridge/wiki.db', shadowSync: false });
     expect(wikiDbPath(':memory:', undefined)).toBe(':memory:');
   });
 
@@ -87,11 +87,12 @@ describe('settings', () => {
     ).toEqual({
       enabled: true,
       dbPath: '/srv/w.db',
+      shadowSync: false,
     });
   });
 
   it('registers both settings as bootstrap (they take effect at start-up)', () => {
-    for (const key of ['WIKI_ENABLED', 'WIKI_DB_PATH']) {
+    for (const key of ['WIKI_ENABLED', 'WIKI_DB_PATH', 'WIKI_SHADOW_SYNC']) {
       const s = registryEntry(key);
       expect(s, key).toMatchObject({ applies: 'bootstrap', editedOn: 'server' });
       expect(s && 'secret' in s ? s.secret : false, key).toBeFalsy();

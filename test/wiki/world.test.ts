@@ -399,8 +399,8 @@ describe('a calendar change that leaves a date the calendar no longer has', () =
     expect(q.text).toContain('Siege of Hamadan');
     // Never moved: the fact still says Isar 40th.
     const late = w.why(refs.$late!).fact;
-    // Years are stored as KCY (design 2A) and LegendKeeper's eras begin at a minute, so a change of year length moves
-    // the era years a KCY year is shown in: the day and month are as written; the era year follows the new calendar.
+    // Years are stored as KCY (design 2A) and each Age begins at a named date (the change of 12 December 2026, ADR
+    // 0105), so a change of month length shifts no Age label: the date is shown as written, in the same Age and year.
     expect(shown(late.value)).toMatch(/^Isar 40th, \dA \d+ \(not in this calendar\)$/);
     expect((bornBefore.value as { date: unknown }).date).toEqual(
       (w.why(refs.$born!).fact.value as { date: unknown }).date,

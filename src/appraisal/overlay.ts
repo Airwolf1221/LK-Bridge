@@ -107,7 +107,8 @@ export interface IndexDeps {
   readonly concurrency?: number;
 }
 
-interface Working {
+/** W2a (ADR 0105): the wiki's import lays snapshots over each other by this same rule. */
+export interface Working {
   id: string;
   parentId: string | null;
   rank: string | null;
@@ -167,8 +168,12 @@ const json = (s: unknown, fallback: unknown): unknown => {
   }
 };
 
-/** Lays one manifest page entry over what is known of the page (the audits' reader's rule). */
-function layOver(into: Map<string, Working>, e: PageEntry, snap: { id: string; takenAt: number }): void {
+/** Lays one manifest page entry over what is known of the page (the audits' reader's rule). Shared with the wiki's import. */
+export function layOver(
+  into: Map<string, Working>,
+  e: PageEntry,
+  snap: { id: string; takenAt: number },
+): void {
   const prev = into.get(e.id);
   const docs = new Map(prev?.docs ?? []);
   for (const gone of e.deletedDocuments ?? []) docs.delete(gone);

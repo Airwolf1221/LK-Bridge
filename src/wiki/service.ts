@@ -8,7 +8,9 @@
  */
 import { judge, describer, type Judgement } from './asof.js';
 import {
+  datePointSchema,
   dateSpecSchema,
+  type DatePoint,
   POS_MAX,
   POS_MIN,
   rangeOf,
@@ -57,6 +59,8 @@ export interface FactView {
   readonly contest?: string;
   readonly rulings?: readonly string[];
   readonly document?: string;
+  /** Why its dates are as they are (W2a: "imported without dates"). */
+  readonly note?: string;
 }
 
 export interface FactAt extends FactView, Judgement {}
@@ -96,8 +100,9 @@ export interface SearchHit {
     block: string;
     document: string;
     documentName: string;
-    entity: string;
-    entityName: string;
+    /** Null for a wiki-level (governance) document. */
+    entity: string | null;
+    entityName: string | null;
     snippet: string;
   }[];
   readonly facts: readonly (FactView & { entityName: string; formerly: boolean })[];
@@ -143,6 +148,28 @@ export class WikiService {
   }
 
   /**
+   * The world's present (W2a, ADR 0105): the date "now" means in the world, e.g. Arkona's 5A 931. A fact current in
+   * canon but imported without dates began at an unknown time by it; an as-of question without a date asks about it.
+   */
+  setPresent(wiki: string, present: DatePoint | null): void {
+    const w = this.wiki(wiki);
+    if (present !== null) {
+      const p = datePointSchema.parse(present);
+      rangeOf(this.store.calendar(w.id), p, () => null);
+    }
+    this.db
+      .prepare('UPDATE wikis SET present = ? WHERE id = ?')
+      .run(present === null ? null : JSON.stringify(present), w.id);
+  }
+
+  present(wiki: string): { date: DatePoint; text: string } | null {
+    const w = this.wiki(wiki);
+    if (w.present === null) return null;
+    const date = JSON.parse(w.present) as DatePoint;
+    return { date, text: describer(this.store, w.id).date(date) };
+  }
+
+  /**
    * A new calendar version (design 2A). Every derived position is recalculated; a date the new calendar does not have
    * becomes a question for the owner and is never moved. Returns how many positions changed and the questions opened.
    */
@@ -152,7 +179,12 @@ export class WikiService {
     note = '',
   ): { version: number; recalculated: number; questions: string[] } {
     const w = this.wiki(wiki);
-    const cal = new WikiCalendar((w.calendar_version ?? 0) + 1, definition);
+    // Each Age keeps the named day it began on in the version before (design 2A, changed 12 December 2026).
+    const cal = new WikiCalendar(
+      (w.calendar_version ?? 0) + 1,
+      definition,
+      w.calendar_version !== null ? this.store.calendar(w.id) : undefined,
+    );
     const db = this.db;
     return db.transaction(() => {
       const version = cal.version;
@@ -277,7 +309,7 @@ export class WikiService {
         name: f.value_text ?? '',
         start: f.start_date ? say.date(JSON.parse(f.start_date) as DateSpec) : null,
         end: f.end_date ? say.date(JSON.parse(f.end_date) as DateSpec) : null,
-        current: f.value_text === e.display_name && f.end_hi === POS_MAX,
+        current: !isFormerName(f, e.display_name),
       }));
     const person = e.person_id !== null ? this.store.entity(e.person_id) : null;
     return {
@@ -312,7 +344,9 @@ export class WikiService {
   document(uid: string): {
     uid: string;
     name: string;
-    entity: string;
+    /** Null for a wiki-level (governance) document. */
+    entity: string | null;
+    kind: 'entity' | 'governance';
     blocks: { uid: string; content: BlockContent; text: string }[];
   } {
     const d = this.store.document(uid);
@@ -325,7 +359,8 @@ export class WikiService {
     return {
       uid: d.uid,
       name: d.name,
-      entity: this.store.uidOf('entity', d.entity_id),
+      entity: d.entity_id !== null ? this.store.uidOf('entity', d.entity_id) : null,
+      kind: d.kind,
       blocks: blocks.map((b) => ({
         uid: b.uid,
         content: JSON.parse(b.content) as BlockContent,
@@ -361,6 +396,7 @@ export class WikiService {
       ...(s.contest ? { contest: s.contest } : {}),
       ...(s.rulings.length ? { rulings: s.rulings } : {}),
       ...(s.document ? { document: s.document } : {}),
+      ...(s.note ? { note: s.note } : {}),
     };
   }
 
@@ -523,13 +559,13 @@ export class WikiService {
     const blocks = this.db
       .prepare<
         [string, number, number],
-        { buid: string; duid: string; dname: string; euid: string; ename: string; snip: string }
+        { buid: string; duid: string; dname: string; euid: string | null; ename: string | null; snip: string }
       >(
         `SELECT b.uid AS buid, d.uid AS duid, d.name AS dname, e.uid AS euid, e.display_name AS ename,
                 snippet(blocks_fts, 0, '[', ']', '…', 12) AS snip
            FROM blocks_fts JOIN blocks b ON b.id = blocks_fts.rowid
-           JOIN documents d ON d.id = b.document_id JOIN entities e ON e.id = d.entity_id
-          WHERE blocks_fts MATCH ? AND d.wiki_id = ? ORDER BY rank LIMIT ?`,
+           JOIN documents d ON d.id = b.document_id LEFT JOIN entities e ON e.id = d.entity_id
+          WHERE blocks_fts MATCH ? AND d.wiki_id = ? AND b.deleted = 0 AND d.deleted = 0 ORDER BY rank LIMIT ?`,
       )
       .all(q, w.id, limit)
       .map((r) => ({
@@ -550,7 +586,7 @@ export class WikiService {
       .map((f) => ({
         ...this.factView(f, say),
         entityName: this.store.entity(f.subject_id).display_name,
-        formerly: f.property === 'name' && f.end_hi !== POS_MAX,
+        formerly: isFormerName(f, this.store.entity(f.subject_id).display_name),
       }));
     return { blocks, facts };
   }
@@ -612,6 +648,49 @@ export class WikiService {
       sources: s.sources.map((x) => this.factView(this.store.fact(x))),
       history: this.history(uid),
     };
+  }
+
+  /**
+   * An entity's typed links (W2a, ADR 0105): the pages its source said it depends on and is related to, and the ones
+   * that say so of it. Structure, not facts: they carry no dates and no canon status.
+   */
+  links(
+    wiki: string,
+    ref: string,
+  ): {
+    outgoing: { rel: 'depends_on' | 'related'; uid: string; name: string }[];
+    incoming: { rel: 'depends_on' | 'related'; uid: string; name: string }[];
+  } {
+    const w = this.wiki(wiki);
+    const e = this.entityRow(w, ref);
+    type Row = { rel: 'depends_on' | 'related'; uid: string; display_name: string };
+    const out = this.db
+      .prepare<[number, number], Row>(
+        'SELECT l.rel, e.uid, e.display_name FROM links l JOIN entities e ON e.id = l.to_entity WHERE l.wiki_id = ? AND l.from_entity = ? AND e.deleted = 0 ORDER BY l.rel, e.display_name',
+      )
+      .all(w.id, e.id);
+    const inc = this.db
+      .prepare<[number, number], Row>(
+        'SELECT l.rel, e.uid, e.display_name FROM links l JOIN entities e ON e.id = l.from_entity WHERE l.wiki_id = ? AND l.to_entity = ? AND e.deleted = 0 ORDER BY l.rel, e.display_name',
+      )
+      .all(w.id, e.id);
+    const view = (r: Row) => ({ rel: r.rel, uid: r.uid, name: r.display_name });
+    return { outgoing: out.map(view), incoming: inc.map(view) };
+  }
+
+  /** The wiki-level documents (W2a: the governance pages), in order. */
+  governance(wiki: string): { uid: string; name: string }[] {
+    const w = this.wiki(wiki);
+    return this.db
+      .prepare<[number], { uid: string; name: string }>(
+        "SELECT uid, name FROM documents WHERE wiki_id = ? AND kind = 'governance' AND deleted = 0 ORDER BY id",
+      )
+      .all(w.id);
+  }
+
+  /** The wiki's calendar (for reading a date written as text). */
+  calendar(wiki: string): WikiCalendar {
+    return this.store.calendar(this.wiki(wiki).id);
   }
 
   openQuestions(wiki: string): { question: string; kind: string; text: string; items: string[] }[] {
@@ -704,6 +783,17 @@ export class WikiService {
   ): ApplyResult {
     return this.revisions.revert(this.wiki(wiki).id, revision, o);
   }
+}
+
+/**
+ * A name fact is a former name when its end is written (a later name took over) or, undated, when it is not the name
+ * the entity goes by now (W2a: a rename recorded without in-world dates; ADR 0105).
+ */
+export function isFormerName(
+  f: Pick<FactRow, 'property' | 'end_date' | 'value_text'>,
+  current: string,
+): boolean {
+  return f.property === 'name' && (f.end_date !== null || f.value_text !== current);
 }
 
 /** A user's words as an FTS5 query: each word quoted (no operators), the last one a prefix. */
