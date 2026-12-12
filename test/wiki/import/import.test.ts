@@ -176,6 +176,7 @@ describe('the first import', () => {
         page: '[BSRC] Mehrana al-Khalid - Character Core',
         words: 'old notes',
         target: expect.stringContaining('archived'),
+        why: 'target not imported (archived)',
       },
     ]);
     // Nested list: the ordered list inside the second item keeps its start.
@@ -234,8 +235,13 @@ describe('the first import', () => {
     expect(reportJson(r)).toMatchObject({ facts: { unknownFields: { 'Mystery Field': { count: 1 } } } });
     const links = svc.links(WIKI, 'Mehrana al-Khalid');
     expect(links.outgoing).toEqual([
-      { rel: 'depends_on', uid: svc.entity(WIKI, 'Tarek Voss').uid, name: 'Tarek Voss' },
-      { rel: 'related', uid: svc.entity(WIKI, 'Battle of Red Ford').uid, name: 'Battle of Red Ford' },
+      { rel: 'depends_on', uid: svc.entity(WIKI, 'Tarek Voss').uid, name: 'Tarek Voss', type: 'character' },
+      {
+        rel: 'related',
+        uid: svc.entity(WIKI, 'Battle of Red Ford').uid,
+        name: 'Battle of Red Ford',
+        type: 'event',
+      },
     ]);
     expect(svc.links(WIKI, 'Tarek Voss').incoming.map((x) => x.name)).toEqual(['Mehrana al-Khalid']);
   });

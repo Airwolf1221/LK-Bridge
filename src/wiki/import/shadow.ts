@@ -1,6 +1,6 @@
 /**
- * W2a (ADR 0105): the shadow comparison. For every page the import brought in (canon, subject index and governance
- * pages), each of its documents' text as the wiki holds it against LegendKeeper's text as the newest snapshot holds it,
+ * W2a (ADR 0105): the shadow comparison. For every page the import brought in (canon, subject index, governance and,
+ * W2a.2, guide and narrative pages), each of its documents' text as the wiki holds it against LegendKeeper's text as the newest snapshot holds it,
  * both as plain text and normalised (Unicode NFC, every run of white space one space). It reports the pages that match
  * exactly, the pages that differ with their first difference, and, from the last import's report, the mentions resolved
  * and unresolved, the facts mapped and unmapped, the unclassified pages and everything not imported with its reason.
@@ -100,23 +100,16 @@ export async function shadowCompare(
   if (!world) throw new Error('The bridge has no complete full snapshot yet.');
   const rows = svc.db
     .prepare(
-      "SELECT page_id, name, disposition FROM import_pages WHERE wiki_id = ? AND disposition IN ('canon', 'index', 'governance') ORDER BY name",
+      "SELECT page_id, name, disposition FROM import_pages WHERE wiki_id = ? AND disposition IN ('canon', 'index', 'governance', 'guide', 'narrative') ORDER BY name",
     )
     .all(w.id) as { page_id: string; name: string; disposition: string }[];
   const blocksOf = svc.db.prepare(
     'SELECT b.content FROM blocks b JOIN documents d ON d.id = b.document_id WHERE d.uid = ? AND b.deleted = 0 ORDER BY b.position',
   );
-  // W2a.1: a governance page whose governance is only some of its tabs (Arkona's root) is compared on those alone.
   const fullRun = svc.db
     .prepare("SELECT report FROM import_runs WHERE wiki_id = ? AND kind = 'full' ORDER BY id DESC LIMIT 1")
     .get(w.id) as { report: string | null } | undefined;
   const fullReport = (fullRun?.report ? JSON.parse(fullRun.report) : {}) as Obj;
-  const onlyTabs = new Map<string, Set<string>>();
-  const planned =
-    isObj(fullReport.plan) && Array.isArray(fullReport.plan.governance) ? fullReport.plan.governance : [];
-  for (const g of planned as unknown[])
-    if (isObj(g) && typeof g.id === 'string' && isObj(g.claimedBy) && Array.isArray(g.claimedBy.tabs))
-      onlyTabs.set(g.id, new Set(g.claimedBy.tabs.filter((x): x is string => typeof x === 'string')));
   const differing: ShadowReport['differing'] = [];
   let matching = 0;
   for (const r of rows) {
@@ -126,10 +119,9 @@ export async function shadowCompare(
       continue;
     }
     let same = true;
-    const tabs = r.disposition === 'governance' ? onlyTabs.get(r.page_id) : undefined;
+    // W2a.2: every tab of a governance page is imported (the root's unlisted tabs as guides), so all are compared.
     for (const d of page.docs.values()) {
       if (d.type !== 'page' || isHiddenDocument(d.name)) continue;
-      if (tabs && !tabs.has(d.id)) continue;
       const piece = await source.piece(d.sha256);
       const lk = lkPlainText(isObj(piece) && Array.isArray(piece.blocks) ? (piece.blocks as unknown[]) : []);
       const uid = derivedUid('d', `${wiki}|doc:${d.id}`);

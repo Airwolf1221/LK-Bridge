@@ -28,6 +28,7 @@ import {
   kindOfUid,
   newTouched,
   WikiError,
+  WIKI_DOCUMENT_KINDS,
   type BlockState,
   type EntityState,
   type FactState,
@@ -136,16 +137,20 @@ export const opSchema = z.discriminatedUnion('op', [
     .object({
       op: z.literal('create_document'),
       ref: local.optional(),
-      /** The entity it belongs to; absent for a wiki-level governance document (W2a). */
+      /** The entity it belongs to; absent for a wiki-level document (W2a governance; W2a.2 guide, narrative). */
       entity: ref.optional(),
-      kind: z.literal('governance').optional(),
+      kind: z.enum(WIKI_DOCUMENT_KINDS).optional(),
       name: z.string().min(1),
       scope: z.array(z.string()).optional(),
+      /** W2a.2: a wiki-level document's place (the indexes it sat under) and its order. */
+      folder: z.string().max(1000).optional(),
+      position: z.number().int().optional(),
       uid: uidOf('d'),
     })
     .strict()
-    .refine((o) => (o.kind === 'governance') === (o.entity === undefined), {
-      message: 'a document names its entity, unless it is a governance document (which belongs to the wiki)',
+    .refine((o) => (o.kind !== undefined) === (o.entity === undefined), {
+      message:
+        'a document names its entity, unless it is a governance, guide or narrative document (which belongs to the wiki)',
     }),
   /** W2a: a document's name or scope changed, or the document deleted (its blocks stay, with their history). */
   z
@@ -154,6 +159,9 @@ export const opSchema = z.discriminatedUnion('op', [
       document: ref,
       name: z.string().min(1).optional(),
       scope: z.array(z.string()).optional(),
+      /** W2a.2: a wiki-level document's place and order. */
+      folder: z.string().max(1000).optional(),
+      position: z.number().int().nullable().optional(),
       deleted: z.boolean().optional(),
     })
     .strict(),
@@ -626,7 +634,9 @@ class Applier {
           null,
           {
             entity: e?.uid ?? null,
-            ...(o.kind === 'governance' ? { kind: 'governance' as const } : {}),
+            ...(o.kind !== undefined ? { kind: o.kind } : {}),
+            ...(o.folder ? { folder: o.folder } : {}),
+            ...(o.position !== undefined ? { position: o.position } : {}),
             name: o.name,
             scope: o.scope ?? [],
             deleted: false,
@@ -698,11 +708,14 @@ class Applier {
       }
       case 'update_document': {
         const d = this.store.document(this.u(o.document));
-        const cur = this.store.documentState(d);
+        const { position: _p, ...rest } = this.store.documentState(d);
+        const cur = { ...rest, ...(_p !== undefined && o.position !== null ? { position: _p } : {}) };
         this.store.writeDocument(this.wiki, this.rev, d.id, {
           ...cur,
           ...(o.name !== undefined ? { name: o.name } : {}),
           ...(o.scope !== undefined ? { scope: o.scope } : {}),
+          ...(o.folder !== undefined ? { folder: o.folder } : {}),
+          ...(o.position !== undefined && o.position !== null ? { position: o.position } : {}),
           ...(o.deleted !== undefined ? { deleted: o.deleted } : {}),
         });
         return;
@@ -810,7 +823,7 @@ class Applier {
         type: o.type,
         person,
         ordinal,
-        slug: this.store.uniqueSlug(this.wiki, addressName(o.name, ordinal), null),
+        slug: this.store.uniqueSlug(this.wiki, addressName(o.name, ordinal), null, o.type),
         displayName: o.name,
         deleted: false,
       },

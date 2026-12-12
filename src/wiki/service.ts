@@ -30,6 +30,7 @@ import {
   type FactState,
   type ItemKind,
   type StoreOptions,
+  type WikiDocumentKind,
   type WikiRow,
 } from './store.js';
 import type { BlockContent } from './content.js';
@@ -107,6 +108,24 @@ export interface SearchHit {
   }[];
   readonly facts: readonly (FactView & { entityName: string; formerly: boolean })[];
 }
+
+/** A typed link (W2a.2): to an entity, a document of it, or a wiki-level document alone. */
+export interface LinkView {
+  readonly rel: 'depends_on' | 'related';
+  readonly uid?: string;
+  readonly name?: string;
+  readonly type?: string;
+  readonly document?: { readonly uid: string; readonly name: string; readonly kind: string };
+}
+
+const normName = (s: string) =>
+  s
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[–—]/g, '-')
+    .replace(/\s+/g, ' ')
+    .toLowerCase()
+    .trim();
 
 // ---------------------------------------------------------------------------------------------- the service
 
@@ -344,9 +363,11 @@ export class WikiService {
   document(uid: string): {
     uid: string;
     name: string;
-    /** Null for a wiki-level (governance) document. */
+    /** Null for a wiki-level (governance, guide, narrative) document. */
     entity: string | null;
-    kind: 'entity' | 'governance';
+    kind: 'entity' | WikiDocumentKind;
+    /** A wiki-level document's place (W2a.2): the indexes it sat under. */
+    folder: string;
     blocks: { uid: string; content: BlockContent; text: string }[];
   } {
     const d = this.store.document(uid);
@@ -361,6 +382,7 @@ export class WikiService {
       name: d.name,
       entity: d.entity_id !== null ? this.store.uidOf('entity', d.entity_id) : null,
       kind: d.kind,
+      folder: d.folder,
       blocks: blocks.map((b) => ({
         uid: b.uid,
         content: JSON.parse(b.content) as BlockContent,
@@ -651,41 +673,138 @@ export class WikiService {
   }
 
   /**
-   * An entity's typed links (W2a, ADR 0105): the pages its source said it depends on and is related to, and the ones
-   * that say so of it. Structure, not facts: they carry no dates and no canon status.
+   * An entity's typed links (W2a, ADR 0105; W2a.2, ADR 0107): the pages its source said it depends on and is related
+   * to, and the ones that say so of it. Structure, not facts: they carry no dates and no canon status. A link points at
+   * an entity, at one of its documents where the source named it, or at a wiki-level document (a guide) alone.
    */
   links(
     wiki: string,
     ref: string,
   ): {
-    outgoing: { rel: 'depends_on' | 'related'; uid: string; name: string }[];
-    incoming: { rel: 'depends_on' | 'related'; uid: string; name: string }[];
+    outgoing: LinkView[];
+    incoming: LinkView[];
   } {
     const w = this.wiki(wiki);
     const e = this.entityRow(w, ref);
-    type Row = { rel: 'depends_on' | 'related'; uid: string; display_name: string };
+    type Row = {
+      rel: 'depends_on' | 'related';
+      uid: string | null;
+      display_name: string | null;
+      type_key: string | null;
+      doc_uid: string | null;
+      doc_name: string | null;
+      doc_kind: string | null;
+    };
     const out = this.db
       .prepare<[number, number], Row>(
-        'SELECT l.rel, e.uid, e.display_name FROM links l JOIN entities e ON e.id = l.to_entity WHERE l.wiki_id = ? AND l.from_entity = ? AND e.deleted = 0 ORDER BY l.rel, e.display_name',
+        `SELECT l.rel, e.uid, e.display_name, e.type_key, d.uid AS doc_uid, d.name AS doc_name, d.kind AS doc_kind
+           FROM links l LEFT JOIN entities e ON e.id = l.to_entity LEFT JOIN documents d ON d.id = l.to_document
+          WHERE l.wiki_id = ? AND l.from_entity = ? AND (e.id IS NULL OR e.deleted = 0) AND (d.id IS NULL OR d.deleted = 0)
+          ORDER BY l.rel, ifnull(e.display_name, d.name), d.name`,
       )
       .all(w.id, e.id);
     const inc = this.db
       .prepare<[number, number], Row>(
-        'SELECT l.rel, e.uid, e.display_name FROM links l JOIN entities e ON e.id = l.from_entity WHERE l.wiki_id = ? AND l.to_entity = ? AND e.deleted = 0 ORDER BY l.rel, e.display_name',
+        `SELECT l.rel, e.uid, e.display_name, e.type_key, d.uid AS doc_uid, d.name AS doc_name, d.kind AS doc_kind
+           FROM links l JOIN entities e ON e.id = l.from_entity LEFT JOIN documents d ON d.id = l.to_document
+          WHERE l.wiki_id = ? AND l.to_entity = ? AND e.deleted = 0
+          ORDER BY l.rel, e.display_name`,
       )
       .all(w.id, e.id);
-    const view = (r: Row) => ({ rel: r.rel, uid: r.uid, name: r.display_name });
-    return { outgoing: out.map(view), incoming: inc.map(view) };
+    const view = (r: Row, incoming: boolean): LinkView => ({
+      rel: r.rel,
+      ...(r.uid ? { uid: r.uid, name: r.display_name ?? '', type: r.type_key ?? '' } : {}),
+      ...(!incoming && r.doc_uid
+        ? { document: { uid: r.doc_uid, name: r.doc_name ?? '', kind: r.doc_kind ?? 'entity' } }
+        : {}),
+    });
+    return { outgoing: out.map((r) => view(r, false)), incoming: inc.map((r) => view(r, true)) };
+  }
+
+  /** An entity's free tags (W2a.2: themes, motifs, favourites; tags that facts or the type give are generated). */
+  tags(wiki: string, ref: string): string[] {
+    const w = this.wiki(wiki);
+    const e = this.entityRow(w, ref);
+    return this.db
+      .prepare<[number, number], { tag: string }>(
+        'SELECT tag FROM tags WHERE wiki_id = ? AND entity_id = ? ORDER BY tag COLLATE NOCASE',
+      )
+      .all(w.id, e.id)
+      .map((r) => r.tag);
   }
 
   /** The wiki-level documents (W2a: the governance pages), in order. */
   governance(wiki: string): { uid: string; name: string }[] {
+    return this.wikiDocuments(wiki, 'governance').map(({ uid, name }) => ({ uid, name }));
+  }
+
+  /**
+   * The wiki-level documents (W2a.2, ADR 0107): governance, guides (material for agents) and narrative planning pages,
+   * each with its place and order; of one kind, or all.
+   */
+  wikiDocuments(
+    wiki: string,
+    kind?: WikiDocumentKind,
+  ): { uid: string; name: string; kind: WikiDocumentKind; folder: string; position: number | null }[] {
     const w = this.wiki(wiki);
     return this.db
-      .prepare<[number], { uid: string; name: string }>(
-        "SELECT uid, name FROM documents WHERE wiki_id = ? AND kind = 'governance' AND deleted = 0 ORDER BY id",
+      .prepare<
+        [number, string | null, string | null],
+        { uid: string; name: string; kind: WikiDocumentKind; folder: string; position: number | null }
+      >(
+        `SELECT uid, name, kind, folder, position FROM documents
+          WHERE wiki_id = ? AND entity_id IS NULL AND deleted = 0 AND (? IS NULL OR kind = ?)
+          ORDER BY kind, position IS NULL, position, folder, id`,
       )
-      .all(w.id);
+      .all(w.id, kind ?? null, kind ?? null);
+  }
+
+  /**
+   * W2a.2 (ADR 0107): every entity a reference could mean, labelled by type: by uid or address one; by name, every
+   * entity that has (or had) exactly that name, and every entity whose current name is that name qualified
+   * (`Shenxia - Imperial State` for `Shenxia`). Two entities can share a name (the continent and the state that rules
+   * it): a lookup returns both.
+   */
+  matches(
+    wiki: string,
+    ref: string,
+  ): { uid: string; type: string; name: string; address: string; how: 'exact' | 'former' | 'qualified' }[] {
+    const w = this.wiki(wiki);
+    const one = (e: EntityRow, how: 'exact' | 'former' | 'qualified') => ({
+      uid: e.uid,
+      type: e.type_key,
+      name: e.display_name,
+      address: e.slug,
+      how,
+    });
+    if (/^e_[0-9a-z]{16}$/.test(ref)) return [one(this.entityRow(w, ref), 'exact')];
+    const byAddress = this.store.entityByAddress(w.id, ref);
+    if (byAddress && !byAddress.deleted) return [one(byAddress, 'exact')];
+    const out = new Map<string, ReturnType<typeof one>>();
+    for (const m of this.findByName(w, ref)) {
+      const e = this.store.entity(m.uid);
+      out.set(e.uid, one(e, normName(e.display_name) === normName(ref) ? 'exact' : 'former'));
+    }
+    for (const m of this.findQualified(w, ref)) if (!out.has(m.uid)) out.set(m.uid, one(m, 'qualified'));
+    return [...out.values()];
+  }
+
+  /** Entities whose current name is `name - <qualifier>` or `name (<qualifier>)`. */
+  private findQualified(w: WikiRow, name: string): EntityRow[] {
+    const q = ftsPhrase(name);
+    if (!q) return [];
+    const want = normName(name);
+    return this.db
+      .prepare<[string, number], EntityRow>(
+        `SELECT DISTINCT e.* FROM facts_fts JOIN facts f ON f.id = facts_fts.rowid JOIN entities e ON e.id = f.subject_id
+          WHERE facts_fts MATCH ? AND f.property = 'name' AND f.deleted = 0 AND e.deleted = 0 AND f.wiki_id = ? AND e.person_id IS NULL
+          LIMIT 200`,
+      )
+      .all(q, w.id)
+      .filter((e) => {
+        const n = normName(e.display_name);
+        return n.startsWith(`${want} - `) || n.startsWith(`${want} (`);
+      });
   }
 
   /** The wiki's calendar (for reading a date written as text). */

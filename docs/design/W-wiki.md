@@ -509,6 +509,20 @@ Images arrive in W2, not W4. The import processes in batches under a memory limi
 
 W1's test world is larger than three times this on every count, so its budget results stand.
 
+## Rulings on the first real import
+
+> Added by stage W2a.2 ([ADR 0107](../adr/0107-w2a2-links-tags-and-material-for-agents.md)), copied word for word
+> from the owner's ruling of 12 December 2026. Where this section and an earlier one differ, this section wins.
+
+**Rulings on the first real import (12 December 2026).** Material for agents is carried over: the fiction-writing
+references, the narrative planning workflow, the narrative planning pages (story map, act maps, chapter plans) and the
+root's other tabs are imported as readable wiki-level documents, not entities. They exist for agents; the owner does
+not use them. A revived state is an entity of its own, such as the restored Al-Muqaddas Caliphate or the two Rangawan
+Empires (the ancient one and the 5A one), linked to its predecessor and not merged with it. Two entities can share a
+name, such as Shenxia the continent (a place) and Shenxia the imperial state that rules it in 5A 931 (a polity); a
+lookup returns both, labelled by type. An event page and a timeline event are usually the same event, but not always:
+they are never merged automatically, and likely pairs are listed for enrichment.
+
 ## Open
 
 Topic 6, still to settle: the method for publishing scaffolding and the export levels for each type. These will be

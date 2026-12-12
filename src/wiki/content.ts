@@ -115,6 +115,11 @@ export const blockContentSchema = z.discriminatedUnion('type', [
       start: z.number().int().min(0).optional(),
       task: z.boolean().optional(),
       items: z.array(listItemSchema).min(1),
+      /**
+       * W2a.2 (ADR 0107): the list was a LegendKeeper collection (a block listing pages), converted to mentions of the
+       * listed pages' entities so the set survives; its title, when it had one.
+       */
+      collection: z.object({ title: z.string().optional() }).strict().optional(),
       frames,
     })
     .strict(),

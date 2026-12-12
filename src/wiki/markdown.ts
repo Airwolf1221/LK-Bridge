@@ -149,7 +149,11 @@ export function blocksToMarkdown(
       }
     });
     const state =
-      b.content.type === 'image' && b.content.state === 'awaiting_download' ? ' image awaiting download' : '';
+      b.content.type === 'image' && b.content.state === 'awaiting_download'
+        ? ' image awaiting download'
+        : b.content.type === 'list' && b.content.collection
+          ? ` converted from a collection${b.content.collection.title ? ` “${b.content.collection.title.replace(/--/g, '—')}”` : ''}`
+          : '';
     const body = blockBody(b.content, ctx)
       .split('\n')
       .map((l) => `${prefix}${l}`)

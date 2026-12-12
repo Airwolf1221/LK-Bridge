@@ -184,6 +184,22 @@ export class BridgeReader {
   }
 
   /** Chronology table rows linked to timeline events (row context for the events). */
+  /**
+   * W2a.2 (ADR 0107): each page's tags as the repository tree holds them (`tree_nodes.tags`). LegendKeeper's tag
+   * property cannot be read through the sidebar (it arrives as an `unsupported` block); the tree reads it from the page.
+   */
+  treeTags(projectId: string): Map<string, string[]> {
+    const out = new Map<string, string[]>();
+    if (!has(this.db, 'tree_nodes')) return out;
+    for (const r of this.db
+      .prepare('SELECT id, tags FROM tree_nodes WHERE project_id = ?')
+      .all(projectId) as { id: string; tags: string }[]) {
+      const tags = json<unknown[]>(r.tags, []).filter((t): t is string => typeof t === 'string');
+      out.set(r.id, tags);
+    }
+    return out;
+  }
+
   chronologyLinks(projectId: string): Map<string, { tableDocument: string; rowId: string; age: string }> {
     const out = new Map<string, { tableDocument: string; rowId: string; age: string }>();
     if (!has(this.db, 'chronology_links')) return out;

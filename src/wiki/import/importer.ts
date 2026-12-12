@@ -32,9 +32,25 @@ import { blockContentSchema, type BlockContent } from '../content.js';
 import { WikiCalendar, type DatePoint, type DateSpec } from '../dates.js';
 import type { WikiService } from '../service.js';
 import { WikiError } from '../store.js';
-import { convertBlocks, derivedUid, newStats, type ConvertStats, type Resolver } from './blocks.js';
+import { parseNarrativeName } from '../../narrative/names.js';
+import type { NarrativeRules } from '../../packs/types.js';
+import {
+  convertBlocks,
+  derivedUid,
+  newStats,
+  type CollectionJudge,
+  type ConvertStats,
+  type Resolver,
+} from './blocks.js';
 import { eventDate, readingDate, textPoint } from './dates.js';
-import { fieldTarget, IMPORT_TYPES, normKey, typeOfReferenceType, type FieldTarget } from './mapping.js';
+import {
+  fieldTarget,
+  IMPORT_TYPES,
+  normKey,
+  REFERENCE_TYPE_CATEGORIES,
+  typeOfReferenceType,
+  type FieldTarget,
+} from './mapping.js';
 import {
   countPage,
   DEFAULT_GUARD,
@@ -53,7 +69,7 @@ const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 
 export const IMPORTER = 'importer';
 /** Bumped when the mapping changes, so a re-run re-imports everything once. */
-export const IMPORT_VERSION = 'w2a-2';
+export const IMPORT_VERSION = 'w2a-3';
 const NOTE = 'imported without dates';
 const PLACEHOLDERS = new Set([
   'unestablished',
@@ -118,13 +134,39 @@ interface PagePlan {
   readonly subjectMentions: string[];
   readonly canonicalName: string | null;
   readonly rows: Row[];
-  /** Sidebar properties other than PROPERTIES, by kind (images listed for W2b). */
+  /** Sidebar properties other than PROPERTIES and the link collections, by kind (images listed for W2b). */
   readonly otherSidebar: { kind: string; title: string | null; url?: string }[];
+  /** W2a.2: the sidebar's link collections (Dependencies, Related Sources…), each with its items. */
+  readonly collections: SidebarCollection[];
+  /** W2a.2: the page's tags (from the tree, else the snapshot's copy of the page), and where they were read. */
+  tags: string[];
+  tagSource: 'tree' | 'snapshot' | null;
+  /** W2a.2: a wiki-level document page's place (the indexes it sat under) and its order key. */
+  folder?: string;
+  order?: (string | number)[];
   type: string | null;
   subject: string | null;
   docName: string;
   /** W2a.1: what claimed the page for governance (governance pages only). */
   claim?: GovernanceClaim;
+}
+
+interface SidebarCollection {
+  readonly title: string;
+  readonly kind: string;
+  readonly items: { resourceId: string; documentId: string | null }[];
+  readonly filtered: boolean;
+}
+
+/** W2a.2: a wiki-level document the import makes (a governance, guide or narrative document), from one tab. */
+interface WikiDocPlan {
+  readonly lkDoc: string;
+  readonly uid: string;
+  readonly kind: 'governance' | 'guide' | 'narrative';
+  readonly name: string;
+  readonly tab: string | null;
+  readonly folder: string;
+  readonly position: number | null;
 }
 
 interface Subject {
@@ -174,9 +216,13 @@ const runsText = (runs: unknown[]): string =>
     .replace(/\s+/g, ' ')
     .trim();
 
-function readSidebar(piece: unknown, propertiesName: string): Pick<PagePlan, 'rows' | 'otherSidebar'> {
+function readSidebar(
+  piece: unknown,
+  propertiesName: string,
+): Pick<PagePlan, 'rows' | 'otherSidebar' | 'collections'> {
   const rows: Row[] = [];
   const otherSidebar: PagePlan['otherSidebar'] = [];
+  const collections: SidebarCollection[] = [];
   const props = isObj(piece) && Array.isArray(piece.properties) ? (piece.properties as unknown[]) : [];
   for (const p of props) {
     if (!isObj(p)) continue;
@@ -196,6 +242,24 @@ function readSidebar(piece: unknown, propertiesName: string): Pick<PagePlan, 'ro
             .filter((x): x is string => x !== null),
         });
       }
+    } else if (kind === 'resourceCollection' || kind === 'resourceLink') {
+      // W2a.2 (ADR 0107): Dependencies and Related Sources are link collections of their own, not PROPERTIES rows.
+      const items =
+        kind === 'resourceLink'
+          ? [{ resourceId: str(p.resourceId), documentId: str(p.documentId) }]
+          : (Array.isArray(p.items) ? (p.items as unknown[]) : [])
+              .filter(isObj)
+              .sort((a, b) => ((str(a.rank) ?? '') < (str(b.rank) ?? '') ? -1 : 1))
+              .map((i) => ({ resourceId: str(i.resourceId), documentId: str(i.documentId) }));
+      collections.push({
+        title: title ?? '',
+        kind,
+        items: items.filter(
+          (i): i is { resourceId: string; documentId: string | null } =>
+            i.resourceId !== null && i.resourceId !== '',
+        ),
+        filtered: p.filter !== undefined && p.filter !== null,
+      });
     } else {
       otherSidebar.push({
         kind,
@@ -205,16 +269,43 @@ function readSidebar(piece: unknown, propertiesName: string): Pick<PagePlan, 'ro
       });
     }
   }
-  return { rows, otherSidebar };
+  return { rows, otherSidebar, collections };
 }
 
 const rowOf = (rows: readonly Row[], key: string): Row | undefined =>
   rows.find((r) => normKey(r.key) === normKey(key));
 
-/** `<Subject> - <Role>`: the templated name's two parts (any dash, spaced). */
+/**
+ * `<Subject> - <Role>`: the templated name's two parts (any dash, spaced), split at the LAST dash (W2a.2: a subject's
+ * own name can hold one, as `Shenxia - Imperial State - Polity Reference` does).
+ */
 function templated(display: string): { subject: string; role: string } | null {
-  const m = /^(.+?)\s+[-–—]\s+(.+)$/u.exec(display);
+  const m = /^(.+)\s+[-–—]\s+(.+?)$/u.exec(display);
   return m ? { subject: m[1]!.trim(), role: m[2]!.trim() } : null;
+}
+
+/** W2a.2: the role of a page named `<subject> - <role>` for this subject (at whichever dash the subject ends), or null. */
+function roleAfter(display: string, subject: string): string | null {
+  const want = normKey(subject);
+  for (const m of display.matchAll(/\s+[-–—]\s+/gu)) {
+    if (normKey(display.slice(0, m.index)) === want) {
+      const role = display.slice(m.index + m[0].length).trim();
+      return role === '' ? null : role;
+    }
+  }
+  return null;
+}
+
+/** Order keys compared element by element (numbers as numbers, text as text; a shorter key first). */
+function compareOrder(a: readonly (string | number)[], b: readonly (string | number)[]): number {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x === y) continue;
+    if (typeof x === 'number' && typeof y === 'number') return x - y;
+    return String(x) < String(y) ? -1 : 1;
+  }
+  return a.length - b.length;
 }
 
 // ------------------------------------------------------------------------------------------------- the import
@@ -229,6 +320,10 @@ export class Importer {
   /** Page id → the entity uid its mentions resolve to. */
   private pageEntity = new Map<string, string>();
   private presentPoint: DatePoint | null = null;
+  /** Page id → its child pages' ids. */
+  private children = new Map<string, string[]>();
+  /** W2a.2: page id → the wiki-level documents it becomes (governance, guide, narrative), in order. */
+  private wikiDocs = new Map<string, WikiDocPlan[]>();
   private categories = new Map<string, string>();
   private roleOfType = new Map<string, string>();
   private margin = 5;
@@ -269,6 +364,8 @@ export class Importer {
     // The plan comes first, and writes nothing: its calendar is the wiki's when there is one, else the bridge's.
     this.planCal = this.svcCal() ?? this.bridgeCal();
     await this.plan();
+    await this.planWikiDocs();
+    this.pairEvents();
     this.report.pages.total = this.plans.size;
     this.summarisePlan();
     const problems =
@@ -293,8 +390,10 @@ export class Importer {
       this.ensureTypes();
       this.ensureEntities();
       await this.writeSubjects();
-      await this.writeGovernance();
+      await this.writeWikiDocuments();
       await this.writeWorking();
+      this.writeLinks();
+      this.writeTags();
       this.writeRulings();
       this.writeRetired();
       this.recordPages();
@@ -442,6 +541,20 @@ export class Importer {
     const children = new Map<string, string[]>();
     for (const p of this.world.pages.values())
       if (p.parentId) children.set(p.parentId, [...(children.get(p.parentId) ?? []), p.id]);
+    this.children = children;
+    // W2a.2 (ADR 0107): the narrative planning pages (under Narratives, or named as the narrative tools name them) and
+    // the tags the tree holds for each page.
+    const narrativesName = normKey(this.narrativeRules.indexes?.narratives ?? 'Narratives');
+    const narrativesIdx = [...this.world.pages.values()].filter((w) => {
+      const c = classifyName(w.name);
+      return c.kind === 'index' && normKey(c.displayName) === narrativesName;
+    });
+    const narrativesId = narrativesIdx.length === 1 ? narrativesIdx[0]!.id : null;
+    if (narrativesIdx.length > 1)
+      this.report.warnings.push(
+        `${narrativesIdx.length} indexes are named “${this.narrativeRules.indexes?.narratives ?? 'Narratives'}”: none is taken as Narratives (pages are found as narrative by their names alone).`,
+      );
+    const treeTags = this.bridge.treeTags(this.project.id);
 
     // Each page's classification and sidebar.
     for (const p of this.world.pages.values()) {
@@ -450,9 +563,22 @@ export class Importer {
       const labels = labelsOf(path, ctx);
       const sidebar = p.sidebarSha
         ? readSidebar(await this.source.piece(p.sidebarSha), propertiesName)
-        : { rows: [], otherSidebar: [] };
+        : { rows: [], otherSidebar: [], collections: [] };
       const rt = rowOf(sidebar.rows, str(settings.treeReferenceTypeRow) ?? 'Reference Type')?.text || null;
       const subj = rowOf(sidebar.rows, 'Subject');
+      let tags: string[] = [];
+      let tagSource: PagePlan['tagSource'] = null;
+      const fromTree = treeTags.get(p.id);
+      if (fromTree) {
+        tags = fromTree;
+        tagSource = 'tree';
+      } else if (p.resourceSha) {
+        const res = await this.source.piece(p.resourceSha);
+        if (isObj(res) && Array.isArray(res.tags)) {
+          tags = (res.tags as unknown[]).filter((t): t is string => typeof t === 'string');
+          tagSource = 'snapshot';
+        }
+      }
       const plan: PagePlan = {
         id: p.id,
         rawName: p.name,
@@ -471,6 +597,9 @@ export class Importer {
         canonicalName: rowOf(sidebar.rows, 'Canonical Display Name')?.text || null,
         rows: sidebar.rows,
         otherSidebar: sidebar.otherSidebar,
+        collections: sidebar.collections,
+        tags,
+        tagSource,
         type: null,
         subject: null,
         docName: c.displayName,
@@ -498,8 +627,16 @@ export class Importer {
           'the confirmed Universal Chronology: its tables are generated from the timelines, not imported (its timeline events are, and any table row with no timeline event)',
         );
       else if (labels.area === 'legacy') this.dispose(plan, 'legacy', 'in the Legacy Canon Archive');
-      else if (labels.area === 'design') this.dispose(plan, 'design', 'in the Design References');
-      else if (labels.lifecycle === 'Archived') this.dispose(plan, 'archived', 'Archived');
+      else if (labels.lifecycle !== 'Archived' && this.narrativePlace(plan, c.kind, path.ids, narrativesId)) {
+        // W2a.2: disposed inside (a narrative document, or a Narratives index as navigation).
+      } else if (labels.area === 'design') {
+        if (c.kind === 'index')
+          this.dispose(plan, 'navigation', 'a Design References index (its pages are guides)');
+        else {
+          plan.folder = '';
+          this.dispose(plan, 'guide', 'in the Design References: material for agents, a wiki-level guide');
+        }
+      } else if (labels.lifecycle === 'Archived') this.dispose(plan, 'archived', 'Archived');
       else if (c.kind === 'index' && c.role === 'nav') this.dispose(plan, 'navigation', 'a [NAV] index');
       else if (c.kind === 'index' && labels.lifecycle === 'Working')
         this.dispose(plan, 'navigation', 'the Working area’s index');
@@ -549,8 +686,10 @@ export class Importer {
       const parent = plan.parentId ? this.plans.get(plan.parentId) : undefined;
       if (parent?.disposition !== 'index') return null;
       const want = normKey(parent.display);
-      const tpl = templated(plan.display);
-      if (tpl && normKey(tpl.subject) === want) return parent.id;
+      // W2a.2: a page whose own Subject names something else is about that, not about the index it sits under, even
+      // when its name begins with the index's (`Shenxia - Imperial State` under the continent `Shenxia`).
+      if (plan.subjectText && normKey(plan.subjectText) !== want) return null;
+      if (roleAfter(plan.display, parent.display) !== null) return parent.id;
       if (plan.subjectText && normKey(plan.subjectText) === want) return parent.id;
       if (plan.canonicalName && normKey(plan.canonicalName) === want) return parent.id;
       if (normKey(plan.display) === want) return parent.id;
@@ -588,7 +727,7 @@ export class Importer {
       const into = isOwnEntity ? null : belongs(plan);
       const tpl = templated(plan.display);
       plan.docName =
-        (tpl && into && normKey(tpl.subject) === normKey(this.plans.get(into)!.display) ? tpl.role : null) ??
+        (into ? roleAfter(plan.display, this.plans.get(into)!.display) : null) ??
         (plan.referenceType
           ? (this.roleOfType.get(normKey(plan.referenceType)) ?? plan.referenceType)
           : null) ??
@@ -638,6 +777,12 @@ export class Importer {
         const t = pages.map((p) => p.type).find((x) => x);
         s.type = t ?? '';
       }
+      const kinds = new Set(pages.map((p) => p.type).filter((x): x is string => !!x && x !== 'generated'));
+      if (kinds.size > 1)
+        this.report.enrichment.push({
+          subject: s.name,
+          why: `its pages' Reference Types are of several types (${[...kinds].sort().join(', ')}): imported as one ${s.type || 'entity'}, for the owner to check`,
+        });
       if (!s.type || !(s.type in IMPORT_TYPES)) {
         this.report.unclassified.push({
           page: this.plans.get(s.anchor)!.rawName,
@@ -676,10 +821,11 @@ export class Importer {
       if (found.size === 0) {
         const text = anchor.subjectText ?? templated(anchor.display)?.subject ?? anchor.display;
         for (const part of text.split(/\s+(?:&|and)\s+/u)) {
-          const hit = [...this.subjects.values()].find(
-            (x) => x.type !== 'relationship' && normKey(x.name) === normKey(part.trim()),
+          const hits = [...this.subjects.values()].filter(
+            (x) => !x.event && x.type !== 'relationship' && normKey(x.name) === normKey(part.trim()),
           );
-          if (hit) found.add(derivedUid('e', `${this.wiki}|subject:${hit.key}`));
+          // W2a.2: a name two entities share names neither (never guessed).
+          if (hits.length === 1) found.add(derivedUid('e', `${this.wiki}|subject:${hits[0]!.key}`));
         }
       }
       s.participants.push(...found);
@@ -825,6 +971,80 @@ export class Importer {
         (this.report.pages.byDisposition[plan.disposition] ?? 0) + 1;
   }
 
+  /** W2a.2: the pack's narrative rules (the narrative tools' names), or the narrative tools' own defaults. */
+  private get narrativeRules(): Partial<NarrativeRules> & Pick<NarrativeRules, 'names'> {
+    const rules = this.project.pack?.rules ?? {};
+    const n = isObj(rules.narrative) ? rules.narrative : null;
+    if (n && isObj(n.names) && typeof n.names.storyMap === 'string') return n as unknown as NarrativeRules;
+    return {
+      indexes: { narratives: 'Narratives', continuities: 'Continuities', main: 'Main CANON' },
+      names: {
+        storyMap: 'Story Map',
+        actMap: 'Act {n} Map',
+        chapterPlan: 'Chapter {n} Plan',
+        act: 'Act {n} - {Title}',
+        chapter: 'Chapter {n} - {Title}',
+        chronologyMap: ['Life or Chronology Map', 'Chronology Map', 'Life Map'],
+      },
+    };
+  }
+
+  /**
+   * W2a.2 (ADR 0107): a narrative planning page, as the bridge classifies one: any page under Narratives (an index
+   * there is navigation; a page with a lifecycle prefix is canon filed there, as the narrative tools hold), or an
+   * unprefixed page named as a narrative page (a Story Map, an Act Map, a Chapter Plan, a chapter). Its folder is the
+   * indexes between Narratives (or the root) and the page; its order the narrative tools' (maps first, then acts and
+   * chapters by number, the rest by LegendKeeper's order). True when it disposed the page.
+   */
+  private narrativePlace(
+    plan: PagePlan,
+    kind: string,
+    ids: readonly string[],
+    narrativesId: string | null,
+  ): boolean {
+    const rules = this.narrativeRules as NarrativeRules;
+    const at = narrativesId ? ids.indexOf(narrativesId) : -1;
+    const under = at >= 0 && at < ids.length - 1;
+    if (under && kind === 'index') {
+      this.dispose(
+        plan,
+        'navigation',
+        'a Narratives index (a continuity, story or act): its order is kept on the narrative documents',
+      );
+      return true;
+    }
+    if (kind !== 'unclassified') return false;
+    if (!under && !parseNarrativeName(rules, plan.display, false)) return false;
+    const base = under ? at + 1 : ids[0] === this.world.rootId ? 1 : 0;
+    const chain = ids.slice(base);
+    const order: (string | number)[] = [];
+    const names: string[] = [];
+    for (const id of chain) {
+      const w = this.world.pages.get(id)!;
+      const c = classifyName(w.name);
+      const parsed = parseNarrativeName(rules, c.displayName, c.kind === 'index');
+      const r: [number, number] = !parsed
+        ? [3, 0]
+        : parsed.kind === 'storyMap' || parsed.kind === 'chronologyMap'
+          ? [0, 0]
+          : parsed.kind === 'act' || parsed.kind === 'actMap'
+            ? [1, parsed.n ?? 0]
+            : [2, parsed.n ?? 0];
+      order.push(...r, w.rank ?? '', c.displayName);
+      if (id !== plan.id) names.push(c.displayName);
+    }
+    plan.folder = names.join(' › ');
+    plan.order = order;
+    this.dispose(
+      plan,
+      'narrative',
+      under
+        ? 'under Narratives: a narrative planning page, a wiki-level narrative document'
+        : 'named as a narrative planning page: a wiki-level narrative document',
+    );
+    return true;
+  }
+
   private svcCal(): WikiCalendar | null {
     try {
       return this.svc.store.calendar(this.svc.wiki(this.wiki).id);
@@ -889,13 +1109,163 @@ export class Importer {
     return derivedUid('e', `${this.wiki}|subject:${subjectKey}`);
   }
 
+  /**
+   * Mentions resolve by the page they point at: to the entity the page belongs to, or (W2a.2) to the wiki-level
+   * document the page (or the named tab) became. Never by name, so two entities sharing a name stay apart.
+   */
   private resolver(): Resolver {
-    return (resourceId) => {
+    return (resourceId, documentId) => {
+      if (documentId) {
+        const wd = this.wikiDocByLk.get(documentId);
+        if (wd) return { document: wd.uid, name: wd.name };
+      }
       const e = this.pageEntity.get(resourceId);
-      if (!e) return null;
-      const s = this.subjects.get(this.plans.get(resourceId)?.subject ?? '');
-      return { entity: e, name: s?.name ?? '' };
+      if (e) {
+        const s = this.subjects.get(this.plans.get(resourceId)?.subject ?? '');
+        return { entity: e, name: s?.name ?? '' };
+      }
+      const wd = resourceId !== this.world.rootId ? this.wikiDocs.get(resourceId)?.[0] : undefined;
+      return wd ? { document: wd.uid, name: wd.name } : null;
     };
+  }
+
+  /** W2a.2: LegendKeeper document id → the wiki-level document it became. */
+  private wikiDocByLk = new Map<string, WikiDocPlan>();
+
+  /**
+   * W2a.2 (ADR 0107): a body collection that is LegendKeeper's automatic list of the page's children is navigation.
+   * The evidence: a filtered collection whose filter names the parent (LegendKeeper computes its items), or a
+   * collection listing exactly the page's children, each once. Anything else is a set of pages, converted.
+   */
+  private judgeFor(pageId: string): CollectionJudge {
+    return ({ items, filter }) => {
+      const kids = new Set(this.children.get(pageId) ?? []);
+      if (items.length === 0 && filter !== null && /parent/i.test(JSON.stringify(filter)))
+        return { navigation: 'a filtered collection of the page’s children (LegendKeeper computes it)' };
+      if (
+        items.length > 0 &&
+        kids.size === items.length &&
+        new Set(items).size === items.length &&
+        items.every((i) => kids.has(i))
+      )
+        return {
+          navigation: 'it lists exactly the page’s children, each once (LegendKeeper’s list of children)',
+        };
+      return null;
+    };
+  }
+
+  /**
+   * W2a.2 (ADR 0107): the wiki-level documents each governance, guide and narrative page becomes, tab by tab, in
+   * LegendKeeper's tab order. A listed barrier (Arkona's root) gives governance only for the tabs the pack names; its
+   * other tabs are guides (a tab named as a narrative planning page is narrative). Names are unique within their kind
+   * and folder; narrative documents keep the narrative order.
+   */
+  private async planWikiDocs() {
+    const rules = this.narrativeRules as NarrativeRules;
+    const narrative = [...this.plans.values()]
+      .filter((p) => p.disposition === 'narrative')
+      .sort((a, b) => compareOrder(a.order ?? [], b.order ?? []));
+    const pageRank = new Map(narrative.map((p, i) => [p.id, i]));
+    const used = new Set<string>();
+    const unique = (kind: string, folder: string, name: string) => {
+      let x = name;
+      for (let i = 2; used.has(`${kind}\u0000${folder}\u0000${normKey(x)}`); i++) x = `${name} (${i})`;
+      used.add(`${kind}\u0000${folder}\u0000${normKey(x)}`);
+      return x;
+    };
+    const pages = [...this.plans.values()]
+      .filter((p) => ['governance', 'guide', 'narrative'].includes(p.disposition))
+      .sort((a, b) =>
+        a.disposition === 'narrative' && b.disposition === 'narrative'
+          ? pageRank.get(a.id)! - pageRank.get(b.id)!
+          : a.rawName.localeCompare(b.rawName),
+      );
+    for (const plan of pages) {
+      const page = this.world.pages.get(plan.id)!;
+      const tabs = plan.claim?.tabs ? new Set(plan.claim.tabs) : null;
+      const docs = await this.orderDocs(
+        [...page.docs.values()].filter((d) => d.type === 'page' && !isHiddenDocument(d.name)),
+      );
+      const out: WikiDocPlan[] = [];
+      docs.forEach((d, i) => {
+        let kind: WikiDocPlan['kind'] =
+          plan.disposition === 'governance' ? 'governance' : (plan.disposition as WikiDocPlan['kind']);
+        const tab = d.entry.name;
+        let name: string;
+        if (plan.disposition === 'governance' && tabs) {
+          if (!tabs.has(d.entry.id)) {
+            // A tab of the root the pack does not name: material for agents (a guide), or plainly a narrative page.
+            kind = tab && parseNarrativeName(rules, tab, false) ? 'narrative' : 'guide';
+            this.report.unlistedTabs.push({ name: tab ?? d.entry.id, kind });
+          }
+          name = tab ?? plan.display;
+        } else if (plan.disposition === 'governance') name = tab && docs.length > 1 ? tab : plan.display;
+        else name = i > 0 && tab ? `${plan.display}: ${tab}` : plan.display;
+        const folder = kind === 'narrative' ? (plan.folder ?? '') : '';
+        const wd: WikiDocPlan = {
+          lkDoc: d.entry.id,
+          uid: derivedUid('d', `${this.wiki}|doc:${d.entry.id}`),
+          kind,
+          name: unique(kind, folder, name),
+          tab: tab ?? null,
+          folder,
+          position: kind === 'narrative' && pageRank.has(plan.id) ? pageRank.get(plan.id)! * 100 + i : null,
+        };
+        out.push(wd);
+        this.wikiDocByLk.set(d.entry.id, wd);
+        this.report.wikiDocuments.push({
+          kind: wd.kind,
+          name: wd.name,
+          folder: wd.folder,
+          page: plan.rawName,
+          tab: wd.tab,
+        });
+      });
+      this.wikiDocs.set(plan.id, out);
+    }
+  }
+
+  /**
+   * W2a.2 (ADR 0107): event pages and timeline events that are likely the same event: the same name, or the event
+   * page's date (its Temporal Scope or Date row, read by the calendar) the same as a timeline event's. Usually the same
+   * event, not always: never merged, only listed for enrichment.
+   */
+  private pairEvents() {
+    const cal = this.planCal;
+    const byName = new Map<string, Subject[]>();
+    const byDate = new Map<string, Subject[]>();
+    for (const s of this.subjects.values()) {
+      if (!s.event) continue;
+      const k = normKey(s.name);
+      byName.set(k, [...(byName.get(k) ?? []), s]);
+      if (s.event.date) {
+        const d = canonical(s.event.date);
+        byDate.set(d, [...(byDate.get(d) ?? []), s]);
+      }
+    }
+    for (const s of this.subjects.values()) {
+      if (s.event || s.type !== 'event') continue;
+      const found = new Map<string, string>();
+      for (const e of byName.get(normKey(s.name)) ?? []) found.set(e.key, 'the same name');
+      if (cal)
+        for (const pageId of s.pages) {
+          const plan = this.plans.get(pageId)!;
+          const text = (rowOf(plan.rows, 'Temporal Scope') ?? rowOf(plan.rows, 'Date'))?.text ?? '';
+          if (text === '' || PLACEHOLDERS.has(text.toLowerCase())) continue;
+          const tp = textPoint(cal, text, this.eraMap);
+          if (!('date' in tp)) continue;
+          const same = byDate.get(canonical(tp.date)) ?? [];
+          if (same.length > 3) continue; // a date many events share says nothing of which one
+          for (const e of same) if (!found.has(e.key)) found.set(e.key, `the same date (${text})`);
+        }
+      for (const [key, why] of found)
+        this.report.eventPairs.push({
+          eventPage: this.plans.get(s.anchor)!.rawName,
+          timelineEvent: this.subjects.get(key)!.name,
+          why,
+        });
+    }
   }
 
   // ----------------------------------------------------------------------------------------- entities
@@ -1032,6 +1402,7 @@ export class Importer {
           resolve,
           stats,
           (u) => this.world.assets.get(u) ?? null,
+          this.judgeFor(pageId),
         );
         const tab =
           d.entry.name && ordered.length > 1 && i > 0 ? `${plan.docName}: ${d.entry.name}` : plan.docName;
@@ -1056,7 +1427,7 @@ export class Importer {
       this.noteSidebar(plan);
     }
     const f = this.factsOf(s);
-    return { documents, facts: f.facts, links: f.links };
+    return { documents, facts: f.facts };
   }
 
   private async orderDocs(docs: { id: string; type: string; name: string | null; sha256: string }[]) {
@@ -1100,6 +1471,14 @@ export class Importer {
           url: o.url ?? null,
           asset: o.url ? (this.world.assets.get(o.url) ?? null) : null,
         });
+      else if (o.kind === 'unsupported')
+        // W2a.2: the sidebar's TAGS block is LegendKeeper's tag property, which the API cannot read; the page's tags
+        // are read from the tree instead (writeTags). Expected, and nothing is lost.
+        this.notImportedContent(
+          plan,
+          'sidebar tags (unsupported)',
+          'LegendKeeper’s tag property (the TAGS block), which the API cannot read: the tags are read from the tree instead',
+        );
       else
         this.notImportedContent(
           plan,
@@ -1122,7 +1501,6 @@ export class Importer {
         note?: string;
       }
     >();
-    const links: { rel: 'depends_on' | 'related'; to: string }[] = [];
     const aliases = new Set<string>();
     const isPerson = IMPORT_TYPES[s.type]?.incarnations === true;
     const def = IMPORT_TYPES[s.type]!;
@@ -1150,7 +1528,7 @@ export class Importer {
       const page = this.pageOfUri(s.event.uri);
       const p = page ? this.pageEntity.get(page) : undefined;
       if (p) add('participant', { entity: p });
-      return { facts, links, aliases };
+      return { facts, aliases };
     }
     for (const p of s.participants) add('participant', { entity: p }, undated());
     for (const pageId of s.pages) {
@@ -1187,27 +1565,8 @@ export class Importer {
           for (const a of r.text.split(/\s*[;,]\s*/u)) if (a) aliases.add(a);
           continue;
         }
-        if (t.as === 'link') {
-          for (const m of r.mentions) {
-            const e = this.pageEntity.get(m);
-            if (e && e !== this.entityUid(s.key)) links.push({ rel: t.rel, to: e });
-            else if (!e)
-              this.report.facts.unmapped.push({
-                page: plan.rawName,
-                key: r.key,
-                value: r.text,
-                why: 'it links to a page that is not imported',
-              });
-          }
-          if (r.mentions.length === 0)
-            this.report.facts.unmapped.push({
-              page: plan.rawName,
-              key: r.key,
-              value: r.text,
-              why: 'no page is linked (only text)',
-            });
-          continue;
-        }
+        // A Dependencies or Related Sources row: a typed link, written by the links pass (W2a.2, `linksOf`).
+        if (t.as === 'link') continue;
         if (!def.fields.some((f) => f.key === t.property)) {
           this.report.facts.unmapped.push({
             page: plan.rawName,
@@ -1288,7 +1647,7 @@ export class Importer {
       );
       this.report.names.former++;
     }
-    return { facts, links, aliases };
+    return { facts, aliases };
   }
 
   /**
@@ -1377,7 +1736,6 @@ export class Importer {
         type: s.type,
         d: target.documents.map((d) => [d.uid, d.name, d.scope, d.blocks.map((b) => [b.uid, b.content])]),
         f: [...target.facts.entries()].sort(),
-        l: target.links,
       }),
     );
     const w = this.svc.wiki(this.wiki).id;
@@ -1525,14 +1883,10 @@ export class Importer {
         'INSERT OR REPLACE INTO import_blocks (wiki_id, lk_document, lk_block, block_uid, path) VALUES (?, ?, ?, ?, ?)',
       );
       for (const [doc, k, u, p] of blockMap) putBlock.run(w, doc, k, u, p);
-      const eid = this.svc.store.entity(entity).id;
-      db.prepare('DELETE FROM links WHERE wiki_id = ? AND from_entity = ?').run(w, eid);
-      const putLink = db.prepare(
-        'INSERT OR IGNORE INTO links (wiki_id, from_entity, rel, to_entity) VALUES (?, ?, ?, ?)',
-      );
-      for (const l of target.links) putLink.run(w, eid, l.rel, this.svc.store.entity(l.to).id);
     })();
-    if (had) this.report.entities.updated++;
+    // An entity this run created has an import key with no fingerprint yet: its first write, not an update (W2a.2: the
+    // first real import read “2,375 created, 2,375 updated”).
+    if (had && had.source !== '') this.report.entities.updated++;
     else this.report.entities.written++;
   }
 
@@ -1544,7 +1898,6 @@ export class Importer {
     }
     this.report.documents.total += target.documents.length;
     for (const d of target.documents) this.report.blocks.total += d.blocks.length;
-    this.report.links += target.links.length;
   }
 
   /** The operations that make a document's blocks the target's, in order (insert, edit, delete, move). */
@@ -1604,74 +1957,102 @@ export class Importer {
 
   // ----------------------------------------------------------------------------------------- governance and working
 
-  private async writeGovernance() {
+  /**
+   * The wiki-level documents (W2a: governance; W2a.2: guides and narrative planning pages), each from one tab as
+   * `planWikiDocs` planned it. Belong to no entity and hold no facts.
+   */
+  private async writeWikiDocuments() {
     const w = this.svc.wiki(this.wiki).id;
     const resolve = this.resolver();
     for (const plan of this.plans.values()) {
-      if (plan.disposition !== 'governance') continue;
+      const planned = this.wikiDocs.get(plan.id);
+      if (!planned) continue;
       if (this.o.only && !this.o.only.has(plan.id)) continue;
       const page = this.world.pages.get(plan.id)!;
-      // A listed page that is also a barrier (Arkona's root) gives only the tabs the pack names (W2a.1).
-      const tabs = plan.claim?.tabs ? new Set(plan.claim.tabs) : null;
-      const docs = await this.orderDocs(
-        [...page.docs.values()].filter((d) => {
-          if (d.type !== 'page' || isHiddenDocument(d.name)) return false;
-          if (tabs && !tabs.has(d.id)) {
-            this.notImportedContent(
-              plan,
-              'unlisted tab',
-              'a tab of a page whose governance is only the tabs the pack names (this one it does not name)',
-            );
-            return false;
-          }
-          return true;
-        }),
-      );
-      for (const d of docs) {
-        const blocks = isObj(d.piece) && Array.isArray(d.piece.blocks) ? (d.piece.blocks as unknown[]) : [];
+      for (const p of planned) {
+        const entry = page.docs.get(p.lkDoc);
+        if (!entry) continue;
+        const piece = await this.source.piece(entry.sha256);
+        const blocks = isObj(piece) && Array.isArray(piece.blocks) ? (piece.blocks as unknown[]) : [];
         const converted = convertBlocks(
           blocks,
           resolve,
           this.statsOf(plan),
           (u) => this.world.assets.get(u) ?? null,
+          this.judgeFor(plan.id),
         );
-        const name = d.entry.name && (docs.length > 1 || tabs) ? d.entry.name : plan.display;
-        const uid = derivedUid('d', `${this.wiki}|doc:${d.entry.id}`);
         const target = converted.map((b) => ({
-          uid: derivedUid('b', `${this.wiki}|${d.entry.id}|${b.key}`),
+          uid: derivedUid('b', `${this.wiki}|${p.lkDoc}|${b.key}`),
           content: blockContentSchema.parse(b.content),
         }));
-        const fp = sha(canonical({ v: IMPORT_VERSION, name, target }));
-        const key = `gov:${d.entry.id}`;
+        const fp = sha(
+          canonical({
+            v: IMPORT_VERSION,
+            name: p.name,
+            kind: p.kind,
+            folder: p.folder,
+            position: p.position,
+            target,
+          }),
+        );
+        // `gov:` keeps W2a's key for a governance document; the others are `wdoc:`.
+        const key = p.kind === 'governance' ? `gov:${p.lkDoc}` : `wdoc:${p.lkDoc}`;
         const had = this.svc.db
           .prepare('SELECT source FROM import_keys WHERE wiki_id = ? AND key = ?')
           .get(w, key) as { source: string } | undefined;
-        this.report.governance.push(name);
+        if (p.kind === 'governance') this.report.governance.push(p.name);
         this.report.blocks.total += target.length;
         if (had?.source === fp) continue;
-        const exists = this.svc.store.versionOf('document', uid) !== null;
-        let docName = name;
-        for (
-          let i = 2;
-          !exists &&
-          this.svc.db
-            .prepare(
-              'SELECT 1 FROM documents WHERE wiki_id = ? AND entity_id IS NULL AND name = ? AND deleted = 0',
-            )
-            .get(w, docName);
-          i++
-        )
-          docName = `${name} (${i})`;
-        const ops: unknown[] = exists
-          ? []
-          : [{ op: 'create_document', ref: '$gov', kind: 'governance', name: docName, uid }];
-        ops.push(...this.blockOps(exists ? uid : '$gov', exists, target));
+        const exists = this.svc.store.versionOf('document', p.uid) !== null;
+        let docName = p.name;
+        const clash = this.svc.db.prepare(
+          'SELECT 1 FROM documents WHERE wiki_id = ? AND entity_id IS NULL AND kind = ? AND folder = ? AND name = ? AND deleted = 0 AND uid != ?',
+        );
+        for (let i = 2; clash.get(w, p.kind, p.folder, docName, p.uid); i++) docName = `${p.name} (${i})`;
+        const ops: unknown[] = [];
+        if (!exists)
+          ops.push({
+            op: 'create_document',
+            ref: '$wd',
+            kind: p.kind,
+            name: docName,
+            uid: p.uid,
+            ...(p.folder ? { folder: p.folder } : {}),
+            ...(p.position !== null ? { position: p.position } : {}),
+          });
+        else {
+          const cur = this.svc.store.document(p.uid);
+          if (
+            cur.name !== docName ||
+            cur.kind !== p.kind ||
+            cur.folder !== p.folder ||
+            cur.position !== p.position ||
+            cur.deleted
+          ) {
+            if (cur.kind !== p.kind) {
+              // A document whose kind changed (a page once governance, now a guide): the old one is retired, a new
+              // one made under a fresh uid would break links, so the kind is recorded in the report instead.
+              this.report.warnings.push(
+                `${p.name}: imported before as a ${cur.kind} document; now planned as ${p.kind}. Kept as ${cur.kind} (delete the wiki file and import afresh to change it).`,
+              );
+            }
+            ops.push({
+              op: 'update_document',
+              document: p.uid,
+              name: docName,
+              folder: p.folder,
+              position: p.position,
+              deleted: false,
+            });
+          }
+        }
+        ops.push(...this.blockOps(exists ? p.uid : '$wd', exists, target));
         if (ops.length) {
           try {
-            this.svc.edit(this.wiki, { author: IMPORTER, summary: `Import: governance “${name}”` }, ops);
+            this.svc.edit(this.wiki, { author: IMPORTER, summary: `Import: ${p.kind} “${p.name}”` }, ops);
             this.report.revisions++;
           } catch (e) {
-            this.report.failures.push({ subject: name, why: e instanceof Error ? e.message : String(e) });
+            this.report.failures.push({ subject: p.name, why: e instanceof Error ? e.message : String(e) });
             continue;
           }
         }
@@ -1679,9 +2060,272 @@ export class Importer {
           .prepare(
             "INSERT INTO import_keys (wiki_id, key, item_kind, item_uid, source) VALUES (?, ?, 'document', ?, ?) ON CONFLICT (wiki_id, key) DO UPDATE SET source = excluded.source",
           )
-          .run(w, key, uid, fp);
+          .run(w, key, p.uid, fp);
       }
     }
+  }
+
+  /** W2a.2: what a sidebar link collection's title means: the pack's Dependencies or Related Sources, or nothing. */
+  private relOfCollection(title: string): 'depends_on' | 'related' | null {
+    const rules = this.project.pack?.rules ?? {};
+    const sb = isObj(rules.sidebar) ? rules.sidebar : {};
+    const k = normKey(title);
+    if (k === normKey(str(sb.dependencies) ?? 'Dependencies')) return 'depends_on';
+    if (k === normKey(str(sb.related) ?? 'Related Sources')) return 'related';
+    const t = fieldTarget(title);
+    return t?.as === 'link' ? t.rel : null;
+  }
+
+  /**
+   * W2a.2 (ADR 0107): a subject's typed links, from its pages' sidebar link collections (Dependencies → depends_on,
+   * Related Sources → related: ADR 0105 keeps them apart) and any PROPERTIES row of those names. Each item points at the
+   * page's entity, at the document it names where that is the target (an entity's document, or a wiki-level one), or
+   * at the wiki-level document a page became. A title the mapping does not know is listed, never guessed.
+   */
+  private linksOf(
+    s: Subject,
+  ): { rel: 'depends_on' | 'related'; entity: string | null; document: string | null }[] {
+    const own = this.entityUid(s.key);
+    const out = new Map<
+      string,
+      { rel: 'depends_on' | 'related'; entity: string | null; document: string | null }
+    >();
+    const tl = this.report.typedLinks;
+    const add = (
+      plan: PagePlan,
+      title: string,
+      rel: 'depends_on' | 'related',
+      item: { resourceId: string; documentId: string | null },
+    ) => {
+      tl.items++;
+      let entity: string | null = null;
+      let document: string | null = null;
+      const wd = item.documentId ? this.wikiDocByLk.get(item.documentId) : undefined;
+      if (wd) document = wd.uid;
+      else {
+        entity = this.pageEntity.get(item.resourceId) ?? null;
+        if (entity && item.documentId) {
+          // The item names one of the target's documents: the link points at it, when the import made it.
+          const holder = this.docPageOf(item.documentId);
+          if (holder && this.pageEntity.get(holder) === entity)
+            document = derivedUid('d', `${this.wiki}|doc:${item.documentId}`);
+        }
+        if (!entity) {
+          const first =
+            item.resourceId !== this.world.rootId ? this.wikiDocs.get(item.resourceId)?.[0] : undefined;
+          if (first) document = first.uid;
+        }
+      }
+      if (!entity && !document) {
+        const t = this.plans.get(item.resourceId);
+        tl.unresolved.push({
+          page: plan.rawName,
+          collection: title,
+          target: t ? t.rawName : item.resourceId,
+          why: t ? `not imported (${t.disposition})` : 'missing: the page is not in the snapshots',
+        });
+        return;
+      }
+      if (entity === own && !document) {
+        tl.self++;
+        return;
+      }
+      const k = `${rel}|${entity ?? ''}|${document ?? ''}`;
+      if (out.has(k)) {
+        tl.duplicates++;
+        return;
+      }
+      out.set(k, { rel, entity, document });
+    };
+    for (const pageId of s.pages) {
+      const plan = this.plans.get(pageId)!;
+      for (const c of plan.collections) {
+        const rel = this.relOfCollection(c.title);
+        if (!rel) {
+          const u = tl.unknownTitles.get(c.title) ?? { collections: 0, items: 0, pages: [] as string[] };
+          u.collections++;
+          u.items += c.items.length;
+          if (u.pages.length < 5) u.pages.push(plan.rawName);
+          tl.unknownTitles.set(c.title, u);
+          continue;
+        }
+        tl.collections++;
+        if (c.filtered && c.items.length === 0)
+          tl.unresolved.push({
+            page: plan.rawName,
+            collection: c.title,
+            target: '(filtered)',
+            why: 'a filtered collection whose items LegendKeeper computes (the snapshot holds none)',
+          });
+        for (const it of c.items) add(plan, c.title, rel, it);
+      }
+      for (const r of plan.rows) {
+        const t = r.key.trim() === '' ? null : fieldTarget(r.key);
+        if (t?.as !== 'link') continue;
+        tl.collections++;
+        if (r.mentions.length === 0 && r.text !== '' && !PLACEHOLDERS.has(r.text.toLowerCase()))
+          tl.unresolved.push({
+            page: plan.rawName,
+            collection: r.key,
+            target: r.text,
+            why: 'no page is linked (only text)',
+          });
+        for (const m of r.mentions) add(plan, r.key, t.rel, { resourceId: m, documentId: null });
+      }
+    }
+    const list = [...out.values()];
+    for (const l of list) {
+      tl.byRel[l.rel] = (tl.byRel[l.rel] ?? 0) + 1;
+      if (l.document) tl.toDocuments++;
+    }
+    return list;
+  }
+
+  private docPageOf(documentId: string): string | null {
+    if (!this.docPage) {
+      this.docPage = new Map();
+      for (const w of this.world.pages.values()) for (const id of w.docs.keys()) this.docPage.set(id, w.id);
+    }
+    return this.docPage.get(documentId) ?? null;
+  }
+
+  /** W2a.2: every wanted subject's typed links, rebuilt (after every entity and document exists). `write` false: count only. */
+  private writeLinks(write = true) {
+    const w = this.wikiExists() ? this.svc.wiki(this.wiki).id : null;
+    const db = this.svc.db;
+    const docId = (uid: string | null): number | null =>
+      uid && this.svc.store.versionOf('document', uid) !== null ? this.svc.store.document(uid).id : null;
+    const entId = (uid: string | null): number | null =>
+      uid && this.svc.store.versionOf('entity', uid) !== null ? this.svc.store.entity(uid).id : null;
+    const all: [Subject, ReturnType<Importer['linksOf']>][] = [];
+    for (const s of this.subjects.values()) if (!s.event && this.wanted(s)) all.push([s, this.linksOf(s)]);
+    if (!write || w === null) {
+      this.report.links = all.reduce((a, [, l]) => a + l.length, 0);
+      return;
+    }
+    let n = 0;
+    db.transaction(() => {
+      const del = db.prepare('DELETE FROM links WHERE wiki_id = ? AND from_entity = ?');
+      const put = db.prepare(
+        'INSERT OR IGNORE INTO links (wiki_id, from_entity, rel, to_entity, to_document) VALUES (?, ?, ?, ?, ?)',
+      );
+      for (const [s, links] of all) {
+        const from = entId(this.entityUid(s.key));
+        if (from === null) continue;
+        del.run(w, from);
+        for (const l of links) {
+          const te = entId(l.entity);
+          const td = docId(l.document);
+          if (te === null && td === null) continue;
+          put.run(w, from, l.rel, te, td);
+          n++;
+        }
+      }
+    })();
+    this.report.links = n;
+  }
+
+  /**
+   * W2a.2 (ADR 0107): each subject's free tags, from its pages' tags as the tree holds them. Dropped, by group:
+   * lifecycle and continuity tags (CANON, Working, Archived, AU), the never-tags (Unknown, Unestablished, None), and
+   * tags the facts or the type give, which the wiki generates (race and naming culture tokens, the primary category).
+   * Everything else is a free tag. `write` false: count only.
+   */
+  private writeTags(write = true) {
+    const rules = this.project.pack?.rules ?? {};
+    const pt = isObj(rules.tags) ? rules.tags : {};
+    const lc = lifecycleFrom(this.project.settings);
+    const set = (xs: unknown[]) => new Set(xs.filter((x): x is string => typeof x === 'string').map(normKey));
+    const values = (o: unknown) => (isObj(o) ? Object.values(o) : []);
+    const lifecycle = set([
+      pt.authoritative,
+      pt.working,
+      isObj(pt.au) ? pt.au.tag : null,
+      isObj(pt.au) ? pt.au.continuityType : null,
+      ...values(lc.tags),
+      ...values(lc.continuityTypes),
+      'CANON',
+      'Working',
+      'Archived',
+      'AU',
+    ]);
+    const never = set(Array.isArray(pt.never) ? pt.never : ['Unknown', 'Unestablished', 'None']);
+    const raceMap = isObj(pt.race) ? pt.race : {};
+    const cultureMap = isObj(pt.culture) ? pt.culture : {};
+    const race = set([
+      ...values(raceMap),
+      ...(Array.isArray(pt.exceptional) ? (pt.exceptional as unknown[]) : []),
+    ]);
+    const culture = set(values(cultureMap));
+    const owners = isObj(rules.owners) && Array.isArray(rules.owners.types) ? rules.owners.types : [];
+    const typeTags = new Map<string, string>();
+    for (const c of new Set(this.categories.values()))
+      typeTags.set(normKey(c), REFERENCE_TYPE_CATEGORIES[c] ?? normKey(c));
+    for (const o of owners)
+      if (isObj(o) && typeof o.primary === 'string' && !typeTags.has(normKey(o.primary)))
+        typeTags.set(normKey(o.primary), normKey(o.primary));
+    const token = (m: Obj, v: string): string => {
+      const hit = Object.entries(m).find(([k]) => normKey(k) === normKey(v));
+      return normKey(typeof hit?.[1] === 'string' ? hit[1] : v);
+    };
+    const t = this.report.tags;
+    const bump = (group: string, tag: string) => {
+      const g = (t.groups[group] ??= {});
+      g[tag] = (g[tag] ?? 0) + 1;
+    };
+    for (const plan of this.plans.values()) {
+      if (plan.tagSource) t.source[plan.tagSource]++;
+      if (plan.tags.length && !(plan.disposition === 'canon' || plan.disposition === 'index'))
+        t.skippedPages++;
+    }
+    const w = write && this.wikiExists() ? this.svc.wiki(this.wiki).id : null;
+    const out: [string, string[]][] = [];
+    for (const s of this.subjects.values()) {
+      if (s.event || !this.wanted(s)) continue;
+      const pages = s.pages.map((id) => this.plans.get(id)!);
+      const tags = new Map<string, string>();
+      for (const p of pages) for (const x of p.tags) if (x.trim()) tags.set(normKey(x), x.trim());
+      const species = pages.map((p) => rowOf(p.rows, 'Race / Species')?.text).filter((x): x is string => !!x);
+      const cultures = pages
+        .map((p) => rowOf(p.rows, 'Naming Culture')?.text)
+        .filter((x): x is string => !!x);
+      const free: string[] = [];
+      for (const [k, tag] of tags) {
+        let group: string;
+        if (lifecycle.has(k)) group = 'lifecycle';
+        else if (never.has(k)) group = 'placeholder';
+        else if (race.has(k) || culture.has(k)) {
+          const byRace = species.some((v) => token(raceMap, v) === k || normKey(v) === k);
+          const byCulture = cultures.some((v) => token(cultureMap, v) === k || normKey(v) === k);
+          group = byRace ? 'race' : byCulture ? 'culture' : race.has(k) ? 'race' : 'culture';
+          if (!byRace && !byCulture) t.notBackedByFact.push({ subject: s.name, tag, group });
+        } else if (typeTags.has(k)) {
+          group = 'type';
+          const ty = typeTags.get(k)!;
+          if (ty !== s.type && s.type !== 'unclassified')
+            t.typeDisagrees.push({ subject: s.name, tag, type: s.type });
+        } else group = 'free';
+        bump(group, tag);
+        if (group === 'free') free.push(tag);
+      }
+      if (free.length) {
+        t.imported += free.length;
+        t.entities++;
+      }
+      out.push([this.entityUid(s.key), free]);
+    }
+    if (w === null) return;
+    const db = this.svc.db;
+    db.transaction(() => {
+      const del = db.prepare('DELETE FROM tags WHERE wiki_id = ? AND entity_id = ?');
+      const put = db.prepare('INSERT OR IGNORE INTO tags (wiki_id, entity_id, tag) VALUES (?, ?, ?)');
+      for (const [uid, free] of out) {
+        if (this.svc.store.versionOf('entity', uid) === null) continue;
+        const id = this.svc.store.entity(uid).id;
+        del.run(w, id);
+        for (const tag of free) put.run(w, id, tag);
+      }
+    })();
   }
 
   private async writeWorking() {
@@ -1701,6 +2345,7 @@ export class Importer {
           resolve,
           this.statsOf(plan),
           (u) => this.world.assets.get(u) ?? null,
+          this.judgeFor(plan.id),
         ),
       }));
       const fp = sha(
@@ -1785,11 +2430,11 @@ export class Importer {
 
   // ----------------------------------------------------------------------------------------- rulings and retired descriptions
 
+  /** The one entity of that name (W2a.2: none when two share it, as Shenxia's place and polity do). */
   private entityByName(name: string): string | null {
     const k = normKey(name);
-    for (const s of this.subjects.values())
-      if (!s.event && normKey(s.name) === k) return this.entityUid(s.key);
-    return null;
+    const hits = [...this.subjects.values()].filter((s) => !s.event && normKey(s.name) === k);
+    return hits.length === 1 ? this.entityUid(hits[0]!.key) : null;
   }
 
   private writeRulings() {
@@ -1988,8 +2633,13 @@ export class Importer {
           page: plan.rawName,
           words: u.words,
           target: t ? `${t.rawName} (${t.disposition})` : `${u.resourceId} (not in the snapshot)`,
+          why: t ? `target not imported (${t.disposition})` : 'target missing (not in the snapshots)',
         });
       }
+      this.report.collections.converted += st.collections.converted;
+      this.report.collections.items += st.collections.items;
+      for (const [k, n] of st.collections.navigation)
+        this.report.collections.navigation[k] = (this.report.collections.navigation[k] ?? 0) + n;
     }
     this.report.images = {
       inDocuments: this.report.content.images,
@@ -2047,7 +2697,6 @@ export class Importer {
           type: s.type,
           d: target.documents.map((d) => [d.uid, d.name, d.scope, d.blocks.map((b) => [b.uid, b.content])]),
           f: [...target.facts.entries()].sort(),
-          l: target.links,
         }),
       );
       this.countContent(s, target);
@@ -2064,6 +2713,8 @@ export class Importer {
           why: had ? 'its pages changed since the wiki was imported' : 'not in the wiki yet',
         });
     }
+    this.writeLinks(false);
+    this.writeTags(false);
     this.collectReport();
   }
 }

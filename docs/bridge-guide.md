@@ -2109,7 +2109,14 @@ truth, and you write nothing to the wiki (there are no tools that could).
 
 - **Read and compare.** Read a subject in both (`wiki_entity` or `wiki_read`, then `get_resource` or `read_document`)
   and tell the owner where they differ. Never "fix" either side to make them agree.
-- **Names.** `wiki_entity` finds an entity by any name it has had; a former name says `foundBy: "formerly …"`.
+- **Names.** `wiki_entity` finds an entity by any name it has had; a former name says `foundBy: "formerly …"`. Two
+  entities can share a name (Shenxia the continent, a place, and Shenxia the imperial state, a polity): then it returns
+  `matches`, each with its type and address, and you ask again by uid or address. Never assume which one was meant.
+- **Material for agents.** The fiction-writing references, the narrative planning workflow and the root's other tabs are
+  wiki-level `guide` documents; the story map, act maps and chapter plans are `narrative` documents, in their order.
+  They hold no facts. Read them with `wiki_read` by name; a mention of one in a page is a link `wiki:document/d_…`.
+- **Links and tags.** `wiki_entity` gives the typed links (Dependencies and Related Sources, kept apart) and the free
+  tags. Tags that facts or the type give (race, naming culture, type) are not stored as tags.
 - **Dates.** A fact imported without dates began at an unknown time by the world's present: as of the present it is
   true; as of an earlier date it is only "possibly", and the reason says it was imported without dates. Do not read that
   as a date.

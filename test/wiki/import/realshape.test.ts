@@ -130,9 +130,9 @@ describe('a world in the real shapes', () => {
       'Repository Automation',
       'Source Formatting',
     ]);
-    expect(r.content.notImported).toContainEqual(
-      expect.objectContaining({ page: 'AI REPOSITORY', kind: 'unlisted tab', count: 1 }),
-    );
+    // W2a.2: the root's tab the pack does not name is a guide (material for agents), listed by name.
+    expect(r.unlistedTabs).toEqual([{ name: 'Welcome', kind: 'guide' }]);
+    expect(svc.wikiDocuments(WIKI, 'guide').map((g) => g.name)).toEqual(['Welcome']);
     // Events: dated at their precision; a participant from an lk://documents/ link and from a …/docs/ link.
     const present = svc.present(WIKI)!.date;
     const factsOf = (name: string) => svc.asOf(WIKI, name, present).facts;
@@ -177,8 +177,8 @@ describe('a world in the real shapes', () => {
     const svc = WikiService.open(':memory:');
     const r = await runImport(svc, new BridgeReader(f.db), f.world, { wiki: WIKI });
     expect(contentByKind(r)).toContainEqual({
-      kind: 'unlisted tab',
-      reason: expect.stringContaining('the pack names'),
+      kind: 'sidebar tags (unsupported)',
+      reason: expect.stringContaining('read from the tree instead'),
       count: 1,
       pages: 1,
     });
