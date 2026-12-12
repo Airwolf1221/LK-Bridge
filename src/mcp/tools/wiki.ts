@@ -13,7 +13,7 @@ import { blocksToMarkdown, tableLines, type MarkdownContext } from '../../wiki/m
 import type { WikiService } from '../../wiki/service.js';
 import { type FactView } from '../../wiki/service.js';
 import { WikiError } from '../../wiki/store.js';
-import { textPoint } from '../../wiki/import/dates.js';
+import { textDate } from '../../wiki/import/dates.js';
 import type { McpToolProvider } from '../server.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
 import { errorResult, projectArg, render, withProject, type ProjectDeps, type ToolDeps } from './shape.js';
@@ -82,7 +82,7 @@ function dateOf(svc: WikiService, slug: string, text: string | undefined): DateS
     if (!p) throw new DateArgError('This wiki has no present set: name a date.');
     return p.date;
   }
-  const r = textPoint(svc.calendar(slug), text);
+  const r = textDate(svc.calendar(slug), text);
   if ('why' in r) throw new DateArgError(`“${text}” is not a date this calendar reads: ${r.why}`);
   return r.date;
 }

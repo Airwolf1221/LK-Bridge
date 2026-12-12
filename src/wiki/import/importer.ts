@@ -43,7 +43,7 @@ import {
   type LocalImageOf,
   type Resolver,
 } from './blocks.js';
-import { cleanTextDate, eventDate, readingDate, textPoint } from './dates.js';
+import { cleanTextDate, eventDate, readingDate, textPoint, textDate } from './dates.js';
 import { ImagePass, type AuthorityRuling } from './images.js';
 import { unresolvedItems } from './questions.js';
 import {
@@ -1025,7 +1025,7 @@ export class Importer {
         if (r.dateText === '' || PLACEHOLDERS.has(r.dateText.toLowerCase())) why = 'no date in its table row';
         else if (!cal) why = 'the bridge holds no calendar to read it by';
         else {
-          const tp = textPoint(cal, r.dateText, this.eraMap);
+          const tp = textDate(cal, r.dateText, this.eraMap);
           if ('date' in tp) {
             date = tp.date;
             note = tp.legacy
@@ -1341,7 +1341,7 @@ export class Importer {
           const plan = this.plans.get(pageId)!;
           const text = (rowOf(plan.rows, 'Temporal Scope') ?? rowOf(plan.rows, 'Date'))?.text ?? '';
           if (text === '' || PLACEHOLDERS.has(text.toLowerCase())) continue;
-          const tp = textPoint(cal, text, this.eraMap);
+          const tp = textDate(cal, text, this.eraMap);
           if (!('date' in tp)) continue;
           const same = byDate.get(canonical(tp.date)) ?? [];
           if (same.length > 3) continue; // a date many events share says nothing of which one
