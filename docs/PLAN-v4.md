@@ -128,7 +128,7 @@ Material", and the eight refinements of part 4.
 Exit criteria: every image listed ends local, missing or refused, with its reason; the completeness report says plainly
 whether it is clean, and **W3 is blocked until it is clean**; a full import of a LegendKeeper-shaped world with all its
 images stays under 1 GB of peak memory at 1× and 3× Arkona, and an unchanged re-run takes under 30 s, writing nothing
-and converting nothing (measured: 1× 74.7 s first run and 318 MB, 3× 226.3 s and 554 MB; re-runs 1.1 s and 3.6 s); the
+and converting nothing (measured by `npm run test:perf`: 1× 66.3 s first run and 343 MB, 3× 207.6 s and 570 MB; re-runs 1.0 s and 3.3 s); the
 restore checks every referenced image; W1's and W2a's budgets still pass.
 
 #### W2b: the owner's commands on the server

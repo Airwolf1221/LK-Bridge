@@ -185,12 +185,13 @@ Each item of a page's "Unresolved Material" section becomes an open question on 
 
 Measured on the LegendKeeper-shaped world (`test/wiki/perf/images.perf.ts`, each import in its own process, two
 conversions at once) with every image's bytes in the snapshot store: distinct generated images, half JPEG, three in ten
-already WebP, two in ten PNG (about 1200 × 900; the PNGs 640 × 480).
+already WebP, two in ten PNG (about 1200 × 900; the PNGs 640 × 480). Figures from `npm run test:perf` on a 4-core
+container, 12 December 2026 (the page import alone in the same run: 1× 9.7 s and 253 MB, 3× 30.6 s and 372 MB).
 
 | World | Images in       | Stored | Import, first run (image pass) | Peak memory | Unchanged re-run      |
 | ----- | --------------- | ------ | ------------------------------ | ----------- | --------------------- |
-| 1×    | 700, 356 MB     | 260 MB | 74.7 s (65 s)                  | 318 MB      | 1.1 s (images 0.07 s) |
-| 3×    | 2,100, 1,041 MB | 812 MB | 226.3 s (194 s)                | 554 MB      | 3.6 s (images 0.2 s)  |
+| 1×    | 700, 356 MB     | 260 MB | 66.3 s (57 s)                  | 343 MB      | 1.0 s (images 0.07 s) |
+| 3×    | 2,100, 1,041 MB | 812 MB | 207.6 s (178 s)                | 570 MB      | 3.3 s (images 0.2 s)  |
 
 Budgets checked by `npm run test:perf`: peak memory under 1 GB at 1× and 3×; an unchanged re-run under 30 s that writes
 nothing, reads no image's bytes and converts nothing; every image held. The first run's time is reported, not budgeted
