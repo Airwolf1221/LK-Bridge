@@ -19,9 +19,9 @@ permissions:
 #
 # 12 December 2026 (W1, ADR 0104): the test shards took 8 to 21 minutes (Vitest's --shard splits files by a hash, and the
 # long files gathered by chance). Now nine shards, balanced by each file's measured duration (scripts/ci-shard.ts,
-# test/ci-timings.json; refresh as the script says), 5 to 8 minutes each; the one file that takes longer alone
-# (test/f6c/scale's 10% rule, 8 to 10 minutes since I1.4) has a shard to itself. node_modules is cached on the
-# lockfile, and the wiki's performance budgets have their own job, `perf`.
+# test/ci-timings.json; refresh as the script says), 5 to 8 minutes each. node_modules is cached on the lockfile, and
+# the wiki's performance budgets have their own job, `perf`. (A2: test/f6c/scale's 10% rule took 8 to 10 minutes after
+# I1.4 and had a shard to itself; with the audit's speed back it takes about 3, and shares one.)
 jobs:
   static:
     runs-on: ubuntu-latest
