@@ -3,6 +3,7 @@
  * Harness for the dashboard component tests (jsdom): a scriptable fake of the admin API (`fetch`), a fake
  * `EventSource` the test pushes stream events into, and a `renderApp` that mounts the real <App> at a given path.
  */
+import '@testing-library/jest-dom/vitest';
 import { render, screen, within, type RenderResult } from '@testing-library/react';
 import { afterEach, expect, vi } from 'vitest';
 import { apiConfig } from '../../ui/src/api';
@@ -447,9 +448,12 @@ export const baseRoutes = (): Routes => ({
   },
 });
 
-/** Per-file setup: jest-dom matchers, cleanup, and no stubs left behind. Call at the top level of a test file. */
+/**
+ * Per-file setup: cleanup, and no stubs left behind. Call at the top level of a test file. The jest-dom matchers are
+ * registered by this module's static import above: a dynamic import here was not awaited, so a file's first test could
+ * run before the matchers existed ("Invalid Chai property: toHaveAttribute", seen on CI in W2a).
+ */
 export function useDom(): void {
-  void import('@testing-library/jest-dom/vitest');
   afterEach(async () => {
     const { cleanup } = await import('@testing-library/react');
     cleanup();
