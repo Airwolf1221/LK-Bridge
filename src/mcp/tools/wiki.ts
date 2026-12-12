@@ -9,7 +9,7 @@
 import * as z from 'zod';
 import type { BlockContent, Frame } from '../../wiki/content.js';
 import type { DateSpec } from '../../wiki/dates.js';
-import { blocksToMarkdown, type MarkdownContext } from '../../wiki/markdown.js';
+import { blocksToMarkdown, tableLines, type MarkdownContext } from '../../wiki/markdown.js';
 import type { WikiService } from '../../wiki/service.js';
 import { type FactView } from '../../wiki/service.js';
 import { WikiError } from '../../wiki/store.js';
@@ -199,7 +199,7 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
     name: 'wiki_read',
     title: 'Read a wiki document as annotated Markdown (read-only)',
     access: 'read',
-    description: `A wiki document as annotated Markdown, paged: each block after a quiet anchor <!-- b_… --> (its permanent uid), mentions as [[Entity|words written]], fact references as {{f_…|value}}, containers as block quotes. Name a document (d_…), an entity (its first document, or the one named by documentName), a governance document by name, or a block (b_…; with section true, that heading's section). Pages of at most ${WIKI_READ_MAX_CHARS} characters: pass nextBlock back as from to read on. ${SHADOW} Cost: none.`,
+    description: `A wiki document as annotated Markdown, paged: each block after a quiet anchor <!-- b_… --> (its permanent uid), mentions as [[Entity|words written]], fact references as {{f_…|value}}, containers as block quotes. Name a document (d_…), an entity (its first document, or the one named by documentName), a governance document by name, or a block (b_…; with section true, that heading's section). Pages of at most ${WIKI_READ_MAX_CHARS} characters: pass nextBlock back as from to read on (with nextRow as fromRow, or nextChar as fromChar, when a block larger than a page continues: a large table comes by ranges of rows under its head). ${SHADOW} Cost: none.`,
     inputSchema: z.object({
       document: ref(
         'A document uid (d_…), an entity (uid or any name), or a governance document’s name.',
@@ -216,6 +216,18 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
         .max(40)
         .optional()
         .describe('Continue from this block uid (a previous page’s nextBlock).'),
+      fromRow: z
+        .number()
+        .int()
+        .min(0)
+        .optional()
+        .describe('With from: continue a large table at this row (a previous page’s nextRow).'),
+      fromChar: z
+        .number()
+        .int()
+        .min(0)
+        .optional()
+        .describe('With from: continue a large block at this character (a previous page’s nextChar).'),
       maxChars: z
         .number()
         .int()
@@ -253,6 +265,15 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
         const doc = svc.document(docUid);
         let blocks = doc.blocks;
         const startAt = a.from ?? a.block;
+        const continueAt = {
+          ...(a.fromRow !== undefined ? { row: a.fromRow } : {}),
+          ...(a.fromChar !== undefined ? { char: a.fromChar } : {}),
+        };
+        if ((a.fromRow !== undefined || a.fromChar !== undefined) && !a.from)
+          throw new WikiError(
+            'INVALID',
+            'fromRow and fromChar continue a block: pass its uid as from (nextBlock).',
+          );
         if (startAt) {
           const i = blocks.findIndex((b) => b.uid === startAt);
           if (i < 0) throw new WikiError('NOT_FOUND', `Block ${startAt} is not in ${doc.name}.`);
@@ -270,7 +291,7 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
             // A block alone, unless the agent pages on with `from`.
             blocks = blocks.slice(0, 1);
           }
-          return page(svc, doc, blocks, a.maxChars, before?.content.frames ?? []);
+          return page(svc, doc, blocks, a.maxChars, before?.content.frames ?? [], continueAt);
         }
         return page(svc, doc, blocks, a.maxChars, []);
       }),
@@ -412,6 +433,7 @@ function page(
   blocks: readonly { uid: string; content: BlockContent }[],
   maxChars: number | undefined,
   previous: readonly Frame[],
+  at: { row?: number; char?: number } = {},
 ) {
   const limit = Math.min(maxChars ?? WIKI_READ_DEFAULT_CHARS, WIKI_READ_MAX_CHARS);
   const ctx = markdownContext(svc);
@@ -419,15 +441,18 @@ function page(
   let used = 0;
   let prev = previous;
   let n = 0;
+  let part: ReturnType<typeof partOf> | null = null;
   for (; n < blocks.length; n++) {
     const b = blocks[n]!;
-    let md = blocksToMarkdown([b], ctx, prev);
-    if (md.length > limit) {
-      // One block longer than a page: cut it (the anchor stays), and say so.
+    const continuing = n === 0 && (at.row !== undefined || at.char !== undefined);
+    const md = continuing ? '' : blocksToMarkdown([b], ctx, prev);
+    if (continuing || md.length > limit) {
+      // W2a.1: one block longer than a page (the real data has a 203,688-character table) is never served whole:
+      // a table by ranges of rows under its head, anything else by ranges of characters, each with where to read on.
       if (n > 0) break;
-      md = `${md.slice(0, limit - 40)}\n<!-- block cut at ${limit} characters -->`;
-      parts.push(md);
-      n++;
+      part = partOf(b, ctx, prev, limit, at);
+      parts.push(part.markdown);
+      if (part.next === null) n++;
       break;
     }
     if (used + md.length + 2 > limit && n > 0) break;
@@ -437,7 +462,7 @@ function page(
   }
   // The block after the last one shown, in the whole document (a block or section read says where it continues).
   const first = blocks[0] ? doc.blocks.findIndex((b) => b.uid === blocks[0]!.uid) : -1;
-  const next = first >= 0 ? doc.blocks[first + n] : undefined;
+  const next = part?.next ? doc.blocks[first] : first >= 0 ? doc.blocks[first + n] : undefined;
   return {
     document: doc.uid,
     name: doc.name,
@@ -445,6 +470,57 @@ function page(
     blocks: n,
     totalBlocks: doc.blocks.length,
     markdown: parts.join('\n\n'),
+    ...(part?.rows ? { rows: part.rows } : {}),
     ...(next ? { nextBlock: next.uid } : {}),
+    ...(part?.next && 'row' in part.next ? { nextRow: part.next.row } : {}),
+    ...(part?.next && 'char' in part.next ? { nextChar: part.next.char } : {}),
+  };
+}
+
+/**
+ * Part of one block: a table's rows from `at.row` (its head repeated) as many as fit, or another block's Markdown from
+ * `at.char`; `next` says where the block continues (null: this part ends it).
+ */
+function partOf(
+  b: { uid: string; content: BlockContent },
+  ctx: ReturnType<typeof markdownContext>,
+  prev: readonly Frame[],
+  limit: number,
+  at: { row?: number; char?: number },
+): {
+  markdown: string;
+  rows?: { from: number; to: number; total: number };
+  next: { row: number } | { char: number } | null;
+} {
+  const c = b.content;
+  if (c.type === 'table' && at.char === undefined) {
+    const lines = tableLines(c, ctx);
+    const total = lines.rows.length;
+    const from = Math.min(Math.max(0, at.row ?? 0), total);
+    const quote = (c.frames ?? []).filter((f) => f.kind !== 'column').length * 2;
+    // The anchor, the head and the separator, and room for the anchor's note.
+    let size = 80 + lines.head.length + lines.sep.length + 2 * (quote + 1);
+    let to = from;
+    while (to < total && size + lines.rows[to]!.length + quote + 1 <= limit)
+      size += lines.rows[to++]!.length + quote + 1;
+    if (to === from && from < total) to = from + 1; // one row longer than a page: alone (cut below if need be)
+    const body = c.headerRow ? [c.rows[0]!, ...c.rows.slice(1 + from, 1 + to)] : c.rows.slice(from, to);
+    let markdown = blocksToMarkdown([{ uid: b.uid, content: { ...c, rows: body } }], ctx, prev).replace(
+      `<!-- ${b.uid} -->`,
+      `<!-- ${b.uid} rows ${from + 1}–${to} of ${total} -->`,
+    );
+    if (markdown.length > limit)
+      markdown = `${markdown.slice(0, limit - 40)}\n<!-- row cut at ${limit} characters -->`;
+    return { markdown, rows: { from: from + 1, to, total }, next: to < total ? { row: to } : null };
+  }
+  const whole = blocksToMarkdown([b], ctx, prev);
+  const from = Math.min(Math.max(0, at.char ?? 0), whole.length);
+  const head = from > 0 ? `<!-- ${b.uid} continued from character ${from} of ${whole.length} -->\n` : '';
+  const note = (n: number) => `\n<!-- ${b.uid} continues at character ${n} of ${whole.length} -->`;
+  const to = Math.min(whole.length, from + limit - head.length - note(whole.length).length);
+  const tail = to < whole.length ? note(to) : '';
+  return {
+    markdown: `${head}${whole.slice(from, to)}${tail}`,
+    next: to < whole.length ? { char: to } : null,
   };
 }

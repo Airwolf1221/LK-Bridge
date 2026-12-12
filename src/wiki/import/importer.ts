@@ -25,14 +25,25 @@ import { isHiddenDocument } from '../../documents/hidden.js';
 import { lifecycleFrom } from '../../lifecycle/settings.js';
 import { labelContext, labelsOf } from '../../appraisal/scope.js';
 import type { Working } from '../../appraisal/overlay.js';
+import { schemaField } from '../../config/registry.js';
 import { classifyName } from '../../tree/classify.js';
+import { tablesOf } from '../../chronology/table.js';
 import { blockContentSchema, type BlockContent } from '../content.js';
-import type { DatePoint, DateSpec } from '../dates.js';
+import { WikiCalendar, type DatePoint, type DateSpec } from '../dates.js';
 import type { WikiService } from '../service.js';
 import { WikiError } from '../store.js';
 import { convertBlocks, derivedUid, newStats, type ConvertStats, type Resolver } from './blocks.js';
 import { eventDate, readingDate, textPoint } from './dates.js';
 import { fieldTarget, IMPORT_TYPES, normKey, typeOfReferenceType, type FieldTarget } from './mapping.js';
+import {
+  countPage,
+  DEFAULT_GUARD,
+  emptyPlan,
+  governanceClaim,
+  implausible,
+  type GovernanceClaim,
+  type GuardThresholds,
+} from './plan.js';
 import { emptyReport, finishReport, type ImportReport } from './report.js';
 import { layWorld, type BridgeReader, type ProjectInfo, type World } from './source.js';
 
@@ -42,7 +53,7 @@ const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 
 export const IMPORTER = 'importer';
 /** Bumped when the mapping changes, so a re-run re-imports everything once. */
-export const IMPORT_VERSION = 'w2a-1';
+export const IMPORT_VERSION = 'w2a-2';
 const NOTE = 'imported without dates';
 const PLACEHOLDERS = new Set([
   'unestablished',
@@ -77,6 +88,10 @@ export interface ImportOptions {
   /** Plan and compare only: write nothing (the drift check). */
   readonly dryRun?: boolean;
   readonly kind?: 'full' | 'change' | 'check';
+  /** W2a.1: classify only (the plan): write nothing at all, not even the run's record. */
+  readonly planOnly?: boolean;
+  /** W2a.1: the sanity guard's thresholds (default DEFAULT_GUARD); false: no guard (tests only). */
+  readonly guard?: GuardThresholds | false;
   readonly log?: (message: string) => void;
 }
 
@@ -108,6 +123,8 @@ interface PagePlan {
   type: string | null;
   subject: string | null;
   docName: string;
+  /** W2a.1: what claimed the page for governance (governance pages only). */
+  claim?: GovernanceClaim;
 }
 
 interface Subject {
@@ -118,8 +135,16 @@ interface Subject {
   /** The page it is anchored on (the subject index, or the page itself). */
   readonly anchor: string;
   readonly participants: string[];
-  /** A timeline event's source. */
-  event?: { doc: string; id: string; date: DateSpec | null; uri: string | null; why?: string };
+  /** A timeline event's source (or, `row`, a chronology table row with no timeline event). */
+  event?: {
+    doc: string;
+    id: string;
+    date: DateSpec | null;
+    uri: string | null;
+    why?: string;
+    note?: string;
+    row?: boolean;
+  };
 }
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -241,10 +266,29 @@ export class Importer {
       takenAt: new Date(world.newest.takenAt).toISOString(),
     };
     this.readPack();
-    if (!this.o.dryRun) this.ensureWiki();
-    else if (this.wikiExists()) this.presentPoint = this.svc.present(this.wiki)?.date ?? null;
+    // The plan comes first, and writes nothing: its calendar is the wiki's when there is one, else the bridge's.
+    this.planCal = this.svcCal() ?? this.bridgeCal();
     await this.plan();
     this.report.pages.total = this.plans.size;
+    this.summarisePlan();
+    const problems =
+      this.o.guard === false ? [] : implausible(this.report.plan!, this.o.guard ?? guardFrom(this.bridge));
+    if (this.o.planOnly) {
+      this.report.refused = problems;
+      finishReport(this.report, Date.now() - t0);
+      return this.report;
+    }
+    if (problems.length && !this.o.dryRun) {
+      // The sanity guard: an implausible plan writes nothing (not even the wiki or the run's record).
+      this.report.refused = problems;
+      finishReport(this.report, Date.now() - t0);
+      return this.report;
+    }
+    if (problems.length) this.report.warnings.push(...problems.map((p) => `Implausible plan: ${p}.`));
+    if (!this.o.dryRun) {
+      this.ensureWiki();
+      this.planCal = this.svcCal() ?? this.planCal;
+    } else if (this.wikiExists()) this.presentPoint = this.svc.present(this.wiki)?.date ?? null;
     if (!this.o.dryRun) {
       this.ensureTypes();
       this.ensureEntities();
@@ -355,11 +399,40 @@ export class Importer {
     const settings = this.project.settings;
     const propertiesName = str(settings.treePropertiesName) ?? 'PROPERTIES';
     const ctx = labelContext(this.world.rootId, lifecycleFrom(settings));
-    const govIds = new Set(
-      (this.project.pack?.governance ?? [])
-        .map((g) => str(g.resourceId))
-        .filter((x): x is string => x !== null),
-    );
+    // W2a.1 (ADR 0106): the pack's governance pages, each with the tabs it names. On Arkona every source sits on the
+    // AI REPOSITORY root, so nothing may inherit governance from a listed page through the root, an area index or a
+    // page that holds canon pages (`barrier`).
+    const listed = new Map<string, Set<string>>();
+    for (const g of this.project.pack?.governance ?? []) {
+      const id = str(g.resourceId);
+      if (!id) continue;
+      const project = str(g.project);
+      if (project && normKey(project) !== normKey(this.project.name)) continue;
+      const tabs = listed.get(id) ?? new Set<string>();
+      const doc = str(g.documentId);
+      if (doc) tabs.add(doc);
+      listed.set(id, tabs);
+    }
+    const holdsCanon = new Set<string>();
+    for (const p of this.world.pages.values()) {
+      const k = classifyName(p.name).kind;
+      if (k !== 'bsrc' && k !== 'bwrk') continue;
+      const seen = new Set<string>();
+      for (let cur = p.parentId; cur && !seen.has(cur); cur = this.world.pages.get(cur)?.parentId ?? null) {
+        seen.add(cur);
+        holdsCanon.add(cur);
+      }
+    }
+    const barrier = (id: string): boolean => {
+      if (id === this.world.rootId || holdsCanon.has(id)) return true;
+      const w = this.world.pages.get(id);
+      if (!w || classifyName(w.name).kind !== 'index') return false;
+      if (w.parentId === this.world.rootId) return true; // an area index (Main CANON and the like)
+      const l = labelsOf(this.pathOf(id), ctx);
+      return l.area !== null || l.lifecycle !== null;
+    };
+    const chronology = isObj(settings.chronology) ? settings.chronology : null;
+    const chronologyId = str(chronology?.resourceId);
     const registryRoots = new Map(
       this.bridge
         .registryTypes(this.project.id)
@@ -402,12 +475,28 @@ export class Importer {
         subject: null,
         docName: c.displayName,
       };
-      const inGov =
-        path.ids.some((id) => govIds.has(id)) ||
-        path.names.some((n) => normKey(n) === normKey('Repository Governance'));
+      const claim = governanceClaim({ path, listed, barrier, rootId: this.world.rootId });
       const kids = children.get(p.id) ?? [];
-      if (plan.kind === 'root') this.dispose(plan, 'root', 'the AI REPOSITORY’s root: navigation');
-      else if (inGov) this.dispose(plan, 'governance', '');
+      if (claim) {
+        plan.claim = claim;
+        this.dispose(
+          plan,
+          'governance',
+          claim.how === 'itself'
+            ? claim.tabs
+              ? `a governance page of the pack's: only the tabs it names (${claim.tabs.join(', ')})`
+              : "a governance page of the pack's"
+            : claim.how === 'index'
+              ? `under the Repository Governance index (${claim.id})`
+              : `under the pack's governance page ${claim.name} (${claim.id})`,
+        );
+      } else if (plan.kind === 'root') this.dispose(plan, 'root', 'the AI REPOSITORY’s root: navigation');
+      else if (chronologyId && p.id === chronologyId)
+        this.dispose(
+          plan,
+          'generated',
+          'the confirmed Universal Chronology: its tables are generated from the timelines, not imported (its timeline events are, and any table row with no timeline event)',
+        );
       else if (labels.area === 'legacy') this.dispose(plan, 'legacy', 'in the Legacy Canon Archive');
       else if (labels.area === 'design') this.dispose(plan, 'design', 'in the Design References');
       else if (labels.lifecycle === 'Archived') this.dispose(plan, 'archived', 'Archived');
@@ -600,23 +689,38 @@ export class Importer {
           why: `a relationship whose participants could be found for ${found.size} of its sides (from its Subject and its name)`,
         });
     }
-    // Timeline events (from canon and generated pages' time documents).
+    // Timeline events (from canon and generated pages' time documents), and the chronology tables' rows that have no
+    // timeline event (W2a.1: an age table's undated or unsynchronised row would otherwise be lost with the table).
+    const cal = this.planCal;
+    const links = this.bridge.chronologyLinks(this.project.id);
+    const linkedRows = new Set([...links.values()].map((l) => `${l.tableDocument}:${l.rowId}`));
+    const cols = isObj(chronology?.columns) ? chronology.columns : {};
+    const eventCol = normKey(str(cols.event) ?? 'Historical Event');
+    const dateCol = normKey(str(cols.date) ?? 'Date');
     for (const plan of this.plans.values()) {
       if (!['canon', 'generated', 'index'].includes(plan.disposition)) continue;
       const w = this.world.pages.get(plan.id)!;
+      const names = new Set<string>();
+      let events = 0;
       for (const d of w.docs.values()) {
         if (d.type !== 'time') continue;
         const piece = await this.source.piece(d.sha256);
-        const events =
+        const list =
           isObj(piece) && Array.isArray(piece.events) ? (piece.events as unknown[]).filter(isObj) : [];
-        const cal = this.svcCal();
-        for (const ev of events) {
+        for (const ev of list) {
           const id = str(ev.id);
           if (!id) continue;
+          const type = str(ev.type);
+          if (type === 'placeholder' || type === 'invisible-placeholder') {
+            this.report.events.placeholders++;
+            continue;
+          }
           const start = typeof ev.start === 'number' ? ev.start : null;
           let date: DateSpec | null = null;
           let why: string | undefined;
-          if (start !== null && cal) {
+          if (start === null) why = 'no date';
+          else if (!cal) why = 'the bridge holds no calendar to read it by';
+          else
             try {
               date = eventDate(
                 cal,
@@ -627,12 +731,14 @@ export class Importer {
             } catch (e) {
               why = e instanceof Error ? e.message : String(e);
             }
-          } else why = 'no date';
           const key = `event:${d.id}:${id}`;
+          const name = str(ev.name)?.trim() || `Event ${id}`;
+          names.add(normKey(name));
+          events++;
           this.subjects.set(key, {
             key,
             type: 'event',
-            name: str(ev.name)?.trim() || `Event ${id}`,
+            name,
             pages: [],
             anchor: plan.id,
             participants: [],
@@ -640,18 +746,138 @@ export class Importer {
           });
         }
       }
+      if (plan.disposition !== 'generated') continue;
+      // The age tables: a row linked to a timeline event (chronology_links), or one naming an event of this page, is
+      // that event; any other row is an event of its own, dated by its Date cell where the calendar reads it.
+      const rows: { doc: string; id: string; name: string; dateText: string; page: string | null }[] = [];
+      let tableRows = 0;
+      for (const d of w.docs.values()) {
+        if (d.type !== 'page') continue;
+        const piece = await this.source.piece(d.sha256);
+        const blocks = isObj(piece) && Array.isArray(piece.blocks) ? (piece.blocks as unknown[]) : [];
+        for (const t of tablesOf(blocks)) {
+          const head = t.header.cells.map((c) => normKey(c.text));
+          const ei = head.indexOf(eventCol);
+          const di = head.indexOf(dateCol);
+          if (ei < 0 || di < 0) continue;
+          t.rows.forEach((r, i) => {
+            tableRows++;
+            const name = r.cells[ei]?.text ?? '';
+            if (name === '') return;
+            if (r.id && linkedRows.has(`${d.id}:${r.id}`)) return;
+            if (names.has(normKey(name))) return;
+            rows.push({
+              doc: d.id,
+              id: r.id ?? `#${t.index}.${i}`,
+              name,
+              dateText: r.cells[di]?.text ?? '',
+              page: r.cells[ei]?.mentions[0]?.resourceId ?? null,
+            });
+          });
+        }
+      }
+      if (rows.length === 0) continue;
+      // Rows the timelines should hold but no event matched mean the matching failed: then no row is made an event.
+      if (rows.length > Math.max(0, tableRows - events)) {
+        this.report.warnings.push(
+          `${plan.rawName}: ${rows.length} of its ${tableRows} chronology table rows match no timeline event, more than the ${Math.max(0, tableRows - events)} its ${events} events leave: the rows are not imported as events of their own (chronology_links may be out of date; run the chronology check).`,
+        );
+        continue;
+      }
+      for (const r of rows) {
+        let date: DateSpec | null = null;
+        let why: string | undefined;
+        let note: string | undefined;
+        if (r.dateText === '' || PLACEHOLDERS.has(r.dateText.toLowerCase())) why = 'no date in its table row';
+        else if (!cal) why = 'the bridge holds no calendar to read it by';
+        else {
+          const tp = textPoint(cal, r.dateText, this.eraMap);
+          if ('date' in tp) {
+            date = tp.date;
+            note = tp.legacy
+              ? `from its chronology table row; converted from a legacy date: ${tp.legacy}`
+              : 'from its chronology table row (no timeline event)';
+          } else why = `its table row's date “${r.dateText}” cannot be read: ${tp.why}`;
+        }
+        const key = `row:${r.doc}:${r.id}`;
+        this.subjects.set(key, {
+          key,
+          type: 'event',
+          name: r.name,
+          pages: [],
+          anchor: plan.id,
+          participants: [],
+          event: {
+            doc: r.doc,
+            id: r.id,
+            date,
+            uri: r.page ? `lk://resources/${r.page}` : null,
+            row: true,
+            ...(why ? { why } : {}),
+            ...(note ? { note } : {}),
+          },
+        });
+        this.report.events.fromTableRows++;
+      }
     }
     for (const plan of this.plans.values())
       this.report.pages.byDisposition[plan.disposition] =
         (this.report.pages.byDisposition[plan.disposition] ?? 0) + 1;
   }
 
-  private svcCal() {
+  private svcCal(): WikiCalendar | null {
     try {
       return this.svc.store.calendar(this.svc.wiki(this.wiki).id);
     } catch {
       return null;
     }
+  }
+
+  /** The calendar the wiki would be created with (the bridge's copy of LegendKeeper's), for a plan before any wiki. */
+  private bridgeCal(): WikiCalendar | null {
+    const cal = this.bridge.calendar(this.project.id);
+    if (!cal?.definition) return null;
+    try {
+      return new WikiCalendar(0, cal.definition);
+    } catch {
+      return null;
+    }
+  }
+
+  /** The calendar of the plan and of the dates: the wiki's, else the bridge's. */
+  private planCal: WikiCalendar | null = null;
+  private cal(): WikiCalendar | null {
+    return this.svcCal() ?? this.planCal;
+  }
+
+  /** W2a.1: the plan in counts, before anything is written (`--plan` prints it; the sanity guard reads it). */
+  private summarisePlan() {
+    const p = emptyPlan();
+    for (const plan of this.plans.values()) {
+      countPage(p, plan.disposition, this.pageType(plan), plan.rawName);
+      if (plan.claim) p.governance.push({ page: plan.rawName, id: plan.id, claimedBy: plan.claim });
+    }
+    p.governance.sort((a, b) => a.page.localeCompare(b.page));
+    for (const s of this.subjects.values()) {
+      if (s.event) {
+        p.events.total++;
+        if (s.event.date) p.events.dated++;
+        if (s.event.row) p.events.fromTableRows++;
+        continue;
+      }
+      p.entities.total++;
+      p.entities.byType[s.type] = (p.entities.byType[s.type] ?? 0) + 1;
+    }
+    p.events.placeholders = this.report.events.placeholders;
+    this.report.plan = p;
+  }
+
+  /** A page's type in the plan: its entity's for a canon or index page, else what its Reference Type maps to. */
+  private pageType(plan: PagePlan): string {
+    if ((plan.disposition === 'canon' || plan.disposition === 'index') && plan.subject)
+      return this.subjects.get(plan.subject)?.type || 'unclassified';
+    if (plan.referenceType) return typeOfReferenceType(plan.referenceType, this.categories) ?? 'unmapped';
+    return 'none';
   }
 
   private dispose(plan: PagePlan, disposition: string, reason: string) {
@@ -775,7 +1001,7 @@ export class Importer {
       const w = this.world.pages.get(pageId)!;
       const docs = [...w.docs.values()].filter((d) => {
         if (isHiddenDocument(d.name)) {
-          this.notImportedContent(plan, 'hidden document', `the bridge's hidden document (${d.name ?? ''})`);
+          this.notImportedContent(plan, 'hidden document', "the bridge's own hidden document");
           return false;
         }
         if (d.type === 'page') return true;
@@ -878,7 +1104,7 @@ export class Importer {
         this.notImportedContent(
           plan,
           `sidebar ${o.kind}`,
-          `a sidebar ${o.kind} (“${o.title ?? ''}”): only the ${'PROPERTIES'} block's rows are facts`,
+          `a sidebar ${o.kind}: only the PROPERTIES block's rows are facts`,
         );
     }
   }
@@ -919,10 +1145,10 @@ export class Importer {
       });
     };
     if (s.event) {
-      if (s.event.date) add('date', { date: s.event.date });
+      if (s.event.date) add('date', { date: s.event.date }, s.event.note ? { note: s.event.note } : {});
       else this.report.events.undated.push({ event: s.name, why: s.event.why ?? 'no date' });
-      const m = s.event.uri ? /lk:\/\/(?:resources?\/)?([A-Za-z0-9_-]+)/i.exec(s.event.uri) : null;
-      const p = m ? this.pageEntity.get(m[1]!) : undefined;
+      const page = this.pageOfUri(s.event.uri);
+      const p = page ? this.pageEntity.get(page) : undefined;
       if (p) add('participant', { entity: p });
       return { facts, links, aliases };
     }
@@ -1010,8 +1236,9 @@ export class Importer {
     for (const a of aliases) add('alias', { text: a }, undated());
     // Life dates (the consistency check's readings of this subject's own pages).
     if (isPerson) {
-      const cal = this.svcCal()!;
+      const cal = this.cal();
       for (const kind of ['birth', 'death'] as const) {
+        if (!cal) break;
         const rs = (this.lifeDates.get(s.key) ?? []).filter((r) => r.kind === kind);
         if (rs.length === 0) continue;
         const dates = new Map<string, { date: DateSpec; text: string; legacy?: string }>();
@@ -1064,6 +1291,26 @@ export class Importer {
     return { facts, links, aliases };
   }
 
+  /**
+   * The page an `lk://` link names: `lk://resources/<page>`, `lk://resources/<page>/docs/<document>`, or (W2a.1)
+   * `lk://documents/<document>`, the page that holds that document.
+   */
+  private pageOfUri(uri: string | null): string | null {
+    if (!uri) return null;
+    const r = /^lk:\/\/resources?\/([A-Za-z0-9_-]+)/i.exec(uri);
+    if (r) return r[1]!;
+    const d = /^lk:\/\/documents?\/([A-Za-z0-9_-]+)/i.exec(uri);
+    if (d) {
+      if (!this.docPage) {
+        this.docPage = new Map();
+        for (const w of this.world.pages.values()) for (const id of w.docs.keys()) this.docPage.set(id, w.id);
+      }
+      return this.docPage.get(d[1]!) ?? null;
+    }
+    return /^lk:\/\/([A-Za-z0-9_-]+)$/i.exec(uri)?.[1] ?? null;
+  }
+  private docPage: Map<string, string> | null = null;
+
   private renamesByName: Map<string, string[]> | null = null;
   private formerNames(s: Subject): string[] {
     if (!this.renamesByName) {
@@ -1108,6 +1355,11 @@ export class Importer {
       this.lifeDatesCache = new Map();
       for (const r of this.bridge.lifeDates(this.project.id)) {
         if (r.matchedAs !== 'page') continue;
+        // A gap ("born: unestablished") is the consistency check's note of a missing date, not a reading.
+        if (r.gap) {
+          this.report.lifeDates.gaps++;
+          continue;
+        }
         const subject = this.plans.get(r.pageId)?.subject;
         if (!subject) continue;
         this.lifeDatesCache.set(subject, [...(this.lifeDatesCache.get(subject) ?? []), r]);
@@ -1359,8 +1611,21 @@ export class Importer {
       if (plan.disposition !== 'governance') continue;
       if (this.o.only && !this.o.only.has(plan.id)) continue;
       const page = this.world.pages.get(plan.id)!;
+      // A listed page that is also a barrier (Arkona's root) gives only the tabs the pack names (W2a.1).
+      const tabs = plan.claim?.tabs ? new Set(plan.claim.tabs) : null;
       const docs = await this.orderDocs(
-        [...page.docs.values()].filter((d) => d.type === 'page' && !isHiddenDocument(d.name)),
+        [...page.docs.values()].filter((d) => {
+          if (d.type !== 'page' || isHiddenDocument(d.name)) return false;
+          if (tabs && !tabs.has(d.id)) {
+            this.notImportedContent(
+              plan,
+              'unlisted tab',
+              'a tab of a page whose governance is only the tabs the pack names (this one it does not name)',
+            );
+            return false;
+          }
+          return true;
+        }),
       );
       for (const d of docs) {
         const blocks = isObj(d.piece) && Array.isArray(d.piece.blocks) ? (d.piece.blocks as unknown[]) : [];
@@ -1370,7 +1635,7 @@ export class Importer {
           this.statsOf(plan),
           (u) => this.world.assets.get(u) ?? null,
         );
-        const name = d.entry.name && docs.length > 1 ? d.entry.name : plan.display;
+        const name = d.entry.name && (docs.length > 1 || tabs) ? d.entry.name : plan.display;
         const uid = derivedUid('d', `${this.wiki}|doc:${d.entry.id}`);
         const target = converted.map((b) => ({
           uid: derivedUid('b', `${this.wiki}|${d.entry.id}|${b.key}`),
@@ -1801,6 +2066,26 @@ export class Importer {
     }
     this.collectReport();
   }
+}
+
+/**
+ * The sanity guard's thresholds as the bridge would use them (the Settings page's value, else the environment's, else
+ * the default), each read by its schema field: a value out of range falls back to the default.
+ */
+export function guardFrom(bridge: Pick<BridgeReader, 'setting'>): GuardThresholds {
+  const read = (key: string, dflt: number): number => {
+    const raw = bridge.setting(key);
+    const field = schemaField('tools', key);
+    const text = typeof raw === 'string' ? raw : typeof raw === 'number' ? String(raw) : null;
+    if (text === null || !field) return dflt;
+    const r = field.safeParse(text);
+    return r.success && typeof r.data === 'number' ? r.data : dflt;
+  };
+  return {
+    minPages: read('WIKI_IMPORT_GUARD_MIN_PAGES', DEFAULT_GUARD.minPages),
+    maxGovernanceShare: read('WIKI_IMPORT_MAX_GOVERNANCE_SHARE', DEFAULT_GUARD.maxGovernanceShare),
+    maxDispositionShare: read('WIKI_IMPORT_MAX_DISPOSITION_SHARE', DEFAULT_GUARD.maxDispositionShare),
+  };
 }
 
 /** Runs the import (see the module comment). */

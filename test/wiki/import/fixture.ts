@@ -454,13 +454,24 @@ export function pageSpecs(): PageSpec[] {
 }
 
 /** The bridge's database with the stores the import reads, and one full snapshot of the tree above. */
-export function buildFixture(o: { specs?: PageSpec[]; path?: string } = {}): Built {
+export function buildFixture(
+  o: {
+    specs?: PageSpec[];
+    path?: string;
+    /** W2a.1: the pack's governance list (default: the Repository Governance page's Source Formatting). */
+    governance?: unknown[];
+    /** W2a.1: more project settings (the confirmed chronology, say). */
+    settings?: Record<string, unknown>;
+    /** W2a.1: more rows in the bridge's stores, after the default ones. */
+    more?: (db: Db) => void;
+  } = {},
+): Built {
   const db = openDatabase(o.path ?? ':memory:');
   runMigrations(db);
   const now = Date.UTC(2026, 11, 12);
   db.prepare(
     'INSERT INTO projects (id, name, is_default, settings, created_at, updated_at) VALUES (?, ?, 1, ?, ?, ?)',
-  ).run(PROJECT, 'arkona', JSON.stringify({ aiRepositoryRootId: 'root' }), now, now);
+  ).run(PROJECT, 'arkona', JSON.stringify({ aiRepositoryRootId: 'root', ...o.settings }), now, now);
   db.prepare(
     'INSERT INTO packs (id, name, prefix, rules, version, governance, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?)',
   ).run(
@@ -492,9 +503,11 @@ export function buildFixture(o: { specs?: PageSpec[]; path?: string } = {}): Bui
         ],
       },
     }),
-    JSON.stringify([
-      { key: 'source-formatting', resourceId: 'gov', documentId: 'd-sf', name: 'Source Formatting' },
-    ]),
+    JSON.stringify(
+      o.governance ?? [
+        { key: 'source-formatting', resourceId: 'gov', documentId: 'd-sf', name: 'Source Formatting' },
+      ],
+    ),
     now,
     now,
   );
@@ -556,6 +569,7 @@ export function buildFixture(o: { specs?: PageSpec[]; path?: string } = {}): Bui
     `INSERT INTO retired_descriptions (id, project_id, subject, identity_page_id, authority_page_ids, terms, replacement, note, created_at, created_by, updated_at, updated_by)
      VALUES ('rd_1', ?, 'Mehrana al-Khalid', 'core', '["core"]', '["silver-haired"]', 'dark-haired', '', ?, 'owner', ?, 'owner')`,
   ).run(PROJECT, now, now);
+  o.more?.(db);
   const world = new FixtureWorld();
   const specs = o.specs ?? pageSpecs();
   const full = world.addSnapshot(

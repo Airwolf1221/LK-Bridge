@@ -2,6 +2,8 @@
  * W2a (ADR 0105): the import report. Everything the import did not bring into the wiki is here with its reason (the
  * wiki's version of "never drop unsupported blocks"), and everything it did is counted.
  */
+import { dispositionTable, summarisePlan, type PlanSummary } from './plan.js';
+
 export interface ImportReport {
   wiki: string;
   project: string;
@@ -65,10 +67,20 @@ export interface ImportReport {
     unreadable: { subject: string; kind: string; value: string }[];
     /** Legacy era dates (1E–4E) converted through LEGACY_ERA_MAP, to the year. */
     legacy: { subject: string; kind: string; converted: string }[];
+    /** The consistency check's notes of a missing date ("born: unestablished"): not readings, counted. */
+    gaps: number;
     other: { kind: string; count: number }[];
   };
   names: { former: number };
-  events: { total: number; dated: number; undated: { event: string; why: string }[] };
+  events: {
+    total: number;
+    dated: number;
+    undated: { event: string; why: string }[];
+    /** W2a.1: chronology table rows with no timeline event, imported as events of their own. */
+    fromTableRows: number;
+    /** W2a.1: timeline placeholders, which are not events (skipped). */
+    placeholders: number;
+  };
   rulings: { imported: number; skipped: { item: string; why: string }[] };
   retired: number;
   revisions: number;
@@ -76,6 +88,10 @@ export interface ImportReport {
   /** The drift check: subjects whose pages changed since the import. */
   drift: { subject: string; why: string }[];
   warnings: string[];
+  /** W2a.1 (ADR 0106): the plan (every page's disposition and type, before anything is written). */
+  plan: PlanSummary | null;
+  /** W2a.1: why the sanity guard refused to write (empty: it did not). */
+  refused: string[];
 }
 
 export function emptyReport(wiki: string, kind: ImportReport['kind']): ImportReport {
@@ -122,15 +138,17 @@ export function emptyReport(wiki: string, kind: ImportReport['kind']): ImportRep
       unknownFields: new Map(),
       unmapped: [],
     },
-    lifeDates: { imported: 0, conflicting: [], unreadable: [], legacy: [], other: [] },
+    lifeDates: { imported: 0, conflicting: [], unreadable: [], legacy: [], gaps: 0, other: [] },
     names: { former: 0 },
-    events: { total: 0, dated: 0, undated: [] },
+    events: { total: 0, dated: 0, undated: [], fromTableRows: 0, placeholders: 0 },
     rulings: { imported: 0, skipped: [] },
     retired: 0,
     revisions: 0,
     failures: [],
     drift: [],
     warnings: [],
+    plan: null,
+    refused: [],
   };
 }
 
@@ -148,10 +166,37 @@ export function reportJson(r: ImportReport): unknown {
   );
 }
 
+/** The content not imported, grouped by block kind and reason (most first). */
+export function contentByKind(
+  r: Pick<ImportReport, 'content'>,
+): { kind: string; reason: string; count: number; pages: number }[] {
+  const by = new Map<string, { kind: string; reason: string; count: number; pages: Set<string> }>();
+  for (const x of r.content.notImported) {
+    const k = `${x.kind}\u0000${x.reason}`;
+    const g = by.get(k) ?? { kind: x.kind, reason: x.reason, count: 0, pages: new Set<string>() };
+    g.count += x.count;
+    g.pages.add(x.page);
+    by.set(k, g);
+  }
+  return [...by.values()]
+    .map((g) => ({ kind: g.kind, reason: g.reason, count: g.count, pages: g.pages.size }))
+    .sort((a, b) => b.count - a.count || a.kind.localeCompare(b.kind) || a.reason.localeCompare(b.reason));
+}
+
 /** A short summary in words (the command's output; the JSON has everything). */
 export function summarise(r: ImportReport): string {
   const lines: string[] = [];
   const n = (x: number) => x.toLocaleString('en-GB');
+  if (r.refused.length) {
+    lines.push(
+      `REFUSED: the import of ${r.project} into the wiki “${r.wiki}” wrote nothing, because its plan is implausible:`,
+      ...r.refused.map((x) => `  - ${x}`),
+      'Run it with --plan to see every page’s disposition and what claimed it; the thresholds are settings (WIKI_IMPORT_*).',
+      '',
+    );
+    if (r.plan) lines.push(summarisePlan(r.plan));
+    return lines.join('\n');
+  }
   lines.push(
     `${r.kind === 'check' ? 'Drift check' : 'Import'} of ${r.project} into the wiki “${r.wiki}”${r.snapshot ? ` from snapshot ${r.snapshot.newest} (base ${r.snapshot.base}, ${r.snapshot.changes} change snapshots)` : ''}: ${(r.ms / 1000).toFixed(1)} s.`,
   );
@@ -171,7 +216,7 @@ export function summarise(r: ImportReport): string {
     `Mentions: ${n(r.mentions.total)}, ${n(r.mentions.resolved)} resolved, ${n(r.mentions.unresolved.length)} unresolved. Facts: ${n(r.facts.mapped)} mapped, ${n(r.facts.unmapped.length)} unmapped, ${r.facts.unknownFields.size} unknown sidebar fields.`,
   );
   lines.push(
-    `Events: ${n(r.events.total)} (${n(r.events.dated)} dated). Life dates: ${r.lifeDates.imported} imported, ${r.lifeDates.conflicting.length} conflicting. Former names: ${r.names.former}. Rulings: ${r.rulings.imported}. Retired descriptions: ${r.retired}.`,
+    `Events: ${n(r.events.total)} (${n(r.events.dated)} dated; ${n(r.events.fromTableRows)} from chronology table rows with no timeline event; ${n(r.events.placeholders)} timeline placeholders skipped). Life dates: ${r.lifeDates.imported} imported, ${r.lifeDates.conflicting.length} conflicting, ${r.lifeDates.unreadable.length} unreadable, ${r.lifeDates.gaps} gaps. Former names: ${r.names.former}. Rulings: ${r.rulings.imported}. Retired descriptions: ${r.retired}.`,
   );
   lines.push(
     `Images preserved: ${n(r.images.inDocuments)} in documents, ${n(r.images.inSidebars)} in sidebars (awaiting W2b); ${n(r.images.library)} library assets.`,
@@ -180,10 +225,17 @@ export function summarise(r: ImportReport): string {
     lines.push(`Not imported — ${x.disposition}: ${n(x.count)} pages (${x.reason}).`);
   if (r.unclassified.length)
     lines.push(`Unclassified: ${r.unclassified.length} pages (holding type “unclassified”).`);
-  if (r.content.notImported.length)
+  if (r.content.notImported.length) {
     lines.push(
-      `Content not imported: ${r.content.notImported.reduce((a, x) => a + x.count, 0)} blocks or pieces on ${new Set(r.content.notImported.map((x) => x.page)).size} pages (listed in the JSON).`,
+      `Content not imported: ${n(r.content.notImported.reduce((a, x) => a + x.count, 0))} blocks or pieces on ${n(new Set(r.content.notImported.map((x) => x.page)).size)} pages (each page in the JSON), by kind and reason:`,
     );
+    for (const g of contentByKind(r))
+      lines.push(`  - ${g.kind}: ${n(g.count)} on ${n(g.pages)} pages (${g.reason}).`);
+  }
+  if (r.plan) {
+    const table = dispositionTable(r.plan);
+    if (table.length) lines.push('Pages by type and disposition:', ...table.map((l) => `  ${l}`));
+  }
   if (r.drift.length) lines.push(`Drift: ${r.drift.length} subjects differ from the wiki.`);
   for (const f of r.failures) lines.push(`FAILED: ${f.subject}: ${f.why}`);
   for (const w of r.warnings) lines.push(`Warning: ${w}`);

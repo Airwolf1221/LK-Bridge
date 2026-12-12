@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased — W2a.1 The import no longer files all of Arkona as governance
+
+- **The fault.** The first real import filed 1,591 of Arkona's 1,592 pages as governance and made no entities, facts,
+  events, life dates or former names. The pack lists its governance pages on the AI REPOSITORY root itself, and the
+  import treated every page under a listed page as governance, so everything was. Now a page is governance if the pack
+  lists it, or if it sits under the Repository Governance index; nothing inherits governance through the root, an area
+  index such as Main CANON, or any page that holds canon pages. From the root, only the tabs the pack names are
+  governance documents.
+- **The chronology, checked on its own.** The zero events came from the same fault, but the chronology also had faults
+  of its own: an event linked as `lk://documents/…` lost its participant, timeline placeholders counted as events, and
+  an age-table row with no timeline event was lost with the table. Those rows now become events (dated by their Date
+  cell where it can be read), placeholders are skipped, and every link form finds its page. The Universal Chronology is
+  recognised from its confirmed settings. Your legacy era map on the Settings page is now the one the import uses.
+- **See the plan first.** `npm run wiki:import -- --plan` shows what every page would become, by disposition and by
+  type, with five examples each and a table of both, and which listed page claimed each governance page. It writes
+  nothing and needs no wiki file.
+- **A guard.** An import whose plan is implausible now refuses to write anything, exits with the reasons, and leaves
+  no new wiki file. It refuses when governance would claim more than 5% of the pages, when no entities would be made,
+  or when one disposition would take more than 90% of the pages, in a project of over 100 pages. The three limits are
+  on the Settings page, under Wiki.
+- **A clearer report.** "Content not imported" is grouped by block kind and reason, and the summary ends with the
+  dispositions-by-type table.
+- **Large blocks.** `wiki_read` serves a very large table (the real data has one of 203,688 characters) by ranges of
+  rows under its header, and any other oversized block by ranges of characters, instead of cutting it off.
+- [ADR 0106](adr/0106-w2a1-governance-rule-plan-and-sanity-guard.md)
+
 ## Unreleased — A3 The canon scans read the pack's rules once per run
 
 - **The audit is quicker again.** The clean-up and legacy-date scans check, for every page, that the world they read

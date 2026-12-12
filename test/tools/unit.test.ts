@@ -79,6 +79,9 @@ describe('tools configuration', () => {
       cleanupSmallEditMaxWords: 60,
       canonOnlyLint: 'warn',
       inconsistencyCacheMaxPassages: 50000,
+      wikiImportGuardMinPages: 100,
+      wikiImportMaxGovernanceShare: 0.05,
+      wikiImportMaxDispositionShare: 0.9,
       hiddenDocumentName: 'Hidden',
       auditRecheckMaxPages: 25,
     });

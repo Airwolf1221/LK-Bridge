@@ -148,6 +148,13 @@ export const TOOLS_ENV_SCHEMA = z.object({
   CLEANUP_PROPOSALS_PER_RUN_MAX: intFrom(15, 1, 1_000),
   /** I1.1: the most passages the sweeps keep cached (their subjects' passages and the pages'), across projects. */
   INCONSISTENCY_CACHE_MAX_PASSAGES: intFrom(50_000, 0, 2_000_000),
+  // ---- W2a.1 (ADR 0106): the wiki import's sanity guard (read by the import itself, from the Settings page or the env)
+  /** The guard judges a project of more than this many pages. */
+  WIKI_IMPORT_GUARD_MIN_PAGES: intFrom(100, 0, 10_000_000),
+  /** An import refuses when governance would claim more than this share of the pages. */
+  WIKI_IMPORT_MAX_GOVERNANCE_SHARE: fraction(0.05),
+  /** An import refuses when one disposition would take more than this share of the pages. */
+  WIKI_IMPORT_MAX_DISPOSITION_SHARE: fraction(0.9),
   // ---- v2 E1a (ADR 0042): the snapshot store
   /** The snapshot store's directory (objects, manifests). Default: `snapshots/` next to the database. */
   SNAPSHOT_DIR: z.string().min(1).optional(),
@@ -327,6 +334,10 @@ export interface ToolsSettings {
   readonly cleanupProposalsPerRunMax?: number;
   /** I1.1: INCONSISTENCY_CACHE_MAX_PASSAGES. Optional: the default (50,000) applies. */
   readonly inconsistencyCacheMaxPassages?: number;
+  /** W2a.1 (ADR 0106): the wiki import's sanity guard. Optional: the defaults (100, 0.05, 0.9) apply. */
+  readonly wikiImportGuardMinPages?: number;
+  readonly wikiImportMaxGovernanceShare?: number;
+  readonly wikiImportMaxDispositionShare?: number;
 }
 
 /** v3 F7d (ADR 0077, A1): the defaults of ART_CALL_MAX_IMAGES and ART_CALL_MAX_GROUPS. */
@@ -474,6 +485,9 @@ export const DEFAULT_TOOLS_SETTINGS: ToolsSettings = {
   cleanupEditsPerRunMax: 30,
   cleanupProposalsPerRunMax: 15,
   inconsistencyCacheMaxPassages: 50_000,
+  wikiImportGuardMinPages: 100,
+  wikiImportMaxGovernanceShare: 0.05,
+  wikiImportMaxDispositionShare: 0.9,
 };
 
 /** Parses and validates the tool-layer environment variables. Never echoes values, only names. */
@@ -566,6 +580,9 @@ export function loadToolsConfig(env: NodeJS.ProcessEnv = process.env): ToolsSett
     cleanupEditsPerRunMax: e.CLEANUP_EDITS_PER_RUN_MAX,
     cleanupProposalsPerRunMax: e.CLEANUP_PROPOSALS_PER_RUN_MAX,
     inconsistencyCacheMaxPassages: e.INCONSISTENCY_CACHE_MAX_PASSAGES,
+    wikiImportGuardMinPages: e.WIKI_IMPORT_GUARD_MIN_PAGES,
+    wikiImportMaxGovernanceShare: e.WIKI_IMPORT_MAX_GOVERNANCE_SHARE,
+    wikiImportMaxDispositionShare: e.WIKI_IMPORT_MAX_DISPOSITION_SHARE,
   };
 }
 
