@@ -130,6 +130,8 @@ export interface PageSpec {
   docs?: { id: string; name: string; type?: string; blocks?: unknown[]; events?: unknown[]; rank?: string }[];
   images?: { url: string; assetId: string }[];
   extraSidebar?: unknown[];
+  /** W2a.2: the page's tags as the snapshot's copy of the page holds them. */
+  tags?: string[];
 }
 
 export function entryOf(w: FixtureWorld, s: PageSpec): PageEntry {
@@ -154,7 +156,7 @@ export function entryOf(w: FixtureWorld, s: PageSpec): PageEntry {
     rank: s.id,
     name: s.name,
     kind: 'resource',
-    resource: w.put({ name: s.name, tags: [] }),
+    resource: w.put({ name: s.name, tags: s.tags ?? [] }),
     ...(sb ? { sidebar: w.put(sb) } : {}),
     documents: docs,
     images: (s.images ?? []).map((i) => ({ url: i.url, assetId: i.assetId, sha256: null, size: 0 })),
@@ -464,6 +466,8 @@ export function buildFixture(
     settings?: Record<string, unknown>;
     /** W2a.1: more rows in the bridge's stores, after the default ones. */
     more?: (db: Db) => void;
+    /** W2a.2: pack rules laid over the default ones (each top-level key replaced). */
+    rules?: Record<string, unknown>;
   } = {},
 ): Built {
   const db = openDatabase(o.path ?? ':memory:');
@@ -502,6 +506,7 @@ export function buildFixture(
           { category: 'Place', types: [{ name: 'Map Reference' }] },
         ],
       },
+      ...o.rules,
     }),
     JSON.stringify(
       o.governance ?? [

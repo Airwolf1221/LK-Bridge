@@ -11,7 +11,9 @@
  * - Containers (quote, callout, expand, secret, layout columns) do not become blocks: each block inside keeps its own
  *   identity and records the containers it sat in as frames, outermost first.
  * - A key-value block becomes a two-column table, a link block a paragraph holding its mention, a collection a list of
- *   mentions. Embeds, map blocks, meters, infoboxes, text fields, `unsupported` blocks and kinds this code does not
+ *   mentions marked as converted from a collection (W2a.2), unless it is LegendKeeper's automatic list of the page's
+ *   children (navigation, counted with its evidence). A mention of a page imported as a wiki-level document (a guide,
+ *   a narrative planning page) stays a link to that document. Embeds, map blocks, meters, infoboxes, text fields, `unsupported` blocks and kinds this code does not
  *   know are not imported: each is listed in the report with its reason, never dropped silently.
  * - Runs: text with its marks (bold, italic, strike, code, underline, subscript, superscript) and its link (an external
  *   link stays a link; an `lk://` link to a page is a mention); a mention resolves to the entity its page belongs to,
@@ -50,8 +52,27 @@ export function derivedUid(kind: 'e' | 'f' | 'b' | 'd' | 'w', key: string): stri
   return `${kind}_${out}`;
 }
 
-/** What a mention's page resolves to: the entity it belongs to (and its current name), or null. */
-export type Resolver = (resourceId: string) => { entity: string; name: string } | null;
+/**
+ * What a mention's page resolves to: the entity it belongs to (and its current name), or (W2a.2) the wiki-level
+ * document it became (a guide or a narrative planning page: a link to that document), or null. `documentId`: the
+ * LegendKeeper document the reference named, where it named one.
+ */
+export type Resolver = (
+  resourceId: string,
+  documentId?: string | null,
+) => { entity: string; name: string } | { document: string; name: string } | null;
+
+/** W2a.2: the address a link to a wiki-level document takes (`wiki_read` reads it by the uid). */
+export const documentHref = (uid: string): string => `wiki:document/${uid}`;
+
+/**
+ * W2a.2 (ADR 0107): what a body collection (a block listing pages) is. `navigation`: LegendKeeper's automatic list of
+ * the page's children, dropped as navigation, with the evidence; null: a set of pages, converted to a list of mentions.
+ */
+export type CollectionJudge = (c: {
+  readonly items: readonly string[];
+  readonly filter: unknown;
+}) => { navigation: string } | null;
 
 export interface ConvertedBlock {
   /** LegendKeeper's block id, or `#<path>` (its position) when the id is missing, unsafe or repeated. */
@@ -78,6 +99,10 @@ export interface ConvertStats {
   links: number;
   /** `lk://` links to pages that became mentions. */
   pageLinks: number;
+  /** W2a.2: mentions of pages imported as wiki-level documents, kept as links to those documents. */
+  documentLinks: number;
+  /** W2a.2: body collections converted to lists of mentions, and dropped as navigation (with the evidence). */
+  collections: { converted: number; items: number; navigation: Map<string, number> };
 }
 
 export const newStats = (): ConvertStats => ({
@@ -92,6 +117,8 @@ export const newStats = (): ConvertStats => ({
   images: 0,
   links: 0,
   pageLinks: 0,
+  documentLinks: 0,
+  collections: { converted: 0, items: 0, navigation: new Map() },
 });
 
 const bump = (m: Map<string, number>, k: string, n = 1) => m.set(k, (m.get(k) ?? 0) + n);
@@ -132,10 +159,14 @@ export function convertRuns(runs: unknown, resolve: Resolver, stats: ConvertStat
     }
     out.push(i);
   };
-  const mention = (resourceId: string, words: string) => {
+  const mention = (resourceId: string, words: string, documentId: string | null = null) => {
     stats.mentions++;
-    const r = resolve(resourceId);
-    if (r) {
+    const r = resolve(resourceId, documentId);
+    if (r && 'document' in r) {
+      stats.mentionsResolved++;
+      stats.documentLinks++;
+      push({ type: 'text', text: words !== '' ? words : r.name, href: documentHref(r.document) });
+    } else if (r) {
       stats.mentionsResolved++;
       push({ type: 'mention', entity: r.entity, words: words !== '' ? words : r.name });
     } else {
@@ -149,7 +180,7 @@ export function convertRuns(runs: unknown, resolve: Resolver, stats: ConvertStat
     if (isObj(r.mention)) {
       const m = r.mention;
       const words = str(m.text) ?? str(m.name) ?? '';
-      if (typeof m.resourceId === 'string') mention(m.resourceId, words);
+      if (typeof m.resourceId === 'string') mention(m.resourceId, words, str(m.documentId));
       else if (words !== '') push({ type: 'text', text: words });
       continue;
     }
@@ -211,6 +242,7 @@ interface Ctx {
   readonly stats: ConvertStats;
   readonly ids: ReadonlyMap<string, number>;
   readonly assetOf: (url: string) => string | null;
+  readonly judge: CollectionJudge;
   readonly out: ConvertedBlock[];
 }
 
@@ -438,14 +470,39 @@ function block(b: unknown, path: string, frames: Frame[], ctx: Ctx): void {
     }
     case 'resourceLink':
     case 'resourceCollection': {
-      const ids =
+      const items = (
         kind === 'resourceLink'
-          ? [str(b.resourceId)].filter((x): x is string => x !== null)
+          ? [{ resourceId: str(b.resourceId), documentId: str(b.documentId) }]
           : (Array.isArray(b.items) ? (b.items as unknown[]) : [])
               .filter(isObj)
-              .map((i) => str(i.resourceId))
-              .filter((x): x is string => x !== null);
-      const runs = ids.map((id) => convertRuns([{ mention: { resourceId: id } }], ctx.resolve, ctx.stats));
+              .map((i) => ({ resourceId: str(i.resourceId), documentId: str(i.documentId) }))
+      ).filter((i): i is { resourceId: string; documentId: string | null } => i.resourceId !== null);
+      if (kind === 'resourceCollection') {
+        // W2a.2 (ADR 0107): LegendKeeper's automatic list of the page's children is navigation; any other collection
+        // is a set of pages, kept as a list of mentions marked as converted from a collection.
+        const nav = ctx.judge({ items: items.map((i) => i.resourceId), filter: b.filter ?? null });
+        if (nav) {
+          bump(ctx.stats.collections.navigation, nav.navigation);
+          return;
+        }
+        if (items.length === 0) {
+          notImported(
+            ctx,
+            kind,
+            b.filter !== undefined && b.filter !== null
+              ? 'a filtered collection whose items LegendKeeper computes (the snapshot holds none)'
+              : 'an empty collection',
+          );
+          return;
+        }
+      }
+      const runs = items.map((i) =>
+        convertRuns(
+          [{ mention: { resourceId: i.resourceId, documentId: i.documentId } }],
+          ctx.resolve,
+          ctx.stats,
+        ),
+      );
       const nonEmpty = runs.filter((r) => r.length > 0);
       if (nonEmpty.length === 0) {
         notImported(
@@ -458,13 +515,22 @@ function block(b: unknown, path: string, frames: Frame[], ctx: Ctx): void {
         return;
       }
       if (kind === 'resourceLink') emit(ctx, key, { type: 'paragraph', content: nonEmpty[0]! }, frames);
-      else
+      else {
+        ctx.stats.collections.converted++;
+        ctx.stats.collections.items += nonEmpty.length;
+        const title = str(b.title);
         emit(
           ctx,
           key,
-          { type: 'list', ordered: false, items: nonEmpty.map((content) => ({ content })) },
+          {
+            type: 'list',
+            ordered: false,
+            items: nonEmpty.map((content) => ({ content })),
+            collection: title && b.isTitleHidden !== true ? { title } : {},
+          },
           frames,
         );
+      }
       return;
     }
     default:
@@ -514,8 +580,9 @@ export function convertBlocks(
   resolve: Resolver,
   stats: ConvertStats,
   assetOf: (url: string) => string | null = () => null,
+  judge: CollectionJudge = () => null,
 ): ConvertedBlock[] {
-  const ctx: Ctx = { resolve, stats, ids: blockIdCounts(blocks), assetOf, out: [] };
+  const ctx: Ctx = { resolve, stats, ids: blockIdCounts(blocks), assetOf, judge, out: [] };
   blocks.forEach((b, i) => block(b, String(i), [], ctx));
   return ctx.out;
 }

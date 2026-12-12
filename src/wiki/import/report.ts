@@ -32,7 +32,49 @@ export interface ImportReport {
   };
   documents: { total: number; deleted: number };
   blocks: { total: number; written: number; reborn: number };
+  /** Typed links written (all relations). */
   links: number;
+  /**
+   * W2a.2 (ADR 0107): the sidebar's link collections (Dependencies, Related Sources) as typed links, with every item
+   * that did not become one and why, and the collection titles the mapping does not know (listed, never guessed).
+   */
+  typedLinks: {
+    collections: number;
+    items: number;
+    byRel: Record<string, number>;
+    /** Links that name a document (an entity's, or a wiki-level one). */
+    toDocuments: number;
+    unknownTitles: Map<string, { collections: number; items: number; pages: string[] }>;
+    unresolved: { page: string; collection: string; target: string; why: string }[];
+    /** Items naming the page's own entity (no link to itself). */
+    self: number;
+    /** Items repeating a link already made. */
+    duplicates: number;
+  };
+  /** W2a.2 (ADR 0107): each page's tags, read from the tree, by what became of them. */
+  tags: {
+    /** Where the tags were read: the repository tree, else the snapshot's copy of the page. */
+    source: { tree: number; snapshot: number };
+    /** Tags by group (lifecycle, placeholder, race, culture, type: dropped; free: imported), each with its counts. */
+    groups: Record<string, Record<string, number>>;
+    /** Free tags written, and on how many entities. */
+    imported: number;
+    entities: number;
+    /** Race or culture tags dropped as generated, but no fact of the entity gives that value yet (for enrichment). */
+    notBackedByFact: { subject: string; tag: string; group: string }[];
+    /** Type tags naming a category whose type differs from the entity's. */
+    typeDisagrees: { subject: string; tag: string; type: string }[];
+    /** Tags on pages not imported as an entity's (working, wiki-level and the like): not read. */
+    skippedPages: number;
+  };
+  /** W2a.2: body collections converted to lists of mentions, and those dropped as navigation (by evidence). */
+  collections: { converted: number; items: number; navigation: Record<string, number> };
+  /** W2a.2: wiki-level documents (governance, guide, narrative) with the page or tab each came from. */
+  wikiDocuments: { kind: string; name: string; folder: string; page: string; tab: string | null }[];
+  /** W2a.2: the root's tabs the pack does not name as governance (imported as guides unless plainly narrative). */
+  unlistedTabs: { name: string; kind: string }[];
+  /** W2a.2: event pages and timeline events that are likely the same event (never merged; for enrichment). */
+  eventPairs: { eventPage: string; timelineEvent: string; why: string }[];
   governance: string[];
   working: { page: string; subject: string | null }[];
   drafts: number;
@@ -50,7 +92,8 @@ export interface ImportReport {
   mentions: {
     total: number;
     resolved: number;
-    unresolved: { page: string; words: string; target: string }[];
+    /** Each with why: `not imported (<disposition>)` for a page the import did not bring in, or `missing`. */
+    unresolved: { page: string; words: string; target: string; why: string }[];
   };
   facts: {
     mapped: number;
@@ -114,6 +157,29 @@ export function emptyReport(wiki: string, kind: ImportReport['kind']): ImportRep
     documents: { total: 0, deleted: 0 },
     blocks: { total: 0, written: 0, reborn: 0 },
     links: 0,
+    typedLinks: {
+      collections: 0,
+      items: 0,
+      byRel: {},
+      toDocuments: 0,
+      unknownTitles: new Map(),
+      unresolved: [],
+      self: 0,
+      duplicates: 0,
+    },
+    tags: {
+      source: { tree: 0, snapshot: 0 },
+      groups: {},
+      imported: 0,
+      entities: 0,
+      notBackedByFact: [],
+      typeDisagrees: [],
+      skippedPages: 0,
+    },
+    collections: { converted: 0, items: 0, navigation: {} },
+    wikiDocuments: [],
+    unlistedTabs: [],
+    eventPairs: [],
     governance: [],
     working: [],
     drafts: 0,
@@ -183,6 +249,127 @@ export function contentByKind(
     .sort((a, b) => b.count - a.count || a.kind.localeCompare(b.kind) || a.reason.localeCompare(b.reason));
 }
 
+const count = <T>(xs: readonly T[], key: (x: T) => string): [string, number][] => {
+  const m = new Map<string, number>();
+  for (const x of xs) m.set(key(x), (m.get(key(x)) ?? 0) + 1);
+  return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+};
+const top = (o: Record<string, number>, k = 8): string =>
+  Object.entries(o)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, k)
+    .map(([t, c]) => `${t} ${c.toLocaleString('en-GB')}`)
+    .join(', ');
+
+/**
+ * W2a.2 (ADR 0107): what the first real import's summary did not name: the unknown sidebar fields, the unmapped facts
+ * by field, the unresolved mentions by reason, the typed links, the free tags, the collections, the wiki-level documents
+ * and the event pairs.
+ */
+export function detailLines(r: ImportReport): string[] {
+  const n = (x: number) => x.toLocaleString('en-GB');
+  const lines: string[] = [];
+  if (r.facts.unknownFields.size) {
+    lines.push(
+      `Unknown sidebar fields (${r.facts.unknownFields.size}; not imported, listed for the mapping):`,
+    );
+    for (const [k, v] of [...r.facts.unknownFields.entries()].sort((a, b) => b[1].count - a[1].count))
+      lines.push(`  - “${k}”: ${n(v.count)} rows (e.g. ${v.pages.slice(0, 3).join('; ')})`);
+  }
+  if (r.facts.unmapped.length) {
+    lines.push(`Unmapped facts (${n(r.facts.unmapped.length)}), by field:`);
+    const byKey = new Map<string, Map<string, number>>();
+    for (const u of r.facts.unmapped) {
+      const m = byKey.get(u.key) ?? new Map<string, number>();
+      m.set(u.why, (m.get(u.why) ?? 0) + 1);
+      byKey.set(u.key, m);
+    }
+    for (const [k, m] of [...byKey.entries()].sort(
+      (a, b) => [...b[1].values()].reduce((x, y) => x + y, 0) - [...a[1].values()].reduce((x, y) => x + y, 0),
+    ))
+      lines.push(
+        `  - ${k}: ${n([...m.values()].reduce((x, y) => x + y, 0))} (${[...m.entries()].map(([w, c]) => `${n(c)} ${w}`).join('; ')})`,
+      );
+  }
+  if (r.mentions.unresolved.length) {
+    lines.push(
+      `Unresolved mentions (${n(r.mentions.unresolved.length)}), by reason (their words are kept as text):`,
+    );
+    for (const [why, c] of count(r.mentions.unresolved, (u) => u.why)) lines.push(`  - ${why}: ${n(c)}`);
+  }
+  const tl = r.typedLinks;
+  lines.push(
+    `Typed links: ${n(r.links)} written from ${n(tl.collections)} sidebar link collections (${n(tl.items)} items): ${
+      Object.entries(tl.byRel)
+        .sort()
+        .map(([k, v]) => `${k} ${n(v)}`)
+        .join(', ') || 'none'
+    }; ${n(tl.toDocuments)} name a document; ${n(tl.self)} items naming the page's own entity and ${n(tl.duplicates)} repeats skipped; ${n(tl.unresolved.length)} items not linked.`,
+  );
+  if (tl.unresolved.length)
+    for (const [why, c] of count(tl.unresolved, (u) => u.why)) lines.push(`  - not linked, ${why}: ${n(c)}`);
+  if (tl.unknownTitles.size) {
+    lines.push(
+      `Sidebar link collections with a title the mapping does not know (not imported, never guessed):`,
+    );
+    for (const [k, v] of tl.unknownTitles)
+      lines.push(
+        `  - “${k}”: ${n(v.collections)} collections, ${n(v.items)} items (e.g. ${v.pages.slice(0, 3).join('; ')})`,
+      );
+  }
+  const tg = r.tags;
+  const groupTotal = (g: string) => Object.values(tg.groups[g] ?? {}).reduce((a, b) => a + b, 0);
+  lines.push(
+    `Tags (read from the tree for ${n(tg.source.tree)} pages, from the snapshot for ${n(tg.source.snapshot)}): ${n(tg.imported)} free tags imported on ${n(tg.entities)} entities${groupTotal('free') ? ` (${top(tg.groups.free ?? {})})` : ''}.`,
+  );
+  for (const [g, why] of [
+    ['lifecycle', 'lifecycle and continuity tags'],
+    ['placeholder', 'never-tags (placeholders)'],
+    ['race', 'race tags (generated from the species fact)'],
+    ['culture', 'naming culture tags (generated from the naming culture fact)'],
+    ['type', 'type tags (generated from the type)'],
+  ] as const)
+    if (groupTotal(g)) lines.push(`  - dropped, ${why}: ${n(groupTotal(g))} (${top(tg.groups[g] ?? {})})`);
+  if (tg.notBackedByFact.length)
+    lines.push(
+      `  - of those, ${n(tg.notBackedByFact.length)} race or culture tags no fact of the entity gives yet (listed in the JSON, for enrichment)`,
+    );
+  if (tg.typeDisagrees.length)
+    lines.push(
+      `  - ${n(tg.typeDisagrees.length)} type tags name another type than the entity's (in the JSON)`,
+    );
+  if (tg.skippedPages)
+    lines.push(`  - tags of ${n(tg.skippedPages)} pages not imported as an entity's were not read`);
+  const nav = Object.values(r.collections.navigation).reduce((a, b) => a + b, 0);
+  if (r.collections.converted || nav) {
+    lines.push(
+      `Body collections: ${n(r.collections.converted)} converted to lists of mentions (${n(r.collections.items)} items); ${n(nav)} dropped as navigation:`,
+    );
+    for (const [why, c] of Object.entries(r.collections.navigation)) lines.push(`  - ${why}: ${n(c)}`);
+  }
+  if (r.wikiDocuments.length) {
+    const kinds = count(r.wikiDocuments, (d) => d.kind);
+    lines.push(
+      `Wiki-level documents: ${kinds.map(([k, c]) => `${k} ${n(c)}`).join(', ')} (no entities, no facts).`,
+    );
+    for (const d of r.wikiDocuments.filter((x) => x.kind !== 'governance'))
+      lines.push(`  - ${d.kind}: ${d.folder ? `${d.folder} › ` : ''}${d.name}`);
+  }
+  if (r.unlistedTabs.length)
+    lines.push(
+      `The root's tabs the pack does not name (${r.unlistedTabs.length}): ${r.unlistedTabs.map((t) => `${t.name} (${t.kind})`).join('; ')}.`,
+    );
+  if (r.eventPairs.length) {
+    lines.push(
+      `Event pages and timeline events likely the same event (${n(r.eventPairs.length)}; never merged, for enrichment):`,
+    );
+    for (const p of r.eventPairs.slice(0, 30))
+      lines.push(`  - ${p.eventPage} ↔ ${p.timelineEvent} (${p.why})`);
+    if (r.eventPairs.length > 30) lines.push(`  … and ${n(r.eventPairs.length - 30)} more (in the JSON).`);
+  }
+  return lines;
+}
+
 /** A short summary in words (the command's output; the JSON has everything). */
 export function summarise(r: ImportReport): string {
   const lines: string[] = [];
@@ -206,8 +393,10 @@ export function summarise(r: ImportReport): string {
       .map(([k, v]) => `${k} ${n(v)}`)
       .join(', ')}).`,
   );
+  // W2a.2: an entity is first created (a batch revision makes every new one), then written with its documents and
+  // facts; "updated" counts only entities whose pages changed since an earlier import.
   lines.push(
-    `Entities: ${n(r.entities.created)} created, ${n(r.entities.written)} written, ${n(r.entities.updated)} updated, ${n(r.entities.unchanged)} unchanged. Revisions: ${n(r.revisions)}.`,
+    `Entities: ${n(r.entities.created)} new (created in batches, then filled with their documents and facts); ${n(r.entities.written)} written for the first time, ${n(r.entities.updated)} changed since an earlier import, ${n(r.entities.unchanged)} unchanged. Revisions: ${n(r.revisions)}.`,
   );
   lines.push(
     `Documents: ${n(r.documents.total)}; blocks ${n(r.blocks.total)} (${n(r.blocks.written)} written); governance documents ${r.governance.length}; Working pages ${r.working.length} (${r.drafts} drafts written).`,
@@ -221,6 +410,7 @@ export function summarise(r: ImportReport): string {
   lines.push(
     `Images preserved: ${n(r.images.inDocuments)} in documents, ${n(r.images.inSidebars)} in sidebars (awaiting W2b); ${n(r.images.library)} library assets.`,
   );
+  lines.push(...detailLines(r));
   for (const x of r.notImported)
     lines.push(`Not imported — ${x.disposition}: ${n(x.count)} pages (${x.reason}).`);
   if (r.unclassified.length)

@@ -139,7 +139,7 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
     name: 'wiki_entity',
     title: 'An entity in the wiki (read-only)',
     access: 'read',
-    description: `An entity in the wiki, found by uid, address or any name it has ever had (a former name is labelled). Its type, names with their dates, documents with their scopes, key facts as of a date (default the world's present) with each one's truth and reason, relationships, typed links (Dependencies, Related Sources) and open questions naming it. ${SHADOW} Cost: none.`,
+    description: `An entity in the wiki, found by uid, address or any name it has ever had (a former name is labelled). Its type, names with their dates, documents with their scopes, key facts as of a date (default the world's present) with each one's truth and reason, relationships, typed links (Dependencies, Related Sources; to an entity, one of its documents, or a guide), free tags and open questions naming it. Two entities can share a name (Shenxia the continent, a place, and Shenxia the imperial state, a polity): a name that means more than one returns matches, each labelled by type with its address; ask again by uid or address. ${SHADOW} Cost: none.`,
     inputSchema: z.object({
       entity: ref('Entity uid (e_…), address or any name, current or former.'),
       asOf: dateArg,
@@ -148,7 +148,21 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
       call(a.project, ({ svc, slug }) => {
-        const e = svc.entity(slug, a.entity);
+        // W2a.2 (ADR 0107): a name several entities share returns them all, labelled by type.
+        const found = svc.matches(slug, a.entity);
+        if (found.length > 1)
+          return {
+            matches: found.map((m) => ({
+              entity: m.uid,
+              type: m.type,
+              name: m.name,
+              address: m.address,
+              ...(m.how === 'former' ? { foundBy: 'a former name' } : {}),
+              ...(m.how === 'qualified' ? { foundBy: 'its name qualified' } : {}),
+            })),
+            note: `“${a.entity}” names ${found.length} entities; ask again by uid or address for one of them.`,
+          };
+        const e = svc.entity(slug, found[0]?.uid ?? a.entity);
         const matched = e.names.find((n) => n.name.toLowerCase() === a.entity.toLowerCase());
         const date = dateOf(svc, slug, a.asOf);
         const at = svc.asOf(slug, e.uid, date);
@@ -190,6 +204,7 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
             participation: r.participation,
           })),
           links,
+          tags: svc.tags(slug, e.uid),
           openQuestions: questions,
         };
       }),
@@ -199,10 +214,10 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
     name: 'wiki_read',
     title: 'Read a wiki document as annotated Markdown (read-only)',
     access: 'read',
-    description: `A wiki document as annotated Markdown, paged: each block after a quiet anchor <!-- b_… --> (its permanent uid), mentions as [[Entity|words written]], fact references as {{f_…|value}}, containers as block quotes. Name a document (d_…), an entity (its first document, or the one named by documentName), a governance document by name, or a block (b_…; with section true, that heading's section). Pages of at most ${WIKI_READ_MAX_CHARS} characters: pass nextBlock back as from to read on (with nextRow as fromRow, or nextChar as fromChar, when a block larger than a page continues: a large table comes by ranges of rows under its head). ${SHADOW} Cost: none.`,
+    description: `A wiki document as annotated Markdown, paged: each block after a quiet anchor <!-- b_… --> (its permanent uid), mentions as [[Entity|words written]], fact references as {{f_…|value}}, containers as block quotes. Name a document (d_…), an entity (its first document, or the one named by documentName), a wiki-level document (governance, guide, narrative) by name or by its link wiki:document/d_…, or a block (b_…; with section true, that heading's section). Pages of at most ${WIKI_READ_MAX_CHARS} characters: pass nextBlock back as from to read on (with nextRow as fromRow, or nextChar as fromChar, when a block larger than a page continues: a large table comes by ranges of rows under its head). ${SHADOW} Cost: none.`,
     inputSchema: z.object({
       document: ref(
-        'A document uid (d_…), an entity (uid or any name), or a governance document’s name.',
+        'A document uid (d_… or a wiki:document/d_… link), an entity (uid or any name), or a wiki-level document’s name (governance, guide or narrative; “folder › name” where two share a name).',
       ).optional(),
       documentName: z.string().min(1).max(200).optional().describe('With an entity: which of its documents.'),
       block: ref('A block uid (b_…): read from it (or only its section, with section true).').optional(),
@@ -243,8 +258,20 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
         let docUid: string | null = null;
         if (a.block) docUid = svc.store.uidOf('document', svc.store.block(a.block).document_id);
         else if (a.document && /^d_[0-9a-z]{16}$/.test(a.document)) docUid = a.document;
+        else if (a.document && /^wiki:document\/d_[0-9a-z]{16}$/.test(a.document))
+          docUid = a.document.slice('wiki:document/'.length);
         else if (a.document) {
-          const gov = svc.governance(slug).find((g) => g.name.toLowerCase() === a.document!.toLowerCase());
+          // W2a.2: a wiki-level document (governance, guide, narrative) by its name, or `folder › name`.
+          const want = a.document.toLowerCase();
+          const wd = svc
+            .wikiDocuments(slug)
+            .filter((g) => g.name.toLowerCase() === want || `${g.folder} › ${g.name}`.toLowerCase() === want);
+          if (wd.length > 1)
+            throw new WikiError(
+              'INVALID',
+              `“${a.document}” names ${wd.length} documents: ${wd.map((g) => `${g.folder ? `${g.folder} › ` : ''}${g.name} (${g.kind}, ${g.uid})`).join('; ')}.`,
+            );
+          const gov = wd[0];
           if (gov) docUid = gov.uid;
           else {
             const e = svc.entity(slug, a.document);

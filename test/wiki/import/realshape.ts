@@ -91,6 +91,8 @@ export function realShapedSpecs(o: { styleNotes?: number } = {}): PageSpec[] {
           row('d', 'Race / Species', t('Human')),
           row('e', 'Temporal Scope', t(`Born ${400 + i} 5A`)),
         ],
+        // The sidebar's TAGS block, which LegendKeeper's API shows as unsupported (W2a.2: tags come from the tree).
+        ...(i === 1 ? { extraSidebar: [{ kind: 'unsupported', id: 'tags', title: 'TAGS' }] } : {}),
         docs: [{ id: `d-c${i}`, name: 'Main', blocks: [p(`c${i}p`, t(`${name} lives.`))] }],
       },
     );

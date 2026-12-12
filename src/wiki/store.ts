@@ -92,11 +92,18 @@ export interface EntityState {
   readonly deleted: boolean;
 }
 
+/** W2a, W2a.2 (ADR 0107): the kinds of document that belong to the wiki rather than to an entity. */
+export const WIKI_DOCUMENT_KINDS = ['governance', 'guide', 'narrative'] as const;
+export type WikiDocumentKind = (typeof WIKI_DOCUMENT_KINDS)[number];
+
 export interface DocumentState {
-  /** The entity it belongs to; null for a wiki-level (governance) document (W2a). */
+  /** The entity it belongs to; null for a wiki-level document (governance, guide, narrative: W2a, W2a.2). */
   readonly entity: string | null;
-  /** W2a: `governance` for a wiki-level document; absent for an entity's own. */
-  readonly kind?: 'governance';
+  /** W2a: the kind of a wiki-level document; absent for an entity's own. */
+  readonly kind?: WikiDocumentKind;
+  /** W2a.2: a wiki-level document's place (the indexes it sat under) and order; absent when none. */
+  readonly folder?: string;
+  readonly position?: number;
   readonly name: string;
   readonly scope: readonly string[];
   readonly deleted: boolean;
@@ -194,9 +201,11 @@ export interface DocumentRow {
   readonly uid: string;
   readonly wiki_id: number;
   readonly entity_id: number | null;
-  readonly kind: 'entity' | 'governance';
+  readonly kind: 'entity' | WikiDocumentKind;
   readonly name: string;
   readonly scope: string;
+  readonly folder: string;
+  readonly position: number | null;
   readonly version: number;
   readonly deleted: number;
   readonly created_rev: number | null;
@@ -550,7 +559,9 @@ export class WikiStore {
   documentState(d: DocumentRow): DocumentState {
     return {
       entity: d.entity_id !== null ? this.uidOf('entity', d.entity_id) : null,
-      ...(d.kind === 'governance' ? { kind: 'governance' as const } : {}),
+      ...(d.kind !== 'entity' ? { kind: d.kind } : {}),
+      ...(d.folder ? { folder: d.folder } : {}),
+      ...(d.position !== null && d.position !== undefined ? { position: d.position } : {}),
       name: d.name,
       scope: JSON.parse(d.scope) as string[],
       deleted: d.deleted === 1,
@@ -650,11 +661,26 @@ export class WikiStore {
     );
   }
 
-  /** A slug no other entity of the wiki has had (an entity keeps its own former ones). */
-  uniqueSlug(wikiId: number, name: string, entityId: number | null): string {
+  /**
+   * A slug no other entity of the wiki has had (an entity keeps its own former ones). W2a.2 (ADR 0107): when another
+   * entity has the name's slug, the type qualifies it (`shenxia-polity` beside the place `shenxia`) before a number.
+   */
+  uniqueSlug(wikiId: number, name: string, entityId: number | null, qualifier?: string): string {
     const base = slugify(name);
-    for (let n = 1; ; n++) {
-      const s = n === 1 ? base : `${base}-${n}`;
+    const q = qualifier ? slugify(qualifier) : '';
+    // The type qualifies a name only where the address is taken by an entity of another type (Shenxia the place,
+    // shenxia-polity the state); two of one type are numbered.
+    const taken = this.stmt.addressOf.get(wikiId, base);
+    const sameType =
+      taken && taken.entity_id !== entityId && this.entity(taken.entity_id).type_key === qualifier;
+    const tries = [base, ...(q && !sameType && !base.endsWith(`-${q}`) ? [`${base}-${q}`] : [])];
+    for (const s of tries) {
+      const owner = this.stmt.addressOf.get(wikiId, s);
+      if (!owner || owner.entity_id === entityId) return s;
+    }
+    const stem = tries[tries.length - 1]!;
+    for (let n = 2; ; n++) {
+      const s = `${stem}-${n}`;
       const owner = this.stmt.addressOf.get(wikiId, s);
       if (!owner || owner.entity_id === entityId) return s;
     }
@@ -859,16 +885,17 @@ export class WikiStore {
   }
 
   writeDocument(wikiId: number, rev: number, id: number | null, s: DocumentState, uid?: string): DocumentRow {
-    const governance = s.kind === 'governance';
-    if (governance !== (s.entity === null))
+    const wikiLevel = s.kind !== undefined;
+    if (wikiLevel !== (s.entity === null))
       throw new WikiError(
         'INVALID',
-        governance
-          ? 'A governance document belongs to the wiki, not to an entity.'
-          : 'A document belongs to an entity (only a governance document belongs to the wiki).',
+        wikiLevel
+          ? `A ${s.kind} document belongs to the wiki, not to an entity.`
+          : 'A document belongs to an entity (only a governance, guide or narrative document belongs to the wiki).',
       );
     const entity = s.entity !== null ? this.entity(s.entity) : null;
     if (entity && entity.wiki_id !== wikiId) throw new WikiError('NOT_FOUND', `No entity ${s.entity}.`);
+    const folder = s.folder ?? '';
     const prev = id !== null ? this.document(id) : null;
     const before = prev ? this.documentState(prev) : null;
     if (!s.deleted) {
@@ -879,30 +906,41 @@ export class WikiStore {
             )
             .get(entity.id, s.name, prev?.id ?? -1)
         : this.db
-            .prepare<[number, string, number], { id: number }>(
-              'SELECT id FROM documents WHERE wiki_id = ? AND entity_id IS NULL AND name = ? AND deleted = 0 AND id != ?',
+            .prepare<[number, string, string, string, number], { id: number }>(
+              'SELECT id FROM documents WHERE wiki_id = ? AND entity_id IS NULL AND kind = ? AND folder = ? AND name = ? AND deleted = 0 AND id != ?',
             )
-            .get(wikiId, s.name, prev?.id ?? -1);
+            .get(wikiId, s.kind!, folder, s.name, prev?.id ?? -1);
       if (clash)
         throw new WikiError(
           'INVALID',
-          `${entity ? entity.display_name : 'The wiki'} already has a document “${s.name}”.`,
+          `${entity ? entity.display_name : 'The wiki'} already has a ${entity ? '' : `${s.kind} `}document “${s.name}”${folder ? ` in ${folder}` : ''}.`,
         );
     }
-    const kind = governance ? 'governance' : 'entity';
+    const kind = s.kind ?? 'entity';
+    const position = s.position ?? null;
     let rowId: number;
     if (prev) {
       this.db
         .prepare(
-          'UPDATE documents SET entity_id = ?, kind = ?, name = ?, scope = ?, deleted = ?, version = version + 1, updated_rev = ? WHERE id = ?',
+          'UPDATE documents SET entity_id = ?, kind = ?, name = ?, scope = ?, folder = ?, position = ?, deleted = ?, version = version + 1, updated_rev = ? WHERE id = ?',
         )
-        .run(entity?.id ?? null, kind, s.name, JSON.stringify(s.scope), s.deleted ? 1 : 0, rev, prev.id);
+        .run(
+          entity?.id ?? null,
+          kind,
+          s.name,
+          JSON.stringify(s.scope),
+          folder,
+          position,
+          s.deleted ? 1 : 0,
+          rev,
+          prev.id,
+        );
       rowId = prev.id;
     } else {
       rowId = Number(
         this.db
           .prepare(
-            'INSERT INTO documents (uid, wiki_id, entity_id, kind, name, scope, deleted, created_rev, updated_rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO documents (uid, wiki_id, entity_id, kind, name, scope, folder, position, deleted, created_rev, updated_rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
           )
           .run(
             uid ?? this.uid('d'),
@@ -911,6 +949,8 @@ export class WikiStore {
             kind,
             s.name,
             JSON.stringify(s.scope),
+            folder,
+            position,
             s.deleted ? 1 : 0,
             rev,
             rev,
@@ -1127,7 +1167,7 @@ export class WikiStore {
     pool.sort((a, b) => (open.length > 0 ? b.start_lo - a.start_lo : b.end_hi - a.end_hi) || b.id - a.id);
     const name = pool[0]!.value_text;
     if (name === e.display_name) return;
-    const slug = this.uniqueSlug(wikiId, addressName(name, e.ordinal), e.id);
+    const slug = this.uniqueSlug(wikiId, addressName(name, e.ordinal), e.id, e.type_key);
     this.writeEntity(wikiId, rev, e.id, { ...this.entityState(e), displayName: name, slug });
   }
 

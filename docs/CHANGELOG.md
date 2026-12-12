@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased — W2a.2 Links, tags, collections and the material for agents
+
+- **Sidebar link collections become typed links.** "Dependencies" become dependency links and "Related Sources" related
+  links (kept apart), each pointing at the listed page's entity, or at the document the item names. A collection whose
+  title the mapping does not know is listed in the report, never guessed. Items naming the page itself, repeats and
+  pages not imported are counted, and the unresolved ones listed.
+- **Tags.** LegendKeeper's TAGS block cannot be read through the API, so each page's tags are read from the tree.
+  Lifecycle and continuity tags (CANON and the like), placeholder tags, and race, naming culture and type tags (which
+  the facts and the type already give) are dropped; the rest are imported as free tags. The report counts each group,
+  and lists race or culture tags no fact gives yet, for enrichment.
+- **Body collections** become lists of mentions, marked as converted from a collection. A collection that is plainly
+  LegendKeeper's own list of a page's children is dropped as navigation; the report gives both counts.
+- **Material for agents** is imported as readable wiki-level documents, with no entities or facts: the Design
+  References pages as guides, the narrative planning pages (story map, act maps, chapter plans and the rest under
+  Narratives) as narrative documents in their order and folders, and the root's other tabs as guides (named in the
+  report). Mentions of them become links; `wiki_read` reads them by name.
+- **Shared names.** Shenxia the continent and Shenxia the imperial state are two entities with their own addresses
+  (`shenxia`, `shenxia-polity`); `wiki_entity("Shenxia")` returns both, labelled by type, and each mention goes to the
+  page it points at.
+- **Event pages and timeline events** are never merged; likely pairs (same name, or same date) are listed for
+  enrichment.
+- **A clearer report.** The summary names the unknown sidebar fields, the unmapped facts by field, the unresolved
+  mentions by reason, the typed links and the tags. "2,375 created, 2,375 updated" counted each new entity twice; it
+  now says how many were new, written for the first time, changed or unchanged.
+- The import version is now `w2a-3`, so the next import writes every page again. Import into a fresh wiki file.
+- [ADR 0107](adr/0107-w2a2-links-tags-and-material-for-agents.md)
+
 ## Unreleased — W2a.1 The import no longer files all of Arkona as governance
 
 - **The fault.** The first real import filed 1,591 of Arkona's 1,592 pages as governance and made no entities, facts,
