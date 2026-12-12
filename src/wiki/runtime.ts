@@ -1,0 +1,73 @@
+/**
+ * W2a (ADR 0105): the wiki's place in the running bridge. The wiki itself is opened after the app is made
+ * (src/server.ts), so the runtime holds a late-bound reference: the `wiki_` read tools and the shadow sync ask it on
+ * each call, and answer "not open" until it is attached.
+ *
+ * The shadow sync (WIKI_SHADOW_SYNC, only with WIKI_ENABLED) reads the bridge's database through its own read-only
+ * handle (opened on first use, closed with the runtime), never the runtime's writable one; for an in-memory bridge
+ * database (tests only) there is no file to open read-only, and the runtime's handle is read through the same reader,
+ * which only selects.
+ */
+import type { SnapshotSource } from '../audits/reader.js';
+import type { Db } from '../db/open.js';
+import { ShadowSync } from './import/sync.js';
+import { BridgeReader, openBridgeReadOnly } from './import/source.js';
+import type { WikiService } from './service.js';
+
+export interface WikiRuntimeOptions {
+  readonly shadowSync: boolean;
+  /** The bridge database's file, or ':memory:'. */
+  readonly bridgeDbPath: string;
+  /** The runtime's own handle: read (never written) only when the bridge database is in memory. */
+  readonly bridgeDb: Db;
+  readonly source: (projectId: string) => SnapshotSource;
+  /** A project's name (the wiki's slug), or null when the bridge does not know it. */
+  readonly projectName: (projectId: string) => string | null;
+  readonly log?: { info(o: object, m: string): void; warn(o: object, m: string): void };
+}
+
+export interface WikiRuntime {
+  /** The open wiki, or null (not enabled, or not attached yet). */
+  wiki(): WikiService | null;
+  attach(svc: WikiService | null): void;
+  readonly sync: ShadowSync | null;
+  close(): Promise<void>;
+}
+
+export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
+  let current: WikiService | null = null;
+  let readOnly: Db | null = null;
+  let reader: BridgeReader | null = null;
+  const bridge = () => {
+    if (!reader) {
+      if (o.bridgeDbPath === ':memory:') reader = new BridgeReader(o.bridgeDb);
+      else {
+        readOnly = openBridgeReadOnly(o.bridgeDbPath);
+        reader = new BridgeReader(readOnly);
+      }
+    }
+    return reader;
+  };
+  const sync = o.shadowSync
+    ? new ShadowSync({
+        wiki: () => current,
+        bridge,
+        source: o.source,
+        slugOf: o.projectName,
+        ...(o.log ? { log: o.log } : {}),
+      })
+    : null;
+  return {
+    wiki: () => current,
+    attach: (svc) => {
+      current = svc;
+    },
+    sync,
+    close: async () => {
+      await sync?.idle();
+      readOnly?.close();
+      readOnly = null;
+      reader = null;
+    },
+  };
+}

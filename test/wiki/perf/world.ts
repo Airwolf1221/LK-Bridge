@@ -651,7 +651,7 @@ export function generateWorld(size: WorldSize, o: GenerateOptions = {}): World {
       return {
         type: 'list',
         ordered: false,
-        items: Array.from({ length: int(2, 6) }, () => runs(Math.round(chars / 4))),
+        items: Array.from({ length: int(2, 6) }, () => ({ content: runs(Math.round(chars / 4)) })),
       };
     if (r < 0.17) return { type: 'quote', content: runs(chars) };
     return { type: 'paragraph', content: runs(chars) };

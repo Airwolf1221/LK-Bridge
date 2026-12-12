@@ -637,10 +637,12 @@ async function main(): Promise<void> {
     throw err;
   }
   const { app, runtime } = created;
-  // W1 (ADR 0104): the wiki's own store, only when WIKI_ENABLED. Its own file and migrations; nothing else uses it yet.
+  // W1 (ADR 0104): the wiki's own store, only when WIKI_ENABLED, in its own file with its own migrations.
   const wiki = config.wiki.enabled
     ? openWikiAtStart(config.wiki.dbPath, config.server.dbPath, app.log)
     : null;
+  // W2a (ADR 0105): the wiki's read tools and the shadow sync find it through the runtime.
+  runtime.wiki.attach(wiki);
   // CR-2026-11-R3 (fix A): SIGTERM (a deploy, `systemctl stop`) stops the bridge for a restart, every stage bounded,
   // well inside systemd's stop timeout: no new requests (503 BRIDGE_RESTARTING), every job parked at its next step
   // boundary for the next start (requests in flight finish), every wait ended, HTTP and the database closed. A watchdog
@@ -666,6 +668,7 @@ async function main(): Promise<void> {
     watchdog.unref();
     stopBridgeForRestart({ app, runtime, db }).then(
       (r) => {
+        runtime.wiki.attach(null);
         wiki?.close();
         app.log.info(
           {

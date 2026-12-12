@@ -57,6 +57,20 @@ const local = z
   .string()
   .regex(/^\$[A-Za-z0-9_.:-]+$/, 'a local reference is $ followed by letters and digits');
 
+/**
+ * W2a (ADR 0105): a record's permanent uid chosen by its maker, optional and only for records an operation creates. The
+ * structural import derives uids from LegendKeeper's ids (a block's from its stable, unique block id), so the same
+ * snapshot gives the same uids and W6's sync can map both ways; anything else lets the store choose.
+ */
+const uidOf = (kind: string) =>
+  z
+    .string()
+    .regex(
+      new RegExp(`^${kind}_[0-9a-hjkmnp-tv-z]{16}$`),
+      `a ${kind}_ uid of 16 Crockford base-32 characters`,
+    )
+    .optional();
+
 export const opSchema = z.discriminatedUnion('op', [
   z
     .object({
@@ -69,6 +83,13 @@ export const opSchema = z.discriminatedUnion('op', [
       person: ref.optional(),
       /** For a type with incarnations: the local reference of the first life, created with the person. */
       firstLife: local.optional(),
+      /** W2a: chosen uids for the entity, its name fact, and (a type with incarnations) its first life and its name. */
+      uid: uidOf('e'),
+      nameUid: uidOf('f'),
+      firstLifeUid: uidOf('e'),
+      firstLifeNameUid: uidOf('f'),
+      /** W2a: a note on the name fact (as on any fact), e.g. that it was imported without dates. */
+      nameNote: z.string().min(1).optional(),
     })
     .strict(),
   z
@@ -93,6 +114,9 @@ export const opSchema = z.discriminatedUnion('op', [
       document: ref.nullable().optional(),
       sources: z.array(ref).optional(),
       rulings: z.array(ref).optional(),
+      /** W2a: why its dates are as they are ("imported without dates"); null removes it. */
+      note: z.string().min(1).nullable().optional(),
+      uid: uidOf('f'),
     })
     .strict(),
   z.object({ op: z.literal('retract_fact'), fact: ref }).strict(),
@@ -112,9 +136,25 @@ export const opSchema = z.discriminatedUnion('op', [
     .object({
       op: z.literal('create_document'),
       ref: local.optional(),
-      entity: ref,
+      /** The entity it belongs to; absent for a wiki-level governance document (W2a). */
+      entity: ref.optional(),
+      kind: z.literal('governance').optional(),
       name: z.string().min(1),
       scope: z.array(z.string()).optional(),
+      uid: uidOf('d'),
+    })
+    .strict()
+    .refine((o) => (o.kind === 'governance') === (o.entity === undefined), {
+      message: 'a document names its entity, unless it is a governance document (which belongs to the wiki)',
+    }),
+  /** W2a: a document's name or scope changed, or the document deleted (its blocks stay, with their history). */
+  z
+    .object({
+      op: z.literal('update_document'),
+      document: ref,
+      name: z.string().min(1).optional(),
+      scope: z.array(z.string()).optional(),
+      deleted: z.boolean().optional(),
     })
     .strict(),
   z
@@ -125,6 +165,7 @@ export const opSchema = z.discriminatedUnion('op', [
       after: ref.nullable().optional(),
       before: ref.nullable().optional(),
       content: blockContentSchema,
+      uid: uidOf('b'),
     })
     .strict(),
   z.object({ op: z.literal('edit_block'), block: ref, content: blockContentSchema }).strict(),
@@ -155,6 +196,7 @@ export const opSchema = z.discriminatedUnion('op', [
       decidedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       scope: z.array(ref).optional(),
       supersedes: ref.optional(),
+      uid: uidOf('ru'),
     })
     .strict(),
   z
@@ -405,6 +447,8 @@ function touchedBy(op: Op): [ItemKind, string][] {
     case 'delete_block':
     case 'move_block':
       return [['block', op.block]];
+    case 'update_document':
+      return [['document', op.document]];
     case 'open_contest':
       return op.facts.map((f) => ['fact', f] as [ItemKind, string]);
     default:
@@ -574,13 +618,21 @@ class Applier {
           ...(o.end !== undefined ? { end: o.end } : {}),
         });
       case 'create_document': {
-        const e = this.store.entity(this.u(o.entity));
-        const d = this.store.writeDocument(this.wiki, this.rev, null, {
-          entity: e.uid,
-          name: o.name,
-          scope: o.scope ?? [],
-          deleted: false,
-        });
+        const e = o.entity !== undefined ? this.store.entity(this.u(o.entity)) : null;
+        this.fresh('document', o.uid);
+        const d = this.store.writeDocument(
+          this.wiki,
+          this.rev,
+          null,
+          {
+            entity: e?.uid ?? null,
+            ...(o.kind === 'governance' ? { kind: 'governance' as const } : {}),
+            name: o.name,
+            scope: o.scope ?? [],
+            deleted: false,
+          },
+          o.uid,
+        );
         this.bind(o.ref, 'document', d.uid);
         const n = o.ref ? this.pendingNewDocAppends.get(o.ref) : undefined;
         if (n) this.appendKeys.set(d.id, spread(null, null, n));
@@ -590,12 +642,19 @@ class Applier {
         const d = this.store.document(this.u(o.document));
         if (d.wiki_id !== this.wiki || d.deleted)
           throw new WikiError('NOT_FOUND', `No document ${o.document}.`);
-        const b = this.store.writeBlock(this.wiki, this.rev, null, {
-          document: d.uid,
-          position: this.place(d.id, o.after, o.before),
-          content: this.content(o.content),
-          deleted: false,
-        });
+        this.fresh('block', o.uid);
+        const b = this.store.writeBlock(
+          this.wiki,
+          this.rev,
+          null,
+          {
+            document: d.uid,
+            position: this.place(d.id, o.after, o.before),
+            content: this.content(o.content),
+            deleted: false,
+          },
+          o.uid,
+        );
         this.bind(o.ref, 'block', b.uid);
         return;
       }
@@ -637,8 +696,21 @@ class Applier {
           .run(o.answer, this.store.now(), q.id);
         return;
       }
+      case 'update_document': {
+        const d = this.store.document(this.u(o.document));
+        const cur = this.store.documentState(d);
+        this.store.writeDocument(this.wiki, this.rev, d.id, {
+          ...cur,
+          ...(o.name !== undefined ? { name: o.name } : {}),
+          ...(o.scope !== undefined ? { scope: o.scope } : {}),
+          ...(o.deleted !== undefined ? { deleted: o.deleted } : {}),
+        });
+        return;
+      }
       case 'create_ruling': {
-        const uid = this.store.uid('ru');
+        if (o.uid !== undefined && this.db.prepare('SELECT 1 FROM rulings WHERE uid = ?').get(o.uid))
+          throw new WikiError('INVALID', `${o.uid} already exists: a uid is never reused.`);
+        const uid = o.uid ?? this.store.uid('ru');
         const sup = o.supersedes ? this.store.rulingId(this.u(o.supersedes)) : null;
         const id = Number(
           this.db
@@ -695,6 +767,12 @@ class Applier {
     }
   }
 
+  /** A chosen uid must be new: a uid is never reused (W1, ADR 0104). */
+  private fresh(kind: ItemKind, uid: string | undefined): void {
+    if (uid !== undefined && this.store.versionOf(kind, uid) !== null)
+      throw new WikiError('INVALID', `${uid} already exists: a uid is never reused.`);
+  }
+
   /** Mentions and fact references may name records created earlier in this revision. */
   private content(c: BlockContent): BlockContent {
     return mapReferences(
@@ -722,21 +800,33 @@ class Applier {
           )
           .get(p.id)?.n ?? 0) + 1;
     }
-    const e = this.store.writeEntity(this.wiki, this.rev, null, {
-      type: o.type,
-      person,
-      ordinal,
-      slug: this.store.uniqueSlug(this.wiki, addressName(o.name, ordinal), null),
-      displayName: o.name,
-      deleted: false,
-    });
+    this.fresh('entity', o.uid);
+    this.fresh('fact', o.nameUid);
+    const e = this.store.writeEntity(
+      this.wiki,
+      this.rev,
+      null,
+      {
+        type: o.type,
+        person,
+        ordinal,
+        slug: this.store.uniqueSlug(this.wiki, addressName(o.name, ordinal), null),
+        displayName: o.name,
+        deleted: false,
+      },
+      o.uid,
+    );
     this.bind(o.ref, 'entity', e.uid);
     this.store.writeFact(
       this.wiki,
       this.rev,
       null,
-      this.newFact(e.uid, 'name', { kind: 'text', text: o.name }, this.date(o.nameStart)),
+      {
+        ...this.newFact(e.uid, 'name', { kind: 'text', text: o.name }, this.date(o.nameStart)),
+        ...(o.nameNote !== undefined ? { note: o.nameNote } : {}),
+      },
       this.touched,
+      o.nameUid,
     );
     // Design 1E: a person has one or more incarnations from the start.
     if (def.incarnations === true) {
@@ -745,8 +835,11 @@ class Applier {
         type: 'incarnation',
         name: o.name,
         ...(o.nameStart !== undefined ? { nameStart: o.nameStart } : {}),
+        ...(o.nameNote !== undefined ? { nameNote: o.nameNote } : {}),
         person: e.uid,
         ...(o.firstLife ? { ref: o.firstLife } : {}),
+        ...(o.firstLifeUid ? { uid: o.firstLifeUid } : {}),
+        ...(o.firstLifeNameUid ? { nameUid: o.firstLifeNameUid } : {}),
       });
     }
   }
@@ -848,8 +941,11 @@ class Applier {
       const f = this.store.fact(this.u(o.fact));
       if (f.deleted) throw new WikiError('NOT_FOUND', `Fact ${f.uid} has been retracted.`);
       const cur = this.store.factState(f);
+      const { note: curNote, ...rest } = cur;
+      const note = o.note === undefined ? curNote : (o.note ?? undefined);
       const next: FactState = {
-        ...cur,
+        ...rest,
+        ...(note !== undefined ? { note } : {}),
         ...(o.subject !== undefined ? { subject: this.u(o.subject) } : {}),
         ...(o.property !== undefined ? { property: o.property } : {}),
         ...(o.role !== undefined ? { role: o.role } : {}),
@@ -880,9 +976,11 @@ class Applier {
       document: o.document ? this.u(o.document) : null,
       sources: (o.sources ?? []).map((x) => this.u(x)),
       rulings: (o.rulings ?? []).map((x) => this.u(x)),
+      ...(o.note ? { note: o.note } : {}),
     };
     this.checkStatus(s);
-    const f = this.store.writeFact(this.wiki, this.rev, null, s, this.touched);
+    this.fresh('fact', o.uid);
+    const f = this.store.writeFact(this.wiki, this.rev, null, s, this.touched, o.uid);
     this.bind(o.ref, 'fact', f.uid);
   }
 

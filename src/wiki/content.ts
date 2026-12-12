@@ -10,7 +10,8 @@
  */
 import * as z from 'zod';
 
-export const MARKS = ['bold', 'italic', 'strike', 'code'] as const;
+/** W1's marks, and W2a's (ADR 0105): underline, subscript and superscript, which LegendKeeper's runs carry. */
+export const MARKS = ['bold', 'italic', 'strike', 'code', 'underline', 'sub', 'sup'] as const;
 export type Mark = (typeof MARKS)[number];
 
 const textInline = z
@@ -30,39 +31,170 @@ const mentionInline = z
   })
   .strict();
 const factInline = z.object({ type: z.literal('fact'), fact: z.string().min(1) }).strict();
+/** A line break inside a run (W2a: LegendKeeper's `{break: true}`). */
+const breakInline = z.object({ type: z.literal('break') }).strict();
 
-export const inlineSchema = z.discriminatedUnion('type', [textInline, mentionInline, factInline]);
+export const inlineSchema = z.discriminatedUnion('type', [
+  textInline,
+  mentionInline,
+  factInline,
+  breakInline,
+]);
 export type Inline = z.infer<typeof inlineSchema>;
 const inlines = z.array(inlineSchema);
 
+/**
+ * W2a (ADR 0105): the containers a block sits in, outermost first. LegendKeeper nests blocks in quotes, callouts,
+ * expands, secrets and layout columns; the wiki keeps each block addressable on its own (an edit targets a block, design
+ * 5B) and records the containers it sat in as frames, so nothing of their meaning is lost: consecutive blocks with the
+ * same frame key are one container. `key` tells two neighbouring containers apart.
+ */
+export const frameSchema = z
+  .object({
+    kind: z.enum(['quote', 'callout', 'expand', 'secret', 'column']),
+    key: z.string().min(1),
+    /** A callout's tone (info, note, success, warning, error, custom). */
+    tone: z.string().min(1).optional(),
+    /** An expand's title. */
+    title: z.string().optional(),
+    /** A column's place in its layout (0-based) and the layout's key. */
+    column: z.number().int().min(0).optional(),
+    layout: z.string().min(1).optional(),
+  })
+  .strict();
+export type Frame = z.infer<typeof frameSchema>;
+const frames = z.array(frameSchema).min(1).optional();
+
+/** A list (W2a: nested lists, task lists and a start number). W1's items (runs of inlines) are read as `{content}`. */
+export interface ListContent {
+  ordered: boolean;
+  start?: number | undefined;
+  task?: boolean | undefined;
+  items: ListItem[];
+}
+export interface ListItem {
+  content: Inline[];
+  checked?: boolean | undefined;
+  children?: ListContent[] | undefined;
+}
+const listItemSchema: z.ZodType<ListItem> = z.lazy(() =>
+  z.preprocess(
+    (v) => (Array.isArray(v) ? { content: v } : v),
+    z
+      .object({
+        content: inlines,
+        checked: z.boolean().optional(),
+        children: z.array(listSchema).min(1).optional(),
+      })
+      .strict(),
+  ),
+);
+const listSchema: z.ZodType<ListContent> = z.lazy(() =>
+  z
+    .object({
+      ordered: z.boolean(),
+      start: z.number().int().min(0).optional(),
+      task: z.boolean().optional(),
+      items: z.array(listItemSchema).min(1),
+    })
+    .strict(),
+);
+
+export const IMAGE_STATES = ['awaiting_download', 'local'] as const;
+
 export const blockContentSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('paragraph'), content: inlines }).strict(),
-  z.object({ type: z.literal('heading'), level: z.number().int().min(1).max(4), content: inlines }).strict(),
-  z.object({ type: z.literal('quote'), content: inlines }).strict(),
-  z.object({ type: z.literal('list'), ordered: z.boolean(), items: z.array(inlines).min(1) }).strict(),
-  z.object({ type: z.literal('table'), rows: z.array(z.array(inlines).min(1)).min(1) }).strict(),
+  z.object({ type: z.literal('paragraph'), content: inlines, frames }).strict(),
+  z
+    .object({ type: z.literal('heading'), level: z.number().int().min(1).max(6), content: inlines, frames })
+    .strict(),
+  z.object({ type: z.literal('quote'), content: inlines, frames }).strict(),
+  z
+    .object({
+      type: z.literal('list'),
+      ordered: z.boolean(),
+      start: z.number().int().min(0).optional(),
+      task: z.boolean().optional(),
+      items: z.array(listItemSchema).min(1),
+      frames,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('table'),
+      rows: z.array(z.array(inlines).min(1)).min(1),
+      /** W2a: the first row is a header row. */
+      headerRow: z.boolean().optional(),
+      frames,
+    })
+    .strict(),
+  /** W2a: code, its text verbatim. */
+  z
+    .object({ type: z.literal('code'), language: z.string().min(1).optional(), text: z.string(), frames })
+    .strict(),
+  /** W2a: a horizontal rule. */
+  z.object({ type: z.literal('rule'), frames }).strict(),
+  /**
+   * W2a: an image. Until W2b downloads it, it refers to its LegendKeeper asset (`source`, the asset's address) and is
+   * `awaiting_download`; W2b fills `file` (the local fingerprinted WebP) and sets it `local`, without touching the rest.
+   */
+  z
+    .object({
+      type: z.literal('image'),
+      source: z.string().min(1),
+      asset: z.string().min(1).optional(),
+      state: z.enum(IMAGE_STATES),
+      file: z.string().min(1).optional(),
+      alt: z.string().optional(),
+      title: z.string().optional(),
+      width: z.number().optional(),
+      frames,
+    })
+    .strict(),
 ]);
 export type BlockContent = z.infer<typeof blockContentSchema>;
 
-/** Every run of inlines in a block, in reading order (a list's items, a table's cells row by row). */
+/** A list's items, depth first: each item's own run, then its nested lists' (reading order). */
+function listRuns(items: readonly ListItem[], out: Inline[][]): void {
+  for (const it of items) {
+    out.push(it.content);
+    for (const l of it.children ?? []) listRuns(l.items, out);
+  }
+}
+
+/** Every run of inlines in a block, in reading order (a list's items depth first, a table's cells row by row). */
 export function runsOf(c: BlockContent): Inline[][] {
   switch (c.type) {
     case 'paragraph':
     case 'heading':
     case 'quote':
       return [c.content];
-    case 'list':
-      return c.items;
+    case 'list': {
+      const out: Inline[][] = [];
+      listRuns(c.items, out);
+      return out;
+    }
     case 'table':
       return c.rows.flat();
+    case 'code':
+      return c.text === '' ? [[]] : [[{ type: 'text', text: c.text }]];
+    case 'rule':
+    case 'image':
+      return [];
   }
 }
 
-/** Plain text of a block (the full-text index's column): inline words joined; runs on separate lines. */
+const runText = (run: readonly Inline[]) =>
+  run
+    .map((i) =>
+      i.type === 'text' ? i.text : i.type === 'mention' ? i.words : i.type === 'break' ? '\n' : '',
+    )
+    .join('');
+
+/** Plain text of a block (the full-text index's column): inline words joined; runs on separate lines; an image's alt. */
 export function plainText(c: BlockContent): string {
-  return runsOf(c)
-    .map((run) => run.map((i) => (i.type === 'text' ? i.text : i.type === 'mention' ? i.words : '')).join(''))
-    .join('\n');
+  if (c.type === 'image') return [c.alt, c.title].filter((x): x is string => !!x).join('\n');
+  if (c.type === 'code') return c.text;
+  return runsOf(c).map(runText).join('\n');
 }
 
 /** The entities and facts a block refers to (the reference index), de-duplicated. */
@@ -91,15 +223,25 @@ export function mapReferences(
           ? { ...i, fact: fact(i.fact) }
           : i,
     );
+  const list = (items: ListItem[]): ListItem[] =>
+    items.map((it) => ({
+      ...it,
+      content: run(it.content),
+      ...(it.children ? { children: it.children.map((l) => ({ ...l, items: list(l.items) })) } : {}),
+    }));
   switch (c.type) {
     case 'paragraph':
     case 'heading':
     case 'quote':
       return { ...c, content: run(c.content) };
     case 'list':
-      return { ...c, items: c.items.map(run) };
+      return { ...c, items: list(c.items) };
     case 'table':
       return { ...c, rows: c.rows.map((r) => r.map(run)) };
+    case 'code':
+    case 'rule':
+    case 'image':
+      return c;
   }
 }
 
@@ -140,18 +282,44 @@ export function toTokens(c: BlockContent): Token[] {
   return out;
 }
 
-/** The block's shape without its text: the type, level and how many runs each row or list has. */
+const RUN = '\u0000run';
+
+function sortedJson(x: unknown): string {
+  if (x === null || typeof x !== 'object') return JSON.stringify(x);
+  if (Array.isArray(x)) return `[${x.map(sortedJson).join(',')}]`;
+  const o = x as Record<string, unknown>;
+  return `{${Object.keys(o)
+    .filter((k) => o[k] !== undefined)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${sortedJson(o[k])}`)
+    .join(',')}}`;
+}
+
+/**
+ * The block's shape without its text: everything but its runs (type, level, a list's tree, a table's widths, frames,
+ * an image whole), so two blocks merge word by word only when their shapes are equal.
+ */
 export function shapeOf(c: BlockContent): string {
+  const list = (items: readonly ListItem[]): unknown[] =>
+    items.map((it) => ({
+      ...it,
+      content: RUN,
+      ...(it.children ? { children: it.children.map((l) => ({ ...l, items: list(l.items) })) } : {}),
+    }));
   switch (c.type) {
     case 'paragraph':
-    case 'quote':
-      return c.type;
     case 'heading':
-      return `heading:${c.level}`;
+    case 'quote':
+      return sortedJson({ ...c, content: RUN });
     case 'list':
-      return `list:${c.ordered ? 'o' : 'u'}:${c.items.length}`;
+      return sortedJson({ ...c, items: list(c.items) });
     case 'table':
-      return `table:${c.rows.map((r) => r.length).join(',')}`;
+      return sortedJson({ ...c, rows: c.rows.map((r) => r.map(() => RUN)) });
+    case 'code':
+      return sortedJson({ ...c, text: RUN });
+    case 'rule':
+    case 'image':
+      return sortedJson(c);
   }
 }
 
@@ -185,32 +353,61 @@ export function fromTokens(shape: string, tokens: readonly Token[]): BlockConten
       });
     }
   }
-  const [kind, a, b] = shape.split(':');
-  const one = () => (runs.length === 1 ? runs[0]! : null);
-  switch (kind) {
-    case 'paragraph':
-    case 'quote': {
-      const r = one();
-      return r ? { type: kind, content: r } : null;
-    }
-    case 'heading': {
-      const r = one();
-      return r ? { type: 'heading', level: Number(a), content: r } : null;
-    }
-    case 'list':
-      return runs.length === Number(b) ? { type: 'list', ordered: a === 'o', items: runs } : null;
-    case 'table': {
-      const widths = (a ?? '').split(',').map(Number);
-      if (widths.reduce((s, w) => s + w, 0) !== runs.length) return null;
-      const rows: Inline[][][] = [];
-      let at = 0;
-      for (const w of widths) {
-        rows.push(runs.slice(at, at + w));
-        at += w;
+  let at = 0;
+  const next = (): Inline[] | null => (at < runs.length ? runs[at++]! : null);
+  const s = JSON.parse(shape) as Record<string, unknown> & { type: BlockContent['type'] };
+  const fillList = (items: ListItem[]): ListItem[] | null => {
+    const out: ListItem[] = [];
+    for (const it of items) {
+      const content = next();
+      if (!content) return null;
+      let children: ListContent[] | undefined;
+      if (it.children) {
+        children = [];
+        for (const l of it.children) {
+          const sub = fillList(l.items);
+          if (!sub) return null;
+          children.push({ ...l, items: sub });
+        }
       }
-      return { type: 'table', rows };
+      out.push({ ...it, content, ...(children ? { children } : {}) });
+    }
+    return out;
+  };
+  let built: unknown;
+  switch (s.type) {
+    case 'paragraph':
+    case 'heading':
+    case 'quote': {
+      const r = next();
+      if (!r) return null;
+      built = { ...s, content: r };
+      break;
+    }
+    case 'list': {
+      const items = fillList(s.items as ListItem[]);
+      if (!items) return null;
+      built = { ...s, items };
+      break;
+    }
+    case 'table': {
+      const rows = (s.rows as unknown[][]).map((r) => r.map(() => next()));
+      if (rows.some((r) => r.some((c) => c === null))) return null;
+      built = { ...s, rows };
+      break;
+    }
+    case 'code': {
+      const r = next();
+      if (!r || r.some((i) => i.type !== 'text')) return null;
+      built = { ...s, text: r.map((i) => (i.type === 'text' ? i.text : '')).join('') };
+      break;
     }
     default:
-      return null;
+      built = s;
+      if (tokens.length > 0) return null;
+      return blockContentSchema.parse(built);
   }
+  if (at !== runs.length) return null;
+  const parsed = blockContentSchema.safeParse(built);
+  return parsed.success ? parsed.data : null;
 }

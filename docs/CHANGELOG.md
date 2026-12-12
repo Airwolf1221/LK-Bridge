@@ -14,6 +14,29 @@
   104 s and 103 s instead of 201 s and 159 s, the audits' own scale test 24 s instead of 47 s
   (`test/ci-timings.json`, from CI run 48986418110; A2's figure for the audits' scale test, 47.4 s, is in too).
 
+## Unreleased — W2a The wiki is imported, kept in step, and readable (the shadow period begins)
+
+- **Importing Arkona into the wiki.** `npm run wiki:import` fills a wiki file from the bridge's snapshots: subjects
+  become entities (a character index and its pages one character, relationship and event pages entities of their own),
+  their pages become named documents, Working pages become unapplied drafts (one workstream each), governance pages
+  wiki-level documents, timeline events events, renames former names, your answers and decisions rulings, and your
+  retired descriptions a list. Archived pages, the Legacy Canon Archive, the Design References and navigation are not
+  imported; the report lists each by name with the reason, as it lists every block, field or mention that could not
+  come. Nothing is given a date it did not have: a fact with none is "possibly" true before the present, and says why.
+  Running it again changes nothing unless the snapshots changed. It reads the bridge's database read-only and never
+  calls LegendKeeper.
+- **Kept in step.** With `WIKI_SHADOW_SYNC` on (and the wiki on), each change snapshot's pages are re-imported and each
+  full snapshot is checked for drift. LegendKeeper stays the source of truth.
+- **The shadow comparison.** `npm run wiki:shadow` (and `GET /api/admin/wiki/shadow`) compares every imported page with
+  LegendKeeper's text and shows the first difference of each that differs.
+- **Agents can read the wiki.** Seven read-only tools (`wiki_entity`, `wiki_read`, `wiki_search`, `wiki_as_of`,
+  `wiki_impact`, `wiki_why`, `wiki_open_questions`) while the wiki is on; pages come as annotated Markdown, in pages of
+  at most 40,000 characters. The guide tells agents to read and compare, never to write to it.
+- **Images are kept for W2b** as image blocks awaiting download.
+- **Fast enough.** A LegendKeeper-shaped world three times Arkona imports in about 25 seconds at under 300 MB.
+- **The measurement fixed.** `npm run wiki:measure` now counts blocks inside lists, tables and layouts.
+- [ADR 0105](adr/0105-w2a-structural-import-and-read-tools.md)
+
 ## Unreleased — A2 The nightly audit is as quick as before I1.4
 
 - **The audit no longer takes twice as long.** Since I1.4 an audit run after a new snapshot (every nightly audit) cost

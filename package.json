@@ -32,6 +32,8 @@
     "pat": "node dist/auth/cli/pat.js",
     "projects": "node dist/projects/cli.js",
     "wiki:measure": "node dist/wiki/measure.js",
+    "wiki:import": "node dist/wiki/import/cli.js import",
+    "wiki:shadow": "node dist/wiki/import/cli.js shadow",
     "secrets": "node dist/secrets/cli.js",
     "images": "node dist/images/cli.js",
     "build:ui": "vite build --config ui/vite.config.ts",

@@ -79,6 +79,8 @@ export interface FactState {
   readonly sources: readonly string[];
   readonly rulings: readonly string[];
   readonly deleted: boolean;
+  /** W2a: why its dates are as they are, shown beside an as-of answer ("imported without dates"). Absent when none. */
+  readonly note?: string;
 }
 
 export interface EntityState {
@@ -91,7 +93,10 @@ export interface EntityState {
 }
 
 export interface DocumentState {
-  readonly entity: string;
+  /** The entity it belongs to; null for a wiki-level (governance) document (W2a). */
+  readonly entity: string | null;
+  /** W2a: `governance` for a wiki-level document; absent for an entity's own. */
+  readonly kind?: 'governance';
   readonly name: string;
   readonly scope: readonly string[];
   readonly deleted: boolean;
@@ -130,6 +135,8 @@ export interface WikiRow {
   readonly slug: string;
   readonly name: string;
   readonly calendar_version: number | null;
+  /** W2a: the world's present as a date point (JSON), or null. */
+  readonly present: string | null;
 }
 
 export interface EntityRow {
@@ -174,6 +181,7 @@ export interface FactRow {
   readonly document_id: number | null;
   readonly sources: string;
   readonly rulings: string;
+  readonly note: string | null;
   readonly stale: number;
   readonly version: number;
   readonly deleted: number;
@@ -185,7 +193,8 @@ export interface DocumentRow {
   readonly id: number;
   readonly uid: string;
   readonly wiki_id: number;
-  readonly entity_id: number;
+  readonly entity_id: number | null;
+  readonly kind: 'entity' | 'governance';
   readonly name: string;
   readonly scope: string;
   readonly version: number;
@@ -330,8 +339,11 @@ export class WikiStore {
       insertChange: d.prepare<[number, string, number, string | null, string | null, number | null, number]>(
         'INSERT INTO changes (revision_id, item_kind, item_id, before, after, before_version, after_version) VALUES (?, ?, ?, ?, ?, ?, ?)',
       ),
-      names: d.prepare<[number], { value_text: string; start_lo: number; end_hi: number; id: number }>(
-        "SELECT value_text, start_lo, end_hi, id FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0",
+      names: d.prepare<
+        [number],
+        { value_text: string; start_lo: number; end_hi: number; id: number; open_end: number }
+      >(
+        "SELECT value_text, start_lo, end_hi, id, end_date IS NULL AS open_end FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0",
       ),
       addressOf: d.prepare<[number, string], { entity_id: number }>(
         'SELECT entity_id FROM addresses WHERE wiki_id = ? AND slug = ?',
@@ -520,6 +532,7 @@ export class WikiStore {
       sources: JSON.parse(f.sources) as string[],
       rulings: JSON.parse(f.rulings) as string[],
       deleted: f.deleted === 1,
+      ...(f.note !== null ? { note: f.note } : {}),
     };
   }
 
@@ -536,7 +549,8 @@ export class WikiStore {
 
   documentState(d: DocumentRow): DocumentState {
     return {
-      entity: this.uidOf('entity', d.entity_id),
+      entity: d.entity_id !== null ? this.uidOf('entity', d.entity_id) : null,
+      ...(d.kind === 'governance' ? { kind: 'governance' as const } : {}),
       name: d.name,
       scope: JSON.parse(d.scope) as string[],
       deleted: d.deleted === 1,
@@ -756,6 +770,7 @@ export class WikiStore {
       documentId,
       JSON.stringify(s.sources),
       JSON.stringify(s.rulings),
+      s.note ?? null,
       s.deleted ? 1 : 0,
     ] as const;
     let rowId: number;
@@ -765,7 +780,7 @@ export class WikiStore {
           `UPDATE facts SET subject_id = ?, property = ?, role = ?, value_kind = ?, value_text = ?, value_entity = ?,
              value_number = ?, value_date = ?, value_lo = ?, value_hi = ?, start_date = ?, end_date = ?, start_lo = ?,
              start_hi = ?, end_lo = ?, end_hi = ?, status = ?, question_id = ?, contest_id = ?, document_id = ?,
-             sources = ?, rulings = ?, deleted = ?, date_problem = NULL, stale = 0, version = version + 1, updated_rev = ?
+             sources = ?, rulings = ?, note = ?, deleted = ?, date_problem = NULL, stale = 0, version = version + 1, updated_rev = ?
            WHERE id = ?`,
         )
         .run(...cols, rev, prev.id);
@@ -776,8 +791,8 @@ export class WikiStore {
           .prepare(
             `INSERT INTO facts (subject_id, property, role, value_kind, value_text, value_entity, value_number, value_date,
                value_lo, value_hi, start_date, end_date, start_lo, start_hi, end_lo, end_hi, status, question_id,
-               contest_id, document_id, sources, rulings, deleted, uid, wiki_id, created_rev, updated_rev)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               contest_id, document_id, sources, rulings, note, deleted, uid, wiki_id, created_rev, updated_rev)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(...cols, uid ?? this.uid('f'), wikiId, rev, rev).lastInsertRowid,
       );
@@ -844,36 +859,56 @@ export class WikiStore {
   }
 
   writeDocument(wikiId: number, rev: number, id: number | null, s: DocumentState, uid?: string): DocumentRow {
-    const entity = this.entity(s.entity);
-    if (entity.wiki_id !== wikiId) throw new WikiError('NOT_FOUND', `No entity ${s.entity}.`);
+    const governance = s.kind === 'governance';
+    if (governance !== (s.entity === null))
+      throw new WikiError(
+        'INVALID',
+        governance
+          ? 'A governance document belongs to the wiki, not to an entity.'
+          : 'A document belongs to an entity (only a governance document belongs to the wiki).',
+      );
+    const entity = s.entity !== null ? this.entity(s.entity) : null;
+    if (entity && entity.wiki_id !== wikiId) throw new WikiError('NOT_FOUND', `No entity ${s.entity}.`);
     const prev = id !== null ? this.document(id) : null;
     const before = prev ? this.documentState(prev) : null;
     if (!s.deleted) {
-      const clash = this.db
-        .prepare<[number, string, number], { id: number }>(
-          'SELECT id FROM documents WHERE entity_id = ? AND name = ? AND deleted = 0 AND id != ?',
-        )
-        .get(entity.id, s.name, prev?.id ?? -1);
-      if (clash) throw new WikiError('INVALID', `${entity.display_name} already has a document “${s.name}”.`);
+      const clash = entity
+        ? this.db
+            .prepare<[number, string, number], { id: number }>(
+              'SELECT id FROM documents WHERE entity_id = ? AND name = ? AND deleted = 0 AND id != ?',
+            )
+            .get(entity.id, s.name, prev?.id ?? -1)
+        : this.db
+            .prepare<[number, string, number], { id: number }>(
+              'SELECT id FROM documents WHERE wiki_id = ? AND entity_id IS NULL AND name = ? AND deleted = 0 AND id != ?',
+            )
+            .get(wikiId, s.name, prev?.id ?? -1);
+      if (clash)
+        throw new WikiError(
+          'INVALID',
+          `${entity ? entity.display_name : 'The wiki'} already has a document “${s.name}”.`,
+        );
     }
+    const kind = governance ? 'governance' : 'entity';
     let rowId: number;
     if (prev) {
       this.db
         .prepare(
-          'UPDATE documents SET entity_id = ?, name = ?, scope = ?, deleted = ?, version = version + 1, updated_rev = ? WHERE id = ?',
+          'UPDATE documents SET entity_id = ?, kind = ?, name = ?, scope = ?, deleted = ?, version = version + 1, updated_rev = ? WHERE id = ?',
         )
-        .run(entity.id, s.name, JSON.stringify(s.scope), s.deleted ? 1 : 0, rev, prev.id);
+        .run(entity?.id ?? null, kind, s.name, JSON.stringify(s.scope), s.deleted ? 1 : 0, rev, prev.id);
       rowId = prev.id;
     } else {
       rowId = Number(
         this.db
           .prepare(
-            'INSERT INTO documents (uid, wiki_id, entity_id, name, scope, deleted, created_rev, updated_rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO documents (uid, wiki_id, entity_id, kind, name, scope, deleted, created_rev, updated_rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
           )
           .run(
             uid ?? this.uid('d'),
             wikiId,
-            entity.id,
+            entity?.id ?? null,
+            kind,
             s.name,
             JSON.stringify(s.scope),
             s.deleted ? 1 : 0,
@@ -1084,7 +1119,10 @@ export class WikiStore {
     const e = this.entity(entityId);
     const names = this.stmt.names.all(entityId);
     if (names.length === 0) return;
-    const open = names.filter((n) => n.end_hi === POS_MAX);
+    // A name still in use has no end written (W2a: a former name imported without dates ends at an unknown time, which
+    // leaves its latest end open too).
+    const written = names.filter((n) => n.open_end === 1);
+    const open = written.length > 0 ? written : names.filter((n) => n.end_hi === POS_MAX);
     const pool = open.length > 0 ? open : names;
     pool.sort((a, b) => (open.length > 0 ? b.start_lo - a.start_lo : b.end_hi - a.end_hi) || b.id - a.id);
     const name = pool[0]!.value_text;

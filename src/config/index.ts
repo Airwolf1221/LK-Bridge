@@ -67,6 +67,9 @@ export const MAIN_ENV_SCHEMA = z.object({
   WIKI_ENABLED: bool(false),
   // The wiki's own SQLite file (never the bridge's); unset: wiki.db next to DB_PATH.
   WIKI_DB_PATH: z.string().min(1).optional(),
+  // W2a (ADR 0105): the shadow period's sync. Off by default; with WIKI_ENABLED, each change snapshot re-imports the
+  // pages it took and each full snapshot is checked against the wiki (drift reported). Never a LegendKeeper request.
+  WIKI_SHADOW_SYNC: bool(false),
 
   // LegendKeeper. The projects themselves (LK_PROJECTS and each LK_PROJECT_<NAME>_API_KEY, or the single-project
   // form's LK_API_KEY / LK_PROJECT_ID / LK_PROJECT_NAME) are read by `projectsFrom` below: their names are dynamic.
@@ -129,6 +132,8 @@ export interface Config {
     readonly enabled: boolean;
     /** WIKI_DB_PATH, or wiki.db next to DB_PATH. */
     readonly dbPath: string;
+    /** W2a (ADR 0105): keep the wiki in step with new snapshots (WIKI_SHADOW_SYNC; only with WIKI_ENABLED). */
+    readonly shadowSync: boolean;
   };
   readonly lk: {
     /** The configured projects (v2 A1), in LK_PROJECTS order. Keys are secrets: never log or show them. */
@@ -401,7 +406,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     env: e.NODE_ENV,
     logLevel: e.LOG_LEVEL,
     server: { host: e.HOST, port: e.PORT, publicUrl: e.BRIDGE_PUBLIC_URL, dbPath: e.DB_PATH },
-    wiki: { enabled: e.WIKI_ENABLED, dbPath: wikiDbPath(e.DB_PATH, e.WIKI_DB_PATH) },
+    wiki: {
+      enabled: e.WIKI_ENABLED,
+      dbPath: wikiDbPath(e.DB_PATH, e.WIKI_DB_PATH),
+      shadowSync: e.WIKI_ENABLED && e.WIKI_SHADOW_SYNC,
+    },
     lk: {
       projects: projects.projects,
       defaultProject: projects.defaultProject,

@@ -1,0 +1,186 @@
+/**
+ * W2a (ADR 0105): the structural import's mapping, as data for the owner to review. Nothing here is guessed at run time:
+ * a Reference Type or a sidebar field missing from these tables is listed in the import report, never mapped by a rule.
+ *
+ * 1. `REFERENCE_TYPE_CATEGORIES`: each primary category of the pack's Reference Type vocabulary to a wiki type, with
+ *    `REFERENCE_TYPE_OVERRIDES` for the few types whose page is something else (a joint relationship page is a
+ *    relationship; a chronology page is generated and not imported).
+ * 2. `SIDEBAR_FIELDS`: each key of a page's PROPERTIES block to a world fact, to structure (grouping, type, scope, typed
+ *    links, names), or dropped with its reason (repository metadata and lifecycle tags).
+ * 3. `IMPORT_TYPES`: the wiki types the import needs beyond W1's starter types, and the fields it adds to those, as draft
+ *    type versions for the owner to approve.
+ */
+import { STARTER_TYPES, type FieldDef, type TypeDefinition } from '../types.js';
+
+/** The Reference Type vocabulary's primary categories (src/packs/arkona.ts) to wiki types. */
+export const REFERENCE_TYPE_CATEGORIES: Readonly<Record<string, string>> = {
+  Character: 'character',
+  Polity: 'polity',
+  Institution: 'institution',
+  Military: 'institution',
+  Culture: 'culture',
+  Religion: 'religion',
+  Event: 'event',
+  Place: 'place',
+  Magic: 'magic',
+  Technology: 'technology',
+  Programme: 'programme',
+  Equipment: 'equipment',
+  Material: 'material',
+  Law: 'law',
+  Species: 'species',
+  Creature: 'creature',
+  Condition: 'condition',
+  Relationship: 'relationship',
+  Education: 'institution',
+  Ceremony: 'ceremony',
+};
+
+/** Reference Types whose pages are not what their category says. `generated`: not imported (Age tables, timelines). */
+export const REFERENCE_TYPE_OVERRIDES: Readonly<Record<string, string>> = {
+  'Joint Character Relationship Reference': 'relationship',
+  'Political Relationship Reference': 'relationship',
+  'Chronology Reference': 'generated',
+};
+
+/** What a sidebar field becomes. */
+export type FieldTarget =
+  /** A world fact of this property (a text value, or an entity when the row is one mention). */
+  | { readonly as: 'fact'; readonly property: string; readonly value: 'text' | 'entity' | 'entity_or_text' }
+  /** Read by the consistency check into birth and death facts (consistency_facts), not as a row of its own. */
+  | { readonly as: 'dates' }
+  /** The entity's name (Canonical Display Name). */
+  | { readonly as: 'name' }
+  /** Other names the entity goes by (not former names). */
+  | { readonly as: 'alias' }
+  /** Which entity the page belongs to. */
+  | { readonly as: 'subject' }
+  /** The page's type. */
+  | { readonly as: 'type' }
+  /** The document's scope. */
+  | { readonly as: 'scope' }
+  /** A typed link: Dependencies and Related Sources stay distinct. */
+  | { readonly as: 'link'; readonly rel: 'depends_on' | 'related' }
+  /** Not imported: repository metadata or a lifecycle tag. */
+  | { readonly as: 'drop'; readonly why: string };
+
+const META = 'repository metadata, not a fact about the world';
+const LIFECYCLE = 'a lifecycle tag: the wiki does not carry LegendKeeper’s lifecycle';
+
+/** Sidebar keys (as the PROPERTIES block writes them; case and spacing ignored) to their targets. */
+export const SIDEBAR_FIELDS: Readonly<Record<string, FieldTarget>> = {
+  // Structure.
+  Subject: { as: 'subject' },
+  'Reference Type': { as: 'type' },
+  Scope: { as: 'scope' },
+  'Index Scope': { as: 'scope' },
+  Dependencies: { as: 'link', rel: 'depends_on' },
+  'Related Sources': { as: 'link', rel: 'related' },
+  'Canonical Display Name': { as: 'name' },
+  Aliases: { as: 'alias' },
+  // Dropped.
+  Status: { as: 'drop', why: LIFECYCLE },
+  'Continuity Type': { as: 'drop', why: LIFECYCLE },
+  Continuity: { as: 'drop', why: LIFECYCLE },
+  Inheritance: { as: 'drop', why: META },
+  'Last Major Revision': { as: 'drop', why: META },
+  Supersedes: {
+    as: 'drop',
+    why: 'which page this one replaced: repository history, not a fact about the world',
+  },
+  // World facts.
+  'Temporal Scope': { as: 'dates' },
+  'Personal / Given Name': { as: 'fact', property: 'given_name', value: 'text' },
+  'Family / Surname': { as: 'fact', property: 'surname', value: 'text' },
+  'Race / Species': { as: 'fact', property: 'species', value: 'text' },
+  'Naming Culture': { as: 'fact', property: 'culture', value: 'text' },
+  'Life State': { as: 'fact', property: 'life_state', value: 'text' },
+  Title: { as: 'fact', property: 'title', value: 'text' },
+  Titles: { as: 'fact', property: 'title', value: 'text' },
+  Office: { as: 'fact', property: 'office', value: 'entity' },
+  Offices: { as: 'fact', property: 'office', value: 'entity' },
+  Affiliation: { as: 'fact', property: 'member_of', value: 'entity' },
+  Affiliations: { as: 'fact', property: 'member_of', value: 'entity' },
+  Allegiance: { as: 'fact', property: 'allegiance', value: 'entity' },
+  Nationality: { as: 'fact', property: 'nationality', value: 'entity' },
+  Residence: { as: 'fact', property: 'residence', value: 'entity' },
+  Capital: { as: 'fact', property: 'capital', value: 'entity' },
+  Seat: { as: 'fact', property: 'seat', value: 'entity' },
+  Location: { as: 'fact', property: 'contained_in', value: 'entity' },
+  Region: { as: 'fact', property: 'contained_in', value: 'entity' },
+  Sovereign: { as: 'fact', property: 'sovereign', value: 'entity' },
+};
+
+const norm = (s: string) => s.normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
+const FIELD_BY_KEY = new Map(Object.entries(SIDEBAR_FIELDS).map(([k, v]) => [norm(k), v]));
+
+export function fieldTarget(key: string): FieldTarget | null {
+  return FIELD_BY_KEY.get(norm(key)) ?? null;
+}
+
+/** The wiki type a Reference Type maps to (`generated`: not imported), or null when it is not in the tables. */
+export function typeOfReferenceType(
+  referenceType: string,
+  categories: ReadonlyMap<string, string>,
+): string | null {
+  const o = REFERENCE_TYPE_OVERRIDES[referenceType];
+  if (o) return o;
+  const c = categories.get(norm(referenceType));
+  return c ? (REFERENCE_TYPE_CATEGORIES[c] ?? null) : null;
+}
+
+export const normKey = norm;
+
+// ------------------------------------------------------------------------------------------------ types
+
+const alias: FieldDef = { key: 'alias', label: 'Also known as', value: 'text', level: 'any' };
+const simple = (label: string, more: FieldDef[] = []): TypeDefinition => ({
+  label,
+  fields: [alias, ...more],
+});
+const placeLike: FieldDef[] = [
+  { key: 'contained_in', label: 'Physically within', value: 'entity' },
+  { key: 'sovereign', label: 'Under the legal sovereignty of', value: 'entity' },
+];
+
+const personExtras: FieldDef[] = [
+  alias,
+  { key: 'given_name', label: 'Personal / given name', value: 'text', level: 'incarnation' },
+  { key: 'surname', label: 'Family / surname', value: 'text', level: 'incarnation' },
+  { key: 'life_state', label: 'Life state', value: 'text', level: 'incarnation' },
+];
+
+const withFields = (def: TypeDefinition, extra: FieldDef[]): TypeDefinition => ({
+  ...def,
+  fields: [...def.fields, ...extra.filter((f) => !def.fields.some((g) => g.key === f.key))],
+});
+
+/**
+ * The types the import uses: W1's starter types with the fields it adds (aliases everywhere; a person's given name,
+ * surname and life state), and the types the vocabulary's other categories need. `unclassified` holds a page whose
+ * type cannot be determined (listed in the report).
+ */
+export const IMPORT_TYPES: Readonly<Record<string, TypeDefinition>> = {
+  character: withFields(STARTER_TYPES.character!, personExtras),
+  incarnation: withFields(STARTER_TYPES.incarnation!, personExtras),
+  polity: withFields(STARTER_TYPES.polity!, [alias]),
+  place: withFields(STARTER_TYPES.place!, [alias]),
+  office: withFields(STARTER_TYPES.office!, [alias]),
+  relationship: withFields(STARTER_TYPES.relationship!, [alias]),
+  event: withFields(STARTER_TYPES.event!, [alias]),
+  institution: withFields(STARTER_TYPES.institution!, [alias]),
+  artefact: withFields(STARTER_TYPES.artefact!, [alias]),
+  culture: simple('Culture'),
+  religion: simple('Religion'),
+  magic: simple('Magic'),
+  technology: simple('Technology'),
+  programme: simple('Programme'),
+  equipment: simple('Equipment'),
+  material: simple('Material'),
+  law: simple('Law'),
+  species: simple('Species'),
+  creature: simple('Creature', placeLike),
+  condition: simple('Condition'),
+  ceremony: simple('Ceremony'),
+  unclassified: simple('Unclassified (type not yet determined)'),
+};

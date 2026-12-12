@@ -36,6 +36,7 @@ const exact = z
 const month = z.object({ kind: z.literal('month'), year, month: monthId }).strict();
 const yearOnly = z.object({ kind: z.literal('year'), year }).strict();
 const point = z.discriminatedUnion('kind', [exact, month, yearOnly]);
+export const datePointSchema = point;
 
 export const dateSpecSchema = z.discriminatedUnion('kind', [
   exact,
@@ -62,7 +63,9 @@ export const dateSpecSchema = z.discriminatedUnion('kind', [
     .refine((r) => (r.after?.length ?? 0) + (r.before?.length ?? 0) > 0, {
       message: 'a relative date names at least one event it is after or before',
     }),
-  z.object({ kind: z.literal('unknown') }).strict(),
+  // W2a (ADR 0105): `by` — unknown, but no later than this point. A fact current in canon and imported without dates
+  // began at an unknown time by the wiki's present; nothing more is claimed.
+  z.object({ kind: z.literal('unknown'), by: point.optional() }).strict(),
 ]);
 export type DateSpec = z.infer<typeof dateSpecSchema>;
 export type DatePoint = z.infer<typeof point>;
@@ -107,27 +110,79 @@ export interface Range {
   readonly hi: number;
 }
 
+/** A named day of a KCY year: where an Age begins (design 2A as changed on 12 December 2026; ADR 0105). */
+export const ageStartSchema = z.object({ year, month: monthId, day: z.number().int().min(1) }).strict();
+export type AgeStart = z.infer<typeof ageStartSchema>;
+
 /**
  * One version of a wiki's calendar, over the bridge's calendar engine. KCY is the engine's continuous year (its epoch
  * frame); the Ages are only how a year is displayed. A calendar whose eras restart the whole date (`resetMode:
  * 'calendar'`) has no single KCY year for a month and day, so it is refused for a wiki.
+ *
+ * Each Age begins at a named date, not at a point in time (the design's change of 12 December 2026): the definition
+ * holds `ageStarts`, the KCY year, month id and day each era (Age) begins on, and the era's first minute (`startsAt`,
+ * which LegendKeeper's definitions give) is derived from it through the epoch frame alone. So when the length of a year
+ * or a month changes, the boundary stays on the same named day and no date's Age label shifts. An era the definition
+ * names no start for keeps the previous version's (`previous`), or, the first time, the named day its `startsAt` falls
+ * on. Years within an Age are numbered exactly as the engine numbers them (a `year` reset counts the year the Age
+ * begins in as its year 1).
  */
 export class WikiCalendar {
   readonly calendar: Calendar;
   private readonly monthIndexById = new Map<string, number>();
+  /** Where each Age begins, by era id. */
+  readonly ageStarts: Readonly<Record<string, AgeStart>>;
 
   constructor(
     readonly version: number,
     definition: unknown,
+    previous?: WikiCalendar,
   ) {
-    this.calendar = createCalendar(definition);
-    const def = this.calendar.engine.definition;
+    // The year and month structure first: an Age's first minute depends on it alone.
+    const structure = createCalendar(definition).engine;
+    const raw = definition as Record<string, unknown>;
+    const parsed = z.record(z.string(), ageStartSchema).optional().safeParse(raw.ageStarts);
+    if (!parsed.success)
+      throw new CalendarError(
+        'CALENDAR_UNSUPPORTED',
+        `The calendar's Age starts cannot be read: ${parsed.error.issues[0]?.message ?? ''}`,
+      );
+    const given: Record<string, AgeStart> = parsed.data ?? {};
+    const months = structure.definition.months;
+    const ageStarts: Record<string, AgeStart> = {};
+    const startOf = (era: { id: string; startsAt: number; name: string }): number => {
+      const named =
+        given[era.id] ??
+        previous?.ageStarts[era.id] ??
+        (() => {
+          const m = structure.resolve(era.startsAt);
+          return { year: m.kcy, month: months[m.monthIndex]!.id, day: m.day };
+        })();
+      const monthIndex = months.findIndex((x) => x.id === named.month);
+      const minute = monthIndex < 0 ? null : structure.kcyDayStart(named.year, monthIndex, named.day);
+      if (minute === null)
+        throw new CalendarError(
+          'CALENDAR_UNSUPPORTED',
+          `The Age “${era.name}” begins on day ${named.day} of month “${named.month}”, KCY ${named.year}, which this calendar does not have: an Age's start is never moved silently.`,
+        );
+      ageStarts[era.id] = named;
+      return minute;
+    };
+    const def = structure.definition;
+    const derived = {
+      ...def,
+      ...(def.negativeEra ? { negativeEra: { ...def.negativeEra, startsAt: startOf(def.negativeEra) } } : {}),
+      positiveEras: def.positiveEras.map((e) => ({ ...e, startsAt: startOf(e) })),
+      ageStarts,
+    };
+    this.ageStarts = ageStarts;
+    this.calendar = createCalendar(derived);
     if (this.calendar.engine.eras.some((e) => e.resetMode === 'calendar'))
       throw new CalendarError(
         'CALENDAR_UNSUPPORTED',
         'A wiki calendar cannot have an era that restarts the whole date: wiki dates are held as KCY years.',
       );
-    def.months.forEach((m, i) => this.monthIndexById.set(m.id, i));
+    this.calendar.engine.definition.months.forEach((m, i) => this.monthIndexById.set(m.id, i));
   }
 
   get definition(): CalendarDefinition {
@@ -298,7 +353,7 @@ export function rangeOf(
       return { lo, hi };
     }
     case 'unknown':
-      return { lo: POS_MIN, hi: POS_MAX };
+      return d.by ? { lo: POS_MIN, hi: pointRange(cal, d.by).hi } : { lo: POS_MIN, hi: POS_MAX };
   }
 }
 
@@ -337,7 +392,7 @@ export function describeDate(cal: WikiCalendar, d: DateSpec, eventName: (uid: st
         return parts.join(', ');
       }
       case 'unknown':
-        return 'unknown';
+        return d.by ? `unknown (by ${describeDate(cal, d.by, eventName)})` : 'unknown';
     }
   } catch (e) {
     if (e instanceof DateProblem) return `${writtenDate(cal, d)} (not in this calendar)`;

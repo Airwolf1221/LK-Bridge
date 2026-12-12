@@ -1,0 +1,450 @@
+/**
+ * W2a (ADR 0105; design topic 5): the wiki's read-only MCP tools. Registered only when WIKI_ENABLED; the same
+ * authentication and scopes as every other read tool; no LegendKeeper request, ever (they read the wiki's own
+ * database). During the shadow period the wiki is a copy kept in step with LegendKeeper: agents read it and compare it,
+ * and write nothing to it (there are no wiki write tools until W3).
+ *
+ * The wiki for a project is the one whose slug is the project's name (the importer names it so).
+ */
+import * as z from 'zod';
+import type { BlockContent, Frame } from '../../wiki/content.js';
+import type { DateSpec } from '../../wiki/dates.js';
+import { blocksToMarkdown, type MarkdownContext } from '../../wiki/markdown.js';
+import type { WikiService } from '../../wiki/service.js';
+import { type FactView } from '../../wiki/service.js';
+import { WikiError } from '../../wiki/store.js';
+import { textPoint } from '../../wiki/import/dates.js';
+import type { McpToolProvider } from '../server.js';
+import { defineTool, READ_ANNOTATIONS } from './define.js';
+import { errorResult, projectArg, render, withProject, type ProjectDeps, type ToolDeps } from './shape.js';
+
+/** The most characters one `wiki_read` call returns (design 5B: never a whole 150,000-character page at once). */
+export const WIKI_READ_MAX_CHARS = 40_000;
+export const WIKI_READ_DEFAULT_CHARS = 12_000;
+
+const SHADOW =
+  'The wiki is a shadow copy of LegendKeeper during W2: read it and compare it; LegendKeeper stays the source of truth, and nothing writes to the wiki but the import.';
+
+const ref = (what: string) => z.string().min(1).max(300).describe(what);
+const dateArg = z
+  .string()
+  .min(1)
+  .max(100)
+  .optional()
+  .describe('A date in the world’s calendar (e.g. "5A 931", "Isar 5A 910"); default: the world’s present.');
+
+type Ctx = { svc: WikiService; slug: string; pd: ProjectDeps };
+
+function wikiCall(
+  deps: ToolDeps,
+  wiki: () => WikiService | null,
+  project: string | undefined,
+  fn: (c: Ctx) => unknown,
+) {
+  return withProject(deps, project, 'read', (pd) => {
+    const svc = wiki();
+    if (!svc)
+      return errorResult(
+        {
+          code: 'WIKI_UNAVAILABLE',
+          message: 'The wiki is not open here (WIKI_ENABLED is off, or it failed to open).',
+        },
+        pd,
+      );
+    const slug = pd.project.name;
+    try {
+      svc.wiki(slug);
+    } catch {
+      return errorResult(
+        {
+          code: 'WIKI_NOT_IMPORTED',
+          message: `There is no wiki for ${slug} yet: the owner imports it first (npm run wiki:import).`,
+        },
+        pd,
+      );
+    }
+    try {
+      return render(fn({ svc, slug, pd }), pd);
+    } catch (e) {
+      if (e instanceof WikiError) return errorResult({ code: e.code, message: e.message }, pd);
+      if (e instanceof DateArgError) return errorResult({ code: 'INVALID_DATE', message: e.message }, pd);
+      throw e;
+    }
+  });
+}
+
+class DateArgError extends Error {}
+
+/** A date argument as a date spec: the text read by the calendar, or the world's present. */
+function dateOf(svc: WikiService, slug: string, text: string | undefined): DateSpec {
+  if (text === undefined) {
+    const p = svc.present(slug);
+    if (!p) throw new DateArgError('This wiki has no present set: name a date.');
+    return p.date;
+  }
+  const r = textPoint(svc.calendar(slug), text);
+  if ('why' in r) throw new DateArgError(`“${text}” is not a date this calendar reads: ${r.why}`);
+  return r.date;
+}
+
+/** The context the Markdown serialiser needs: names and values as they stand now. */
+export function markdownContext(svc: WikiService): MarkdownContext {
+  return {
+    entityName: (uid) => {
+      try {
+        return svc.store.entity(uid).display_name;
+      } catch {
+        return uid;
+      }
+    },
+    factText: (uid) => {
+      try {
+        return valueText(svc.factView(svc.store.fact(uid)).value);
+      } catch {
+        return '?';
+      }
+    },
+  };
+}
+
+function valueText(v: FactView['value']): string {
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number') return String(v);
+  if ('entity' in v) return v.name;
+  return v.text;
+}
+
+/** A fact, compactly: what an agent reads. */
+function factLine(f: FactView & { truth?: string; reason?: string; reasons?: readonly string[] }) {
+  const v = f.value;
+  return {
+    fact: f.fact,
+    property: f.property,
+    ...(f.role ? { role: f.role } : {}),
+    value: typeof v === 'object' && 'entity' in v ? { entity: v.entity, name: v.name } : valueText(v),
+    ...(f.start ? { start: f.start } : {}),
+    ...(f.end ? { end: f.end } : {}),
+    ...(f.canon !== 'established' ? { canon: f.canon } : {}),
+    ...(f.truth ? { truth: f.truth } : {}),
+    ...(f.reason ? { reason: f.reason } : {}),
+    ...(f.note ? { note: f.note } : {}),
+    ...(f.question ? { question: f.question } : {}),
+  };
+}
+
+export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpToolProvider[] {
+  const call = (project: string | undefined, fn: (c: Ctx) => unknown) => wikiCall(deps, wiki, project, fn);
+
+  const entity = defineTool({
+    name: 'wiki_entity',
+    title: 'An entity in the wiki (read-only)',
+    access: 'read',
+    description: `An entity in the wiki, found by uid, address or any name it has ever had (a former name is labelled). Its type, names with their dates, documents with their scopes, key facts as of a date (default the world's present) with each one's truth and reason, relationships, typed links (Dependencies, Related Sources) and open questions naming it. ${SHADOW} Cost: none.`,
+    inputSchema: z.object({
+      entity: ref('Entity uid (e_…), address or any name, current or former.'),
+      asOf: dateArg,
+      project: projectArg,
+    }),
+    annotations: READ_ANNOTATIONS,
+    handler: (a) =>
+      call(a.project, ({ svc, slug }) => {
+        const e = svc.entity(slug, a.entity);
+        const matched = e.names.find((n) => n.name.toLowerCase() === a.entity.toLowerCase());
+        const date = dateOf(svc, slug, a.asOf);
+        const at = svc.asOf(slug, e.uid, date);
+        const links = svc.links(slug, e.uid);
+        const questions = svc
+          .openQuestions(slug)
+          .filter((q) => q.items.includes(e.uid) || at.facts.some((f) => q.items.includes(f.fact)))
+          .map((q) => ({ question: q.question, kind: q.kind, text: q.text }));
+        return {
+          entity: e.uid,
+          type: e.type,
+          name: e.name,
+          ...(matched && !matched.current ? { foundBy: `formerly ${matched.name}` } : {}),
+          address: e.address,
+          names: e.names.map((n) => ({
+            name: n.name,
+            ...(n.current ? {} : { formerly: true }),
+            ...(n.start ? { start: n.start } : {}),
+            ...(n.end ? { end: n.end } : {}),
+          })),
+          ...(e.person ? { person: e.person } : {}),
+          ...(e.incarnations.length ? { incarnations: e.incarnations } : {}),
+          documents: e.documents,
+          asOf: at.date.text,
+          facts: at.facts.filter((f) => f.property !== 'name').map(factLine),
+          ...(at.incarnations.length
+            ? {
+                lives: at.incarnations.map((l) => ({
+                  uid: l.uid,
+                  name: l.name,
+                  facts: l.facts.map(factLine),
+                })),
+              }
+            : {}),
+          relationships: at.relationships.map((r) => ({
+            uid: r.uid,
+            name: r.name,
+            ...(r.role ? { role: r.role } : {}),
+            participation: r.participation,
+          })),
+          links,
+          openQuestions: questions,
+        };
+      }),
+  });
+
+  const read = defineTool({
+    name: 'wiki_read',
+    title: 'Read a wiki document as annotated Markdown (read-only)',
+    access: 'read',
+    description: `A wiki document as annotated Markdown, paged: each block after a quiet anchor <!-- b_… --> (its permanent uid), mentions as [[Entity|words written]], fact references as {{f_…|value}}, containers as block quotes. Name a document (d_…), an entity (its first document, or the one named by documentName), a governance document by name, or a block (b_…; with section true, that heading's section). Pages of at most ${WIKI_READ_MAX_CHARS} characters: pass nextBlock back as from to read on. ${SHADOW} Cost: none.`,
+    inputSchema: z.object({
+      document: ref(
+        'A document uid (d_…), an entity (uid or any name), or a governance document’s name.',
+      ).optional(),
+      documentName: z.string().min(1).max(200).optional().describe('With an entity: which of its documents.'),
+      block: ref('A block uid (b_…): read from it (or only its section, with section true).').optional(),
+      section: z
+        .boolean()
+        .optional()
+        .describe('With block on a heading: stop at the next heading of its level or higher.'),
+      from: z
+        .string()
+        .min(1)
+        .max(40)
+        .optional()
+        .describe('Continue from this block uid (a previous page’s nextBlock).'),
+      maxChars: z
+        .number()
+        .int()
+        .min(500)
+        .max(WIKI_READ_MAX_CHARS)
+        .optional()
+        .describe(`Characters per page (default ${WIKI_READ_DEFAULT_CHARS}).`),
+      project: projectArg,
+    }),
+    annotations: READ_ANNOTATIONS,
+    handler: (a) =>
+      call(a.project, ({ svc, slug }) => {
+        let docUid: string | null = null;
+        if (a.block) docUid = svc.store.uidOf('document', svc.store.block(a.block).document_id);
+        else if (a.document && /^d_[0-9a-z]{16}$/.test(a.document)) docUid = a.document;
+        else if (a.document) {
+          const gov = svc.governance(slug).find((g) => g.name.toLowerCase() === a.document!.toLowerCase());
+          if (gov) docUid = gov.uid;
+          else {
+            const e = svc.entity(slug, a.document);
+            const d = a.documentName
+              ? e.documents.find((x) => x.name.toLowerCase() === a.documentName!.toLowerCase())
+              : e.documents[0];
+            if (!d)
+              throw new WikiError(
+                'NOT_FOUND',
+                a.documentName
+                  ? `${e.name} has no document “${a.documentName}” (it has: ${e.documents.map((x) => x.name).join(', ') || 'none'}).`
+                  : `${e.name} has no documents.`,
+              );
+            docUid = d.uid;
+          }
+        }
+        if (!docUid) throw new WikiError('INVALID', 'Name a document, an entity or a block.');
+        const doc = svc.document(docUid);
+        let blocks = doc.blocks;
+        const startAt = a.from ?? a.block;
+        if (startAt) {
+          const i = blocks.findIndex((b) => b.uid === startAt);
+          if (i < 0) throw new WikiError('NOT_FOUND', `Block ${startAt} is not in ${doc.name}.`);
+          const before = blocks[i - 1];
+          blocks = blocks.slice(i);
+          if (a.block && a.section && !a.from) {
+            const head = blocks[0]!.content;
+            if (head.type === 'heading') {
+              const end = blocks.findIndex(
+                (b, n) => n > 0 && b.content.type === 'heading' && b.content.level <= head.level,
+              );
+              if (end > 0) blocks = blocks.slice(0, end);
+            } else blocks = blocks.slice(0, 1);
+          } else if (a.block && !a.section && !a.from) {
+            // A block alone, unless the agent pages on with `from`.
+            blocks = blocks.slice(0, 1);
+          }
+          return page(svc, doc, blocks, a.maxChars, before?.content.frames ?? []);
+        }
+        return page(svc, doc, blocks, a.maxChars, []);
+      }),
+  });
+
+  const search = defineTool({
+    name: 'wiki_search',
+    title: 'Search the wiki (read-only)',
+    access: 'read',
+    description: `Full-text search of the wiki: passages (each with its block and document) and facts, every name an entity has ever had included (earlier ones marked formerly). ${SHADOW} Cost: none.`,
+    inputSchema: z.object({
+      text: z.string().min(1).max(300).describe('Words to find.'),
+      limit: z.number().int().min(1).max(50).optional().describe('Hits of each kind (default 20).'),
+      project: projectArg,
+    }),
+    annotations: READ_ANNOTATIONS,
+    handler: (a) =>
+      call(a.project, ({ svc, slug }) => {
+        const r = svc.search(slug, a.text, { limit: a.limit ?? 20 });
+        return {
+          passages: r.blocks,
+          facts: r.facts.map((f) => ({
+            entity: f.subject,
+            entityName: f.entityName,
+            ...factLine(f),
+            ...(f.formerly ? { formerly: true } : {}),
+          })),
+        };
+      }),
+  });
+
+  const asOf = defineTool({
+    name: 'wiki_as_of',
+    title: 'An entity as of a date (read-only)',
+    access: 'read',
+    description: `An entity's state at a date (default the world's present): each fact judged true, possibly (with the reason, e.g. a fact imported without dates is possibly true before the present), unresolved or contested; the names it went by then; a person's lives; relationships with their phases. includeFalse adds the facts that do not hold. ${SHADOW} Cost: none.`,
+    inputSchema: z.object({
+      entity: ref('Entity uid, address or any name, current or former.'),
+      date: dateArg,
+      includeFalse: z.boolean().optional(),
+      project: projectArg,
+    }),
+    annotations: READ_ANNOTATIONS,
+    handler: (a) =>
+      call(a.project, ({ svc, slug }) => {
+        const r = svc.asOf(slug, a.entity, dateOf(svc, slug, a.date), {
+          includeFalse: a.includeFalse === true,
+        });
+        return {
+          entity: r.entity,
+          date: r.date.text,
+          names: r.names,
+          facts: r.facts.map(factLine),
+          ...(r.incarnations.length
+            ? {
+                lives: r.incarnations.map((l) => ({
+                  uid: l.uid,
+                  name: l.name,
+                  facts: l.facts.map(factLine),
+                })),
+              }
+            : {}),
+          relationships: r.relationships.map((x) => ({ ...x, phases: x.phases.map(factLine) })),
+        };
+      }),
+  });
+
+  const impact = defineTool({
+    name: 'wiki_impact',
+    title: 'What depends on a wiki item (read-only)',
+    access: 'read',
+    description: `What depends on an entity, fact or block, through mentions, fact references, values, sources and anchors, to a depth (default 3): what a change to it would reach. ${SHADOW} Cost: none.`,
+    inputSchema: z.object({
+      item: ref('An entity (uid or any name), a fact (f_…) or a block (b_…).'),
+      depth: z.number().int().min(1).max(6).optional(),
+      limit: z.number().int().min(1).max(500).optional(),
+      project: projectArg,
+    }),
+    annotations: READ_ANNOTATIONS,
+    handler: (a) =>
+      call(a.project, ({ svc, slug }) => {
+        const uid = /^[fb]_[0-9a-z]{16}$/.test(a.item) ? a.item : svc.entity(slug, a.item).uid;
+        return svc.impact(uid, { depth: a.depth ?? 3, limit: a.limit ?? 200 });
+      }),
+  });
+
+  const why = defineTool({
+    name: 'wiki_why',
+    title: 'Why a wiki fact stands (read-only)',
+    access: 'read',
+    description: `Why a fact stands: the rulings it cites (the owner's answers and decisions), the facts a deduction follows from, and its history (every revision that changed it; the import's are by "importer"). ${SHADOW} Cost: none.`,
+    inputSchema: z.object({ fact: ref('A fact uid (f_…).'), project: projectArg }),
+    annotations: READ_ANNOTATIONS,
+    handler: (a) =>
+      call(a.project, ({ svc }) => {
+        const r = svc.why(a.fact);
+        return {
+          fact: factLine(r.fact),
+          rulings: r.rulings,
+          sources: r.sources.map(factLine),
+          history: r.history,
+        };
+      }),
+  });
+
+  const questions = defineTool({
+    name: 'wiki_open_questions',
+    title: 'The wiki’s open questions (read-only)',
+    access: 'read',
+    description: `The wiki's open questions for the owner (dates a calendar change could not keep, unresolved facts), each with the records it names. Paged. ${SHADOW} Cost: none.`,
+    inputSchema: z.object({
+      limit: z.number().int().min(1).max(200).optional(),
+      offset: z.number().int().min(0).max(100_000).optional(),
+      project: projectArg,
+    }),
+    annotations: READ_ANNOTATIONS,
+    handler: (a) =>
+      call(a.project, ({ svc, slug }) => {
+        const all = svc.openQuestions(slug);
+        const offset = a.offset ?? 0;
+        const limit = a.limit ?? 50;
+        return { total: all.length, offset, questions: all.slice(offset, offset + limit) };
+      }),
+  });
+
+  return [entity, read, search, asOf, impact, why, questions];
+}
+
+/** One page of a document's blocks as Markdown, cut at a block boundary within the limit. */
+function page(
+  svc: WikiService,
+  doc: {
+    uid: string;
+    name: string;
+    entity: string | null;
+    kind: string;
+    blocks: readonly { uid: string; content: BlockContent }[];
+  },
+  blocks: readonly { uid: string; content: BlockContent }[],
+  maxChars: number | undefined,
+  previous: readonly Frame[],
+) {
+  const limit = Math.min(maxChars ?? WIKI_READ_DEFAULT_CHARS, WIKI_READ_MAX_CHARS);
+  const ctx = markdownContext(svc);
+  const parts: string[] = [];
+  let used = 0;
+  let prev = previous;
+  let n = 0;
+  for (; n < blocks.length; n++) {
+    const b = blocks[n]!;
+    let md = blocksToMarkdown([b], ctx, prev);
+    if (md.length > limit) {
+      // One block longer than a page: cut it (the anchor stays), and say so.
+      if (n > 0) break;
+      md = `${md.slice(0, limit - 40)}\n<!-- block cut at ${limit} characters -->`;
+      parts.push(md);
+      n++;
+      break;
+    }
+    if (used + md.length + 2 > limit && n > 0) break;
+    parts.push(md);
+    used += md.length + 2;
+    prev = b.content.frames ?? [];
+  }
+  // The block after the last one shown, in the whole document (a block or section read says where it continues).
+  const first = blocks[0] ? doc.blocks.findIndex((b) => b.uid === blocks[0]!.uid) : -1;
+  const next = first >= 0 ? doc.blocks[first + n] : undefined;
+  return {
+    document: doc.uid,
+    name: doc.name,
+    ...(doc.entity ? { entity: doc.entity } : { kind: doc.kind }),
+    blocks: n,
+    totalBlocks: doc.blocks.length,
+    markdown: parts.join('\n\n'),
+    ...(next ? { nextBlock: next.uid } : {}),
+  };
+}

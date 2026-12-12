@@ -95,12 +95,43 @@ function store() {
     'Chronology',
     put({
       settings: { type: 'page' },
+      // W2a part 1: nested blocks live in `children` (src/markdown/limits.ts), runs in `content`.
       blocks: [
         {
           kind: 'table',
-          content: [
-            { kind: 'tableRow', content: [{ kind: 'tableCell', content: [para('611')] }] },
-            { kind: 'tableRow', content: [{ kind: 'tableCell', content: [para('612')] }] },
+          children: [
+            { kind: 'tableRow', children: [{ kind: 'tableCell', children: [para('611')] }] },
+            { kind: 'tableRow', children: [{ kind: 'tableCell', children: [para('612')] }] },
+          ],
+        },
+        {
+          kind: 'bulletList',
+          children: [
+            {
+              kind: 'listItem',
+              children: [
+                para('One'), // 3
+                {
+                  kind: 'orderedList',
+                  children: [
+                    { kind: 'listItem', children: [para('Two')] }, // 3
+                    {
+                      kind: 'listItem',
+                      children: [
+                        { kind: 'paragraph', content: [{ text: 'Al', mention: { resourceId: 'p1' } }] },
+                      ],
+                    }, // 2, a mention
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          kind: 'layout',
+          children: [
+            { kind: 'layoutColumn', children: [para('Left')] }, // 4
+            { kind: 'layoutColumn', children: [{ kind: 'heading', content: [{ text: 'Right' }] }] }, // 5
           ],
         },
       ],
@@ -135,10 +166,12 @@ describe('measuring the world from the snapshot store', () => {
       pages: 2,
       documents: 3,
       documentsByType: { page: 2, timeline: 1 },
-      blocks: { topLevel: 4, all: 3 + 7 }, // a table, 2 rows, 2 cells, 2 paragraphs
-      textPerDocument: { count: 2, total: 35 + 6, max: 35 },
-      charactersByKind: { paragraph: 30, heading: 5, table: 6 },
-      mentions: 1,
+      // Biography 3; the table 7 (a table, 2 rows, 2 cells, 2 paragraphs); the lists 8 (the outer
+      // list, its item and paragraph, the inner list, its 2 items and their 2 paragraphs); the layout 5.
+      blocks: { topLevel: 6, all: 3 + 7 + 8 + 5 },
+      textPerDocument: { count: 2, total: 35 + 6 + 8 + 9, max: 35 },
+      charactersByKind: { paragraph: 30, heading: 5, table: 6, bulletList: 8, layout: 9 },
+      mentions: 2,
       images: { count: 1, bytes: 5000, libraryAssets: 1 },
       facts: { infoboxRows: 3, linkItems: 1, sidebars: 1 },
       chronology: { timelineEvents: 4, tableRows: 2, tables: 1 },
