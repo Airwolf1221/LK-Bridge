@@ -148,6 +148,13 @@ export const TOOLS_ENV_SCHEMA = z.object({
   CLEANUP_PROPOSALS_PER_RUN_MAX: intFrom(15, 1, 1_000),
   /** I1.1: the most passages the sweeps keep cached (their subjects' passages and the pages'), across projects. */
   INCONSISTENCY_CACHE_MAX_PASSAGES: intFrom(50_000, 0, 2_000_000),
+  // ---- W2a.1 (ADR 0106): the wiki import's sanity guard (read by the import itself, from the Settings page or the env)
+  /** The guard judges a project of more than this many pages. */
+  WIKI_IMPORT_GUARD_MIN_PAGES: intFrom(100, 0, 10_000_000),
+  /** An import refuses when governance would claim more than this share of the pages. */
+  WIKI_IMPORT_MAX_GOVERNANCE_SHARE: fraction(0.05),
+  /** An import refuses when one disposition would take more than this share of the pages. */
+  WIKI_IMPORT_MAX_DISPOSITION_SHARE: fraction(0.9),
   // ---- v2 E1a (ADR 0042): the snapshot store
   /** The snapshot store's directory (objects, manifests). Default: `snapshots/` next to the database. */
   SNAPSHOT_DIR: z.string().min(1).optional(),

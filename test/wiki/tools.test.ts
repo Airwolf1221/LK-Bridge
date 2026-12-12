@@ -193,3 +193,98 @@ describe('the wiki tools', () => {
     expect(r.body).toMatchObject({ total: 0, offset: 0, questions: [] });
   });
 });
+
+describe('wiki_read on a block larger than a page (W2a.1)', () => {
+  // The real data has single blocks of up to 203,688 characters (a table): never served whole.
+  const ROWS = 2_000;
+  let big: Map<string, McpToolProvider>;
+  beforeAll(async () => {
+    const cell = (id: string, text: string) => ({
+      id,
+      kind: 'tableCell',
+      ...(id.startsWith('h') ? { header: true } : {}),
+      children: [{ id: `${id}p`, kind: 'paragraph', content: [{ text }] }],
+    });
+    const rows = [
+      { id: 'hr', kind: 'tableRow', children: [cell('h1', 'Event'), cell('h2', 'Date')] },
+      ...Array.from({ length: ROWS }, (_, i) => ({
+        id: `r${i}`,
+        kind: 'tableRow',
+        children: [
+          cell(`r${i}a`, `Row ${i + 1}: ${'a long description of what happened '.repeat(2)}`),
+          cell(`r${i}b`, `5A ${i}`),
+        ],
+      })),
+    ];
+    const f = buildFixture({
+      specs: [
+        { id: 'root', parentId: null, name: 'AI REPOSITORY' },
+        {
+          id: 'big',
+          parentId: 'root',
+          name: '[BSRC] Big Ledger',
+          docs: [
+            {
+              id: 'd-big',
+              name: 'Main',
+              blocks: [
+                { id: 'before', kind: 'paragraph', content: [{ text: 'Before the table.' }] },
+                { id: 'tbl', kind: 'table', children: rows },
+                { id: 'long', kind: 'paragraph', content: [{ text: 'word '.repeat(5_000) }] },
+                { id: 'after', kind: 'paragraph', content: [{ text: 'After it all.' }] },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const s = WikiService.open(':memory:');
+    await runImport(s, new BridgeReader(f.db), f.world, { wiki: 'arkona' });
+    big = new Map(wikiTools(deps, () => s).map((t) => [t.name, t]));
+  });
+  const read = async (args: Record<string, unknown>) => {
+    const t = big.get('wiki_read')!;
+    const r = await t.handler(t.inputSchema.parse(args), {} as never);
+    return JSON.parse((r.content[0] as { text: string }).text.split('\n')[0]!) as any;
+  };
+
+  it('serves a large table by ranges of rows under its head, and a long block by ranges of characters', async () => {
+    let args: Record<string, unknown> = { document: 'Big Ledger' };
+    const seen: number[] = [];
+    let tableParts = 0;
+    let charParts = 0;
+    let last = '';
+    for (let i = 0; i < 200; i++) {
+      const p = await read(args);
+      expect(p.markdown.length).toBeLessThanOrEqual(12_000);
+      if (p.rows) {
+        tableParts++;
+        expect(p.markdown).toMatch(
+          /<!-- b_[0-9a-z]{16} rows \d+–\d+ of 2000 -->\n\| Event \| Date \|\n\| --- \| --- \|\n/,
+        );
+        for (const m of p.markdown.matchAll(/\| Row (\d+):/g)) seen.push(Number(m[1]));
+        expect(p.rows.total).toBe(ROWS);
+      }
+      if (p.nextChar !== undefined || /continued from character/.test(p.markdown)) charParts++;
+      last = p.markdown;
+      if (!p.nextBlock) break;
+      args = {
+        document: 'Big Ledger',
+        from: p.nextBlock,
+        ...(p.nextRow !== undefined ? { fromRow: p.nextRow } : {}),
+        ...(p.nextChar !== undefined ? { fromChar: p.nextChar } : {}),
+      };
+    }
+    // Every row once, in order, across several pages; the long paragraph in parts; then the last block.
+    expect(seen).toEqual(Array.from({ length: ROWS }, (_, i) => i + 1));
+    expect(tableParts).toBeGreaterThan(10);
+    expect(charParts).toBeGreaterThan(1);
+    expect(last).toContain('After it all.');
+  });
+
+  it('fromRow without from is refused', async () => {
+    const t = big.get('wiki_read')!;
+    const r = await t.handler(t.inputSchema.parse({ document: 'Big Ledger', fromRow: 3 }), {} as never);
+    expect(r.isError).toBe(true);
+  });
+});

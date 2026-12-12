@@ -2115,7 +2115,9 @@ truth, and you write nothing to the wiki (there are no tools that could).
   as a date.
 - **Markdown.** `wiki_read` gives annotated Markdown: `<!-- b_… -->` before each block (its permanent id),
   `[[Entity|words written]]` for a mention, `{{f_…|value}}` for a fact. Long documents come in pages: pass `nextBlock`
-  back as `from`.
+  back as `from`. A block larger than a page (a chronology table can be 200,000 characters) is never served whole: a
+  table comes by ranges of rows under its header (`rows` says which; pass `nextRow` back as `fromRow`, with `from`),
+  any other block by ranges of characters (`nextChar` as `fromChar`).
 - **Cost:** none of them makes a LegendKeeper request.
 
 ## Reference

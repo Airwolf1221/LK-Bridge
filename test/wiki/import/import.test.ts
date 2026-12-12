@@ -115,6 +115,8 @@ describe('the first import', () => {
       total: 3,
       dated: 2,
       undated: [{ event: 'An undated rumour', why: 'no date' }],
+      fromTableRows: 0,
+      placeholders: 0,
     });
     // The chronology page itself is generated: listed, not imported.
     expect(r.notImported.find((n) => n.disposition === 'generated')!.pages).toEqual([

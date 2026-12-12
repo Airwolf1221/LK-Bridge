@@ -41,6 +41,7 @@ export const SETTING_GROUPS = [
   { id: 'automation', label: 'Audits and automation' },
   { id: 'chronology', label: 'Chronology' },
   { id: 'snapshots', label: 'Snapshots, backups and the journal' },
+  { id: 'wiki', label: 'Wiki' },
   { id: 'mcp', label: 'MCP and tools' },
   { id: 'dashboard', label: 'Dashboard and auth' },
   { id: 'projects', label: 'Per-project settings' },
@@ -1154,6 +1155,38 @@ const SPECS: readonly Spec[] = [
     label: 'Memory pressure warning',
     description:
       'RSS above this share of the service’s soft memory cap (MemoryHigh, read from /sys/fs/cgroup/memory.high) is logged as a warning naming the running tasks. A report only: nothing is stopped.',
+    unit: UNITS.percent,
+    applies: 'now',
+  },
+
+  // ---------------------------------------------------------------- Wiki
+  {
+    key: 'WIKI_IMPORT_GUARD_MIN_PAGES',
+    schema: 'tools',
+    group: 'wiki',
+    label: 'Import guard: smallest project judged',
+    description:
+      'W2a.1 (ADR 0106): the wiki import’s sanity guard judges a project of more than this many pages. A writing import (npm run wiki:import, and the shadow sync’s re-imports) whose plan is implausible writes nothing and says why; npm run wiki:import -- --plan shows the plan.',
+    unit: UNITS.count,
+    applies: 'now',
+  },
+  {
+    key: 'WIKI_IMPORT_MAX_GOVERNANCE_SHARE',
+    schema: 'tools',
+    group: 'wiki',
+    label: 'Import guard: most pages governance may claim',
+    description:
+      'W2a.1 (ADR 0106): the wiki import refuses to write when governance would claim more than this share of the pages (the first real import filed all of Arkona as governance).',
+    unit: UNITS.percent,
+    applies: 'now',
+  },
+  {
+    key: 'WIKI_IMPORT_MAX_DISPOSITION_SHARE',
+    schema: 'tools',
+    group: 'wiki',
+    label: 'Import guard: most pages one disposition may take',
+    description:
+      'W2a.1 (ADR 0106): the wiki import refuses to write when one disposition (canon, governance, navigation…) would take more than this share of the pages. It also refuses when no entity would be made from a project over the smallest size judged.',
     unit: UNITS.percent,
     applies: 'now',
   },

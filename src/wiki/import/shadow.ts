@@ -106,6 +106,17 @@ export async function shadowCompare(
   const blocksOf = svc.db.prepare(
     'SELECT b.content FROM blocks b JOIN documents d ON d.id = b.document_id WHERE d.uid = ? AND b.deleted = 0 ORDER BY b.position',
   );
+  // W2a.1: a governance page whose governance is only some of its tabs (Arkona's root) is compared on those alone.
+  const fullRun = svc.db
+    .prepare("SELECT report FROM import_runs WHERE wiki_id = ? AND kind = 'full' ORDER BY id DESC LIMIT 1")
+    .get(w.id) as { report: string | null } | undefined;
+  const fullReport = (fullRun?.report ? JSON.parse(fullRun.report) : {}) as Obj;
+  const onlyTabs = new Map<string, Set<string>>();
+  const planned =
+    isObj(fullReport.plan) && Array.isArray(fullReport.plan.governance) ? fullReport.plan.governance : [];
+  for (const g of planned as unknown[])
+    if (isObj(g) && typeof g.id === 'string' && isObj(g.claimedBy) && Array.isArray(g.claimedBy.tabs))
+      onlyTabs.set(g.id, new Set(g.claimedBy.tabs.filter((x): x is string => typeof x === 'string')));
   const differing: ShadowReport['differing'] = [];
   let matching = 0;
   for (const r of rows) {
@@ -115,8 +126,10 @@ export async function shadowCompare(
       continue;
     }
     let same = true;
+    const tabs = r.disposition === 'governance' ? onlyTabs.get(r.page_id) : undefined;
     for (const d of page.docs.values()) {
       if (d.type !== 'page' || isHiddenDocument(d.name)) continue;
+      if (tabs && !tabs.has(d.id)) continue;
       const piece = await source.piece(d.sha256);
       const lk = lkPlainText(isObj(piece) && Array.isArray(piece.blocks) ? (piece.blocks as unknown[]) : []);
       const uid = derivedUid('d', `${wiki}|doc:${d.id}`);
@@ -148,10 +161,7 @@ export async function shadowCompare(
     .get(w.id) as
     | { kind: string; finished_at: number | null; last_snapshot: string | null; report: string | null }
     | undefined;
-  const full = svc.db
-    .prepare("SELECT report FROM import_runs WHERE wiki_id = ? AND kind = 'full' ORDER BY id DESC LIMIT 1")
-    .get(w.id) as { report: string | null } | undefined;
-  const rep = (full?.report ? JSON.parse(full.report) : {}) as Obj;
+  const rep = fullReport;
   const mentions = (rep.mentions ?? {}) as Obj;
   const facts = (rep.facts ?? {}) as Obj;
   const content = (rep.content ?? {}) as Obj;

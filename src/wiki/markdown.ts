@@ -60,6 +60,25 @@ function list(l: ListContent, depth: number, ctx: MarkdownContext): string[] {
   return lines;
 }
 
+type TableContent = Extract<BlockContent, { type: 'table' }>;
+
+/**
+ * A table's Markdown lines: its head (the header row, or an empty one), the separator, and each body row. W2a.1: so a
+ * large table can be served by ranges of rows, each range under the same head.
+ */
+export function tableLines(
+  c: TableContent,
+  ctx: MarkdownContext,
+): { head: string; sep: string; rows: string[] } {
+  const width = Math.max(1, ...c.rows.map((r) => r.length));
+  const cell = (r: readonly Inline[]) => inlines(r, ctx).replace(/ {2}\n/g, '<br>');
+  const row = (r: readonly (readonly Inline[])[]) =>
+    `| ${Array.from({ length: width }, (_, i) => (r[i] ? cell(r[i]) : '')).join(' | ')} |`;
+  const sep = `| ${Array.from({ length: width }, () => '---').join(' | ')} |`;
+  if (c.headerRow) return { head: row(c.rows[0] ?? []), sep, rows: c.rows.slice(1).map(row) };
+  return { head: `| ${Array.from({ length: width }, () => ' ').join(' | ')} |`, sep, rows: c.rows.map(row) };
+}
+
 /** One block's Markdown body (no anchor, no frames). */
 export function blockBody(c: BlockContent, ctx: MarkdownContext): string {
   switch (c.type) {
@@ -72,15 +91,8 @@ export function blockBody(c: BlockContent, ctx: MarkdownContext): string {
     case 'list':
       return list(c, 0, ctx).join('\n');
     case 'table': {
-      const width = Math.max(...c.rows.map((r) => r.length));
-      const cell = (r: readonly Inline[]) => inlines(r, ctx).replace(/ {2}\n/g, '<br>');
-      const row = (r: readonly (readonly Inline[])[]) =>
-        `| ${Array.from({ length: width }, (_, i) => (r[i] ? cell(r[i]) : '')).join(' | ')} |`;
-      const sep = `| ${Array.from({ length: width }, () => '---').join(' | ')} |`;
-      if (c.headerRow) return [row(c.rows[0]!), sep, ...c.rows.slice(1).map(row)].join('\n');
-      return [`| ${Array.from({ length: width }, () => ' ').join(' | ')} |`, sep, ...c.rows.map(row)].join(
-        '\n',
-      );
+      const t = tableLines(c, ctx);
+      return [t.head, t.sep, ...t.rows].join('\n');
     }
     case 'code': {
       const fence = c.text.includes('```') ? '~~~~' : '```';

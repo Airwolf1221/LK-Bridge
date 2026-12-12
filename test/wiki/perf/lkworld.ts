@@ -736,6 +736,9 @@ export function lkWorld(scale: number, seed = 1): LkWorld {
       }),
       JSON.stringify([
         { key: 'source-formatting', resourceId: 'gov', documentId: 'gov-sf', name: 'Source Formatting' },
+        // W2a.1 (ADR 0106): as on Arkona, a source on the root itself (an ancestor of every page): only its named tab
+        // is governance, nothing inherits it.
+        { key: 'root-tab', resourceId: ROOT, documentId: 'root-tab', name: 'A root tab' },
       ]),
       now,
       now,

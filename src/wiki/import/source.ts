@@ -97,11 +97,19 @@ export class BridgeReader {
     return { id, name: String(row.name), settings: json<Obj>(row.settings, {}), pack };
   }
 
-  /** A runtime setting's stored value (the Settings page's), or null. */
+  /**
+   * A registry setting's value as the bridge would use it (ADR 0073's precedence): the Settings page's stored value
+   * (`runtime_settings` under `dash.cfg.<KEY>`), else the environment's, else null (the caller's default). W2a.1: the
+   * import read `runtime_settings` under the bare key before, where the Settings page never stores a value.
+   */
   setting(key: string): unknown {
-    if (!has(this.db, 'runtime_settings')) return null;
-    const r = this.db.prepare('SELECT value FROM runtime_settings WHERE key = ?').get(key) as Obj | undefined;
-    return r ? json<unknown>(r.value, null) : null;
+    if (has(this.db, 'runtime_settings')) {
+      const r = this.db
+        .prepare('SELECT value FROM runtime_settings WHERE key = ? OR key = ? ORDER BY key = ? DESC LIMIT 1')
+        .get(`dash.cfg.${key}`, key, `dash.cfg.${key}`) as Obj | undefined;
+      if (r) return json<unknown>(r.value, null);
+    }
+    return process.env[key] ?? null;
   }
 
   snapshotRow(id: string): { id: string; kind: string; takenAt: number; path: string } | null {
@@ -207,6 +215,8 @@ export class BridgeReader {
     openStart: boolean;
     openEnd: boolean;
     unreadable: string | null;
+    /** The check's note of a missing date ("born: unestablished"), not a reading. */
+    gap: boolean;
   }[] {
     if (!has(this.db, 'consistency_facts')) return [];
     return (
@@ -229,6 +239,7 @@ export class BridgeReader {
       openStart: r.open_start === 1,
       openEnd: r.open_end === 1,
       unreadable: (r.unreadable as string | null) ?? null,
+      gap: r.gap === 1,
     }));
   }
 

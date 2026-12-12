@@ -77,10 +77,16 @@ export class ShadowSync {
           kind: 'change',
         });
         this.keep(r);
-        this.o.log?.info(
-          { project: projectId, pages: pages.size, revisions: r.revisions, ms: r.ms },
-          'wiki shadow sync: change snapshot re-imported',
-        );
+        if (r.refused.length)
+          this.o.log?.warn(
+            { project: projectId, pages: pages.size, refused: r.refused },
+            'wiki shadow sync: the re-import refused to write (its plan is implausible)',
+          );
+        else
+          this.o.log?.info(
+            { project: projectId, pages: pages.size, revisions: r.revisions, ms: r.ms },
+            'wiki shadow sync: change snapshot re-imported',
+          );
       } catch (e) {
         this.o.log?.warn({ project: projectId, err: e }, 'wiki shadow sync: the re-import failed');
       }
