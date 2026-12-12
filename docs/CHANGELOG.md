@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased — A3 The canon scans read the pack's rules once per run
+
+- **The audit is quicker again.** The clean-up and legacy-date scans check, for every page, that the world they read
+  is still current, and each check read the Arkona pack's rules afresh (a parse of the whole pack, then a hash): about
+  1,600 times a run on the 1,500-page test world, over a third of the run's CPU. Within one scan the rules are now read
+  again only when the pack, its approval or its attachment changes; everything else the check covers (the index, the
+  settings, the tree, the type registry, the chronology) is still looked at every time. An audit run on that world
+  takes 8.5 s of CPU instead of 14.1 s (the median of seven runs each).
+- **Nothing you see changes.** Every audit finding, clean-up item and legacy date is the same as before, on every
+  audit, clean-up and legacy-date test.
+- **CI is quicker too.** The test files that run audits take less time on CI: F6d's and F6c's scale tests about
+  104 s and 103 s instead of 201 s and 159 s, the audits' own scale test 24 s instead of 47 s
+  (`test/ci-timings.json`, from CI run 48986418110; A2's figure for the audits' scale test, 47.4 s, is in too).
+
 ## Unreleased — W2a The wiki is imported, kept in step, and readable (the shadow period begins)
 
 - **Importing Arkona into the wiki.** `npm run wiki:import` fills a wiki file from the bridge's snapshots: subjects
