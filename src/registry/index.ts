@@ -36,7 +36,7 @@ import {
 } from './placement.js';
 import { NameResolver } from './resolve.js';
 import { RegistryStore } from './store.js';
-import { ProjectTree, type RegistryTree } from './tree-view.js';
+import { FrozenProjectTree, ProjectTree, type RegistryTree } from './tree-view.js';
 import type { CharacterOfPageResult, CharacterRole, MentionChoice } from './resolve.js';
 import type { NodeRef, ResolveKind, ResolveOptions, ResolveResult, Slot, TemplateInfo } from './types.js';
 
@@ -60,6 +60,13 @@ export interface ProjectTypes {
   characterRole(id: string): { readonly role: CharacterRole; readonly subject: string } | null;
   /** v2 E3b: the character a page (its Core or Reference, its index, or a specialist page) belongs to, from the tree. */
   characterOfPage(id: string): CharacterOfPageResult;
+  /**
+   * A2 (the audit slowdown since I1.4): `characterOfPage` for many pages as of one moment. The tree's nodes, each parent's
+   * children, each name's matches and the registry's types are read once, at first use, and kept for the function's
+   * life: for a caller that keeps its answers as of one moment (the consistency world, whose stamp holds the tree's
+   * version and the registry's). Optional: a stand-in registry without it is called page by page.
+   */
+  characterResolver?(): (id: string) => CharacterOfPageResult;
   /** The ordering slot for a new or moved page (PLAN-v2 4.5). */
   placementFor(
     parentId: string,
@@ -180,6 +187,10 @@ export function createRegistry(o: RegistryOptions): Registry {
       ) => resolver().mentionResolver(ro),
       characterRole: (id: string) => resolver().characterRole(id),
       characterOfPage: (id: string) => resolver().characterOfPage(id),
+      characterResolver: () => {
+        const r = new NameResolver(new FrozenProjectTree(o.tree, projectId), store, { frozen: true });
+        return (id: string) => r.characterOfPage(id);
+      },
       placementFor: (
         parentId: string,
         name: string,

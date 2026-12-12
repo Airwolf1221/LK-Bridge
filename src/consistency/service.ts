@@ -532,8 +532,12 @@ export class Consistency {
       return c;
     };
     const owners = new Map<string, string | null>();
+    // A2 (the audit slowdown since I1.4): one resolver for the world's life, as of its build (the world's stamp holds the
+    // tree's version and the registry's), so the pages of one parent share one reading of their siblings. The clean-up
+    // scan asks the owner of every page of current canon whenever a new world is built (the nightly audit's case).
+    const characterOf = ctx.types.characterResolver?.() ?? ((id: string) => ctx.types.characterOfPage(id));
     const coreOf = (id: string): string | null => {
-      const r = ctx.types.characterOfPage(id);
+      const r = characterOf(id);
       return r.ok ? r.value.core.id : null;
     };
     const identityOfCore = new Map<string, string>();

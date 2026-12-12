@@ -11,6 +11,8 @@ import type { ProjectTree } from './tree-view.js';
 import {
   RegistryError,
   type CharacterPlacementConfig,
+  type RegistryType,
+  type TaxonomyEntry,
   type MatchField,
   type NodeRef,
   type ResolveOptions,
@@ -20,6 +22,11 @@ import {
 /** v2 C2b: a character page's role, and the order a mention prefers them in. */
 export type CharacterRole = 'core' | 'compact' | 'index';
 const ROLE_ORDER: readonly CharacterRole[] = ['core', 'compact', 'index'];
+/** A page's character role and the subject it names (`characterRole`). */
+export interface CharacterRoleOf {
+  readonly role: CharacterRole;
+  readonly subject: string;
+}
 /** v2 C2c: why a mention chose its page: the character role (C2b), or the page's lifecycle state. */
 export type MentionRole = CharacterRole | PageKind;
 export const ROLE_LABEL: Readonly<Record<MentionRole, string>> = {
@@ -80,10 +87,39 @@ const LK_URI = /^lk:\/\/resources\/([a-z][0-9a-z]{1,63})\/?$/;
 const MAX_QUERY = 500;
 
 export class NameResolver {
+  /** A2: the registry's types and taxonomy entries as first read, when the resolver is frozen. */
+  private typesRead: readonly RegistryType[] | null = null;
+  private readonly entriesRead = new Map<string, readonly TaxonomyEntry[]>();
+  private readonly rolesRead = new Map<string, CharacterRoleOf | null>();
+
   constructor(
     private readonly tree: ProjectTree,
     private readonly store: RegistryStore,
+    /**
+     * A2 (the audit slowdown since I1.4): `frozen` reads the registry's types and each type's taxonomy entries once, and
+     * works out each node's character role once, for the resolver's life (with a `FrozenProjectTree`:
+     * `characterResolver`'s answers as of one moment).
+     */
+    private readonly o: { readonly frozen?: boolean } = {},
   ) {}
+
+  /** The registry's types: read now, or once for a frozen resolver. */
+  private types(): readonly RegistryType[] {
+    if (!this.o.frozen) return this.store.listTypes();
+    this.typesRead ??= this.store.listTypes();
+    return this.typesRead;
+  }
+
+  /** A type's taxonomy entries: read now, or once for a frozen resolver. */
+  private entriesOf(typeId: string): readonly TaxonomyEntry[] {
+    if (!this.o.frozen) return this.store.entries(typeId);
+    let e = this.entriesRead.get(typeId);
+    if (!e) {
+      e = this.store.entries(typeId);
+      this.entriesRead.set(typeId, e);
+    }
+    return e;
+  }
 
   /** The scope's top node id (searched below it, not itself), or null for the whole tree. */
   private scopeTop(o: ResolveOptions): string | null {
@@ -263,10 +299,21 @@ export class NameResolver {
    * Type (a character type's), or a character index (an index under a character type's root whose name is the subject:
    * not the root, not a taxonomy category, not the unknown-race index). Null for any other page. With its subject.
    */
-  characterRole(id: string): { readonly role: CharacterRole; readonly subject: string } | null {
+  characterRole(id: string): CharacterRoleOf | null {
     const n = this.tree.node(id);
-    if (!n) return null;
-    for (const t of this.store.listTypes()) {
+    return n ? this.roleOfNode(n, this.types(), (typeId) => this.entriesOf(typeId)) : null;
+  }
+
+  /**
+   * A node's character role (see `characterRole`), from the node itself and the registry's types and taxonomy entries as
+   * given: what `characterRole` works out after reading the node by its id.
+   */
+  private roleOfNode(
+    n: TreeNode,
+    types: readonly RegistryType[],
+    entries: (typeId: string) => readonly TaxonomyEntry[],
+  ): CharacterRoleOf | null {
+    for (const t of types) {
       const p = t.placement;
       if (t.placementKind !== 'character' || !p) continue;
       // v2 C2c: a Working or Archived Core or Reference is one too (name handling treats [BWRK] and [BARC] like [BSRC]).
@@ -289,7 +336,7 @@ export class NameResolver {
       )
         continue;
       if (key(n.displayName) === key(p.unknownIndexName)) continue;
-      if (this.store.entries(t.id).some((e) => e.sourceNodeId === n.id)) continue;
+      if (entries(t.id).some((e) => e.sourceNodeId === n.id)) continue;
       return { role: 'index', subject: n.displayName };
     }
     return null;
@@ -304,8 +351,31 @@ export class NameResolver {
   characterOfPage(id: string): CharacterOfPageResult {
     const n = this.tree.node(id);
     if (!n) return { ok: false, reason: 'not_found', subject: null };
+    // A2 (the audit slowdown since I1.4): one call reads the registry's types once, each type's taxonomy entries once,
+    // and works out each node's role once, from the node the tree already gave (its siblings, its children, the pages
+    // of its subject's name): never a read of the node again by its id. The call is synchronous, so the tree and the
+    // registry cannot change during it, and the answer is the one `characterRole` would give for each node.
+    const types = this.types();
+    const entryLists = new Map<string, readonly TaxonomyEntry[]>();
+    const entries = (typeId: string): readonly TaxonomyEntry[] => {
+      let e = entryLists.get(typeId);
+      if (!e) {
+        e = this.entriesOf(typeId);
+        entryLists.set(typeId, e);
+      }
+      return e;
+    };
+    const roles = this.o.frozen ? this.rolesRead : new Map<string, CharacterRoleOf | null>();
+    const roleOf = (node: TreeNode): CharacterRoleOf | null => {
+      let r = roles.get(node.id);
+      if (r === undefined) {
+        r = this.roleOfNode(node, types, entries);
+        roles.set(node.id, r);
+      }
+      return r;
+    };
     const placementOf = (core: TreeNode): CharacterPlacementConfig | null => {
-      for (const t of this.store.listTypes()) {
+      for (const t of types) {
         const p = t.placement;
         if (t.placementKind === 'character' && p && core.referenceType) {
           const ref = key(core.referenceType);
@@ -315,7 +385,7 @@ export class NameResolver {
       return null;
     };
     const coreRole = (node: TreeNode): 'core' | 'compact' | null => {
-      const r = this.characterRole(node.id)?.role;
+      const r = roleOf(node)?.role;
       return r === 'core' || r === 'compact' ? r : null;
     };
     const found = (
@@ -337,7 +407,7 @@ export class NameResolver {
       };
     };
     const self = coreRole(n);
-    if (self) return found(n, self, 'page', this.characterRole(n.id)!.subject);
+    if (self) return found(n, self, 'page', roleOf(n)!.subject);
 
     // A character's index (under Working or Archived too): the Core, else the Reference, directly under it.
     if (n.kind === 'index') {
@@ -357,7 +427,7 @@ export class NameResolver {
     const consider = (c: TreeNode | null | undefined) => {
       if (!c || pool.has(c.id)) return;
       const role = coreRole(c);
-      if (role && key(this.characterRole(c.id)!.subject) === sk) pool.set(c.id, c);
+      if (role && key(roleOf(c)!.subject) === sk) pool.set(c.id, c);
     };
     const parent = n.path.ids.length >= 2 ? this.tree.node(n.path.ids[n.path.ids.length - 2]!) : null;
     if (parent) for (const k of this.tree.children(parent.id)) consider(k);

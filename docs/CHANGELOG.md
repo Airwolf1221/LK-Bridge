@@ -23,6 +23,19 @@
 - **The measurement fixed.** `npm run wiki:measure` now counts blocks inside lists, tables and layouts.
 - [ADR 0105](adr/0105-w2a-structural-import-and-read-tools.md)
 
+## Unreleased — A2 The nightly audit is as quick as before I1.4
+
+- **The audit no longer takes twice as long.** Since I1.4 an audit run after a new snapshot (every nightly audit) cost
+  more than twice the CPU time it had before: 32 s instead of 14.6 s on the 1,500-page test world. The cause was the
+  clean-up scan's new check of whether a page is in-world as a whole (Yue Bailu's pages): for every page of current
+  canon it worked out which character the page belongs to, and in doing so read each of the page's siblings from the
+  tree again, one by one. Those reads are now made once per audit, and the run takes 15.2 s.
+- **Nothing you see changes.** Every finding, clean-up item and legacy date is the same as before, on every audit and
+  inconsistency test.
+- **CI is quicker too.** On CI the same audit run takes 10 s of CPU (35 s after I1.4, about 12 s before), and F6c's
+  10% rule takes about 3 minutes instead of 9, so it no longer needs a shard to itself (`test/ci-timings.json`, from
+  CI run 48945001705).
+
 ## Unreleased — W1 The wiki's foundation, its performance harness, and a shorter CI
 
 - **The bridge is becoming the wiki.** The design settled on 12 December is now the plan: the bridge will host its own
