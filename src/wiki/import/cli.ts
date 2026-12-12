@@ -15,8 +15,8 @@
  *   with the reasons.
  * - `wiki:shadow`: the shadow comparison report (the snapshots against the wiki, page by page). Writes nothing.
  * - W2b (ADR 0108): `wiki:import` also brings every image in, from the snapshot store's bytes, into the image
- *   directory: --images <dir>, default `wiki-images` beside the --wiki file (so a scratch import never touches the live
- *   image directory); --no-images skips the image pass. This process holds no LegendKeeper client, so an image no
+ *   directory: --images <dir>, default `wiki-images` beside the --wiki file (so a scratch wiki in a folder of its own
+ *   keeps its images apart from the live ones); --no-images skips the image pass. This process holds no LegendKeeper client, so an image no
  *   snapshot holds stays missing and listed; the running bridge's shadow sync fetches it through the governor.
  *   --rulings <file.json> records the owner's rulings (identity, image authority) in the wiki before the import obeys
  *   them (ADR 0108).

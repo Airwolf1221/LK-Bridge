@@ -16,7 +16,7 @@ import type { LkClient } from '../../../src/lk/client.js';
 import { completenessReport } from '../../../src/wiki/images/completeness.js';
 import { relativePathOf } from '../../../src/wiki/images/store.js';
 import { runImport, type ImportOptions } from '../../../src/wiki/import/importer.js';
-import type { ImportReport } from '../../../src/wiki/import/report.js';
+import { summarise, type ImportReport } from '../../../src/wiki/import/report.js';
 import type { OwnerRuling } from '../../../src/wiki/import/rulings.js';
 import { BridgeReader } from '../../../src/wiki/import/source.js';
 import { WikiService } from '../../../src/wiki/service.js';
@@ -210,6 +210,12 @@ describe('the image pass', () => {
     expect(p.listed).toMatchObject({ total: 8, library: 1, map: 1, sidebar: 1 });
     // The library asset has the same bytes as `dup`: read and converted once.
     expect(p.bytes).toEqual({ fromSnapshots: 6, fetched: 0, reused: 1 });
+    // The printed summary says it plainly.
+    const text = summarise(first);
+    expect(text).toContain('Images: 8 listed (library 1, documents 5, maps 1, sidebars 1');
+    expect(text).toContain('7 local, 1 missing, 0 refused');
+    expect(text).toMatch(/authority: \d+ Unreviewed, \d+ ruled by the owner/);
+    expect(text).toContain('  - missing: ');
     expect(p.local).toBe(7);
     expect(p.missing).toHaveLength(1);
     const gone = p.missing[0]!;

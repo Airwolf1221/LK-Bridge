@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { runImport } from '../../../src/wiki/import/importer.js';
-import type { ImportReport } from '../../../src/wiki/import/report.js';
+import { summarise, type ImportReport } from '../../../src/wiki/import/report.js';
 import { parseAliases, subjectName, type OwnerRuling } from '../../../src/wiki/import/rulings.js';
 import { BridgeReader } from '../../../src/wiki/import/source.js';
 import { WikiService } from '../../../src/wiki/service.js';
@@ -247,6 +247,14 @@ describe('Mehrana without a ruling', () => {
       'Mehrana al-Khalid',
     ]);
     expect(r.identity.rulings).toEqual([]);
+    // The printed summary names them.
+    const text = summarise(r);
+    expect(text).toContain(
+      '  - [BSRC] Mehrana II al-Khalid - Biography → Mehrana al-Khalid (Subject “Mehrana II al-Khalid”: ',
+    );
+    expect(text).toContain('Likely splits (1; never merged, for the owner):');
+    expect(text).toContain('  - character: Darius / Darius al-Fars');
+    expect(text).toContain("candidates for an owner's ruling, never inferred");
   });
 });
 

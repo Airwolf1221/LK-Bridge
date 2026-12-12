@@ -372,6 +372,34 @@ export function detailLines(r: ImportReport): string[] {
         `  - ${d.page}: ${d.key} “${d.value}”; ${d.participants.map((p) => `${p.participant}: ${p.values.length ? p.values.map((v) => `“${v}”`).join(', ') : 'none'}`).join('; ')}`,
       );
   }
+  // W2b (part 4 item 6; amendment A): pages rejoined to their subject, and the likely splits left (never merged).
+  if (r.grouping.rejoined.length) {
+    lines.push(
+      `Pages rejoined to their subject by resolving the Subject (${n(r.grouping.rejoined.length)}; W2a.2's literal Subject check had made each its own entity):`,
+    );
+    for (const g of r.grouping.rejoined)
+      lines.push(`  - ${g.page} → ${g.joined} (Subject “${g.subject}”: ${g.how})`);
+  }
+  if (r.grouping.likelySplits.length) {
+    lines.push(`Likely splits (${n(r.grouping.likelySplits.length)}; never merged, for the owner):`);
+    for (const g of r.grouping.likelySplits)
+      lines.push(`  - ${g.type}: ${g.names[0]} / ${g.names[1]} (${g.why})`);
+  }
+  // W2b (amendment B): the owner's identity rulings, and characters that look alike (candidates, never inferred).
+  for (const x of r.identity.rulings)
+    lines.push(
+      `Identity ruling “${x.ruling}”: ${x.applied ? 'applied' : 'NOT applied'} to ${x.person}${x.why ? ` (${x.why})` : ''}; incarnations ${x.incarnations.map((i) => `${i.name} (${i.pages.length} pages)`).join(', ') || 'none'}${x.unmatched.length ? `; names matching no page: ${x.unmatched.join(', ')}` : ''}.`,
+    );
+  if (r.identity.candidates.length) {
+    lines.push(
+      `Characters that may be one person in several lives (${n(r.identity.candidates.length)}; candidates for an owner's ruling, never inferred):`,
+    );
+    for (const c of r.identity.candidates) lines.push(`  - ${c.subject}: ${c.why}`);
+  }
+  if (r.questions.created)
+    lines.push(
+      `Open questions from “Unresolved Material”: ${n(r.questions.created)} on ${n(r.questions.pages.length)} pages.`,
+    );
   // W2b (ADR 0108, part 4 item 5): every mention and typed link whose target is not in the snapshots, with its page.
   const gone = missingTargets(r);
   if (gone.mentions.length || gone.links.length) {
@@ -497,9 +525,30 @@ export function summarise(r: ImportReport): string {
   lines.push(
     `Events: ${n(r.events.total)} (${n(r.events.dated)} dated; ${n(r.events.fromTableRows)} from chronology table rows with no timeline event; ${n(r.events.placeholders)} timeline placeholders skipped). Life dates: ${r.lifeDates.imported} imported, ${r.lifeDates.conflicting.length} conflicting, ${r.lifeDates.unreadable.length} unreadable, ${r.lifeDates.gaps} gaps. Former names: ${r.names.former}. Rulings: ${r.rulings.imported}. Retired descriptions: ${r.retired}.`,
   );
-  lines.push(
-    `Images preserved: ${n(r.images.inDocuments)} in documents, ${n(r.images.inSidebars)} in sidebars (awaiting W2b); ${n(r.images.library)} library assets.`,
-  );
+  const ip = r.imagePass;
+  if (!ip)
+    lines.push(
+      `Images: ${n(r.images.inDocuments)} in documents, ${n(r.images.inSidebars)} in sidebars, ${n(r.images.library)} library assets; no image pass ran (they stay awaiting download).`,
+    );
+  else {
+    // W2b (ADR 0108): the image pass, plainly.
+    lines.push(
+      `Images: ${n(ip.listed.total)} listed (library ${n(ip.listed.library)}, documents ${n(ip.listed.document)}, maps ${n(ip.listed.map)}, sidebars ${n(ip.listed.sidebar)}, page entries only ${n(ip.listed.page)}); ${n(ip.local)} local, ${n(ip.missing.length)} missing, ${n(ip.refused.length)} refused. Bytes: ${n(ip.bytes.fromSnapshots)} from the snapshots, ${n(ip.bytes.fetched)} fetched through the governor, ${n(ip.bytes.reused)} already held. Files: ${n(ip.files.written)} written (${n(ip.files.converted)} converted to WebP, ${n(ip.files.webpPassthrough)} WebP kept byte for byte), ${n(ip.files.total)} in all, ${n(ip.files.shared)} shared by several assets. ${(ip.ms.total / 1000).toFixed(1)} s.`,
+      `Image entities: ${n(ip.entities.total)} (${n(ip.entities.created)} new, ${n(ip.entities.updated)} changed, ${n(ip.entities.unchanged)} unchanged); depicting someone ${n(ip.depicts.images)}, nobody yet ${n(ip.depicts.none)}; authority: ${n(ip.authority.unreviewed)} Unreviewed, ${n(ip.authority.ruled)} ruled by the owner${ip.authority.rulingsUsed.length ? ` (${ip.authority.rulingsUsed.join(', ')})` : ' (no approval record exists)'}; period: ${n(ip.period.images)} with one, ${n(ip.period.dated)} dated.`,
+    );
+    for (const m of ip.missing.slice(0, 20))
+      lines.push(
+        `  - missing: ${m.asset ?? m.ref} on ${m.pages.slice(0, 2).join('; ') || 'the library'}: ${m.why}`,
+      );
+    if (ip.missing.length > 20)
+      lines.push(`  … and ${n(ip.missing.length - 20)} more missing (in the JSON).`);
+    for (const m of ip.refused.slice(0, 20))
+      lines.push(
+        `  - refused: ${m.asset ?? m.ref} on ${m.pages.slice(0, 2).join('; ') || 'the library'}: ${m.why}`,
+      );
+    for (const u of ip.period.undated.slice(0, 20))
+      lines.push(`  - period kept undated: ${u.page}: “${u.text}”`);
+  }
   lines.push(...detailLines(r));
   for (const x of r.notImported)
     lines.push(`Not imported — ${x.disposition}: ${n(x.count)} pages (${x.reason}).`);

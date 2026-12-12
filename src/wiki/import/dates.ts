@@ -119,7 +119,7 @@ export function readingDate(
     const to = pointAt(cal, r.end, p);
     if (JSON.stringify(from) !== JSON.stringify(to))
       return {
-        date: p === 'year' ? clippedRange(cal, r.start, r.end) : ({ kind: 'bounded', from, to }),
+        date: p === 'year' ? clippedRange(cal, r.start, r.end) : { kind: 'bounded', from, to },
       };
   }
   const at = pointAt(cal, r.start, p);

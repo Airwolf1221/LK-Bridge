@@ -11,8 +11,16 @@
  * callouts, layouts and images; sidebars carry PROPERTIES rows (Dependencies and Related Sources as linked items).
  *
  * Also seeds a bridge database file with the stores the import reads (project, pack, registry, calendar, life dates).
+ *
+ * W2b (ADR 0108): with `imageDir`, the snapshot store holds every image's bytes (files the image budgets generate in
+ * that directory beforehand, named by `imageKeys`, with their SHA-256 in its index.json: the store's object names, so an
+ * unchanged re-run reads no bytes, as on the server), and a share of the library is the page images themselves, so the
+ * world holds about 700 distinct images at 1× as Arkona does.
  */
 import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { SnapshotSource } from '../../../src/audits/reader.js';
 import { createCalendar } from '../../../src/calendar/index.js';
 import { runMigrations } from '../../../src/db/migrate.js';
@@ -141,15 +149,20 @@ interface Plan {
   linked: number;
 }
 
+/** W2b: Arkona's distinct images (page images and library assets, those the library shares with pages counted once). */
+export const ARKONA_DISTINCT_IMAGES = 700;
+
 export interface LkWorld {
   readonly source: SnapshotSource;
   readonly counts: Record<string, number>;
+  /** W2b: the image files the snapshot store reads from `imageDir` (one per distinct image), by name. */
+  readonly imageKeys: readonly string[];
   /** Seeds the bridge database file at `path` (migrated) with the stores the import reads. */
   seedBridge(path: string): void;
 }
 
 /** Builds the plan at `scale` times Arkona (pieces are generated later, on demand). */
-export function lkWorld(scale: number, seed = 1): LkWorld {
+export function lkWorld(scale: number, seed = 1, imageDir: string | null = null): LkWorld {
   const M = ARKONA_MEASURED;
   const k = (n: number) => Math.max(1, Math.round(n * scale));
   const P = k(M.pages);
@@ -415,11 +428,13 @@ export function lkWorld(scale: number, seed = 1): LkWorld {
       const m = mentions > 0 && rr() < mentions / left + 0.05 ? 1 : 0;
       mentions -= m;
       if (images > 0 && rr() < images / left + 0.02) {
+        const n = doc.images - images;
         images--;
         out.push({
           id,
           kind: 'image',
-          url: `https://assets.example/${docId}-${b}.png`,
+          // The address the page's snapshot entry lists (W2b: the image pass follows those).
+          url: `https://assets.example/${docId}-img${n}.png`,
           alt: `${plan.subject ?? 'An'} image`,
         });
         continue;
@@ -618,6 +633,40 @@ export function lkWorld(scale: number, seed = 1): LkWorld {
     return { settings: { name: doc.name, type: 'page', rank: id }, blocks: blocksOf(id) };
   };
 
+  // W2b: the library. With image bytes, its first assets are page images (the same asset), so the distinct images come
+  // to ARKONA_DISTINCT_IMAGES × scale; the rest are library-only assets.
+  const pageImages = plans.flatMap((p) =>
+    p.docs.flatMap((d) =>
+      Array.from({ length: d.images }, (_, i) => ({
+        url: `https://assets.example/${d.id}-img${i}.png`,
+        assetId: `as_${d.id}_${i}`,
+      })),
+    ),
+  );
+  const libraryCount = k(M.libraryAssets);
+  const shared = imageDir
+    ? Math.max(0, Math.min(pageImages.length, pageImages.length + libraryCount - k(ARKONA_DISTINCT_IMAGES)))
+    : 0;
+  const index: Record<string, string> =
+    imageDir && existsSync(join(imageDir, 'index.json'))
+      ? (JSON.parse(readFileSync(join(imageDir, 'index.json'), 'utf8')) as Record<string, string>)
+      : {};
+  const keyOfSha = new Map(Object.entries(index).map(([key, sha]) => [sha, key]));
+  const shaOf = (key: string): string | null => (imageDir ? (index[key] ?? `img:${key}`) : null);
+  const library = Array.from({ length: libraryCount }, (_, i) => {
+    const page = i < shared ? pageImages[i]! : null;
+    const assetId = page?.assetId ?? `as_lib${i}`;
+    return {
+      assetId,
+      url: page?.url ?? `https://assets.example/lib${i}.png`,
+      sha256: shaOf(assetId),
+      size: 0,
+    };
+  });
+  const imageKeys = imageDir
+    ? [...new Set([...pageImages.map((x) => x.assetId), ...library.map((x) => x.assetId)])]
+    : [];
+
   const takenAt = Date.UTC(2026, 11, 12);
   const manifest: Manifest = {
     format: 'lk-bridge-snapshot',
@@ -649,7 +698,7 @@ export function lkWorld(scale: number, seed = 1): LkWorld {
         Array.from({ length: d.images }, () => null).map((_, i) => ({
           url: `https://assets.example/${d.id}-img${i}.png`,
           assetId: `as_${d.id}_${i}`,
-          sha256: null,
+          sha256: shaOf(`as_${d.id}_${i}`),
           size: 0,
         })),
       ),
@@ -657,12 +706,7 @@ export function lkWorld(scale: number, seed = 1): LkWorld {
     library: {
       piece: null,
       folders: 1,
-      images: Array.from({ length: k(M.libraryAssets) }, (_, i) => ({
-        assetId: `as_lib${i}`,
-        url: `https://assets.example/lib${i}.png`,
-        sha256: null,
-        size: 0,
-      })),
+      images: library,
     },
     counts: {
       pages: plans.length,
@@ -681,6 +725,17 @@ export function lkWorld(scale: number, seed = 1): LkWorld {
     changesAfter: () => [],
     manifest: () => Promise.resolve(manifest),
     piece: (sha) => Promise.resolve(piece(sha)),
+    // W2b: an image's bytes, read from disk as the snapshot store reads its objects.
+    ...(imageDir
+      ? {
+          bytes: async (sha: string): Promise<Uint8Array | null> => {
+            const key = keyOfSha.get(sha) ?? (sha.startsWith('img:') ? sha.slice(4) : null);
+            if (key === null) return null;
+            const b = await readFile(join(imageDir, key)).catch(() => null);
+            return b ? new Uint8Array(b.buffer, b.byteOffset, b.byteLength) : null;
+          },
+        }
+      : {}),
   };
 
   const counts = {
@@ -689,7 +744,8 @@ export function lkWorld(scale: number, seed = 1): LkWorld {
     blocks: pageDocs.reduce((a, d) => a + d.blocks, 0),
     mentions: pageDocs.reduce((a, d) => a + d.mentions, 0),
     pageImages: pageDocs.reduce((a, d) => a + d.images, 0),
-    libraryAssets: k(M.libraryAssets),
+    libraryAssets: libraryCount,
+    distinctImages: imageKeys.length,
     infoboxRows: sources.reduce((a, p) => a + p.rows, 0),
     linkedItems: sources.reduce((a, p) => a + p.linked, 0),
     timelineEvents: events,
@@ -778,5 +834,5 @@ export function lkWorld(scale: number, seed = 1): LkWorld {
     db.close();
   };
 
-  return { source, counts, seedBridge };
+  return { source, counts, imageKeys, seedBridge };
 }
