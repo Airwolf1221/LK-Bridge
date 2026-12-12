@@ -488,7 +488,14 @@ export class OffsiteRunner {
         if (images && (await exists(images))) {
           plan.push({
             name: 'wiki-images',
-            args: () => ['copy', images, `${CRYPT_REMOTE}:wiki-images`, '--ignore-existing', '--include', '*.webp'],
+            args: () => [
+              'copy',
+              images,
+              `${CRYPT_REMOTE}:wiki-images`,
+              '--ignore-existing',
+              '--include',
+              '*.webp',
+            ],
           });
         }
         const archives = this.o.archiveDir;
@@ -755,7 +762,12 @@ export class OffsiteRunner {
         let wikiImages = false;
         const imgs = await s.rc(['lsf', '--max-depth', '1', `${CRYPT_REMOTE}:wiki-images`, ...s.common]);
         if (imgs.code === 0 && imgs.stdout.trim() !== '') {
-          const r = await s.rc(['copy', `${CRYPT_REMOTE}:wiki-images`, join(o.dest, 'wiki-images'), ...s.common]);
+          const r = await s.rc([
+            'copy',
+            `${CRYPT_REMOTE}:wiki-images`,
+            join(o.dest, 'wiki-images'),
+            ...s.common,
+          ]);
           steps.push(stepOf('wiki-images', r));
           report.push(`pulled wiki-images: exit ${r.code ?? r.signal}, ${r.stats?.files ?? 0} files`);
           if (r.code !== 0) throw new Error(`rclone wiki-images failed: ${r.logTail.slice(-2).join(' | ')}`);
@@ -1091,11 +1103,20 @@ async function checkWikiCopy(
     db = new Database(out, { readonly: true, fileMustExist: true });
     const r = db.pragma('integrity_check', { simple: true });
     if (r !== 'ok') return bad(`integrity_check: ${String(r).slice(0, 200)}`);
-    if (db.pragma('application_id', { simple: true }) !== WIKI_APPLICATION_ID) return bad('not the wiki’s database');
+    if (db.pragma('application_id', { simple: true }) !== WIKI_APPLICATION_ID)
+      return bad('not the wiki’s database');
     const c = checkImageDir(db, imageDir);
     const findings: Finding[] = [
-      ...c.missing.map((p) => ({ kind: 'missing' as const, path: `wiki-images/${p}`, detail: 'an image the wiki refers to' })),
-      ...c.corrupt.map((p) => ({ kind: 'corrupt' as const, path: `wiki-images/${p}`, detail: 'does not hash to its name' })),
+      ...c.missing.map((p) => ({
+        kind: 'missing' as const,
+        path: `wiki-images/${p}`,
+        detail: 'an image the wiki refers to',
+      })),
+      ...c.corrupt.map((p) => ({
+        kind: 'corrupt' as const,
+        path: `wiki-images/${p}`,
+        detail: 'does not hash to its name',
+      })),
     ];
     return {
       findings,

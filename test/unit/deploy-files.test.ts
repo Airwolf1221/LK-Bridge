@@ -704,8 +704,21 @@ describe('Caddyfile.wiki-images (W2b, ADR 0108; optional)', () => {
   });
 
   it('keeps the site block’s rules: no redirect, rewrite, compression, header or auth directive', () => {
-    for (const forbidden of ['redir', 'rewrite', 'handle_path', 'uri', 'try_files', 'encode', 'header', 'forward_auth', 'basic_auth'])
-      expect(directives.filter((d) => d === forbidden || d.startsWith(`${forbidden} `)), forbidden).toEqual([]);
+    for (const forbidden of [
+      'redir',
+      'rewrite',
+      'handle_path',
+      'uri',
+      'try_files',
+      'encode',
+      'header',
+      'forward_auth',
+      'basic_auth',
+    ])
+      expect(
+        directives.filter((d) => d === forbidden || d.startsWith(`${forbidden} `)),
+        forbidden,
+      ).toEqual([]);
   });
 });
 

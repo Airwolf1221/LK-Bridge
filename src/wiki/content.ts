@@ -102,72 +102,81 @@ const listSchema: z.ZodType<ListContent> = z.lazy(() =>
 
 export const IMAGE_STATES = ['awaiting_download', 'local'] as const;
 
-export const blockContentSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('paragraph'), content: inlines, frames }).strict(),
-  z
-    .object({ type: z.literal('heading'), level: z.number().int().min(1).max(6), content: inlines, frames })
-    .strict(),
-  z.object({ type: z.literal('quote'), content: inlines, frames }).strict(),
-  z
-    .object({
-      type: z.literal('list'),
-      ordered: z.boolean(),
-      start: z.number().int().min(0).optional(),
-      task: z.boolean().optional(),
-      items: z.array(listItemSchema).min(1),
-      /**
-       * W2a.2 (ADR 0107): the list was a LegendKeeper collection (a block listing pages), converted to mentions of the
-       * listed pages' entities so the set survives; its title, when it had one.
-       */
-      collection: z.object({ title: z.string().optional() }).strict().optional(),
-      frames,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('table'),
-      rows: z.array(z.array(inlines).min(1)).min(1),
-      /** W2a: the first row is a header row. */
-      headerRow: z.boolean().optional(),
-      frames,
-    })
-    .strict(),
-  /** W2a: code, its text verbatim. */
-  z
-    .object({ type: z.literal('code'), language: z.string().min(1).optional(), text: z.string(), frames })
-    .strict(),
-  /** W2a: a horizontal rule. */
-  z.object({ type: z.literal('rule'), frames }).strict(),
-  /**
-   * W2a: an image. Until it is held locally, it refers to its LegendKeeper asset (`source`, the asset's address) and is
-   * `awaiting_download`. W2b (ADR 0108): once held, it is `local`: `file` is the stored WebP's fingerprint and `image`
-   * the image entity's uid, and the LegendKeeper address is gone (`source` is kept only while awaiting).
-   */
-  z
-    .object({
-      type: z.literal('image'),
-      source: z.string().min(1).optional(),
-      asset: z.string().min(1).optional(),
-      state: z.enum(IMAGE_STATES),
-      file: z.string().regex(/^[0-9a-f]{64}$/).optional(),
-      image: z.string().min(1).optional(),
-      alt: z.string().optional(),
-      title: z.string().optional(),
-      width: z.number().optional(),
-      frames,
-    })
-    .strict(),
-]).superRefine((c, ctx) => {
-  if (c.type !== 'image') return;
-  if (c.state === 'local' && !c.file)
-    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'A local image names its stored file.', path: ['file'] });
-  if (c.state === 'awaiting_download' && !c.source)
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: 'An image awaiting download names its source.',
-      path: ['source'],
-    });
-});
+export const blockContentSchema = z
+  .discriminatedUnion('type', [
+    z.object({ type: z.literal('paragraph'), content: inlines, frames }).strict(),
+    z
+      .object({ type: z.literal('heading'), level: z.number().int().min(1).max(6), content: inlines, frames })
+      .strict(),
+    z.object({ type: z.literal('quote'), content: inlines, frames }).strict(),
+    z
+      .object({
+        type: z.literal('list'),
+        ordered: z.boolean(),
+        start: z.number().int().min(0).optional(),
+        task: z.boolean().optional(),
+        items: z.array(listItemSchema).min(1),
+        /**
+         * W2a.2 (ADR 0107): the list was a LegendKeeper collection (a block listing pages), converted to mentions of the
+         * listed pages' entities so the set survives; its title, when it had one.
+         */
+        collection: z.object({ title: z.string().optional() }).strict().optional(),
+        frames,
+      })
+      .strict(),
+    z
+      .object({
+        type: z.literal('table'),
+        rows: z.array(z.array(inlines).min(1)).min(1),
+        /** W2a: the first row is a header row. */
+        headerRow: z.boolean().optional(),
+        frames,
+      })
+      .strict(),
+    /** W2a: code, its text verbatim. */
+    z
+      .object({ type: z.literal('code'), language: z.string().min(1).optional(), text: z.string(), frames })
+      .strict(),
+    /** W2a: a horizontal rule. */
+    z.object({ type: z.literal('rule'), frames }).strict(),
+    /**
+     * W2a: an image. Until it is held locally, it refers to its LegendKeeper asset (`source`, the asset's address) and is
+     * `awaiting_download`. W2b (ADR 0108): once held, it is `local`: `file` is the stored WebP's fingerprint and `image`
+     * the image entity's uid, and the LegendKeeper address is gone (`source` is kept only while awaiting).
+     */
+    z
+      .object({
+        type: z.literal('image'),
+        source: z.string().min(1).optional(),
+        asset: z.string().min(1).optional(),
+        state: z.enum(IMAGE_STATES),
+        file: z
+          .string()
+          .regex(/^[0-9a-f]{64}$/)
+          .optional(),
+        image: z.string().min(1).optional(),
+        alt: z.string().optional(),
+        title: z.string().optional(),
+        width: z.number().optional(),
+        frames,
+      })
+      .strict(),
+  ])
+  .superRefine((c, ctx) => {
+    if (c.type !== 'image') return;
+    if (c.state === 'local' && !c.file)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'A local image names its stored file.',
+        path: ['file'],
+      });
+    if (c.state === 'awaiting_download' && !c.source)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'An image awaiting download names its source.',
+        path: ['source'],
+      });
+  });
 export type BlockContent = z.infer<typeof blockContentSchema>;
 
 /** A list's items, depth first: each item's own run, then its nested lists' (reading order). */

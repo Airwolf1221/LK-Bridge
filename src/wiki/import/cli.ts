@@ -75,7 +75,8 @@ export async function main(command: string, argv: readonly string[]): Promise<nu
     if (command === 'images') {
       const p = reader.project(project);
       const slug = arg(argv, '--wiki-slug') ?? p.name;
-      const hosts = String(reader.setting('LK_ASSET_HOSTS') ?? '')
+      const raw = reader.setting('LK_ASSET_HOSTS');
+      const hosts = (typeof raw === 'string' ? raw : '')
         .split(',')
         .map((h) => h.trim().toLowerCase())
         .filter(Boolean);

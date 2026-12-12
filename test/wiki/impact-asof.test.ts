@@ -84,7 +84,9 @@ describe('wiki_impact on an entity (amendment C)', () => {
     ]);
     expect(r.covered.incarnations.map((l) => l.name)).toEqual(['Mehrana al-Khalid', 'Mehrana al-Azraq']);
     expect(r.covered.documents).toBe(2);
-    expect(r.covered.statement).toMatch(/^Searched mentions, typed links, facts with it as their value, event participation/);
+    expect(r.covered.statement).toMatch(
+      /^Searched mentions, typed links, facts with it as their value, event participation/,
+    );
     expect(r.covered.statement).toMatch(/1 mention, 2 typed links, 4 facts with it as their value, 3 events/);
   });
 
@@ -105,7 +107,9 @@ describe('wiki_impact on an entity (amendment C)', () => {
     expect(r.entries.map((e) => e.rel)).toEqual(['incarnation']);
     expect(r.links).toEqual([]);
     expect(r.events).toEqual([]);
-    expect(r.covered.statement).toMatch(/Searched .* pointing at Sorayya and its 1 document, to depth 3: 0 mentions/);
+    expect(r.covered.statement).toMatch(
+      /Searched .* pointing at Sorayya and its 1 document, to depth 3: 0 mentions/,
+    );
     expect(r.covered.statement).toMatch(/Not covered: prose that refers to it by a pronoun/);
   });
 });
@@ -114,7 +118,9 @@ describe('wiki_as_of lists the events it took part in (amendment E)', () => {
   it('within the asked date’s precision window, as events and not facts', () => {
     const { w, refs } = world();
     const year = w.asOf(WIKI, refs.$m!, yearOf(Y));
-    expect(year.events.map((e) => [e.kind, e.name, e.role, e.via])).toEqual([['event', 'The wedding', 'bride', refs.$m2]]);
+    expect(year.events.map((e) => [e.kind, e.name, e.role, e.via])).toEqual([
+      ['event', 'The wedding', 'bride', refs.$m2],
+    ]);
     expect(year.facts.some((f) => f.property === 'participant')).toBe(false);
     // A day outside the wedding's day: no event; the day of it: the wedding.
     expect(w.asOf(WIKI, refs.$m!, day(Y, 'feb', 4)).events).toEqual([]);

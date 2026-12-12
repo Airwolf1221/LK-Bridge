@@ -46,7 +46,11 @@ export interface StoredImage {
 }
 
 /** The limits of an import's conversion: the bytes came from LegendKeeper's own library, so no byte limit. */
-export const importLimits = (base: { maxPixels: number; maxFrames: number; timeoutMs: number }): ConvertLimits => ({
+export const importLimits = (base: {
+  maxPixels: number;
+  maxFrames: number;
+  timeoutMs: number;
+}): ConvertLimits => ({
   maxBytes: Number.MAX_SAFE_INTEGER,
   maxPixels: base.maxPixels,
   maxFrames: base.maxFrames,
@@ -94,7 +98,9 @@ export class WikiImageFiles {
 
   file(sha: string): FileRow | undefined {
     return this.db
-      .prepare<[string], FileRow>('SELECT sha256, bytes, width, height, frames, mode FROM image_files WHERE sha256 = ?')
+      .prepare<[string], FileRow>(
+        'SELECT sha256, bytes, width, height, frames, mode FROM image_files WHERE sha256 = ?',
+      )
       .get(sha);
   }
 
@@ -176,7 +182,11 @@ function ensureDir(d: string): void {
 export { ImageError };
 
 /** Runs `fn` over `items` with at most `limit` at once, in order of the items. */
-export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (t: T, i: number) => Promise<R>): Promise<R[]> {
+export async function mapLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (t: T, i: number) => Promise<R>,
+): Promise<R[]> {
   const out = new Array<R>(items.length);
   let next = 0;
   const worker = async () => {

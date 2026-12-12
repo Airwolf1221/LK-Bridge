@@ -85,7 +85,9 @@ export function readRulingsFile(path: string): OwnerRuling[] {
   try {
     raw = JSON.parse(readFileSync(path, 'utf8'));
   } catch (e) {
-    throw new RulingsFileError(`${path} cannot be read as JSON: ${e instanceof Error ? e.message : String(e)}`);
+    throw new RulingsFileError(
+      `${path} cannot be read as JSON: ${e instanceof Error ? e.message : String(e)}`,
+    );
   }
   const r = rulingsFileSchema.safeParse(raw);
   if (!r.success)
@@ -153,9 +155,14 @@ export function storedRulings(svc: WikiService, wiki: string): StoredRuling[] {
  * The rulings a run obeys: those recorded in the wiki, with the file's laid over them (a file's ruling replaces the
  * recorded one of the same key). Each with the uid its record has, or will have once recorded.
  */
-export function effectiveRulings(svc: WikiService, wiki: string, file: readonly OwnerRuling[] = []): StoredRuling[] {
+export function effectiveRulings(
+  svc: WikiService,
+  wiki: string,
+  file: readonly OwnerRuling[] = [],
+): StoredRuling[] {
   const by = new Map(storedRulings(svc, wiki).map((r) => [r.key, r]));
-  for (const r of file) by.set(r.key, { key: r.key, uid: rulingUid(wiki, r.key, canonicalJson(r)), ruling: r });
+  for (const r of file)
+    by.set(r.key, { key: r.key, uid: rulingUid(wiki, r.key, canonicalJson(r)), ruling: r });
   return [...by.values()].sort((a, b) => (a.key < b.key ? -1 : 1));
 }
 
@@ -215,7 +222,10 @@ export function recordRulings(
 export function pageMatcher(selector: string): (page: { id: string; rawName: string }) => boolean {
   const sel = selector.trim();
   if (!sel.includes('*') && !/\s/.test(sel) && !sel.includes('['))
-    return (p) => p.id === sel || normKey(p.rawName) === normKey(sel) || normKey(classifyName(p.rawName).displayName) === normKey(sel);
+    return (p) =>
+      p.id === sel ||
+      normKey(p.rawName) === normKey(sel) ||
+      normKey(classifyName(p.rawName).displayName) === normKey(sel);
   const rx = new RegExp(
     `^${normKey(sel)
       .split('*')
@@ -223,7 +233,8 @@ export function pageMatcher(selector: string): (page: { id: string; rawName: str
       .join('.*')}$`,
     'u',
   );
-  return (p) => p.id === sel || rx.test(normKey(p.rawName)) || rx.test(normKey(classifyName(p.rawName).displayName));
+  return (p) =>
+    p.id === sel || rx.test(normKey(p.rawName)) || rx.test(normKey(classifyName(p.rawName).displayName));
 }
 
 // ------------------------------------------------------------------------------------------------ names (W2b, A)

@@ -260,7 +260,10 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
         if (a.document && viewOf(a.document)) {
           const from = a.from === undefined ? 0 : Number(a.from);
           if (!Number.isInteger(from) || from < 0)
-            throw new WikiError('INVALID', 'For the chronology view, from is a number: a previous page’s nextFrom.');
+            throw new WikiError(
+              'INVALID',
+              'For the chronology view, from is a number: a previous page’s nextFrom.',
+            );
           const v = svc.chronologyView(slug, { offset: from, limit: 100 });
           const end = v.offset + v.events.length;
           return {
@@ -270,10 +273,14 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
               `# Chronology (generated from the wiki's dated events; ${v.offset + 1}–${end} of ${v.total})`,
               '',
               ...v.events.map(
-                (e) => `- ${e.date}: [[${e.name}]]${e.participants.length ? ` (${e.participants.join(', ')})` : ''}`,
+                (e) =>
+                  `- ${e.date}: [[${e.name}]]${e.participants.length ? ` (${e.participants.join(', ')})` : ''}`,
               ),
               ...(v.undated.count && end >= v.total
-                ? ['', `Undated events (${v.undated.count}; not placed on the chronology): ${v.undated.names.join(', ')}${v.undated.count > v.undated.names.length ? ', …' : ''}`]
+                ? [
+                    '',
+                    `Undated events (${v.undated.count}; not placed on the chronology): ${v.undated.names.join(', ')}${v.undated.count > v.undated.names.length ? ', …' : ''}`,
+                  ]
                 : []),
             ].join('\n'),
             ...(end < v.total ? { nextFrom: String(end) } : {}),

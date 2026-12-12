@@ -130,7 +130,8 @@ export const lkRefOf = (url: string, assetId: string | null): string =>
   assetId ? `asset:${assetId}` : `url:${sha(url)}`;
 
 /** The image entity of a stored file in a wiki. */
-export const imageEntityUid = (wiki: string, fileSha: string): string => derivedUid('e', `${wiki}|image:${fileSha}`);
+export const imageEntityUid = (wiki: string, fileSha: string): string =>
+  derivedUid('e', `${wiki}|image:${fileSha}`);
 
 interface Ref {
   readonly lkRef: string;
@@ -164,7 +165,8 @@ function urlsIn(piece: unknown, wanted: ReadonlySet<string>, out: Map<string, st
     const url = str(v.url) ?? str(v.src);
     if (url && wanted.has(url)) {
       const names = out.get(url) ?? [];
-      for (const n of [str(v.title), str(v.alt), str(v.name)]) if (n && n.trim() && !names.includes(n.trim())) names.push(n.trim());
+      for (const n of [str(v.title), str(v.alt), str(v.name)])
+        if (n && n.trim() && !names.includes(n.trim())) names.push(n.trim());
       out.set(url, names);
     }
     for (const x of Object.values(v)) walk(x, depth + 1);
@@ -191,7 +193,8 @@ export class ImagePass {
     else
       for (const r of this.refs.values())
         if (r.state === 'local' && r.file)
-          for (const u of r.urls) this.local.set(u, { file: r.file, image: imageEntityUid(this.o.wiki, r.file) });
+          for (const u of r.urls)
+            this.local.set(u, { file: r.file, image: imageEntityUid(this.o.wiki, r.file) });
     this.report.ms.total = Date.now() - t0;
     return this.report;
   }
@@ -294,7 +297,7 @@ export class ImagePass {
   // ------------------------------------------------------------------------------------------------ bytes and files
 
   private async store() {
-    const { svc, files } = this.o;
+    const { svc } = this.o;
     const w = this.wikiId();
     const prior = new Map<string, { state: string; source_sha256: string | null; file: string | null }>();
     if (w !== null)
@@ -333,7 +336,9 @@ export class ImagePass {
         const entry = {
           ref: r.lkRef,
           asset: r.assetId,
-          pages: [...r.pages].map((p) => this.o.pageInfo(p)?.name ?? this.o.world.pages.get(p)?.name ?? p).sort(),
+          pages: [...r.pages]
+            .map((p) => this.o.pageInfo(p)?.name ?? this.o.world.pages.get(p)?.name ?? p)
+            .sort(),
           why: r.why ?? '',
         };
         (r.state === 'refused' ? this.report.refused : this.report.missing).push(entry);
@@ -422,7 +427,8 @@ export class ImagePass {
       }
     } catch (e) {
       r.state = 'refused';
-      r.why = e instanceof ImageError ? `${e.code}: ${e.message}` : e instanceof Error ? e.message : String(e);
+      r.why =
+        e instanceof ImageError ? `${e.code}: ${e.message}` : e instanceof Error ? e.message : String(e);
     }
   }
 
@@ -440,7 +446,8 @@ export class ImagePass {
     const { svc, wiki } = this.o;
     const w = svc.wiki(wiki).id;
     const byFile = new Map<string, Ref[]>();
-    for (const r of this.refs.values()) if (r.state === 'local' && r.file) byFile.set(r.file, [...(byFile.get(r.file) ?? []), r]);
+    for (const r of this.refs.values())
+      if (r.state === 'local' && r.file) byFile.set(r.file, [...(byFile.get(r.file) ?? []), r]);
     this.report.entities.total = byFile.size;
     // 1. The image entities this run needs and the wiki lacks.
     const create: unknown[] = [];
@@ -457,13 +464,21 @@ export class ImagePass {
       this.report.entities.created++;
     }
     for (let i = 0; i < create.length; i += 400)
-      svc.edit(wiki, { author: this.o.author, summary: `Import: ${Math.min(400, create.length - i)} images` }, create.slice(i, i + 400));
+      svc.edit(
+        wiki,
+        { author: this.o.author, summary: `Import: ${Math.min(400, create.length - i)} images` },
+        create.slice(i, i + 400),
+      );
     // 2. Each image's facts, changed only where the target differs from what the import wrote before.
     const ops: unknown[] = [];
     const keys: { key: string; entity: string; fp: string; facts: [string, string, string][] }[] = [];
     const flush = () => {
       if (!ops.length) return;
-      svc.edit(wiki, { author: this.o.author, summary: `Import: the facts of ${keys.length} images` }, ops.splice(0));
+      svc.edit(
+        wiki,
+        { author: this.o.author, summary: `Import: the facts of ${keys.length} images` },
+        ops.splice(0),
+      );
     };
     const used = new Set<string>();
     const putKeys = () => {
@@ -473,11 +488,9 @@ export class ImagePass {
           db.prepare(
             "INSERT INTO import_keys (wiki_id, key, item_kind, item_uid, source) VALUES (?, ?, 'entity', ?, ?) ON CONFLICT (wiki_id, key) DO UPDATE SET source = excluded.source",
           ).run(w, k.key, k.entity, k.fp);
-          db.prepare("DELETE FROM import_keys WHERE wiki_id = ? AND key >= ? AND key < ? AND item_kind = 'fact'").run(
-            w,
-            `fact:${k.key}:`,
-            `fact:${k.key};`,
-          );
+          db.prepare(
+            "DELETE FROM import_keys WHERE wiki_id = ? AND key >= ? AND key < ? AND item_kind = 'fact'",
+          ).run(w, `fact:${k.key}:`, `fact:${k.key};`);
           const put = db.prepare(
             "INSERT INTO import_keys (wiki_id, key, item_kind, item_uid, source) VALUES (?, ?, 'fact', ?, ?)",
           );
@@ -490,9 +503,9 @@ export class ImagePass {
       const target = this.factsOf(refs, used);
       const key = `image:${file}`;
       const fp = sha(canonical({ v: this.o.importVersion, f: [...target.entries()].sort() }));
-      const had = svc.db.prepare('SELECT source FROM import_keys WHERE wiki_id = ? AND key = ?').get(w, key) as
-        | { source: string }
-        | undefined;
+      const had = svc.db
+        .prepare('SELECT source FROM import_keys WHERE wiki_id = ? AND key = ?')
+        .get(w, key) as { source: string } | undefined;
       if (had?.source === fp) {
         this.report.entities.unchanged++;
         continue;
@@ -596,7 +609,8 @@ export class ImagePass {
         for (const e of info.depicts) depicts.add(e);
         if (info.period && info.depicts.length) periods.set(info.period.text, info.period.date);
       }
-    for (const e of [...depicts].sort()) facts.set(`depicts:${e}`, { property: 'depicts', value: { entity: e } });
+    for (const e of [...depicts].sort())
+      facts.set(`depicts:${e}`, { property: 'depicts', value: { entity: e } });
     if (depicts.size) {
       this.report.depicts.images++;
       this.report.depicts.facts += depicts.size;
@@ -615,9 +629,15 @@ export class ImagePass {
           (a.within.length === 0 || a.within.some((x) => within.has(x))) &&
           (a.assets.length === 0 || a.assets.some((x) => assets.has(x))),
       )
-      .sort((a, b) => (a.decidedOn < b.decidedOn ? 1 : a.decidedOn > b.decidedOn ? -1 : a.key < b.key ? -1 : 1))[0];
+      .sort((a, b) =>
+        a.decidedOn < b.decidedOn ? 1 : a.decidedOn > b.decidedOn ? -1 : a.key < b.key ? -1 : 1,
+      )[0];
     if (ruling) {
-      facts.set('authority', { property: 'authority', value: { enum: ruling.authority }, rulings: [ruling.rulingUid] });
+      facts.set('authority', {
+        property: 'authority',
+        value: { enum: ruling.authority },
+        rulings: [ruling.rulingUid],
+      });
       used.add(ruling.key);
       this.report.authority.ruled++;
     } else {

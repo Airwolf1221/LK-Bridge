@@ -99,7 +99,14 @@ export interface AsOf {
    * W2b (amendment E): dated events it (or one of its lives) took part in whose date falls within the asked date's
    * precision window (a year asked: the events of that year). Events, not facts.
    */
-  readonly events: readonly { kind: 'event'; uid: string; name: string; role: string | null; date: string; via: string }[];
+  readonly events: readonly {
+    kind: 'event';
+    uid: string;
+    name: string;
+    role: string | null;
+    date: string;
+    via: string;
+  }[];
 }
 
 export interface SearchHit {
@@ -526,7 +533,12 @@ export class WikiService {
         facts: this.factsAt(l.id, q, say, o.includeFalse === true),
       })),
       relationships,
-      events: this.eventsWithin(e.id, lives.map((l) => l.id), q, say),
+      events: this.eventsWithin(
+        e.id,
+        lives.map((l) => l.id),
+        q,
+        say,
+      ),
     };
   }
 
@@ -542,7 +554,14 @@ export class WikiService {
     return this.db
       .prepare<
         (number | string)[],
-        { uid: string; display_name: string; role: string | null; value_entity: number; value_date: string; value_lo: number }
+        {
+          uid: string;
+          display_name: string;
+          role: string | null;
+          value_entity: number;
+          value_date: string;
+          value_lo: number;
+        }
       >(
         `SELECT ev.uid, ev.display_name, p.role, p.value_entity, d.value_date, d.value_lo
            FROM facts p JOIN entities ev ON ev.id = p.subject_id
@@ -793,9 +812,14 @@ export class WikiService {
     const dated = `FROM entities ev JOIN facts d ON d.subject_id = ev.id AND d.property = 'date' AND d.deleted = 0
        WHERE ev.wiki_id = ? AND ev.type_key = 'event' AND ev.deleted = 0 AND d.value_lo IS NOT NULL
          AND json_extract(d.value_date, '$.kind') <> 'unknown'`;
-    const total = (this.db.prepare<[number], { n: number }>(`SELECT COUNT(*) AS n ${dated}`).get(w.id) ?? { n: 0 }).n;
+    const total = (
+      this.db.prepare<[number], { n: number }>(`SELECT COUNT(*) AS n ${dated}`).get(w.id) ?? { n: 0 }
+    ).n;
     const rows = this.db
-      .prepare<[number, number, number], { id: number; uid: string; display_name: string; value_date: string }>(
+      .prepare<
+        [number, number, number],
+        { id: number; uid: string; display_name: string; value_date: string }
+      >(
         `SELECT ev.id, ev.uid, ev.display_name, d.value_date ${dated} ORDER BY d.value_lo, d.value_hi, ev.display_name LIMIT ? OFFSET ?`,
       )
       .all(w.id, limit, offset);

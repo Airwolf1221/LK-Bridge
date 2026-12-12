@@ -318,6 +318,25 @@ const top = (o: Record<string, number>, k = 8): string =>
  * by field, the unresolved mentions by reason, the typed links, the free tags, the collections, the wiki-level documents
  * and the event pairs.
  */
+/** W2b (part 4 item 5): the mentions and typed links whose target page is not in the snapshots. */
+export function missingTargets(r: ImportReport): {
+  mentions: { page: string; words: string; target: string }[];
+  links: { page: string; collection: string; target: string }[];
+} {
+  return {
+    mentions: r.mentions.unresolved
+      .filter((u) => u.why === 'target missing (not in the snapshots)')
+      .map((u) => ({
+        page: u.page,
+        words: u.words,
+        target: u.target.replace(/ \(not in the snapshot\)$/, ''),
+      })),
+    links: r.typedLinks.unresolved
+      .filter((u) => u.why === 'missing: the page is not in the snapshots')
+      .map((u) => ({ page: u.page, collection: u.collection, target: u.target })),
+  };
+}
+
 export function detailLines(r: ImportReport): string[] {
   const n = (x: number) => x.toLocaleString('en-GB');
   const lines: string[] = [];
@@ -352,6 +371,15 @@ export function detailLines(r: ImportReport): string[] {
       lines.push(
         `  - ${d.page}: ${d.key} “${d.value}”; ${d.participants.map((p) => `${p.participant}: ${p.values.length ? p.values.map((v) => `“${v}”`).join(', ') : 'none'}`).join('; ')}`,
       );
+  }
+  // W2b (ADR 0108, part 4 item 5): every mention and typed link whose target is not in the snapshots, with its page.
+  const gone = missingTargets(r);
+  if (gone.mentions.length || gone.links.length) {
+    lines.push(
+      `Targets not in the snapshots (${n(gone.mentions.length)} mentions, ${n(gone.links.length)} typed links; the words are kept as text):`,
+    );
+    for (const m of gone.mentions) lines.push(`  - mention on ${m.page}: “${m.words}” → ${m.target}`);
+    for (const l of gone.links) lines.push(`  - link on ${l.page} (${l.collection}) → ${l.target}`);
   }
   if (r.mentions.unresolved.length) {
     lines.push(

@@ -172,7 +172,13 @@ export interface EntityImpact extends Impact {
   readonly unlinkedText: {
     readonly label: 'unlinked text';
     readonly names: readonly string[];
-    readonly blocks: readonly { block: string; document: string; entity: string | null; entityName: string | null; snippet: string }[];
+    readonly blocks: readonly {
+      block: string;
+      document: string;
+      entity: string | null;
+      entityName: string | null;
+      snippet: string;
+    }[];
     readonly truncated: boolean;
   };
 }
@@ -207,7 +213,10 @@ export function entityImpact(
   const name = (id: number) => store.entity(id).display_name;
   const links: EntityImpact['links'][number][] = [];
   for (const l of db
-    .prepare<number[], { from_entity: number; rel: string; to_entity: number | null; to_document: number | null }>(
+    .prepare<
+      number[],
+      { from_entity: number; rel: string; to_entity: number | null; to_document: number | null }
+    >(
       `SELECT from_entity, rel, to_entity, to_document FROM links
         WHERE to_entity IN (${marks}) ${docs.length ? `OR to_document IN (${docs.map(() => '?').join(', ')})` : ''}
         ORDER BY id`,
@@ -232,7 +241,12 @@ export function entityImpact(
           AND ev.type_key = 'event' AND ev.deleted = 0 ORDER BY ev.display_name`,
     )
     .all(...ids)
-    .map((r) => ({ event: r.uid, name: r.display_name, role: r.role, via: store.uidOf('entity', r.value_entity) }));
+    .map((r) => ({
+      event: r.uid,
+      name: r.display_name,
+      role: r.role,
+      via: store.uidOf('entity', r.value_entity),
+    }));
   // Unlinked text: each name the entity or a life has had, and its aliases, as a phrase.
   const names = [
     ...new Set(
@@ -260,7 +274,10 @@ export function entityImpact(
   const seenBlocks = new Set<number>();
   if (names.length) {
     const rows = db
-      .prepare<[string, number, number], { id: number; uid: string; doc: string; entity_id: number | null; snip: string }>(
+      .prepare<
+        [string, number, number],
+        { id: number; uid: string; doc: string; entity_id: number | null; snip: string }
+      >(
         `SELECT b.id, b.uid, d.uid AS doc, d.entity_id, snippet(blocks_fts, 0, '[', ']', '…', 12) AS snip
            FROM blocks_fts JOIN blocks b ON b.id = blocks_fts.rowid JOIN documents d ON d.id = b.document_id
           WHERE blocks_fts MATCH ? AND d.wiki_id = ? AND b.deleted = 0 AND d.deleted = 0 ORDER BY rank LIMIT ?`,
@@ -292,7 +309,9 @@ export function entityImpact(
   };
   const statement =
     `Searched ${kinds.join(', ')} pointing at ${e.display_name}` +
-    (lives.length > 1 ? `, its ${lives.length} incarnation${lives.length === 1 ? '' : 's'} (${lives.map((l) => l.display_name).join(', ')})` : '') +
+    (lives.length > 1
+      ? `, its ${lives.length} incarnation${lives.length === 1 ? '' : 's'} (${lives.map((l) => l.display_name).join(', ')})`
+      : '') +
     `${docs.length ? ` and its ${docs.length} document${docs.length === 1 ? '' : 's'}` : ''}, to depth ${depth}: ` +
     `${counts.mentions} mention${counts.mentions === 1 ? '' : 's'}, ${links.length} typed link${links.length === 1 ? '' : 's'}, ` +
     `${counts.values} fact${counts.values === 1 ? '' : 's'} with it as their value, ${events.length} event${events.length === 1 ? '' : 's'}` +

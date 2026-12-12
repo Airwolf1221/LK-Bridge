@@ -24,11 +24,13 @@ beforeAll(async () => {
   const project = stack.runtime.projects.agentDefault().name;
   svc = WikiService.open(':memory:');
   svc.createWiki(project, 'Test', ARKONA_CALENDAR);
-  const png = await sharp({ create: { width: 4, height: 3, channels: 3, background: '#7a3' } }).png().toBuffer();
+  const png = await sharp({ create: { width: 4, height: 3, channels: 3, background: '#7a3' } })
+    .png()
+    .toBuffer();
   const files = new WikiImageFiles(svc.db, imageDir);
   sha = (await files.put(png)).sha256;
   bytes = readFileSync(files.pathOf(sha));
-  stack.runtime.wiki!.attach(svc);
+  stack.runtime.wiki.attach(svc);
 });
 afterAll(async () => {
   stack.runtime.wiki?.attach(null);
@@ -66,7 +68,9 @@ describe('serving wiki images', () => {
     const get = (p: string) => fetch(stack.base + p, { headers: { cookie: stack.cookie } });
     expect((await get(`/wiki-images/00/00/${sha}.webp`)).status).toBe(404);
     expect((await get(`/wiki-images/${sha.slice(0, 2)}/${sha.slice(2, 4)}/${sha}.png`)).status).toBe(404);
-    expect((await get(`/wiki-images/${sha.slice(0, 2)}/${sha.slice(2, 4)}/..%2F..%2Fbridge.db`)).status).toBe(404);
+    expect((await get(`/wiki-images/${sha.slice(0, 2)}/${sha.slice(2, 4)}/..%2F..%2Fbridge.db`)).status).toBe(
+      404,
+    );
     const absent = 'f'.repeat(64);
     expect((await get(imageUrlOf(absent))).status).toBe(404);
   });
@@ -81,12 +85,15 @@ describe('GET /api/admin/wiki/images', () => {
   it('reports the completeness, plainly clean or not, to the owner only', async () => {
     const r = await stack.get('/api/admin/wiki/images');
     expect(r.status).toBe(200);
+    const body = r.json as { clean: boolean; verdict: string };
     // No image pass has run on this wiki: never "clean" by having nothing to check (images.test.ts has clean).
-    expect(r.json.clean).toBe(false);
-    expect(r.json.verdict).toBe(
+    expect(body.clean).toBe(false);
+    expect(body.verdict).toBe(
       'Not clean: no image pass has run on this wiki yet. The switch-over (W3) stays blocked until this report is clean.',
     );
-    expect((await stack.get('/api/admin/wiki/images?quick=1')).json.clean).toBe(false);
+    expect(((await stack.get('/api/admin/wiki/images?quick=1')).json as { clean: boolean }).clean).toBe(
+      false,
+    );
     expect((await stack.get('/api/admin/wiki/images', { cookie: null })).status).toBe(401);
   });
 });

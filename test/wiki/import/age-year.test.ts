@@ -44,7 +44,10 @@ describe('a year-only Age-year is clipped to its Age', () => {
 
   it('leaves a whole Age-year as the year it is', () => {
     expect((textDate(cal, '4A 2') as { date: DateSpec }).date).toEqual({ kind: 'year', year: Y + 1 });
-    expect((textDate(cal, `3A ${Number(last3A) - 1}`) as { date: DateSpec }).date).toEqual({ kind: 'year', year: Y - 1 });
+    expect((textDate(cal, `3A ${Number(last3A) - 1}`) as { date: DateSpec }).date).toEqual({
+      kind: 'year',
+      year: Y - 1,
+    });
     // A finer date is never clipped or widened.
     expect((textDate(cal, 'Azah 20th, 4A 1') as { date: DateSpec }).date).toEqual({
       kind: 'exact',
@@ -59,12 +62,24 @@ describe('a year-only Age-year is clipped to its Age', () => {
     const clipped = yearDate(cal, start);
     expect(eventDate(cal, start, null, 1)).toEqual(clipped);
     expect(cleanTextDate(cal, '4A 1')).toEqual(clipped);
-    const reading = { start, end: null, precision: 'year', shape: null, approximate: false, openStart: false, openEnd: false };
+    const reading = {
+      start,
+      end: null,
+      precision: 'year',
+      shape: null,
+      approximate: false,
+      openStart: false,
+      openEnd: false,
+    };
     expect(readingDate(cal, reading, 5)).toEqual({ date: clipped });
     // A year range whose first year is 4A 1 starts at the Age; one ending in the Third Age's last year ends before it.
     const later = minuteOf({ kind: 'year', year: Y + 2 });
     expect(readingDate(cal, { ...reading, end: later, shape: 'range' }, 5)).toEqual({
-      date: { kind: 'bounded', from: { kind: 'exact', year: Y, month: 'apr', day: 18 }, to: { kind: 'year', year: Y + 2 } },
+      date: {
+        kind: 'bounded',
+        from: { kind: 'exact', year: Y, month: 'apr', day: 18 },
+        to: { kind: 'year', year: Y + 2 },
+      },
     });
     const third = minuteOf({ kind: 'year', year: Y - 3 });
     const lastOf3A = minuteOf({ kind: 'exact', year: Y, month: 'jan', day: 1 });
@@ -84,9 +99,9 @@ describe('a year-only Age-year is clipped to its Age', () => {
       { op: 'link', from: '$p', property: 'capital', to: '$c', start: d },
     ]);
     const held = (day: number) =>
-      w.asOf(WIKI, 'The New Realm', { kind: 'exact', year: Y, month: 'apr', day }, { includeFalse: true }).facts.find(
-        (f) => f.property === 'capital',
-      )!.truth;
+      w
+        .asOf(WIKI, 'The New Realm', { kind: 'exact', year: Y, month: 'apr', day }, { includeFalse: true })
+        .facts.find((f) => f.property === 'capital')!.truth;
     expect(held(17)).toBe('false');
     expect(held(18)).not.toBe('false');
   });

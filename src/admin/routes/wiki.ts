@@ -58,11 +58,19 @@ export const registerWiki: Register = (api, ctx) => {
     try {
       svc.wiki(p.name);
     } catch {
-      throw new AdminHttpError(404, 'WIKI_NOT_IMPORTED', `There is no wiki for ${p.name} yet: import it first.`);
+      throw new AdminHttpError(
+        404,
+        'WIKI_NOT_IMPORTED',
+        `There is no wiki for ${p.name} yet: import it first.`,
+      );
     }
     const dir = rt.wiki?.imageDir;
     if (!dir)
-      throw new AdminHttpError(503, 'WIKI_IMAGES_UNAVAILABLE', 'The wiki’s image directory is not set in this bridge.');
+      throw new AdminHttpError(
+        503,
+        'WIKI_IMAGES_UNAVAILABLE',
+        'The wiki’s image directory is not set in this bridge.',
+      );
     const hosts = rt.wiki?.assetHosts;
     return completenessReport(svc.db, p.name, dir, {
       ...(hosts?.length ? { hosts } : {}),

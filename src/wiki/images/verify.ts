@@ -18,7 +18,8 @@ export interface ImageDirCheck {
 
 export function referencedImages(db: Db): string[] {
   const shas = new Set<string>();
-  for (const r of db.prepare('SELECT sha256 FROM image_files').all() as { sha256: string }[]) shas.add(r.sha256);
+  for (const r of db.prepare('SELECT sha256 FROM image_files').all() as { sha256: string }[])
+    shas.add(r.sha256);
   for (const r of db
     .prepare(
       "SELECT DISTINCT json_extract(content, '$.file') AS file FROM blocks WHERE deleted = 0 AND json_extract(content, '$.type') = 'image' AND json_extract(content, '$.state') = 'local'",
@@ -40,7 +41,8 @@ export function checkImageDir(db: Db, dir: string): ImageDirCheck {
       missing.push(relativePathOf(sha));
       continue;
     }
-    if (createHash('sha256').update(readFileSync(path)).digest('hex') !== sha) corrupt.push(relativePathOf(sha));
+    if (createHash('sha256').update(readFileSync(path)).digest('hex') !== sha)
+      corrupt.push(relativePathOf(sha));
   }
   return { referenced: refs.length, missing, corrupt };
 }

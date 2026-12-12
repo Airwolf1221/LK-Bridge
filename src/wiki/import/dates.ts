@@ -44,7 +44,10 @@ export function ageYearBounds(cal: WikiCalendar, minute: number): { from: DatePo
   const m = cal.calendar.engine.resolve(minute);
   const year = cal.yearRange(m.kcy);
   const lo = Math.max(year.lo, m.era.startsAt);
-  const hi = m.era.endsBefore === null || m.era.endsBefore === undefined ? year.hi : Math.min(year.hi, m.era.endsBefore);
+  const hi =
+    m.era.endsBefore === null || m.era.endsBefore === undefined
+      ? year.hi
+      : Math.min(year.hi, m.era.endsBefore);
   if (lo === year.lo && hi === year.hi) return null;
   return { from: pointAt(cal, lo, 'day'), to: pointAt(cal, hi - 1, 'day') };
 }
@@ -104,13 +107,20 @@ export function readingDate(
     return { why: 'only a lower bound is written (“after …”), which a wiki date cannot hold yet' };
   if (r.openStart) {
     const by = r.end ?? r.start;
-    return { date: { kind: 'unknown', by: p === 'year' ? (ageYearBounds(cal, by)?.to ?? pointAt(cal, by, p)) : pointAt(cal, by, p) } };
+    return {
+      date: {
+        kind: 'unknown',
+        by: p === 'year' ? (ageYearBounds(cal, by)?.to ?? pointAt(cal, by, p)) : pointAt(cal, by, p),
+      },
+    };
   }
   if (r.shape === 'range' && r.end !== null && r.end > r.start) {
     const from = pointAt(cal, r.start, p);
     const to = pointAt(cal, r.end, p);
     if (JSON.stringify(from) !== JSON.stringify(to))
-      return { date: p === 'year' ? clippedRange(cal, r.start, r.end) : ({ kind: 'bounded', from, to } as DateSpec) };
+      return {
+        date: p === 'year' ? clippedRange(cal, r.start, r.end) : ({ kind: 'bounded', from, to }),
+      };
   }
   const at = pointAt(cal, r.start, p);
   if (r.approximate)

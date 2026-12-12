@@ -303,7 +303,9 @@ describe('W2b (ADR 0108) in the tools', () => {
   it('wiki_impact: an entity’s answer says what it covered, and lists unlinked text apart', async () => {
     const r = await call('wiki_impact', { item: 'Mehrana al-Khalid' });
     expect(r.isError).toBe(false);
-    expect(r.body.covered.statement).toMatch(/^Searched mentions, typed links, facts with it as their value, event participation pointing at Mehrana al-Khalid/);
+    expect(r.body.covered.statement).toMatch(
+      /^Searched mentions, typed links, facts with it as their value, event participation pointing at Mehrana al-Khalid/,
+    );
     expect(r.body.unlinkedText.label).toBe('unlinked text');
     expect(Array.isArray(r.body.links)).toBe(true);
     expect(Array.isArray(r.body.events)).toBe(true);

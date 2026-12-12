@@ -126,9 +126,11 @@ function mockLk(bytes: Map<string, Buffer>, calls: string[]): LkClient {
         return o.run(new AbortController().signal);
       },
     },
-    fetch: async (url: string) => {
+    fetch: (url: string) => {
       const b = bytes.get(url);
-      return b ? new Response(new Uint8Array(b), { status: 200 }) : new Response('', { status: 404 });
+      return Promise.resolve(
+        b ? new Response(new Uint8Array(b), { status: 200 }) : new Response('', { status: 404 }),
+      );
     },
   } as unknown as LkClient;
 }
@@ -138,7 +140,6 @@ let f: Built;
 let dir: string;
 let svc: WikiService;
 let first: ImportReport;
-const governed: string[] = [];
 const fetchable = new Map<string, Buffer>();
 
 async function run(o: Partial<ImportOptions> = {}): Promise<ImportReport> {
@@ -210,14 +211,12 @@ describe('the image pass', () => {
     // The library asset has the same bytes as `dup`: read and converted once.
     expect(p.bytes).toEqual({ fromSnapshots: 6, fetched: 0, reused: 1 });
     expect(p.local).toBe(7);
-    expect(p.missing).toEqual([
-      {
-        ref: expect.stringMatching(/^url:[0-9a-f]{64}$/),
-        asset: null,
-        pages: ['[BSRC] Mehrana al-Khalid - Character Core'],
-        why: expect.stringContaining('the running bridge fetches it through the governor'),
-      },
-    ]);
+    expect(p.missing).toHaveLength(1);
+    const gone = p.missing[0]!;
+    expect(gone.ref).toMatch(/^url:[0-9a-f]{64}$/);
+    expect(gone.asset).toBeNull();
+    expect(gone.pages).toEqual(['[BSRC] Mehrana al-Khalid - Character Core']);
+    expect(gone.why).toContain('the running bridge fetches it through the governor');
   });
 
   it('stores each file once, by the fingerprint of its WebP bytes, and keeps a WebP byte for byte', () => {
@@ -227,7 +226,9 @@ describe('the image pass', () => {
     expect(p.files.shared).toBe(1);
     expect(p.files.webpPassthrough).toBe(1);
     const row = svc.db
-      .prepare("SELECT f.sha256, f.mode FROM image_sources s JOIN image_files f ON f.sha256 = s.file_sha256 WHERE s.source_sha256 = ?")
+      .prepare(
+        'SELECT f.sha256, f.mode FROM image_sources s JOIN image_files f ON f.sha256 = s.file_sha256 WHERE s.source_sha256 = ?',
+      )
       .get(sha(bytes.art2)) as { sha256: string; mode: string };
     expect(row).toEqual({ sha256: sha(bytes.art2), mode: 'webp_passthrough' });
     expect(readFileSync(join(dir, relativePathOf(row.sha256)))).toEqual(bytes.art2);
@@ -253,7 +254,8 @@ describe('the image pass', () => {
     const b = imageOfBlock('Mehrana al-Khalid|Character Art', 'Court dress');
     const fs = facts(b.image!);
     const mehrana = svc.entity(WIKI, 'Mehrana al-Khalid');
-    const id = (svc.db.prepare('SELECT id FROM entities WHERE uid = ?').get(mehrana.uid) as { id: number }).id;
+    const id = (svc.db.prepare('SELECT id FROM entities WHERE uid = ?').get(mehrana.uid) as { id: number })
+      .id;
     expect(fs.find((x) => x.property === 'depicts')?.value_entity).toBe(id);
     expect(fs.find((x) => x.property === 'authority')?.value_enum).toBe('unreviewed');
     const period = fs.find((x) => x.property === 'period')!;
@@ -266,7 +268,14 @@ describe('the image pass', () => {
     const b = imageOfBlock('Mehrana al-Khalid & Tarek Voss|Relationship', 'The two at court');
     const depicted = facts(b.image!)
       .filter((x) => x.property === 'depicts')
-      .map((x) => (svc.db.prepare('SELECT display_name FROM entities WHERE id = ?').get(x.value_entity) as { display_name: string }).display_name)
+      .map(
+        (x) =>
+          (
+            svc.db.prepare('SELECT display_name FROM entities WHERE id = ?').get(x.value_entity) as {
+              display_name: string;
+            }
+          ).display_name,
+      )
       .sort();
     expect(depicted).toEqual(['Mehrana al-Khalid', 'Mehrana al-Khalid & Tarek Voss', 'Tarek Voss']);
   });
@@ -277,11 +286,19 @@ describe('the image pass', () => {
       origins: string;
       state: string;
     }[];
-    expect(rows.find((r) => r.lk_ref === 'asset:as_lib1')).toMatchObject({ origins: '["library"]', state: 'local' });
-    expect(rows.find((r) => r.lk_ref === 'asset:as_map')).toMatchObject({ origins: '["map"]', state: 'local' });
+    expect(rows.find((r) => r.lk_ref === 'asset:as_lib1')).toMatchObject({
+      origins: '["library"]',
+      state: 'local',
+    });
+    expect(rows.find((r) => r.lk_ref === 'asset:as_map')).toMatchObject({
+      origins: '["map"]',
+      state: 'local',
+    });
     expect(JSON.stringify(rows)).not.toContain('assets.example');
     const lib = svc.db
-      .prepare("SELECT e.display_name FROM image_lk l JOIN entities e ON e.id = l.entity_id WHERE l.lk_ref = 'asset:as_lib1'")
+      .prepare(
+        "SELECT e.display_name FROM image_lk l JOIN entities e ON e.id = l.entity_id WHERE l.lk_ref = 'asset:as_lib1'",
+      )
       .get() as { display_name: string };
     // The library asset shares its bytes with `dup` on the art page: one entity, named by the library.
     expect(lib.display_name).toBe('Unused emblem');
@@ -354,7 +371,9 @@ describe('the image pass', () => {
     expect(travel.find((x) => x.property === 'authority')?.value_enum).toBe('unreviewed');
     // The ruling is a record, with the owner's words.
     expect(
-      svc.db.prepare('SELECT words, decided_on FROM rulings WHERE uid = ?').get(JSON.parse(auth.rulings)[0]),
+      svc.db
+        .prepare('SELECT words, decided_on FROM rulings WHERE uid = ?')
+        .get((JSON.parse(auth.rulings) as string[])[0]),
     ).toEqual({ words: 'The court-dress art is the reference for Mehrana.', decided_on: '2026-12-12' });
   });
 });

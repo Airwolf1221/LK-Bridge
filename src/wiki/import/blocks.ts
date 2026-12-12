@@ -424,7 +424,9 @@ function block(b: unknown, path: string, frames: Frame[], ctx: Ctx): void {
         key,
         {
           type: 'image',
-          ...(local ? { state: 'local', file: local.file, image: local.image } : { source: url, state: 'awaiting_download' }),
+          ...(local
+            ? { state: 'local', file: local.file, image: local.image }
+            : { source: url, state: 'awaiting_download' }),
           ...(asset ? { asset } : {}),
           ...(str(b.alt) ? { alt: str(b.alt)! } : {}),
           ...(str(b.title) ? { title: str(b.title)! } : {}),

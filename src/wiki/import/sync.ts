@@ -25,10 +25,9 @@ export interface ShadowSyncOptions {
    * limits, and the governed fetch of an image no snapshot holds (a change snapshot never downloads one). Absent: no
    * image pass.
    */
-  readonly images?: (projectId: string) => Pick<
-    ImportOptions,
-    'imageDir' | 'imageConcurrency' | 'imageLimits' | 'fetchImage'
-  >;
+  readonly images?: (
+    projectId: string,
+  ) => Pick<ImportOptions, 'imageDir' | 'imageConcurrency' | 'imageLimits' | 'fetchImage'>;
   readonly log?: { info(o: object, m: string): void; warn(o: object, m: string): void };
 }
 

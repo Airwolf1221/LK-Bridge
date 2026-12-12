@@ -11,7 +11,9 @@ import type { SnapshotSource } from '../../audits/reader.js';
 import { isHiddenDocument } from '../../documents/hidden.js';
 import { plainText, type BlockContent } from '../content.js';
 import type { WikiService } from '../service.js';
-import { derivedUid } from './blocks.js';
+import { viewHref } from '../views.js';
+import { derivedUid, documentHref } from './blocks.js';
+import { classifyName } from '../../tree/classify.js';
 import { layWorld } from './source.js';
 
 type Obj = Record<string, unknown>;
@@ -37,13 +39,24 @@ const runText = (runs: unknown): string =>
         .join('')
     : '';
 
-/** LegendKeeper blocks as plain text (each block's own text, then its children's; an image's alt and title). */
-export function lkPlainText(blocks: readonly unknown[]): string {
+/**
+ * LegendKeeper blocks as plain text (each block's own text, then its children's; an image's alt and title). W2b (ADR
+ * 0108, part 4 item 8): a collection has no text here (it is compared by the pages it lists, below); a link block to a
+ * page reads as the words the wiki gives it, when `linkWords` knows the page.
+ */
+export function lkPlainText(
+  blocks: readonly unknown[],
+  linkWords: (resourceId: string, documentId: string | null) => string | null = () => null,
+): string {
   const parts: string[] = [];
   const walk = (b: unknown) => {
     if (!isObj(b)) return;
     const kind = str(b.kind);
-    if (kind === 'image') parts.push(...[str(b.alt), str(b.title)].filter((x): x is string => !!x));
+    if (kind === 'resourceLink') {
+      const id = str(b.resourceId);
+      const words = id ? linkWords(id, str(b.documentId)) : null;
+      if (words) parts.push(words);
+    } else if (kind === 'image') parts.push(...[str(b.alt), str(b.title)].filter((x): x is string => !!x));
     else if (kind === 'code') parts.push(str(b.text) ?? '');
     else if (kind === 'keyValue')
       for (const r of Array.isArray(b.rows) ? (b.rows as unknown[]) : [])
@@ -55,8 +68,72 @@ export function lkPlainText(blocks: readonly unknown[]): string {
   return normaliseText(parts.join(' '));
 }
 
+/** The wiki's blocks as plain text. W2b (part 4 item 8): a list converted from a collection is left out (compared by its pages). */
 export function wikiPlainText(blocks: readonly BlockContent[]): string {
-  return normaliseText(blocks.map(plainText).join(' '));
+  return normaliseText(
+    blocks
+      .filter((b) => !(b.type === 'list' && b.collection))
+      .map(plainText)
+      .join(' '),
+  );
+}
+
+/** What a run points at: `e:<entity uid>` for a mention, the address of a link, or null. */
+const targetOfRun = (run: readonly unknown[]): string | null => {
+  for (const i of run)
+    if (isObj(i)) {
+      if (i.type === 'mention' && typeof i.entity === 'string') return `e:${i.entity}`;
+      if (i.type === 'text' && typeof i.href === 'string') return i.href;
+    }
+  return null;
+};
+
+/** The wiki's lists converted from collections, in order: each item's target and words. */
+export function wikiCollections(
+  blocks: readonly BlockContent[],
+): { target: string | null; words: string }[][] {
+  const out: { target: string | null; words: string }[][] = [];
+  for (const b of blocks)
+    if (b.type === 'list' && b.collection)
+      out.push(
+        b.items.map((it) => ({
+          target: targetOfRun(it.content),
+          words: normaliseText(plainText({ type: 'paragraph', content: it.content })),
+        })),
+      );
+  return out;
+}
+
+/** LegendKeeper's collection blocks in document order (at any depth), with their items and filter. */
+export function lkCollections(
+  blocks: readonly unknown[],
+): { items: { resourceId: string; documentId: string | null }[]; filter: unknown }[] {
+  const out: { items: { resourceId: string; documentId: string | null }[]; filter: unknown }[] = [];
+  const walk = (b: unknown) => {
+    if (!isObj(b)) return;
+    if (str(b.kind) === 'resourceCollection')
+      out.push({
+        items: (Array.isArray(b.items) ? (b.items as unknown[]) : [])
+          .filter(isObj)
+          .map((i) => ({ resourceId: str(i.resourceId), documentId: str(i.documentId) }))
+          .filter((i): i is { resourceId: string; documentId: string | null } => i.resourceId !== null),
+        filter: b.filter ?? null,
+      });
+    if (Array.isArray(b.children)) for (const c of b.children as unknown[]) walk(c);
+  };
+  for (const b of blocks) walk(b);
+  return out;
+}
+
+export interface CollectionDifference {
+  readonly page: string;
+  readonly document: string;
+  /** Which converted collection of the document (from 1), in document order. */
+  readonly collection: number;
+  /** The pages LegendKeeper's collection lists that the wiki holds, by the words the wiki gives them. */
+  readonly legendKeeper: string[];
+  /** The pages the wiki's converted list holds. */
+  readonly wiki: string[];
 }
 
 export interface FirstDifference {
@@ -80,6 +157,16 @@ export interface ShadowReport {
   readonly comparedAt: string;
   readonly pages: { readonly compared: number; readonly matching: number; readonly differing: number };
   readonly differing: { page: string; document: string; difference: FirstDifference | null; why?: string }[];
+  /**
+   * W2b (ADR 0108, part 4 item 8): converted collections, compared by the pages listed: each LegendKeeper collection
+   * that is not navigation, its items the wiki holds (others were not imported, and the import report says so), against
+   * the wiki's converted list. A clean import reads no differences.
+   */
+  readonly collections: {
+    readonly compared: number;
+    readonly matching: number;
+    readonly differing: CollectionDifference[];
+  };
   readonly mentions: { resolved: number; unresolved: number; unresolvedList: unknown[] };
   readonly facts: { mapped: number; unmapped: number; unmappedList: unknown[]; unknownFields: unknown };
   readonly unclassified: unknown[];
@@ -110,6 +197,78 @@ export async function shadowCompare(
     .prepare("SELECT report FROM import_runs WHERE wiki_id = ? AND kind = 'full' ORDER BY id DESC LIMIT 1")
     .get(w.id) as { report: string | null } | undefined;
   const fullReport = (fullRun?.report ? JSON.parse(fullRun.report) : {}) as Obj;
+  // W2b (part 4 item 8): what each LegendKeeper page or document is in the wiki, as the import's resolver made it.
+  const pageEntity = new Map(
+    (
+      svc.db
+        .prepare(
+          'SELECT p.page_id, e.uid FROM import_pages p JOIN entities e ON e.id = p.entity_id WHERE p.wiki_id = ?',
+        )
+        .all(w.id) as { page_id: string; uid: string }[]
+    ).map((x) => [x.page_id, x.uid]),
+  );
+  const disposition = new Map(
+    (
+      svc.db.prepare('SELECT page_id, disposition FROM import_pages WHERE wiki_id = ?').all(w.id) as {
+        page_id: string;
+        disposition: string;
+      }[]
+    ).map((x) => [x.page_id, x.disposition]),
+  );
+  const docKeys = new Map(
+    (
+      svc.db
+        .prepare(
+          "SELECT key, item_uid FROM import_keys WHERE wiki_id = ? AND item_kind = 'document' AND (key LIKE 'gov:%' OR key LIKE 'wdoc:%')",
+        )
+        .all(w.id) as { key: string; item_uid: string }[]
+    ).map((x) => [x.key.slice(x.key.indexOf(':') + 1), x.item_uid]),
+  );
+  const children = new Map<string, Set<string>>();
+  for (const p of world.pages.values())
+    if (p.parentId) children.set(p.parentId, (children.get(p.parentId) ?? new Set()).add(p.id));
+  /** The targets the import may have given a page (a page split into several wiki documents may stand for any). */
+  const targetsOf = (resourceId: string, documentId: string | null): string[] => {
+    const named = documentId ? docKeys.get(documentId) : undefined;
+    if (named) return [documentHref(named)];
+    const e = pageEntity.get(resourceId);
+    if (e) return [`e:${e}`];
+    if (disposition.get(resourceId) === 'generated') return [viewHref('chronology')];
+    if (resourceId === world.rootId) return [];
+    return [...(world.pages.get(resourceId)?.docs.values() ?? [])]
+      .map((d) => docKeys.get(d.id))
+      .filter((u): u is string => !!u)
+      .map(documentHref);
+  };
+  const entityName = svc.db.prepare('SELECT display_name AS name FROM entities WHERE uid = ?');
+  const documentName = svc.db.prepare('SELECT name FROM documents WHERE uid = ?');
+  const wordsOf = (target: string): string | null => {
+    if (target.startsWith('e:'))
+      return (entityName.get(target.slice(2)) as { name: string } | undefined)?.name ?? null;
+    if (target.startsWith('wiki:document/'))
+      return (
+        (documentName.get(target.slice('wiki:document/'.length)) as { name: string } | undefined)?.name ??
+        null
+      );
+    return null;
+  };
+  const linkWords = (resourceId: string, documentId: string | null): string | null => {
+    const t = targetsOf(resourceId, documentId)[0];
+    if (!t) return null;
+    if (t === viewHref('chronology')) {
+      const page = world.pages.get(resourceId);
+      return page ? classifyName(page.name).displayName : null;
+    }
+    return wordsOf(t);
+  };
+  /** LegendKeeper's automatic list of a page's children (the importer's test): navigation, not converted. */
+  const isNavigation = (pageId: string, c: { items: { resourceId: string }[]; filter: unknown }): boolean => {
+    const kids = children.get(pageId) ?? new Set<string>();
+    const ids = c.items.map((i) => i.resourceId);
+    if (ids.length === 0) return c.filter !== null && /parent/i.test(JSON.stringify(c.filter));
+    return kids.size === ids.length && new Set(ids).size === ids.length && ids.every((i) => kids.has(i));
+  };
+  const collections = { compared: 0, matching: 0, differing: [] as CollectionDifference[] };
   const differing: ShadowReport['differing'] = [];
   let matching = 0;
   for (const r of rows) {
@@ -123,8 +282,10 @@ export async function shadowCompare(
     for (const d of page.docs.values()) {
       if (d.type !== 'page' || isHiddenDocument(d.name)) continue;
       const piece = await source.piece(d.sha256);
-      const lk = lkPlainText(isObj(piece) && Array.isArray(piece.blocks) ? (piece.blocks as unknown[]) : []);
-      const uid = derivedUid('d', `${wiki}|doc:${d.id}`);
+      const lkBlocks = isObj(piece) && Array.isArray(piece.blocks) ? (piece.blocks as unknown[]) : [];
+      const lk = lkPlainText(lkBlocks, linkWords);
+      // A tab of a governance, guide or narrative page became a wiki-level document; any other, its entity's document.
+      const uid = docKeys.get(d.id) ?? derivedUid('d', `${wiki}|doc:${d.id}`);
       if (svc.store.versionOf('document', uid) === null) {
         same = false;
         differing.push({
@@ -135,13 +296,41 @@ export async function shadowCompare(
         });
         continue;
       }
-      const text = wikiPlainText(
-        (blocksOf.all(uid) as { content: string }[]).map((x) => JSON.parse(x.content) as BlockContent),
+      const wikiBlocks = (blocksOf.all(uid) as { content: string }[]).map(
+        (x) => JSON.parse(x.content) as BlockContent,
       );
+      const text = wikiPlainText(wikiBlocks);
       const diff = firstDifference(lk, text);
       if (diff) {
         same = false;
         differing.push({ page: r.name, document: d.name ?? d.id, difference: diff });
+      }
+      // The collections: LegendKeeper's that the import converted (not navigation, with an item the wiki holds),
+      // paired in order with the wiki's converted lists, item by item.
+      const expected = lkCollections(lkBlocks)
+        .filter((c) => !isNavigation(r.page_id, c))
+        .map((c) => c.items.map((i) => targetsOf(i.resourceId, i.documentId)).filter((t) => t.length > 0))
+        .filter((c) => c.length > 0);
+      const held = wikiCollections(wikiBlocks);
+      for (let i = 0; i < Math.max(expected.length, held.length); i++) {
+        const want = expected[i] ?? [];
+        const got = held[i] ?? [];
+        collections.compared++;
+        const ok =
+          want.length === got.length &&
+          want.every((t, j) => got[j]!.target !== null && t.includes(got[j]!.target));
+        if (ok) {
+          collections.matching++;
+          continue;
+        }
+        same = false;
+        collections.differing.push({
+          page: r.name,
+          document: d.name ?? d.id,
+          collection: i + 1,
+          legendKeeper: want.map((t) => wordsOf(t[0]!) ?? t[0]!),
+          wiki: got.map((g) => g.words),
+        });
       }
     }
     if (same) matching++;
@@ -165,6 +354,7 @@ export async function shadowCompare(
     comparedAt: new Date().toISOString(),
     pages: { compared: rows.length, matching, differing: rows.length - matching },
     differing,
+    collections,
     mentions: {
       resolved: Number(mentions.resolved ?? 0),
       unresolved: unresolved.length,
@@ -186,6 +376,7 @@ export async function shadowCompare(
 export function summariseShadow(r: ShadowReport): string {
   const lines = [
     `Shadow comparison of the wiki “${r.wiki}” with snapshot ${r.snapshot}: ${r.pages.compared} pages compared, ${r.pages.matching} match exactly, ${r.pages.differing} differ.`,
+    `Converted collections, by the pages listed: ${r.collections.compared} compared, ${r.collections.matching} match, ${r.collections.differing.length} differ.`,
     `Mentions: ${r.mentions.resolved} resolved, ${r.mentions.unresolved} unresolved. Facts: ${r.facts.mapped} mapped, ${r.facts.unmapped} unmapped. Unclassified pages: ${r.unclassified.length}.`,
   ];
   for (const d of r.differing.slice(0, 50))
@@ -193,5 +384,9 @@ export function summariseShadow(r: ShadowReport): string {
       `- ${d.page} / ${d.document}: ${d.why ?? `first difference at character ${d.difference!.at}: LegendKeeper “${d.difference!.legendKeeper}” — wiki “${d.difference!.wiki}”`}`,
     );
   if (r.differing.length > 50) lines.push(`… and ${r.differing.length - 50} more (in the JSON).`);
+  for (const c of r.collections.differing.slice(0, 20))
+    lines.push(
+      `- ${c.page} / ${c.document}, collection ${c.collection}: LegendKeeper lists ${c.legendKeeper.length} (${c.legendKeeper.join(', ') || 'none'}), the wiki ${c.wiki.length} (${c.wiki.join(', ') || 'none'})`,
+    );
   return lines.join('\n');
 }

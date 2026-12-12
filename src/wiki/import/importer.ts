@@ -84,6 +84,9 @@ const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 
 export const IMPORTER = 'importer';
 /** Bumped when the mapping changes, so a re-run re-imports everything once. */
+/** The disposition reason of a [NAV] index (W2b, part 4 item 4, resolves mentions of one). */
+const NAV_REASON = 'a [NAV] index';
+
 /** W2b (part 4 item 2): the identity fields a relationship page copies from its participants. */
 const IDENTITY_COPY = new Set(['culture', 'surname', 'given_name']);
 
@@ -135,7 +138,11 @@ export interface ImportOptions {
   /** W2b: conversions at once (WIKI_IMAGE_CONCURRENCY, default 2). */
   readonly imageConcurrency?: number;
   /** W2b: the converter's pixel, frame and time limits (IMAGE_MAX_PIXELS, IMAGE_MAX_FRAMES, IMAGE_CONVERT_TIMEOUT_MS). */
-  readonly imageLimits?: { readonly maxPixels: number; readonly maxFrames: number; readonly timeoutMs: number };
+  readonly imageLimits?: {
+    readonly maxPixels: number;
+    readonly maxFrames: number;
+    readonly timeoutMs: number;
+  };
   /** W2b: the governed fetch of an image no snapshot holds (the running bridge's); absent: it stays missing. */
   readonly fetchImage?: (url: string) => Promise<Uint8Array | null>;
   /** W2b: the owner's rulings from a rulings file, recorded in the wiki and obeyed (src/wiki/import/rulings.ts). */
@@ -682,7 +689,7 @@ export class Importer {
           this.dispose(plan, 'guide', 'in the Design References: material for agents, a wiki-level guide');
         }
       } else if (labels.lifecycle === 'Archived') this.dispose(plan, 'archived', 'Archived');
-      else if (c.kind === 'index' && c.role === 'nav') this.dispose(plan, 'navigation', 'a [NAV] index');
+      else if (c.kind === 'index' && c.role === 'nav') this.dispose(plan, 'navigation', NAV_REASON);
       else if (c.kind === 'index' && labels.lifecycle === 'Working')
         this.dispose(plan, 'navigation', 'the Working area’s index');
       else if (c.kind === 'index') {
@@ -1220,11 +1227,54 @@ export class Importer {
       // W2b (part 4 item 3): the generated Universal Chronology (and the pages generated from it) is the wiki's own
       // generated chronology view: the words kept, linked to wiki:view/chronology.
       const g = this.plans.get(resourceId);
-      if (g?.disposition === 'generated') return { view: 'chronology' as const, name: classifyName(g.rawName).displayName };
+      if (g?.disposition === 'generated')
+        return { view: 'chronology' as const, name: classifyName(g.rawName).displayName };
+      // W2b (part 4 item 4): a [NAV] page that plainly belongs to one subject stands for that subject's entity.
+      if (g && g.disposition === 'navigation' && g.reason === NAV_REASON) {
+        const n = this.navSubject(resourceId);
+        if ('entity' in n) return { entity: n.entity, name: this.subjects.get(n.subject)?.name ?? '' };
+      }
       const wd = resourceId !== this.world.rootId ? this.wikiDocs.get(resourceId)?.[0] : undefined;
       return wd ? { document: wd.uid, name: wd.name } : null;
     };
   }
+
+  /**
+   * W2b (ADR 0108, part 4 item 4): the one subject a [NAV] page plainly belongs to: every imported page under it (at
+   * any depth) is part of the same entity. Otherwise, why not (none under it, or several subjects), for the report.
+   */
+  private navSubject(pageId: string): { entity: string; subject: string } | { why: string } {
+    const hit = this.navCache.get(pageId);
+    if (hit) return hit;
+    const subjects = new Set<string>();
+    const walk = (id: string, depth: number) => {
+      if (depth > 6) return;
+      for (const k of this.children.get(id) ?? []) {
+        const plan = this.plans.get(k);
+        if (plan?.subject && this.pageEntity.has(k)) subjects.add(plan.subject);
+        walk(k, depth + 1);
+      }
+    };
+    walk(pageId, 0);
+    // Or it is named for one subject (“[NAV] Mehrana al-Khalid”), and nothing under it belongs to another.
+    if (subjects.size === 0) {
+      const want = normKey(subjectName(classifyName(this.plans.get(pageId)!.rawName).displayName));
+      const named = [...this.subjects.values()].filter((x) => !x.event && normKey(x.name) === want);
+      if (named.length === 1 && this.pageEntity.size) subjects.add(named[0]!.key);
+    }
+    const out: { entity: string; subject: string } | { why: string } =
+      subjects.size === 1
+        ? { entity: this.entityUid([...subjects][0]!), subject: [...subjects][0]! }
+        : {
+            why:
+              subjects.size === 0
+                ? 'a [NAV] page with no imported page under it, named for no one subject: its words are kept as text'
+                : `a [NAV] page grouping ${subjects.size} subjects, not one: its words are kept as text`,
+          };
+    this.navCache.set(pageId, out);
+    return out;
+  }
+  private readonly navCache = new Map<string, { entity: string; subject: string } | { why: string }>();
 
   /** W2a.2: LegendKeeper document id → the wiki-level document it became. */
   private wikiDocByLk = new Map<string, WikiDocPlan>();
@@ -1454,11 +1504,18 @@ export class Importer {
           const b = sorted[j]!;
           if (a.key.length < 3 || b.key === a.key) continue;
           if (b.key.startsWith(`${a.key} `) && normKey(subjectName(b.name)) !== a.key)
-            out.push({ type, names: [a.name, b.name], why: 'one name is the other’s with more words after it' });
+            out.push({
+              type,
+              names: [a.name, b.name],
+              why: 'one name is the other’s with more words after it',
+            });
         }
     }
     this.report.grouping.likelySplits = out.sort(
-      (x, y) => x.type.localeCompare(y.type) || x.names[0].localeCompare(y.names[0]) || x.names[1].localeCompare(y.names[1]),
+      (x, y) =>
+        x.type.localeCompare(y.type) ||
+        x.names[0].localeCompare(y.names[0]) ||
+        x.names[1].localeCompare(y.names[1]),
     );
   }
 
@@ -1597,13 +1654,18 @@ export class Importer {
       });
       if (numbered.length) why.push(`pages with a regnal numeral beside the plain name (${numbered.length})`);
       const noted = pages.flatMap((p) =>
-        parseAliases(rowOf(p.rows, 'Aliases')?.text ?? '').filter((a) => a.note && /\bregnal name\b|\bincarnation\b|\breborn\b|\brebirth\b/i.test(a.note)),
+        parseAliases(rowOf(p.rows, 'Aliases')?.text ?? '').filter(
+          (a) => a.note && /\bregnal name\b|\bincarnation\b|\breborn\b|\brebirth\b/i.test(a.note),
+        ),
       );
-      if (noted.length) why.push(`aliases noted as regnal names or incarnations (${noted.map((a) => a.name).join('; ')})`);
+      if (noted.length)
+        why.push(`aliases noted as regnal names or incarnations (${noted.map((a) => a.name).join('; ')})`);
       if (pages.some((p) => /\bincarnation\b/i.test(p.display))) why.push('a page about an incarnation');
       if (
         pages.some((p) =>
-          /\b(first|second|third|previous|former)\s+(life|incarnation)\b/i.test(p.rows.map((r) => r.text).join(' ')),
+          /\b(first|second|third|previous|former)\s+(life|incarnation)\b/i.test(
+            p.rows.map((r) => r.text).join(' '),
+          ),
         )
       )
         why.push('its Temporal Scope or Life State names more than one life');
@@ -1673,7 +1735,8 @@ export class Importer {
     this.imagePass = pass;
     this.report.imagePass = await pass.run();
     for (const [id, p] of periods)
-      if (!p.date) this.report.imagePass.period.undated.push({ page: this.plans.get(id)!.rawName, text: p.text });
+      if (!p.date)
+        this.report.imagePass.period.undated.push({ page: this.plans.get(id)!.rawName, text: p.text });
   }
 
   /** A Character Art page: its Reference Type is Character Art (or the pack gives it that role). */
@@ -2068,7 +2131,12 @@ export class Importer {
     if (s.identity)
       for (const [i, inc] of s.identity.incarnations.entries()) {
         for (const a of inc.aliases ?? [])
-          add('alias', { text: a }, { rulings: [s.identity.uid], note: "from the owner's identity ruling" }, i);
+          add(
+            'alias',
+            { text: a },
+            { rulings: [s.identity.uid], note: "from the owner's identity ruling" },
+            i,
+          );
         if (inc.born) {
           const cal = this.cal();
           const d = cal ? cleanTextDate(cal, inc.born) : null;
@@ -2084,47 +2152,47 @@ export class Importer {
       const cal = this.cal();
       const lives = s.identity ? s.identity.incarnations.length : 1;
       for (let life = 0; life < lives; life++)
-      for (const kind of ['birth', 'death'] as const) {
-        if (!cal) break;
-        // W2b: under an identity ruling, a reading belongs to the incarnation its page does.
-        const rs = (this.lifeDates.get(s.key) ?? []).filter(
-          (r) => r.kind === kind && (s.lifeOf?.get(r.pageId) ?? 0) === life,
-        );
-        if (rs.length === 0) continue;
-        curLife = life;
-        const dates = new Map<string, { date: DateSpec; text: string; legacy?: string }>();
-        const bad: string[] = [];
-        for (const r of rs) {
-          if (r.unreadable || r.start === null) {
-            // A legacy era date (1E–4E) the check left unread: converted through LEGACY_ERA_MAP, to the year (the
-            // conversion's precision), and recorded as converted. Anything else is listed as unreadable.
-            const l = textPoint(cal, r.valueText, this.eraMap);
-            if ('date' in l && l.legacy) {
-              dates.set(canonical(l.date), { date: l.date, text: r.valueText, legacy: l.legacy });
-              this.report.lifeDates.legacy.push({ subject: s.name, kind, converted: l.legacy });
-            } else bad.push(`“${r.valueText}”: ${r.unreadable ?? 'no date was read'}`);
-            continue;
-          }
-          const d = readingDate(cal, r, this.margin);
-          if ('why' in d) bad.push(`“${r.valueText}”: ${d.why}`);
-          else dates.set(canonical(d.date), { date: d.date, text: r.valueText });
-        }
-        for (const b of bad) this.report.lifeDates.unreadable.push({ subject: s.name, kind, value: b });
-        if (dates.size === 1) {
-          const only = [...dates.values()][0]!;
-          add(
-            kind === 'birth' ? 'born' : 'died',
-            { date: only.date },
-            only.legacy ? { note: `converted from a legacy date: ${only.legacy}` } : {},
+        for (const kind of ['birth', 'death'] as const) {
+          if (!cal) break;
+          // W2b: under an identity ruling, a reading belongs to the incarnation its page does.
+          const rs = (this.lifeDates.get(s.key) ?? []).filter(
+            (r) => r.kind === kind && (s.lifeOf?.get(r.pageId) ?? 0) === life,
           );
-          this.report.lifeDates.imported++;
-        } else if (dates.size > 1)
-          this.report.lifeDates.conflicting.push({
-            subject: s.name,
-            kind,
-            values: [...dates.values()].map((d) => d.text),
-          });
-      }
+          if (rs.length === 0) continue;
+          curLife = life;
+          const dates = new Map<string, { date: DateSpec; text: string; legacy?: string }>();
+          const bad: string[] = [];
+          for (const r of rs) {
+            if (r.unreadable || r.start === null) {
+              // A legacy era date (1E–4E) the check left unread: converted through LEGACY_ERA_MAP, to the year (the
+              // conversion's precision), and recorded as converted. Anything else is listed as unreadable.
+              const l = textPoint(cal, r.valueText, this.eraMap);
+              if ('date' in l && l.legacy) {
+                dates.set(canonical(l.date), { date: l.date, text: r.valueText, legacy: l.legacy });
+                this.report.lifeDates.legacy.push({ subject: s.name, kind, converted: l.legacy });
+              } else bad.push(`“${r.valueText}”: ${r.unreadable ?? 'no date was read'}`);
+              continue;
+            }
+            const d = readingDate(cal, r, this.margin);
+            if ('why' in d) bad.push(`“${r.valueText}”: ${d.why}`);
+            else dates.set(canonical(d.date), { date: d.date, text: r.valueText });
+          }
+          for (const b of bad) this.report.lifeDates.unreadable.push({ subject: s.name, kind, value: b });
+          if (dates.size === 1) {
+            const only = [...dates.values()][0]!;
+            add(
+              kind === 'birth' ? 'born' : 'died',
+              { date: only.date },
+              only.legacy ? { note: `converted from a legacy date: ${only.legacy}` } : {},
+            );
+            this.report.lifeDates.imported++;
+          } else if (dates.size > 1)
+            this.report.lifeDates.conflicting.push({
+              subject: s.name,
+              kind,
+              values: [...dates.values()].map((d) => d.text),
+            });
+        }
     }
     // Former names (renames carry real-world times, never in-world dates: undated, ended by the present).
     for (const old of this.formerNames(s)) {
@@ -2261,7 +2329,10 @@ export class Importer {
     if (s.identity && life) {
       for (const [i, inc] of s.identity.incarnations.entries()) {
         const uid = this.lifeUid(s.key, i);
-        const nameUid = derivedUid('f', i === 0 ? `${this.wiki}|lifename:${s.key}` : `${this.wiki}|lifename:${s.key}:${i}`);
+        const nameUid = derivedUid(
+          'f',
+          i === 0 ? `${this.wiki}|lifename:${s.key}` : `${this.wiki}|lifename:${s.key}:${i}`,
+        );
         if (this.svc.store.versionOf('entity', uid) === null)
           ops.push({
             op: 'create_entity',
@@ -2273,7 +2344,10 @@ export class Importer {
             ...(this.presentPoint ? { nameStart: { kind: 'unknown', by: this.presentPoint } } : {}),
             nameNote: NOTE,
           });
-        else if (this.svc.store.entity(uid).display_name !== inc.name && this.svc.store.versionOf('fact', nameUid) !== null)
+        else if (
+          this.svc.store.entity(uid).display_name !== inc.name &&
+          this.svc.store.versionOf('fact', nameUid) !== null
+        )
           ops.push({ op: 'set_fact', fact: nameUid, value: { text: inc.name }, rulings: [s.identity.uid] });
       }
     }
@@ -2286,7 +2360,14 @@ export class Importer {
       // W2b: an incarnation's page's documents belong to the incarnation.
       const owner = s.lifeOf?.has(d.page) ? this.lifeUid(s.key, s.lifeOf.get(d.page)!) : entity;
       if (!exists)
-        ops.push({ op: 'create_document', ref: docRef, entity: owner, name: d.name, scope: d.scope, uid: d.uid });
+        ops.push({
+          op: 'create_document',
+          ref: docRef,
+          entity: owner,
+          name: d.name,
+          scope: d.scope,
+          uid: d.uid,
+        });
       else {
         const cur = this.svc.store.documentState(this.svc.store.document(d.uid));
         if (cur.name !== d.name || canonical(cur.scope) !== canonical(d.scope) || cur.deleted)
@@ -3101,7 +3182,8 @@ export class Importer {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (wiki_id, page_id) DO UPDATE SET name = excluded.name, disposition = excluded.disposition, reason = excluded.reason,
          entity_id = excluded.entity_id, fingerprint = excluded.fingerprint, snapshot_id = excluded.snapshot_id, updated_at = excluded.updated_at
-       WHERE import_pages.fingerprint != excluded.fingerprint OR import_pages.disposition != excluded.disposition`,
+       WHERE import_pages.fingerprint != excluded.fingerprint OR import_pages.disposition != excluded.disposition
+         OR import_pages.entity_id IS NOT excluded.entity_id`,
     );
     this.svc.db.transaction(() => {
       for (const p of this.plans.values()) {
@@ -3114,10 +3196,18 @@ export class Importer {
             [...wk.docs.values()].map((d) => d.sha256).sort(),
           ]),
         );
+        // W2b (part 4 item 4): a [NAV] page that plainly belongs to one subject records that subject's entity (what
+        // its mentions became), so the shadow comparison can follow a collection listing it.
+        const nav =
+          p.disposition === 'navigation' && p.reason === NAV_REASON && this.pageEntity.size
+            ? this.navSubject(p.id)
+            : null;
         const e =
           p.subject && (p.disposition === 'canon' || p.disposition === 'index')
             ? this.entityUid(p.subject)
-            : null;
+            : nav && 'entity' in nav
+              ? nav.entity
+              : null;
         const eid = e && this.svc.store.versionOf('entity', e) !== null ? this.svc.store.entity(e).id : null;
         put.run(w, p.id, p.rawName, p.disposition, p.reason, eid, fp, wk.sourceSnapshotId, now);
       }
@@ -3176,7 +3266,14 @@ export class Importer {
           page: plan.rawName,
           words: u.words,
           target: t ? `${t.rawName} (${t.disposition})` : `${u.resourceId} (not in the snapshot)`,
-          why: t ? `target not imported (${t.disposition})` : 'target missing (not in the snapshots)',
+          why: !t
+            ? 'target missing (not in the snapshots)'
+            : t.disposition === 'navigation' && t.reason === NAV_REASON
+              ? (() => {
+                  const n = this.navSubject(u.resourceId);
+                  return 'why' in n ? n.why : `target not imported (${t.disposition})`;
+                })()
+              : `target not imported (${t.disposition})`,
         });
       }
       this.report.collections.converted += st.collections.converted;

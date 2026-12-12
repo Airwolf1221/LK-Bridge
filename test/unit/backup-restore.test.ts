@@ -4,7 +4,16 @@
  * has them; skipped with a reason where they are not installed).
  */
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -140,7 +149,12 @@ describe.skipIf(!tools)('backup.sh and restore.sh --wiki (W2b, ADR 0108)', () =>
     const stopped = join(dir, 'systemctl-stopped');
     writeFileSync(stopped, '#!/usr/bin/env bash\nexit 3\n');
     chmodSync(stopped, 0o755);
-    const env = { DB_PATH: dbPath, BACKUP_DIR: backups, LKB_ENV_FILE: join(dir, 'none.env'), LKB_SYSTEMCTL: stopped };
+    const env = {
+      DB_PATH: dbPath,
+      BACKUP_DIR: backups,
+      LKB_ENV_FILE: join(dir, 'none.env'),
+      LKB_SYSTEMCTL: stopped,
+    };
     const bridge = openDatabase(dbPath);
     runMigrations(bridge);
     bridge.close();
@@ -164,7 +178,9 @@ describe.skipIf(!tools)('backup.sh and restore.sh --wiki (W2b, ADR 0108)', () =>
     expect(names[1]).toMatch(/^wiki-nightly-\d{8}T\d{6}Z\.db\.gz$/);
     const copy = join(backups, names[1]!);
     expect(statSync(copy).mode & 0o777).toBe(0o600);
-    svc.edit('arkona', { author: 'test' }, [{ op: 'create_entity', type: 'polity', name: 'After the backup' }]);
+    svc.edit('arkona', { author: 'test' }, [
+      { op: 'create_entity', type: 'polity', name: 'After the backup' },
+    ]);
     svc.close();
 
     // A missing image refuses the restore, touching nothing.
@@ -177,7 +193,9 @@ describe.skipIf(!tools)('backup.sh and restore.sh --wiki (W2b, ADR 0108)', () =>
     expect(readdirSync(dir).some((f) => f.startsWith('restore-aside-'))).toBe(false);
     // A damaged one too.
     writeFileSync(one, 'damaged');
-    expect(sh('restore.sh', ['--wiki', copy], env).err).toMatch(/0 of the wiki's 2 images are missing and 1 damaged/);
+    expect(sh('restore.sh', ['--wiki', copy], env).err).toMatch(
+      /0 of the wiki's 2 images are missing and 1 damaged/,
+    );
     writeFileSync(one, kept);
 
     // The bridge's copy is not the wiki's.

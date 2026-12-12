@@ -188,8 +188,19 @@ export function entryOf(w: FixtureWorld, s: PageSpec): PageEntry {
             events: d.events ?? [],
           }
         : d.type === 'map'
-          ? { settings: { name: d.name, type: 'map', rank: d.rank ?? 'a', ...(d.mapImage ? { mapImage: d.mapImage } : {}) }, pins: [] }
-          : { settings: { name: d.name, type: d.type ?? 'page', rank: d.rank ?? 'a' }, blocks: d.blocks ?? [] };
+          ? {
+              settings: {
+                name: d.name,
+                type: 'map',
+                rank: d.rank ?? 'a',
+                ...(d.mapImage ? { mapImage: d.mapImage } : {}),
+              },
+              pins: [],
+            }
+          : {
+              settings: { name: d.name, type: d.type ?? 'page', rank: d.rank ?? 'a' },
+              blocks: d.blocks ?? [],
+            };
     return { id: d.id, type: d.type ?? 'page', name: d.name, ...w.put(piece) };
   });
   const sb =

@@ -50,7 +50,8 @@ describe('the off-site copy of the wiki', () => {
     expect(w.store.run(id)!.state).toBe('succeeded');
     expect(readdirSync(join(w.remote, 'database'))).toContain('wiki-nightly-20261113T041600Z.db.gz');
     const onDrive = (sha: string) => join(w.remote, 'wiki-images', relativePathOf(sha));
-    for (const sha of shas) expect(readFileSync(onDrive(sha))).toEqual(readFileSync(join(imageDir, relativePathOf(sha))));
+    for (const sha of shas)
+      expect(readFileSync(onDrive(sha))).toEqual(readFileSync(join(imageDir, relativePathOf(sha))));
     const step = w.calls().find((c) => c.cmd === 'copy' && c.argv[2] === 'lkcrypt:wiki-images')!;
     expect(step.argv).toEqual(expect.arrayContaining(['--ignore-existing', '--include', '*.webp']));
 
@@ -82,7 +83,8 @@ describe('restoring the wiki from the off-site copy', () => {
       /wiki database copy wiki-nightly-20261113T041600Z\.db\.gz: integrity_check ok, unpacked to wiki\.db; 3 referenced images: 0 missing, 0 corrupt/,
     );
     expect(r.ok).toBe(true);
-    for (const sha of shas) expect(statSync(join(dest, 'wiki-images', relativePathOf(sha))).isFile()).toBe(true);
+    for (const sha of shas)
+      expect(statSync(join(dest, 'wiki-images', relativePathOf(sha))).isFile()).toBe(true);
     // The bridge's own newest copy is still the one restored as bridge.db (a wiki copy is never taken for it).
     expect(r.report.join('\n')).toMatch(/database copy nightly-20261113T041500Z\.db\.gz: integrity_check ok/);
   });
@@ -109,6 +111,8 @@ describe('restoring the wiki from the off-site copy', () => {
     await w.runner({ wikiImageDir: imageDir }).copy('request');
     const r = await w.runner().restore({ dest: join(w.dir, 'restored') });
     expect(r.ok).toBe(false);
-    expect(r.report.join('\n')).toMatch(/wiki-nightly-20261114T041600Z\.db\.gz: FAILED its check \(not the wiki’s database\)/);
+    expect(r.report.join('\n')).toMatch(
+      /wiki-nightly-20261114T041600Z\.db\.gz: FAILED its check \(not the wiki’s database\)/,
+    );
   });
 });

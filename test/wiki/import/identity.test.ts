@@ -17,7 +17,14 @@ const t = (text: string) => ({ text });
 const row = (id: string, key: string, ...content: unknown[]) => ({ id, rank: id, key, content });
 const p = (id: string, text: string) => ({ id, kind: 'paragraph', content: [t(text)] });
 
-const page = (id: string, parentId: string, name: string, rt: string, subject: string, more: unknown[] = []): PageSpec => ({
+const page = (
+  id: string,
+  parentId: string,
+  name: string,
+  rt: string,
+  subject: string,
+  more: unknown[] = [],
+): PageSpec => ({
   id,
   parentId,
   name,
@@ -30,14 +37,23 @@ function specs(): PageSpec[] {
     { id: 'root', parentId: null, name: 'AI REPOSITORY' },
     { id: 'chars', parentId: 'root', name: '[INDEX] Characters' },
     { id: 'mehrana', parentId: 'chars', name: '[INDEX] Mehrana al-Khalid' },
-    page('core', 'mehrana', '[BSRC] Mehrana al-Khalid - Character Core', 'Character Core', 'Mehrana al-Khalid', [
-      row('c', 'Canonical Display Name', t('Mehrana al-Khalid')),
-      row(
-        'd',
-        'Aliases',
-        t('Mehrana I al-Khalid (retrospective first regnal name); Mehrana II al-Khalid (second regnal name)'),
-      ),
-    ]),
+    page(
+      'core',
+      'mehrana',
+      '[BSRC] Mehrana al-Khalid - Character Core',
+      'Character Core',
+      'Mehrana al-Khalid',
+      [
+        row('c', 'Canonical Display Name', t('Mehrana al-Khalid')),
+        row(
+          'd',
+          'Aliases',
+          t(
+            'Mehrana I al-Khalid (retrospective first regnal name); Mehrana II al-Khalid (second regnal name)',
+          ),
+        ),
+      ],
+    ),
     page(
       'pl',
       'mehrana',
@@ -45,12 +61,22 @@ function specs(): PageSpec[] {
       'Character Personality & Lifestyle Reference',
       'Mehrana al-Khalid — enduring personality and later-life individual development',
     ),
-    page('m1bio', 'mehrana', '[BSRC] Mehrana I al-Khalid - Biography', 'Character Biography', 'Mehrana I al-Khalid', [
-      row('c', 'Naming Culture', t('Ulkuni')),
-    ]),
-    page('m2bio', 'mehrana', '[BSRC] Mehrana II al-Khalid - Biography', 'Character Biography', 'Mehrana II al-Khalid', [
-      row('c', 'Naming Culture', t('Azraqi')),
-    ]),
+    page(
+      'm1bio',
+      'mehrana',
+      '[BSRC] Mehrana I al-Khalid - Biography',
+      'Character Biography',
+      'Mehrana I al-Khalid',
+      [row('c', 'Naming Culture', t('Ulkuni'))],
+    ),
+    page(
+      'm2bio',
+      'mehrana',
+      '[BSRC] Mehrana II al-Khalid - Biography',
+      'Character Biography',
+      'Mehrana II al-Khalid',
+      [row('c', 'Naming Culture', t('Azraqi'))],
+    ),
     page(
       'first',
       'mehrana',
@@ -66,9 +92,14 @@ function specs(): PageSpec[] {
       'Mehrana al-Khalid (across both lives)',
     ),
     { id: 'yasmin', parentId: 'chars', name: '[INDEX] Yasmin al-Rashid' },
-    page('ycore', 'yasmin', '[BSRC] Yasmin al-Rashid - Character Core', 'Character Core', 'Yasmin al-Rashid', [
-      row('c', 'Aliases', t('Yasmin of the Reeds; Queen Yasmin (styled so in 5A, no regnal numeral)')),
-    ]),
+    page(
+      'ycore',
+      'yasmin',
+      '[BSRC] Yasmin al-Rashid - Character Core',
+      'Character Core',
+      'Yasmin al-Rashid',
+      [row('c', 'Aliases', t('Yasmin of the Reeds; Queen Yasmin (styled so in 5A, no regnal numeral)'))],
+    ),
     { id: 'darius', parentId: 'chars', name: '[INDEX] Darius al-Fars' },
     page('dcore', 'darius', '[BSRC] Darius al-Fars - Character Core', 'Character Core', 'Darius al-Fars'),
     page('d2', 'darius', '[BSRC] Darius II al-Fars - Biography', 'Character Biography', 'Darius al-Fars'),
@@ -121,18 +152,24 @@ export const MEHRANA_RULING: OwnerRuling = {
 async function imported(rulings?: OwnerRuling[]): Promise<{ svc: WikiService; r: ImportReport }> {
   const f = buildFixture({ specs: specs(), rules: RULES });
   const svc = WikiService.open(':memory:');
-  const r = await runImport(svc, new BridgeReader(f.db), f.world, { wiki: WIKI, ...(rulings ? { rulings } : {}) });
+  const r = await runImport(svc, new BridgeReader(f.db), f.world, {
+    wiki: WIKI,
+    ...(rulings ? { rulings } : {}),
+  });
   return { svc, r };
 }
 
 const docNames = (svc: WikiService, uid: string) =>
-  svc.entity(WIKI, uid).documents.map((d) => d.name).sort();
+  svc
+    .entity(WIKI, uid)
+    .documents.map((d) => d.name)
+    .sort();
 
 describe('names (amendment A)', () => {
   it('drops a Subject’s descriptor after a dash, a colon or a bracket, never a hyphen in a name', () => {
-    expect(subjectName('Mehrana al-Khalid — enduring personality and later-life individual development')).toBe(
-      'Mehrana al-Khalid',
-    );
+    expect(
+      subjectName('Mehrana al-Khalid — enduring personality and later-life individual development'),
+    ).toBe('Mehrana al-Khalid');
     expect(subjectName('Mehrana al-Khalid – notes')).toBe('Mehrana al-Khalid');
     expect(subjectName('Mehrana al-Khalid: her first incarnation')).toBe('Mehrana al-Khalid');
     expect(subjectName('Mehrana al-Khalid (across both lives)')).toBe('Mehrana al-Khalid');
@@ -140,7 +177,11 @@ describe('names (amendment A)', () => {
   });
 
   it('splits aliases on top-level separators only, a bracketed note a note on its name', () => {
-    expect(parseAliases('Mehrana I al-Khalid (retrospective first regnal name); Mehrana II al-Khalid (second regnal name)')).toEqual([
+    expect(
+      parseAliases(
+        'Mehrana I al-Khalid (retrospective first regnal name); Mehrana II al-Khalid (second regnal name)',
+      ),
+    ).toEqual([
       { name: 'Mehrana I al-Khalid', note: 'retrospective first regnal name' },
       { name: 'Mehrana II al-Khalid', note: 'second regnal name' },
     ]);
@@ -156,9 +197,16 @@ describe('Mehrana without a ruling', () => {
     const { svc, r } = await imported();
     expect(r.failures).toEqual([]);
     const all = svc.db
-      .prepare("SELECT display_name FROM entities WHERE type_key = 'character' AND deleted = 0 ORDER BY display_name")
+      .prepare(
+        "SELECT display_name FROM entities WHERE type_key = 'character' AND deleted = 0 ORDER BY display_name",
+      )
       .all() as { display_name: string }[];
-    expect(all.map((x) => x.display_name)).toEqual(['Darius', 'Darius al-Fars', 'Mehrana al-Khalid', 'Yasmin al-Rashid']);
+    expect(all.map((x) => x.display_name)).toEqual([
+      'Darius',
+      'Darius al-Fars',
+      'Mehrana al-Khalid',
+      'Yasmin al-Rashid',
+    ]);
     // The pages W2a.2's whole-string comparison split from her, each with how it was joined again.
     expect(r.grouping.rejoined.map((x) => x.page)).toEqual([
       '[BSRC] Mehrana al-Khalid - First Incarnation Historical Reference',
@@ -168,7 +216,11 @@ describe('Mehrana without a ruling', () => {
       '[BSRC] Mehrana II al-Khalid - Biography',
     ]);
     expect(r.grouping.likelySplits).toEqual([
-      { type: 'character', names: ['Darius', 'Darius al-Fars'], why: 'one name is the other’s with more words after it' },
+      {
+        type: 'character',
+        names: ['Darius', 'Darius al-Fars'],
+        why: 'one name is the other’s with more words after it',
+      },
     ]);
     const m = svc.entity(WIKI, 'Mehrana al-Khalid');
     // Only the first life the person is made with.
@@ -190,7 +242,10 @@ describe('Mehrana without a ruling', () => {
       .all() as { value_text: string }[];
     expect(y.map((a) => a.value_text)).toEqual(['Queen Yasmin', 'Yasmin of the Reeds']);
     // She and Darius are listed as candidates for a ruling; no ruling is made.
-    expect(r.identity.candidates.map((c) => c.subject).sort()).toEqual(['Darius al-Fars', 'Mehrana al-Khalid']);
+    expect(r.identity.candidates.map((c) => c.subject).sort()).toEqual([
+      'Darius al-Fars',
+      'Mehrana al-Khalid',
+    ]);
     expect(r.identity.rulings).toEqual([]);
   });
 });
@@ -202,16 +257,25 @@ describe('Mehrana with the owner’s identity ruling (amendment B)', () => {
     const m = svc.entity(WIKI, 'Mehrana al-Khalid');
     expect(m.type).toBe('character');
     expect(m.incarnations.map((i) => i.name)).toEqual(['Mehrana al-Ulkun', 'Mehrana al-Azraq']);
-    expect(docNames(svc, m.uid)).toEqual(['Character Core', 'Personality & Lifestyle', 'Reincarnational Continuity']);
+    expect(docNames(svc, m.uid)).toEqual([
+      'Character Core',
+      'Personality & Lifestyle',
+      'Reincarnational Continuity',
+    ]);
     expect(docNames(svc, m.incarnations[0]!.uid)).toHaveLength(2);
     expect(docNames(svc, m.incarnations[1]!.uid)).toHaveLength(1);
     const ruling = r.identity.rulings[0]!;
     expect(ruling).toMatchObject({ ruling: 'mehrana-al-khalid', applied: true, merged: [] });
     // The Character Art page is not in this world: the ruling says so.
     expect(ruling.unmatched).toEqual(['Mehrana al-Khalid - Character Art']);
-    expect(ruling.incarnations[1]).toEqual({ name: 'Mehrana al-Azraq', pages: ['[BSRC] Mehrana II al-Khalid - Biography'] });
+    expect(ruling.incarnations[1]).toEqual({
+      name: 'Mehrana al-Azraq',
+      pages: ['[BSRC] Mehrana II al-Khalid - Biography'],
+    });
     // The ruling is a record with the owner's words; her second incarnation's birth and her first's alias cite it.
-    const rec = svc.db.prepare('SELECT uid, words, decided_on FROM rulings WHERE summary LIKE ?').get('Mehrana al-Khalid:%') as {
+    const rec = svc.db
+      .prepare('SELECT uid, words, decided_on FROM rulings WHERE summary LIKE ?')
+      .get('Mehrana al-Khalid:%') as {
       uid: string;
       words: string;
       decided_on: string;
@@ -252,7 +316,15 @@ describe('Unresolved Material (amendment D)', () => {
     kind: 'listItem',
     children: [
       p(`${id}p`, text),
-      ...(nested ? [{ id: `${id}n`, kind: 'bulletList', children: [{ id: `${id}ni`, kind: 'listItem', children: [p(`${id}np`, nested)] }] }] : []),
+      ...(nested
+        ? [
+            {
+              id: `${id}n`,
+              kind: 'bulletList',
+              children: [{ id: `${id}ni`, kind: 'listItem', children: [p(`${id}np`, nested)] }],
+            },
+          ]
+        : []),
     ],
   });
   const withSections = (): PageSpec[] =>
@@ -312,14 +384,41 @@ describe('Unresolved Material (amendment D)', () => {
   it('imports each item as an open question on the page’s entity (or its incarnation), worded as written', async () => {
     const f = buildFixture({ specs: withSections(), rules: RULES });
     const svc = WikiService.open(':memory:');
-    const r = await runImport(svc, new BridgeReader(f.db), f.world, { wiki: WIKI, rulings: [MEHRANA_RULING] });
+    const r = await runImport(svc, new BridgeReader(f.db), f.world, {
+      wiki: WIKI,
+      rulings: [MEHRANA_RULING],
+    });
     const m = svc.entity(WIKI, 'Mehrana al-Khalid');
     expect(questions(svc)).toEqual([
-      { text: 'Whether her patience survived the second life.', kind: 'open', state: 'open', item: m.uid, facts: 0 },
-      { text: 'What she called the Founder’s sword\nPossibly “Ulkun’s Tooth”.', kind: 'open', state: 'open', item: m.uid, facts: 0 },
+      {
+        text: 'Whether her patience survived the second life.',
+        kind: 'open',
+        state: 'open',
+        item: m.uid,
+        facts: 0,
+      },
+      {
+        text: 'What she called the Founder’s sword\nPossibly “Ulkun’s Tooth”.',
+        kind: 'open',
+        state: 'open',
+        item: m.uid,
+        facts: 0,
+      },
       // No list in the section: each paragraph is an item, and a lower heading does not end the section.
-      { text: 'The year of her second coronation.', kind: 'open', state: 'open', item: m.incarnations[1]!.uid, facts: 0 },
-      { text: 'Who stood regent in her minority.', kind: 'open', state: 'open', item: m.incarnations[1]!.uid, facts: 0 },
+      {
+        text: 'The year of her second coronation.',
+        kind: 'open',
+        state: 'open',
+        item: m.incarnations[1]!.uid,
+        facts: 0,
+      },
+      {
+        text: 'Who stood regent in her minority.',
+        kind: 'open',
+        state: 'open',
+        item: m.incarnations[1]!.uid,
+        facts: 0,
+      },
     ]);
     expect(r.questions.created).toBe(4);
     expect(r.questions.pages).toEqual([
@@ -327,7 +426,11 @@ describe('Unresolved Material (amendment D)', () => {
       { page: '[BSRC] Mehrana II al-Khalid - Biography', count: 2 },
     ]);
     // The words stay in the page too: the section's blocks are not dropped.
-    expect(svc.db.prepare("SELECT COUNT(*) AS n FROM blocks_fts WHERE blocks_fts MATCH '\"regent in her minority\"'").get()).toEqual({ n: 1 });
+    expect(
+      svc.db
+        .prepare('SELECT COUNT(*) AS n FROM blocks_fts WHERE blocks_fts MATCH \'"regent in her minority"\'')
+        .get(),
+    ).toEqual({ n: 1 });
     // A re-run creates none again, and a question answered meanwhile is left answered.
     const q = svc.db.prepare('SELECT uid FROM questions ORDER BY id LIMIT 1').get() as { uid: string };
     svc.edit(WIKI, { author: 'owner' }, [{ op: 'answer_question', question: q.uid, answer: 'It did.' }]);
@@ -341,7 +444,9 @@ describe('Unresolved Material (amendment D)', () => {
 describe('the shipped rulings file', () => {
   it('reads, and holds the Mehrana ruling as the amendment gives it', async () => {
     const { readRulingsFile } = await import('../../../src/wiki/import/rulings.js');
-    const [m, ...rest] = readRulingsFile(new URL('../../../docs/rulings/wiki-rulings.json', import.meta.url).pathname);
+    const [m, ...rest] = readRulingsFile(
+      new URL('../../../docs/rulings/wiki-rulings.json', import.meta.url).pathname,
+    );
     expect(rest).toEqual([]);
     expect(m).toMatchObject({ kind: 'identity', key: 'mehrana-al-khalid', person: MEHRANA_RULING.person });
     expect(m!.kind === 'identity' && m!.incarnations).toEqual(MEHRANA_RULING.incarnations);

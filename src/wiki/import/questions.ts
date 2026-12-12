@@ -7,7 +7,9 @@ import type { BlockContent, Inline, ListItem } from '../content.js';
 
 const runText = (run: readonly Inline[]): string =>
   run
-    .map((i) => (i.type === 'text' ? i.text : i.type === 'mention' ? i.words : i.type === 'break' ? '\n' : ''))
+    .map((i) =>
+      i.type === 'text' ? i.text : i.type === 'mention' ? i.words : i.type === 'break' ? '\n' : '',
+    )
     .join('');
 
 /** A list item's words: its own, then its nested items' on lines of their own (as written). */
@@ -33,10 +35,11 @@ export function unresolvedItems(blocks: readonly BlockContent[]): string[] {
     }
     const lists = section.filter((b) => b.type === 'list');
     if (lists.length)
-      for (const l of lists) for (const it of l.type === 'list' ? l.items : []) {
-        const t = itemText(it);
-        if (t) out.push(t);
-      }
+      for (const l of lists)
+        for (const it of l.type === 'list' ? l.items : []) {
+          const t = itemText(it);
+          if (t) out.push(t);
+        }
     else
       for (const b of section)
         if (b.type === 'paragraph') {

@@ -52,7 +52,12 @@ interface Options {
   readonly verifyBytes?: boolean;
 }
 
-export function completenessReport(db: Db, wiki: string, imageDir: string, o: Options = {}): CompletenessReport {
+export function completenessReport(
+  db: Db,
+  wiki: string,
+  imageDir: string,
+  o: Options = {},
+): CompletenessReport {
   const hosts = [...(o.hosts ?? DEFAULT_LK_ASSET_HOSTS)];
   const w = db.prepare<[string], { id: number }>('SELECT id FROM wikis WHERE slug = ?').get(wiki);
   if (!w) throw new Error(`The wiki “${wiki}” does not exist.`);
@@ -68,8 +73,16 @@ export function completenessReport(db: Db, wiki: string, imageDir: string, o: Op
   };
   // 1. LegendKeeper images.
   const lk = db
-    .prepare('SELECT lk_ref, asset_id, origins, state, reason FROM image_lk WHERE wiki_id = ? ORDER BY lk_ref')
-    .all(w.id) as { lk_ref: string; asset_id: string | null; origins: string; state: string; reason: string }[];
+    .prepare(
+      'SELECT lk_ref, asset_id, origins, state, reason FROM image_lk WHERE wiki_id = ? ORDER BY lk_ref',
+    )
+    .all(w.id) as {
+    lk_ref: string;
+    asset_id: string | null;
+    origins: string;
+    state: string;
+    reason: string;
+  }[];
   const assets: CompletenessReport['assets'] = { total: lk.length, local: 0, missing: [], refused: [] };
   for (const r of lk) {
     if (r.state === 'local') {
@@ -136,25 +149,35 @@ export function completenessReport(db: Db, wiki: string, imageDir: string, o: Op
     for (const c of cols) {
       const where = like.map(() => `"${c.name}" LIKE ?`).join(' OR ');
       if (HISTORY.has(t)) {
-        const n = (db.prepare(`SELECT count(*) AS n FROM "${t}" WHERE ${where}`).get(...like) as { n: number }).n;
+        const n = (
+          db.prepare(`SELECT count(*) AS n FROM "${t}" WHERE ${where}`).get(...like) as { n: number }
+        ).n;
         if (n) history.push({ table: `${t}.${c.name}`, rows: n });
         continue;
       }
       let sql = `SELECT ${keyExpr} AS k FROM "${t}" WHERE (${where})`;
       // A deleted block or document is history, not content.
-      if ((t === 'blocks' || t === 'documents') && all.some((x) => x.name === 'deleted')) sql += ' AND deleted = 0';
+      if ((t === 'blocks' || t === 'documents') && all.some((x) => x.name === 'deleted'))
+        sql += ' AND deleted = 0';
       for (const r of db.prepare(`${sql} LIMIT ${LIMIT}`).all(...like) as { k: unknown }[])
         current.push({ table: t, column: c.name, row: String(r.k) });
     }
   }
   const problems: string[] = [];
-  if (assets.missing.length) problems.push(`${assets.missing.length} LegendKeeper images are not held locally`);
-  if (assets.refused.length) problems.push(`${assets.refused.length} LegendKeeper images could not be stored`);
+  if (assets.missing.length)
+    problems.push(`${assets.missing.length} LegendKeeper images are not held locally`);
+  if (assets.refused.length)
+    problems.push(`${assets.refused.length} LegendKeeper images could not be stored`);
   if (blocks.awaiting.length) problems.push(`${blocks.awaiting.length} image blocks still await download`);
   if (blocks.broken.length) problems.push(`${blocks.broken.length} image blocks do not open a local file`);
-  if (filesReport.missing.length) problems.push(`${filesReport.missing.length} image files are missing from disk`);
-  if (filesReport.corrupt.length) problems.push(`${filesReport.corrupt.length} image files do not match their fingerprint`);
-  if (current.length) problems.push(`${current.length} places in the wiki's content or records still hold a LegendKeeper image address`);
+  if (filesReport.missing.length)
+    problems.push(`${filesReport.missing.length} image files are missing from disk`);
+  if (filesReport.corrupt.length)
+    problems.push(`${filesReport.corrupt.length} image files do not match their fingerprint`);
+  if (current.length)
+    problems.push(
+      `${current.length} places in the wiki's content or records still hold a LegendKeeper image address`,
+    );
   if (lk.length === 0) problems.push('no image pass has run on this wiki yet');
   const clean = problems.length === 0;
   return {
@@ -190,10 +213,22 @@ export function summariseCompleteness(r: CompletenessReport): string {
     for (const x of xs.slice(0, 50)) lines.push(`  - ${f(x)}`);
     if (xs.length > 50) lines.push(`  … and ${xs.length - 50} more (--json for all)`);
   };
-  list('Missing', r.assets.missing, (x) => `${x.asset ? `asset ${x.asset}` : x.ref} (${x.origins.join(', ')}): ${x.why}`);
-  list('Refused', r.assets.refused, (x) => `${x.asset ? `asset ${x.asset}` : x.ref} (${x.origins.join(', ')}): ${x.why}`);
+  list(
+    'Missing',
+    r.assets.missing,
+    (x) => `${x.asset ? `asset ${x.asset}` : x.ref} (${x.origins.join(', ')}): ${x.why}`,
+  );
+  list(
+    'Refused',
+    r.assets.refused,
+    (x) => `${x.asset ? `asset ${x.asset}` : x.ref} (${x.origins.join(', ')}): ${x.why}`,
+  );
   list('Awaiting download', r.blocks.awaiting, (x) => `block ${x.block} in document ${x.document}`);
-  list('Broken', r.blocks.broken, (x) => `block ${x.block} in document ${x.document}: file ${x.file} ${x.problem}`);
+  list(
+    'Broken',
+    r.blocks.broken,
+    (x) => `block ${x.block} in document ${x.document}: file ${x.file} ${x.problem}`,
+  );
   list('Files missing', r.files.missing, (x) => x);
   list('Files corrupt', r.files.corrupt, (x) => x);
   list('Addresses', r.addresses.current, (x) => `${x.table}.${x.column} ${x.row}`);
