@@ -152,8 +152,9 @@ a recheck. The B-tree wins on both counts and is the index. An entity's own fact
   `test/ci-timings.json`), with node_modules cached on the lockfile. `check` remains the single required status.
 - One test file is longer alone than a shard may be: `test/f6c/scale.test.ts`, whose 10% rule I1.4 made about three
   times slower (an audit run of the F6c world took 12 s of CPU before and 35 s after, in I1.4's own CI run 48919772608
-  and in W1's). The plan gives it a shard to itself, at about 11 minutes; every other shard is estimated at about 8
-  minutes of tests plus about one of set-up. Bringing that shard under 10 minutes means making the F6c audit faster
-  again (or the rule's measurement cheaper), which W1 leaves to the owner.
+  and in W1's). The plan gives it a shard to itself. Over three runs it took 456 to 577 s, so its shard takes 8 to
+  about 10.5 minutes (8.0 in run 48928676583, where every other shard took 5.0 to 7.6 and the whole run 8.2). The
+  10-minute target therefore holds only while that file stays near its better times; making it certain means making
+  the F6c audit faster again (or the rule's measurement cheaper), which W1 leaves to the owner.
 - The owner's measurement of Arkona (`npm run wiki:measure` on the server) replaces the provisional sizes; the budgets
   are then re-run at three times the measured world.

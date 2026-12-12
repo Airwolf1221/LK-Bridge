@@ -20,8 +20,9 @@
 - **Performance budgets.** A generated world three times Arkona's estimated size, and a test for each budget
   (`npm run test:perf`, and its own CI job): every budget passes with a wide margin.
 - **Shorter CI.** The test shards are balanced by how long each test file takes, nine of them instead of four, and
-  installed packages are cached. One test file (F6c's 10% rule, about three times slower since I1.4) takes about
-  9 minutes alone and has a shard to itself; the others take about 9 minutes with their set-up.
+  installed packages are cached. The first run on this plan took 8.2 minutes in all, its longest shard 8.0.
+  One test file (F6c's 10% rule, two to three times slower since I1.4) takes 8 to 10 minutes alone and has a shard
+  to itself.
 - [ADR 0104](adr/0104-the-bridge-becomes-the-wiki.md)
 
 ## Unreleased — I1.4 Lessons of the first full sweep and clean-up runs
