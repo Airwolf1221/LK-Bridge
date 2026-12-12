@@ -19,7 +19,7 @@ import {
   type Range,
 } from './dates.js';
 import { openWikiDatabase, type OpenWikiOptions } from './db.js';
-import { impactOf, type Impact } from './impact.js';
+import { entityImpact, impactOf, type EntityImpact, type Impact } from './impact.js';
 import { Revisions, type ApplyResult } from './revisions.js';
 import {
   WikiError,
@@ -94,6 +94,11 @@ export interface AsOf {
     participation: string;
     phases: readonly FactAt[];
   }[];
+  /**
+   * W2b (amendment E): dated events it (or one of its lives) took part in whose date falls within the asked date's
+   * precision window (a year asked: the events of that year). Events, not facts.
+   */
+  readonly events: readonly { kind: 'event'; uid: string; name: string; role: string | null; date: string; via: string }[];
 }
 
 export interface SearchHit {
@@ -506,7 +511,40 @@ export class WikiService {
         facts: this.factsAt(l.id, q, say, o.includeFalse === true),
       })),
       relationships,
+      events: this.eventsWithin(e.id, lives.map((l) => l.id), q, say),
     };
+  }
+
+  /** W2b (amendment E): the dated events an entity or its lives took part in, overlapping a query range. */
+  private eventsWithin(
+    entityId: number,
+    lives: readonly number[],
+    q: { lo: number; hi: number },
+    say: ReturnType<typeof describer>,
+  ): AsOf['events'][number][] {
+    const ids = [entityId, ...lives];
+    const marks = ids.map(() => '?').join(', ');
+    return this.db
+      .prepare<
+        (number | string)[],
+        { uid: string; display_name: string; role: string | null; value_entity: number; value_date: string; value_lo: number }
+      >(
+        `SELECT ev.uid, ev.display_name, p.role, p.value_entity, d.value_date, d.value_lo
+           FROM facts p JOIN entities ev ON ev.id = p.subject_id
+           JOIN facts d ON d.subject_id = ev.id AND d.property = 'date' AND d.deleted = 0
+          WHERE p.property = 'participant' AND p.deleted = 0 AND p.value_entity IN (${marks})
+            AND ev.type_key = 'event' AND ev.deleted = 0 AND d.value_lo < ? AND d.value_hi > ?
+          ORDER BY d.value_lo, ev.display_name`,
+      )
+      .all(...ids, q.hi, q.lo)
+      .map((r) => ({
+        kind: 'event' as const,
+        uid: r.uid,
+        name: r.display_name,
+        role: r.role,
+        date: say.date(JSON.parse(r.value_date) as DateSpec),
+        via: this.store.uidOf('entity', r.value_entity),
+      }));
   }
 
   /**
@@ -567,6 +605,11 @@ export class WikiService {
 
   impact(uid: string, o: { depth?: number; limit?: number } = {}): Impact {
     return impactOf(this.store, uid, o);
+  }
+
+  /** W2b (amendment C): an entity's full impact, its incarnations and documents included, with what it covered. */
+  entityImpact(uid: string, o: { depth?: number; limit?: number; textLimit?: number } = {}): EntityImpact {
+    return entityImpact(this.store, uid, o);
   }
 
   /**

@@ -139,3 +139,177 @@ export function impactOf(store: WikiStore, uid: string, o: { depth?: number; lim
   }
   return { item: uid, entries, truncated };
 }
+
+// ------------------------------------------------------------------------------------------------ W2b (amendment C)
+
+export interface EntityImpact extends Impact {
+  /**
+   * What the answer covered, so that an empty result never reads as "nothing depends on this": the kinds of reference
+   * searched, the incarnations and documents included, the depth, and whether the walk stopped at its limit.
+   */
+  readonly covered: {
+    readonly statement: string;
+    readonly kinds: readonly string[];
+    readonly incarnations: readonly { uid: string; name: string }[];
+    readonly documents: number;
+    readonly depth: number;
+  };
+  /** Typed links (Dependencies, Related Sources) to the entity, its incarnations or its documents. */
+  readonly links: readonly {
+    from: string;
+    fromName: string;
+    rel: string;
+    target: 'entity' | 'incarnation' | 'document';
+    to: string;
+    toName: string;
+  }[];
+  /** Events the entity (or one of its incarnations) took part in. */
+  readonly events: readonly { event: string; name: string; role: string | null; via: string }[];
+  /**
+   * Unlinked text: blocks whose words contain one of the entity's names without mentioning it (full-text search).
+   * Labelled apart: a name in text is not a reference, and may be another entity's.
+   */
+  readonly unlinkedText: {
+    readonly label: 'unlinked text';
+    readonly names: readonly string[];
+    readonly blocks: readonly { block: string; document: string; entity: string | null; entityName: string | null; snippet: string }[];
+    readonly truncated: boolean;
+  };
+}
+
+const ftsPhrase = (name: string) => `"${name.replace(/"/g, '""')}"`;
+
+/**
+ * W2b (ADR 0108, amendment C): everything that points at an entity, its documents and its incarnations: mentions,
+ * typed links, facts with it as their value, and event participation (and, to the depth asked, what depends on those);
+ * then, apart, the unlinked occurrences of its names that full-text search finds. Every answer says what it covered.
+ */
+export function entityImpact(
+  store: WikiStore,
+  uid: string,
+  o: { depth?: number; limit?: number; textLimit?: number } = {},
+): EntityImpact {
+  const db = store.db;
+  const e = store.entity(uid);
+  const base = impactOf(store, uid, o);
+  const lives = db
+    .prepare<[number], { id: number; uid: string; display_name: string }>(
+      'SELECT id, uid, display_name FROM entities WHERE person_id = ? AND deleted = 0 ORDER BY ordinal',
+    )
+    .all(e.id);
+  const ids = [e.id, ...lives.map((l) => l.id)];
+  const marks = ids.map(() => '?').join(', ');
+  const docs = db
+    .prepare<number[], { id: number; uid: string; name: string; entity_id: number }>(
+      `SELECT id, uid, name, entity_id FROM documents WHERE entity_id IN (${marks}) AND deleted = 0`,
+    )
+    .all(...ids);
+  const name = (id: number) => store.entity(id).display_name;
+  const links: EntityImpact['links'][number][] = [];
+  for (const l of db
+    .prepare<number[], { from_entity: number; rel: string; to_entity: number | null; to_document: number | null }>(
+      `SELECT from_entity, rel, to_entity, to_document FROM links
+        WHERE to_entity IN (${marks}) ${docs.length ? `OR to_document IN (${docs.map(() => '?').join(', ')})` : ''}
+        ORDER BY id`,
+    )
+    .all(...ids, ...docs.map((d) => d.id))) {
+    const from = store.entity(l.from_entity);
+    if (from.deleted) continue;
+    const doc = l.to_document !== null ? docs.find((d) => d.id === l.to_document) : undefined;
+    links.push({
+      from: from.uid,
+      fromName: from.display_name,
+      rel: l.rel,
+      target: doc ? 'document' : l.to_entity === e.id ? 'entity' : 'incarnation',
+      to: doc ? doc.uid : store.uidOf('entity', l.to_entity!),
+      toName: doc ? doc.name : name(l.to_entity!),
+    });
+  }
+  const events = db
+    .prepare<number[], { uid: string; display_name: string; role: string | null; value_entity: number }>(
+      `SELECT ev.uid, ev.display_name, f.role, f.value_entity FROM facts f JOIN entities ev ON ev.id = f.subject_id
+        WHERE f.property = 'participant' AND f.deleted = 0 AND f.value_entity IN (${marks})
+          AND ev.type_key = 'event' AND ev.deleted = 0 ORDER BY ev.display_name`,
+    )
+    .all(...ids)
+    .map((r) => ({ event: r.uid, name: r.display_name, role: r.role, via: store.uidOf('entity', r.value_entity) }));
+  // Unlinked text: each name the entity or a life has had, and its aliases, as a phrase.
+  const names = [
+    ...new Set(
+      db
+        .prepare<number[], { value_text: string }>(
+          `SELECT DISTINCT value_text FROM facts WHERE subject_id IN (${marks}) AND property IN ('name', 'alias')
+             AND deleted = 0 AND value_text IS NOT NULL`,
+        )
+        .all(...ids)
+        .map((r) => r.value_text.trim())
+        .filter((n) => n.length >= 3),
+    ),
+  ].sort();
+  const linked = new Set(
+    db
+      .prepare<number[], { from_id: number }>(
+        `SELECT from_id FROM refs WHERE from_kind = 'block' AND to_kind = 'entity' AND rel = 'mention' AND to_id IN (${marks})`,
+      )
+      .all(...ids)
+      .map((r) => r.from_id),
+  );
+  const textLimit = o.textLimit ?? 50;
+  const blocks: EntityImpact['unlinkedText']['blocks'][number][] = [];
+  let textTruncated = false;
+  const seenBlocks = new Set<number>();
+  if (names.length) {
+    const rows = db
+      .prepare<[string, number, number], { id: number; uid: string; doc: string; entity_id: number | null; snip: string }>(
+        `SELECT b.id, b.uid, d.uid AS doc, d.entity_id, snippet(blocks_fts, 0, '[', ']', '…', 12) AS snip
+           FROM blocks_fts JOIN blocks b ON b.id = blocks_fts.rowid JOIN documents d ON d.id = b.document_id
+          WHERE blocks_fts MATCH ? AND d.wiki_id = ? AND b.deleted = 0 AND d.deleted = 0 ORDER BY rank LIMIT ?`,
+      )
+      .all(names.map(ftsPhrase).join(' OR '), e.wiki_id, textLimit * 4);
+    for (const r of rows) {
+      if (linked.has(r.id) || seenBlocks.has(r.id)) continue;
+      // Its own documents' words are about it already.
+      if (r.entity_id !== null && ids.includes(r.entity_id)) continue;
+      seenBlocks.add(r.id);
+      if (blocks.length >= textLimit) {
+        textTruncated = true;
+        break;
+      }
+      blocks.push({
+        block: r.uid,
+        document: r.doc,
+        entity: r.entity_id !== null ? store.uidOf('entity', r.entity_id) : null,
+        entityName: r.entity_id !== null ? name(r.entity_id) : null,
+        snippet: r.snip,
+      });
+    }
+  }
+  const kinds = ['mentions', 'typed links', 'facts with it as their value', 'event participation'];
+  const depth = o.depth ?? 3;
+  const counts = {
+    mentions: base.entries.filter((x) => x.rel === 'mention').length,
+    values: base.entries.filter((x) => x.rel === 'value').length,
+  };
+  const statement =
+    `Searched ${kinds.join(', ')} pointing at ${e.display_name}` +
+    (lives.length > 1 ? `, its ${lives.length} incarnation${lives.length === 1 ? '' : 's'} (${lives.map((l) => l.display_name).join(', ')})` : '') +
+    `${docs.length ? ` and its ${docs.length} document${docs.length === 1 ? '' : 's'}` : ''}, to depth ${depth}: ` +
+    `${counts.mentions} mention${counts.mentions === 1 ? '' : 's'}, ${links.length} typed link${links.length === 1 ? '' : 's'}, ` +
+    `${counts.values} fact${counts.values === 1 ? '' : 's'} with it as their value, ${events.length} event${events.length === 1 ? '' : 's'}` +
+    `${base.truncated ? ' (stopped at the limit: there may be more)' : ''}. ` +
+    `Unlinked text (full-text search for ${names.length ? names.map((n) => `“${n}”`).join(', ') : 'no name'}), listed apart: ${blocks.length} block${blocks.length === 1 ? '' : 's'}${textTruncated ? ' (more not shown)' : ''}. ` +
+    'Not covered: prose that refers to it by a pronoun or a description rather than a name.';
+  return {
+    ...base,
+    covered: {
+      statement,
+      kinds,
+      incarnations: lives.map((l) => ({ uid: l.uid, name: l.display_name })),
+      documents: docs.length,
+      depth,
+    },
+    links,
+    events,
+    unlinkedText: { label: 'unlinked text', names, blocks, truncated: textTruncated },
+  };
+}

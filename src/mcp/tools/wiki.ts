@@ -354,7 +354,7 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
     name: 'wiki_as_of',
     title: 'An entity as of a date (read-only)',
     access: 'read',
-    description: `An entity's state at a date (default the world's present): each fact judged true, possibly (with the reason, e.g. a fact imported without dates is possibly true before the present), unresolved or contested; the names it went by then; a person's lives; relationships with their phases. includeFalse adds the facts that do not hold. ${SHADOW} Cost: none.`,
+    description: `An entity's state at a date (default the world's present): each fact judged true, possibly (with the reason, e.g. a fact imported without dates is possibly true before the present), unresolved or contested; the names it went by then; a person's lives; relationships with their phases; and, as "events" (each labelled kind "event", not facts), the dated events it or one of its lives took part in within the date's precision window. includeFalse adds the facts that do not hold. ${SHADOW} Cost: none.`,
     inputSchema: z.object({
       entity: ref('Entity uid, address or any name, current or former.'),
       date: dateArg,
@@ -382,6 +382,7 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
               }
             : {}),
           relationships: r.relationships.map((x) => ({ ...x, phases: x.phases.map(factLine) })),
+          ...(r.events.length ? { events: r.events } : {}),
         };
       }),
   });
@@ -390,7 +391,7 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
     name: 'wiki_impact',
     title: 'What depends on a wiki item (read-only)',
     access: 'read',
-    description: `What depends on an entity, fact or block, through mentions, fact references, values, sources and anchors, to a depth (default 3): what a change to it would reach. ${SHADOW} Cost: none.`,
+    description: `What depends on an entity, fact or block, through mentions, fact references, values, sources and anchors, to a depth (default 3): what a change to it would reach. For an entity it includes everything pointing at the entity, its documents and its incarnations: mentions, typed links, facts with it as their value and the events it took part in; then, apart and labelled "unlinked text", blocks whose words contain one of its names without linking it (full-text search; a name in text may be another's). Every answer has "covered", saying what was searched, so an empty result never reads as "nothing depends on this". ${SHADOW} Cost: none.`,
     inputSchema: z.object({
       item: ref('An entity (uid or any name), a fact (f_…) or a block (b_…).'),
       depth: z.number().int().min(1).max(6).optional(),
@@ -400,8 +401,23 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
       call(a.project, ({ svc, slug }) => {
-        const uid = /^[fb]_[0-9a-z]{16}$/.test(a.item) ? a.item : svc.entity(slug, a.item).uid;
-        return svc.impact(uid, { depth: a.depth ?? 3, limit: a.limit ?? 200 });
+        const depth = a.depth ?? 3;
+        const limit = a.limit ?? 200;
+        if (!/^[fb]_[0-9a-z]{16}$/.test(a.item)) {
+          return svc.entityImpact(svc.entity(slug, a.item).uid, { depth, limit });
+        }
+        const r = svc.impact(a.item, { depth, limit });
+        const what = a.item.startsWith('f_') ? 'fact' : 'block';
+        return {
+          ...r,
+          covered: {
+            statement:
+              `Searched what depends on this ${what} through the reference index (${what === 'fact' ? 'blocks citing it, deductions using it as a source, facts anchored to it' : 'nothing in the wiki refers to a block by reference, so a block has no dependants to find'}), to depth ${depth}: ` +
+              `${r.entries.length} entr${r.entries.length === 1 ? 'y' : 'ies'}${r.truncated ? ' (stopped at the limit: there may be more)' : ''}. ` +
+              'Not covered: prose that restates it without citing it.',
+            depth,
+          },
+        };
       }),
   });
 

@@ -128,7 +128,7 @@ function mockLk(bytes: Map<string, Buffer>, calls: string[]): LkClient {
     },
     fetch: async (url: string) => {
       const b = bytes.get(url);
-      return b ? new Response(b, { status: 200 }) : new Response('', { status: 404 });
+      return b ? new Response(new Uint8Array(b), { status: 200 }) : new Response('', { status: 404 });
     },
   } as unknown as LkClient;
 }

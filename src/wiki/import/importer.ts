@@ -45,6 +45,7 @@ import {
 } from './blocks.js';
 import { cleanTextDate, eventDate, readingDate, textPoint } from './dates.js';
 import { ImagePass, type AuthorityRuling } from './images.js';
+import { unresolvedItems } from './questions.js';
 import {
   effectiveRulings,
   pageMatcher,
@@ -757,6 +758,17 @@ export class Importer {
       // W2a.2: a page whose own Subject names something else is about that, not about the index it sits under, even
       // when its name begins with the index's (`Shenxia - Imperial State` under the continent `Shenxia`).
       if (subj !== null && subj !== '' && !names.has(subj)) return null;
+      if (subj !== null && names.has(subj) && normKey(plan.subjectText!) !== normKey(parent.display))
+        // W2b: listed where W2a.2's whole-string comparison made the page an entity of its own.
+        this.rejoined.set(plan.id, {
+          page: plan.rawName,
+          subject: plan.subjectText!,
+          joined: parent.display,
+          how:
+            subj === normKey(parent.display)
+              ? 'its Subject with the descriptor dropped is the index’s name'
+              : 'its Subject (descriptor dropped) is a name the index’s own pages give it (canonical display name, alias or former name)',
+        });
       if (roleAfter(plan.display, parent.display) !== null) return parent.id;
       if (subj !== null && names.has(subj)) return parent.id;
       if (plan.canonicalName && normKey(plan.canonicalName) === normKey(parent.display)) return parent.id;
@@ -883,6 +895,8 @@ export class Importer {
       for (const [id, life] of s.lifeOf ?? []) this.pageEntity.set(id, this.lifeUid(s.key, life));
     }
     this.identityCandidates();
+    this.likelySplits();
+    this.report.grouping.rejoined = [...this.rejoined.values()].sort((a, b) => a.page.localeCompare(b.page));
     // Relationship participants (after every page's entity is known).
     for (const s of this.subjects.values()) {
       if (s.type !== 'relationship') continue;
@@ -1400,6 +1414,44 @@ export class Importer {
   // ----------------------------------------------------------------------------------------- identity (W2b)
 
   private rulings: StoredRuling[] = [];
+  /** W2b: pages W2a.2's literal Subject comparison split from their index, joined again by resolving the Subject. */
+  private rejoined = new Map<string, { page: string; subject: string; joined: string; how: string }>();
+
+  /**
+   * W2b (part 4, item 6): a standing list of likely splits, for the owner (never merged): two entities of one type whose
+   * names are equal apart from a role suffix (after a dash, a colon or a bracket), or one of which is the other's name
+   * with more words after it (“X” and “X al-Y”).
+   */
+  private likelySplits() {
+    const byType = new Map<string, { name: string; key: string }[]>();
+    for (const s of this.subjects.values()) {
+      if (s.event || s.type === 'unclassified') continue;
+      byType.set(s.type, [...(byType.get(s.type) ?? []), { name: s.name, key: normKey(s.name) }]);
+    }
+    const out: { type: string; names: [string, string]; why: string }[] = [];
+    for (const [type, list] of byType) {
+      const sorted = [...list].sort((a, b) => a.key.length - b.key.length || a.key.localeCompare(b.key));
+      const byBase = new Map<string, string[]>();
+      for (const x of sorted) {
+        const base = normKey(subjectName(x.name));
+        byBase.set(base, [...(byBase.get(base) ?? []), x.name]);
+      }
+      for (const [, names] of byBase)
+        for (let i = 1; i < names.length; i++)
+          out.push({ type, names: [names[0]!, names[i]!], why: 'the same name apart from a role suffix' });
+      for (let i = 0; i < sorted.length; i++)
+        for (let j = i + 1; j < sorted.length; j++) {
+          const a = sorted[i]!;
+          const b = sorted[j]!;
+          if (a.key.length < 3 || b.key === a.key) continue;
+          if (b.key.startsWith(`${a.key} `) && normKey(subjectName(b.name)) !== a.key)
+            out.push({ type, names: [a.name, b.name], why: 'one name is the other’s with more words after it' });
+        }
+    }
+    this.report.grouping.likelySplits = out.sort(
+      (x, y) => x.type.localeCompare(y.type) || x.names[0].localeCompare(y.names[0]) || x.names[1].localeCompare(y.names[1]),
+    );
+  }
 
   /** W2b: records the rulings file's rulings in the wiki (once each version), after the entities they name exist. */
   private recordOwnerRulings() {
@@ -1536,7 +1588,7 @@ export class Importer {
       });
       if (numbered.length) why.push(`pages with a regnal numeral beside the plain name (${numbered.length})`);
       const noted = pages.flatMap((p) =>
-        parseAliases(rowOf(p.rows, 'Aliases')?.text ?? '').filter((a) => a.note && /regnal|incarnation|reborn|rebirth/i.test(a.note)),
+        parseAliases(rowOf(p.rows, 'Aliases')?.text ?? '').filter((a) => a.note && /\bregnal name\b|\bincarnation\b|\breborn\b|\brebirth\b/i.test(a.note)),
       );
       if (noted.length) why.push(`aliases noted as regnal names or incarnations (${noted.map((a) => a.name).join('; ')})`);
       if (pages.some((p) => /\bincarnation\b/i.test(p.display))) why.push('a page about an incarnation');
@@ -2241,6 +2293,21 @@ export class Importer {
         !this.svc.store.fact(gone.item_uid).deleted
       )
         ops.push({ op: 'retract_fact', fact: gone.item_uid });
+    // W2b (ADR 0108, amendment D): each item of a page's "Unresolved Material" section, an open question on the page's
+    // entity, worded as written, with no fact link yet. A question is never deleted by a re-run.
+    for (const d of target.documents) {
+      const owner = s.lifeOf?.has(d.page) ? this.lifeUid(s.key, s.lifeOf.get(d.page)!) : entity;
+      for (const text of unresolvedItems(d.blocks.map((b) => b.content))) {
+        const quid = derivedUid('w', `${this.wiki}|question:${d.lkDoc}:${sha(text)}`).replace(/^w_/, 'q_');
+        if (this.svc.db.prepare('SELECT 1 FROM questions WHERE uid = ?').get(quid)) continue;
+        ops.push({ op: 'open_question', text, items: [owner], uid: quid });
+        this.report.questions.created++;
+        const page = this.plans.get(d.page)!.rawName;
+        const had = this.report.questions.pages.find((x) => x.page === page);
+        if (had) had.count++;
+        else this.report.questions.pages.push({ page, count: 1 });
+      }
+    }
     const clean = ops.map((o) => JSON.parse(JSON.stringify(o)) as unknown);
     if (clean.length) {
       try {

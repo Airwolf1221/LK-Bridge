@@ -192,6 +192,8 @@ export const opSchema = z.discriminatedUnion('op', [
       ref: local.optional(),
       text: z.string().min(1),
       items: z.array(ref).optional(),
+      /** W2b: a chosen uid (the import's, derived from the page, so a re-run finds it). */
+      uid: uidOf('q'),
     })
     .strict(),
   z.object({ op: z.literal('answer_question'), question: ref, answer: z.string().min(1) }).strict(),
@@ -694,6 +696,7 @@ class Applier {
           o.text,
           {},
           (o.items ?? []).map((i) => this.u(i)),
+          o.uid,
         );
         this.bind(o.ref, 'question', q);
         return;
@@ -1010,8 +1013,11 @@ class Applier {
     text: string,
     details: object,
     items: string[],
+    chosen?: string,
   ): string {
-    const uid = this.store.uid('q');
+    if (chosen && this.db.prepare('SELECT 1 FROM questions WHERE uid = ?').get(chosen))
+      throw new WikiError('CONFLICT', `The uid ${chosen} is already used.`);
+    const uid = chosen ?? this.store.uid('q');
     const id = Number(
       this.db
         .prepare(

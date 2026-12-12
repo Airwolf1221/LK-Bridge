@@ -106,6 +106,16 @@ export interface ImportReport {
     /** Rulings this run recorded in the wiki (new, or a new version). */
     recorded?: string[];
   };
+  /**
+   * W2b (part 4, item 6; amendment A): pages W2a.2's whole-string Subject comparison split from their index and the
+   * resolved Subject joined again, and the standing list of likely splits (never merged).
+   */
+  grouping: {
+    rejoined: { page: string; subject: string; joined: string; how: string }[];
+    likelySplits: { type: string; names: [string, string]; why: string }[];
+  };
+  /** W2b (amendment D): open questions made from pages' "Unresolved Material" sections, by page. */
+  questions: { created: number; pages: { page: string; count: number }[] };
   /** W2b: the image pass (absent when it did not run). */
   imagePass?: ImagesReport;
   mentions: {
@@ -214,6 +224,8 @@ export function emptyReport(wiki: string, kind: ImportReport['kind']): ImportRep
     sidebarImages: [],
     images: { inDocuments: 0, inSidebars: 0, library: 0 },
     identity: { rulings: [], candidates: [] },
+    grouping: { rejoined: [], likelySplits: [] },
+    questions: { created: 0, pages: [] },
     mentions: { total: 0, resolved: 0, unresolved: [] },
     facts: {
       mapped: 0,
