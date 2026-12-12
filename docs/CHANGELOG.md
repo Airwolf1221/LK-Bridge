@@ -10,6 +10,9 @@
   takes 8.5 s of CPU instead of 14.1 s (the median of seven runs each).
 - **Nothing you see changes.** Every audit finding, clean-up item and legacy date is the same as before, on every
   audit, clean-up and legacy-date test.
+- **CI is quicker too.** The test files that run audits take less time on CI: F6d's and F6c's scale tests about
+  104 s and 103 s instead of 201 s and 159 s, the audits' own scale test 24 s instead of 47 s
+  (`test/ci-timings.json`, from CI run 48986418110; A2's figure for the audits' scale test, 47.4 s, is in too).
 
 ## Unreleased — A2 The nightly audit is as quick as before I1.4
 
