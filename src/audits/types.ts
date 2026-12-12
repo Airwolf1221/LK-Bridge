@@ -165,7 +165,13 @@ export type FixKind =
    * read live from both pages (FIX_STALE when either changed since the audit), through the governed facts path; a
    * proposal, or a job when the automation's Apply asks (every guard judging it).
    */
-  | 'identity_copy';
+  | 'identity_copy'
+  /**
+   * I1.4 (ADR 0103, part 6): a page's stale citations of another page's former title replaced by its current title,
+   * through the chronology prose fix's own plan (each re-located in the live block or field, replaced in its one text
+   * run, read back; If-Match): ONE job per page, of this code only.
+   */
+  | 'page_name';
 
 export interface FixSpec {
   readonly kind: FixKind;
@@ -737,6 +743,13 @@ export const CODES = {
     severity: 'info',
     title:
       'A page names a retired description negated, or says it is retired (check that it still reads right)',
+  },
+  // ---- I1.4 (ADR 0103, part 6): a page citing another by a title it no longer has
+  stale_page_name: {
+    category: 'references',
+    severity: 'warning',
+    title: 'Page text cites another page by a title it no longer has',
+    fix: 'page_name',
   },
   // ---- maps (M1, ADR 0093): map pages and their tabs against Source Formatting's "Maps"; report only, never a fix
   map_page_name_nonstandard: {

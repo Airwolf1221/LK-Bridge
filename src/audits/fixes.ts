@@ -920,6 +920,19 @@ export async function proposeFix(
         engine: d.engine,
         ...(d.direct === true ? { direct: true } : {}),
       });
+    case 'page_name':
+      // I1.4 (ADR 0103, part 6): the page's open stale title citations, ONE job, through the prose fix's own plan.
+      if (!d.proseFix)
+        throw new AuditError(
+          'FIX_UNAVAILABLE',
+          'The text fix is not available here, so it cannot be planned now. Nothing was proposed.',
+        );
+      return d.proseFix(projectId, f, {
+        origin: d.origin ?? ORIGIN,
+        engine: d.engine,
+        codes: ['stale_page_name'],
+        ...(d.direct === true ? { direct: true } : {}),
+      });
     case 'merge_asset_folders':
       return fixMergeFolders(d, projectId, f);
     case 'narrative':

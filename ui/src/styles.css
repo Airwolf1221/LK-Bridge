@@ -1162,3 +1162,22 @@ ins.tc-mark {
 .list-setting li.highlight {
   background: var(--warn-bg, rgba(255, 196, 0, 0.12));
 }
+
+/* I1.4 (ADR 0103, part 11): page blocks as the owner reads them (clean-up proposals, the sides of a question). */
+.readable-blocks {
+  border-left: 3px solid var(--line);
+  padding-left: 0.75rem;
+}
+.readable-blocks > * + * {
+  margin-top: 0.4rem;
+}
+.readable-blocks .readable-heading {
+  margin: 0.6rem 0 0.2rem;
+}
+.readable-blocks del {
+  text-decoration-thickness: 2px;
+  background: var(--del-bg);
+}
+.proposal-summary {
+  font-weight: 600;
+}

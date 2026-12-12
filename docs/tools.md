@@ -369,7 +369,8 @@ directly in a folder, paged, with `url` (use it in Markdown as `![alt](url)`). C
 write tools, and every keep region (`id`, `kind`, why). `outline: true` returns `headings` (level, text, `path`);
 `section: "Biography > Early Life"` returns just that section (with its regions); a heading that occurs more than once
 is `SECTION_AMBIGUOUS` with `options` (choose with `Notes [2]`), and none is `SECTION_NOT_FOUND` with the page's
-headings. `format: "json"` returns the raw blocks. Maps, timelines and boards are rendered read-only by B1's renderers
+headings. `format: "json"` returns the raw blocks; with `section` (I1.4) just that section's blocks, as
+`{ format: "json", section, level, content: { version, blocks } }` (unsupported blocks kept; with `outline` it is refused). Maps, timelines and boards are rendered read-only by B1's renderers
 (`document.type` says which). A **map** also carries `map` (`{ image: "single", width, height, bounds, assetId }`, or why it
 has none) and, with an image, each feature's position in **pixels** beside its lat/lng (see [Maps](#maps-v2-d2)); `detail:
 "full"` lists every point of a long region or path (default: a pixel box). A long result is a handle. The tool checks
@@ -3583,6 +3584,41 @@ answer (`kind`: `side`, `both`, `other`), the sides or follow-ups, the passages 
 **Clean-up.** Every edit is normalised and validated before it is sent; a block that would be refused is not sent
 (`NEEDS_EDIT`, with the block in the draft). A proposal LegendKeeper refuses is open again with `refused` (the block
 and why) on the dashboard. The items a removal would lose are found per block; headings are not items.
+
+## Lessons of the first full sweep (I1.4)
+
+[ADR 0103](adr/0103-i14-lessons-of-the-first-full-sweep.md) · Guide sections
+[Inconsistency sweeps](bridge-guide.md#inconsistency-sweeps), [Current canon only](bridge-guide.md#current-canon-only)
+and [Edit a page's text](bridge-guide.md#edit-a-pages-text). No new tools; migration 5770.
+
+**`inconsistency_declare_retired`.** `replacement` is replaced by `replacementTerm` (optional; a drop-in of at most four
+words and 80 characters, no sentence punctuation, else `NOT_A_DROP_IN`) and `explanation` (optional, at most 1,000
+characters, never pasted into a page). A term that is the name of a current page is refused (`TERM_IS_A_NAME`; the
+owner's route takes `allowNameTerms`). The limits are the dashboard's (`src/inconsistencies/limits.ts`).
+
+**Subjects.** Every inconsistency tool takes an owner page (polity, place, institution, event, conflict of current
+canon) as a subject: by its name, its page id or `owner:<page id>`. It joins the queue once prioritised or reported.
+
+**`inconsistency_report`.** A `question` is one sentence of at most 200 characters (`QUESTION_TOO_LONG`); new `context`
+(at most 300, `CONTEXT_TOO_LONG`); side labels at most 80. Each side passage is stored with its block (`blocks`, a
+readable view). A report with several losing passages is fixed only when every one is corrected; the pane item carries
+`progress: { done, total }`.
+
+**`inconsistency_subject_context`.** A date is `partial` (a day and month with no year the passage gives), or valid
+with `yearFrom` (`inferred` from an earlier date in the passage, or `range`), `read` (the range read whole) and `style`
+(a missing comma). Names never match inside a hyphenated compound or a longer proper name.
+
+**`cleanup_propose`.** New `summary` (one sentence, at most 200: `SUMMARY_TOO_LONG`), `question` (one sentence, at most
+200: `QUESTION_TOO_LONG`) and `context` (at most 300: `CONTEXT_TOO_LONG`); a legacy `reason` over 300 characters is
+refused (`REASON_TOO_LONG`), else stored as the context. The proposal keeps what it removes as blocks
+(`removedBlocks`: heading, paragraph, list, quote, other, and `cut` with `before`, `removed`, `after`). On a page of Yue
+Bailu's set a removal resting only on "rewrite" is refused (`IN_WORLD_CONTEXT`).
+
+**`read_document`.** `format: "json"` with `section` returns that section's raw blocks.
+
+**Audits.** New code `stale_page_name` (category references, warning; fix kind `page_name`, check
+`stale-page-names`): a page's text cites another page by a former title. "Apply fix" replaces it with the current title
+(the prose-fix job: live read, If-Match, read-back).
 
 ## Image upload (v1: `lk_upload_image`)
 

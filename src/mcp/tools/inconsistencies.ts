@@ -259,7 +259,21 @@ export function inconsistencyTools(deps: ToolDeps) {
           .describe(
             'The answered question (its item, ir:…, from ownerAnswers) this report files corrections for: the owner’s answer decides it.',
           ),
-        question: z.string().min(1).max(1000).optional().describe('A question: what the owner is asked.'),
+        question: z
+          .string()
+          .min(1)
+          .max(2000)
+          .optional()
+          .describe(
+            `A question: what the owner is asked, in ONE sentence of at most ${QUESTION_MAX_CHARS} characters (the sides are the options; never list them in it). Longer is refused with how to shorten it.`,
+          ),
+        context: z
+          .string()
+          .max(2000)
+          .optional()
+          .describe(
+            `A question: what the owner needs to know to answer, at most ${CONTEXT_MAX_CHARS} characters (each side's passage is shown whole beside it). Longer is refused.`,
+          ),
         names: z
           .tuple([z.string().min(1).max(200), z.string().min(1).max(200)])
           .optional()
@@ -314,6 +328,7 @@ export function inconsistencyTools(deps: ToolDeps) {
             kind: a.kind,
             ...(a.basis ? { basis: a.basis } : {}),
             ...(a.question ? { question: a.question } : {}),
+            ...(a.context ? { context: a.context } : {}),
             ...(a.names ? { names: a.names } : {}),
             ...(a.notATotal ? { notATotal: true } : {}),
             ...(a.run ? { run: a.run } : {}),

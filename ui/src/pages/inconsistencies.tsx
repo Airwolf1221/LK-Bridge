@@ -38,6 +38,7 @@ import { fmtTime } from '../format';
 import { useProject, useProjectApi, useProjectReloadOn, useScopedApi } from '../project';
 import { ConsistencyPick } from './consistency-pick';
 import { draftFrom, EditAndApply, type EditDraft, type EditedBlock } from './edit-apply';
+import { ReadableBlocks, type BlockView } from '../readable-blocks';
 
 type State = 'open' | 'answered' | 'fixing' | 'intentional' | 'not_now' | 'dismissed' | 'fixed';
 
@@ -63,6 +64,8 @@ interface PassageView {
   readonly error?: string;
   /** I1.4 (ADR 0103, part 1): a retired description with no drop-in term: nothing for Fix to substitute. */
   readonly noDropIn?: boolean;
+  /** I1.4 (ADR 0103, part 12): a question's side passage as its block, readable. */
+  readonly blocks?: readonly BlockView[];
 }
 
 type ReportKind = 'stale' | 'authority_outdated' | 'internal' | 'unowned' | 'question';
@@ -95,6 +98,8 @@ export interface ItemView {
   readonly reportKind?: ReportKind;
   readonly basis?: string | null;
   readonly question?: string | null;
+  /** I1.4 (ADR 0103, part 12): what the owner needs to know to answer (at most 300 characters). */
+  readonly context?: string;
   readonly answer?: {
     readonly kind?: 'side' | 'both' | 'other';
     readonly side: readonly string[];
@@ -304,7 +309,11 @@ function Passage({ p }: { p: PassageView }) {
       {(p.section || p.field) && <div className="muted">{p.field ? `field ${p.field}` : p.section}</div>}
       {p.changedAt && <div className="muted">written {fmtTime(Date.parse(p.changedAt))}</div>}
       {p.value && <div>{p.value}</div>}
-      {p.excerpt ? <blockquote>“{p.excerpt}”</blockquote> : null}
+      {p.blocks && p.blocks.length > 0 ? (
+        <ReadableBlocks blocks={p.blocks} label={p.page ? `${p.page.name}: the passage` : 'The passage'} />
+      ) : p.excerpt ? (
+        <blockquote>“{p.excerpt}”</blockquote>
+      ) : null}
     </div>
   );
 }
@@ -312,14 +321,14 @@ function Passage({ p }: { p: PassageView }) {
 /** I1.3 (ADR 0102): a question's sides: passages with one `side` label are one side (default: each its own). */
 function sidesOf(
   passages: readonly PassageView[],
-): { readonly label: string; readonly passages: PassageView[] }[] {
+): { readonly label: string; readonly named: boolean; readonly passages: PassageView[] }[] {
   const out = new Map<string, PassageView[]>();
   for (const p of passages) {
     if (p.role !== 'side' || !p.passageId) continue;
     const label = p.side ?? p.passageId;
     out.set(label, [...(out.get(label) ?? []), p]);
   }
-  return [...out].map(([label, ps]) => ({ label, passages: ps }));
+  return [...out].map(([label, ps]) => ({ label, named: ps.some((p) => p.side === label), passages: ps }));
 }
 
 const CORRECTION_LABEL: Readonly<Record<NonNullable<PassageView['correctionState']>, string>> = {
@@ -554,6 +563,11 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
       </div>
       <p>{i.summary}</p>
       {i.question && <p data-testid="question">{i.question}</p>}
+      {i.context && (
+        <p className="small-text muted" data-testid="context">
+          {i.context}
+        </p>
+      )}
       {i.linked && (
         <p className="small-text muted" data-testid="linked">
           Acting on your answer to: {i.linked.summary}
@@ -586,7 +600,13 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
           {sides.map((s, n) => (
             <div key={s.label} data-side={s.label}>
               <h3 className="small-text">
-                {sides.length === 2 ? (n === 0 ? 'One side' : 'The other side') : `Side ${n + 1}`}
+                {s.named
+                  ? s.label
+                  : sides.length === 2
+                    ? n === 0
+                      ? 'One side'
+                      : 'The other side'
+                    : `Side ${n + 1}`}
               </h3>
               {s.passages.map((p) => (
                 <div key={p.passageId}>

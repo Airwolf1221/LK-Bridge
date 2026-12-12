@@ -48,6 +48,13 @@ import {
   type FindingKind,
 } from './detect.js';
 import type { CleanupCut, CleanupWrite } from './write.js';
+import { findBlock, runsText, viewBlocks, viewCut, type BlockView } from '../inconsistencies/blocks-view.js';
+import {
+  CONTEXT_MAX_CHARS,
+  QUESTION_MAX_CHARS,
+  SUMMARY_MAX_CHARS,
+  sentenceCount,
+} from '../inconsistencies/limits.js';
 import type { EditDraft, OwnerBlockEdit } from '../text/block-write.js';
 
 type Obj = Record<string, unknown>;
@@ -162,6 +169,12 @@ export interface CleanupProposal {
   readonly removedText: string;
   readonly textHash: string;
   readonly reason: string;
+  /** I1.4 (ADR 0103, part 11): the structured account of the proposal (empty on proposals made before it). */
+  readonly summary: string;
+  readonly question: string;
+  readonly context: string;
+  /** I1.4: what goes, as readable blocks (null on proposals made before it). */
+  readonly removedBlocks: readonly BlockView[] | null;
   readonly state: ProposalState;
   readonly jobId: string | null;
   readonly error: string | null;
@@ -210,6 +223,11 @@ const proposalOf = (r: Obj): CleanupProposal => {
     removedText: String(r.removed_text),
     textHash: String(r.text_hash),
     reason: typeof r.reason === 'string' ? r.reason : '',
+    summary: typeof r.summary === 'string' ? r.summary : '',
+    question: typeof r.question === 'string' ? r.question : '',
+    context: typeof r.context === 'string' ? r.context : '',
+    removedBlocks:
+      typeof r.removed_blocks === 'string' ? json<BlockView[] | null>(r.removed_blocks, null) : null,
     state: r.state as ProposalState,
     jobId: (r.job_id as string | null) ?? null,
     error: (r.error as string | null) ?? null,
@@ -247,7 +265,14 @@ export interface RemovalInput {
   readonly findings?: readonly string[];
   readonly cuts?: readonly CleanupCut[];
   readonly accounting: readonly AccountingEntry[];
+  /** Legacy: a free-text reason (at most 300 characters; stored as the context). */
   readonly reason?: string;
+  /** I1.4 (ADR 0103, part 11): what the removal does, in one sentence of at most 200 characters. */
+  readonly summary?: string;
+  /** I1.4: a question for the owner, if any: one sentence of at most 200 characters. */
+  readonly question?: string;
+  /** I1.4: what the owner needs to know to decide (at most 300 characters). */
+  readonly context?: string;
   readonly run?: string;
   /** C1.1 (ADR 0099): cleanup_apply's dry run: the plan, each block whole before and after; nothing written. */
   readonly dryRun?: boolean;
@@ -1046,6 +1071,7 @@ export class Cleanup {
         'PROPOSAL_CAP_REACHED',
         `This run (${run}) has made ${used} clean-up proposals, the most one run may make (CLEANUP_PROPOSALS_PER_RUN_MAX, ${cap}).`,
       );
+    const told = proposalText(i);
     const w = await this.world(projectId);
     if (!this.d.inconsistencies.inCurrentCanon(w, i.pageId))
       throw new InconsistencyError(
@@ -1110,11 +1136,13 @@ export class Cleanup {
     ];
     const id = `cp_${randomBytes(8).toString('hex')}`;
     const name = w.page(i.pageId).name;
+    const removedBlocks = await this.removedBlocks(w, i.pageId, r);
     this.d.db
       .prepare(
         `INSERT INTO cleanup_proposals (id, project_id, page_id, page_name, document_id, edits, accounting, flags, headings,
-           removed_text, text_hash, reason, state, principal_id, principal_label, run, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`,
+           removed_text, text_hash, reason, summary, question, context, removed_blocks, state, principal_id,
+           principal_label, run, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -1128,7 +1156,11 @@ export class Cleanup {
         JSON.stringify(r.headings),
         r.text,
         hash,
-        (i.reason ?? '').trim().slice(0, 2000),
+        told.context,
+        told.summary,
+        told.question,
+        told.context,
+        removedBlocks ? JSON.stringify(removedBlocks) : null,
         who.principalId,
         who.label,
         run,
@@ -1141,6 +1173,34 @@ export class Cleanup {
       run,
     });
     return this.proposal(projectId, id);
+  }
+
+  /**
+   * I1.4 (ADR 0103, part 11): what a proposal takes out, as the owner reads it: each removed block whole (a heading as a
+   * heading, a list with its items) and each cut as a diff of its block. Null when the page cannot be read now.
+   */
+  private async removedBlocks(
+    w: World,
+    pageId: string,
+    r: {
+      readonly documentId: string;
+      readonly cuts: readonly CleanupCut[];
+      readonly removeBlocks: readonly string[];
+    },
+  ): Promise<BlockView[] | null> {
+    let body;
+    try {
+      body = (await w.reader.load(pageId))?.body;
+    } catch {
+      return null;
+    }
+    if (!body || body.documentId !== r.documentId) return null;
+    const out = viewBlocks(body.blocks, new Set(r.removeBlocks));
+    for (const c of r.cuts) {
+      const b = findBlock(body.blocks, c.blockId);
+      out.push(viewCut(c.blockId, b ? runsText(b.content) : c.text, c.text));
+    }
+    return out;
   }
 
   // ============================================================================================ the owner
@@ -1479,6 +1539,64 @@ function accountingView(p: CleanupProposal): Obj {
   };
 }
 
+/**
+ * I1.4 (ADR 0103, part 11): the proposal's own account, checked: a summary and a question of one sentence each and at
+ * most 200 characters, a context of at most 300. A legacy `reason` stands as the context when it fits. A refusal says
+ * how to shorten the text; nothing is recorded.
+ */
+export function proposalText(i: {
+  readonly summary?: string | undefined;
+  readonly question?: string | undefined;
+  readonly context?: string | undefined;
+  readonly reason?: string | undefined;
+}): { summary: string; question: string; context: string } {
+  const tidy = (s: string | undefined) => (s ?? '').replace(/\s+/gu, ' ').trim();
+  const summary = tidy(i.summary);
+  const question = tidy(i.question);
+  const context = tidy(i.context) || tidy(i.reason);
+  const sentence = (what: string, code: string, t: string, advice: string) => {
+    if (t.length <= SUMMARY_MAX_CHARS && sentenceCount(t) <= 1) return;
+    throw new InconsistencyError(
+      400,
+      code,
+      `The ${what} is ${t.length > SUMMARY_MAX_CHARS ? `${t.length} characters` : `${sentenceCount(t)} sentences`}: ${advice} Nothing was proposed.`,
+      { length: t.length, max: SUMMARY_MAX_CHARS },
+    );
+  };
+  sentence(
+    'summary',
+    'SUMMARY_TOO_LONG',
+    summary,
+    `say what the removal does in one sentence of at most ${SUMMARY_MAX_CHARS} characters (“Removes the design notes on the Saray Oratrice”); what goes is shown to the owner block by block, so never quote it.`,
+  );
+  sentence(
+    'question',
+    'QUESTION_TOO_LONG',
+    question,
+    `ask it in one sentence of at most ${QUESTION_MAX_CHARS} characters, naming only what the owner decides; put what they need to know in context (at most ${CONTEXT_MAX_CHARS} characters).`,
+  );
+  if (context.length > CONTEXT_MAX_CHARS)
+    throw new InconsistencyError(
+      400,
+      i.context ? 'CONTEXT_TOO_LONG' : 'REASON_TOO_LONG',
+      `The ${i.context ? 'context' : 'reason'} is ${context.length} characters: keep it to at most ${CONTEXT_MAX_CHARS}, only what the owner needs to know to decide (what goes is shown to them block by block, so never quote it; the accounting says where each fact stands). Put a one-sentence summary in summary. Nothing was proposed.`,
+      { length: context.length, max: CONTEXT_MAX_CHARS },
+    );
+  return { summary, question, context };
+}
+
+/** I1.4: a proposal made before readable blocks were recorded: its headings and its removed text, paragraph by paragraph. */
+function legacyRemovedBlocks(p: CleanupProposal): BlockView[] {
+  const heads = new Set(p.headings.map(normText));
+  return p.removedText
+    .split(/\n+/u)
+    .map((t) => t.trim())
+    .filter((t) => t !== '')
+    .map((t): BlockView =>
+      heads.has(normText(t)) ? { kind: 'heading', level: 2, text: t } : { kind: 'paragraph', text: t },
+    );
+}
+
 /** A proposal as the pane shows it. */
 export function proposalView(p: CleanupProposal): Obj {
   return {
@@ -1491,6 +1609,10 @@ export function proposalView(p: CleanupProposal): Obj {
     removed: clip(p.removedText, 8000),
     accounting: accountingView(p),
     reason: p.reason,
+    ...(p.summary ? { summary: p.summary } : {}),
+    ...(p.question ? { question: p.question } : {}),
+    ...(p.context ? { context: p.context } : {}),
+    removedBlocks: p.removedBlocks ?? legacyRemovedBlocks(p),
     state: p.state,
     ...(p.error ? { error: p.error } : {}),
     ...(p.refused.length > 0 ? { refused: p.refused } : {}),

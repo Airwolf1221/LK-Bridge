@@ -32,6 +32,16 @@ const HINT: Readonly<Record<string, string>> = {
   FINDING_NOT_FOUND: 'Read cleanup_context again (the page changed, or it was rescanned).',
   PASSAGE_CHANGED: 'Read cleanup_context again: the page changed since the scan.',
   NOT_CURRENT_CANON: 'Only Authoritative pages of current canon are cleaned up.',
+  SUMMARY_TOO_LONG:
+    'Say what the removal does in one sentence of at most 200 characters, then propose again.',
+  QUESTION_TOO_LONG:
+    'Ask one sentence of at most 200 characters; put what the owner needs to know in context.',
+  CONTEXT_TOO_LONG:
+    'Cut the context to at most 300 characters (what goes is shown to the owner block by block).',
+  REASON_TOO_LONG:
+    'Give a one-sentence summary and a context of at most 300 characters instead of a long reason.',
+  IN_WORLD_CONTEXT:
+    'This page is in Yue Bailu’s set: “rewrite” there is the Spark’s in-world rewriting of history. Leave it.',
 };
 
 const accountingArg = z
@@ -62,8 +72,37 @@ const removalArgs = {
     .optional()
     .describe('Sentences or clauses named directly: the block and the text as it reads.'),
   accounting: accountingArg,
-  reason: z.string().max(2000).optional(),
+  reason: z
+    .string()
+    .max(2000)
+    .optional()
+    .describe(
+      'Legacy: prefer summary and context. At most 300 characters on cleanup_propose (stored as the context).',
+    ),
   run: z.string().min(1).max(64).optional(),
+};
+/** I1.4 (ADR 0103, part 11): a proposal's own account, structured and short; the bridge refuses over-long text. */
+const proposeArgs = {
+  ...removalArgs,
+  summary: z
+    .string()
+    .max(2000)
+    .optional()
+    .describe(
+      'What the removal does, in one sentence of at most 200 characters (“Removes the design notes on the Saray Oratrice.”). Never quote what goes: the owner sees it block by block.',
+    ),
+  question: z
+    .string()
+    .max(2000)
+    .optional()
+    .describe(
+      'A question for the owner, only if they must decide something besides accept or reject: one sentence, at most 200 characters.',
+    ),
+  context: z
+    .string()
+    .max(2000)
+    .optional()
+    .describe('What the owner needs to know to decide, at most 300 characters.'),
 };
 const applyArgs = {
   ...removalArgs,
@@ -114,12 +153,22 @@ export function cleanupTools(deps: ToolDeps) {
     if (!p) throw new InconsistencyError(401, 'NO_PRINCIPAL', 'This connection has no identity to record.');
     return { principalId: p.principalId, label: p.label };
   };
-  const removal = (a: z.infer<z.ZodObject<typeof removalArgs>> & { dryRun?: boolean }) => ({
+  const removal = (
+    a: z.infer<z.ZodObject<typeof removalArgs>> & {
+      dryRun?: boolean;
+      summary?: string | undefined;
+      question?: string | undefined;
+      context?: string | undefined;
+    },
+  ) => ({
     pageId: a.page,
     ...(a.findings ? { findings: a.findings } : {}),
     ...(a.cuts ? { cuts: a.cuts } : {}),
     accounting: a.accounting,
     ...(a.reason ? { reason: a.reason } : {}),
+    ...(a.summary ? { summary: a.summary } : {}),
+    ...(a.question ? { question: a.question } : {}),
+    ...(a.context ? { context: a.context } : {}),
     ...(a.run ? { run: a.run } : {}),
     ...(a.dryRun ? { dryRun: true } : {}),
   });
@@ -177,8 +226,8 @@ export function cleanupTools(deps: ToolDeps) {
         openWorldHint: false,
       },
       description:
-        'Proposes removing design history the owner must decide: a section (by its finding), anything over the small-edit limit, or text whose items move to another page (accounting "moved", with where). Every item accounted for; flagged for the owner (section, moved, no archive copy, over the limit). Nothing is written until the owner accepts it on the Clean-up page; a rejected text is never proposed again. At most CLEANUP_PROPOSALS_PER_RUN_MAX per run. LegendKeeper request cost is zero.',
-      inputSchema: z.object(removalArgs),
+        'Proposes removing design history the owner must decide: a section (by its finding), anything over the small-edit limit, or text whose items move to another page (accounting "moved", with where). Every item accounted for; flagged for the owner (section, moved, no archive copy, over the limit). Nothing is written until the owner accepts it on the Clean-up page; a rejected text is never proposed again. Give a one-sentence summary (at most 200 characters) and, if needed, a context (at most 300) and a one-sentence question (at most 200): the owner sees what goes as its blocks (headings, paragraphs, lists, each cut as a before-and-after), so never quote it; over-long text is refused with how to shorten it. On a page in Yue Bailu’s set, “rewrite” alone is in-world (IN_WORLD_CONTEXT). At most CLEANUP_PROPOSALS_PER_RUN_MAX per run. LegendKeeper request cost is zero.',
+      inputSchema: z.object(proposeArgs),
       handler: (a, ctx) =>
         call(a.project, 'write', async (c, p) => {
           const r = await c.propose(p, who(ctx), removal(a));
@@ -188,6 +237,8 @@ export function cleanupTools(deps: ToolDeps) {
               page: { id: r.pageId, name: r.pageName },
               flags: r.flags,
               headings: r.headings,
+              ...(r.summary ? { summary: r.summary } : {}),
+              ...(r.removedBlocks ? { blocks: r.removedBlocks.length } : {}),
             },
             note: 'Recorded for the owner on the Clean-up page; nothing was written.',
           };

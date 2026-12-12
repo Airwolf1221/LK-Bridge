@@ -14,6 +14,8 @@ import { DEFAULT_LEGACY_ERA_MAP, parseEraMap } from '../../src/config/canon-defa
 import type { World } from '../../src/consistency/service.js';
 import { nameValuePredicate } from '../../src/consistency/service.js';
 import { datesOf } from '../../src/inconsistencies/evidence.js';
+import { viewBlocks, viewCut } from '../../src/inconsistencies/blocks-view.js';
+import { proposalText } from '../../src/cleanup/service.js';
 import {
   isDropIn,
   NOT_APPLICABLE,
@@ -149,5 +151,85 @@ describe('I1.4 parts 1 and 9: drop-ins and the shared limits', () => {
     expect(isDropIn('She is Leyla’s sister, not her daughter.')).toBe(false);
     expect(isDropIn('one two three four five')).toBe(false);
     expect(isDropIn('x'.repeat(REPLACEMENT_TERM_MAX_CHARS + 1))).toBe(false);
+  });
+});
+
+describe('I1.4 part 11: blocks as the owner reads them', () => {
+  const p = (id: string, text: string) => ({ id, kind: 'paragraph', content: [{ text }] });
+  const list = {
+    id: 'l1',
+    kind: 'orderedList',
+    children: [
+      { id: 'i1', kind: 'listItem', children: [p('p1', 'a temple')] },
+      { id: 'i2', kind: 'listItem', children: [p('p2', 'a library')] },
+    ],
+  };
+  const page = [
+    { id: 'h1', kind: 'heading', level: 3, content: [{ text: 'Earlier drafts' }] },
+    list,
+    { id: 't1', kind: 'table', rows: [] },
+    { id: 'u1', kind: 'unsupported', raw: {} },
+  ];
+
+  it('a list whose every item goes is a list; one with some items going lists only those; nothing is dropped', () => {
+    expect(viewBlocks(page, new Set(['h1', 'p1', 'p2', 't1', 'u1']))).toEqual([
+      { kind: 'heading', level: 3, text: 'Earlier drafts', blockId: 'h1' },
+      {
+        kind: 'list',
+        ordered: true,
+        blockId: 'l1',
+        items: [
+          { blocks: [{ kind: 'paragraph', text: 'a temple', blockId: 'p1' }] },
+          { blocks: [{ kind: 'paragraph', text: 'a library', blockId: 'p2' }] },
+        ],
+      },
+      { kind: 'other', label: 'a table', blockId: 't1' },
+      { kind: 'other', label: 'a block the bridge cannot show', blockId: 'u1' },
+    ]);
+    expect(viewBlocks(page, new Set(['p2']))).toEqual([
+      {
+        kind: 'list',
+        ordered: true,
+        blockId: 'l1',
+        items: [{ blocks: [{ kind: 'paragraph', text: 'a library', blockId: 'p2' }] }],
+      },
+    ]);
+  });
+
+  it('a cut is its block before and after', () => {
+    expect(
+      viewCut(
+        'b1',
+        'The Voices sing. Originally they chanted, per the drafts.',
+        'Originally they chanted, per the drafts.',
+      ),
+    ).toEqual({
+      kind: 'cut',
+      blockId: 'b1',
+      before: 'The Voices sing. Originally they chanted, per the drafts.',
+      removed: 'Originally they chanted, per the drafts.',
+      after: 'The Voices sing.',
+    });
+  });
+
+  it('a proposal’s own account: one sentence each, at most 200 and 300 characters; a short legacy reason is the context', () => {
+    expect(proposalText({ summary: ' Removes the notes. ', reason: 'Design history.' })).toEqual({
+      summary: 'Removes the notes.',
+      question: '',
+      context: 'Design history.',
+    });
+    const code = (f: () => unknown) => {
+      try {
+        f();
+        return null;
+      } catch (e) {
+        return (e as { code?: string }).code;
+      }
+    };
+    expect(code(() => proposalText({ summary: 'One. Two.' }))).toBe('SUMMARY_TOO_LONG');
+    expect(code(() => proposalText({ question: `${'Why '.repeat(60)}?` }))).toBe('QUESTION_TOO_LONG');
+    expect(code(() => proposalText({ context: 'x'.repeat(301) }))).toBe('CONTEXT_TOO_LONG');
+    expect(code(() => proposalText({ reason: 'x'.repeat(301) }))).toBe('REASON_TOO_LONG');
+    expect(code(() => proposalText({ context: 'x'.repeat(300) }))).toBeNull();
   });
 });

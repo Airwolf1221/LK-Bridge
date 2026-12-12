@@ -1660,6 +1660,28 @@ On the **Clean-up** page, a write LegendKeeper refuses is never a dead end: the 
 checked before it is sent, so this is rare. Proposals that failed with "invalid content" before this release are open
 again. The items a removal would lose are found per block: headings are no longer items, and nothing is listed twice.
 
+## Lessons of the first full sweep (I1.4)
+
+[ADR 0103](adr/0103-i14-lessons-of-the-first-full-sweep.md). On the **Inconsistencies** page:
+
+- **Retired descriptions** have a **Replacement term** (optional: a drop-in such as "Mehrana al-Azraq", the only text
+  Fix ever substitutes) and an **Explanation** (what replaced the terms, for you and the agents, never pasted into a
+  page). With no replacement term an item offers no Fix: it waits for the sweep's correction, or use Edit and apply. A
+  term that is the name of a current page asks you to confirm before it is kept. **Disable** and **Remove** work
+  whatever the record holds.
+- **A report with several losing passages** stays open until each is corrected, with "2 of 5 corrected".
+- **Owner pages** (a polity such as Velara, a place, an institution, an event, a conflict) can be subjects and be put at
+  the front of the sweep.
+- **A question** is one short sentence, with what you need to know under it, and its sides under their own labels;
+  each side shows its passage as it reads on the page (paragraphs, lists), never one run of text.
+
+On the **Clean-up** page, a proposal shows a one-sentence summary, any question and its context, and what goes as it
+reads on the page: headings as headings, paragraphs, lists with their items, a table or unsupported block by name, and
+each cut sentence in its block, struck through, with what is left. Proposals made before show their text as before.
+
+On the **Audits** page, **Page text cites another page by a title it no longer has** (`stale_page_name`) offers
+**Apply fix**, which writes the current title.
+
 ## Proposals, Errors and Overview: F5a (v3 F5a)
 
 [ADR 0067](adr/0067-v3-f5a-supplementary-tags-rulings-bulk-actions-and-unknown-outcomes.md).

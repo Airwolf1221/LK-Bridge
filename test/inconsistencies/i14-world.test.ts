@@ -21,6 +21,8 @@ const X = {
   chronicle: 'velchr01',
   gazetteer: 'velgaz01',
   court: 'velcrt01',
+  azar: 'azarshr1',
+  dar: 'darkhld1',
 } as const;
 const VELARA = `owner:${K.nation}`;
 const HARUN = `page:${K.harun}`;
@@ -38,6 +40,9 @@ const LOSING = {
   chronicle: 'The chronicle says Velara was founded in 4A 12 on the delta.',
   gazetteer: 'Velara was founded in 4A 12, the gazetteer records.',
 };
+// The live case: Dar al-Khuld cites Azar-Shahr by the title it had before.
+const OLD_TITLE = 'Azar-Shahr - Founding Polity & Succession Reform';
+const DAR_STALE = `Dar al-Khuld was founded under the charter in ${OLD_TITLE}.`;
 const ASHEN = 'Harun al-Saffar was called the Ashen Prince in Velara.';
 const HAWK = 'Harun al-Saffar was known as the Sand Hawk of Velara.';
 
@@ -56,6 +61,8 @@ beforeAll(async () => {
       source(X.chronicle, '[BSRC] Delta Chronicle');
       source(X.gazetteer, '[BSRC] River Gazetteer');
       source(X.court, '[BSRC] Court Notes of the Sands');
+      source(X.azar, '[BSRC] Azar-Shahr - Polity Reference');
+      source(X.dar, '[BSRC] Dar al-Khuld');
     },
   });
   const props = (id: string, subject: string) =>
@@ -79,6 +86,8 @@ beforeAll(async () => {
   props(X.chronicle, 'Delta Chronicle');
   props(X.gazetteer, 'River Gazetteer');
   props(X.court, 'Court Notes of the Sands');
+  props(X.azar, 'Azar-Shahr');
+  props(X.dar, 'Dar al-Khuld');
   w.setBody(K.nation, [
     heading('nv1', 'Purpose'),
     para('nv2', 'Azah 19th, 4A 51 (1,250,358 KCY) - Cornelia von Katzen is born in the palace.'),
@@ -88,6 +97,14 @@ beforeAll(async () => {
   w.setBody(X.chronicle, [para('vc1', LOSING.chronicle)]);
   w.setBody(X.gazetteer, [para('vg1', LOSING.gazetteer)]);
   w.setBody(X.court, [para('ct1', ASHEN), para('ct2', HAWK)]);
+  w.setBody(X.azar, [para('az1', 'Azar-Shahr rules the eastern delta.')]);
+  w.setBody(X.dar, [
+    para('dk1', DAR_STALE),
+    para(
+      'dk2',
+      'Its charter (formerly Azar-Shahr - Founding Polity & Succession Reform) is kept in the vault.',
+    ),
+  ]);
   w.rebuildTree();
   await w.snapshot();
   owner = ownerClient(w);
@@ -321,5 +338,80 @@ describe('I1.4 parts 1 and 9: retired descriptions', () => {
         .store.declarations(PROJECT)
         .some((x) => x.id === d.id),
     ).toBe(false);
+  });
+});
+
+describe('I1.4 part 6: a page cited by a title it no longer has', () => {
+  const findings = () =>
+    w.stack.runtime.audits
+      .list(PROJECT, { code: ['stale_page_name'], acknowledged: 'include', limit: 500 })
+      .findings.filter((f) => f.state === 'open');
+
+  it('the rename history (as the tree records it) makes the old title a stale citation, the current one its Fix', async () => {
+    // The tree's sweep records a rename as a name update (old and new raw names).
+    w.stack.db
+      .prepare(
+        `INSERT INTO tree_log (project_id, at, source, node_id, node_name, change, field, old_value, new_value)
+         VALUES (?, ?, 'sweep', ?, ?, 'updated', 'name', ?, ?)`,
+      )
+      .run(
+        PROJECT,
+        Date.now(),
+        X.azar,
+        'Azar-Shahr - Polity Reference',
+        JSON.stringify(`[BSRC] ${OLD_TITLE}`),
+        JSON.stringify('[BSRC] Azar-Shahr - Polity Reference'),
+      );
+    expect(svc().formerTitles(PROJECT)).toContainEqual({
+      pageId: X.azar,
+      old: OLD_TITLE,
+      current: 'Azar-Shahr - Polity Reference',
+    });
+    await w.snapshot();
+    const f = findings();
+    // One finding: the citation; never the sentence that says it is the former title.
+    expect(f, JSON.stringify(f.map((x) => x.message))).toHaveLength(1);
+    expect(f[0]).toMatchObject({
+      pageId: X.dar,
+      blockId: 'dk1',
+      category: 'references',
+      severity: 'warning',
+    });
+    expect(f[0]!.message).toContain('Azar-Shahr - Polity Reference');
+    expect(f[0]!.fix).toMatchObject({
+      kind: 'page_name',
+      args: { from: OLD_TITLE, to: 'Azar-Shahr - Polity Reference', blockId: 'dk1' },
+    });
+  });
+
+  it('Apply fix replaces the old title with the current one (one job, If-Match), and the finding goes', async () => {
+    const [f] = findings();
+    const before = w.stack.mock.calls.length;
+    const r = await owner.post(`/audits/findings/${f!.id}/propose-fix`, { project: PROJECT, confirm: true });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    if (r.json.jobId) await waitJob(r.json.jobId);
+    const writes = w.stack.mock.calls.slice(before).filter((c) => c.method !== 'GET');
+    expect(writes.length).toBeGreaterThan(0);
+    for (const c of writes) expect(c.ifMatch, JSON.stringify(c)).toBeTruthy();
+    const body = JSON.stringify(w.repo.blocks.get(w.mainOf(X.dar))!.blocks);
+    expect(body).toContain('Dar al-Khuld was founded under the charter in Azar-Shahr - Polity Reference.');
+    // The sentence that names the former title as such is left as it was.
+    expect(body).toContain(`(formerly ${OLD_TITLE})`);
+    await w.snapshot();
+    expect(findings()).toHaveLength(0);
+  });
+
+  it('a title another page has now is no stale citation', () => {
+    w.stack.db
+      .prepare(
+        `INSERT INTO tree_log (project_id, at, source, node_id, node_name, change, field, old_value, new_value)
+         VALUES (?, ?, 'sweep', ?, ?, 'updated', 'name', ?, ?)`,
+      )
+      .run(PROJECT, Date.now(), X.court, 'x', JSON.stringify('[BSRC] Delta Chronicle'), JSON.stringify('x'));
+    expect(
+      svc()
+        .formerTitles(PROJECT)
+        .map((t) => t.old),
+    ).not.toContain('Delta Chronicle');
   });
 });

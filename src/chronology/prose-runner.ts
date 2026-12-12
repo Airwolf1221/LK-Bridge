@@ -28,15 +28,25 @@ import {
 
 type Obj = Record<string, unknown>;
 
-/** The page's open prose findings: the fixable ones (of `codes`, when given) and the ones left for the author. */
+/**
+ * I1.4 (ADR 0103, part 6): the other codes whose fix is this plan (a text replaced in its one run), run only when asked
+ * for by code: the stale citations of a page's former title.
+ */
+export const TEXT_FIX_CODES: readonly string[] = ['stale_page_name'];
+
+/**
+ * The page's open prose findings: the fixable ones (of `codes`, when given; else the chronology's own) and the ones left
+ * for the author.
+ */
 export function pageProseFindings(
   store: Pick<AuditStore, 'list'>,
   projectId: string,
   pageId: string,
-  codes?: readonly string[],
+  codesIn?: readonly string[],
 ): { readonly fixable: ProseFixFinding[]; readonly left: { id: number; code: string; message: string }[] } {
+  const codes = codesIn ?? [...PROSE_FIXABLE];
   const all = store.list(projectId, {
-    code: [...PROSE_CODES],
+    code: [...PROSE_CODES, ...TEXT_FIX_CODES],
     pageId,
     state: 'open',
     acknowledged: 'hide',
@@ -45,9 +55,10 @@ export function pageProseFindings(
   const fixable: ProseFixFinding[] = [];
   const left: { id: number; code: string; message: string }[] = [];
   for (const f of all) {
-    const x = PROSE_FIXABLE.has(f.code) ? proseFindingOf(f) : null;
-    if (x && (!codes || codes.includes(f.code))) fixable.push(x);
-    else if (!PROSE_FIXABLE.has(f.code)) left.push({ id: f.id, code: f.code, message: f.message });
+    const fixes = PROSE_FIXABLE.has(f.code) || TEXT_FIX_CODES.includes(f.code);
+    const x = fixes ? proseFindingOf(f) : null;
+    if (x && codes.includes(f.code)) fixable.push(x);
+    else if (!fixes) left.push({ id: f.id, code: f.code, message: f.message });
   }
   return { fixable: fixable.sort((a, b) => a.id - b.id), left };
 }
@@ -108,6 +119,8 @@ export interface ProseRunInput {
   /** Only these findings (all on the page); absent: every open fixable finding of the page (of `codes`). */
   readonly findingIds?: readonly number[];
   readonly codes?: readonly string[];
+  /** I1.4: the plan under another caller's name (`planProseFix`'s `as`). */
+  readonly as?: { readonly name: string; readonly group: string; readonly noun: [string, string] };
   readonly dryRun: boolean;
   readonly selection?: ItemSelection;
   readonly tool: string;
@@ -170,7 +183,11 @@ export async function runProseFix(
     };
   const live = await readProsePage(pd, mctx, i.tool, i.pageId, findings);
   if ('error' in live) return { kind: 'refused', body: { error: live.error } };
-  const full = planProseFix(pd, live, findings, { tool: i.tool, left: all.left });
+  const full = planProseFix(pd, live, findings, {
+    tool: i.tool,
+    left: all.left,
+    ...(i.as ? { as: i.as } : {}),
+  });
   const view = full.spec ? selectionOf(full.items, full.spec.steps).view : null;
   if (i.dryRun)
     return {
@@ -209,7 +226,7 @@ export async function runProseFix(
       pd,
       live,
       findings.filter((f) => keep.has(`finding:${f.id}`)),
-      { tool: i.tool, left: all.left },
+      { tool: i.tool, left: all.left, ...(i.as ? { as: i.as } : {}) },
     );
     leftOut = sel.leftOut;
     if (!plan.spec)
