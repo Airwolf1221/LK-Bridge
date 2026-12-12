@@ -25,6 +25,7 @@ import {
   CLEANUP_IN_WORLD_CONTEXT,
   CLEANUP_RESUMES_HEADING,
   CLEANUP_RETAINED_HEADING,
+  CLEANUP_RETAINED_RUN_ON,
   patternListSafe,
 } from '../config/canon-defaults.js';
 import { compilePatterns } from '../config/layered-lists.js';
@@ -38,6 +39,7 @@ import {
   checkAccounting,
   clauseOf,
   detectPage,
+  pageInWorldContext,
   exclusionKey,
   type DetectOptions,
   uniqueItems,
@@ -465,9 +467,34 @@ export class Cleanup {
       inWorld: patternListSafe(JSON.stringify(CLEANUP_IN_WORLD_CONTEXT))!,
       retained: new RegExp(CLEANUP_RETAINED_HEADING, 'iu'),
       resumes: new RegExp(CLEANUP_RESUMES_HEADING, 'iu'),
+      runOn: new RegExp(CLEANUP_RETAINED_RUN_ON, 'iu'),
       headings: compilePatterns(this.d.headingPatterns()),
       phrases: compilePatterns(this.d.phrasePatterns()),
     };
+  }
+
+  /**
+   * I1.4 (ADR 0103, part 10): whether a page is in-world throughout (Yue Bailu's index and the pages under it, her own
+   * pages, a page titled for her, a relationship page naming her): see `pageInWorldContext`.
+   */
+  private pageInWorld(
+    w: World,
+    pageId: string,
+    units: readonly TextUnit[],
+    inWorld: readonly RegExp[],
+  ): boolean {
+    const info = w.page(pageId);
+    const owner = w.ownerOf(pageId);
+    const c = owner ? w.byIdentity.get(owner) : undefined;
+    return pageInWorldContext(
+      {
+        name: info.name,
+        path: info.path,
+        owner: c ? { names: [c.identity.name, c.subject, ...(c.index ? [c.index.name] : [])] } : null,
+        text: () => units.map((u) => u.text).join('\n'),
+      },
+      inWorld,
+    );
   }
 
   private meta(projectId: string, key: string): string | null {
@@ -567,8 +594,10 @@ export class Cleanup {
     const ex = run.exclusions.filter((x) => x.pageId === null || x.pageId === pageId);
     const phrases = new Set(ex.map((x) => x.phrase));
     const hashes = new Set(ex.flatMap((x) => (x.textHash ? [x.textHash] : [])));
+    const pageInWorld = this.pageInWorld(g.w, pageId, units, run.pats.inWorld ?? []);
     const found: CleanupFinding[] = detectPage(pageId, units, {
       ...run.pats,
+      pageInWorld,
       excluded: (m) => phrases.has(m),
     }).filter((f) => !run.rejected.has(f.textHash) && !hashes.has(f.textHash));
     yield;
@@ -1027,6 +1056,19 @@ export class Cleanup {
     const units = pageUnits(this.d.db, 'indexed')(projectId, i.pageId);
     const r = this.resolve(units, this.findings(projectId, i.pageId), i);
     const hash = normHash(r.text);
+    // I1.4 (ADR 0103, part 10): on a page in the in-world context (Yue Bailu's), "rewrite" and "pre-rewrite" are the
+    // Spark's rewriting of history: a removal whose only sign of design history is one of those words is refused.
+    const pats = this.patterns();
+    if (this.pageInWorld(w, i.pageId, units, pats.inWorld ?? [])) {
+      const test = (res: readonly RegExp[]) =>
+        res.some((re) => new RegExp(re.source, re.flags.replace('g', '')).test(r.text));
+      if (test(pats.ambiguous ?? []) && !test(pats.headings) && !test(pats.phrases))
+        throw new InconsistencyError(
+          409,
+          'IN_WORLD_CONTEXT',
+          `${w.page(i.pageId).name} is in Yue Bailu’s set: “rewrite” and “pre-rewrite” there are the Spark’s in-world rewriting of history, not design history. Nothing was proposed.`,
+        );
+    }
     const rej = this.d.db
       .prepare('SELECT proposal_id, note FROM cleanup_rejections WHERE project_id = ? AND text_hash = ?')
       .get(projectId, hash) as { proposal_id: string; note: string } | undefined;

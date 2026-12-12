@@ -32,6 +32,13 @@ import {
   type Inconsistencies,
 } from '../../inconsistencies/service.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
+import {
+  CONTEXT_MAX_CHARS,
+  EXPLANATION_MAX_CHARS,
+  QUESTION_MAX_CHARS,
+  REPLACEMENT_TERM_MAX_CHARS,
+  RETIRED_TERM_MAX_CHARS,
+} from '../../inconsistencies/limits.js';
 import { errorResult, projectArg, render, withProject, type ToolDeps } from './shape.js';
 
 const subjectArg = z
@@ -39,7 +46,7 @@ const subjectArg = z
   .min(1)
   .max(300)
   .describe(
-    'The subject: its key from the queue (page:<identity page id>, name:<key>), its identity page id, or its name.',
+    'The subject: its key from the queue (page:<identity page id>, name:<key>, owner:<page id>), its identity page id, or its name; a current owner page (a polity, place, institution, event or conflict) by its page id, owner:<page id> or its name.',
   );
 const runArg = z
   .string()
@@ -87,6 +94,12 @@ const HINT: Readonly<Record<string, string>> = {
   OWNER_UNPROVEN:
     'Basis owner: the decided side is on the subject’s authority pages; otherwise choose another basis or ask.',
   TERM_TOO_GENERIC: 'Retire the description itself, not a generic word.',
+  TERM_IS_A_NAME:
+    'A current page goes by that name: do not retire it. Retire the description itself, or ask the owner to rename the page first.',
+  NOT_A_DROP_IN:
+    'Leave replacementTerm out (or give a short name-like phrase) and put the account in explanation.',
+  QUESTION_TOO_LONG: `Ask one sentence of at most ${QUESTION_MAX_CHARS} characters; put the background in context (at most ${CONTEXT_MAX_CHARS}) and the evidence in the passages.`,
+  CONTEXT_TOO_LONG: `Keep context to ${CONTEXT_MAX_CHARS} characters: the passages carry the evidence, so name only what the owner needs to answer.`,
   BASIS_NOT_CANON: 'Name Authoritative pages of current canon as the basis.',
 };
 
@@ -149,7 +162,7 @@ export function inconsistencyTools(deps: ToolDeps) {
       access: 'read',
       listed,
       annotations: READ_ANNOTATIONS,
-      description: `The next subjects (current Main CANON characters, and the subjects of the owner's retired descriptions) due for an inconsistency check: never checked, or a passage that mentions them changed since they were last checked. Each with its key, its digest (pass it back to inconsistency_mark_checked), how many passages mention it and why it is due. Pages through every subject with cursor (nextCursor; null at the end). Read get_bridge_guide section "Inconsistency sweeps" first. LegendKeeper request cost is zero.`,
+      description: `The next subjects (current Main CANON characters, the subjects of the owner's retired descriptions, and the owner pages that were prioritised or reported) due for an inconsistency check: never checked, or a passage that mentions them changed since they were last checked. Each with its key, its digest (pass it back to inconsistency_mark_checked), how many passages mention it and why it is due. Pages through every subject with cursor (nextCursor; null at the end). Read get_bridge_guide section "Inconsistency sweeps" first. LegendKeeper request cost is zero.`,
       inputSchema: z.object({
         project: projectArg,
         limit: z.number().int().min(1).max(QUEUE_MAX).default(10),
@@ -375,12 +388,32 @@ export function inconsistencyTools(deps: ToolDeps) {
         idempotentHint: false,
         openWorldHint: false,
       },
-      description: `Declare a description of a subject retired (I1.2): the subject, the retired terms ("blonde", "blue-violet eyes"), what replaces them, and your basis: the Authoritative pages that now say otherwise, and what changed on them. Declare one whenever you rewrite a subject's description, so the nightly audit finds every page still using the old terms. Recorded with your identity; the owner lists, edits, disables or removes it on the Inconsistencies page. Terms on the stoplist (RETIRED_TERM_STOPLIST) or shorter than RETIRED_TERM_MIN_LENGTH are refused. It changes no page. LegendKeeper request cost is zero.`,
+      description: `Declare a description of a subject retired (I1.2): the subject, the retired terms ("blonde", "blue-violet eyes"), what replaces them (replacementTerm: a drop-in that can stand where the term stood, the only text a Fix substitutes; explanation: what replaced it, for reading), and your basis: the Authoritative pages that now say otherwise, and what changed on them. Declare one whenever you rewrite a subject's description, so the nightly audit finds every page still using the old terms. Recorded with your identity; the owner lists, edits, disables or removes it on the Inconsistencies page. Terms on the stoplist (RETIRED_TERM_STOPLIST) or shorter than RETIRED_TERM_MIN_LENGTH are refused, and so is a term that is the name or an alias of a current page (TERM_IS_A_NAME). It changes no page. LegendKeeper request cost is zero.`,
       inputSchema: z.object({
         project: projectArg,
         subject: subjectArg,
-        terms: z.array(z.string().min(1).max(120)).min(1).max(20),
-        replacement: z.string().max(400).describe('What the subject is now ("copper-auburn").'),
+        terms: z.array(z.string().min(1).max(RETIRED_TERM_MAX_CHARS)).min(1).max(20),
+        replacementTerm: z
+          .string()
+          .max(REPLACEMENT_TERM_MAX_CHARS)
+          .optional()
+          .describe(
+            'A drop-in that can stand where the retired term stood, word for word ("copper-auburn", "Mehrana al-Azraq", "Qishen"): at most 4 words, no sentence punctuation. The ONLY text a Fix substitutes. Leave it out when nothing can stand in the term’s place.',
+          ),
+        explanation: z
+          .string()
+          .max(EXPLANATION_MAX_CHARS)
+          .optional()
+          .describe(
+            'What replaced the terms, for the owner and agents (a sentence or two). Never pasted into prose.',
+          ),
+        replacement: z
+          .string()
+          .max(EXPLANATION_MAX_CHARS)
+          .optional()
+          .describe(
+            'Before I1.4: one field for both. Read as explanation (and as replacementTerm when it is a drop-in).',
+          ),
         basis: z.object({
           pages: z.array(z.string().min(1).max(64)).min(1).max(10),
           change: z.string().min(1).max(1000).describe('What changed on those pages (the rewrite).'),
@@ -392,7 +425,9 @@ export function inconsistencyTools(deps: ToolDeps) {
           const d = await s.declareRetired(p, who(ctx), {
             subject: a.subject,
             terms: a.terms,
-            replacement: a.replacement,
+            ...(a.replacementTerm !== undefined ? { replacementTerm: a.replacementTerm } : {}),
+            ...(a.explanation !== undefined ? { explanation: a.explanation } : {}),
+            ...(a.replacement !== undefined ? { replacement: a.replacement } : {}),
             basis: a.basis,
             ...(a.aliases ? { aliases: a.aliases } : {}),
           });
@@ -401,7 +436,8 @@ export function inconsistencyTools(deps: ToolDeps) {
               id: d.id,
               subject: d.subject,
               terms: d.terms,
-              replacement: d.replacement,
+              replacementTerm: d.replacementTerm,
+              explanation: d.explanation,
               basis: d.basis,
             },
             note: 'Recorded; the nightly audit finds what still uses the terms. No page was changed.',
@@ -431,7 +467,7 @@ export function inconsistencyTools(deps: ToolDeps) {
       access: 'read',
       listed,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-      description: `Puts up to ${MARK_MAX} subjects at the front of the sweep queue (until they are next marked checked), with why: a subject whose authority you just rewrote, or one the person asked about. It changes no page. LegendKeeper request cost is zero.`,
+      description: `Puts up to ${MARK_MAX} subjects at the front of the sweep queue (until they are next marked checked), with why: a subject whose authority you just rewrote, or one the person asked about. A current owner page (a polity, place, institution, event or conflict) can be prioritised as well as a character: it then joins the queue. It changes no page. LegendKeeper request cost is zero.`,
       inputSchema: z.object({
         project: projectArg,
         subjects: z.array(subjectArg).min(1).max(MARK_MAX),

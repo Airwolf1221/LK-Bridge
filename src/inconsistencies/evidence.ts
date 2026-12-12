@@ -6,7 +6,8 @@
  *   newest while they hold them. When every snapshot holds them, the snapshots do not reach back far enough: null, with
  *   the earliest snapshot (it stood then already). Words no snapshot holds yet are newer than every snapshot.
  * - **dates** (`datesOf`): each date read by the calendar engine, marked `valid`, `invalid` (date-shaped, refused by the
- *   calendar: "Camue 51st" in a 50-day month) or `legacy` (the archive's eras, with the conversion).
+ *   calendar: "Camue 51st" in a 50-day month), `legacy` (the archive's eras, with the conversion) or, I1.4, `partial`
+ *   (a day and month with no year to read it by).
  * - **identity** (`identityIndex`): every name a character goes by (its names, aliases, Canonical Display Name, the
  *   names inside a titled alias, and the names it had before a recorded rename), so two names of one person are never
  *   reported as two people.
@@ -92,30 +93,184 @@ export function changeKey(c: ChangedAt): number | null {
   return null;
 }
 
-export type DateStatus = 'valid' | 'invalid' | 'legacy';
+/**
+ * I1.4 (ADR 0103, part 4): `partial` is a day and month with no year to read it by (no year follows it, none comes from
+ * a range, and no earlier date of the passage gives one). It is not an error: it is never counted as a refused date.
+ */
+export type DateStatus = 'valid' | 'invalid' | 'legacy' | 'partial';
 export interface DateMark {
   readonly text: string;
   readonly status: DateStatus;
   /** A legacy date's conversion through the engine (its text), or why there is none. */
   readonly converted?: string;
   readonly why?: string;
+  /** I1.4: the full date the calendar read, when the text alone does not hold its year ("Kusha 3rd, 4A 5"). */
+  readonly read?: string;
+  /** I1.4: where its year came from: the range it starts, or the nearest earlier date of the passage (inferred). */
+  readonly yearFrom?: 'range' | 'inferred';
+  /** I1.4: a style note that does not make the date invalid ("no comma before the year"). */
+  readonly style?: string;
 }
 
-/** Every date of a text, marked (see the module's note). */
+/** A day of a month at the start of a text: "Camue 33rd", "Kusha 3rd" (the month is a word or two). */
+const MONTH_DAY = /^(\p{Lu}[\p{L}'’-]*(?:\s+\p{Lu}[\p{L}'’-]*)?\s+\d{1,3}(?:st|nd|rd|th))\b/u;
+/** A second day after a dash: "–18th" of "Jehet 11th–18th". */
+const DAY_RANGE = /^\s*[–—-]\s*(\d{1,3}(?:st|nd|rd|th))\b/u;
+/** What joins the two dates of a range: "to", "until", "till", "through" or a dash. */
+const RANGE_JOIN = /^\s*(?:to|until|till|through|[–—-])\s+/iu;
+/** The year of a date: a comma (or, against the style, none) and spaces before it. */
+const YEAR_JOIN = /^(,?)\s+/u;
+
+interface Read {
+  readonly at: number;
+  readonly end: number;
+  readonly text: string;
+  readonly precision: string;
+}
+
+/**
+ * Every date of a text, marked (see the module's note). I1.4 (ADR 0103, part 4): a day and month without a year takes
+ * the year of the range it starts ("Camue 33rd to Kusha 17th, 4A 5", "Jehet 11th–18th, 4A 424"), of a year that
+ * follows without the comma ("Azaakh 22nd 4A 518", valid with a style note), or of the nearest earlier date of the
+ * passage (marked inferred); with none it is `partial`, never invalid. A start inside a date already read (the year of
+ * "Azaakh 22nd, 4A 518") is not read again.
+ */
 export function datesOf(w: World, text: string, map: readonly EraMapEntry[]): DateMark[] {
   const out: DateMark[] = [];
-  if (!w.cal) return out;
-  for (const at of dateShapedStarts(w.cal, text)) {
-    const r = readLeading(w.cal, text.slice(at), w.style);
-    if (r.ok) out.push({ text: r.reading.text, status: 'valid' });
-    else {
-      const shown = text
-        .slice(at)
-        .split(/[;.]\s|,\s(?=\p{Ll})/u)[0]!
-        .slice(0, 60)
-        .trim();
-      out.push({ text: shown, status: 'invalid', why: r.reason });
+  const cal = w.cal;
+  if (!cal) return out;
+  const starts = dateShapedStarts(cal, text);
+  const reads = new Map<number, Read | null>();
+  const readAt = (at: number): Read | null => {
+    if (!reads.has(at)) {
+      const r = readLeading(cal, text.slice(at), w.style);
+      reads.set(
+        at,
+        r.ok
+          ? { at, end: at + r.reading.text.length, text: r.reading.text, precision: r.reading.precision }
+          : null,
+      );
     }
+    return reads.get(at)!;
+  };
+  /** The year text of a date read at `r`: the last year-only start inside it (or the reading itself). */
+  const yearOf = (r: Read): string | null => {
+    if (r.precision === 'year') return r.text;
+    for (const a of [...starts].reverse()) {
+      if (a <= r.at || a >= r.end) continue;
+      const y = readAt(a);
+      if (y && y.precision === 'year') return y.text;
+    }
+    return null;
+  };
+  /** A start reading a year at exactly `at` (after a day and month). */
+  const yearAt = (at: number): Read | null => {
+    if (!starts.includes(at)) return null;
+    const y = readAt(at);
+    return y && y.precision === 'year' ? y : null;
+  };
+  const check = (dayMonth: string, year: string): { ok: true; text: string } | { ok: false; why: string } => {
+    const full = `${dayMonth}, ${year}`;
+    const r = readLeading(cal, full, w.style);
+    return r.ok && r.reading.text === full
+      ? { ok: true, text: full }
+      : { ok: false, why: r.ok ? 'not read whole' : r.reason };
+  };
+  let covered = -1;
+  const done: Read[] = [];
+  for (const at of starts) {
+    if (at < covered) continue;
+    const r = readAt(at);
+    if (r) {
+      out.push({ text: r.text, status: 'valid' });
+      done.push(r);
+      covered = r.end;
+      continue;
+    }
+    const rest = text.slice(at);
+    const md = MONTH_DAY.exec(rest);
+    if (md) {
+      const dayMonth = md[1]!;
+      let after = at + dayMonth.length;
+      // "Jehet 11th–18th, 4A 424": the second day of the same month.
+      const dr = DAY_RANGE.exec(text.slice(after));
+      let second: string | null = null;
+      if (dr) {
+        second = dayMonth.replace(/\d{1,3}(?:st|nd|rd|th)$/u, dr[1]!);
+        after += dr[0].length;
+      }
+      const yj = YEAR_JOIN.exec(text.slice(after));
+      const y = yj ? yearAt(after + yj[0].length) : null;
+      if (y) {
+        const a = check(dayMonth, y.text);
+        const b = second ? check(second, y.text) : a;
+        const shown = text.slice(at, y.end);
+        const style = yj![1] === '' ? 'no comma before the year' : undefined;
+        if (a.ok && b.ok)
+          out.push({
+            text: shown,
+            status: 'valid',
+            read: second ? `${a.text} to ${b.text}` : a.text,
+            ...(second ? { yearFrom: 'range' as const } : {}),
+            ...(style ? { style } : {}),
+          });
+        else out.push({ text: shown, status: 'invalid', why: !a.ok ? a.why : (b as { why: string }).why });
+        done.push({ at, end: y.end, text: shown, precision: 'day' });
+        covered = y.end;
+        continue;
+      }
+      // "Camue 33rd to Kusha 17th, 4A 5": the year of the date that ends the range.
+      if (!second) {
+        const j = RANGE_JOIN.exec(text.slice(after));
+        const end = j ? readAt(after + j[0].length) : null;
+        const ey = end && end.precision !== 'year' && starts.includes(end.at) ? yearOf(end) : null;
+        if (ey) {
+          const a = check(dayMonth, ey);
+          out.push(
+            a.ok
+              ? { text: dayMonth, status: 'valid', read: a.text, yearFrom: 'range' }
+              : { text: dayMonth, status: 'invalid', why: a.why },
+          );
+          continue;
+        }
+      }
+      // No year of its own: the nearest earlier date of the passage, else partial.
+      const before = [...done]
+        .reverse()
+        .map(yearOf)
+        .find((x): x is string => !!x);
+      if (before) {
+        const a = check(dayMonth, before);
+        const b = second ? check(second, before) : a;
+        const shown = second ? text.slice(at, after) : dayMonth;
+        out.push(
+          a.ok && b.ok
+            ? {
+                text: shown,
+                status: 'valid',
+                read: second ? `${a.text} to ${b.text}` : a.text,
+                yearFrom: 'inferred',
+              }
+            : { text: shown, status: 'invalid', why: !a.ok ? a.why : (b as { why: string }).why },
+        );
+      } else
+        out.push({
+          text: second ? text.slice(at, after) : dayMonth,
+          status: 'partial',
+          why: 'a day and month with no year, and no earlier date in the passage to take one from',
+        });
+      covered = after;
+      continue;
+    }
+    const shown = rest
+      .split(/[;.]\s|,\s(?=\p{Ll})/u)[0]!
+      .slice(0, 60)
+      .trim();
+    out.push({
+      text: shown,
+      status: 'invalid',
+      why: (readLeading(cal, rest, w.style) as { reason: string }).reason,
+    });
   }
   for (const x of findLegacyDates(text, map)) {
     const c = convertLegacy(w.cal, map, x);

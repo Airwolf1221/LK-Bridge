@@ -154,6 +154,45 @@ describe('read_document: maps, timelines and boards', () => {
     expect(r.body.markdown).toContain('- rectangle "Miyabi"');
     expect(r.body.markdown).toContain('- rectangle "Miyabi" → ellipse "Kaede" ("sisters")');
   });
+  it('I1.4: section with format "json" returns just that section’s raw blocks, unsupported ones kept', async () => {
+    const r = await call('read_document', { resource: 'miyabi01', section: 'Biography', format: 'json' });
+    expect(r.isError, r.text).toBe(false);
+    expect(r.body).toMatchObject({ format: 'json', section: 'Asagiri Miyabi > Biography', level: 2 });
+    expect(r.body.content.version).toBe('v3');
+    expect(r.body.content.blocks.map((b: any) => b.id)).toEqual(['mh2', 'mh3', 'mp2', 'mh4', 'mp3']);
+    const early = await call('read_document', {
+      resource: 'miyabi01',
+      section: 'Early Life',
+      format: 'json',
+    });
+    expect(early.body.content.blocks.map((b: any) => b.id)).toEqual(['mh3', 'mp2']);
+    // The last section holds the unsupported block: raw blocks never drop it.
+    const rel = await call('read_document', {
+      resource: 'miyabi01',
+      section: 'Relations > Notes',
+      format: 'json',
+    });
+    expect(rel.body.content.blocks).toEqual([
+      expect.objectContaining({ id: 'mh6' }),
+      expect.objectContaining({ id: 'mp4' }),
+      { id: 'unsup1', kind: 'unsupported' },
+    ]);
+    // A duplicate heading is refused with the options, as for Markdown; a missing one names the headings.
+    const dup = await call('read_document', { resource: 'miyabi01', section: 'Notes', format: 'json' });
+    expect(dup.body.error.code).toBe('SECTION_AMBIGUOUS');
+    const two = await call('read_document', { resource: 'miyabi01', section: 'Notes [2]', format: 'json' });
+    expect(two.body.content.blocks.map((b: any) => b.id)).toEqual(['mh6', 'mp4', 'unsup1']);
+    const none = await call('read_document', { resource: 'miyabi01', section: 'Nope', format: 'json' });
+    expect(none.body.error.code).toBe('SECTION_NOT_FOUND');
+    // A map has no sections of raw blocks.
+    const map = await call('read_document', {
+      resource: 'World Maps',
+      document: 'Arkona map',
+      section: 'Map: Arkona map',
+      format: 'json',
+    });
+    expect(map.body.error.code).toBe('INVALID_PARAMS');
+  });
   it('takes outline and section on these too, and json gives the raw API data', async () => {
     const o = await call('read_document', { resource: 'World Maps', document: 'Arkona map', outline: true });
     expect(o.body.headings).toEqual([{ level: 1, text: 'Map: Arkona map', path: 'Map: Arkona map' }]);

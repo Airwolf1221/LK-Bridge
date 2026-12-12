@@ -44,7 +44,13 @@ export interface RetiredDeclaration {
   readonly identityPageId: string | null;
   readonly authorityPageIds: readonly string[];
   readonly terms: readonly string[];
-  readonly replacement: string;
+  /**
+   * I1.4 (ADR 0103, part 1): a drop-in that can stand where a retired term stood ("Mehrana al-Azraq", "Qishen"): the
+   * only text a Fix substitutes. Empty when nothing can stand in the term's place.
+   */
+  readonly replacementTerm: string;
+  /** I1.4: what replaced the terms, for people and agents. Never pasted into prose. */
+  readonly explanation: string;
   readonly aliases: readonly string[];
   readonly note: string;
   readonly active: boolean;
@@ -63,7 +69,8 @@ export interface DeclarationInput {
   readonly identityPageId: string | null;
   readonly authorityPageIds: readonly string[];
   readonly terms: readonly string[];
-  readonly replacement?: string;
+  readonly replacementTerm?: string;
+  readonly explanation?: string;
   readonly aliases?: readonly string[];
   readonly note?: string;
   readonly active?: boolean;
@@ -205,7 +212,8 @@ const declarationOf = (r: Row): RetiredDeclaration => ({
   identityPageId: (r.identity_page_id as string | null) ?? null,
   authorityPageIds: json<string[]>(r.authority_page_ids, []),
   terms: json<string[]>(r.terms, []),
-  replacement: str(r.replacement),
+  replacementTerm: str(r.replacement_term),
+  explanation: str(r.explanation),
   aliases: json<string[]>(r.aliases, []),
   note: str(r.note),
   active: Number(r.active) === 1,
@@ -328,8 +336,9 @@ export class InconsistencyStore {
     this.db
       .prepare(
         `INSERT INTO retired_descriptions (id, project_id, subject, identity_page_id, authority_page_ids, terms,
-           replacement, aliases, note, active, created_at, created_by, updated_at, updated_by, origin, principal_id, basis)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           replacement, replacement_term, explanation, aliases, note, active, created_at, created_by, updated_at,
+           updated_by, origin, principal_id, basis)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -338,7 +347,9 @@ export class InconsistencyStore {
         d.identityPageId,
         JSON.stringify(d.authorityPageIds),
         JSON.stringify(d.terms),
-        d.replacement ?? '',
+        d.explanation ?? '',
+        d.replacementTerm ?? '',
+        d.explanation ?? '',
         JSON.stringify(d.aliases ?? []),
         d.note ?? '',
         d.active === false ? 0 : 1,
@@ -358,8 +369,8 @@ export class InconsistencyStore {
     const r = this.db
       .prepare(
         `UPDATE retired_descriptions SET subject = ?, identity_page_id = ?, authority_page_ids = ?, terms = ?,
-           replacement = ?, aliases = ?, note = ?, active = ?, updated_at = ?, updated_by = ?,
-           basis = COALESCE(?, basis)
+           replacement = ?, replacement_term = ?, explanation = ?, aliases = ?, note = ?, active = ?, updated_at = ?,
+           updated_by = ?, basis = COALESCE(?, basis)
          WHERE project_id = ? AND id = ?`,
       )
       .run(
@@ -367,7 +378,9 @@ export class InconsistencyStore {
         d.identityPageId,
         JSON.stringify(d.authorityPageIds),
         JSON.stringify(d.terms),
-        d.replacement ?? '',
+        d.explanation ?? '',
+        d.replacementTerm ?? '',
+        d.explanation ?? '',
         JSON.stringify(d.aliases ?? []),
         d.note ?? '',
         d.active === false ? 0 : 1,
@@ -377,6 +390,22 @@ export class InconsistencyStore {
         projectId,
         id,
       );
+    if (r.changes === 0)
+      throw new InconsistencyError(404, 'DECLARATION_NOT_FOUND', `No retired description ${id}.`);
+    this.onDeclarationsChanged?.(projectId);
+    return this.declaration(projectId, id)!;
+  }
+
+  /**
+   * I1.4 (ADR 0103, part 9): Disable or Enable, whatever the record's other fields hold (a value stored before the limits
+   * agreed is never checked again just to switch it off).
+   */
+  setDeclarationActive(projectId: string, id: string, active: boolean, by: string): RetiredDeclaration {
+    const r = this.db
+      .prepare(
+        `UPDATE retired_descriptions SET active = ?, updated_at = ?, updated_by = ? WHERE project_id = ? AND id = ?`,
+      )
+      .run(active ? 1 : 0, this.now(), by, projectId, id);
     if (r.changes === 0)
       throw new InconsistencyError(404, 'DECLARATION_NOT_FOUND', `No retired description ${id}.`);
     this.onDeclarationsChanged?.(projectId);
@@ -859,6 +888,22 @@ export class InconsistencyStore {
   // ------------------------------------------------------------------------------------------ priorities (I1.2)
 
   /** The subjects put at the front of the queue, with why and by whom. */
+  /**
+   * I1.4 (ADR 0103, part 5): the owner pages that are subjects of the sweep (`owner:<pageId>`): those put at the front,
+   * and those with a report still open or put off. Sorted.
+   */
+  ownerSubjectPages(projectId: string): string[] {
+    const rows = this.db
+      .prepare(
+        `SELECT subject_key FROM inconsistency_priorities WHERE project_id = ? AND subject_key LIKE 'owner:%'
+         UNION
+         SELECT subject_key FROM inconsistency_reports
+           WHERE project_id = ? AND subject_key LIKE 'owner:%' AND state IN ('open', 'not_now')`,
+      )
+      .all(projectId, projectId) as { subject_key: string }[];
+    return rows.map((r) => r.subject_key.slice('owner:'.length)).sort();
+  }
+
   priorities(projectId: string): Map<string, { reason: string; at: string; by: string }> {
     const rows = this.db
       .prepare('SELECT * FROM inconsistency_priorities WHERE project_id = ?')

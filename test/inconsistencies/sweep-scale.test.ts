@@ -79,6 +79,14 @@ function asBefore(ctx: any): any {
     passages: ctx.passages.map(({ dates: _d, people: _p, ...p }: any) => p),
     reports: ctx.reports.map(({ kind: _k, basis: _b, answer: _a, ...r }: any) => r),
     rules: RULES_BEFORE_I12,
+    // I1.4 (ADR 0103, part 1): a declaration's replacement is now its drop-in term and its explanation.
+    retiredDescriptions: ctx.retiredDescriptions.map((d: any) => ({
+      id: d.id,
+      terms: d.terms,
+      replacement: d.replacementTerm || d.explanation,
+      authorityPageIds: d.authorityPageIds,
+      note: d.note,
+    })),
   };
 }
 
@@ -132,10 +140,16 @@ describe('the same answers as before, at scale', () => {
     expect(hash(wide)).toBe(RECORDED.include);
     const retired = await longestStretch(() => s.inc.retiredItems(PROJECT));
     // I1.2 (ADR 0097, 0b) adds each finding's match key (the decision by the passage's words): taken out, as recorded.
-    const recorded = retired.value!.map(({ evidence: { matchKey: _m, ...evidence }, ...x }) => ({
-      ...x,
-      evidence,
-    }));
+    // I1.4 (ADR 0103, part 1): its drop-in term and explanation, in the recorded shape.
+    const recorded = retired.value!.map(
+      ({
+        evidence: { matchKey: _m, replacementTerm, explanation, onAuthorityPage, ...evidence },
+        ...x
+      }: any) => ({
+        ...x,
+        evidence: { ...evidence, replacement: replacementTerm || explanation, onAuthorityPage },
+      }),
+    );
     expect(hash(recorded)).toBe(RECORDED.retired);
     expect(retired.maxCpuMs).toBeLessThan(MAX_STRETCH_MS);
   });
@@ -342,7 +356,7 @@ describe('invalidation: exactly what a change touches', () => {
         identityPageId: null,
         authorityPageIds: [s.lore[20]!],
         terms: ['salt'],
-        replacement: 'brine',
+        replacementTerm: 'brine',
         aliases: [],
       },
       'owner',

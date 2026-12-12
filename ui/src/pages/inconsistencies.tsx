@@ -33,6 +33,7 @@ import {
   useConfirm,
   useToast,
 } from '../components';
+import { ApiError } from '../api';
 import { fmtTime } from '../format';
 import { useProject, useProjectApi, useProjectReloadOn, useScopedApi } from '../project';
 import { ConsistencyPick } from './consistency-pick';
@@ -60,6 +61,8 @@ interface PassageView {
   readonly correctionState?: 'pending' | 'fixing' | 'corrected' | 'changed';
   readonly correctionBy?: string;
   readonly error?: string;
+  /** I1.4 (ADR 0103, part 1): a retired description with no drop-in term: nothing for Fix to substitute. */
+  readonly noDropIn?: boolean;
 }
 
 type ReportKind = 'stale' | 'authority_outdated' | 'internal' | 'unowned' | 'question';
@@ -102,6 +105,8 @@ export interface ItemView {
   readonly sums?: string;
   readonly linked?: { readonly key: string; readonly summary: string } | null;
   readonly followUps?: readonly string[];
+  /** I1.4 (ADR 0103, part 2): corrected or changed, of every losing passage. */
+  readonly progress?: { readonly done: number; readonly total: number };
 }
 
 interface ListView {
@@ -118,7 +123,9 @@ interface Declaration {
   readonly identityPageId: string | null;
   readonly authorityPageIds: readonly string[];
   readonly terms: readonly string[];
-  readonly replacement: string;
+  /** I1.4 (ADR 0103): a drop-in (the only text a Fix substitutes) and what replaced the terms (for reading). */
+  readonly replacementTerm: string;
+  readonly explanation: string;
   readonly aliases: readonly string[];
   readonly note: string;
   readonly active: boolean;
@@ -532,6 +539,13 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
         </Badge>
         <Badge>{i.reportKind ? REPORT_KIND[i.reportKind] : KIND[i.kind]}</Badge>
         <Badge tone={STATE_TONE[i.state]}>{STATE_LABEL[i.state]}</Badge>
+        {i.progress && i.progress.done < i.progress.total && (
+          <span data-testid="progress">
+            <Badge tone="info">
+              {i.progress.done} of {i.progress.total} corrected
+            </Badge>
+          </span>
+        )}
         {i.negated && <Badge tone="info">negated mention</Badge>}
         {i.basis && !isQuestion && <span className="small-text muted">{BASIS[i.basis] ?? i.basis}</span>}
         {i.flipped && <Badge tone="info">flipped by you</Badge>}
@@ -675,6 +689,12 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
         </div>
       )}
       {i.reasoning && <p className="small-text muted">{i.reasoning}</p>}
+      {!isReport && actionable && chosen?.noDropIn && !chosen.correctionBy && (
+        <p className="small-text" data-testid="no-drop-in">
+          No drop-in term replaces this description, so there is nothing for Fix to substitute: rewrite the
+          sentence with Edit and apply, or wait for a sweep to file its correction.
+        </p>
+      )}
       {i.decision && i.decision.decision !== 'answered' && (
         <p className="small-text" data-testid="decision">
           {DECISION_LABEL[i.decision.decision] ?? i.decision.decision}{' '}
@@ -701,11 +721,14 @@ function Item({ item: i, project, reload }: { item: ItemView; project: string | 
               Remove…
             </Button>
           )}
-          {!isReport && i.fix === 'fix' && stale.length > 0 && (
-            <Button disabled={!project} onClick={() => setPanel(panel === 'fix' ? null : 'fix')}>
-              Fix…
-            </Button>
-          )}
+          {!isReport &&
+            i.fix === 'fix' &&
+            stale.length > 0 &&
+            !(chosen?.noDropIn && !chosen.correctionBy) && (
+              <Button disabled={!project} onClick={() => setPanel(panel === 'fix' ? null : 'fix')}>
+                Fix…
+              </Button>
+            )}
           {!isReport && i.fix === 'fix' && stale.length > 0 && chosen?.blockId && (
             <Button busy={drafting} disabled={!project} onClick={() => void openEditor(false)}>
               Edit and apply…
@@ -939,17 +962,23 @@ interface DeclarationForm {
   identityPageId: string;
   authorityPageIds: string;
   terms: string;
-  replacement: string;
+  replacementTerm: string;
+  explanation: string;
   aliases: string;
   note: string;
   active: boolean;
 }
+
+/** I1.4 (ADR 0103, part 9): the same limits as the agents' tool (src/inconsistencies/limits.ts). */
+const REPLACEMENT_TERM_MAX = 80;
+const EXPLANATION_MAX = 1000;
 const EMPTY_FORM: DeclarationForm = {
   subject: '',
   identityPageId: '',
   authorityPageIds: '',
   terms: '',
-  replacement: '',
+  replacementTerm: '',
+  explanation: '',
   aliases: '',
   note: '',
   active: true,
@@ -959,7 +988,8 @@ const formOf = (d: Declaration): DeclarationForm => ({
   identityPageId: d.identityPageId ?? '',
   authorityPageIds: d.authorityPageIds.join(', '),
   terms: d.terms.join(', '),
-  replacement: d.replacement,
+  replacementTerm: d.replacementTerm,
+  explanation: d.explanation,
   aliases: d.aliases.join(', '),
   note: d.note,
   active: d.active,
@@ -982,18 +1012,37 @@ function RetiredDescriptions() {
       ...(form.identityPageId.trim() ? { identityPageId: form.identityPageId.trim() } : {}),
       authorityPageIds: splitList(form.authorityPageIds),
       terms: splitList(form.terms),
-      replacement: form.replacement,
+      replacementTerm: form.replacementTerm,
+      explanation: form.explanation,
       aliases: splitList(form.aliases),
       note: form.note,
       active: form.active,
     };
-    const out = await run(
-      () =>
-        editing && editing !== 'new'
-          ? api.post(`/inconsistencies/declarations/${editing}`, body)
-          : api.post('/inconsistencies/declarations', body),
-      'Saved: the next nightly audit reads it.',
-    );
+    const send = (b: object) =>
+      editing && editing !== 'new'
+        ? api.post(`/inconsistencies/declarations/${editing}`, b)
+        : api.post('/inconsistencies/declarations', b);
+    const out = await run(async () => {
+      try {
+        return await send(body);
+      } catch (e) {
+        // I1.4 (ADR 0103, part 1): a term that is a current page's name is kept only once the owner says so.
+        if (!(e instanceof ApiError) || e.code !== 'TERM_IS_A_NAME') throw e;
+        const yes = await confirm({
+          title: 'A retired term is a page’s name',
+          message: (
+            <div>
+              <p>{e.message}</p>
+              <p className="small-text">Keep it anyway only if every mention of that name is retired.</p>
+            </div>
+          ),
+          confirmLabel: 'Keep it anyway',
+          danger: true,
+        });
+        if (!yes) return undefined;
+        return await send({ ...body, allowNameTerms: true });
+      }
+    }, 'Saved: the next nightly audit reads it.');
     if (out) {
       setEditing(null);
       setForm(EMPTY_FORM);
@@ -1012,18 +1061,9 @@ function RetiredDescriptions() {
     if (out) list.reload();
   };
   const toggle = async (d: Declaration) => {
+    // I1.4 (ADR 0103, part 9): Disable and Enable never send (or re-check) the record's other fields.
     const out = await run(
-      () =>
-        api.post(`/inconsistencies/declarations/${d.id}`, {
-          subject: d.subject,
-          ...(d.identityPageId ? { identityPageId: d.identityPageId } : {}),
-          authorityPageIds: d.authorityPageIds,
-          terms: d.terms,
-          replacement: d.replacement,
-          aliases: d.aliases,
-          note: d.note,
-          active: !d.active,
-        }),
+      () => api.post(`/inconsistencies/declarations/${d.id}/active`, { active: !d.active }),
       d.active ? 'Disabled.' : 'Enabled.',
     );
     if (out) list.reload();
@@ -1056,7 +1096,16 @@ function RetiredDescriptions() {
                   )}
                 </td>
                 <td>{d.terms.join(', ')}</td>
-                <td>{d.replacement || '—'}</td>
+                <td>
+                  {d.replacementTerm ? (
+                    <strong>{d.replacementTerm}</strong>
+                  ) : (
+                    <span className="muted">no drop-in</span>
+                  )}
+                  {d.explanation && d.explanation !== d.replacementTerm && (
+                    <div className="small-text muted">{d.explanation}</div>
+                  )}
+                </td>
                 <td className="small-text mono">{d.authorityPageIds.join(', ')}</td>
                 <td>
                   <Button
@@ -1113,8 +1162,26 @@ function RetiredDescriptions() {
           />
           <label htmlFor="rd-terms">Retired terms (comma-separated: blonde, blue-violet)</label>
           <input id="rd-terms" value={form.terms} onChange={set('terms')} required />
-          <label htmlFor="rd-replacement">What replaced them (optional)</label>
-          <input id="rd-replacement" value={form.replacement} onChange={set('replacement')} maxLength={300} />
+          <label htmlFor="rd-replacement-term">
+            Replacement term (optional): a drop-in that can stand where the old term stood, such as “Mehrana
+            al-Azraq” or “Qishen”. Fix substitutes only this; at most four words, no sentence punctuation.
+          </label>
+          <input
+            id="rd-replacement-term"
+            value={form.replacementTerm}
+            onChange={set('replacementTerm')}
+            maxLength={REPLACEMENT_TERM_MAX}
+          />
+          <label htmlFor="rd-explanation">
+            Explanation (optional): what replaced them, for you and the agents. Never pasted into a page.
+          </label>
+          <textarea
+            id="rd-explanation"
+            value={form.explanation}
+            onChange={set('explanation')}
+            rows={2}
+            maxLength={EXPLANATION_MAX}
+          />
           <label htmlFor="rd-aliases">
             Names that mean this subject on every page (optional, comma-separated; even a name another
             character shares)

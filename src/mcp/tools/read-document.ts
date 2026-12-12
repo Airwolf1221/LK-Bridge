@@ -9,6 +9,7 @@ import {
   getSection,
   MarkdownError,
   outline,
+  sectionBlocks,
   renderBoard,
   renderMap,
   renderTimeline,
@@ -226,7 +227,7 @@ export function readDocumentTool(deps: ToolDeps): McpToolProvider {
     title: 'Read a page’s document',
     access: 'read',
     description:
-      'Reads one document of a page as Markdown, ready to edit and write back with write_page (for a question about a subject on an Arkona project, arkona_brief first: free, and it says which sections to read): the text (keep regions for what Markdown cannot show), the document `version` (pass it as baseVersion) and the keep regions. `resource` is a page name or id; `document` defaults to Main. outline: true returns only the headings with their section paths; section: "Biography > Early Life" just that section (use these for long pages); format: "json" the raw blocks. Read get_markdown_guide before writing Markdown back. Maps, timelines and boards come back as read-only Markdown (a map with its image size, bounds and each position in pixels; change them with their own tools). Example: { "resource": "Asagiri Miyabi", "section": "Biography" }. Cost: 2 reads including the visibility check (a timeline 2 plus 1 per 100 events). A long page comes as a handle for bridge_result_page.',
+      'Reads one document of a page as Markdown, ready to edit and write back with write_page (for a question about a subject on an Arkona project, arkona_brief first: free, and it says which sections to read): the text (keep regions for what Markdown cannot show), the document `version` (pass it as baseVersion) and the keep regions. `resource` is a page name or id; `document` defaults to Main. outline: true returns only the headings with their section paths; section: "Biography > Early Life" just that section (use these for long pages); format: "json" the raw blocks (with section, just that section’s blocks). Read get_markdown_guide before writing Markdown back. Maps, timelines and boards come back as read-only Markdown (a map with its image size, bounds and each position in pixels; change them with their own tools). Example: { "resource": "Asagiri Miyabi", "section": "Biography" }. Cost: 2 reads including the visibility check (a timeline 2 plus 1 per 100 events). A long page comes as a handle for bridge_result_page.',
     inputSchema: z.object({
       resource: z.string().min(1).max(500).describe('Page name or id.'),
       document: z.string().min(1).max(500).optional().describe('Document name or id. Default "Main".'),
@@ -240,7 +241,7 @@ export function readDocumentTool(deps: ToolDeps): McpToolProvider {
       format: z
         .enum(['markdown', 'json'])
         .optional()
-        .describe('markdown (default) or json (the raw blocks).'),
+        .describe('markdown (default) or json (the raw blocks; with section, that section’s blocks).'),
       detail: z
         .enum(['summary', 'full'])
         .optional()
@@ -260,11 +261,11 @@ export function readDocumentTool(deps: ToolDeps): McpToolProvider {
             pd,
           );
         }
-        if (format === 'json' && (wantOutline === true || section !== undefined)) {
+        if (format === 'json' && wantOutline === true) {
           return errorResult(
             {
               code: 'INVALID_PARAMS',
-              message: 'outline and section work on Markdown: leave format out, or use "markdown".',
+              message: 'An outline is a list of headings: leave format out, or ask for one section in json.',
             },
             pd,
           );
@@ -339,6 +340,40 @@ export function readDocumentTool(deps: ToolDeps): McpToolProvider {
             .slice(0, 40),
           start: clip(loaded.markdown, 1000),
         });
+        if (format === 'json' && section !== undefined) {
+          // I1.4 (ADR 0103, part 8): one section's raw blocks (a page document only: maps, timelines and boards have
+          // no sections).
+          const raw = loaded.raw as { version?: unknown; blocks?: unknown } | null;
+          if (loaded.blockCount === undefined || !raw || !Array.isArray(raw.blocks))
+            return errorResult(
+              {
+                code: 'INVALID_PARAMS',
+                message: `A ${doc.type ?? 'non-page'} document has no sections: leave section out to read its raw content.`,
+              },
+              pd,
+            );
+          try {
+            const s = sectionBlocks(raw.blocks as never, section);
+            return finish(
+              pd,
+              mctx,
+              'read_document',
+              {
+                ...head,
+                format: 'json',
+                section: s.heading.path.join(' > '),
+                level: s.heading.level,
+                content: { ...(raw.version !== undefined ? { version: raw.version } : {}), blocks: s.blocks },
+              },
+              previewOf,
+            );
+          } catch (e) {
+            if (e instanceof MarkdownError) {
+              return errorResult({ code: e.code, message: e.message, ...e.details }, pd);
+            }
+            throw e;
+          }
+        }
         if (format === 'json') {
           return finish(
             pd,
