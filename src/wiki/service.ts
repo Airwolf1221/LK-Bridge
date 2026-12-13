@@ -35,6 +35,8 @@ import {
   type WikiRow,
 } from './store.js';
 import type { BlockContent } from './content.js';
+import { planEdit, type EditPlan } from './edit.js';
+import type { MarkdownContext } from './markdown.js';
 import type { Db } from '../db/open.js';
 
 // ------------------------------------------------------------------------------------------------------ views
@@ -337,6 +339,116 @@ export class WikiService {
       if (e.person_id !== null && persons.has(e.person_id)) seen.delete(u);
     }
     return [...seen].map(([uid, n]) => ({ uid, name: n }));
+  }
+
+  /**
+   * W3a (ADR 0111): the entity a mention's target names: its uid, an address it has had, or a name it has ever held
+   * (case and accents ignored). Never a guess: a name that finds no entity, or several, is refused naming the
+   * candidates.
+   */
+  resolveMention(wiki: string, target: string): string {
+    const w = this.wiki(wiki);
+    const t = target.trim();
+    if (/^e_[0-9a-z]{16}$/.test(t)) {
+      const e = this.store.entity(t);
+      // By uid, even a deleted entity: a mention already pointing at it stays as it is.
+      if (e.wiki_id !== w.id) throw new WikiError('NOT_FOUND', `No entity ${t}.`);
+      return e.uid;
+    }
+    const byAddress = this.store.entityByAddress(w.id, t);
+    if (byAddress && !byAddress.deleted) return byAddress.uid;
+    const byName = this.findByName(w, t);
+    if (byName.length === 1) return byName[0]!.uid;
+    if (byName.length > 1)
+      throw new WikiError(
+        'INVALID',
+        `“${t}” names ${byName.length} entities: ${byName.map((e) => `${e.name} (${e.uid})`).join(', ')}.`,
+        { candidates: byName },
+      );
+    const near = this.findQualified(w, t).slice(0, 5);
+    throw new WikiError(
+      'NOT_FOUND',
+      `No entity is or was called “${t}”${near.length ? `; near: ${near.map((e) => `${e.display_name} (${e.uid})`).join(', ')}` : ''}.`,
+      { candidates: near.map((e) => ({ uid: e.uid, name: e.display_name })) },
+    );
+  }
+
+  /** How a mention of `uid` is written: its current name when that name finds it alone, else its uid. */
+  mentionTarget(uid: string): string {
+    const e = this.store.entity(uid);
+    const w = this.store.wikiById(e.wiki_id);
+    if (/^e_[0-9a-z]{16}$/.test(e.display_name) || /[|\]\]\n]/.test(e.display_name)) return e.uid;
+    const found = this.findByName(w, e.display_name);
+    const byAddress = this.store.entityByAddress(w.id, e.display_name);
+    if (byAddress && byAddress.uid !== e.uid) return e.uid;
+    return found.length === 1 && found[0]!.uid === e.uid ? e.display_name : e.uid;
+  }
+
+  /**
+   * The context the Markdown writer needs: names and values as they stand now, and how each mention is written (W3a:
+   * by name only when that name finds its entity alone, else by uid). Cached for its own life: make one per read.
+   */
+  markdownContext(): MarkdownContext {
+    const targets = new Map<string, string>();
+    return {
+      entityName: (uid) => {
+        try {
+          return this.store.entity(uid).display_name;
+        } catch {
+          return uid;
+        }
+      },
+      factText: (uid) => {
+        try {
+          const v = this.factView(this.store.fact(uid)).value;
+          return typeof v === 'string'
+            ? v
+            : typeof v === 'number'
+              ? String(v)
+              : 'entity' in v
+                ? v.name
+                : v.text;
+        } catch {
+          return '?';
+        }
+      },
+      mentionTarget: (uid) => {
+        let t = targets.get(uid);
+        if (t === undefined) {
+          try {
+            t = this.mentionTarget(uid);
+          } catch {
+            t = uid;
+          }
+          targets.set(uid, t);
+        }
+        return t;
+      },
+    };
+  }
+
+  /** W3a (ADR 0111): the block operations an annotated Markdown edit of a document makes (planned, not applied). */
+  planMarkdown(
+    wiki: string,
+    input: {
+      document: string;
+      markdown: string;
+      section?: string | undefined;
+      block?: string | undefined;
+      after?: string | undefined;
+      before?: string | undefined;
+    },
+  ): EditPlan {
+    const d = this.document(input.document);
+    const w = this.wiki(wiki);
+    if (this.store.document(input.document).wiki_id !== w.id)
+      throw new WikiError('NOT_FOUND', `No document ${input.document} in this wiki.`);
+    return planEdit({
+      ...input,
+      blocks: d.blocks,
+      resolve: (t) => this.resolveMention(wiki, t),
+      ctx: this.markdownContext(),
+    });
   }
 
   // --------------------------------------------------------------------------------------------- reading

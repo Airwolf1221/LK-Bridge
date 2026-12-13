@@ -437,3 +437,64 @@ export function fromTokens(shape: string, tokens: readonly Token[]): BlockConten
   const parsed = blockContentSchema.safeParse(built);
   return parsed.success ? parsed.data : null;
 }
+
+// ---------------------------------------------------------------------------------------- the normal form
+
+/** Every run of a block rewritten by `f` (a list's items depth first, a table's cells); everything else kept. */
+export function mapRuns(c: BlockContent, f: (run: Inline[]) => Inline[]): BlockContent {
+  const list = (items: ListItem[]): ListItem[] =>
+    items.map((it) => ({
+      ...it,
+      content: f(it.content),
+      ...(it.children ? { children: it.children.map((l) => ({ ...l, items: list(l.items) })) } : {}),
+    }));
+  switch (c.type) {
+    case 'paragraph':
+    case 'heading':
+    case 'quote':
+      return { ...c, content: f(c.content) };
+    case 'list':
+      return { ...c, items: list(c.items) };
+    case 'table':
+      return { ...c, rows: c.rows.map((r) => r.map(f)) };
+    case 'code':
+    case 'rule':
+    case 'image':
+      return c;
+  }
+}
+
+/**
+ * A run in its normal form (W3a, ADR 0111): marks in the schema's order and once each, no empty text, and neighbouring
+ * text with the same marks and link joined. Two runs that read the same have the same normal form; the store keeps
+ * blocks in it, and the Markdown round trip compares in it.
+ */
+export function normalRun(run: readonly Inline[]): Inline[] {
+  const out: Inline[] = [];
+  for (const i of run) {
+    if (i.type !== 'text') {
+      out.push(i);
+      continue;
+    }
+    if (i.text === '') continue;
+    const marks = MARKS.filter((m) => i.marks?.includes(m));
+    const t: Inline = {
+      type: 'text',
+      text: i.text,
+      ...(marks.length ? { marks } : {}),
+      ...(i.href ? { href: i.href } : {}),
+    };
+    const prev = out[out.length - 1];
+    if (
+      prev?.type === 'text' &&
+      (prev.href ?? '') === (t.href ?? '') &&
+      (prev.marks ?? []).join() === (t.marks ?? []).join()
+    )
+      out[out.length - 1] = { ...prev, text: prev.text + t.text };
+    else out.push(t);
+  }
+  return out;
+}
+
+/** A block in its normal form (every run normalised). */
+export const normalContent = (c: BlockContent): BlockContent => mapRuns(c, normalRun);

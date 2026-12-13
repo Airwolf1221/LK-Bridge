@@ -14,6 +14,7 @@ import {
   blockContentSchema,
   fromTokens,
   mapReferences,
+  normalContent,
   shapeOf,
   toTokens,
   tokenKey,
@@ -790,11 +791,14 @@ class Applier {
   }
 
   /** Mentions and fact references may name records created earlier in this revision. */
+  /** A block's content as stored: references bound, and in its normal form (W3a, ADR 0111). */
   private content(c: BlockContent): BlockContent {
-    return mapReferences(
-      c,
-      (x) => this.u(x),
-      (x) => this.u(x),
+    return normalContent(
+      mapReferences(
+        c,
+        (x) => this.u(x),
+        (x) => this.u(x),
+      ),
     );
   }
 

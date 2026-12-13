@@ -9,7 +9,7 @@
 import * as z from 'zod';
 import type { BlockContent, Frame } from '../../wiki/content.js';
 import type { DateSpec } from '../../wiki/dates.js';
-import { blocksToMarkdown, tableLines, type MarkdownContext } from '../../wiki/markdown.js';
+import { blockMarkdown, blocksToMarkdown, tableLines, type MarkdownContext } from '../../wiki/markdown.js';
 import type { WikiService } from '../../wiki/service.js';
 import { type FactView } from '../../wiki/service.js';
 import { WikiError } from '../../wiki/store.js';
@@ -90,22 +90,7 @@ function dateOf(svc: WikiService, slug: string, text: string | undefined): DateS
 
 /** The context the Markdown serialiser needs: names and values as they stand now. */
 export function markdownContext(svc: WikiService): MarkdownContext {
-  return {
-    entityName: (uid) => {
-      try {
-        return svc.store.entity(uid).display_name;
-      } catch {
-        return uid;
-      }
-    },
-    factText: (uid) => {
-      try {
-        return valueText(svc.factView(svc.store.fact(uid)).value);
-      } catch {
-        return '?';
-      }
-    },
-  };
+  return svc.markdownContext();
 }
 
 function valueText(v: FactView['value']): string {
@@ -579,10 +564,12 @@ function partOf(
       size += lines.rows[to++]!.length + quote + 1;
     if (to === from && from < total) to = from + 1; // one row longer than a page: alone (cut below if need be)
     const body = c.headerRow ? [c.rows[0]!, ...c.rows.slice(1 + from, 1 + to)] : c.rows.slice(from, to);
-    let markdown = blocksToMarkdown([{ uid: b.uid, content: { ...c, rows: body } }], ctx, prev).replace(
-      `<!-- ${b.uid} -->`,
-      `<!-- ${b.uid} rows ${from + 1}–${to} of ${total} -->`,
-    );
+    let markdown = blockMarkdown(
+      { uid: b.uid, content: { ...c, rows: body } },
+      ctx,
+      prev,
+      `rows ${from + 1}–${to} of ${total}`,
+    ).markdown;
     if (markdown.length > limit)
       markdown = `${markdown.slice(0, limit - 40)}\n<!-- row cut at ${limit} characters -->`;
     return { markdown, rows: { from: from + 1, to, total }, next: to < total ? { row: to } : null };
