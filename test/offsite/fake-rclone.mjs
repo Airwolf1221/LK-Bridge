@@ -17,6 +17,8 @@
  *   FAKE_RCLONE_FAIL_ON        a substring of the command line: that call fails (exit 1)
  *   FAKE_RCLONE_CRASH_ON       a substring: that call kills itself (SIGKILL), as a crash
  *   FAKE_RCLONE_KILL_PARENT_ON a substring: that call sends SIGTERM to its parent (the runner) and waits
+ *   FAKE_RCLONE_PROGRESS       OPS1: a copy or sync also logs a stats line half-way (as rclone's --stats 1m does)
+ *   FAKE_RCLONE_KILL_SIGNAL    OPS1: the signal FAKE_RCLONE_KILL_PARENT_ON sends (default SIGTERM; SIGHUP, SIGQUIT)
  *   FAKE_RCLONE_NEW_REFRESH    on the first copy or sync, rclone "refreshes" the token: the config's refresh_token
  *                              becomes this value (as rclone writes renewed tokens back to its config)
  */
@@ -129,7 +131,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 if (env.FAKE_RCLONE_CRASH_ON && line.includes(env.FAKE_RCLONE_CRASH_ON)) process.kill(process.pid, 'SIGKILL');
 if (env.FAKE_RCLONE_KILL_PARENT_ON && line.includes(env.FAKE_RCLONE_KILL_PARENT_ON)) {
-  process.kill(process.ppid, 'SIGTERM');
+  process.kill(process.ppid, env.FAKE_RCLONE_KILL_SIGNAL ?? 'SIGTERM');
   await sleep(5000);
 }
 if (env.FAKE_RCLONE_FAIL_ON && line.includes(env.FAKE_RCLONE_FAIL_ON))
@@ -218,9 +220,12 @@ function refreshOnce() {
   const next = text.replace(/("refresh_token":")[^"]*"/, `$1${env.FAKE_RCLONE_NEW_REFRESH}"`);
   if (next !== text) writeFileSync(cfgPath, next);
 }
+let totals = { totalBytes: 0, totalTransfers: 0 };
 function done() {
   if (flags['--use-json-log'])
-    process.stderr.write(`${JSON.stringify({ level: 'notice', msg: 'Transferred', stats })}\n`);
+    process.stderr.write(
+      `${JSON.stringify({ level: 'notice', msg: 'Transferred', stats: { ...stats, ...totals, totalChecks: stats.checks } })}\n`,
+    );
   process.exit(0);
 }
 
@@ -239,7 +244,18 @@ switch (cmd) {
       files = files.filter((f) => want.has(f));
     }
     const moving = files.filter((f) => oldEnough(join(src, f)));
-    for (const f of moving) put(join(src, f), join(dst, f));
+    totals = {
+      totalBytes: moving.reduce((n, f) => n + statSync(join(src, f)).size, 0),
+      totalTransfers: moving.length,
+    };
+    const half = Math.floor(moving.length / 2);
+    moving.forEach((f, i) => {
+      if (env.FAKE_RCLONE_PROGRESS && flags['--use-json-log'] && i === half)
+        process.stderr.write(
+          `${JSON.stringify({ level: 'notice', msg: 'stats', stats: { ...stats, ...totals, eta: 60, elapsedTime: 61 } })}\n`,
+        );
+      put(join(src, f), join(dst, f));
+    });
     if (cmd === 'sync') {
       const keep = new Set(walk(src).filter(included));
       for (const f of walk(dst).filter(included)) {

@@ -29,6 +29,21 @@ export interface RcloneStats {
   deletes: number;
 }
 
+/**
+ * OPS1 (ADR 0111): one of rclone's periodic stats lines (`--stats 1m --use-json-log`), as progress: what is done and,
+ * where rclone knows it yet, the total (its totals grow while it is still listing). ETA and elapsed in seconds.
+ */
+export interface RcloneProgress {
+  bytes: number;
+  totalBytes: number | null;
+  files: number;
+  totalFiles: number | null;
+  checks: number;
+  totalChecks: number | null;
+  eta: number | null;
+  elapsed: number | null;
+}
+
 export interface RcloneResult {
   readonly code: number | null;
   readonly signal: NodeJS.Signals | null;
@@ -76,10 +91,17 @@ function childEnv(r: RcloneRunner): NodeJS.ProcessEnv {
   };
 }
 
+/** OPS1: what a caller can follow while rclone runs. */
+export interface RcloneCallOptions {
+  readonly onLine?: (line: string) => void;
+  /** Each stats line rclone logs (once a minute with the runner's flags), as progress. */
+  readonly onStats?: (p: RcloneProgress) => void;
+}
+
 export function rcloneRun(
   r: RcloneRunner,
   args: readonly string[],
-  o: { stdin?: string; secrets?: readonly string[]; onLine?: (line: string) => void } = {},
+  o: RcloneCallOptions & { stdin?: string; secrets?: readonly string[] } = {},
 ): Promise<RcloneResult> {
   const started = Date.now();
   return new Promise((resolve) => {
@@ -116,6 +138,17 @@ export function rcloneRun(
             checks: n('checks'),
             deletes: n('deletes'),
           };
+          const opt = (k: string) => (typeof j.stats![k] === 'number' ? j.stats![k] : null);
+          o.onStats?.({
+            bytes: n('bytes'),
+            totalBytes: opt('totalBytes'),
+            files: n('transfers'),
+            totalFiles: opt('totalTransfers'),
+            checks: n('checks'),
+            totalChecks: opt('totalChecks'),
+            eta: opt('eta'),
+            elapsed: opt('elapsedTime'),
+          });
         }
         text = `${typeof j.level === 'string' ? `${j.level}: ` : ''}${typeof j.msg === 'string' ? j.msg : ''}`;
       } catch {

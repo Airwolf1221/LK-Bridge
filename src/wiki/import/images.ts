@@ -96,6 +96,8 @@ export interface ImagePassOptions {
   /** Plan and compare only: read and count, store and write nothing. */
   readonly dryRun?: boolean;
   readonly log?: (m: string) => void;
+  /** OPS1 (ADR 0111): the images settled so far (held, fetched, missing or refused) of those the pass holds. */
+  readonly progress?: (done: number, total: number) => void;
 }
 
 export interface ImagesReport {
@@ -342,10 +344,12 @@ export class ImagePass {
         firsts.push(r);
       }
     }
+    this.o.progress?.(0, list.length);
     for (const batch of [firsts, rest])
       await mapLimit(batch, Math.max(1, this.o.concurrency), async (r) => {
         await this.storeOne(r, prior.get(r.lkRef));
         if (++done % 100 === 0) this.o.log?.(`… ${done} of ${list.length} images`);
+        this.o.progress?.(done, list.length);
       });
     const shared = new Map<string, number>();
     for (const r of list) {

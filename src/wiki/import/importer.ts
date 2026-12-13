@@ -148,6 +148,18 @@ export interface ImportOptions {
   readonly fetchImage?: (url: string) => Promise<Uint8Array | null>;
   /** W2b: the owner's rulings from a rulings file, recorded in the wiki and obeyed (src/wiki/import/rulings.ts). */
   readonly rulings?: readonly OwnerRuling[];
+  /**
+   * OPS1 (ADR 0111): what the run is doing, as it goes: its phase, the pages written of those it will write, and the
+   * images settled of those it holds. Called often; cheap work only.
+   */
+  readonly onProgress?: (p: ImportProgress) => void;
+}
+
+/** OPS1 (ADR 0111): a run's progress (ImportOptions.onProgress). */
+export interface ImportProgress {
+  readonly phase: 'reading' | 'planning' | 'images' | 'pages' | 'finishing';
+  readonly pages: { readonly done: number; readonly total: number };
+  readonly images: { readonly done: number; readonly total: number };
 }
 
 // ------------------------------------------------------------------------------------------------- the plan
@@ -437,10 +449,30 @@ export class Importer {
     this.o.log?.(m);
   }
 
+  /** OPS1: the progress reported so far (ImportOptions.onProgress). */
+  private readonly progress: {
+    phase: ImportProgress['phase'];
+    pages: { done: number; total: number };
+    images: { done: number; total: number };
+  } = { phase: 'reading', pages: { done: 0, total: 0 }, images: { done: 0, total: 0 } };
+
+  private tell(change: Partial<ImportProgress> = {}) {
+    if (!this.o.onProgress) return;
+    if (change.phase) this.progress.phase = change.phase;
+    if (change.pages) this.progress.pages = { ...change.pages };
+    if (change.images) this.progress.images = { ...change.images };
+    this.o.onProgress({
+      phase: this.progress.phase,
+      pages: { ...this.progress.pages },
+      images: { ...this.progress.images },
+    });
+  }
+
   async run(): Promise<ImportReport> {
     const t0 = Date.now();
     this.project = this.bridge.project(this.o.project);
     this.report.project = this.project.name;
+    this.tell({ phase: 'reading' });
     const world = await layWorld(this.source, this.project.id, this.o.upTo ? { upTo: this.o.upTo } : {});
     if (!world)
       throw new WikiError(
@@ -459,6 +491,7 @@ export class Importer {
     this.rulings = effectiveRulings(this.svc, this.wiki, this.o.rulings ?? []);
     // The plan comes first, and writes nothing: its calendar is the wiki's when there is one, else the bridge's.
     this.planCal = this.svcCal() ?? this.bridgeCal();
+    this.tell({ phase: 'planning' });
     await this.plan();
     await this.planWikiDocs();
     this.pairEvents();
@@ -489,6 +522,7 @@ export class Importer {
       // W2b: images before content, so image blocks are written pointing at the wiki's own files.
       await this.writeImages();
       await this.writeSubjects();
+      this.tell({ phase: 'finishing' });
       await this.writeWikiDocuments();
       await this.writeWorking();
       this.writeLinks();
@@ -498,7 +532,9 @@ export class Importer {
       this.recordPages();
     } else {
       await this.writeImages();
+      this.tell({ phase: 'pages' });
       await this.compareOnly();
+      this.tell({ phase: 'finishing' });
     }
     this.checkIdentityCopies();
     finishReport(this.report, Date.now() - t0);
@@ -2652,6 +2688,12 @@ export class Importer {
       rulings: this.authorityRulings(),
       ...(this.o.dryRun ? { dryRun: true } : {}),
       log: (m) => this.log(m),
+      ...(this.o.onProgress
+        ? {
+            progress: (done: number, total: number) =>
+              this.tell({ phase: 'images', images: { done, total } }),
+          }
+        : {}),
     });
     this.imagePass = pass;
     this.report.imagePass = await pass.run();
@@ -2743,10 +2785,16 @@ export class Importer {
     const list = [...this.subjects.values()].filter((s) => this.wanted(s));
     let pagesInBatch = 0;
     const failed: Subject[] = [];
+    // OPS1: the pages this run writes (or finds unchanged by their fingerprint), for the progress it reports.
+    const pagesTotal = list.reduce((n, s) => n + Math.max(1, s.pages.length), 0);
+    let pagesDone = 0;
+    this.tell({ phase: 'pages', pages: { done: 0, total: pagesTotal } });
     for (const s of list) {
       const before = this.report.failures.length;
       await this.writeSubject(s);
       if (this.report.failures.length > before) failed.push(s);
+      pagesDone += Math.max(1, s.pages.length);
+      this.tell({ pages: { done: pagesDone, total: pagesTotal } });
       pagesInBatch += Math.max(1, s.pages.length);
       if (pagesInBatch >= batch) {
         pagesInBatch = 0;

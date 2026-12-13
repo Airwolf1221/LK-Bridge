@@ -94,6 +94,8 @@ export interface OffsiteStatus {
   health: { state: 'not_set_up' | 'ok' | 'warning' | 'bad'; messages: string[] };
   running: Run | null;
   lastCopy: Run | null;
+  /** OPS1 (ADR 0111): why the last copy went without a fresh database copy (null: it had one). */
+  databaseCopyMissed?: string | null;
   lastGoodCopy: Run | null;
   nextCopyAt: number;
   nextCopyWithinMs: number;
@@ -586,6 +588,14 @@ function CopyCard({ d, onChanged }: { d: OffsiteStatus; onChanged: () => void })
           <>
             <dt>Why</dt>
             <dd className="note note-bad small-text">{d.lastCopy.message}</dd>
+          </>
+        )}
+        {d.databaseCopyMissed && (
+          <>
+            <dt>Fresh database copy</dt>
+            <dd className="note note-warn small-text" data-testid="database-copy-missed">
+              Missed: {d.databaseCopyMissed}. The newest earlier database copy went to Drive instead.
+            </dd>
           </>
         )}
         <dt>Last good copy</dt>

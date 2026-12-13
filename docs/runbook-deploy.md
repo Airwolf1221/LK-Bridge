@@ -810,20 +810,22 @@ governor (P4, paced and budgeted like any other read), in two ways:
 - **By itself**, when a change snapshot takes the page the image is on (the shadow sync re-imports that page and
   fetches its missing images). An image whose page changed _before_ the wiki's first import waits until the page
   changes again: that is why the Bailu and Chengyuan images of 12 December 2026 stayed missing.
-- **At once, when you ask** (no snapshot needed). It needs `WIKI_ENABLED`, `WIKI_SHADOW_SYNC` and `WIKI_IMAGE_DIR`
-  on the running bridge, and the first import done into the bridge's own wiki file (`WIKI_DB_PATH`), not a scratch
-  copy. In the signed-in dashboard tab, open the browser's developer console and run:
+- **At once, when you ask** (no snapshot needed): the dashboard's **Wiki** page (Repository group), **Catch up now**
+  ([ADR 0111](adr/0111-ops1-operations-that-report-what-they-are-doing.md); it replaces the two browser-console lines
+  this section gave until 13 December 2026). The bridge imports the wiki again from the snapshots it has (unchanged
+  pages are skipped, so this is quick) and fetches every missing image. While it runs, the page shows its progress
+  (pages and images done, of the total) and, when it ends, its result in one sentence ("4 revisions written; 3 images
+  fetched; no image is missing."), without a reload. The same page says, at any time:
+  - whether the shadow sync is on, when it last ran, from which snapshot, and how that run ended;
+  - what is waiting: pages from change snapshots taken since the last run that wrote, and missing images;
+  - the image completeness summary (the quick check: files present, not re-hashed), with a link to the full report
+    (`/api/admin/wiki/images?project=arkona`, which re-hashes every file and takes longer).
 
-  ```js
-  const { csrfToken } = await (await fetch('/api/admin/session')).json();
-  await (await fetch('/api/admin/wiki/images/fetch?project=arkona', { method: 'POST', headers: { 'x-csrf-token': csrfToken } })).json();
-  ```
-
-  It answers `{"queued": true, …}` (202). The bridge imports the wiki again from the snapshots it has (unchanged
-  pages are skipped, so this is quick) and fetches every missing image. Then open
-  `https://lk.ottomoons.co.uk/api/admin/wiki/sync` for the run (`imagePass.bytes.fetched`, `imagePass.missing`) and
-  `https://lk.ottomoons.co.uk/api/admin/wiki/images?project=arkona&quick=1` for the completeness report. A 409 means
-  the wiki has not been imported into the bridge's own file yet; a 503 that the wiki or the shadow sync is off.
+  It needs `WIKI_ENABLED`, `WIKI_SHADOW_SYNC` and `WIKI_IMAGE_DIR` on the running bridge, and the first import done
+  into the bridge's own wiki file (`WIKI_DB_PATH`), not a scratch copy. When one of these is missing the page says
+  which, and what to do, and **Catch up now** is greyed out. A second press while a catch-up is queued or running does
+  not queue another. The last catch-up's result is kept until the bridge restarts; the last run (of any kind) is read
+  from the wiki's own record and survives a restart.
 
 The alternative is a full snapshot (`POST /api/admin/snapshots/full`, which downloads every image) followed by
 `npm run wiki:import`, which then takes the bytes from the snapshot store.
@@ -1468,8 +1470,23 @@ The temporary rclone config lives only during a run, 0600, in the unit's private
 sudo -u lkbridge /opt/lk-bridge/app/deploy/offsite.sh status          # connection, keys, folder, last runs (no secret)
 sudo -u lkbridge /opt/lk-bridge/app/deploy/offsite.sh copy            # a copy now, in the foreground
 sudo -u lkbridge /opt/lk-bridge/app/deploy/offsite.sh verify          # a verify now, with its findings
-sudo systemctl start lk-bridge-offsite.service                        # or let systemd run it (what the timer does)
 ```
+
+**A copy now is `offsite.sh copy`** (above), or **Copy now** on the dashboard. Starting the service by hand does
+something else:
+
+```bash
+sudo systemctl start lk-bridge-offsite.service
+```
+
+That is only the quarter-hourly check the timer runs: it takes the dashboard's requests and does whatever the schedule
+says is due. If nothing is requested or due (a copy already ran since today's copy time, say), it does nothing at all.
+
+Every command first tidies what an interrupted run left, and says so: a run still marked running whose process has
+gone is marked **interrupted** (with the time this was found), and a leftover `lkb-offsite-*` temporary directory of
+`lkbridge`'s whose process has gone is removed (it held a temporary rclone config with the Drive credentials). Closing
+the terminal of a foreground run (a hang-up), Ctrl-C, Ctrl-\\ or `systemctl stop` all stop rclone, mark the run
+interrupted and remove the temporary config.
 
 ### When something is wrong
 
@@ -1482,6 +1499,21 @@ sudo systemctl start lk-bridge-offsite.service                        # or let s
 - **A verify found problems**: run **Copy now** (it uploads what is missing again), then **Verify now**. A piece that is
   damaged on Drive but fine locally is replaced by the next copy only if its size or time differs; delete it on Drive
   (the verify names it) or start a new folder by changing the folder setting.
+- **"Fresh database copy: Missed"** on the Copies card, or a run's note "the fresh database copy could not be taken
+  (…)": that copy carried the newest _earlier_ database copy instead (the store went as usual). The note gives the
+  reason in full, for example "timed out after 34 minutes while copying wiki.db", or the backup script's own error.
+  The copy's time limit grows with the databases' sizes (30 minutes per GiB of `bridge.db` and `wiki.db` with their
+  WALs, at least 30 minutes; [ADR 0111](adr/0111-ops1-operations-that-report-what-they-are-doing.md)). Until OPS1 it
+  was a fixed 10 minutes, which every run from 9 December onwards exceeded. If it times out even so, the database has
+  grown a lot: see what takes the room, on a backup copy (read-only; nothing is changed, and no retention is changed
+  by it):
+
+  ```bash
+  sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run --silent db:sizes -- --db /var/lib/lk-bridge/backups/<newest nightly-…>.db.gz
+  ```
+
+  It unpacks the copy to a temporary file and prints the ten largest tables and indexes (SQLite's own page count) with
+  their share of the file and their rows; `--top 20` for more. What to do about the growth is your decision.
 - **Changing the keys**: the page warns first. A copy exists with the old keys, so the next copy is a fresh full upload
   into `copy-<n+1>`; the old folder stays until you **Delete** it in the page's Drive folder card (keep the old keys
   until then).
@@ -1523,6 +1555,27 @@ kept them, the Drive keys, the Google client) and the GitHub repository are what
    `copy-1`.) It pulls `objects/`, then `manifests/`, then `STORE.json`, then the newest database copy; re-hashes **every**
    object against its name, checks every manifest's pieces are there, runs `integrity_check` on the database copy, and
    ends with `RESTORE CHECK PASSED` and the exact commands that move the database and the store into place.
+
+   **It says what it is doing as it goes** (since OPS1): each step as it starts (`Step: pulling the snapshot store’s
+   objects …`) and as it finishes (files, bytes, time taken); during each pull, rclone's progress once a minute
+   (`objects: 12,345 of 26,974 files, 1.2 GB of 3.4 GB, 31 min 0 s so far, about 37 min 0 s to go`; the totals appear
+   once rclone has listed them); and the checking phase's progress (`checking objects: 13,487 of 26,974`, each tenth
+   and at least once a minute). A summary follows at the end.
+
+   **How long:** most of the time goes on the objects, one Drive request each. The rehearsal of 13 December 2026
+   (26,974 objects and 12,756 manifests) took about **90 minutes**, so allow roughly **2½ minutes per thousand files**
+   (objects plus manifests; on a running server, `sudo -u lkbridge find /var/lib/lk-bridge/snapshots -type f | wc -l`
+   counts them). Run
+   it inside `tmux` or `screen` if the terminal might close; if it is interrupted anyway, the next command marks the run
+   interrupted and removes what it left, and you start again into a new `--dest`.
+
+   **Rehearsing the wiki alone:** add `--wiki-only`. It pulls and checks just the wiki's newest database copy and its
+   images (not the snapshot store or the bridge's database), and prints the commands that put only the wiki in place;
+   for a rehearsal, simply delete the destination afterwards.
+
+   ```bash
+   sudo -u lkbridge /opt/lk-bridge/app/deploy/offsite-restore.sh --wiki-only
+   ```
 
 6. **Put them in place** with the printed commands (the bridge stopped; the fresh database is moved aside, not
    deleted), start the bridge and run the health check. The restored database still knows its Drive folder and has its

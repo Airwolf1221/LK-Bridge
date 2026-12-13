@@ -24,7 +24,7 @@ const EXPECTED: [string, string[]][] = [
   ['Limits', ['Concurrent Writers', 'Request Budgets']],
   ['Monitoring', ['Audit log', 'Errors', 'Journal', 'Tool calls', 'Workstreams']],
   ['Quality', ['Appraisal', 'Audits', 'Automation', 'Clean-up', 'Evaluation', 'Inconsistencies']],
-  ['Repository', ['Archive and lifecycle', 'Chronology', 'Repository Tree', 'Tagging']],
+  ['Repository', ['Archive and lifecycle', 'Chronology', 'Repository Tree', 'Tagging', 'Wiki']],
   [
     'Setup',
     // v3 F6b (ADR 0079): Index Classification; v3 F6c (ADR 0080): Nation Subindexes; v3 F6d (ADR 0082): Templated Names.

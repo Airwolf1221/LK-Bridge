@@ -11,9 +11,15 @@
  *                                                    open, then reads the address Google sent the browser back to
  *   node dist/offsite/cli.js set-keys                the encryption password and salt, from standard input (two lines)
  *   node dist/offsite/cli.js generations             the copy-<n> folders on Drive under the folder setting
- *   node dist/offsite/cli.js restore --dest DIR [--folder PATH]
- *                                                    pulls the store and the newest database copy and checks them
+ *   node dist/offsite/cli.js restore --dest DIR [--folder PATH] [--wiki-only]
+ *                                                    pulls the store and the newest database copy and checks them,
+ *                                                    saying what it is doing as it goes (OPS1); --wiki-only pulls and
+ *                                                    checks just the wiki's newest database copy and its images
  *   (any command) --env-file FILE                    the env file (default LKB_ENV_FILE, else /etc/lk-bridge/lk-bridge.env)
+ *
+ * OPS1 (ADR 0111): every command first marks runs whose process has gone as interrupted and removes leftover
+ * temporary directories (each says so). A stop by SIGTERM, SIGINT, SIGHUP (the terminal closed) or SIGQUIT ends rclone,
+ * marks this process's run interrupted, and removes the temporary rclone config.
  *
  * The CLI equivalents of the dashboard (set-client, connect, set-keys) are for a disaster recovery before the dashboard
  * is up. Secrets are only ever read from standard input, never from arguments, and nothing prints a value.
@@ -115,6 +121,9 @@ export async function runOffsiteCli(
   const envFile = opt('--env-file') ?? process.env.LKB_ENV_FILE ?? DEFAULT_ENV_FILE;
   const dest = opt('--dest');
   const folder = opt('--folder');
+  const wikiOnlyAt = args.indexOf('--wiki-only');
+  const wikiOnly = wikiOnlyAt >= 0;
+  if (wikiOnly) args.splice(wikiOnlyAt, 1);
   const cmd = args[0] ?? 'run';
   const env = readEnvFile(envFile);
   const ctx: Ctx = { env, dbPath: env.DB_PATH || process.env.DB_PATH || DEFAULT_DB };
@@ -158,6 +167,16 @@ export async function runOffsiteCli(
       log: out,
     });
     const store = new OffsiteDb(db);
+    // OPS1 (ADR 0111): a stop marks this process's run interrupted before it exits (the signal handler below).
+    onStop = (sig) => {
+      try {
+        store.interruptOwn(process.pid, `stopped by ${sig}`);
+      } catch {
+        // the database may be busy or closed; the next start finds the run and marks it
+      }
+    };
+    // OPS1: every command starts by tidying what an earlier, interrupted run left (the timer's run does it in tick()).
+    if (cmd !== 'run' && cmd !== 'check-rclone') await runner.startUp();
     switch (cmd) {
       case 'run': {
         const r = await runner.tick();
@@ -300,11 +319,17 @@ export async function runOffsiteCli(
       }
       case 'restore': {
         if (!dest) {
-          out('usage: restore --dest DIR [--folder "LK-Bridge backups/<server>/copy-<n>"]');
+          out('usage: restore --dest DIR [--folder "LK-Bridge backups/<server>/copy-<n>"] [--wiki-only]');
           return 2;
         }
-        const r = await runner.restore({ dest, ...(folder ? { folder } : {}) });
-        for (const l of r.report) out(l);
+        const r = await runner.restore({
+          dest,
+          ...(folder ? { folder } : {}),
+          ...(wikiOnly ? { wikiOnly } : {}),
+        });
+        out('');
+        out('Summary:');
+        for (const l of r.report) out(`  ${l}`);
         out(r.ok ? 'RESTORE CHECK PASSED' : 'RESTORE CHECK FAILED');
         return r.ok ? 0 : 1;
       }
@@ -315,19 +340,42 @@ export async function runOffsiteCli(
         return 2;
     }
   } finally {
+    onStop = null;
     db.close();
   }
 }
 
+/** OPS1: what a stop does before exiting, while a command holds the database (set by runOffsiteCli). */
+let onStop: ((sig: string) => void) | null = null;
+
+/** OPS1 (ADR 0111): the signals that stop the runner: each ends rclone, marks the run and exits (the exit handler then
+ * removes the temporary config). SIGHUP is the terminal closing; SIGQUIT is Ctrl-\. */
+export const STOP_SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGQUIT'] as const;
+const EXIT_CODE: Record<(typeof STOP_SIGNALS)[number], number> = {
+  SIGTERM: 143,
+  SIGINT: 130,
+  SIGHUP: 129,
+  SIGQUIT: 131,
+};
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  // A stop (systemctl stop, a shutdown) ends rclone first; the exit handler then removes the temporary config.
-  for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+  // A stop (systemctl stop, a shutdown, Ctrl-C, the terminal closing) ends rclone first and marks the run interrupted;
+  // the exit handler then removes the temporary config.
+  for (const sig of STOP_SIGNALS) {
     process.on(sig, () => {
       for (const c of children) c.kill('SIGTERM');
-      process.stdout.write(`Stopped by ${sig}.\n`);
-      process.exit(sig === 'SIGTERM' ? 143 : 130);
+      onStop?.(sig);
+      try {
+        // A closed terminal (SIGHUP) cannot take the line: never let that stop the clean-up.
+        process.stdout.write(`Stopped by ${sig}.\n`);
+      } catch {
+        // nowhere to write
+      }
+      process.exit(EXIT_CODE[sig]);
     });
   }
+  // A write to a terminal that has gone (EIO, EPIPE) is not a reason to die before the clean-up.
+  for (const stream of [process.stdout, process.stderr]) stream.on('error', () => undefined);
   runOffsiteCli(process.argv.slice(2)).then(
     (code) => process.exit(code),
     (e: unknown) => {

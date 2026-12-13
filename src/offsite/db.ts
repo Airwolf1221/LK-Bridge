@@ -315,22 +315,41 @@ export class OffsiteDb {
   }
 
   /** Runs still marked running whose process is gone (a crash, a kill, a reboot): marked interrupted. */
-  interruptStale(alive: (pid: number) => boolean): number {
+  /**
+   * Runs marked running whose recorded process has gone are marked interrupted, with the time this was found (OPS1,
+   * ADR 0111: also by `status` and at the start of every command-line run, not only by the timer's run). Returns them.
+   */
+  interruptStale(alive: (pid: number) => boolean): { id: number; pid: number | null }[] {
     const rows = this.db.prepare("SELECT id, pid FROM offsite_runs WHERE state = 'running'").all() as {
       id: number;
       pid: number | null;
     }[];
-    let n = 0;
+    const out: { id: number; pid: number | null }[] = [];
     for (const r of rows) {
       if (r.pid !== null && alive(r.pid)) continue;
+      const at = this.now();
       this.db
         .prepare(
           "UPDATE offsite_runs SET state = 'interrupted', ended_at = ?, message = COALESCE(message, ?) WHERE id = ?",
         )
-        .run(this.now(), 'the runner stopped before the run finished', r.id);
-      n++;
+        .run(
+          at,
+          `Interrupted: its process${r.pid !== null ? ` (pid ${r.pid})` : ''} had gone when this was found at ${new Date(at).toISOString()}.`,
+          r.id,
+        );
+      out.push(r);
     }
-    return n;
+    return out;
+  }
+
+  /** OPS1 (ADR 0111): this process's running runs, marked interrupted as it stops (a signal), with why. */
+  interruptOwn(pid: number, why: string): number {
+    const at = this.now();
+    return this.db
+      .prepare(
+        "UPDATE offsite_runs SET state = 'interrupted', ended_at = ?, message = ? WHERE state = 'running' AND pid = ?",
+      )
+      .run(at, `Interrupted at ${new Date(at).toISOString()}: ${why}.`, pid).changes;
   }
 
   run(id: number): RunRow | undefined {

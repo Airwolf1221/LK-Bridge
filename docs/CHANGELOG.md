@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased — OPS1 (December) Operations that report what they are doing
+
+The owner's principle of 13 December 2026: every manual operation in the runbook reports what it is doing while it
+runs and ends with a clear result; nothing is a silent wait or needs code pasted into a browser console
+([ADR 0111](adr/0111-ops1-operations-that-report-what-they-are-doing.md)). (Not the env-sync "OPS1" of 10 November.)
+
+- **A Wiki page on the dashboard** (Repository group). It says the shadow sync's state in plain words: on or off, its
+  last run, when and from which snapshot, and how it ended; what is waiting (pages from change snapshots not yet caught
+  up, missing images); the image completeness summary (quick form) with a link to the full report. **Catch up now**
+  does what `POST /api/admin/wiki/images/fetch` did (re-import from the snapshots the bridge holds, unchanged pages
+  skipped, every missing image fetched through the governor), shows its progress (pages and images done, of the
+  total) and then its result, without a reload. When the wiki or the sync is off, or the wiki has not been imported
+  into the bridge's own file, the page says so and what to do. It replaces the runbook's two console lines. New
+  read-only route: `GET /api/admin/wiki/status`; a second catch-up while one is queued is not queued again.
+- **The off-site restore says what it is doing**: each step as it starts and finishes, rclone's progress once a minute
+  during each pull (files and bytes done, of the total where rclone gives it), and the checking phase's progress, then
+  a summary. **`--wiki-only`** pulls and checks just the wiki's newest database copy and its images. The runbook gives
+  a rough duration from the store's size (about 2½ minutes per thousand files; 13 December: about 90 minutes).
+- **The off-site copy's fresh database copy no longer times out at 10 minutes.** Confirmed by a test and by the
+  journal (every failure ended exactly 10 minutes in, while the database grew 35% in twelve days): its time limit now
+  scales with the databases' sizes (30 minutes per GiB of `bridge.db` and `wiki.db` with their WALs, at least 30
+  minutes, at most 8 hours), and a time-out stops the backup script's whole process group. A miss is recorded in full
+  ("timed out after 34 minutes while copying wiki.db", or the script's own error), never a truncated "Command failed",
+  and the Copies card and the Overview show it. `backup.sh` names each file as it starts it.
+- **`npm run db:sizes -- --db <file>`**: read-only, for a backup copy (`.db.gz` accepted): the bridge database's ten
+  largest tables and indexes (SQLite's `dbstat`) with their share and rows. No retention is changed.
+- **Interrupted command-line runs**: SIGHUP (a closed terminal) and SIGQUIT stop rclone, mark the run interrupted and
+  remove the temporary rclone config, as SIGTERM does. `status` and every other command mark a run whose process has
+  gone as interrupted, with the time this was found, and remove this user's leftover `lkb-offsite-*` temporary
+  directories whose process has gone, saying so.
+- **The runbook** says what `systemctl start lk-bridge-offsite.service` really does (the quarter-hourly check: requests
+  and whatever is due) and points to `offsite.sh copy` for a copy now.
+- No migration and no new setting.
+
 ## Unreleased — W2b.2 Grouping rules, relationship participants and the scratch import's loose ends
 
 - **Pages that belong together become one entity**, by the owner's three rulings of 13 December 2026
