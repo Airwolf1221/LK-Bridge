@@ -22,6 +22,7 @@ import {
 } from './content.js';
 import { dateSpecSchema, mapAnchors, POS_MAX, type DateSpec } from './dates.js';
 import { merge3 } from './merge.js';
+import { isHousekeeping } from './wording.js';
 import { between, spread } from './order.js';
 import {
   addressName,
@@ -352,9 +353,14 @@ export class Revisions {
   }
 
   /** What applying would change, without keeping any of it (the transaction is rolled back). */
-  preview(uid: string): {
+  preview(
+    uid: string,
+    inside?: (changes: { kind: ItemKind; uid: string; before: unknown; after: unknown }[]) => string[],
+  ): {
     changes: { kind: ItemKind; uid: string; before: unknown; after: unknown }[];
     result: ApplyResult;
+    /** What `inside` said about the changes, while they were still there (names of records just created included). */
+    words?: string[];
   } {
     const rollback = new Error('preview');
     let out: ReturnType<Revisions['preview']> | undefined;
@@ -367,15 +373,13 @@ export class Revisions {
             'SELECT item_kind, item_id, before, after FROM changes WHERE revision_id = ? ORDER BY id',
           )
           .all(rev.id);
-        out = {
-          result,
-          changes: rows.map((c) => ({
-            kind: c.item_kind,
-            uid: this.store.uidOf(c.item_kind, c.item_id),
-            before: c.before ? (JSON.parse(c.before) as unknown) : null,
-            after: JSON.parse(c.after) as unknown,
-          })),
-        };
+        const changes = rows.map((c) => ({
+          kind: c.item_kind,
+          uid: this.store.uidOf(c.item_kind, c.item_id),
+          before: c.before ? (JSON.parse(c.before) as unknown) : null,
+          after: JSON.parse(c.after) as unknown,
+        }));
+        out = { result, changes, ...(inside ? { words: inside(changes) } : {}) };
         throw rollback;
       })();
     } catch (e) {
@@ -409,6 +413,27 @@ export class Revisions {
       this.db
         .prepare<[number], { n: number }>('SELECT COUNT(*) AS n FROM changes WHERE revision_id = ?')
         .get(rev.id)?.n ?? 0;
+    // W3a (ADR 0111): the store decides whether this is housekeeping, from what changed; a claim it does not bear out
+    // is refused.
+    const housekeeping =
+      rev.reverts === null &&
+      isHousekeeping(
+        this.db
+          .prepare<[number], { item_kind: ItemKind; before: string | null; after: string }>(
+            'SELECT item_kind, before, after FROM changes WHERE revision_id = ? ORDER BY id',
+          )
+          .all(rev.id)
+          .map((c) => ({
+            kind: c.item_kind,
+            before: c.before ? (JSON.parse(c.before) as ItemState) : null,
+            after: JSON.parse(c.after) as ItemState,
+          })),
+      );
+    if (rev.housekeeping === 1 && !housekeeping)
+      throw new WikiError(
+        'NOT_HOUSEKEEPING',
+        'This revision is not housekeeping: housekeeping changes only formatting, whitespace, link targets and spelling, never a mention, fact, number, date or name, and adds, deletes or moves no block.',
+      );
     const result: ApplyResult = {
       revision: uid,
       refs: Object.fromEntries([...run.locals].map(([k, v]) => [k, v.uid])),
@@ -418,8 +443,10 @@ export class Revisions {
       ...(revert ? { revert } : {}),
     };
     this.db
-      .prepare("UPDATE revisions SET state = 'applied', applied_at = ?, result = ? WHERE id = ?")
-      .run(this.store.now(), JSON.stringify(result), rev.id);
+      .prepare(
+        "UPDATE revisions SET state = 'applied', applied_at = ?, result = ?, housekeeping = ? WHERE id = ?",
+      )
+      .run(this.store.now(), JSON.stringify(result), housekeeping ? 1 : 0, rev.id);
     return result;
   }
 

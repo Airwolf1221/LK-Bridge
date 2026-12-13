@@ -36,6 +36,16 @@ import {
 } from './store.js';
 import type { BlockContent } from './content.js';
 import { planEdit, type EditPlan } from './edit.js';
+import type { ItemState } from './store.js';
+import {
+  collapseChanges,
+  describeChanges,
+  isHousekeeping,
+  type RecordChange,
+  type Sayer,
+} from './wording.js';
+import { blockMarkdown } from './markdown.js';
+import { plainText, runsOf } from './content.js';
 import type { MarkdownContext } from './markdown.js';
 import type { Db } from '../db/open.js';
 
@@ -155,6 +165,17 @@ const normName = (s: string) =>
     .replace(/\s+/g, ' ')
     .toLowerCase()
     .trim();
+
+/** W3a: a revision as its author and the owner read it. */
+export interface RevisionInWords {
+  readonly revision: string;
+  readonly author: string;
+  readonly summary: string;
+  readonly state: string;
+  readonly housekeeping: boolean;
+  readonly changes: string[];
+  readonly impact: { item: string; dependents: number; examples: string[] }[];
+}
 
 // ---------------------------------------------------------------------------------------------- the service
 
@@ -1117,8 +1138,177 @@ export class WikiService {
     return this.revisions.preview(revision);
   }
 
+  /**
+   * W3a (design 5D): a draft's preview for its author: what it would change, in words (facts as sentences, prose as
+   * word-level changes), whether the store would count it housekeeping, and what depends on what it changes. Nothing
+   * is kept.
+   */
+  previewInWords(revision: string): RevisionInWords & { result: ApplyResult } {
+    const rev = this.revisions.revision(revision);
+    let hk = false;
+    const p = this.revisions.preview(revision, (changes) => {
+      const one = collapseChanges(changes as RecordChange[]);
+      hk = isHousekeeping(one);
+      const say = this.sayer(rev.wiki_id);
+      return describeChanges(one, say);
+    });
+    const touched = collapseChanges(p.changes as RecordChange[]).filter((c) => c.before !== null);
+    return {
+      revision,
+      author: rev.author,
+      summary: rev.summary,
+      state: rev.state,
+      housekeeping: hk,
+      changes: p.words ?? [],
+      impact: this.impactOf(touched),
+      result: p.result,
+    };
+  }
+
+  /** An applied (or any) revision in words, from its recorded changes, for the owner's Review page. */
+  revisionInWords(revision: string): RevisionInWords & { reverts: string | null; appliedAt: number | null } {
+    const rev = this.revisions.revision(revision);
+    const rows = this.db
+      .prepare<[number], { item_kind: ItemKind; item_id: number; before: string | null; after: string }>(
+        'SELECT item_kind, item_id, before, after FROM changes WHERE revision_id = ? ORDER BY id',
+      )
+      .all(rev.id)
+      .map((c) => ({
+        kind: c.item_kind,
+        uid: this.store.uidOf(c.item_kind, c.item_id),
+        before: c.before ? (JSON.parse(c.before) as ItemState) : null,
+        after: JSON.parse(c.after) as ItemState,
+      }));
+    const one = collapseChanges(rows);
+    const say = this.sayer(rev.wiki_id);
+    return {
+      revision,
+      author: rev.author,
+      summary: rev.summary,
+      state: rev.state,
+      housekeeping: rev.housekeeping === 1,
+      changes: describeChanges(one, say),
+      impact: [],
+      reverts:
+        rev.reverts !== null
+          ? (this.db
+              .prepare<[number], { uid: string }>('SELECT uid FROM revisions WHERE id = ?')
+              .get(rev.reverts)?.uid ?? null)
+          : null,
+      appliedAt: rev.applied_at,
+    };
+  }
+
+  /** What depends on the existing records a revision changes (W1's impact), compactly. */
+  private impactOf(
+    changes: readonly RecordChange[],
+  ): { item: string; dependents: number; examples: string[] }[] {
+    const out: { item: string; dependents: number; examples: string[] }[] = [];
+    for (const c of changes.slice(0, 50)) {
+      if (c.kind !== 'fact' && c.kind !== 'entity') continue;
+      const i = impactOf(this.store, c.uid, { depth: 2, limit: 100 });
+      if (i.entries.length === 0) continue;
+      out.push({
+        item: c.uid,
+        dependents: i.entries.length,
+        examples: i.entries.slice(0, 5).map((e) => `${e.kind} ${e.uid} of ${e.entityName} (${e.rel})`),
+      });
+    }
+    return out;
+  }
+
+  /** How changes are said: names, dates in the wiki's calendar, documents, and a block's words (facts as values). */
+  private sayer(wikiId: number): Sayer {
+    const d = describer(this.store, wikiId);
+    const ctx = this.markdownContext();
+    return {
+      entityName: (uid) => {
+        try {
+          return this.store.entity(uid).display_name;
+        } catch {
+          return uid;
+        }
+      },
+      date: (x) => d.date(x),
+      documentName: (uid) => {
+        try {
+          return this.store.document(uid).name;
+        } catch {
+          return uid;
+        }
+      },
+      blockText: (c) =>
+        c.type === 'image' || c.type === 'code' || c.type === 'rule'
+          ? plainText(c) || `(${c.type})`
+          : runsOf(c)
+              .map((run) =>
+                run
+                  .map((i) =>
+                    i.type === 'text'
+                      ? i.text
+                      : i.type === 'mention'
+                        ? i.words
+                        : i.type === 'fact'
+                          ? ctx.factText(i.fact)
+                          : ' ',
+                  )
+                  .join(''),
+              )
+              .join(' / '),
+    };
+  }
+
   apply(revision: string): ApplyResult {
-    return this.revisions.apply(revision);
+    try {
+      return this.revisions.apply(revision);
+    } catch (e) {
+      throw this.explainConflict(e);
+    }
+  }
+
+  /**
+   * W3a: a conflict names each block or fact changed since the revision read it and shows how it stands now (a block
+   * as annotated Markdown, a fact in words), so the agent can read it again and redo its change.
+   */
+  private explainConflict(e: unknown): unknown {
+    if (!(e instanceof WikiError) || e.code !== 'CONFLICT') return e;
+    const conflicts = (
+      e.details as { conflicts?: { kind: ItemKind; uid: string; based: number; now: number | null }[] }
+    )?.conflicts;
+    if (!conflicts?.length) return e;
+    const ctx = this.markdownContext();
+    const now = conflicts.map((c) => {
+      let current = '';
+      try {
+        if (c.kind === 'block') {
+          const b = this.store.block(c.uid);
+          current = b.deleted
+            ? '(deleted)'
+            : blockMarkdown({ uid: b.uid, content: JSON.parse(b.content) as BlockContent }, ctx).markdown;
+        } else if (c.kind === 'fact') {
+          const f = this.store.fact(c.uid);
+          const v = this.factView(f);
+          current = f.deleted
+            ? '(retracted)'
+            : `${this.store.entity(this.store.uidOf('entity', f.subject_id)).display_name}’s ${f.property}: ${ctx.factText(c.uid)}${v.start ? `, from ${v.start}` : ''}${v.end ? ` until ${v.end}` : ''}`;
+        } else if (c.kind === 'entity') {
+          const x = this.store.entity(c.uid);
+          current = x.deleted ? '(deleted)' : `${x.type_key} “${x.display_name}”`;
+        } else if (c.kind === 'document') {
+          const x = this.store.document(c.uid);
+          current = x.deleted ? '(deleted)' : `document “${x.name}”`;
+        }
+      } catch {
+        current = '(not found)';
+      }
+      return { ...c, current };
+    });
+    const text = now.map((c) => `${c.kind} ${c.uid} now reads:\n${c.current}`).join('\n\n');
+    return new WikiError(
+      'CONFLICT',
+      `Another change has touched ${now.map((c) => `${c.kind} ${c.uid}`).join(', ')} since this revision read ${now.length === 1 ? 'it' : 'them'}; nothing was applied. ${text}\n\nRead it again and redo the change on what it says now.`,
+      { conflicts: now },
+    );
   }
 
   /** A change wrapped in a revision of its own, applied at once (design 5D: "a single edit is wrapped automatically"). */
