@@ -457,8 +457,9 @@ describe('the shipped rulings file', () => {
     );
     expect(m).toMatchObject({ kind: 'identity', key: 'mehrana-al-khalid', person: MEHRANA_RULING.person });
     expect(m!.kind === 'identity' && m!.incarnations).toEqual(MEHRANA_RULING.incarnations);
-    // W2b.1 (ADR 0109): the owner's page-type image ruling, in the owner's exact words.
-    expect(rest).toEqual([
+    // W2b.1 (ADR 0109): the owner's page-type image ruling, in the owner's exact words. (W2b.2's grouping rulings follow
+    // it; w2b2.test.ts reads them.)
+    expect(rest.filter((r) => r.kind !== 'grouping')).toEqual([
       {
         kind: 'image_authority',
         key: 'authoritative-character-art',

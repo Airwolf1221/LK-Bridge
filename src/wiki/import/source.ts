@@ -216,6 +216,39 @@ export class BridgeReader {
     return out;
   }
 
+  /**
+   * W2b.2 (ADR 0110): the owner's table-only marks (rows with no timeline event by the owner's choice), so the import
+   * pairs a chronology table's rows exactly as the chronology check does.
+   */
+  tableOnlyMarks(projectId: string): {
+    tableDocumentId: string;
+    rowId: string;
+    age: string;
+    textsHash: string;
+    texts: { description: string; date: string; kcy: string };
+    reason: string | null;
+    markedBy: string;
+    markedAt: number;
+  }[] {
+    if (!has(this.db, 'chronology_table_only')) return [];
+    return (
+      this.db
+        .prepare(
+          'SELECT table_document_id, row_id, age, texts_hash, texts, reason, marked_by, marked_at FROM chronology_table_only WHERE project_id = ?',
+        )
+        .all(projectId) as Obj[]
+    ).map((r) => ({
+      tableDocumentId: String(r.table_document_id),
+      rowId: String(r.row_id),
+      age: String(r.age),
+      textsHash: String(r.texts_hash),
+      texts: json(r.texts, { description: '', date: '', kcy: '' }),
+      reason: typeof r.reason === 'string' ? r.reason : null,
+      markedBy: String(r.marked_by),
+      markedAt: Number(r.marked_at),
+    }));
+  }
+
   /** The consistency check's readings of births and deaths (the other kinds are counted, not imported). */
   lifeDates(projectId: string): {
     pageId: string;

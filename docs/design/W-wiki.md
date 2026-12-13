@@ -536,6 +536,27 @@ arrangement; the optional Caddy arrangement is not used, because it would mean a
 loosening the permissions on /var/lib/lk-bridge. This replaces 'not through Node'. CI runs the image performance budgets
 only when the image code changes.
 
+## Rulings on the W2b scratch import (13 December 2026)
+
+> Added by stage W2b.2 ([ADR 0110](../adr/0110-w2b2-grouping-rules-participants-and-scratch-import-loose-ends.md)).
+> The quoted words are the owner's own; the rest restates the owner's rulings of 13 December 2026 on the scratch
+> import's likely splits. Where this section and an earlier one differ, this section wins.
+
+The import need not be perfect: whatever slips through is corrected during enrichment, with the rehome and merge tools
+of W3. Pages that belong together are grouped by three rules. G1: pages with the same Subject (descriptor dropped) and
+the same mapped type, in the same place (the same parent, or nested under a page with that Subject and type), are one
+entity. G2: a page whose Subject names exactly one entity of its own type joins that entity wherever the page sits;
+through a dropped descriptor only when the page is one of its type's documents, not a page of the kind that defines an
+entity of its own. G3: within an entity's own subtree, including through navigation folders, a page of the same type
+whose Subject is the entity's name followed by more words is a document of it. None of them merges two entities that
+each have their own index, folds a character identity page into another entity, merges across types or merges two lone
+pages with one name in unrelated places; a name shared across types names neither. A page kept apart by the type guard
+is named by its own page name.
+
+Canthan: "Canthan is the name for the culture, so everything under the Canthan Civilisation header should all be
+grouped under the Canthan culture." Vulniras's Historical Territorial Geography page, and pages like it: "All of these
+are documents of their polity or continent."
+
 ## Open
 
 Topic 6, still to settle: the method for publishing scaffolding and the export levels for each type. These will be

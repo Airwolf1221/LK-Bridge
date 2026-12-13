@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased — W2b.2 Grouping rules, relationship participants and the scratch import's loose ends
+
+- **Pages that belong together become one entity**, by the owner's three rulings of 13 December 2026
+  ([ADR 0110](adr/0110-w2b2-grouping-rules-participants-and-scratch-import-loose-ends.md)). G1: pages with the same
+  Subject and type in the same place are one entity (Khayali's four culture pages; Vitra's and the Moon Elves' racial
+  biology pages join their race). G2: a page whose Subject names exactly one entity of its type joins it wherever it
+  sits ("Kulu Menkhet - Divine Domains & Shards" joins Kulu Menkhet), through a dropped descriptor only when its
+  Reference Type is one of its type's documents ("Tianxia - Jadesong Woods - Region" stays a region). G3: inside an
+  entity's subtree, its name followed by more words is a document of it (the Devlet-i Aliyye-i Mehraniye and Jabal
+  al-Noor government pages; never the historical polities). Identity pages are never folded in, entities with their
+  own index never merged, nothing joins across types, and a name shared across types or by several entities names
+  none. The report lists every join, every declined candidate and each Reference Type's classification (the pack's
+  where it says, otherwise the import's).
+- **A page the type guard keeps apart is named by its own page name**: "Vitra - Racial Magic", never a magic entity
+  called "Vitra".
+- **Grouping rulings.** A third kind of owner's ruling gathers an index's subtree or named pages into one entity of a
+  type, with other names; it beats the generic rules. Two are in `docs/rulings/wiki-rulings.json`, in the owner's
+  words: Canthan is one culture (everything under the Canthan Civilisation index, and through its other names G2
+  brings in "Canthan Culture - Foundations & Identity"), and Vulniras's Historical Territorial Geography page is one of
+  its documents. Wiki migration 0006 lets the wiki record them.
+- **Relationship participants** are found from Subjects written "A; B", "A and B", "A & B (later C)" or as a list, and
+  through an identity ruling's pages ("Mehrana II al-Khalid" is Mehrana al-Azraq), then from the page's own name;
+  never guessed. Relationships still short of two participants are listed with the parts that did not resolve.
+- **Identity copies** on relationship pages are compared part by part: a part naming a participant counts only for
+  them (Thuraiya al-Noor & Zayn al-Mulk is now reported for Zayn). Wording agrees when either contains the other once
+  bracketed notes are dropped; a value is a placeholder only when it carries nothing else; copies with nobody to
+  compare with are listed as "not compared", not as disagreements.
+- **Chronology table rows** are paired with timeline events by the chronology check's own code, so the import and the
+  check agree; rows with an empty event cell are not counted, and any row still unmatched is named in the warning.
+- **The shadow comparison** reads LegendKeeper's image addresses as the import rewrote them, for images the wiki
+  holds, and counts the pages that matched that way.
+- `IMPORT_VERSION` is `w2b-3`: the next import writes every page and image again. No new setting.
+
 ## Unreleased — W2b.1 An image ruling by page type, and image budgets only when image code changes
 
 - **The owner can rule for a whole class of pages.** An image-authority ruling now names either one depicted entity

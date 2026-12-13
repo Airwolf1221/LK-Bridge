@@ -33,11 +33,14 @@ describe('identity copies on relationship pages (item 2)', () => {
     ];
     const { r } = await importOf(specs);
     expect(r.facts.identityCopies.dropped).toBe(2);
-    expect(r.facts.identityCopies.disagree).toEqual([
+    // W2b.2 (ADR 0110): neither participant has a surname of their own, so the copy is not compared: no disagreement.
+    expect(r.facts.identityCopies.disagree).toEqual([]);
+    expect(r.facts.identityCopies.notCompared).toEqual([
       {
         page: '[BSRC] Mehrana al-Khalid & Tarek Voss - Relationship',
         key: 'Family / Surname',
         value: 'al-Qasim',
+        why: 'no participant has a value of their own',
         participants: [
           { participant: 'Mehrana al-Khalid', values: [] },
           { participant: 'Tarek Voss', values: [] },
@@ -46,7 +49,7 @@ describe('identity copies on relationship pages (item 2)', () => {
     ]);
     expect(r.facts.unmapped.filter((u) => u.page.endsWith('Relationship'))).toEqual([]);
     expect(detailLines(r).join('\n')).toMatch(
-      /Identity copies on relationship pages \(2; .*\): dropped as duplicates .*; 0 placeholders; 1 genuinely disagree/,
+      /Identity copies on relationship pages \(2; .*\): dropped as duplicates .*; 0 placeholders; 1 not compared .*; 0 genuinely disagree/,
     );
   });
 });
@@ -75,7 +78,7 @@ describe('identity copies: placeholders and listed values agree; only genuine co
       { participant: 'Tarek Voss', values: ['Vossic'] },
     ]);
     expect(detailLines(r).join('\n')).toMatch(
-      /; 2 placeholders; 2 genuinely disagree with them \(canon inconsistencies/,
+      /; 2 placeholders; 0 not compared \(no participant to compare with\); 2 genuinely disagree with them \(canon inconsistencies/,
     );
   });
 });
