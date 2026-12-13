@@ -197,6 +197,9 @@ export const opSchema = z.discriminatedUnion('op', [
       ref: local.optional(),
       text: z.string().min(1),
       items: z.array(ref).optional(),
+      /** W3a (the I1.3 model): the answers it chooses between, and what the owner needs to know to choose. */
+      sides: z.array(z.string().min(1).max(80)).max(6).optional(),
+      context: z.string().min(1).max(300).optional(),
       /** W2b: a chosen uid (the import's, derived from the page, so a re-run finds it). */
       uid: uidOf('q'),
     })
@@ -787,7 +790,7 @@ class Applier {
         const q = this.openQuestion(
           'open',
           o.text,
-          {},
+          { ...(o.sides ? { sides: o.sides } : {}), ...(o.context ? { context: o.context } : {}) },
           (o.items ?? []).map((i) => this.u(i)),
           o.uid,
         );

@@ -36,6 +36,7 @@
     "wiki:shadow": "node dist/wiki/import/cli.js shadow",
     "wiki:images": "node dist/wiki/import/cli.js images",
     "wiki:roundtrip": "node dist/wiki/roundtrip.js",
+    "wiki:clone": "node dist/wiki/clone.js",
     "secrets": "node dist/secrets/cli.js",
     "images": "node dist/images/cli.js",
     "build:ui": "vite build --config ui/vite.config.ts",

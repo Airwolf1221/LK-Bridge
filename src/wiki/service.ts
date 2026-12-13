@@ -473,6 +473,29 @@ export class WikiService {
     });
   }
 
+  /**
+   * W3a: the blocks of a document created in the same revision (`document` is its local `$ref`), written as Markdown
+   * without anchors. Their local refs are prefixed with `prefix` so several new documents can share a revision.
+   */
+  planMarkdownNew(wiki: string, document: string, markdown: string, prefix = ''): EditPlan {
+    const plan = planEdit({
+      document,
+      markdown,
+      section: document,
+      blocks: [],
+      resolve: (t) => this.resolveMention(wiki, t),
+      ctx: this.markdownContext(),
+    });
+    if (!prefix) return plan;
+    const re = (x: unknown) => (typeof x === 'string' && x.startsWith('$n') ? `$${prefix}${x.slice(1)}` : x);
+    const ops = plan.ops.map((o) => {
+      const r = { ...o } as Record<string, unknown>;
+      for (const k of ['ref', 'after', 'before']) if (k in r) r[k] = re(r[k]);
+      return r as unknown as (typeof plan.ops)[number];
+    });
+    return { ...plan, ops };
+  }
+
   // --------------------------------------------------------------------------------------------- reading
 
   /** An entity found by uid, by any address it has had, or by any name it has ever had. */
@@ -1125,6 +1148,29 @@ export class WikiService {
       .run(JSON.stringify(decisions), row.id);
   }
 
+  /** W3a: a workstream as an agent reads it: its title, state, decisions and revisions (oldest first). */
+  workstreamView(wiki: string, workstream: string) {
+    const w = this.wiki(wiki);
+    const row = this.db
+      .prepare<[string, number], { id: number; title: string; state: string; decisions: string }>(
+        'SELECT id, title, state, decisions FROM workstreams WHERE uid = ? AND wiki_id = ?',
+      )
+      .get(workstream, w.id);
+    if (!row) throw new WikiError('NOT_FOUND', `No workstream ${workstream} in this wiki.`);
+    const revisions = this.db
+      .prepare<[number], { uid: string; summary: string | null; state: string; author: string }>(
+        'SELECT uid, summary, state, author FROM revisions WHERE workstream_id = ? ORDER BY id',
+      )
+      .all(row.id);
+    return {
+      workstream,
+      title: row.title,
+      state: row.state,
+      decisions: (JSON.parse(row.decisions) as { text: string }[]).map((d) => d.text),
+      revisions,
+    };
+  }
+
   openRevision(
     wiki: string,
     o: { author: string; summary?: string; workstream?: string; housekeeping?: boolean },
@@ -1138,6 +1184,22 @@ export class WikiService {
 
   preview(revision: string) {
     return this.revisions.preview(revision);
+  }
+
+  /** W3a: a revision of this wiki (refused when it belongs to another). */
+  revisionOf(wiki: string, revision: string) {
+    const r = this.revisions.revision(revision);
+    if (r.wiki_id !== this.wiki(wiki).id)
+      throw new WikiError('NOT_FOUND', `No revision ${revision} in this wiki.`);
+    return r;
+  }
+
+  /** W3a: gives up a draft (nothing of it was ever applied). */
+  abandon(wiki: string, revision: string): void {
+    const r = this.revisionOf(wiki, revision);
+    if (r.state !== 'draft')
+      throw new WikiError('REVISION_STATE', `Revision ${revision} is ${r.state}, not a draft.`);
+    this.db.prepare("UPDATE revisions SET state = 'abandoned' WHERE id = ?").run(r.id);
   }
 
   /**

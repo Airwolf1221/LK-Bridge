@@ -896,11 +896,18 @@ export class WikiStore {
     // Design 1E: a person-level fact belongs to the person, an incarnation-level one to a life (where the type has lives).
     if (field.level === 'person' && subject.person_id !== null)
       throw new WikiError('INVALID', `“${s.property}” belongs to the person, not to one incarnation.`);
-    if (field.level === 'incarnation' && def.incarnations === true)
+    if (field.level === 'incarnation' && def.incarnations === true) {
+      const lives = this.db
+        .prepare<[number], { uid: string }>(
+          'SELECT uid FROM entities WHERE person_id = ? AND deleted = 0 ORDER BY ordinal',
+        )
+        .all(subject.id)
+        .map((l) => l.uid);
       throw new WikiError(
         'INVALID',
-        `“${s.property}” belongs to one incarnation of ${subject.display_name}, not to the person.`,
+        `“${s.property}” belongs to one incarnation of ${subject.display_name}, not to the person${lives.length ? `: set it on a life (${lives.join(', ')})` : ''}.`,
       );
+    }
   }
 
   writeDocument(wikiId: number, rev: number, id: number | null, s: DocumentState, uid?: string): DocumentRow {

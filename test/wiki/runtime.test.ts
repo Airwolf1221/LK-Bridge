@@ -18,6 +18,19 @@ const WIKI_TOOLS = [
   'wiki_why',
   'wiki_open_questions',
 ];
+const WIKI_WRITE_TOOLS = [
+  'wiki_revision',
+  'wiki_edit',
+  'wiki_set_facts',
+  'wiki_create',
+  'wiki_rename',
+  'wiki_rehome',
+  'wiki_merge',
+  'wiki_revert',
+  'wiki_workstream',
+  'wiki_ask',
+  'wiki_ruling',
+];
 
 describe('with WIKI_ENABLED', () => {
   let stack: Stack;
@@ -31,11 +44,13 @@ describe('with WIKI_ENABLED', () => {
     await stack.close();
   });
 
-  it('registers the seven read tools, all read-only, and the shadow sync', () => {
+  it('registers the seven read tools (read-only), the W3a write tools, and the shadow sync', () => {
     const names = stack.runtime.tools.map((t) => t.name);
-    for (const n of WIKI_TOOLS) expect(names).toContain(n);
-    for (const t of stack.runtime.tools.filter((x) => x.name.startsWith('wiki_')))
+    for (const n of [...WIKI_TOOLS, 'wiki_guide']) expect(names).toContain(n);
+    for (const t of stack.runtime.tools.filter((x) => WIKI_TOOLS.includes(x.name) || x.name === 'wiki_guide'))
       expect(t.access).toBe('read');
+    for (const n of WIKI_WRITE_TOOLS)
+      expect(stack.runtime.tools.find((t) => t.name === n)?.access).toBe('write');
     expect(stack.runtime.wiki.sync).not.toBeNull();
   });
 

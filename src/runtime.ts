@@ -104,6 +104,7 @@ import { Audits, SPLIT_CHECK, SPLIT_VERIFY, splitChecker, splitVerifier } from '
 import { Appraisal } from './appraisal/index.js';
 import { sourceOf } from './audits/reader.js';
 import { wikiTools } from './mcp/tools/wiki.js';
+import { wikiWriteTools } from './mcp/tools/wiki-write.js';
 import { createWikiRuntime, type WikiRuntime } from './wiki/runtime.js';
 import { Consistency } from './consistency/service.js';
 import { bridgePicker } from './consistency/fix.js';
@@ -974,6 +975,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     imageDir: config.wiki.imageDir,
     imageServing: config.wiki.imageServing,
     assetHosts: imageSettings.assetHosts,
+    // W3a (ADR 0111): the trial wiki agents may write to while the live wiki is a shadow.
+    trialDbPath: config.wiki.trialDbPath,
     images: (projectId) => {
       const fetch = snapshots.imageFetcher(projectId, 'P4');
       return {
@@ -2195,8 +2198,21 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   const tools: McpToolProvider[] = [
     ...bridgeTools,
     ...policy.tools,
-    // W2a (ADR 0105): the wiki's read tools, only when WIKI_ENABLED.
-    ...(config.wiki.enabled ? wikiTools(toolDeps, () => wikiRuntime.wiki()) : []),
+    // W2a (ADR 0105): the wiki's read tools, only when WIKI_ENABLED; W3a (ADR 0111): its write tools (the trial wiki).
+    ...(config.wiki.enabled
+      ? [
+          ...wikiTools(
+            toolDeps,
+            () => wikiRuntime.wiki(),
+            () => wikiRuntime.trial?.wiki() ?? null,
+          ),
+          ...wikiWriteTools(
+            toolDeps,
+            () => wikiRuntime.wiki(),
+            () => wikiRuntime.trial?.wiki() ?? null,
+          ),
+        ]
+      : []),
   ];
   // v3 F4a (ADR 0063): the same array, kept current as pack tools join and leave it.
   toolsRef.current = tools;
