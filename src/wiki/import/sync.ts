@@ -10,7 +10,7 @@
  */
 import type { SnapshotSource } from '../../audits/reader.js';
 import type { WikiService } from '../service.js';
-import { runImport, type ImportOptions } from './importer.js';
+import { runImport, type ImportOptions, type ImportProgress } from './importer.js';
 import type { ImportReport } from './report.js';
 import type { BridgeReader } from './source.js';
 
@@ -31,12 +31,86 @@ export interface ShadowSyncOptions {
   readonly log?: { info(o: object, m: string): void; warn(o: object, m: string): void };
 }
 
+/** OPS1 (ADR 0111): the run the sync is doing now, with its progress. */
+export interface SyncRunning {
+  readonly projectId: string;
+  /** `catch-up`: the owner's "Catch up now"; `change`: after a change snapshot; `check`: the drift check. */
+  readonly kind: 'catch-up' | 'change' | 'check';
+  readonly startedAt: number;
+  progress: ImportProgress;
+}
+
+/** OPS1 (ADR 0111): how the owner's last catch-up ended (kept until the bridge restarts). */
+export interface CatchUpResult {
+  readonly projectId: string;
+  readonly requestedAt: number;
+  readonly startedAt: number | null;
+  readonly finishedAt: number;
+  readonly ok: boolean;
+  /** One plain sentence: what it did, or why it failed. */
+  readonly summary: string;
+  readonly fetched: number;
+  readonly stillMissing: number;
+  readonly revisions: number;
+  readonly failures: number;
+}
+
+/** OPS1: the answer to "Catch up now". */
+export type CatchUpAnswer = 'queued' | 'already' | 'not_imported';
+
 export class ShadowSync {
   private readonly pending = new Map<string, Set<string>>();
   private chain: Promise<unknown> = Promise.resolve();
   private readonly reports: ImportReport[] = [];
+  private current: SyncRunning | null = null;
+  /** OPS1: catch-ups asked for and not finished, by project, with when they were asked for. */
+  private readonly catchUps = new Map<string, number>();
+  private readonly lastCatchUps = new Map<string, CatchUpResult>();
 
-  constructor(private readonly o: ShadowSyncOptions) {}
+  constructor(
+    private readonly o: ShadowSyncOptions,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** OPS1 (ADR 0111): the run going now (any kind), with its progress; null when the sync is idle. */
+  running(): SyncRunning | null {
+    return this.current ? { ...this.current, progress: { ...this.current.progress } } : null;
+  }
+
+  /** OPS1: when a catch-up for the project was asked for and has not finished (queued or running), else null. */
+  catchUpPending(projectId: string): number | null {
+    return this.catchUps.get(projectId) ?? null;
+  }
+
+  /** OPS1: how the owner's last catch-up of the project ended (since the bridge started), or null. */
+  lastCatchUp(projectId: string): CatchUpResult | null {
+    return this.lastCatchUps.get(projectId) ?? null;
+  }
+
+  /** Runs one import with its progress recorded as the current run. */
+  private async tracked(
+    projectId: string,
+    kind: SyncRunning['kind'],
+    o: ImportOptions,
+  ): Promise<ImportReport> {
+    const run: SyncRunning = {
+      projectId,
+      kind,
+      startedAt: this.now(),
+      progress: { phase: 'reading', pages: { done: 0, total: 0 }, images: { done: 0, total: 0 } },
+    };
+    this.current = run;
+    try {
+      return await runImport(this.o.wiki()!, this.o.bridge(), this.o.source(projectId), {
+        ...o,
+        onProgress: (p) => {
+          run.progress = p;
+        },
+      });
+    } finally {
+      if (this.current === run) this.current = null;
+    }
+  }
 
   /** The latest runs' reports (newest last; at most 20 kept). */
   recent(): readonly ImportReport[] {
@@ -78,7 +152,7 @@ export class ShadowSync {
       const slug = this.o.slugOf(projectId);
       if (!svc || !slug || !pages || !this.imported(svc, slug)) return;
       try {
-        const r = await runImport(svc, this.o.bridge(), this.o.source(projectId), {
+        const r = await this.tracked(projectId, 'change', {
           wiki: slug,
           project: projectId,
           only: pages,
@@ -111,33 +185,70 @@ export class ShadowSync {
    * been imported yet (the first import is the owner's command) or there is no image pass.
    */
   fetchMissingImages(projectId: string): boolean {
+    return this.catchUp(projectId) !== 'not_imported';
+  }
+
+  /**
+   * OPS1 (ADR 0111): the dashboard's "Catch up now" (what fetchMissingImages did, W2b.1), reporting as it goes: its
+   * progress is `running()`, its result `lastCatchUp()`. A second request while one is queued or running is not queued
+   * again (`already`).
+   */
+  catchUp(projectId: string): CatchUpAnswer {
     const svc = this.o.wiki();
     const slug = this.o.slugOf(projectId);
-    if (!svc || !slug || !this.imported(svc, slug) || !this.o.images) return false;
+    if (!svc || !slug || !this.imported(svc, slug) || !this.o.images) return 'not_imported';
+    if (this.catchUps.has(projectId)) return 'already';
+    const requestedAt = this.now();
+    this.catchUps.set(projectId, requestedAt);
     this.chain = this.chain.then(async () => {
+      let startedAt: number | null = null;
+      const finish = (r: Omit<CatchUpResult, 'projectId' | 'requestedAt' | 'startedAt' | 'finishedAt'>) => {
+        this.catchUps.delete(projectId);
+        this.lastCatchUps.set(projectId, {
+          projectId,
+          requestedAt,
+          startedAt,
+          finishedAt: this.now(),
+          ...r,
+        });
+      };
       try {
-        const r = await runImport(svc, this.o.bridge(), this.o.source(projectId), {
+        startedAt = this.now();
+        const r = await this.tracked(projectId, 'catch-up', {
           wiki: slug,
           project: projectId,
           kind: 'full',
           ...(this.o.images?.(projectId) ?? {}),
         });
         this.keep(r);
+        const fetched = r.imagePass?.bytes.fetched ?? 0;
+        const stillMissing = r.imagePass?.missing.length ?? 0;
+        finish({
+          ok: r.refused.length === 0 && r.failures.length === 0,
+          summary: catchUpSummary(r),
+          fetched,
+          stillMissing,
+          revisions: r.revisions,
+          failures: r.failures.length,
+        });
         this.o.log?.info(
-          {
-            project: projectId,
-            fetched: r.imagePass?.bytes.fetched ?? 0,
-            missing: r.imagePass?.missing.length ?? 0,
-            failures: r.failures.length,
-            ms: r.ms,
-          },
-          'wiki: missing images fetched through the governor',
+          { project: projectId, fetched, missing: stillMissing, failures: r.failures.length, ms: r.ms },
+          'wiki: caught up (missing images fetched through the governor)',
         );
       } catch (e) {
-        this.o.log?.warn({ project: projectId, err: e }, 'wiki: fetching the missing images failed');
+        const message = e instanceof Error ? e.message : String(e);
+        finish({
+          ok: false,
+          summary: `The catch-up failed: ${message}`,
+          fetched: 0,
+          stillMissing: 0,
+          revisions: 0,
+          failures: 0,
+        });
+        this.o.log?.warn({ project: projectId, err: e }, 'wiki: the catch-up failed');
       }
     });
-    return true;
+    return 'queued';
   }
 
   afterFull(projectId: string): void {
@@ -146,7 +257,7 @@ export class ShadowSync {
       const slug = this.o.slugOf(projectId);
       if (!svc || !slug || !this.imported(svc, slug)) return;
       try {
-        const r = await runImport(svc, this.o.bridge(), this.o.source(projectId), {
+        const r = await this.tracked(projectId, 'check', {
           wiki: slug,
           project: projectId,
           dryRun: true,
@@ -163,4 +274,27 @@ export class ShadowSync {
       }
     });
   }
+}
+
+/** OPS1 (ADR 0111): a catch-up's result in one plain sentence. */
+export function catchUpSummary(r: ImportReport): string {
+  if (r.refused.length)
+    return `Nothing was written: the import's plan looked implausible (${r.refused.join('; ')}).`;
+  const fetched = r.imagePass?.bytes.fetched ?? 0;
+  const missing = r.imagePass?.missing.length ?? 0;
+  const parts = [
+    r.revisions === 0
+      ? 'every page was already up to date'
+      : `${r.revisions} revision${r.revisions === 1 ? '' : 's'} written`,
+    `${fetched} image${fetched === 1 ? '' : 's'} fetched`,
+    missing === 0
+      ? 'no image is missing'
+      : `${missing} image${missing === 1 ? ' is' : 's are'} still missing`,
+  ];
+  if (r.failures.length)
+    parts.push(
+      `${r.failures.length} subject${r.failures.length === 1 ? '' : 's'} failed (see the run's report)`,
+    );
+  const text = parts.join('; ');
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
 }

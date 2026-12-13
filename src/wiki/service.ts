@@ -392,7 +392,7 @@ export class WikiService {
   }
 
   /**
-   * W3a (ADR 0111): the entity a mention's target names: its uid, an address it has had, or a name it has ever held
+   * W3a (ADR 0112): the entity a mention's target names: its uid, an address it has had, or a name it has ever held
    * (case and accents ignored). Never a guess: a name that finds no entity, or several, is refused naming the
    * candidates.
    */
@@ -478,7 +478,7 @@ export class WikiService {
     };
   }
 
-  /** W3a (ADR 0111): the block operations an annotated Markdown edit of a document makes (planned, not applied). */
+  /** W3a (ADR 0112): the block operations an annotated Markdown edit of a document makes (planned, not applied). */
   planMarkdown(
     wiki: string,
     input: {

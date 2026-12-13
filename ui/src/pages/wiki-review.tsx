@@ -5,7 +5,7 @@ import { useNow } from '../hooks';
 import { useProject, useProjectApi, useScopedApi } from '../project';
 
 /**
- * W3a (ADR 0111; design 5D): the Wiki review page, for the owner. Every change to the wiki is a revision: each is
+ * W3a (ADR 0112; design 5D): the Wiki review page, for the owner. Every change to the wiki is a revision: each is
  * listed with its author, summary, what it changed in words, its findings and its state, with Revert on every applied
  * one (a revert too). Questions a revert left open show both versions. Housekeeping revisions (formatting, spelling,
  * link targets: decided by the wiki from what changed) are grouped and collapsed. While the live wiki is a shadow of

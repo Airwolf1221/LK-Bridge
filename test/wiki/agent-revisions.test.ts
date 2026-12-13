@@ -1,5 +1,5 @@
 /**
- * W3a (ADR 0111; design 5D): revisions for agents. A preview says in words what would change (facts as sentences,
+ * W3a (ADR 0112; design 5D): revisions for agents. A preview says in words what would change (facts as sentences,
  * prose as word-level changes) and what depends on it, and keeps nothing; the store decides housekeeping from what
  * changed (only formatting, whitespace, link targets and spelling); a conflict names the one block or fact and shows how
  * it stands now; authors are recorded.

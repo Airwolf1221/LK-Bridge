@@ -18,6 +18,8 @@
 # the wiki's (its SQLite application_id). The wiki's images are files named by their fingerprint
 # (WIKI_IMAGE_DIR, default wiki-images/ next to the database): they never change, so they are not copied here; the
 # off-site copy sends each one to Google Drive once.
+# OPS1 (ADR 0111): "Copying <file> ..." is printed as each copy starts; the off-site runner reads it to name the file a
+# time-out stopped (its limit scales with the databases' sizes: src/offsite/runner.ts, databaseCopyLimitMs).
 set -euo pipefail
 
 label="${1:-nightly}"
@@ -55,6 +57,8 @@ copy_db() {
   local tmp="${dir}/.${prefix}-${stamp}.db.partial"
   local final="${dir}/${prefix}-${stamp}.db.gz"
   partials+=("$tmp" "${tmp}.gz")
+  # OPS1 (ADR 0111): each file named as it starts, so the off-site runner can say which one a time-out stopped.
+  echo "Copying ${src} ($(stat -c %s "$src") bytes) ..."
   # `.timeout` waits for a busy writer instead of failing at once. The path is passed through a dot-command argument,
   # so a single quote in it would break it; the paths here are fixed and contain none.
   sqlite3 "$src" ".timeout 30000" ".backup '${tmp}'"

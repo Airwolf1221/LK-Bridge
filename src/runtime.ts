@@ -975,7 +975,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     imageDir: config.wiki.imageDir,
     imageServing: config.wiki.imageServing,
     assetHosts: imageSettings.assetHosts,
-    // W3a (ADR 0111): the trial wiki agents may write to while the live wiki is a shadow.
+    // W3a (ADR 0112): the trial wiki agents may write to while the live wiki is a shadow.
     trialDbPath: config.wiki.trialDbPath,
     images: (projectId) => {
       const fetch = snapshots.imageFetcher(projectId, 'P4');
@@ -2198,7 +2198,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   const tools: McpToolProvider[] = [
     ...bridgeTools,
     ...policy.tools,
-    // W2a (ADR 0105): the wiki's read tools, only when WIKI_ENABLED; W3a (ADR 0111): its write tools (the trial wiki).
+    // W2a (ADR 0105): the wiki's read tools, only when WIKI_ENABLED; W3a (ADR 0112): its write tools (the trial wiki).
     ...(config.wiki.enabled
       ? [
           ...wikiTools(

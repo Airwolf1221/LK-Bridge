@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-call -- route JSON */
 /**
- * W3a (ADR 0111): the trial wiki and the Wiki review page's routes, behind the owner session: clone and throw away
+ * W3a (ADR 0112): the trial wiki and the Wiki review page's routes, behind the owner session: clone and throw away
  * the trial; list revisions in words; revert (a revert too); overlap questions with both versions, settled; the live
  * wiki refuses writes while it is a shadow. No LegendKeeper request.
  */

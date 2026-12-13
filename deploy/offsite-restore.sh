@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 # Disaster recovery, the pull-and-check part (v2 E1b, ADR 0043; runbook, "Disaster recovery from Google Drive").
 #
-#   sudo -u lkbridge /opt/lk-bridge/app/deploy/offsite-restore.sh [--dest DIR] [--folder "LK-Bridge backups/<server>/copy-<n>"]
+#   sudo -u lkbridge /opt/lk-bridge/app/deploy/offsite-restore.sh [--dest DIR] [--folder "LK-Bridge backups/<server>/copy-<n>"] [--wiki-only]
+#
+# OPS1 (ADR 0111): it says what it is doing as it goes: each step as it starts and finishes, rclone's progress once a
+# minute during each pull (files and bytes done, of the total where rclone gives it), and the checking phase's progress.
+# A whole restore takes a while: the 13 December 2026 rehearsal (26,974 objects and 12,756 manifests) took about 90
+# minutes (runbook, "Disaster recovery from Google Drive", for a rough duration from the store's size).
+# --wiki-only pulls and checks just the wiki's newest database copy and its images (not the snapshot store or the
+# bridge's database), for rehearsing the wiki.
 #
 # Pulls the snapshot store (objects/ first, then manifests/, then STORE.json) and the newest database copy (of any label:
 # nightly, pre-deploy or the offsite one each copy run takes, v2 E4) from
@@ -25,6 +32,8 @@ source "${here}/lib.sh"
 
 dest=""
 args=()
+wiki_only=""
+
 while (($# > 0)); do
   case "$1" in
     --dest)
@@ -34,6 +43,11 @@ while (($# > 0)); do
     --folder)
       args+=(--folder "${2:-}")
       shift 2
+      ;;
+    --wiki-only)
+      args+=(--wiki-only)
+      wiki_only=1
+      shift
       ;;
     -h | --help)
       sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed -E 's/^# ?//'
@@ -53,7 +67,7 @@ use_private_node
 umask 077
 cd "${here}/.."
 set +e
-node "${LKB_OFFSITE_CLI:-dist/offsite/cli.js}" restore --dest "$dest" "${args[@]}" --env-file "$LKB_ENV_FILE"
+node "${LKB_OFFSITE_CLI:-dist/offsite/cli.js}" restore --dest "$dest" "${args[@]+"${args[@]}"}" --env-file "$LKB_ENV_FILE"
 rc=$?
 set -e
 if ((rc != 0)); then
@@ -78,6 +92,21 @@ if [[ -f "${dest}/wiki.db" ]]; then
     wiki_in="${wiki_in}
   sudo -u ${LKB_SERVICE_USER} mv ${dest}/wiki-images ${wiki_images}"
   fi
+fi
+if [[ -n "$wiki_only" ]]; then
+  cat <<NEXT
+
+The wiki pulled from Drive checked out (the snapshot store and the bridge's database were not pulled). To put the wiki
+in place (the bridge stopped; nothing is deleted, the current files are moved aside):
+
+  sudo systemctl stop lk-bridge
+  sudo -u ${LKB_SERVICE_USER} mkdir -p ${data_dir}/restore-aside
+  sudo -u ${LKB_SERVICE_USER} sh -c 'for f in${wiki_aside}; do [ -e "\$f" ] && mv "\$f" ${data_dir}/restore-aside/; done; true'${wiki_in}
+  sudo systemctl start lk-bridge
+
+For a rehearsal, leave them where they are: ${dest} can simply be deleted afterwards.
+NEXT
+  exit 0
 fi
 cat <<NEXT
 

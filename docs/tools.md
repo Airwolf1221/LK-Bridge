@@ -3625,7 +3625,7 @@ Bailu's set a removal resting only on "rewrite" is refused (`IN_WORLD_CONTEXT`).
 Registered only while `WIKI_ENABLED` is on ([ADR 0105](adr/0105-w2a-structural-import-and-read-tools.md)); read scope,
 the same authentication as every other tool, and no LegendKeeper request (they read the wiki's own database). A project's
 wiki is the one named after it. During W2 the wiki is a shadow copy of LegendKeeper: read and compare, write nothing to
-it (there are no wiki write tools before W3). Every tool takes the optional `project`.
+it (W3a's write tools write only to the trial wiki, below). Every tool takes the optional `project`.
 
 | Tool                  | What it answers                                                                                                                                                                                                                                                                                                                         |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -3639,6 +3639,35 @@ it (there are no wiki write tools before W3). Every tool takes the optional `pro
 
 Errors: `WIKI_UNAVAILABLE` (the wiki is not open), `WIKI_NOT_IMPORTED` (no wiki for the project yet), `NOT_FOUND`,
 `INVALID` (a name that matches several entities lists them), `INVALID_DATE`.
+
+W3a: every read tool takes `wiki`: `live` (the default) or `trial`, the copy agents write to.
+
+## The wiki's write tools (W3a)
+
+Registered with the read tools ([ADR 0112](adr/0112-w3a-agents-write-the-wiki-through-revisions.md)); write scope, no
+LegendKeeper request. Each takes `wiki`: `trial` (the default) or `live`, which is refused (`WIKI_SHADOW`) while the
+live wiki is a shadow of LegendKeeper. A change is a revision applied at once, or added to a draft with `revision`.
+Results are short (the revision, its changes in words, the uids it created) and end with the budget line; the trial's
+say `wiki: "<project>-trial"` and that they are in the trial wiki. Authors are recorded as `mcp:<connection>/<profile>`.
+
+| Tool              | What it does                                                                                                                              |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `wiki_revision`   | A draft revision: `open`, `add` (operations or annotated Markdown edits), `preview` (in words, nothing kept), `apply`, `abandon`, `show`. |
+| `wiki_edit`       | A document edited as annotated Markdown: one block, a run, a section (`section`: its heading) or the whole document.                      |
+| `wiki_set_facts`  | Facts of one entity set, changed or retracted (value, role, dates, canon).                                                                |
+| `wiki_create`     | An entity of a type, with its name, facts and documents (Markdown without anchors).                                                       |
+| `wiki_rename`     | A new name from a date in the world; earlier names still find it.                                                                         |
+| `wiki_rehome`     | A document moved to another entity (or a new one made in the same revision), keeping its uid; its facts move or stay.                     |
+| `wiki_merge`      | One entity merged into another; the merged one redirects. Different types only with `allowTypeChange`.                                    |
+| `wiki_revert`     | An applied revision reverted (a revert too); an overlap with a later edit becomes a question for the owner.                               |
+| `wiki_workstream` | A workstream opened, a decision recorded, or shown.                                                                                       |
+| `wiki_ask`        | A question for the owner (at most 200 characters; sides at most 80 each; context at most 300).                                            |
+| `wiki_ruling`     | The owner's ruling in this conversation, in their words, with its scope.                                                                  |
+| `wiki_guide`      | How to write to the wiki, by topic (read scope).                                                                                          |
+
+Errors: `WIKI_SHADOW`, `WIKI_NO_TRIAL` (no trial cloned yet), `CONFLICT` (another change touched what the revision read;
+the message shows it now), `INVALID` (an unresolved or ambiguous mention lists the candidates), `NOT_FOUND`,
+`NOT_HOUSEKEEPING`, `REVISION_STATE`, `INVALID_DATE`.
 
 ## Image upload (v1: `lk_upload_image`)
 

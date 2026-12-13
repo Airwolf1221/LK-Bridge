@@ -1,5 +1,5 @@
 /**
- * W3a (ADR 0111): the trial wiki. A copy of the live wiki in a file of its own, with the same uids and the same image
+ * W3a (ADR 0112): the trial wiki. A copy of the live wiki in a file of its own, with the same uids and the same image
  * files (shared by fingerprint); the shadow sync never touches it; it can be thrown away and cloned again, and the
  * running bridge reopens it when its file is replaced. Fixtures only.
  */

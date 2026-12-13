@@ -1,5 +1,5 @@
 /**
- * W3a (ADR 0111; design 5B): the edit planner. A kept anchor is an edit, a block without one an insert, an anchor missing
+ * W3a (ADR 0112; design 5B): the edit planner. A kept anchor is an edit, a block without one an insert, an anchor missing
  * from a section sent whole a delete (only in a section edit), a new order a move. Mentions resolve by any name ever
  * held and are never guessed; fact references keep their fact whatever value is written.
  */

@@ -1,5 +1,5 @@
 /**
- * W3a (ADR 0111; design 5D): rehoming a document and merging entities, on the backlog's own shapes, and reverting each.
+ * W3a (ADR 0112; design 5D): rehoming a document and merging entities, on the backlog's own shapes, and reverting each.
  *
  * - Salahad Desert split out of Salahad as a place: a new entity and the rehome in one revision; the document keeps its
  *   uid and its facts go with it.

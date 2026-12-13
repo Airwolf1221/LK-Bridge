@@ -2100,12 +2100,29 @@ move, delete, document, event or map job belongs to its own tool.
 - The high-level tools work only inside the AI REPOSITORY; the low-level tools can reach a page outside it, with the same
   guards and budget.
 
-## The wiki (read-only shadow copy)
+## The wiki (a shadow copy, and the trial wiki)
 
 When the owner has switched the wiki on, you also see `wiki_entity`, `wiki_read`, `wiki_search`, `wiki_as_of`,
-`wiki_impact`, `wiki_why` and `wiki_open_questions`. The wiki is the bridge's own store, imported from LegendKeeper's
-snapshots and kept in step with them. During this stage it is a **shadow copy**: LegendKeeper stays the source of
-truth, and you write nothing to the wiki (there are no tools that could).
+`wiki_impact`, `wiki_why` and `wiki_open_questions`, and the write tools below. The wiki is the bridge's own store,
+imported from LegendKeeper's snapshots and kept in step with them. During this stage the live wiki is a **shadow
+copy**: LegendKeeper stays the source of truth, and the live wiki refuses every write (`WIKI_SHADOW`).
+
+- **The trial wiki.** To try changes, write to the trial wiki: a copy of the live wiki the owner clones (same uids,
+  same images). The write tools use it by default (`wiki: "trial"`); the read tools read it with `wiki: "trial"`.
+  Every answer from it says it is the trial. Nothing written there reaches the live wiki or LegendKeeper, and the
+  owner can throw it away and clone it again at any time. With no trial, the tools answer `WIKI_NO_TRIAL`: ask the
+  owner to clone one.
+- **Writing.** Read `wiki_guide` first. Prose: `wiki_edit` with the annotated Markdown `wiki_read` gave you, its
+  anchors kept (one block, a run, a section, or the whole document). Facts: `wiki_set_facts`. New entities:
+  `wiki_create`; a new name from a date: `wiki_rename`; structure: `wiki_rehome` (a document to another entity) and
+  `wiki_merge` (one entity into another). Each change is a revision, applied at once; group several in a draft with
+  `wiki_revision` (open, add, preview, apply). `wiki_revert` undoes any revision. Ask the owner with `wiki_ask` rather
+  than guess; record the owner's explicit decisions with `wiki_ruling`; keep a piece of work's decisions with
+  `wiki_workstream`.
+- **Mentions are never guessed.** Write `[[Entity name|words]]` with any name the entity has had, or its uid. A name
+  that means more than one entity, or none, is refused with the candidates: write the uid.
+- **Conflicts.** If another change touched a block or fact since you read it, applying is refused; the error shows it
+  as it is now. Read it again and redo your change on what it says.
 
 - **Read and compare.** Read a subject in both (`wiki_entity` or `wiki_read`, then `get_resource` or `read_document`)
   and tell the owner where they differ. Never "fix" either side to make them agree.

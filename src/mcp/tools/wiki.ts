@@ -37,7 +37,7 @@ const dateArg = z
 
 export type Ctx = { svc: WikiService; slug: string; pd: ProjectDeps; trial: boolean };
 
-/** W3a (ADR 0111): which wiki a call reads or writes: the live one (default for reads) or the trial copy. */
+/** W3a (ADR 0112): which wiki a call reads or writes: the live one (default for reads) or the trial copy. */
 export const wikiArg = z
   .enum(['live', 'trial'])
   .optional()

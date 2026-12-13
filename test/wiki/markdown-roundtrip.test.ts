@@ -1,5 +1,5 @@
 /**
- * W3a (ADR 0111; design 5B): the annotated Markdown round trip is lossless both ways. Stored form → Markdown → stored
+ * W3a (ADR 0112; design 5B): the annotated Markdown round trip is lossless both ways. Stored form → Markdown → stored
  * form gives the same blocks (in their normal form), and the writer's Markdown read and written again is the same
  * Markdown.
  */

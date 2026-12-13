@@ -88,12 +88,12 @@ system was called.
 
 ## Budgets (p95, the fixture world at three times Arkona's size; CI multiplies by 2)
 
-| Operation                                                                  | Budget      |
-| -------------------------------------------------------------------------- | ----------- |
-| A one-block edit applied (Markdown planned, applied, said in words)        | under 300 ms |
-| A revision across 50 entities (Markdown and facts, previewed, applied)     | under 5 s   |
-| A merge: an entity with 20 documents and 200 incoming references           | under 2 s   |
-| A lossless round trip of a document of about 200,000 characters            | under 1 s   |
+| Operation                                                              | Budget       |
+| ---------------------------------------------------------------------- | ------------ |
+| A one-block edit applied (Markdown planned, applied, said in words)    | under 300 ms |
+| A revision across 50 entities (Markdown and facts, previewed, applied) | under 5 s    |
+| A merge: an entity with 20 documents and 200 incoming references       | under 2 s    |
+| A lossless round trip of a document of about 200,000 characters        | under 1 s    |
 
 They are in `test/wiki/perf/w3a.perf.ts`, in the `perf` job.
 

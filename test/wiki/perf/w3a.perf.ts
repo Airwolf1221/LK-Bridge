@@ -1,5 +1,5 @@
 /**
- * W3a (ADR 0111): the budgets of agents' writes, at the 95th percentile on the fixture world at three times Arkona's
+ * W3a (ADR 0112): the budgets of agents' writes, at the 95th percentile on the fixture world at three times Arkona's
  * estimated size, each through the path an agent's tool call takes (annotated Markdown planned into operations, the
  * revision applied, its changes said in words):
  *

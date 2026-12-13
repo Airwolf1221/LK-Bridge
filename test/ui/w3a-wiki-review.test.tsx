@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * W3a (ADR 0111; design 5D) on the Wiki review page: each revision with its author, summary, changes in words, findings
+ * W3a (ADR 0112; design 5D) on the Wiki review page: each revision with its author, summary, changes in words, findings
  * and state; Revert on every applied revision (a revert too), refused on the live wiki while it is a shadow; overlap
  * questions with both versions; housekeeping revisions grouped and collapsed; the trial wiki cloned and thrown away;
  * the page says what it is doing and how each action ended.

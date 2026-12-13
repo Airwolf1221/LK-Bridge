@@ -602,6 +602,14 @@ export class OffsiteService {
         `Off-site copy: the last copy ${lastCopy.state === 'refused' ? 'was refused' : lastCopy.state}: ${lastCopy.message ?? ''}`.trim(),
       );
     }
+    // OPS1 (ADR 0111): a copy that went without its fresh database copy carries an older database: a warning, with why.
+    const missed = databaseCopyMissed(lastCopy);
+    if (missed) {
+      worse('warning');
+      messages.push(
+        `Off-site copy: the last copy went without a fresh database copy (${missed}); the newest earlier database copy went instead.`,
+      );
+    }
     const lastVerify = this.store.lastRun('verify', { states: ['succeeded', 'failed'] });
     if (lastVerify && lastVerify.state === 'failed') {
       worse('bad');
@@ -661,6 +669,8 @@ export class OffsiteService {
       health: this.health(),
       running: view(this.store.running()),
       lastCopy: view(lastCopy),
+      // OPS1 (ADR 0111): why the last copy went without a fresh database copy, in full; null when it had one.
+      databaseCopyMissed: databaseCopyMissed(lastCopy),
       lastGoodCopy: view(lastGoodCopy),
       nextCopyAt,
       nextCopyWithinMs: TIMER_TICK_MS,
@@ -695,4 +705,12 @@ export class OffsiteService {
     for (const [k, v] of this.connects) if (v.expiresAt < t - CONNECT_TTL_MS) this.connects.delete(k);
     for (const [k, v] of this.keys) if (v.expiresAt < t) this.keys.delete(k);
   }
+}
+
+/** OPS1 (ADR 0111): the reason a copy run went without its fresh database copy (its detail), or null. */
+export function databaseCopyMissed(r: RunRow | null | undefined): string | null {
+  const d = r?.detail;
+  if (!d || typeof d !== 'object') return null;
+  const m = (d as { databaseCopyMissed?: unknown }).databaseCopyMissed;
+  return typeof m === 'string' && m !== '' ? m : null;
 }

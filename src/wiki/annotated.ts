@@ -1,5 +1,5 @@
 /**
- * W3a (ADR 0111): annotated Markdown's block level, shared by the writer (`markdown.ts`, which checks every block it
+ * W3a (ADR 0112): annotated Markdown's block level, shared by the writer (`markdown.ts`, which checks every block it
  * writes reads back the same) and the edit planner (`edit.ts`).
  *
  * A piece of annotated Markdown is cut at its anchors (`<!-- b_… -->`): each anchor begins its block's segment, and the

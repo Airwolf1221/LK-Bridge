@@ -138,7 +138,7 @@ export interface Config {
     readonly enabled: boolean;
     /** WIKI_DB_PATH, or wiki.db next to DB_PATH. */
     readonly dbPath: string;
-    /** W3a (ADR 0111): WIKI_TRIAL_DB_PATH, or wiki-trial.db next to the wiki's file. */
+    /** W3a (ADR 0112): WIKI_TRIAL_DB_PATH, or wiki-trial.db next to the wiki's file. */
     readonly trialDbPath: string;
     /** W2a (ADR 0105): keep the wiki in step with new snapshots (WIKI_SHADOW_SYNC; only with WIKI_ENABLED). */
     readonly shadowSync: boolean;
@@ -496,7 +496,7 @@ export function wikiImageDir(dbPath: string, dir: string | undefined): string {
   return join(dbPath === ':memory:' ? '.' : dirname(dbPath), 'wiki-images');
 }
 
-/** W3a (ADR 0111): the trial wiki's file: WIKI_TRIAL_DB_PATH, or `wiki-trial.db` next to the wiki's own. */
+/** W3a (ADR 0112): the trial wiki's file: WIKI_TRIAL_DB_PATH, or `wiki-trial.db` next to the wiki's own. */
 export function wikiTrialDbPath(wikiPath: string, trialPath: string | undefined): string {
   if (trialPath !== undefined && trialPath.trim() !== '') return trialPath;
   return wikiPath === ':memory:' ? ':memory:' : join(dirname(wikiPath), 'wiki-trial.db');

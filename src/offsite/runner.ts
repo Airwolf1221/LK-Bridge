@@ -21,7 +21,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { rmSync, type Dirent } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
@@ -45,6 +45,8 @@ import {
   obscure,
   rcloneRun,
   tokenFromConfig,
+  type RcloneCallOptions,
+  type RcloneProgress,
   type RcloneResult,
   type RcloneRunner,
 } from './rclone.js';
@@ -93,29 +95,140 @@ export interface RunnerOptions {
   readonly wikiImageDir?: string;
 }
 
-/** v2 E4: the default database copy: `deploy/backup.sh offsite` (sqlite3 .backup, integrity_check, the newest 3 kept). */
-function backupScriptCopy(o: { dbPath: string; backupDir: string; wikiDbPath?: string }): Promise<string> {
-  const script = fileURLToPath(new URL('../../deploy/backup.sh', import.meta.url));
+/**
+ * OPS1 (ADR 0111): the fresh database copy's time limit, from the size of the files it copies (the bridge's database and
+ * the wiki's, each with its WAL). Calibrated on the journal of 1 to 13 December 2026: under lk-bridge-offsite.service's
+ * low priority (Nice 15, CPUWeight 20, idle I/O, MemoryHigh 640M), the successful copies took 3½ to 7½ minutes for a
+ * compressed bridge copy of 293 to 397 MB, and every failure ended exactly at the old fixed 10 minutes (a time-out kill)
+ * while the database grew by 35% in twelve days. The databases on disk are a few times their compressed copies (1.2 to
+ * 1.6 GB on 13 Dec), so the slowest success ran at about 6 minutes a GiB. The limit is 30 minutes for each GiB on disk
+ * (about five times that pace, for the post-snapshot run that shares the machine with the shadow sync), never under 30
+ * minutes and never over 8 hours (the unit's own TimeoutStartSec is 12 hours).
+ */
+export const DB_COPY_MIN_MS = 30 * 60_000;
+export const DB_COPY_MS_PER_GIB = 30 * 60_000;
+export const DB_COPY_MAX_MS = 8 * 3_600_000;
+
+export function databaseCopyLimitMs(bytes: number): number {
+  const scaled = Math.ceil((Math.max(0, bytes) / 2 ** 30) * DB_COPY_MS_PER_GIB);
+  return Math.min(DB_COPY_MAX_MS, Math.max(DB_COPY_MIN_MS, scaled));
+}
+
+/** The bytes on disk of the databases the copy reads (each file with its -wal), missing files counting nothing. */
+export async function databaseBytes(paths: readonly (string | undefined)[]): Promise<number> {
+  let n = 0;
+  for (const p of paths)
+    if (p)
+      for (const f of [p, `${p}-wal`]) {
+        try {
+          n += (await stat(f)).size;
+        } catch {
+          // absent: nothing to copy
+        }
+      }
+  return n;
+}
+
+/** A failed database copy, with its reason in full (never a bare "Command failed"). */
+export class DatabaseCopyError extends Error {
+  override readonly name = 'DatabaseCopyError';
+}
+
+/**
+ * v2 E4: the default database copy: `deploy/backup.sh offsite` (sqlite3 .backup, integrity_check, the newest 3 kept).
+ * OPS1 (ADR 0111): its time limit scales with the files' sizes (databaseCopyLimitMs), its lines go to the log as they
+ * come, and a failure says why in full: "timed out after N minutes while copying wiki.db" (the script names each file as
+ * it starts it), or the script's own last stderr line, or how it ended. A time-out stops the script's whole process
+ * group (sqlite3 and gzip too), not only bash.
+ */
+export async function backupScriptCopy(o: {
+  dbPath: string;
+  backupDir: string;
+  wikiDbPath?: string;
+  /** Test seams: another script, and a fixed limit. */
+  script?: string;
+  timeoutMs?: number;
+  log?: (line: string) => void;
+}): Promise<string> {
+  const script = o.script ?? fileURLToPath(new URL('../../deploy/backup.sh', import.meta.url));
+  const limit = o.timeoutMs ?? databaseCopyLimitMs(await databaseBytes([o.dbPath, o.wikiDbPath]));
   return new Promise((resolve, reject) => {
-    execFile(
-      'bash',
-      [script, 'offsite'],
-      {
-        env: {
-          PATH: process.env.PATH ?? '/usr/bin:/bin',
-          DB_PATH: o.dbPath,
-          BACKUP_DIR: o.backupDir,
-          ...(o.wikiDbPath ? { WIKI_DB_PATH: o.wikiDbPath } : {}),
-        },
-        timeout: 10 * 60_000,
-        maxBuffer: 1024 * 1024,
+    const child = spawn('bash', [script, 'offsite'], {
+      env: {
+        PATH: process.env.PATH ?? '/usr/bin:/bin',
+        DB_PATH: o.dbPath,
+        BACKUP_DIR: o.backupDir,
+        ...(o.wikiDbPath ? { WIKI_DB_PATH: o.wikiDbPath } : {}),
       },
-      (err, stdout, stderr) => {
-        if (err) reject(new Error(`${String(stderr).trim().split('\n').pop() || err.message}`));
-        else resolve(String(stdout).trim().split('\n')[0] ?? 'database copy taken');
-      },
-    );
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
+    });
+    const outLines: string[] = [];
+    const errLines: string[] = [];
+    let current: string | null = null;
+    const lines = (into: string[], isOut: boolean) => {
+      let buf = '';
+      return (d: string) => {
+        buf += d;
+        let i: number;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const l = buf.slice(0, i).trim();
+          buf = buf.slice(i + 1);
+          if (l === '') continue;
+          into.push(l);
+          if (into.length > 50) into.shift();
+          if (isOut) {
+            const m = /^Copying (\S+)/.exec(l);
+            if (m) current = m[1]!.split('/').pop()!;
+          }
+          o.log?.(`  database-copy: ${l}`);
+        }
+      };
+    };
+    child.stdout.setEncoding('utf8').on('data', lines(outLines, true));
+    child.stderr.setEncoding('utf8').on('data', lines(errLines, false));
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        process.kill(-child.pid!, 'SIGTERM');
+      } catch {
+        child.kill('SIGTERM');
+      }
+    }, limit);
+    child.on('error', (e) => {
+      clearTimeout(timer);
+      reject(new DatabaseCopyError(`the backup script could not be started: ${e.message}`));
+    });
+    child.on('close', (code, signal) => {
+      clearTimeout(timer);
+      if (timedOut) {
+        reject(
+          new DatabaseCopyError(
+            `timed out after ${fmtMinutes(limit)}${current ? ` while copying ${current}` : ''} (the limit scales with the databases' sizes)`,
+          ),
+        );
+        return;
+      }
+      if (code === 0) {
+        resolve(outLines.find((l) => l.startsWith('Backup written')) ?? outLines[0] ?? 'database copy taken');
+        return;
+      }
+      const last = errLines.at(-1);
+      reject(
+        new DatabaseCopyError(
+          last
+            ? `${last.replace(/^ERROR:\s*/, '')}${current ? ` (while copying ${current})` : ''}`
+            : `the backup script ${signal ? `was stopped by ${signal}` : `exited with ${code}`}${current ? ` while copying ${current}` : ''}, with no message`,
+        ),
+      );
+    });
   });
+}
+
+function fmtMinutes(ms: number): string {
+  const m = Math.round(ms / 60_000);
+  return m >= 1 ? `${m} minute${m === 1 ? '' : 's'}` : `${Math.round(ms / 1000)} seconds`;
 }
 
 export class RunnerRefusal extends Error {
@@ -149,7 +262,7 @@ const WIKI_APPLICATION_ID = 0x574b4931;
 const DELETED_DIR = /^(\d{4}-\d{2}-\d{2})\/?$/;
 
 interface Session {
-  readonly rc: (args: readonly string[]) => Promise<RcloneResult>;
+  readonly rc: (args: readonly string[], o?: RcloneCallOptions) => Promise<RcloneResult>;
   readonly tmp: string;
   readonly cfg: string;
   readonly version: string;
@@ -207,7 +320,7 @@ export class OffsiteRunner {
    * then do what is requested or due: old folders to delete, a copy, a verify (after the copy).
    */
   async tick(): Promise<{ did: string[] }> {
-    this.store.interruptStale(pidAlive);
+    await this.startUp();
     const { requests, bad } = await takeRequests(this.o.requestDir);
     if (bad.length) this.log(`Ignored ${bad.length} unreadable request file(s).`);
     const did: string[] = [];
@@ -247,6 +360,66 @@ export class OffsiteRunner {
     return { did };
   }
 
+  /**
+   * OPS1 (ADR 0111): what every start does first, and says: runs marked running whose process has gone are marked
+   * interrupted (with the time this was found), and any leftover lkb-offsite-* temporary directory of this user whose
+   * process has gone (it held a temporary rclone config, with the Drive credentials) is removed.
+   */
+  async startUp(): Promise<{ interrupted: number[]; removed: string[] }> {
+    const stale = this.store.interruptStale(pidAlive);
+    for (const r of stale)
+      this.log(
+        `Marked run ${r.id} interrupted: its process${r.pid !== null ? ` (pid ${r.pid})` : ''} had gone.`,
+      );
+    const removed = await this.removeLeftovers();
+    for (const d of removed)
+      this.log(
+        `Removed a leftover temporary directory ${d} (its process had gone; it held a temporary rclone config with the Drive credentials).`,
+      );
+    return { interrupted: stale.map((r) => r.id), removed };
+  }
+
+  /**
+   * Leftover lkb-offsite-* directories in the temporary root: this user's, whose recorded process has gone. One from a
+   * release before OPS1 has no pid file; it is removed only when no run of another live process is recorded running.
+   */
+  private async removeLeftovers(): Promise<string[]> {
+    const root = this.o.tmpRoot ?? tmpdir();
+    let names: string[];
+    try {
+      names = (await readdir(root)).filter((n) => n.startsWith('lkb-offsite-'));
+    } catch {
+      return [];
+    }
+    const uid = process.getuid?.();
+    const othersRunning = () => {
+      const r = this.store.running();
+      return r !== undefined && r !== null && r.pid !== null && r.pid !== process.pid && pidAlive(r.pid);
+    };
+    const removed: string[] = [];
+    for (const n of names) {
+      const dir = join(root, n);
+      if (liveTmpDirs.has(dir)) continue;
+      try {
+        const st = await stat(dir);
+        if (!st.isDirectory() || (uid !== undefined && st.uid !== uid)) continue;
+        let pid: number | null = null;
+        try {
+          const v = Number((await readFile(join(dir, 'pid'), 'utf8')).trim());
+          pid = Number.isInteger(v) && v > 0 ? v : null;
+        } catch {
+          pid = null;
+        }
+        if (pid !== null ? pidAlive(pid) : othersRunning()) continue;
+        await rm(dir, { recursive: true, force: true });
+        removed.push(dir);
+      } catch {
+        // not ours to read, or gone meanwhile
+      }
+    }
+    return removed;
+  }
+
   // ============================================================================================ the session
 
   /**
@@ -258,6 +431,8 @@ export class OffsiteRunner {
     liveTmpDirs.add(tmp);
     installExitHook();
     await chmod(tmp, 0o700);
+    // OPS1 (ADR 0111): whose directory this is, so a later start can tell a leftover from one in use.
+    await writeFile(join(tmp, 'pid'), `${process.pid}\n`, { mode: 0o600 });
     const secrets: string[] = [];
     try {
       const rc = this.rclone(tmp);
@@ -338,7 +513,7 @@ export class OffsiteRunner {
           : []),
       ];
       const session: Session = {
-        rc: (args) => rcloneRun(rc, args, { secrets }),
+        rc: (args, call) => rcloneRun(rc, args, { ...call, secrets }),
         tmp,
         cfg,
         version: check.version,
@@ -383,6 +558,8 @@ export class OffsiteRunner {
     this.log(`Off-site copy ${runId} (${trigger}) into "${folder.path}" ...`);
     const steps: StepRecord[] = [];
     let version: string | null = null;
+    let dbCopyNote: string | null = null;
+    let dbCopyMissed: string | null = null;
     try {
       const marker = join(this.o.snapshotDir, 'STORE.json');
       if (!(await exists(marker))) {
@@ -399,9 +576,17 @@ export class OffsiteRunner {
       // v2 E4 (backlog 3): a fresh database copy first, so the store and the database on Drive are of one time. A
       // failure is reported with the run but does not stop the copy of the store (the older database copies still go).
       const dbStarted = this.now();
-      let dbCopyNote: string | null = null;
       try {
-        const line = await (this.o.takeDatabaseCopy ?? (() => backupScriptCopy(this.o)))();
+        const line = await (
+          this.o.takeDatabaseCopy ??
+          (() =>
+            backupScriptCopy({
+              dbPath: this.o.dbPath,
+              backupDir: this.o.backupDir,
+              ...(this.o.wikiDbPath ? { wikiDbPath: this.o.wikiDbPath } : {}),
+              log: this.log,
+            }))
+        )();
         this.log(`  database-copy: ${line}`);
         steps.push({
           name: 'database-copy',
@@ -412,7 +597,9 @@ export class OffsiteRunner {
           ms: this.now() - dbStarted,
         });
       } catch (e) {
-        dbCopyNote = `the fresh database copy could not be taken (${(e as Error).message}); the newest earlier copy goes instead`;
+        // OPS1 (ADR 0111): the reason in full, also kept apart in the run's detail for the dashboard's card.
+        dbCopyMissed = (e as Error).message;
+        dbCopyNote = `the fresh database copy could not be taken (${dbCopyMissed}); the newest earlier copy goes instead`;
         this.log(`  database-copy: FAILED: ${(e as Error).message}`);
         steps.push({
           name: 'database-copy',
@@ -536,8 +723,12 @@ export class OffsiteRunner {
         rcloneVersion: version,
         message: result.ok
           ? `Copied ${totals.files} files (${totals.bytes} bytes) into "${folder.path}".${result.message ? ` ${result.message}` : ''}${dbCopyNote ? ` Note: ${dbCopyNote}.` : ''}`
-          : result.message,
-        detail: { steps, ...('purged' in result ? { purged: result.purged } : {}) },
+          : `${result.message}${dbCopyNote ? ` Note: ${dbCopyNote}.` : ''}`,
+        detail: {
+          steps,
+          ...('purged' in result ? { purged: result.purged } : {}),
+          ...(dbCopyMissed ? { databaseCopyMissed: dbCopyMissed } : {}),
+        },
       });
       this.log(
         result.ok ? `Off-site copy ${runId} succeeded.` : `Off-site copy ${runId} FAILED: ${result.message}`,
@@ -552,8 +743,8 @@ export class OffsiteRunner {
         files: totals.files,
         errors: totals.errors,
         rcloneVersion: version,
-        message,
-        detail: { steps },
+        message: `${message}${dbCopyNote ? ` Note: ${dbCopyNote}.` : ''}`,
+        detail: { steps, ...(dbCopyMissed ? { databaseCopyMissed: dbCopyMissed } : {}) },
       });
       this.log(`Off-site copy ${runId} ${refused ? 'refused' : 'FAILED'}: ${message}`);
     }
@@ -713,10 +904,16 @@ export class OffsiteRunner {
    * Pulls the store and the newest database copy from Drive into `dest` and checks them: every object re-hashed against
    * its name, every manifest's pieces present, the database copy through SQLite's integrity_check. Never touches the
    * live data: the report says how to move them into place.
+   *
+   * OPS1 (ADR 0111): it says what it is doing as it goes (the log): each step as it starts and finishes, rclone's
+   * once-a-minute progress during each pull (files and bytes done, of the total where rclone gives it), and the checking
+   * phase's progress. `wikiOnly` pulls and checks just the wiki's newest database copy and its images (a rehearsal of
+   * the wiki): not the snapshot store, not the bridge's database.
    */
   async restore(o: {
     dest: string;
     folder?: string;
+    wikiOnly?: boolean;
   }): Promise<{ ok: boolean; report: string[]; runId: number }> {
     const settings = this.settings();
     const folderPath = o.folder ?? this.store.currentFolder(settings.folder).path;
@@ -727,6 +924,10 @@ export class OffsiteRunner {
       pid: process.pid,
     });
     const report: string[] = [];
+    const t0 = this.now();
+    this.log(
+      `Off-site restore ${runId}${o.wikiOnly ? ' (the wiki only)' : ''} from "${folderPath}" into ${o.dest} ...`,
+    );
     try {
       if (await exists(o.dest)) {
         if ((await readdir(o.dest)).length > 0)
@@ -735,82 +936,155 @@ export class OffsiteRunner {
       await mkdir(o.dest, { recursive: true, mode: 0o700 });
       const storeDir = join(o.dest, 'snapshots');
       const backupsDir = join(o.dest, 'backups');
+      this.log('Step: connecting to Google Drive (rclone, the token, the temporary config) ...');
       const out = await this.session(folderPath, async (s) => {
+        this.log('Step done: connected.');
         const steps: StepRecord[] = [];
-        for (const [name, args] of [
-          ['objects', ['copy', `${CRYPT_REMOTE}:store/objects`, join(storeDir, 'objects')]],
-          ['manifests', ['copy', `${CRYPT_REMOTE}:store/manifests`, join(storeDir, 'manifests')]],
-          ['store-marker', ['copyto', `${CRYPT_REMOTE}:store/STORE.json`, join(storeDir, 'STORE.json')]],
-        ] as const) {
-          const r = await s.rc([...args, ...s.common]);
+        const pull = async (name: string, what: string, args: readonly string[]) => {
+          const started = this.now();
+          this.log(`Step: pulling ${what} ...`);
+          const r = await s.rc([...args, ...s.common], {
+            onStats: (p) => this.log(`    ${name}: ${progressText(p, this.now() - started)}`),
+          });
           steps.push(stepOf(name, r));
-          report.push(`pulled ${name}: exit ${r.code ?? r.signal}, ${r.stats?.files ?? 0} files`);
-          if (r.code !== 0) throw new Error(`rclone ${name} failed: ${r.logTail.slice(-2).join(' | ')}`);
+          const line = `pulled ${name}: exit ${r.code ?? r.signal}, ${r.stats?.files ?? 0} files`;
+          report.push(line);
+          this.log(
+            r.code === 0
+              ? `Step done: ${what}: ${fmtCount(r.stats?.files ?? 0)} files, ${fmtSize(r.stats?.bytes ?? 0)}, in ${fmtElapsed(r.ms)}.`
+              : `Step FAILED: ${what}: rclone exit ${r.code ?? r.signal}.`,
+          );
+          return r;
+        };
+        if (!o.wikiOnly) {
+          for (const [name, what, args] of [
+            [
+              'objects',
+              'the snapshot store’s objects (the longest step)',
+              ['copy', `${CRYPT_REMOTE}:store/objects`, join(storeDir, 'objects')],
+            ],
+            [
+              'manifests',
+              'the snapshot store’s manifests',
+              ['copy', `${CRYPT_REMOTE}:store/manifests`, join(storeDir, 'manifests')],
+            ],
+            [
+              'store-marker',
+              'the store marker (STORE.json)',
+              ['copyto', `${CRYPT_REMOTE}:store/STORE.json`, join(storeDir, 'STORE.json')],
+            ],
+          ] as const) {
+            const r = await pull(name, what, args);
+            if (r.code !== 0) throw new Error(`rclone ${name} failed: ${r.logTail.slice(-2).join(' | ')}`);
+          }
         }
-        const db = await newestDatabase(s);
         let dbFile: string | null = null;
-        if (db) {
-          await mkdir(backupsDir, { recursive: true, mode: 0o700 });
-          dbFile = join(backupsDir, db);
-          const r = await s.rc(['copyto', `${CRYPT_REMOTE}:database/${db}`, dbFile, ...s.common]);
-          steps.push(stepOf('database', r));
-          if (r.code !== 0) throw new Error(`rclone could not pull the database copy ${db}.`);
-          report.push(`pulled the newest database copy: ${db}`);
+        let db: string | null = null;
+        if (!o.wikiOnly) {
+          this.log('Step: finding the newest database copy ...');
+          db = await newestDatabase(s);
+          this.log(`Step done: ${db ? `the newest is ${db}` : 'there is none on Drive'}.`);
+          if (db) {
+            await mkdir(backupsDir, { recursive: true, mode: 0o700 });
+            dbFile = join(backupsDir, db);
+            const r = await pull('database', `the database copy ${db}`, [
+              'copyto',
+              `${CRYPT_REMOTE}:database/${db}`,
+              dbFile,
+            ]);
+            if (r.code !== 0) throw new Error(`rclone could not pull the database copy ${db}.`);
+            report.push(`pulled the newest database copy: ${db}`);
+          }
         }
         // W2b (ADR 0108): the wiki's images and its newest database copy, when the copy has them.
         let wikiFile: string | null = null;
         let wikiImages = false;
+        this.log('Step: looking for the wiki’s images ...');
         const imgs = await s.rc(['lsf', '--max-depth', '1', `${CRYPT_REMOTE}:wiki-images`, ...s.common]);
-        if (imgs.code === 0 && imgs.stdout.trim() !== '') {
-          const r = await s.rc([
+        const hasImages = imgs.code === 0 && imgs.stdout.trim() !== '';
+        this.log(`Step done: ${hasImages ? 'the copy holds wiki images' : 'the copy holds no wiki images'}.`);
+        if (hasImages) {
+          const r = await pull('wiki-images', 'the wiki’s images', [
             'copy',
             `${CRYPT_REMOTE}:wiki-images`,
             join(o.dest, 'wiki-images'),
-            ...s.common,
           ]);
-          steps.push(stepOf('wiki-images', r));
-          report.push(`pulled wiki-images: exit ${r.code ?? r.signal}, ${r.stats?.files ?? 0} files`);
           if (r.code !== 0) throw new Error(`rclone wiki-images failed: ${r.logTail.slice(-2).join(' | ')}`);
           wikiImages = true;
         }
+        this.log('Step: finding the wiki’s newest database copy ...');
         const wikiDb = await newestDatabase(s, WIKI_COPY);
+        this.log(`Step done: ${wikiDb ? `the newest is ${wikiDb}` : 'there is none on Drive'}.`);
         if (wikiDb) {
           await mkdir(backupsDir, { recursive: true, mode: 0o700 });
           wikiFile = join(backupsDir, wikiDb);
-          const r = await s.rc(['copyto', `${CRYPT_REMOTE}:database/${wikiDb}`, wikiFile, ...s.common]);
-          steps.push(stepOf('wiki-database', r));
+          const r = await pull('wiki-database', `the wiki’s database copy ${wikiDb}`, [
+            'copyto',
+            `${CRYPT_REMOTE}:database/${wikiDb}`,
+            wikiFile,
+          ]);
           if (r.code !== 0) throw new Error(`rclone could not pull the wiki's database copy ${wikiDb}.`);
           report.push(`pulled the newest wiki database copy: ${wikiDb}`);
         }
         return { steps, dbFile, dbName: db, wikiFile, wikiName: wikiDb, wikiImages };
       });
-      const check = await checkLocalStore(storeDir);
-      const findings = [...check.findings];
+      const findings: Finding[] = [];
+      let check: Awaited<ReturnType<typeof checkLocalStore>> | null = null;
+      if (!o.wikiOnly) {
+        this.log(
+          'Step: checking the snapshot store (every object re-hashed, every manifest’s pieces present) ...',
+        );
+        const started = this.now();
+        check = await checkLocalStore(storeDir, this.checkProgress('checking'));
+        findings.push(...check.findings);
+        this.log(
+          `Step done: checked ${fmtCount(check.objects)} objects and ${fmtCount(check.manifests)} manifests in ${fmtElapsed(this.now() - started)}: ${check.findings.length === 0 ? 'all good' : `${check.findings.length} problem(s)`}.`,
+        );
+      }
       let dbOk = false;
-      if (out.dbFile) {
-        const d = await checkDatabaseCopy(out.dbFile, join(o.dest, 'bridge.db'));
-        if (d.ok) dbOk = true;
-        else findings.push({ kind: 'database_bad', path: out.dbName, detail: d.detail });
-      } else
-        findings.push({ kind: 'database_missing', path: 'database/', detail: 'no database copy on Drive' });
+      if (!o.wikiOnly) {
+        if (out.dbFile) {
+          this.log(
+            `Step: checking the database copy ${out.dbName} (unpacking, SQLite's integrity_check) ...`,
+          );
+          const d = await checkDatabaseCopy(out.dbFile, join(o.dest, 'bridge.db'));
+          if (d.ok) dbOk = true;
+          else findings.push({ kind: 'database_bad', path: out.dbName, detail: d.detail });
+          this.log(`Step done: ${d.ok ? 'integrity_check ok' : `FAILED: ${d.detail}`}.`);
+        } else
+          findings.push({ kind: 'database_missing', path: 'database/', detail: 'no database copy on Drive' });
+      }
       // W2b (ADR 0108): the wiki's database checked, then every image it refers to present and whole.
       let wikiLine: string | null = null;
       if (out.wikiFile) {
+        this.log(
+          `Step: checking the wiki's database copy ${out.wikiName} and every image it refers to (re-hashed) ...`,
+        );
         const w = await checkWikiCopy(out.wikiFile, join(o.dest, 'wiki.db'), join(o.dest, 'wiki-images'));
         findings.push(...w.findings);
         wikiLine = w.line;
+        this.log(`Step done: ${w.line}.`);
       } else if (out.wikiImages)
         findings.push({
           kind: 'database_missing',
           path: 'database/wiki-*',
           detail: 'the copy holds wiki images but no copy of the wiki’s database',
         });
+      else if (o.wikiOnly)
+        findings.push({
+          kind: 'database_missing',
+          path: 'database/wiki-*',
+          detail: 'the copy holds no copy of the wiki’s database',
+        });
       await chmodTree(o.dest);
       this.store.addFindings(runId, findings);
       const ok = findings.length === 0;
-      report.push(
-        `checked ${check.objects} objects against their names, ${check.manifests} manifests (${check.referenced} pieces named): ${findings.length === 0 ? 'all good' : `${findings.length} problem(s)`}`,
-      );
+      if (check)
+        report.push(
+          `checked ${check.objects} objects against their names, ${check.manifests} manifests (${check.referenced} pieces named): ${findings.length === 0 ? 'all good' : `${findings.length} problem(s)`}`,
+        );
+      else
+        report.push(`the wiki only: ${findings.length === 0 ? 'all good' : `${findings.length} problem(s)`}`);
       if (out.dbFile)
         report.push(
           `database copy ${out.dbName}: ${dbOk ? 'integrity_check ok, unpacked to bridge.db' : 'FAILED its check'}`,
@@ -818,13 +1092,14 @@ export class OffsiteRunner {
       if (wikiLine) report.push(`wiki database copy ${out.wikiName}: ${wikiLine}`);
       for (const f of findings.slice(0, 20))
         report.push(`  ${f.kind}: ${f.path ?? ''} ${f.detail ?? ''}`.trimEnd());
+      report.push(`took ${fmtElapsed(this.now() - t0)}`);
       this.store.finishRun(runId, {
         state: ok ? 'succeeded' : 'failed',
-        files: check.objects + check.manifests,
+        files: (check?.objects ?? 0) + (check?.manifests ?? 0),
         errors: findings.length,
         exitCode: 0,
         message: report.join('\n').slice(0, 2000),
-        detail: { steps: out.steps },
+        detail: { steps: out.steps, ...(o.wikiOnly ? { wikiOnly: true } : {}) },
       });
       return { ok, report, runId };
     } catch (e) {
@@ -833,6 +1108,24 @@ export class OffsiteRunner {
       report.push(`FAILED: ${message}`);
       return { ok: false, report, runId };
     }
+  }
+
+  /**
+   * OPS1: the checking phase's progress: a line each tenth of the way and at least once a minute, so a long check is
+   * never silent.
+   */
+  private checkProgress(label: string): (what: string, done: number, total: number) => void {
+    let lastAt = this.now();
+    let lastTenth = -1;
+    return (what, done, total) => {
+      const tenth = total > 0 ? Math.floor((done * 10) / total) : 10;
+      const t = this.now();
+      // The start and the end always; between them, each new tenth, or a minute since the last line.
+      if (done !== 0 && done !== total && tenth === lastTenth && t - lastAt < 60_000) return;
+      lastTenth = tenth;
+      lastAt = t;
+      this.log(`    ${label} ${what}: ${fmtCount(done)} of ${fmtCount(total)}`);
+    };
   }
 
   /** The Drive folders under the folder setting (for a recovery: which `copy-<n>` exist). */
@@ -1009,15 +1302,18 @@ async function checkRemote(
 /** Every object under `dir/objects` re-hashed against its name, and every manifest's pieces present. */
 async function checkLocalStore(
   dir: string,
+  progress?: (what: string, done: number, total: number) => void,
 ): Promise<{ findings: Finding[]; objects: number; manifests: number; referenced: number }> {
   const findings: Finding[] = [];
   const have = new Set<string>();
   let objects = 0;
-  for (const rel of await walk(join(dir, 'objects'))) {
+  const objectFiles = (await walk(join(dir, 'objects'))).filter((rel) => OBJECT_PATH.test(`objects/${rel}`));
+  progress?.('objects', 0, objectFiles.length);
+  for (const rel of objectFiles) {
     const p = `objects/${rel}`;
-    const m = OBJECT_PATH.exec(p);
-    if (!m) continue;
+    const m = OBJECT_PATH.exec(p)!;
     objects++;
+    progress?.('objects', objects, objectFiles.length);
     try {
       const got = createHash('sha256')
         .update(gunzipSync(await readFile(join(dir, p))))
@@ -1030,9 +1326,11 @@ async function checkLocalStore(
   }
   let manifests = 0;
   let referenced = 0;
-  for (const rel of await walk(join(dir, 'manifests'))) {
-    if (!rel.endsWith('.json.gz')) continue;
+  const manifestFiles = (await walk(join(dir, 'manifests'))).filter((rel) => rel.endsWith('.json.gz'));
+  progress?.('manifests', 0, manifestFiles.length);
+  for (const rel of manifestFiles) {
     manifests++;
+    progress?.('manifests', manifests, manifestFiles.length);
     try {
       const man = JSON.parse(
         gunzipSync(await readFile(join(dir, 'manifests', rel))).toString('utf8'),
@@ -1130,6 +1428,47 @@ async function checkWikiCopy(
 }
 
 // ================================================================================================ helpers
+
+/** OPS1: a count with thousands separators (26,974). */
+function fmtCount(n: number): string {
+  return n.toLocaleString('en-GB');
+}
+
+/** OPS1: bytes in plain units (396.9 MB). */
+function fmtSize(n: number): string {
+  if (n < 1000) return `${n} bytes`;
+  const units = ['kB', 'MB', 'GB', 'TB'];
+  let v = n;
+  let u = -1;
+  while (v >= 1000 && u < units.length - 1) {
+    v /= 1000;
+    u++;
+  }
+  return `${v.toFixed(1)} ${units[u]}`;
+}
+
+/** OPS1: a duration in plain words (1 h 32 min, 4 min 10 s, 12 s). */
+function fmtElapsed(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min ${s % 60} s`;
+  return `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+/** OPS1: one of rclone's stats lines as words: files and bytes done, of the total where rclone gives it. */
+export function progressText(p: RcloneProgress, elapsedMs: number): string {
+  const of = (done: string, total: number | null, fmt: (n: number) => string) =>
+    total !== null && total > 0 ? `${done} of ${fmt(total)}` : done;
+  const parts = [
+    `${of(fmtCount(p.files), p.totalFiles, fmtCount)} files`,
+    of(fmtSize(p.bytes), p.totalBytes, fmtSize),
+  ];
+  if (p.checks > 0) parts.push(`${of(fmtCount(p.checks), p.totalChecks, fmtCount)} checked`);
+  parts.push(`${fmtElapsed(p.elapsed !== null ? p.elapsed * 1000 : elapsedMs)} so far`);
+  if (p.eta !== null && p.eta > 0) parts.push(`about ${fmtElapsed(p.eta * 1000)} to go`);
+  return parts.join(', ');
+}
 
 function triggerOf(r: OffsiteRequest): RunTrigger {
   return r.trigger === 'after_full' ? 'after_full' : 'request';

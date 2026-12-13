@@ -18,6 +18,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { WikiService } from '../../src/wiki/service.js';
+import { ARKONA_CALENDAR } from '../wiki/helpers.js';
 import { bridgeDbCopy, FAKE_RCLONE, makeWorld, PASSWORD, PUBLIC_URL, SALT, type World } from './world.js';
 
 let w: World;
@@ -236,6 +238,42 @@ describe('deploy/offsite-restore.sh: the pull-and-check of a disaster recovery',
     expect(r.out).not.toMatch(/sudo systemctl stop lk-bridge/);
   });
 
+  it('says each step as it goes (OPS1), then the summary', async () => {
+    await w.runner().copy('request');
+    const s = scripted(w);
+    s.env.FAKE_RCLONE_PROGRESS = '1';
+    const r = await s.run('offsite-restore.sh', ['--dest', join(w.dir, 'restored')]);
+    expect(r.status).toBe(0);
+    expect(r.out).toMatch(
+      /Step: pulling the snapshot store’s objects \(the longest step\) \.\.\.\n {4}objects: 1 of 3 files/,
+    );
+    expect(r.out).toMatch(/ {4}checking objects: 3 of 3/);
+    expect(r.out).toMatch(/Summary:\n {2}pulled objects: exit 0, 3 files/);
+  });
+
+  it('--wiki-only pulls and checks just the wiki, and prints how to put the wiki alone in place (OPS1)', async () => {
+    const path = join(w.dir, 'data', 'wiki.db');
+    const svc = WikiService.open(path);
+    svc.createWiki('arkona', 'Arkona', ARKONA_CALENDAR);
+    svc.close();
+    writeFileSync(join(w.backupDir, 'wiki-nightly-20261113T041600Z.db.gz'), gzipSync(readFileSync(path)), {
+      mode: 0o600,
+    });
+    await w.runner().copy('request');
+    const s = scripted(w);
+    const dest = join(w.dir, 'restored');
+    const r = await s.run('offsite-restore.sh', ['--dest', dest, '--wiki-only']);
+    expect(r.out).toMatch(/RESTORE CHECK PASSED/);
+    expect(r.status).toBe(0);
+    expect(r.out).toMatch(/\(the wiki only\)/);
+    expect(r.out).not.toMatch(/pulling the snapshot store/);
+    expect(r.out).toMatch(/The wiki pulled from Drive checked out/);
+    expect(r.out).toMatch(/mv .*restored\/wiki\.db .*wiki\.db/);
+    expect(r.out).not.toMatch(/restored\/bridge\.db/);
+    expect(existsSync(join(dest, 'wiki.db'))).toBe(true);
+    expect(existsSync(join(dest, 'snapshots'))).toBe(false);
+  });
+
   it('refuses a destination that is not empty, and root without the test seam', async () => {
     const s = scripted(w);
     const dest = join(w.dir, 'busy');
@@ -271,5 +309,46 @@ describe('deploy/offsite.sh', () => {
     await s.run('offsite.sh', ['status']);
     await w.runner().tick();
     expect(w.store.runs({ kind: 'copy' }).some((x) => x.state === 'interrupted')).toBe(true);
+  });
+
+  // OPS1 (ADR 0111): run 96 of 13 Dec was ended by a hang-up when its terminal closed, and left its temporary rclone
+  // config (the Drive credentials) in /tmp and its run "running".
+  for (const [sig, code] of [
+    ['SIGHUP', 129],
+    ['SIGQUIT', 131],
+  ] as const)
+    it(`stopped by ${sig} in the middle of a restore, it ends rclone, marks the run and removes its temporary config`, async () => {
+      await w.runner().copy('request');
+      const s = scripted(w);
+      s.env.FAKE_RCLONE_KILL_PARENT_ON = 'store/manifests';
+      s.env.FAKE_RCLONE_KILL_SIGNAL = sig;
+      const r = await s.run('offsite-restore.sh', ['--dest', join(w.dir, 'restored')]);
+      expect(r.out).toMatch(new RegExp(`Stopped by ${sig}`));
+      expect(r.status).toBe(code);
+      expect(readdirSync(s.tmp).filter((f) => f.startsWith('lkb-offsite-'))).toEqual([]);
+      const run = w.store.runs({ kind: 'restore' })[0]!;
+      expect(run.state).toBe('interrupted');
+      expect(run.message).toMatch(new RegExp(`^Interrupted at \\d{4}-.*: stopped by ${sig}\\.$`));
+    });
+
+  it('status marks a run whose process has gone as interrupted, and removes what it left in the temporary directory', async () => {
+    const s = scripted(w);
+    const gone = await new Promise<number>((resolve) => {
+      const c = spawn(process.execPath, ['-e', '0']);
+      c.on('close', () => resolve(c.pid!));
+    });
+    const id = w.store.startRun({ kind: 'restore', trigger: 'cli', folder: 'x', pid: gone });
+    const left = join(s.tmp, 'lkb-offsite-left96');
+    mkdirSync(left, { mode: 0o700 });
+    writeFileSync(join(left, 'pid'), `${gone}\n`);
+    writeFileSync(join(left, 'rclone.conf'), 'credentials', { mode: 0o600 });
+    const r = await s.run('offsite.sh', ['status']);
+    expect(r.status).toBe(0);
+    expect(r.out).toMatch(
+      new RegExp(`Marked run ${id} interrupted: its process \\(pid ${gone}\\) had gone\\.`),
+    );
+    expect(r.out).toMatch(/Removed a leftover temporary directory .*lkb-offsite-left96/);
+    expect(r.out).toMatch(new RegExp(`run ${id} restore \\(cli\\) .* interrupted: Interrupted: its process`));
+    expect(existsSync(left)).toBe(false);
   });
 });

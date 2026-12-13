@@ -1,5 +1,5 @@
 /**
- * W3a (ADR 0111; design 5D): the wiki's write tools. Every change is a revision: one tool call is wrapped in a revision
+ * W3a (ADR 0112; design 5D): the wiki's write tools. Every change is a revision: one tool call is wrapped in a revision
  * of its own and applied at once, or added to a draft the agent opened (`wiki_revision`), previewed and applied as one.
  * Results are short: the revision, what it changed in words, and the project's budget line.
  *

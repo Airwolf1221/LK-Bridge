@@ -28,6 +28,7 @@ import { AuditsPage } from './pages/audits';
 import { AppraisalPage } from './pages/appraisal';
 import { SnapshotsPage } from './pages/snapshots';
 import { OffsitePage } from './pages/offsite';
+import { WikiPage } from './pages/wiki';
 import { AssetsPage } from './pages/assets';
 import { TreePage } from './pages/tree';
 import { LifecyclePage } from './pages/lifecycle';
@@ -86,6 +87,10 @@ export const NAV: NavItem[] = [
   { to: '/assets', label: 'Asset Tree', group: 'Assets' },
   { to: '/staging', label: 'Staging', group: 'Assets' },
   { to: '/offsite', label: 'Off-site copy', group: 'Backups & Recovery' },
+  // OPS1 (ADR 0111): the wiki's shadow sync and "Catch up now".
+  { to: '/wiki', label: 'Wiki', group: 'Repository' },
+  // W3a (ADR 0112): the wiki's revisions and the trial wiki.
+  { to: '/wiki-review', label: 'Wiki review', group: 'Repository' },
   { to: '/snapshots', label: 'Snapshots', group: 'Backups & Recovery' },
   { to: '/writers', label: 'Concurrent Writers', group: 'Limits' },
   { to: '/budgets', label: 'Request Budgets', group: 'Limits' },
@@ -102,8 +107,6 @@ export const NAV: NavItem[] = [
   { to: '/inconsistencies', label: 'Inconsistencies', group: 'Quality' },
   // I1.2 (ADR 0097): the current-canon clean-up.
   { to: '/cleanup', label: 'Clean-up', group: 'Quality' },
-  // W3a (ADR 0111): the wiki's revisions and the trial wiki.
-  { to: '/wiki-review', label: 'Wiki review', group: 'Quality' },
   { to: '/lifecycle', label: 'Archive and lifecycle', group: 'Repository' },
   { to: '/chronology', label: 'Chronology', group: 'Repository' },
   { to: '/tree', label: 'Repository Tree', group: 'Repository' },
@@ -174,6 +177,7 @@ export const ROUTES: { path: string; prefix?: boolean; render: (session: Session
   { path: '/automation', render: () => <AutomationPage /> },
   { path: '/workstreams', render: () => <WorkstreamsPage /> },
   { path: '/offsite', render: () => <OffsitePage /> },
+  { path: '/wiki', render: () => <WikiPage /> },
   { path: '/settings', render: () => <SettingsPage /> },
   { path: '/account', render: () => <AccountPage /> },
   { path: '/maintenance', render: () => <MaintenancePage /> },

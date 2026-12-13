@@ -33,7 +33,7 @@ export interface WikiRuntimeOptions {
   readonly imageServing?: 'bridge' | 'caddy';
   /** W2b: LegendKeeper's asset hosts (LK_ASSET_HOSTS), for the completeness report's address scan. */
   readonly assetHosts?: readonly string[];
-  /** W3a (ADR 0111): the trial wiki's file (WIKI_TRIAL_DB_PATH). */
+  /** W3a (ADR 0112): the trial wiki's file (WIKI_TRIAL_DB_PATH). */
   readonly trialDbPath?: string;
 }
 
@@ -46,7 +46,7 @@ export interface WikiRuntime {
   readonly imageDir: string | null;
   readonly imageServing: 'bridge' | 'caddy';
   readonly assetHosts: readonly string[] | null;
-  /** W3a (ADR 0111): the trial wiki (a copy agents may write to while the live wiki is a shadow), or null. */
+  /** W3a (ADR 0112): the trial wiki (a copy agents may write to while the live wiki is a shadow), or null. */
   readonly trial: TrialWiki | null;
   close(): Promise<void>;
 }

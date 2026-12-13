@@ -195,6 +195,12 @@ automatically); questions and rulings; the live checks, once per revision, with 
 Exit criteria: agents write only to the wiki; saving a one-block edit stays under budget with the live checks included;
 every change is on Review and revertible.
 
+W3 is built in two parts. **W3a** ([ADR 0112](adr/0112-w3a-agents-write-the-wiki-through-revisions.md); this stage):
+annotated Markdown read back losslessly and planned into block operations; revisions for agents in words, housekeeping
+decided by the store; `rehome_document` and `merge_entities`, revertible; twelve write tools; a trial wiki in a second
+file that agents write to while the live wiki stays a shadow; the Wiki review page. **W3b** (ADR 0113): the live checks
+(names, identity copies and the rest), Verified, and the switch-over.
+
 ### W4: the reading view and the editor
 
 Scope: the entity page (header, document tabs, generated tabs, sidebar), the whole wiki as of a date, collections,
@@ -248,6 +254,9 @@ Acceptance criteria for every stage, measured at the 95th percentile on a seeded
 | Impact of one change                          | under 200 ms |
 | Saving a one-block edit, live checks included | under 300 ms |
 | Applying a revision across 50 entities        | under 5 s    |
+| W3a: a one-block edit applied (Markdown in)   | under 300 ms |
+| W3a: a merge, 20 documents and 200 references | under 2 s    |
+| W3a: a lossless round trip, 200,000 chars     | under 1 s    |
 | Cold start                                    | under 10 s   |
 | Steady memory use                             | under 1 GB   |
 

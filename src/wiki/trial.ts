@@ -1,5 +1,5 @@
 /**
- * W3a (ADR 0111): the trial wiki. A copy of the live wiki in a file of its own (WIKI_TRIAL_DB_PATH), where agents may
+ * W3a (ADR 0112): the trial wiki. A copy of the live wiki in a file of its own (WIKI_TRIAL_DB_PATH), where agents may
  * try edits, rehomes, merges and reverts while the live wiki is still a shadow of LegendKeeper. It has the live wiki's
  * uids (so Markdown read from one applies to the other) and shares its images by fingerprint (the same image
  * directory: the copy holds the same `image_files` rows and nothing is duplicated). The shadow sync never touches it.

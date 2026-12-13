@@ -465,7 +465,7 @@ export function mapRuns(c: BlockContent, f: (run: Inline[]) => Inline[]): BlockC
 }
 
 /**
- * A run in its normal form (W3a, ADR 0111): marks in the schema's order and once each, no empty text, and neighbouring
+ * A run in its normal form (W3a, ADR 0112): marks in the schema's order and once each, no empty text, and neighbouring
  * text with the same marks and link joined. Two runs that read the same have the same normal form; the store keeps
  * blocks in it, and the Markdown round trip compares in it.
  */

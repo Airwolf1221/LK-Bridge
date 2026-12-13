@@ -1,5 +1,5 @@
 /**
- * W3a (ADR 0111): the annotated Markdown round trip, checked on a whole wiki. Every document is written as the agents
+ * W3a (ADR 0112): the annotated Markdown round trip, checked on a whole wiki. Every document is written as the agents
  * read it and read back as an edit of the whole document would read it; a block that does not come back identical is
  * reported with its document and a short diff, and the run ends with the count. Read-only: the wiki file is opened
  * with SQLite's `readonly` and `query_only`, nothing is written, and no LegendKeeper request is made.

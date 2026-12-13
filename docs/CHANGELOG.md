@@ -1,5 +1,74 @@
 # Changelog
 
+## Unreleased — W3a Agents write the wiki through revisions (in a trial wiki)
+
+- **Annotated Markdown goes both ways, losslessly.** What `wiki_read` writes, the wiki now reads back identically
+  ([ADR 0112](adr/0112-w3a-agents-write-the-wiki-through-revisions.md)): the wiki's own parser, anchors that may carry a
+  block's containers and other attributes as JSON, and a writer that checks every block by reading it back. Agents
+  send back one block, a run of blocks, a section or a whole document; kept anchors are edits, blocks without one
+  inserts, a new order moves, and in a section edit a left-out block is deleted. Mentions resolve by any name the
+  entity has ever had and are never guessed (an ambiguous or unknown name is refused with the candidates); fact
+  references keep their fact. `npm run wiki:roundtrip -- --wiki <file>` checks a whole wiki, read-only.
+- **Revisions for agents**: open, add, preview, apply. A preview says in words what would change (facts as sentences,
+  prose as a word diff) and what depends on it, and keeps nothing; a single change is wrapped in a revision of its own.
+  The wiki decides what is housekeeping from the changes themselves, and refuses a false claim. A conflict names the
+  one block or fact another change touched and shows it as it is now. Each revision records its author: the agent's
+  connection and profile, the owner, or the import.
+- **Rehome and merge.** A document moves to another entity (an existing one or a new one made in the same revision),
+  keeping its uid; one entity merges into another, with its documents, facts (duplicates collapsed, conflicting single
+  values contested), names (as aliases), references, links, tags, depictions and scope, and leaves a redirect. Both are
+  revertible, a revert of a revert included. Wiki migration 0007.
+- **Twelve write tools**: `wiki_revision`, `wiki_edit`, `wiki_set_facts`, `wiki_create`, `wiki_rename`, `wiki_rehome`,
+  `wiki_merge`, `wiki_revert`, `wiki_workstream`, `wiki_ask`, `wiki_ruling` and `wiki_guide`. Results are short and end
+  with the budget line. The seven read tools take `wiki: "trial"` to read the trial.
+- **The trial wiki.** While the live wiki is a shadow of LegendKeeper it refuses writes; agents write to the trial
+  wiki, a copy in its own file (new bootstrap setting `WIKI_TRIAL_DB_PATH`, default `wiki-trial.db` beside the wiki)
+  with the same uids and the same images, and every result says it is the trial. The shadow sync never touches it.
+  Clone it or throw it away from the dashboard or with `npm run wiki:clone -- --from arkona --to arkona-trial`
+  (`--discard`).
+- **The Wiki review page** (navigation: Repository): every revision with its author, summary, changes in words,
+  findings and state; Revert on every applied revision, a revert included; questions a revert leaves with both
+  versions; housekeeping grouped and collapsed; the trial's clone and discard. The Wiki page links to it.
+- **Budgets** (p95 at three times Arkona's size, in the `perf` job): a one-block edit applied under 300 ms, a revision
+  across 50 entities under 5 s, a merge of an entity with 20 documents and 200 incoming references under 2 s, a
+  lossless round trip of a 200,000-character document under 1 s.
+- Not yet: the live checks (the names check and the identity-copy findings among them) and the switch-over come with
+  W3b.
+
+## Unreleased — OPS1 (December) Operations that report what they are doing
+
+The owner's principle of 13 December 2026: every manual operation in the runbook reports what it is doing while it
+runs and ends with a clear result; nothing is a silent wait or needs code pasted into a browser console
+([ADR 0111](adr/0111-ops1-operations-that-report-what-they-are-doing.md)). (Not the env-sync "OPS1" of 10 November.)
+
+- **A Wiki page on the dashboard** (Repository group). It says the shadow sync's state in plain words: on or off, its
+  last run, when and from which snapshot, and how it ended; what is waiting (pages from change snapshots not yet caught
+  up, missing images); the image completeness summary (quick form) with a link to the full report. **Catch up now**
+  does what `POST /api/admin/wiki/images/fetch` did (re-import from the snapshots the bridge holds, unchanged pages
+  skipped, every missing image fetched through the governor), shows its progress (pages and images done, of the
+  total) and then its result, without a reload. When the wiki or the sync is off, or the wiki has not been imported
+  into the bridge's own file, the page says so and what to do. It replaces the runbook's two console lines. New
+  read-only route: `GET /api/admin/wiki/status`; a second catch-up while one is queued is not queued again.
+- **The off-site restore says what it is doing**: each step as it starts and finishes, rclone's progress once a minute
+  during each pull (files and bytes done, of the total where rclone gives it), and the checking phase's progress, then
+  a summary. **`--wiki-only`** pulls and checks just the wiki's newest database copy and its images. The runbook gives
+  a rough duration from the store's size (about 2½ minutes per thousand files; 13 December: about 90 minutes).
+- **The off-site copy's fresh database copy no longer times out at 10 minutes.** Confirmed by a test and by the
+  journal (every failure ended exactly 10 minutes in, while the database grew 35% in twelve days): its time limit now
+  scales with the databases' sizes (30 minutes per GiB of `bridge.db` and `wiki.db` with their WALs, at least 30
+  minutes, at most 8 hours), and a time-out stops the backup script's whole process group. A miss is recorded in full
+  ("timed out after 34 minutes while copying wiki.db", or the script's own error), never a truncated "Command failed",
+  and the Copies card and the Overview show it. `backup.sh` names each file as it starts it.
+- **`npm run db:sizes -- --db <file>`**: read-only, for a backup copy (`.db.gz` accepted): the bridge database's ten
+  largest tables and indexes (SQLite's `dbstat`) with their share and rows. No retention is changed.
+- **Interrupted command-line runs**: SIGHUP (a closed terminal) and SIGQUIT stop rclone, mark the run interrupted and
+  remove the temporary rclone config, as SIGTERM does. `status` and every other command mark a run whose process has
+  gone as interrupted, with the time this was found, and remove this user's leftover `lkb-offsite-*` temporary
+  directories whose process has gone, saying so.
+- **The runbook** says what `systemctl start lk-bridge-offsite.service` really does (the quarter-hourly check: requests
+  and whatever is due) and points to `offsite.sh copy` for a copy now.
+- No migration and no new setting.
+
 ## Unreleased — W2b.2 Grouping rules, relationship participants and the scratch import's loose ends
 
 - **Pages that belong together become one entity**, by the owner's three rulings of 13 December 2026

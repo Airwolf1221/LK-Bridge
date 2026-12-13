@@ -8,6 +8,9 @@
  *   pages and what was not imported.
  * - `POST /wiki/images/fetch?project=` (W2b.1, ADR 0109): the one route here that writes: the running bridge imports
  *   the wiki again and fetches every image no snapshot holds through the governor (queued behind the sync).
+ * - `GET /wiki/status?project=` (OPS1, ADR 0111): the shadow sync in plain words for the Wiki page: on or off, its last
+ *   run and snapshot, what is waiting, the catch-up in progress with its progress, the last catch-up's result and the
+ *   quick completeness summary. Never a bare 409 or 503: when something is off, `blocked` says what and what to do.
  * - `GET /wiki/sync`: the shadow sync's latest runs (re-imports after change snapshots, drift checks after full ones).
  * - `GET /wiki/images?project=&quick=1`: W2b (ADR 0108), the image completeness report: whether every LegendKeeper image
  *   is held, every image block is filled, every file is present and whole (re-hashed, unless `quick`), and no
@@ -19,6 +22,7 @@ import { reportJson } from '../../wiki/import/report.js';
 import { completenessReport } from '../../wiki/images/completeness.js';
 import { trialSlug } from '../../wiki/trial.js';
 import { WikiError } from '../../wiki/store.js';
+import { wikiStatus } from '../../wiki/import/status.js';
 import { AdminHttpError } from '../http.js';
 import type { Register } from './util.js';
 
@@ -96,7 +100,8 @@ export const registerWiki: Register = (api, ctx) => {
         'WIKI_SYNC_OFF',
         'The shadow sync is off in this bridge (WIKI_SHADOW_SYNC): it is what fetches images through the governor.',
       );
-    if (!sync.fetchMissingImages(p.id))
+    const answer = sync.catchUp(p.id);
+    if (answer === 'not_imported')
       throw new AdminHttpError(
         409,
         'WIKI_NOT_IMPORTED',
@@ -104,10 +109,41 @@ export const registerWiki: Register = (api, ctx) => {
       );
     void reply.code(202);
     return {
-      queued: true,
+      queued: answer === 'queued',
+      already: answer === 'already',
       project: p.name,
-      next: 'GET /api/admin/wiki/sync for the run, then GET /api/admin/wiki/images for the completeness report.',
+      next: 'GET /api/admin/wiki/status for its progress and result (the dashboard’s Wiki page shows them).',
     };
+  });
+
+  // OPS1 (ADR 0111): the Wiki page's view. Answers whatever the state: never 503 for the wiki or the sync being off.
+  api.get('/wiki/status', (req) => {
+    const p = ctx.project((req.query as { project?: string }).project);
+    const svc = rt.wiki?.wiki() ?? null;
+    const snaps = rt.snapshots;
+    const dir = rt.wiki?.imageDir ?? null;
+    const hosts = rt.wiki?.assetHosts;
+    return wikiStatus({
+      project: { id: p.id, name: p.name },
+      wiki: svc,
+      wikiEnabled: svc !== null || rt.config.wiki.enabled,
+      sync: rt.wiki?.sync ?? null,
+      imageDir: dir,
+      snapshot: (id) => snaps?.index.snapshot(id) ?? null,
+      changesAfter: (after) =>
+        (snaps?.index.snapshots(p.id, { kind: 'change', limit: 20_000 }) ?? [])
+          .filter((s) => s.takenAt > after)
+          .map((s) => ({ id: s.id, takenAt: s.takenAt, pages: s.pages })),
+      ...(svc && dir
+        ? {
+            completeness: () =>
+              completenessReport(svc.db, p.name, dir, {
+                ...(hosts?.length ? { hosts } : {}),
+                verifyBytes: false,
+              }),
+          }
+        : {}),
+    });
   });
 
   api.get('/wiki/sync', () => {
@@ -120,7 +156,7 @@ export const registerWiki: Register = (api, ctx) => {
 };
 
 /**
- * W3a (ADR 0111): the trial wiki and the Wiki review page, behind the owner session.
+ * W3a (ADR 0112): the trial wiki and the Wiki review page, behind the owner session.
  *
  * - `GET /wiki/trial?project=`: whether a trial is there, its file and slug, and what it holds.
  * - `POST /wiki/trial/clone?project=`: clones the live wiki over the trial (any trial there is thrown away).

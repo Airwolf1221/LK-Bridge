@@ -1,5 +1,5 @@
 /**
- * W3a (ADR 0111): the round trip on whole wikis: the W1 world generator's content, and the fixture worlds imported from
+ * W3a (ADR 0112): the round trip on whole wikis: the W1 world generator's content, and the fixture worlds imported from
  * LegendKeeper's shapes (W2a, W2a.2: callouts, expands, secrets, layout columns, nested lists, tables with merged cells,
  * images, collections). Every document, written as agents read it and read back as a whole-document edit, changes
  * nothing; and the read-only command's report says so.
@@ -70,15 +70,13 @@ describe('the round trip on whole wikis', () => {
         content: { type: 'paragraph', content: [{ type: 'text', text: 'x' }] },
       },
     ]);
-    w.db
-      .prepare('UPDATE blocks SET content = ? WHERE uid = ?')
-      .run(
-        JSON.stringify({
-          type: 'paragraph',
-          content: [{ type: 'mention', entity: 'e_zzzzzzzzzzzzzzzz', words: 'Nowhere' }],
-        }),
-        res.refs.$b,
-      );
+    w.db.prepare('UPDATE blocks SET content = ? WHERE uid = ?').run(
+      JSON.stringify({
+        type: 'paragraph',
+        content: [{ type: 'mention', entity: 'e_zzzzzzzzzzzzzzzz', words: 'Nowhere' }],
+      }),
+      res.refs.$b,
+    );
     const bad = roundtripReport(w);
     expect(bad.failures).toEqual([
       expect.objectContaining({ document: res.refs.$d, documentName: 'Notes', kind: 'unreadable' }),
