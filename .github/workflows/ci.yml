@@ -116,9 +116,9 @@ jobs:
   # W2b (ADR 0108): the image pass's budgets at 1× and 3×, only when the image code changed (W2b.1, ADR 0109). Skipped
   # otherwise, which `check` counts as passing because `changes` said so.
   perf-images:
+    runs-on: ubuntu-latest
     needs: changes
     if: needs.changes.outputs.images == 'true'
-    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
