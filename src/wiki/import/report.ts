@@ -119,6 +119,31 @@ export interface ImportReport {
   grouping: {
     rejoined: { page: string; subject: string; joined: string; how: string }[];
     likelySplits: { type: string; names: [string, string]; why: string }[];
+    /**
+     * W2b.2 (ADR 0110): the generic grouping rules' joins (G1 the same Subject and type in the same place, G2 a Subject
+     * naming exactly one entity of the page's type, G3 the entity's name with more words inside its subtree), each page
+     * with the entity it joined; the candidates the rules declined (for enrichment); the owner's grouping rulings; and
+     * each Reference Type's classification (defines an entity of its own, or is an entity's document), and why.
+     */
+    joins: { rule: 'G1' | 'G2' | 'G3'; page: string; entity: string; type: string; how: string }[];
+    declined: { rule: 'G1' | 'G2' | 'G3'; page: string; why: string }[];
+    rulings: {
+      ruling: string;
+      entity: string;
+      type: string;
+      applied: boolean;
+      how: string;
+      pages: string[];
+      unmatched: string[];
+    }[];
+    types: { referenceType: string; defines: boolean; source: 'pack' | 'import'; why: string }[];
+  };
+  /**
+   * W2b.2 (ADR 0110): every relationship still short of two participants, with the parts of its Subject (and page name)
+   * that resolved to no entity, or to several.
+   */
+  relationships: {
+    short: { relationship: string; page: string; found: number; unresolved: string[] }[];
   };
   /** W2b (amendment D): open questions made from pages' "Unresolved Material" sections, by page. */
   questions: { created: number; pages: { page: string; count: number }[] };
@@ -151,6 +176,19 @@ export interface ImportReport {
         key: string;
         value: string;
         participants: { participant: string; values: string[] }[];
+        /** W2b.2: the participants it disagrees with (a part naming a participant counts only for them). */
+        disagreeing?: string[];
+      }[];
+      /**
+       * W2b.2 (ADR 0110): copies that could not be compared (a relationship with no resolved participant, or none with a
+       * value of their own): not disagreements, listed apart.
+       */
+      notCompared?: {
+        page: string;
+        key: string;
+        value: string;
+        why: string;
+        participants: { participant: string; values: string[] }[];
       }[];
     };
   };
@@ -173,6 +211,11 @@ export interface ImportReport {
     fromTableRows: number;
     /** W2a.1: timeline placeholders, which are not events (skipped). */
     placeholders: number;
+    /**
+     * W2b.2 (ADR 0110): the chronology tables' rows (those with an event cell), how many the chronology check's own
+     * pairing gives a timeline event, and how each pair was made.
+     */
+    tableRows?: { rows: number; paired: number; pairedBy: Record<string, number> };
   };
   rulings: { imported: number; skipped: { item: string; why: string }[] };
   retired: number;
@@ -253,7 +296,8 @@ export function emptyReport(wiki: string, kind: ImportReport['kind']): ImportRep
     sidebarImages: [],
     images: { inDocuments: 0, inSidebars: 0, library: 0 },
     identity: { rulings: [], candidates: [] },
-    grouping: { rejoined: [], likelySplits: [] },
+    grouping: { rejoined: [], likelySplits: [], joins: [], declined: [], rulings: [], types: [] },
+    relationships: { short: [] },
     questions: { created: 0, pages: [] },
     mentions: { total: 0, resolved: 0, unresolved: [] },
     facts: {
@@ -264,7 +308,7 @@ export function emptyReport(wiki: string, kind: ImportReport['kind']): ImportRep
       dropped: new Map(),
       unknownFields: new Map(),
       unmapped: [],
-      identityCopies: { dropped: 0, placeholders: 0, disagree: [] },
+      identityCopies: { dropped: 0, placeholders: 0, disagree: [], notCompared: [] },
     },
     lifeDates: { imported: 0, conflicting: [], unreadable: [], legacy: [], gaps: 0, other: [] },
     names: { former: 0 },
@@ -377,12 +421,16 @@ export function detailLines(r: ImportReport): string[] {
   const ic = r.facts.identityCopies;
   if (ic.dropped) {
     lines.push(
-      `Identity copies on relationship pages (${n(ic.dropped)}; Naming Culture, Family / Surname, Personal / Given Name): dropped as duplicates of the participants' own facts; ${n(ic.placeholders ?? 0)} placeholders; ${n(ic.disagree.length)} genuinely disagree with them (canon inconsistencies for the sweep)${ic.disagree.length ? ':' : '.'}`,
+      `Identity copies on relationship pages (${n(ic.dropped)}; Naming Culture, Family / Surname, Personal / Given Name): dropped as duplicates of the participants' own facts; ${n(ic.placeholders ?? 0)} placeholders; ${n(ic.notCompared?.length ?? 0)} not compared (no participant to compare with); ${n(ic.disagree.length)} genuinely disagree with them (canon inconsistencies for the sweep)${ic.disagree.length ? ':' : '.'}`,
     );
     for (const d of ic.disagree)
       lines.push(
-        `  - ${d.page}: ${d.key} “${d.value}”; ${d.participants.map((p) => `${p.participant}: ${p.values.length ? p.values.map((v) => `“${v}”`).join(', ') : 'none'}`).join('; ')}`,
+        `  - ${d.page}: ${d.key} “${d.value}”${d.disagreeing?.length ? ` disagrees for ${d.disagreeing.join(' and ')}` : ''}; ${d.participants.map((p) => `${p.participant}: ${p.values.length ? p.values.map((v) => `“${v}”`).join(', ') : 'none'}`).join('; ')}`,
       );
+    if (ic.notCompared?.length) {
+      lines.push(`  Not compared (${n(ic.notCompared.length)}; not disagreements):`);
+      for (const d of ic.notCompared) lines.push(`  - ${d.page}: ${d.key} “${d.value}” (${d.why})`);
+    }
   }
   // W2b (part 4 item 6; amendment A): pages rejoined to their subject, and the likely splits left (never merged).
   if (r.grouping.rejoined.length) {
@@ -392,10 +440,46 @@ export function detailLines(r: ImportReport): string[] {
     for (const g of r.grouping.rejoined)
       lines.push(`  - ${g.page} → ${g.joined} (Subject “${g.subject}”: ${g.how})`);
   }
+  // W2b.2 (ADR 0110): the grouping rules' joins (each page and its entity in the JSON), what they declined, the owner's
+  // grouping rulings and the Reference Types' classification.
+  const gr = r.grouping;
+  if (gr.joins?.length || gr.declined?.length) {
+    const by = (rule: string) => gr.joins.filter((j) => j.rule === rule).length;
+    lines.push(
+      `Grouping rules: ${n(gr.joins.length)} pages joined their entity (G1 the same Subject and type in the same place ${n(by('G1'))}; G2 a Subject naming one entity of its type ${n(by('G2'))}; G3 the entity's name with more words, inside its subtree ${n(by('G3'))}); ${n(gr.declined.length)} candidates declined (listed for enrichment; each in the JSON).`,
+    );
+    for (const j of gr.joins.slice(0, 40)) lines.push(`  - ${j.rule}: ${j.page} → ${j.entity} (${j.how})`);
+    if (gr.joins.length > 40) lines.push(`  … and ${n(gr.joins.length - 40)} more joins (in the JSON).`);
+    for (const d of gr.declined.slice(0, 40)) lines.push(`  - ${d.rule} declined: ${d.page}: ${d.why}`);
+    if (gr.declined.length > 40)
+      lines.push(`  … and ${n(gr.declined.length - 40)} more declined (in the JSON).`);
+  }
+  for (const x of gr.rulings ?? [])
+    lines.push(
+      `Grouping ruling “${x.ruling}”: ${x.applied ? 'applied' : 'NOT applied'}: ${x.entity} (${x.type}) from ${x.how}, ${n(x.pages.length)} pages${x.unmatched.length ? `; names matching nothing: ${x.unmatched.join(', ')}` : ''}.`,
+    );
+  if (gr.types?.length) {
+    const docs = gr.types.filter((t) => !t.defines);
+    const derived = gr.types.filter((t) => t.source === 'import');
+    lines.push(
+      `Reference Types: ${n(gr.types.length - docs.length)} define an entity of their own, ${n(docs.length)} are an entity's documents (G2 joins through a dropped descriptor only these); ${n(derived.length)} decided from the import, as the pack does not say${derived.length ? ':' : '.'}`,
+    );
+    for (const t of derived)
+      lines.push(`  - ${t.referenceType}: ${t.defines ? 'defines' : 'document'} (${t.why})`);
+  }
   if (r.grouping.likelySplits.length) {
     lines.push(`Likely splits (${n(r.grouping.likelySplits.length)}; never merged, for the owner):`);
     for (const g of r.grouping.likelySplits)
       lines.push(`  - ${g.type}: ${g.names[0]} / ${g.names[1]} (${g.why})`);
+  }
+  if (r.relationships?.short.length) {
+    lines.push(
+      `Relationships short of two participants (${n(r.relationships.short.length)}; for enrichment):`,
+    );
+    for (const x of r.relationships.short)
+      lines.push(
+        `  - ${x.page}: ${x.found} found${x.unresolved.length ? `; not resolved: ${x.unresolved.join('; ')}` : ''}`,
+      );
   }
   // W2b (amendment B): the owner's identity rulings, and characters that look alike (candidates, never inferred).
   for (const x of r.identity.rulings)
@@ -535,7 +619,7 @@ export function summarise(r: ImportReport): string {
     `Mentions: ${n(r.mentions.total)}, ${n(r.mentions.resolved)} resolved, ${n(r.mentions.unresolved.length)} unresolved. Facts: ${n(r.facts.mapped)} mapped, ${n(r.facts.unmapped.length)} unmapped, ${r.facts.unknownFields.size} unknown sidebar fields.`,
   );
   lines.push(
-    `Events: ${n(r.events.total)} (${n(r.events.dated)} dated; ${n(r.events.fromTableRows)} from chronology table rows with no timeline event; ${n(r.events.placeholders)} timeline placeholders skipped). Life dates: ${r.lifeDates.imported} imported, ${r.lifeDates.conflicting.length} conflicting, ${r.lifeDates.unreadable.length} unreadable, ${r.lifeDates.gaps} gaps. Former names: ${r.names.former}. Rulings: ${r.rulings.imported}. Retired descriptions: ${r.retired}.`,
+    `Events: ${n(r.events.total)} (${n(r.events.dated)} dated; ${n(r.events.fromTableRows)} from chronology table rows with no timeline event; ${n(r.events.placeholders)} timeline placeholders skipped)${r.events.tableRows ? `; chronology table rows ${n(r.events.tableRows.rows)}, ${n(r.events.tableRows.paired)} paired with their timeline event by the chronology check's pairing` : ''}. Life dates: ${r.lifeDates.imported} imported, ${r.lifeDates.conflicting.length} conflicting, ${r.lifeDates.unreadable.length} unreadable, ${r.lifeDates.gaps} gaps. Former names: ${r.names.former}. Rulings: ${r.rulings.imported}. Retired descriptions: ${r.retired}.`,
   );
   const ip = r.imagePass;
   if (r.content.proseAddresses)

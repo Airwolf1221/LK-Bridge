@@ -1,11 +1,13 @@
 /**
  * W2b (ADR 0108; design topic 3B): the owner's rulings that the import obeys. A ruling is a record (`rulings`: what
  * was decided, when, its scope and the owner's words); the instruction the import reads from it is kept beside it
- * (`ruling_instructions`). Two kinds:
+ * (`ruling_instructions`). Three kinds:
  *
  * - `identity`: these pages are about one person, and some of them about one of the person's incarnations. Each page
  *   is assigned to the person or to one incarnation. The import never infers incarnations (from regnal numerals or
  *   anything else): only such a ruling makes them.
+ * - `grouping` (W2b.2, ADR 0110): these pages are one entity (its name, type and other names): an index's subtree, or
+ *   pages by name or pattern. It beats the generic grouping rules, and the type guard does not apply inside it.
  * - `image_authority`: a collection of images the owner explicitly approved (approved reference, alternative, mood,
  *   retired), named by the entity it depicts (`depicts`) or, since W2b.1 (ADR 0109), by a class of pages (`pageType`:
  *   a Reference Type and lifecycle). A per-entity ruling beats a page-type one where both cover an image. Everything no
@@ -84,11 +86,53 @@ export const imageAuthorityRulingSchema = z
     message: 'an image ruling names either `depicts` (one entity) or `pageType` (a class of pages), not both',
   });
 
-export const rulingSchema = z.discriminatedUnion('kind', [identityRulingSchema, imageAuthorityRulingSchema]);
+/**
+ * W2b.2 (ADR 0110): a grouping ruling. These pages are one entity: its name, type and other names, and the pages it
+ * gathers (an index's whole subtree, named by the index's name with its page id as a pin, and pages by name or
+ * pattern). It beats the import's generic grouping rules, and the type guard does not apply inside it: every page it
+ * gathers is one of the entity's documents, whatever its Reference Type.
+ */
+export const groupingRulingSchema = z
+  .object({
+    kind: z.literal('grouping'),
+    key: z.string().min(1),
+    summary: z.string().min(1).optional(),
+    words: z.string().min(1),
+    decidedOn: day,
+    entity: z
+      .object({
+        name: z.string().min(1),
+        /** The wiki type (culture, polity, place…). */
+        type: z.string().min(1),
+        otherNames: z.array(z.string().min(1)).optional(),
+      })
+      .strict(),
+    gathers: z
+      .object({
+        /** Indexes whose whole subtree the entity gathers: by name, with the index's page id when known (it wins). */
+        subtrees: z
+          .array(z.object({ index: z.string().min(1), id: z.string().min(1).optional() }).strict())
+          .optional(),
+        /** Pages by id or name (with or without the prefix; `*` matches anything; case ignored). */
+        pages: z.array(z.string().min(1)).optional(),
+      })
+      .strict()
+      .refine((g) => (g.subtrees?.length ?? 0) + (g.pages?.length ?? 0) > 0, {
+        message: 'a grouping ruling gathers at least one subtree or page',
+      }),
+  })
+  .strict();
+
+export const rulingSchema = z.discriminatedUnion('kind', [
+  identityRulingSchema,
+  imageAuthorityRulingSchema,
+  groupingRulingSchema,
+]);
 export const rulingsFileSchema = z.object({ rulings: z.array(rulingSchema) }).strict();
 
 export type IdentityRuling = z.infer<typeof identityRulingSchema>;
 export type ImageAuthorityRuling = z.infer<typeof imageAuthorityRulingSchema>;
+export type GroupingRuling = z.infer<typeof groupingRulingSchema>;
 export type OwnerRuling = z.infer<typeof rulingSchema>;
 
 export class RulingsFileError extends Error {
@@ -140,9 +184,11 @@ const summaryOf = (r: OwnerRuling): string =>
   r.summary ??
   (r.kind === 'identity'
     ? `${r.person.name}: one person, ${r.incarnations.length} incarnation${r.incarnations.length === 1 ? '' : 's'} (${r.incarnations.map((i) => i.name).join('; ')})`
-    : r.pageType
-      ? `Images on ${r.pageType.lifecycle} ${r.pageType.referenceType} pages: ${r.authority.replace(/_/g, ' ')}`
-      : `Images of ${r.depicts ?? '?'}: ${r.authority.replace(/_/g, ' ')}`);
+    : r.kind === 'grouping'
+      ? `${r.entity.name} (${r.entity.type}): one entity${r.entity.otherNames?.length ? `, also called ${r.entity.otherNames.join('; ')}` : ''}`
+      : r.pageType
+        ? `Images on ${r.pageType.lifecycle} ${r.pageType.referenceType} pages: ${r.authority.replace(/_/g, ' ')}`
+        : `Images of ${r.depicts ?? '?'}: ${r.authority.replace(/_/g, ' ')}`);
 
 export interface StoredRuling {
   readonly key: string;

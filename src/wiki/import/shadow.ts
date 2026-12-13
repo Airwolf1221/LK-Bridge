@@ -12,7 +12,8 @@ import { isHiddenDocument } from '../../documents/hidden.js';
 import { plainText, type BlockContent } from '../content.js';
 import type { WikiService } from '../service.js';
 import { viewHref } from '../views.js';
-import { derivedUid, documentHref } from './blocks.js';
+import { derivedUid, documentHref, rewriteImageAddresses, type LocalImageOf } from './blocks.js';
+import { lkRefOf } from './images.js';
 import { classifyName } from '../../tree/classify.js';
 import { layWorld } from './source.js';
 
@@ -155,7 +156,16 @@ export interface ShadowReport {
   readonly wiki: string;
   readonly snapshot: string;
   readonly comparedAt: string;
-  readonly pages: { readonly compared: number; readonly matching: number; readonly differing: number };
+  readonly pages: {
+    readonly compared: number;
+    readonly matching: number;
+    readonly differing: number;
+    /**
+     * W2b.2 (ADR 0110): pages that match only once the import's own address rewrite (W2b.1, amendment C) is applied to
+     * LegendKeeper's side: a LegendKeeper image address in the words, for an asset the wiki holds, read as the wiki's.
+     */
+    readonly matchedByAddressRewrite?: number;
+  };
   readonly differing: { page: string; document: string; difference: FirstDifference | null; why?: string }[];
   /**
    * W2b (ADR 0108, part 4 item 8): converted collections, compared by the pages listed: each LegendKeeper collection
@@ -268,6 +278,18 @@ export async function shadowCompare(
     if (ids.length === 0) return c.filter !== null && /parent/i.test(JSON.stringify(c.filter));
     return kids.size === ids.length && new Set(ids).size === ids.length && ids.every((i) => kids.has(i));
   };
+  // W2b.2 (ADR 0110): the wiki's own address for each LegendKeeper image it holds (as the import rewrote the words).
+  const heldFile = svc.db.prepare(
+    `SELECT i.file_sha256 AS file FROM image_lk l JOIN images i ON i.entity_id = l.entity_id
+      WHERE l.wiki_id = ? AND l.lk_ref = ? AND l.state = 'local'`,
+  );
+  const localOf: LocalImageOf = (url) => {
+    const img = world.images.get(url);
+    const row = heldFile.get(w.id, lkRefOf(url, img?.assetId ?? world.assets.get(url) ?? null)) as
+      { file: string } | undefined;
+    return row ? { file: row.file, image: '' } : null;
+  };
+  let matchedByAddressRewrite = 0;
   const collections = { compared: 0, matching: 0, differing: [] as CollectionDifference[] };
   const differing: ShadowReport['differing'] = [];
   let matching = 0;
@@ -278,12 +300,14 @@ export async function shadowCompare(
       continue;
     }
     let same = true;
+    let byRewrite = false;
     // W2a.2: every tab of a governance page is imported (the root's unlisted tabs as guides), so all are compared.
     for (const d of page.docs.values()) {
       if (d.type !== 'page' || isHiddenDocument(d.name)) continue;
       const piece = await source.piece(d.sha256);
       const lkBlocks = isObj(piece) && Array.isArray(piece.blocks) ? (piece.blocks as unknown[]) : [];
-      const lk = lkPlainText(lkBlocks, linkWords);
+      const lkRaw = lkPlainText(lkBlocks, linkWords);
+      const lk = rewriteImageAddresses(lkRaw, localOf);
       // A tab of a governance, guide or narrative page became a wiki-level document; any other, its entity's document.
       const uid = docKeys.get(d.id) ?? derivedUid('d', `${wiki}|doc:${d.id}`);
       if (svc.store.versionOf('document', uid) === null) {
@@ -301,6 +325,7 @@ export async function shadowCompare(
       );
       const text = wikiPlainText(wikiBlocks);
       const diff = firstDifference(lk, text);
+      if (!diff && lk !== lkRaw) byRewrite = true;
       if (diff) {
         same = false;
         differing.push({ page: r.name, document: d.name ?? d.id, difference: diff });
@@ -333,7 +358,10 @@ export async function shadowCompare(
         });
       }
     }
-    if (same) matching++;
+    if (same) {
+      matching++;
+      if (byRewrite) matchedByAddressRewrite++;
+    }
   }
   const last = svc.db
     .prepare(
@@ -352,7 +380,7 @@ export async function shadowCompare(
     wiki,
     snapshot: world.newest.id,
     comparedAt: new Date().toISOString(),
-    pages: { compared: rows.length, matching, differing: rows.length - matching },
+    pages: { compared: rows.length, matching, differing: rows.length - matching, matchedByAddressRewrite },
     differing,
     collections,
     mentions: {
@@ -375,7 +403,7 @@ export async function shadowCompare(
 
 export function summariseShadow(r: ShadowReport): string {
   const lines = [
-    `Shadow comparison of the wiki “${r.wiki}” with snapshot ${r.snapshot}: ${r.pages.compared} pages compared, ${r.pages.matching} match exactly, ${r.pages.differing} differ.`,
+    `Shadow comparison of the wiki “${r.wiki}” with snapshot ${r.snapshot}: ${r.pages.compared} pages compared, ${r.pages.matching} match exactly, ${r.pages.differing} differ${r.pages.matchedByAddressRewrite ? ` (${r.pages.matchedByAddressRewrite} of the matching pages match once LegendKeeper's image addresses for images the wiki holds are read as the wiki's own, as the import rewrote them)` : ''}.`,
     `Converted collections, by the pages listed: ${r.collections.compared} compared, ${r.collections.matching} match, ${r.collections.differing.length} differ.`,
     `Mentions: ${r.mentions.resolved} resolved, ${r.mentions.unresolved} unresolved. Facts: ${r.facts.mapped} mapped, ${r.facts.unmapped} unmapped. Unclassified pages: ${r.unclassified.length}.`,
   ];

@@ -624,6 +624,27 @@ export function convertBlocks(
 const ADDRESS_RE = /https?:\/\/[^\s<>"'()[\]{}]+/giu;
 
 /**
+ * W2b.1: each LegendKeeper image address in some words that the wiki holds, as the wiki's own address (`/wiki-images/…`);
+ * a full stop or comma after an address is kept after it. W2b.2 (ADR 0110): shared with the shadow comparison, which
+ * applies it to LegendKeeper's side before comparing. `onRewrite` is called once for each address rewritten.
+ */
+export function rewriteImageAddresses(
+  text: string,
+  localOf: LocalImageOf,
+  onRewrite: () => void = () => {},
+): string {
+  if (!text.includes('://')) return text;
+  return text.replace(ADDRESS_RE, (whole) => {
+    // A sentence's full stop or comma after the address is not part of it.
+    const url = whole.replace(/[.,;:!?]+$/u, '');
+    const local = localOf(url);
+    if (!local) return whole;
+    onRewrite();
+    return `${imageUrlOf(local.file)}${whole.slice(url.length)}`;
+  });
+}
+
+/**
  * W2b.1: a LegendKeeper image address in a block's words (its text, a link's target, a caption) becomes the wiki's own
  * address for the image (`/wiki-images/…`) where the wiki holds the asset; the words around it are kept as they are.
  * An image block's own `source` (an image still awaiting download) is left alone: it is state, not words.
@@ -636,14 +657,9 @@ export function rewriteAddresses(
   if (b.content.type === 'image') return b;
   let changed = false;
   const fix = (text: string): string =>
-    text.replace(ADDRESS_RE, (whole) => {
-      // A sentence's full stop or comma after the address is not part of it.
-      const url = whole.replace(/[.,;:!?]+$/u, '');
-      const local = localOf(url);
-      if (!local) return whole;
+    rewriteImageAddresses(text, localOf, () => {
       changed = true;
       stats.proseAddresses++;
-      return `${imageUrlOf(local.file)}${whole.slice(url.length)}`;
     });
   const walk = (v: unknown): unknown => {
     if (typeof v === 'string') return v.includes('://') ? fix(v) : v;

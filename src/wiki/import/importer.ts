@@ -27,7 +27,6 @@ import { labelContext, labelsOf, type Lifecycle } from '../../appraisal/scope.js
 import type { Working } from '../../appraisal/overlay.js';
 import { schemaField } from '../../config/registry.js';
 import { classifyName } from '../../tree/classify.js';
-import { tablesOf } from '../../chronology/table.js';
 import { blockContentSchema, type BlockContent } from '../content.js';
 import { WikiCalendar, type DatePoint, type DateSpec } from '../dates.js';
 import type { WikiService } from '../service.js';
@@ -75,6 +74,8 @@ import {
   type GovernanceClaim,
   type GuardThresholds,
 } from './plan.js';
+import { checkCalendar, pairChronologyRows, type ChronologyDoc } from './chronology.js';
+import { compareIdentityCopy } from './identity-copies.js';
 import { emptyReport, finishReport, type ImportReport } from './report.js';
 import { layWorld, type BridgeReader, type ProjectInfo, type World } from './source.js';
 
@@ -90,7 +91,7 @@ const NAV_REASON = 'a [NAV] index';
 /** W2b (part 4 item 2): the identity fields a relationship page copies from its participants. */
 const IDENTITY_COPY = new Set(['culture', 'surname', 'given_name']);
 
-export const IMPORT_VERSION = 'w2b-2';
+export const IMPORT_VERSION = 'w2b-3';
 const NOTE = 'imported without dates';
 const PLACEHOLDERS = new Set([
   'unestablished',
@@ -222,6 +223,8 @@ interface Subject {
    * life), and the ruling's record uid. Only a ruling makes incarnations; nothing infers them.
    */
   identity?: { key: string; uid: string; incarnations: IdentityRuling['incarnations'] };
+  /** W2b.2 (ADR 0110): an owner's grouping ruling made this entity (its name, type and other names stand). */
+  grouping?: { key: string; uid: string; names: string[] };
   /** W2b: page id → the incarnation it belongs to (its index in `identity.incarnations`); absent: the person. */
   lifeOf?: Map<string, number>;
   /** A timeline event's source (or, `row`, a chronology table row with no timeline event). */
@@ -343,13 +346,6 @@ function roleAfter(display: string, subject: string): string | null {
   return null;
 }
 
-/**
- * W2b.1: a relationship page's identity copy that is a placeholder, not a value: “Not applicable …”, “N/A”, “shared
- * relationship”, “jointly owned” (or held), “see the participants” and the like. (“Both adopted Menkheti” is a value.)
- */
-export const IDENTITY_PLACEHOLDER =
-  /^(?:not applicable|n\/a\b|none\b|shared(?: relationship| between| by)?\b|joint(?:ly)?(?: owned| held| shared)?\b|see (?:each|the|both)?\s*participants?|varies\b|various\b|per participant)/iu;
-
 /** Order keys compared element by element (numbers as numbers, text as text; a shorter key first). */
 function compareOrder(a: readonly (string | number)[], b: readonly (string | number)[]): number {
   for (let i = 0; i < Math.min(a.length, b.length); i++) {
@@ -360,6 +356,50 @@ function compareOrder(a: readonly (string | number)[], b: readonly (string | num
     return String(x) < String(y) ? -1 : 1;
   }
   return a.length - b.length;
+}
+
+/**
+ * W2b.2 (ADR 0110): a relationship Subject's parts, split on “&”, “and”, “;” and a list's commas outside brackets; each
+ * with its names to try: the part with its bracketed notes and descriptor dropped, then any “later X” or “formerly X”
+ * written in a bracket.
+ */
+export function participantParts(text: string): { text: string; names: string[] }[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let cur = '';
+  const flush = () => {
+    if (cur.trim()) parts.push(cur.trim());
+    cur = '';
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if ('([{'.includes(ch)) depth++;
+    else if (')]}'.includes(ch)) depth = Math.max(0, depth - 1);
+    if (depth === 0) {
+      if (ch === ';' || ch === ',' || ch === '&') {
+        flush();
+        continue;
+      }
+      const and = /^\s+and\s+/iu.exec(text.slice(i));
+      if (and && /\s/u.test(ch)) {
+        flush();
+        i += and[0].length - 1;
+        continue;
+      }
+    }
+    cur += ch;
+  }
+  flush();
+  return parts.map((part) => {
+    const extra: string[] = [];
+    const bare = part.replace(/\s*[([{]([^()[\]{}]*)[)\]}]/gu, (_m, inner: string) => {
+      const later = /\b(?:later|formerly|n[ée]e|born)\s+(.+)$/iu.exec(inner.trim());
+      if (later) extra.push(later[1]!.trim());
+      return ' ';
+    });
+    const name = subjectName(bare.replace(/\s+/gu, ' ').trim());
+    return { text: part, names: [name, ...extra].filter((x) => x !== '') };
+  });
 }
 
 // ------------------------------------------------------------------------------------------------- the import
@@ -944,19 +984,21 @@ export class Importer {
             : plan.display;
       }
     }
+    // W2b.2 (ADR 0110): the owner's grouping rulings and the generic grouping rules G1, G3 and G2.
+    this.groupPages(clashes);
     // W2b (ADR 0108): the owner's identity rulings, before names and entities are settled.
     this.applyIdentityRulings();
     // Names, types and participants.
     for (const s of this.subjects.values()) {
       const pages = s.pages.map((id) => this.plans.get(id)!);
       const core = pages.find((p) => p.canonicalName) ?? null;
-      if (core?.canonicalName && !s.identity) s.name = core.canonicalName;
+      if (core?.canonicalName && !s.identity && !s.grouping) s.name = core.canonicalName;
       if (!s.type) {
         const t = pages.map((p) => p.type).find((x) => x);
         s.type = t ?? '';
       }
       const kinds = new Set(pages.map((p) => p.type).filter((x): x is string => !!x && x !== 'generated'));
-      if (kinds.size > 1)
+      if (kinds.size > 1 && !s.grouping)
         this.report.enrichment.push({
           subject: s.name,
           why: `its pages' Reference Types are of several types (${[...kinds].sort().join(', ')}): imported as one ${s.type || 'entity'}, for the owner to check`,
@@ -1005,44 +1047,14 @@ export class Importer {
     this.likelySplits();
     this.report.grouping.rejoined = [...this.rejoined.values()].sort((a, b) => a.page.localeCompare(b.page));
     // Relationship participants (after every page's entity is known).
-    for (const s of this.subjects.values()) {
-      if (s.type !== 'relationship') continue;
-      const anchor = this.plans.get(s.anchor)!;
-      const found = new Set<string>();
-      for (const m of anchor.subjectMentions) {
-        const e = this.pageEntity.get(m);
-        if (e && e !== this.pageEntity.get(anchor.id)) found.add(e);
-      }
-      if (found.size === 0) {
-        const text = anchor.subjectText ?? templated(anchor.display)?.subject ?? anchor.display;
-        for (const part of text.split(/\s+(?:&|and)\s+/u)) {
-          const hits = [...this.subjects.values()].filter(
-            (x) => !x.event && x.type !== 'relationship' && normKey(x.name) === normKey(part.trim()),
-          );
-          // W2a.2: a name two entities share names neither (never guessed).
-          if (hits.length === 1) found.add(derivedUid('e', `${this.wiki}|subject:${hits[0]!.key}`));
-        }
-      }
-      s.participants.push(...found);
-      if (found.size < 2)
-        this.report.enrichment.push({
-          subject: s.name,
-          why: `a relationship whose participants could be found for ${found.size} of its sides (from its Subject and its name)`,
-        });
-    }
+    this.resolveParticipants();
     // Timeline events (from canon and generated pages' time documents), and the chronology tables' rows that have no
     // timeline event (W2a.1: an age table's undated or unsynchronised row would otherwise be lost with the table).
     const cal = this.planCal;
     const links = this.bridge.chronologyLinks(this.project.id);
-    const linkedRows = new Set([...links.values()].map((l) => `${l.tableDocument}:${l.rowId}`));
-    const cols = isObj(chronology?.columns) ? chronology.columns : {};
-    const eventCol = normKey(str(cols.event) ?? 'Historical Event');
-    const dateCol = normKey(str(cols.date) ?? 'Date');
     for (const plan of this.plans.values()) {
       if (!['canon', 'generated', 'index'].includes(plan.disposition)) continue;
       const w = this.world.pages.get(plan.id)!;
-      const names = new Set<string>();
-      let events = 0;
       for (const d of w.docs.values()) {
         if (d.type !== 'time') continue;
         const piece = await this.source.piece(d.sha256);
@@ -1074,8 +1086,6 @@ export class Importer {
             }
           const key = `event:${d.id}:${id}`;
           const name = str(ev.name)?.trim() || `Event ${id}`;
-          names.add(normKey(name));
-          events++;
           this.subjects.set(key, {
             key,
             type: 'event',
@@ -1088,40 +1098,47 @@ export class Importer {
         }
       }
       if (plan.disposition !== 'generated') continue;
-      // The age tables: a row linked to a timeline event (chronology_links), or one naming an event of this page, is
-      // that event; any other row is an event of its own, dated by its Date cell where the calendar reads it.
-      const rows: { doc: string; id: string; name: string; dateText: string; page: string | null }[] = [];
-      let tableRows = 0;
-      for (const d of w.docs.values()) {
-        if (d.type !== 'page') continue;
-        const piece = await this.source.piece(d.sha256);
-        const blocks = isObj(piece) && Array.isArray(piece.blocks) ? (piece.blocks as unknown[]) : [];
-        for (const t of tablesOf(blocks)) {
-          const head = t.header.cells.map((c) => normKey(c.text));
-          const ei = head.indexOf(eventCol);
-          const di = head.indexOf(dateCol);
-          if (ei < 0 || di < 0) continue;
-          t.rows.forEach((r, i) => {
-            tableRows++;
-            const name = r.cells[ei]?.text ?? '';
-            if (name === '') return;
-            if (r.id && linkedRows.has(`${d.id}:${r.id}`)) return;
-            if (names.has(normKey(name))) return;
-            rows.push({
-              doc: d.id,
-              id: r.id ?? `#${t.index}.${i}`,
-              name,
-              dateText: r.cells[di]?.text ?? '',
-              page: r.cells[ei]?.mentions[0]?.resourceId ?? null,
-            });
-          });
-        }
-      }
+      // The age tables (W2b.2, ADR 0110): each row paired with its timeline event by the chronology check's own code
+      // (src/wiki/import/chronology.ts), so the import and the check never disagree; a row the check pairs with no
+      // event is an event of its own, dated by its Date cell where the calendar reads it.
+      const tabs: ChronologyDoc[] = [];
+      for (const d of w.docs.values())
+        tabs.push({ id: d.id, name: d.name ?? '', type: d.type, piece: await this.source.piece(d.sha256) });
+      const pairing = await pairChronologyRows({
+        pageId: plan.id,
+        docs: tabs,
+        settings: chronology,
+        calendar: checkCalendar(this.bridge.calendar(this.project.id)?.definition ?? null),
+        links,
+        tableOnly: this.bridge.tableOnlyMarks(this.project.id),
+      });
+      if (pairing.tableRows > 0)
+        this.report.events.tableRows = {
+          rows: (this.report.events.tableRows?.rows ?? 0) + pairing.tableRows,
+          paired: (this.report.events.tableRows?.paired ?? 0) + pairing.paired,
+          pairedBy: Object.fromEntries(
+            [
+              ...new Set([
+                ...Object.keys(this.report.events.tableRows?.pairedBy ?? {}),
+                ...Object.keys(pairing.pairedBy),
+              ]),
+            ]
+              .sort()
+              .map((k) => [k, (this.report.events.tableRows?.pairedBy[k] ?? 0) + (pairing.pairedBy[k] ?? 0)]),
+          ),
+        };
+      const rows = pairing.unpaired;
       if (rows.length === 0) continue;
-      // Rows the timelines should hold but no event matched mean the matching failed: then no row is made an event.
-      if (rows.length > Math.max(0, tableRows - events)) {
+      // Rows the timelines should hold but no event matched mean the matching failed: then no row is made an event,
+      // and each such row is named.
+      if (rows.length > Math.max(0, pairing.tableRows - pairing.events)) {
         this.report.warnings.push(
-          `${plan.rawName}: ${rows.length} of its ${tableRows} chronology table rows match no timeline event, more than the ${Math.max(0, tableRows - events)} its ${events} events leave: the rows are not imported as events of their own (chronology_links may be out of date; run the chronology check).`,
+          `${plan.rawName}: ${rows.length} of its ${pairing.tableRows} chronology table rows match no timeline event, more than the ${Math.max(0, pairing.tableRows - pairing.events)} its ${pairing.events} events leave: the rows are not imported as events of their own (chronology_links may be out of date; run the chronology check). The rows: ${rows
+            .map(
+              (r) =>
+                `${tabs.find((t) => t.id === r.doc)?.name ?? r.doc} (${r.doc}) row ${r.id}: “${r.name}”, date “${r.dateText}”`,
+            )
+            .join('; ')}.`,
         );
         continue;
       }
@@ -1600,6 +1617,767 @@ export class Importer {
   /** W2b.1: what each entity id the import derives stands for (named in a failure). */
   private uidOrigin = new Map<string, string>();
 
+  // ----------------------------------------------------------------------------------------- grouping (W2b.2)
+
+  /** W2b.2: page id → the name of the subject the type guard kept it apart from (it is named by its own page name). */
+  private guarded = new Map<string, string>();
+  /** W2b.2: pages an owner's grouping ruling gathered (no generic rule moves them again). */
+  private ruled = new Set<string>();
+
+  /** A subject's type as far as it is known while grouping (its own, else its first typed page's). */
+  private typeOfSubject(s: Subject): string {
+    if (s.type) return s.type;
+    for (const id of s.pages) {
+      const t = this.plans.get(id)?.type;
+      if (t && t !== 'generated') return t;
+    }
+    return '';
+  }
+
+  /** A page that holds a character's identity (the pack's identity Reference Types: Core, Compact Character Reference). */
+  private isIdentityPage(p: PagePlan): boolean {
+    return p.referenceType !== null && this.identityTypes.has(normKey(p.referenceType));
+  }
+
+  private get identityTypes(): Set<string> {
+    const rules = this.project.pack?.rules ?? {};
+    const rt =
+      isObj(rules.retag) && Array.isArray(rules.retag.identityReferenceTypes)
+        ? (rules.retag.identityReferenceTypes as unknown[]).filter((x): x is string => typeof x === 'string')
+        : ['Character Core', 'Compact Character Reference'];
+    return new Set(rt.map(normKey));
+  }
+
+  /** A subject made of one canon page standing on its own (no index, nothing joined to it, no ruling). */
+  private isLone(s: Subject): boolean {
+    if (s.event || s.grouping || s.pages.length !== 1 || s.anchor !== s.pages[0]) return false;
+    const p = this.plans.get(s.anchor);
+    return !!p && p.disposition === 'canon' && p.type !== 'relationship' && p.type !== 'event';
+  }
+
+  /**
+   * Every name an entity goes by while grouping: its name, its index's name, its pages' Canonical Display Names, the
+   * aliases and former names of the pages that name it (its anchor and any page with a Canonical Display Name), and an
+   * owner's grouping ruling's names.
+   */
+  private namesOfSubject(s: Subject): Set<string> {
+    const out = new Set<string>([normKey(s.name)]);
+    const anchor = this.plans.get(s.anchor);
+    if (anchor) out.add(normKey(anchor.display));
+    for (const n of s.grouping?.names ?? []) out.add(normKey(n));
+    for (const id of s.pages) {
+      const p = this.plans.get(id);
+      if (!p) continue;
+      if (p.canonicalName) out.add(normKey(p.canonicalName));
+      const naming =
+        id === s.anchor ||
+        p.canonicalName !== null ||
+        (anchor?.disposition === 'index' &&
+          (normKey(subjectName(p.subjectText ?? '')) === normKey(anchor.display) ||
+            roleAfter(p.display, anchor.display) !== null));
+      if (!naming) continue;
+      for (const key of ['Aliases', 'Former Names', 'Former Name', 'Previous Names'])
+        for (const a of parseAliases(rowOf(p.rows, key)?.text ?? '')) out.add(normKey(a.name));
+    }
+    out.delete('');
+    return out;
+  }
+
+  /** The document name a page joining an entity takes: its role after one of the entity's names, else its type's role. */
+  private docNameIn(p: PagePlan, s: Subject, rest?: string): string {
+    for (const n of [s.name, ...(s.grouping?.names ?? []), this.plans.get(s.anchor)?.display ?? ''])
+      if (n) {
+        const r = roleAfter(p.display, n);
+        if (!r) continue;
+        // “Vulniras - Historical Territorial Geography - Region” in Vulniras: the document is the geography, not “… - Region”.
+        const tpl = templated(r);
+        return tpl && this.typeSuffixes(p).has(normKey(tpl.role)) ? tpl.subject : r;
+      }
+    if (rest) return rest;
+    return p.referenceType ? (this.roleOfType.get(normKey(p.referenceType)) ?? p.referenceType) : p.display;
+  }
+
+  /** Moves a page (and, when it is its subject's anchor, the whole subject) into another subject. */
+  private joinInto(pageId: string, into: Subject, docName?: string) {
+    const p = this.plans.get(pageId)!;
+    const from = p.subject ? this.subjects.get(p.subject) : undefined;
+    const moving = from && from.anchor === pageId ? [...from.pages] : [pageId];
+    for (const id of moving) {
+      const q = this.plans.get(id)!;
+      if (from) {
+        const i = from.pages.indexOf(id);
+        if (i >= 0) from.pages.splice(i, 1);
+      }
+      q.subject = into.key;
+      if (!into.pages.includes(id)) into.pages.push(id);
+      if (q.disposition === 'index' && id !== into.anchor) q.docName = q.display;
+    }
+    if (docName) p.docName = docName;
+    if (from && from.pages.length === 0) this.subjects.delete(from.key);
+  }
+
+  /**
+   * W2b.2 (ADR 0110): the owner's grouping rulings, then the generic rules G1 (the same Subject and type in the same
+   * place), G3 (a Subject that is the entity's name with more words, inside its subtree) and G2 (a Subject that names
+   * exactly one entity of the page's type), with the Reference Types classified in between (G2 joins through a dropped
+   * descriptor only a page of a document type). Never across types, never two entities that each have an index, never a
+   * character's identity page into another entity.
+   */
+  private groupPages(clashes: ReadonlyMap<string, { subject: string }>) {
+    for (const [id, c] of clashes) this.guarded.set(id, c.subject);
+    const g = this.report.grouping;
+    this.applyGroupingRulings();
+    this.groupSamePlace();
+    this.groupSubtrees();
+    this.classifyTypes();
+    this.groupBySubjectName();
+    // A page kept apart by the type guard is named by its own page name, never by the subject it clashed with.
+    for (const [id, clash] of this.guarded) {
+      const p = this.plans.get(id)!;
+      const s = p.subject ? this.subjects.get(p.subject) : undefined;
+      if (!s || s.anchor !== id || p.canonicalName || s.grouping) continue;
+      s.name = this.ownPageName(p, clash);
+    }
+    // Two documents of one entity never share a name: a later one takes its page's own name.
+    for (const s of this.subjects.values()) {
+      if (s.event || s.pages.length < 2) continue;
+      const seen = new Set<string>();
+      for (const id of s.pages) {
+        const p = this.plans.get(id)!;
+        if (p.disposition === 'working') continue;
+        if (seen.has(normKey(p.docName))) p.docName = p.display;
+        seen.add(normKey(p.docName));
+      }
+    }
+    g.joins.sort((a, b) => a.rule.localeCompare(b.rule) || a.page.localeCompare(b.page));
+    g.declined.sort((a, b) => a.rule.localeCompare(b.rule) || a.page.localeCompare(b.page));
+  }
+
+  /** A page's own name: its display name with the type suffix removed, unless that leaves the clashing subject's name. */
+  private ownPageName(p: PagePlan, clash: string): string {
+    const tpl = templated(p.display);
+    if (!tpl) return p.display;
+    const cut = this.typeSuffixes(p).has(normKey(tpl.role)) ? tpl.subject : p.display;
+    return normKey(cut) === normKey(clash) ? p.display : cut;
+  }
+
+  /** The words a page's name may end in to say its type: its Reference Type (with and without “Reference”), role, type. */
+  private typeSuffixes(p: PagePlan): Set<string> {
+    const rt = p.referenceType ? normKey(p.referenceType) : null;
+    return new Set(
+      [
+        rt,
+        rt?.replace(/ reference$/u, ''),
+        rt ? normKey(this.roleOfType.get(rt) ?? '') : null,
+        p.type,
+        p.type ? normKey(IMPORT_TYPES[p.type]?.label ?? '') : null,
+      ].filter((x): x is string => !!x),
+    );
+  }
+
+  /** The owner's grouping rulings: each gathers its pages into one entity of its type, beating every generic rule. */
+  private applyGroupingRulings() {
+    for (const r of this.rulings) {
+      if (r.ruling.kind !== 'grouping') continue;
+      const ru = r.ruling;
+      if (!IMPORT_TYPES[ru.entity.type]) {
+        this.report.warnings.push(
+          `The owner's grouping ruling “${r.key}”: “${ru.entity.type}” is not a wiki type (${Object.keys(IMPORT_TYPES).sort().join(', ')}); it is not applied.`,
+        );
+        this.report.grouping.rulings.push({
+          ruling: r.key,
+          entity: ru.entity.name,
+          type: ru.entity.type,
+          applied: false,
+          how: 'its type is not a wiki type',
+          pages: [],
+          unmatched: [],
+        });
+        continue;
+      }
+      const unmatched: string[] = [];
+      const gathered: string[] = [];
+      let root: string | null = null;
+      const add = (id: string) => {
+        const p = this.plans.get(id);
+        if (!p || gathered.includes(id)) return;
+        if (!['canon', 'index', 'working'].includes(p.disposition) && id !== root) return;
+        gathered.push(id);
+      };
+      for (const sel of ru.gathers.subtrees ?? []) {
+        const indexes = [...this.plans.values()].filter(
+          (p) => p.kind === 'index' && !['archived', 'legacy', 'governance'].includes(p.disposition),
+        );
+        const byId = sel.id ? indexes.find((p) => p.id === sel.id) : undefined;
+        const byName = indexes.filter((p) => normKey(p.display) === normKey(sel.index));
+        const hit = byId ?? (byName.length === 1 ? byName[0] : undefined);
+        if (sel.id && !byId && hit)
+          this.report.warnings.push(
+            `The owner's grouping ruling “${r.key}”: no index has the id ${sel.id}; the index named “${sel.index}” (${hit.id}) is used.`,
+          );
+        if (!hit) {
+          unmatched.push(
+            byName.length > 1 ? `${sel.index} (${byName.length} indexes have that name)` : sel.index,
+          );
+          continue;
+        }
+        root ??= hit.id;
+        const stack = [hit.id];
+        while (stack.length) {
+          const id = stack.pop()!;
+          add(id);
+          stack.push(...(this.children.get(id) ?? []));
+        }
+      }
+      for (const sel of ru.gathers.pages ?? []) {
+        const m = pageMatcher(sel);
+        const hits = [...this.plans.values()].filter(
+          (p) => ['canon', 'index', 'working'].includes(p.disposition) && m(p),
+        );
+        if (!hits.length) unmatched.push(sel);
+        for (const h of hits) add(h.id);
+      }
+      const names = [ru.entity.name, ...(ru.entity.otherNames ?? [])];
+      const wanted = new Set(names.map(normKey));
+      let target: Subject | undefined;
+      let how: string;
+      if (root) {
+        const idx = this.plans.get(root)!;
+        target = idx.subject ? this.subjects.get(idx.subject) : undefined;
+        if (!target || target.anchor !== root) {
+          // The index becomes the entity's own (a navigation index the ruling says is the entity's).
+          if (idx.disposition !== 'index') {
+            this.report.pages.byDisposition[idx.disposition] =
+              (this.report.pages.byDisposition[idx.disposition] ?? 0) - 1;
+            idx.disposition = 'index';
+            idx.reason = `the index of ${ru.entity.name}, by the owner's grouping ruling “${r.key}”`;
+          }
+          target = {
+            key: root,
+            type: ru.entity.type,
+            name: ru.entity.name,
+            pages: [root],
+            anchor: root,
+            participants: [],
+          };
+          this.subjects.set(root, target);
+          idx.subject = root;
+          idx.docName = 'Index';
+        }
+        how = `the subtree of the index “${idx.display}”`;
+      } else {
+        const named = [...this.subjects.values()].filter(
+          (s) =>
+            !s.event &&
+            this.typeOfSubject(s) === ru.entity.type &&
+            !gathered.includes(s.anchor) &&
+            [...this.namesOfSubject(s)].some((n) => wanted.has(n)),
+        );
+        if (named.length === 1) {
+          target = named[0]!;
+          how = `the ${ru.entity.type} “${target.name}”`;
+        } else {
+          const first = gathered
+            .map((id) => this.plans.get(id)!.subject)
+            .find((k) => k && this.subjects.has(k));
+          target = first ? this.subjects.get(first) : undefined;
+          how = 'its own pages';
+          if (target) {
+            const others = [...this.subjects.values()].filter(
+              (s) => !s.event && [...this.namesOfSubject(s)].some((n) => wanted.has(n)) && s !== target,
+            );
+            this.report.warnings.push(
+              `The owner's grouping ruling “${r.key}”: ${named.length > 1 ? `${named.length} entities of type ${ru.entity.type} carry its names` : `no ${ru.entity.type} is named ${ru.entity.name}`}${others.length && named.length === 0 ? ` (${others.map((s) => `${s.name}, a ${this.typeOfSubject(s) || 'entity'}`).join('; ')} carries one of its names)` : ''}: its pages are made one entity of their own.`,
+            );
+          }
+        }
+      }
+      if (!target) {
+        this.report.grouping.rulings.push({
+          ruling: r.key,
+          entity: ru.entity.name,
+          type: ru.entity.type,
+          applied: false,
+          how: 'none of its pages is imported',
+          pages: [],
+          unmatched,
+        });
+        continue;
+      }
+      for (const id of gathered) {
+        const p = this.plans.get(id)!;
+        if (p.disposition === 'working') {
+          p.subject = target.key;
+          continue;
+        }
+        if (p.subject === target.key) {
+          this.ruled.add(id);
+          continue;
+        }
+        const named = { ...target, name: ru.entity.name, grouping: { key: r.key, uid: r.uid, names } };
+        this.joinInto(id, target, this.docNameIn(p, named));
+        this.ruled.add(id);
+      }
+      for (const id of target.pages) this.ruled.add(id);
+      target.type = ru.entity.type;
+      target.name = ru.entity.name;
+      target.grouping = { key: r.key, uid: r.uid, names };
+      this.report.grouping.rulings.push({
+        ruling: r.key,
+        entity: ru.entity.name,
+        type: ru.entity.type,
+        applied: true,
+        how,
+        pages: target.pages.map((id) => this.plans.get(id)!.rawName).sort(),
+        unmatched,
+      });
+    }
+  }
+
+  /** Records a join for the report. */
+  private joined(rule: 'G1' | 'G2' | 'G3', p: PagePlan, into: Subject, how: string) {
+    this.report.grouping.joins.push({
+      rule,
+      page: p.rawName,
+      entity: into.name,
+      type: this.typeOfSubject(into),
+      how,
+    });
+  }
+
+  private declined(rule: 'G1' | 'G2' | 'G3', p: PagePlan, why: string) {
+    this.report.grouping.declined.push({ rule, page: p.rawName, why });
+    this.report.enrichment.push({ subject: p.display, why: `${rule} declined to join it: ${why}` });
+  }
+
+  /**
+   * The page's whole Subject, normalised, or null when it has none. G1 compares the whole Subject (the amendment to
+   * W2b.2): pages under one parent sharing only a prefix (“Falkenreich - Imperial Diet”, “Falkenreich - Imperial High
+   * Court”) are distinct entities. Dropping a descriptor stays only where G2 allows it.
+   */
+  private wholeSubject(p: PagePlan): string | null {
+    if (!p.subjectText) return null;
+    const b = normKey(p.subjectText);
+    return b === '' ? null : b;
+  }
+
+  /**
+   * G1: pages with the same whole Subject and the same type in the same place are one entity: the same parent (a folder
+   * or a page), or nested under a page with that Subject and type.
+   */
+  private groupSamePlace() {
+    const free = (p: PagePlan) => {
+      const s = p.subject ? this.subjects.get(p.subject) : undefined;
+      return !!s && this.isLone(s) && !this.ruled.has(p.id) && !!p.type && p.type !== 'generated';
+    };
+    // Nested under a page with that Subject and type (the nearest such page above, through pages only).
+    const ordered = [...this.plans.values()].sort(
+      (a, b) => this.pathOf(a.id).ids.length - this.pathOf(b.id).ids.length,
+    );
+    for (const p of ordered) {
+      if (!free(p)) continue;
+      const base = this.wholeSubject(p);
+      if (!base) continue;
+      for (let cur = p.parentId; cur; cur = this.plans.get(cur)?.parentId ?? null) {
+        const q = this.plans.get(cur);
+        if (!q || q.kind === 'index' || q.kind === 'root' || q.disposition !== 'canon') break;
+        if (this.wholeSubject(q) !== base) continue;
+        const into = q.subject ? this.subjects.get(q.subject) : undefined;
+        if (!into || into.event) break;
+        if (q.type !== p.type) {
+          this.guarded.set(p.id, into.name);
+          this.report.enrichment.push({
+            subject: p.display,
+            why: `nested under “${q.display}”, whose Subject is its own, but it is a ${p.type} page and that a ${q.type}: imported as its own ${p.type}`,
+          });
+          break;
+        }
+        if (this.isIdentityPage(p)) {
+          this.declined(
+            'G1',
+            p,
+            `a character identity page (${p.referenceType}) is never folded into another entity`,
+          );
+          break;
+        }
+        this.joinInto(p.id, into, this.docNameIn(p, into));
+        this.joined('G1', p, into, `nested under “${q.display}”, with the same Subject and type`);
+        break;
+      }
+    }
+    // The same parent.
+    const groups = new Map<string, PagePlan[]>();
+    for (const p of this.plans.values()) {
+      if (!free(p) || !p.parentId) continue;
+      const base = this.wholeSubject(p);
+      if (!base) continue;
+      const k = `${p.parentId}\u0000${p.type}\u0000${base}`;
+      groups.set(k, [...(groups.get(k) ?? []), p]);
+    }
+    for (const list of groups.values()) {
+      if (list.length < 2) continue;
+      const ids = list.filter((p) => this.isIdentityPage(p));
+      if (ids.length > 1) {
+        for (const p of list)
+          this.declined(
+            'G1',
+            p,
+            `${ids.length} character identity pages share its Subject and place: never folded together`,
+          );
+        continue;
+      }
+      // The anchor: the identity page, else a page whose Reference Type the pack says defines the entity, else the first.
+      const sorted = [...list].sort((a, b) => a.rawName.localeCompare(b.rawName));
+      const anchor =
+        ids[0] ?? sorted.find((p) => this.packDefines(p.referenceType)?.defines === true) ?? sorted[0]!;
+      const into = this.subjects.get(anchor.subject!)!;
+      for (const p of sorted) {
+        if (p === anchor) continue;
+        this.joinInto(p.id, into, this.docNameIn(p, into));
+        this.joined(
+          'G1',
+          p,
+          into,
+          `the same Subject (“${p.subjectText!.trim()}”) and type as “${anchor.display}”, under the same parent`,
+        );
+      }
+      anchor.docName = this.docNameIn(anchor, into);
+    }
+  }
+
+  /**
+   * G3: within an entity's own subtree (through navigation folders, stopping at any other entity), a page of the same type
+   * whose Subject is the entity's name followed by more words (not a descriptor after a dash, a colon or a bracket) is
+   * one of its documents.
+   */
+  private groupSubtrees() {
+    for (const p of [...this.plans.values()]) {
+      const own = p.subject ? this.subjects.get(p.subject) : undefined;
+      if (!own || !this.isLone(own) || this.ruled.has(p.id) || !p.type || !p.subjectText) continue;
+      if (this.isIdentityPage(p)) continue;
+      const subj = normKey(p.subjectText);
+      for (let cur = p.parentId; cur; cur = this.plans.get(cur)?.parentId ?? null) {
+        const a = this.plans.get(cur);
+        if (!a || a.kind === 'root') break;
+        const s = a.subject ? this.subjects.get(a.subject) : undefined;
+        if (!s || s.event || s === own) continue; // a navigation folder: on up
+        if (this.typeOfSubject(s) !== p.type) {
+          const named = [...this.namesOfSubject(s)].find((n) => subj.startsWith(`${n} `));
+          if (named) {
+            this.guarded.set(p.id, s.name);
+            this.declined(
+              'G3',
+              p,
+              `its Subject begins with the name of “${s.name}”, above it, but it is a ${p.type} page and that a ${this.typeOfSubject(s) || 'entity'}`,
+            );
+          }
+          break;
+        }
+        const name = [...this.namesOfSubject(s)]
+          .filter((n) => subj.startsWith(`${n} `) && /^[\p{L}\p{N}]/u.test(subj.slice(n.length + 1)))
+          .sort((x, y) => y.length - x.length)[0];
+        if (name) {
+          const rest = p.subjectText.trim().slice(name.length).trim();
+          this.joinInto(p.id, s, this.docNameIn(p, s, rest || undefined));
+          this.joined(
+            'G3',
+            p,
+            s,
+            `inside the subtree of “${a.display}”; its Subject is the entity's name “${name}” with more words`,
+          );
+        }
+        break;
+      }
+    }
+  }
+
+  /**
+   * What the pack says about a Reference Type: whether its pages define an entity of their own, or null when it says
+   * nothing (then the import decides). The identity types define; the other types of their category are a character's
+   * documents; a type whose role names its category, or a kind the pack's owner table gives the category (Region,
+   * Continent, Settlement…; a race's own Reference Types), defines.
+   */
+  private packDefines(referenceType: string | null): { defines: boolean; why: string } | null {
+    if (!referenceType) return null;
+    const k = normKey(referenceType);
+    if (this.identityTypes.has(k))
+      return { defines: true, why: 'the pack: a character identity Reference Type' };
+    const cat = this.categories.get(k);
+    if (!cat) return null;
+    const identityCats = new Set([...this.identityTypes].map((t) => this.categories.get(t)).filter(Boolean));
+    if (identityCats.has(cat))
+      return {
+        defines: false,
+        why: `the pack: a ${cat}'s document (only its identity Reference Types define one)`,
+      };
+    const role = normKey(this.roleOfType.get(k) ?? k.replace(/ reference$/u, ''));
+    if (role === normKey(cat) || role === normKey(REFERENCE_TYPE_CATEGORIES[cat] ?? ''))
+      return {
+        defines: true,
+        why: `the pack: its role (${this.roleOfType.get(k) ?? referenceType}) names its category`,
+      };
+    const rules = this.project.pack?.rules ?? {};
+    const owners =
+      isObj(rules.owners) && Array.isArray(rules.owners.types) ? (rules.owners.types as unknown[]) : [];
+    for (const o of owners) {
+      if (!isObj(o) || typeof o.primary !== 'string' || normKey(o.primary) !== normKey(cat)) continue;
+      const words = (Array.isArray(o.specialist) ? (o.specialist as unknown[]) : []).filter(
+        (x): x is string => typeof x === 'string',
+      );
+      if (words.some((w) => normKey(w) === role))
+        return {
+          defines: true,
+          why: `the pack: its role (${this.roleOfType.get(k)}) is a kind of ${cat} the owner table names`,
+        };
+      const kinds = isObj(o.kinds) ? Object.values(o.kinds) : [];
+      if (
+        kinds.some((x) => isObj(x) && typeof x.referenceType === 'string' && normKey(x.referenceType) === k)
+      )
+        return {
+          defines: true,
+          why: `the pack: the Reference Type of a kind of ${cat} the owner table names`,
+        };
+    }
+    return null;
+  }
+
+  /** W2b.2: each Reference Type's classification (defines an entity, or is an entity's document), and why. */
+  private typeClass = new Map<string, boolean>();
+
+  /**
+   * Classifies every Reference Type in use: by the pack where it says (packDefines), else from the import so far: a type
+   * whose pages more often stand as an entity's own page (a page alone, or the page others joined) than as a further
+   * document of an entity anchored elsewhere defines entities; a tie defines (so G2 declines rather than guesses).
+   */
+  private classifyTypes() {
+    const counts = new Map<string, { name: string; own: number; joined: number }>();
+    for (const s of this.subjects.values()) {
+      if (s.event) continue;
+      const pages = s.pages.map((id) => this.plans.get(id)!).filter((p) => p.disposition === 'canon');
+      for (const p of pages) {
+        if (!p.referenceType || !p.type || p.type === 'relationship' || p.type === 'event') continue;
+        const k = normKey(p.referenceType);
+        const c = counts.get(k) ?? { name: p.referenceType, own: 0, joined: 0 };
+        if (p.id === s.anchor || pages.length === 1) c.own++;
+        else c.joined++;
+        counts.set(k, c);
+      }
+    }
+    const out: ImportReport['grouping']['types'] = [];
+    for (const [k, c] of [...counts.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name))) {
+      const pack = this.packDefines(c.name);
+      const defines = pack ? pack.defines : c.own >= c.joined;
+      this.typeClass.set(k, defines);
+      out.push({
+        referenceType: c.name,
+        defines,
+        source: pack ? 'pack' : 'import',
+        why:
+          pack?.why ??
+          `the import: ${c.own} of its ${c.own + c.joined} pages stand as an entity's own page, ${c.joined} are further documents of an entity`,
+      });
+    }
+    this.report.grouping.types = out;
+  }
+
+  /**
+   * G2: a page standing alone whose Subject names exactly one entity of its own type (by its name, canonical display
+   * name, an alias, a former name or a grouping ruling's name) joins it wherever the page sits; through a dropped
+   * descriptor only when the page's Reference Type is a document type. Never a name several entities of the type carry,
+   * a name shared across types, another lone page, or a character identity page.
+   */
+  private groupBySubjectName() {
+    const byName = new Map<string, Set<Subject>>();
+    for (const s of this.subjects.values()) {
+      if (s.event || this.typeOfSubject(s) === 'relationship' || this.typeOfSubject(s) === 'event') continue;
+      for (const n of this.namesOfSubject(s)) byName.set(n, (byName.get(n) ?? new Set()).add(s));
+    }
+    for (const p of [...this.plans.values()]) {
+      const own = p.subject ? this.subjects.get(p.subject) : undefined;
+      if (
+        !own ||
+        !this.isLone(own) ||
+        this.ruled.has(p.id) ||
+        !p.type ||
+        p.type === 'generated' ||
+        !p.subjectText
+      )
+        continue;
+      const whole = normKey(p.subjectText);
+      const base = normKey(subjectName(p.subjectText));
+      // An entity carrying the name: not this page's own, and not another lone page of a document type (a candidate to
+      // join, like this one, rather than an entity).
+      const carrying = (n: string) =>
+        [...(byName.get(n) ?? [])].filter(
+          (s) =>
+            s !== own &&
+            this.subjects.has(s.key) &&
+            !(
+              this.isLone(s) &&
+              this.typeClass.get(normKey(this.plans.get(s.anchor)?.referenceType ?? '')) === false
+            ),
+        );
+      let descriptor = false;
+      let hits = carrying(whole);
+      if (!hits.length && base !== whole && base !== '') {
+        hits = carrying(base);
+        descriptor = true;
+      }
+      if (!hits.length) continue;
+      const via = descriptor ? subjectName(p.subjectText) : p.subjectText.trim();
+      const same = hits.filter((s) => this.typeOfSubject(s) === p.type);
+      const other = hits.filter((s) => this.typeOfSubject(s) !== p.type);
+      if (other.length) {
+        // Kept apart either way, and named by its own page name, never by the name it shares with them.
+        if (!this.guarded.has(p.id)) this.guarded.set(p.id, (same[0] ?? other[0])!.name);
+        if (same.length)
+          this.declined(
+            'G2',
+            p,
+            `“${via}” names entities of several types (${[...new Set(hits.map((s) => this.typeOfSubject(s) || 'entity'))].sort().join(', ')}): it names none of them`,
+          );
+        continue;
+      }
+      if (same.length > 1) {
+        this.declined(
+          'G2',
+          p,
+          `${same.length} ${p.type} entities carry the name “${via}” (${same
+            .map((s) => s.name)
+            .sort()
+            .join('; ')})`,
+        );
+        continue;
+      }
+      const into = same[0]!;
+      if (this.isIdentityPage(p)) {
+        this.declined(
+          'G2',
+          p,
+          `its Subject names ${into.name}, but a character identity page (${p.referenceType}) is never folded into another entity`,
+        );
+        continue;
+      }
+      if (this.isLone(into)) {
+        this.declined(
+          'G2',
+          p,
+          `it and “${this.plans.get(into.anchor)!.display}” are two pages standing alone with the name “${via}”, in different places`,
+        );
+        continue;
+      }
+      if (descriptor && this.typeClass.get(normKey(p.referenceType ?? '')) !== false) {
+        this.declined(
+          'G2',
+          p,
+          `its Subject names ${into.name} only once its descriptor is dropped, and its Reference Type (${p.referenceType ?? 'none'}) defines an entity of its own`,
+        );
+        continue;
+      }
+      this.joinInto(p.id, into, this.docNameIn(p, into));
+      this.joined(
+        'G2',
+        p,
+        into,
+        descriptor
+          ? `its Subject “${p.subjectText}” names ${into.name} once its descriptor is dropped (a ${p.referenceType}: a document type)`
+          : `its Subject “${p.subjectText}” is a name of ${into.name}`,
+      );
+    }
+  }
+
+  /**
+   * W2b.2 (ADR 0110): a relationship's participants. Its Subject's mentions first; then its Subject's parts (split on
+   * “&”, “and”, “;” and a list's commas, outside brackets), each with its descriptor and bracketed note dropped (a
+   * “later X” or “formerly X” in the bracket kept as another name), matched against every name an entity has; a name an
+   * identity ruling's pages carry resolves to that incarnation. When the Subject leaves a side unresolved, the page's own
+   * name is tried too. Never guessed: a part matching no entity, or several, stays unresolved and is reported.
+   */
+  private resolveParticipants() {
+    const general = new Map<string, Set<string>>();
+    const lives = new Map<string, Set<string>>();
+    const put = (m: Map<string, Set<string>>, name: string, uid: string) => {
+      const k = normKey(name);
+      if (k) m.set(k, (m.get(k) ?? new Set()).add(uid));
+    };
+    for (const s of this.subjects.values()) {
+      if (s.event || s.type === 'relationship' || s.type === 'unclassified') continue;
+      const uid = this.entityUid(s.key);
+      for (const n of this.namesOfSubject(s)) put(general, n, uid);
+      for (const n of this.formerNames(s)) put(general, n, uid);
+      if (!s.identity) continue;
+      s.identity.incarnations.forEach((inc, i) => {
+        const life = this.lifeUid(s.key, i);
+        put(lives, inc.name, life);
+        for (const a of inc.aliases ?? []) put(lives, a, life);
+      });
+      for (const [id, i] of s.lifeOf ?? []) {
+        const p = this.plans.get(id)!;
+        const life = this.lifeUid(s.key, i);
+        const tpl = templated(p.display);
+        if (tpl) put(lives, tpl.subject, life);
+        if (p.subjectText) put(lives, subjectName(p.subjectText), life);
+        if (p.canonicalName) put(lives, p.canonicalName, life);
+      }
+    }
+    const lookup = (name: string): Set<string> => {
+      const k = normKey(name);
+      const l = lives.get(k);
+      if (l?.size === 1) return l;
+      return general.get(k) ?? l ?? new Set();
+    };
+    this.report.relationships = { short: [] };
+    for (const s of this.subjects.values()) {
+      if (s.type !== 'relationship') continue;
+      const anchor = this.plans.get(s.anchor)!;
+      const self = this.entityUid(s.key);
+      const found = new Set<string>();
+      for (const m of anchor.subjectMentions) {
+        const e = this.pageEntity.get(m);
+        if (e && e !== self) found.add(e);
+      }
+      const unresolved: string[] = [];
+      const tryText = (text: string, from: string) => {
+        for (const part of participantParts(text)) {
+          let hit: string | null = null;
+          let several = false;
+          for (const name of part.names) {
+            const uids = [...lookup(name)].filter((u) => u !== self);
+            if (uids.length === 1) {
+              hit = uids[0]!;
+              break;
+            }
+            if (uids.length > 1) several = true;
+          }
+          if (hit) found.add(hit);
+          else
+            unresolved.push(
+              `“${part.text}” (${from}: ${several ? 'several entities carry the name' : 'no entity has the name'})`,
+            );
+        }
+      };
+      if (found.size < 2 && anchor.subjectText) tryText(anchor.subjectText, 'its Subject');
+      if (found.size < 2) {
+        const own = templated(anchor.display)?.subject ?? anchor.display;
+        if (!anchor.subjectText || normKey(own) !== normKey(anchor.subjectText))
+          tryText(own, 'its page name');
+      }
+      s.participants.push(...found);
+      if (found.size < 2) {
+        this.report.relationships.short.push({
+          relationship: s.name,
+          page: anchor.rawName,
+          found: found.size,
+          unresolved,
+        });
+        this.report.enrichment.push({
+          subject: s.name,
+          why: `a relationship whose participants could be found for ${found.size} of its sides (from its Subject and its name)${unresolved.length ? `; not resolved: ${unresolved.join('; ')}` : ''}`,
+        });
+      }
+    }
+  }
+
   /**
    * W2b (part 4, item 6): a standing list of likely splits, for the owner (never merged): two entities of one type whose
    * names are equal apart from a role suffix (after a dash, a colon or a bracket), or one of which is the other's name
@@ -1650,6 +2428,10 @@ export class Importer {
     const r = recordRulings(this.svc, this.wiki, file, IMPORTER, (x: OwnerRuling) => {
       if (x.kind === 'identity') {
         const s = [...this.subjects.values()].find((y) => y.identity?.key === x.key);
+        return s ? [this.entityUid(s.key)] : [];
+      }
+      if (x.kind === 'grouping') {
+        const s = [...this.subjects.values()].find((y) => y.grouping?.key === x.key);
         return s ? [this.entityUid(s.key)] : [];
       }
       if (x.pageType) {
@@ -2188,7 +2970,15 @@ export class Importer {
         WHERE f.property = ? AND f.deleted = 0 AND s.deleted = 0
           AND (s.uid = ? OR s.person_id = (SELECT id FROM entities WHERE uid = ?))`,
     );
-    const norm = (x: string) => x.trim().toLowerCase();
+    out.notCompared = [];
+    // W2b.2 (ADR 0110): every name a participant goes by (display name, aliases, given name), for attribution.
+    const namesOf = (uid: string, display: string): string[] => {
+      const given = theirs.all('given_name', uid, uid).map((r) => r.value_text);
+      const aliases = theirs.all('alias', uid, uid).map((r) => r.value_text);
+      const out = [display, ...aliases, ...given].filter((v): v is string => !!v);
+      if (!given.some(Boolean) && /\s/u.test(display.trim())) out.push(display.trim().split(/\s+/u)[0]!);
+      return out;
+    };
     for (const c of this.identityCopies.values()) {
       const parts = c.participants.map((uid) => {
         let name = uid;
@@ -2199,31 +2989,28 @@ export class Importer {
         }
         return {
           participant: name,
+          names: namesOf(uid, name),
           values: theirs
             .all(c.property, uid, uid)
             .map((r) => r.value_text)
             .filter((v): v is string => v !== null),
         };
       });
-      // W2b.1: a placeholder ("Not applicable …", "shared relationship", "jointly owned") says nothing about a
-      // participant, so it agrees with everyone.
-      if (IDENTITY_PLACEHOLDER.test(c.value.trim())) {
-        out.placeholders++;
-        continue;
-      }
-      // W2b.1: it agrees when it gives each participant's own value (one value both share, or a value that lists each
-      // participant's own: “Khalidi (Mehrana); Vossic (Tarek)”). A participant with no value of their own is not
-      // compared; a copy no participant can be compared with is listed, as before.
-      const known = parts.filter((p) => p.values.length);
-      const says = (v: string) =>
-        norm(v) === norm(c.value) ||
-        new RegExp(
-          `(^|[^\\p{L}\\p{N}])${norm(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`,
-          'u',
-        ).test(norm(c.value));
-      if (!known.length || !known.every((p) => p.values.some(says)))
-        out.disagree.push({ page: c.page, key: c.key, value: c.value, participants: parts });
+      const v = compareIdentityCopy(c.value, parts);
+      const shown = parts.map((p) => ({ participant: p.participant, values: p.values }));
+      if (v.kind === 'placeholder') out.placeholders++;
+      else if (v.kind === 'not_compared')
+        out.notCompared.push({ page: c.page, key: c.key, value: c.value, why: v.why, participants: shown });
+      else if (v.kind === 'disagree')
+        out.disagree.push({
+          page: c.page,
+          key: c.key,
+          value: c.value,
+          participants: shown,
+          disagreeing: v.who,
+        });
     }
+    out.notCompared.sort((a, b) => a.page.localeCompare(b.page) || a.key.localeCompare(b.key));
     out.disagree.sort((a, b) => a.page.localeCompare(b.page) || a.key.localeCompare(b.key));
   }
 
@@ -2361,6 +3148,11 @@ export class Importer {
     curLife = 0;
     for (const [a, note] of aliases)
       add('alias', { text: a }, { ...undated(), ...(note ? { note: `${note} (${NOTE})` } : {}) });
+    // W2b.2 (ADR 0110): an owner's grouping ruling: the entity's other names, citing the ruling.
+    if (s.grouping)
+      for (const a of s.grouping.names.slice(1))
+        if (!aliases.has(a) && normKey(a) !== normKey(s.name))
+          add('alias', { text: a }, { rulings: [s.grouping.uid], note: "from the owner's grouping ruling" });
     // W2b (ADR 0108): an owner's identity ruling: each incarnation's aliases, and its birth where the ruling gives one
     // that reads as a date, citing the ruling.
     if (s.identity)

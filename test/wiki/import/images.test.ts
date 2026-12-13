@@ -18,9 +18,10 @@ import { relativePathOf } from '../../../src/wiki/images/store.js';
 import { runImport, type ImportOptions } from '../../../src/wiki/import/importer.js';
 import { summarise, type ImportReport } from '../../../src/wiki/import/report.js';
 import type { OwnerRuling } from '../../../src/wiki/import/rulings.js';
+import { shadowCompare, summariseShadow } from '../../../src/wiki/import/shadow.js';
 import { BridgeReader } from '../../../src/wiki/import/source.js';
 import { WikiService } from '../../../src/wiki/service.js';
-import { buildFixture, pageSpecs, type Built, type PageSpec } from './fixture.js';
+import { buildFixture, pageSpecs, PROJECT, type Built, type PageSpec } from './fixture.js';
 
 const WIKI = 'arkona';
 const HOSTS = ['assets.example'];
@@ -355,6 +356,13 @@ describe('the image pass', () => {
     expect(json).toContain(`"text":"the full image"`);
     expect(json).toContain(`"href":"${local}"`);
     expect(first.content.proseAddresses).toBe(2);
+  });
+
+  it('the shadow comparison reads LegendKeeper’s addresses as the import rewrote them, and counts the pages (W2b.2)', async () => {
+    const sh = await shadowCompare(svc, f.world, PROJECT, WIKI);
+    expect(sh.differing).toEqual([]);
+    expect(sh.pages.matchedByAddressRewrite).toBe(1);
+    expect(summariseShadow(sh)).toContain('1 of the matching pages match once LegendKeeper');
   });
 
   it('reads no bytes and converts nothing on a re-run with nothing new', async () => {
