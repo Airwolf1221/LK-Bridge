@@ -543,8 +543,8 @@ only when the image code changes.
 > import's likely splits. Where this section and an earlier one differ, this section wins.
 
 The import need not be perfect: whatever slips through is corrected during enrichment, with the rehome and merge tools
-of W3. Pages that belong together are grouped by three rules. G1: pages with the same Subject (descriptor dropped) and
-the same mapped type, in the same place (the same parent, or nested under a page with that Subject and type), are one
+of W3. Pages that belong together are grouped by three rules. G1: pages with the same whole Subject and the same
+mapped type, in the same place (the same parent, or nested under a page with that Subject and type), are one
 entity. G2: a page whose Subject names exactly one entity of its own type joins that entity wherever the page sits;
 through a dropped descriptor only when the page is one of its type's documents, not a page of the kind that defines an
 entity of its own. G3: within an entity's own subtree, including through navigation folders, a page of the same type

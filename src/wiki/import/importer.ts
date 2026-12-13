@@ -1950,16 +1950,20 @@ export class Importer {
     this.report.enrichment.push({ subject: p.display, why: `${rule} declined to join it: ${why}` });
   }
 
-  /** The Subject's name with its descriptor dropped, or null when the page has no Subject. */
-  private subjectBase(p: PagePlan): string | null {
+  /**
+   * The page's whole Subject, normalised, or null when it has none. G1 compares the whole Subject (the amendment to
+   * W2b.2): pages under one parent sharing only a prefix (“Falkenreich - Imperial Diet”, “Falkenreich - Imperial High
+   * Court”) are distinct entities. Dropping a descriptor stays only where G2 allows it.
+   */
+  private wholeSubject(p: PagePlan): string | null {
     if (!p.subjectText) return null;
-    const b = normKey(subjectName(p.subjectText));
+    const b = normKey(p.subjectText);
     return b === '' ? null : b;
   }
 
   /**
-   * G1: pages with the same Subject (descriptor dropped) and the same type in the same place are one entity: the same
-   * parent (a folder or a page), or nested under a page with that Subject and type.
+   * G1: pages with the same whole Subject and the same type in the same place are one entity: the same parent (a folder
+   * or a page), or nested under a page with that Subject and type.
    */
   private groupSamePlace() {
     const free = (p: PagePlan) => {
@@ -1972,12 +1976,12 @@ export class Importer {
     );
     for (const p of ordered) {
       if (!free(p)) continue;
-      const base = this.subjectBase(p);
+      const base = this.wholeSubject(p);
       if (!base) continue;
       for (let cur = p.parentId; cur; cur = this.plans.get(cur)?.parentId ?? null) {
         const q = this.plans.get(cur);
         if (!q || q.kind === 'index' || q.kind === 'root' || q.disposition !== 'canon') break;
-        if (this.subjectBase(q) !== base) continue;
+        if (this.wholeSubject(q) !== base) continue;
         const into = q.subject ? this.subjects.get(q.subject) : undefined;
         if (!into || into.event) break;
         if (q.type !== p.type) {
@@ -2005,7 +2009,7 @@ export class Importer {
     const groups = new Map<string, PagePlan[]>();
     for (const p of this.plans.values()) {
       if (!free(p) || !p.parentId) continue;
-      const base = this.subjectBase(p);
+      const base = this.wholeSubject(p);
       if (!base) continue;
       const k = `${p.parentId}\u0000${p.type}\u0000${base}`;
       groups.set(k, [...(groups.get(k) ?? []), p]);
@@ -2034,7 +2038,7 @@ export class Importer {
           'G1',
           p,
           into,
-          `the same Subject (“${subjectName(p.subjectText!)}”) and type as “${anchor.display}”, under the same parent`,
+          `the same Subject (“${p.subjectText!.trim()}”) and type as “${anchor.display}”, under the same parent`,
         );
       }
       anchor.docName = this.docNameIn(anchor, into);

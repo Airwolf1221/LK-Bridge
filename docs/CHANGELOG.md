@@ -3,9 +3,10 @@
 ## Unreleased — W2b.2 Grouping rules, relationship participants and the scratch import's loose ends
 
 - **Pages that belong together become one entity**, by the owner's three rulings of 13 December 2026
-  ([ADR 0110](adr/0110-w2b2-grouping-rules-participants-and-scratch-import-loose-ends.md)). G1: pages with the same
+  ([ADR 0110](adr/0110-w2b2-grouping-rules-participants-and-scratch-import-loose-ends.md)). G1: pages with the same whole
   Subject and type in the same place are one entity (Khayali's four culture pages; Vitra's and the Moon Elves' racial
-  biology pages join their race). G2: a page whose Subject names exactly one entity of its type joins it wherever it
+  biology pages join their race), while siblings sharing only a prefix stay apart (Falkenreich's Imperial Diet, Imperial
+  High Court and Nobility pages are three institutions). G2: a page whose Subject names exactly one entity of its type joins it wherever it
   sits ("Kulu Menkhet - Divine Domains & Shards" joins Kulu Menkhet), through a dropped descriptor only when its
   Reference Type is one of its type's documents ("Tianxia - Jadesong Woods - Region" stays a region). G3: inside an
   entity's subtree, its name followed by more words is a document of it (the Devlet-i Aliyye-i Mehraniye and Jabal

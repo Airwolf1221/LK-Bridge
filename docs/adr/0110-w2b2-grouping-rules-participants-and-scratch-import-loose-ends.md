@@ -34,11 +34,17 @@ called.
 They run in this order, after the subjects are first made and before identity rulings and names: the owner's grouping
 rulings (decision 2), then G1, G3 and G2.
 
-- **G1. The same Subject and type in the same place are one entity.** Pages whose Subjects are the same once the
-  descriptor is dropped, and whose mapped types are the same, are one entity when they share a parent (a folder or a
-  page), or one is nested under a page with that Subject and type. The entity's anchor is its character identity page,
-  else a page whose Reference Type defines an entity (decision 1, classification), else the first. Khayali's four
-  pages are one culture; Vitra's and the Moon Elves' racial biology pages join their race.
+- **G1. The same Subject and type in the same place are one entity.** Pages whose whole Subjects are the same
+  (normalised, the descriptor kept) and whose mapped types are the same are one entity when they share a parent (a
+  folder or a page), or one is nested under a page with that Subject and type. The entity's anchor is its character
+  identity page, else a page whose Reference Type defines an entity (decision 1, classification), else the first.
+  Khayali's four pages are one culture; Vitra's and the Moon Elves' racial biology pages join their race.
+  **Amended before the pull request:** G1 first compared Subjects with the descriptor dropped (the handoff's wording),
+  which merged sibling pages sharing only a prefix: Falkenreich's Imperial Diet, Imperial High Court and Nobility,
+  Reichsritter & Dynastic Practice (three institutions), Cantha's Celestial Order & Tributaries and Tianshi Council &
+  Central Government (two institutions), and Cantha's Technology & Magitek and Jade Magitek & Jadesong Plant (two
+  technologies). All of the owner's G1 evidence shares the whole Subject, so G1 compares the whole Subject in both
+  forms; dropping a descriptor stays only where G2 allows it (a document-type page joining the one entity it names).
 - **G2. A Subject naming exactly one entity of the page's type joins it, wherever the page sits.** A name is an
   entity's name, canonical display name, alias, former name or a grouping ruling's other name; the whole Subject is
   tried first, then the Subject with its descriptor dropped. Through a dropped descriptor only when the page's

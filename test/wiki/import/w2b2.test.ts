@@ -74,6 +74,8 @@ const RULES = {
         ],
       },
       { category: 'Religion', types: [{ name: 'Religion Reference', role: 'Religion' }] },
+      { category: 'Institution', types: [{ name: 'Institution Reference', role: 'Institution' }] },
+      { category: 'Technology', types: [{ name: 'Technology Reference', role: 'Technology' }] },
       {
         category: 'Species',
         types: [
@@ -323,6 +325,59 @@ function specs(): PageSpec[] {
       'Culture Foundations Reference',
       'Canthan Culture - Foundations & Identity',
     ),
+    // Sibling pages sharing a prefix but not their whole Subject: distinct entities, never one (the amendment to W2b.2).
+    index('cantha-gov', 'cantha', 'Cantha Government & Administration'),
+    page(
+      'cantha-cot',
+      'cantha-gov',
+      '[BSRC] Cantha - Celestial Order & Tributaries',
+      'Institution Reference',
+      'Cantha - Celestial Order & Tributaries',
+    ),
+    page(
+      'cantha-tsc',
+      'cantha-gov',
+      '[BSRC] Cantha - Tianshi Council & Central Government',
+      'Institution Reference',
+      'Cantha - Tianshi Council & Central Government',
+    ),
+    page(
+      'cantha-tm',
+      'cantha',
+      '[BSRC] Cantha - Technology & Magitek',
+      'Technology Reference',
+      'Cantha - Technology & Magitek',
+    ),
+    page(
+      'cantha-jm',
+      'cantha',
+      '[BSRC] Cantha - Jade Magitek & Jadesong Plant',
+      'Technology Reference',
+      'Cantha - Jade Magitek & Jadesong Plant',
+    ),
+    index('falk', 'pols', 'Falkenreich'),
+    page('falk-pol', 'falk', '[BSRC] Falkenreich - Polity Reference', 'Polity Reference', 'Falkenreich'),
+    page(
+      'falk-diet',
+      'falk',
+      '[BSRC] Falkenreich - Imperial Diet',
+      'Institution Reference',
+      'Falkenreich - Imperial Diet',
+    ),
+    page(
+      'falk-court',
+      'falk',
+      '[BSRC] Falkenreich - Imperial High Court',
+      'Institution Reference',
+      'Falkenreich - Imperial High Court',
+    ),
+    page(
+      'falk-nob',
+      'falk',
+      '[BSRC] Falkenreich - Nobility, Reichsritter & Dynastic Practice',
+      'Institution Reference',
+      'Falkenreich - Nobility, Reichsritter & Dynastic Practice',
+    ),
     index('mehr', 'pols', 'Mehranan Empire'),
     page(
       'mehr-pol',
@@ -534,6 +589,26 @@ describe('G1: the same Subject and type in the same place are one entity', () =>
         '[BSRC] Moon Elves - Racial Biology → Moon Elves',
       ]),
     );
+  });
+});
+
+describe('G1 compares the whole Subject (the amendment to W2b.2)', () => {
+  it('keeps sibling pages that share only a prefix apart: Falkenreich’s three institutions, Cantha’s two and two', async () => {
+    const { svc, r } = await imported();
+    expect(named(svc, 'institution', '%')).toEqual([
+      'Cantha - Celestial Order & Tributaries',
+      'Cantha - Tianshi Council & Central Government',
+      'Falkenreich - Imperial Diet',
+      'Falkenreich - Imperial High Court',
+      'Falkenreich - Nobility, Reichsritter & Dynastic Practice',
+    ]);
+    expect(named(svc, 'technology', '%')).toEqual([
+      'Cantha - Jade Magitek & Jadesong Plant',
+      'Cantha - Technology & Magitek',
+    ]);
+    expect(r.grouping.joins.filter((j) => /Falkenreich|Cantha - /.test(j.page))).toEqual([]);
+    // The polities keep their own pages only.
+    expect(docsOf(svc, 'Falkenreich')).toEqual(['Polity Reference']);
   });
 });
 
