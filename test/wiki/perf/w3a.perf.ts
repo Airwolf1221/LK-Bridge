@@ -159,13 +159,13 @@ describe('agents’ writes (W3a)', () => {
           rows: Array.from({ length: 6 }, () =>
             Array.from({ length: 3 }, () => [{ type: 'text' as const, text: words(3) }]),
           ),
-        } as BlockContent;
+        };
       else if (r === 8)
         content = {
           type: 'list',
           ordered: false,
           items: Array.from({ length: 4 }, () => ({ content: [{ type: 'text' as const, text: words(12) }] })),
-        } as BlockContent;
+        };
       else
         content = {
           type: 'paragraph',
@@ -176,7 +176,7 @@ describe('agents’ writes (W3a)', () => {
             { type: 'mention', entity: pick(S.characters), words: words(2) },
             { type: 'text', text: `. ${words(20)}.` },
           ],
-        } as BlockContent;
+        };
       ops.push({
         op: 'insert_block',
         document: '$doc',
