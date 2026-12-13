@@ -13,7 +13,8 @@
  * half-made trial; the bridge notices the new file (its inode changes) and reopens it on the next call.
  */
 import Database from 'better-sqlite3';
-import { existsSync, renameSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { Db } from '../db/open.js';
 import { WikiService } from './service.js';
 import { WikiError } from './store.js';
@@ -53,6 +54,7 @@ export async function cloneWiki(
   if (!live.prepare('SELECT 1 FROM wikis WHERE slug = ?').get(from))
     throw new WikiError('NOT_FOUND', `There is no wiki “${from}” to clone.`);
   const tmp = `${trialPath}.cloning`;
+  mkdirSync(dirname(trialPath), { recursive: true });
   removeFile(tmp);
   await live.backup(tmp);
   const db = new Database(tmp);

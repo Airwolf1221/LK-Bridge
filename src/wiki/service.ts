@@ -36,11 +36,12 @@ import {
 } from './store.js';
 import type { BlockContent } from './content.js';
 import { planEdit, type EditPlan } from './edit.js';
-import type { ItemState } from './store.js';
+import type { BlockState, ItemState } from './store.js';
 import {
   collapseChanges,
   describeChanges,
   isHousekeeping,
+  stateWords,
   type RecordChange,
   type Sayer,
 } from './wording.js';
@@ -175,6 +176,34 @@ export interface RevisionInWords {
   readonly housekeeping: boolean;
   readonly changes: string[];
   readonly impact: { item: string; dependents: number; examples: string[] }[];
+}
+
+/** W3a: a revision as the Wiki review page shows it. */
+export interface ReviewRevision extends RevisionInWords {
+  readonly reverts: string | null;
+  readonly appliedAt: number | null;
+  readonly createdAt: number;
+  /** Changes left unsaid (a large revision is described by its first ones). */
+  readonly more?: number;
+  readonly revertedBy: string[];
+  /** W3b's findings (names check, identity copies); empty until then. */
+  readonly findings: string[];
+  readonly canRevert: boolean;
+}
+
+/** W3a: an overlap question a revert left open, with both versions in words. */
+export interface OverlapQuestion {
+  readonly question: string;
+  readonly text: string;
+  readonly reverting: string;
+  readonly kind: ItemKind;
+  readonly uid: string;
+  readonly createdAt: number;
+  /** What the revert would put back (the record before the reverted revision). */
+  readonly earlier: string | null;
+  /** What stands now (after the later edit). */
+  readonly now: string | null;
+  readonly canPutBack: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------- the service
@@ -1230,28 +1259,45 @@ export class WikiService {
   }
 
   /** An applied (or any) revision in words, from its recorded changes, for the owner's Review page. */
-  revisionInWords(revision: string): RevisionInWords & { reverts: string | null; appliedAt: number | null } {
+  revisionInWords(
+    revision: string,
+    o: { limit?: number } = {},
+  ): RevisionInWords & { reverts: string | null; appliedAt: number | null; more?: number } {
     const rev = this.revisions.revision(revision);
+    // A large revision (an import) is described by its first records only; `more` says how many are left unsaid.
+    const limit = o.limit ?? Number.MAX_SAFE_INTEGER;
     const rows = this.db
-      .prepare<[number], { item_kind: ItemKind; item_id: number; before: string | null; after: string }>(
-        'SELECT item_kind, item_id, before, after FROM changes WHERE revision_id = ? ORDER BY id',
-      )
-      .all(rev.id)
+      .prepare<
+        [number, number],
+        { item_kind: ItemKind; item_id: number; before: string | null; after: string }
+      >('SELECT item_kind, item_id, before, after FROM changes WHERE revision_id = ? ORDER BY id LIMIT ?')
+      .all(rev.id, Math.min(limit * 4, Number.MAX_SAFE_INTEGER))
       .map((c) => ({
         kind: c.item_kind,
         uid: this.store.uidOf(c.item_kind, c.item_id),
         before: c.before ? (JSON.parse(c.before) as ItemState) : null,
         after: JSON.parse(c.after) as ItemState,
       }));
-    const one = collapseChanges(rows);
+    const all = collapseChanges(rows);
+    const one = all.slice(0, limit);
+    const total =
+      o.limit === undefined
+        ? all.length
+        : this.db
+            .prepare<[number], { n: number }>(
+              'SELECT COUNT(*) AS n FROM (SELECT DISTINCT item_kind, item_id FROM changes WHERE revision_id = ?)',
+            )
+            .get(rev.id)!.n;
     const say = this.sayer(rev.wiki_id);
+    const changes = describeChanges(one, say);
     return {
       revision,
       author: rev.author,
       summary: rev.summary,
       state: rev.state,
       housekeeping: rev.housekeeping === 1,
-      changes: describeChanges(one, say),
+      changes,
+      ...(total > one.length ? { more: total - one.length } : {}),
       impact: [],
       reverts:
         rev.reverts !== null
@@ -1261,6 +1307,123 @@ export class WikiService {
           : null,
       appliedAt: rev.applied_at,
     };
+  }
+
+  /**
+   * W3a (design 5D): the Wiki review page: a wiki's revisions, newest first, each with its author, summary, changes in
+   * words (the first `changes` of them), state, what it reverts and what reverted it, and whether it can be reverted.
+   * Findings come with W3b's checks; until then the list is empty.
+   */
+  reviewPage(
+    wiki: string,
+    o: { offset?: number; limit?: number; changes?: number } = {},
+  ): { total: number; offset: number; revisions: ReviewRevision[] } {
+    const w = this.wiki(wiki);
+    const offset = Math.max(0, o.offset ?? 0);
+    const limit = Math.min(Math.max(1, o.limit ?? 50), 200);
+    const total = this.db
+      .prepare<[number], { n: number }>('SELECT COUNT(*) AS n FROM revisions WHERE wiki_id = ?')
+      .get(w.id)!.n;
+    const rows = this.db
+      .prepare<[number, number, number], { id: number; uid: string; created_at: number }>(
+        'SELECT id, uid, created_at FROM revisions WHERE wiki_id = ? ORDER BY id DESC LIMIT ? OFFSET ?',
+      )
+      .all(w.id, limit, offset);
+    const revertedBy = this.db.prepare<[number], { uid: string }>(
+      "SELECT uid FROM revisions WHERE reverts = ? AND state IN ('applied', 'verified') ORDER BY id",
+    );
+    const revisions = rows.map((r) => {
+      const v = this.revisionInWords(r.uid, { limit: o.changes ?? 30 });
+      return {
+        ...v,
+        createdAt: r.created_at,
+        revertedBy: revertedBy.all(r.id).map((x) => x.uid),
+        findings: [] as string[],
+        canRevert: v.state === 'applied' || v.state === 'verified',
+      };
+    });
+    return { total, offset, revisions };
+  }
+
+  /**
+   * W3a: the questions a revert left open where a later edit changed the same thing: each with both versions in words
+   * (what the revert would put back, and what stands now), and whether the earlier version can be put back here.
+   */
+  overlapQuestions(wiki: string): OverlapQuestion[] {
+    const w = this.wiki(wiki);
+    const say = this.sayer(w.id);
+    return this.db
+      .prepare<[number], { uid: string; text: string; details: string; created_at: number }>(
+        "SELECT uid, text, details, created_at FROM questions WHERE wiki_id = ? AND kind = 'revert_overlap' AND state = 'open' ORDER BY id DESC",
+      )
+      .all(w.id)
+      .map((q) => {
+        const d = JSON.parse(q.details) as {
+          reverting: string;
+          kind: ItemKind;
+          uid: string;
+          before?: ItemState | null;
+          current?: ItemState;
+        };
+        const hasBoth = d.current !== undefined && 'before' in d;
+        return {
+          question: q.uid,
+          text: q.text,
+          reverting: d.reverting,
+          kind: d.kind,
+          uid: d.uid,
+          createdAt: q.created_at,
+          earlier: hasBoth ? stateWords(d.kind, d.before ?? null, say) : null,
+          now: d.current !== undefined ? stateWords(d.kind, d.current, say) : null,
+          canPutBack: hasBoth && d.kind === 'block',
+        };
+      });
+  }
+
+  /**
+   * W3a: the owner settles an overlap question: `keep` leaves what stands now; `put_back` restores the earlier version
+   * (a block only: its words as they were before the reverted revision). Either way the question is answered, in one
+   * revision by the owner.
+   */
+  settleOverlap(wiki: string, question: string, choice: 'keep' | 'put_back', author = 'owner'): ApplyResult {
+    const w = this.wiki(wiki);
+    const q = this.db
+      .prepare<[string, number], { details: string; state: string; kind: string }>(
+        'SELECT details, state, kind FROM questions WHERE uid = ? AND wiki_id = ?',
+      )
+      .get(question, w.id);
+    if (!q || q.kind !== 'revert_overlap')
+      throw new WikiError('NOT_FOUND', `No overlap question ${question}.`);
+    if (q.state !== 'open')
+      throw new WikiError('REVISION_STATE', `Question ${question} is already answered.`);
+    const d = JSON.parse(q.details) as { kind: ItemKind; uid: string; before?: BlockState | null };
+    const ops: unknown[] = [];
+    if (choice === 'put_back') {
+      if (d.kind !== 'block' || !('before' in d))
+        throw new WikiError('INVALID', `Only a block can be put back from here; change ${d.uid} by hand.`);
+      const before = d.before ?? null;
+      ops.push(
+        before === null || before.deleted
+          ? { op: 'delete_block', block: d.uid }
+          : { op: 'edit_block', block: d.uid, content: before.content },
+      );
+    }
+    ops.push({
+      op: 'answer_question',
+      question,
+      answer: choice === 'keep' ? 'Kept the later edit.' : 'Put the earlier version back.',
+    });
+    return this.edit(
+      wiki,
+      {
+        author,
+        summary:
+          choice === 'keep'
+            ? `Kept the later edit of ${d.uid} (question ${question})`
+            : `Put back ${d.uid} as it was (question ${question})`,
+      },
+      ops,
+    );
   }
 
   /** What depends on the existing records a revision changes (W1's impact), compactly. */

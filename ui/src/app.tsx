@@ -43,6 +43,7 @@ import { AutomationPage } from './pages/automation';
 import { WorkstreamsPage } from './pages/workstreams';
 import { EvaluationPanel } from './pages/evaluation';
 import { InconsistenciesPage } from './pages/inconsistencies';
+import { WikiReviewPage } from './pages/wiki-review';
 import { CleanupPage } from './pages/cleanup';
 
 type Theme = 'system' | 'light' | 'dark';
@@ -101,6 +102,8 @@ export const NAV: NavItem[] = [
   { to: '/inconsistencies', label: 'Inconsistencies', group: 'Quality' },
   // I1.2 (ADR 0097): the current-canon clean-up.
   { to: '/cleanup', label: 'Clean-up', group: 'Quality' },
+  // W3a (ADR 0111): the wiki's revisions and the trial wiki.
+  { to: '/wiki-review', label: 'Wiki review', group: 'Quality' },
   { to: '/lifecycle', label: 'Archive and lifecycle', group: 'Repository' },
   { to: '/chronology', label: 'Chronology', group: 'Repository' },
   { to: '/tree', label: 'Repository Tree', group: 'Repository' },
@@ -180,6 +183,7 @@ export const ROUTES: { path: string; prefix?: boolean; render: (session: Session
   { path: '/nation-subindexes', render: () => <NationSubindexesPage /> },
   { path: '/templated-names', render: () => <TemplatedNamesPage /> },
   { path: '/inconsistencies', render: () => <InconsistenciesPage /> },
+  { path: '/wiki-review', render: () => <WikiReviewPage /> },
   { path: '/cleanup', render: () => <CleanupPage /> },
 ];
 

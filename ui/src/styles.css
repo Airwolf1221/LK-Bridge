@@ -1181,3 +1181,37 @@ ins.tc-mark {
 .proposal-summary {
   font-weight: 600;
 }
+
+/* W3a: the Wiki review page. */
+.revision-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.revision-head h3 {
+  margin: 0;
+}
+.revision .changes del {
+  background: var(--del-bg);
+}
+.revision .changes ins {
+  background: var(--ins-bg, var(--ok-bg));
+  text-decoration: none;
+}
+.housekeeping > summary {
+  cursor: pointer;
+  color: var(--muted);
+  margin: 0.5rem 0;
+}
+.overlap .versions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 1rem;
+}
+.wiki-status .ok {
+  color: var(--ok);
+}
+.wiki-status .bad {
+  color: var(--bad);
+}

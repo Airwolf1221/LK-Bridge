@@ -243,6 +243,23 @@ function factWords(f: FactState, say: Sayer): string {
   return `${valueWords(f.value, say)}${when ? `, ${when}` : ''}${f.status !== 'established' ? ` (${f.status})` : ''}`;
 }
 
+/** W3a: one version of a record in words (an overlap question's two sides on the Wiki review page). */
+export function stateWords(kind: ItemKind, s: ItemState | null, say: Sayer): string {
+  if (s === null || (s as { deleted?: boolean }).deleted) return '(not there)';
+  switch (kind) {
+    case 'fact': {
+      const f = s as FactState;
+      return `${say.entityName(f.subject)}’s ${f.property.replace(/_/g, ' ')}${f.role ? ` (${f.role})` : ''}: ${factWords(f, say)}`;
+    }
+    case 'block':
+      return say.blockText((s as BlockState).content);
+    case 'document':
+      return `the document “${(s as { name: string }).name}”`;
+    case 'entity':
+      return `the ${(s as EntityState).type} ${(s as EntityState).displayName}`;
+  }
+}
+
 /** One change in words. */
 export function describeChange(
   c: { kind: ItemKind; uid: string; before: ItemState | null; after: ItemState },
