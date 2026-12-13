@@ -268,3 +268,36 @@ describe('the Off-site copy page', () => {
     );
   });
 });
+
+describe('the fresh database copy (OPS1, ADR 0111)', () => {
+  it('the Copies card says plainly when the last copy went without it, and why', async () => {
+    const reason =
+      "timed out after 34 minutes while copying wiki.db (the limit scales with the databases' sizes)";
+    installApi({
+      ...baseRoutes(),
+      'GET /offsite': status({
+        configured: { ready: true, missing: [] },
+        lastCopy: {
+          id: 94,
+          kind: 'copy',
+          trigger: 'after_full',
+          folder: 'x',
+          startedAt: NOW - 3_600_000,
+          endedAt: NOW - 3_000_000,
+          state: 'succeeded',
+          bytes: 10,
+          files: 1,
+          errors: 1,
+          exitCode: 0,
+          rcloneVersion: '1.76.0',
+          message: `Copied 1 files (10 bytes). Note: the fresh database copy could not be taken (${reason}); the newest earlier copy goes instead.`,
+        },
+        databaseCopyMissed: reason,
+      }),
+    });
+    renderApp('/ui/offsite');
+    expect(await screen.findByTestId('database-copy-missed')).toHaveTextContent(
+      `Missed: ${reason}. The newest earlier database copy went to Drive instead.`,
+    );
+  });
+});
