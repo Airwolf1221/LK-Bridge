@@ -7,7 +7,9 @@
  *   is assigned to the person or to one incarnation. The import never infers incarnations (from regnal numerals or
  *   anything else): only such a ruling makes them.
  * - `image_authority`: a collection of images the owner explicitly approved (approved reference, alternative, mood,
- *   retired). Everything no ruling covers is Unreviewed: authority is never inferred from where an image sits.
+ *   retired), named by the entity it depicts (`depicts`) or, since W2b.1 (ADR 0109), by a class of pages (`pageType`:
+ *   a Reference Type and lifecycle). A per-entity ruling beats a page-type one where both cover an image. Everything no
+ *   ruling covers is Unreviewed: authority is never inferred from where an image sits without the owner's ruling.
  *
  * The owner writes them in a JSON file (`wiki:import -- --rulings <file>`); the import records each one in the wiki
  * (a new ruling superseding the old when its words or instruction change) and every later run, the shadow sync's
@@ -48,6 +50,18 @@ export const identityRulingSchema = z
   })
   .strict();
 
+/**
+ * W2b.1 (ADR 0109): the page-type form of an image ruling. It covers every image on a page of this Reference Type and
+ * lifecycle; the depicted entity is the page's own (a relationship page's art: the relationship and its participants).
+ */
+export const imagePageTypeSchema = z
+  .object({
+    /** The pages' Reference Type, as the sidebar writes it (case ignored; a pack's role of that name counts too). */
+    referenceType: z.string().min(1),
+    lifecycle: z.enum(['Authoritative', 'Working', 'Archived']),
+  })
+  .strict();
+
 export const imageAuthorityRulingSchema = z
   .object({
     kind: z.literal('image_authority'),
@@ -55,15 +69,20 @@ export const imageAuthorityRulingSchema = z
     summary: z.string().min(1).optional(),
     words: z.string().min(1),
     decidedOn: day,
-    /** The depicted entity: its exact name, a page id, or an entity uid. */
-    depicts: z.string().min(1),
+    /** The per-entity form: the depicted entity (its exact name, a page id, or an entity uid). */
+    depicts: z.string().min(1).optional(),
+    /** The page-type form (W2b.1): images on pages of one Reference Type and lifecycle. */
+    pageType: imagePageTypeSchema.optional(),
     /** Pages (names or ids) or LegendKeeper document ids the collection is limited to (absent: all its images). */
     within: z.array(z.string().min(1)).optional(),
     /** LegendKeeper asset ids the collection is limited to. */
     assets: z.array(z.string().min(1)).optional(),
     authority: z.enum(['approved_reference', 'alternative', 'mood', 'retired']),
   })
-  .strict();
+  .strict()
+  .refine((r) => (r.depicts === undefined) !== (r.pageType === undefined), {
+    message: 'an image ruling names either `depicts` (one entity) or `pageType` (a class of pages), not both',
+  });
 
 export const rulingSchema = z.discriminatedUnion('kind', [identityRulingSchema, imageAuthorityRulingSchema]);
 export const rulingsFileSchema = z.object({ rulings: z.array(rulingSchema) }).strict();
@@ -121,7 +140,9 @@ const summaryOf = (r: OwnerRuling): string =>
   r.summary ??
   (r.kind === 'identity'
     ? `${r.person.name}: one person, ${r.incarnations.length} incarnation${r.incarnations.length === 1 ? '' : 's'} (${r.incarnations.map((i) => i.name).join('; ')})`
-    : `Images of ${r.depicts}: ${r.authority.replace(/_/g, ' ')}`);
+    : r.pageType
+      ? `Images on ${r.pageType.lifecycle} ${r.pageType.referenceType} pages: ${r.authority.replace(/_/g, ' ')}`
+      : `Images of ${r.depicts ?? '?'}: ${r.authority.replace(/_/g, ' ')}`);
 
 export interface StoredRuling {
   readonly key: string;
@@ -290,11 +311,12 @@ export function parseAliases(text: string): NamedNote[] {
 }
 
 /**
- * The name a Subject row gives, without the descriptor written after it: after an em or en dash, a colon or an
- * opening bracket (“Mehrana al-Khalid — enduring personality and later-life development” → “Mehrana al-Khalid”). A
- * hyphen is kept (al-Khalid).
+ * The name a Subject row gives, without the descriptor written after it: after an em or en dash, a colon, an opening
+ * bracket or (W2b.1) a hyphen with a space on each side (“Mehrana al-Khalid — enduring personality and later-life
+ * development” and “Yue Bailu - Magic & Martial Practice” → the name alone). An unspaced hyphen is part of the name
+ * (al-Khalid, Ak-Orda, Devlet-i Aliyye-i Mehraniye, Raiko-no-Ichibane).
  */
 export function subjectName(text: string): string {
-  const cut = text.search(/\s*[—–:([{]/u);
+  const cut = text.search(/\s*[—–:([{]|\s+-\s+/u);
   return (cut > 0 ? text.slice(0, cut) : text).replace(/\s+/g, ' ').trim();
 }

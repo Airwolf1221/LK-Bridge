@@ -270,7 +270,9 @@ How they are measured (test/wiki/perf):
   Searches are a mix of names, name prefixes, words and two-word phrases; the worst case, the commonest word, is
   reported beside it.
 - **CI** multiplies every budget by `WIKI_PERF_MULTIPLIER` (2 in the `perf` job: a shared runner is slower and noisier
-  than the server); the raw numbers go to the job summary and `test-results/wiki-perf.json`.
+  than the server); the raw numbers go to the job summary and `test-results/wiki-perf.json`. The image pass's budgets
+  run in their own job, `perf-images`, and only when a change touches the image code (W2b.1,
+  [ADR 0109](adr/0109-w2b1-page-type-image-ruling-and-image-budgets-on-change.md)).
 - **W1 has no live checks**, so "saving a one-block edit" is measured without them; W3 measures it with them.
 
 ### Arkona's real size

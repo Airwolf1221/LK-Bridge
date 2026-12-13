@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased — W2b.1 An image ruling by page type, and image budgets only when image code changes
+
+- **The owner can rule for a whole class of pages.** An image-authority ruling now names either one depicted entity
+  (as before) or a page type: a Reference Type and a lifecycle. It covers every image on those pages; what the images
+  depict is still the page's own entity (a relationship page's art: the relationship and its participants). A
+  per-entity ruling beats a page-type one wherever both apply. The import report lists each ruling with the images it
+  covers and decides ([ADR 0109](adr/0109-w2b1-page-type-image-ruling-and-image-budgets-on-change.md)).
+- **The owner's ruling** is in `docs/rulings/wiki-rulings.json`: images on an Authoritative Character Art page (all
+  34, Nesrin Karahan's included) are approved references; images anywhere else arrive as Unreviewed.
+- **CI runs the image performance budgets only when the image code changes** (a new `perf-images` job, decided by
+  `scripts/ci-image-changes.ts`); the W1 and W2a budgets still run every time, and `perf` is back to a 30-minute
+  limit. `check` remains the one required status and counts a skipped image job as passing only when no image code
+  changed.
+- **Images are sent by the bridge**, as the owner ruled; the optional Caddy arrangement is not used. The design's
+  migration C now says plainly that bytes come from the snapshot store first.
+- **From the scratch import (amendment A to E).** A Subject's spaced " - " is a descriptor separator (Yue Bailu's four
+  pages join her; Ak-Orda keeps its hyphen), and a page joins its subject only when their types match (Falkenreich's
+  constitution joins Falkenreich; its Imperial Diet stays an institution). The three subjects that failed with "No
+  entity …" referred to a ruled incarnation (Mehrana al-Azraq) made only when Mehrana's own pages were written: every
+  ruled incarnation is now made up front, a merged subject's references are redirected, a failure names its entity
+  ids, is tried once more, and lists the pages it leaves out. A LegendKeeper image address in the words becomes the
+  wiki's own image address when the image is held. Relationship identity copies that are placeholders, or list each
+  participant's own value, agree; only genuine conflicts are reported (for the sweep). The owner can fetch every
+  missing image through the governor at once: `POST /api/admin/wiki/images/fetch` (runbook, "Wiki images").
+- `IMPORT_VERSION` is `w2b-2`: the next import writes every page and image again.
+
 ## Unreleased — W2b Images, the wiki's backups and the import's refinements
 
 - **Every image comes into the wiki.** The import's image pass brings in the asset library, the images in documents,

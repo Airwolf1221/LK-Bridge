@@ -202,6 +202,8 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/archives/:id/discard': { kind: 'was-asked' },
   // ---- snapshots
   'POST /api/admin/snapshots/full': { kind: 'no' },
+  // W2b.1 (ADR 0109): the running bridge imports the wiki again and fetches its missing images; never a credential change.
+  'POST /api/admin/wiki/images/fetch': { kind: 'no' },
   'POST /api/admin/snapshots/runs/:id/abandon': { kind: 'no' },
   'POST /api/admin/snapshots/restores/:id/finish': { kind: 'no' }, // makes a proposal
   'POST /api/admin/snapshots/restore': { kind: 'no' }, // makes a proposal

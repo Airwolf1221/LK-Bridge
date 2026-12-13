@@ -396,7 +396,8 @@ The wiki never pushes changes into LegendKeeper on its own.
 
 - Every image is listed from three sources: the asset library, images embedded in documents, and the base images of
   maps.
-- Each one is downloaded and converted once, then fingerprinted, whether or not the bridge already holds a copy.
+- Each one is downloaded and converted once, then fingerprinted; its bytes are taken from the snapshot store, which
+  already holds LegendKeeper's own bytes, wherever they are there; anything missing is fetched through the governor.
 - A completeness report shows that every LegendKeeper asset is held locally, every image in the content opens from a
   local file, and no LegendKeeper image address remains. The switch-over is blocked until that report is clean.
 - Images embedded in Character Art pages arrive already linked to their character.
@@ -522,6 +523,18 @@ Empires (the ancient one and the 5A one), linked to its predecessor and not merg
 name, such as Shenxia the continent (a place) and Shenxia the imperial state that rules it in 5A 931 (a polity); a
 lookup returns both, labelled by type. An event page and a timeline event are usually the same event, but not always:
 they are never merged automatically, and likely pairs are listed for enrichment.
+
+## Rulings on W2b (12 December 2026)
+
+> Added by stage W2b.1 ([ADR 0109](../adr/0109-w2b1-page-type-image-ruling-and-image-budgets-on-change.md)), copied
+> word for word from the owner's ruling of 12 December 2026. Where this section and an earlier one differ, this section
+> wins.
+
+Images on an Authoritative Character Art page are approved references, including Nesrin Karahan's; images anywhere
+else arrive as Unreviewed. Images are served from disk with the bridge checking access, which is the default
+arrangement; the optional Caddy arrangement is not used, because it would mean adding Caddy to the lkbridge group and
+loosening the permissions on /var/lib/lk-bridge. This replaces 'not through Node'. CI runs the image performance budgets
+only when the image code changes.
 
 ## Open
 

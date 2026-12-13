@@ -1405,7 +1405,7 @@ const SPECS: readonly Spec[] = [
     group: 'server',
     label: 'Who sends wiki images',
     description:
-      'W2b (ADR 0108): `bridge` (the default) checks the owner’s session and sends the file itself; `caddy` checks the session and leaves the bytes to Caddy, which then sends the file from disk (only after the Caddy change in docs/runbook-deploy.md, “Wiki images”, is in place).',
+      'W2b (ADR 0108): `bridge` (the default) checks the owner’s session and sends the file itself; `caddy` checks the session and leaves the bytes to Caddy, which then sends the file from disk (only after the Caddy change in docs/runbook-deploy.md, “Wiki images”, is in place). The owner ruled on 12 December 2026 (ADR 0109) that the bridge sends them: `caddy` is not used.',
     ...B(
       'It must change together with the Caddy site block and the image directory’s permissions on the server; set from the dashboard alone, images would stop loading.',
     ),

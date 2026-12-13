@@ -90,6 +90,16 @@ function specsWith(b: Bytes): PageSpec[] {
           img('a2', 'https://assets.example/art2.webp', 'Travelling'),
           // The same bytes as the library's lib asset under another asset: one file.
           img('a3', 'https://assets.example/dup.png'),
+          // W2b.1: an address pasted into the words, and a link to it: both become the wiki's own image.
+          {
+            id: 'a4',
+            kind: 'paragraph',
+            content: [
+              t('The court dress (https://assets.example/art1.png). See '),
+              { text: 'the full image', link: 'https://assets.example/art1.png' },
+              t('.'),
+            ],
+          },
         ],
       },
     ],
@@ -334,6 +344,19 @@ describe('the image pass', () => {
     expect(c.clean).toBe(true);
   });
 
+  it('rewrites a held image’s address in the words to the wiki’s own, keeping the words (W2b.1)', () => {
+    const d = svc.entity(WIKI, 'Mehrana al-Khalid').documents.find((x) => x.name === 'Character Art')!;
+    const para = svc.document(d.uid).blocks.find((x) => JSON.stringify(x.content).includes('court dress ('))!;
+    const json = JSON.stringify(para.content);
+    expect(json).not.toContain('assets.example');
+    const file = imageOfBlock('Mehrana al-Khalid|Character Art', 'Court dress').file!;
+    const local = `/wiki-images/${relativePathOf(file)}`;
+    expect(json).toContain(`The court dress (${local}). See `);
+    expect(json).toContain(`"text":"the full image"`);
+    expect(json).toContain(`"href":"${local}"`);
+    expect(first.content.proseAddresses).toBe(2);
+  });
+
   it('reads no bytes and converts nothing on a re-run with nothing new', async () => {
     const r = await run();
     expect(r.imagePass!.bytes).toEqual({ fromSnapshots: 0, fetched: 0, reused: 8 });
@@ -381,6 +404,76 @@ describe('the image pass', () => {
         .prepare('SELECT words, decided_on FROM rulings WHERE uid = ?')
         .get((JSON.parse(auth.rulings) as string[])[0]),
     ).toEqual({ words: 'The court-dress art is the reference for Mehrana.', decided_on: '2026-12-12' });
+  });
+
+  it('applies a page-type ruling to every image on its pages, a per-entity ruling beating it (W2b.1)', async () => {
+    const rulings: OwnerRuling[] = [
+      {
+        kind: 'image_authority',
+        key: 'authoritative-character-art',
+        words: 'Images on an Authoritative Character Art page are approved references.',
+        decidedOn: '2026-12-12',
+        pageType: { referenceType: 'character art', lifecycle: 'Authoritative' },
+        authority: 'approved_reference',
+      },
+      {
+        kind: 'image_authority',
+        key: 'working-character-art',
+        words: 'Images on a Working Character Art page are mood.',
+        decidedOn: '2026-12-12',
+        pageType: { referenceType: 'Character Art', lifecycle: 'Working' },
+        authority: 'mood',
+      },
+      {
+        kind: 'image_authority',
+        key: 'mehrana-travelling',
+        words: 'The travelling art is an alternative.',
+        decidedOn: '2026-12-01',
+        depicts: 'Mehrana al-Khalid',
+        assets: ['as_art2'],
+        authority: 'alternative',
+      },
+    ];
+    const r = await run({ rulings });
+    const auth = (alt: string | undefined) =>
+      facts(imageOfBlock('Mehrana al-Khalid|Character Art', alt as string).image!).find(
+        (x) => x.property === 'authority',
+      )!;
+    // The court dress keeps the earlier per-entity ruling (recorded by the test before); the travelling art takes the
+    // per-entity one, though it is older than the page-type ruling; the third image takes the page-type ruling.
+    expect(auth('Court dress').value_enum).toBe('approved_reference');
+    expect(auth('Travelling').value_enum).toBe('alternative');
+    const third = auth(undefined);
+    expect(third.value_enum).toBe('approved_reference');
+    const ru = svc.db
+      .prepare('SELECT words FROM rulings WHERE uid = ?')
+      .get((JSON.parse(third.rulings) as string[])[0]) as { words: string };
+    expect(ru.words).toBe('Images on an Authoritative Character Art page are approved references.');
+    // Images on any other page stay Unreviewed.
+    expect(r.imagePass!.authority).toMatchObject({ ruled: 3, unreviewed: 4 });
+    const by = Object.fromEntries(r.imagePass!.authority.byRuling.map((x) => [x.key, x]));
+    expect(by['authoritative-character-art']).toEqual({
+      key: 'authoritative-character-art',
+      form: 'page_type',
+      pages: 1,
+      covers: 3,
+      decides: 1,
+    });
+    expect(by['working-character-art']).toMatchObject({ pages: 0, covers: 0, decides: 0 });
+    expect(by['mehrana-travelling']).toMatchObject({ form: 'entity', pages: null, covers: 1, decides: 1 });
+    expect(by['mehrana-court-art']).toMatchObject({ covers: 1, decides: 1 });
+    expect(r.warnings.some((w) => w.includes('working-character-art'))).toBe(true);
+    expect(summarise(r)).toMatch(
+      /ruling authoritative-character-art \(page type, 1 pages\): covers 3 images, decides 1/,
+    );
+    // The ruling's scope is the pages' entities.
+    const scope = svc.db
+      .prepare(
+        `SELECT e.uid FROM ruling_scope s JOIN rulings r ON r.id = s.ruling_id JOIN entities e ON e.id = s.item_id
+          WHERE r.uid = ? AND s.item_kind = 'entity'`,
+      )
+      .all((JSON.parse(third.rulings) as string[])[0]) as { uid: string }[];
+    expect(scope.map((x) => x.uid)).toEqual([svc.entity(WIKI, 'Mehrana al-Khalid').uid]);
   });
 });
 
@@ -440,5 +533,122 @@ describe('the shadow sync brings in an image a change snapshot adds (WIKI_SHADOW
       wiki.close();
       rmSync(where, { recursive: true, force: true });
     }
+  });
+});
+
+describe('an image ruling names one entity or one class of pages (W2b.1)', () => {
+  it('takes either form, and refuses both or neither', async () => {
+    const { rulingSchema } = await import('../../../src/wiki/import/rulings.js');
+    const base = {
+      kind: 'image_authority',
+      key: 'k',
+      words: 'w',
+      decidedOn: '2026-12-12',
+      authority: 'approved_reference',
+    };
+    const pageType = { referenceType: 'Character Art', lifecycle: 'Authoritative' };
+    expect(rulingSchema.safeParse({ ...base, depicts: 'Mehrana al-Khalid' }).success).toBe(true);
+    expect(rulingSchema.safeParse({ ...base, pageType }).success).toBe(true);
+    expect(rulingSchema.safeParse({ ...base, depicts: 'Mehrana al-Khalid', pageType }).success).toBe(false);
+    expect(rulingSchema.safeParse(base).success).toBe(false);
+    expect(
+      rulingSchema.safeParse({ ...base, pageType: { referenceType: 'Character Art', lifecycle: 'Canon' } })
+        .success,
+    ).toBe(false);
+  });
+});
+
+describe('the owner fetches the missing images without waiting for a snapshot (W2b.1)', () => {
+  it('re-imports in the running bridge and fetches every missing image through the governor', async () => {
+    const { ShadowSync } = await import('../../../src/wiki/import/sync.js');
+    const { PROJECT } = await import('./fixture.js');
+    const g = buildFixture({ specs: specsWith(bytes) });
+    const wiki = WikiService.open(':memory:');
+    const where = mkdtempSync(join(tmpdir(), 'lkb-wiki-images-'));
+    try {
+      // The owner's import: the sidebar portrait and the library's emblem are in no snapshot, so they are missing.
+      const r0 = await runImport(wiki, new BridgeReader(g.db), g.world, { wiki: WIKI, imageDir: where });
+      expect(r0.imagePass!.missing).toHaveLength(2);
+      const calls: string[] = [];
+      const lk = mockLk(
+        new Map([
+          ['https://assets.example/portrait.png', bytes.fetched],
+          ['https://assets.example/lib1.png', bytes.lib],
+        ]),
+        calls,
+      );
+      const sync = new ShadowSync({
+        wiki: () => wiki,
+        bridge: () => new BridgeReader(g.db),
+        source: () => g.world,
+        slugOf: () => WIKI,
+        images: () => ({
+          imageDir: where,
+          fetchImage: async (url) =>
+            (await downloadAsset(lk, url, { hosts: HOSTS, priority: 'P4', opId: 'snapshot.image' })).bytes,
+        }),
+      });
+      expect(sync.fetchMissingImages(PROJECT)).toBe(true);
+      await sync.idle();
+      const r = sync.recent()[0]!;
+      expect(r.failures).toEqual([]);
+      expect(calls).toEqual(['snapshot.image', 'snapshot.image']);
+      expect(r.imagePass!.bytes.fetched).toBe(2);
+      expect(r.imagePass!.missing).toEqual([]);
+      expect(completenessReport(wiki.db, WIKI, where, { hosts: HOSTS }).clean).toBe(true);
+    } finally {
+      wiki.close();
+      rmSync(where, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses before the first import', async () => {
+    const { ShadowSync } = await import('../../../src/wiki/import/sync.js');
+    const g = buildFixture();
+    const wiki = WikiService.open(':memory:');
+    const sync = new ShadowSync({
+      wiki: () => wiki,
+      bridge: () => new BridgeReader(g.db),
+      source: () => g.world,
+      slugOf: () => WIKI,
+      images: () => ({ imageDir: '/nowhere' }),
+    });
+    expect(sync.fetchMissingImages('p')).toBe(false);
+    wiki.close();
+  });
+});
+
+describe('a LegendKeeper address in the words (W2b.1)', () => {
+  it('is rewritten only where the image is held, with trailing punctuation kept outside it', async () => {
+    const { rewriteAddresses, newStats } = await import('../../../src/wiki/import/blocks.js');
+    const sha = 'a'.repeat(64);
+    const localOf = (u: string) =>
+      u === 'https://assets.example/x.png' ? { file: sha, image: 'e_x' } : null;
+    const stats = newStats();
+    const b = {
+      key: 'b1',
+      parts: [],
+      content: {
+        type: 'paragraph',
+        inline: [
+          {
+            type: 'text',
+            text: 'Held: https://assets.example/x.png, not held: https://assets.example/y.png.',
+          },
+        ],
+      },
+    } as never;
+    const out = rewriteAddresses(b, localOf, stats) as unknown as { content: unknown };
+    expect(JSON.stringify(out.content)).toContain(
+      `Held: /wiki-images/aa/aa/${sha}.webp, not held: https://assets.example/y.png.`,
+    );
+    expect(stats.proseAddresses).toBe(1);
+    // An image block's own source (awaiting download) is state, not words.
+    const img = {
+      key: 'i',
+      parts: [],
+      content: { type: 'image', source: 'https://assets.example/x.png' },
+    } as never;
+    expect(rewriteAddresses(img, localOf, stats)).toBe(img);
   });
 });

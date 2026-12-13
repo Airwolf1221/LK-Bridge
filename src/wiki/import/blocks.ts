@@ -24,6 +24,7 @@
  * block's position (`#0.3.1`). The wiki block's uid is derived from the document id and that key, so the same snapshot
  * gives the same uids; the key ↔ uid map is recorded both ways for W6.
  */
+import { imageUrlOf } from '../images/store.js';
 import { viewHref, type WikiView } from '../views.js';
 import { createHash } from 'node:crypto';
 import { blockIdCounts, SAFE_ID_RE } from '../../markdown/model.js';
@@ -104,6 +105,12 @@ export interface ConvertStats {
   images: number;
   /** W2b: images that point at a local file. */
   localImages: number;
+  /**
+   * W2b.1: LegendKeeper image addresses written in the content's words (a pasted address in text, a link's target),
+   * rewritten to the wiki's own image where it holds the asset. One left (not held) is counted by the completeness
+   * report.
+   */
+  proseAddresses: number;
   links: number;
   /** `lk://` links to pages that became mentions. */
   pageLinks: number;
@@ -126,6 +133,7 @@ export const newStats = (): ConvertStats => ({
   unresolved: [],
   images: 0,
   localImages: 0,
+  proseAddresses: 0,
   links: 0,
   pageLinks: 0,
   documentLinks: 0,
@@ -610,5 +618,39 @@ export function convertBlocks(
 ): ConvertedBlock[] {
   const ctx: Ctx = { resolve, stats, ids: blockIdCounts(blocks), assetOf, localOf, judge, out: [] };
   blocks.forEach((b, i) => block(b, String(i), [], ctx));
-  return ctx.out;
+  return ctx.out.map((b) => rewriteAddresses(b, localOf, stats));
+}
+
+const ADDRESS_RE = /https?:\/\/[^\s<>"'()[\]{}]+/giu;
+
+/**
+ * W2b.1: a LegendKeeper image address in a block's words (its text, a link's target, a caption) becomes the wiki's own
+ * address for the image (`/wiki-images/…`) where the wiki holds the asset; the words around it are kept as they are.
+ * An image block's own `source` (an image still awaiting download) is left alone: it is state, not words.
+ */
+export function rewriteAddresses(
+  b: ConvertedBlock,
+  localOf: LocalImageOf,
+  stats: ConvertStats,
+): ConvertedBlock {
+  if (b.content.type === 'image') return b;
+  let changed = false;
+  const fix = (text: string): string =>
+    text.replace(ADDRESS_RE, (whole) => {
+      // A sentence's full stop or comma after the address is not part of it.
+      const url = whole.replace(/[.,;:!?]+$/u, '');
+      const local = localOf(url);
+      if (!local) return whole;
+      changed = true;
+      stats.proseAddresses++;
+      return `${imageUrlOf(local.file)}${whole.slice(url.length)}`;
+    });
+  const walk = (v: unknown): unknown => {
+    if (typeof v === 'string') return v.includes('://') ? fix(v) : v;
+    if (Array.isArray(v)) return v.map(walk);
+    if (isObj(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    return v;
+  };
+  const content = walk(b.content) as BlockContent;
+  return changed ? { ...b, content } : b;
 }

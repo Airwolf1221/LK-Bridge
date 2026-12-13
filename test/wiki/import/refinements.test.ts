@@ -46,7 +46,36 @@ describe('identity copies on relationship pages (item 2)', () => {
     ]);
     expect(r.facts.unmapped.filter((u) => u.page.endsWith('Relationship'))).toEqual([]);
     expect(detailLines(r).join('\n')).toMatch(
-      /Identity copies on relationship pages \(2; .*\): dropped as duplicates .*; 1 disagree/,
+      /Identity copies on relationship pages \(2; .*\): dropped as duplicates .*; 0 placeholders; 1 genuinely disagree/,
+    );
+  });
+});
+
+describe('identity copies: placeholders and listed values agree; only genuine conflicts are listed (W2b.1)', () => {
+  it('lists “Both adopted Menkheti” and a value that is not one participant’s own, and nothing else', async () => {
+    const specs = pageSpecs();
+    specs.find((s) => s.id === 'tarek-core')!.rows!.push(row('n', 'Naming Culture', t('Vossic')));
+    const rel = specs.find((s) => s.id === 'rel')!;
+    rel.rows = [
+      ...(rel.rows ?? []),
+      row('c', 'Naming Culture', t('Not applicable — shared relationship page')),
+      row('d', 'Naming Culture', t('Khalidi (Mehrana); Vossic (Tarek)')),
+      row('e', 'Naming Culture', t('Both adopted Menkheti')),
+      row('f', 'Naming Culture', t('Khalidi')),
+      row('g', 'Family / Surname', t('Jointly owned estate')),
+      row('h', 'Personal / Given Name', t('N/A')),
+    ];
+    const { r } = await importOf(specs);
+    const ic = r.facts.identityCopies;
+    expect(ic.dropped).toBe(5); // “N/A” is an unestablished placeholder before this check
+    expect(ic.placeholders).toBe(2);
+    expect(ic.disagree.map((d) => d.value)).toEqual(['Both adopted Menkheti', 'Khalidi']);
+    expect(ic.disagree[1]!.participants).toEqual([
+      { participant: 'Mehrana al-Khalid', values: ['Khalidi'] },
+      { participant: 'Tarek Voss', values: ['Vossic'] },
+    ]);
+    expect(detailLines(r).join('\n')).toMatch(
+      /; 2 placeholders; 2 genuinely disagree with them \(canon inconsistencies/,
     );
   });
 });

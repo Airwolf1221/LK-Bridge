@@ -733,9 +733,14 @@ image once.
 
 ### Who sends the bytes
 
+> **The owner's ruling of 12 December 2026 ([ADR 0109](adr/0109-w2b1-page-type-image-ruling-and-image-budgets-on-change.md)):
+> the bridge sends the images (the default). The Caddy arrangement below is not used, because it would mean adding
+> Caddy to the `lkbridge` group and loosening the permissions on `/var/lib/lk-bridge`. It is kept here for reference
+> only.**
+
 - **`WIKI_IMAGE_SERVING=bridge` (the default):** the bridge checks the session and sends the file itself. Nothing to set
   up.
-- **`WIKI_IMAGE_SERVING=caddy`:** the design wants images "served straight from disk by the web server, not through
+- **`WIKI_IMAGE_SERVING=caddy`** (not used; see above)**:** the design wanted images "served straight from disk by the web server, not through
   Node". The bridge still checks every request (so images stay private), but answers only an empty 200 with
   `X-Wiki-Image: granted`; Caddy then sends the file from disk. The steps, in this order:
 
@@ -794,6 +799,34 @@ image once.
 
   To go back: `WIKI_IMAGE_SERVING=bridge` and restart the bridge. The Caddy lines may stay: without the grant header
   Caddy passes the bridge's answer through unchanged. (Or restore the `.bak-…` copy and restart Caddy.)
+
+### Images no snapshot holds yet (W2b.1)
+
+[ADR 0109](adr/0109-w2b1-page-type-image-ruling-and-image-budgets-on-change.md). An image added in LegendKeeper after
+the last full snapshot has no bytes in the snapshot store: change snapshots never download images. The import lists it
+as missing ("this run cannot fetch it"); the command line never fetches. The running bridge does, through the
+governor (P4, paced and budgeted like any other read), in two ways:
+
+- **By itself**, when a change snapshot takes the page the image is on (the shadow sync re-imports that page and
+  fetches its missing images). An image whose page changed _before_ the wiki's first import waits until the page
+  changes again: that is why the Bailu and Chengyuan images of 12 December 2026 stayed missing.
+- **At once, when you ask** (no snapshot needed). It needs `WIKI_ENABLED`, `WIKI_SHADOW_SYNC` and `WIKI_IMAGE_DIR`
+  on the running bridge, and the first import done into the bridge's own wiki file (`WIKI_DB_PATH`), not a scratch
+  copy. In the signed-in dashboard tab, open the browser's developer console and run:
+
+  ```js
+  const { csrfToken } = await (await fetch('/api/admin/session')).json();
+  await (await fetch('/api/admin/wiki/images/fetch?project=arkona', { method: 'POST', headers: { 'x-csrf-token': csrfToken } })).json();
+  ```
+
+  It answers `{"queued": true, …}` (202). The bridge imports the wiki again from the snapshots it has (unchanged
+  pages are skipped, so this is quick) and fetches every missing image. Then open
+  `https://lk.ottomoons.co.uk/api/admin/wiki/sync` for the run (`imagePass.bytes.fetched`, `imagePass.missing`) and
+  `https://lk.ottomoons.co.uk/api/admin/wiki/images?project=arkona&quick=1` for the completeness report. A 409 means
+  the wiki has not been imported into the bridge's own file yet; a 503 that the wiki or the shadow sync is off.
+
+The alternative is a full snapshot (`POST /api/admin/snapshots/full`, which downloads every image) followed by
+`npm run wiki:import`, which then takes the bytes from the snapshot store.
 
 ### Backups of the wiki
 

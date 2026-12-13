@@ -56,12 +56,17 @@ export interface ImagePageInfo {
   readonly period: { readonly text: string; readonly date: DateSpec | null } | null;
 }
 
-/** An owner's ruling approving a collection's authority (ruling_instructions, kind `image_authority`). */
+/**
+ * An owner's ruling approving a collection's authority (ruling_instructions, kind `image_authority`): per entity
+ * (`depicts`) or, since W2b.1 (ADR 0109), per page type (`pages`: the pages of its Reference Type and lifecycle).
+ */
 export interface AuthorityRuling {
   readonly key: string;
   readonly rulingUid: string;
-  /** The depicted entity's uid. */
-  readonly depicts: string;
+  /** The per-entity form: the depicted entity's uid (null for a page-type ruling). */
+  readonly depicts: string | null;
+  /** The page-type form: the ids of the pages it covers (null for a per-entity ruling). */
+  readonly pages: readonly string[] | null;
   /** LegendKeeper document ids or page ids the collection is limited to (empty: all of the entity's images). */
   readonly within: readonly string[];
   /** LegendKeeper asset ids the collection is limited to (empty: any). */
@@ -106,7 +111,22 @@ export interface ImagesReport {
   files: { total: number; written: number; converted: number; webpPassthrough: number; shared: number };
   entities: { total: number; created: number; updated: number; unchanged: number };
   depicts: { images: number; facts: number; none: number };
-  authority: { unreviewed: number; ruled: number; rulingsUsed: string[] };
+  authority: {
+    unreviewed: number;
+    ruled: number;
+    rulingsUsed: string[];
+    /**
+     * W2b.1: each ruling, with the images it covers, those whose authority it decided (a per-entity ruling beats a
+     * page-type one), and for a page-type ruling the pages of its class.
+     */
+    byRuling: {
+      key: string;
+      form: 'entity' | 'page_type';
+      pages: number | null;
+      covers: number;
+      decides: number;
+    }[];
+  };
   period: { images: number; dated: number; undated: { page: string; text: string }[] };
   ms: { total: number; converting: number };
 }
@@ -120,7 +140,7 @@ export const emptyImagesReport = (): ImagesReport => ({
   files: { total: 0, written: 0, converted: 0, webpPassthrough: 0, shared: 0 },
   entities: { total: 0, created: 0, updated: 0, unchanged: 0 },
   depicts: { images: 0, facts: 0, none: 0 },
-  authority: { unreviewed: 0, ruled: 0, rulingsUsed: [] },
+  authority: { unreviewed: 0, ruled: 0, rulingsUsed: [], byRuling: [] },
   period: { images: 0, dated: 0, undated: [] },
   ms: { total: 0, converting: 0 },
 });
@@ -409,7 +429,7 @@ export class ImagePass {
         ? `its snapshot copy cannot be read from the store${fetchWhy ? `, and fetching it failed: ${fetchWhy}` : ''}`
         : this.o.fetch
           ? `no snapshot holds its bytes, and fetching it failed: ${fetchWhy ?? 'no answer'}`
-          : 'no snapshot holds its bytes; the running bridge fetches it through the governor (this run cannot)';
+          : 'no snapshot holds its bytes, and this run cannot fetch it: the running bridge fetches it through the governor when a change snapshot takes its page, or at once with POST /api/admin/wiki/images/fetch (runbook, “Wiki images”)';
       return;
     }
     if (fromSnapshot) this.report.bytes.fromSnapshots++;
@@ -481,6 +501,7 @@ export class ImagePass {
       );
     };
     const used = new Set<string>();
+    for (const a of this.o.rulings) this.tally(a);
     const putKeys = () => {
       const db = svc.db;
       db.transaction(() => {
@@ -588,6 +609,23 @@ export class ImagePass {
         for (const u of r.urls) this.local.set(u, { file: r.file, image: imageEntityUid(wiki, r.file) });
   }
 
+  /** W2b.1: a ruling's line in the report (made on first use, in the rulings' order). */
+  private tally(a: AuthorityRuling): ImagesReport['authority']['byRuling'][number] {
+    const list = this.report.authority.byRuling;
+    let t = list.find((x) => x.key === a.key);
+    if (!t) {
+      t = {
+        key: a.key,
+        form: a.depicts !== null ? 'entity' : 'page_type',
+        pages: a.pages ? a.pages.length : null,
+        covers: 0,
+        decides: 0,
+      };
+      list.push(t);
+    }
+    return t;
+  }
+
   private nameOf(file: string, refs: readonly Ref[]): string {
     for (const r of refs) for (const n of r.names) if (n.trim()) return n.trim().slice(0, 200);
     return `Image ${file.slice(0, 12)}`;
@@ -615,24 +653,38 @@ export class ImagePass {
       this.report.depicts.images++;
       this.report.depicts.facts += depicts.size;
     } else this.report.depicts.none++;
-    // Authority: an owner's ruling whose collection holds this image, the latest decided first; else Unreviewed.
+    // Authority: an owner's ruling whose collection holds this image, else Unreviewed. A per-entity ruling beats a
+    // page-type one (W2b.1); within a form, the latest decided first.
     const within = new Set<string>();
     const assets = new Set<string>();
     for (const r of refs) {
       for (const x of r.within) within.add(x);
       if (r.assetId) assets.add(r.assetId);
     }
-    const ruling = [...this.o.rulings]
+    const covering = this.o.rulings
       .filter(
         (a) =>
-          depicts.has(a.depicts) &&
+          (a.depicts !== null ? depicts.has(a.depicts) : (a.pages ?? []).some((p) => pages.has(p))) &&
           (a.within.length === 0 || a.within.some((x) => within.has(x))) &&
           (a.assets.length === 0 || a.assets.some((x) => assets.has(x))),
       )
       .sort((a, b) =>
-        a.decidedOn < b.decidedOn ? 1 : a.decidedOn > b.decidedOn ? -1 : a.key < b.key ? -1 : 1,
-      )[0];
+        (a.depicts === null) !== (b.depicts === null)
+          ? a.depicts === null
+            ? 1
+            : -1
+          : a.decidedOn < b.decidedOn
+            ? 1
+            : a.decidedOn > b.decidedOn
+              ? -1
+              : a.key < b.key
+                ? -1
+                : 1,
+      );
+    for (const a of covering) this.tally(a).covers++;
+    const ruling = covering[0];
     if (ruling) {
+      this.tally(ruling).decides++;
       facts.set('authority', {
         property: 'authority',
         value: { enum: ruling.authority },

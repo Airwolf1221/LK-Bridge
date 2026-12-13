@@ -23,7 +23,7 @@ import { createHash } from 'node:crypto';
 import type { SnapshotSource } from '../../audits/reader.js';
 import { isHiddenDocument } from '../../documents/hidden.js';
 import { lifecycleFrom } from '../../lifecycle/settings.js';
-import { labelContext, labelsOf } from '../../appraisal/scope.js';
+import { labelContext, labelsOf, type Lifecycle } from '../../appraisal/scope.js';
 import type { Working } from '../../appraisal/overlay.js';
 import { schemaField } from '../../config/registry.js';
 import { classifyName } from '../../tree/classify.js';
@@ -90,7 +90,7 @@ const NAV_REASON = 'a [NAV] index';
 /** W2b (part 4 item 2): the identity fields a relationship page copies from its participants. */
 const IDENTITY_COPY = new Set(['culture', 'surname', 'given_name']);
 
-export const IMPORT_VERSION = 'w2b-1';
+export const IMPORT_VERSION = 'w2b-2';
 const NOTE = 'imported without dates';
 const PLACEHOLDERS = new Set([
   'unestablished',
@@ -167,6 +167,8 @@ interface PagePlan {
   reason: string;
   readonly parentId: string | null;
   readonly referenceType: string | null;
+  /** W2b.1: the page's lifecycle (its prefix, else the Working or Archived area it sits in), for page-type rulings. */
+  readonly lifecycle: Lifecycle | null;
   readonly scope: string | null;
   readonly subjectText: string | null;
   readonly subjectMentions: string[];
@@ -340,6 +342,13 @@ function roleAfter(display: string, subject: string): string | null {
   }
   return null;
 }
+
+/**
+ * W2b.1: a relationship page's identity copy that is a placeholder, not a value: “Not applicable …”, “N/A”, “shared
+ * relationship”, “jointly owned” (or held), “see the participants” and the like. (“Both adopted Menkheti” is a value.)
+ */
+export const IDENTITY_PLACEHOLDER =
+  /^(?:not applicable|n\/a\b|none\b|shared(?: relationship| between| by)?\b|joint(?:ly)?(?: owned| held| shared)?\b|see (?:each|the|both)?\s*participants?|varies\b|various\b|per participant)/iu;
 
 /** Order keys compared element by element (numbers as numbers, text as text; a shorter key first). */
 function compareOrder(a: readonly (string | number)[], b: readonly (string | number)[]): number {
@@ -640,6 +649,7 @@ export class Importer {
         reason: '',
         parentId: p.parentId,
         referenceType: rt,
+        lifecycle: labels.lifecycle,
         scope:
           rowOf(sidebar.rows, str(settings.treeScopeRow) ?? 'Scope')?.text ||
           rowOf(sidebar.rows, 'Index Scope')?.text ||
@@ -752,13 +762,65 @@ export class Importer {
       namesCache.set(index.id, set);
       return set;
     };
+    // W2b.1: an index's type: its registry type, else the type most of the pages that plainly belong to it share (a
+    // page named for it with a role after its name, or whose whole Subject or Canonical Display Name is its name);
+    // null when that does not settle it.
+    const typeCache = new Map<string, string | null>();
+    const indexType = (index: PagePlan): string | null => {
+      if (typeCache.has(index.id)) return typeCache.get(index.id)!;
+      let t = registryTypeOf(index.id);
+      if (!t) {
+        const want = normKey(index.display);
+        const counts = new Map<string, number>();
+        for (const k of this.children.get(index.id) ?? []) {
+          const c = this.plans.get(k);
+          if (!c?.type || c.type === 'generated' || c.disposition === 'index') continue;
+          const plain =
+            normKey(c.subjectText ?? '') === want ||
+            normKey(c.canonicalName ?? '') === want ||
+            c.subjectMentions.includes(index.id);
+          if (plain) counts.set(c.type, (counts.get(c.type) ?? 0) + 1);
+        }
+        const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+        t = ranked.length && (ranked.length === 1 || ranked[0]![1] > ranked[1]![1]) ? ranked[0]![0] : null;
+      }
+      typeCache.set(index.id, t);
+      return t;
+    };
+    // W2b.1: a page joins its subject only when the page's mapped type is the subject's (a Polity Constitution
+    // Reference joins its polity; an Institution Reference named for the polity stays an institution of its own).
+    const typeClash = (plan: PagePlan, index: PagePlan): string | null => {
+      if (!plan.type || plan.type === 'generated') return null;
+      const t = indexType(index);
+      return t && t !== plan.type ? t : null;
+    };
+    const clashes = new Map<
+      string,
+      { page: string; subject: string; pageType: string; subjectType: string }
+    >();
     const belongs = (plan: PagePlan): string | null => {
       // The Subject fact first: a mention of the page (or index) the page is about.
       for (const m of plan.subjectMentions) {
         const t = this.plans.get(m);
         if (!t) continue;
-        if (t.disposition === 'index') return t.id;
-        if (t.parentId && this.plans.get(t.parentId)?.disposition === 'index') return t.parentId;
+        const idx =
+          t.disposition === 'index'
+            ? t
+            : t.parentId && this.plans.get(t.parentId)?.disposition === 'index'
+              ? this.plans.get(t.parentId)!
+              : null;
+        if (!idx) continue;
+        const clash = typeClash(plan, idx);
+        if (clash) {
+          clashes.set(plan.id, {
+            page: plan.rawName,
+            subject: idx.display,
+            pageType: plan.type!,
+            subjectType: clash,
+          });
+          return null;
+        }
+        return idx.id;
       }
       const parent = plan.parentId ? this.plans.get(plan.parentId) : undefined;
       if (parent?.disposition !== 'index') return null;
@@ -770,6 +832,22 @@ export class Importer {
       // W2a.2: a page whose own Subject names something else is about that, not about the index it sits under, even
       // when its name begins with the index's (`Shenxia - Imperial State` under the continent `Shenxia`).
       if (subj !== null && subj !== '' && !names.has(subj)) return null;
+      const clash = typeClash(plan, parent);
+      if (clash) {
+        const named =
+          (subj !== null && names.has(subj)) ||
+          roleAfter(plan.display, parent.display) !== null ||
+          names.has(normKey(plan.display)) ||
+          (plan.canonicalName !== null && normKey(plan.canonicalName) === normKey(parent.display));
+        if (named)
+          clashes.set(plan.id, {
+            page: plan.rawName,
+            subject: parent.display,
+            pageType: plan.type!,
+            subjectType: clash,
+          });
+        return null;
+      }
       if (subj !== null && names.has(subj) && normKey(plan.subjectText!) !== normKey(parent.display))
         // W2b: listed where W2a.2's whole-string comparison made the page an entity of its own.
         this.rejoined.set(plan.id, {
@@ -835,7 +913,13 @@ export class Importer {
         if (!s.type && plan.type) s.type = plan.type;
       } else {
         const parent = plan.parentId ? this.plans.get(plan.parentId) : undefined;
-        if (parent?.disposition === 'index' && !isOwnEntity)
+        const clash = clashes.get(plan.id);
+        if (clash)
+          this.report.enrichment.push({
+            subject: plan.display,
+            why: `its Subject or name says it is about “${clash.subject}”, but it is a ${clash.pageType} page and “${clash.subject}” a ${clash.subjectType}: imported as its own ${clash.pageType}`,
+          });
+        else if (parent?.disposition === 'index' && !isOwnEntity)
           this.report.enrichment.push({
             subject: plan.display,
             why: `under the index “${parent.display}” but neither its name nor its Subject says it is about “${parent.display}”: imported as its own entity`,
@@ -905,6 +989,17 @@ export class Importer {
       for (const id of s.pages) this.pageEntity.set(id, derivedUid('e', `${this.wiki}|subject:${s.key}`));
       // W2b: an incarnation's pages are about the incarnation (a mention of one resolves to it).
       for (const [id, life] of s.lifeOf ?? []) this.pageEntity.set(id, this.lifeUid(s.key, life));
+      // W2b.1: what each entity id the import makes stands for, so a failure can name it.
+      this.uidOrigin.set(
+        this.entityUid(s.key),
+        `${s.name} (${s.type || 'entity'}, from ${this.plans.get(s.anchor)!.rawName})`,
+      );
+      s.identity?.incarnations.forEach((inc, i) =>
+        this.uidOrigin.set(
+          this.lifeUid(s.key, i),
+          `${inc.name} (incarnation ${i + 1} of ${s.name}, by the owner's ruling “${s.identity!.key}”)`,
+        ),
+      );
     }
     this.identityCandidates();
     this.likelySplits();
@@ -1461,6 +1556,31 @@ export class Importer {
       if (ops.length >= 400) flush();
     }
     flush();
+    // W2b.1: an identity ruling's later incarnations, before any subject is written: another subject's mention of an
+    // incarnation's page refers to it, and it must exist whichever subject is written first. (The first incarnation is
+    // made with the person, above.)
+    for (const s of this.subjects.values()) {
+      if (!s.identity || !IMPORT_TYPES[s.type]?.incarnations) continue;
+      const person = this.entityUid(s.key);
+      if (this.svc.store.versionOf('entity', person) === null) continue;
+      for (const [i, inc] of s.identity.incarnations.entries()) {
+        if (i === 0) continue;
+        const uid = this.lifeUid(s.key, i);
+        if (this.svc.store.versionOf('entity', uid) !== null) continue;
+        ops.push({
+          op: 'create_entity',
+          type: 'incarnation',
+          name: inc.name,
+          person,
+          uid,
+          nameUid: derivedUid('f', `${this.wiki}|lifename:${s.key}:${i}`),
+          ...(this.presentPoint ? { nameStart: { kind: 'unknown', by: this.presentPoint } } : {}),
+          nameNote: NOTE,
+        });
+        if (ops.length >= 400) flush();
+      }
+    }
+    flush();
     const w = this.svc.wiki(this.wiki).id;
     const put = this.svc.db.prepare(
       "INSERT OR IGNORE INTO import_keys (wiki_id, key, item_kind, item_uid, source) VALUES (?, ?, 'entity', ?, '')",
@@ -1475,6 +1595,10 @@ export class Importer {
   private rulings: StoredRuling[] = [];
   /** W2b: pages W2a.2's literal Subject comparison split from their index, joined again by resolving the Subject. */
   private rejoined = new Map<string, { page: string; subject: string; joined: string; how: string }>();
+  /** W2b.1: entity ids of subjects merged away (by an identity ruling), and the entity each now means. */
+  private redirects = new Map<string, { to: string; why: string }>();
+  /** W2b.1: what each entity id the import derives stands for (named in a failure). */
+  private uidOrigin = new Map<string, string>();
 
   /**
    * W2b (part 4, item 6): a standing list of likely splits, for the owner (never merged): two entities of one type whose
@@ -1528,7 +1652,17 @@ export class Importer {
         const s = [...this.subjects.values()].find((y) => y.identity?.key === x.key);
         return s ? [this.entityUid(s.key)] : [];
       }
-      const e = this.resolveRulingEntity(x.depicts);
+      if (x.pageType) {
+        const pt = x.pageType;
+        const out = new Set<string>();
+        for (const p of this.plans.values())
+          if (this.ofPageType(p, pt)) {
+            const e = this.pageEntity.get(p.id);
+            if (e) out.add(e);
+          }
+        return [...out].sort();
+      }
+      const e = x.depicts ? this.resolveRulingEntity(x.depicts) : null;
       return e ? [e] : [];
     });
     this.report.identity.recorded = r.recorded;
@@ -1602,6 +1736,11 @@ export class Importer {
           if (fs.pages.length === 0) {
             this.subjects.delete(fs.key);
             merged.push(fs.name);
+            // W2b.1: every reference to the merged subject's entity goes to the person's from now on.
+            this.redirects.set(this.entityUid(fs.key), {
+              to: this.entityUid(target),
+              why: `${fs.name} merged into ${ru.person.name} by the owner's ruling “${r.key}”`,
+            });
           }
         }
         plan.subject = target;
@@ -1746,37 +1885,64 @@ export class Importer {
     return k === 'character art' || normKey(this.roleOfType.get(k) ?? '') === 'character art';
   }
 
+  /**
+   * W2b.1 (ADR 0109): whether a page is of a page-type ruling's class: its Reference Type (or the type the pack gives
+   * that role) and its lifecycle.
+   */
+  private ofPageType(plan: PagePlan, pt: { referenceType: string; lifecycle: string }): boolean {
+    if (!plan.referenceType || plan.lifecycle !== pt.lifecycle) return false;
+    const want = normKey(pt.referenceType);
+    const k = normKey(plan.referenceType);
+    return k === want || normKey(this.roleOfType.get(k) ?? '') === want;
+  }
+
   /** The owner's rulings approving a collection's authority (ruling_instructions); none is ever inferred. */
   private authorityRulings(): AuthorityRuling[] {
     const out: AuthorityRuling[] = [];
     for (const r of this.rulings) {
       const b = r.ruling;
       if (b.kind !== 'image_authority') continue;
-      const depicts = this.resolveRulingEntity(b.depicts);
+      const restrict = {
+        within: this.withinOf(b.within ?? []),
+        assets: b.assets ?? [],
+        authority: b.authority,
+        decidedOn: b.decidedOn,
+      };
+      if (b.pageType) {
+        // The page-type form: every image on a page of the class; the depicted entity is the page's own.
+        const pt = b.pageType;
+        const pages = [...this.plans.values()]
+          .filter((p) => this.pageEntity.has(p.id) && this.ofPageType(p, pt))
+          .map((p) => p.id)
+          .sort();
+        if (pages.length === 0)
+          this.report.warnings.push(
+            `The owner's image ruling “${r.key}” covers ${pt.lifecycle} ${pt.referenceType} pages, and the import has none.`,
+          );
+        out.push({ key: r.key, rulingUid: r.uid, depicts: null, pages, ...restrict });
+        continue;
+      }
+      const depicts = b.depicts ? this.resolveRulingEntity(b.depicts) : null;
       if (!depicts) {
         this.report.warnings.push(
           `The owner's image ruling “${r.key}” names “${b.depicts}”, which is not one imported entity: not applied.`,
         );
         continue;
       }
-      // `within` names pages (by id or name) or LegendKeeper document ids.
-      const within = new Set<string>();
-      for (const sel of b.within ?? []) {
-        within.add(sel);
-        const m = pageMatcher(sel);
-        for (const p of this.plans.values()) if (m(p)) within.add(p.id);
-      }
-      out.push({
-        key: r.key,
-        rulingUid: r.uid,
-        depicts,
-        within: [...within],
-        assets: b.assets ?? [],
-        authority: b.authority,
-        decidedOn: b.decidedOn,
-      });
+      out.push({ key: r.key, rulingUid: r.uid, depicts, pages: null, ...restrict });
     }
     return out;
+  }
+
+  /** A ruling's `within`: pages (by id or name) or LegendKeeper document ids, with the page ids the names match. */
+  private withinOf(selectors: readonly string[]): string[] {
+    const within = new Set<string>();
+    for (const sel of selectors) {
+      within.add(sel);
+      const m = pageMatcher(sel);
+      for (const p of this.plans.values()) if (m(p)) within.add(p.id);
+    }
+    return [...within];
   }
 
   /** An entity a ruling names: an entity uid, a page id, or a subject's exact name (one only). */
@@ -1794,8 +1960,11 @@ export class Importer {
     const batch = this.o.batch ?? 100;
     const list = [...this.subjects.values()].filter((s) => this.wanted(s));
     let pagesInBatch = 0;
+    const failed: Subject[] = [];
     for (const s of list) {
+      const before = this.report.failures.length;
       await this.writeSubject(s);
+      if (this.report.failures.length > before) failed.push(s);
       pagesInBatch += Math.max(1, s.pages.length);
       if (pagesInBatch >= batch) {
         pagesInBatch = 0;
@@ -1805,6 +1974,55 @@ export class Importer {
         await new Promise((r) => setImmediate(r));
       }
     }
+    // W2b.1: a subject that failed is tried once more after the others (what it refers to may have been written
+    // since). One that fails again stays in the report with every page it leaves out of the wiki: never silently.
+    for (const s of failed) {
+      const mark = this.report.failures.length;
+      const i = this.report.failures.findIndex((f) => f.subject === s.name);
+      const first = i >= 0 ? this.report.failures.splice(i, 1)[0]! : null;
+      await this.writeSubject(s);
+      if (this.report.failures.length >= mark) {
+        const again = this.report.failures.pop() ?? first!;
+        this.report.failures.push({
+          ...again,
+          pages: s.pages.map((id) => this.plans.get(id)!.rawName).sort(),
+        });
+      } else this.report.retried.push(s.name);
+    }
+  }
+
+  /**
+   * W2b.1: an edit's references to entities, checked before it is sent. A reference to a subject merged away is
+   * redirected to the entity it was merged into; a reference to an entity that does not exist (and is not made by the
+   * edit itself) is named, with what the id stands for, so the failure says what went wrong.
+   */
+  private redirectReferences(ops: unknown[]): { ops: unknown[]; unknown: string[] } {
+    const made = new Set<string>();
+    for (const o of ops)
+      if (isObj(o) && o.op === 'create_entity' && typeof o.uid === 'string') made.add(o.uid);
+    const unknown = new Set<string>();
+    const walk = (v: unknown): unknown => {
+      if (typeof v === 'string') {
+        if (!/^e_[a-z0-9]{8,}$/.test(v)) return v;
+        let u = v;
+        for (let n = 0; n < 8 && this.redirects.has(u); n++) u = this.redirects.get(u)!.to;
+        if (u !== v) this.report.redirected++;
+        if (!made.has(u) && this.svc.store.versionOf('entity', u) === null) unknown.add(u);
+        return u;
+      }
+      if (Array.isArray(v)) return v.map(walk);
+      if (isObj(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+      return v;
+    };
+    const out = ops.map(walk);
+    return { ops: out, unknown: [...unknown] };
+  }
+
+  /** W2b.1: an entity id, with what it stands for when the import derived it. */
+  private describeUid(uid: string): string {
+    const o = this.uidOrigin.get(uid);
+    const r = this.redirects.get(uid);
+    return o ? `${uid} (${o})` : r ? `${uid} (${r.why})` : `${uid} (not an id this import derives)`;
   }
 
   /** The target state of one subject: its documents (blocks) and facts. */
@@ -1963,6 +2181,7 @@ export class Importer {
     const out = this.report.facts.identityCopies;
     out.dropped = this.identityCopies.size;
     out.disagree = [];
+    out.placeholders = 0;
     if (!this.wikiExists()) return;
     const theirs = this.svc.db.prepare<[string, string, string], { value_text: string | null }>(
       `SELECT DISTINCT f.value_text FROM facts f JOIN entities s ON s.id = f.subject_id
@@ -1986,7 +2205,23 @@ export class Importer {
             .filter((v): v is string => v !== null),
         };
       });
-      if (!parts.some((p) => p.values.some((v) => norm(v) === norm(c.value))))
+      // W2b.1: a placeholder ("Not applicable …", "shared relationship", "jointly owned") says nothing about a
+      // participant, so it agrees with everyone.
+      if (IDENTITY_PLACEHOLDER.test(c.value.trim())) {
+        out.placeholders++;
+        continue;
+      }
+      // W2b.1: it agrees when it gives each participant's own value (one value both share, or a value that lists each
+      // participant's own: “Khalidi (Mehrana); Vossic (Tarek)”). A participant with no value of their own is not
+      // compared; a copy no participant can be compared with is listed, as before.
+      const known = parts.filter((p) => p.values.length);
+      const says = (v: string) =>
+        norm(v) === norm(c.value) ||
+        new RegExp(
+          `(^|[^\\p{L}\\p{N}])${norm(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`,
+          'u',
+        ).test(norm(c.value));
+      if (!known.length || !known.every((p) => p.values.some(says)))
         out.disagree.push({ page: c.page, key: c.key, value: c.value, participants: parts });
     }
     out.disagree.sort((a, b) => a.page.localeCompare(b.page) || a.key.localeCompare(b.key));
@@ -2456,7 +2691,8 @@ export class Importer {
         else this.report.questions.pages.push({ page, count: 1 });
       }
     }
-    const clean = ops.map((o) => JSON.parse(JSON.stringify(o)) as unknown);
+    const checked = this.redirectReferences(ops.map((o) => JSON.parse(JSON.stringify(o)) as unknown));
+    const clean = checked.ops;
     if (clean.length) {
       try {
         this.svc.edit(
@@ -2466,7 +2702,12 @@ export class Importer {
         );
         this.report.revisions++;
       } catch (e) {
-        this.report.failures.push({ subject: s.name, why: e instanceof Error ? e.message : String(e) });
+        const msg = e instanceof Error ? e.message : String(e);
+        const ids = [...new Set([...checked.unknown, ...(msg.match(/\be_[a-z0-9]{8,}\b/g) ?? [])])];
+        this.report.failures.push({
+          subject: s.name,
+          why: ids.length ? `${msg} Entity ids: ${ids.map((u) => this.describeUid(u)).join('; ')}.` : msg,
+        });
         return;
       }
     }
@@ -3258,6 +3499,7 @@ export class Importer {
       this.report.content.links += st.links;
       this.report.content.pageLinks += st.pageLinks;
       this.report.content.viewLinks += st.viewLinks;
+      this.report.content.proseAddresses += st.proseAddresses;
       this.report.mentions.total += st.mentions;
       this.report.mentions.resolved += st.mentionsResolved;
       for (const u of st.unresolved) {
