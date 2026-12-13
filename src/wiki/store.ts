@@ -90,6 +90,8 @@ export interface EntityState {
   readonly slug: string;
   readonly displayName: string;
   readonly deleted: boolean;
+  /** W3a: the entity it was merged into; absent when none. */
+  readonly redirect?: string;
 }
 
 /** W2a, W2a.2 (ADR 0107): the kinds of document that belong to the wiki rather than to an entity. */
@@ -159,6 +161,8 @@ export interface EntityRow {
   readonly deleted: number;
   readonly created_rev: number | null;
   readonly updated_rev: number | null;
+  /** W3a: the entity it was merged into (it is then deleted, and resolves to that one). */
+  readonly redirect_id: number | null;
 }
 
 export interface FactRow {
@@ -352,7 +356,8 @@ export class WikiStore {
         [number],
         { value_text: string; start_lo: number; end_hi: number; id: number; open_end: number }
       >(
-        "SELECT value_text, start_lo, end_hi, id, end_date IS NULL AS open_end FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0",
+        // W3a: an alias (a name an entity merged into this one went by) still finds it, but is not its name.
+        "SELECT value_text, start_lo, end_hi, id, end_date IS NULL AS open_end FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0 AND ifnull(role, '') != 'alias'",
       ),
       addressOf: d.prepare<[number, string], { entity_id: number }>(
         'SELECT entity_id FROM addresses WHERE wiki_id = ? AND slug = ?',
@@ -553,6 +558,9 @@ export class WikiStore {
       slug: e.slug,
       displayName: e.display_name,
       deleted: e.deleted === 1,
+      ...(e.redirect_id !== null && e.redirect_id !== undefined
+        ? { redirect: this.uidOf('entity', e.redirect_id) }
+        : {}),
     };
   }
 
@@ -694,13 +702,24 @@ export class WikiStore {
     if (person && person.wiki_id !== wikiId) throw new WikiError('NOT_FOUND', `No entity ${s.person}.`);
     const prev = id !== null ? this.entity(id) : null;
     const before = prev ? this.entityState(prev) : null;
+    const redirect = s.redirect !== undefined ? this.entity(s.redirect).id : null;
     let rowId: number;
     if (prev) {
       this.db
         .prepare(
-          'UPDATE entities SET type_key = ?, person_id = ?, ordinal = ?, slug = ?, display_name = ?, version = version + 1, deleted = ?, updated_rev = ? WHERE id = ?',
+          'UPDATE entities SET type_key = ?, person_id = ?, ordinal = ?, slug = ?, display_name = ?, version = version + 1, deleted = ?, redirect_id = ?, updated_rev = ? WHERE id = ?',
         )
-        .run(s.type, person?.id ?? null, s.ordinal, s.slug, s.displayName, s.deleted ? 1 : 0, rev, prev.id);
+        .run(
+          s.type,
+          person?.id ?? null,
+          s.ordinal,
+          s.slug,
+          s.displayName,
+          s.deleted ? 1 : 0,
+          redirect,
+          rev,
+          prev.id,
+        );
       rowId = prev.id;
     } else {
       rowId = Number(
@@ -1169,6 +1188,14 @@ export class WikiStore {
     if (name === e.display_name) return;
     const slug = this.uniqueSlug(wikiId, addressName(name, e.ordinal), e.id, e.type_key);
     this.writeEntity(wikiId, rev, e.id, { ...this.entityState(e), displayName: name, slug });
+  }
+
+  /** W3a: an entity merged into another resolves to that one (following a chain of merges). */
+  follow(e: EntityRow): EntityRow {
+    let cur = e;
+    for (let n = 0; cur.redirect_id !== null && cur.redirect_id !== undefined && n < 50; n++)
+      cur = this.entity(cur.redirect_id);
+    return cur;
   }
 
   /** Resolves a readable address (a current or a former one) to its entity: old names redirect. */

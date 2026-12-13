@@ -320,10 +320,10 @@ export class WikiService {
     if (/^e_[0-9a-z]{16}$/.test(ref)) {
       const e = this.store.entity(ref);
       if (e.wiki_id !== w.id) throw new WikiError('NOT_FOUND', `No entity ${ref}.`);
-      return e;
+      return this.store.follow(e);
     }
     const byAddress = this.store.entityByAddress(w.id, ref);
-    if (byAddress) return byAddress;
+    if (byAddress) return this.store.follow(byAddress);
     const byName = this.findByName(w, ref);
     if (byName.length === 1) return this.store.entity(byName[0]!.uid);
     if (byName.length > 1)
@@ -372,11 +372,12 @@ export class WikiService {
     const t = target.trim();
     if (/^e_[0-9a-z]{16}$/.test(t)) {
       const e = this.store.entity(t);
-      // By uid, even a deleted entity: a mention already pointing at it stays as it is.
+      // By uid, even a deleted entity: a mention already pointing at it stays as it is; a merged one, its successor.
       if (e.wiki_id !== w.id) throw new WikiError('NOT_FOUND', `No entity ${t}.`);
-      return e.uid;
+      return this.store.follow(e).uid;
     }
-    const byAddress = this.store.entityByAddress(w.id, t);
+    const at = this.store.entityByAddress(w.id, t);
+    const byAddress = at ? this.store.follow(at) : null;
     if (byAddress && !byAddress.deleted) return byAddress.uid;
     const byName = this.findByName(w, t);
     if (byName.length === 1) return byName[0]!.uid;
@@ -1041,7 +1042,8 @@ export class WikiService {
       how,
     });
     if (/^e_[0-9a-z]{16}$/.test(ref)) return [one(this.entityRow(w, ref), 'exact')];
-    const byAddress = this.store.entityByAddress(w.id, ref);
+    const at = this.store.entityByAddress(w.id, ref);
+    const byAddress = at ? this.store.follow(at) : null;
     if (byAddress && !byAddress.deleted) return [one(byAddress, 'exact')];
     const out = new Map<string, ReturnType<typeof one>>();
     for (const m of this.findByName(w, ref)) {
