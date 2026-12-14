@@ -116,6 +116,8 @@ const ROUTES: Record<string, Route> = {
     body: { schedule: null },
   },
   'POST /api/admin/maintenance/:id/run': { kind: 'no' },
+  // OPS2 (ADR 0112): measures the database's largest tables (read-only, in a worker thread).
+  'POST /api/admin/maintenance/database/measure': { kind: 'no' },
   // ---- mappings (chunk 6 scaffold: the owner's own records)
   'POST /api/admin/mappings/sets': { kind: 'no' },
   'PUT /api/admin/mappings/sets/:id': { kind: 'no' },

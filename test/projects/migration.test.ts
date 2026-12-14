@@ -463,7 +463,15 @@ describe('migration 0600 on a v1.0.2 database', () => {
         // v3 F5c (4300) adds `workstream`, NULL likewise.
         for (const r of now) expect(r.cancelled_by, t).toBeNull();
         for (const r of now) expect(r.workstream, t).toBeNull();
-        expect(without(without(without(now, 'project_id'), 'cancelled_by'), 'workstream'), t).toEqual(rows);
+        // OPS2 (5780, ADR 0112) adds `payloads_pruned_at`, NULL likewise.
+        for (const r of now) expect(r.payloads_pruned_at, t).toBeNull();
+        expect(
+          without(
+            without(without(without(now, 'project_id'), 'cancelled_by'), 'workstream'),
+            'payloads_pruned_at',
+          ),
+          t,
+        ).toEqual(rows);
       } else {
         expect(without(now, 'project_id'), t).toEqual(rows);
       }
