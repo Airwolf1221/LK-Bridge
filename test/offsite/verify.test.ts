@@ -345,7 +345,7 @@ describe('deploy/offsite.sh', () => {
     const r = await s.run('offsite.sh', ['status']);
     expect(r.status).toBe(0);
     expect(r.out).toMatch(
-      new RegExp(`Marked run ${id} interrupted: its process \\(pid ${gone}\\) had gone\\.`),
+      new RegExp(`Marked run ${id} interrupted: its process had gone \\(no process ${gone}\\)\\.`),
     );
     expect(r.out).toMatch(/Removed a leftover temporary directory .*lkb-offsite-left96/);
     expect(r.out).toMatch(new RegExp(`run ${id} restore \\(cli\\) .* interrupted: Interrupted: its process`));

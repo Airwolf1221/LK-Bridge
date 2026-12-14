@@ -1,3 +1,4 @@
+import type { Stage } from './tool-stages.js';
 import { McpServer, type CallToolResult, type McpServerFactory } from '@modelcontextprotocol/server';
 import type { FastifyBaseLogger } from 'fastify';
 import * as z from 'zod';
@@ -104,6 +105,11 @@ export interface McpToolProvider<S extends z.ZodObject = z.ZodObject> {
   readonly annotations?: McpToolAnnotations;
   /** `read` or `write`; filters tools/list per principal (see {@link toolVisible}). */
   readonly access?: ToolAccess;
+  /**
+   * W3b.2 (ADR 0117): the stage a tool made from data arrived in (the per-operation tools, a pack's generic creation
+   * tools). A named tool's stage is in `TOOL_STAGES` (src/mcp/tool-stages.ts) instead.
+   */
+  readonly since?: Stage;
   /**
    * v2 B2: a low-level tool (the raw LegendKeeper operation layer). Listed only for a profile with
    * `showLowLevelTools`. Hiding changes `tools/list` only: a call is still refused or allowed by policy as before.

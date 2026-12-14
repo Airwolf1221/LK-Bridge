@@ -70,7 +70,7 @@ describe('the importer reports its progress', () => {
       onProgress: (p) => seen.push(p),
     });
     const phases = [...new Set(seen.map((p) => p.phase))];
-    expect(phases).toEqual(['reading', 'planning', 'images', 'pages', 'finishing']);
+    expect(phases).toEqual(['reading', 'planning', 'entities', 'images', 'pages', 'finishing']);
     const last = seen.at(-1)!;
     expect(last.pages.total).toBeGreaterThan(0);
     expect(last.pages.done).toBe(last.pages.total);

@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-explicit-any -- tool JSON */
 /**
- * W3b.2 (ADR 0115; the owner's trial of W3b): exact names win. A lookup or a mention whose name is exactly one entity's
+ * W3b.2 (ADR 0117; the owner's trial of W3b): exact names win. A lookup or a mention whose name is exactly one entity's
  * name (or, failing that, alias) resolves to it; entities whose names only begin with it (the image entities
  * “Soraya bint al-Noor - Portrait”, “Zhuang Fangyi - Imperial Regalia”), or that once had it, are listed as “also”,
  * never as an ambiguity. A lookup of an image by its full name still finds it. A placeholder alias is no name.

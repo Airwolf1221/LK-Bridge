@@ -89,6 +89,10 @@ export class Findings {
     const link = this.db.prepare(
       'INSERT OR IGNORE INTO finding_revisions (finding_id, revision_id) VALUES (?, ?)',
     );
+    // W3b.1 (ADR 0116): a finding found again takes its new wording (a grouped finding's pages can change).
+    const refresh = this.db.prepare<[string, string, number]>(
+      'UPDATE findings SET text = ?, details = ? WHERE id = ?',
+    );
     const seen = new Set<string>();
     for (const f of found) {
       if (seen.has(f.key)) continue;
@@ -96,6 +100,8 @@ export class Findings {
       const open = openByKey.get(wikiId, f.key);
       if (open) {
         if (rev !== null) link.run(open.id, rev);
+        const details = JSON.stringify(f.details ?? {});
+        if (open.text !== f.text || open.details !== details) refresh.run(f.text, details, open.id);
         again.push(open);
         continue;
       }

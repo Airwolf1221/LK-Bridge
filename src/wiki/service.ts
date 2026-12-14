@@ -186,7 +186,7 @@ export interface RevisionInWords {
 }
 
 /**
- * W3b.2 (ADR 0115): after a document is rehomed into a new entity, the existing mentions of the entity it left whose
+ * W3b.2 (ADR 0117): after a document is rehomed into a new entity, the existing mentions of the entity it left whose
  * words name the new one, and the unlinked text naming the new one (as wiki_impact finds it).
  */
 export interface SplitFollowUp {
@@ -424,7 +424,7 @@ export class WikiService {
   }
 
   /**
-   * Entities a name means exactly (case and accents ignored). W3b.2 (ADR 0115): exact names win, in tiers, and the first
+   * Entities a name means exactly (case and accents ignored). W3b.2 (ADR 0117): exact names win, in tiers, and the first
    * tier with an entity in it answers: an entity whose current name it is; else one that had it as a name; else one
    * with it as an alias (a placeholder alias, “None established”, is no name). Two in one tier are an ambiguity; the
    * rest (and, with `also`, entities whose name only begins with it, `Soraya bint al-Noor - Portrait`) are not.
@@ -1194,7 +1194,7 @@ export class WikiService {
    * W2a.2 (ADR 0107): every entity a reference could mean, labelled by type: by uid or address one; by name, every
    * entity that has (or had) exactly that name, and every entity whose current name is that name qualified
    * (`Shenxia - Imperial State` for `Shenxia`). Two entities can share a name (the continent and the state that rules
-   * it): a lookup returns both. W3b.2 (ADR 0115): exact names win (`nameTiers`): what a lower tier finds, and an entity
+   * it): a lookup returns both. W3b.2 (ADR 0117): exact names win (`nameTiers`): what a lower tier finds, and an entity
    * whose name only begins with it, comes back as `also`, never as an ambiguity.
    */
   matches(
@@ -1237,7 +1237,7 @@ export class WikiService {
   }
 
   /**
-   * W3b.2 (ADR 0115): what became of an entity that is no longer there (folded in, merged, or deleted, with or without a
+   * W3b.2 (ADR 0117): what became of an entity that is no longer there (folded in, merged, or deleted, with or without a
    * redirect), and the revision that did it; null while it stands. Read from the revision's own operations.
    */
   whereabouts(

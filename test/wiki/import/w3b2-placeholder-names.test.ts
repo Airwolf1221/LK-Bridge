@@ -1,8 +1,8 @@
 /**
- * W3b.2 (ADR 0115; the owner's trial of W3b): a placeholder in a name field is not a name. At least 50 entities had the
+ * W3b.2 (ADR 0117; the owner's trial of W3b): a placeholder in a name field is not a name. At least 50 entities had the
  * alias “None established” (Salma, Rashad al-Khalid, Zayn al-Mulk …) and Ophelia had it as her surname: the import
  * now makes no fact of “None established” (or the other placeholders the identity copies recognise) in an alias, a
- * former name, a surname or a given name, and counts them in its report. IMPORT_VERSION is `w3b-2`.
+ * former name, a surname or a given name, and counts them in its report. IMPORT_VERSION is `w3b-3`.
  */
 import { describe, expect, it } from 'vitest';
 import { isPlaceholderName } from '../../../src/wiki/import/identity-copies.js';
@@ -34,7 +34,7 @@ describe('placeholder values in name fields', () => {
     const f = buildFixture({ specs });
     const svc = WikiService.open(':memory:');
     const r = await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona', guard: false });
-    expect(IMPORT_VERSION).toBe('w3b-2');
+    expect(IMPORT_VERSION).toBe('w3b-3');
     const values = (property: string) =>
       svc.db
         .prepare<[string], { value_text: string }>(

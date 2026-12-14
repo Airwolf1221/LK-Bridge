@@ -13,6 +13,7 @@ import type { WikiService } from '../service.js';
 import { runImport, type ImportOptions, type ImportProgress } from './importer.js';
 import type { ImportReport } from './report.js';
 import type { BridgeReader } from './source.js';
+import { acquireWikiLock, BRIDGE_PREFIX, WikiLockedError } from '../writer-lock.js';
 
 export interface ShadowSyncOptions {
   readonly wiki: () => WikiService | null;
@@ -29,6 +30,18 @@ export interface ShadowSyncOptions {
     projectId: string,
   ) => Pick<ImportOptions, 'imageDir' | 'imageConcurrency' | 'imageLimits' | 'fetchImage'>;
   readonly log?: { info(o: object, m: string): void; warn(o: object, m: string): void };
+  /** OPS3 (ADR 0115): how long a re-import refused by another writer's lock waits before trying again (default 60 s). */
+  readonly lockRetryMs?: number;
+}
+
+/** OPS3 (ADR 0115): the last time a run of the sync found the wiki held by another writer, and by whom. */
+export interface SyncHeld {
+  readonly projectId: string;
+  readonly kind: 'catch-up' | 'change' | 'check';
+  readonly at: number;
+  /** The refusal in full: who holds it, running or frozen since when, and how to end it. */
+  readonly message: string;
+  readonly frozen: boolean;
 }
 
 /** OPS1 (ADR 0111): the run the sync is doing now, with its progress. */
@@ -66,6 +79,11 @@ export class ShadowSync {
   /** OPS1: catch-ups asked for and not finished, by project, with when they were asked for. */
   private readonly catchUps = new Map<string, number>();
   private readonly lastCatchUps = new Map<string, CatchUpResult>();
+  /** OPS3: the last refusal by the writer lock, by project; cleared when a run of the project gets the lock. */
+  private readonly helds = new Map<string, SyncHeld>();
+  /** OPS3: pages of change re-imports refused by the lock, waiting for their retry. */
+  private readonly deferred = new Map<string, Set<string>>();
+  private readonly retryTimers = new Map<string, NodeJS.Timeout>();
 
   constructor(
     private readonly o: ShadowSyncOptions,
@@ -87,21 +105,66 @@ export class ShadowSync {
     return this.lastCatchUps.get(projectId) ?? null;
   }
 
-  /** Runs one import with its progress recorded as the current run. */
+  /** OPS3 (ADR 0115): when a run of the project last found the wiki held by another writer, and why; else null. */
+  held(projectId: string): SyncHeld | null {
+    return this.helds.get(projectId) ?? null;
+  }
+
+  /** Stops the retry timers (shutdown and tests). */
+  stop(): void {
+    for (const t of this.retryTimers.values()) clearTimeout(t);
+    this.retryTimers.clear();
+  }
+
+  /**
+   * Runs one import with its progress recorded as the current run, holding the wiki's writer lock (OPS3, ADR 0115) for
+   * the run: a command-line import, clone or check holding it makes this throw `WikiLockedError`, recorded for the Wiki
+   * page; one started while this runs refuses, naming the bridge.
+   */
   private async tracked(
     projectId: string,
     kind: SyncRunning['kind'],
     o: ImportOptions,
   ): Promise<ImportReport> {
+    const svc = this.o.wiki()!;
+    const file = svc.db.name;
+    let lock: ReturnType<typeof acquireWikiLock> | null = null;
+    if (file && file !== ':memory:') {
+      try {
+        lock = acquireWikiLock(file, `${BRIDGE_PREFIX}${RUN_WORDS[kind]}`, { now: this.now });
+      } catch (e) {
+        if (e instanceof WikiLockedError) {
+          this.helds.set(projectId, {
+            projectId,
+            kind,
+            at: this.now(),
+            message: e.message,
+            frozen: e.info.kind === 'frozen',
+          });
+          this.o.log?.warn(
+            { project: projectId, kind, holder: e.holder },
+            'wiki shadow sync: the wiki is held by another writer',
+          );
+        }
+        throw e;
+      }
+      if (lock.tookOver) this.o.log?.info({ project: projectId, kind }, `wiki shadow sync: ${lock.tookOver}`);
+    }
+    this.helds.delete(projectId);
     const run: SyncRunning = {
       projectId,
       kind,
       startedAt: this.now(),
-      progress: { phase: 'reading', pages: { done: 0, total: 0 }, images: { done: 0, total: 0 } },
+      progress: {
+        phase: 'reading',
+        entities: { done: 0, total: 0 },
+        pages: { done: 0, total: 0 },
+        images: { done: 0, total: 0 },
+      },
     };
     this.current = run;
     try {
-      return await runImport(this.o.wiki()!, this.o.bridge(), this.o.source(projectId), {
+      return await runImport(svc, this.o.bridge(), this.o.source(projectId), {
         ...o,
         onProgress: (p) => {
           run.progress = p;
@@ -109,7 +172,24 @@ export class ShadowSync {
       });
     } finally {
       if (this.current === run) this.current = null;
+      lock?.release();
     }
+  }
+
+  /** OPS3: a change re-import refused by the lock: its pages wait and are tried again after `lockRetryMs`. */
+  private defer(projectId: string, pages: Set<string>): void {
+    const set = this.deferred.get(projectId) ?? new Set<string>();
+    for (const p of pages) set.add(p);
+    this.deferred.set(projectId, set);
+    if (this.retryTimers.has(projectId)) return;
+    const t = setTimeout(() => {
+      this.retryTimers.delete(projectId);
+      const again = this.deferred.get(projectId);
+      this.deferred.delete(projectId);
+      if (again?.size) this.afterChange(projectId, [...again]);
+    }, this.o.lockRetryMs ?? 60_000);
+    t.unref();
+    this.retryTimers.set(projectId, t);
   }
 
   /** The latest runs' reports (newest last; at most 20 kept). */
@@ -171,6 +251,10 @@ export class ShadowSync {
             'wiki shadow sync: change snapshot re-imported',
           );
       } catch (e) {
+        if (e instanceof WikiLockedError) {
+          this.defer(projectId, pages);
+          return;
+        }
         this.o.log?.warn({ project: projectId, err: e }, 'wiki shadow sync: the re-import failed');
       }
     });
@@ -237,6 +321,17 @@ export class ShadowSync {
         );
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
+        if (e instanceof WikiLockedError) {
+          finish({
+            ok: false,
+            summary: `The catch-up did not run: ${message.replace(/ then run this again\.$/, ' then ask for it again.')}`,
+            fetched: 0,
+            stillMissing: 0,
+            revisions: 0,
+            failures: 0,
+          });
+          return;
+        }
         finish({
           ok: false,
           summary: `The catch-up failed: ${message}`,
@@ -270,11 +365,20 @@ export class ShadowSync {
           'wiki shadow sync: full snapshot checked against the wiki',
         );
       } catch (e) {
+        if (e instanceof WikiLockedError) return; // the next full snapshot checks again; the Wiki page says why
+
         this.o.log?.warn({ project: projectId, err: e }, 'wiki shadow sync: the drift check failed');
       }
     });
   }
 }
+
+/** OPS3: what each kind of run is called in the lock it takes. */
+const RUN_WORDS: Record<SyncRunning['kind'], string> = {
+  'catch-up': 'catch-up',
+  change: 're-import after a change snapshot',
+  check: 'drift check after a full snapshot',
+};
 
 /** OPS1 (ADR 0111): a catch-up's result in one plain sentence. */
 export function catchUpSummary(r: ImportReport): string {

@@ -1,5 +1,5 @@
 /**
- * W3b.2 (ADR 0115; the owner's trial of W3b), the smaller fixes:
+ * W3b.2 (ADR 0117; the owner's trial of W3b), the smaller fixes:
  *
  * - a. After a rehome into a new entity (Salahad Desert split out of the Salahad Empire), the preview and the applied
  *   result list the existing mentions of the entity it left whose words name the new one, and the unlinked text that

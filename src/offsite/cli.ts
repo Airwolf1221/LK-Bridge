@@ -27,6 +27,7 @@
  * Settings read from the env file: SECRETS_MASTER_KEY (and _PREVIOUS), DB_PATH, BRIDGE_PUBLIC_URL, SNAPSHOT_DIR,
  * BACKUP_DIR. `LKB_RCLONE` (environment) names the rclone binary (default: `rclone` on PATH).
  */
+import { describeProcess } from '../observability/liveness.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -212,10 +213,17 @@ export async function runOffsiteCli(
           `Encryption keys: ${secrets.has(OFFSITE_SCOPE, 'drive_crypt_password') ? `set ${st.keysSetAt ? new Date(st.keysSetAt).toISOString() : ''}` : 'not set'}`,
         );
         out(`Drive folder: ${f.path}`);
-        for (const r of store.runs({ limit: 5 }))
+        // OPS3 (ADR 0115): a run marked running is checked as it is shown (startUp above marked the gone ones).
+        const checked = store.checkRunning();
+        const live = new Map([...checked.running, ...checked.frozen].map((x) => [x.run.id, x.info]));
+        for (const r of store.runs({ limit: 5 })) {
+          const info = live.get(r.id);
+          const state = r.state === 'running' && info?.kind === 'frozen' ? 'FROZEN' : r.state;
           out(
-            `  run ${r.id} ${r.kind} (${r.trigger}) ${new Date(r.startedAt).toISOString()} ${r.state}${r.message ? `: ${r.message.split('\n')[0]}` : ''}`,
+            `  run ${r.id} ${r.kind} (${r.trigger}) ${new Date(r.startedAt).toISOString()} ${state}${r.message ? `: ${r.message.split('\n')[0]}` : ''}`,
           );
+          if (r.state === 'running' && info) out(`    its process is ${describeProcess(info)}`);
+        }
         return 0;
       }
       case 'set-client': {

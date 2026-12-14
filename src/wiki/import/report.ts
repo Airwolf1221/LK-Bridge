@@ -200,6 +200,30 @@ export interface ImportReport {
         why: string;
         participants: { participant: string; values: string[] }[];
       }[];
+      /**
+       * W3b.1 (ADR 0116): the findings, one per participant and field: the vocabulary terms the pages give them that
+       * are not theirs (with “(earlier)” or “(adopted)” where the copy marks them), their own values, and every page
+       * behind it (`support`: a page that says the term of nobody in particular).
+       */
+      grouped?: {
+        participant: string;
+        key: string;
+        property: string;
+        terms: string[];
+        own: string[];
+        pages: { page: string; value: string; support?: boolean }[];
+        text: string;
+      }[];
+      /** W3b.1: earlier or adopted values the pages name that the participant's facts don't record: for enrichment. */
+      enrichment?: {
+        participant: string;
+        key: string;
+        property: string;
+        value: string;
+        kind: 'earlier' | 'adopted';
+        pages: string[];
+        text: string;
+      }[];
     };
   };
   lifeDates: {
@@ -437,13 +461,21 @@ export function detailLines(r: ImportReport): string[] {
   }
   const ic = r.facts.identityCopies;
   if (ic.dropped) {
+    const grouped = ic.grouped ?? [];
+    const notes = ic.enrichment ?? [];
     lines.push(
-      `Identity copies on relationship pages (${n(ic.dropped)}; Naming Culture, Family / Surname, Personal / Given Name): dropped as duplicates of the participants' own facts; ${n(ic.placeholders ?? 0)} placeholders; ${n(ic.deferrals ?? 0)} deferrals; ${n(ic.notCompared?.length ?? 0)} not compared (no participant to compare with); ${n(ic.disagree.length)} genuinely disagree with them${ic.findings ? ` (open findings on the participants: ${n(ic.findings.open)}, ${n(ic.findings.raised)} raised and ${n(ic.findings.resolved)} resolved by this run)` : ' (canon inconsistencies for the sweep)'}${ic.disagree.length ? ':' : '.'}`,
+      `Identity copies on relationship pages (${n(ic.dropped)}; Naming Culture, Family / Surname, Personal / Given Name): dropped as duplicates of the participants' own facts; ${n(ic.placeholders ?? 0)} placeholders; ${n(ic.deferrals ?? 0)} deferrals; ${n(ic.notCompared?.length ?? 0)} not compared (no participant to compare with); ${n(ic.disagree.length)} give a participant a term of the field's vocabulary that is not theirs, as ${n(grouped.length)} findings, one per participant and field${ic.findings ? ` (open findings on the participants: ${n(ic.findings.open)}, ${n(ic.findings.raised)} raised and ${n(ic.findings.resolved)} resolved by this run)` : ''}${grouped.length ? ':' : '.'}`,
     );
-    for (const d of ic.disagree)
+    for (const g of grouped)
       lines.push(
-        `  - ${d.page}: ${d.key} “${d.value}”${d.disagreeing?.length ? ` disagrees for ${d.disagreeing.join(' and ')}` : ''}; ${d.participants.map((p) => `${p.participant}: ${p.values.length ? p.values.map((v) => `“${v}”`).join(', ') : 'none'}`).join('; ')}`,
+        `  - ${g.participant}, ${g.key}: ${g.terms.map((t) => `“${t}”`).join(', ')} against ${g.own.length ? g.own.map((v) => `“${v}”`).join(', ') : 'none'}, on ${g.pages.length === 1 ? '' : `${n(g.pages.length)} pages: `}${g.pages.map((p) => `${p.page} (“${p.value}”${p.support ? ', of nobody in particular' : ''})`).join('; ')}`,
       );
+    if (notes.length) {
+      lines.push(
+        `  Enrichment notes (${n(notes.length)}; earlier or adopted values the pages name that the participants' facts don't record; not findings):`,
+      );
+      for (const x of notes) lines.push(`  - ${x.text}`);
+    }
     if (ic.notCompared?.length) {
       lines.push(`  Not compared (${n(ic.notCompared.length)}; not disagreements):`);
       for (const d of ic.notCompared) lines.push(`  - ${d.page}: ${d.key} “${d.value}” (${d.why})`);

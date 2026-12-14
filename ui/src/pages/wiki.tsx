@@ -15,7 +15,9 @@ import { Link } from '../router';
  */
 
 interface Progress {
-  phase: 'reading' | 'planning' | 'images' | 'pages' | 'finishing';
+  phase: 'reading' | 'planning' | 'entities' | 'images' | 'pages' | 'finishing';
+  /** OPS3 (ADR 0115): creating the entities the wiki does not have yet (a first import), with its own count. */
+  entities?: { done: number; total: number };
   pages: { done: number; total: number };
   images: { done: number; total: number };
 }
@@ -63,6 +65,8 @@ export interface WikiStatus {
   } | null;
   catchUpRequestedAt: number | null;
   lastCatchUp: CatchUpResult | null;
+  /** OPS3 (ADR 0115): another writer holds the wiki's lock: who, running or frozen, and the fix. */
+  heldBy: { message: string; frozen: boolean; since: number } | null;
   images: {
     clean: boolean;
     verdict: string;
@@ -79,6 +83,7 @@ export interface WikiStatus {
 const PHASE: Record<Progress['phase'], string> = {
   reading: 'Reading the snapshots',
   planning: 'Planning the pages',
+  entities: 'Creating the entities the wiki does not have yet',
   images: 'Settling the images (from the snapshots first, then fetched through the governor)',
   pages: 'Writing the pages that changed',
   finishing: 'Finishing (documents, links and tags)',
@@ -225,6 +230,13 @@ export function WikiPage() {
           skipped), then fetches every missing image through the governor, paced and budgeted like any other
           read. Nothing is written to LegendKeeper.
         </p>
+        {d.heldBy && (
+          <p className={d.heldBy.frozen ? 'note note-bad' : 'note note-warn'} data-testid="wiki-held">
+            <Badge tone={d.heldBy.frozen ? 'bad' : 'warn'}>{d.heldBy.frozen ? 'Held: frozen' : 'Held'}</Badge>{' '}
+            {d.heldBy.message.replace(/[;,]? then run this again\.$/, '.')} The sync and catch-ups wait until
+            it is free.
+          </p>
+        )}
         {d.running ? (
           <RunningCard running={d.running} now={now} />
         ) : d.catchUpRequestedAt !== null ? (
@@ -303,6 +315,12 @@ function RunningCard({ running, now }: { running: NonNullable<WikiStatus['runnin
         <Badge tone="info">Running</Badge> {running.label}, since {fmtTime(running.startedAt, now)} (
         {fmtDuration(elapsed)}). {PHASE[p.phase]}…
       </p>
+      {p.entities && p.entities.total > 0 && (
+        <p data-testid="wiki-progress-entities">
+          Entities created: {fmtInt(p.entities.done)} of {fmtInt(p.entities.total)}{' '}
+          <progress max={p.entities.total} value={p.entities.done} aria-label="Entities created" />
+        </p>
+      )}
       <p data-testid="wiki-progress-pages">
         Pages: {fmtInt(p.pages.done)} of {p.pages.total ? fmtInt(p.pages.total) : '…'}{' '}
         <progress max={p.pages.total || 1} value={p.pages.done} aria-label="Pages done" />

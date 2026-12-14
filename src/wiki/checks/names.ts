@@ -349,7 +349,7 @@ export class NameDictionary {
       const seen = new Map<number, NamedEntity>();
       for (const r of this.find.all(`"${tokens.join(' ')}"`, this.wikiId)) {
         if (normName(r.value_text) !== norm) continue;
-        // W3b.2: a placeholder alias (“None established”, from imports before w3b-2) is no name.
+        // W3b.2: a placeholder alias (“None established”, from imports before w3b-3) is no name.
         if (r.property === 'alias' && isPlaceholderName(r.value_text)) continue;
         let e = { uid: r.uid, id: r.id, type: r.type_key, name: r.display_name };
         if (r.person_id !== null) {

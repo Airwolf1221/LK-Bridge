@@ -8,26 +8,40 @@
 # Never run deploy/deploy.sh from the checkout as root: the checkout belongs to the build user, so anything there could
 # have been changed by code that ran during a build. This script refuses to run from inside the checkout.
 #
-# Options
-#   --current       deploy the commit that is checked out, without fetching or fast-forwarding. This is how you roll
-#                   back: check out the commit first (docs/runbook-deploy.md, "Rollback").
-#   --force         redeploy even though the checkout is already at origin/main.
-#   --local-health  health-check only 127.0.0.1:8787 (the public checks need the Caddy block and DNS).
-#   --sync-env      if the env file is not in step with this release's deploy/env.template, update it with env-sync
-#                   (after the build, with a backup and a boot check) instead of stopping. Asks first unless --yes.
-#   --update-self   if the installed deploy scripts differ from this release's, install the release's copies into
-#                   /opt/lk-bridge/bin (root:root, 0755 and 0644) and run the new deploy.sh with the same options.
-#                   Shows the difference and asks first unless --yes. It also covers the systemd unit: if
-#                   /etc/systemd/system/lk-bridge.service differs from this release's deploy/lk-bridge.service, the
-#                   difference is shown, the installed copy is backed up (lk-bridge.service.bak.<time>), the release's
-#                   is installed (root:root, 0644) and `systemctl daemon-reload` is run, just before the service is
-#                   started again, so the deploy's own restart starts it from the new unit (and a deploy with nothing
-#                   else to do still restarts). Without --update-self a difference is only warned about, at the end.
-#                   v2 E1b: --update-self also installs the other units (lk-bridge-backup.service and .timer, and the
-#                   off-site copy's lk-bridge-offsite.service, .timer and .path) when they differ from the release's or
-#                   are not installed yet (an installed copy is backed up first), reloads systemd and enables the timers
-#                   and the path unit. None of them needs the bridge restarted.
-#   --yes           answer yes to the questions --sync-env and --update-self ask.
+# Options. OPS3 (ADR 0115): a normal deploy needs none. It brings the env file into step and installs the release's own
+# deploy scripts and units by itself, the latter only once root has confirmed with GitHub that they are exactly GitHub's.
+#   --current         deploy the commit that is checked out, without fetching or fast-forwarding. This is how you roll
+#                     back: check out the commit first (docs/runbook-deploy.md, "Rollback"). It neither syncs the env file
+#                     nor installs the commit's deploy scripts or units unless --sync-env or --update-self is given.
+#   --force           redeploy even though the checkout is already at origin/main.
+#   --local-health    health-check only 127.0.0.1:8787 (the public checks need the Caddy block and DNS).
+#   --no-sync-env     do not touch the env file: if it is not in step with this release's deploy/env.template, stop.
+#   --no-update-self  do not install the release's deploy scripts or units: if a deploy script differs, stop; a unit
+#                     that differs is only warned about, at the end.
+#   --sync-env        the default (accepted, and harmless); with --current, sync the env file to that commit's template.
+#   --update-self     the default (accepted, and harmless); with --current, install that commit's deploy scripts and
+#                     units, after showing the difference and asking (GitHub can vouch only for origin/main's tip).
+#   --yes             answer yes to the question asked when GitHub cannot confirm the files to install.
+#
+# The env file (env-sync). When it is not in step with the release's template, env-sync updates it after the build:
+# a backup first, then the edit, printing each change by name (never a value), then the new build's boot check, which
+# puts the backup back if the file would be refused. A missing secret (only the owner can supply it) always stops the
+# deploy with ACTION NEEDED, after adding a commented-out placeholder line for it. Before env-sync writes anything, the
+# release's env.template and package.json (its release version) are confirmed with GitHub as the scripts are (below):
+# a mismatch is the ALARM; if GitHub cannot be reached, the changes are shown and the deploy asks.
+#
+# The deploy scripts and units. When the installed deploy.sh, lib.sh, env-sync.sh or env-sync.mjs, the bridge's unit
+# (lk-bridge.service) or the other units (lk-bridge-backup.service and .timer, lk-bridge-offsite.service, .timer and
+# .path; one not installed yet is installed) differ from the release's, root confirms with GitHub's REST API (public,
+# no token; curl, and the root-owned Node to read the answer) that the commit being deployed is origin/main's commit
+# there and that each file's blob hash is the one in GitHub's tree for it. Then it installs them without asking: one
+# line per file, the full difference saved beside the unit backups (/etc/systemd/system/lk-bridge-update.<time>.diff,
+# root only), each installed unit backed up first (<unit>.bak.<time>). A new deploy.sh is run again with the same
+# options. The bridge's unit is installed just before the service starts again (`systemctl daemon-reload` first), the
+# other units just before that, with their timers and the path unit enabled.
+#   - A mismatch stops the deploy with an ALARM, before anything is installed or changed: the checkout belongs to the
+#     build user, and code run during a build could have changed what git shows there.
+#   - If GitHub cannot be reached (or rate-limits), the difference is shown in full and the deploy asks, as before.
 #
 # Who does what. Root only orchestrates: it never runs git, npm, node or a script from the checkout itself. Every phase
 # drops to the user it needs, with `runuser` and a clean environment (`env -i`: no inherited variable, so no secret):
@@ -41,16 +55,16 @@
 # What it does, in order
 #   1. Pre-flight: root, the installed copy, both users and the layout (lkbuild owns the app and is not in the lkbridge
 #      group; the private Node 24 is root-owned), the env file readable by lkbridge, a CLEAN checkout, the sudo rule, and
-#      that origin/main is a fast-forward of what is checked out. Then (OPS1) the installed deploy scripts are compared
-#      with the release's own copies (any difference stops the deploy, or --update-self installs them), and the env file
-#      with the release's env.template (env-sync --check: any difference stops the deploy, or --sync-env updates the
-#      file after the build; a missing secret always stops it with ACTION NEEDED). Nothing has changed yet.
+#      that origin/main is a fast-forward of what is checked out. Then the installed deploy scripts and units are
+#      compared with the release's own copies (OPS1; OPS3: confirmed with GitHub and installed, see above), and the env
+#      file with the release's env.template (env-sync --check: a difference is applied after the build; a missing secret
+#      always stops it with ACTION NEEDED). Nothing has changed yet, except the deploy scripts themselves.
 #   2. Stops the service: `systemctl stop lk-bridge` (as lkbridge, through sudo). SIGTERM stops the bridge for a
 #      restart (CR-2026-11-R3, fix A): no new requests, every job parked at its next step boundary (it continues at the
 #      next start), every wait ended; at most about 18 s (a watchdog exits at 25); unit TimeoutStopSec=75 is a cushion.
 #   3. Takes a `pre-deploy` database backup (backup.sh, as lkbridge).
 #   4. As lkbuild: git merge --ff-only, npm ci, npm run build; then checks nothing in the app is writable by lkbridge.
-#      With --sync-env, env-sync updates the env file. As lkbridge: the new build's configuration check on the env file
+#      If the env file is out of step, env-sync updates it. As lkbridge: the new build's configuration check on the env file
 #      (the boot check; on failure the deploy stops before the database or the service is touched), then the database
 #      migrations.
 #   5. Starts the service (as lkbridge, through sudo) and waits for /healthz.
@@ -71,8 +85,10 @@ app_dir="$LKB_APP_DIR"
 branch="${DEPLOY_BRANCH:-main}"
 mode=fetch
 force=0
-sync_env=0
-update_self=0
+# OPS3 (ADR 0115): both are on by default for a normal deploy, off for --current (a rollback) unless asked for. "auto"
+# until the options are read.
+sync_env=auto
+update_self=auto
 yes=0
 health_args=()
 orig_args=("$@")
@@ -82,7 +98,9 @@ while (($# > 0)); do
     --force) force=1 ;;
     --local-health) health_args+=(--local-only) ;;
     --sync-env) sync_env=1 ;;
+    --no-sync-env) sync_env=0 ;;
     --update-self) update_self=1 ;;
+    --no-update-self) update_self=0 ;;
     --yes) yes=1 ;;
     -h | --help)
       sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed -E 's/^# ?//'
@@ -92,6 +110,15 @@ while (($# > 0)); do
   esac
   shift
 done
+# OPS3: a normal deploy syncs the env file and installs the release's (verified) deploy scripts and units by itself. A
+# rollback (--current) does neither unless asked: an older template would comment out newer settings, and older scripts
+# would replace newer ones.
+if [[ "$sync_env" == auto ]]; then
+  if [[ "$mode" == fetch ]]; then sync_env=1; else sync_env=0; fi
+fi
+if [[ "$update_self" == auto ]]; then
+  if [[ "$mode" == fetch ]]; then update_self=1; else update_self=0; fi
+fi
 
 build_user="$LKB_BUILD_USER"
 svc_user="$LKB_SERVICE_USER"
@@ -246,10 +273,11 @@ else
   new_sha="$prev_sha"
 fi
 
-# ---------------------------------------------------------------- 1b. the installed deploy scripts (OPS1)
-# Compared with the copies in the commit being deployed, so an outdated installed script is never used for a release
-# that needs the new one. These files hold no secrets, so the difference is shown in full.
-step="checking the installed deploy scripts"
+# ---------------------------------------------------------------- 1b. the release's deploy scripts and units
+# Each is compared with the copy in the commit being deployed (nothing changes here): the installed deploy scripts
+# (OPS1: an outdated one is never used for a release that needs the new one), the bridge's unit and the other units
+# (the nightly backup's and the off-site copy's; one that is not installed yet is installed). They hold no secrets.
+step="checking the installed deploy scripts and units"
 differs=()
 for spec in "${self_files[@]}"; do
   f="${spec%%:*}"
@@ -258,88 +286,164 @@ for spec in "${self_files[@]}"; do
   as_build git show "${new_sha}:deploy/${f}" >"${work_dir}/${f}"
   cmp -s "${work_dir}/${f}" "${here}/${f}" 2>/dev/null || differs+=("$spec")
 done
-if ((${#differs[@]} > 0)); then
-  log "The installed deploy scripts in ${here} differ from the ones in ${new_sha:0:9}:"
-  for spec in "${differs[@]}"; do
-    f="${spec%%:*}"
-    diff -uN --label "installed ${here}/${f}" --label "release ${new_sha:0:9} deploy/${f}" "${here}/${f}" "${work_dir}/${f}" || true
-  done
-  differ_names="$(printf '%s ' "${differs[@]%%:*}")"
-  if ((update_self)); then
-    [[ -z "${LKB_SELF_UPDATED:-}" ]] || die "The deploy scripts still differ after --update-self installed them. Install them by hand (runbook, 'Updating')."
-    confirm "Install ${differ_names% }into ${here} and run the new deploy.sh?" || die "Nothing was installed or changed."
-    for spec in "${differs[@]}"; do
-      f="${spec%%:*}"
-      if [[ -z "${LKB_RUNAS:-}" ]]; then
-        install -o root -g root -m "${spec##*:}" -- "${work_dir}/${f}" "${here}/${f}.new"
-      else
-        install -m "${spec##*:}" -- "${work_dir}/${f}" "${here}/${f}.new"
-      fi
-      mv -f -- "${here}/${f}.new" "${here}/${f}"
-      log "Installed ${here}/${f}."
-    done
-    log "Running the new ${here}/deploy.sh with the same options ..."
-    rm -rf -- "$work_dir"
-    trap - EXIT
-    export LKB_SELF_UPDATED=1
-    exec "${here}/deploy.sh" "${orig_args[@]}"
-  elif [[ "$mode" == "current" ]]; then
-    # --current deploys a commit that is already checked out, often an older one (a rollback): never downgrade the
-    # scripts that run as root by surprise. Say so, and carry on with the installed copies.
-    warn "The installed deploy scripts differ from ${new_sha:0:9}'s (above). Carrying on with the installed ones (--current); add --update-self to install the commit's copies instead."
-  else
-    die "The installed deploy scripts (${differ_names% }) differ from this release's (difference above). Nothing was changed. Read the difference, then run: sudo ${here}/deploy.sh ${orig_args[*]+${orig_args[*]} }--update-self"
-  fi
-fi
 
-# ---------------------------------------------------------------- 1b2. the systemd unit (--update-self only)
-# The unit is installed by this script only when asked. It is compared with the release's copy here (nothing changes),
-# and installed in step 5, between the migrations and the start, so everything before it can still fail with the old
-# unit and the old version untouched. The unit holds no secrets, so the difference is shown in full.
+# The bridge's own unit: installed in step 5, between the migrations and the start, so everything before it can still
+# fail with the old unit and the old version untouched. Only one that is installed already is replaced.
 unit_name="lk-bridge.service"
 unit_installed="${LKB_UNIT_DIR}/${unit_name}"
 unit_update=0
 if ((update_self)) && [[ -f "$unit_installed" ]] \
   && as_build git cat-file -e "${new_sha}:deploy/${unit_name}" 2>/dev/null; then
-  step="checking the installed systemd unit"
   as_build git show "${new_sha}:deploy/${unit_name}" >"${work_dir}/${unit_name}"
-  if ! cmp -s "${work_dir}/${unit_name}" "$unit_installed"; then
-    log "The installed ${unit_installed} differs from the one in ${new_sha:0:9}:"
-    diff -u --label "installed ${unit_installed}" --label "release ${new_sha:0:9} deploy/${unit_name}" "$unit_installed" "${work_dir}/${unit_name}" || true
-    confirm "Install the release's ${unit_name} (backing up the installed one) and reload systemd when the service is started again?" \
-      || die "Nothing was installed or changed."
-    unit_update=1
-    if [[ "$mode" == "fetch" && "$prev_sha" == "$new_sha" && $force -eq 0 ]]; then
-      log "Already at origin/${branch}, but the unit changes: the service is restarted to apply it."
-    fi
-  fi
+  cmp -s "${work_dir}/${unit_name}" "$unit_installed" || unit_update=1
 fi
 
-# ---------------------------------------------------------------- 1b3. the other units (--update-self only; v2 E1b)
-# The nightly backup's and the off-site copy's units. Compared here (nothing changes); installed by install_aux_units,
-# which runs just before the bridge starts again (or at once when there is nothing else to deploy). Unlike the bridge's
-# own unit, one that is not installed yet IS installed: the off-site units are new in v2 E1b, and the runner does nothing
-# until the owner sets the copy up on the dashboard.
+# The other units (v2 E1b): installed by install_aux_units, just before the bridge starts again (or at once when there
+# is nothing else to deploy). Unlike the bridge's own unit, one that is not installed yet IS installed: the runner does
+# nothing until the owner sets the copy up on the dashboard.
 aux_units=(lk-bridge-backup.service lk-bridge-backup.timer lk-bridge-offsite.service lk-bridge-offsite.timer lk-bridge-offsite.path)
 aux_update=()
 if ((update_self)); then
-  step="checking the other systemd units"
   for u in "${aux_units[@]}"; do
     as_build git cat-file -e "${new_sha}:deploy/${u}" 2>/dev/null || continue
     as_build git show "${new_sha}:deploy/${u}" >"${work_dir}/${u}"
-    if [[ -f "${LKB_UNIT_DIR}/${u}" ]]; then
-      cmp -s "${work_dir}/${u}" "${LKB_UNIT_DIR}/${u}" && continue
-      log "The installed ${LKB_UNIT_DIR}/${u} differs from the one in ${new_sha:0:9}:"
-      diff -u --label "installed ${LKB_UNIT_DIR}/${u}" --label "release ${new_sha:0:9} deploy/${u}" "${LKB_UNIT_DIR}/${u}" "${work_dir}/${u}" || true
-    else
-      log "${u} is not installed yet: the release's copy will be installed."
-    fi
+    if [[ -f "${LKB_UNIT_DIR}/${u}" ]]; then cmp -s "${work_dir}/${u}" "${LKB_UNIT_DIR}/${u}" && continue; fi
     aux_update+=("$u")
   done
-  if ((${#aux_update[@]} > 0)); then
-    confirm "Install ${aux_update[*]} (backing up any installed copy), reload systemd and enable the timers and the path unit?" \
-      || die "Nothing was installed or changed."
+fi
+
+# show_difference INSTALLED RELEASE LABEL: the difference in full (for the question asked when GitHub cannot confirm).
+show_difference() {
+  diff -uN --label "installed $1" --label "release ${new_sha:0:9} deploy/$3" "$1" "$2" || true
+}
+
+# record_difference INSTALLED RELEASE LABEL: appends the difference to this deploy's difference file, kept beside the
+# unit backups (root only, 0600), and prints one line for the file.
+deploy_stamp="${LKB_DEPLOY_STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}"
+export LKB_DEPLOY_STAMP="$deploy_stamp"
+diff_file="${LKB_UNIT_DIR}/lk-bridge-update.${deploy_stamp}.diff"
+record_difference() {
+  local added removed
+  (
+    umask 077
+    {
+      printf '# %s: installed by deploy.sh from %s (%s)\n' "$1" "${new_sha:0:12}" "$verified_how"
+      diff -uN --label "installed $1" --label "release ${new_sha:0:9} deploy/$3" "$1" "$2" || true
+    } >>"$diff_file"
+  )
+  added="$(diff -uN "$1" "$2" | grep -c '^+[^+]' || true)"
+  removed="$(diff -uN "$1" "$2" | grep -c '^-[^-]' || true)"
+  log "Installed $1 (${verified_how}; +${added} -${removed} lines; the difference is in ${diff_file})."
+}
+
+# github_confirm WHAT REPO_PATH=LOCAL_FILE...: confirms with GitHub (lkb_github_verify, lib.sh) that the files root is about
+# to act on are exactly GitHub's for the commit being deployed. Prints one line per file. Sets verify_rc: 0 confirmed,
+# 2 GitHub could not confirm them (unreachable, rate-limited, or --current on a commit that is not the tip: the caller
+# shows what would change and asks). A mismatch, or a commit that is not the branch's tip in fetch mode, raises the
+# ALARM and exits here, before anything has changed.
+github_confirm() {
+  local what="$1"
+  shift
+  log "Confirming with GitHub (${LKB_GITHUB_REPO}) that ${what} exactly ${branch}'s ..."
+  set +e
+  verify_out="$(lkb_github_verify "$new_sha" "$branch" "$@" 2>"${work_dir}/verify.err")"
+  verify_rc=$?
+  set -e
+  [[ -z "$verify_out" ]] || printf '%s\n' "$verify_out"
+  verify_err="$(cat "${work_dir}/verify.err")"
+  case "$verify_rc" in
+    0) return 0 ;;
+    1 | 3)
+      if [[ "$verify_rc" == 3 && "$mode" == "current" ]]; then
+        # A rollback deploys a commit that is not the tip: GitHub cannot vouch for it this way. Ask, as before OPS3.
+        log "${verify_err} (--current deploys a commit that is not ${branch}'s tip, so GitHub cannot confirm its files.)"
+        verify_rc=2
+        return 0
+      fi
+      [[ -z "$verify_err" ]] || printf '%s\n' "$verify_err" >&2
+      cat >&2 <<ALARM
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+ALARM: the release in the checkout is not exactly GitHub's ${branch} (above). Nothing was installed, nothing was changed,
+and the service was not touched.
+
+The checkout (${app_dir}) belongs to ${build_user}; code that ran during a build can change what \`git show\` gives there. Do
+not install these files by hand and do not deploy this checkout. If a commit was pushed to ${branch} in the last minute,
+run the deploy again. Otherwise look at the checkout before anything else (as ${build_user}: \`git status\`,
+\`git remote -v\`, \`git replace -l\`, \`git fsck\`), and consider re-cloning it (runbook, "If the deploy raises the
+alarm").
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+ALARM
+      exit 1
+      ;;
+    *)
+      [[ -z "$verify_err" || "$mode" == current ]] || warn "${verify_err} Falling back to showing what would change and asking."
+      verify_rc=2
+      ;;
+  esac
+}
+
+to_install=()
+for spec in "${differs[@]+"${differs[@]}"}"; do to_install+=("deploy/${spec%%:*}=${work_dir}/${spec%%:*}"); done
+((unit_update)) && to_install+=("deploy/${unit_name}=${work_dir}/${unit_name}")
+for u in "${aux_update[@]+"${aux_update[@]}"}"; do to_install+=("deploy/${u}=${work_dir}/${u}"); done
+
+verified_how="not checked"
+if ((${#to_install[@]} > 0)) && ((update_self == 0)); then
+  if ((${#differs[@]} > 0)); then
+    for spec in "${differs[@]}"; do show_difference "${here}/${spec%%:*}" "${work_dir}/${spec%%:*}" "${spec%%:*}"; done
+    differ_names="$(printf '%s ' "${differs[@]%%:*}")"
+    if [[ "$mode" == "current" ]]; then
+      # --current deploys a commit that is already checked out, often an older one (a rollback): never downgrade the
+      # scripts that run as root by surprise. Say so, and carry on with the installed copies.
+      warn "The installed deploy scripts differ from ${new_sha:0:9}'s (above). Carrying on with the installed ones (--current); add --update-self to install the commit's copies instead."
+    else
+      die "The installed deploy scripts (${differ_names% }) differ from this release's (difference above), and --no-update-self was given. Nothing was changed. Run the deploy without --no-update-self to install them (they are checked against GitHub first)."
+    fi
   fi
+elif ((${#to_install[@]} > 0)); then
+  # OPS3 (ADR 0115): installed without asking once root has confirmed with GitHub that they are exactly GitHub's.
+  step="confirming the release's deploy files with GitHub"
+  github_confirm "the ${#to_install[@]} deploy file(s) to install are" "${to_install[@]}"
+  ((verify_rc != 0)) || verified_how="verified against GitHub's ${branch} at ${new_sha:0:12}"
+  if [[ "$verify_rc" != 0 ]]; then
+    # GitHub could not confirm them (unreachable, rate limited, or a rollback): show the difference and ask, as before.
+    for spec in "${to_install[@]}"; do
+      f="${spec#deploy/}"
+      f="${f%%=*}"
+      case "$f" in
+        *.service | *.timer | *.path) show_difference "${LKB_UNIT_DIR}/${f}" "${work_dir}/${f}" "$f" ;;
+        *) show_difference "${here}/${f}" "${work_dir}/${f}" "$f" ;;
+      esac
+    done
+    install_names="$(for spec in "${to_install[@]}"; do f="${spec%%=*}"; printf '%s ' "${f#deploy/}"; done)"
+    confirm "GitHub could not confirm them. Install ${install_names% } (the difference is above; installed units are backed up first)?" \
+      || die "Nothing was installed or changed."
+    verified_how="not confirmed with GitHub; installed after the difference was shown and accepted"
+  fi
+fi
+
+if ((${#differs[@]} > 0)) && ((update_self)); then
+  [[ -z "${LKB_SELF_UPDATED:-}" ]] || die "The deploy scripts still differ after they were installed. Install them by hand (runbook, 'Updating')."
+  step="installing the release's deploy scripts"
+  for spec in "${differs[@]}"; do
+    f="${spec%%:*}"
+    record_difference "${here}/${f}" "${work_dir}/${f}" "$f"
+    if [[ -z "${LKB_RUNAS:-}" ]]; then
+      install -o root -g root -m "${spec##*:}" -- "${work_dir}/${f}" "${here}/${f}.new"
+    else
+      install -m "${spec##*:}" -- "${work_dir}/${f}" "${here}/${f}.new"
+    fi
+    mv -f -- "${here}/${f}.new" "${here}/${f}"
+  done
+  log "Running the new ${here}/deploy.sh with the same options ..."
+  rm -rf -- "$work_dir"
+  trap - EXIT
+  export LKB_SELF_UPDATED=1
+  exec "${here}/deploy.sh" "${orig_args[@]+"${orig_args[@]}"}"
+fi
+if ((unit_update)) && [[ "$mode" == "fetch" && "$prev_sha" == "$new_sha" && $force -eq 0 ]]; then
+  log "Already at origin/${branch}, but the unit changes: the service is restarted to apply it."
 fi
 
 # install_aux_units: installs the units chosen above (root:root 0644, any installed copy backed up first), reloads
@@ -347,20 +451,19 @@ fi
 install_aux_units() {
   ((${#aux_update[@]} > 0)) || return 0
   step="installing the other systemd units"
-  local u stamp
-  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+  local u
   for u in "${aux_update[@]}"; do
     if [[ -f "${LKB_UNIT_DIR}/${u}" ]]; then
-      cp --preserve=mode,ownership,timestamps -- "${LKB_UNIT_DIR}/${u}" "${LKB_UNIT_DIR}/${u}.bak.${stamp}"
-      log "Backed up ${LKB_UNIT_DIR}/${u} to ${LKB_UNIT_DIR}/${u}.bak.${stamp}."
+      cp --preserve=mode,ownership,timestamps -- "${LKB_UNIT_DIR}/${u}" "${LKB_UNIT_DIR}/${u}.bak.${deploy_stamp}"
+      log "Backed up ${LKB_UNIT_DIR}/${u} to ${LKB_UNIT_DIR}/${u}.bak.${deploy_stamp}."
     fi
+    record_difference "${LKB_UNIT_DIR}/${u}" "${work_dir}/${u}" "$u"
     if [[ -z "${LKB_RUNAS:-}" ]]; then
       install -o root -g root -m 0644 -- "${work_dir}/${u}" "${LKB_UNIT_DIR}/${u}.new"
     else
       install -m 0644 -- "${work_dir}/${u}" "${LKB_UNIT_DIR}/${u}.new"
     fi
     mv -f -- "${LKB_UNIT_DIR}/${u}.new" "${LKB_UNIT_DIR}/${u}"
-    log "Installed ${LKB_UNIT_DIR}/${u}."
   done
   "$systemctl_bin" daemon-reload
   log "Reloaded systemd (daemon-reload)."
@@ -388,12 +491,28 @@ fi
 
 # ---------------------------------------------------------------- 1c. the env file against this release's template (OPS1)
 # env-sync (the installed copy, as root; names only, never a value) compares the env file with the env.template of the
-# commit being deployed. Nothing changes here. A missing secret stops the deploy (only the owner can supply it); other
-# differences stop it unless --sync-env was given, which applies them after the build, where the new code can check
-# the result before anything else changes.
+# commit being deployed. Nothing changes here. A missing secret stops the deploy (only the owner can supply it). OPS3
+# (ADR 0115): any other difference is applied after the build, where the new code can check the result before anything
+# else changes, without asking (env-sync backs the file up first and prints what it changes, by name only). With
+# --no-sync-env a difference stops the deploy, as before; with --current (a rollback) it is left alone unless --sync-env
+# is given, since an older template would comment out newer settings: the boot check then decides.
 step="checking the env file against this release's env.template"
 sync_args=()
 env_changes=0
+# confirm_env_source QUESTION: before env-sync writes anything from this release's env.template (and the release
+# version it reads from package.json), confirms both with GitHub as the deploy scripts are (github_confirm, above): a
+# mismatch is the ALARM, before anything has changed. When GitHub cannot confirm them, the changes env-sync listed
+# above are the ones asked about (--yes answers). Only the --check (which reads the template as data, with the
+# installed env-sync, and writes nothing) runs before it.
+confirm_env_source() {
+  step="confirming the release's env.template with GitHub"
+  github_confirm "the env.template and package.json env-sync reads are" \
+    "deploy/env.template=${work_dir}/env.template" "package.json=${work_dir}/package.json"
+  if ((verify_rc != 0)); then
+    confirm "GitHub could not confirm this release's env.template. $1" || die "Nothing was changed."
+  fi
+  step="checking the env file against this release's env.template"
+}
 if as_build git cat-file -e "${new_sha}:deploy/env.template" 2>/dev/null && [[ -x "${here}/env-sync.sh" ]]; then
   as_build git show "${new_sha}:deploy/env.template" >"${work_dir}/env.template"
   as_build git show "${new_sha}:package.json" >"${work_dir}/package.json"
@@ -402,23 +521,28 @@ if as_build git cat-file -e "${new_sha}:deploy/env.template" 2>/dev/null && [[ -
   gate="$(LKB_FROM_DEPLOY=1 "${here}/env-sync.sh" --check "${sync_args[@]}")"
   gate_rc=$?
   set -e
-  [[ -z "$gate" ]] || printf '%s
-' "$gate"
+  [[ -z "$gate" ]] || printf '%s\n' "$gate"
   case "$gate_rc" in
     0) ;;
     1)
       if grep -q '^ACTION NEEDED' <<<"$gate"; then
         if ((sync_env)); then
+          confirm_env_source "Add the placeholder lines named above to ${LKB_ENV_FILE} (backup first)?"
           # Only the commented-out placeholder lines: inert for the running version and for this one.
           LKB_FROM_DEPLOY=1 "${here}/env-sync.sh" --placeholders-only --yes --no-boot-check "${sync_args[@]}" || true
         fi
-        die "ACTION NEEDED (above): only you can supply these values. Fill them in (sudoedit ${LKB_ENV_FILE}; $( ((sync_env)) && echo 'the placeholder lines are at the end' || echo 'or run this again with --sync-env to add placeholder lines for them')), then run the deploy again. The deploy stopped before changing anything else; the service was not touched."
+        if ((sync_env)); then hint='the placeholder lines are at the end'; else hint='or run this again with --sync-env to add placeholder lines for them'; fi
+        die "ACTION NEEDED (above): only you can supply these values. Fill them in (sudoedit ${LKB_ENV_FILE}; ${hint}), then run the deploy again. The deploy stopped before changing anything else; the service was not touched."
       fi
-      if ((sync_env == 0)); then
-        die "The env file is not in step with this release's env.template (above). Nothing was changed. To let the deploy update it (after the build, with a backup and a boot check), run: sudo ${here}/deploy.sh ${orig_args[*]+${orig_args[*]} }--sync-env"
+      if ((sync_env == 0)) && [[ "$mode" == "current" ]]; then
+        warn "The env file is not in step with ${new_sha:0:9}'s env.template (above). Not changing it for --current (an older template would comment out newer settings); the boot check below decides whether this build accepts it. Add --sync-env to sync it to this commit's template."
+      elif ((sync_env == 0)); then
+        die "The env file is not in step with this release's env.template (above), and --no-sync-env was given. Nothing was changed. Run the deploy without --no-sync-env to let it update the file (after the build, with a backup and a boot check)."
+      else
+        confirm_env_source "Apply the changes above to ${LKB_ENV_FILE} after the build (backup first, boot check after)?"
+        log "The env file will be brought into step with this release's env.template after the build (backup first, boot check after)."
+        env_changes=1
       fi
-      confirm "Apply these changes to ${LKB_ENV_FILE} after the build?" || die "Nothing was changed."
-      env_changes=1
       ;;
     *) die "env-sync could not check the env file (above). Nothing was changed." ;;
   esac
@@ -496,16 +620,16 @@ as_service env DB_PATH="$db_path" LK_PROJECT_ID="$legacy_project_id" LK_PROJECT_
 # ---------------------------------------------------------------- 5. start
 if ((unit_update)); then
   step="installing the systemd unit"
-  unit_backup="${unit_installed}.bak.$(date -u +%Y%m%dT%H%M%SZ)"
+  unit_backup="${unit_installed}.bak.${deploy_stamp}"
   cp --preserve=mode,ownership,timestamps -- "$unit_installed" "$unit_backup"
   log "Backed up ${unit_installed} to ${unit_backup}."
+  record_difference "$unit_installed" "${work_dir}/${unit_name}" "$unit_name"
   if [[ -z "${LKB_RUNAS:-}" ]]; then
     install -o root -g root -m 0644 -- "${work_dir}/${unit_name}" "${unit_installed}.new"
   else
     install -m 0644 -- "${work_dir}/${unit_name}" "${unit_installed}.new"
   fi
   mv -f -- "${unit_installed}.new" "$unit_installed"
-  log "Installed ${unit_installed}."
   "$systemctl_bin" daemon-reload
   log "Reloaded systemd (daemon-reload); the start below uses the new unit."
 fi
@@ -533,14 +657,14 @@ done
 step="health checks"
 as_service "${app_dir}/deploy/healthcheck.sh" "${health_args[@]}"
 
-# Without --update-self the unit files are not installed by this script (and the sudoers file never is). Say so if this
-# release changed one or added one (compare only; nothing from the checkout is run or installed). The deploy scripts
-# themselves were compared in step 1b.
+# With --no-update-self, or --current without --update-self, the unit files are not installed by this script (and the
+# sudoers file never is). Say so if this release changed one or added one (compare only; nothing from the checkout is
+# run or installed). The deploy scripts themselves were compared in step 1b.
 for unit in lk-bridge.service "${aux_units[@]}"; do
   if [[ -f "${LKB_UNIT_DIR}/${unit}" ]] && ! cmp -s "${app_dir}/deploy/${unit}" "${LKB_UNIT_DIR}/${unit}"; then
-    warn "${LKB_UNIT_DIR}/${unit} differs from deploy/${unit}. An administrator should reinstall it (runbook, 'Updating')."
+    warn "${LKB_UNIT_DIR}/${unit} differs from deploy/${unit}. A plain deploy (without --no-update-self or --current) installs it (runbook, 'Updating')."
   elif [[ ! -f "${LKB_UNIT_DIR}/${unit}" && -f "${app_dir}/deploy/${unit}" && "$unit" != lk-bridge.service ]]; then
-    warn "${unit} is not installed. Run the deploy again with --update-self to install it (runbook, 'Off-site copy to Google Drive')."
+    warn "${unit} is not installed. A plain deploy (without --no-update-self or --current) installs it (runbook, 'Off-site copy to Google Drive')."
   fi
 done
 

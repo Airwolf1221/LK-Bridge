@@ -2,15 +2,20 @@
  * OPS2 (ADR 0112): the one full VACUUM that switches an existing bridge database to incremental auto-vacuum, so the
  * nightly prunes can give the space they free back to the file system. With the bridge STOPPED:
  *
+ *   sudo systemctl stop lk-bridge-offsite.timer lk-bridge-offsite.path     (OPS3: the off-site copy paused)
  *   sudo systemctl stop lk-bridge
  *   sudo -u lkbridge npm run db:vacuum -- --db /var/lib/lk-bridge/bridge.db [--dry-run]
  *   sudo systemctl start lk-bridge
+ *   sudo systemctl start lk-bridge-offsite.timer lk-bridge-offsite.path
+ *   systemctl is-active lk-bridge-offsite.timer lk-bridge-offsite.path   (active, twice)
  *
  * It says what it is doing as it goes (the OPS1 principle, ADR 0111) and ends with a clear result:
  *
  * 1. the file's size (and its write-ahead log's);
  * 2. that nothing else has the database open (it switches the file out of WAL mode, which SQLite allows only to the
- *    sole connection; a running bridge makes it stop, saying so, before anything is changed);
+ *    sole connection; a running bridge makes it stop, saying so, before anything is changed). OPS3 (ADR 0115): the
+ *    refusal names each process it can see holding the file (pid, user, command, running or frozen with the command
+ *    that ends it) and passes on SQLite's own error;
  * 3. that there is free disk of at least the file's size where the file is, and where SQLite writes its temporary copy
  *    (SQLITE_TMPDIR, TMPDIR, /var/tmp, /usr/tmp, /tmp: the first that exists), twice that if they are the same disk;
  * 4. the VACUUM itself, in a worker thread, with a line every 30 seconds (time so far, the rollback journal's size);
@@ -24,6 +29,7 @@ import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import Database from 'better-sqlite3';
+import { processesHolding, userName, type ProcessInfo } from '../observability/liveness.js';
 
 export interface VacuumOptions {
   readonly out: (line: string) => void;
@@ -34,6 +40,32 @@ export interface VacuumOptions {
   readonly tempDir?: () => string;
   /** How often to say it is still working, in ms. Default 30 s. */
   readonly progressMs?: number;
+  /** OPS3: who has the file open (tests replace it). */
+  readonly holders?: (file: string) => string;
+}
+
+/**
+ * OPS3 (ADR 0115): who has the database (or its -wal, -shm or -journal file) open, in one sentence: each process's pid,
+ * user, command and state (running, or frozen with the command that ends it). Only this user's processes can be seen
+ * (the bridge, the off-site runner and the backup all run as the service user, as this does); it says so when some
+ * could not be looked at.
+ */
+export function describeHolders(file: string, holding = processesHolding): string {
+  const { holders, unseen } = holding(file);
+  const stateOf = (i: ProcessInfo): string =>
+    i.kind === 'frozen'
+      ? `frozen (stopped, e.g. by Ctrl-Z) since ${i.since !== null ? new Date(i.since).toISOString() : 'an unknown time'}; end it with: ${i.endCommand}`
+      : i.kind === 'running'
+        ? 'running'
+        : 'ending';
+  const named = holders.map(
+    (h) => `pid ${h.pid} (user ${userName(h.uid)}, \`${h.command}\`, ${stateOf(h.info)})`,
+  );
+  const tail = unseen
+    ? ' (another user’s processes cannot be looked at from here: sudo lsof ' + file + ' shows them)'
+    : '';
+  if (named.length === 0) return `No process of this user has it open${tail}.`;
+  return `Held by ${named.join('; ')}${tail}.`;
 }
 
 export interface VacuumOutcome {
@@ -143,23 +175,31 @@ export async function vacuumDatabase(file: string, o: VacuumOptions): Promise<Va
   try {
     db.pragma('busy_timeout = 0');
     modeBefore = MODES[db.pragma('auto_vacuum', { simple: true }) as number] ?? 'none';
+    const holders = o.holders ?? ((f: string) => describeHolders(f));
+    const advice =
+      'Stop it first: the bridge (sudo systemctl stop lk-bridge), the off-site copy (sudo systemctl stop ' +
+      'lk-bridge-offsite.timer lk-bridge-offsite.service), and any sqlite3 shell or backup using it; then run this again.';
     try {
       db.pragma('journal_mode = DELETE');
-    } catch {
+    } catch (e) {
       db.close();
       return refuse(
-        'another program has the database open: stop the bridge first (sudo systemctl stop lk-bridge), and any ' +
-          'sqlite3 shell or backup using it, then run this again.',
+        `another program has the database open. ${holders(file)} SQLite said: ${e instanceof Error ? e.message : String(e)}. ${advice}`,
       );
     }
-    if (String(db.pragma('journal_mode', { simple: true })).toLowerCase() !== 'delete') {
+    const mode = String(db.pragma('journal_mode', { simple: true })).toLowerCase();
+    if (mode !== 'delete') {
       db.pragma('journal_mode = WAL');
       db.close();
-      return refuse('another program has the database open: stop the bridge first, then run this again.');
+      return refuse(
+        `another program has the database open. ${holders(file)} SQLite kept the journal mode at ${mode} (it leaves WAL mode only for its sole connection). ${advice}`,
+      );
     }
   } catch (e) {
     db.close();
-    return refuse(`the database could not be checked: ${e instanceof Error ? e.message : String(e)}.`);
+    return refuse(
+      `the database could not be checked. ${(o.holders ?? ((f: string) => describeHolders(f)))(file)} SQLite said: ${e instanceof Error ? e.message : String(e)}.`,
+    );
   }
   out('  Nothing else has it open. (Its log was written into the file; it is out of WAL mode until step 5.)');
   const restoreWal = () => {

@@ -38,7 +38,8 @@ system was called. Nothing was flipped: the wiki stays a shadow until the owner 
    in the live wiki during the shadow period. `wiki_findings` lists them by entity, kind or revision, for a scheduled
    agent to work through.
 
-3. **Identity copies, rebuilt.** A relationship page's copy of a participant's naming culture, surname and given name
+3. **Identity copies, rebuilt.** (Superseded by [ADR 0116](0116-w3b1-identity-copy-findings-from-positive-evidence.md):
+   findings from positive evidence only.) A relationship page's copy of a participant's naming culture, surname and given name
    is compared with the participant's own (`src/wiki/import/identity-copies.ts`): placeholder lead-ins stay
    placeholders, deferrals ("separately owned", "unestablished" …) agree with anything, time qualifiers compare with
    every value held, parts are attributed to the participant they name, values compare item by item with no stemming

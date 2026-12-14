@@ -1,5 +1,5 @@
 /**
- * W3b.2 (ADR 0115; the owner's trial of W3b, 14 December): the names gate checks only the words a revision adds or
+ * W3b.2 (ADR 0117; the owner's trial of W3b, 14 December): the names gate checks only the words a revision adds or
  * changes.
  *
  * - Folding the Devlet's six polity pages in re-points the mentions of them; those blocks' words do not change, so their

@@ -1,7 +1,8 @@
-# ADR 0115 — W3b.2: the names gate checks what changed; linked vocabulary counts; trial-test fixes
+# ADR 0117 — W3b.2: the names gate checks what changed; linked vocabulary counts; trial-test fixes
 
 **Status** Proposed, 14 December 2026. Amends [ADR 0114](0114-w3b-live-checks-names-questions-and-the-switch-over.md)
-(decisions 1, 4, 6–8 and 11). Evidence: the owner's trial test of 14 December on the trial wiki, W3b build `8b440ab`.
+(decisions 1, 4, 6–8 and 11); builds on [ADR 0116](0116-w3b1-identity-copy-findings-from-positive-evidence.md) (W3b.1,
+whose placeholder recognisers decision 4 uses). Evidence: the owner's trial test of 14 December on the trial wiki, W3b build `8b440ab`.
 
 ## Context
 
@@ -57,14 +58,17 @@ Everything here was built and tested on fixtures only; no live bridge, connector
    entity and every tool that takes an entity by name follow the same rule; an image by its full name still resolves.
    A placeholder alias is no name (decision 4).
 
-4. **Placeholders in name fields are not names.** `isPlaceholderName` (`src/wiki/import/identity-copies.ts`) recognises
-   “None established”, “Unestablished”, “None”, “Not applicable”, “Unknown”, “n/a”, punctuation alone, and the
-   placeholder and deferral phrases the identity copies use, when nothing else is left once they and their filler
-   (“established”, “yet”, “recorded” …) are set aside; a name that only contains such a word (“Unknown Soldier”,
-   “Nonesuch”) is a name. The import makes no fact of one in an alias, a former name, a surname or a given name, never
-   counts one among a subject's names when grouping pages, and reports them (`names.placeholders`: values, entities, a
-   few examples). The names dictionary and the name lookups ignore placeholder aliases already in a wiki imported
-   before this. `IMPORT_VERSION` is `w3b-2`: the owner rebuilds the live wiki, then re-clones the trial wiki.
+4. **Placeholders in name fields are not names.** `isPlaceholderName` (`src/wiki/import/identity-copies.ts`) is built
+   on W3b.1's own recognisers (ADR 0116), so the import has one definition of a placeholder: a value is one when
+   nothing is left once the identity copies' placeholder lead-in (`LEAD_IN`: “Not applicable”, “n/a” …) and their
+   describe-or-defer phrases (`DESCRIBE`: “Unestablished”, “Unknown”, “not assigned by this source”, “see her own
+   page” …) are set aside, with the filler words a name field adds to them (“None established”, “None yet”, “None
+   recorded”) and punctuation; punctuation alone (“—”, “?”) is one too. A name that only contains such a word
+   (“Unknown Soldier”, “Nonesuch”, “Established One”) is a name. The import makes no fact of one in an alias, a former
+   name, a surname or a given name, never counts one among a subject's names when grouping pages, and reports them
+   (`names.placeholders`: values, entities, a few examples). The names dictionary and the name lookups ignore
+   placeholder aliases already in a wiki imported before this. `IMPORT_VERSION` is `w3b-3` (W3b.1 set `w3b-2`): the
+   owner rebuilds the live wiki, then re-clones the trial wiki.
 
 5. **Smaller fixes.**
    - a. After a document is rehomed into an entity the same revision creates (a split), the preview and the applied
@@ -81,12 +85,19 @@ Everything here was built and tested on fixtures only; no live bridge, connector
      (“… was folded into Canthan by r_…”), with `asked: {entity, name, was, by}`.
    - d. `bridge_info` (and the guide's head) say what the bridge can know: `lastFetched` and `lastFetchedIsCurrent`
      (renamed from `yourList` and `current`) are about the list this connection last fetched, which every chat on the
-     connection shares (`knows` says so); `newest` names the newest tools and options the connection is shown
-     (`NEWEST_TOOLS` in `src/mcp/tools-version.ts`, kept by hand), and the note says that a list lacking one is older.
+     connection shares (`knows` says so); `newest` names the newest tools and options the connection is shown, and
+     `newestStage` the stage they arrived in, and the note says that a list lacking one is older.
+   - e. The newest are derived, never kept by hand. `src/mcp/tool-stages.ts` records the stage each tool arrived in:
+     `STAGES`, every stage that brought a tool or an option, in the order they merged into main; `TOOL_STAGES`, each
+     named tool's stage (read from the first commit that declared it); `since` on the tools made from data (the
+     per-operation tools, Chunk 3; a pack's generic creation tools, v3 F3a); and `LATER_OPTIONS`, options that arrived
+     after their tool (W3b's `as: "documents"`, `together`, `remove` and `replace`). The newest are the tools and
+     options of the latest stage among those a connection is shown. A test builds every tool the bridge can list and
+     checks that each has a stage, that every entry is a tool, and that each later option is later than its tool.
 
 ## Consequences
 
-- No new setting and no migration (bridge or wiki). `IMPORT_VERSION` `w3b-2`: rebuild the live wiki, then re-clone the
+- No new setting and no migration (bridge or wiki). `IMPORT_VERSION` `w3b-3`: rebuild the live wiki, then re-clone the
   trial wiki.
 - The names gate's false refusals on re-pointed and untouched names are gone; a name already in the words is never
   forced, so the enrichment work (drawing out named figures as stubs) is by choice, helped by `alsoUnlinked` and
@@ -94,4 +105,5 @@ Everything here was built and tested on fixtures only; no live bridge, connector
 - The prose check can now find a contradiction written as a link; a link to a value's entity near a subject in a
   sentence that is about something else can be a finding, dismissed as before.
 - `bridge_info`'s `tools.current` and `tools.yourList` are renamed; nothing in the bridge read them but the tests.
-- `NEWEST_TOOLS` is a list to keep: each stage that adds tools or options adds them there.
+- A new tool needs its stage in `TOOL_STAGES` (the test names any that lack one), and a new option of an existing tool
+  an entry in `LATER_OPTIONS`; a new stage goes at the end of `STAGES`. Nothing else is kept by hand.

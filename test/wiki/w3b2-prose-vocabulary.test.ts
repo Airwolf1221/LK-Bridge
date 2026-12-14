@@ -1,5 +1,5 @@
 /**
- * W3b.2 (ADR 0115; the owner's trial of W3b): the prose check counts a mention of a vocabulary value's entity as that
+ * W3b.2 (ADR 0117; the owner's trial of W3b): the prose check counts a mention of a vocabulary value's entity as that
  * value. Species, culture and life-state values map to entities by name, alias and singular or plural (“Human” ↔
  * Humans), so “[[Soraya]] is [[Humans|Human]] by race.” is found against her Foxian race.
  */

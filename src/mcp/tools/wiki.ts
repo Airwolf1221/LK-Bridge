@@ -182,7 +182,7 @@ export function wikiTools(
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
       call(a, ({ svc, slug }) => {
-        // W2a.2 (ADR 0107): a name several entities share returns them all, labelled by type. W3b.2 (ADR 0115): exact
+        // W2a.2 (ADR 0107): a name several entities share returns them all, labelled by type. W3b.2 (ADR 0117): exact
         // names win: an entity whose name only begins with it (an image's “Soraya bint al-Noor - Portrait”) is “also”.
         const all = svc.matches(slug, a.entity);
         const primary = all.filter((m) => m.how !== 'also');

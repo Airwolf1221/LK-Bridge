@@ -43,6 +43,7 @@ import { reportJson, summarise } from './report.js';
 import { shadowCompare, summariseShadow } from './shadow.js';
 import { BridgeReader, openBridgeReadOnly, storeSource } from './source.js';
 import { WikiError } from '../store.js';
+import { LOCKED_EXIT, lockForCommand } from '../writer-lock.js';
 
 function arg(argv: readonly string[], name: string): string | undefined {
   const i = argv.indexOf(name);
@@ -58,6 +59,23 @@ export async function main(command: string, argv: readonly string[]): Promise<nu
     );
     return 2;
   }
+  // OPS3 (ADR 0115): one writer at a time. Every command here but a plan opens the wiki file (and may create and migrate
+  // it), so each takes the writer lock beside it first; a second one refuses at once, naming the holder.
+  const lock = planOnly ? null : lockForCommand(wikiPath, `wiki:${command} ${argv.join(' ')}`.trim());
+  if (!planOnly && !lock) return LOCKED_EXIT;
+  try {
+    return await runLocked(command, argv, wikiPath, planOnly);
+  } finally {
+    lock?.release();
+  }
+}
+
+async function runLocked(
+  command: string,
+  argv: readonly string[],
+  wikiPath: string,
+  planOnly: boolean,
+): Promise<number> {
   const dbPath = process.env.DB_PATH ?? './data/bridge.db';
   const snapshots =
     arg(argv, '--snapshots') ?? process.env.SNAPSHOT_DIR ?? join(dirname(dbPath), 'snapshots');
