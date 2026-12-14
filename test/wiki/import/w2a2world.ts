@@ -267,20 +267,40 @@ export function w2a2Specs(): PageSpec[] {
       id: 'cp1',
       parentId: 'am2',
       name: 'Chapter 1 Plan',
+      // W4b.1 (ADR 0120): the old sidebar's narrative fields.
+      rows: [row('cpq', 'Question Gate', t('Open')), row('cpd', 'Planned Date', t('Camue 1st, 4A 645'))],
       docs: [{ id: 'd-cp1', name: 'Main', blocks: [p('c11', t('Chapter one, planned.'))] }],
     },
     {
       id: 'ch1',
       parentId: 'story',
       name: 'Chapter 1 - The Gate',
+      rows: [row('chd', 'In-world Date', t('Camue 2nd, 4A 645')), row('chs', 'Draft Status', t('Draft'))],
       docs: [{ id: 'd-ch1', name: 'Main', blocks: [p('ch11', t('The gate opened.'))] }],
+    },
+    // W4b.1: a person's life map, in an index named after them.
+    { id: 'lmidx', parentId: 'nmain', name: '[INDEX] Lin Mei' },
+    {
+      id: 'lm',
+      parentId: 'lmidx',
+      name: 'Life Map',
+      docs: [{ id: 'd-lm', name: 'Main', blocks: [p('lm1', t('Her life, in order.'))] }],
     },
     { id: 'design', parentId: 'root', name: '[INDEX] Design References' },
     {
       id: 'fwr',
       parentId: 'design',
       name: 'Fiction Writing Reference',
-      docs: [{ id: 'd-fwr', name: 'Main', blocks: [p('fw1', t('Show, do not tell.'))] }],
+      docs: [
+        {
+          id: 'd-fwr',
+          name: 'Main',
+          blocks: [
+            p('fw1', t('Show, do not tell.')),
+            p('fw2', t('Save each chapter with arkona_chapter_save.')),
+          ],
+        },
+      ],
     },
     {
       id: 'nsw',

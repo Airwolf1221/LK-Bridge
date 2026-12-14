@@ -248,7 +248,30 @@ export interface ImportReport {
      * fact, “no surname (mononym)” (a settled absence, not an unknown). The entities and a few examples.
      */
     mononyms?: { entities: number; examples: string[] };
+    /**
+     * W4b.1 (ADR 0120): the owner's mononym ruling (14 December 2026). Surnames saying the surname is not established
+     * (“None established (mononym)”): each an unresolved surname, its words the note, with an open question for
+     * enrichment to settle. Surnames saying it is settled stay in `mononyms` (an established absence).
+     */
+    unresolvedSurnames?: { entities: number; examples: string[] };
   };
+  /**
+   * W4b.1 (ADR 0120): the narrative pages as structured narrative documents: stories, acts, plans, chapters and life
+   * maps; the narrative documents left unstructured (not a story's page); plans' Question Gates as imported; sidebar
+   * dates the calendar could not read.
+   */
+  narrative?: {
+    stories: number;
+    acts: number;
+    plans: number;
+    chapters: number;
+    lifeMaps: number;
+    unstructured: string[];
+    gates?: { open: number; closed: number };
+    unreadableDates?: number;
+  };
+  /** W4b.1: LegendKeeper-era guides marked superseded, with the old tools each names. */
+  supersededGuides?: { name: string; tools: string[] }[];
   events: {
     total: number;
     dated: number;
@@ -673,11 +696,15 @@ export function summarise(r: ImportReport): string {
   lines.push(
     `Documents: ${n(r.documents.total)}; blocks ${n(r.blocks.total)} (${n(r.blocks.written)} written); governance documents ${r.governance.length}; Working pages ${r.working.length} (${r.drafts} drafts written).`,
   );
+  if (r.narrative)
+    lines.push(
+      `Narratives: ${r.narrative.stories} ${r.narrative.stories === 1 ? 'story' : 'stories'}, ${r.narrative.acts} acts, ${r.narrative.plans} chapter plans, ${r.narrative.chapters} chapters, ${r.narrative.lifeMaps} life maps, as structured narrative documents${r.narrative.gates ? ` (Question Gates: ${r.narrative.gates.open} open, ${r.narrative.gates.closed} closed)` : ''}${r.narrative.unstructured.length ? `; unstructured: ${r.narrative.unstructured.slice(0, 5).join('; ')}` : ''}${r.narrative.unreadableDates ? `; ${r.narrative.unreadableDates} sidebar dates unreadable` : ''}.${r.supersededGuides?.length ? ` Guides marked superseded: ${r.supersededGuides.map((g) => g.name).join('; ')}.` : ''}`,
+    );
   lines.push(
     `Mentions: ${n(r.mentions.total)}, ${n(r.mentions.resolved)} resolved, ${n(r.mentions.unresolved.length)} unresolved. Facts: ${n(r.facts.mapped)} mapped, ${n(r.facts.unmapped.length)} unmapped, ${r.facts.unknownFields.size} unknown sidebar fields.`,
   );
   lines.push(
-    `Events: ${n(r.events.total)} (${n(r.events.dated)} dated; ${n(r.events.fromTableRows)} from chronology table rows with no timeline event; ${n(r.events.placeholders)} timeline placeholders skipped)${r.events.tableRows ? `; chronology table rows ${n(r.events.tableRows.rows)}, ${n(r.events.tableRows.paired)} paired with their timeline event by the chronology check's pairing` : ''}. Life dates: ${r.lifeDates.imported} imported, ${r.lifeDates.conflicting.length} conflicting, ${r.lifeDates.unreadable.length} unreadable, ${r.lifeDates.gaps} gaps. Former names: ${r.names.former}.${r.names.placeholders ? ` Placeholder names (no fact made): ${n(r.names.placeholders.values)} on ${n(r.names.placeholders.entities)} entities (${r.names.placeholders.examples.slice(0, 3).join('; ')}).` : ''}${r.names.mononyms ? ` Mononyms (no surname, an established fact): ${n(r.names.mononyms.entities)} (${r.names.mononyms.examples.slice(0, 3).join('; ')}).` : ''} Rulings: ${r.rulings.imported}. Retired descriptions: ${r.retired}.`,
+    `Events: ${n(r.events.total)} (${n(r.events.dated)} dated; ${n(r.events.fromTableRows)} from chronology table rows with no timeline event; ${n(r.events.placeholders)} timeline placeholders skipped)${r.events.tableRows ? `; chronology table rows ${n(r.events.tableRows.rows)}, ${n(r.events.tableRows.paired)} paired with their timeline event by the chronology check's pairing` : ''}. Life dates: ${r.lifeDates.imported} imported, ${r.lifeDates.conflicting.length} conflicting, ${r.lifeDates.unreadable.length} unreadable, ${r.lifeDates.gaps} gaps. Former names: ${r.names.former}.${r.names.placeholders ? ` Placeholder names (no fact made): ${n(r.names.placeholders.values)} on ${n(r.names.placeholders.entities)} entities (${r.names.placeholders.examples.slice(0, 3).join('; ')}).` : ''}${r.names.mononyms ? ` Mononyms, settled (no surname, an established absence): ${n(r.names.mononyms.entities)} (${r.names.mononyms.examples.slice(0, 3).join('; ')}).` : ''}${r.names.unresolvedSurnames ? ` Surnames not established (unresolved, each with a question for enrichment): ${n(r.names.unresolvedSurnames.entities)} (${r.names.unresolvedSurnames.examples.slice(0, 3).join('; ')}).` : ''} Rulings: ${r.rulings.imported}. Retired descriptions: ${r.retired}.`,
   );
   const ip = r.imagePass;
   if (r.content.proseAddresses)

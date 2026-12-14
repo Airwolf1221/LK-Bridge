@@ -27,7 +27,7 @@ import { labelContext, labelsOf, type Lifecycle } from '../../appraisal/scope.js
 import type { Working } from '../../appraisal/overlay.js';
 import { schemaField } from '../../config/registry.js';
 import { classifyName } from '../../tree/classify.js';
-import { blockContentSchema, type BlockContent } from '../content.js';
+import { blockContentSchema, plainText, type BlockContent } from '../content.js';
 import { IMPORTED_WITHOUT_DATES, WikiCalendar, type DatePoint, type DateSpec } from '../dates.js';
 import type { WikiService } from '../service.js';
 import { WikiError } from '../store.js';
@@ -45,6 +45,15 @@ import {
 import { cleanTextDate, eventDate, readingDate, textPoint, textDate } from './dates.js';
 import { ImagePass, type AuthorityRuling } from './images.js';
 import { unresolvedItems } from './questions.js';
+import {
+  gateWords,
+  oldToolsNamed,
+  shapeOf,
+  SUPERSEDED_NOTE,
+  type ChainNode,
+  type NarrativeShape,
+} from './narrative.js';
+import { nameOf, narrativeJson, storyFolder, type Narrative, type Superseded } from '../narrative.js';
 import type { WikiView } from '../views.js';
 import {
   effectiveRulings,
@@ -79,6 +88,7 @@ import {
   isPlaceholderName,
   MONONYM_SURNAME,
   mononymOf,
+  UNRESOLVED_SURNAME,
   readIdentityCopies,
   vocabulary,
   type CopyInput,
@@ -105,8 +115,11 @@ const NAME_FIELDS = new Set(['surname', 'given_name']);
 const nameValues = (text: string) => parseAliases(text).filter((a) => !isPlaceholderName(a.name));
 
 /** W3b.2 (ADR 0117): placeholders in name fields make no fact (W3b.1, ADR 0116, set w3b-2 too). */
-/** W4a (ADR 0119): placeholders followed by a qualifier (L1) and mononyms' surnames as settled absences (L2). */
-export const IMPORT_VERSION = 'w4a-2';
+/**
+ * W4b.1 (ADR 0120): narrative pages as structured narrative documents, guides naming old tools marked superseded, and
+ * the mononym ruling (a surname “None established (mononym)” is unresolved, not a settled absence).
+ */
+export const IMPORT_VERSION = 'w4b-1';
 const NOTE = IMPORTED_WITHOUT_DATES;
 const PLACEHOLDERS = new Set([
   'unestablished',
@@ -244,6 +257,8 @@ interface PagePlan {
   /** W2a.2: a wiki-level document page's place (the indexes it sat under) and its order key. */
   folder?: string;
   order?: (string | number)[];
+  /** W4b.1 (ADR 0120): a page under Narratives, the indexes from its continuity down to it (the page last). */
+  narrativeChain?: ChainNode[];
   type: string | null;
   subject: string | null;
   docName: string;
@@ -267,6 +282,10 @@ interface WikiDocPlan {
   readonly tab: string | null;
   readonly folder: string;
   readonly position: number | null;
+  /** W4b.1 (ADR 0120): what a story's page is (its role, story and numbers); absent: an unstructured document. */
+  readonly shape?: NarrativeShape;
+  /** W4b.1: the page it came from (its sidebar gives the narrative fields). */
+  readonly page: string;
 }
 
 interface Subject {
@@ -1350,6 +1369,12 @@ export class Importer {
     const chain = ids.slice(base);
     const order: (string | number)[] = [];
     const names: string[] = [];
+    if (under)
+      plan.narrativeChain = chain.map((id) => {
+        const w = this.world.pages.get(id)!;
+        const c = classifyName(w.name);
+        return { id, display: c.displayName, isIndex: c.kind === 'index' };
+      });
     for (const id of chain) {
       const w = this.world.pages.get(id)!;
       const c = classifyName(w.name);
@@ -1570,6 +1595,30 @@ export class Importer {
       .filter((p) => p.disposition === 'narrative')
       .sort((a, b) => compareOrder(a.order ?? [], b.order ?? []));
     const pageRank = new Map(narrative.map((p, i) => [p.id, i]));
+    // W4b.1 (ADR 0120): a story's pages become structured narrative documents, in the folder `<continuity> › <story>`;
+    // a page whose story has no Story Map stays as it was (an unstructured narrative document, reported).
+    const shapes = new Map<string, NarrativeShape>();
+    for (const p of narrative) {
+      const sh = p.narrativeChain ? shapeOf(rules, p.narrativeChain) : null;
+      if (sh) shapes.set(p.id, sh);
+    }
+    const storyKey = (sh: NarrativeShape) => `${normKey(sh.continuity)}\u0000${normKey(sh.story ?? '')}`;
+    const withMap = new Set([...shapes.values()].filter((x) => x.role === 'story').map(storyKey));
+    const nar = (this.report.narrative ??= {
+      stories: 0,
+      acts: 0,
+      plans: 0,
+      chapters: 0,
+      lifeMaps: 0,
+      unstructured: [],
+    });
+    for (const [id, sh] of shapes)
+      if (sh.role !== 'lifeMap' && !withMap.has(storyKey(sh))) {
+        shapes.delete(id);
+        this.report.warnings.push(
+          `${this.plans.get(id)!.rawName}: its story “${sh.story}” has no Story Map, so it is kept as an unstructured narrative document.`,
+        );
+      }
     const used = new Set<string>();
     const unique = (kind: string, folder: string, name: string) => {
       let x = name;
@@ -1605,7 +1654,33 @@ export class Importer {
           name = tab ?? plan.display;
         } else if (plan.disposition === 'governance') name = tab && docs.length > 1 ? tab : plan.display;
         else name = i > 0 && tab ? `${plan.display}: ${tab}` : plan.display;
-        const folder = kind === 'narrative' ? (plan.folder ?? '') : '';
+        const shape = kind === 'narrative' && i === 0 ? shapes.get(plan.id) : undefined;
+        let folder = kind === 'narrative' ? (plan.folder ?? '') : '';
+        if (shape) {
+          folder =
+            shape.role === 'lifeMap'
+              ? shape.title
+                ? storyFolder(shape.continuity, shape.title)
+                : shape.continuity
+              : storyFolder(shape.continuity, shape.story!);
+          name =
+            shape.role === 'lifeMap'
+              ? name
+              : nameOf({
+                  role: shape.role,
+                  ...(shape.act !== undefined ? { act: shape.act } : {}),
+                  ...(shape.number !== undefined ? { number: shape.number } : {}),
+                  ...(shape.title !== undefined ? { title: shape.title } : {}),
+                })!;
+          const counts = {
+            story: 'stories',
+            act: 'acts',
+            plan: 'plans',
+            chapter: 'chapters',
+            lifeMap: 'lifeMaps',
+          } as const;
+          nar[counts[shape.role]]++;
+        } else if (kind === 'narrative') nar.unstructured.push(folder ? `${folder} › ${name}` : name);
         const wd: WikiDocPlan = {
           lkDoc: d.entry.id,
           uid: derivedUid('d', `${this.wiki}|doc:${d.entry.id}`),
@@ -1614,6 +1689,8 @@ export class Importer {
           tab: tab ?? null,
           folder,
           position: kind === 'narrative' && pageRank.has(plan.id) ? pageRank.get(plan.id)! * 100 + i : null,
+          page: plan.id,
+          ...(shape ? { shape } : {}),
         };
         out.push(wd);
         this.wikiDocByLk.set(d.entry.id, wd);
@@ -3157,7 +3234,7 @@ export class Importer {
       { value_text: string | null; former: number }
     >(
       `SELECT DISTINCT f.value_text, f.end_date IS NOT NULL AS former FROM facts f JOIN entities s ON s.id = f.subject_id
-        WHERE f.property = ? AND f.deleted = 0 AND s.deleted = 0
+        WHERE f.property = ? AND f.deleted = 0 AND s.deleted = 0 AND f.status <> 'unresolved'
           AND (s.uid = ? OR s.person_id = (SELECT id FROM entities WHERE uid = ?))`,
     );
     const valuesOf = (property: string, uid: string) => {
@@ -3179,7 +3256,8 @@ export class Importer {
       const values = this.svc.db
         .prepare<[number, string], { value_text: string }>(
           `SELECT DISTINCT f.value_text FROM facts f JOIN entities s ON s.id = f.subject_id
-            WHERE s.wiki_id = ? AND f.property = ? AND f.deleted = 0 AND s.deleted = 0 AND f.value_text IS NOT NULL`,
+            WHERE s.wiki_id = ? AND f.property = ? AND f.deleted = 0 AND s.deleted = 0 AND f.value_text IS NOT NULL
+              AND f.status <> 'unresolved'`,
         )
         .all(wikiId, property)
         .map((r) => r.value_text)
@@ -3333,6 +3411,8 @@ export class Importer {
         end?: DateSpec;
         note?: string;
         rulings?: string[];
+        /** W4b.1 (ADR 0120): an unresolved fact: the open question the import attaches it to (its text). */
+        unresolved?: string;
       }
     >();
     // W2b (amendment A): an alias with the note written in brackets after it.
@@ -3347,7 +3427,13 @@ export class Importer {
     const add = (
       property: string,
       value: unknown,
-      extra: Partial<{ start: DateSpec; end: DateSpec; note: string; rulings: string[] }> = {},
+      extra: Partial<{
+        start: DateSpec;
+        end: DateSpec;
+        note: string;
+        rulings: string[];
+        unresolved: string;
+      }> = {},
       life = curLife,
     ) => {
       const field = def.fields.find((f) => f.key === property);
@@ -3457,12 +3543,27 @@ export class Importer {
           // W4a (ADR 0119, L2): “None established (mononym)” is a settled absence, not an unknown: an established fact
           // that the person has no surname, the source's further words its note.
           const m = mononymOf(r.text)!;
-          add(
-            'surname',
-            { text: MONONYM_SURNAME },
-            { ...undated(), ...(m.note ? { note: `${m.note} (${NOTE})` } : {}) },
-          );
-          this.countMononym(s, r.text);
+          if (m.settled) {
+            add(
+              'surname',
+              { text: MONONYM_SURNAME },
+              { ...undated(), ...(m.note ? { note: `${m.note} (${NOTE})` } : {}) },
+            );
+            this.countMononym(s, r.text);
+          } else {
+            // W4b.1 (ADR 0120; the owner's ruling of 14 December 2026): “None established (mononym)” is not a settled
+            // absence: the surname is unresolved, its words the note, with a question enrichment settles.
+            add(
+              'surname',
+              { text: UNRESOLVED_SURNAME },
+              {
+                ...undated(),
+                note: `${m.note} (${NOTE})`,
+                unresolved: `What is ${s.name}’s surname? The source says “${r.text}”: none is established yet (a mononym, or a surname still to settle).`,
+              },
+            );
+            this.countUnresolvedSurname(s, r.text);
+          }
         } else if (NAME_FIELDS.has(t.property) && isPlaceholderName(r.text)) {
           // W3b.2: a surname or given name of “None established” is no name.
           this.countPlaceholderName(s, r.text);
@@ -3607,6 +3708,16 @@ export class Importer {
     return /^lk:\/\/([A-Za-z0-9_-]+)$/i.exec(uri)?.[1] ?? null;
   }
   private docPage: Map<string, string> | null = null;
+
+  /** W4b.1 (ADR 0120): a surname not yet established (the mononym ruling), counted per subject. */
+  private readonly unresolvedSurnameSubjects = new Set<string>();
+  private countUnresolvedSurname(s: Subject, value: string): void {
+    if (this.unresolvedSurnameSubjects.has(s.key)) return;
+    this.unresolvedSurnameSubjects.add(s.key);
+    const m = (this.report.names.unresolvedSurnames ??= { entities: 0, examples: [] });
+    m.entities++;
+    if (m.examples.length < 10) m.examples.push(`${s.name}: “${value}”`);
+  }
 
   /** W4a (ADR 0119, L2): a mononym's surname, counted per subject. */
   private readonly mononymSubjects = new Set<string>();
@@ -3824,12 +3935,22 @@ export class Importer {
       const prev = priorFacts.get(fkey);
       priorFacts.delete(fkey);
       const subject = f.subject === 'life' && life ? (f.life ? this.lifeUid(s.key, f.life) : life) : entity;
+      // W4b.1 (ADR 0120): an unresolved fact waits on its open question, made once (its uid derived from the fact's).
+      let question: string | null = null;
+      if (f.unresolved) {
+        question = derivedUid('w', `${this.wiki}|question:${fkey}`).replace(/^w_/, 'q_');
+        if (!this.svc.db.prepare('SELECT 1 FROM questions WHERE uid = ?').get(question)) {
+          ops.push({ op: 'open_question', text: f.unresolved, items: [subject], uid: question });
+          this.report.questions.created++;
+        }
+      }
       const body = {
         value: f.value,
         start: f.start ?? null,
         end: f.end ?? null,
         note: f.note ?? null,
         ...(f.rulings ? { rulings: f.rulings } : {}),
+        ...(question ? { status: 'unresolved', question } : {}),
       };
       if (!prev || this.svc.store.versionOf('fact', uid) === null) {
         ops.push({
@@ -3996,9 +4117,127 @@ export class Importer {
    * The wiki-level documents (W2a: governance; W2a.2: guides and narrative planning pages), each from one tab as
    * `planWikiDocs` planned it. Belong to no entity and hold no facts.
    */
+  /**
+   * W4b.1 (ADR 0120): a story's page as narrative fields: its role and numbers from where it sat, the story it belongs
+   * to, the link between a plan and its chapter (the same number in the same story), and its old sidebar's fields
+   * (dates read by the calendar, the POV and the collections as entities, the Question Gate and the statuses as
+   * written). A field that does not read is left out and counted.
+   */
+  private narrativeOf(p: WikiDocPlan, all: readonly WikiDocPlan[]): Narrative | null {
+    const sh = p.shape;
+    if (!sh) return null;
+    const key = (x: NarrativeShape) => `${normKey(x.continuity)}\u0000${normKey(x.story ?? '')}`;
+    const story =
+      sh.role === 'story' || sh.role === 'lifeMap'
+        ? null
+        : all.find((x) => x.shape?.role === 'story' && key(x.shape) === key(sh));
+    if (sh.role !== 'story' && sh.role !== 'lifeMap' && !story) return null;
+    const plan = this.plans.get(p.page)!;
+    const nar = this.report.narrative!;
+    const row = (...keys: string[]) => {
+      for (const k of keys) {
+        const r = rowOf(plan.rows, k);
+        if (r && r.text !== '' && !PLACEHOLDERS.has(r.text.toLowerCase())) return r;
+      }
+      return undefined;
+    };
+    const cal = this.cal();
+    const date = (...keys: string[]) => {
+      const r = row(...keys);
+      if (!r || !cal) return undefined;
+      const d = textDate(cal, r.text, this.eraMap);
+      if ('date' in d) return d.date;
+      nar.unreadableDates = (nar.unreadableDates ?? 0) + 1;
+      return undefined;
+    };
+    const entitiesOf = (ids: readonly string[]) => [
+      ...new Set(ids.map((m) => this.pageEntity.get(m)).filter((x): x is string => !!x)),
+    ];
+    const collection = (title: string) => {
+      const c = plan.collections.find((x) => normKey(x.title) === normKey(title));
+      const r = rowOf(plan.rows, title);
+      return entitiesOf([...(c?.items.map((i) => i.resourceId) ?? []), ...(r?.mentions ?? [])]);
+    };
+    const pov = (() => {
+      const r = row('POV');
+      return r ? entitiesOf(r.mentions)[0] : undefined;
+    })();
+    const sameNumber = (role: 'plan' | 'chapter') =>
+      all.find((x) => x.shape?.role === role && key(x.shape) === key(sh) && x.shape.number === sh.number);
+    const actTitle = (): string | undefined => {
+      if (sh.role !== 'act' || !sh.storyIndex) return undefined;
+      for (const w of this.world.pages.values()) {
+        if (w.parentId !== sh.storyIndex) continue;
+        const c = classifyName(w.name);
+        const parsed = parseNarrativeName(
+          this.narrativeRules as NarrativeRules,
+          c.displayName,
+          c.kind === 'index',
+        );
+        if (parsed?.kind === 'act' && parsed.n === sh.act && parsed.title) return parsed.title;
+      }
+      return undefined;
+    };
+    const n: Record<string, unknown> = { role: sh.role };
+    if (story) n.story = story.uid;
+    if (sh.role === 'story') Object.assign(n, { continuity: sh.continuity, title: sh.story });
+    if (sh.role === 'lifeMap') {
+      n.continuity = sh.continuity;
+      if (sh.title) {
+        n.title = sh.title;
+        const m = this.svc.matches(this.wiki, sh.title).filter((x) => x.type === 'character');
+        if (m.length === 1) n.subject = m[0]!.uid;
+      }
+    }
+    if (sh.act !== undefined) n.act = sh.act;
+    if (sh.number !== undefined) n.number = sh.number;
+    if (sh.role === 'chapter' && sh.title) n.title = sh.title;
+    const at = actTitle();
+    if (at) n.title = at;
+    const d =
+      sh.role === 'chapter'
+        ? date('In-world Date', 'In-World Date')
+        : sh.role === 'plan'
+          ? date('Planned Date')
+          : sh.role === 'act'
+            ? date('Act Span')
+            : sh.role === 'story'
+              ? date('Story Span')
+              : undefined;
+    if (d) n.date = d;
+    if (pov) n.pov = pov;
+    if (sh.role === 'chapter') {
+      const present = collection('Characters Present');
+      const locations = collection('Locations');
+      if (present.length) n.present = present;
+      if (locations.length) n.locations = locations;
+      const pl = sameNumber('plan');
+      if (pl) n.plan = pl.uid;
+    }
+    if (sh.role === 'story') {
+      const principal = collection('Principal Characters');
+      if (principal.length) n.principal = principal;
+    }
+    if (sh.role === 'plan') {
+      const ch = sameNumber('chapter');
+      if (ch) n.chapter = ch.uid;
+      const g = row('Question Gate');
+      const gate = g ? gateWords(g.text) : null;
+      if (gate) {
+        n.gate = gate;
+        nar.gates = nar.gates ?? { open: 0, closed: 0 };
+        nar.gates[gate]++;
+      }
+    }
+    const status = row(sh.role === 'chapter' ? 'Draft Status' : 'Planning Status');
+    if (status) n.status = status.text.slice(0, 100);
+    return n as Narrative;
+  }
+
   private async writeWikiDocuments() {
     const w = this.svc.wiki(this.wiki).id;
     const resolve = this.resolver();
+    const allWikiDocs = [...this.wikiDocs.values()].flat();
     for (const plan of this.plans.values()) {
       const planned = this.wikiDocs.get(plan.id);
       if (!planned) continue;
@@ -4021,6 +4260,14 @@ export class Importer {
           uid: derivedUid('b', `${this.wiki}|${p.lkDoc}|${b.key}`),
           content: blockContentSchema.parse(b.content),
         }));
+        // W4b.1 (ADR 0120): a story's page as narrative fields; a guide naming old tools marked superseded.
+        const narrative = p.kind === 'narrative' ? this.narrativeOf(p, allWikiDocs) : null;
+        const oldTools =
+          p.kind === 'guide' ? oldToolsNamed(target.map((b) => plainText(b.content)).join('\n')) : [];
+        const superseded: Superseded | null = oldTools.length
+          ? { note: SUPERSEDED_NOTE, tools: oldTools }
+          : null;
+        if (superseded) (this.report.supersededGuides ??= []).push({ name: p.name, tools: oldTools });
         const fp = sha(
           canonical({
             v: IMPORT_VERSION,
@@ -4029,6 +4276,8 @@ export class Importer {
             folder: p.folder,
             position: p.position,
             target,
+            narrative,
+            superseded,
           }),
         );
         // `gov:` keeps W2a's key for a governance document; the others are `wdoc:`.
@@ -4055,6 +4304,8 @@ export class Importer {
             uid: p.uid,
             ...(p.folder ? { folder: p.folder } : {}),
             ...(p.position !== null ? { position: p.position } : {}),
+            ...(narrative ? { narrative } : {}),
+            ...(superseded ? { superseded } : {}),
           });
         else {
           const cur = this.svc.store.document(p.uid);
@@ -4063,6 +4314,8 @@ export class Importer {
             cur.kind !== p.kind ||
             cur.folder !== p.folder ||
             cur.position !== p.position ||
+            (cur.narrative ?? null) !== (narrative ? narrativeJson(narrative) : null) ||
+            (cur.superseded ?? null) !== (superseded ? narrativeJson(superseded) : null) ||
             cur.deleted
           ) {
             if (cur.kind !== p.kind) {
@@ -4078,6 +4331,8 @@ export class Importer {
               name: docName,
               folder: p.folder,
               position: p.position,
+              narrative,
+              superseded,
               deleted: false,
             });
           }

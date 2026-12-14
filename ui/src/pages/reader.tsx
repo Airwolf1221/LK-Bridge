@@ -7,7 +7,7 @@
  *   understood and gives a clear message for a date it cannot read. The date (`asOf`) and the wiki (`wiki`) are part of
  *   the address, carried from page to page, so a shared link keeps them.
  * - Addresses: `/w/<entity address>` (its uid, a former name or address too), `/w/<address>/<document or view>`,
- *   `/w/doc/<document>`, `/w/search`, `/w/browse`, `/w/geography`, `/w/documents`, `/w/chronology`; `#b_…` reaches a
+ *   `/w/doc/<document>`, `/w/story/<story>` (W4b.1), `/w/search`, `/w/browse`, `/w/geography`, `/w/documents`, `/w/chronology`; `#b_…` reaches a
  *   block.
  */
 import { useEffect, useState, type FormEvent } from 'react';
@@ -17,6 +17,7 @@ import { Link, useRoute } from '../router';
 import { useProject, useProjectApi } from '../project';
 import { paramsOf, useGo, useReadApi, useReaderParams, WLink, type InfoData } from '../reader/common';
 import { EntityView, WikiDocumentView } from '../reader/entity';
+import { StoryView } from '../reader/story';
 import {
   BrowseView,
   ChronologyView,
@@ -165,6 +166,7 @@ function Body() {
   if (first === 'documents') return <DocumentsView />;
   if (first === 'chronology') return <ChronologyView />;
   if (first === 'doc' && second) return <WikiDocumentView uid={second} />;
+  if (first === 'story' && second) return <StoryView uid={second} />;
   return <EntityView key={first} address={first} tab={second ?? null} />;
 }
 

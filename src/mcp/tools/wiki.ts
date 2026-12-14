@@ -628,6 +628,8 @@ function page(
     name: string;
     entity: string | null;
     kind: string;
+    narrative?: Record<string, unknown>;
+    superseded?: { note: string; tools: readonly string[] };
     blocks: readonly { uid: string; content: BlockContent }[];
   },
   blocks: readonly { uid: string; content: BlockContent }[],
@@ -667,6 +669,16 @@ function page(
     document: doc.uid,
     name: doc.name,
     ...(doc.entity ? { entity: doc.entity } : { kind: doc.kind }),
+    // W4b.1 (ADR 0120): a narrative document's place in its story (fiction: never canon evidence); a superseded guide.
+    ...(doc.narrative
+      ? {
+          narrative: {
+            ...doc.narrative,
+            note: 'Fiction, never canon evidence. wiki_story shows its story; the fiction tools write it (wiki_guide topic fiction).',
+          },
+        }
+      : {}),
+    ...(doc.superseded ? { superseded: doc.superseded } : {}),
     blocks: n,
     totalBlocks: doc.blocks.length,
     markdown: parts.join('\n\n'),

@@ -11,6 +11,9 @@
  * - `relationships|timeline|questions|mentions?ref=`: the generated tabs.
  * - `search?q=&type=`, `browse?type=&species=&culture=&lifeState=&memberOf=&hideStubs=1`, `geography?parent=`,
  *   `documents` (wiki-level), `chronology?offset=&limit=`.
+ * - W4b.1 (ADR 0120): `story?uid=`: a story as acts, then its chapter positions in order (plan and chapter, numbers,
+ *   datelines, the Question Gate); `documents` also lists the stories, and `document` names a narrative document's
+ *   story and a superseded guide's note.
  */
 import {
   Ambiguous,
@@ -24,6 +27,8 @@ import {
   search,
   timelineTab,
 } from '../../wiki/reader.js';
+import { Fiction } from '../../wiki/fiction.js';
+import { datelineOf, narrativeDoc } from '../../wiki/narrative.js';
 import { renderDocument } from '../../wiki/render.js';
 import type { WikiService } from '../../wiki/service.js';
 import { WikiError } from '../../wiki/store.js';
@@ -159,7 +164,32 @@ export const registerWikiRead: Register = (api, ctx) => {
         throw new AdminHttpError(400, 'INVALID', 'Name a document (uid).');
       const d = renderDocument(svc, slug, uid);
       const owner = d.entity ? svc.store.entity(d.entity) : null;
-      return { ...d, entityName: owner?.display_name ?? null, entityAddress: owner?.slug ?? null };
+      // W4b.1: a narrative document's place in its story (and its dateline); a guide the wiki superseded.
+      const n = narrativeDoc(svc.db, uid);
+      const row = svc.store.document(uid);
+      const story = n?.narrative.story ? narrativeDoc(svc.db, n.narrative.story) : null;
+      const dateline = n?.narrative.role === 'chapter' ? datelineOf(svc.calendar(slug), n.narrative) : null;
+      return {
+        ...d,
+        entityName: owner?.display_name ?? null,
+        entityAddress: owner?.slug ?? null,
+        ...(n
+          ? {
+              narrative: {
+                role: n.narrative.role,
+                ...(n.narrative.number !== undefined ? { number: n.narrative.number } : {}),
+                ...(n.narrative.act !== undefined ? { act: n.narrative.act } : {}),
+                ...(dateline ? { dateline } : {}),
+                story: story
+                  ? { uid: story.uid, title: story.narrative.title ?? story.name }
+                  : n.narrative.role === 'story'
+                    ? { uid: n.uid, title: n.narrative.title ?? n.name }
+                    : null,
+              },
+            }
+          : {}),
+        ...(row.superseded ? { superseded: JSON.parse(row.superseded) as unknown } : {}),
+      };
     }),
   );
 
@@ -214,7 +244,21 @@ export const registerWikiRead: Register = (api, ctx) => {
 
   api.get(
     '/wiki/read/documents',
-    read(({ svc, slug }) => ({ documents: svc.wikiDocuments(slug) })),
+    read(({ svc, slug }) => ({
+      documents: svc.wikiDocuments(slug),
+      stories: new Fiction(svc, slug).stories(),
+    })),
+  );
+
+  api.get(
+    '/wiki/read/story',
+    read(({ svc, slug, q }) => {
+      const uid = q.uid?.trim();
+      if (!uid || !/^d_[0-9a-z]{16}$/.test(uid))
+        throw new AdminHttpError(400, 'INVALID', 'Name a story (uid).');
+      const f = new Fiction(svc, slug);
+      return f.view(f.story(uid));
+    }),
   );
 
   api.get(

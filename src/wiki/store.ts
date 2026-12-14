@@ -22,6 +22,13 @@ import {
 } from './dates.js';
 import { newUid, slugify, type UidKind } from './ids.js';
 import {
+  narrativeJson,
+  narrativeSchema,
+  supersededSchema,
+  type Narrative,
+  type Superseded,
+} from './narrative.js';
+import {
   fieldOf,
   STARTER_TYPES,
   typeDefinitionSchema,
@@ -50,7 +57,9 @@ export type WikiErrorCode =
   /** W3b: the live wiki refuses writes in shadow mode. */
   | 'WIKI_SHADOW'
   /** W3b: the import refuses to write into a primary wiki unless told to rebuild it (with the owner's confirmation). */
-  | 'WIKI_PRIMARY';
+  | 'WIKI_PRIMARY'
+  /** W4b.1: the Drafting Gate: a chapter's plan has its Question Gate open (override with a recorded reason). */
+  | 'GATE_OPEN';
 
 export class WikiError extends Error {
   constructor(
@@ -119,6 +128,10 @@ export interface DocumentState {
   readonly name: string;
   readonly scope: readonly string[];
   readonly deleted: boolean;
+  /** W4b.1 (ADR 0120): a narrative document's fields (src/wiki/narrative.ts); absent when none. */
+  readonly narrative?: Narrative;
+  /** W4b.1: a wiki-level document superseded by the wiki (a LegendKeeper-era guide naming old tools); absent when not. */
+  readonly superseded?: Superseded;
 }
 
 export interface BlockState {
@@ -220,6 +233,9 @@ export interface DocumentRow {
   readonly scope: string;
   readonly folder: string;
   readonly position: number | null;
+  /** W4b.1: JSON (src/wiki/narrative.ts), or null. */
+  readonly narrative: string | null;
+  readonly superseded: string | null;
   readonly version: number;
   readonly deleted: number;
   readonly created_rev: number | null;
@@ -590,6 +606,8 @@ export class WikiStore {
       name: d.name,
       scope: JSON.parse(d.scope) as string[],
       deleted: d.deleted === 1,
+      ...(d.narrative ? { narrative: JSON.parse(d.narrative) as Narrative } : {}),
+      ...(d.superseded ? { superseded: JSON.parse(d.superseded) as Superseded } : {}),
     };
   }
 
@@ -938,6 +956,24 @@ export class WikiStore {
       );
     const entity = s.entity !== null ? this.entity(s.entity) : null;
     if (entity && entity.wiki_id !== wikiId) throw new WikiError('NOT_FOUND', `No entity ${s.entity}.`);
+    // W4b.1 (ADR 0120): a narrative document's fields, checked as data; only a narrative document has them.
+    let narrative: string | null = null;
+    if (s.narrative) {
+      if (s.kind !== 'narrative')
+        throw new WikiError('INVALID', 'Only a narrative document has narrative fields.');
+      const r = narrativeSchema.safeParse(s.narrative);
+      if (!r.success)
+        throw new WikiError(
+          'INVALID',
+          `Narrative fields: ${r.error.issues.map((i) => `${i.path.join('.') || 'fields'}: ${i.message}`).join('; ')}`,
+        );
+      narrative = narrativeJson(r.data);
+    }
+    let superseded: string | null = null;
+    if (s.superseded) {
+      if (!wikiLevel) throw new WikiError('INVALID', 'Only a wiki-level document is marked superseded.');
+      superseded = narrativeJson(supersededSchema.parse(s.superseded));
+    }
     const folder = s.folder ?? '';
     const prev = id !== null ? this.document(id) : null;
     const before = prev ? this.documentState(prev) : null;
@@ -965,7 +1001,7 @@ export class WikiStore {
     if (prev) {
       this.db
         .prepare(
-          'UPDATE documents SET entity_id = ?, kind = ?, name = ?, scope = ?, folder = ?, position = ?, deleted = ?, version = version + 1, updated_rev = ? WHERE id = ?',
+          'UPDATE documents SET entity_id = ?, kind = ?, name = ?, scope = ?, folder = ?, position = ?, narrative = ?, superseded = ?, deleted = ?, version = version + 1, updated_rev = ? WHERE id = ?',
         )
         .run(
           entity?.id ?? null,
@@ -974,6 +1010,8 @@ export class WikiStore {
           JSON.stringify(s.scope),
           folder,
           position,
+          narrative,
+          superseded,
           s.deleted ? 1 : 0,
           rev,
           prev.id,
@@ -983,7 +1021,7 @@ export class WikiStore {
       rowId = Number(
         this.db
           .prepare(
-            'INSERT INTO documents (uid, wiki_id, entity_id, kind, name, scope, folder, position, deleted, created_rev, updated_rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO documents (uid, wiki_id, entity_id, kind, name, scope, folder, position, narrative, superseded, deleted, created_rev, updated_rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
           )
           .run(
             uid ?? this.uid('d'),
@@ -994,6 +1032,8 @@ export class WikiStore {
             JSON.stringify(s.scope),
             folder,
             position,
+            narrative,
+            superseded,
             s.deleted ? 1 : 0,
             rev,
             rev,

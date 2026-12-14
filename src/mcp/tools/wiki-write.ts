@@ -18,6 +18,7 @@ import { errorResult, projectArg, render, withProject, type ToolDeps } from './s
 import { dateOf, wikiCall, type Ctx } from './wiki.js';
 import type { WikiMode } from '../../wiki/mode.js';
 import { normName } from '../../wiki/checks/names.js';
+import { wikiFictionTools } from './wiki-fiction.js';
 
 export const SHADOW_REFUSAL =
   'The live wiki is a shadow of LegendKeeper: it takes no writes from agents yet. Make the change in the trial wiki (wiki: "trial", the default); the owner clones it from the live wiki.';
@@ -151,6 +152,15 @@ export function wikiWriteTools(
     return which === 'live'
       ? wikiCall(deps, wiki, a.project, fn, { which: 'live', access: 'write' })
       : wikiCall(deps, trial, a.project, fn, { which: 'trial', access: 'write' });
+  };
+
+  /** W4b.1: a read of the wiki writes go to (the trial in shadow, the live wiki in primary), unless told which. */
+  const readWritten = (
+    a: { project?: string | undefined; wiki?: 'trial' | 'live' | undefined },
+    fn: (c: Ctx) => unknown,
+  ) => {
+    const which = a.wiki ?? (primary ? 'live' : 'trial');
+    return wikiCall(deps, which === 'live' ? wiki : trial, a.project, fn, { which, access: 'read' });
   };
 
   /** Applies operations at once (a revision of their own), or adds them to a draft. */
@@ -850,7 +860,14 @@ export function wikiWriteTools(
       question: z.string().min(1).max(200),
       sides: z.array(z.string().min(1).max(80)).max(6).optional(),
       context: z.string().min(1).max(300).optional(),
-      about: z.array(ref('An entity, fact or block uid.')).max(20).optional(),
+      about: z
+        .array(
+          ref(
+            'An entity, fact or block uid, or a document (d_…: a chapter plan, whose Question Gate it holds open).',
+          ),
+        )
+        .max(20)
+        .optional(),
       revision: revisionArg,
       wiki: writeWikiArg,
       project: projectArg,
@@ -866,7 +883,7 @@ export function wikiWriteTools(
               op: 'open_question',
               ref: '$q',
               text: a.question,
-              ...(a.about ? { items: a.about.map((x) => (/^[efb]_/.test(x) ? x : entityOf(c, x))) } : {}),
+              ...(a.about ? { items: a.about.map((x) => (/^[efbd]_/.test(x) ? x : entityOf(c, x))) } : {}),
               ...(a.sides ? { sides: a.sides } : {}),
               ...(a.context ? { context: a.context } : {}),
             },
@@ -923,7 +940,7 @@ export function wikiWriteTools(
     title: 'How to write to the wiki (read-only)',
     access: 'read',
     description:
-      'The short wiki guide: finding, reading before writing, editing by block or section, resolving names, revisions and $ refs, regrouping (rehome, merge, fold-in), canon statuses, findings and questions, workstreams, the order of enrichment, and the trial wiki. Start with overview. Cost: none.',
+      'The short wiki guide: finding, reading before writing, editing by block or section, resolving names, revisions and $ refs, regrouping (rehome, merge, fold-in), canon statuses, findings and questions, workstreams, the order of enrichment, fiction (stories and chapters), and the trial wiki. Start with overview. Cost: none.',
     inputSchema: z.object({
       topic: z
         .enum([
@@ -938,6 +955,7 @@ export function wikiWriteTools(
           'findings',
           'workstreams',
           'enrichment',
+          'fiction',
           'trial',
         ])
         .optional(),
@@ -965,12 +983,25 @@ export function wikiWriteTools(
     ask,
     ruling,
     guide,
+    // W4b.1 (ADR 0120): fiction in the wiki.
+    ...wikiFictionTools(deps, {
+      write,
+      read: readWritten,
+      run,
+      entityOf,
+      factOps,
+      nameOps,
+      freshRef,
+      factArg,
+      namesArg,
+      wikiArg: writeWikiArg,
+    }),
   ];
 }
 
 export const WIKI_GUIDE: Record<string, string> = {
   overview:
-    'The wiki is the world’s canon: entities (people, places, polities…) with documents of prose and dated facts. Find (wiki_search, wiki_entity), read before you write (wiki_read), then write: wiki_edit for prose, wiki_set_facts for facts, wiki_create, wiki_rename, wiki_rehome, wiki_merge, wiki_delete. Each write is a revision, applied at once or grouped in a draft you preview first; every one can be reverted, and the owner sees it on the Wiki review page. Every proper name in new prose must be resolved. Live checks run after each revision and leave findings; ask the owner (wiki_ask) rather than guess. Work that spans conversations goes in a workstream. Topics: finding, markdown, names, revisions, operations, structure, canon, findings, workstreams, enrichment, trial.',
+    'The wiki is the world’s canon: entities (people, places, polities…) with documents of prose and dated facts. Find (wiki_search, wiki_entity), read before you write (wiki_read), then write: wiki_edit for prose, wiki_set_facts for facts, wiki_create, wiki_rename, wiki_rehome, wiki_merge, wiki_delete. Each write is a revision, applied at once or grouped in a draft you preview first; every one can be reverted, and the owner sees it on the Wiki review page. Every proper name in new prose must be resolved. Live checks run after each revision and leave findings; ask the owner (wiki_ask) rather than guess. Work that spans conversations goes in a workstream. Fiction (stories, chapter plans, chapters) lives in the wiki too: topic fiction. Topics: finding, markdown, names, revisions, operations, structure, canon, findings, workstreams, enrichment, fiction, trial.',
   finding:
     'wiki_search finds passages and facts by any name an entity has ever had (earlier ones marked formerly); stubs: false leaves stubs out. wiki_entity takes a uid or any name and gives the entity as of a date (asOf; default the world’s present): the facts true then, the names it went by, a person’s lives. wiki_as_of says which facts hold at a date and why; wiki_why says why a fact stands (the rulings it cites, what a deduction follows from, every revision that changed it); wiki_impact shows what depends on an entity, fact or block, plus the text naming it without a link.',
   markdown:
@@ -991,6 +1022,8 @@ export const WIKI_GUIDE: Record<string, string> = {
     'A workstream is the hand-off between conversations: open one for a piece of work (wiki_workstream open, title), record each creative decision agreed in conversation (decide), and name it when you open a revision (wiki_revision open, workstream). show gives the next conversation its decisions and revisions, so it carries on rather than starts again.',
   enrichment:
     'The order of work: first Mehrana and Yue Bailu, reading each fully and drawing out the named figures in their prose as stubs (names: {name, stub: character}), so each becomes an entity others can link; then the grouping fixes in the owner’s backlog document (fold-ins, merges, rehomes and splits), checking wiki_impact before each and linking what toLink lists after a split.',
+  fiction:
+    'Stories, acts, chapter plans and chapters are narrative documents whose fields are data (number, act, title, in-world date, place, POV, present, locations, the plan↔chapter link, the Question Gate). Fiction is never canon evidence. Read: wiki_story (a story as acts and chapters in order), wiki_read, wiki_chapter_context (the canon a chapter needs at its date). Write: wiki_story_create, wiki_chapter_plan (with questions for the owner), wiki_chapter_save (new, or revised in place with chapter: d_…; the tool writes the dateline and reads the prose back), wiki_chapter_insert and wiki_chapter_move (renumbering in one revision; prose untouched). The Drafting Gate: a plan’s gate is open while a question about it is open (or it was left open); the owner’s answers close it, or gate: closed once settled in conversation. Saving past an open gate needs overrideGate: {reason}, recorded on Review. Then wiki_chapter_check. Chapter prose skips the names check, and none of it becomes canon unless the owner asks: wiki_promote_from_chapter writes your canon, citing the chapter. In shadow these work on the trial. LK-era guides naming arkona_* tools are superseded by this topic.',
   trial:
     'The trial wiki is a copy of the live wiki (same uids, same images) that the owner clones from the dashboard or with npm run wiki:clone, and can throw away and clone again. While the live wiki is a shadow of LegendKeeper, write tools default to the trial; read it with wiki: "trial". Nothing written there reaches the live wiki or LegendKeeper, and every result says so. Once the owner switches the wiki to primary, writes go to the live wiki.',
 };

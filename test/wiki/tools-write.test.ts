@@ -93,7 +93,7 @@ function firstParagraph(md: string): { anchor: string; text: string } {
 }
 
 describe('the wiki write tools', () => {
-  it('are thirteen; all but the guide write; each with a short description', () => {
+  it('are thirteen, then W4b.1’s fiction tools; all but the guide and the fiction readers write; each with a short description', () => {
     const names = wikiWriteTools(
       deps,
       () => null,
@@ -113,10 +113,21 @@ describe('the wiki write tools', () => {
       'wiki_ask',
       'wiki_ruling',
       'wiki_guide',
+      // W4b.1 (ADR 0120)
+      'wiki_story',
+      'wiki_story_create',
+      'wiki_chapter_plan',
+      'wiki_chapter_save',
+      'wiki_chapter_insert',
+      'wiki_chapter_move',
+      'wiki_chapter_context',
+      'wiki_chapter_check',
+      'wiki_promote_from_chapter',
     ]);
+    const readers = ['wiki_guide', 'wiki_story', 'wiki_chapter_context', 'wiki_chapter_check'];
     for (const n of names) {
       const t = tools.get(n)!;
-      expect(t.access).toBe(n === 'wiki_guide' ? 'read' : 'write');
+      expect(t.access).toBe(readers.includes(n) ? 'read' : 'write');
       expect(t.description.length).toBeLessThan(900);
     }
   });

@@ -55,6 +55,7 @@ export const STAGES = [
   'W2a',
   'W3a',
   'W3b',
+  'W4b',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -247,6 +248,16 @@ export const TOOL_STAGES: Readonly<Record<string, Stage>> = {
   // W3b
   wiki_findings: 'W3b',
   wiki_delete: 'W3b',
+  // W4b (W4b.1, ADR 0120: fiction in the wiki)
+  wiki_story: 'W4b',
+  wiki_story_create: 'W4b',
+  wiki_chapter_plan: 'W4b',
+  wiki_chapter_save: 'W4b',
+  wiki_chapter_insert: 'W4b',
+  wiki_chapter_move: 'W4b',
+  wiki_chapter_context: 'W4b',
+  wiki_chapter_check: 'W4b',
+  wiki_promote_from_chapter: 'W4b',
 };
 
 /** Options that arrived after their tool, each with its words for a person and its stage. */
@@ -258,6 +269,7 @@ export const LATER_OPTIONS: readonly {
   { tool: 'wiki_merge', words: 'wiki_merge’s as: "documents" (fold-in)', stage: 'W3b' },
   { tool: 'wiki_revert', words: 'wiki_revert’s together', stage: 'W3b' },
   { tool: 'wiki_revision', words: 'wiki_revision’s remove and replace', stage: 'W3b' },
+  { tool: 'wiki_ask', words: 'wiki_ask’s about a document (a chapter plan’s Question Gate)', stage: 'W4b' },
 ];
 
 /** A tool's stage: its own (`since`, for tools made from data), else the table's; undefined when neither has one. */

@@ -68,8 +68,28 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
-  it('the newest are those of the latest stage: W3b’s two tools and three options', () => {
+  it('the newest are those of the latest stage: W4b’s fiction tools and one option', () => {
     expect(newestOf(everyTool())).toEqual({
+      stage: 'W4b',
+      words: [
+        'wiki_chapter_check',
+        'wiki_chapter_context',
+        'wiki_chapter_insert',
+        'wiki_chapter_move',
+        'wiki_chapter_plan',
+        'wiki_chapter_save',
+        'wiki_promote_from_chapter',
+        'wiki_story',
+        'wiki_story_create',
+        'wiki_ask’s about a document (a chapter plan’s Question Gate)',
+      ],
+    });
+    // W3b's, among the tools W3b knew.
+    expect(
+      newestOf(
+        everyTool().filter((t) => !/^wiki_(story|chapter|promote)/.test(t.name) && t.name !== 'wiki_ask'),
+      ),
+    ).toEqual({
       stage: 'W3b',
       words: [
         'wiki_delete',
