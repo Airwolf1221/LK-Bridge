@@ -257,3 +257,107 @@ export function buildReaderWorld(
     factBlock: b.$fact!,
   };
 }
+
+export interface ManyDocuments {
+  /** Mehrana's documents by name, the LegendKeeper index included. */
+  readonly documents: readonly { uid: string; name: string; scope: string[] }[];
+  readonly index: string;
+  readonly order: string;
+}
+
+/**
+ * W4a.1: the owner's first look at the live wiki, in miniature: Mehrana with about twenty documents (long names, long
+ * scopes, one named "Index" made first of the extras, from a LegendKeeper [INDEX] page as the import records it), and
+ * facts imported without dates, as the import writes them: an unknown start "by the present" and the note "imported
+ * without dates". Added on top of `buildReaderWorld`, so the cases that world serves are unchanged.
+ */
+export function addManyDocuments(svc: WikiService, slug: string, x: ReaderWorld): ManyDocuments {
+  const cal = svc.calendar(slug);
+  const author = { author: 'importer' };
+  const present = svc.present(slug)!.date;
+  const undated = { start: { kind: 'unknown', by: present } as DateSpec, note: 'imported without dates' };
+  const d = (text: string): DateSpec => {
+    const r = textDate(cal, text);
+    if ('why' in r) throw new Error(r.why);
+    return r.date;
+  };
+  void d;
+  const topics = [
+    'Childhood in Ashar City',
+    'The crossing of the Salahad',
+    'Rivalry with Tarek Voss',
+    'Court of the Kingdom of Ashar',
+    'The first death',
+    'The second birth',
+    'Habits and manners',
+    'Clothing and aesthetics',
+    'Magic and its price',
+    'Friends and rivals',
+    'The Battle of Red Ford',
+    'Letters and testimony',
+    'Rumours and misattributions',
+    'Appearance across both lives',
+    'Voice and speech',
+    'Household and servants',
+    'Later years',
+  ];
+  const scopeOf = (i: number) => [
+    i % 2
+      ? 'Both lives, drawn from the Chronicle of the Salahad, the court records of Ashar and three later retellings'
+      : 'Her second life only, as the court of the Kingdom of Ashar remembered it after the Twice-Born settlement',
+  ];
+  const ops: unknown[] = [
+    { op: 'create_entity', ref: '$order', type: 'polity', name: 'Order of the Veil' },
+    { op: 'create_document', ref: '$index', entity: x.mehrana, name: 'Index', scope: [] },
+    ...topics.map((t, i) => ({
+      op: 'create_document',
+      ref: `$d${i}`,
+      entity: x.mehrana,
+      name: `Mehrana al-Khalid: ${t}`,
+      scope: scopeOf(i),
+    })),
+    { op: 'set_fact', subject: x.life2, property: 'member_of', value: { entity: '$order' }, ...undated },
+    {
+      op: 'set_fact',
+      subject: x.relationship,
+      property: 'phase',
+      value: { text: 'Reconciled' },
+      ...undated,
+    },
+  ];
+  const a = svc.edit(slug, author, ops).refs;
+  svc.edit(slug, author, [
+    {
+      op: 'insert_block',
+      document: a.$index!,
+      content: p(t('Routing for the old repository: Biography, Personality and the rest.')),
+    },
+    ...topics.map((topic, i) => ({
+      op: 'insert_block' as const,
+      document: a[`$d${i}`]!,
+      content: p(t(`${topic}: one paragraph, so the tab is not empty.`)),
+    })),
+  ] as Parameters<WikiService['edit']>[2]);
+  // The import's record of the page a document came from: an [INDEX] page's document is routing.
+  const w = svc.wiki(slug);
+  svc.db
+    .prepare(
+      'INSERT INTO import_documents (wiki_id, document_uid, page_id, routing) VALUES (?, ?, ?, 1) ON CONFLICT DO UPDATE SET routing = 1',
+    )
+    .run(w.id, a.$index!, 'page-index-mehrana');
+  for (const doc of [x.biography, x.personality, ...topics.map((_, i) => a[`$d${i}`]!)])
+    svc.db
+      .prepare(
+        'INSERT INTO import_documents (wiki_id, document_uid, page_id, routing) VALUES (?, ?, ?, 0) ON CONFLICT DO NOTHING',
+      )
+      .run(w.id, doc, `page-${doc}`);
+  return {
+    documents: svc.entity(slug, x.mehrana).documents.map((e) => ({
+      uid: e.uid,
+      name: e.name,
+      scope: [...e.scope],
+    })),
+    index: a.$index!,
+    order: a.$order!,
+  };
+}

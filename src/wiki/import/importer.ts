@@ -28,7 +28,7 @@ import type { Working } from '../../appraisal/overlay.js';
 import { schemaField } from '../../config/registry.js';
 import { classifyName } from '../../tree/classify.js';
 import { blockContentSchema, type BlockContent } from '../content.js';
-import { WikiCalendar, type DatePoint, type DateSpec } from '../dates.js';
+import { IMPORTED_WITHOUT_DATES, WikiCalendar, type DatePoint, type DateSpec } from '../dates.js';
 import type { WikiService } from '../service.js';
 import { WikiError } from '../store.js';
 import { parseNarrativeName } from '../../narrative/names.js';
@@ -106,8 +106,8 @@ const nameValues = (text: string) => parseAliases(text).filter((a) => !isPlaceho
 
 /** W3b.2 (ADR 0117): placeholders in name fields make no fact (W3b.1, ADR 0116, set w3b-2 too). */
 /** W4a (ADR 0119): placeholders followed by a qualifier (L1) and mononyms' surnames as settled absences (L2). */
-export const IMPORT_VERSION = 'w4a-1';
-const NOTE = 'imported without dates';
+export const IMPORT_VERSION = 'w4a-2';
+const NOTE = IMPORTED_WITHOUT_DATES;
 const PLACEHOLDERS = new Set([
   'unestablished',
   'unknown',
@@ -3001,6 +3001,8 @@ export class Importer {
       }[];
       lkDoc: string;
       page: string;
+      /** W4a.1: made from a LegendKeeper [INDEX] page: routing for the old repository, not a source of facts. */
+      routing: boolean;
     }[] = [];
     const names = new Set<string>();
     const uniqueName = (n: string) => {
@@ -3059,6 +3061,7 @@ export class Importer {
           scope: plan.scope ? [plan.scope] : [],
           lkDoc: d.entry.id,
           page: pageId,
+          routing: plan.disposition === 'index',
           blocks: converted.map((b) => {
             let uid = derivedUid('b', `${this.wiki}|${d.entry.id}|${b.key}`);
             for (let n = 2; used.has(uid); n++)
@@ -3684,18 +3687,29 @@ export class Importer {
     return this.lifeDatesCache;
   }
 
-  private async writeSubject(s: Subject) {
-    const target = await this.targetOf(s);
-    const fp = sha(
+  /** What a subject's records are made from; the same for the write and for the drift check. */
+  private fingerprintOf(s: Subject, target: Awaited<ReturnType<Importer['targetOf']>>): string {
+    return sha(
       canonical({
         v: IMPORT_VERSION,
         name: s.name,
         type: s.type,
-        d: target.documents.map((d) => [d.uid, d.name, d.scope, d.blocks.map((b) => [b.uid, b.content])]),
+        d: target.documents.map((d) => [
+          d.uid,
+          d.name,
+          d.scope,
+          d.routing,
+          d.blocks.map((b) => [b.uid, b.content]),
+        ]),
         f: [...target.facts.entries()].sort(),
         ...(s.identity ? { i: [s.identity.uid, [...(s.lifeOf ?? [])].sort()] } : {}),
       }),
     );
+  }
+
+  private async writeSubject(s: Subject) {
+    const target = await this.targetOf(s);
+    const fp = this.fingerprintOf(s, target);
     const w = this.svc.wiki(this.wiki).id;
     const key = `subject:${s.key}`;
     const had = this.svc.db
@@ -3879,10 +3893,15 @@ export class Importer {
       db.prepare(
         "INSERT INTO import_keys (wiki_id, key, item_kind, item_uid, source) VALUES (?, ?, 'entity', ?, ?) ON CONFLICT (wiki_id, key) DO UPDATE SET source = excluded.source",
       ).run(w, key, entity, fp);
-      for (const d of target.documents)
+      for (const d of target.documents) {
         db.prepare(
           "INSERT OR REPLACE INTO import_keys (wiki_id, key, item_kind, item_uid, source) VALUES (?, ?, 'document', ?, '')",
         ).run(w, `doc:${s.key}:${d.key}`, d.uid);
+        // W4a.1: the page each document came from, and whether it was an [INDEX] page (the reader shows those last).
+        db.prepare(
+          'INSERT OR REPLACE INTO import_documents (wiki_id, document_uid, page_id, routing) VALUES (?, ?, ?, ?)',
+        ).run(w, d.uid, d.page, d.routing ? 1 : 0);
+      }
       db.prepare('DELETE FROM import_keys WHERE wiki_id = ? AND key >= ? AND key < ? AND item_kind = ?').run(
         w,
         `fact:${s.key}:`,
@@ -4749,16 +4768,7 @@ export class Importer {
     for (const s of this.subjects.values()) {
       if (!this.wanted(s)) continue;
       const target = await this.targetOf(s);
-      const fp = sha(
-        canonical({
-          v: IMPORT_VERSION,
-          name: s.name,
-          type: s.type,
-          d: target.documents.map((d) => [d.uid, d.name, d.scope, d.blocks.map((b) => [b.uid, b.content])]),
-          f: [...target.facts.entries()].sort(),
-          ...(s.identity ? { i: [s.identity.uid, [...(s.lifeOf ?? [])].sort()] } : {}),
-        }),
-      );
+      const fp = this.fingerprintOf(s, target);
       this.countContent(s, target);
       const had =
         w === null

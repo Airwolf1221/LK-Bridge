@@ -3,12 +3,14 @@
  * names one click away), its type, identity facts with their truth, its portrait, its lives (the one the date falls in
  * first), a tab per document and the generated tabs, and the sidebar. Documents are shown as written.
  */
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { Badge, Empty, ErrorNote, Loading } from '../components';
 import {
   FactValue,
   Truth,
+  UndatedNote,
   WLink,
+  dateWords,
   innerOf,
   useGo,
   useReadApi,
@@ -83,16 +85,19 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
 function Identity({ facts }: { facts: ReaderFact[] }) {
   if (!facts.length) return null;
   return (
-    <dl className="identity" data-testid="identity">
-      {facts.map((f) => (
-        <div key={f.fact} className="identity-row">
-          <dt>{f.label}</dt>
-          <dd>
-            <FactValue f={f} />
-          </dd>
-        </div>
-      ))}
-    </dl>
+    <>
+      <dl className="identity" data-testid="identity">
+        {facts.map((f) => (
+          <div key={f.fact} className="identity-row">
+            <dt>{f.label}</dt>
+            <dd>
+              <FactValue f={f} />
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <UndatedNote show={facts.some((f) => f.importedUndated)} />
+    </>
   );
 }
 
@@ -111,11 +116,7 @@ function Names({ page }: { page: EntityPageData }) {
             <li key={`${n.name}-${i}`}>
               <strong>{n.name}</strong>{' '}
               <span className="muted small-text">
-                {n.start || n.end
-                  ? [n.start ? `from ${n.start}` : '', n.end ? `until ${n.end}` : '']
-                      .filter(Boolean)
-                      .join(' ')
-                  : 'undated'}
+                {dateWords(n.start, n.end) || 'undated'}
                 {n.current ? ' · current' : ''}
               </span>
             </li>
@@ -150,6 +151,7 @@ interface Relationships {
       status?: string;
       start: string | null;
       end: string | null;
+      importedUndated?: true;
     }[];
   }[];
 }
@@ -181,12 +183,7 @@ function RelationshipsTab({ uid }: { uid: string }) {
             <ul className="phases">
               {rel.phases.map((p, i) => (
                 <li key={i}>
-                  {p.phase}{' '}
-                  <span className="muted small-text">
-                    {[p.start ? `from ${p.start}` : '', p.end ? `until ${p.end}` : '']
-                      .filter(Boolean)
-                      .join(' ')}
-                  </span>
+                  {p.phase} <span className="muted small-text">{dateWords(p.start, p.end)}</span>
                   <Truth
                     truth={p.truth}
                     {...(p.reason ? { reason: p.reason } : {})}
@@ -196,6 +193,7 @@ function RelationshipsTab({ uid }: { uid: string }) {
               ))}
             </ul>
           )}
+          <UndatedNote show={rel.phases.some((p) => p.importedUndated)} />
         </li>
       ))}
     </ul>
@@ -301,7 +299,7 @@ export function MentionsTab({ uid }: { uid: string }) {
 
 // --------------------------------------------------------------------------------------------- the page
 
-type Tab = { key: string; label: string; scope?: string[] };
+type Tab = { key: string; label: string; scope?: string[]; routing?: boolean };
 
 export function EntityView({ address, tab }: { address: string; tab: string | null }) {
   const r = useReadApi<EntityPageData | Ambiguity>(`entity?ref=${encodeURIComponent(address)}`);
@@ -337,7 +335,7 @@ function EntityArticle({
   go: ReturnType<typeof useGo>;
 }) {
   const tabs: Tab[] = [
-    ...page.documents.map((d) => ({ key: d.uid, label: d.name, scope: d.scope })),
+    ...page.documents.map((d) => ({ key: d.uid, label: d.name, scope: d.scope, routing: d.routing })),
     ...page.generated.map((g) => ({ key: g.key, label: g.label })),
   ];
   const wanted = tab
@@ -446,28 +444,42 @@ function EntityArticle({
           </p>
         )}
 
-        <div className="tabs" role="tablist" aria-label={`${page.name.name}: documents and views`}>
+        <div className="tabs tabs-wrap" role="tablist" aria-label={`${page.name.name}: documents and views`}>
           {tabs.map((t, i) => (
-            <button
-              key={t.key}
-              ref={(el) => {
-                refs.current[i] = el;
-              }}
-              type="button"
-              role="tab"
-              id={`tab-${t.key}`}
-              aria-selected={t === current}
-              aria-controls="tab-panel"
-              tabIndex={t === current ? 0 : -1}
-              className={`tab ${t === current ? 'tab-current' : ''}`}
-              onClick={() => select(t)}
-              onKeyDown={(e) => onKey(e, i)}
-            >
-              <span className="tab-label">{t.label}</span>
-              {t.scope && t.scope.length > 0 && <span className="tab-scope">{t.scope.join(' · ')}</span>}
-            </button>
+            <Fragment key={t.key}>
+              {/* The generated tabs start a row of their own; each row wraps onto more lines, never sideways. */}
+              {i === page.documents.length && i > 0 && <span className="tabs-break" role="presentation" />}
+              <button
+                ref={(el) => {
+                  refs.current[i] = el;
+                }}
+                type="button"
+                role="tab"
+                id={`tab-${t.key}`}
+                aria-selected={t === current}
+                aria-controls="tab-panel"
+                tabIndex={t === current ? 0 : -1}
+                className={`tab ${t === current ? 'tab-current' : ''} ${t.routing ? 'tab-routing' : ''}`}
+                onClick={() => select(t)}
+                onKeyDown={(e) => onKey(e, i)}
+              >
+                {t.label}
+              </button>
+            </Fragment>
           ))}
         </div>
+        {/* The active document's scope, in full, wrapping like body text (not inside its tab). */}
+        {current.scope && current.scope.length > 0 && (
+          <p className="tab-scope-line" data-testid="tab-scope">
+            {current.scope.join(' · ')}
+          </p>
+        )}
+        {current.routing && (
+          <p className="muted small-text" data-testid="routing-note">
+            Made from a LegendKeeper index page: routing for the old repository, not a source of facts. It
+            will be retired during enrichment.
+          </p>
+        )}
         <section
           id="tab-panel"
           role="tabpanel"
@@ -501,6 +513,7 @@ function EntityArticle({
                 </li>
               ))}
             </ul>
+            <UndatedNote show={page.sidebar.belongs.some((f) => f.importedUndated)} />
           </section>
         )}
         {page.sidebar.containedIn.length > 0 && (
@@ -527,6 +540,7 @@ function EntityArticle({
                 </li>
               ))}
             </ul>
+            <UndatedNote show={page.sidebar.facts.some((f) => f.importedUndated)} />
           </section>
         )}
         {page.sidebar.links.length > 0 && (

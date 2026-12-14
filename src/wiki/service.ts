@@ -92,7 +92,11 @@ export interface EntityView {
   readonly names: readonly { name: string; start: string | null; end: string | null; current: boolean }[];
   readonly person: { uid: string; name: string } | null;
   readonly incarnations: readonly { uid: string; ordinal: number; name: string }[];
-  readonly documents: readonly { uid: string; name: string; scope: readonly string[] }[];
+  /**
+   * Its documents in order, those made from a LegendKeeper [INDEX] page last (W4a.1): `routing` marks them. They were
+   * routing for the old repository, not a factual owner, and enrichment will retire them.
+   */
+  readonly documents: readonly { uid: string; name: string; scope: readonly string[]; routing: boolean }[];
 }
 
 export interface AsOf {
@@ -663,11 +667,18 @@ export class WikiService {
         .all(e.id)
         .map((r) => ({ uid: r.uid, ordinal: r.ordinal, name: r.display_name })),
       documents: this.db
-        .prepare<[number], { uid: string; name: string; scope: string }>(
-          'SELECT uid, name, scope FROM documents WHERE entity_id = ? AND deleted = 0 ORDER BY id',
+        .prepare<[number], { uid: string; name: string; scope: string; routing: number }>(
+          `SELECT d.uid, d.name, d.scope, COALESCE(i.routing, 0) AS routing FROM documents d
+             LEFT JOIN import_documents i ON i.wiki_id = d.wiki_id AND i.document_uid = d.uid
+            WHERE d.entity_id = ? AND d.deleted = 0 ORDER BY COALESCE(i.routing, 0), d.id`,
         )
         .all(e.id)
-        .map((d) => ({ uid: d.uid, name: d.name, scope: JSON.parse(d.scope) as string[] })),
+        .map((d) => ({
+          uid: d.uid,
+          name: d.name,
+          scope: JSON.parse(d.scope) as string[],
+          routing: d.routing === 1,
+        })),
     };
   }
 
