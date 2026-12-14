@@ -310,9 +310,10 @@ export function describeChange(
       const owner = b.entity ? ` of ${say.entityName(b.entity)}` : '';
       if (!a) return `creates document “${b.name}”${owner} (${c.uid})`;
       if (b.deleted && !a.deleted) return `deletes document “${a.name}”${owner} (${c.uid})`;
+      // W4a (ADR 0119, L5): a rename is said wherever it happens, also when the same revision moves the document.
       if (a.entity !== b.entity)
-        return `moves document “${b.name}” from ${a.entity ? say.entityName(a.entity) : 'the wiki'} to ${b.entity ? say.entityName(b.entity) : 'the wiki'} (${c.uid})`;
-      if (a.name !== b.name) return `renames document “${a.name}” to “${b.name}”${owner} (${c.uid})`;
+        return `moves document “${a.name}” from ${a.entity ? say.entityName(a.entity) : 'the wiki'} to ${b.entity ? say.entityName(b.entity) : 'the wiki'}${a.name !== b.name ? ` and renames it “${b.name}”` : ''} (${c.uid})`;
+      if (a.name !== b.name) return `renames document “${a.name}”${owner} to “${b.name}” (${c.uid})`;
       return `document “${b.name}”${owner} changes (${c.uid})`;
     }
     case 'block': {

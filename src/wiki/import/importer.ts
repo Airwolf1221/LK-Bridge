@@ -77,6 +77,8 @@ import {
 import { checkCalendar, pairChronologyRows, type ChronologyDoc } from './chronology.js';
 import {
   isPlaceholderName,
+  MONONYM_SURNAME,
+  mononymOf,
   readIdentityCopies,
   vocabulary,
   type CopyInput,
@@ -103,7 +105,8 @@ const NAME_FIELDS = new Set(['surname', 'given_name']);
 const nameValues = (text: string) => parseAliases(text).filter((a) => !isPlaceholderName(a.name));
 
 /** W3b.2 (ADR 0117): placeholders in name fields make no fact (W3b.1, ADR 0116, set w3b-2 too). */
-export const IMPORT_VERSION = 'w3b-3';
+/** W4a (ADR 0119): placeholders followed by a qualifier (L1) and mononyms' surnames as settled absences (L2). */
+export const IMPORT_VERSION = 'w4a-1';
 const NOTE = 'imported without dates';
 const PLACEHOLDERS = new Set([
   'unestablished',
@@ -3176,7 +3179,9 @@ export class Importer {
             WHERE s.wiki_id = ? AND f.property = ? AND f.deleted = 0 AND s.deleted = 0 AND f.value_text IS NOT NULL`,
         )
         .all(wikiId, property)
-        .map((r) => r.value_text);
+        .map((r) => r.value_text)
+        // W4a (ADR 0119, L2): a mononym's “no surname” is a settled absence, never a surname of the vocabulary.
+        .filter((t) => t !== MONONYM_SURNAME);
       const groups: string[][] = [];
       if (property === 'culture') {
         const aliases = this.svc.db.prepare<[number], { value_text: string }>(
@@ -3445,6 +3450,16 @@ export class Importer {
             continue;
           }
           for (const e of es) add(t.property, { entity: e }, undated());
+        } else if (t.property === 'surname' && mononymOf(r.text)) {
+          // W4a (ADR 0119, L2): “None established (mononym)” is a settled absence, not an unknown: an established fact
+          // that the person has no surname, the source's further words its note.
+          const m = mononymOf(r.text)!;
+          add(
+            'surname',
+            { text: MONONYM_SURNAME },
+            { ...undated(), ...(m.note ? { note: `${m.note} (${NOTE})` } : {}) },
+          );
+          this.countMononym(s, r.text);
         } else if (NAME_FIELDS.has(t.property) && isPlaceholderName(r.text)) {
           // W3b.2: a surname or given name of “None established” is no name.
           this.countPlaceholderName(s, r.text);
@@ -3589,6 +3604,16 @@ export class Importer {
     return /^lk:\/\/([A-Za-z0-9_-]+)$/i.exec(uri)?.[1] ?? null;
   }
   private docPage: Map<string, string> | null = null;
+
+  /** W4a (ADR 0119, L2): a mononym's surname, counted per subject. */
+  private readonly mononymSubjects = new Set<string>();
+  private countMononym(s: Subject, value: string): void {
+    if (this.mononymSubjects.has(s.key)) return;
+    this.mononymSubjects.add(s.key);
+    const m = (this.report.names.mononyms ??= { entities: 0, examples: [] });
+    m.entities++;
+    if (m.examples.length < 10) m.examples.push(`${s.name}: “${value}”`);
+  }
 
   /** W3b.2: a placeholder in a name field (an alias, a former name, a surname, a given name), counted per subject. */
   private readonly placeholderSubjects = new Set<string>();

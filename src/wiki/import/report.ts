@@ -243,6 +243,11 @@ export interface ImportReport {
      * no fact was made of them. Values, the entities they were on, and a few examples.
      */
     placeholders?: { values: number; entities: number; examples: string[] };
+    /**
+     * W4a (ADR 0119, L2): surnames saying the person has none because their name is a mononym: each made an established
+     * fact, “no surname (mononym)” (a settled absence, not an unknown). The entities and a few examples.
+     */
+    mononyms?: { entities: number; examples: string[] };
   };
   events: {
     total: number;
@@ -672,7 +677,7 @@ export function summarise(r: ImportReport): string {
     `Mentions: ${n(r.mentions.total)}, ${n(r.mentions.resolved)} resolved, ${n(r.mentions.unresolved.length)} unresolved. Facts: ${n(r.facts.mapped)} mapped, ${n(r.facts.unmapped.length)} unmapped, ${r.facts.unknownFields.size} unknown sidebar fields.`,
   );
   lines.push(
-    `Events: ${n(r.events.total)} (${n(r.events.dated)} dated; ${n(r.events.fromTableRows)} from chronology table rows with no timeline event; ${n(r.events.placeholders)} timeline placeholders skipped)${r.events.tableRows ? `; chronology table rows ${n(r.events.tableRows.rows)}, ${n(r.events.tableRows.paired)} paired with their timeline event by the chronology check's pairing` : ''}. Life dates: ${r.lifeDates.imported} imported, ${r.lifeDates.conflicting.length} conflicting, ${r.lifeDates.unreadable.length} unreadable, ${r.lifeDates.gaps} gaps. Former names: ${r.names.former}.${r.names.placeholders ? ` Placeholder names (no fact made): ${n(r.names.placeholders.values)} on ${n(r.names.placeholders.entities)} entities (${r.names.placeholders.examples.slice(0, 3).join('; ')}).` : ''} Rulings: ${r.rulings.imported}. Retired descriptions: ${r.retired}.`,
+    `Events: ${n(r.events.total)} (${n(r.events.dated)} dated; ${n(r.events.fromTableRows)} from chronology table rows with no timeline event; ${n(r.events.placeholders)} timeline placeholders skipped)${r.events.tableRows ? `; chronology table rows ${n(r.events.tableRows.rows)}, ${n(r.events.tableRows.paired)} paired with their timeline event by the chronology check's pairing` : ''}. Life dates: ${r.lifeDates.imported} imported, ${r.lifeDates.conflicting.length} conflicting, ${r.lifeDates.unreadable.length} unreadable, ${r.lifeDates.gaps} gaps. Former names: ${r.names.former}.${r.names.placeholders ? ` Placeholder names (no fact made): ${n(r.names.placeholders.values)} on ${n(r.names.placeholders.entities)} entities (${r.names.placeholders.examples.slice(0, 3).join('; ')}).` : ''}${r.names.mononyms ? ` Mononyms (no surname, an established fact): ${n(r.names.mononyms.entities)} (${r.names.mononyms.examples.slice(0, 3).join('; ')}).` : ''} Rulings: ${r.rulings.imported}. Retired descriptions: ${r.retired}.`,
   );
   const ip = r.imagePass;
   if (r.content.proseAddresses)

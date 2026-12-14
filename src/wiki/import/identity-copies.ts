@@ -58,6 +58,14 @@ const NO_NAME = /^[\s?\-–—…./]*$/u;
  */
 export function isPlaceholderName(value: string): boolean {
   const v = value.trim();
+  if (barePlaceholder(v)) return true;
+  // W4a (ADR 0119, L1): a placeholder followed only by a scope or time qualifier (“None established for the
+  // relationship as a whole”, “Unknown in this source”, “None at present”) is still a placeholder.
+  const q = QUALIFIER.exec(v);
+  return q !== null && q.index > 0 && barePlaceholder(v.slice(0, q.index));
+}
+
+function barePlaceholder(v: string): boolean {
   if (NO_NAME.test(v)) return true;
   NAME_FILLER.lastIndex = 0;
   const rest = v
@@ -66,6 +74,38 @@ export function isPlaceholderName(value: string): boolean {
     .replace(NAME_FILLER, ' ');
   NAME_FILLER.lastIndex = 0;
   return !hasWords(rest);
+}
+
+/**
+ * W4a (ADR 0119, L1): where a scope or time qualifier begins (“for …”, “in this source”, “at present”, “as a whole”,
+ * “until …”), after a word and a space, so that what comes before it can be read on its own.
+ */
+const QUALIFIER =
+  /\s[([]?(?:for|in (?:this|the|that|each|either|both|any)|at (?:present|this|the)|as (?:a whole|yet|of)|until|during|so far|currently|presently|to date|yet)\b/iu;
+
+/**
+ * W4a (ADR 0119, L2): the surname of a person whose name is a mononym. It is a settled absence (an established fact:
+ * they have no surname), never “not known”; any further words the source gave are the fact's note.
+ */
+export const MONONYM_SURNAME = 'no surname (mononym)';
+
+/**
+ * W4a (ADR 0119, L2): whether a surname value says the person has none because their name is a mononym (“None
+ * established (mononym)”, “None — mononym”, “None - Old Shenxian adopted mononym”, “Mononym”), and the words beyond
+ * “none … mononym” to keep as the fact's note (“Old Shenxian adopted mononym”). Null when it does not say so.
+ */
+export function mononymOf(value: string): { note: string | null } | null {
+  const v = value.trim();
+  if (norm(v) === MONONYM_SURNAME) return { note: null };
+  if (!/\bmononym(?:ous)?\b/iu.test(v)) return null;
+  const lead = /^\s*(?:none|no (?:surname|family name|family)|not applicable|n\/a|mononym(?:ous)?)\b/iu;
+  if (!lead.test(v)) return null;
+  const rest = v
+    .replace(lead, ' ')
+    .replace(/^\s*(?:established|recorded|given|known|yet)\b/iu, ' ')
+    .replace(/^[\s()[\]{}:;,.\-–—]+|[\s()[\]{}:;,.\-–—]+$/gu, '')
+    .trim();
+  return { note: !hasWords(rest) || /^mononym(?:ous)?$/iu.test(rest) ? null : rest };
 }
 
 export type Mark = 'earlier' | 'adopted' | 'later';
@@ -533,7 +573,8 @@ function ownOf(ctx: Ctx, p: CopyParticipant): Own | null {
   const own: Own = { now: new Set(), ever: new Set(), original: new Set(), adopted: new Set() };
   read(p.values, own, true);
   read(p.former ?? [], own, false);
-  return own.ever.size ? own : null;
+  // W4a (ADR 0119, L2): a mononym has no surname, and that is settled: any surname a copy gives them is not theirs.
+  return own.ever.size || p.values.includes(MONONYM_SURNAME) ? own : null;
 }
 
 /** Reads a copy against its participants. */
@@ -546,7 +587,9 @@ export function readIdentityCopy(
   const terms = new Map(vocab.terms);
   for (const p of participants)
     for (const v of [...p.values, ...(p.former ?? [])])
-      for (const t of termsOfValue(v)) if (!terms.has(norm(t))) terms.set(norm(t), norm(t));
+      // W4a (ADR 0119, L2): a mononym's “no surname” is a settled absence, never a term of the vocabulary.
+      if (v !== MONONYM_SURNAME)
+        for (const t of termsOfValue(v)) if (!terms.has(norm(t))) terms.set(norm(t), norm(t));
   const names = new Map(
     participants.map((p) => [p, [...new Set(p.names.map(norm).filter((n) => n.length >= 2))]] as const),
   );
