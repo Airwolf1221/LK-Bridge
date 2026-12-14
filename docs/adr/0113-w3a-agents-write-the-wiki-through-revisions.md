@@ -1,10 +1,10 @@
-# ADR 0112 — W3a: agents write the wiki through revisions (in a trial wiki while the live one is a shadow)
+# ADR 0113 — W3a: agents write the wiki through revisions (in a trial wiki while the live one is a shadow)
 
 **Status** Proposed, 13 December 2026 (stage W3a, the first half of W3). Builds on
 [ADR 0104](0104-the-bridge-becomes-the-wiki.md) (revisions, the store, Revert), [ADR 0105](0105-w2a-structural-import-and-read-tools.md)
 (annotated Markdown for reading, the shadow period) and [ADR 0110](0110-w2b2-grouping-rules-participants-and-scratch-import-loose-ends.md)
 (whatever the import splits wrongly is put right with rehome and merge). Specification: [W-wiki](../design/W-wiki.md),
-design 5B (annotated Markdown), 5C (revisions), 5D (agents' writes and Review). The next number, 0113, is kept for W3b.
+design 5B (annotated Markdown), 5C (revisions), 5D (agents' writes and Review). OPS1 and OPS2 took 0111 and 0112; the next number, 0114, is kept for W3b.
 
 ## Context
 

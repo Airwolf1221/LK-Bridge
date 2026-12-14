@@ -70,6 +70,7 @@ describe('the registry', () => {
       'snapshot-full', // v2 E1a
       'snapshot-prune',
       'snapshot-verify',
+      'database-prune',
     ]);
     const now = m.rig.h.clock.now();
     expect(view('budget-sampler')).toMatchObject({
@@ -554,7 +555,7 @@ describe('enable and disable', () => {
     m = await maintenanceRig({ settings: { enabled: false } });
     await m.rig.h.clock.advance(60_000);
     expect(history('budget-sampler')).toHaveLength(0);
-    expect(m.maintenance.scheduler.list()).toHaveLength(19); // R4 B5: templates-refresh
+    expect(m.maintenance.scheduler.list()).toHaveLength(20); // R4 B5: templates-refresh; OPS2: database-prune
   });
 });
 

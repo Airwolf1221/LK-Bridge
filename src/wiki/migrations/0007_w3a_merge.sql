@@ -1,4 +1,4 @@
--- W3a (ADR 0112): merging entities and the trial wiki.
+-- W3a (ADR 0113): merging entities and the trial wiki.
 --
 -- 1. An entity merged into another becomes a redirect to it (design 5D, `merge_entities`): it is marked deleted (lists
 --    leave it out) and `redirect_id` names the entity it was merged into, so its addresses and old names still resolve.

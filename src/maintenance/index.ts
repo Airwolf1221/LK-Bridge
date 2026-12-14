@@ -10,6 +10,7 @@
  */
 import type { MaintenanceSettings } from '../config/maintenance.js';
 import type { Db } from '../db/open.js';
+import type { DatabaseUpkeep } from './database.js';
 import type { JobEngine } from '../jobs/index.js';
 import type { Clock } from '../lk/index.js';
 import type { ProjectRegistry, ProjectsRuntime } from '../projects/registry.js';
@@ -37,6 +38,8 @@ export interface Maintenance {
   readonly commands: MaintenanceCommands;
   /** v3 F3.5 (ADR 0056): the block-id sweep (its card, dry run and settings), when the runtime built it. */
   readonly blockIds: BlockIdSweep | null;
+  /** OPS2 (ADR 0112): the database's prunes, vacuum and measurement, when the runtime built it. */
+  readonly upkeep: DatabaseUpkeep | null;
   start(): void;
   /** CR-2026-11-R3 (fix A): `waitMs` bounds the wait for runs in flight (a restart). */
   stop(waitMs?: number): Promise<void>;
@@ -78,6 +81,8 @@ export interface CreateMaintenanceOptions {
   readonly templates?: TemplatesMaintenance;
   /** v3 F9 test seam: the night chain's poll interval and longest wait (default 30 s and 6 hours). */
   readonly chainWait?: { readonly pollMs?: number; readonly maxWaitMs?: number };
+  /** OPS2 (ADR 0112): the database's prunes, vacuum and measurement (`database-prune`, the Database card). */
+  readonly upkeep?: DatabaseUpkeep;
   /** Test seam: extra job definitions registered after the built-in ones. */
   readonly extraJobs?: readonly MaintenanceJobDef[];
 }
@@ -96,6 +101,7 @@ export function createMaintenance(o: CreateMaintenanceOptions): Maintenance {
         engine: o.engine,
         projects: o.projects,
         db: o.db,
+        ...(o.upkeep ? { upkeep: o.upkeep } : {}),
         proposals: o.policy.proposals,
         connections: o.policy.connections,
         expirySweepMs: o.expirySweepMs,
@@ -149,6 +155,7 @@ export function createMaintenance(o: CreateMaintenanceOptions): Maintenance {
     scheduler,
     commands: createMaintenanceCommands({ scheduler, store: o.policy.store }),
     blockIds: o.blockIds ?? null,
+    upkeep: o.upkeep ?? null,
     start: () => scheduler.start(),
     stop: async (waitMs?: number) => {
       offStop?.();

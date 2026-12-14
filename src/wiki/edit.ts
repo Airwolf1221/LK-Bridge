@@ -1,5 +1,5 @@
 /**
- * W3a (ADR 0112; design 5B, 5D): the edit planner. Annotated Markdown an agent sends back (one block, a run of blocks,
+ * W3a (ADR 0113; design 5B, 5D): the edit planner. Annotated Markdown an agent sends back (one block, a run of blocks,
  * a section, or a whole document) becomes block operations:
  *
  * - a block whose anchor is kept is edited (only when what it says changed);

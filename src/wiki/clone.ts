@@ -1,5 +1,5 @@
 /**
- * W3a (ADR 0112): `npm run wiki:clone -- --from arkona --to arkona-trial`: clones the live wiki into the trial wiki's
+ * W3a (ADR 0113): `npm run wiki:clone -- --from arkona --to arkona-trial`: clones the live wiki into the trial wiki's
  * file, replacing any trial there (`--discard` only throws the trial away). The live wiki is opened read-only and is
  * never changed; a running bridge notices the new trial file and reopens it on its next call. No LegendKeeper request.
  *

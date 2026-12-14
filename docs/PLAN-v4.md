@@ -195,7 +195,7 @@ automatically); questions and rulings; the live checks, once per revision, with 
 Exit criteria: agents write only to the wiki; saving a one-block edit stays under budget with the live checks included;
 every change is on Review and revertible.
 
-W3 is built in two parts. **W3a** ([ADR 0112](adr/0112-w3a-agents-write-the-wiki-through-revisions.md); this stage):
+W3 is built in two parts. **W3a** ([ADR 0113](adr/0113-w3a-agents-write-the-wiki-through-revisions.md); this stage):
 annotated Markdown read back losslessly and planned into block operations; revisions for agents in words, housekeeping
 decided by the store; `rehome_document` and `merge_entities`, revertible; twelve write tools; a trial wiki in a second
 file that agents write to while the live wiki stays a shadow; the Wiki review page. **W3b** (ADR 0113): the live checks

@@ -94,6 +94,7 @@ import { bridgeCoreUpgrader } from './packs/core-fix.js';
 import { RenameService } from './packs/rename/service.js';
 import { subjectRenameRefusal } from './packs/rename/guard.js';
 import { createMaintenance, type Maintenance } from './maintenance/index.js';
+import { DatabaseUpkeep } from './maintenance/database.js';
 import { createMappings, type Mappings } from './mappings/index.js';
 import { createPolicy, type Policy } from './policy/index.js';
 import { systemClock } from './lk/index.js';
@@ -975,7 +976,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     imageDir: config.wiki.imageDir,
     imageServing: config.wiki.imageServing,
     assetHosts: imageSettings.assetHosts,
-    // W3a (ADR 0112): the trial wiki agents may write to while the live wiki is a shadow.
+    // W3a (ADR 0113): the trial wiki agents may write to while the live wiki is a shadow.
     trialDbPath: config.wiki.trialDbPath,
     images: (projectId) => {
       const fetch = snapshots.imageFetcher(projectId, 'P4');
@@ -1974,8 +1975,20 @@ export function createRuntime(o: RuntimeOptions): Runtime {
 
   // Chunk 6: the maintenance scheduler (budget sampler, journal prune, proposal expiry, SQLite optimise). Its state is
   // in SQLite; at most one overdue run per job happens now, before any timer fires.
+  // OPS2 (ADR 0112): the database's prunes (budget samples, finished jobs' payloads, retag runs' pages), the vacuum
+  // after each, and the measurement of the largest tables for the Maintenance page's Database card.
+  const upkeep = new DatabaseUpkeep({
+    db: o.db,
+    settings: {
+      budgetSampleRetentionDays: maintenanceSettings.budgetSampleRetentionDays,
+      retagRunsKept: maintenanceSettings.retagRunsKept,
+      journal: config.journal,
+    },
+    now: () => (o.clock ?? systemClock).now(),
+  });
   const maintenance = createMaintenance({
     db: o.db,
+    upkeep,
     engine,
     projects,
     policy,
@@ -2198,7 +2211,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   const tools: McpToolProvider[] = [
     ...bridgeTools,
     ...policy.tools,
-    // W2a (ADR 0105): the wiki's read tools, only when WIKI_ENABLED; W3a (ADR 0112): its write tools (the trial wiki).
+    // W2a (ADR 0105): the wiki's read tools, only when WIKI_ENABLED; W3a (ADR 0113): its write tools (the trial wiki).
     ...(config.wiki.enabled
       ? [
           ...wikiTools(

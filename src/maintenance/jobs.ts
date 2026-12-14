@@ -11,6 +11,7 @@ import type { ConnectionManager } from '../policy/connections.js';
 import type { ProposalService } from '../policy/proposals.js';
 import { assetJobs, type AssetMaintenance } from './asset-jobs.js';
 import { afterNightChain, withWaitNote, type ChainBusy, type ChainWaitOptions } from './chain.js';
+import type { DatabaseUpkeep } from './database.js';
 import type { MaintenanceContext, MaintenanceJobDef, MaintenanceResult } from './types.js';
 
 /** v2 A2: what the tree jobs need from the repository tree (src/tree). */
@@ -71,6 +72,8 @@ export interface BuiltinJobDeps {
     clients?(): readonly { readonly id: string; readonly client: LkClient }[];
   };
   readonly db: Db;
+  /** OPS2 (ADR 0112): the database's prunes, vacuum and measurement. Without it `database-prune` skips, saying why. */
+  readonly upkeep?: DatabaseUpkeep;
   readonly proposals: Pick<ProposalService, 'expireDue' | 'pruneFinished'>;
   /** Hotfix (ADR 0033): the connection removal sweep. */
   readonly connections?: Pick<ConnectionManager, 'sweepInactive'>;
@@ -267,13 +270,19 @@ export function builtinJobs(d: BuiltinJobDeps): MaintenanceJobDef[] {
       usesLk: false,
       record: 'always',
       scope: 'bridge',
-      run: () => {
+      run: async () => {
+        // OPS2 (ADR 0112): unchanged in what it removes; it now reports the space too, and vacuums after.
+        const before = d.upkeep?.beforeJournalPrune();
         const r = d.engine.pruneJournal();
         const n = r.removedByAge + r.removedBySize;
-        return {
-          summary: `Removed ${n} journal ${n === 1 ? 'entry' : 'entries'} (${r.removedByAge} by age, ${r.removedBySize} by size).`,
-          changed: n > 0,
-        };
+        if (!d.upkeep || !before)
+          return {
+            summary: `Removed ${n} journal ${n === 1 ? 'entry' : 'entries'} (${r.removedByAge} by age, ${r.removedBySize} by size).`,
+            changed: n > 0,
+          };
+        const rec = d.upkeep.recordJournalPrune(r, before);
+        const vac = await d.upkeep.incrementalVacuum();
+        return { summary: `${rec.summary} ${vac.summary}`, changed: n > 0 };
       },
     },
     {
@@ -309,12 +318,12 @@ export function builtinJobs(d: BuiltinJobDeps): MaintenanceJobDef[] {
       usesLk: false,
       record: 'always',
       scope: 'bridge',
-      run: () => {
+      run: async () => {
         const r = d.proposals.pruneFinished(d.proposalRetentionMs);
-        return {
-          summary: `Removed ${r.removed} finished ${r.removed === 1 ? 'proposal' : 'proposals'} that finished before ${new Date(r.cutoff).toISOString()}.`,
-          changed: r.removed > 0,
-        };
+        const summary = `Removed ${r.removed} finished ${r.removed === 1 ? 'proposal' : 'proposals'} that finished before ${new Date(r.cutoff).toISOString()}.`;
+        // OPS2 (ADR 0112): an incremental vacuum after each prune.
+        const vac = r.removed > 0 && d.upkeep ? await d.upkeep.incrementalVacuum() : null;
+        return { summary: vac ? `${summary} ${vac.summary}` : summary, changed: r.removed > 0 };
       },
     },
     {
@@ -580,6 +589,53 @@ export function builtinJobs(d: BuiltinJobDeps): MaintenanceJobDef[] {
         if (!d.snapshots) return NO_SNAPSHOTS;
         const r = await d.snapshots.verify();
         return { summary: r.summary, changed: r.missing + r.corrupt + r.badManifests > 0 };
+      },
+    },
+    // OPS2 (ADR 0112): the database stops growing without limit (last, so earlier positions do not move).
+    {
+      id: 'database-prune',
+      name: 'Database prune',
+      description:
+        'Every night, after the journal prune: deletes budget samples older than BUDGET_SAMPLE_RETENTION_DAYS (the ' +
+        'Budgets page charts the last 48 hours at most); deletes the artefacts and empties the step payloads of finished ' +
+        'jobs that wrote nothing and finished before the write journal’s window (their row, summary and steps stay on ' +
+        'the Jobs page; never a job that is running, paused, resumable, uncertain, unreviewed or still in the journal); ' +
+        'deletes the pages of retag audit runs beyond the newest RETAG_RUNS_KEPT of each project (never one an open ' +
+        'reconciliation or a live batch names). Each prune reports the table, the rows and the space; then an ' +
+        'incremental vacuum gives the free space back, and the largest tables are measured again (Database card below).',
+      defaultSchedule: { kind: 'daily', time: '03:50' },
+      defaultEnabled: true,
+      implemented: true,
+      writes: false,
+      usesLk: false,
+      record: 'always',
+      scope: 'bridge',
+      background: true,
+      run: async () => {
+        const u = d.upkeep;
+        if (!u) return { skipped: true, summary: 'Skipped: the database upkeep is not running.' };
+        const parts: string[] = [];
+        let changed = false;
+        for (const prune of [
+          () => u.pruneBudgetSamples(),
+          () => u.pruneJobPayloads(),
+          () => u.pruneRetagPages(),
+        ]) {
+          const r = await prune();
+          parts.push(r.summary);
+          if (r.removed.some((t) => t.rows > 0)) changed = true;
+        }
+        const vac = await u.incrementalVacuum();
+        parts.push(vac.summary);
+        try {
+          const m = await u.measureSizes();
+          parts.push(`Measured the largest tables (${m.ms} ms).`);
+        } catch (e) {
+          parts.push(
+            `The largest tables could not be measured: ${e instanceof Error ? e.message : String(e)}.`,
+          );
+        }
+        return { summary: parts.join(' '), changed };
       },
     },
   ];

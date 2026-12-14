@@ -1253,7 +1253,7 @@ shows the wiki's shadow sync for the selected project, from `GET /api/admin/wiki
 
 ## Wiki review (W3a)
 
-The **Wiki review** page (navigation: Repository; [ADR 0112](adr/0112-w3a-agents-write-the-wiki-through-revisions.md))
+The **Wiki review** page (navigation: Repository; [ADR 0113](adr/0113-w3a-agents-write-the-wiki-through-revisions.md))
 is where the owner sees every change to the wiki, for the selected project. Nothing here reads LegendKeeper.
 
 - **Trial wiki** (`GET /api/admin/wiki/trial`): whether there is one and what it holds. **Clone the trial wiki**

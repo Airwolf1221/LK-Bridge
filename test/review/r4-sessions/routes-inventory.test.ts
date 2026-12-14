@@ -116,6 +116,8 @@ const ROUTES: Record<string, Route> = {
     body: { schedule: null },
   },
   'POST /api/admin/maintenance/:id/run': { kind: 'no' },
+  // OPS2 (ADR 0112): measures the database's largest tables (read-only, in a worker thread).
+  'POST /api/admin/maintenance/database/measure': { kind: 'no' },
   // ---- mappings (chunk 6 scaffold: the owner's own records)
   'POST /api/admin/mappings/sets': { kind: 'no' },
   'PUT /api/admin/mappings/sets/:id': { kind: 'no' },
@@ -204,7 +206,7 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/snapshots/full': { kind: 'no' },
   // W2b.1 (ADR 0109): the running bridge imports the wiki again and fetches its missing images; never a credential change.
   'POST /api/admin/wiki/images/fetch': { kind: 'no' },
-  // W3a (ADR 0112): the trial wiki and the Wiki review page; wiki writes, each revertible, never a credential change.
+  // W3a (ADR 0113): the trial wiki and the Wiki review page; wiki writes, each revertible, never a credential change.
   'POST /api/admin/wiki/trial/clone': { kind: 'no' },
   'POST /api/admin/wiki/trial/discard': { kind: 'no' },
   'POST /api/admin/wiki/revisions/:revision/revert': { kind: 'no' },

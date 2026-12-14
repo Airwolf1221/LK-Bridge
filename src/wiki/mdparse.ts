@@ -1,5 +1,5 @@
 /**
- * W3a (ADR 0112; design 5B): annotated Markdown back into wiki blocks. The parser is the wiki's own, not a general
+ * W3a (ADR 0113; design 5B): annotated Markdown back into wiki blocks. The parser is the wiki's own, not a general
  * Markdown library, so that what `markdown.ts` writes comes back exactly (escapes, mentions, fact references and the
  * anchor notes are ours) while what an agent writes by hand reads the way Markdown is usually read.
  *

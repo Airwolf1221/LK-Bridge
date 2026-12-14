@@ -1,5 +1,5 @@
 /**
- * W3a (ADR 0112): the round trip on whole wikis: the W1 world generator's content, and the fixture worlds imported from
+ * W3a (ADR 0113): the round trip on whole wikis: the W1 world generator's content, and the fixture worlds imported from
  * LegendKeeper's shapes (W2a, W2a.2: callouts, expands, secrets, layout columns, nested lists, tables with merged cells,
  * images, collections). Every document, written as agents read it and read back as a whole-document edit, changes
  * nothing; and the read-only command's report says so.

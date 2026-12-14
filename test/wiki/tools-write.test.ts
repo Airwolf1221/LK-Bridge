@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-argument -- tool JSON */
 /**
- * W3a (ADR 0112; design 5D): the wiki's write tools, on a trial cloned from the imported fixture world. The live wiki
+ * W3a (ADR 0113; design 5D): the wiki's write tools, on a trial cloned from the imported fixture world. The live wiki
  * refuses writes (shadow mode); the trial takes them, every result says it is the trial, and the live wiki is never
  * changed. The tools get no LegendKeeper client at all.
  */

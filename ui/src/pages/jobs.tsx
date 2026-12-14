@@ -530,6 +530,14 @@ function JobDetailView({ id }: { id: string }) {
                 LegendKeeper, then retry the step (it will be checked first) or force it.
               </p>
             )}
+            {job.payloadsPrunedAt ? (
+              <p className="note" role="status">
+                <strong>Payloads deleted by retention.</strong> This job wrote nothing and finished before the
+                write journal’s window, so the nightly database prune deleted its artefacts and its steps’
+                parameters and results on {fmtTime(job.payloadsPrunedAt)}. Its summary and steps stay here; it
+                cannot be retried.
+              </p>
+            ) : null}
             <Progress job={job} />
             <dl className="meta">
               <div>

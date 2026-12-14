@@ -731,6 +731,26 @@ const SPECS: readonly Spec[] = [
     unit: UNITS.count,
     applies: 'next_start',
   },
+  {
+    key: 'BUDGET_SAMPLE_RETENTION_DAYS',
+    schema: 'maintenance',
+    group: 'governor',
+    label: 'Budget samples kept for',
+    description:
+      'How long the 10-second budget samples are kept; the nightly database prune deletes older ones. The Budgets page charts the last 48 hours at most, so at least two days.',
+    unit: UNITS.days,
+    applies: 'next_start',
+  },
+  {
+    key: 'RETAG_RUNS_KEPT',
+    schema: 'maintenance',
+    group: 'automation',
+    label: 'Retag audit runs kept in full',
+    description:
+      'Per project, the newest retag audit runs whose pages the nightly database prune keeps (the latest always). An older run keeps its counts; its pages are deleted unless an open reconciliation or a batch being proposed or run still names it.',
+    unit: UNITS.count,
+    applies: 'next_start',
+  },
 
   {
     key: 'HIDDEN_DOCUMENT_NAME',
@@ -1427,7 +1447,7 @@ const SPECS: readonly Spec[] = [
     group: 'server',
     label: 'Trial wiki file',
     description:
-      'W3a (ADR 0112): the trial wiki’s own SQLite file, a copy of the live wiki (same uids, images shared by fingerprint) that agents may write to while the live wiki is a shadow of LegendKeeper. Cloned and thrown away from the dashboard (Wiki review) or with npm run wiki:clone. Unset: wiki-trial.db next to the wiki’s file.',
+      'W3a (ADR 0113): the trial wiki’s own SQLite file, a copy of the live wiki (same uids, images shared by fingerprint) that agents may write to while the live wiki is a shadow of LegendKeeper. Cloned and thrown away from the dashboard (Wiki review) or with npm run wiki:clone. Unset: wiki-trial.db next to the wiki’s file.',
     ...B(
       'Read before the wiki opens, and systemd lets the service write only under /var/lib/lk-bridge; it must not be the live wiki’s or the bridge’s file.',
     ),

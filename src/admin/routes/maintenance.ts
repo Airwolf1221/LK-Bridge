@@ -56,6 +56,50 @@ export const registerMaintenance: Register = (api, ctx) => {
     return { maxPerRun: sweepCall(maintenance.blockIds, (s) => s.setMaxPerRun('owner', body.maxPerRun)) };
   });
 
+  // ------------------------------------------------------------------------------ OPS2 (ADR 0112): the Database card
+
+  /**
+   * The bridge database: the file's size, its free pages and auto-vacuum mode, the largest tables (the last measurement,
+   * `db:sizes`' view), each prune's last result, the last vacuum, the write journal's settings and size, and the
+   * retention settings. Cheap: nothing is scanned here (the measurement runs after the nightly prune, or on request).
+   */
+  api.get('/maintenance/database', () => {
+    const u = maintenance.upkeep;
+    if (!u) return { database: null };
+    const files = u.fileBytes();
+    const last = u.lastResults();
+    const pages = u.pageState();
+    return {
+      database: {
+        file: files.file,
+        fileBytes: files.main,
+        walBytes: files.wal,
+        ...pages,
+        autoVacuum: u.autoVacuum(),
+        sizes: last.sizes,
+        measuring: u.measuringNow,
+        prunes: last.prunes,
+        vacuum: last.vacuum,
+        journal: u.journalState(),
+        jobsWindow: u.journalWindowStart(),
+        settings: {
+          budgetSampleRetentionDays: u.settings.budgetSampleRetentionDays,
+          retagRunsKept: u.settings.retagRunsKept,
+        },
+      },
+    };
+  });
+
+  /** Measures the largest tables again now (in a worker thread). Answers at once; the card shows it when done. */
+  api.post('/maintenance/database/measure', (_req, reply) => {
+    const u = maintenance.upkeep;
+    if (!u)
+      throw new AdminHttpError(409, 'NOT_RUNNING', 'The database upkeep is not running on this bridge.');
+    const already = u.measuringNow;
+    u.measureSizes().catch(() => undefined); // a failure leaves the last measurement in place
+    return reply.code(202).send({ measuring: true, already });
+  });
+
   api.get('/maintenance', () => ({
     jobs: cmd.list('owner'),
     schedulerEnabled: maintenance.scheduler.enabled,

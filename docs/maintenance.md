@@ -42,6 +42,7 @@ clock (`{ "kind": "weekly", "day": "sun", "time": "00:30" }`; days `mon` to `sun
 | `snapshot-verify`        | weekly, Sunday 05:10             | v2 E1a, bridge-wide, background: re-hashes every stored piece and reads every manifest; a missing or damaged piece is a finding on the Snapshots page and makes the snapshots that use it partial.                                                                                                                                                                                                                                                |
 | `assign-block-ids-sweep` | daily at 05:30 (London), **off** | v3 F3.5, per project, background, **writes**: gives legacy page documents block ids, one `assignBlockIds` each, at most N a run, an approved narrow automation ([ADR 0056](adr/0056-block-id-sweep.md), [below](#the-block-id-sweep-v3-f35)). Cannot be enabled without the sandbox check's PASS for this bridge version, or the owner's override.                                                                                                |
 | `automation-run`         | daily at 06:30 (London)          | v3 F5b, per project, background, **writes**: the finding codes the owner switched on (Automation page), after the nightly audit, each finding re-checked live, then one proposal per code or one verified direct write per page as the Automation principal, within the caps ([ADR 0068](adr/0068-v3-f5b-automatic-actions-for-audits.md), [dashboard.md](dashboard.md#automation-v3-f5b)). Every code starts Off: with none on, it does nothing. |
+| `database-prune`         | daily at 03:50 (London)          | OPS2, bridge-wide, background ([ADR 0112](adr/0112-ops2-the-database-stops-growing.md), [below](#database-prune-ops2)): budget samples older than `BUDGET_SAMPLE_RETENTION_DAYS`, the artefacts and step payloads of finished jobs that wrote nothing past the write journal's window, the pages of retag runs beyond `RETAG_RUNS_KEPT`; each prune reported; then an incremental vacuum and a measurement for the Database card.                 |
 
 **v2 A2.** Chunk 6's `tree-snapshot` placeholder became the real `tree-sweep` and `tree-check` jobs (migration 0700
 removes its old rows). Both are per project, call LegendKeeper at P3 through the tree service's governed reads (the
@@ -278,6 +279,31 @@ for word as in the ADR, so enabling the job is the owner's informed approval.
 | `POST /api/admin/maintenance/assign-block-ids-sweep/dry-run` | `{ project? }`: the next run's documents and cost. Writes nothing.      |
 | `PUT /api/admin/maintenance/assign-block-ids-sweep/override` | `{ on }`: audited (ADR 0081: no fresh code).                            |
 | `PUT /api/admin/maintenance/assign-block-ids-sweep/limit`    | `{ maxPerRun }`, 1 to 500. Audited.                                     |
+
+## `database-prune` (OPS2)
+
+[ADR 0112](adr/0112-ops2-the-database-stops-growing.md). Daily at 03:50 London time: after `journal-prune` (03:30) and
+`proposal-prune` (03:45), so the job window sees the journal as pruned that night, and before the 04:15 nightly backup.
+
+- **Budget samples** older than `BUDGET_SAMPLE_RETENTION_DAYS` (14; at least 2, for the Budgets page's 48 hours).
+- **Finished jobs**: the artefacts and the steps' params and results of a job that finished before the write journal's
+  window (`JOURNAL_RETENTION_DAYS`, or the journal's oldest entry when the size cap has cut it shorter), has no entry in
+  the journal, no uncertain step, is not resumable (`job_stops`, or `resumable` in its options), is not unreviewed on
+  the Review page, and wrote nothing (no `write` or `upload` step, no `bridge.record` or `bridge.lmr`). Its row,
+  summary and step rows stay; `payloads_pruned_at` says when.
+- **Retag audit runs**: the pages of runs beyond the newest `RETAG_RUNS_KEPT` (3) per project, unless an open
+  reconciliation or a batch in `proposed` or `running` names the run. The run's row stays; `pages_pruned_at` says when.
+- Each prune's result (tables, rows deleted or emptied, bytes of data, space freed, what was kept and why) is kept in
+  `database_upkeep` and shown on the **Database** card, with the last incremental vacuum and the largest tables
+  (measured in a worker thread). `journal-prune` records its own result there too.
+- **Space**: with incremental auto-vacuum (new databases; an existing one after `npm run db:vacuum`, runbook
+  "Reclaiming the database's space"), the vacuum after each prune gives the freed pages back to the disk; without it,
+  the vacuum says so and the pages are reused.
+
+| Route (owner session)                          | Does                                                                    |
+| ---------------------------------------------- | ----------------------------------------------------------------------- |
+| `GET /api/admin/maintenance/database`          | The Database card: file, pages, mode, largest tables, prunes, vacuum.   |
+| `POST /api/admin/maintenance/database/measure` | Measures the largest tables again (worker thread). Answers 202 at once. |
 
 ## The off-site copy (v2 E1b)
 

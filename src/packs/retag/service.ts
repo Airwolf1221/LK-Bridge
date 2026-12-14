@@ -65,6 +65,7 @@ import {
   type RulingSuggestion,
   type RunCounts,
   type TagRulingRecord,
+  prunedRunMessage,
 } from './store.js';
 import { addSupplementaryTag, sectionBlocksOf } from '../sections.js';
 
@@ -531,6 +532,7 @@ export class RetagService {
         'RUN_NOT_FOUND',
         `No retag audit run ${o.runId} in this project: run arkona_retag_audit first.`,
       );
+    if (run.pagesPrunedAt !== null) throw new RetagError('RUN_PAGES_PRUNED', prunedRunMessage(run));
     if (run.policy.digest !== policy.digest || run.policy.version !== policy.version)
       throw new RetagError(
         'RETAG_POLICY_CHANGED',
@@ -764,6 +766,7 @@ export class RetagService {
         'RUN_NOT_FOUND',
         `No retag audit run ${runId} in this project: run the audit first.`,
       );
+    if (run.pagesPrunedAt !== null) throw new RetagError('RUN_PAGES_PRUNED', prunedRunMessage(run));
     const busy = new Set<string>();
     for (const b of this.store.openBatches(projectId)) {
       const state = this.syncBatch(b);

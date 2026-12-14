@@ -1,5 +1,5 @@
 /**
- * W3a (ADR 0112; design 5D): what a revision changes, said in words, and whether it is housekeeping.
+ * W3a (ADR 0113; design 5D): what a revision changes, said in words, and whether it is housekeeping.
  *
  * - The diff in words: a fact as a sentence (“Mehrana al-Azraq’s title: Sultana → Queen, from 900 KCY”), prose as
  *   word-level changes (`[-spring-]{+summer+}`), with long unchanged stretches cut.

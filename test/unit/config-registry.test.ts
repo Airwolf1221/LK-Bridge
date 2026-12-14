@@ -155,6 +155,9 @@ describe('the registry agrees with the schemas', () => {
       // I1.2 (ADR 0097): questions, retired terms and the current-canon clean-up.
       INCONSISTENCY_QUESTIONS_PER_RUN_MAX: [10, 1, 1000],
       RETIRED_TERM_MIN_LENGTH: [4, 1, 40],
+      // OPS2 (ADR 0112): the nightly database prune's retention.
+      BUDGET_SAMPLE_RETENTION_DAYS: [14, 2, 3650],
+      RETAG_RUNS_KEPT: [3, 1, 100],
       CLEANUP_SMALL_EDIT_MAX_WORDS: [60, 1, 1000],
       CLEANUP_EDITS_PER_RUN_MAX: [30, 1, 1000],
       CLEANUP_PROPOSALS_PER_RUN_MAX: [15, 1, 1000],
@@ -339,7 +342,7 @@ describe('the registry’s own rules', () => {
         'WIKI_IMAGE_DIR', // W2b (ADR 0108)
         'WIKI_IMAGE_SERVING', // W2b (ADR 0108)
         'WIKI_SHADOW_SYNC', // W2a (ADR 0105)
-        'WIKI_TRIAL_DB_PATH', // W3a (ADR 0112)
+        'WIKI_TRIAL_DB_PATH', // W3a (ADR 0113)
       ].sort(),
     );
   });

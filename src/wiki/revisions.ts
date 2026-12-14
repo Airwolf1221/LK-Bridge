@@ -230,7 +230,7 @@ export const opSchema = z.discriminatedUnion('op', [
     .strict(),
   z.object({ op: z.literal('settle_contest'), contest: ref }).strict(),
   /**
-   * W3a (ADR 0112): moves a document to another entity; it keeps its uid. `facts`: the facts the document owns move
+   * W3a (ADR 0113): moves a document to another entity; it keeps its uid. `facts`: the facts the document owns move
    * with it (`move`, the default) or stay with the entity they describe and are no longer owned by it (`keep`).
    */
   z
@@ -242,7 +242,7 @@ export const opSchema = z.discriminatedUnion('op', [
     })
     .strict(),
   /**
-   * W3a (ADR 0112): merges `from` into `into`: documents, facts (duplicates collapsed; a conflicting single value
+   * W3a (ADR 0113): merges `from` into `into`: documents, facts (duplicates collapsed; a conflicting single value
    * contested), names (as aliases), references, links, tags, depictions, relationship participation, question and
    * ruling scope. `from` becomes a redirect. Entities of different types only with `allowTypeChange`.
    */
@@ -474,7 +474,7 @@ export class Revisions {
       this.db
         .prepare<[number], { n: number }>('SELECT COUNT(*) AS n FROM changes WHERE revision_id = ?')
         .get(rev.id)?.n ?? 0;
-    // W3a (ADR 0112): the store decides whether this is housekeeping, from what changed; a claim it does not bear out
+    // W3a (ADR 0113): the store decides whether this is housekeeping, from what changed; a claim it does not bear out
     // is refused.
     const housekeeping =
       rev.reverts === null &&
@@ -1357,7 +1357,7 @@ class Applier {
   }
 
   /** Mentions and fact references may name records created earlier in this revision. */
-  /** A block's content as stored: references bound, and in its normal form (W3a, ADR 0112). */
+  /** A block's content as stored: references bound, and in its normal form (W3a, ADR 0113). */
   private content(c: BlockContent): BlockContent {
     return normalContent(
       mapReferences(

@@ -156,7 +156,7 @@ export const registerWiki: Register = (api, ctx) => {
 };
 
 /**
- * W3a (ADR 0112): the trial wiki and the Wiki review page, behind the owner session.
+ * W3a (ADR 0113): the trial wiki and the Wiki review page, behind the owner session.
  *
  * - `GET /wiki/trial?project=`: whether a trial is there, its file and slug, and what it holds.
  * - `POST /wiki/trial/clone?project=`: clones the live wiki over the trial (any trial there is thrown away).

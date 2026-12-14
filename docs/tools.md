@@ -3644,7 +3644,7 @@ W3a: every read tool takes `wiki`: `live` (the default) or `trial`, the copy age
 
 ## The wiki's write tools (W3a)
 
-Registered with the read tools ([ADR 0112](adr/0112-w3a-agents-write-the-wiki-through-revisions.md)); write scope, no
+Registered with the read tools ([ADR 0113](adr/0113-w3a-agents-write-the-wiki-through-revisions.md)); write scope, no
 LegendKeeper request. Each takes `wiki`: `trial` (the default) or `live`, which is refused (`WIKI_SHADOW`) while the
 live wiki is a shadow of LegendKeeper. A change is a revision applied at once, or added to a draft with `revision`.
 Results are short (the revision, its changes in words, the uids it created) and end with the budget line; the trial's

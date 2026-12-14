@@ -1,5 +1,5 @@
 /**
- * W3a (ADR 0112): generated edge cases for the annotated Markdown round trip: every kind of block, nested containers,
+ * W3a (ADR 0113): generated edge cases for the annotated Markdown round trip: every kind of block, nested containers,
  * ragged tables, task lists, code with fences inside, images in both states, marks on spaces and around mentions, and
  * text full of the characters Markdown reads.
  */

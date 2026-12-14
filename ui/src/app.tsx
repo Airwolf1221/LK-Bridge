@@ -89,7 +89,7 @@ export const NAV: NavItem[] = [
   { to: '/offsite', label: 'Off-site copy', group: 'Backups & Recovery' },
   // OPS1 (ADR 0111): the wiki's shadow sync and "Catch up now".
   { to: '/wiki', label: 'Wiki', group: 'Repository' },
-  // W3a (ADR 0112): the wiki's revisions and the trial wiki.
+  // W3a (ADR 0113): the wiki's revisions and the trial wiki.
   { to: '/wiki-review', label: 'Wiki review', group: 'Repository' },
   { to: '/snapshots', label: 'Snapshots', group: 'Backups & Recovery' },
   { to: '/writers', label: 'Concurrent Writers', group: 'Limits' },

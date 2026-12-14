@@ -1,5 +1,5 @@
 /**
- * W2a, W3a (ADR 0105, ADR 0112; design 5B): wiki content as annotated Markdown, for agents to read and to send back.
+ * W2a, W3a (ADR 0105, ADR 0113; design 5B): wiki content as annotated Markdown, for agents to read and to send back.
  * The parser (`mdparse.ts`, `annotated.ts`, `edit.ts`) reads it back; the two are lossless both ways, and the writer
  * checks it: every block it writes is read back before it is returned, and where plain Markdown would read differently
  * it writes the marks as HTML tags, then adds the block's shape to its anchor. A block that still would not read back

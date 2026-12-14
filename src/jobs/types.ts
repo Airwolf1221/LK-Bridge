@@ -696,6 +696,11 @@ export interface JobView {
   readonly cancelledBy?: string | null;
   /** Set when a step ended `uncertain`: the UI flags the job for a person to check. */
   readonly uncertain: boolean;
+  /**
+   * OPS2 (ADR 0112): when the nightly database prune deleted the job's artefacts and emptied its steps' params and
+   * results (a finished job that wrote nothing, past the journal's window), or null. Its row, summary and step rows stay.
+   */
+  readonly payloadsPrunedAt?: number | null;
   readonly lastError: JobError | null;
   readonly result: Record<string, unknown> | null;
   readonly createdAt: number;
