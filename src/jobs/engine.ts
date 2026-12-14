@@ -240,6 +240,11 @@ const YIELD_EVERY_STEPS = 10;
 const HELD_MORE = 'heldMore';
 /** v2 C2c: the lifecycle marker (`BatchSubmit.lifecycle`), stored in the job's options for the guard inside the lock. */
 export const LIFECYCLE_OPTION = 'lifecycle';
+/** OPS2 (ADR 0112): why a pruned job is not retried or resumed. */
+export function prunedWords(jobId: string, at: number): string {
+  return `Job ${jobId}'s step parameters and results were deleted by the nightly database prune on ${new Date(at).toISOString().slice(0, 10)} (a finished job that wrote nothing, past the write journal's window): it cannot be retried or resumed; run the work again as a new job`;
+}
+
 /** v3 F3d (ADR 0058): a job that can be resumed after it stops part-way (`BatchSubmit.resumable`), in its options. */
 export const RESUMABLE_OPTION = 'resumable';
 /** B6 (ADR 0061 part B decision 6): the verify steps a Resume read again (job option). */
@@ -2455,6 +2460,9 @@ export class JobEngine {
       if (this.active.has(jobId) || !TERMINAL_JOB_STATUSES.has(job.status) || job.status === 'cancelled') {
         throw new InvalidControlError(`Job ${jobId} must have failed to retry a step`, { jobId, stepNo });
       }
+      // OPS2 (ADR 0112): a job whose payloads the database prune emptied has nothing to run again from.
+      if (job.payloadsPrunedAt)
+        throw new InvalidControlError(prunedWords(jobId, job.payloadsPrunedAt), { jobId, stepNo });
       // CR-2026-11-R3 (R3-45): a job that has been reverted (or is being, or was partly) is never continued.
       const why = this.continueGuard?.(projectId, jobId) ?? null;
       if (why) throw new InvalidControlError(why, { jobId, stepNo });
@@ -2518,6 +2526,8 @@ export class JobEngine {
           { jobId },
         );
       }
+      if (job.payloadsPrunedAt)
+        throw new InvalidControlError(prunedWords(jobId, job.payloadsPrunedAt), { jobId });
       const why = this.continueGuard?.(projectId, jobId) ?? null;
       if (why) throw new InvalidControlError(why, { jobId });
       const r = this.repo.jobOptions(jobId)[RESUMABLE_OPTION] as ResumableShape | undefined;

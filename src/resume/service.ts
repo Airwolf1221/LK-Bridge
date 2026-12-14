@@ -24,7 +24,7 @@
  */
 import type { Db } from '../db/open.js';
 import type { JobEngine } from '../jobs/engine.js';
-import { RESUMABLE_OPTION } from '../jobs/engine.js';
+import { prunedWords, RESUMABLE_OPTION } from '../jobs/engine.js';
 import {
   TERMINAL_JOB_STATUSES,
   type JobOrigin,
@@ -321,6 +321,8 @@ export class ResumeService {
       approvedBy: job?.approvedBy ?? null,
     });
     if (!job) return no('JOB_NOT_FOUND', `There is no job ${jobId} in this project.`);
+    // OPS2 (ADR 0112): the prune never empties a resumable job; this guards one emptied before it became one.
+    if (job.payloadsPrunedAt) return no('PAYLOADS_PRUNED', prunedWords(jobId, job.payloadsPrunedAt));
     if (actor.kind === 'agent' && job.principalId !== actor.principalId)
       return no('JOB_NOT_FOUND', `There is no job ${jobId} of yours in this project.`);
     if (!r)

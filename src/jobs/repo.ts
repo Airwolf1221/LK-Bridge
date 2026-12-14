@@ -77,6 +77,7 @@ interface JobRow {
   pause_requested: number;
   cancel_requested: number;
   cancelled_by: string | null;
+  payloads_pruned_at?: number | null;
   uncertain: number;
   last_error: string | null;
   result: string | null;
@@ -148,6 +149,7 @@ function toJob(r: JobRow): JobView {
     pauseRequested: r.pause_requested === 1,
     cancelRequested: r.cancel_requested === 1,
     cancelledBy: r.cancelled_by ?? null,
+    payloadsPrunedAt: r.payloads_pruned_at ?? null,
     uncertain: r.uncertain === 1,
     lastError: parse<JobError | null>(r.last_error, null),
     result: parse<Record<string, unknown> | null>(r.result, null),
@@ -1024,6 +1026,22 @@ export function createJobQueries(db: Db) {
           .all(id, r.project_id) as ArtifactRow[]
       ).map(toArtifact);
       return { ...toJob(r), steps, artifacts };
+    },
+
+    /**
+     * OPS2 (ADR 0112): the job of a project whose stored result (or paginate_all items) `artifactId` was, when the
+     * nightly database prune deleted it; undefined when no pruned job names it.
+     */
+    prunedArtifactJob(projectId: string, artifactId: string): { jobId: string; at: number } | undefined {
+      const r = db
+        .prepare(
+          `SELECT id, payloads_pruned_at AS at FROM jobs WHERE project_id = ? AND payloads_pruned_at IS NOT NULL
+             AND (json_extract(result, '$.resultArtifactId') = ? OR json_extract(result, '$.artifactId') = ?
+               OR json_extract(options, '$.artifactId') = ?)
+           LIMIT 1`,
+        )
+        .get(projectId, artifactId, artifactId, artifactId) as { id: string; at: number } | undefined;
+      return r ? { jobId: r.id, at: r.at } : undefined;
     },
 
     /** Items of an `items` artefact (paginate_all results), or the JSON of a params/result artefact. */

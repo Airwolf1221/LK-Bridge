@@ -28,6 +28,7 @@
     "dev": "tsx src/server.ts",
     "db:migrate": "node dist/db/migrate.js",
     "db:sizes": "node dist/db/sizes.js",
+    "db:vacuum": "node dist/db/vacuum.js",
     "config:check": "node dist/config/check.js",
     "setup:owner": "node dist/auth/cli/setup-owner.js",
     "pat": "node dist/auth/cli/pat.js",

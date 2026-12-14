@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased — OPS2 (December) The bridge database stops growing without limit
+
+`bridge.db` was 2.1 GB on 13 December and its compressed copy grew 35% in twelve days
+([ADR 0112](adr/0112-ops2-the-database-stops-growing.md)). (Not the dashboard project management of November that
+was also called OPS2.)
+
+- **A nightly `database-prune`** (Maintenance page, 03:50 London, after the journal prune and before the 04:15 backup).
+  Each of its prunes reports what it removed: the table, the rows, the data and the space freed, and what it kept and
+  why.
+  - **Budget samples** older than `BUDGET_SAMPLE_RETENTION_DAYS` (new setting, default 14, at least 2). The Budgets
+    page charts 48 hours at most and the governor never reads samples, so no summary is kept.
+  - **Finished jobs**: the artefacts and the steps' params and results of jobs that **wrote nothing** and finished
+    before the write journal's window (its retention, or its size cap if that is shorter). The job's row, summary and
+    steps stay on the Jobs page, with a note. Never a job that is running, paused, resumable, uncertain, unreviewed on
+    the Review page or still in the journal, nor one that wrote: Revert, Review and the proposals read those steps.
+    Retry and resume refuse a pruned job, saying why; `bridge_result_page` and the Jobs page's artefact links say the
+    result was deleted, and when.
+  - **Retag audit runs**: the pages of runs beyond the newest `RETAG_RUNS_KEPT` (new setting, default 3) of each
+    project. The run's row and counts stay. Never a run named by an open reconciliation or by a batch being proposed or
+    run. Applying from a pruned run is refused with "audit again".
+- **Reclaiming the space.** New databases use incremental auto-vacuum. An existing one is switched once by
+  **`npm run db:vacuum -- --db <file> [--dry-run]`**, with the bridge stopped: it checks that nothing else has the file
+  open and that there is free disk of at least the file's size, prints each step and its progress, and reports the time
+  taken and the size before and after (runbook: "Reclaiming the database's space"). After that, an incremental vacuum
+  follows each prune.
+- **A Database card on the Maintenance page**: the file's size, free pages and auto-vacuum mode; the largest tables
+  (the `db:sizes` view, measured in a worker thread after each nightly prune, or with **Measure now**); each prune's
+  last result and the last vacuum; the write journal's settings and size (unchanged, for the owner to decide). New
+  routes: `GET /api/admin/maintenance/database`, `POST /api/admin/maintenance/database/measure`.
+- `journal-prune` is unchanged in what it removes; it now reports the space and vacuums after.
+- Migration `5780` (`jobs.payloads_pruned_at`, `retag_runs.pages_pruned_at`, `database_upkeep`).
+
 ## Unreleased — OPS1 (December) Operations that report what they are doing
 
 The owner's principle of 13 December 2026: every manual operation in the runbook reports what it is doing while it

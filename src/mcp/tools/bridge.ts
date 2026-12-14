@@ -986,6 +986,18 @@ function otherTools(deps: ToolDeps) {
             offset: offset ?? 0,
             limit: Math.min(limit ?? 50, 500),
           });
+          // OPS2 (ADR 0112): a handle whose result the nightly prune deleted says so (to the job's own caller).
+          if (!page) {
+            const gone = deps.engine.queries.prunedArtifactJob(pd.project.id, handle);
+            if (gone && ownJob(pd, ctx, gone.jobId))
+              return errorResult(
+                {
+                  code: 'RESULT_PRUNED',
+                  message: `Stored result ${handle} (job ${gone.jobId}) was deleted by the nightly database prune on ${new Date(gone.at).toISOString().slice(0, 10)}, once past the write journal's window: run the read again for a fresh result.`,
+                },
+                pd,
+              );
+          }
           // A stored result belongs to the job that stored it: someone else's handle is "not found".
           if (!page || !ownJob(pd, ctx, page.artifact.jobId))
             return errorResult(

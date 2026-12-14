@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, background } from '../api';
 import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, StatusBadge, useAction } from '../components';
-import { fmtAgo, fmtDuration, fmtTime } from '../format';
+import { fmtAgo, fmtBytes, fmtDuration, fmtTime } from '../format';
 import { useApi, useNow, useReloadOn } from '../hooks';
 import { useProject } from '../project';
 import { Link } from '../router';
@@ -168,6 +168,7 @@ export function MaintenancePage() {
           </div>
         )}
       </section>
+      <DatabaseCard now={now} />
       {jobs.some((j) => j.id === SWEEP_ID && j.implemented) && (
         <BlockIdSweepCard job={jobs.find((j) => j.id === SWEEP_ID)!} now={now} onChanged={list.reload} />
       )}
@@ -921,5 +922,215 @@ function History({
         </ul>
       )}
     </div>
+  );
+}
+
+// ------------------------------------------------------------------------------ OPS2 (ADR 0112): the Database card
+
+interface TableRemoval {
+  table: string;
+  rows: number;
+  bytes: number;
+  how: 'deleted' | 'emptied';
+}
+interface PruneResult {
+  prune: string;
+  at: number;
+  ms: number;
+  cutoff: number | null;
+  removed: TableRemoval[];
+  kept: Record<string, number>;
+  freedBytes: number;
+  summary: string;
+}
+interface DatabaseData {
+  file: string | null;
+  fileBytes: number | null;
+  walBytes: number | null;
+  pageSize: number;
+  pages: number;
+  freePages: number;
+  autoVacuum: 'none' | 'full' | 'incremental';
+  sizes: {
+    at: number;
+    ms: number;
+    top: {
+      name: string;
+      kind: 'table' | 'index';
+      table: string;
+      bytes: number;
+      share: number;
+      rows: number | null;
+    }[];
+  } | null;
+  measuring: boolean;
+  prunes: Record<string, PruneResult | null>;
+  vacuum: { at: number; summary: string; releasedBytes: number } | null;
+  journal: {
+    retentionDays: number;
+    maxBytes: number;
+    entries: number;
+    bytes: number;
+    oldestAt: number | null;
+  };
+  jobsWindow: { cutoff: number; by: 'age' | 'size' };
+  settings: { budgetSampleRetentionDays: number; retagRunsKept: number };
+}
+
+const PRUNE_LABELS: Record<string, string> = {
+  'budget-samples': 'Budget samples',
+  'job-payloads': 'Finished jobs’ payloads',
+  'retag-pages': 'Retag audit runs’ pages',
+  journal: 'Write journal',
+};
+
+const KEPT_LABELS: Record<string, string> = {
+  uncertain: 'with an uncertain step',
+  resumable: 'that can be resumed',
+  unreviewed: 'not yet reviewed',
+  inJournal: 'still in the journal',
+  wrote: 'that wrote (Revert and Review read them)',
+  activeBatch: 'named by a live batch',
+  openReconciliation: 'named by an open reconciliation',
+};
+const keptWords = (kept: Record<string, number>) =>
+  Object.entries(kept)
+    .filter(([k, n]) => n > 0 && k in KEPT_LABELS)
+    .map(([k, n]) => `${n.toLocaleString('en-GB')} ${KEPT_LABELS[k]}`)
+    .join(', ');
+
+function DatabaseCard({ now }: { now: number }) {
+  const d = useApi<{ database: DatabaseData | null }>('/maintenance/database');
+  useReloadOn(['job'], d.reload, 1000);
+  const { run, busy } = useAction();
+  useEffect(() => {
+    if (!d.data?.database?.measuring) return;
+    const t = setInterval(background(d.reload), 3000);
+    return () => clearInterval(t);
+  }, [d.data?.database?.measuring, d.reload]);
+  if (d.error) return <ErrorNote error={d.error} onRetry={d.reload} />;
+  if (!d.data) return <Loading />;
+  const db = d.data.database;
+  if (!db) return null;
+  const free = db.freePages * db.pageSize;
+  return (
+    <section className="card" aria-labelledby="database-title" data-card="database">
+      <h2 id="database-title">Database</h2>
+      <p>
+        <strong>{db.fileBytes === null ? 'In memory' : fmtBytes(db.fileBytes)}</strong>
+        {db.file && (
+          <>
+            {' '}
+            · <span className="mono small-text">{db.file}</span>
+          </>
+        )}
+        {db.walBytes ? <> · log {fmtBytes(db.walBytes)}</> : null} · {db.pages.toLocaleString('en-GB')} pages,{' '}
+        {db.freePages.toLocaleString('en-GB')} free ({fmtBytes(free)}) · auto-vacuum{' '}
+        <Badge tone={db.autoVacuum === 'none' ? 'warn' : 'ok'}>{db.autoVacuum}</Badge>
+      </p>
+      {db.autoVacuum === 'none' && (
+        <div className="note note-warn" role="status">
+          Incremental auto-vacuum is not switched on yet, so pruned space is reused but the file does not
+          shrink. Stop the bridge and run <span className="mono">npm run db:vacuum</span> once (runbook,
+          “Reclaiming the database’s space”).
+        </div>
+      )}
+      <h3>Largest tables</h3>
+      {db.sizes ? (
+        <>
+          <p className="muted small-text">
+            Measured {fmtAgo(db.sizes.at, now)} ({fmtDuration(db.sizes.ms)}).
+          </p>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Kind</th>
+                  <th className="num">Size</th>
+                  <th className="num">Share</th>
+                  <th className="num">Rows</th>
+                </tr>
+              </thead>
+              <tbody>
+                {db.sizes.top.map((t) => (
+                  <tr key={t.name}>
+                    <td className="mono">{t.name}</td>
+                    <td>{t.kind === 'index' ? `index of ${t.table}` : 'table'}</td>
+                    <td className="num">{fmtBytes(t.bytes)}</td>
+                    <td className="num">{(t.share * 100).toFixed(1)}%</td>
+                    <td className="num">{t.rows === null ? '?' : t.rows.toLocaleString('en-GB')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      ) : (
+        <Empty>Not measured yet: it is measured after each nightly prune, or now.</Empty>
+      )}
+      <Button
+        disabled={busy || db.measuring}
+        onClick={() =>
+          void run(() => api.post('/maintenance/database/measure', {}), 'Measuring.').then(d.reload)
+        }
+      >
+        {db.measuring ? 'Measuring …' : 'Measure now'}
+      </Button>
+      <h3>Last prunes</h3>
+      <ul className="plain">
+        {Object.entries(PRUNE_LABELS).map(([id, label]) => {
+          const p = db.prunes[id];
+          return (
+            <li key={id}>
+              <strong>{label}</strong>:{' '}
+              {p ? (
+                <>
+                  {fmtTime(p.at)} ({fmtAgo(p.at, now)}).{' '}
+                  {p.removed
+                    .filter((t) => t.rows > 0 || t.how === 'deleted')
+                    .map(
+                      (t) =>
+                        `${t.table}: ${t.rows.toLocaleString('en-GB')} ${t.how}${t.bytes ? ` (${fmtBytes(t.bytes)})` : ''}`,
+                    )
+                    .join('; ')}
+                  ; {fmtBytes(p.freedBytes)} of the file freed.
+                  {keptWords(p.kept) && <span className="muted small-text"> Kept: {keptWords(p.kept)}.</span>}
+                </>
+              ) : (
+                <span className="muted">not run yet</span>
+              )}
+            </li>
+          );
+        })}
+        <li>
+          <strong>Vacuum</strong>:{' '}
+          {db.vacuum ? (
+            `${fmtAgo(db.vacuum.at, now)}. ${db.vacuum.summary}`
+          ) : (
+            <span className="muted">not run yet</span>
+          )}
+        </li>
+      </ul>
+      <h3>Retention</h3>
+      <ul className="plain small-text">
+        <li>Budget samples: {db.settings.budgetSampleRetentionDays} days (BUDGET_SAMPLE_RETENTION_DAYS).</li>
+        <li>
+          Finished jobs that wrote nothing: payloads kept until the write journal’s window, now{' '}
+          {fmtTime(db.jobsWindow.cutoff)} (by {db.jobsWindow.by === 'age' ? 'its retention' : 'its size cap'}
+          ).
+        </li>
+        <li>
+          Retag audit runs: the newest {db.settings.retagRunsKept} of each project in full (RETAG_RUNS_KEPT).
+        </li>
+        <li>
+          Write journal (unchanged; its own settings): {db.journal.entries.toLocaleString('en-GB')} entries,{' '}
+          {fmtBytes(db.journal.bytes)} of its {fmtBytes(db.journal.maxBytes)} cap, kept{' '}
+          {db.journal.retentionDays} days
+          {db.journal.oldestAt !== null && <>; oldest {fmtTime(db.journal.oldestAt)}</>}. Change it on the{' '}
+          <Link to="/settings">Settings</Link> page.
+        </li>
+      </ul>
+    </section>
   );
 }

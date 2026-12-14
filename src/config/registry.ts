@@ -731,6 +731,26 @@ const SPECS: readonly Spec[] = [
     unit: UNITS.count,
     applies: 'next_start',
   },
+  {
+    key: 'BUDGET_SAMPLE_RETENTION_DAYS',
+    schema: 'maintenance',
+    group: 'governor',
+    label: 'Budget samples kept for',
+    description:
+      'How long the 10-second budget samples are kept; the nightly database prune deletes older ones. The Budgets page charts the last 48 hours at most, so at least two days.',
+    unit: UNITS.days,
+    applies: 'next_start',
+  },
+  {
+    key: 'RETAG_RUNS_KEPT',
+    schema: 'maintenance',
+    group: 'automation',
+    label: 'Retag audit runs kept in full',
+    description:
+      'Per project, the newest retag audit runs whose pages the nightly database prune keeps (the latest always). An older run keeps its counts; its pages are deleted unless an open reconciliation or a batch being proposed or run still names it.',
+    unit: UNITS.count,
+    applies: 'next_start',
+  },
 
   {
     key: 'HIDDEN_DOCUMENT_NAME',

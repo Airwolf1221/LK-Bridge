@@ -19,6 +19,7 @@
 import * as z from 'zod';
 import { SYSTEM_PRINCIPAL, type JobOrigin } from '../../jobs/index.js';
 import { RetagError, type RetagService } from '../../packs/retag/service.js';
+import { prunedRunMessage } from '../../packs/retag/store.js';
 import { verdictView } from '../../mcp/tools/retag.js';
 import { AdminHttpError } from '../http.js';
 import { parseInput, projectParam, type Register, type RouteProject, projectFor } from './util.js';
@@ -172,6 +173,8 @@ export const registerTagging: Register = (api, ctx) => {
       run,
       total: list.length,
       pages: list.slice(q.offset, q.offset + q.limit).map((v) => verdictView(v, run.policy, true)),
+      // OPS2 (ADR 0112): a run beyond the newest RETAG_RUNS_KEPT keeps its counts; its pages were deleted.
+      pruned: run.pagesPrunedAt !== null ? prunedRunMessage(run) : null,
     };
   });
 

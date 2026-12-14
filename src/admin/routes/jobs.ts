@@ -150,6 +150,14 @@ export const registerJobs: Register = (api, ctx) => {
     const project = ctx.project(q.project);
     const page = engine.queries.readArtifact(project.id, p.artifactId, { offset: q.offset, limit: q.limit });
     if (!page || page.artifact.jobId !== p.id) {
+      // OPS2 (ADR 0112): the job's artefacts were deleted by the nightly database prune.
+      const pruned = engine.queries.getJob(project.id, p.id)?.payloadsPrunedAt;
+      if (pruned)
+        throw new AdminHttpError(
+          410,
+          'ARTIFACT_PRUNED',
+          `Job ${p.id}'s artefacts were deleted by the nightly database prune on ${new Date(pruned).toISOString().slice(0, 10)} (past the write journal's window).`,
+        );
       throw new AdminHttpError(404, 'ARTIFACT_NOT_FOUND', `No artefact ${p.artifactId} on job ${p.id}`);
     }
     return redactDeep(page, { maxString: 4000 });
