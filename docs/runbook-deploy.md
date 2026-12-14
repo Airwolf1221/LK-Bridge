@@ -338,8 +338,8 @@ sudo install -o root -g root -m 0644 /opt/lk-bridge/app/deploy/env-sync.mjs /opt
 ls -l /opt/lk-bridge/bin                # all root root, none group- nor world-writable
 ```
 
-From then on `deploy.sh` keeps these four files up to date itself, when you ask it to (`--update-self`, see
-[Updating](#updating)).
+From then on `deploy.sh` keeps these four files up to date itself, once GitHub has confirmed the release's copies (OPS3,
+see [Updating](#updating)).
 
 ## 9. Start it and check it locally
 
@@ -554,6 +554,16 @@ As root, from the installed copy (v1.0.1; `sudo -u lkbridge …/deploy.sh` was t
 sudo /opt/lk-bridge/bin/deploy.sh          # 🔒 sudo
 ```
 
+That is the whole command: no flags to remember (OPS3, [ADR 0115](adr/0115-ops3-flagless-deploys-and-processes-that-tell-the-truth.md)).
+It brings the env file into step and installs the release's deploy scripts and units itself, the latter only once
+GitHub has confirmed they are exactly `main`'s (below). The older flags `--sync-env`, `--update-self` and `--yes` are
+still accepted (the first two change nothing; `--yes` answers the one question left, below); `--no-sync-env` and
+`--no-update-self` turn the two off.
+
+> **The first deploy of OPS3 itself** is run by the deploy script installed before it, which still needs the flags,
+> once: `sudo /opt/lk-bridge/bin/deploy.sh --update-self --sync-env --yes`. It installs the new scripts and runs them;
+> every deploy after that is the plain command above.
+
 Root only orchestrates; every step runs as the user it needs, with an empty environment (`runuser … env -i`): git,
 `npm ci` and the build as **`lkbuild`**; the backup, the migrations and the health check as **`lkbridge`**; the stop and
 start through `lkbridge`'s sudo rule. What it does, in order (it stops at the first problem and says what to do):
@@ -564,15 +574,28 @@ start through `lkbridge`'s sudo rule. What it does, in order (it stops at the fi
    refuses and lists them), the sudo rule works, and `origin/main` is a **fast-forward** of what is checked out
    (otherwise it refuses). Then two comparisons with the release it is about to deploy (OPS1):
    - **the installed deploy scripts** (`deploy.sh`, `lib.sh`, `env-sync.sh`, `env-sync.mjs` in `/opt/lk-bridge/bin`)
-     against the release's own copies. If they differ it shows the difference in full (these files hold no secrets) and
-     stops, so an outdated script is never used for a release that needs the new one. Read the difference, then run the
-     same command again with `--update-self`: it asks, installs the release's copies (root:root, 0755 and 0644) and
-     runs the new `deploy.sh` with the same options. With `--current` (a rollback, usually to an older commit) a
-     difference is only a warning, so a rollback never downgrades the scripts by surprise.
+     and the systemd units against the release's own copies. Any that differ are **confirmed with GitHub** first (OPS3):
+     root asks GitHub's public API (no token) for `main`'s commit and checks that it is the commit being deployed, then
+     computes each file's git blob hash from the very bytes it will install and checks it against GitHub's tree for that
+     commit. Root does this with `curl`, `sha1sum` and the root-owned private Node; nothing from the checkout is run
+     (ADR 0020). Confirmed, they are installed without a question, one line each, such as
+     `Installed /opt/lk-bridge/bin/lib.sh (verified against GitHub's main at 1a2b3c4d5e6f; +12 -3 lines; …)`; the full
+     difference is saved in
+     `/etc/systemd/system/lk-bridge-update.<UTC time>.diff` (root only, `0600`) beside the unit backups. Then the new
+     `deploy.sh` runs with the same options. A file that is **not** GitHub's stops everything with an **ALARM** (see
+     [If the deploy raises the alarm](#if-the-deploy-raises-the-alarm)). If GitHub **cannot be reached** (or rate-limits
+     the server), it falls back to the old way: it shows the difference in full and asks. With `--no-update-self` a
+     difference stops the deploy instead; with `--current` (a rollback, usually to an older commit) it is only a
+     warning, so a rollback never downgrades the scripts by surprise (add `--update-self` to install that commit's
+     copies; GitHub cannot vouch for a commit that is not `main`'s tip, so it asks).
    - **the env file** against the release's `deploy/env.template`, with `env-sync.sh --check` (names only, never a
-     value). If they differ it stops and prints the exact command to run: the same deploy with `--sync-env`. A secret
-     only you can supply (a new key, say) always stops it with **`ACTION NEEDED`**; see
-     [Updating the env file](#updating-the-env-file).
+     value). If they differ, the template (and the `package.json` it reads the release from) are first confirmed with
+     GitHub as the scripts are: a mismatch is the **ALARM**; GitHub unreachable shows the changes and asks. Confirmed,
+     env-sync brings the file into step after the build (step 4) without asking, and prints what it changes, by name
+     only. A secret only you can supply (a new key, say) always stops it with
+     **`ACTION NEEDED`**; see [Updating the env file](#updating-the-env-file). With `--no-sync-env` a difference stops
+     the deploy; with `--current` the file is left alone (an older template would comment out newer settings) unless
+     you add `--sync-env`, and the boot check decides.
 
    If there is nothing new it says so and exits (`--force` redeploys anyway).
 
@@ -588,7 +611,7 @@ start through `lkbridge`'s sudo rule. What it does, in order (it stops at the fi
    hand-over, press _Drain_ on the dashboard's Writers page before you start.)
 3. Takes a **`pre-deploy` backup** of the database (kept: the newest 5), as `lkbridge`.
 4. As `lkbuild`: `git merge --ff-only`, `npm ci`, `npm run build`; then checks that **nothing in the app is writable by
-   `lkbridge`**. With `--sync-env`, env-sync updates the env file now (backup first). Then the **boot check**: the new
+   `lkbridge`**. If the env file needs it, env-sync updates it now (backup first). Then the **boot check**: the new
    build's own configuration check (`npm run config:check`) on the env file, as `lkbridge`, with no database and no
    network. If it fails, an env-sync edit is undone from its backup and the deploy stops **before** the migrations and
    the start. Then, as `lkbridge`, the **database migrations**.
@@ -602,17 +625,53 @@ rollback command. If only a check **after** the start fails (the health check), 
 message says so.
 
 Options: `--current` (deploy the checked-out commit without fetching; used for rollback), `--force`, `--local-health`
-(skip the public checks), `--sync-env` (update the env file instead of stopping), `--update-self` (install the release's
-deploy scripts, and the systemd unit, instead of stopping), `--yes` (answer the questions `--sync-env` and
-`--update-self` ask).
+(skip the public checks), `--no-sync-env` (stop instead of updating the env file), `--no-update-self` (stop instead of
+installing the release's deploy scripts; leave the units alone), `--yes` (answer the question asked when GitHub cannot
+confirm the release). `--sync-env` and `--update-self` are what a plain deploy does already; they matter only with
+`--current`.
 
-**The systemd unit with `--update-self`.** If `/etc/systemd/system/lk-bridge.service` differs from the release's
-`deploy/lk-bridge.service`, `--update-self` shows the difference and asks. On a yes, just before the service is started
-again (after the migrations, so a deploy that fails earlier leaves the unit as it was), it backs the installed unit up
-as `lk-bridge.service.bak.<UTC time>` beside it, installs the release's (`root:root`, `0644`), and runs
-`systemctl daemon-reload`; the deploy's own start then uses the new unit. If the code is already at `origin/main` but
-the unit differs, the service is still restarted to apply it. A unit that is not installed is not installed by the
-deploy. Without `--update-self` the script only warns at the end, as before.
+**The systemd unit.** If `/etc/systemd/system/lk-bridge.service` differs from the release's `deploy/lk-bridge.service`,
+it is confirmed with GitHub with the scripts (above). Just before the service is started again (after the migrations,
+so a deploy that fails earlier leaves the unit as it was), the deploy backs the installed unit up as
+`lk-bridge.service.bak.<UTC time>` beside it, installs the release's (`root:root`, `0644`), prints one line for it,
+adds its difference to the `.diff` file, and runs `systemctl daemon-reload`; the deploy's own start then uses the new
+unit. If the code is already at `origin/main` but the unit differs, the service is still restarted to apply it. A unit
+that is not installed is not installed by the deploy. With `--no-update-self` (or `--current`) the script only warns
+at the end.
+
+### If the deploy raises the alarm
+
+`ALARM: the release in the checkout is not exactly GitHub's main` means a file root was about to install, or the commit
+itself, is not what GitHub has. The lines above it say which (`MISMATCH deploy/lib.sh: GitHub has blob …, the checkout
+gave blob …`, or `GitHub's main is …, but the commit being deployed is …`). Nothing was installed or changed and the
+service was not touched.
+
+1. If someone pushed to `main` in the last minute, the checkout and GitHub may simply have crossed: run the deploy again.
+2. Otherwise treat the checkout as suspect: it belongs to `lkbuild`, and code that ran during a build (a dependency's
+   install script, say) could have changed what git shows there. Do not install anything from it by hand. Look, as
+   `lkbuild` (read-only commands):
+
+   ```bash
+   sudo -u lkbuild git -C /opt/lk-bridge/app status
+   ```
+
+   ```bash
+   sudo -u lkbuild git -C /opt/lk-bridge/app remote -v
+   ```
+
+   ```bash
+   sudo -u lkbuild git -C /opt/lk-bridge/app replace -l
+   ```
+
+   ```bash
+   sudo -u lkbuild git -C /opt/lk-bridge/app fsck
+   ```
+
+   `remote -v` must name GitHub's repository (`git@github.com:Airwolf1221/LK-Bridge.git`, as cloned in step 7);
+   `replace -l` must print nothing.
+
+3. Re-clone the checkout (step 7, with the old one moved aside for inspection), then deploy again. If it alarms on a
+   fresh clone, stop and look at GitHub's `main` itself before going further.
 
 **Env drift warnings (chunk 8).** `healthcheck.sh` still compares the env file with the checkout's `deploy/env.template`
 by name and prints a `WARNING:` line (never a value; never a failure) for each difference; since v2 A1 the project
@@ -620,7 +679,7 @@ variables follow their own rules there too. `deploy.sh` no longer prints these w
 release being deployed instead (above).
 
 The sudoers file, the Caddy block and the backup unit and timer are **not** updated by `deploy.sh` (the main unit
-`lk-bridge.service` is, with `--update-self`: above). If a release changes one, the
+`lk-bridge.service` is, as are the off-site units: above). If a release changes one, the
 script warns after a successful deploy ("… differs from deploy/…"); an administrator then repeats step 8 (and
 `sudo systemctl restart lk-bridge`) or step 10 for that file. To upgrade Node:
 `sudo NODE_VERSION=v24.x.y /opt/lk-bridge/app/deploy/install-node.sh`, then `sudo systemctl restart lk-bridge`.
@@ -657,7 +716,7 @@ summary names variables only, never a value: not one it read, moved or generated
 beside the file (`lk-bridge.env.bak.<UTC time>`, same owner, group and mode), writes the new file beside it and renames
 it over the old one, keeping `root:lkbridge 0640`. Then it runs the bridge's own configuration check as `lkbridge`; if
 the edit made the file invalid, it puts the backup back and says so. Restart to use the new settings
-(`sudo systemctl restart lk-bridge`); a deploy with `--sync-env` does that for you.
+(`sudo systemctl restart lk-bridge`); a deploy does that for you.
 
 **ACTION NEEDED.** For a secret only you can supply, env-sync adds a commented-out line at the end of the file, for
 example `# LK_PROJECT_ARKONA_API_KEY=`. Open the file with `sudoedit /etc/lk-bridge/lk-bridge.env`, remove the `# ` and
@@ -737,9 +796,27 @@ minute or two per GiB; the command prints the time taken).
    sudo systemctl start lk-bridge-backup.service
    ```
 
-2. Check it can run, changing nothing (it says the file's size, whether anything has the database open, and the free
-   disk it needs: the file's size where the database is and where SQLite writes its temporary copy, twice that when
-   both are the same disk):
+2. Pause the off-site copy, so its timer cannot start a copy (which opens the database) while the VACUUM needs it to
+   itself (OPS3, [ADR 0115](adr/0115-ops3-flagless-deploys-and-processes-that-tell-the-truth.md); on 14 December the
+   vacuum was refused because an off-site run held the file). The path unit goes too: it starts a run when the
+   dashboard asks for one.
+
+   ```bash
+   sudo systemctl stop lk-bridge-offsite.timer lk-bridge-offsite.path
+   ```
+
+   Then check no copy is already under way:
+
+   ```bash
+   systemctl is-active lk-bridge-offsite.service
+   ```
+
+   `inactive` is what you want. `active` means a copy is running: wait for it to finish (`sudo -u lkbridge
+   /opt/lk-bridge/app/deploy/offsite.sh status` shows it) rather than stop it, then check again.
+
+3. Stop the bridge, and check the vacuum can run, changing nothing (it says the file's size, whether anything has the
+   database open, and the free disk it needs: the file's size where the database is and where SQLite writes its
+   temporary copy, twice that when both are the same disk):
 
    ```bash
    sudo systemctl stop lk-bridge
@@ -749,18 +826,19 @@ minute or two per GiB; the command prints the time taken).
    sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run --silent db:vacuum -- --db /var/lib/lk-bridge/bridge.db --dry-run
    ```
 
-3. Vacuum. It prints each step, a line every 30 seconds while it works, then the time taken and the size before and
+4. Vacuum. It prints each step, a line every 30 seconds while it works, then the time taken and the size before and
    after. It refuses, changing nothing, while anything (the bridge, an off-site copy, a `sqlite3` shell) has the file
-   open, or when the disk is short; then it says what to do. If the temporary copy's disk is short, point
-   `SQLITE_TMPDIR` at a directory on a disk with room (for example `SQLITE_TMPDIR=/var/lib/lk-bridge/tmp`, made by
-   `lkbridge` first). Choose a time clear of the nightly backup (04:15) and the off-site copy's runs (00:45 and 04:45):
-   either would wait for the database, or fail and say so.
+   open, or when the disk is short; then it says what to do. A refusal names each process it can see holding the file
+   (pid, user, command, and whether it is running or frozen, with the command that ends a frozen one) and passes on
+   SQLite's own error. If the temporary copy's disk is short, point `SQLITE_TMPDIR` at a directory on a disk with room
+   (for example `SQLITE_TMPDIR=/var/lib/lk-bridge/tmp`, made by `lkbridge` first). Choose a time clear of the nightly
+   backup (04:15): it would wait for the database, or fail and say so.
 
    ```bash
    sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run --silent db:vacuum -- --db /var/lib/lk-bridge/bridge.db
    ```
 
-4. Start the bridge and check the card says **auto-vacuum incremental**:
+5. Start the bridge and check the card says **auto-vacuum incremental**:
 
    ```bash
    sudo systemctl start lk-bridge
@@ -769,6 +847,19 @@ minute or two per GiB; the command prints the time taken).
    ```bash
    sudo -u lkbridge /opt/lk-bridge/app/deploy/healthcheck.sh
    ```
+
+6. Restart the off-site copy's timer and path unit, and confirm both are running again. Do not skip this: with the
+   timer stopped, no copy goes to Drive at all.
+
+   ```bash
+   sudo systemctl start lk-bridge-offsite.timer lk-bridge-offsite.path
+   ```
+
+   ```bash
+   systemctl is-active lk-bridge-offsite.timer lk-bridge-offsite.path
+   ```
+
+   It must print `active` twice. Anything else: `sudo systemctl status lk-bridge-offsite.timer` says why.
 
 From then on each prune is followed by an incremental vacuum that gives the freed pages back in small steps, and the
 card's **Vacuum** line says how much. A failed VACUUM is rolled back by SQLite (the database is as it was). A database
@@ -991,6 +1082,31 @@ clone it again whenever you like.
   each with a short diff (`--limit <n>` lines, `--json` for all of it, `--slug <wiki>` for one wiki). Exit 0 when
   clean, 1 with failures, 2 when it refused the file. Run it after each deploy that touches `src/wiki/markdown.ts` or
   `src/wiki/mdparse.ts`, and before the switch-over.
+
+## One writer per wiki (OPS3)
+
+Every command that writes a wiki file holds a lock beside it while it runs: the import (and `--check`), `wiki:images`,
+`wiki:shadow`, the clone into a trial file, and the switch-over; the bridge's own shadow sync and catch-ups take it
+too. The lock is `<wiki file>.lock` (for example `/var/lib/lk-bridge/wiki.db.lock`, `0600`), naming the process (its
+pid and start time), the command, the host and when it started. The round trip only reads, so it takes no lock; it
+says so when the wiki is held, since it reads the wiki as it is at that moment.
+
+A second writer refuses at once (exit status 4), naming the holder and how to end it, for example:
+
+```text
+REFUSED: This wiki (/var/lib/lk-bridge/wiki.db) is held by wiki:import --wiki … (pid 81234), frozen since
+2026-12-13T22:04:11Z (stopped, e.g. by Ctrl-Z; it started 2026-12-13T21:58:40Z). End it with: sudo kill -TERM 81200
+81234 && sudo kill -CONT 81200 81234 (or `fg` then Ctrl-C in the terminal where it was stopped), then run this again.
+```
+
+A lock whose process has gone (ended, crashed, or a zombie left by a frozen parent) is taken over with a note naming
+what had held it. The dashboard's **Wiki** page shows who holds the wiki while it is held; the shadow sync and the
+catch-up wait (a sync retries a minute later; a catch-up says it did not run and why). Never delete a lock file by hand
+while its process is running.
+
+The import's progress now lists its phases at the start and counts the entity phase on its own: `Phase 3 of 6: creating
+the entities the wiki does not have yet (2,403 to create, in batches of 400)`, then `… creating entities: 400 of 2,403`
+after each batch, before `… writing subjects: n of N`.
 
 ## Rollback
 
@@ -1503,14 +1619,15 @@ encrypted secret store, never in the env file.
 
    Check: `rclone version` (first line `rclone v1.…`). To update it later, run the same line again.
 
-2. **Deploy** this release with `--update-self`, which also installs the three new units (`lk-bridge-offsite.service`,
-   `.timer`, `.path`) into `/etc/systemd/system`, reloads systemd and enables the timer and the path unit:
+2. **Deploy** this release, which also installs the three new units (`lk-bridge-offsite.service`, `.timer`, `.path`)
+   into `/etc/systemd/system`, reloads systemd and enables the timer and the path unit:
 
    ```bash
-   sudo /opt/lk-bridge/bin/deploy.sh --update-self
+   sudo /opt/lk-bridge/bin/deploy.sh
    ```
 
-   It shows each unit and asks first. Migration `2200_offsite_copy` adds the tables. Then check the runner can see rclone:
+   It confirms each unit with GitHub first and prints one line per unit installed (OPS3; before OPS3 this needed
+   `--update-self`, and it showed each unit and asked). Migration `2200_offsite_copy` adds the tables. Then check the runner can see rclone:
 
    ```bash
    sudo -u lkbridge /opt/lk-bridge/app/deploy/offsite.sh check-rclone
@@ -1590,6 +1707,15 @@ gone is marked **interrupted** (with the time this was found), and a leftover `l
 `lkbridge`'s whose process has gone is removed (it held a temporary rclone config with the Drive credentials). Closing
 the terminal of a foreground run (a hang-up), Ctrl-C, Ctrl-\\ or `systemctl stop` all stop rclone, mark the run
 interrupted and remove the temporary config.
+
+Whether a process has gone is read from `/proc/<pid>/stat` (OPS3), never from `kill -0` alone: a **zombie** (a process
+that has ended but whose parent has not collected it, typically because the parent was itself stopped with Ctrl-Z)
+counts as gone, as does a pid now used by a later process (each run records its process's start time) or by another
+user. A process **stopped** with Ctrl-Z is not gone: `offsite.sh status` shows the run as `FROZEN`, since when, and the
+command that ends it (`sudo kill -TERM <pids> && sudo kill -CONT <pids>`, or `fg` then Ctrl-C in its terminal); the
+dashboard's Off-site page shows the same, and the health check warns. The dashboard checks every running run each time
+it reads them, so a run whose process has gone is marked interrupted there and then, not at the next quarter-hourly
+check.
 
 ### When something is wrong
 
@@ -1716,11 +1842,11 @@ The live file today has the single-project form: `LK_API_KEY` and `LK_PROJECT_ID
    `deploy.sh` and `lib.sh` differ: install the new ones in step 2. (The migration reads `LK_PROJECT_ID` and
    `LK_PROJECT_NAME`, those two names only, from the env file if the script does not pass them, and says so.) An
    installed script from OPS1 on checks the env file first: the single-project form is only a note there, not a stop;
-   if it stops for anything else, run what it prints (the same command with `--sync-env`). The bridge starts in the
+   if it stops for anything else, run what it prints. The bridge starts in the
    single-project form and logs a warning that names the variables to move to.
 
 2. **Install the deploy scripts, the first time only** (🔒 sudo). They run as root, so read them first. From then on,
-   `deploy.sh` compares them with each release itself and installs new ones with `--update-self`.
+   `deploy.sh` compares them with each release itself and installs new ones (once GitHub confirms them, OPS3).
 
    ```bash
    diff /opt/lk-bridge/bin/deploy.sh /opt/lk-bridge/app/deploy/deploy.sh
@@ -1849,11 +1975,11 @@ from the env file.
    away.
 
    ```bash
-   sudo /opt/lk-bridge/bin/deploy.sh --sync-env
+   sudo /opt/lk-bridge/bin/deploy.sh
    ```
 
-   (If the deploy first says its installed scripts differ, read the difference, then run the same command with
-   `--update-self` too.) At its first start the bridge imports every key in the env file
+   (Before OPS3 this needed `--sync-env`, and `--update-self` if the installed scripts differed; a plain deploy now
+   does both.) At its first start the bridge imports every key in the env file
    (`LK_PROJECT_<NAME>_API_KEY`), and `OWNER_PASSWORD_HASH` and `OWNER_TOTP_SECRET`, into the encrypted store, once.
    The log names each variable imported, never a value:
 

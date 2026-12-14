@@ -21,6 +21,7 @@ import { shadowCompare } from './import/shadow.js';
 import { BridgeReader, openBridgeReadOnly, storeSource } from './import/source.js';
 import { primaryRevisions, type WikiMode } from './mode.js';
 import { WikiService } from './service.js';
+import { LOCKED_EXIT, lockForCommand } from './writer-lock.js';
 
 /** What the check found, gathered from the files (and given directly in tests). */
 export interface SwitchoverFacts {
@@ -348,6 +349,10 @@ export async function main(argv: readonly string[]): Promise<number> {
   const imageDir = arg(argv, '--images') ?? process.env.WIKI_IMAGE_DIR ?? join(dataDir, 'wiki-images');
   const backupDir = process.env.BACKUP_DIR ?? join(dataDir, 'backups');
   const mode: WikiMode = process.env.WIKI_MODE === 'primary' ? 'primary' : 'shadow';
+  // OPS3 (ADR 0115): it opens the wiki through WikiService (which may migrate it) and reads it whole: never while an
+  // import or another writer holds it, which would also make the check read a wiki half written.
+  const lock = lockForCommand(wikiPath, `wiki:switchover ${argv.join(' ')}`.trim());
+  if (!lock) return LOCKED_EXIT;
   const bridgeDb = openBridgeReadOnly(dbPath);
   const svc = WikiService.open(wikiPath, {});
   try {
@@ -407,6 +412,7 @@ export async function main(argv: readonly string[]): Promise<number> {
   } finally {
     svc.close();
     bridgeDb.close();
+    lock.release();
   }
 }
 

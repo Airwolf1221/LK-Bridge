@@ -2,6 +2,8 @@
  * OPS2 (ADR 0112): the database prunes, the vacuum after them, and every reader of what they delete, tested against a
  * pruned database (fixtures and the mock LegendKeeper only).
  */
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -363,10 +365,52 @@ describe('npm run db:vacuum', () => {
       tempDir: () => '/tmp',
     });
     expect(r.code).toBe(1);
-    expect(lines.join('\n')).toMatch(/REFUSED: another program has the database open: stop the bridge first/);
+    expect(lines.join('\n')).toMatch(
+      /REFUSED: another program has the database open\. .*SQLite said: .*\. Stop it first: the bridge \(sudo systemctl stop lk-bridge\), the off-site copy/,
+    );
     expect(bridge.pragma('auto_vacuum', { simple: true })).toBe(0);
     bridge.close();
   });
+
+  it.runIf(process.platform === 'linux')(
+    'OPS3: names the process holding the file (pid, user, command, state: frozen, with the fix) and passes on SQLite’s error',
+    async () => {
+      const file = oldDb();
+      const sqlite = createRequire(import.meta.url).resolve('better-sqlite3');
+      // Another process holds the database, as the off-site runner did on 14 December 2026; then it is frozen (Ctrl-Z).
+      const holder = spawn(
+        process.execPath,
+        [
+          '-e',
+          `const D = require(${JSON.stringify(sqlite)}); const d = new D(${JSON.stringify(file)}); d.pragma('journal_mode = WAL'); d.prepare('SELECT COUNT(*) FROM t').get(); console.log('open'); setInterval(() => {}, 1e6);`,
+        ],
+        { stdio: ['ignore', 'pipe', 'inherit'] },
+      );
+      try {
+        await new Promise((r) => holder.stdout.once('data', r));
+        process.kill(holder.pid!, 'SIGSTOP');
+        await new Promise((r) => setTimeout(r, 100));
+        const lines: string[] = [];
+        const r = await vacuumDatabase(file, {
+          out: (l) => lines.push(l),
+          freeSpace: plenty,
+          tempDir: () => '/tmp',
+        });
+        expect(r.code).toBe(1);
+        const text = lines.join('\n');
+        expect(text).toMatch(
+          new RegExp(
+            `REFUSED: another program has the database open\\. Held by pid ${holder.pid} \\(user [^,]+, \`[^\`]*node[^\`]*\`, ` +
+              `frozen \\(stopped, e\\.g\\. by Ctrl-Z\\) since .*; end it with: sudo kill -TERM .*${holder.pid}.*\\)`,
+          ),
+        );
+        expect(text).toMatch(/SQLite said: database is locked\./);
+        expect(text).toMatch(/Nothing was changed\./);
+      } finally {
+        holder.kill('SIGKILL');
+      }
+    },
+  );
 
   it('refuses without free disk of the file’s size (twice it on one disk), changing nothing', async () => {
     const file = oldDb();

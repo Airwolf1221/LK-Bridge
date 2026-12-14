@@ -55,6 +55,7 @@ import { isDue, latestDailySlot, latestMonthlySlot } from './schedule.js';
 import { serverNameOf, type OffsiteSettings } from './settings.js';
 import { hostname } from 'node:os';
 import { checkImageDir } from '../wiki/images/verify.js';
+import { describeProcess, inspectProcess, isPresent } from '../observability/liveness.js';
 
 export interface RunnerOptions {
   readonly db: Db;
@@ -365,18 +366,26 @@ export class OffsiteRunner {
    * interrupted (with the time this was found), and any leftover lkb-offsite-* temporary directory of this user whose
    * process has gone (it held a temporary rclone config, with the Drive credentials) is removed.
    */
-  async startUp(): Promise<{ interrupted: number[]; removed: string[] }> {
-    const stale = this.store.interruptStale(pidAlive);
-    for (const r of stale)
+  async startUp(): Promise<{ interrupted: number[]; frozen: number[]; removed: string[] }> {
+    // OPS3 (ADR 0115): judged by /proc, so a zombie (killed while its parent was frozen) is gone, and a frozen run is
+    // named as frozen with the command that ends it, never taken for a running one.
+    const checked = this.store.checkRunning();
+    for (const { run, info } of checked.interrupted)
       this.log(
-        `Marked run ${r.id} interrupted: its process${r.pid !== null ? ` (pid ${r.pid})` : ''} had gone.`,
+        `Marked run ${run.id} interrupted: ${run.pid !== null ? `its process had ${describeProcess(info)}` : 'no process was recorded for it'}.`,
       );
+    for (const { run, info } of checked.frozen)
+      this.log(`Run ${run.id} (${run.kind}) is ${describeProcess(info)}`);
     const removed = await this.removeLeftovers();
     for (const d of removed)
       this.log(
         `Removed a leftover temporary directory ${d} (its process had gone; it held a temporary rclone config with the Drive credentials).`,
       );
-    return { interrupted: stale.map((r) => r.id), removed };
+    return {
+      interrupted: checked.interrupted.map((x) => x.run.id),
+      frozen: checked.frozen.map((x) => x.run.id),
+      removed,
+    };
   }
 
   /**
@@ -394,7 +403,13 @@ export class OffsiteRunner {
     const uid = process.getuid?.();
     const othersRunning = () => {
       const r = this.store.running();
-      return r !== undefined && r !== null && r.pid !== null && r.pid !== process.pid && pidAlive(r.pid);
+      return (
+        r !== undefined &&
+        r !== null &&
+        r.pid !== null &&
+        r.pid !== process.pid &&
+        isPresent(inspectProcess(r.pid, { startToken: r.pidStart, startedBy: r.startedAt }))
+      );
     };
     const removed: string[] = [];
     for (const n of names) {
@@ -1552,12 +1567,10 @@ async function chmodTree(dir: string): Promise<void> {
   for (const rel of await walk(dir)) await chmod(join(dir, rel), 0o600).catch(() => undefined);
 }
 
+/**
+ * Whether a process is still there (OPS3, ADR 0115: the shared liveness helper, so a zombie or another user's process
+ * is gone, and a frozen one is still there: it may still use what it holds).
+ */
 export function pidAlive(pid: number): boolean {
-  if (pid === process.pid) return true;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'EPERM';
-  }
+  return pid === process.pid || isPresent(inspectProcess(pid));
 }

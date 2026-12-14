@@ -40,6 +40,13 @@ interface Run {
   rcloneVersion: string | null;
   message: string | null;
   findings?: number;
+  /** OPS3 (ADR 0115): for a running run, what its process is doing as the page read it. */
+  process?: {
+    state: 'running' | 'frozen' | 'unknown';
+    description: string;
+    since: number | null;
+    endCommand: string | null;
+  };
 }
 
 interface Folder {
@@ -144,9 +151,13 @@ const ERROR_TEXT: Record<string, string> = {
     'Google did not grant the Drive permission (it must be allowed on the consent page). Nothing was kept: connect again.',
 };
 
-export const RunBadge = ({ run }: { run: Run }) => (
-  <Badge tone={RUN_TONE[run.state]}>{RUN_LABEL[run.state]}</Badge>
-);
+export const RunBadge = ({ run }: { run: Run }) =>
+  // OPS3 (ADR 0115): a running run whose process is stopped (Ctrl-Z) says so, never just "Running".
+  run.state === 'running' && run.process?.state === 'frozen' ? (
+    <Badge tone="bad">Frozen</Badge>
+  ) : (
+    <Badge tone={RUN_TONE[run.state]}>{RUN_LABEL[run.state]}</Badge>
+  );
 
 export function OffsitePage() {
   const s = useApi<OffsiteStatus>('/offsite');
@@ -575,12 +586,22 @@ function CopyCard({ d, onChanged }: { d: OffsiteStatus; onChanged: () => void })
   return (
     <section className="card" aria-labelledby="copy-h" data-testid="copy-card">
       <h2 id="copy-h">Copies</h2>
-      {d.running && (
+      {d.running && d.running.process?.state === 'frozen' ? (
+        <p className="note note-bad" data-testid="run-frozen">
+          {d.running.kind === 'copy' ? 'A copy' : d.running.kind === 'verify' ? 'A verify' : 'A run'} started{' '}
+          {fmtTime(d.running.startedAt)} is <strong>frozen</strong>
+          {d.running.process.since !== null ? <> since {fmtTime(d.running.process.since)}</> : null}: its
+          process was stopped (e.g. by Ctrl-Z) and does nothing until it is continued or ended. To end it, run
+          on the server: <code>{d.running.process.endCommand}</code>
+          <br />
+          <span className="small-text">{d.running.process.description}</span>
+        </p>
+      ) : d.running ? (
         <p className="note">
           {d.running.kind === 'copy' ? 'A copy' : d.running.kind === 'verify' ? 'A verify' : 'A run'} is
           running since {fmtTime(d.running.startedAt)}.
         </p>
-      )}
+      ) : null}
       <dl className="facts">
         <dt>Last copy</dt>
         <dd>{d.lastCopy ? runFacts(d.lastCopy, now) : 'None yet.'}</dd>

@@ -308,3 +308,85 @@ lkb_release_version() {
   v="$(grep -m1 -oE '"version"[[:space:]]*:[[:space:]]*"[0-9A-Za-z.+-]{1,40}"' "$1" 2>/dev/null | sed -E 's/.*"([^"]+)"$/\1/' || true)"
   printf 'v%s' "${v:-unknown}"
 }
+
+# ------------------------------------------------------------------------------------ the release against GitHub (OPS3)
+#
+# ADR 0115. Before the deploy installs a release's deploy scripts or units as root without asking, root confirms they are
+# exactly GitHub's: the commit being deployed is the branch's commit as GitHub's REST API reports it (public, no token),
+# and each file's git blob hash (computed here, by root, from the bytes it will install) is the one in GitHub's tree for
+# that commit. The checkout belongs to the build user, so code run during a build could have changed what `git show`
+# returns there (an object, a `git replace`, the remote's address); GitHub's answer does not come from the checkout.
+# Root uses curl and the root-owned private Node only (ADR 0020: nothing from the checkout is run).
+
+# Which repository and API; the branch is deploy.sh's. Overridable only from root's own environment (tests).
+: "${LKB_GITHUB_REPO:=Airwolf1221/LK-Bridge}"
+: "${LKB_GITHUB_API:=https://api.github.com}"
+
+# lkb_blob_sha FILE: the git blob hash of FILE's bytes (sha1 of "blob <size>\0" and the bytes), as GitHub's tree gives it.
+lkb_blob_sha() {
+  local size
+  size="$(stat -c '%s' -- "$1")" || return 1
+  { printf 'blob %s\0' "$size" && cat -- "$1"; } | sha1sum | cut -d' ' -f1
+}
+
+# _lkb_github_get PATH [ACCEPT]: GETs ${LKB_GITHUB_API}/repos/${LKB_GITHUB_REPO}/PATH to stdout. Fails on any error
+# (unreachable, an HTTP error such as a rate limit, a time-out).
+_lkb_github_get() {
+  curl --silent --show-error --fail --location --max-time 20 --retry 2 --retry-delay 2 \
+    -H "Accept: ${2:-application/vnd.github+json}" -H 'X-GitHub-Api-Version: 2022-11-28' -H 'User-Agent: lk-bridge-deploy' \
+    "${LKB_GITHUB_API}/repos/${LKB_GITHUB_REPO}/$1"
+}
+
+# The tree's JSON, read by the root-owned private Node as data: one "<path> <sha>" line per file (blob); "TRUNCATED" if
+# GitHub cut the listing short. No module is loaded, nothing from the checkout is read.
+_LKB_TREE_JS='let t="";process.stdin.setEncoding("utf8");process.stdin.on("data",c=>t+=c);process.stdin.on("end",()=>{let j;try{j=JSON.parse(t)}catch{process.exit(3)}if(!j||!Array.isArray(j.tree))process.exit(3);if(j.truncated)console.log("TRUNCATED");for(const e of j.tree)if(e&&e.type==="blob"&&typeof e.path==="string"&&/^[0-9a-f]{40}$/.test(String(e.sha)))console.log(e.path+" "+e.sha)})'
+
+# lkb_github_verify COMMIT BRANCH REPO_PATH=LOCAL_FILE...: confirms with GitHub that COMMIT is BRANCH's commit there and
+# that each LOCAL_FILE's bytes are REPO_PATH's in GitHub's tree for COMMIT. Prints one line per file on stdout, and why
+# on stderr when it is not confirmed. Exit status:
+#   0  confirmed: every file is exactly GitHub's;
+#   1  MISMATCH: a file is not GitHub's (the alarm; the caller stops);
+#   2  GitHub could not be asked (unreachable, rate limited, an answer it could not read): the caller asks instead;
+#   3  COMMIT is not BRANCH's commit on GitHub (in fetch mode the alarm; for --current, a commit that is not the tip).
+lkb_github_verify() {
+  local commit="$1" branch="$2" remote tree spec path file want have bad=0
+  shift 2
+  remote="$(_lkb_github_get "commits/${branch}" 'application/vnd.github.sha' 2>&1)" || {
+    printf 'GitHub could not be reached to confirm the release (%s).\n' "${remote//$'\n'/ }" >&2
+    return 2
+  }
+  remote="${remote//[[:space:]]/}"
+  if [[ ! "$remote" =~ ^[0-9a-f]{40}$ ]]; then
+    printf "GitHub's answer for %s's commit could not be read.\n" "$branch" >&2
+    return 2
+  fi
+  if [[ "$remote" != "$commit" ]]; then
+    printf "GitHub's %s is %s, but the commit being deployed is %s.\n" "$branch" "${remote:0:12}" "${commit:0:12}" >&2
+    return 3
+  fi
+  tree="$(_lkb_github_get "git/trees/${commit}?recursive=1" 2>&1 \
+    | env -i PATH=/usr/bin:/bin "${LKB_NODE_DIR}/bin/node" -e "$_LKB_TREE_JS")" || {
+    printf "GitHub's tree for %s could not be read.\n" "${commit:0:12}" >&2
+    return 2
+  }
+  if grep -qx TRUNCATED <<<"$tree"; then
+    printf "GitHub's tree for %s came back truncated.\n" "${commit:0:12}" >&2
+    return 2
+  fi
+  for spec in "$@"; do
+    path="${spec%%=*}"
+    file="${spec#*=}"
+    want="$(awk -v p="$path" '$1 == p { print $2; exit }' <<<"$tree")"
+    have="$(lkb_blob_sha "$file")"
+    if [[ -z "$want" ]]; then
+      printf "MISMATCH %s: not in GitHub's tree for %s (here: blob %s).\n" "$path" "${commit:0:12}" "${have:0:12}"
+      bad=1
+    elif [[ "$want" != "$have" ]]; then
+      printf 'MISMATCH %s: GitHub has blob %s, the checkout gave blob %s.\n' "$path" "${want:0:12}" "${have:0:12}"
+      bad=1
+    else
+      printf 'verified %s (blob %s, as on GitHub)\n' "$path" "${have:0:12}"
+    fi
+  done
+  return "$bad"
+}
