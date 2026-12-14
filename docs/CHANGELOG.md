@@ -1,5 +1,47 @@
 # Changelog
 
+## Unreleased — W3b Live checks, names, questions, fold-in and the switch-over
+
+- **Live checks after every revision** ([ADR 0114](adr/0114-w3b-live-checks-names-questions-and-the-switch-over.md)),
+  in the same transaction, so a preview shows what they would find. Only integrity refuses; the others find: a fact
+  dated outside its subject's life, prose that contradicts an identity fact or uses a name not held at its date, a
+  necessary deduction whose sources changed. A revision with no findings is Verified. `wiki_findings` lists what is
+  open, for a scheduled agent to work through; a finding closes when a later revision puts it right, or when the owner
+  dismisses it on the Review page (remembered: never raised again). Wiki migration 0008.
+- **Identity copies, rebuilt.** A relationship page's copy of a participant's naming culture and names is compared with
+  their own by clearer rules (placeholders, deferrals, time qualifiers, parts attributed to whom they name); genuine
+  disagreements are findings on the participant.
+- **Every named thing is its own entity.** A proper name in new prose must be linked, made a stub, or marked not an
+  entity (remembered); the write tools take `names`, and a preview lists what is still open. A new entity whose name is
+  nearly an existing one's is refused unless it says it is distinct. `wiki_search` marks stubs and can leave them out.
+- **Questions on the dashboard.** The new Wiki questions page lists the wiki's questions with their sides; the owner
+  answers in their own words, and an answer that settles canon becomes a ruling. `wiki_open_questions` returns the
+  answers.
+- **Fold-in.** `wiki_merge` with `as: "documents"` folds an entity that was only ever a page of another into it: its
+  documents (each under its distinguishing title, such as "Census and Territorial Records"), the facts they own, its
+  references, links, tags and questions move; its uid and addresses redirect; its names are not added. `wiki_rename`
+  renames documents too, and the new `wiki_delete` removes an entity with no documents (with a redirect if anything
+  still refers to it). All revertible.
+- **Drafts that work for agents.** Each operation is checked when added, and nothing is added if one would fail;
+  operations can be removed or replaced by number; the tools return local refs (`$desert`) that later calls can use,
+  by ref or by name; `show` lists a draft in words; a preview gives the uids apply will make, what depends on the
+  change and whether it is housekeeping; conflicts read the same in preview and apply. A revert says what it restored,
+  names a later revision in its way, and `wiki_revert` with `together` reverts both.
+- **Places nested by the LegendKeeper hierarchy.** The import gives a place under a continent's, realm's or another
+  place's index (or its "… Regions" or "… Settlements & Locations" folder) an undated `contained_in`, and counts them
+  in the report; never control or sovereignty. `IMPORT_VERSION` is now `w3b-1`: rebuild the live wiki to get them.
+- **`WIKI_MODE` and the switch-over.** New bootstrap setting `WIKI_MODE` (`shadow`, the default, or `primary`; needs a
+  restart). In primary the shadow sync stops, the import refuses unless `--rebuild --confirm-rebuild <wiki slug>`,
+  the live wiki takes writes, LegendKeeper's repository content tools are withdrawn and the MCP instructions point to
+  the wiki guide. `npm run wiki:switchover` checks readiness; [the runbook](runbook-wiki-switch-over.md) gives the
+  procedure and the way back. Nothing is switched: the owner decides when.
+- **A short wiki guide.** `wiki_guide` now answers by topic, a paragraph each: finding, Markdown, names, revisions,
+  operations (with `$` refs), regrouping (rehome, merge, fold-in), canon statuses, findings and questions,
+  workstreams, the order of enrichment, and the trial.
+- **Fixed**: a merge repointed questions and ruling scope by item id whatever the item's kind.
+- Budgets: a one-block edit with all the live checks under 300 ms, the checks on a 50-entity revision under 5 s
+  (`test/wiki/perf/w3b.perf.ts`, the `perf` job).
+
 ## Unreleased — W3a Agents write the wiki through revisions (in a trial wiki)
 
 - **Annotated Markdown goes both ways, losslessly.** What `wiki_read` writes, the wiki now reads back identically

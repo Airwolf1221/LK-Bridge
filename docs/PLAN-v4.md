@@ -195,11 +195,16 @@ automatically); questions and rulings; the live checks, once per revision, with 
 Exit criteria: agents write only to the wiki; saving a one-block edit stays under budget with the live checks included;
 every change is on Review and revertible.
 
-W3 is built in two parts. **W3a** ([ADR 0113](adr/0113-w3a-agents-write-the-wiki-through-revisions.md); this stage):
+W3 is built in two parts. **W3a** ([ADR 0113](adr/0113-w3a-agents-write-the-wiki-through-revisions.md)):
 annotated Markdown read back losslessly and planned into block operations; revisions for agents in words, housekeeping
 decided by the store; `rehome_document` and `merge_entities`, revertible; twelve write tools; a trial wiki in a second
-file that agents write to while the live wiki stays a shadow; the Wiki review page. **W3b** (ADR 0113): the live checks
-(names, identity copies and the rest), Verified, and the switch-over.
+file that agents write to while the live wiki stays a shadow; the Wiki review page. **W3b**
+([ADR 0114](adr/0114-w3b-live-checks-names-questions-and-the-switch-over.md); this stage): the live checks once per
+revision (integrity refuses; life spans, prose against facts and deductions find), Verified, findings with remembered
+dismissal, the identity copies rebuilt; every proper name linked, a stub or not an entity; questions and answers on the
+dashboard, an answer becoming a ruling; fold-in, document renames and entity deletes; drafts checked as operations are
+added, with local refs; places contained by the LegendKeeper hierarchy; `WIKI_MODE` (shadow or primary), the
+switch-over check and runbook; the short wiki guide. The switch-over itself is the owner's decision.
 
 ### W4: the reading view and the editor
 
@@ -257,6 +262,8 @@ Acceptance criteria for every stage, measured at the 95th percentile on a seeded
 | W3a: a one-block edit applied (Markdown in)   | under 300 ms |
 | W3a: a merge, 20 documents and 200 references | under 2 s    |
 | W3a: a lossless round trip, 200,000 chars     | under 1 s    |
+| W3b: a one-block edit, all live checks        | under 300 ms |
+| W3b: the checks on a 50-entity revision       | under 5 s    |
 | Cold start                                    | under 10 s   |
 | Steady memory use                             | under 1 GB   |
 

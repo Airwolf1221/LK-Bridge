@@ -1,0 +1,99 @@
+/**
+ * W3b amendment (ADR 0114): a draft's operations in words, for `wiki_revision show` and a preview (what each operation
+ * will do, before anything is applied). A merge says that it merges, a fold that it folds, each naming where the old
+ * uid will lead: never just "deletes".
+ */
+import type { Op } from './revisions.js';
+
+/** How a record a draft names is said: an existing record by its name, a `$ref` by what made it. */
+export interface OpNamer {
+  entity(ref: string): string;
+  document(ref: string): string;
+  fact(ref: string): string;
+  block(ref: string): string;
+  other(ref: string): string;
+}
+
+const clip = (s: string, n = 60) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+function valueWords(v: unknown, say: OpNamer): string {
+  if (!v || typeof v !== 'object') return String(v);
+  const o = v as Record<string, unknown>;
+  if (typeof o.text === 'string') return `“${clip(o.text)}”`;
+  if (typeof o.entity === 'string') return say.entity(o.entity);
+  if (typeof o.number === 'number') return String(o.number);
+  if (typeof o.enum === 'string') return o.enum;
+  if (o.date) return 'a date';
+  return JSON.stringify(v);
+}
+
+function contentWords(c: unknown): string {
+  const words: string[] = [];
+  const walk = (x: unknown) => {
+    if (!x || typeof x !== 'object') return;
+    if (Array.isArray(x)) return x.forEach(walk);
+    const o = x as Record<string, unknown>;
+    if (typeof o.text === 'string') words.push(o.text);
+    if (typeof o.words === 'string') words.push(o.words);
+    for (const k of ['content', 'items', 'rows', 'cells']) if (k in o) walk(o[k]);
+  };
+  walk(c);
+  const t = words.join('').replace(/\s+/g, ' ').trim();
+  return t ? `“${clip(t)}”` : '(no words)';
+}
+
+/** One operation in words. */
+export function operationWords(op: Op, say: OpNamer): string {
+  switch (op.op) {
+    case 'create_entity':
+      return `creates ${op.type} “${op.name}”${op.ref ? ` as ${op.ref}` : ''}${op.uid ? ` (${op.uid})` : ''}${op.person ? `, a life of ${say.entity(op.person)}` : ''}`;
+    case 'rename_entity':
+      return `renames ${say.entity(op.entity)} “${op.name}” from a date`;
+    case 'delete_entity':
+      return op.redirect
+        ? `deletes ${say.entity(op.entity)}; what refers to it, its uid and addresses will lead to ${say.entity(op.redirect)}`
+        : `deletes ${say.entity(op.entity)} (it has no documents and nothing refers to it)`;
+    case 'set_fact':
+      return op.fact
+        ? `changes ${say.fact(op.fact)}${op.value ? ` to ${valueWords(op.value, say)}` : ''}${op.property ? ` (now ${op.property})` : ''}`
+        : `sets ${op.subject ? say.entity(op.subject) : '?'}’s ${op.property ?? '?'}${op.role ? ` (${op.role})` : ''}: ${valueWords(op.value, say)}${op.ref ? ` as ${op.ref}` : ''}`;
+    case 'retract_fact':
+      return `retracts ${say.fact(op.fact)}`;
+    case 'link':
+      return `links ${say.entity(op.from)} ${op.property} ${say.entity(op.to)}`;
+    case 'create_document':
+      return `creates document “${op.name}”${op.entity ? ` of ${say.entity(op.entity)}` : ''}${op.ref ? ` as ${op.ref}` : ''}`;
+    case 'update_document':
+      return op.deleted
+        ? `deletes ${say.document(op.document)}`
+        : `${op.name ? `renames ${say.document(op.document)} “${op.name}”` : `changes ${say.document(op.document)}`}`;
+    case 'insert_block':
+      return `adds a ${op.content.type} to ${say.document(op.document)}: ${contentWords(op.content)}`;
+    case 'edit_block':
+      return `edits ${say.block(op.block)}: ${contentWords(op.content)}`;
+    case 'delete_block':
+      return `deletes ${say.block(op.block)}`;
+    case 'move_block':
+      return `moves ${say.block(op.block)}`;
+    case 'open_question':
+      return `asks: “${clip(op.text, 100)}”`;
+    case 'answer_question':
+      return `answers ${say.other(op.question)}: “${clip(op.answer, 100)}”${op.ruling ? ` (a ruling: ${say.other(op.ruling)})` : ''}`;
+    case 'resolve_name':
+      return op.entity
+        ? `links the name “${op.name}” to ${say.entity(op.entity)}`
+        : `marks “${op.name}” not an entity: ${op.notEntity}`;
+    case 'create_ruling':
+      return `records a ruling: “${clip(op.summary, 100)}”`;
+    case 'open_contest':
+      return `contests ${say.entity(op.subject)}’s ${op.property} between ${op.facts.length} facts`;
+    case 'settle_contest':
+      return `settles ${say.other(op.contest)}`;
+    case 'rehome_document':
+      return `moves ${say.document(op.document)} to ${say.entity(op.to)}${op.facts === 'keep' ? ' (its facts stay)' : ', with the facts it owns'}`;
+    case 'merge_entities':
+      return `merges ${say.entity(op.from)} into ${say.entity(op.into)} (its names become aliases); ${say.entity(op.from)}’s uid will redirect to ${say.entity(op.into)}`;
+    case 'fold_entity':
+      return `folds ${say.entity(op.from)} into ${say.entity(op.into)} as documents (its names are not added); ${say.entity(op.from)}’s uid will redirect to ${say.entity(op.into)}`;
+  }
+}

@@ -36,7 +36,7 @@ async function call(name: string, args: Record<string, unknown>): Promise<{ body
 }
 
 describe('the wiki tools', () => {
-  it('are seven, all read-only, each with a short description (W3a: each can read the trial wiki)', () => {
+  it('are eight, all read-only, each with a short description (W3a: each can read the trial wiki; W3b: wiki_findings)', () => {
     expect([...tools.keys()]).toEqual([
       'wiki_entity',
       'wiki_read',
@@ -45,6 +45,7 @@ describe('the wiki tools', () => {
       'wiki_impact',
       'wiki_why',
       'wiki_open_questions',
+      'wiki_findings',
     ]);
     for (const t of tools.values()) {
       expect(t.access).toBe('read');
@@ -191,6 +192,24 @@ describe('the wiki tools', () => {
   it('wiki_open_questions: paged (none after a clean import)', async () => {
     const r = await call('wiki_open_questions', {});
     expect(r.body).toMatchObject({ total: 0, offset: 0, questions: [] });
+  });
+
+  it('wiki_findings: none open after a clean import; an unknown entity is NOT_FOUND (W3b)', async () => {
+    const r = await call('wiki_findings', {});
+    expect(r.body).toMatchObject({ total: 0, offset: 0, findings: [], note: 'No findings match.' });
+    const k = await call('wiki_findings', { kind: 'identity_copy', state: 'all' });
+    expect(k.body.total).toBe(0);
+    const bad = await call('wiki_findings', { entity: 'Nobody Of Note' });
+    expect(bad.isError).toBe(true);
+  });
+
+  it('wiki_search marks stubs and leaves them out on request (W3b)', async () => {
+    const all = await call('wiki_search', { text: 'Tarek' });
+    expect(all.body.facts.length).toBeGreaterThan(0);
+    const without = await call('wiki_search', { text: 'Tarek', stubs: false });
+    // The import's entities have prose, so none of them is a stub.
+    expect(without.body.facts.length).toBe(all.body.facts.length);
+    expect(all.body.facts.every((f: any) => f.stub === undefined)).toBe(true);
   });
 });
 

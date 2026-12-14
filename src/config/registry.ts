@@ -1411,6 +1411,17 @@ const SPECS: readonly Spec[] = [
     ),
   },
   {
+    key: 'WIKI_MODE',
+    schema: 'main',
+    group: 'server',
+    label: 'Wiki mode',
+    description:
+      'W3b (ADR 0114): who holds the canon. `shadow` (the default): LegendKeeper; the shadow sync keeps the live wiki in step and the live wiki refuses writes (agents use the trial wiki). `primary`: the wiki; the shadow sync stops, the import refuses to write into it unless told --rebuild with your confirmation, the wiki’s write tools work on the live wiki, LegendKeeper’s page tools for the AI REPOSITORY leave the MCP tool list and the MCP instructions point to the wiki guide. Needs a restart. Run npm run wiki:switchover first: it says what is ready, and how to go back.',
+    ...B(
+      'It moves the canon between LegendKeeper and the wiki: set on the server as step 5 of the switch-over runbook (docs/runbook-wiki-switch-over.md), after the backup and its off-site copy, never from a dashboard session alone; read at start.',
+    ),
+  },
+  {
     key: 'WIKI_IMAGE_DIR',
     schema: 'main',
     group: 'server',

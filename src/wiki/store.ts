@@ -40,7 +40,17 @@ export type WikiErrorCode =
   | 'NOT_A_FIELD'
   | 'IN_USE'
   | 'REVISION_STATE'
-  | 'NOT_HOUSEKEEPING';
+  | 'NOT_HOUSEKEEPING'
+  /** W3b: a live check refused the revision (a reference to something deleted). */
+  | 'INTEGRITY'
+  /** W3b: proper names in the revision's prose that are not yet linked, made stubs or marked "not an entity". */
+  | 'NAMES_UNRESOLVED'
+  /** W3b: a new entity's name is a near-duplicate of an existing one (confirm with `distinct: true`). */
+  | 'NEAR_DUPLICATE'
+  /** W3b: the live wiki refuses writes in shadow mode. */
+  | 'WIKI_SHADOW'
+  /** W3b: the import refuses to write into a primary wiki unless told to rebuild it (with the owner's confirmation). */
+  | 'WIKI_PRIMARY';
 
 export class WikiError extends Error {
   constructor(
@@ -272,6 +282,11 @@ export interface StoreOptions {
   readonly now?: () => number;
   /** Random bytes for uids (seeded in the fixture generator and the tests). */
   readonly random?: () => Buffer;
+  /**
+   * W3b (ADR 0114): run the live checks, the names check and the near-duplicate refusal on every revision but the
+   * import's (the default). Off only where a world is generated in bulk (the fixture generator), never in the bridge.
+   */
+  readonly liveChecks?: boolean;
 }
 
 /** What one apply touched, for the cascade and the result. */
@@ -290,6 +305,7 @@ export const newTouched = (): Touched => ({ events: new Set(), names: new Set(),
 
 export class WikiStore {
   readonly now: () => number;
+  readonly liveChecks: boolean;
   private readonly random: (() => Buffer) | undefined;
   private readonly calendars = new Map<string, WikiCalendar>();
   private readonly types = new Map<string, TypeDefinition | null>();
@@ -300,6 +316,7 @@ export class WikiStore {
     options: StoreOptions = {},
   ) {
     this.now = options.now ?? Date.now;
+    this.liveChecks = options.liveChecks ?? true;
     this.random = options.random;
     cacheStatements(db);
     this.stmt = this.prepare();

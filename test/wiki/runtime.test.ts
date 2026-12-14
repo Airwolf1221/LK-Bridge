@@ -17,6 +17,7 @@ const WIKI_TOOLS = [
   'wiki_impact',
   'wiki_why',
   'wiki_open_questions',
+  'wiki_findings',
 ];
 const WIKI_WRITE_TOOLS = [
   'wiki_revision',
@@ -26,6 +27,7 @@ const WIKI_WRITE_TOOLS = [
   'wiki_rename',
   'wiki_rehome',
   'wiki_merge',
+  'wiki_delete',
   'wiki_revert',
   'wiki_workstream',
   'wiki_ask',

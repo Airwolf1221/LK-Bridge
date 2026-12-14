@@ -1,0 +1,1019 @@
+/**
+ * W3b (ADR 0114; W3 part 7): the live checks, run once per revision after its operations, inside the same transaction
+ * (so a preview, which rolls back, shows what they would find).
+ *
+ * - a. Integrity refuses the revision: every reference from what it changed points to an entity, fact or document that
+ *   exists and is not deleted, and nothing it deleted is still referred to. (Facts fitting their type's fields and value
+ *   kinds, and dates existing in the current calendar, the store refuses as each record is written.)
+ * - b. Life spans: a fact or event dated outside its subject's existence (before a birth, after a death; for a type with
+ *   a lifecycle, before its founding or establishing event, after its dissolution), judged as the as-of rule does:
+ *   certainly, possibly (with the reason), or unresolved (the bound is an open question). Never invented certainty.
+ * - c. Prose against facts, high precision only: a sentence that refers to an entity (a mention, or a name only it
+ *   bears) beside a value of a closed vocabulary (naming culture, race or species, life state: the values in use and
+ *   their aliases) that none of its facts for that property has held; and a name the entity did not hold at a date the
+ *   sentence gives.
+ * - d. Deductions: a necessary deduction one of whose sources changed (`stale`), and each passage showing it.
+ *
+ * The import's identity copies (e) are compared by the import (src/wiki/import/identity-copies.ts) and recorded through
+ * the same findings.
+ */
+import { judgeInterval } from '../asof.js';
+import { describeDate, POS_MAX, POS_MIN, type DateSpec, type Range } from '../dates.js';
+import { cleanTextDate } from '../import/dates.js';
+import { mapRuns, runsOf, type BlockContent, type Inline } from '../content.js';
+import { WikiError, type BlockState, type FactRow, type ItemKind, type WikiStore } from '../store.js';
+import type { Found, FindingKind } from './findings.js';
+import { NameDictionary, namesIn, normName, type NameHit, type NamedEntity } from './names.js';
+
+// --------------------------------------------------------------------------------------------- what a revision changed
+
+/** The name a finding uses for an entity: a life goes by its person’s name (a life keeps the name it was made with). */
+function whoIs(store: WikiStore, id: number): string {
+  const e = store.entity(id);
+  return e.person_id !== null ? store.entity(e.person_id).display_name : e.display_name;
+}
+
+export interface Changed {
+  readonly kind: ItemKind;
+  readonly id: number;
+  readonly before: Record<string, unknown> | null;
+  readonly after: Record<string, unknown>;
+}
+
+/** The records a revision changed, once each (first before, last after). */
+export function changedBy(store: WikiStore, revisionId: number): Changed[] {
+  const out = new Map<string, Changed>();
+  for (const c of store.db
+    .prepare<[number], { item_kind: ItemKind; item_id: number; before: string | null; after: string }>(
+      'SELECT item_kind, item_id, before, after FROM changes WHERE revision_id = ? ORDER BY id',
+    )
+    .all(revisionId)) {
+    const k = `${c.item_kind}:${c.item_id}`;
+    const prev = out.get(k);
+    out.set(k, {
+      kind: c.item_kind,
+      id: c.item_id,
+      before: prev ? prev.before : c.before ? (JSON.parse(c.before) as Record<string, unknown>) : null,
+      after: JSON.parse(c.after) as Record<string, unknown>,
+    });
+  }
+  return [...out.values()];
+}
+
+const isDeleted = (s: Record<string, unknown> | null) => s !== null && s.deleted === true;
+const contentOf = (s: Record<string, unknown> | null) => (s ? JSON.stringify(s.content) : null);
+
+/** Blocks whose words changed (inserted, or edited), still there. */
+export function proseChanged(changed: readonly Changed[]): Changed[] {
+  return changed.filter(
+    (c) => c.kind === 'block' && !isDeleted(c.after) && contentOf(c.before) !== contentOf(c.after),
+  );
+}
+
+// ----------------------------------------------------------------------------------------------------- a. integrity
+
+/** Refuses the revision (INTEGRITY) when what it changed refers to something deleted, or what it deleted is still used. */
+export function checkIntegrity(store: WikiStore, changed: readonly Changed[]): void {
+  const db = store.db;
+  const problems: string[] = [];
+  const refsFrom = db.prepare<[string, number], { to_kind: string; to_id: number; rel: string }>(
+    'SELECT to_kind, to_id, rel FROM refs WHERE from_kind = ? AND from_id = ?',
+  );
+  const refsTo = db.prepare<[string, number], { from_kind: string; from_id: number; rel: string }>(
+    "SELECT from_kind, from_id, rel FROM refs WHERE to_kind = ? AND to_id = ? AND rel != 'source'",
+  );
+  const entity = db.prepare<
+    [number],
+    { uid: string; display_name: string; deleted: number; redirect_id: number | null }
+  >('SELECT uid, display_name, deleted, redirect_id FROM entities WHERE id = ?');
+  const fact = db.prepare<[number], { uid: string; deleted: number }>(
+    'SELECT uid, deleted FROM facts WHERE id = ?',
+  );
+  const docOf = db.prepare<[number], { uid: string; name: string; deleted: number }>(
+    'SELECT uid, name, deleted FROM documents WHERE id = ?',
+  );
+  const label = (kind: string, id: number) => `${kind} ${store.uidOf(kind as ItemKind, id)}`;
+  const target = (kind: string, id: number): string | null => {
+    if (kind === 'entity') {
+      const e = entity.get(id);
+      if (!e) return `an entity that does not exist`;
+      if (!e.deleted) return null;
+      if (e.redirect_id !== null) {
+        const into = entity.get(e.redirect_id);
+        return `${e.display_name} (${e.uid}), which was merged into ${into?.display_name ?? '?'} (${into?.uid ?? '?'}): refer to that instead`;
+      }
+      return `${e.display_name} (${e.uid}), which has been deleted`;
+    }
+    if (kind === 'fact') {
+      const f = fact.get(id);
+      if (!f) return 'a fact that does not exist';
+      return f.deleted ? `fact ${f.uid}, which has been retracted` : null;
+    }
+    return null;
+  };
+  for (const c of changed) {
+    if (c.kind !== 'block' && c.kind !== 'fact' && c.kind !== 'entity' && c.kind !== 'document') continue;
+    if (!isDeleted(c.after)) {
+      if (c.kind === 'block' || c.kind === 'fact')
+        for (const r of refsFrom.all(c.kind, c.id)) {
+          const bad = target(r.to_kind, r.to_id);
+          if (bad) problems.push(`${label(c.kind, c.id)} refers to ${bad}.`);
+        }
+      if (c.kind === 'fact') {
+        const f = store.fact(c.id);
+        const s = entity.get(f.subject_id);
+        if (s?.deleted) problems.push(`${label('fact', c.id)} is about ${target('entity', f.subject_id)}.`);
+        if (f.document_id !== null && docOf.get(f.document_id)?.deleted)
+          problems.push(
+            `${label('fact', c.id)} is owned by document ${docOf.get(f.document_id)!.uid}, which has been deleted.`,
+          );
+      }
+      continue;
+    }
+    if (isDeleted(c.before)) continue;
+    // Deleted by this revision: nothing still standing may refer to it.
+    if (c.kind === 'entity' || c.kind === 'fact') {
+      const users = refsTo.all(c.kind, c.id).slice(0, 5);
+      if (c.kind === 'entity') {
+        const e = entity.get(c.id);
+        if (e?.redirect_id !== null) continue;
+      }
+      for (const u of users)
+        problems.push(
+          `${label(c.kind, c.id)} is deleted by this revision, but ${label(u.from_kind, u.from_id)} still refers to it (${u.rel}).`,
+        );
+    } else if (c.kind === 'document') {
+      const owned = db
+        .prepare<[number], { uid: string }>(
+          'SELECT uid FROM facts WHERE document_id = ? AND deleted = 0 LIMIT 5',
+        )
+        .all(c.id);
+      for (const f of owned)
+        problems.push(
+          `${label('document', c.id)} is deleted by this revision, but it still owns fact ${f.uid}: retract the fact or rehome it.`,
+        );
+    }
+  }
+  if (problems.length)
+    throw new WikiError(
+      'INTEGRITY',
+      `The live integrity check refused this revision; nothing was applied. ${problems.slice(0, 12).join(' ')}${problems.length > 12 ? ` (and ${problems.length - 12} more)` : ''}`,
+      { problems },
+    );
+}
+
+// ------------------------------------------------------------------------------------------------- b. life spans
+
+interface Bound {
+  readonly range: Range;
+  readonly fact: string;
+  readonly date: string;
+  /** The bound is an open question (status unresolved). */
+  readonly unresolved: string | null;
+}
+
+interface Existence {
+  readonly begin: Bound | null;
+  readonly end: Bound | null;
+  /** What begins and ends it, in words (“birth”, “death”; “founding”, “dissolution”). */
+  readonly words: { begin: string; end: string };
+}
+
+const BEGIN_ROLES = new Set(['founded', 'established']);
+const END_ROLES = new Set(['dissolved']);
+const known = (r: Range) => r.lo !== POS_MIN && r.hi !== POS_MAX && r.lo !== POS_MAX && r.hi !== POS_MIN;
+
+export class LifeSpans {
+  private readonly cache = new Map<number, Existence | null>();
+  constructor(
+    private readonly store: WikiStore,
+    private readonly wikiId: number,
+  ) {}
+
+  private say(d: string | null): string {
+    if (!d) return 'an unknown date';
+    const store = this.store;
+    return describeDate(store.calendar(this.wikiId), JSON.parse(d) as DateSpec, (u) => {
+      try {
+        return store.entity(u).display_name;
+      } catch {
+        return u;
+      }
+    });
+  }
+
+  private bound(f: FactRow | undefined, range: Range | null): Bound | null {
+    if (!f || !range || !known(range)) return null;
+    let unresolved: string | null = null;
+    if (f.status === 'unresolved' && f.question_id !== null) {
+      const q = this.store.question(f.question_id);
+      if (q.state === 'open') unresolved = q.uid;
+    }
+    return { range, fact: f.uid, date: this.say(f.value_date ?? f.start_date), unresolved };
+  }
+
+  /** When an entity exists: a life's birth and death; a lifecycle type's founding (or establishing) and dissolution. */
+  existence(entityId: number): Existence | null {
+    if (this.cache.has(entityId)) return this.cache.get(entityId)!;
+    const db = this.store.db;
+    const e = this.store.entity(entityId);
+    let out: Existence | null = null;
+    const born = db
+      .prepare<[number], FactRow>(
+        "SELECT * FROM facts WHERE subject_id = ? AND property = 'born' AND deleted = 0 AND value_kind = 'date' ORDER BY value_lo LIMIT 1",
+      )
+      .get(entityId);
+    const died = db
+      .prepare<[number], FactRow>(
+        "SELECT * FROM facts WHERE subject_id = ? AND property = 'died' AND deleted = 0 AND value_kind = 'date' ORDER BY value_hi DESC LIMIT 1",
+      )
+      .get(entityId);
+    if (born || died) {
+      out = {
+        begin: this.bound(born, born ? { lo: born.value_lo!, hi: born.value_hi! } : null),
+        end: this.bound(died, died ? { lo: died.value_lo!, hi: died.value_hi! } : null),
+        words: { begin: 'birth', end: 'death' },
+      };
+    } else {
+      const def = this.store.typeDef(this.wikiId, e.type_key);
+      if (def?.lifecycle?.length) {
+        // The events in which it takes a lifecycle role, with their dates.
+        const stages = db
+          .prepare<[number], { role: string | null; date: FactRow | undefined; dateId: number | null }>(
+            `SELECT p.role AS role, d.id AS dateId FROM facts p
+               LEFT JOIN facts d ON d.subject_id = p.subject_id AND d.property = 'date' AND d.deleted = 0
+              WHERE p.property = 'participant' AND p.value_entity = ? AND p.deleted = 0 AND p.role IS NOT NULL`,
+          )
+          .all(entityId);
+        let begin: Bound | null = null;
+        let end: Bound | null = null;
+        for (const s of stages) {
+          if (s.dateId === null || !s.role) continue;
+          const d = this.store.fact(s.dateId);
+          if (d.value_lo === null || d.value_hi === null) continue;
+          const r = { lo: d.value_lo, hi: d.value_hi };
+          if (BEGIN_ROLES.has(s.role) && (!begin || r.lo < begin.range.lo)) begin = this.bound(d, r);
+          if (END_ROLES.has(s.role) && (!end || r.hi > end.range.hi)) end = this.bound(d, r);
+        }
+        if (begin || end) out = { begin, end, words: { begin: 'founding', end: 'dissolution' } };
+      }
+    }
+    this.cache.set(entityId, out);
+    return out;
+  }
+
+  /** Whether a moment `x` (when something begins) lies outside an existence. */
+  static judge(
+    x: Range,
+    ex: Existence,
+  ): { side: 'before' | 'after'; truth: 'false' | 'possibly' | 'unresolved'; bound: Bound } | null {
+    if (!known(x)) return null;
+    const res = (side: 'before' | 'after', certain: boolean, bound: Bound) => ({
+      side,
+      truth: bound.unresolved
+        ? ('unresolved' as const)
+        : certain
+          ? ('false' as const)
+          : ('possibly' as const),
+      bound,
+    });
+    if (ex.end) {
+      if (x.lo >= ex.end.range.hi) return res('after', true, ex.end);
+      if (x.hi > ex.end.range.hi) return res('after', false, ex.end);
+    }
+    if (ex.begin) {
+      if (x.hi <= ex.begin.range.lo) return res('before', true, ex.begin);
+      if (x.lo < ex.begin.range.lo) return res('before', false, ex.begin);
+    }
+    return null;
+  }
+}
+
+const SKIP_LIFESPAN = new Set(['born', 'died', 'date']);
+
+/** b. Facts and events dated outside their subject's existence, among the facts in scope. */
+export function checkLifeSpans(
+  store: WikiStore,
+  wikiId: number,
+  changed: readonly Changed[],
+): { found: Found[]; examined: Set<string> } {
+  const db = store.db;
+  const spans = new LifeSpans(store, wikiId);
+  const examined = new Set<string>();
+  const facts = new Set<number>();
+  const subjects = new Set<number>();
+  const events = new Set<number>();
+  for (const c of changed) {
+    if (c.kind !== 'fact') continue;
+    examined.add(`fact:${c.id}`);
+    const f = store.fact(c.id);
+    if (f.deleted) continue;
+    facts.add(f.id);
+    if (f.property === 'born' || f.property === 'died') subjects.add(f.subject_id);
+    if (f.property === 'date') events.add(f.subject_id);
+    if (
+      f.property === 'participant' &&
+      f.role &&
+      (BEGIN_ROLES.has(f.role) || END_ROLES.has(f.role)) &&
+      f.value_entity
+    )
+      subjects.add(f.value_entity);
+  }
+  // A bound moved: every dated fact of that subject, and every event it takes part in, is examined again.
+  for (const s of subjects) {
+    for (const { id } of db
+      .prepare<[number], { id: number }>('SELECT id FROM facts WHERE subject_id = ? AND deleted = 0')
+      .all(s))
+      facts.add(id);
+    for (const { id } of db
+      .prepare<[number], { id: number }>(
+        "SELECT id FROM facts WHERE property = 'participant' AND value_entity = ? AND deleted = 0",
+      )
+      .all(s))
+      facts.add(id);
+  }
+  for (const ev of events)
+    for (const { id } of db
+      .prepare<[number], { id: number }>(
+        "SELECT id FROM facts WHERE subject_id = ? AND property = 'participant' AND deleted = 0",
+      )
+      .all(ev))
+      facts.add(id);
+  const found: Found[] = [];
+  const name = (id: number) => whoIs(store, id);
+  for (const id of facts) {
+    examined.add(`fact:${id}`);
+    const f = store.fact(id);
+    if (f.deleted || SKIP_LIFESPAN.has(f.property)) continue;
+    // An event's participant: the event's date against the participant's existence.
+    if (f.property === 'participant' && f.value_entity !== null) {
+      if (
+        f.role &&
+        (BEGIN_ROLES.has(f.role) || END_ROLES.has(f.role) || f.role === 'born' || f.role === 'died')
+      )
+        continue;
+      const date = db
+        .prepare<[number], FactRow>(
+          "SELECT * FROM facts WHERE subject_id = ? AND property = 'date' AND deleted = 0 AND value_lo IS NOT NULL LIMIT 1",
+        )
+        .get(f.subject_id);
+      const ex = spans.existence(f.value_entity);
+      if (!date || !ex) continue;
+      const j = LifeSpans.judge({ lo: date.value_lo!, hi: date.value_hi! }, ex);
+      if (!j) continue;
+      const word = j.side === 'after' ? ex.words.end : ex.words.begin;
+      found.push({
+        kind: 'lifespan',
+        key: `lifespan:${f.uid}:${j.side}`,
+        entity: f.value_entity,
+        item: { kind: 'fact', id: f.id },
+        text: `${name(f.value_entity)} takes part in ${name(f.subject_id)} (${spansSay(store, wikiId, date.value_date)}), ${truthWords(j.truth)} ${j.side} ${name(f.value_entity)}’s ${word} (${j.bound.date}).${j.bound.unresolved ? ` That date is an open question (${j.bound.unresolved}).` : ''}`,
+        details: {
+          truth: j.truth,
+          side: j.side,
+          fact: f.uid,
+          bound: j.bound.fact,
+          event: store.uidOf('entity', f.subject_id),
+        },
+      });
+      continue;
+    }
+    if (f.start_lo === POS_MIN || f.start_date === null) continue;
+    const ex = spans.existence(f.subject_id);
+    if (!ex) continue;
+    const j = LifeSpans.judge({ lo: f.start_lo, hi: f.start_hi }, ex);
+    if (!j) continue;
+    const word = j.side === 'after' ? ex.words.end : ex.words.begin;
+    found.push({
+      kind: 'lifespan',
+      key: `lifespan:${f.uid}:${j.side}`,
+      entity: f.subject_id,
+      item: { kind: 'fact', id: f.id },
+      text: `${name(f.subject_id)}’s ${f.property} (from ${spansSay(store, wikiId, f.start_date)}) begins ${truthWords(j.truth)} ${j.side} ${word} (${j.bound.date}).${j.bound.unresolved ? ` That date is an open question (${j.bound.unresolved}).` : ''}`,
+      details: { truth: j.truth, side: j.side, fact: f.uid, bound: j.bound.fact },
+    });
+  }
+  return { found, examined };
+}
+
+const truthWords = (t: 'false' | 'possibly' | 'unresolved') =>
+  t === 'false' ? 'certainly' : t === 'possibly' ? 'possibly' : 'perhaps (unresolved)';
+function spansSay(store: WikiStore, wikiId: number, d: string | null): string {
+  if (!d) return 'an unknown date';
+  return describeDate(store.calendar(wikiId), JSON.parse(d) as DateSpec, (u) => {
+    try {
+      return store.entity(u).display_name;
+    } catch {
+      return u;
+    }
+  });
+}
+
+// --------------------------------------------------------------------------------------------- c. prose against facts
+
+/** The identity properties whose values make the closed vocabularies (naming culture, race or species, life state). */
+export const IDENTITY_PROPERTIES = ['culture', 'species', 'life_state'] as const;
+const PROPERTY_WORDS: Record<string, string> = {
+  culture: 'naming culture',
+  species: 'race',
+  life_state: 'life state',
+};
+/** Built-in aliases of life states (the vocabulary's own values come from the facts). */
+const LIFE_ALIASES: Record<string, string[]> = {
+  living: ['alive', 'living'],
+  alive: ['alive', 'living'],
+  deceased: ['dead', 'deceased', 'late'],
+  dead: ['dead', 'deceased'],
+};
+/** Words beside a value that make it about something other than the entity's identity (“Khayali heritage”). */
+const HEDGES = new Set(
+  (
+    'heritage descent ancestry ancestral origin origins blood lineage roots style styled fashion custom customs ' +
+    'tradition traditions dress cuisine language tongue script dialect half part quarter mixed influence influenced ' +
+    'manner manners rite rites law laws name names named naming fashioned inspired born-of'
+  ).split(' '),
+);
+
+interface Vocabulary {
+  /** normalised phrase → the properties and values it stands for. */
+  readonly phrases: Map<string, { property: string; value: string }[]>;
+  readonly longest: number;
+}
+
+/** The closed vocabularies: every value in use for the identity properties, and their aliases. */
+export function vocabulary(store: WikiStore, wikiId: number): Vocabulary {
+  const db = store.db;
+  const phrases = new Map<string, { property: string; value: string }[]>();
+  const add = (phrase: string, property: string, value: string) => {
+    const n = normName(phrase);
+    if (n.length < 3) return;
+    const list = phrases.get(n) ?? [];
+    if (!list.some((x) => x.property === property && normName(x.value) === normName(value)))
+      list.push({ property, value });
+    phrases.set(n, list);
+  };
+  const aliasesOf = db.prepare<[number, string], { value_text: string }>(
+    `SELECT a.value_text FROM facts n JOIN facts a ON a.subject_id = n.subject_id AND a.property = 'alias' AND a.deleted = 0
+       JOIN entities e ON e.id = n.subject_id AND e.deleted = 0
+      WHERE n.wiki_id = ? AND n.property = 'name' AND n.deleted = 0 AND n.value_text = ? AND a.value_text IS NOT NULL`,
+  );
+  for (const property of IDENTITY_PROPERTIES)
+    for (const { value_text } of db
+      .prepare<[number, string], { value_text: string }>(
+        'SELECT DISTINCT value_text FROM facts WHERE wiki_id = ? AND property = ? AND deleted = 0 AND value_text IS NOT NULL',
+      )
+      .all(wikiId, property)) {
+      const v = value_text.trim();
+      if (!v || v.length > 60) continue;
+      add(v, property, v);
+      for (const a of aliasesOf.all(wikiId, v)) add(a.value_text, property, v);
+      if (property === 'life_state') for (const a of LIFE_ALIASES[normName(v)] ?? []) add(a, property, v);
+    }
+  let longest = 1;
+  for (const k of phrases.keys()) longest = Math.max(longest, k.split(' ').length);
+  return { phrases, longest };
+}
+
+type Tok =
+  | { readonly t: 'word'; readonly text: string; readonly norm: string }
+  | { readonly t: 'ref'; readonly entity: number; readonly words: string; readonly via: 'mention' | 'name' }
+  | { readonly t: 'gap' };
+
+const TOKEN = /[\p{L}\p{N}][\p{L}\p{M}\p{N}'’‐-]*|[,;:()[\]{}"“”«»—–/|]/gu;
+
+/** A run's sentences as tokens: words, references (mentions), and gaps (punctuation that ends a clause). */
+function proseSentences(store: WikiStore, run: readonly Inline[]): { toks: Tok[]; text: string }[] {
+  const out: { toks: Tok[]; text: string }[] = [];
+  let toks: Tok[] = [];
+  let text = '';
+  const end = () => {
+    if (toks.length) out.push({ toks, text: text.trim() });
+    toks = [];
+    text = '';
+  };
+  const words = (s: string) => {
+    for (const m of s.matchAll(TOKEN)) {
+      if (/^[\p{L}\p{N}]/u.test(m[0])) {
+        const w = m[0].replace(/['’‐-]+$/u, '');
+        toks.push({ t: 'word', text: w, norm: normName(w) });
+      } else toks.push({ t: 'gap' });
+    }
+  };
+  for (const i of run) {
+    if (i.type === 'mention') {
+      let id: number | null;
+      try {
+        id = store.entity(i.entity).id;
+      } catch {
+        id = null;
+      }
+      text += i.words;
+      if (id !== null) toks.push({ t: 'ref', entity: id, words: i.words, via: 'mention' });
+      else toks.push({ t: 'gap' });
+      continue;
+    }
+    if (i.type !== 'text') {
+      if (i.type === 'fact') text += '…';
+      toks.push({ t: 'gap' });
+      continue;
+    }
+    let last = 0;
+    for (const m of i.text.matchAll(/[.!?…]+["'”’)\]]*(?=\s|$)|\n/gu)) {
+      const piece = i.text.slice(last, m.index + m[0].length);
+      text += piece;
+      words(piece);
+      end();
+      last = m.index + m[0].length;
+    }
+    text += i.text.slice(last);
+    words(i.text.slice(last));
+  }
+  end();
+  return out;
+}
+
+/** A person's lives, or the entity alone: the entities whose facts are its identity. */
+function selves(store: WikiStore, id: number): number[] {
+  const e = store.entity(id);
+  const person = e.person_id ?? id;
+  const lives = store.db
+    .prepare<[number], { id: number }>('SELECT id FROM entities WHERE person_id = ? AND deleted = 0')
+    .all(person)
+    .map((r) => r.id);
+  return [person, ...lives];
+}
+
+interface IdentityFacts {
+  readonly values: Map<string, { value: string; fact: string }[]>;
+  readonly names: { norm: string; text: string; fact: FactRow }[];
+}
+
+/** c. Sentences in changed prose whose vocabulary values contradict what the entities they refer to have held. */
+export function checkProse(
+  store: WikiStore,
+  wikiId: number,
+  blocks: readonly number[],
+  o: { dictionary?: NameDictionary; vocabulary?: Vocabulary } = {},
+): { found: Found[]; examined: Set<string> } {
+  const examined = new Set<string>(blocks.map((b) => `block:${b}`));
+  const found: Found[] = [];
+  if (!blocks.length) return { found, examined };
+  const vocab = o.vocabulary ?? vocabulary(store, wikiId);
+  const dict = o.dictionary ?? new NameDictionary(store.db, wikiId);
+  const cal = store.calendar(wikiId);
+  const identity = new Map<number, IdentityFacts>();
+  const identityOf = (id: number): IdentityFacts => {
+    const hit = identity.get(id);
+    if (hit) return hit;
+    const values = new Map<string, { value: string; fact: string }[]>();
+    const names: IdentityFacts['names'] = [];
+    for (const s of selves(store, id))
+      for (const f of store.db
+        .prepare<[number], FactRow>(
+          "SELECT * FROM facts WHERE subject_id = ? AND deleted = 0 AND property IN ('culture', 'species', 'life_state', 'name', 'alias')",
+        )
+        .all(s)) {
+        if (f.value_text === null) continue;
+        if (f.property === 'name' || f.property === 'alias') {
+          if (f.property === 'name')
+            names.push({ norm: normName(f.value_text), text: f.value_text, fact: f });
+          continue;
+        }
+        const list = values.get(f.property) ?? [];
+        list.push({ value: f.value_text, fact: f.uid });
+        values.set(f.property, list);
+      }
+    const out = { values, names };
+    identity.set(id, out);
+    return out;
+  };
+  const eraRe = dateRegex(store, wikiId);
+  for (const blockId of blocks) {
+    const b = store.block(blockId);
+    if (b.deleted) continue;
+    const content = JSON.parse(b.content) as BlockContent;
+    if (content.type === 'code' || content.type === 'image' || content.type === 'rule') continue;
+    for (const run of runsOf(content))
+      for (const s of proseSentences(store, run)) {
+        const toks = withNameRefs(s.toks, dict);
+        const refs = toks
+          .map((t, i) => ({ t, i }))
+          .filter((x): x is { t: Extract<Tok, { t: 'ref' }>; i: number } => x.t.t === 'ref');
+        if (!refs.length) continue;
+        // Values of the vocabularies in the sentence (outside references), longest phrase first.
+        for (let i = 0; i < toks.length; i++) {
+          const t = toks[i]!;
+          if (t.t !== 'word') continue;
+          let hit: { n: number; list: { property: string; value: string }[]; phrase: string } | null = null;
+          for (let n = Math.min(vocab.longest, toks.length - i); n >= 1; n--) {
+            const span = toks.slice(i, i + n);
+            if (!span.every((x) => x.t === 'word')) continue;
+            const phrase = span.map((x) => (x as { norm: string }).norm).join(' ');
+            const list = vocab.phrases.get(phrase);
+            if (list) {
+              hit = { n, list, phrase: span.map((x) => (x as { text: string }).text).join(' ') };
+              break;
+            }
+          }
+          if (!hit) continue;
+          const at = i;
+          i += hit.n - 1;
+          // Hedged: “Khayali heritage”, “half-Menkheti”.
+          const near = [toks[at - 1], toks[at + hit.n]].filter(
+            (x): x is Extract<Tok, { t: 'word' }> => x?.t === 'word',
+          );
+          if (near.some((x) => HEDGES.has(x.norm)) || /^(?:half|part)[-‐]/iu.test(hit.phrase)) continue;
+          for (const { property, value } of hit.list) {
+            const reach = property === 'life_state' ? 2 : 4;
+            // The references within reach, in the same clause (no gap between), nearest first.
+            const close = refs
+              .map((r) => ({ r, d: r.i < at ? at - r.i : r.i - (at + hit.n - 1) }))
+              .filter(({ r, d }) => d <= reach && !gapBetween(toks, Math.min(r.i, at), Math.max(r.i, at)))
+              .sort((a, b) => a.d - b.d);
+            if (!close.length) continue;
+            const agrees = (id: number) =>
+              (identityOf(id).values.get(property) ?? []).some((v) =>
+                sameValue(v.value, value, vocab, property),
+              );
+            if (close.some(({ r }) => agrees(r.t.entity))) continue;
+            // The nearest reference with a value of its own for the property; ambiguous (two at one distance): skipped.
+            const withValue = close.filter(
+              ({ r }) => (identityOf(r.t.entity).values.get(property) ?? []).length > 0,
+            );
+            if (!withValue.length) continue;
+            if (withValue.length > 1 && withValue[0]!.d === withValue[1]!.d) continue;
+            const ref = withValue[0]!.r.t;
+            const theirs = identityOf(ref.entity).values.get(property)!;
+            const name = whoIs(store, ref.entity);
+            found.push({
+              kind: 'prose',
+              key: `prose:${b.uid}:${store.uidOf('entity', ref.entity)}:${property}:${normName(value)}`,
+              entity: ref.entity,
+              item: { kind: 'block', id: b.id },
+              text: `“${clip(s.text)}” calls ${name} ${hit.phrase}, but ${name}’s ${PROPERTY_WORDS[property]} is ${theirs.map((v) => v.value).join(' or ')} (${theirs.map((v) => v.fact).join(', ')}).`,
+              details: {
+                sentence: s.text,
+                block: b.uid,
+                property,
+                written: hit.phrase,
+                facts: theirs,
+              },
+            });
+          }
+        }
+        // A name the entity did not hold at a date the sentence gives.
+        const date = eraRe ? dateIn(s.text, eraRe, cal, store, wikiId) : null;
+        if (!date) continue;
+        for (const { t: ref } of refs) {
+          const mine = identityOf(ref.entity).names;
+          const used = mine.filter((n) => n.norm === normName(ref.words));
+          if (!used.length) continue;
+          const at = (f: FactRow) => judgeInterval(f, date.range);
+          if (used.some((n) => at(n.fact) !== 'false')) continue;
+          const then = mine.filter((n) => at(n.fact) === 'true');
+          if (!then.length) continue;
+          const name = whoIs(store, ref.entity);
+          found.push({
+            kind: 'prose',
+            key: `prose:${b.uid}:${store.uidOf('entity', ref.entity)}:name:${normName(ref.words)}:${date.text}`,
+            entity: ref.entity,
+            item: { kind: 'block', id: b.id },
+            text: `“${clip(s.text)}” calls ${name} “${ref.words}” in ${date.text}, a name not held then (${used.map((n) => n.fact.uid).join(', ')}); then the name was ${[...new Set(then.map((n) => `“${n.text}”`))].join(' or ')}.`,
+            details: {
+              sentence: s.text,
+              block: b.uid,
+              written: ref.words,
+              date: date.text,
+              then: then.map((n) => n.text),
+            },
+          });
+        }
+      }
+  }
+  return { found, examined };
+}
+
+const clip = (s: string) => (s.length > 220 ? `${s.slice(0, 217)}…` : s);
+
+function gapBetween(toks: readonly Tok[], a: number, b: number): boolean {
+  for (let i = a + 1; i < b; i++) if (toks[i]!.t === 'gap') return true;
+  return false;
+}
+
+function sameValue(theirs: string, written: string, vocab: Vocabulary, property: string): boolean {
+  const a = normName(theirs);
+  const b = normName(written);
+  if (a === b) return true;
+  // Aliases: both stand for the same vocabulary value.
+  const forms = (n: string) =>
+    (vocab.phrases.get(n) ?? []).filter((x) => x.property === property).map((x) => normName(x.value));
+  return forms(a).includes(b) || forms(b).includes(a) || forms(a).some((x) => forms(b).includes(x));
+}
+
+/** References by name: a capitalised run that only one entity bears becomes a reference token. */
+function withNameRefs(toks: Tok[], dict: NameDictionary): Tok[] {
+  const out: Tok[] = [];
+  let i = 0;
+  const cap = (t: Tok | undefined): t is Extract<Tok, { t: 'word' }> =>
+    t?.t === 'word' && /^\p{Lu}/u.test(t.text);
+  while (i < toks.length) {
+    const t = toks[i]!;
+    if (!cap(t)) {
+      out.push(t);
+      i++;
+      continue;
+    }
+    let matched = 0;
+    let who: NamedEntity[] = [];
+    for (let n = Math.min(5, toks.length - i); n >= 1; n--) {
+      const span = toks.slice(i, i + n);
+      if (!span.every((x) => x.t === 'word') || !cap(span[span.length - 1])) continue;
+      const raw = span.map((x) => (x as { text: string }).text).join(' ');
+      const named = dict.lookup(raw);
+      if (named.length) {
+        matched = n;
+        who = named;
+        break;
+      }
+    }
+    if (matched && who.length === 1) {
+      const raw = toks
+        .slice(i, i + matched)
+        .map((x) => (x as { text: string }).text)
+        .join(' ');
+      out.push({ t: 'ref', entity: who[0]!.id, words: raw, via: 'name' });
+      i += matched;
+    } else if (matched) {
+      // A name several entities share: no reference (never guessed), and its words are not vocabulary.
+      out.push({ t: 'gap' });
+      i += matched;
+    } else {
+      out.push(t);
+      i++;
+    }
+  }
+  return out;
+}
+
+function dateRegex(store: WikiStore, wikiId: number): RegExp | null {
+  const cal = store.calendar(wikiId);
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const eras = cal.calendar.engine.eras.map((e) => esc(e.abbr)).filter(Boolean);
+  if (!eras.length) return null;
+  const months = cal.definition.months.map((m) => esc(m.name));
+  const month = months.length ? `(?:(?:${months.join('|')})\\s+(?:\\d{1,2}(?:st|nd|rd|th)?,?\\s*)?)?` : '';
+  return new RegExp(`${month}\\b(?:${eras.join('|')})\\s+\\d[\\d,]*\\b`, 'giu');
+}
+
+function dateIn(
+  text: string,
+  re: RegExp,
+  cal: ReturnType<WikiStore['calendar']>,
+  store: WikiStore,
+  wikiId: number,
+): { text: string; range: Range } | null {
+  re.lastIndex = 0;
+  const m = re.exec(text);
+  if (!m) return null;
+  const spec = cleanTextDate(cal, m[0].trim());
+  if (!spec) return null;
+  try {
+    const r = store.positionsOf(wikiId, { start: null, end: null, value: spec }).value;
+    return r ? { text: m[0].trim(), range: r } : null;
+  } catch {
+    return null;
+  }
+}
+
+// ------------------------------------------------------------------------------------------------- d. deductions
+
+/** d. Necessary deductions whose sources changed (stale), and the passages that show them. */
+export function checkDeductions(
+  store: WikiStore,
+  wikiId: number,
+  changed: readonly Changed[],
+): { found: Found[]; examined: Set<string> } {
+  const db = store.db;
+  const examined = new Set<string>();
+  const facts = new Set<number>();
+  for (const c of changed) {
+    if (c.kind !== 'fact') continue;
+    facts.add(c.id);
+    for (const { from_id } of db
+      .prepare<[number], { from_id: number }>(
+        "SELECT from_id FROM refs WHERE to_kind = 'fact' AND to_id = ? AND rel = 'source' AND from_kind = 'fact'",
+      )
+      .all(c.id))
+      facts.add(from_id);
+  }
+  const found: Found[] = [];
+  const passages = db.prepare<[number], { from_id: number }>(
+    "SELECT from_id FROM refs WHERE to_kind = 'fact' AND to_id = ? AND rel = 'factref' AND from_kind = 'block'",
+  );
+  for (const id of facts) {
+    examined.add(`fact:${id}`);
+    const blocks = passages.all(id).map((r) => r.from_id);
+    for (const b of blocks) examined.add(`block:${b}`);
+    const f = store.fact(id);
+    if (f.deleted || f.status !== 'deduction' || f.stale !== 1) continue;
+    const name = whoIs(store, f.subject_id);
+    const sources = JSON.parse(f.sources) as string[];
+    const what = `${name}’s ${f.property}${f.value_text ? ` (${f.value_text})` : ''}`;
+    found.push({
+      kind: 'deduction',
+      key: `deduction:${f.uid}`,
+      entity: f.subject_id,
+      item: { kind: 'fact', id: f.id },
+      text: `${what} is a necessary deduction (${f.uid}) from ${sources.join(', ')}, and one of those has changed since: check that it still follows, then set it again.`,
+      details: { fact: f.uid, sources },
+    });
+    for (const blockId of blocks) {
+      const b = store.block(blockId);
+      if (b.deleted) continue;
+      found.push({
+        kind: 'deduction',
+        key: `deduction:${f.uid}:${b.uid}`,
+        entity: f.subject_id,
+        item: { kind: 'block', id: b.id },
+        text: `Block ${b.uid} shows ${what}, a necessary deduction whose sources have changed since (${f.uid}).`,
+        details: { fact: f.uid, block: b.uid },
+      });
+    }
+  }
+  return { found, examined };
+}
+
+// ----------------------------------------------------------------------------------------------------- the names
+
+/** A name to resolve before the revision applies, with the entities it might be. */
+export interface UnresolvedName {
+  readonly name: string;
+  readonly blocks: string[];
+  readonly sentence: string;
+  /** Entities already bearing this name (link one with resolve_name). */
+  readonly candidates: { uid: string; name: string; type: string }[];
+}
+
+/** A `resolve_name` operation's choice, by normalised name. */
+export interface NameChoice {
+  readonly name: string;
+  readonly entity?: string;
+  readonly notEntity?: string;
+}
+
+/**
+ * The names phase: every proper name in the prose this revision added or changed that is not a mention must be linked
+ * (resolve_name with an entity, which turns its plain words into a mention), made a stub in this revision (a
+ * create_entity with that name, linked the same way), or marked "not an entity" (remembered per wiki). Returns those
+ * still unresolved; the blocks are rewritten with the links.
+ */
+export function namesPhase(
+  store: WikiStore,
+  wikiId: number,
+  changed: readonly Changed[],
+  choices: ReadonlyMap<string, NameChoice>,
+  stubs: ReadonlyMap<string, string>,
+  rewrite: (blockId: number, content: BlockContent) => void,
+  dict = new NameDictionary(store.db, wikiId),
+): UnresolvedName[] {
+  const decided = store.db.prepare<[number, string], { norm: string }>(
+    'SELECT norm FROM name_decisions WHERE wiki_id = ? AND norm = ?',
+  );
+  const calendarWords = calendarWordsOf(store, wikiId);
+  const open = new Map<string, UnresolvedName & { blocks: string[] }>();
+  for (const c of proseChanged(changed)) {
+    const b = store.block(c.id);
+    let content = JSON.parse(b.content) as BlockContent;
+    if (content.type === 'code') continue;
+    const hits = namesIn(content, { inDictionary: dict.has, calendarWords });
+    const links = new Map<string, { entity: string; hit: NameHit }>();
+    for (const h of hits) {
+      const choice = choices.get(h.norm);
+      if (choice?.notEntity !== undefined || decided.get(wikiId, h.norm)) continue;
+      const target = choice?.entity ?? stubs.get(h.norm);
+      if (target) {
+        links.set(h.name, { entity: target, hit: h });
+        continue;
+      }
+      const prev = open.get(h.norm);
+      if (prev) {
+        if (!prev.blocks.includes(b.uid)) prev.blocks.push(b.uid);
+        continue;
+      }
+      open.set(h.norm, {
+        name: h.name,
+        blocks: [b.uid],
+        sentence: clip(h.sentence),
+        candidates: dict.lookup(h.name).map((e) => ({ uid: e.uid, name: e.name, type: e.type })),
+      });
+    }
+    if (links.size) {
+      content = linkNames(content, links);
+      rewrite(b.id, content);
+    }
+  }
+  return [...open.values()];
+}
+
+/** The calendar's month, weekday and era names (lower case): never proper names of entities. */
+export function calendarWordsOf(store: WikiStore, wikiId: number): Set<string> {
+  const cal = store.calendar(wikiId);
+  const out = new Set<string>();
+  for (const m of cal.definition.months) for (const w of m.name.split(/\s+/u)) out.add(w.toLowerCase());
+  for (const w of (cal.definition as { weekdays?: { name: string }[] }).weekdays ?? [])
+    for (const x of w.name.split(/\s+/u)) out.add(x.toLowerCase());
+  for (const e of cal.calendar.engine.eras) for (const x of e.name.split(/\s+/u)) out.add(x.toLowerCase());
+  return out;
+}
+
+/** Turns each name's plain words into a mention of the entity it was linked to (the words kept as written). */
+export function linkNames(
+  content: BlockContent,
+  links: ReadonlyMap<string, { entity: string }>,
+): BlockContent {
+  const names = [...links.keys()].sort((a, b) => b.length - a.length);
+  if (!names.length) return content;
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+');
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${names.map(esc).join('|')})(?![\\p{L}\\p{N}])`, 'gu');
+  type Text = Extract<Inline, { type: 'text' }>;
+  /** A stretch of plain text inlines (no link): a name may cross their marks (“Mehrana **al-Khalid**”). */
+  const stretch = (parts: Text[]): Inline[] => {
+    const whole = parts.map((p) => p.text).join('');
+    const starts: number[] = [];
+    let at = 0;
+    for (const p of parts) {
+      starts.push(at);
+      at += p.text.length;
+    }
+    /** The parts' text between two offsets, each piece keeping its own marks. */
+    const slice = (from: number, to: number): Inline[] => {
+      const out: Inline[] = [];
+      parts.forEach((p, k) => {
+        const lo = Math.max(from, starts[k]!);
+        const hi = Math.min(to, starts[k]! + p.text.length);
+        if (hi > lo) out.push({ ...p, text: p.text.slice(lo - starts[k]!, hi - starts[k]!) });
+      });
+      return out;
+    };
+    const out: Inline[] = [];
+    let last = 0;
+    for (const m of whole.matchAll(re)) {
+      const key = names.find((n) => normName(n) === normName(m[0]));
+      const to = key ? links.get(key) : undefined;
+      if (!to) continue;
+      out.push(...slice(last, m.index));
+      out.push({ type: 'mention', entity: to.entity, words: m[0] });
+      last = m.index + m[0].length;
+    }
+    if (last === 0) return parts;
+    out.push(...slice(last, whole.length));
+    return out;
+  };
+  return mapRuns(content, (run) => {
+    const out: Inline[] = [];
+    let buf: Text[] = [];
+    const flush = () => {
+      if (buf.length) out.push(...stretch(buf));
+      buf = [];
+    };
+    for (const i of run) {
+      // A name written as a link's text keeps its link: it is resolved, but not turned into a mention (the address
+      // would be lost).
+      if (i.type === 'text' && !i.href) buf.push(i);
+      else {
+        flush();
+        out.push(i);
+      }
+    }
+    flush();
+    return out;
+  });
+}
+
+/** The kinds of finding the revision checks raise and resolve (identity copies are the import's). */
+export const REVISION_KINDS: readonly FindingKind[] = ['lifespan', 'prose', 'deduction'];
+
+/** Blocks with open prose findings on entities whose identity facts this revision changed (examined again). */
+export function proseRecheck(store: WikiStore, changed: readonly Changed[]): number[] {
+  const subjects = new Set<number>();
+  for (const c of changed) {
+    if (c.kind !== 'fact') continue;
+    const f = store.fact(c.id);
+    if (['culture', 'species', 'life_state', 'name', 'alias'].includes(f.property)) {
+      const e = store.entity(f.subject_id);
+      subjects.add(e.id);
+      if (e.person_id !== null) subjects.add(e.person_id);
+    }
+  }
+  const out = new Set<number>();
+  for (const s of subjects)
+    for (const { item_id } of store.db
+      .prepare<[number], { item_id: number }>(
+        "SELECT item_id FROM findings WHERE entity_id = ? AND kind = 'prose' AND state = 'open' AND item_kind = 'block'",
+      )
+      .all(s))
+      out.add(item_id);
+  return [...out];
+}
+
+export type { BlockState };

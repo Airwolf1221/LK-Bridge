@@ -1,0 +1,249 @@
+/**
+ * W3b (ADR 0114; W3 part 7): the live checks' findings, kept in `findings` (migration 0008).
+ *
+ * A check examines a set of records (its scope) and returns what it found in them, each with a `key` that is the same
+ * every time the same thing is found. `reconcile` then raises what is new (never what the owner dismissed, never twice),
+ * links every finding found to the revision whose checks found it, and resolves the open findings in the scope that
+ * were not found again: that is how "a later revision resolves it". A revision whose checks found something stays
+ * `applied`; it becomes `verified` once none of its findings is still open.
+ */
+import type { WikiStore } from '../store.js';
+import { WikiError } from '../store.js';
+
+export const FINDING_KINDS = ['lifespan', 'prose', 'deduction', 'identity_copy'] as const;
+export type FindingKind = (typeof FINDING_KINDS)[number];
+export type FindingItemKind = 'entity' | 'fact' | 'block';
+
+/** What a check found, before it is stored. */
+export interface Found {
+  readonly kind: FindingKind;
+  readonly key: string;
+  /** The entity it is on (where it shows: the entity's findings, the agent's list). */
+  readonly entity: number | null;
+  readonly item: { readonly kind: FindingItemKind; readonly id: number } | null;
+  /** One or two sentences, quoting what it found. */
+  readonly text: string;
+  readonly details?: Record<string, unknown>;
+}
+
+/** The records a check examined: open findings of these kinds about them, not found again, are resolved. */
+export interface Scope {
+  readonly kinds: readonly FindingKind[];
+  /** `${item_kind}:${item_id}` of each record examined; for findings on an entity alone, `entity:${id}`. */
+  readonly items: ReadonlySet<string>;
+}
+
+export interface FindingRow {
+  readonly id: number;
+  readonly uid: string;
+  readonly wiki_id: number;
+  readonly kind: FindingKind;
+  readonly key: string;
+  readonly entity_id: number | null;
+  readonly item_kind: FindingItemKind | null;
+  readonly item_id: number | null;
+  readonly text: string;
+  readonly details: string;
+  readonly state: 'open' | 'resolved' | 'dismissed';
+  readonly revision_id: number | null;
+  readonly closed_rev: number | null;
+  readonly reason: string | null;
+  readonly created_at: number;
+  readonly closed_at: number | null;
+}
+
+export interface Reconciled {
+  /** Findings raised now. */
+  readonly raised: FindingRow[];
+  /** Findings already open that the checks found again. */
+  readonly again: FindingRow[];
+  /** Open findings in the scope the checks no longer find, now resolved. */
+  readonly resolved: FindingRow[];
+}
+
+export class Findings {
+  constructor(private readonly store: WikiStore) {}
+
+  private get db() {
+    return this.store.db;
+  }
+
+  finding(uid: string): FindingRow {
+    const f = this.db.prepare<[string], FindingRow>('SELECT * FROM findings WHERE uid = ?').get(uid);
+    if (!f) throw new WikiError('NOT_FOUND', `No finding ${uid}.`);
+    return f;
+  }
+
+  /** Stores what checks over `scope` found, for revision `rev` (null: the import). */
+  reconcile(wikiId: number, rev: number | null, scope: Scope, found: readonly Found[]): Reconciled {
+    const raised: FindingRow[] = [];
+    const again: FindingRow[] = [];
+    const resolved: FindingRow[] = [];
+    const now = this.store.now();
+    const openByKey = this.db.prepare<[number, string], FindingRow>(
+      "SELECT * FROM findings WHERE wiki_id = ? AND key = ? AND state = 'open'",
+    );
+    const dismissed = this.db.prepare<[number, string], { key: string }>(
+      'SELECT key FROM finding_dismissals WHERE wiki_id = ? AND key = ?',
+    );
+    const link = this.db.prepare(
+      'INSERT OR IGNORE INTO finding_revisions (finding_id, revision_id) VALUES (?, ?)',
+    );
+    const seen = new Set<string>();
+    for (const f of found) {
+      if (seen.has(f.key)) continue;
+      seen.add(f.key);
+      const open = openByKey.get(wikiId, f.key);
+      if (open) {
+        if (rev !== null) link.run(open.id, rev);
+        again.push(open);
+        continue;
+      }
+      if (dismissed.get(wikiId, f.key)) continue;
+      const id = Number(
+        this.db
+          .prepare(
+            `INSERT INTO findings (uid, wiki_id, kind, key, entity_id, item_kind, item_id, text, details, revision_id, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            this.store.uid('fi'),
+            wikiId,
+            f.kind,
+            f.key,
+            f.entity,
+            f.item?.kind ?? null,
+            f.item?.id ?? null,
+            f.text,
+            JSON.stringify(f.details ?? {}),
+            rev,
+            now,
+          ).lastInsertRowid,
+      );
+      if (rev !== null) link.run(id, rev);
+      raised.push(this.db.prepare<[number], FindingRow>('SELECT * FROM findings WHERE id = ?').get(id)!);
+    }
+    // Open findings about the records examined that were not found again are resolved by this revision.
+    if (scope.items.size && scope.kinds.length) {
+      const byItem = this.db.prepare<[string, number], FindingRow>(
+        `SELECT * FROM findings WHERE item_kind = ? AND item_id = ? AND state = 'open'`,
+      );
+      const byEntity = this.db.prepare<[number], FindingRow>(
+        `SELECT * FROM findings WHERE entity_id = ? AND item_kind IS NULL AND state = 'open'`,
+      );
+      for (const it of scope.items) {
+        const [kind, id] = it.split(':') as [string, string];
+        const rows = kind === 'entity' ? byEntity.all(Number(id)) : byItem.all(kind, Number(id));
+        for (const r of rows) {
+          if (r.wiki_id !== wikiId || !scope.kinds.includes(r.kind) || seen.has(r.key)) continue;
+          this.close(r, 'resolved', rev, null);
+          resolved.push(r);
+        }
+      }
+    }
+    return { raised, again, resolved };
+  }
+
+  /** Closes a finding, and verifies each revision none of whose findings is still open. */
+  private close(
+    f: FindingRow,
+    state: 'resolved' | 'dismissed',
+    rev: number | null,
+    reason: string | null,
+  ): void {
+    this.db
+      .prepare('UPDATE findings SET state = ?, closed_rev = ?, reason = ?, closed_at = ? WHERE id = ?')
+      .run(state, rev, reason, this.store.now(), f.id);
+    for (const { revision_id } of this.db
+      .prepare<[number], { revision_id: number }>(
+        'SELECT revision_id FROM finding_revisions WHERE finding_id = ?',
+      )
+      .all(f.id))
+      this.verifyIfClear(revision_id);
+  }
+
+  /** A checked revision with no open finding is verified. */
+  verifyIfClear(revisionId: number): boolean {
+    const open = this.db
+      .prepare<[number], { n: number }>(
+        `SELECT COUNT(*) AS n FROM finding_revisions fr JOIN findings f ON f.id = fr.finding_id
+          WHERE fr.revision_id = ? AND f.state = 'open'`,
+      )
+      .get(revisionId)!.n;
+    if (open > 0) return false;
+    return (
+      this.db
+        .prepare("UPDATE revisions SET state = 'verified' WHERE id = ? AND state = 'applied'")
+        .run(revisionId).changes > 0
+    );
+  }
+
+  /** The owner dismisses a finding: closed, and its key remembered so it is never raised again in this wiki. */
+  dismiss(wikiId: number, uid: string, reason = ''): FindingRow {
+    const f = this.finding(uid);
+    if (f.wiki_id !== wikiId) throw new WikiError('NOT_FOUND', `No finding ${uid} in this wiki.`);
+    if (f.state !== 'open') throw new WikiError('INVALID', `Finding ${uid} is already ${f.state}.`);
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          'INSERT OR REPLACE INTO finding_dismissals (wiki_id, key, reason, dismissed_at) VALUES (?, ?, ?, ?)',
+        )
+        .run(wikiId, f.key, reason, this.store.now());
+      this.close(f, 'dismissed', null, reason || null);
+    })();
+    return this.finding(uid);
+  }
+
+  /** Findings, newest first, by entity, kind, revision (the one whose checks found it) and state. */
+  list(
+    wikiId: number,
+    o: {
+      entity?: number;
+      kind?: FindingKind;
+      revision?: number;
+      state?: 'open' | 'resolved' | 'dismissed' | 'all';
+      offset?: number;
+      limit?: number;
+    } = {},
+  ): { total: number; findings: FindingRow[] } {
+    const where = ['f.wiki_id = ?'];
+    const params: (string | number)[] = [wikiId];
+    const state = o.state ?? 'open';
+    if (state !== 'all') {
+      where.push('f.state = ?');
+      params.push(state);
+    }
+    if (o.entity !== undefined) {
+      where.push('f.entity_id = ?');
+      params.push(o.entity);
+    }
+    if (o.kind !== undefined) {
+      where.push('f.kind = ?');
+      params.push(o.kind);
+    }
+    let from = 'findings f';
+    if (o.revision !== undefined) {
+      from = 'findings f JOIN finding_revisions fr ON fr.finding_id = f.id';
+      where.push('fr.revision_id = ?');
+      params.push(o.revision);
+    }
+    const sql = `FROM ${from} WHERE ${where.join(' AND ')}`;
+    const total = this.db
+      .prepare<(string | number)[], { n: number }>(`SELECT COUNT(*) AS n ${sql}`)
+      .get(...params)!.n;
+    const findings = this.db
+      .prepare<(string | number)[], FindingRow>(`SELECT f.* ${sql} ORDER BY f.id DESC LIMIT ? OFFSET ?`)
+      .all(...params, Math.min(Math.max(1, o.limit ?? 50), 500), Math.max(0, o.offset ?? 0));
+    return { total, findings };
+  }
+
+  /** The findings a revision's checks found (open first). */
+  ofRevision(revisionId: number): FindingRow[] {
+    return this.db
+      .prepare<[number], FindingRow>(
+        `SELECT f.* FROM findings f JOIN finding_revisions fr ON fr.finding_id = f.id WHERE fr.revision_id = ?
+          ORDER BY f.state = 'open' DESC, f.id`,
+      )
+      .all(revisionId);
+  }
+}

@@ -21,7 +21,9 @@ import {
 import { openWikiDatabase, type OpenWikiOptions } from './db.js';
 import { entityImpact, impactOf, type EntityImpact, type Impact } from './impact.js';
 import { viewHref, type WikiView } from './views.js';
-import { Revisions, type ApplyResult } from './revisions.js';
+import { localRefs, Revisions, type ApplyResult, type Op } from './revisions.js';
+import { operationWords, type OpNamer } from './op-words.js';
+import { Findings, type FindingKind, type FindingRow } from './checks/findings.js';
 import {
   WikiError,
   WikiStore,
@@ -132,7 +134,7 @@ export interface SearchHit {
     entityName: string | null;
     snippet: string;
   }[];
-  readonly facts: readonly (FactView & { entityName: string; formerly: boolean })[];
+  readonly facts: readonly (FactView & { entityName: string; formerly: boolean; stub?: boolean })[];
 }
 
 /** A typed link (W2a.2): to an entity, a document of it, or a wiki-level document alone. */
@@ -176,6 +178,8 @@ export interface RevisionInWords {
   readonly housekeeping: boolean;
   readonly changes: string[];
   readonly impact: { item: string; dependents: number; examples: string[] }[];
+  /** W3b amendment: a draft's operations in words (numbered from 1, as remove and replace count them). */
+  readonly operations?: string[];
 }
 
 /** W3a: a revision as the Wiki review page shows it. */
@@ -186,9 +190,44 @@ export interface ReviewRevision extends RevisionInWords {
   /** Changes left unsaid (a large revision is described by its first ones). */
   readonly more?: number;
   readonly revertedBy: string[];
-  /** W3b's findings (names check, identity copies); empty until then. */
-  readonly findings: string[];
+  /** W3b (ADR 0114): the findings this revision's live checks found, open first. */
+  readonly findings: FindingView[];
   readonly canRevert: boolean;
+}
+
+/** W3b (ADR 0114): a finding as agents and the Review page see it. */
+export interface FindingView {
+  readonly finding: string;
+  readonly kind: FindingKind;
+  readonly state: 'open' | 'resolved' | 'dismissed';
+  readonly text: string;
+  readonly entity: string | null;
+  readonly entityName: string | null;
+  readonly item: { readonly kind: string; readonly uid: string } | null;
+  /** The revision whose checks raised it (null: the import). */
+  readonly raisedBy: string | null;
+  /** The revision that resolved it, when one did. */
+  readonly resolvedBy?: string;
+  /** The owner's reason, when dismissed. */
+  readonly reason?: string;
+  readonly createdAt: number;
+}
+
+/** W3b (ADR 0114): a question for the owner, with its answer once given (and the ruling it became). */
+export interface QuestionView {
+  readonly question: string;
+  readonly kind: string;
+  readonly text: string;
+  readonly sides?: string[];
+  readonly context?: string;
+  readonly items: string[];
+  readonly state: 'open' | 'answered';
+  /** Who asked: the author of the revision that raised it (an agent, a revert by the owner, the import). */
+  readonly askedBy: string | null;
+  readonly createdAt: number;
+  readonly answer?: string;
+  readonly answeredAt?: number;
+  readonly ruling?: string;
 }
 
 /** W3a: an overlap question a revert left open, with both versions in words. */
@@ -836,7 +875,20 @@ export class WikiService {
    * Full-text search (design 4E): passages, and facts (every name an entity has ever had, earlier ones labelled
    * "formerly"). Each hit points at the exact block or fact.
    */
-  search(wiki: string, text: string, o: { limit?: number } = {}): SearchHit {
+  /**
+   * W3b (ADR 0114): an entity with no prose of its own yet (no block in any of its documents, its person's for a life):
+   * a stub, as the names check makes them.
+   */
+  isStub(entityId: number): boolean {
+    return !this.db
+      .prepare<[number, number], { x: number }>(
+        `SELECT 1 AS x FROM documents d JOIN blocks b ON b.document_id = d.id
+          WHERE d.entity_id = COALESCE((SELECT person_id FROM entities WHERE id = ?), ?) AND d.deleted = 0 AND b.deleted = 0 LIMIT 1`,
+      )
+      .get(entityId, entityId);
+  }
+
+  search(wiki: string, text: string, o: { limit?: number; stubs?: boolean } = {}): SearchHit {
     const w = this.wiki(wiki);
     const q = ftsQuery(text);
     if (!q) return { blocks: [], facts: [] };
@@ -867,11 +919,16 @@ export class WikiService {
         `SELECT f.* FROM facts_fts JOIN facts f ON f.id = facts_fts.rowid
           WHERE facts_fts MATCH ? AND f.wiki_id = ? AND f.deleted = 0 ORDER BY rank LIMIT ?`,
       )
-      .all(q, w.id, limit)
-      .map((f) => ({
+      .all(q, w.id, o.stubs === false ? limit * 5 : limit)
+      .map((f) => ({ f, stub: this.isStub(f.subject_id) }))
+      // W3b: stubs filtered out of browsing on request (`stubs: false`); otherwise marked.
+      .filter((x) => o.stubs !== false || !x.stub)
+      .slice(0, limit)
+      .map(({ f, stub }) => ({
         ...this.factView(f, say),
         entityName: this.store.entity(f.subject_id).display_name,
         formerly: isFormerName(f, this.store.entity(f.subject_id).display_name),
+        ...(stub ? { stub: true } : {}),
       }));
     return { blocks, facts };
   }
@@ -1151,6 +1208,127 @@ export class WikiService {
       }));
   }
 
+  /**
+   * W3b (ADR 0114; W3 part 9): the wiki's questions for the owner, every kind (an agent's `wiki_ask`, a revert's overlap,
+   * a date the calendar could not keep), open first then the latest answered, each with its sides and context, the
+   * records it names, and its answer and the ruling the answer became.
+   */
+  questions(
+    wiki: string,
+    o: { state?: 'open' | 'answered' | 'all'; offset?: number; limit?: number } = {},
+  ): { total: number; questions: QuestionView[] } {
+    const w = this.wiki(wiki);
+    const state = o.state ?? 'open';
+    const where = state === 'all' ? '' : ' AND q.state = ?';
+    const params: (string | number)[] = state === 'all' ? [w.id] : [w.id, state];
+    const total = this.db
+      .prepare<(string | number)[], { n: number }>(
+        `SELECT COUNT(*) AS n FROM questions q WHERE q.wiki_id = ?${where}`,
+      )
+      .get(...params)!.n;
+    const rows = this.db
+      .prepare<
+        (string | number)[],
+        {
+          id: number;
+          uid: string;
+          kind: string;
+          text: string;
+          details: string;
+          state: 'open' | 'answered';
+          answer: string | null;
+          answered_at: number | null;
+          created_at: number;
+          ruling: string | null;
+          author: string | null;
+        }
+      >(
+        `SELECT q.id, q.uid, q.kind, q.text, q.details, q.state, q.answer, q.answered_at, q.created_at,
+                r.uid AS ruling, v.author
+           FROM questions q LEFT JOIN rulings r ON r.id = q.ruling_id LEFT JOIN revisions v ON v.id = q.created_rev
+          WHERE q.wiki_id = ?${where}
+          ORDER BY q.state = 'open' DESC, COALESCE(q.answered_at, q.created_at) DESC, q.id DESC LIMIT ? OFFSET ?`,
+      )
+      .all(...params, Math.min(Math.max(1, o.limit ?? 50), 200), Math.max(0, o.offset ?? 0));
+    const items = this.db.prepare<
+      [number, number],
+      { item_kind: 'entity' | 'fact' | 'block'; item_id: number }
+    >(
+      `SELECT item_kind, item_id FROM question_items WHERE question_id = ?
+       UNION SELECT 'fact', id FROM facts WHERE question_id = ? AND deleted = 0`,
+    );
+    return {
+      total,
+      questions: rows.map((q) => {
+        const d = JSON.parse(q.details) as { sides?: string[]; context?: string };
+        return {
+          question: q.uid,
+          kind: q.kind,
+          text: q.text,
+          ...(d.sides?.length ? { sides: d.sides } : {}),
+          ...(d.context ? { context: d.context } : {}),
+          items: items.all(q.id, q.id).map((i) => this.store.uidOf(i.item_kind, i.item_id)),
+          state: q.state,
+          askedBy: q.author,
+          createdAt: q.created_at,
+          ...(q.answer !== null ? { answer: q.answer } : {}),
+          ...(q.answered_at !== null ? { answeredAt: q.answered_at } : {}),
+          ...(q.ruling ? { ruling: q.ruling } : {}),
+        };
+      }),
+    };
+  }
+
+  /**
+   * W3b (ADR 0114; W3 part 9): the owner answers a question, in their own words. When they say the answer settles canon
+   * it becomes a ruling as well: the owner's words, the summary they give, today's date, and the question's entities and
+   * facts as its scope. One revision by the owner; reverting it opens the question again.
+   */
+  answerQuestion(
+    wiki: string,
+    question: string,
+    o: { answer: string; ruling?: { summary: string }; author?: string; today?: string },
+  ): ApplyResult & { ruling?: string } {
+    const w = this.wiki(wiki);
+    const q = this.db
+      .prepare<[string, number], { id: number; state: string; kind: string }>(
+        'SELECT id, state, kind FROM questions WHERE uid = ? AND wiki_id = ?',
+      )
+      .get(question, w.id);
+    if (!q) throw new WikiError('NOT_FOUND', `No question ${question}.`);
+    if (q.state !== 'open')
+      throw new WikiError('REVISION_STATE', `Question ${question} is already answered.`);
+    const answer = o.answer.trim();
+    if (!answer) throw new WikiError('INVALID', 'An answer needs words.');
+    const scope = this.db
+      .prepare<[number, number], { item_kind: 'entity' | 'fact'; item_id: number }>(
+        `SELECT item_kind, item_id FROM question_items WHERE question_id = ? AND item_kind IN ('entity', 'fact')
+         UNION SELECT 'fact', id FROM facts WHERE question_id = ? AND deleted = 0`,
+      )
+      .all(q.id, q.id)
+      .map((i) => this.store.uidOf(i.item_kind, i.item_id));
+    const ops: unknown[] = [];
+    if (o.ruling)
+      ops.push({
+        op: 'create_ruling',
+        ref: '$ruling',
+        summary: o.ruling.summary.trim() || answer.slice(0, 120),
+        words: answer,
+        decidedOn: o.today ?? new Date(this.store.now()).toISOString().slice(0, 10),
+        ...(scope.length ? { scope } : {}),
+      });
+    ops.push({ op: 'answer_question', question, answer, ...(o.ruling ? { ruling: '$ruling' } : {}) });
+    const r = this.edit(
+      wiki,
+      {
+        author: o.author ?? 'owner',
+        summary: `${o.ruling ? 'Ruling: answered' : 'Answered'} ${question}`,
+      },
+      ops,
+    );
+    return { ...r, ...(r.refs.$ruling ? { ruling: r.refs.$ruling } : {}) };
+  }
+
   // --------------------------------------------------------------------------------------------- writing
 
   workstream(wiki: string, title: string): string {
@@ -1207,8 +1385,79 @@ export class WikiService {
     return this.revisions.open(this.wiki(wiki).id, o);
   }
 
-  addOperations(revision: string, ops: readonly unknown[]) {
-    return this.revisions.add(revision, ops);
+  /**
+   * Adds operations to a draft. W3b amendment: checked as they are added (`validate`, the default for an open draft):
+   * uids chosen now, a name created twice refused, the draft so far tried. A revision applied at once (edit) and the
+   * import skip it: applying checks the same things.
+   */
+  addOperations(revision: string, ops: readonly unknown[], o: { validate?: boolean } = {}) {
+    return this.revisions.add(revision, ops, { validate: o.validate ?? true });
+  }
+
+  /** W3b amendment: takes operation `index` (from 1) out of a draft, or replaces it with others. */
+  changeOperation(wiki: string, revision: string, index: number, replacement: readonly unknown[] | null) {
+    this.revisionOf(wiki, revision);
+    return this.revisions.change(revision, index, replacement);
+  }
+
+  /**
+   * W3b amendment: what a draft creates, so later calls in the same draft can name it: each `$ref` with its operation,
+   * and for an entity or document its type and name.
+   */
+  draftRefs(
+    revision: string,
+  ): { ref: string; kind: 'entity' | 'document' | 'other'; name?: string; type?: string }[] {
+    const ops = JSON.parse(this.revisions.revision(revision).ops) as Op[];
+    const out: { ref: string; kind: 'entity' | 'document' | 'other'; name?: string; type?: string }[] = [];
+    for (const op of ops) {
+      const r = (op as { ref?: string }).ref;
+      if (op.op === 'create_entity') {
+        if (r) out.push({ ref: r, kind: 'entity', name: op.name, type: op.type });
+        if (op.firstLife) out.push({ ref: op.firstLife, kind: 'entity', name: op.name, type: 'incarnation' });
+      } else if (op.op === 'create_document') {
+        if (r) out.push({ ref: r, kind: 'document', name: op.name });
+      } else if (r) out.push({ ref: r, kind: 'other' });
+    }
+    return out;
+  }
+
+  /** W3b amendment: a draft's operations in words. */
+  operationsInWords(revision: string): string[] {
+    const rev = this.revisions.revision(revision);
+    const ops = JSON.parse(rev.ops) as Op[];
+    const refs = localRefs(ops);
+    const local = (r: string) => (r.startsWith('$') ? (refs[r] ? `${refs[r]} (${r})` : r) : null);
+    const safe = (fn: () => string, r: string) => {
+      try {
+        return fn();
+      } catch {
+        return r;
+      }
+    };
+    const say: OpNamer = {
+      entity: (r) => local(r) ?? safe(() => `“${this.store.follow(this.store.entity(r)).display_name}”`, r),
+      document: (r) =>
+        local(r) ??
+        safe(() => {
+          const d = this.store.document(r);
+          return `document “${d.name}”${d.entity_id !== null ? ` of ${this.store.entity(d.entity_id).display_name}` : ''}`;
+        }, r),
+      fact: (r) =>
+        local(r) ??
+        safe(() => {
+          const f = this.store.fact(r);
+          return `${this.store.entity(this.store.uidOf('entity', f.subject_id)).display_name}’s ${f.property} (${r})`;
+        }, r),
+      block: (r) =>
+        local(r) ??
+        safe(() => {
+          const b = this.store.block(r);
+          const t = b.text.length > 50 ? `${b.text.slice(0, 49)}…` : b.text;
+          return `block ${r} (“${t}”)`;
+        }, r),
+      other: (r) => local(r) ?? r,
+    };
+    return ops.map((op, i) => `${i + 1}. ${operationWords(op, say)}`);
   }
 
   preview(revision: string) {
@@ -1239,12 +1488,18 @@ export class WikiService {
   previewInWords(revision: string): RevisionInWords & { result: ApplyResult } {
     const rev = this.revisions.revision(revision);
     let hk = false;
-    const p = this.revisions.preview(revision, (changes) => {
-      const one = collapseChanges(changes as RecordChange[]);
-      hk = isHousekeeping(one);
-      const say = this.sayer(rev.wiki_id);
-      return describeChanges(one, say);
-    });
+    let p: ReturnType<Revisions['preview']>;
+    try {
+      p = this.revisions.preview(revision, (changes) => {
+        const one = collapseChanges(changes as RecordChange[]);
+        hk = isHousekeeping(one);
+        const say = this.sayer(rev.wiki_id);
+        return describeChanges(one, say);
+      });
+    } catch (e) {
+      // W3b amendment: a conflict reads the same as at apply, with what the record says now.
+      throw this.explainConflict(e);
+    }
     const touched = collapseChanges(p.changes as RecordChange[]).filter((c) => c.before !== null);
     return {
       revision,
@@ -1252,6 +1507,7 @@ export class WikiService {
       summary: rev.summary,
       state: rev.state,
       housekeeping: hk,
+      operations: this.operationsInWords(revision),
       changes: p.words ?? [],
       impact: this.impactOf(touched),
       result: p.result,
@@ -1296,6 +1552,9 @@ export class WikiService {
       summary: rev.summary,
       state: rev.state,
       housekeeping: rev.housekeeping === 1,
+      ...(rev.state === 'draft' || rev.state === 'abandoned'
+        ? { operations: this.operationsInWords(revision) }
+        : {}),
       changes,
       ...(total > one.length ? { more: total - one.length } : {}),
       impact: [],
@@ -1312,7 +1571,7 @@ export class WikiService {
   /**
    * W3a (design 5D): the Wiki review page: a wiki's revisions, newest first, each with its author, summary, changes in
    * words (the first `changes` of them), state, what it reverts and what reverted it, and whether it can be reverted.
-   * Findings come with W3b's checks; until then the list is empty.
+   * W3b: each with the findings its live checks found, open first.
    */
   reviewPage(
     wiki: string,
@@ -1338,11 +1597,78 @@ export class WikiService {
         ...v,
         createdAt: r.created_at,
         revertedBy: revertedBy.all(r.id).map((x) => x.uid),
-        findings: [] as string[],
+        findings: new Findings(this.store).ofRevision(r.id).map((f) => this.findingView(f)),
         canRevert: v.state === 'applied' || v.state === 'verified',
       };
     });
     return { total, offset, revisions };
+  }
+
+  /** W3b (ADR 0114): a finding in words, with its records named by uid. */
+  findingView(f: FindingRow): FindingView {
+    const revUid = (id: number | null) =>
+      id === null
+        ? null
+        : (this.db.prepare<[number], { uid: string }>('SELECT uid FROM revisions WHERE id = ?').get(id)
+            ?.uid ?? null);
+    const e = f.entity_id !== null ? this.store.entity(f.entity_id) : null;
+    const resolvedBy = f.state === 'resolved' ? revUid(f.closed_rev) : null;
+    return {
+      finding: f.uid,
+      kind: f.kind,
+      state: f.state,
+      text: f.text,
+      entity: e?.uid ?? null,
+      entityName: e?.display_name ?? null,
+      item:
+        f.item_kind !== null && f.item_id !== null
+          ? { kind: f.item_kind, uid: this.store.uidOf(f.item_kind, f.item_id) }
+          : null,
+      raisedBy: revUid(f.revision_id),
+      ...(resolvedBy ? { resolvedBy } : {}),
+      ...(f.state === 'dismissed' && f.reason ? { reason: f.reason } : {}),
+      createdAt: f.created_at,
+    };
+  }
+
+  /**
+   * W3b (ADR 0114; W3 part 7f): a wiki's findings (open by default), newest first, by entity (uid or any name), kind or
+   * the revision whose checks found them. Paged.
+   */
+  findings(
+    wiki: string,
+    o: {
+      entity?: string;
+      kind?: FindingKind;
+      revision?: string;
+      state?: 'open' | 'resolved' | 'dismissed' | 'all';
+      offset?: number;
+      limit?: number;
+    } = {},
+  ): { total: number; findings: FindingView[] } {
+    const w = this.wiki(wiki);
+    const entity = o.entity !== undefined ? this.entityRow(w, o.entity).id : undefined;
+    const revision = o.revision !== undefined ? this.revisionOf(wiki, o.revision).id : undefined;
+    const r = new Findings(this.store).list(w.id, {
+      ...(entity !== undefined ? { entity } : {}),
+      ...(o.kind ? { kind: o.kind } : {}),
+      ...(revision !== undefined ? { revision } : {}),
+      ...(o.state ? { state: o.state } : {}),
+      ...(o.offset !== undefined ? { offset: o.offset } : {}),
+      ...(o.limit !== undefined ? { limit: o.limit } : {}),
+    });
+    return { total: r.total, findings: r.findings.map((f) => this.findingView(f)) };
+  }
+
+  /**
+   * W3b: the owner dismisses a finding, with a reason. Remembered: the same finding is never raised again. A revision
+   * none of whose findings is still open becomes verified.
+   */
+  dismissFinding(wiki: string, finding: string, reason: string): FindingView {
+    const w = this.wiki(wiki);
+    const f = new Findings(this.store).finding(finding);
+    if (f.wiki_id !== w.id) throw new WikiError('NOT_FOUND', `No finding ${finding} in this wiki.`);
+    return this.findingView(new Findings(this.store).dismiss(w.id, finding, reason));
   }
 
   /**
@@ -1431,12 +1757,27 @@ export class WikiService {
     changes: readonly RecordChange[],
   ): { item: string; dependents: number; examples: string[] }[] {
     const out: { item: string; dependents: number; examples: string[] }[] = [];
+    // W3b amendment: a document that changes owner counts for the entity it leaves (what refers to that entity).
+    const items = new Set<string>();
     for (const c of changes.slice(0, 50)) {
-      if (c.kind !== 'fact' && c.kind !== 'entity') continue;
-      const i = impactOf(this.store, c.uid, { depth: 2, limit: 100 });
+      if (c.kind === 'fact' || c.kind === 'entity') items.add(c.uid);
+      if (c.kind === 'document') {
+        const b = c.before as { entity?: string | null } | null;
+        const a = c.after as { entity?: string | null };
+        if (b?.entity && b.entity !== a.entity) items.add(b.entity);
+      }
+    }
+    for (const uid of items) {
+      let i: Impact;
+      try {
+        i = impactOf(this.store, uid, { depth: 2, limit: 100 });
+      } catch {
+        continue;
+      }
       if (i.entries.length === 0) continue;
+      const name = uid.startsWith('e_') ? this.store.entity(uid).display_name : null;
       out.push({
-        item: c.uid,
+        item: name ? `${name} (${uid})` : uid,
         dependents: i.entries.length,
         examples: i.entries.slice(0, 5).map((e) => `${e.kind} ${e.uid} of ${e.entityName} (${e.rel})`),
       });
@@ -1546,7 +1887,7 @@ export class WikiService {
   ): ApplyResult {
     const rev = this.openRevision(wiki, o);
     try {
-      this.addOperations(rev, ops);
+      this.addOperations(rev, ops, { validate: false });
       return this.apply(rev);
     } catch (e) {
       this.db.prepare("UPDATE revisions SET state = 'abandoned' WHERE uid = ? AND state = 'draft'").run(rev);
@@ -1560,6 +1901,84 @@ export class WikiService {
     o: { author: string; summary?: string; workstream?: string },
   ): ApplyResult {
     return this.revisions.revert(this.wiki(wiki).id, revision, o);
+  }
+
+  /**
+   * W3b amendment: reverts several revisions together, all or none, newest first (so a later revision that depends on
+   * an earlier one is undone before it).
+   */
+  revertTogether(
+    wiki: string,
+    revisions: readonly string[],
+    o: { author: string; summary?: string; workstream?: string },
+  ): ApplyResult[] {
+    const w = this.wiki(wiki);
+    const rows = [...new Set(revisions)].map((r) => this.revisionOf(wiki, r)).sort((a, b) => b.id - a.id);
+    return this.db.transaction(() => rows.map((r) => this.revisions.revert(w.id, r.uid, o)))();
+  }
+
+  /**
+   * W3b amendment: what a revert restored, in a sentence: the entities brought back (with their documents and open
+   * questions) and the redirects removed, the records put back, and what it left as questions.
+   */
+  revertInWords(result: ApplyResult): string | null {
+    const r = result.revert;
+    if (!r) return null;
+    const parts: string[] = [];
+    const rows = this.db
+      .prepare<[string], { item_kind: ItemKind; item_id: number; before: string | null; after: string }>(
+        'SELECT c.item_kind, c.item_id, c.before, c.after FROM changes c JOIN revisions v ON v.id = c.revision_id WHERE v.uid = ? ORDER BY c.id',
+      )
+      .all(result.revision);
+    const say = (uid: string) => {
+      try {
+        return this.store.entity(uid).display_name;
+      } catch {
+        return uid;
+      }
+    };
+    for (const c of rows) {
+      if (c.item_kind !== 'entity' || !c.before) continue;
+      const b = JSON.parse(c.before) as { deleted: boolean; redirect?: string; displayName: string };
+      const a = JSON.parse(c.after) as {
+        deleted: boolean;
+        redirect?: string;
+        displayName: string;
+        type?: string;
+      };
+      if (b.deleted && !a.deleted) {
+        const id = c.item_id;
+        const docs = this.db
+          .prepare<[number], { n: number }>(
+            'SELECT COUNT(*) AS n FROM documents WHERE entity_id = ? AND deleted = 0',
+          )
+          .get(id)!.n;
+        const qs = this.db
+          .prepare<[number], { n: number }>(
+            "SELECT COUNT(*) AS n FROM question_items i JOIN questions q ON q.id = i.question_id WHERE i.item_kind = 'entity' AND i.item_id = ? AND q.state = 'open'",
+          )
+          .get(id)!.n;
+        const withs = [
+          docs ? `${docs} document${docs === 1 ? '' : 's'}` : null,
+          qs ? `${qs} open question${qs === 1 ? '' : 's'}` : null,
+        ].filter(Boolean);
+        parts.push(
+          `restored the entity “${a.displayName}”${withs.length ? ` with its ${withs.join(' and ')}` : ''}${b.redirect ? `; removed its redirect to ${say(b.redirect)}` : ''}`,
+        );
+      } else if (!b.deleted && a.deleted)
+        parts.push(`removed “${b.displayName}”, which the reverted revision created`);
+    }
+    const counts = new Map<string, number>();
+    for (const x of r.restored) if (x.kind !== 'entity') counts.set(x.kind, (counts.get(x.kind) ?? 0) + 1);
+    const rest = [...counts].map(([k, n]) => `${n} ${k}${n === 1 ? '' : 's'}`);
+    if (rest.length) parts.push(`put back ${rest.join(', ')} as they were`);
+    if (r.questions.length)
+      parts.push(
+        `left ${r.questions.length} question${r.questions.length === 1 ? '' : 's'} where later work changed the same thing${r.questions.some((q) => q.later?.length) ? ` (in the way: ${[...new Set(r.questions.flatMap((q) => q.later ?? []))].join(', ')})` : ''}`,
+      );
+    return parts.length
+      ? `Reverting ${r.reverted}: ${parts.join('; ')}.`
+      : `Reverting ${r.reverted}: nothing needed putting back.`;
   }
 }
 

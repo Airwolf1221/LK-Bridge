@@ -76,6 +76,8 @@ import {
 } from './plan.js';
 import { checkCalendar, pairChronologyRows, type ChronologyDoc } from './chronology.js';
 import { compareIdentityCopy } from './identity-copies.js';
+import { Findings, type Found } from '../checks/findings.js';
+import { normName } from '../checks/names.js';
 import { emptyReport, finishReport, type ImportReport } from './report.js';
 import { layWorld, type BridgeReader, type ProjectInfo, type World } from './source.js';
 
@@ -91,7 +93,7 @@ const NAV_REASON = 'a [NAV] index';
 /** W2b (part 4 item 2): the identity fields a relationship page copies from its participants. */
 const IDENTITY_COPY = new Set(['culture', 'surname', 'given_name']);
 
-export const IMPORT_VERSION = 'w2b-3';
+export const IMPORT_VERSION = 'w3b-1';
 const NOTE = 'imported without dates';
 const PLACEHOLDERS = new Set([
   'unestablished',
@@ -153,6 +155,11 @@ export interface ImportOptions {
    * images settled of those it holds. Called often; cheap work only.
    */
   readonly onProgress?: (p: ImportProgress) => void;
+  /**
+   * W3b (ADR 0114): write into a wiki that is primary (the canon) all the same, laying LegendKeeper over it. The CLI's
+   * `--rebuild`, given only with the owner's confirmation; without it a writing import into a primary wiki is refused.
+   */
+  readonly rebuild?: boolean;
 }
 
 /** OPS1 (ADR 0111): a run's progress (ImportOptions.onProgress). */
@@ -425,6 +432,8 @@ export class Importer {
   private subjects = new Map<string, Subject>();
   /** Page id → the entity uid its mentions resolve to. */
   private pageEntity = new Map<string, string>();
+  /** W3b amendment: places already counted in the containment report (factsOf may run more than once for a subject). */
+  private readonly containmentCounted = new Set<string>();
   private presentPoint: DatePoint | null = null;
   /** Page id → its child pages' ids. */
   private children = new Map<string, string[]>();
@@ -472,6 +481,7 @@ export class Importer {
     const t0 = Date.now();
     this.project = this.bridge.project(this.o.project);
     this.report.project = this.project.name;
+    if (!this.o.dryRun && !this.o.planOnly && !this.o.rebuild) this.refuseIfPrimary();
     this.tell({ phase: 'reading' });
     const world = await layWorld(this.source, this.project.id, this.o.upTo ? { upTo: this.o.upTo } : {});
     if (!world)
@@ -1351,6 +1361,31 @@ export class Importer {
   private dispose(plan: PagePlan, disposition: string, reason: string) {
     plan.disposition = disposition;
     plan.reason = reason;
+  }
+
+  /**
+   * W3b amendment: the place a place's page sat under in LegendKeeper: the index of another place (a continent, realm
+   * or realmship, or any place) directly above its own index or page, or above one "… Regions" or "… Settlements &
+   * Locations" folder there. Under anything else (a polity's index, a navigation index, another folder): none.
+   */
+  private containerOf(s: Subject): { uid: string; name: string } | null {
+    let cur = this.plans.get(s.anchor)?.parentId ?? null;
+    for (let hop = 0; cur && hop < 2; hop++) {
+      const p = this.plans.get(cur);
+      if (!p) return null;
+      // A continent's "… Regions" or "… Settlements & Locations" folder (often an index of its own) is passed through.
+      if (hop === 0 && /(?:^|\s)(?:Regions|Settlements\s*&\s*Locations)$/iu.test(p.display.trim())) {
+        cur = p.parentId;
+        continue;
+      }
+      const owner = p.subject ? this.subjects.get(p.subject) : undefined;
+      if (owner && owner.anchor === p.id && owner.key !== s.key) {
+        const uid = owner.type === 'place' ? this.pageEntity.get(owner.anchor) : undefined;
+        return uid ? { uid, name: owner.name } : null;
+      }
+      return null;
+    }
+    return null;
   }
 
   private entityUid(subjectKey: string) {
@@ -3012,12 +3047,26 @@ export class Importer {
     out.dropped = this.identityCopies.size;
     out.disagree = [];
     out.placeholders = 0;
+    out.deferrals = 0;
     if (!this.wikiExists()) return;
-    const theirs = this.svc.db.prepare<[string, string, string], { value_text: string | null }>(
-      `SELECT DISTINCT f.value_text FROM facts f JOIN entities s ON s.id = f.subject_id
+    const theirs = this.svc.db.prepare<
+      [string, string, string],
+      { value_text: string | null; former: number }
+    >(
+      `SELECT DISTINCT f.value_text, f.end_date IS NOT NULL AS former FROM facts f JOIN entities s ON s.id = f.subject_id
         WHERE f.property = ? AND f.deleted = 0 AND s.deleted = 0
           AND (s.uid = ? OR s.person_id = (SELECT id FROM entities WHERE uid = ?))`,
     );
+    const valuesOf = (property: string, uid: string) => {
+      const rows = theirs.all(property, uid, uid).filter((r) => r.value_text !== null);
+      const now = [...new Set(rows.filter((r) => !r.former).map((r) => r.value_text!))];
+      return {
+        now,
+        former: [...new Set(rows.filter((r) => r.former).map((r) => r.value_text!))].filter(
+          (v) => !now.includes(v),
+        ),
+      };
+    };
     out.notCompared = [];
     // W2b.2 (ADR 0110): every name a participant goes by (display name, aliases, given name), for attribution.
     const namesOf = (uid: string, display: string): string[] => {
@@ -3027,29 +3076,35 @@ export class Importer {
       if (!given.some(Boolean) && /\s/u.test(display.trim())) out.push(display.trim().split(/\s+/u)[0]!);
       return out;
     };
+    // W3b (ADR 0114; part 7e): each genuine disagreement is an open finding on the participant, on import and on every
+    // re-import; one no longer found is resolved, and one the owner dismissed is never raised again.
+    const found: Found[] = [];
+    const examined = new Set<string>();
     for (const c of this.identityCopies.values()) {
       const parts = c.participants.map((uid) => {
         let name = uid;
+        let id: number | null = null;
         try {
-          name = this.svc.store.entity(uid).display_name;
+          const e = this.svc.store.entity(uid);
+          name = e.display_name;
+          id = e.id;
         } catch {
           // not written (a dry run before the first import): its uid stands
         }
-        return {
-          participant: name,
-          names: namesOf(uid, name),
-          values: theirs
-            .all(c.property, uid, uid)
-            .map((r) => r.value_text)
-            .filter((v): v is string => v !== null),
-        };
+        if (id !== null) examined.add(`entity:${id}`);
+        const v = valuesOf(c.property, uid);
+        return { uid, id, participant: name, names: namesOf(uid, name), values: v.now, former: v.former };
       });
       const v = compareIdentityCopy(c.value, parts);
-      const shown = parts.map((p) => ({ participant: p.participant, values: p.values }));
+      const shown = parts.map((p) => ({
+        participant: p.participant,
+        values: [...p.values, ...p.former.map((f) => `${f} (former)`)],
+      }));
       if (v.kind === 'placeholder') out.placeholders++;
+      else if (v.kind === 'deferral') out.deferrals++;
       else if (v.kind === 'not_compared')
         out.notCompared.push({ page: c.page, key: c.key, value: c.value, why: v.why, participants: shown });
-      else if (v.kind === 'disagree')
+      else if (v.kind === 'disagree') {
         out.disagree.push({
           page: c.page,
           key: c.key,
@@ -3057,9 +3112,51 @@ export class Importer {
           participants: shown,
           disagreeing: v.who,
         });
+        for (const p of parts) {
+          if (p.id === null || !v.who.includes(p.participant)) continue;
+          const own = [...p.values.map((x) => `“${x}”`), ...p.former.map((x) => `“${x}” (former)`)].join(
+            ', ',
+          );
+          found.push({
+            kind: 'identity_copy',
+            key: `identity_copy:${p.uid}:${c.property}:${normName(c.page)}:${normName(c.value)}`,
+            entity: p.id,
+            item: null,
+            text: `The relationship page “${c.page}” gives ${p.participant}’s ${c.key} as “${c.value}”, but ${p.participant}’s own is ${own || 'not set'}.`,
+            details: {
+              page: c.page,
+              key: c.key,
+              property: c.property,
+              copy: c.value,
+              values: p.values,
+              former: p.former,
+            },
+          });
+        }
+      }
     }
     out.notCompared.sort((a, b) => a.page.localeCompare(b.page) || a.key.localeCompare(b.key));
     out.disagree.sort((a, b) => a.page.localeCompare(b.page) || a.key.localeCompare(b.key));
+    if (this.o.dryRun) return;
+    // Every open identity-copy finding is in the scope: the import examines every copy each time.
+    const wikiId = this.svc.wiki(this.wiki).id;
+    for (const r of this.svc.db
+      .prepare<[number], { entity_id: number }>(
+        "SELECT DISTINCT entity_id FROM findings WHERE wiki_id = ? AND kind = 'identity_copy' AND state = 'open' AND entity_id IS NOT NULL",
+      )
+      .all(wikiId))
+      examined.add(`entity:${r.entity_id}`);
+    const r = new Findings(this.svc.store).reconcile(
+      wikiId,
+      null,
+      { kinds: ['identity_copy'], items: examined },
+      found,
+    );
+    out.findings = {
+      raised: r.raised.length,
+      open: r.raised.length + r.again.length,
+      resolved: r.resolved.length,
+    };
   }
 
   /** A subject's facts: sidebar rows mapped by the table, life dates, former names; a timeline event's date and participants. */
@@ -3194,6 +3291,27 @@ export class Importer {
       }
     }
     curLife = 0;
+    // W3b amendment (ADR 0114): a place's physical containment from where its page sat in LegendKeeper, where its own
+    // sidebar does not say. Undated, as every imported fact; never control or sovereignty.
+    if (s.type === 'place') {
+      const given = [...facts.values()].some((f) => f.property === 'contained_in');
+      const within = given ? null : this.containerOf(s);
+      const c = (this.report.containment ??= { derived: 0, given: 0, examples: [] });
+      if (!this.containmentCounted.has(s.key)) {
+        this.containmentCounted.add(s.key);
+        if (given) c.given++;
+        else if (within) {
+          c.derived++;
+          if (c.examples.length < 5) c.examples.push(`${s.name} in ${within.name}`);
+        }
+      }
+      if (within)
+        add(
+          'contained_in',
+          { entity: within.uid },
+          { ...undated(), note: `${NOTE}; from the LegendKeeper hierarchy` },
+        );
+    }
     for (const [a, note] of aliases)
       add('alias', { text: a }, { ...undated(), ...(note ? { note: `${note} (${NOTE})` } : {}) });
     // W2b.2 (ADR 0110): an owner's grouping ruling: the entity's other names, citing the ruling.
@@ -4119,7 +4237,7 @@ export class Importer {
           summary: `Working page “${plan.display}” (unapplied)`,
           workstream,
         });
-        this.svc.addOperations(rev, ops);
+        this.svc.addOperations(rev, ops, { validate: false });
         this.svc.db
           .prepare(
             "INSERT INTO import_keys (wiki_id, key, item_kind, item_uid, source) VALUES (?, ?, 'revision', ?, ?) ON CONFLICT (wiki_id, key) DO UPDATE SET item_uid = excluded.item_uid, source = excluded.source",
@@ -4369,6 +4487,21 @@ export class Importer {
       library: this.world.libraryAssets,
     };
     this.report.lifeDates.other = this.bridge.otherConsistencyFacts(this.project.id);
+  }
+
+  /** W3b: a primary wiki is the canon: the import (and so the shadow sync) writes into it only when told to rebuild. */
+  private refuseIfPrimary() {
+    const row = this.svc.db
+      .prepare<[string], { primary_since: number | null }>('SELECT primary_since FROM wikis WHERE slug = ?')
+      .get(this.wiki);
+    if (row?.primary_since == null) return;
+    throw new WikiError(
+      'WIKI_PRIMARY',
+      `The wiki ${this.wiki} has been primary since ${new Date(row.primary_since).toISOString()}: it is the canon, so ` +
+        'the import will not write into it. To lay LegendKeeper over it all the same, run the import with --rebuild ' +
+        'and the owner’s confirmation (see docs/runbook-wiki-switch-over.md).',
+      { since: row.primary_since },
+    );
   }
 
   private wikiExists(): boolean {

@@ -26,7 +26,15 @@ const EXPECTED: [string, string[]][] = [
   ['Quality', ['Appraisal', 'Audits', 'Automation', 'Clean-up', 'Evaluation', 'Inconsistencies']],
   [
     'Repository',
-    ['Archive and lifecycle', 'Chronology', 'Repository Tree', 'Tagging', 'Wiki', 'Wiki review'],
+    [
+      'Archive and lifecycle',
+      'Chronology',
+      'Repository Tree',
+      'Tagging',
+      'Wiki',
+      'Wiki questions',
+      'Wiki review',
+    ],
   ],
   [
     'Setup',

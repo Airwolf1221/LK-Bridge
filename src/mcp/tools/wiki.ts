@@ -16,6 +16,7 @@ import { WikiError } from '../../wiki/store.js';
 import { textDate } from '../../wiki/import/dates.js';
 import { viewOf } from '../../wiki/views.js';
 import { trialSlug } from '../../wiki/trial.js';
+import { FINDING_KINDS } from '../../wiki/checks/findings.js';
 import type { McpToolProvider } from '../server.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
 import { errorResult, projectArg, render, withProject, type ProjectDeps, type ToolDeps } from './shape.js';
@@ -24,8 +25,11 @@ import { errorResult, projectArg, render, withProject, type ProjectDeps, type To
 export const WIKI_READ_MAX_CHARS = 40_000;
 export const WIKI_READ_DEFAULT_CHARS = 12_000;
 
-const SHADOW =
+const SHADOW_NOTE =
   'The live wiki is a shadow of LegendKeeper (the source of truth); only the import writes to it. Changes are tried in the trial wiki (wiki: "trial").';
+/** W3b (ADR 0114): in primary the live wiki holds the canon. */
+const PRIMARY_NOTE =
+  'The live wiki holds the canon; the trial wiki (wiki: "trial") is a copy for trying changes.';
 
 const ref = (what: string) => z.string().min(1).max(300).describe(what);
 const dateArg = z
@@ -152,7 +156,9 @@ export function wikiTools(
   deps: ToolDeps,
   wiki: () => WikiService | null,
   trial: () => WikiService | null = () => null,
+  o: { mode?: 'shadow' | 'primary' } = {},
 ): McpToolProvider[] {
+  const SHADOW = o.mode === 'primary' ? PRIMARY_NOTE : SHADOW_NOTE;
   const call = (
     a: { project?: string | undefined; wiki?: 'live' | 'trial' | undefined },
     fn: (c: Ctx) => unknown,
@@ -391,13 +397,22 @@ export function wikiTools(
     inputSchema: z.object({
       text: z.string().min(1).max(300).describe('Words to find.'),
       limit: z.number().int().min(1).max(50).optional().describe('Hits of each kind (default 20).'),
+      stubs: z
+        .boolean()
+        .optional()
+        .describe(
+          'Include stubs (entities with no prose of their own yet, marked stub: true)? Default true; false leaves them out of browsing.',
+        ),
       wiki: wikiArg,
       project: projectArg,
     }),
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
       call(a, ({ svc, slug }) => {
-        const r = svc.search(slug, a.text, { limit: a.limit ?? 20 });
+        const r = svc.search(slug, a.text, {
+          limit: a.limit ?? 20,
+          ...(a.stubs === false ? { stubs: false } : {}),
+        });
         return {
           passages: r.blocks,
           facts: r.facts.map((f) => ({
@@ -405,6 +420,7 @@ export function wikiTools(
             entityName: f.entityName,
             ...factLine(f),
             ...(f.formerly ? { formerly: true } : {}),
+            ...(f.stub ? { stub: true } : {}),
           })),
         };
       }),
@@ -504,10 +520,11 @@ export function wikiTools(
 
   const questions = defineTool({
     name: 'wiki_open_questions',
-    title: 'The wiki’s open questions (read-only)',
+    title: 'The wiki’s questions and their answers (read-only)',
     access: 'read',
-    description: `The wiki's open questions for the owner (dates a calendar change could not keep, unresolved facts), each with the records it names. Paged. ${SHADOW} Cost: none.`,
+    description: `The wiki's questions for the owner (an agent's wiki_ask, a revert's overlap, a date a calendar change could not keep, unresolved facts), each with its sides, context and the records it names, open first; and the owner's answers, each with the ruling it became when the owner said it settles canon. state: open (the default; the latest answers come too), answered or all. Paged. ${SHADOW} Cost: none.`,
     inputSchema: z.object({
+      state: z.enum(['open', 'answered', 'all']).optional(),
       limit: z.number().int().min(1).max(200).optional(),
       offset: z.number().int().min(0).max(100_000).optional(),
       wiki: wikiArg,
@@ -516,14 +533,66 @@ export function wikiTools(
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
       call(a, ({ svc, slug }) => {
-        const all = svc.openQuestions(slug);
         const offset = a.offset ?? 0;
-        const limit = a.limit ?? 50;
-        return { total: all.length, offset, questions: all.slice(offset, offset + limit) };
+        const state = a.state ?? 'open';
+        const r = svc.questions(slug, { state, offset, limit: a.limit ?? 50 });
+        // W3b (ADR 0114): with the open questions, the latest answers, so an agent that asked sees what the owner said.
+        const answered = state === 'open' ? svc.questions(slug, { state: 'answered', limit: 10 }) : null;
+        return {
+          total: r.total,
+          offset,
+          questions: r.questions,
+          ...(answered && answered.total
+            ? { answered: answered.questions, answeredTotal: answered.total }
+            : {}),
+        };
       }),
   });
 
-  return [entity, read, search, asOf, impact, why, questions];
+  const findings = defineTool({
+    name: 'wiki_findings',
+    title: 'The wiki’s findings (read-only)',
+    access: 'read',
+    description: `What the live checks found and left open (W3b): a fact dated outside its subject's life (lifespan), prose that contradicts an identity fact or uses a name not held at its date (prose), a necessary deduction whose sources changed (deduction), a relationship page's copy of a participant's identity that disagrees with their own (identity_copy). List them by entity (uid or any name), kind or the revision that found them, so a scheduled agent can work through them: a finding closes when a later revision puts it right, or when the owner dismisses it on the Review page. Newest first, paged. ${SHADOW} Cost: none.`,
+    inputSchema: z.object({
+      entity: ref('Entity uid (e_…), address or any name.').optional(),
+      kind: z.enum(FINDING_KINDS).optional().describe('lifespan, prose, deduction or identity_copy.'),
+      revision: z.string().min(1).max(100).optional().describe('The revision (r_…) whose checks found them.'),
+      state: z
+        .enum(['open', 'resolved', 'dismissed', 'all'])
+        .optional()
+        .describe('open (the default), resolved, dismissed or all.'),
+      limit: z.number().int().min(1).max(200).optional(),
+      offset: z.number().int().min(0).max(100_000).optional(),
+      wiki: wikiArg,
+      project: projectArg,
+    }),
+    annotations: READ_ANNOTATIONS,
+    handler: (a) =>
+      call(a, ({ svc, slug }) => {
+        const offset = a.offset ?? 0;
+        const r = svc.findings(slug, {
+          ...(a.entity !== undefined ? { entity: a.entity } : {}),
+          ...(a.kind ? { kind: a.kind } : {}),
+          ...(a.revision !== undefined ? { revision: a.revision } : {}),
+          ...(a.state ? { state: a.state } : {}),
+          offset,
+          limit: a.limit ?? 50,
+        });
+        return {
+          total: r.total,
+          offset,
+          findings: r.findings,
+          ...(r.total === 0
+            ? { note: 'No findings match.' }
+            : {
+                note: 'Put a finding right with a revision (it then resolves on its own); only the owner dismisses one.',
+              }),
+        };
+      }),
+  });
+
+  return [entity, read, search, asOf, impact, why, questions, findings];
 }
 
 /** One page of a document's blocks as Markdown, cut at a block boundary within the limit. */

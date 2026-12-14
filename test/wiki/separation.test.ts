@@ -73,6 +73,7 @@ describe('settings', () => {
       dbPath: '/var/lib/lk-bridge/wiki.db',
       // W3a: the trial wiki beside the wiki by default.
       trialDbPath: '/var/lib/lk-bridge/wiki-trial.db',
+      mode: 'shadow',
       shadowSync: false,
       imageDir: '/var/lib/lk-bridge/wiki-images',
       imageServing: 'bridge',
@@ -96,6 +97,7 @@ describe('settings', () => {
       enabled: true,
       dbPath: '/srv/w.db',
       trialDbPath: '/srv/wiki-trial.db',
+      mode: 'shadow',
       shadowSync: false,
       // W2b: the image directory beside the bridge's database by default, served by the bridge.
       imageDir: '/srv/wiki-images',

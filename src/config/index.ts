@@ -71,6 +71,10 @@ export const MAIN_ENV_SCHEMA = z.object({
   // W2a (ADR 0105): the shadow period's sync. Off by default; with WIKI_ENABLED, each change snapshot re-imports the
   // pages it took and each full snapshot is checked against the wiki (drift reported). Never a LegendKeeper request.
   WIKI_SHADOW_SYNC: bool(false),
+  // W3b (ADR 0114): who holds the canon. shadow (the default): LegendKeeper, the wiki kept in step and refusing writes;
+  // primary: the wiki (the sync stops, the write tools work on the live wiki, LegendKeeper's page tools are withdrawn).
+  // Read at start; set on the server as step 5 of docs/runbook-wiki-switch-over.md.
+  WIKI_MODE: z.enum(['shadow', 'primary']).default('shadow'),
   // W2b (ADR 0108): the wiki's image store, one WebP file per fingerprint (fanned out by its first hex digits); unset:
   // wiki-images/ next to DB_PATH. And who sends the files: the bridge (default, after its session check) or Caddy
   // (from disk, once the bridge has said yes; docs/runbook-deploy.md, "Wiki images").
@@ -140,8 +144,10 @@ export interface Config {
     readonly dbPath: string;
     /** W3a (ADR 0113): WIKI_TRIAL_DB_PATH, or wiki-trial.db next to the wiki's file. */
     readonly trialDbPath: string;
-    /** W2a (ADR 0105): keep the wiki in step with new snapshots (WIKI_SHADOW_SYNC; only with WIKI_ENABLED). */
+    /** W2a (ADR 0105): keep the wiki in step with new snapshots (WIKI_SHADOW_SYNC; only with WIKI_ENABLED, never primary). */
     readonly shadowSync: boolean;
+    /** W3b (ADR 0114): WIKI_MODE, who holds the canon (only with WIKI_ENABLED; shadow otherwise). */
+    readonly mode: 'shadow' | 'primary';
     /** W2b (ADR 0108): the image store's directory (WIKI_IMAGE_DIR, or wiki-images/ next to DB_PATH). */
     readonly imageDir: string;
     /** W2b: who sends an image's bytes once the session is checked (WIKI_IMAGE_SERVING). */
@@ -430,7 +436,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       enabled: e.WIKI_ENABLED,
       dbPath: wikiDbPath(e.DB_PATH, e.WIKI_DB_PATH),
       trialDbPath: wikiTrialDbPath(wikiDbPath(e.DB_PATH, e.WIKI_DB_PATH), e.WIKI_TRIAL_DB_PATH),
-      shadowSync: e.WIKI_ENABLED && e.WIKI_SHADOW_SYNC,
+      // W3b: in primary the wiki holds the canon, so nothing from LegendKeeper is synced into it.
+      shadowSync: e.WIKI_ENABLED && e.WIKI_SHADOW_SYNC && e.WIKI_MODE !== 'primary',
+      mode: e.WIKI_ENABLED ? e.WIKI_MODE : 'shadow',
       imageDir: wikiImageDir(e.DB_PATH, e.WIKI_IMAGE_DIR),
       imageServing: e.WIKI_IMAGE_SERVING,
     },

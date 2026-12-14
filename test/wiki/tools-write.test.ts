@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { McpToolProvider } from '../../src/mcp/server.js';
 import type { ToolDeps } from '../../src/mcp/tools/shape.js';
 import { wikiTools } from '../../src/mcp/tools/wiki.js';
-import { authorOf, wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
+import { authorOf, WIKI_GUIDE, wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
 import { runImport } from '../../src/wiki/import/importer.js';
 import { BridgeReader } from '../../src/wiki/import/source.js';
 import { WikiService } from '../../src/wiki/service.js';
@@ -93,7 +93,7 @@ function firstParagraph(md: string): { anchor: string; text: string } {
 }
 
 describe('the wiki write tools', () => {
-  it('are twelve; all but the guide write; each with a short description', () => {
+  it('are thirteen; all but the guide write; each with a short description', () => {
     const names = wikiWriteTools(
       deps,
       () => null,
@@ -107,6 +107,7 @@ describe('the wiki write tools', () => {
       'wiki_rename',
       'wiki_rehome',
       'wiki_merge',
+      'wiki_delete',
       'wiki_revert',
       'wiki_workstream',
       'wiki_ask',
@@ -140,7 +141,23 @@ describe('the wiki write tools', () => {
     const before = await readCore();
     const p = firstParagraph(before.markdown);
     const changed = p.text.replace(/(\p{L}+)/u, 'Truly $1');
-    const r = await call('wiki_edit', { document: before.document, markdown: `${p.anchor}\n${changed}` });
+    // W3b: the block's proper names are not mentions yet: the edit is refused, naming them and what they may be.
+    const refused = await call('wiki_edit', {
+      document: before.document,
+      markdown: `${p.anchor}\n${changed}`,
+    });
+    expect(refused.body.error.code).toBe('NAMES_UNRESOLVED');
+    expect(refused.body.error.message).toContain('“Mehrana al-Khalid”');
+    expect(refused.body.error.message).toMatch(/it may be Mehrana al-Khalid e_/);
+    expect(refused.body.error.message).toContain('“Archive of Tides”');
+    const r = await call('wiki_edit', {
+      document: before.document,
+      markdown: `${p.anchor}\n${changed}`,
+      names: [
+        { name: 'Mehrana al-Khalid', entity: 'Mehrana al-Khalid' },
+        { name: 'Archive of Tides', stub: 'institution' },
+      ],
+    });
     expect(r.isError, r.text).toBe(false);
     expect(r.body).toMatchObject({
       wiki: 'arkona-trial',
@@ -149,14 +166,23 @@ describe('the wiki write tools', () => {
     });
     expect(r.body.trial).toMatch(/trial wiki/i);
     expect(r.body.changes.join('\n')).toContain('{+Truly +}');
+    expect(r.body.state).toBe('verified');
+    expect(Object.keys(r.body.created)).toEqual(['$archive-of-tides']);
     expect(r.text.split('\n').at(-1)).toMatch(/^budget \(arkona\)/);
     const rev = trial.wiki()!.revisionInWords(r.body.revision);
     expect(rev.author).toBe('mcp:Claude desktop/writer');
     // The live wiki is untouched.
     expect((await readCore('live')).markdown).toBe(before.markdown);
     expect((await readCore()).markdown).toContain('Truly ');
-    // Sending back what is there changes nothing.
-    const same = await call('wiki_edit', { document: before.document, markdown: `${p.anchor}\n${changed}` });
+    // The names are mentions now; sending back what is there changes nothing.
+    const now = firstParagraph((await readCore()).markdown);
+    expect(now.text).toMatch(/\[\[[^\]]*Mehrana al-Khalid\]\]/);
+    // A name written as a link's text keeps its link (resolved by the stub, never turned into a mention).
+    expect(now.text).toContain('[Archive of Tides](https://example.org/tides)');
+    const same = await call('wiki_edit', {
+      document: before.document,
+      markdown: `${now.anchor}\n${now.text}`,
+    });
     expect(same.body.applied).toBe(false);
   });
 
@@ -182,7 +208,22 @@ describe('the wiki write tools', () => {
       markdown: [{ document: doc.document, markdown: `${p.anchor}\n${p.text} Indeed.` }],
     });
     expect(add.body.added).toBe(1);
+    // W3b: the preview lists the names still to resolve; they are resolved by adding them.
+    const early = await call('wiki_revision', { action: 'preview', revision: a });
+    // (Mehrana is a mention since the wiki_edit above; the link's text names the stub made there.)
+    expect(early.body.namesToResolve).toEqual([
+      expect.objectContaining({
+        name: 'Archive of Tides',
+        mayBe: [expect.objectContaining({ name: 'Archive of Tides', type: 'institution' })],
+      }),
+    ]);
+    await call('wiki_revision', {
+      action: 'add',
+      revision: a,
+      names: [{ name: 'Archive of Tides', entity: 'Archive of Tides' }],
+    });
     const prev = await call('wiki_revision', { action: 'preview', revision: a });
+    expect(prev.body.namesToResolve).toBeUndefined();
     expect(prev.body.wouldChange.join('\n')).toContain('{+ Indeed.+}');
     expect((await readCore()).markdown).not.toContain('Indeed.');
 
@@ -217,7 +258,7 @@ describe('the wiki write tools', () => {
       summary: 'A new cousin',
     });
     expect(r.isError, r.text).toBe(false);
-    const uid = r.body.created.$new;
+    const uid = r.body.created['$ilyas-merrow'];
     expect(uid).toMatch(/^e_/);
     const e = await call('wiki_entity', { entity: 'Ilyas Merrow', wiki: 'trial' });
     expect(e.body.documents.map((d: any) => d.name)).toEqual(['Biography']);
@@ -295,7 +336,22 @@ describe('the wiki write tools', () => {
     });
     expect(q.isError, q.text).toBe(false);
     const qs = await call('wiki_open_questions', { wiki: 'trial' });
-    expect(qs.body.questions.map((x: any) => x.text)).toContain('Is Tarek older than Mehrana?');
+    const asked = qs.body.questions.find((x: any) => x.text === 'Is Tarek older than Mehrana?');
+    expect(asked).toMatchObject({ sides: ['older', 'younger'], context: 'The biographies disagree.' });
+    // W3b: the owner answers on the Wiki questions page, and the agent sees the answer (and the ruling it became).
+    const ans = trial.wiki()!.answerQuestion('arkona-trial', asked.question, {
+      answer: 'Tarek is older, by four years.',
+      ruling: { summary: 'Tarek is the elder' },
+    });
+    const after = await call('wiki_open_questions', { wiki: 'trial' });
+    expect(after.body.questions.map((x: any) => x.question)).not.toContain(asked.question);
+    expect(after.body.answered).toEqual([
+      expect.objectContaining({
+        question: asked.question,
+        answer: 'Tarek is older, by four years.',
+        ruling: ans.ruling,
+      }),
+    ]);
 
     const w = await call('wiki_workstream', { action: 'open', title: 'Tarek’s family' });
     const d = await call('wiki_workstream', {
@@ -317,6 +373,30 @@ describe('the wiki write tools', () => {
   it('wiki_guide answers by topic; authors name the connection and profile', async () => {
     const g = await call('wiki_guide', { topic: 'markdown' });
     expect(g.body.guide).toContain('<!-- b_');
+    // W3b part 11 and the amendment: what the short guide covers, topic by topic.
+    const topic = async (t: string): Promise<string> =>
+      (await call('wiki_guide', { topic: t })).body.guide as string;
+    expect(await topic('operations')).toContain('"ref": "$desert"');
+    expect(await topic('operations')).toMatch(/fold_entity.*delete_entity \{entity, redirect\}/s);
+    const structure = await topic('structure');
+    for (const w of ['Devlet', 'Kulu Menkhet', 'as: documents', 'wiki_impact', 'contained_in'])
+      expect(structure).toContain(w);
+    const revisions = await topic('revisions');
+    for (const w of [
+      're-read it and redo',
+      'nothing is applied',
+      'reverting a revert is safe',
+      'original uids',
+      'together',
+    ])
+      expect(revisions).toContain(w);
+    expect(await topic('names')).toContain('After a split');
+    expect(await topic('canon')).toMatch(/established.*deduction.*unresolved/s);
+    expect(await topic('enrichment')).toMatch(/Mehrana and Yue Bailu.*stubs.*backlog/s);
+    expect(await topic('finding')).toContain('asOf');
+    for (const t of ['findings', 'workstreams']) expect((await topic(t)).length).toBeGreaterThan(100);
+    // Short: no topic runs past a long paragraph.
+    for (const t of Object.keys(WIKI_GUIDE)) expect(WIKI_GUIDE[t]!.length, t).toBeLessThan(1600);
     expect(authorOf(CTX)).toBe('mcp:Claude desktop/writer');
     expect(authorOf(undefined)).toBe('mcp');
   });

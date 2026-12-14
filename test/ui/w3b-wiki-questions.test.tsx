@@ -1,0 +1,122 @@
+// @vitest-environment jsdom
+/**
+ * W3b (ADR 0114; W3 part 9) on the Wiki questions page: every kind of question, a side picked in one click or an answer
+ * in the owner's words, made a ruling when the owner says so; answers listed; the live wiki read-only while a shadow.
+ */
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import type { Call } from './helpers';
+import { baseRoutes, installApi, renderApp, useDom } from './helpers';
+
+useDom();
+
+const NOW = Date.now();
+
+const asked = {
+  question: 'q_1',
+  kind: 'open',
+  text: 'Was Soraya born Rangawan or Khayali?',
+  sides: ['Rangawan', 'Khayali'],
+  context: 'Her biography says Rangawan; the relationship page says Khayali.',
+  items: ['e_1'],
+  state: 'open',
+  askedBy: 'mcp:Claude desktop/writer',
+  createdAt: NOW - 60_000,
+};
+const overlap = {
+  question: 'q_2',
+  kind: 'revert_overlap',
+  text: 'Reverting r_a would undo a change to block b_1 that a later edit has also changed. Which should stand?',
+  items: ['b_1'],
+  state: 'open',
+  askedBy: 'owner',
+  createdAt: NOW - 30_000,
+};
+const done = {
+  question: 'q_0',
+  kind: 'open',
+  text: 'Is Tarek the elder?',
+  items: [],
+  state: 'answered',
+  askedBy: 'mcp:Claude desktop/writer',
+  createdAt: NOW - 600_000,
+  answer: 'Yes, by four years.',
+  answeredAt: NOW - 300_000,
+  ruling: 'ru_1',
+};
+
+const routes = () => ({
+  ...baseRoutes(),
+  'GET /wiki/questions': (c: Call) => {
+    const q = new URLSearchParams(c.query);
+    const live = q.get('wiki') === 'live';
+    const answered = q.get('state') === 'answered';
+    return {
+      wiki: live ? 'live' : 'trial',
+      slug: 'baisheng-trial',
+      writable: !live,
+      total: answered ? 1 : 2,
+      questions: answered ? [done] : [asked, overlap],
+    };
+  },
+  'POST /wiki/questions/q_1/answer': {
+    revision: 'r_q',
+    ruling: 'ru_2',
+    message: 'Answered q_1 (r_q); your words are now ruling ru_2. Agents see both with wiki_open_questions.',
+  },
+  'POST /wiki/questions/q_2/answer': {
+    revision: 'r_q2',
+    message: 'Answered q_2 (r_q2). Agents see your answer with wiki_open_questions.',
+  },
+});
+
+const card = (uid: string) => within(document.querySelector<HTMLElement>(`article[data-question="${uid}"]`)!);
+
+describe('the Wiki questions page', () => {
+  it('shows each open question with its kind, sides, context and who asked; and the answers with their rulings', async () => {
+    installApi(routes());
+    renderApp('/ui/wiki-questions');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Wiki questions' })).toBeInTheDocument();
+    await screen.findByText('Was Soraya born Rangawan or Khayali?');
+    const q1 = card('q_1');
+    expect(q1.getByText('asked')).toBeInTheDocument();
+    expect(q1.getByTestId('context')).toHaveTextContent('Her biography says Rangawan');
+    expect(q1.getByRole('button', { name: 'This side is right: Khayali' })).toBeInTheDocument();
+    expect(q1.getByText(/asked by Claude desktop \(writer\)/)).toBeInTheDocument();
+    expect(card('q_2').getByText('revert overlap')).toBeInTheDocument();
+    const answered = within(screen.getByTestId('answered'));
+    expect(answered.getByText('“Yes, by four years.”')).toBeInTheDocument();
+    expect(answered.getByText('ruling ru_1')).toBeInTheDocument();
+  });
+
+  it('answers in the owner’s words and makes it a ruling; a side is one click', async () => {
+    const api = installApi(routes());
+    const user = userEvent.setup();
+    renderApp('/ui/wiki-questions');
+    await screen.findByText('Was Soraya born Rangawan or Khayali?');
+    const q1 = card('q_1');
+    await user.type(q1.getByLabelText('Or in your own words'), 'Rangawan by birth.');
+    await user.click(q1.getByRole('checkbox'));
+    await user.type(q1.getByLabelText('What the ruling decides (a line)'), 'Soraya was born Rangawan');
+    await user.click(q1.getByRole('button', { name: 'Answer q_1' }));
+    await waitFor(() => expect(api.find('POST', '/wiki/questions/q_1/answer')).toHaveLength(1));
+    expect(api.find('POST', '/wiki/questions/q_1/answer')[0]!.body).toEqual({
+      answer: 'Rangawan by birth.',
+      ruling: { summary: 'Soraya was born Rangawan' },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('questions-status')).toHaveTextContent('your words are now ruling ru_2'),
+    );
+  });
+
+  it('on the live wiki, questions are shown but not answered while it is a shadow', async () => {
+    installApi(routes());
+    const user = userEvent.setup();
+    renderApp('/ui/wiki-questions');
+    await screen.findByText('Was Soraya born Rangawan or Khayali?');
+    await user.click(screen.getByRole('radio', { name: 'Live wiki' }));
+    expect(await screen.findByTestId('questions-live-note')).toHaveTextContent('once the wiki is primary');
+    expect(card('q_1').getByRole('button', { name: 'This side is right: Rangawan' })).toBeDisabled();
+  });
+});

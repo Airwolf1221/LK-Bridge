@@ -45,6 +45,7 @@ import { WorkstreamsPage } from './pages/workstreams';
 import { EvaluationPanel } from './pages/evaluation';
 import { InconsistenciesPage } from './pages/inconsistencies';
 import { WikiReviewPage } from './pages/wiki-review';
+import { WikiQuestionsPage } from './pages/wiki-questions';
 import { CleanupPage } from './pages/cleanup';
 
 type Theme = 'system' | 'light' | 'dark';
@@ -91,6 +92,8 @@ export const NAV: NavItem[] = [
   { to: '/wiki', label: 'Wiki', group: 'Repository' },
   // W3a (ADR 0113): the wiki's revisions and the trial wiki.
   { to: '/wiki-review', label: 'Wiki review', group: 'Repository' },
+  // W3b (ADR 0114): the wiki's questions for the owner, answered (and made rulings) there.
+  { to: '/wiki-questions', label: 'Wiki questions', group: 'Repository' },
   { to: '/snapshots', label: 'Snapshots', group: 'Backups & Recovery' },
   { to: '/writers', label: 'Concurrent Writers', group: 'Limits' },
   { to: '/budgets', label: 'Request Budgets', group: 'Limits' },
@@ -188,6 +191,7 @@ export const ROUTES: { path: string; prefix?: boolean; render: (session: Session
   { path: '/templated-names', render: () => <TemplatedNamesPage /> },
   { path: '/inconsistencies', render: () => <InconsistenciesPage /> },
   { path: '/wiki-review', render: () => <WikiReviewPage /> },
+  { path: '/wiki-questions', render: () => <WikiQuestionsPage /> },
   { path: '/cleanup', render: () => <CleanupPage /> },
 ];
 

@@ -49,7 +49,7 @@ describe('identity copies on relationship pages (item 2)', () => {
     ]);
     expect(r.facts.unmapped.filter((u) => u.page.endsWith('Relationship'))).toEqual([]);
     expect(detailLines(r).join('\n')).toMatch(
-      /Identity copies on relationship pages \(2; .*\): dropped as duplicates .*; 0 placeholders; 1 not compared .*; 0 genuinely disagree/,
+      /Identity copies on relationship pages \(2; .*\): dropped as duplicates .*; 0 placeholders; 0 deferrals; 1 not compared .*; 0 genuinely disagree/,
     );
   });
 });
@@ -78,7 +78,7 @@ describe('identity copies: placeholders and listed values agree; only genuine co
       { participant: 'Tarek Voss', values: ['Vossic'] },
     ]);
     expect(detailLines(r).join('\n')).toMatch(
-      /; 2 placeholders; 0 not compared \(no participant to compare with\); 2 genuinely disagree with them \(canon inconsistencies/,
+      /; 2 placeholders; 0 deferrals; 0 not compared \(no participant to compare with\); 2 genuinely disagree with them \(open findings on the participants: 3, 3 raised/,
     );
   });
 });
