@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased — W4a The reading view, and the trial's loose ends
+
+The wiki can now be read as a wiki ([ADR 0119](adr/0119-w4a-the-reading-view-and-the-trials-loose-ends.md)).
+
+- **The reader at `/ui/w`**: its own layout without the admin sidebar, the same sign-in. "Read the wiki" in the
+  Repository group; "← Dashboard" back. The live wiki by default; a switch to the trial wiki, which then says "Trial
+  wiki: a copy agents write to. Nothing here is canon." Works on a phone: tables scroll sideways in their own box,
+  images fit, tabs work from the keyboard.
+- **Addresses**: `/ui/w/<address>` by address, uid or name. A former name or address says "X was formerly Y."; a folded,
+  merged or deleted uid lands on its target, saying what happened. `/ui/w/<address>/<document>` opens a tab;
+  `#b_<uid>` scrolls to the block and highlights it.
+- **The entity page**: the name as of the date with every earlier name and its dates; the type; identity facts with
+  their truth labelled (contested, unresolved, deduction, sources changed, a fact's note), never rounded into
+  certainty; a portrait from an approved reference image; each life of a reincarnated person, the one the date falls in
+  first; a tab per document with its scope, then Relationships, Lived timeline, Open questions and Mentioned in; a
+  sidebar of memberships and offices, what a place lies within, related sources, tags and active workstreams; stubs
+  marked.
+- **Documents render on the server**, from blocks through one ProseMirror schema module (`src/wiki/schema.ts`, on the
+  new dependency `prosemirror-model`, which W4b's editor will reuse), once per document version, cached. Mentions, fact
+  values and image names are **filled in when serving**, so a rename, merge or changed fact shows at once: a mention
+  links with the words written and its hover gives the type, the current name and "formerly". Only http(s), mailto and
+  wiki links; no stored HTML, no inline script or style.
+- **Finding things**: search (names with "formerly", passages linking to their blocks, facts; a type filter; exact names
+  first), browse by type with identity-fact filters and "hide stubs", a geography tree, the wiki-level documents and the
+  chronology in pages.
+- **One date for the page**: the date control defaults to the present (5A 931), says back what it understood ("Isar 5A
+  910"), explains a date it cannot read, and is carried in the address. Names, facts, sidebar, relationships and lives
+  follow it; documents are shown as written, saying so.
+- **Endpoints** under `/api/admin/wiki/read/…` (owner session; `wiki=live|trial`, `asOf`).
+- **Budgets** (p95 on the fixture world): an entity page's data under 100 ms, cached document HTML under 20 ms, a cold
+  render of a document of Arkona's largest size under 500 ms, search under 100 ms. CI's e2e job keeps desktop and phone
+  screenshots of an entity page (`reader-screenshots`).
+- **The trial's loose ends**: a placeholder followed by a qualifier ("Unknown at present") is still a placeholder (L1);
+  a mononym's surname is the established fact "no surname (mononym)", counted in the import report (L2); reverting
+  several revisions together is one revision (L3); "also unlinked" names the entity each name finds (L4); a document
+  renamed and moved at once says both (L5).
+- **Re-import the live wiki**: `IMPORT_VERSION` is now `w4a-1`. Then re-clone the trial wiki.
+
 ## Unreleased — CI1 Checks run on GitHub, not in the session
 
 - **A session no longer runs the whole suite** ([ADR 0118](adr/0118-ci1-checks-run-on-github-not-in-the-session.md)). The
