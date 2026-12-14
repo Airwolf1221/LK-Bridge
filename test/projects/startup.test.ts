@@ -5,6 +5,7 @@
  * Also: the single-project env form (LK_API_KEY, LK_PROJECT_ID) still boots and works, and a second bridge process is
  * refused for a database another live process serves.
  */
+import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -210,14 +211,24 @@ describe('one bridge process per database', () => {
     const dbPath = tempDb();
     const db = openDatabase(dbPath);
     runMigrations(db);
-    // Another live process on this host (pid 1 always exists) holds the database, with a fresh heartbeat.
-    db.prepare(
-      `INSERT INTO bridge_instance (slot, instance_id, pid, hostname, started_at, heartbeat_at)
-       VALUES (1, 'other', 1, ?, ?, ?)`,
-    ).run(hostname(), Date.now(), Date.now());
-    db.close();
-    await expect(startTwoProjects({ stack: { dbPath } })).rejects.toThrow(InstanceLockError);
-    await expect(startTwoProjects({ stack: { dbPath } })).rejects.toThrow(/pid 1 .*ADR 0023/);
+    // Another live process of this user on this host holds the database, with a fresh heartbeat. (OPS3, ADR 0115: it
+    // must be this user's: a pid owned by another user, such as pid 1 when the tests do not run as root, is never a
+    // bridge of ours, and counts as gone.)
+    const other = spawn('sleep', ['60'], { stdio: 'ignore' });
+    try {
+      const pid = other.pid!;
+      db.prepare(
+        `INSERT INTO bridge_instance (slot, instance_id, pid, hostname, started_at, heartbeat_at)
+         VALUES (1, 'other', ?, ?, ?, ?)`,
+      ).run(pid, hostname(), Date.now(), Date.now());
+      db.close();
+      await expect(startTwoProjects({ stack: { dbPath } })).rejects.toThrow(InstanceLockError);
+      await expect(startTwoProjects({ stack: { dbPath } })).rejects.toThrow(
+        new RegExp(`pid ${pid} .*ADR 0023`),
+      );
+    } finally {
+      other.kill('SIGKILL');
+    }
   });
 
   it('the guard: refuses a live holder, takes over a dead or silent one, and releases on shutdown', () => {
