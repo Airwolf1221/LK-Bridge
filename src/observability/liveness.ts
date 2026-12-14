@@ -170,12 +170,24 @@ function startedAtMs(procRoot: string, f: StatFields): number | null {
   return boot === null ? null : boot + (Number(f.startTicks) * 1000) / CLK_TCK;
 }
 
-/** About when a stopped process last ran: the scheduler's `se.exec_start` (ms on the monotonic clock). */
+/**
+ * About when a stopped process last ran: the scheduler's `se.exec_start` (ms on the scheduler's clock). That clock is
+ * not the monotonic clock: in a virtual machine it can fall tens of seconds behind it (time the machine was paused or
+ * not scheduled). So it is read against the scheduler's own "now": this thread's `se.exec_start` in `/proc/self/sched`,
+ * which is when this thread was last put on a CPU (it is running, so within a time slice of now). Only without that
+ * file (a fixture `/proc`) is the monotonic clock used.
+ */
 function lastRanMs(procRoot: string, pid: number, o: InspectOptions): number | null {
-  const m = /^se\.exec_start\s*:\s*([\d.]+)/m.exec(read(join(procRoot, String(pid), 'sched')) ?? '');
-  if (!m) return null;
-  const mono = o.monotonicMs ? o.monotonicMs() : Number(process.hrtime.bigint() / 1_000_000n);
-  const ago = mono - Number(m[1]);
+  const execStart = (text: string | null) => {
+    const m = /^se\.exec_start\s*:\s*([\d.]+)/m.exec(text ?? '');
+    return m ? Number(m[1]) : null;
+  };
+  const then = execStart(read(join(procRoot, String(pid), 'sched')));
+  if (then === null) return null;
+  const self = o.monotonicMs ? null : execStart(read(join(procRoot, 'self', 'sched')));
+  const nowOnItsClock =
+    self ?? (o.monotonicMs ? o.monotonicMs() : Number(process.hrtime.bigint() / 1_000_000n));
+  const ago = nowOnItsClock - then;
   if (!Number.isFinite(ago) || ago < 0) return null;
   return (o.now ?? Date.now)() - ago;
 }

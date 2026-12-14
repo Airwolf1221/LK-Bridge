@@ -77,7 +77,7 @@ parent, start time in clock ticks since boot) and answers:
   (`<boot id>:<start ticks>`) is not the one recorded, or (where none was recorded) it started more than 2 seconds after
   the run did;
 - **frozen**: state `T` (stopped, e.g. by Ctrl-Z) since the time the scheduler last ran it (`se.exec_start` in
-  `/proc/<pid>/sched`), with its frozen ancestors and the command that ends them all (`sudo kill -TERM <pids> && sudo
+  `/proc/<pid>/sched`, read against the reading thread's own, since in a virtual machine that clock can fall tens of seconds behind the monotonic one), with its frozen ancestors and the command that ends them all (`sudo kill -TERM <pids> && sudo
 kill -CONT <pids>`, or `fg` then Ctrl-C in its terminal);
 - **running** otherwise.
 
