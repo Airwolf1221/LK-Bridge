@@ -1,0 +1,125 @@
+/**
+ * W3b.2 (ADR 0117; the owner's trial of W3b): bridge_info said `current: true` while the chat's tool schemas lacked
+ * wiki_delete, wiki_findings, wiki_merge's fold option and wiki_revert's together. The bridge cannot see a chat's list,
+ * only the one its connection last fetched: the report says so, and names the newest tools so a person can tell. The
+ * newest are derived from the stage each tool (and each later option) arrived in, never kept by hand: every tool the
+ * bridge can list has a stage.
+ */
+import { describe, expect, it } from 'vitest';
+import * as z from 'zod';
+import { DEFAULT_TOOLS_SETTINGS } from '../../src/config/index.js';
+import type { McpToolProvider } from '../../src/mcp/server.js';
+import { createBridgeTools, type ToolDeps } from '../../src/mcp/tools/index.js';
+import { genericPackTool } from '../../src/mcp/tools/packs.js';
+import { wikiTools } from '../../src/mcp/tools/wiki.js';
+import { wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
+import {
+  LATER_OPTIONS,
+  STAGES,
+  TOOL_STAGES,
+  newestOf,
+  stageIndex,
+  stageOf,
+} from '../../src/mcp/tool-stages.js';
+import { toolsVersionOf, versionReport } from '../../src/mcp/tools-version.js';
+import { proposalTools } from '../../src/policy/mcp.js';
+import type { ProposalService } from '../../src/policy/proposals.js';
+
+const tool = (name: string) =>
+  ({
+    name,
+    description: name,
+    inputSchema: z.object({}),
+    handler: () => ({ content: [] }),
+  }) as unknown as McpToolProvider;
+
+/** Every tool the bridge can make: its own, the per-operation tools, the wiki's, the proposal tools and a pack's. */
+function everyTool(): McpToolProvider[] {
+  const deps = { settings: DEFAULT_TOOLS_SETTINGS } as unknown as ToolDeps;
+  return [
+    ...createBridgeTools(deps, { exposePerOpTools: true }),
+    ...wikiTools(deps, () => null),
+    ...wikiWriteTools(
+      deps,
+      () => null,
+      () => null,
+    ),
+    ...proposalTools({} as ProposalService),
+    genericPackTool(deps, 'arkona', 'arkona_', 'create_something'),
+  ];
+}
+
+describe('the stage each tool arrived in', () => {
+  it('every tool the bridge can list has one, of the known stages', () => {
+    const tools = everyTool();
+    expect(tools.length).toBeGreaterThan(200); // the 89 per-operation tools among them
+    const missing = tools.filter((t) => stageOf(t) === undefined).map((t) => t.name);
+    expect(missing, 'add these to TOOL_STAGES in src/mcp/tool-stages.ts').toEqual([]);
+    for (const t of tools) expect(STAGES, t.name).toContain(stageOf(t));
+  });
+
+  it('every entry names a tool, and every later option is later than its tool', () => {
+    const names = new Set(everyTool().map((t) => t.name));
+    for (const n of Object.keys(TOOL_STAGES)) expect(names, n).toContain(n);
+    expect(new Set(STAGES).size).toBe(STAGES.length);
+    for (const o of LATER_OPTIONS) {
+      expect(names, o.tool).toContain(o.tool);
+      expect(stageIndex(o.stage), o.words).toBeGreaterThan(stageIndex(TOOL_STAGES[o.tool]!));
+    }
+  });
+
+  it('the newest are those of the latest stage: W3b’s two tools and three options', () => {
+    expect(newestOf(everyTool())).toEqual({
+      stage: 'W3b',
+      words: [
+        'wiki_delete',
+        'wiki_findings',
+        'wiki_merge’s as: "documents" (fold-in)',
+        'wiki_revert’s together',
+        'wiki_revision’s remove and replace',
+      ],
+    });
+    // A connection shown no wiki tools is told of the newest it has.
+    const noWiki = everyTool().filter((t) => !t.name.startsWith('wiki_'));
+    expect(newestOf(noWiki)?.stage).toBe('I1.2');
+    // Retired names are never listed, so they never count.
+    expect(newestOf([{ name: 'wiki_delete', retired: true }])).toBeNull();
+  });
+});
+
+describe('what bridge_info can know about the tool list', () => {
+  it('names the newest tools and options the connection is shown, with their stage', () => {
+    const v = toolsVersionOf(
+      ['wiki_delete', 'wiki_findings', 'wiki_merge', 'wiki_revert', 'search'].map(tool),
+      '1.0.0',
+    );
+    expect(v.newest).toEqual([
+      'wiki_delete',
+      'wiki_findings',
+      'wiki_merge’s as: "documents" (fold-in)',
+      'wiki_revert’s together',
+    ]);
+    expect(v.newestStage).toBe('W3b');
+    const r = versionReport(v, v.id);
+    expect(r).toMatchObject({
+      lastFetched: v.id,
+      lastFetchedIsCurrent: true,
+      newest: v.newest,
+      newestStage: 'W3b',
+    });
+    expect(r.knows).toMatch(/the list this connection last fetched/);
+    expect(r.note).toMatch(
+      /The newest tools and options \(W3b\) are wiki_delete, wiki_findings, .*: if your tool list lacks any of them, it is older\./,
+    );
+  });
+
+  it('a connection shown only older tools is told of the newest it has; one shown no known tool, of none', () => {
+    expect(toolsVersionOf([tool('search')], '1.0.0')).toMatchObject({
+      newest: ['search'],
+      newestStage: 'v2 B2',
+    });
+    const v = toolsVersionOf([tool('not_a_tool')], '1.0.0');
+    expect(v.newest).toBeUndefined();
+    expect(versionReport(v, null)).not.toHaveProperty('newest');
+  });
+});

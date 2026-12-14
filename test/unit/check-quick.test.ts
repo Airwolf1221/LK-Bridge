@@ -1,5 +1,5 @@
 /**
- * CI1 (ADR 0117): `npm run check:quick` chooses its tests from the change and the recorded timings, and says what it left
+ * CI1 (ADR 0118): `npm run check:quick` chooses its tests from the change and the recorded timings, and says what it left
  * to CI. The choosing is pure; these tests give it fixture files and timings (nothing runs).
  */
 import { describe, expect, it } from 'vitest';

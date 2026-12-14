@@ -1,4 +1,4 @@
-# ADR 0117 — CI1: checks run on GitHub, not in the session
+# ADR 0118 — CI1: checks run on GitHub, not in the session
 
 **Status** Proposed, 14 December 2026. Changes the testing rule of `CLAUDE.md` (PLAN §12: "Tests: unit + contract (mock LK)
 must pass before finishing") and corrects the comment in `.github/workflows/ci.yml` that said every session runs the full

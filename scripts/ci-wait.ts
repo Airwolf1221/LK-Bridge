@@ -1,5 +1,5 @@
 /**
- * CI1 (ADR 0117): waits for CI's `check` job on one commit and reports it, so a session can run the full suite on GitHub
+ * CI1 (ADR 0118): waits for CI's `check` job on one commit and reports it, so a session can run the full suite on GitHub
  * (free here: the repository is public) instead of in its own container.
  *
  *   npm run ci:wait [sha]                       the commit's sha (default: HEAD)

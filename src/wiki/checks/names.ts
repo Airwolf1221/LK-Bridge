@@ -17,6 +17,7 @@
  */
 import type { Db } from '../../db/open.js';
 import { runsOf, type BlockContent, type Inline } from '../content.js';
+import { isPlaceholderName } from '../import/identity-copies.js';
 
 /** A name normalised for comparison: case, diacritics, hyphens, apostrophes and spacing ignored (“al-” = “Al ”). */
 export function normName(s: string): string {
@@ -135,7 +136,7 @@ function sentencesOf(run: readonly Inline[]): Sentence[] {
     for (const m of piece.matchAll(WORD)) {
       const between = piece.slice(at, m.index);
       if (/[,;:()[\]{}"“”«»—–/|]/u.test(between) || /(?:^|\s)['‘’]/u.test(between)) gap = true;
-      const w = m[0].replace(/['’‐-]+$/u, '');
+      const w = stripPossessive(m[0]);
       // The word right after a mention that opens the sentence stands where a sentence's first word does: capitalised
       // there, it may only be starting the sentence (“[[Soraya]] Was …” after a sentence ended before the mention).
       const afterOpening = words.length === 1 && words[0]!.text === '' && words[0]!.index === 0;
@@ -145,6 +146,14 @@ function sentencesOf(run: readonly Inline[]): Sentence[] {
     }
     if (/[,;:()[\]{}"“”«»—–/|]/u.test(piece.slice(at))) gap = true;
   }
+}
+
+/**
+ * W3b.2: a word as a name is looked up: trailing apostrophes and hyphens dropped, and a possessive (“Mehrana’s”,
+ * “Scriptorium's”, “the Sultans’”) set aside.
+ */
+export function stripPossessive(word: string): string {
+  return word.replace(/['’]s$/u, '').replace(/['’‐-]+$/u, '');
 }
 
 const isCap = (w: string) =>
@@ -314,6 +323,7 @@ export class NameDictionary {
       [string, number],
       {
         value_text: string;
+        property: string;
         id: number;
         uid: string;
         type_key: string;
@@ -321,7 +331,7 @@ export class NameDictionary {
         person_id: number | null;
       }
     >(
-      `SELECT f.value_text, e.id, e.uid, e.type_key, e.display_name, e.person_id
+      `SELECT f.value_text, f.property, e.id, e.uid, e.type_key, e.display_name, e.person_id
          FROM facts_fts JOIN facts f ON f.id = facts_fts.rowid JOIN entities e ON e.id = f.subject_id
         WHERE facts_fts MATCH ? AND f.wiki_id = ? AND f.deleted = 0 AND f.property IN ('name', 'alias')
           AND e.deleted = 0 LIMIT 200`,
@@ -339,6 +349,8 @@ export class NameDictionary {
       const seen = new Map<number, NamedEntity>();
       for (const r of this.find.all(`"${tokens.join(' ')}"`, this.wikiId)) {
         if (normName(r.value_text) !== norm) continue;
+        // W3b.2: a placeholder alias (“None established”, from imports before w3b-3) is no name.
+        if (r.property === 'alias' && isPlaceholderName(r.value_text)) continue;
         let e = { uid: r.uid, id: r.id, type: r.type_key, name: r.display_name };
         if (r.person_id !== null) {
           const p = this.db

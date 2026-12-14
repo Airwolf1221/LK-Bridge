@@ -10,7 +10,7 @@
  */
 import * as z from 'zod';
 import type { McpToolContext, McpToolProvider } from '../server.js';
-import type { WikiService } from '../../wiki/service.js';
+import type { SplitFollowUp, WikiService } from '../../wiki/service.js';
 import type { ApplyResult } from '../../wiki/revisions.js';
 import { WikiError } from '../../wiki/store.js';
 import { defineTool } from './define.js';
@@ -200,6 +200,8 @@ export function wikiWriteTools(
           }
         : {}),
       ...(r.resolved?.length ? { resolvedFindings: r.resolved.map((f) => f.uid) } : {}),
+      ...alsoUnlinkedOf(r),
+      ...toLinkOf(c.svc.splitFollowUpOf(r.revision)),
       changes: v.changes.slice(0, CHANGES_SHOWN),
       ...(v.changes.length > CHANGES_SHOWN ? { more: v.changes.length - CHANGES_SHOWN } : {}),
       ...(Object.keys(r.refs).length ? { created: r.refs } : {}),
@@ -324,8 +326,36 @@ export function wikiWriteTools(
           })),
         }
       : {}),
+    ...alsoUnlinkedOf(r),
     ...(r.findings?.length ? { findings: r.findings.map((f) => `${f.kind}: ${f.text}`) } : {}),
   });
+
+  /** W3b.2: after a split, the mentions and unlinked text that name the new entity, to link in a later edit. */
+  const toLinkOf = (list: readonly SplitFollowUp[] | undefined) =>
+    list?.length
+      ? {
+          toLink: list.map((x) => ({
+            entity: x.entity,
+            name: x.name,
+            mentionsOf: `${x.left.name} (${x.left.uid}) whose words name ${x.name}: ${x.mentions.length}`,
+            mentions: x.mentions,
+            unlinkedText: x.unlinkedText,
+            ...(x.truncated ? { more: 'more unlinked text than shown: wiki_impact lists it' } : {}),
+          })),
+          toLinkNote:
+            'After the split: these mentions still point at the entity the document left, and this text names the new entity without a link. Re-point or link them in a later edit (wiki_edit; [[New name|words]]).',
+        }
+      : {};
+
+  /** W3b.2: names already in an edited block's words and still unlinked: information, never refused. */
+  const alsoUnlinkedOf = (r: ApplyResult) =>
+    r.alsoUnlinked?.length
+      ? {
+          alsoUnlinked: r.alsoUnlinked.slice(0, 20).map((a) => ({ block: a.block, names: a.names })),
+          alsoUnlinkedNote:
+            'Information only, not refused: these names were in the block’s words before and are still not linked. Link them (names: {name, entity}) when they are entities.',
+        }
+      : {};
 
   const revision = defineTool({
     name: 'wiki_revision',
@@ -423,6 +453,7 @@ export function wikiWriteTools(
                   }
                 : {}),
               ...previewChecks(p.result),
+              ...toLinkOf(p.toLink),
               kept: 'nothing (a preview)',
             };
           }
@@ -613,7 +644,7 @@ export function wikiWriteTools(
     title: 'Move a wiki document to another entity',
     access: 'write',
     description:
-      'Moves a document to another entity, keeping its uid; to may be an existing entity (in a draft, also one created earlier in it, by its $ref or name) or a new one ({type, name}: created in the same revision, as when a region is split out of a polity; a name the draft already creates is that entity, not a second one). facts: the facts the document owns move with it (move, the default) or stay with the entity they describe (keep). The entity it leaves keeps its tags, links and questions: to fold a whole entity in as documents, use wiki_merge as documents. Revertible. Cost: none (the wiki only).',
+      'Moves a document to another entity, keeping its uid; to may be an existing entity (in a draft, also one created earlier in it, by its $ref or name) or a new one ({type, name}: created in the same revision, as when a region is split out of a polity; a name the draft already creates is that entity, not a second one). facts: the facts the document owns move with it (move, the default) or stay with the entity they describe (keep). The entity it leaves keeps its tags, links and questions: to fold a whole entity in as documents, use wiki_merge as documents. Into a new entity, the result lists (toLink) the mentions and unlinked text that name it. Revertible. Cost: none (the wiki only).',
     inputSchema: z.object({
       document: ref('The document (d_…).'),
       to: z.union([
@@ -939,7 +970,7 @@ export const WIKI_GUIDE: Record<string, string> = {
   markdown:
     'Read before you write: wiki_read gives annotated Markdown, each block after its anchor line <!-- b_… -->, which may carry the block’s attributes as JSON (containers, an image’s file, a shape). Edit by block (block: b_…) or by section (section: the heading, or the document for all of it), and send it back with the anchors kept: a kept anchor is an edit of that block (only if its words changed), a block without an anchor is new, a new order moves blocks, and in a section edit a block left out is deleted. Mentions: [[Entity name|words written]] or [[e_…|words]]; [[Name]] alone when the words are the name; |follow makes the words follow renames. A name that means more than one entity, or none, is refused with the candidates: write the uid. Fact references {{f_…|value}} keep the fact; the value is regenerated. Containers are block quotes opened by > [!NOTE] (a callout; also INFO, WARNING, …), > **▸ Title** (an expand) or > **Secret**; a new block written inside one continues it. A table read by rows (<!-- b_… rows 3–40 of 900 -->) is edited by those rows only. A block read in parts by character cannot be edited from a part.',
   names:
-    'Every named thing is its own entity. Each proper name in prose you add or change must be a mention ([[…]]) or resolved in the same revision, with names: [{name, entity}] (link it), {name, stub: type} (a new stub, linked; draw out a named figure this way) or {name, notEntity: reason} (a month, a title, a phrase; remembered for the wiki). A revision with a name still open is refused, listing each with the entities it might be; a preview lists them too. A new entity whose name is near an existing one is refused (say distinct: true if it really is another). After a split (a region rehomed out of a polity) the names check lists the existing mentions that now mean the new entity: link them in a later edit.',
+    'Every named thing is its own entity. Each proper name in prose you add or change must be a mention ([[…]]) or resolved in the same revision, with names: [{name, entity}] (link it), {name, stub: type} (a new stub, linked; draw out a named figure this way) or {name, notEntity: reason} (a month, a title, a phrase; remembered for the wiki). A revision with a name still open is refused, listing each with the entities it might be; a preview lists them too. Only the names you add or change are asked about: a name already in the block’s words that you leave as it was is listed as information (alsoUnlinked), never refused, and a block whose mentions were only re-pointed (a fold-in, merge or redirect) is not changed prose. A possessive (Mehrana’s) is the name. A new entity whose name is near an existing one is refused (say distinct: true if it really is another). After a split (a region rehomed into a new entity) the result’s toLink lists the mentions of the entity it left whose words name the new one, and the unlinked text naming it: link them in a later edit.',
   revisions:
     'wiki_revision open → add (operations or markdown edits; the other write tools take revision) → preview → apply. add checks each operation at once (field names, value kinds, refs) and adds nothing if one fails; remove or replace one by its number (index). show lists a draft’s operations in words. The high-level tools return the refs of what they create in the draft ($desert), and later calls may name it by that ref or by its name. preview says what would change in words, what depends on it, the uids apply will make, and whether it is housekeeping (formatting, whitespace, link targets or spelling only: decided by the wiki from what changed, never claimed). On a conflict (another change touched a block or fact the revision read) nothing is applied, in preview or apply: the error shows the block as it is now; re-read it and redo the edit. wiki_revert undoes a revision; reverting a revert is safe and brings entities back with their original uids. If a later revision is in the way, the result names it: revert it first, or both at once (together).',
   operations:
@@ -953,7 +984,7 @@ export const WIKI_GUIDE: Record<string, string> = {
   workstreams:
     'A workstream is the hand-off between conversations: open one for a piece of work (wiki_workstream open, title), record each creative decision agreed in conversation (decide), and name it when you open a revision (wiki_revision open, workstream). show gives the next conversation its decisions and revisions, so it carries on rather than starts again.',
   enrichment:
-    'The order of work: first Mehrana and Yue Bailu, reading each fully and drawing out the named figures in their prose as stubs (names: {name, stub: character}), so each becomes an entity others can link; then the grouping fixes in the owner’s backlog document (fold-ins, merges, rehomes and splits), checking wiki_impact before each and linking the mentions the names check lists after a split.',
+    'The order of work: first Mehrana and Yue Bailu, reading each fully and drawing out the named figures in their prose as stubs (names: {name, stub: character}), so each becomes an entity others can link; then the grouping fixes in the owner’s backlog document (fold-ins, merges, rehomes and splits), checking wiki_impact before each and linking what toLink lists after a split.',
   trial:
     'The trial wiki is a copy of the live wiki (same uids, same images) that the owner clones from the dashboard or with npm run wiki:clone, and can throw away and clone again. While the live wiki is a shadow of LegendKeeper, write tools default to the trial; read it with wiki: "trial". Nothing written there reaches the live wiki or LegendKeeper, and every result says so. Once the owner switches the wiki to primary, writes go to the live wiki.',
 };

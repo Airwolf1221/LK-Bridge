@@ -37,6 +37,7 @@ import {
   proseRecheck,
   REVISION_KINDS,
   vocabulary,
+  type AlsoUnlinked,
   type NameChoice,
   type UnresolvedName,
 } from './checks/live.js';
@@ -389,6 +390,11 @@ export interface ApplyResult {
   readonly resolved?: readonly { uid: string; kind: string; text: string }[];
   /** W3b, a preview only: the proper names still to resolve before it can apply. */
   readonly names?: readonly UnresolvedName[];
+  /**
+   * W3b.2: names that were already in an edited block's words and are still not linked: information, never refused
+   * (link them with resolve_name if they are entities).
+   */
+  readonly alsoUnlinked?: readonly AlsoUnlinked[];
 }
 
 export interface RevertReport {
@@ -746,6 +752,7 @@ export class Revisions {
             findings: [...live.raised.map((f) => brief(f)), ...live.again.map((f) => brief(f, true))],
             ...(live.resolved.length ? { resolved: live.resolved.map((f) => brief(f)) } : {}),
             ...(live.names.length ? { names: live.names } : {}),
+            ...(live.alsoUnlinked.length ? { alsoUnlinked: live.alsoUnlinked } : {}),
           }
         : {}),
     };
@@ -764,8 +771,9 @@ export class Revisions {
   private check(rev: RevisionRow, run: Applier, housekeeping: boolean, preview: boolean) {
     const dict = new NameDictionary(this.db, rev.wiki_id);
     let names: UnresolvedName[] = [];
+    let alsoUnlinked: AlsoUnlinked[] = [];
     if (rev.reverts === null && !housekeeping) {
-      names = namesPhase(
+      ({ open: names, alsoUnlinked } = namesPhase(
         this.store,
         rev.wiki_id,
         changedBy(this.store, rev.id),
@@ -773,7 +781,7 @@ export class Revisions {
         run.stubNames(),
         (id, content) => run.relink(id, content),
         dict,
-      );
+      ));
       if (names.length && !preview)
         throw new WikiError(
           'NAMES_UNRESOLVED',
@@ -783,8 +791,10 @@ export class Revisions {
               (n) =>
                 `“${n.name}” (${n.blocks.join(', ')}${n.candidates.length ? `; it may be ${n.candidates.map((c) => `${c.name} ${c.uid}, ${c.type}`).join(' or ')}` : ''})`,
             )
-            .join('; ')}${names.length > 15 ? `; and ${names.length - 15} more` : ''}.`,
-          { names },
+            .join(
+              '; ',
+            )}${names.length > 15 ? `; and ${names.length - 15} more` : ''}.${alsoUnlinked.length ? ` Not asked (already in the words before, still unlinked): ${alsoUnlinkedWords(alsoUnlinked)}.` : ''}`,
+          { names, alsoUnlinked },
         );
     }
     const changed = changedBy(this.store, rev.id);
@@ -796,7 +806,9 @@ export class Revisions {
     const deductions = checkDeductions(this.store, rev.wiki_id, changed);
     const prose = checkProse(this.store, rev.wiki_id, blocks, {
       dictionary: dict,
-      vocabulary: blocks.length ? vocabulary(this.store, rev.wiki_id) : { phrases: new Map(), longest: 1 },
+      vocabulary: blocks.length
+        ? vocabulary(this.store, rev.wiki_id, dict)
+        : { phrases: new Map(), longest: 1, entities: new Map() },
     });
     // Changed blocks that were deleted are examined too: their open findings resolve.
     const items = new Set([...lives.examined, ...deductions.examined, ...prose.examined]);
@@ -806,7 +818,7 @@ export class Revisions {
       ...deductions.found,
       ...prose.found,
     ]);
-    return { ...rec, names };
+    return { ...rec, names, alsoUnlinked };
   }
 
   /** Reverts an applied revision: a new revision, applied at once, that can itself be reverted. */
@@ -828,6 +840,14 @@ export class Revisions {
       return this.applyIn(uid);
     })();
   }
+}
+
+/** W3b.2: “also unlinked in this block” in words, shortly. */
+export function alsoUnlinkedWords(list: readonly AlsoUnlinked[], max = 8): string {
+  const shown = list
+    .slice(0, max)
+    .map((a) => `also unlinked in ${a.block}: ${a.names.map((n) => `“${n}”`).join(', ')}`);
+  return `${shown.join('; ')}${list.length > max ? `; and ${list.length - max} more blocks` : ''}`;
 }
 
 /** The existing records an operation touches (its bases). */

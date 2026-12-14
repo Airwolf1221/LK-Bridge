@@ -162,6 +162,8 @@ export function genericPackTool(
   return Object.assign(
     defineTool({
       name: full,
+      // W3b.2 (ADR 0117): a pack's generic creation tools arrived with the setting packs.
+      since: 'v3 F3a',
       title: `Create a pack page set (${full})`,
       access: 'write',
       description:

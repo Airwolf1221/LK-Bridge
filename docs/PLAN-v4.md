@@ -204,7 +204,14 @@ revision (integrity refuses; life spans, prose against facts and deductions find
 dismissal, the identity copies rebuilt; every proper name linked, a stub or not an entity; questions and answers on the
 dashboard, an answer becoming a ruling; fold-in, document renames and entity deletes; drafts checked as operations are
 added, with local refs; places contained by the LegendKeeper hierarchy; `WIKI_MODE` (shadow or primary), the
-switch-over check and runbook; the short wiki guide. The switch-over itself is the owner's decision.
+switch-over check and runbook; the short wiki guide. The switch-over itself is the owner's decision. **W3b.2**
+([ADR 0117](adr/0117-w3b2-names-gate-checks-what-changed.md); from the owner's trial of W3b, 14 December): the names
+gate checks only the words a revision adds or changes (re-pointed mentions are not changed prose; names already there
+are information, never refused; possessives set aside); a mention of a vocabulary value's entity counts as that value
+in the prose check; exact names win over names that only begin with them; placeholders in name fields are not names
+(on W3b.1's recognisers; `IMPORT_VERSION` `w3b-3`); a split lists what to link to the new entity; previews count
+typed links; clearer words; `bridge_info` says what it can know about a chat's tool list and names the newest tools,
+derived from the stage each tool arrived in.
 
 ### W4: the reading view and the editor
 

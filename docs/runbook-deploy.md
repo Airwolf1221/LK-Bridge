@@ -1413,7 +1413,7 @@ sudo -u lkbridge /opt/lk-bridge/app/deploy/markdown-roundtrip.sh --project arkon
 The whole suite is about 92 minutes of test time (`test/ci-timings.json`). GitHub runs it in nine shards in about 8
 minutes (`.github/workflows/ci.yml`), at no cost: the repository is public, and standard hosted runners are free for
 public repositories. So a coding session does **not** run the suite in its own container
-([ADR 0117](adr/0117-ci1-checks-run-on-github-not-in-the-session.md)). It uses two scripts, on a computer or in a session,
+([ADR 0118](adr/0118-ci1-checks-run-on-github-not-in-the-session.md)). It uses two scripts, on a computer or in a session,
 never on the server:
 
 ```bash

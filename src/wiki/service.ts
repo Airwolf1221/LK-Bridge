@@ -19,7 +19,7 @@ import {
   type Range,
 } from './dates.js';
 import { openWikiDatabase, type OpenWikiOptions } from './db.js';
-import { entityImpact, impactOf, type EntityImpact, type Impact } from './impact.js';
+import { entityImpact, impactOf, unlinkedText, type EntityImpact, type Impact } from './impact.js';
 import { viewHref, type WikiView } from './views.js';
 import { localRefs, Revisions, type ApplyResult, type Op } from './revisions.js';
 import { operationWords, type OpNamer } from './op-words.js';
@@ -38,7 +38,7 @@ import {
 } from './store.js';
 import type { BlockContent } from './content.js';
 import { planEdit, type EditPlan } from './edit.js';
-import type { BlockState, ItemState } from './store.js';
+import type { BlockState, DocumentState, ItemState } from './store.js';
 import {
   collapseChanges,
   describeChanges,
@@ -48,6 +48,7 @@ import {
   type Sayer,
 } from './wording.js';
 import { blockMarkdown } from './markdown.js';
+import { isPlaceholderName } from './import/identity-copies.js';
 import { plainText, runsOf } from './content.js';
 import type { MarkdownContext } from './markdown.js';
 import type { Db } from '../db/open.js';
@@ -177,9 +178,29 @@ export interface RevisionInWords {
   readonly state: string;
   readonly housekeeping: boolean;
   readonly changes: string[];
-  readonly impact: { item: string; dependents: number; examples: string[] }[];
+  readonly impact: { item: string; dependents: number; typedLinks?: number; examples: string[] }[];
   /** W3b amendment: a draft's operations in words (numbered from 1, as remove and replace count them). */
   readonly operations?: string[];
+  /** W3b.2: after a split (a document rehomed into an entity the revision creates), what to link to the new entity. */
+  readonly toLink?: SplitFollowUp[];
+}
+
+/**
+ * W3b.2 (ADR 0117): after a document is rehomed into a new entity, the existing mentions of the entity it left whose
+ * words name the new one, and the unlinked text naming the new one (as wiki_impact finds it).
+ */
+export interface SplitFollowUp {
+  readonly entity: string;
+  readonly name: string;
+  readonly left: { uid: string; name: string };
+  readonly mentions: readonly { block: string; document: string; words: string }[];
+  readonly unlinkedText: readonly {
+    block: string;
+    document: string;
+    entityName: string | null;
+    snippet: string;
+  }[];
+  readonly truncated: boolean;
 }
 
 /** W3a: a revision as the Wiki review page shows it. */
@@ -402,32 +423,69 @@ export class WikiService {
     throw new WikiError('NOT_FOUND', `No entity “${ref}”.`);
   }
 
-  /** Entities with a name fact (current or former) exactly `name` (case and accents ignored). */
+  /**
+   * Entities a name means exactly (case and accents ignored). W3b.2 (ADR 0117): exact names win, in tiers, and the first
+   * tier with an entity in it answers: an entity whose current name it is; else one that had it as a name; else one
+   * with it as an alias (a placeholder alias, “None established”, is no name). Two in one tier are an ambiguity; the
+   * rest (and, with `also`, entities whose name only begins with it, `Soraya bint al-Noor - Portrait`) are not.
+   */
   private findByName(w: WikiRow, name: string): { uid: string; name: string }[] {
+    return this.nameTiers(w, name).hits;
+  }
+
+  private nameTiers(
+    w: WikiRow,
+    name: string,
+  ): { hits: { uid: string; name: string }[]; tier: number; others: { uid: string; name: string }[] } {
     const q = ftsPhrase(name);
-    if (!q) return [];
+    if (!q) return { hits: [], tier: -1, others: [] };
     const norm = (s: string) => s.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
     const rows = this.db
-      .prepare<[string, number], { uid: string; display_name: string; value_text: string }>(
-        `SELECT DISTINCT e.uid, e.display_name, f.value_text FROM facts_fts
+      .prepare<
+        [string, number],
+        { uid: string; display_name: string; value_text: string; property: string; person_id: number | null }
+      >(
+        `SELECT DISTINCT e.uid, e.display_name, f.value_text, f.property, e.person_id FROM facts_fts
            JOIN facts f ON f.id = facts_fts.rowid JOIN entities e ON e.id = f.subject_id
-         WHERE facts_fts MATCH ? AND f.property = 'name' AND f.deleted = 0 AND e.deleted = 0 AND f.wiki_id = ? LIMIT 50`,
+         WHERE facts_fts MATCH ? AND f.property IN ('name', 'alias') AND f.deleted = 0 AND e.deleted = 0 AND f.wiki_id = ? LIMIT 200`,
       )
       .all(q, w.id);
-    const seen = new Map<string, string>();
-    for (const r of rows) if (norm(r.value_text) === norm(name)) seen.set(r.uid, r.display_name);
-    // A person and their own lives often share a name: the name means the person.
+    const want = norm(name);
+    const tiers = [new Map<string, string>(), new Map<string, string>(), new Map<string, string>()];
+    for (const r of rows) {
+      if (norm(r.value_text) !== want) continue;
+      if (r.property === 'alias' && isPlaceholderName(r.value_text)) continue;
+      const tier = r.property === 'alias' ? 2 : norm(r.display_name) === want ? 0 : 1;
+      tiers[tier]!.set(r.uid, r.display_name);
+    }
+    // A person and their own lives often share a name: the name means the person, in whichever tier the person is
+    // (a renamed person keeps the old name as a former one while a life may still carry it as its current name).
     const persons = new Set(
-      [...seen.keys()]
+      tiers
+        .flatMap((t) => [...t.keys()])
         .map((u) => this.store.entity(u))
         .filter((e) => e.person_id === null)
         .map((e) => e.id),
     );
-    for (const u of [...seen.keys()]) {
-      const e = this.store.entity(u);
-      if (e.person_id !== null && persons.has(e.person_id)) seen.delete(u);
+    for (const seen of tiers) {
+      for (const u of [...seen.keys()]) {
+        const e = this.store.entity(u);
+        if (e.person_id !== null && persons.has(e.person_id)) seen.delete(u);
+      }
     }
-    return [...seen].map(([uid, n]) => ({ uid, name: n }));
+    const at = tiers.findIndex((t) => t.size > 0);
+    if (at < 0) return { hits: [], tier: -1, others: [] };
+    const list = (m: Map<string, string>) => [...m].map(([uid, n]) => ({ uid, name: n }));
+    const hits = list(tiers[at]!);
+    const taken = new Set(hits.map((h) => h.uid));
+    const others: { uid: string; name: string }[] = [];
+    for (const t of tiers.slice(at + 1))
+      for (const o of list(t))
+        if (!taken.has(o.uid)) {
+          taken.add(o.uid);
+          others.push(o);
+        }
+    return { hits, tier: at, others };
   }
 
   /**
@@ -1136,14 +1194,22 @@ export class WikiService {
    * W2a.2 (ADR 0107): every entity a reference could mean, labelled by type: by uid or address one; by name, every
    * entity that has (or had) exactly that name, and every entity whose current name is that name qualified
    * (`Shenxia - Imperial State` for `Shenxia`). Two entities can share a name (the continent and the state that rules
-   * it): a lookup returns both.
+   * it): a lookup returns both. W3b.2 (ADR 0117): exact names win (`nameTiers`): what a lower tier finds, and an entity
+   * whose name only begins with it, comes back as `also`, never as an ambiguity.
    */
   matches(
     wiki: string,
     ref: string,
-  ): { uid: string; type: string; name: string; address: string; how: 'exact' | 'former' | 'qualified' }[] {
+  ): {
+    uid: string;
+    type: string;
+    name: string;
+    address: string;
+    how: 'exact' | 'former' | 'alias' | 'qualified' | 'also';
+  }[] {
     const w = this.wiki(wiki);
-    const one = (e: EntityRow, how: 'exact' | 'former' | 'qualified') => ({
+    type How = 'exact' | 'former' | 'alias' | 'qualified' | 'also';
+    const one = (e: EntityRow, how: How) => ({
       uid: e.uid,
       type: e.type_key,
       name: e.display_name,
@@ -1155,12 +1221,74 @@ export class WikiService {
     const byAddress = at ? this.store.follow(at) : null;
     if (byAddress && !byAddress.deleted) return [one(byAddress, 'exact')];
     const out = new Map<string, ReturnType<typeof one>>();
-    for (const m of this.findByName(w, ref)) {
+    const tiers = this.nameTiers(w, ref);
+    for (const m of tiers.hits) {
       const e = this.store.entity(m.uid);
-      out.set(e.uid, one(e, normName(e.display_name) === normName(ref) ? 'exact' : 'former'));
+      out.set(
+        e.uid,
+        one(e, tiers.tier === 2 ? 'alias' : normName(e.display_name) === normName(ref) ? 'exact' : 'former'),
+      );
     }
-    for (const m of this.findQualified(w, ref)) if (!out.has(m.uid)) out.set(m.uid, one(m, 'qualified'));
+    const exactly = out.size > 0;
+    for (const m of tiers.others) if (!out.has(m.uid)) out.set(m.uid, one(this.store.entity(m.uid), 'also'));
+    for (const m of this.findQualified(w, ref))
+      if (!out.has(m.uid)) out.set(m.uid, one(m, exactly ? 'also' : 'qualified'));
     return [...out.values()];
+  }
+
+  /**
+   * W3b.2 (ADR 0117): what became of an entity that is no longer there (folded in, merged, or deleted, with or without a
+   * redirect), and the revision that did it; null while it stands. Read from the revision's own operations.
+   */
+  whereabouts(
+    wiki: string,
+    uid: string,
+  ): {
+    uid: string;
+    name: string;
+    how: 'folded' | 'merged' | 'deleted';
+    into: { uid: string; name: string } | null;
+    revision: string | null;
+    words: string;
+  } | null {
+    const w = this.wiki(wiki);
+    if (!/^e_[0-9a-z]{16}$/.test(uid)) return null;
+    let e: EntityRow;
+    try {
+      e = this.store.entity(uid);
+    } catch {
+      return null;
+    }
+    if (e.wiki_id !== w.id || !e.deleted) return null;
+    const target = e.redirect_id !== null ? this.store.follow(e) : null;
+    const into = target && !target.deleted ? { uid: target.uid, name: target.display_name } : null;
+    const rev = this.db
+      .prepare<[number], { uid: string; ops: string; result: string | null }>(
+        `SELECT r.uid, r.ops, r.result FROM changes c JOIN revisions r ON r.id = c.revision_id
+          WHERE c.item_kind = 'entity' AND c.item_id = ? ORDER BY c.id DESC LIMIT 1`,
+      )
+      .get(e.id);
+    let how: 'folded' | 'merged' | 'deleted' = 'deleted';
+    if (rev) {
+      const refs = rev.result
+        ? ((JSON.parse(rev.result) as { refs?: Record<string, string> }).refs ?? {})
+        : {};
+      const isIt = (x: unknown) => typeof x === 'string' && (x === uid || refs[x] === uid);
+      for (const op of JSON.parse(rev.ops) as { op: string; from?: string; entity?: string }[]) {
+        if (op.op === 'fold_entity' && isIt(op.from)) how = 'folded';
+        else if (op.op === 'merge_entities' && isIt(op.from)) how = 'merged';
+      }
+    }
+    const by = rev ? ` by ${rev.uid}` : '';
+    const words =
+      how === 'folded' && into
+        ? `${e.display_name} (${uid}) was folded into ${into.name}${by}: its uid and addresses lead to ${into.name} (${into.uid}).`
+        : how === 'merged' && into
+          ? `${e.display_name} (${uid}) was merged into ${into.name}${by}: its uid and addresses lead to ${into.name} (${into.uid}).`
+          : into
+            ? `${e.display_name} (${uid}) was deleted${by}; its uid redirects to ${into.name} (${into.uid}).`
+            : `${e.display_name} (${uid}) was deleted${by}.`;
+    return { uid, name: e.display_name, how, into, revision: rev?.uid ?? null, words };
   }
 
   /** Entities whose current name is `name - <qualifier>` or `name (<qualifier>)`. */
@@ -1489,10 +1617,13 @@ export class WikiService {
     const rev = this.revisions.revision(revision);
     let hk = false;
     let p: ReturnType<Revisions['preview']>;
+    let toLink: SplitFollowUp[] = [];
     try {
       p = this.revisions.preview(revision, (changes) => {
         const one = collapseChanges(changes as RecordChange[]);
         hk = isHousekeeping(one);
+        // W3b.2: what a split leaves to link, while the new entity is there.
+        toLink = this.splitFollowUp(rev.wiki_id, one);
         const say = this.sayer(rev.wiki_id);
         return describeChanges(one, say);
       });
@@ -1510,8 +1641,95 @@ export class WikiService {
       operations: this.operationsInWords(revision),
       changes: p.words ?? [],
       impact: this.impactOf(touched),
+      ...(toLink.length ? { toLink } : {}),
       result: p.result,
     };
+  }
+
+  /** W3b.2: an applied revision's split follow-up (see `SplitFollowUp`), from its recorded changes. */
+  splitFollowUpOf(revision: string): SplitFollowUp[] {
+    const rev = this.revisions.revision(revision);
+    const rows = this.db
+      .prepare<[number], { item_kind: ItemKind; item_id: number; before: string | null; after: string }>(
+        "SELECT item_kind, item_id, before, after FROM changes WHERE revision_id = ? AND item_kind IN ('entity', 'document') ORDER BY id",
+      )
+      .all(rev.id)
+      .map((c) => ({
+        kind: c.item_kind,
+        uid: this.store.uidOf(c.item_kind, c.item_id),
+        before: c.before ? (JSON.parse(c.before) as ItemState) : null,
+        after: JSON.parse(c.after) as ItemState,
+      }));
+    return this.splitFollowUp(rev.wiki_id, collapseChanges(rows));
+  }
+
+  private splitFollowUp(wikiId: number, changes: readonly RecordChange[]): SplitFollowUp[] {
+    const created = new Set(
+      changes.filter((c) => c.kind === 'entity' && c.before === null).map((c) => c.uid),
+    );
+    const pairs = new Map<string, Set<string>>();
+    for (const c of changes) {
+      if (c.kind !== 'document' || c.before === null) continue;
+      const b = c.before as DocumentState;
+      const a = c.after as DocumentState;
+      if (!b.entity || !a.entity || a.entity === b.entity || !created.has(a.entity)) continue;
+      pairs.set(a.entity, (pairs.get(a.entity) ?? new Set()).add(b.entity));
+    }
+    const out: SplitFollowUp[] = [];
+    const mentionsOf = this.db.prepare<[number], { from_id: number }>(
+      "SELECT DISTINCT from_id FROM refs WHERE from_kind = 'block' AND to_kind = 'entity' AND rel = 'mention' AND to_id = ?",
+    );
+    for (const [to, froms] of pairs) {
+      const e = this.store.entity(to);
+      if (e.deleted) continue;
+      const names = this.db
+        .prepare<[number], { value_text: string }>(
+          "SELECT DISTINCT value_text FROM facts WHERE subject_id = ? AND property IN ('name', 'alias') AND deleted = 0 AND value_text IS NOT NULL",
+        )
+        .all(e.id)
+        .map((r) => r.value_text)
+        .filter((n) => !isPlaceholderName(n));
+      const norms = names.map(normName).filter(Boolean);
+      const namesIt = (words: string) => norms.some((n) => ` ${normName(words)} `.includes(` ${n} `));
+      for (const fromUid of froms) {
+        const from = this.store.entity(fromUid);
+        const mentions: { block: string; document: string; words: string }[] = [];
+        for (const { from_id } of mentionsOf.all(from.id)) {
+          const b = this.store.block(from_id);
+          if (b.deleted) continue;
+          const content = JSON.parse(b.content) as BlockContent;
+          for (const run of runsOf(content))
+            for (const i of run)
+              if (i.type === 'mention' && i.entity === from.uid && namesIt(i.words))
+                mentions.push({
+                  block: b.uid,
+                  document: this.store.uidOf('document', b.document_id),
+                  words: i.words,
+                });
+          if (mentions.length >= 30) break;
+        }
+        // Blocks listed as mentions are not listed again as unlinked text.
+        const linked = new Set([
+          ...mentionsOf.all(e.id).map((r) => r.from_id),
+          ...mentions.map((x) => this.store.block(x.block).id),
+        ]);
+        const text = unlinkedText(this.store, wikiId, names, { except: [e.id], linked, limit: 20 });
+        out.push({
+          entity: e.uid,
+          name: e.display_name,
+          left: { uid: from.uid, name: from.display_name },
+          mentions,
+          unlinkedText: text.blocks.map((x) => ({
+            block: x.block,
+            document: x.document,
+            entityName: x.entityName,
+            snippet: x.snippet,
+          })),
+          truncated: text.truncated,
+        });
+      }
+    }
+    return out;
   }
 
   /** An applied (or any) revision in words, from its recorded changes, for the owner's Review page. */
@@ -1755,8 +1973,8 @@ export class WikiService {
   /** What depends on the existing records a revision changes (W1's impact), compactly. */
   private impactOf(
     changes: readonly RecordChange[],
-  ): { item: string; dependents: number; examples: string[] }[] {
-    const out: { item: string; dependents: number; examples: string[] }[] = [];
+  ): { item: string; dependents: number; typedLinks?: number; examples: string[] }[] {
+    const out: { item: string; dependents: number; typedLinks?: number; examples: string[] }[] = [];
     // W3b amendment: a document that changes owner counts for the entity it leaves (what refers to that entity).
     const items = new Set<string>();
     for (const c of changes.slice(0, 50)) {
@@ -1767,6 +1985,12 @@ export class WikiService {
         if (b?.entity && b.entity !== a.entity) items.add(b.entity);
       }
     }
+    // W3b.2: typed links (Dependencies, Related Sources) to an entity or its documents depend on it too.
+    const linksTo = this.db.prepare<[number, number], { from_entity: number; rel: string }>(
+      `SELECT l.from_entity, l.rel FROM links l JOIN entities f ON f.id = l.from_entity AND f.deleted = 0
+        WHERE l.to_entity = ? OR l.to_document IN (SELECT id FROM documents WHERE entity_id = ? AND deleted = 0)
+        ORDER BY l.id`,
+    );
     for (const uid of items) {
       let i: Impact;
       try {
@@ -1774,12 +1998,19 @@ export class WikiService {
       } catch {
         continue;
       }
-      if (i.entries.length === 0) continue;
-      const name = uid.startsWith('e_') ? this.store.entity(uid).display_name : null;
+      const e = uid.startsWith('e_') ? this.store.entity(uid) : null;
+      const links = e ? linksTo.all(e.id, e.id) : [];
+      if (i.entries.length === 0 && links.length === 0) continue;
+      const examples = i.entries.slice(0, 5).map((x) => `${x.kind} ${x.uid} of ${x.entityName} (${x.rel})`);
+      for (const l of links.slice(0, Math.max(0, 5 - examples.length)))
+        examples.push(
+          `typed link from ${this.store.entity(l.from_entity).display_name} (${this.store.uidOf('entity', l.from_entity)}, ${l.rel})`,
+        );
       out.push({
-        item: name ? `${name} (${uid})` : uid,
-        dependents: i.entries.length,
-        examples: i.entries.slice(0, 5).map((e) => `${e.kind} ${e.uid} of ${e.entityName} (${e.rel})`),
+        item: e ? `${e.display_name} (${uid})` : uid,
+        dependents: i.entries.length + links.length,
+        ...(links.length ? { typedLinks: links.length } : {}),
+        examples,
       });
     }
     return out;

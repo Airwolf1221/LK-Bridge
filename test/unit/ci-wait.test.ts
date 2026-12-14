@@ -1,5 +1,5 @@
 /**
- * CI1 (ADR 0117): `npm run ci:wait` polls a commit's check runs until `check` completes, with a fake clock and fixture
+ * CI1 (ADR 0118): `npm run ci:wait` polls a commit's check runs until `check` completes, with a fake clock and fixture
  * runs (no GitHub, no `gh`).
  */
 import { describe, expect, it } from 'vitest';

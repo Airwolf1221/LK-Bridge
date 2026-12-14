@@ -1,5 +1,5 @@
 /**
- * CI1 (ADR 0117): what a session runs while it works. The whole suite is about 92 minutes of test time (test/ci-timings.json);
+ * CI1 (ADR 0118): what a session runs while it works. The whole suite is about 92 minutes of test time (test/ci-timings.json);
  * CI's nine shards take about 8, a session's 4-core container 30 to 60. So a session checks only what it changed and
  * lets CI (free here: the repository is public) run the rest.
  *

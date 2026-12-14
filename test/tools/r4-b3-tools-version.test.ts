@@ -15,8 +15,8 @@ interface ToolsReport {
   readonly version: string;
   readonly build: string;
   readonly tools: number;
-  readonly yourList: string | null;
-  readonly current: boolean | null;
+  readonly lastFetched: string | null;
+  readonly lastFetchedIsCurrent: boolean | null;
   readonly note: string;
 }
 const reportOf = (body: Record<string, unknown>): ToolsReport => body.tools as ToolsReport;
@@ -46,7 +46,10 @@ describe('the tools version (R4 B3)', () => {
     await c.listTools();
     const info = await s.call(c, 'bridge_info');
     const tools = info.body.tools as Record<string, unknown>;
-    expect(tools).toMatchObject({ current: true, yourList: tools.version });
+    expect(tools).toMatchObject({ lastFetchedIsCurrent: true, lastFetched: tools.version });
+    // W3b.2: it says what it can know: the list this connection last fetched, not this chat's.
+    expect(tools.knows).toMatch(/^the list this connection last fetched/);
+    expect(tools.note).toMatch(/this chat’s own list may be older/);
     expect(tools.version).toMatch(/^[0-9a-f]{8}$/);
     expect(tools.build).toMatch(/^\d+\.\d+\.\d+(\+[0-9a-f]{9})?$/);
     expect(tools.tools).toBeGreaterThan(10);
@@ -55,7 +58,11 @@ describe('the tools version (R4 B3)', () => {
     // The guide states it at its head, before the section's text.
     const guide = await s.call(c, 'get_bridge_guide', { section: 'How to decide' });
     expect(Object.keys(guide.body).slice(0, 3)).toEqual(['project', 'guide', 'tools']);
-    expect(guide.body.tools).toMatchObject({ version: tools.version, build: tools.build, current: true });
+    expect(guide.body.tools).toMatchObject({
+      version: tools.version,
+      build: tools.build,
+      lastFetchedIsCurrent: true,
+    });
     // Every tool's result, not only these two.
     expect((await s.call(c, 'list_projects')).footer).toMatch(/ · tools [0-9a-f]{8}$/);
   });
@@ -66,7 +73,7 @@ describe('the tools version (R4 B3)', () => {
     const before = reportOf((await s.call(c, 'bridge_info')).body).version;
     rewordListProjects('(reworded by a deploy)');
     const stale = await s.call(c, 'bridge_info');
-    expect(stale.body.tools).toMatchObject({ yourList: before, current: false });
+    expect(stale.body.tools).toMatchObject({ lastFetched: before, lastFetchedIsCurrent: false });
     expect(reportOf(stale.body).version).not.toBe(before);
     expect(reportOf(stale.body).note).toMatch(/older than the bridge’s: ask the person to refresh/);
     expect(stale.footer).toMatch(
@@ -76,7 +83,7 @@ describe('the tools version (R4 B3)', () => {
     await c.listTools();
     const fresh = await s.call(c, 'list_projects');
     expect(fresh.footer).not.toMatch(/OLDER/);
-    expect((await s.call(c, 'bridge_info')).body.tools).toMatchObject({ current: true });
+    expect((await s.call(c, 'bridge_info')).body.tools).toMatchObject({ lastFetchedIsCurrent: true });
   });
 
   it('kept across a restart: a list from before a deploy is told it is older, and a 2026 client is told once to list again', async () => {
@@ -89,7 +96,7 @@ describe('the tools version (R4 B3)', () => {
     // ChatGPT-like: reconnects with the list it kept, and never lists again by itself.
     const keeps = await s.connect();
     const r = await s.call(keeps, 'bridge_info');
-    expect(r.body.tools).toMatchObject({ yourList: listed, current: false });
+    expect(r.body.tools).toMatchObject({ lastFetched: listed, lastFetchedIsCurrent: false });
     expect(r.footer).toMatch(/YOUR TOOL LIST IS OLDER/);
 
     // Claude-like: a 2026 client that honours tools/list_changed reads its list again when told, once.
@@ -119,7 +126,7 @@ describe('the tools version (R4 B3)', () => {
       expect(await until(() => changes.length > 0)).toBe(true);
       // It listed again: from now on it is current.
       const after = await s.call(listening, 'bridge_info');
-      expect(after.body.tools).toMatchObject({ current: true });
+      expect(after.body.tools).toMatchObject({ lastFetchedIsCurrent: true });
       expect(after.footer).not.toMatch(/OLDER/);
     } finally {
       await listening.close().catch(() => undefined);

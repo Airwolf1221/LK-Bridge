@@ -264,6 +264,8 @@ export function stateWords(kind: ItemKind, s: ItemState | null, say: Sayer): str
 export function describeChange(
   c: { kind: ItemKind; uid: string; before: ItemState | null; after: ItemState },
   say: Sayer,
+  /** W3b.2: entities whose documents or facts the same revision moved away (a merge or a fold-in, not a delete). */
+  absorbed?: ReadonlySet<string>,
 ): string {
   switch (c.kind) {
     case 'fact': {
@@ -274,6 +276,14 @@ export function describeChange(
       if (b.deleted && !a.deleted) return `${who}: ${factWords(a, say)} retracted (${c.uid})`;
       const was = factWords(a, say);
       const now = factWords(b, say);
+      // W3b.2: a merge makes the merged entity's name an alias of the one that remains.
+      const isAlias = (f: FactState) =>
+        f.property === 'alias' || (f.property === 'name' && f.role === 'alias');
+      if (isAlias(b) && (!isAlias(a) || a.subject !== b.subject))
+        return `${say.entityName(b.subject)}: adds alias “${valueWords(b.value, say)}” (${c.uid})`;
+      if (a.subject !== b.subject)
+        return `${who}: ${now}, moved from ${say.entityName(a.subject)} (${c.uid})`;
+      if (a.property !== b.property) return `${who}: ${now}, was ${a.property.replace(/_/g, ' ')} (${c.uid})`;
       return was === now
         ? `${who}: ${now} (sources or notes changed; ${c.uid})`
         : `${who}: ${was} → ${now} (${c.uid})`;
@@ -283,7 +293,9 @@ export function describeChange(
       const b = c.after as EntityState;
       if (!a) return `creates ${b.type} “${b.displayName}” (${c.uid})`;
       if (b.deleted && !a.deleted && b.redirect)
-        return `“${a.displayName}” goes into ${say.entityName(b.redirect)}: its uid and addresses will redirect to ${say.entityName(b.redirect)} (${c.uid})`;
+        return absorbed?.has(c.uid)
+          ? `“${a.displayName}” goes into ${say.entityName(b.redirect)}: its uid and addresses will redirect to ${say.entityName(b.redirect)} (${c.uid})`
+          : `deletes ${b.type} “${a.displayName}”; its uid redirects to ${say.entityName(b.redirect)} (${c.uid})`;
       if (b.deleted && !a.deleted) return `deletes ${b.type} “${a.displayName}” (${c.uid})`;
       if (a.deleted && !b.deleted)
         return `restores ${b.type} “${b.displayName}”${a.redirect ? `, removing its redirect to ${say.entityName(a.redirect)}` : ''} (${c.uid})`;
@@ -319,13 +331,45 @@ export function describeChange(
         const tb = say.blockText(b.content);
         out.push(
           ta === tb
-            ? `formatting of ${c.uid} ${where}`
+            ? sameWords(a.content, b.content, c.uid, where, say)
             : `${where} (${c.uid}): ${clip(wordDiff(ta, tb), 600)}`,
         );
       }
       return out.join('; ') || `${c.uid} ${where} changes`;
     }
   }
+}
+
+/** A block's mentions in reading order. */
+function mentionsIn(c: BlockContent): { entity: string; words: string }[] {
+  const out: { entity: string; words: string }[] = [];
+  if (c.type === 'code' || c.type === 'image') return out;
+  for (const run of runsOf(c))
+    for (const i of run) if (i.type === 'mention') out.push({ entity: i.entity, words: i.words });
+  return out;
+}
+
+/**
+ * W3b.2: a block whose words read the same: names linked (“links 2 names”), mentions re-pointed, or formatting.
+ */
+function sameWords(a: BlockContent, b: BlockContent, uid: string, where: string, say: Sayer): string {
+  const ma = mentionsIn(a);
+  const mb = mentionsIn(b);
+  const left = [...ma];
+  const added: string[] = [];
+  for (const m of mb) {
+    const k = left.findIndex((x) => x.words === m.words);
+    if (k >= 0) left.splice(k, 1);
+    else added.push(m.words);
+  }
+  if (added.length && left.length === 0)
+    return `links ${added.length} name${added.length === 1 ? '' : 's'} ${where} (${uid}): ${added.map((w) => `“${w}”`).join(', ')}`;
+  if (ma.length === mb.length && ma.some((m, k) => m.entity !== mb[k]!.entity && m.words === mb[k]!.words)) {
+    const moved = mb.filter((m, k) => m.entity !== ma[k]!.entity);
+    const to = [...new Set(moved.map((m) => say.entityName(m.entity)))];
+    return `re-points ${moved.length} mention${moved.length === 1 ? '' : 's'} ${where} (${uid}) to ${to.join(', ')}`;
+  }
+  return `formatting of ${uid} ${where}`;
 }
 
 export interface RecordChange {
@@ -349,6 +393,20 @@ export function collapseChanges(changes: readonly RecordChange[]): RecordChange[
 /** A revision's changes in words, one line per record; the first name of an entity it creates goes without saying. */
 export function describeChanges(changes: readonly RecordChange[], say: Sayer): string[] {
   const created = new Set(changes.filter((c) => c.kind === 'entity' && c.before === null).map((c) => c.uid));
+  // A merge or fold-in moves the entity's documents or facts away; a delete with a redirect has none to move.
+  const absorbed = new Set<string>();
+  for (const c of changes) {
+    if (c.before === null) continue;
+    if (c.kind === 'document') {
+      const b = c.before as DocumentState;
+      const a = c.after as DocumentState;
+      if (b.entity && a.entity !== b.entity && !a.deleted) absorbed.add(b.entity);
+    } else if (c.kind === 'fact') {
+      const b = c.before as FactState;
+      const a = c.after as FactState;
+      if (a.subject !== b.subject && !a.deleted) absorbed.add(b.subject);
+    }
+  }
   return changes
     .filter(
       (c) =>
@@ -359,5 +417,5 @@ export function describeChanges(changes: readonly RecordChange[], say: Sayer): s
           created.has((c.after as FactState).subject)
         ),
     )
-    .map((c) => describeChange(c, say));
+    .map((c) => describeChange(c, say, absorbed));
 }

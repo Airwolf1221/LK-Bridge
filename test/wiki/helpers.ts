@@ -4,6 +4,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { seededRandom } from '../../src/wiki/ids.js';
+import { IMPORT_TYPES } from '../../src/wiki/import/mapping.js';
 import { WikiService } from '../../src/wiki/service.js';
 
 export const ARKONA_CALENDAR = (
@@ -32,6 +33,16 @@ export function freshWiki(seed = 1, o: { liveChecks?: boolean } = {}): WikiServi
 
 /** A fresh wiki with the live checks on, as the bridge runs it (W3b). */
 export const checkedWiki = (seed = 1): WikiService => freshWiki(seed, { liveChecks: true });
+
+/**
+ * W3b.2: a checked wiki with the import's types (species, culture, image, aliases on every type), as the live wiki has
+ * after `npm run wiki:import`.
+ */
+export function importTypedWiki(seed = 1, o: { liveChecks?: boolean } = {}): WikiService {
+  const w = freshWiki(seed, { liveChecks: o.liveChecks ?? true });
+  for (const [key, def] of Object.entries(IMPORT_TYPES)) w.defineType(WIKI, key, def, { approved: true });
+  return w;
+}
 
 /** A day of a KCY year, by month id (`jan` is Kumikas, `feb` Isar, …). */
 export const day = (year: number, month: string, d: number) => ({

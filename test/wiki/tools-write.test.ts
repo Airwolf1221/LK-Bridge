@@ -141,15 +141,18 @@ describe('the wiki write tools', () => {
     const before = await readCore();
     const p = firstParagraph(before.markdown);
     const changed = p.text.replace(/(\p{L}+)/u, 'Truly $1');
-    // W3b: the block's proper names are not mentions yet: the edit is refused, naming them and what they may be.
+    // W3b.2: only a name the edit adds is asked about (refused, with what it may be); the block's names that were there
+    // before and are still not mentions are information only.
     const refused = await call('wiki_edit', {
       document: before.document,
-      markdown: `${p.anchor}\n${changed}`,
+      markdown: `${p.anchor}\n${changed} So said Tarek Voss.`,
     });
     expect(refused.body.error.code).toBe('NAMES_UNRESOLVED');
-    expect(refused.body.error.message).toContain('“Mehrana al-Khalid”');
-    expect(refused.body.error.message).toMatch(/it may be Mehrana al-Khalid e_/);
-    expect(refused.body.error.message).toContain('“Archive of Tides”');
+    expect(refused.body.error.message).toContain('“Tarek Voss”');
+    expect(refused.body.error.message).toMatch(/it may be Tarek Voss e_/);
+    expect(refused.body.error.message).toMatch(
+      /Not asked \(already in the words before, still unlinked\): also unlinked in b_\w+: “Mehrana al-Khalid”, “Archive of Tides”/,
+    );
     const r = await call('wiki_edit', {
       document: before.document,
       markdown: `${p.anchor}\n${changed}`,
@@ -208,15 +211,14 @@ describe('the wiki write tools', () => {
       markdown: [{ document: doc.document, markdown: `${p.anchor}\n${p.text} Indeed.` }],
     });
     expect(add.body.added).toBe(1);
-    // W3b: the preview lists the names still to resolve; they are resolved by adding them.
+    // W3b.2: a name already in the block's words is not asked about: the preview lists it as information.
     const early = await call('wiki_revision', { action: 'preview', revision: a });
     // (Mehrana is a mention since the wiki_edit above; the link's text names the stub made there.)
-    expect(early.body.namesToResolve).toEqual([
-      expect.objectContaining({
-        name: 'Archive of Tides',
-        mayBe: [expect.objectContaining({ name: 'Archive of Tides', type: 'institution' })],
-      }),
+    expect(early.body.namesToResolve).toBeUndefined();
+    expect(early.body.alsoUnlinked).toEqual([
+      { block: p.anchor.match(/b_\w+/)![0], names: ['Archive of Tides'] },
     ]);
+    expect(early.body.alsoUnlinkedNote).toMatch(/Information only, not refused/);
     await call('wiki_revision', {
       action: 'add',
       revision: a,
