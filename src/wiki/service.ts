@@ -740,6 +740,16 @@ export class WikiService {
     return rangeOf(this.store.calendar(w.id), d, (uid) => this.store.eventRange(this.store.entity(uid).id));
   }
 
+  /** W4a (ADR 0119): the query interval of a date, for readers that judge facts themselves. */
+  asOfRange(wiki: string, date: DateSpec): Range {
+    return this.queryRange(this.wiki(wiki), date);
+  }
+
+  /** W4a: one fact judged at a query interval (as `asOf` judges each). */
+  asOfFact(f: FactRow, q: Range, say = describer(this.store, f.wiki_id)): FactAt {
+    return { ...this.factView(f, say), ...judge(this.store, f, q, say) };
+  }
+
   private factsAt(
     entityId: number,
     q: Range,

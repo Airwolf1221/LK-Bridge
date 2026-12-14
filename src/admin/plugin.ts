@@ -45,6 +45,7 @@ import { registerOffsite } from './routes/offsite.js';
 import { registerInconsistencies } from './routes/inconsistencies.js';
 import { registerCleanup } from './routes/cleanup.js';
 import { registerWiki, registerWikiReview } from './routes/wiki.js';
+import { registerWikiRead } from './routes/wiki-read.js';
 import { registerWikiImages } from '../wiki/images/serve.js';
 import { CALLBACK_PATH, OffsiteError } from '../offsite/service.js';
 import type { RouteContext } from './routes/util.js';
@@ -142,6 +143,7 @@ export async function adminPlugin(app: FastifyInstance, deps: AdminDeps): Promis
       registerAppraisal(api, ctx); // v3 F3c: the appraisal tools (read-only; fixes are proposals)
       registerWiki(api, ctx); // W2a (ADR 0105): the shadow comparison report (JSON only)
       registerWikiReview(api, ctx); // W3a (ADR 0113): the trial wiki and the Wiki review page
+      registerWikiRead(api, ctx); // W4a (ADR 0119): the reading view's endpoints
       registerConsistency(api, ctx); // v3 F4b: the owner's "Pick the right value" (one proposal)
       registerTagging(api, ctx); // v3 F3f: the retag audit, holds, batches and reconciliations
       registerReferenceTypes(api, ctx); // v3 F6a: the Reference Type report, decisions and publication
