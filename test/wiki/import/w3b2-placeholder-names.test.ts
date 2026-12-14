@@ -145,10 +145,14 @@ describe('placeholder values in name fields', () => {
     expect(q?.text).toContain('Mehrana al-Khalid');
     expect(r.names.unresolvedSurnames?.entities).toBe(1);
     expect(r.names.mononyms).toBeUndefined();
-    expect(summarise(r)).toContain('Surnames not established (unresolved, each with a question for enrichment): 1');
+    expect(summarise(r)).toContain(
+      'Surnames not established (unresolved, each with a question for enrichment): 1',
+    );
     // As of the present, the surname is unresolved, never “no surname”.
     const as = svc.asOf('arkona', 'Mehrana al-Khalid', svc.present('arkona')!.date);
-    const sur = as.facts.concat(as.incarnations.flatMap((l) => l.facts)).find((x) => x.property === 'surname');
+    const sur = as.facts
+      .concat(as.incarnations.flatMap((l) => l.facts))
+      .find((x) => x.property === 'surname');
     expect(sur).toMatchObject({ truth: 'unresolved', canon: 'unresolved' });
     // A second run changes nothing and asks nothing twice.
     const again = await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona', guard: false });

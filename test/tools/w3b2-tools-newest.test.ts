@@ -85,7 +85,11 @@ describe('the stage each tool arrived in', () => {
       ],
     });
     // W3b's, among the tools W3b knew.
-    expect(newestOf(everyTool().filter((t) => !/^wiki_(story|chapter|promote)/.test(t.name) && t.name !== 'wiki_ask'))).toEqual({
+    expect(
+      newestOf(
+        everyTool().filter((t) => !/^wiki_(story|chapter|promote)/.test(t.name) && t.name !== 'wiki_ask'),
+      ),
+    ).toEqual({
       stage: 'W3b',
       words: [
         'wiki_delete',

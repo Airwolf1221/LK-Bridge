@@ -34,11 +34,26 @@ beforeAll(async () => {
   // Primary: the writes go to this wiki (in shadow they would go to the trial).
   tools = new Map(
     [
-      ...wikiTools(deps, () => svc, () => null),
-      ...wikiWriteTools(deps, () => svc, () => null, { mode: 'primary' }),
+      ...wikiTools(
+        deps,
+        () => svc,
+        () => null,
+      ),
+      ...wikiWriteTools(
+        deps,
+        () => svc,
+        () => null,
+        { mode: 'primary' },
+      ),
     ].map((t) => [t.name, t]),
   );
-  shadow = new Map(wikiWriteTools(deps, () => svc, () => null).map((t) => [t.name, t]));
+  shadow = new Map(
+    wikiWriteTools(
+      deps,
+      () => svc,
+      () => null,
+    ).map((t) => [t.name, t]),
+  );
 });
 
 afterAll(() => svc.close());
@@ -115,7 +130,12 @@ describe('the Question Gate and the Drafting Gate', () => {
     planUid = r.body.plan;
     expect(narrativeDoc(svc.db, planUid)!.name).toBe('Chapter 1 Plan');
     const v = await call('wiki_story', { story: 'The River Years' });
-    expect(v.body.chapters[0]).toMatchObject({ number: 1, act: 1, title: 'The Ford', plan: { gate: 'open' } });
+    expect(v.body.chapters[0]).toMatchObject({
+      number: 1,
+      act: 1,
+      title: 'The Ford',
+      plan: { gate: 'open' },
+    });
   });
 
   it('refuses the chapter while the gate is open (nothing saved), and records an override with its reason', async () => {
@@ -135,7 +155,10 @@ describe('the Question Gate and the Drafting Gate', () => {
     expect(refused.body.error.message).toMatch(/Drafting Gate/);
     expect((await call('wiki_story', { story: 'The River Years' })).body.chapters[0].chapter).toBeUndefined();
 
-    const saved = await call('wiki_chapter_save', { ...args, overrideGate: { reason: 'The owner wants a draft now.' } });
+    const saved = await call('wiki_chapter_save', {
+      ...args,
+      overrideGate: { reason: 'The owner wants a draft now.' },
+    });
     expect(saved.body.error).toBeUndefined();
     expect(saved.body.new).toBe(true);
     chapterUid = saved.body.chapter;
@@ -149,7 +172,9 @@ describe('the Question Gate and the Drafting Gate', () => {
   });
 
   it('opens once the owner answers the plan’s questions', async () => {
-    const q = svc.questions(WIKI, { state: 'open', limit: 500 }).questions.find((x) => x.text.includes('Tarek arrive'))!;
+    const q = svc
+      .questions(WIKI, { state: 'open', limit: 500 })
+      .questions.find((x) => x.text.includes('Tarek arrive'))!;
     svc.edit(WIKI, { author: 'owner' }, [{ op: 'answer_question', question: q.question, answer: 'Before.' }]);
     const v = await call('wiki_story', { story: 'The River Years' });
     expect(v.body.chapters[0].plan.gate).toBe('closed');
@@ -192,7 +217,11 @@ describe('a chapter saved', () => {
 describe('insert and move', () => {
   it('insert renumbers every later chapter and plan in one revision, never touching prose; revert undoes it', async () => {
     const before = blocks(chapterUid);
-    const r = await call('wiki_chapter_insert', { story: 'The River Years', at: 1, title: 'Before the Ford' });
+    const r = await call('wiki_chapter_insert', {
+      story: 'The River Years',
+      at: 1,
+      title: 'Before the Ford',
+    });
     expect(r.body.error).toBeUndefined();
     expect(narrativeDoc(svc.db, chapterUid)!).toMatchObject({ name: 'Chapter 2 - The Ford' });
     expect(narrativeDoc(svc.db, chapterUid)!.narrative.number).toBe(2);

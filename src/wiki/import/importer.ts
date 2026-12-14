@@ -1672,7 +1672,13 @@ export class Importer {
                   ...(shape.number !== undefined ? { number: shape.number } : {}),
                   ...(shape.title !== undefined ? { title: shape.title } : {}),
                 })!;
-          const counts = { story: 'stories', act: 'acts', plan: 'plans', chapter: 'chapters', lifeMap: 'lifeMaps' } as const;
+          const counts = {
+            story: 'stories',
+            act: 'acts',
+            plan: 'plans',
+            chapter: 'chapters',
+            lifeMap: 'lifeMaps',
+          } as const;
           nar[counts[shape.role]]++;
         } else if (kind === 'narrative') nar.unstructured.push(folder ? `${folder} › ${name}` : name);
         const wd: WikiDocPlan = {
@@ -3421,7 +3427,13 @@ export class Importer {
     const add = (
       property: string,
       value: unknown,
-      extra: Partial<{ start: DateSpec; end: DateSpec; note: string; rulings: string[]; unresolved: string }> = {},
+      extra: Partial<{
+        start: DateSpec;
+        end: DateSpec;
+        note: string;
+        rulings: string[];
+        unresolved: string;
+      }> = {},
       life = curLife,
     ) => {
       const field = def.fields.find((f) => f.key === property);
@@ -4115,7 +4127,10 @@ export class Importer {
     const sh = p.shape;
     if (!sh) return null;
     const key = (x: NarrativeShape) => `${normKey(x.continuity)}\u0000${normKey(x.story ?? '')}`;
-    const story = sh.role === 'story' || sh.role === 'lifeMap' ? null : all.find((x) => x.shape?.role === 'story' && key(x.shape) === key(sh));
+    const story =
+      sh.role === 'story' || sh.role === 'lifeMap'
+        ? null
+        : all.find((x) => x.shape?.role === 'story' && key(x.shape) === key(sh));
     if (sh.role !== 'story' && sh.role !== 'lifeMap' && !story) return null;
     const plan = this.plans.get(p.page)!;
     const nar = this.report.narrative!;
@@ -4135,7 +4150,9 @@ export class Importer {
       nar.unreadableDates = (nar.unreadableDates ?? 0) + 1;
       return undefined;
     };
-    const entitiesOf = (ids: readonly string[]) => [...new Set(ids.map((m) => this.pageEntity.get(m)).filter((x): x is string => !!x))];
+    const entitiesOf = (ids: readonly string[]) => [
+      ...new Set(ids.map((m) => this.pageEntity.get(m)).filter((x): x is string => !!x)),
+    ];
     const collection = (title: string) => {
       const c = plan.collections.find((x) => normKey(x.title) === normKey(title));
       const r = rowOf(plan.rows, title);
@@ -4152,7 +4169,11 @@ export class Importer {
       for (const w of this.world.pages.values()) {
         if (w.parentId !== sh.storyIndex) continue;
         const c = classifyName(w.name);
-        const parsed = parseNarrativeName(this.narrativeRules as NarrativeRules, c.displayName, c.kind === 'index');
+        const parsed = parseNarrativeName(
+          this.narrativeRules as NarrativeRules,
+          c.displayName,
+          c.kind === 'index',
+        );
         if (parsed?.kind === 'act' && parsed.n === sh.act && parsed.title) return parsed.title;
       }
       return undefined;
@@ -4243,7 +4264,9 @@ export class Importer {
         const narrative = p.kind === 'narrative' ? this.narrativeOf(p, allWikiDocs) : null;
         const oldTools =
           p.kind === 'guide' ? oldToolsNamed(target.map((b) => plainText(b.content)).join('\n')) : [];
-        const superseded: Superseded | null = oldTools.length ? { note: SUPERSEDED_NOTE, tools: oldTools } : null;
+        const superseded: Superseded | null = oldTools.length
+          ? { note: SUPERSEDED_NOTE, tools: oldTools }
+          : null;
         if (superseded) (this.report.supersededGuides ??= []).push({ name: p.name, tools: oldTools });
         const fp = sha(
           canonical({
