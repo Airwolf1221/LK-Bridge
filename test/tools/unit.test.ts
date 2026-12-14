@@ -83,6 +83,8 @@ describe('tools configuration', () => {
       wikiImportMaxGovernanceShare: 0.05,
       wikiImportMaxDispositionShare: 0.9,
       wikiImageConcurrency: 2,
+      // W4b.2 (ADR 0121): the nightly sweep's cap.
+      wikiSweepNightlyCap: 50,
       hiddenDocumentName: 'Hidden',
       auditRecheckMaxPages: 25,
     });
