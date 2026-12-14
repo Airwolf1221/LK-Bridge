@@ -93,7 +93,7 @@ function firstParagraph(md: string): { anchor: string; text: string } {
 }
 
 describe('the wiki write tools', () => {
-  it('are thirteen, then W4b.1’s fiction tools; all but the guide and the fiction readers write; each with a short description', () => {
+  it('are thirteen, then W4b.1’s fiction tools and W4b.2’s sweep; all but the guide and the fiction readers write; each with a short description', () => {
     const names = wikiWriteTools(
       deps,
       () => null,
@@ -123,6 +123,8 @@ describe('the wiki write tools', () => {
       'wiki_chapter_context',
       'wiki_chapter_check',
       'wiki_promote_from_chapter',
+      // W4b.2 (ADR 0121)
+      'wiki_sweep',
     ]);
     const readers = ['wiki_guide', 'wiki_story', 'wiki_chapter_context', 'wiki_chapter_check'];
     for (const n of names) {

@@ -28,6 +28,9 @@ export interface SessionInfo {
   publicUrl: string;
   /** OPS2: whether sign-in (and re-authentication) asks for an authenticator code. */
   totpEnabled?: boolean;
+  /** W4b.2 (ADR 0121): the wiki's mode, and when it became primary (null before, or in shadow). */
+  wikiMode?: 'shadow' | 'primary';
+  primarySince?: number | null;
 }
 
 export interface Controls {

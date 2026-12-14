@@ -578,10 +578,10 @@ export function wikiTools(
     name: 'wiki_findings',
     title: 'The wiki’s findings (read-only)',
     access: 'read',
-    description: `What the live checks found and left open (W3b): a fact dated outside its subject's life (lifespan), prose that contradicts an identity fact or uses a name not held at its date (prose), a necessary deduction whose sources changed (deduction), a relationship page's copy of a participant's identity that disagrees with their own (identity_copy). List them by entity (uid or any name), kind or the revision that found them, so a scheduled agent can work through them: a finding closes when a later revision puts it right, or when the owner dismisses it on the Review page. Newest first, paged. ${SHADOW} Cost: none.`,
+    description: `What the live checks found and left open (W3b): a fact dated outside its subject's life (lifespan), prose that contradicts an identity fact or uses a name not held at its date (prose), a necessary deduction whose sources changed (deduction), a relationship page's copy of a participant's identity that disagrees with their own (identity_copy), and what a nightly sweep could not fix (sweep, W4b). List them by entity (uid or any name), kind or the revision that found them, so a scheduled agent can work through them: a finding closes when a later revision puts it right, or when the owner dismisses it on the Review page. Newest first, paged. ${SHADOW} Cost: none.`,
     inputSchema: z.object({
       entity: ref('Entity uid (e_…), address or any name.').optional(),
-      kind: z.enum(FINDING_KINDS).optional().describe('lifespan, prose, deduction or identity_copy.'),
+      kind: z.enum(FINDING_KINDS).optional().describe('lifespan, prose, deduction, identity_copy or sweep.'),
       revision: z.string().min(1).max(100).optional().describe('The revision (r_…) whose checks found them.'),
       state: z
         .enum(['open', 'resolved', 'dismissed', 'all'])

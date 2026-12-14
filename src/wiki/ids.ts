@@ -10,7 +10,8 @@ import { randomBytes } from 'node:crypto';
 
 const ALPHABET = '0123456789abcdefghjkmnpqrstvwxyz'; // Crockford's base 32, lower case
 
-export type UidKind = 'e' | 'f' | 'b' | 'd' | 'r' | 'q' | 'ru' | 'c' | 'w' | 'k' | 'fi';
+/** W4b.2 (ADR 0121): `sw`, a sweep run. */
+export type UidKind = 'e' | 'f' | 'b' | 'd' | 'r' | 'q' | 'ru' | 'c' | 'w' | 'k' | 'fi' | 'sw';
 
 export function newUid(kind: UidKind, random: () => Buffer = () => randomBytes(10)): string {
   const bytes = random();

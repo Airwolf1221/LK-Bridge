@@ -7,6 +7,7 @@ import { StreamProvider, useStream, useStreamEvent, type SourceFactory } from '.
 import { useApi, useNow, useReloadOn } from './hooks';
 import { ProjectProvider, useProject, useScopedApi } from './project';
 import { ReauthProvider } from './reauth';
+import { frozenSince } from './frozen';
 import type { ProposalCounts, ReviewCounts, SessionInfo } from './types';
 import { AccountPage } from './pages/account';
 import { BudgetsPage } from './pages/budgets';
@@ -161,6 +162,8 @@ export const ROUTES: {
   prefix?: boolean;
   /** W4a: served without the dashboard's shell (the reader has a layout of its own). */
   bare?: boolean;
+  /** W4b.2 (ADR 0121): LegendKeeper-era work: in primary the page says LegendKeeper is frozen and offers no actions. */
+  lkEra?: boolean;
   render: (session: SessionInfo) => ReactNode;
 }[] = [
   { path: '/', render: () => <OverviewPage /> },
@@ -169,8 +172,8 @@ export const ROUTES: {
   { path: '/errors', render: () => <ErrorsPage /> },
   { path: '/budgets', render: () => <BudgetsPage /> },
   { path: '/writers', render: () => <WritersPage /> },
-  { path: '/proposals', render: () => <ProposalsPage /> },
-  { path: '/review', render: () => <ReviewPage /> },
+  { path: '/proposals', lkEra: true, render: () => <ProposalsPage /> },
+  { path: '/review', lkEra: true, render: () => <ReviewPage /> },
   { path: '/clients', render: (session) => <ClientsPage session={session} /> },
   { path: '/journal', render: () => <JournalPage /> },
   { path: '/packs', render: () => <PacksPage /> },
@@ -179,14 +182,14 @@ export const ROUTES: {
   { path: '/projects', render: () => <ProjectsPage /> },
   { path: '/tree', render: () => <TreePage /> },
   { path: '/lifecycle', render: () => <LifecyclePage /> },
-  { path: '/chronology', render: () => <ChronologyPage /> },
+  { path: '/chronology', lkEra: true, render: () => <ChronologyPage /> },
   { path: '/assets', render: () => <AssetsPage /> },
-  { path: '/staging', render: () => <StagingPage /> },
+  { path: '/staging', lkEra: true, render: () => <StagingPage /> },
   { path: '/snapshots', render: () => <SnapshotsPage /> },
-  { path: '/audits', render: () => <AuditsPage /> },
-  { path: '/appraisal', render: () => <AppraisalPage /> },
-  { path: '/tagging', render: () => <TaggingPage /> },
-  { path: '/automation', render: () => <AutomationPage /> },
+  { path: '/audits', lkEra: true, render: () => <AuditsPage /> },
+  { path: '/appraisal', lkEra: true, render: () => <AppraisalPage /> },
+  { path: '/tagging', lkEra: true, render: () => <TaggingPage /> },
+  { path: '/automation', lkEra: true, render: () => <AutomationPage /> },
   { path: '/workstreams', render: () => <WorkstreamsPage /> },
   { path: '/offsite', render: () => <OffsitePage /> },
   { path: '/wiki', render: () => <WikiPage /> },
@@ -194,16 +197,33 @@ export const ROUTES: {
   { path: '/account', render: () => <AccountPage /> },
   { path: '/maintenance', render: () => <MaintenancePage /> },
   { path: '/mappings', prefix: true, render: () => <MappingsPage /> },
-  { path: '/reference-types', render: () => <ReferenceTypesPage /> },
-  { path: '/index-classification', render: () => <IndexClassificationPage /> },
-  { path: '/nation-subindexes', render: () => <NationSubindexesPage /> },
-  { path: '/templated-names', render: () => <TemplatedNamesPage /> },
-  { path: '/inconsistencies', render: () => <InconsistenciesPage /> },
+  { path: '/reference-types', lkEra: true, render: () => <ReferenceTypesPage /> },
+  { path: '/index-classification', lkEra: true, render: () => <IndexClassificationPage /> },
+  { path: '/nation-subindexes', lkEra: true, render: () => <NationSubindexesPage /> },
+  { path: '/templated-names', lkEra: true, render: () => <TemplatedNamesPage /> },
+  { path: '/inconsistencies', lkEra: true, render: () => <InconsistenciesPage /> },
   { path: '/wiki-review', render: () => <WikiReviewPage /> },
   { path: '/wiki-questions', render: () => <WikiQuestionsPage /> },
-  { path: '/cleanup', render: () => <CleanupPage /> },
+  { path: '/cleanup', lkEra: true, render: () => <CleanupPage /> },
   { path: '/w', prefix: true, bare: true, render: () => <ReaderPage /> },
 ];
+
+/**
+ * W4b.2 (ADR 0121): a LegendKeeper-era page in primary: the notice, then the page with its controls switched off (it still
+ * shows its history; the server refuses its actions too).
+ */
+function LkFrozen({ since, children }: { since: number | null; children: ReactNode }) {
+  return (
+    <>
+      <p className="note note-warn" data-testid="lk-frozen">
+        LegendKeeper is frozen since {frozenSince(since)}: the wiki is primary.
+      </p>
+      <fieldset disabled className="plain" data-testid="lk-frozen-page">
+        {children}
+      </fieldset>
+    </>
+  );
+}
 
 /** The Evaluation helper on a page of its own (it is also a panel on Tool calls), open from the start. */
 function EvaluationPage() {
@@ -243,6 +263,8 @@ function useTheme(): [Theme, () => void] {
 function Routes({ session }: { session: SessionInfo }) {
   const { path } = useRoute();
   const route = ROUTES.find((r) => path === r.path || (r.prefix === true && path.startsWith(`${r.path}/`)));
+  if (route?.lkEra === true && session.wikiMode === 'primary')
+    return <LkFrozen since={session.primarySince ?? null}>{route.render(session)}</LkFrozen>;
   if (route) return <>{route.render(session)}</>;
   return (
     <>

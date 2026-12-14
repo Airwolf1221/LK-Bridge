@@ -51,6 +51,7 @@ import { CALLBACK_PATH, OffsiteError } from '../offsite/service.js';
 import type { RouteContext } from './routes/util.js';
 import { StreamHub } from './stream.js';
 import { registerPublicPages } from '../public/pages.js';
+import { frozenAdminWrite, frozenNotice, primarySinceOf } from '../wiki/freeze.js';
 import { registerUi } from './ui.js';
 import type { AdminDeps } from './types.js';
 
@@ -106,6 +107,22 @@ export async function adminPlugin(app: FastifyInstance, deps: AdminDeps): Promis
   await app.register(
     (api, _opts, done) => {
       api.addHook('onRequest', adminGuard(deps.services));
+      // W4b.2 (ADR 0121): in primary LegendKeeper is frozen: the dashboard's LegendKeeper-era actions are refused (the
+      // pages still read their history).
+      api.addHook('onRequest', async (req, reply) => {
+        if (deps.runtime.config.wiki.mode !== 'primary') return;
+        const path = req.url.split('?')[0]!.replace(/^\/api\/admin/, '');
+        if (!frozenAdminWrite(req.method, path)) return;
+        await reply
+          .code(409)
+          .type('application/json; charset=utf-8')
+          .send({
+            error: {
+              code: 'LK_FROZEN',
+              message: frozenNotice(primarySinceOf(deps.runtime.wiki?.wiki()?.db)),
+            },
+          });
+      });
       api.setErrorHandler((err, _req, reply) => {
         const { status, body } = describeError(err);
         if (status >= 500) api.log.error({ err }, 'admin request failed');

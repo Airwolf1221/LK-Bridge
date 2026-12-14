@@ -107,7 +107,15 @@ describe('the switch-over check', () => {
     const c = judgeSwitchover(READY);
     expect(c.readyToSwitch).toBe(true);
     expect(c.verdict).toBe('Ready to switch over when the owner decides.');
-    expect(c.steps.map((s) => s.state)).toEqual(['ready', 'ready', 'ready', 'ready', 'owner', 'later']);
+    expect(c.steps.map((s) => s.state)).toEqual([
+      'ready',
+      'ready',
+      'ready',
+      'ready',
+      'owner',
+      'later',
+      'later',
+    ]);
     expect(c.goingBack).toMatch(/nothing to go back from/);
   });
 
@@ -138,6 +146,7 @@ describe('the switch-over check', () => {
       mode: 'primary' as const,
       primarySince: 10_000,
       shadow: { compared: 900, differences: 7 },
+      lkSincePrimary: { changeSnapshots: 0, frozenRuns: [], audits: 0 },
     };
     const unverified = judgeSwitchover(primary);
     expect(unverified.verdict).toBe('The wiki is primary: verify it with a test edit and its revert.');
@@ -148,6 +157,7 @@ describe('the switch-over check', () => {
       'done',
       'done',
       'not_ready',
+      'done',
     ]);
     expect(unverified.goingBack).toMatch(/set WIKI_MODE=shadow and restart/);
     const verified = judgeSwitchover({ ...primary, verification: { revision: 'r_test', revert: 'r_back' } });
@@ -156,6 +166,35 @@ describe('the switch-over check', () => {
     const later = judgeSwitchover({ ...primary, primaryRevisions: 4 });
     expect(later.goingBack).toMatch(/^4 revisions have been made in primary: restore the wiki backup/);
     expect(judgeSwitchover({ ...READY, mode: 'primary' }).goingBack).toMatch(/before restarting/);
+  });
+
+  it('W4b.2: once primary, reports LegendKeeper automation stopped, or what ran since', () => {
+    const primary = {
+      ...READY,
+      mode: 'primary' as const,
+      primarySince: 10_000,
+      verification: { revision: 'r_test', revert: 'r_back' },
+    };
+    const stopped = judgeSwitchover({
+      ...primary,
+      lkSincePrimary: { changeSnapshots: 0, frozenRuns: [{ job: 'automation-run', runs: 0 }], audits: 0 },
+    });
+    expect(stopped.steps[6]).toMatchObject({
+      step: 7,
+      title: 'LegendKeeper automation stopped',
+      state: 'done',
+    });
+    expect(stopped.steps[6]!.why).toMatch(/nightly full snapshot goes on/);
+    expect(stopped.verdict).toBe('The wiki is primary and verified.');
+    const ran = judgeSwitchover({
+      ...primary,
+      lkSincePrimary: { changeSnapshots: 2, frozenRuns: [{ job: 'automation-run', runs: 1 }], audits: 1 },
+    });
+    expect(ran.steps[6]!.state).toBe('not_ready');
+    expect(ran.steps[6]!.why).toMatch(/2 change snapshots, automation-run ran 1 time, 1 audit/);
+    expect(ran.verdict).toMatch(/LegendKeeper automation ran since: see step 7/);
+    expect(judgeSwitchover({ ...primary, lkSincePrimary: null }).steps[6]!.state).toBe('not_ready');
+    expect(judgeSwitchover(READY).steps[6]!.why).toMatch(/^In primary: every write to LegendKeeper/);
   });
 });
 

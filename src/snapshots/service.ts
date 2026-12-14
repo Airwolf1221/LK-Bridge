@@ -169,6 +169,11 @@ export interface SnapshotServiceOptions {
    * documents it took (`all`: the whole page). The chronology schedules its check here. Never throws into the snapshot.
    */
   readonly afterChange?: (projectId: string, change: ChangeTaken) => void;
+  /**
+   * W4b.2 (ADR 0121): false in primary, where LegendKeeper is frozen: no change snapshots are taken (the engine's writes
+   * and jobs are not followed). The nightly full snapshot goes on. Default true.
+   */
+  readonly changeSnapshots?: boolean;
 }
 
 /** v3 F10: what a change snapshot took (for `afterChange`). */
@@ -297,11 +302,14 @@ export class SnapshotService {
    */
   start(): Promise<void> {
     if (this.started) return this.started;
-    const offWrites = this.o.engine.observeWrites(this.observer(), { first: true });
-    const offJobs = this.o.engine.events.on('job', (e) => {
-      if (TERMINAL.has(e.job.status)) this.queueChange(e.job.projectId, e.job.id);
-    });
-    this.detach.push(offWrites, offJobs);
+    const changes = this.o.changeSnapshots !== false;
+    if (changes) {
+      const offWrites = this.o.engine.observeWrites(this.observer(), { first: true });
+      const offJobs = this.o.engine.events.on('job', (e) => {
+        if (TERMINAL.has(e.job.status)) this.queueChange(e.job.projectId, e.job.id);
+      });
+      this.detach.push(offWrites, offJobs);
+    }
     this.started = loggedTask(this.taskLog(), 'snapshot store start', {}, async () => {
       try {
         if (await this.store.exists()) await this.store.cleanTmp();
@@ -321,7 +329,7 @@ export class SnapshotService {
         // ADR 0042 amendment 2: the snapshots indexed before the page index (or whose pages a stop interrupted).
         this.scheduleBackfill();
         // Change snapshots owed when the process stopped: their jobs have ended (or will be resumed and end again).
-        for (const j of this.index.owedJobs()) this.queueChange(j.projectId, j.jobId);
+        if (changes) for (const j of this.index.owedJobs()) this.queueChange(j.projectId, j.jobId);
       } catch (e) {
         this.o.log?.warn({ err: e }, 'the snapshot store could not be prepared');
       }

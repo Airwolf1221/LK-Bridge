@@ -85,6 +85,8 @@ export interface CreateMaintenanceOptions {
   readonly upkeep?: DatabaseUpkeep;
   /** Test seam: extra job definitions registered after the built-in ones. */
   readonly extraJobs?: readonly MaintenanceJobDef[];
+  /** W4b.2 (ADR 0121): the jobs LegendKeeper's freeze stops in primary, and their skip reason. */
+  readonly frozen?: { readonly jobs: ReadonlySet<string>; readonly reason: string };
 }
 
 export function createMaintenance(o: CreateMaintenanceOptions): Maintenance {
@@ -133,6 +135,7 @@ export function createMaintenance(o: CreateMaintenanceOptions): Maintenance {
       ...(o.extraJobs ?? []),
     ],
     ...(o.log ? { log: o.log } : {}),
+    ...(o.frozen ? { frozen: o.frozen } : {}),
   });
   // v3 F3.5 (ADR 0056): a verification failure stops the block-id sweep: the job disables itself (audited as the system's).
   const offStop = o.blockIds?.onStop((s) => {

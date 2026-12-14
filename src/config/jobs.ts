@@ -22,6 +22,11 @@ export interface JobsSettings {
   readonly writersMax: number;
   /** LK_READ_ONLY. A runtime override saved in `runtime_settings` wins. */
   readonly readOnly: boolean;
+  /**
+   * W4b.2 (ADR 0121): LegendKeeper frozen (WIKI_MODE=primary): read-only whatever LK_READ_ONLY or the override say, so
+   * no write reaches LegendKeeper by any path (a resumed job included). Set by the runtime, not a setting of its own.
+   */
+  readonly frozen?: boolean;
   /** LK_ALLOW_MEMBER_ADMIN: member and invite writes refuse unless true (PLAN §4 rule 4). */
   readonly allowMemberAdmin: boolean;
   readonly journal: { readonly retentionDays: number; readonly maxBytes: number };

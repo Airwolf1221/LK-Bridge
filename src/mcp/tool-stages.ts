@@ -258,6 +258,8 @@ export const TOOL_STAGES: Readonly<Record<string, Stage>> = {
   wiki_chapter_context: 'W4b',
   wiki_chapter_check: 'W4b',
   wiki_promote_from_chapter: 'W4b',
+  // W4b.2 (ADR 0121)
+  wiki_sweep: 'W4b',
 };
 
 /** Options that arrived after their tool, each with its words for a person and its stage. */

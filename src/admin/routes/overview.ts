@@ -4,6 +4,7 @@ import { budgetPayload } from '../stream.js';
 import { redactDeep } from '../redact.js';
 import type { Health } from '../health.js';
 import { limitSchema, parseInput, projectParam, type Register } from './util.js';
+import { primarySinceOf } from '../../wiki/freeze.js';
 
 const ACTIVE = ['queued', 'running', 'waiting_budget', 'waiting_lock', 'paused'] as const;
 
@@ -24,6 +25,10 @@ export const registerOverview: Register = (api, ctx) => {
       version: deps.version,
       publicUrl: config.publicUrl,
       totpEnabled: credentials.totpRequired(),
+      // W4b.2 (ADR 0121): the wiki's mode, and when it became primary (LegendKeeper's pages say it is frozen since then).
+      wikiMode: deps.runtime.config.wiki.mode,
+      primarySince:
+        deps.runtime.config.wiki.mode === 'primary' ? primarySinceOf(deps.runtime.wiki?.wiki()?.db) : null,
     };
   });
 

@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased — W4b.2 Primary mode completed, and the nightly sweeps
+
+The switch-over is ready ([ADR 0121](adr/0121-w4b2-primary-and-nightly-sweeps.md)): in primary the wiki holds the canon
+and LegendKeeper's AI REPOSITORY is frozen, by the owner's decision of 14 December (until W6).
+
+- **Every tool classified.** Each bridge tool outside the wiki's own is kept or withdrawn in primary, with the reason, in
+  the ADR's table: **16 kept** (the bridge's operations, the calendar, the project list, the snapshot listing), **110
+  withdrawn** (everything that writes to LegendKeeper, maps and character art until W5, and the LK-era readers the wiki
+  replaces). The per-operation tools and a pack's generic tools are withdrawn by rule. Every `wiki_` tool is kept. In
+  shadow nothing changes.
+- **LegendKeeper frozen in primary.** The job engine is read-only whatever `LK_READ_ONLY` says. The nightly
+  LegendKeeper audit and the appraisal after it, automation and its fixes, the block-id sweep, the chronology check, the
+  link index sweep and change snapshots stop; retag runs, the inconsistency sweep and the clean-up go with their tools.
+  One nightly full snapshot goes on, the backup until W7.
+- **The dashboard says so.** The LegendKeeper-era pages open with "LegendKeeper is frozen since <date>: the wiki is
+  primary." and offer no actions (the server refuses them too, `LK_FROZEN`); the Wiki page shows the date the wiki
+  became primary instead of the catch-up.
+- **The nightly sweeps: `wiki_sweep`.** A scheduled agent asks for the next entities (changed since their last review
+  first, then the least recently reviewed), each with its documents and facts, up to **`WIKI_SWEEP_NIGHTLY_CAP`** a night
+  (default 50, Settings page). It applies plain fixes as revisions, raises canon conflicts with `wiki_ask` (never picking
+  a side), and records each review at its revision; what it cannot fix after one retry becomes a finding of the new kind
+  `sweep`, never raised again once dismissed. The summary (reviewed, fixed, asked, left) is the night's report.
+- **`wiki_guide`** gains the topic `nightly`; `enrichment` says the work goes on night by night and that an unresolved
+  surname is settled or asked, never inferred.
+- **The switch-over check** gains step 7: once primary, that the LegendKeeper automation has stopped (or what ran). The
+  runbook gains the order (deploy W4b, re-import in shadow, full snapshot and catch-up, then the procedure), the freeze
+  and a pointer to the tool table.
+- No re-import for W4b.2 itself (the wiki's migration 0012 runs at start); W4b.1's `w4b-1` re-import is the one the
+  switch-over needs.
+
 ## Unreleased — W4b.1 Fiction in the wiki
 
 Stories, plans and chapters now live in the wiki ([ADR 0120](adr/0120-w4b1-fiction-in-the-wiki.md)), ready for the

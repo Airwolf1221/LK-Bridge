@@ -262,6 +262,8 @@ describe('the registry agrees with the schemas', () => {
       ADMIN_STREAM_REPLAY_EVENTS: [500, 0, 10000],
       ADMIN_BUDGET_PUSH_SECONDS: [2, 1, 60],
       PORT: [8787, 1, 65535],
+      // W4b.2 (ADR 0121): the nightly sweep's cap.
+      WIKI_SWEEP_NIGHTLY_CAP: [50, 1, 1000],
     });
   });
 });

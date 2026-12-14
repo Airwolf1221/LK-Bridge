@@ -35,7 +35,7 @@ export interface ReviewRevision {
 /** W3b (ADR 0114): what a live check found (or the import, for identity copies). */
 export interface FindingView {
   finding: string;
-  kind: 'lifespan' | 'prose' | 'deduction' | 'identity_copy';
+  kind: 'lifespan' | 'prose' | 'deduction' | 'identity_copy' | 'sweep';
   state: 'open' | 'resolved' | 'dismissed';
   text: string;
   entity: string | null;
@@ -57,6 +57,8 @@ const KIND_WORDS: Record<FindingView['kind'], string> = {
   prose: 'prose against facts',
   deduction: 'deduction',
   identity_copy: 'identity copy',
+  // W4b.2 (ADR 0121): left by a nightly sweep.
+  sweep: 'nightly sweep',
 };
 
 export interface OverlapQuestion {

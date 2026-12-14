@@ -17,6 +17,7 @@
  *   LegendKeeper image address is left. `clean` says plainly whether it is; the switch-over (W3) waits for it.
  */
 import { sourceOf } from '../../audits/reader.js';
+import { primarySinceOf } from '../../wiki/freeze.js';
 import { shadowCompare } from '../../wiki/import/shadow.js';
 import { reportJson } from '../../wiki/import/report.js';
 import { completenessReport } from '../../wiki/images/completeness.js';
@@ -124,7 +125,7 @@ export const registerWiki: Register = (api, ctx) => {
     const snaps = rt.snapshots;
     const dir = rt.wiki?.imageDir ?? null;
     const hosts = rt.wiki?.assetHosts;
-    return wikiStatus({
+    const status = wikiStatus({
       project: { id: p.id, name: p.name },
       wiki: svc,
       wikiEnabled: svc !== null || rt.config.wiki.enabled,
@@ -145,6 +146,9 @@ export const registerWiki: Register = (api, ctx) => {
           }
         : {}),
     });
+    // W4b.2 (ADR 0121): in primary the page shows when the wiki became primary instead of the catch-up.
+    const mode = rt.config.wiki.mode;
+    return { ...status, mode, primarySince: mode === 'primary' ? primarySinceOf(svc?.db) : null };
   });
 
   api.get('/wiki/sync', () => {

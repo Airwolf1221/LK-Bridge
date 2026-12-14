@@ -4,9 +4,10 @@
  * - `shadow` (the default): LegendKeeper holds the canon. The shadow sync keeps the live wiki in step with it, and the
  *   live wiki refuses writes from agents and from the owner's Review actions (the trial wiki takes them).
  * - `primary`: the wiki holds the canon. The shadow sync stops; the import refuses to write into the wiki unless told
- *   `--rebuild` with the owner's confirmation; the wiki's write tools work on the live wiki; LegendKeeper's content
- *   tools for the AI REPOSITORY are withdrawn from the MCP tool list (kept in the code until W7); and the server's MCP
- *   instructions point to the wiki guide.
+ *   `--rebuild` with the owner's confirmation; the wiki's write tools work on the live wiki; and the server's MCP
+ *   instructions point to the wiki guide. W4b.2 (ADR 0121): LegendKeeper's AI REPOSITORY is frozen. Only the tools
+ *   src/wiki/primary-tools.ts keeps stay on the MCP tool list (the rest stay in the code until W7), and the bridge's
+ *   LegendKeeper automation stops (src/wiki/freeze.ts) but for the nightly full snapshot.
  *
  * The mode is read at start (a change needs a restart). The first start in primary records `primary_since` on each wiki
  * of the live file, so the switch-over check can say how to go back: before the first primary revision, set `shadow`
@@ -17,10 +18,10 @@ import type { Db } from '../db/open.js';
 export type WikiMode = 'shadow' | 'primary';
 
 /**
- * LegendKeeper's content tools for the AI REPOSITORY: the ones that read or write its pages, their documents and facts,
- * the tree they hang in, and the raw API fallback that reaches the same content. Withdrawn from the MCP tool list in
- * primary mode (the wiki's own tools do this work); the rest (budgets, jobs, snapshots, assets, maps and timelines,
- * chapters, the sweeps and audits) stay until W7 decides on them.
+ * W3b's list: LegendKeeper's content tools for the AI REPOSITORY, the ones that read or write its pages, their documents
+ * and facts, the tree they hang in, and the raw API fallback that reaches the same content. W4b.2 (ADR 0121) widened the
+ * withdrawal to every tool src/wiki/primary-tools.ts does not keep; these stay named as the core of it (a test checks
+ * that none of them is kept).
  */
 export const REPOSITORY_CONTENT_TOOLS: ReadonlySet<string> = new Set([
   'search',
@@ -70,7 +71,7 @@ export const WIKI_PRIMARY_INSTRUCTIONS =
   '2. Every proper name in new prose is linked, made a stub, or marked not an entity; the preview lists them.\n' +
   '3. Ask the owner rather than guess (wiki_ask); record a ruling only when the owner made it in this conversation (wiki_ruling).\n' +
   '4. Every change is a revision on the owner’s Wiki review page, with Revert.\n' +
-  'LegendKeeper’s page tools are withdrawn: the wiki is where the repository’s content lives now.';
+  'LegendKeeper is frozen: its tools are withdrawn, and the wiki is where the repository’s content and the fiction live now. The nightly review is wiki_sweep (wiki_guide topic nightly).';
 
 /** Records the first start in primary on every wiki of the live file (kept: the check reads it). */
 export function markPrimary(db: Db, now: number): void {

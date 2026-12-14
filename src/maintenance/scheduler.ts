@@ -66,6 +66,11 @@ export interface SchedulerOptions {
     warn(o: Record<string, unknown>, m: string): void;
     info?(o: Record<string, unknown>, m: string): void;
   };
+  /**
+   * W4b.2 (ADR 0121): jobs that do not run (scheduled or by hand) and the reason their skipped runs give. In primary the
+   * wiki holds the canon and LegendKeeper is frozen: its automation and audits stop (src/wiki/freeze.ts).
+   */
+  readonly frozen?: { readonly jobs: ReadonlySet<string>; readonly reason: string };
 }
 
 export class MaintenanceScheduler {
@@ -491,6 +496,7 @@ export class MaintenanceScheduler {
 
   /** Why a job that writes (or calls LegendKeeper) must not run now in `projectId` (or bridge-wide), or null. */
   private blockedReason(def: MaintenanceJobDef, projectId: string | null): string | null {
+    if (this.o.frozen?.jobs.has(def.id) === true) return this.o.frozen.reason;
     if (!def.writes && !def.usesLk) return null;
     const c = this.o.engine.queries.controls(projectId ?? undefined);
     if (def.writes) {
