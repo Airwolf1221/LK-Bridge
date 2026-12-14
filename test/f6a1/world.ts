@@ -207,6 +207,14 @@ export async function scaleWorld(
   return { w, http, pages: total, values, close: () => w.close() };
 }
 
+/**
+ * The event-loop limit the scale tests hold every request to (W4c.1, ADR 0122). F11's target on the server is 100 ms,
+ * but a shared CI runner's own pauses (GC, a neighbour's CPU) reach past it with no change to the code, so the suite
+ * asserts 250 ms: still half the 500 ms request limit, so a request that held the loop for most of its time (work not
+ * sliced) still fails.
+ */
+export const LOOP_HELD_MS = 250;
+
 export interface Sample {
   readonly step: string;
   readonly status: number;

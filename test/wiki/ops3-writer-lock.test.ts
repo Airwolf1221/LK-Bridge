@@ -49,8 +49,12 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+/**
+ * Waits for the kernel to put a process in a state. Only ever a wait for something certain to happen (W4c.1, ADR 0122:
+ * no races), so the bound is generous for a loaded shared runner: 10 s, polled every 20 ms.
+ */
 async function state(pid: number, re: RegExp): Promise<void> {
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 500; i++) {
     const info = inspectProcess(pid, { uid: null });
     const st = info.kind === 'gone' ? (info.process?.state ?? '-') : info.process.state;
     if (re.test(st)) return;
@@ -134,12 +138,17 @@ describe.runIf(LINUX)('a second writer', () => {
     lock.release();
   });
 
-  it('takes over a lock whose holder is a zombie (killed while its frozen parent could not reap it)', async () => {
-    const sh = spawn('bash', ['-c', 'sleep 300 & echo $!; wait'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  it('takes over a lock whose holder is a zombie (ended, and its parent never reaped it)', async () => {
+    // W4c.1 (ADR 0122): deterministic. The parent forks the holder, prints its pid and then becomes a `sleep` itself
+    // (exec), so nothing in it ever waits for a child: once the holder is killed it stays a zombie until the parent
+    // goes. (It used to stop the parent with SIGSTOP and kill the child, which raced: a parent not yet stopped reaped
+    // the child first, and the test saw no zombie, as in CI run 49387918905.)
+    const sh = spawn('bash', ['-c', 'sleep 300 & echo $!; exec sleep 300'], { stdio: ['ignore', 'pipe', 'ignore'] });
     spawned.push(sh);
     const child = Number(
       await new Promise<string>((r) => sh.stdout.once('data', (d) => r(String(d).trim()))),
     );
+    await state(child, /^[SR]$/);
     writeFileSync(
       lockPathFor(wikiPath),
       JSON.stringify({
@@ -150,9 +159,6 @@ describe.runIf(LINUX)('a second writer', () => {
         host: hostname(),
       }),
     );
-    process.kill(sh.pid!, 'SIGSTOP');
-    process.kill(child, 'SIGSTOP');
-    await state(child, /^[Tt]$/);
     process.kill(child, 'SIGKILL');
     await state(child, /^Z$/);
     const lock = acquireWikiLock(wikiPath, 'wiki:import');

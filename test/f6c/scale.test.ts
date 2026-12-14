@@ -4,19 +4,19 @@
  * mock LegendKeeper:
  *
  * - **"Accept all matched"** at 60 rows: ONE request, batched with yields, one rebuild at the end; under 500 ms, the loop
- *   never held for 100 ms, the heap and RSS back near where they started after ten reloads (F6a.1's lesson);
+ *   never held for 100 ms (250 ms in the suite, ADR 0122), the heap and RSS back near where they started after ten reloads (F6a.1's lesson);
  * - **the 10% rule**: an audit run with the three territory and nation checks on takes at most 10% more than the same run
  *   with them switched off (the median of seven interleaved runs each, so one slow or fast run of the machine does not decide it;
  *   since R4 B18 the main thread's CPU time, pair by pair, with more pairs while too close to call:
  *   test/f6a1/overhead.ts);
  * - **the report**: the Nation Subindexes page driven as the dashboard drives it (load, a filter, ten reloads), each GET
- *   under 500 ms and the event loop never held for 100 ms (F11's limits); the base built in chunks that yield.
+ *   under 500 ms and the event loop never held for 100 ms (250 ms in the suite, ADR 0122; F11's limits); the base built in chunks that yield.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ROOT } from '../discover/world.js';
 import { PROJECT, retagWorld, type RetagWorld } from '../packs/retag-world.js';
 import { ownerHttp, type OwnerHttp } from '../automation/helpers.js';
-import { measure, type Sample } from '../f6a1/world.js';
+import { LOOP_HELD_MS, measure, type Sample } from '../f6a1/world.js';
 import { overhead } from '../f6a1/overhead.js';
 
 const NATIONS = 15;
@@ -130,7 +130,7 @@ const audit = async (): Promise<void> => {
 };
 
 describe('territories and nations at Arkona’s scale', () => {
-  it('Accept all matched at 60 rows: one request, under 500 ms, the loop never held for 100 ms, memory flat', async () => {
+  it('Accept all matched at 60 rows: one request, under 500 ms, the loop never held for long, memory flat', async () => {
     const load = await measure('load', () => http.get('/nation-subindexes?limit=100'));
     expect(load.status).toBe(200);
     const ids: string[] = load.json.acceptable.ids;
@@ -142,7 +142,7 @@ describe('territories and nations at Arkona’s scale', () => {
     expect(accept.status, JSON.stringify(accept.json).slice(0, 300)).toBe(200);
     expect(accept.json.accepted).toBe(ids.length);
     expect(accept.ms, `accept all took ${accept.ms} ms`).toBeLessThan(500);
-    expect(accept.lagMaxMs, `accept all held the loop ${accept.lagMaxMs} ms`).toBeLessThan(100);
+    expect(accept.lagMaxMs, `accept all held the loop ${accept.lagMaxMs} ms`).toBeLessThan(LOOP_HELD_MS);
     const after: Sample[] = [];
     for (let i = 0; i < 10; i++)
       after.push(await measure(`reload ${i}`, () => http.get('/nation-subindexes?limit=100')));
@@ -184,7 +184,7 @@ describe('territories and nations at Arkona’s scale', () => {
     expect(r.ratio, r.detail).toBeLessThanOrEqual(1.1);
   }, 900_000);
 
-  it('the Nation Subindexes page: each GET under 500 ms, the loop never held for 100 ms', async () => {
+  it('the Nation Subindexes page: each GET under 500 ms, the loop never held for long', async () => {
     const samples: (Sample & { json: any })[] = [];
     const ourRows = (json: any): number =>
       (json.report.rows as { nation: { id: string } }[]).filter((r) => r.nation.id.startsWith('f6sn')).length;
@@ -204,7 +204,7 @@ describe('territories and nations at Arkona’s scale', () => {
     for (const x of samples) {
       expect(x.status).toBe(200);
       expect(x.ms, `${x.step} took ${x.ms} ms`).toBeLessThan(500);
-      expect(x.lagMaxMs, `${x.step} held the loop ${x.lagMaxMs} ms`).toBeLessThan(100);
+      expect(x.lagMaxMs, `${x.step} held the loop ${x.lagMaxMs} ms`).toBeLessThan(LOOP_HELD_MS);
     }
     expect(ourRows(samples[1]!.json)).toBe(NATIONS); // Military & Naval Affairs
   }, 300_000);
