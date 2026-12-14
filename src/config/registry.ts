@@ -1442,6 +1442,17 @@ const SPECS: readonly Spec[] = [
     ),
   },
   {
+    key: 'WIKI_TRIAL_DB_PATH',
+    schema: 'main',
+    group: 'server',
+    label: 'Trial wiki file',
+    description:
+      'W3a (ADR 0113): the trial wiki’s own SQLite file, a copy of the live wiki (same uids, images shared by fingerprint) that agents may write to while the live wiki is a shadow of LegendKeeper. Cloned and thrown away from the dashboard (Wiki review) or with npm run wiki:clone. Unset: wiki-trial.db next to the wiki’s file.',
+    ...B(
+      'Read before the wiki opens, and systemd lets the service write only under /var/lib/lk-bridge; it must not be the live wiki’s or the bridge’s file.',
+    ),
+  },
+  {
     key: 'LK_BASE_URL',
     schema: 'main',
     group: 'server',

@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased — W3a Agents write the wiki through revisions (in a trial wiki)
+
+- **Annotated Markdown goes both ways, losslessly.** What `wiki_read` writes, the wiki now reads back identically
+  ([ADR 0113](adr/0113-w3a-agents-write-the-wiki-through-revisions.md)): the wiki's own parser, anchors that may carry a
+  block's containers and other attributes as JSON, and a writer that checks every block by reading it back. Agents
+  send back one block, a run of blocks, a section or a whole document; kept anchors are edits, blocks without one
+  inserts, a new order moves, and in a section edit a left-out block is deleted. Mentions resolve by any name the
+  entity has ever had and are never guessed (an ambiguous or unknown name is refused with the candidates); fact
+  references keep their fact. `npm run wiki:roundtrip -- --wiki <file>` checks a whole wiki, read-only.
+- **Revisions for agents**: open, add, preview, apply. A preview says in words what would change (facts as sentences,
+  prose as a word diff) and what depends on it, and keeps nothing; a single change is wrapped in a revision of its own.
+  The wiki decides what is housekeeping from the changes themselves, and refuses a false claim. A conflict names the
+  one block or fact another change touched and shows it as it is now. Each revision records its author: the agent's
+  connection and profile, the owner, or the import.
+- **Rehome and merge.** A document moves to another entity (an existing one or a new one made in the same revision),
+  keeping its uid; one entity merges into another, with its documents, facts (duplicates collapsed, conflicting single
+  values contested), names (as aliases), references, links, tags, depictions and scope, and leaves a redirect. Both are
+  revertible, a revert of a revert included. Wiki migration 0007.
+- **Twelve write tools**: `wiki_revision`, `wiki_edit`, `wiki_set_facts`, `wiki_create`, `wiki_rename`, `wiki_rehome`,
+  `wiki_merge`, `wiki_revert`, `wiki_workstream`, `wiki_ask`, `wiki_ruling` and `wiki_guide`. Results are short and end
+  with the budget line. The seven read tools take `wiki: "trial"` to read the trial.
+- **The trial wiki.** While the live wiki is a shadow of LegendKeeper it refuses writes; agents write to the trial
+  wiki, a copy in its own file (new bootstrap setting `WIKI_TRIAL_DB_PATH`, default `wiki-trial.db` beside the wiki)
+  with the same uids and the same images, and every result says it is the trial. The shadow sync never touches it.
+  Clone it or throw it away from the dashboard or with `npm run wiki:clone -- --from arkona --to arkona-trial`
+  (`--discard`).
+- **The Wiki review page** (navigation: Repository): every revision with its author, summary, changes in words,
+  findings and state; Revert on every applied revision, a revert included; questions a revert leaves with both
+  versions; housekeeping grouped and collapsed; the trial's clone and discard. The Wiki page links to it.
+- **Budgets** (p95 at three times Arkona's size, in the `perf` job): a one-block edit applied under 300 ms, a revision
+  across 50 entities under 5 s, a merge of an entity with 20 documents and 200 incoming references under 2 s, a
+  lossless round trip of a 200,000-character document under 1 s.
+- Not yet: the live checks (the names check and the identity-copy findings among them) and the switch-over come with
+  W3b.
+
 ## Unreleased — OPS2 (December) The bridge database stops growing without limit
 
 `bridge.db` was 2.1 GB on 13 December and its compressed copy grew 35% in twelve days

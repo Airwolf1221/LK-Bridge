@@ -4,6 +4,7 @@ import { Badge, Button, ErrorNote, Loading, PageHeader, useAction, useToast } fr
 import { fmtAgo, fmtDuration, fmtInt, fmtTime } from '../format';
 import { useNow } from '../hooks';
 import { useProject, useProjectApi, useScopedApi } from '../project';
+import { Link } from '../router';
 
 /**
  * OPS1 (ADR 0111; docs/dashboard.md › Wiki): the wiki's shadow sync in plain words, and "Catch up now", which re-imports
@@ -124,6 +125,10 @@ export function WikiPage() {
         <a href={`${DOCS}/runbook-deploy.md#wiki-images`} target="_blank" rel="noreferrer">
           Runbook
         </a>
+      </p>
+      <p className="muted">
+        Agents try their changes in the trial wiki, a copy of this one: clone it, throw it away and review
+        every change on <Link to="/wiki-review">Wiki review</Link>.
       </p>
 
       <section

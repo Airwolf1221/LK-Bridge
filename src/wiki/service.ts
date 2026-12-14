@@ -35,6 +35,19 @@ import {
   type WikiRow,
 } from './store.js';
 import type { BlockContent } from './content.js';
+import { planEdit, type EditPlan } from './edit.js';
+import type { BlockState, ItemState } from './store.js';
+import {
+  collapseChanges,
+  describeChanges,
+  isHousekeeping,
+  stateWords,
+  type RecordChange,
+  type Sayer,
+} from './wording.js';
+import { blockMarkdown } from './markdown.js';
+import { plainText, runsOf } from './content.js';
+import type { MarkdownContext } from './markdown.js';
 import type { Db } from '../db/open.js';
 
 // ------------------------------------------------------------------------------------------------------ views
@@ -153,6 +166,45 @@ const normName = (s: string) =>
     .replace(/\s+/g, ' ')
     .toLowerCase()
     .trim();
+
+/** W3a: a revision as its author and the owner read it. */
+export interface RevisionInWords {
+  readonly revision: string;
+  readonly author: string;
+  readonly summary: string;
+  readonly state: string;
+  readonly housekeeping: boolean;
+  readonly changes: string[];
+  readonly impact: { item: string; dependents: number; examples: string[] }[];
+}
+
+/** W3a: a revision as the Wiki review page shows it. */
+export interface ReviewRevision extends RevisionInWords {
+  readonly reverts: string | null;
+  readonly appliedAt: number | null;
+  readonly createdAt: number;
+  /** Changes left unsaid (a large revision is described by its first ones). */
+  readonly more?: number;
+  readonly revertedBy: string[];
+  /** W3b's findings (names check, identity copies); empty until then. */
+  readonly findings: string[];
+  readonly canRevert: boolean;
+}
+
+/** W3a: an overlap question a revert left open, with both versions in words. */
+export interface OverlapQuestion {
+  readonly question: string;
+  readonly text: string;
+  readonly reverting: string;
+  readonly kind: ItemKind;
+  readonly uid: string;
+  readonly createdAt: number;
+  /** What the revert would put back (the record before the reverted revision). */
+  readonly earlier: string | null;
+  /** What stands now (after the later edit). */
+  readonly now: string | null;
+  readonly canPutBack: boolean;
+}
 
 // ---------------------------------------------------------------------------------------------- the service
 
@@ -297,10 +349,10 @@ export class WikiService {
     if (/^e_[0-9a-z]{16}$/.test(ref)) {
       const e = this.store.entity(ref);
       if (e.wiki_id !== w.id) throw new WikiError('NOT_FOUND', `No entity ${ref}.`);
-      return e;
+      return this.store.follow(e);
     }
     const byAddress = this.store.entityByAddress(w.id, ref);
-    if (byAddress) return byAddress;
+    if (byAddress) return this.store.follow(byAddress);
     const byName = this.findByName(w, ref);
     if (byName.length === 1) return this.store.entity(byName[0]!.uid);
     if (byName.length > 1)
@@ -337,6 +389,140 @@ export class WikiService {
       if (e.person_id !== null && persons.has(e.person_id)) seen.delete(u);
     }
     return [...seen].map(([uid, n]) => ({ uid, name: n }));
+  }
+
+  /**
+   * W3a (ADR 0113): the entity a mention's target names: its uid, an address it has had, or a name it has ever held
+   * (case and accents ignored). Never a guess: a name that finds no entity, or several, is refused naming the
+   * candidates.
+   */
+  resolveMention(wiki: string, target: string): string {
+    const w = this.wiki(wiki);
+    const t = target.trim();
+    if (/^e_[0-9a-z]{16}$/.test(t)) {
+      const e = this.store.entity(t);
+      // By uid, even a deleted entity: a mention already pointing at it stays as it is; a merged one, its successor.
+      if (e.wiki_id !== w.id) throw new WikiError('NOT_FOUND', `No entity ${t}.`);
+      return this.store.follow(e).uid;
+    }
+    const at = this.store.entityByAddress(w.id, t);
+    const byAddress = at ? this.store.follow(at) : null;
+    if (byAddress && !byAddress.deleted) return byAddress.uid;
+    const byName = this.findByName(w, t);
+    if (byName.length === 1) return byName[0]!.uid;
+    if (byName.length > 1)
+      throw new WikiError(
+        'INVALID',
+        `“${t}” names ${byName.length} entities: ${byName.map((e) => `${e.name} (${e.uid})`).join(', ')}.`,
+        { candidates: byName },
+      );
+    const near = this.findQualified(w, t).slice(0, 5);
+    throw new WikiError(
+      'NOT_FOUND',
+      `No entity is or was called “${t}”${near.length ? `; near: ${near.map((e) => `${e.display_name} (${e.uid})`).join(', ')}` : ''}.`,
+      { candidates: near.map((e) => ({ uid: e.uid, name: e.display_name })) },
+    );
+  }
+
+  /** How a mention of `uid` is written: its current name when that name finds it alone, else its uid. */
+  mentionTarget(uid: string): string {
+    const e = this.store.entity(uid);
+    const w = this.store.wikiById(e.wiki_id);
+    if (/^e_[0-9a-z]{16}$/.test(e.display_name) || /[|\]\]\n]/.test(e.display_name)) return e.uid;
+    const found = this.findByName(w, e.display_name);
+    const byAddress = this.store.entityByAddress(w.id, e.display_name);
+    if (byAddress && byAddress.uid !== e.uid) return e.uid;
+    return found.length === 1 && found[0]!.uid === e.uid ? e.display_name : e.uid;
+  }
+
+  /**
+   * The context the Markdown writer needs: names and values as they stand now, and how each mention is written (W3a:
+   * by name only when that name finds its entity alone, else by uid). Cached for its own life: make one per read.
+   */
+  markdownContext(): MarkdownContext {
+    const targets = new Map<string, string>();
+    return {
+      entityName: (uid) => {
+        try {
+          return this.store.entity(uid).display_name;
+        } catch {
+          return uid;
+        }
+      },
+      factText: (uid) => {
+        try {
+          const v = this.factView(this.store.fact(uid)).value;
+          return typeof v === 'string'
+            ? v
+            : typeof v === 'number'
+              ? String(v)
+              : 'entity' in v
+                ? v.name
+                : v.text;
+        } catch {
+          return '?';
+        }
+      },
+      mentionTarget: (uid) => {
+        let t = targets.get(uid);
+        if (t === undefined) {
+          try {
+            t = this.mentionTarget(uid);
+          } catch {
+            t = uid;
+          }
+          targets.set(uid, t);
+        }
+        return t;
+      },
+    };
+  }
+
+  /** W3a (ADR 0113): the block operations an annotated Markdown edit of a document makes (planned, not applied). */
+  planMarkdown(
+    wiki: string,
+    input: {
+      document: string;
+      markdown: string;
+      section?: string | undefined;
+      block?: string | undefined;
+      after?: string | undefined;
+      before?: string | undefined;
+    },
+  ): EditPlan {
+    const d = this.document(input.document);
+    const w = this.wiki(wiki);
+    if (this.store.document(input.document).wiki_id !== w.id)
+      throw new WikiError('NOT_FOUND', `No document ${input.document} in this wiki.`);
+    return planEdit({
+      ...input,
+      blocks: d.blocks,
+      resolve: (t) => this.resolveMention(wiki, t),
+      ctx: this.markdownContext(),
+    });
+  }
+
+  /**
+   * W3a: the blocks of a document created in the same revision (`document` is its local `$ref`), written as Markdown
+   * without anchors. Their local refs are prefixed with `prefix` so several new documents can share a revision.
+   */
+  planMarkdownNew(wiki: string, document: string, markdown: string, prefix = ''): EditPlan {
+    const plan = planEdit({
+      document,
+      markdown,
+      section: document,
+      blocks: [],
+      resolve: (t) => this.resolveMention(wiki, t),
+      ctx: this.markdownContext(),
+    });
+    if (!prefix) return plan;
+    const re = (x: unknown) => (typeof x === 'string' && x.startsWith('$n') ? `$${prefix}${x.slice(1)}` : x);
+    const ops = plan.ops.map((o) => {
+      const r = { ...o } as Record<string, unknown>;
+      for (const k of ['ref', 'after', 'before']) if (k in r) r[k] = re(r[k]);
+      return r as unknown as (typeof plan.ops)[number];
+    });
+    return { ...plan, ops };
   }
 
   // --------------------------------------------------------------------------------------------- reading
@@ -908,7 +1094,8 @@ export class WikiService {
       how,
     });
     if (/^e_[0-9a-z]{16}$/.test(ref)) return [one(this.entityRow(w, ref), 'exact')];
-    const byAddress = this.store.entityByAddress(w.id, ref);
+    const at = this.store.entityByAddress(w.id, ref);
+    const byAddress = at ? this.store.follow(at) : null;
     if (byAddress && !byAddress.deleted) return [one(byAddress, 'exact')];
     const out = new Map<string, ReturnType<typeof one>>();
     for (const m of this.findByName(w, ref)) {
@@ -990,6 +1177,29 @@ export class WikiService {
       .run(JSON.stringify(decisions), row.id);
   }
 
+  /** W3a: a workstream as an agent reads it: its title, state, decisions and revisions (oldest first). */
+  workstreamView(wiki: string, workstream: string) {
+    const w = this.wiki(wiki);
+    const row = this.db
+      .prepare<[string, number], { id: number; title: string; state: string; decisions: string }>(
+        'SELECT id, title, state, decisions FROM workstreams WHERE uid = ? AND wiki_id = ?',
+      )
+      .get(workstream, w.id);
+    if (!row) throw new WikiError('NOT_FOUND', `No workstream ${workstream} in this wiki.`);
+    const revisions = this.db
+      .prepare<[number], { uid: string; summary: string | null; state: string; author: string }>(
+        'SELECT uid, summary, state, author FROM revisions WHERE workstream_id = ? ORDER BY id',
+      )
+      .all(row.id);
+    return {
+      workstream,
+      title: row.title,
+      state: row.state,
+      decisions: (JSON.parse(row.decisions) as { text: string }[]).map((d) => d.text),
+      revisions,
+    };
+  }
+
   openRevision(
     wiki: string,
     o: { author: string; summary?: string; workstream?: string; housekeeping?: boolean },
@@ -1005,8 +1215,327 @@ export class WikiService {
     return this.revisions.preview(revision);
   }
 
+  /** W3a: a revision of this wiki (refused when it belongs to another). */
+  revisionOf(wiki: string, revision: string) {
+    const r = this.revisions.revision(revision);
+    if (r.wiki_id !== this.wiki(wiki).id)
+      throw new WikiError('NOT_FOUND', `No revision ${revision} in this wiki.`);
+    return r;
+  }
+
+  /** W3a: gives up a draft (nothing of it was ever applied). */
+  abandon(wiki: string, revision: string): void {
+    const r = this.revisionOf(wiki, revision);
+    if (r.state !== 'draft')
+      throw new WikiError('REVISION_STATE', `Revision ${revision} is ${r.state}, not a draft.`);
+    this.db.prepare("UPDATE revisions SET state = 'abandoned' WHERE id = ?").run(r.id);
+  }
+
+  /**
+   * W3a (design 5D): a draft's preview for its author: what it would change, in words (facts as sentences, prose as
+   * word-level changes), whether the store would count it housekeeping, and what depends on what it changes. Nothing
+   * is kept.
+   */
+  previewInWords(revision: string): RevisionInWords & { result: ApplyResult } {
+    const rev = this.revisions.revision(revision);
+    let hk = false;
+    const p = this.revisions.preview(revision, (changes) => {
+      const one = collapseChanges(changes as RecordChange[]);
+      hk = isHousekeeping(one);
+      const say = this.sayer(rev.wiki_id);
+      return describeChanges(one, say);
+    });
+    const touched = collapseChanges(p.changes as RecordChange[]).filter((c) => c.before !== null);
+    return {
+      revision,
+      author: rev.author,
+      summary: rev.summary,
+      state: rev.state,
+      housekeeping: hk,
+      changes: p.words ?? [],
+      impact: this.impactOf(touched),
+      result: p.result,
+    };
+  }
+
+  /** An applied (or any) revision in words, from its recorded changes, for the owner's Review page. */
+  revisionInWords(
+    revision: string,
+    o: { limit?: number } = {},
+  ): RevisionInWords & { reverts: string | null; appliedAt: number | null; more?: number } {
+    const rev = this.revisions.revision(revision);
+    // A large revision (an import) is described by its first records only; `more` says how many are left unsaid.
+    const limit = o.limit ?? Number.MAX_SAFE_INTEGER;
+    const rows = this.db
+      .prepare<
+        [number, number],
+        { item_kind: ItemKind; item_id: number; before: string | null; after: string }
+      >('SELECT item_kind, item_id, before, after FROM changes WHERE revision_id = ? ORDER BY id LIMIT ?')
+      .all(rev.id, Math.min(limit * 4, Number.MAX_SAFE_INTEGER))
+      .map((c) => ({
+        kind: c.item_kind,
+        uid: this.store.uidOf(c.item_kind, c.item_id),
+        before: c.before ? (JSON.parse(c.before) as ItemState) : null,
+        after: JSON.parse(c.after) as ItemState,
+      }));
+    const all = collapseChanges(rows);
+    const one = all.slice(0, limit);
+    const total =
+      o.limit === undefined
+        ? all.length
+        : this.db
+            .prepare<[number], { n: number }>(
+              'SELECT COUNT(*) AS n FROM (SELECT DISTINCT item_kind, item_id FROM changes WHERE revision_id = ?)',
+            )
+            .get(rev.id)!.n;
+    const say = this.sayer(rev.wiki_id);
+    const changes = describeChanges(one, say);
+    return {
+      revision,
+      author: rev.author,
+      summary: rev.summary,
+      state: rev.state,
+      housekeeping: rev.housekeeping === 1,
+      changes,
+      ...(total > one.length ? { more: total - one.length } : {}),
+      impact: [],
+      reverts:
+        rev.reverts !== null
+          ? (this.db
+              .prepare<[number], { uid: string }>('SELECT uid FROM revisions WHERE id = ?')
+              .get(rev.reverts)?.uid ?? null)
+          : null,
+      appliedAt: rev.applied_at,
+    };
+  }
+
+  /**
+   * W3a (design 5D): the Wiki review page: a wiki's revisions, newest first, each with its author, summary, changes in
+   * words (the first `changes` of them), state, what it reverts and what reverted it, and whether it can be reverted.
+   * Findings come with W3b's checks; until then the list is empty.
+   */
+  reviewPage(
+    wiki: string,
+    o: { offset?: number; limit?: number; changes?: number } = {},
+  ): { total: number; offset: number; revisions: ReviewRevision[] } {
+    const w = this.wiki(wiki);
+    const offset = Math.max(0, o.offset ?? 0);
+    const limit = Math.min(Math.max(1, o.limit ?? 50), 200);
+    const total = this.db
+      .prepare<[number], { n: number }>('SELECT COUNT(*) AS n FROM revisions WHERE wiki_id = ?')
+      .get(w.id)!.n;
+    const rows = this.db
+      .prepare<[number, number, number], { id: number; uid: string; created_at: number }>(
+        'SELECT id, uid, created_at FROM revisions WHERE wiki_id = ? ORDER BY id DESC LIMIT ? OFFSET ?',
+      )
+      .all(w.id, limit, offset);
+    const revertedBy = this.db.prepare<[number], { uid: string }>(
+      "SELECT uid FROM revisions WHERE reverts = ? AND state IN ('applied', 'verified') ORDER BY id",
+    );
+    const revisions = rows.map((r) => {
+      const v = this.revisionInWords(r.uid, { limit: o.changes ?? 30 });
+      return {
+        ...v,
+        createdAt: r.created_at,
+        revertedBy: revertedBy.all(r.id).map((x) => x.uid),
+        findings: [] as string[],
+        canRevert: v.state === 'applied' || v.state === 'verified',
+      };
+    });
+    return { total, offset, revisions };
+  }
+
+  /**
+   * W3a: the questions a revert left open where a later edit changed the same thing: each with both versions in words
+   * (what the revert would put back, and what stands now), and whether the earlier version can be put back here.
+   */
+  overlapQuestions(wiki: string): OverlapQuestion[] {
+    const w = this.wiki(wiki);
+    const say = this.sayer(w.id);
+    return this.db
+      .prepare<[number], { uid: string; text: string; details: string; created_at: number }>(
+        "SELECT uid, text, details, created_at FROM questions WHERE wiki_id = ? AND kind = 'revert_overlap' AND state = 'open' ORDER BY id DESC",
+      )
+      .all(w.id)
+      .map((q) => {
+        const d = JSON.parse(q.details) as {
+          reverting: string;
+          kind: ItemKind;
+          uid: string;
+          before?: ItemState | null;
+          current?: ItemState;
+        };
+        const hasBoth = d.current !== undefined && 'before' in d;
+        return {
+          question: q.uid,
+          text: q.text,
+          reverting: d.reverting,
+          kind: d.kind,
+          uid: d.uid,
+          createdAt: q.created_at,
+          earlier: hasBoth ? stateWords(d.kind, d.before ?? null, say) : null,
+          now: d.current !== undefined ? stateWords(d.kind, d.current, say) : null,
+          canPutBack: hasBoth && d.kind === 'block',
+        };
+      });
+  }
+
+  /**
+   * W3a: the owner settles an overlap question: `keep` leaves what stands now; `put_back` restores the earlier version
+   * (a block only: its words as they were before the reverted revision). Either way the question is answered, in one
+   * revision by the owner.
+   */
+  settleOverlap(wiki: string, question: string, choice: 'keep' | 'put_back', author = 'owner'): ApplyResult {
+    const w = this.wiki(wiki);
+    const q = this.db
+      .prepare<[string, number], { details: string; state: string; kind: string }>(
+        'SELECT details, state, kind FROM questions WHERE uid = ? AND wiki_id = ?',
+      )
+      .get(question, w.id);
+    if (!q || q.kind !== 'revert_overlap')
+      throw new WikiError('NOT_FOUND', `No overlap question ${question}.`);
+    if (q.state !== 'open')
+      throw new WikiError('REVISION_STATE', `Question ${question} is already answered.`);
+    const d = JSON.parse(q.details) as { kind: ItemKind; uid: string; before?: BlockState | null };
+    const ops: unknown[] = [];
+    if (choice === 'put_back') {
+      if (d.kind !== 'block' || !('before' in d))
+        throw new WikiError('INVALID', `Only a block can be put back from here; change ${d.uid} by hand.`);
+      const before = d.before ?? null;
+      ops.push(
+        before === null || before.deleted
+          ? { op: 'delete_block', block: d.uid }
+          : { op: 'edit_block', block: d.uid, content: before.content },
+      );
+    }
+    ops.push({
+      op: 'answer_question',
+      question,
+      answer: choice === 'keep' ? 'Kept the later edit.' : 'Put the earlier version back.',
+    });
+    return this.edit(
+      wiki,
+      {
+        author,
+        summary:
+          choice === 'keep'
+            ? `Kept the later edit of ${d.uid} (question ${question})`
+            : `Put back ${d.uid} as it was (question ${question})`,
+      },
+      ops,
+    );
+  }
+
+  /** What depends on the existing records a revision changes (W1's impact), compactly. */
+  private impactOf(
+    changes: readonly RecordChange[],
+  ): { item: string; dependents: number; examples: string[] }[] {
+    const out: { item: string; dependents: number; examples: string[] }[] = [];
+    for (const c of changes.slice(0, 50)) {
+      if (c.kind !== 'fact' && c.kind !== 'entity') continue;
+      const i = impactOf(this.store, c.uid, { depth: 2, limit: 100 });
+      if (i.entries.length === 0) continue;
+      out.push({
+        item: c.uid,
+        dependents: i.entries.length,
+        examples: i.entries.slice(0, 5).map((e) => `${e.kind} ${e.uid} of ${e.entityName} (${e.rel})`),
+      });
+    }
+    return out;
+  }
+
+  /** How changes are said: names, dates in the wiki's calendar, documents, and a block's words (facts as values). */
+  private sayer(wikiId: number): Sayer {
+    const d = describer(this.store, wikiId);
+    const ctx = this.markdownContext();
+    return {
+      entityName: (uid) => {
+        try {
+          return this.store.entity(uid).display_name;
+        } catch {
+          return uid;
+        }
+      },
+      date: (x) => d.date(x),
+      documentName: (uid) => {
+        try {
+          return this.store.document(uid).name;
+        } catch {
+          return uid;
+        }
+      },
+      blockText: (c) =>
+        c.type === 'image' || c.type === 'code' || c.type === 'rule'
+          ? plainText(c) || `(${c.type})`
+          : runsOf(c)
+              .map((run) =>
+                run
+                  .map((i) =>
+                    i.type === 'text'
+                      ? i.text
+                      : i.type === 'mention'
+                        ? i.words
+                        : i.type === 'fact'
+                          ? ctx.factText(i.fact)
+                          : ' ',
+                  )
+                  .join(''),
+              )
+              .join(' / '),
+    };
+  }
+
   apply(revision: string): ApplyResult {
-    return this.revisions.apply(revision);
+    try {
+      return this.revisions.apply(revision);
+    } catch (e) {
+      throw this.explainConflict(e);
+    }
+  }
+
+  /**
+   * W3a: a conflict names each block or fact changed since the revision read it and shows how it stands now (a block
+   * as annotated Markdown, a fact in words), so the agent can read it again and redo its change.
+   */
+  private explainConflict(e: unknown): unknown {
+    if (!(e instanceof WikiError) || e.code !== 'CONFLICT') return e;
+    const conflicts = (
+      e.details as { conflicts?: { kind: ItemKind; uid: string; based: number; now: number | null }[] }
+    )?.conflicts;
+    if (!conflicts?.length) return e;
+    const ctx = this.markdownContext();
+    const now = conflicts.map((c) => {
+      let current = '';
+      try {
+        if (c.kind === 'block') {
+          const b = this.store.block(c.uid);
+          current = b.deleted
+            ? '(deleted)'
+            : blockMarkdown({ uid: b.uid, content: JSON.parse(b.content) as BlockContent }, ctx).markdown;
+        } else if (c.kind === 'fact') {
+          const f = this.store.fact(c.uid);
+          const v = this.factView(f);
+          current = f.deleted
+            ? '(retracted)'
+            : `${this.store.entity(this.store.uidOf('entity', f.subject_id)).display_name}’s ${f.property}: ${ctx.factText(c.uid)}${v.start ? `, from ${v.start}` : ''}${v.end ? ` until ${v.end}` : ''}`;
+        } else if (c.kind === 'entity') {
+          const x = this.store.entity(c.uid);
+          current = x.deleted ? '(deleted)' : `${x.type_key} “${x.display_name}”`;
+        } else if (c.kind === 'document') {
+          const x = this.store.document(c.uid);
+          current = x.deleted ? '(deleted)' : `document “${x.name}”`;
+        }
+      } catch {
+        current = '(not found)';
+      }
+      return { ...c, current };
+    });
+    const text = now.map((c) => `${c.kind} ${c.uid} now reads:\n${c.current}`).join('\n\n');
+    return new WikiError(
+      'CONFLICT',
+      `Another change has touched ${now.map((c) => `${c.kind} ${c.uid}`).join(', ')} since this revision read ${now.length === 1 ? 'it' : 'them'}; nothing was applied. ${text}\n\nRead it again and redo the change on what it says now.`,
+      { conflicts: now },
+    );
   }
 
   /** A change wrapped in a revision of its own, applied at once (design 5D: "a single edit is wrapped automatically"). */

@@ -13,6 +13,7 @@ import type { Db } from '../db/open.js';
 import { ShadowSync, type ShadowSyncOptions } from './import/sync.js';
 import { BridgeReader, openBridgeReadOnly } from './import/source.js';
 import type { WikiService } from './service.js';
+import { TrialWiki } from './trial.js';
 
 export interface WikiRuntimeOptions {
   readonly shadowSync: boolean;
@@ -32,6 +33,8 @@ export interface WikiRuntimeOptions {
   readonly imageServing?: 'bridge' | 'caddy';
   /** W2b: LegendKeeper's asset hosts (LK_ASSET_HOSTS), for the completeness report's address scan. */
   readonly assetHosts?: readonly string[];
+  /** W3a (ADR 0113): the trial wiki's file (WIKI_TRIAL_DB_PATH). */
+  readonly trialDbPath?: string;
 }
 
 export interface WikiRuntime {
@@ -43,6 +46,8 @@ export interface WikiRuntime {
   readonly imageDir: string | null;
   readonly imageServing: 'bridge' | 'caddy';
   readonly assetHosts: readonly string[] | null;
+  /** W3a (ADR 0113): the trial wiki (a copy agents may write to while the live wiki is a shadow), or null. */
+  readonly trial: TrialWiki | null;
   close(): Promise<void>;
 }
 
@@ -70,6 +75,10 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
         ...(o.images ? { images: o.images } : {}),
       })
     : null;
+  const trial =
+    o.trialDbPath !== undefined && o.trialDbPath !== ':memory:'
+      ? new TrialWiki(o.trialDbPath, o.bridgeDbPath !== ':memory:' ? { bridgeDbPath: o.bridgeDbPath } : {})
+      : null;
   return {
     wiki: () => current,
     attach: (svc) => {
@@ -79,8 +88,10 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
     imageDir: o.imageDir ?? null,
     imageServing: o.imageServing ?? 'bridge',
     assetHosts: o.assetHosts ?? null,
+    trial,
     close: async () => {
       await sync?.idle();
+      trial?.close();
       readOnly?.close();
       readOnly = null;
       reader = null;

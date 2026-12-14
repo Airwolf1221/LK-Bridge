@@ -14,6 +14,7 @@ import {
   blockContentSchema,
   fromTokens,
   mapReferences,
+  normalContent,
   shapeOf,
   toTokens,
   tokenKey,
@@ -21,6 +22,7 @@ import {
 } from './content.js';
 import { dateSpecSchema, mapAnchors, POS_MAX, type DateSpec } from './dates.js';
 import { merge3 } from './merge.js';
+import { isHousekeeping } from './wording.js';
 import { between, spread } from './order.js';
 import {
   addressName,
@@ -30,6 +32,9 @@ import {
   WikiError,
   WIKI_DOCUMENT_KINDS,
   type BlockState,
+  type DocumentRow,
+  type EntityRow,
+  type FactRow,
   type EntityState,
   type FactState,
   type FactValue,
@@ -192,6 +197,9 @@ export const opSchema = z.discriminatedUnion('op', [
       ref: local.optional(),
       text: z.string().min(1),
       items: z.array(ref).optional(),
+      /** W3a (the I1.3 model): the answers it chooses between, and what the owner needs to know to choose. */
+      sides: z.array(z.string().min(1).max(80)).max(6).optional(),
+      context: z.string().min(1).max(300).optional(),
       /** W2b: a chosen uid (the import's, derived from the page, so a re-run finds it). */
       uid: uidOf('q'),
     })
@@ -221,10 +229,65 @@ export const opSchema = z.discriminatedUnion('op', [
     })
     .strict(),
   z.object({ op: z.literal('settle_contest'), contest: ref }).strict(),
+  /**
+   * W3a (ADR 0113): moves a document to another entity; it keeps its uid. `facts`: the facts the document owns move
+   * with it (`move`, the default) or stay with the entity they describe and are no longer owned by it (`keep`).
+   */
+  z
+    .object({
+      op: z.literal('rehome_document'),
+      document: ref,
+      to: ref,
+      facts: z.enum(['move', 'keep']).optional(),
+    })
+    .strict(),
+  /**
+   * W3a (ADR 0113): merges `from` into `into`: documents, facts (duplicates collapsed; a conflicting single value
+   * contested), names (as aliases), references, links, tags, depictions, relationship participation, question and
+   * ruling scope. `from` becomes a redirect. Entities of different types only with `allowTypeChange`.
+   */
+  z
+    .object({
+      op: z.literal('merge_entities'),
+      from: ref,
+      into: ref,
+      allowTypeChange: z.boolean().optional(),
+    })
+    .strict(),
 ]);
 export type Op = z.infer<typeof opSchema>;
 
 const HOUSEKEEPING_OPS = new Set<Op['op']>(['insert_block', 'edit_block', 'delete_block', 'move_block']);
+
+/** A recorded statement (W3a side effects): its SQL and parameters. */
+interface Stmt {
+  readonly sql: string;
+  readonly params: readonly (string | number | null)[];
+}
+
+/**
+ * W3a: properties that hold one value at a time unless a type says otherwise (`single` on its field): when a merge
+ * brings two different values of one of these together over the same time, they are contested, not both taken.
+ */
+export const SINGLE_VALUED = new Set([
+  'born',
+  'died',
+  'species',
+  'culture',
+  'living',
+  'fate',
+  'divinity',
+  'soul',
+  'date',
+  'capital',
+  'seat',
+  'contained_in',
+  'sovereign',
+  'controlled_by',
+  'nationality',
+  'of',
+  'held_by',
+]);
 
 // --------------------------------------------------------------------------------------------- revision rows
 
@@ -351,9 +414,14 @@ export class Revisions {
   }
 
   /** What applying would change, without keeping any of it (the transaction is rolled back). */
-  preview(uid: string): {
+  preview(
+    uid: string,
+    inside?: (changes: { kind: ItemKind; uid: string; before: unknown; after: unknown }[]) => string[],
+  ): {
     changes: { kind: ItemKind; uid: string; before: unknown; after: unknown }[];
     result: ApplyResult;
+    /** What `inside` said about the changes, while they were still there (names of records just created included). */
+    words?: string[];
   } {
     const rollback = new Error('preview');
     let out: ReturnType<Revisions['preview']> | undefined;
@@ -366,15 +434,13 @@ export class Revisions {
             'SELECT item_kind, item_id, before, after FROM changes WHERE revision_id = ? ORDER BY id',
           )
           .all(rev.id);
-        out = {
-          result,
-          changes: rows.map((c) => ({
-            kind: c.item_kind,
-            uid: this.store.uidOf(c.item_kind, c.item_id),
-            before: c.before ? (JSON.parse(c.before) as unknown) : null,
-            after: JSON.parse(c.after) as unknown,
-          })),
-        };
+        const changes = rows.map((c) => ({
+          kind: c.item_kind,
+          uid: this.store.uidOf(c.item_kind, c.item_id),
+          before: c.before ? (JSON.parse(c.before) as unknown) : null,
+          after: JSON.parse(c.after) as unknown,
+        }));
+        out = { result, changes, ...(inside ? { words: inside(changes) } : {}) };
         throw rollback;
       })();
     } catch (e) {
@@ -408,6 +474,27 @@ export class Revisions {
       this.db
         .prepare<[number], { n: number }>('SELECT COUNT(*) AS n FROM changes WHERE revision_id = ?')
         .get(rev.id)?.n ?? 0;
+    // W3a (ADR 0113): the store decides whether this is housekeeping, from what changed; a claim it does not bear out
+    // is refused.
+    const housekeeping =
+      rev.reverts === null &&
+      isHousekeeping(
+        this.db
+          .prepare<[number], { item_kind: ItemKind; before: string | null; after: string }>(
+            'SELECT item_kind, before, after FROM changes WHERE revision_id = ? ORDER BY id',
+          )
+          .all(rev.id)
+          .map((c) => ({
+            kind: c.item_kind,
+            before: c.before ? (JSON.parse(c.before) as ItemState) : null,
+            after: JSON.parse(c.after) as ItemState,
+          })),
+      );
+    if (rev.housekeeping === 1 && !housekeeping)
+      throw new WikiError(
+        'NOT_HOUSEKEEPING',
+        'This revision is not housekeeping: housekeeping changes only formatting, whitespace, link targets and spelling, never a mention, fact, number, date or name, and adds, deletes or moves no block.',
+      );
     const result: ApplyResult = {
       revision: uid,
       refs: Object.fromEntries([...run.locals].map(([k, v]) => [k, v.uid])),
@@ -417,8 +504,10 @@ export class Revisions {
       ...(revert ? { revert } : {}),
     };
     this.db
-      .prepare("UPDATE revisions SET state = 'applied', applied_at = ?, result = ? WHERE id = ?")
-      .run(this.store.now(), JSON.stringify(result), rev.id);
+      .prepare(
+        "UPDATE revisions SET state = 'applied', applied_at = ?, result = ?, housekeeping = ? WHERE id = ?",
+      )
+      .run(this.store.now(), JSON.stringify(result), housekeeping ? 1 : 0, rev.id);
     return result;
   }
 
@@ -461,6 +550,13 @@ function touchedBy(op: Op): [ItemKind, string][] {
       return [['document', op.document]];
     case 'open_contest':
       return op.facts.map((f) => ['fact', f] as [ItemKind, string]);
+    case 'rehome_document':
+      return [['document', op.document]];
+    case 'merge_entities':
+      return [
+        ['entity', op.from],
+        ['entity', op.into],
+      ];
     default:
       return [];
   }
@@ -694,7 +790,7 @@ class Applier {
         const q = this.openQuestion(
           'open',
           o.text,
-          {},
+          { ...(o.sides ? { sides: o.sides } : {}), ...(o.context ? { context: o.context } : {}) },
           (o.items ?? []).map((i) => this.u(i)),
           o.uid,
         );
@@ -780,6 +876,477 @@ class Applier {
         this.db.prepare("UPDATE contests SET state = 'settled' WHERE id = ?").run(id);
         return;
       }
+      case 'rehome_document':
+        return this.rehomeDocument(this.u(o.document), this.u(o.to), o.facts ?? 'move');
+      case 'merge_entities':
+        return this.mergeEntities(this.u(o.from), this.u(o.into), o.allowTypeChange === true);
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------ side effects (W3a)
+
+  private sideSeq = 0;
+
+  /**
+   * Runs a statement on a record that has no history of its own (a link, a tag, a question's or ruling's scope, a
+   * contest's subject, a knowledge holder, an image record) and records the statement that undoes it, for a revert.
+   */
+  side(doStmt: Stmt, undoStmt: Stmt): void {
+    this.db.prepare(doStmt.sql).run(...doStmt.params);
+    if (this.sideSeq === 0)
+      this.sideSeq =
+        this.db
+          .prepare<[number], { n: number | null }>(
+            'SELECT MAX(seq) AS n FROM side_effects WHERE revision_id = ?',
+          )
+          .get(this.rev)?.n ?? 0;
+    this.db
+      .prepare('INSERT INTO side_effects (revision_id, seq, do_stmt, undo_stmt) VALUES (?, ?, ?, ?)')
+      .run(this.rev, ++this.sideSeq, JSON.stringify(doStmt), JSON.stringify(undoStmt));
+  }
+
+  /** Re-points a keyed row (`table` where `col` = from, matching `where`) at `to`; a row already there absorbs it. */
+  private repoint(table: string, keyCols: readonly string[], col: string, from: number, to: number): void {
+    const rows = this.db
+      .prepare<[number], Record<string, string | number | null>>(`SELECT * FROM ${table} WHERE ${col} = ?`)
+      .all(from);
+    for (const r of rows) {
+      const key = keyCols.map((k) => (k === col ? to : r[k]!));
+      const clash = this.db
+        .prepare(`SELECT 1 FROM ${table} WHERE ${keyCols.map((k) => `${k} = ?`).join(' AND ')}`)
+        .get(...key);
+      const cols = Object.keys(r);
+      const whereOld = keyCols.map((k) => `${k} = ?`).join(' AND ');
+      const oldKey = keyCols.map((k) => r[k]!);
+      if (clash)
+        this.side(
+          { sql: `DELETE FROM ${table} WHERE ${whereOld}`, params: oldKey },
+          {
+            sql: `INSERT OR IGNORE INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
+            params: cols.map((c) => r[c]!),
+          },
+        );
+      else
+        this.side(
+          { sql: `UPDATE ${table} SET ${col} = ? WHERE ${whereOld}`, params: [to, ...oldKey] },
+          {
+            sql: `UPDATE ${table} SET ${col} = ? WHERE ${keyCols.map((k) => `${k} = ?`).join(' AND ')}`,
+            params: [from, ...key],
+          },
+        );
+    }
+  }
+
+  /** A plain column re-pointed on rows with an id of their own. */
+  private repointById(table: string, col: string, from: number, to: number, extra = ''): void {
+    for (const r of this.db
+      .prepare<[number], { id: number }>(`SELECT id FROM ${table} WHERE ${col} = ?${extra}`)
+      .all(from))
+      this.side(
+        { sql: `UPDATE ${table} SET ${col} = ? WHERE id = ?`, params: [to, r.id] },
+        { sql: `UPDATE ${table} SET ${col} = ? WHERE id = ?`, params: [from, r.id] },
+      );
+  }
+
+  // ------------------------------------------------------------------------------------------ rehome and merge (W3a)
+
+  /** A name for a document arriving at an entity that already has one so named: “Name (from Old owner)”. */
+  private arrivingName(name: string, entityId: number, fromName: string): string {
+    const taken = new Set(
+      this.db
+        .prepare<[number], { name: string }>('SELECT name FROM documents WHERE entity_id = ? AND deleted = 0')
+        .all(entityId)
+        .map((r) => r.name.toLowerCase()),
+    );
+    if (!taken.has(name.toLowerCase())) return name;
+    let n = `${name} (from ${fromName})`;
+    for (let k = 2; taken.has(n.toLowerCase()); k++) n = `${name} (from ${fromName}, ${k})`;
+    return n;
+  }
+
+  /** The entity a fact of `oldOwner` goes to when its document moves to `target`: a life maps to the life of that place. */
+  private mapSubject(subjectId: number, oldOwner: EntityRow, target: EntityRow): string {
+    if (subjectId === oldOwner.id) return target.uid;
+    const subj = this.store.entity(subjectId);
+    if (subj.person_id === oldOwner.id) {
+      const life =
+        this.db
+          .prepare<[number, number], { uid: string }>(
+            'SELECT uid FROM entities WHERE person_id = ? AND ordinal = ? AND deleted = 0',
+          )
+          .get(target.id, subj.ordinal ?? 1) ??
+        this.db
+          .prepare<[number], { uid: string }>(
+            'SELECT uid FROM entities WHERE person_id = ? AND deleted = 0 ORDER BY ordinal LIMIT 1',
+          )
+          .get(target.id);
+      return life?.uid ?? target.uid;
+    }
+    return this.store.uidOf('entity', subjectId);
+  }
+
+  private rehomeDocument(docUid: string, toUid: string, facts: 'move' | 'keep'): void {
+    const d = this.store.document(docUid);
+    if (d.wiki_id !== this.wiki || d.deleted) throw new WikiError('NOT_FOUND', `No document ${docUid}.`);
+    const to = this.store.follow(this.store.entity(toUid));
+    if (to.wiki_id !== this.wiki || to.deleted) throw new WikiError('NOT_FOUND', `No entity ${toUid}.`);
+    if (d.entity_id === to.id)
+      throw new WikiError('INVALID', `${d.name} already belongs to ${to.display_name}.`);
+    const owner = d.entity_id !== null ? this.store.entity(d.entity_id) : null;
+    const state = this.store.documentState(d);
+    const { kind: _k, folder: _f, position: _p, ...rest } = state;
+    void [_k, _f, _p];
+    this.store.writeDocument(this.wiki, this.rev, d.id, {
+      ...rest,
+      entity: to.uid,
+      name: this.arrivingName(d.name, to.id, owner?.display_name ?? 'the wiki'),
+    });
+    for (const f of this.db
+      .prepare<[number], FactRow>('SELECT * FROM facts WHERE document_id = ? AND deleted = 0')
+      .all(d.id)) {
+      const fs = this.store.factState(f);
+      if (facts === 'keep') {
+        this.store.writeFact(this.wiki, this.rev, f.id, { ...fs, document: null }, this.touched);
+        continue;
+      }
+      const subject = owner ? this.mapSubject(f.subject_id, owner, to) : to.uid;
+      if (subject !== fs.subject)
+        this.store.writeFact(this.wiki, this.rev, f.id, { ...fs, subject }, this.touched);
+    }
+  }
+
+  private mergeEntities(fromUid: string, intoUid: string, allowTypeChange: boolean): void {
+    const from = this.store.entity(fromUid);
+    const into = this.store.follow(this.store.entity(intoUid));
+    if (from.wiki_id !== this.wiki || into.wiki_id !== this.wiki)
+      throw new WikiError('NOT_FOUND', 'No such entity in this wiki.');
+    if (from.deleted)
+      throw new WikiError('INVALID', `${from.display_name} (${from.uid}) is deleted or already merged.`);
+    if (into.deleted) throw new WikiError('INVALID', `${into.display_name} (${into.uid}) is deleted.`);
+    if (from.id === into.id) throw new WikiError('INVALID', 'An entity cannot be merged into itself.');
+    if (from.type_key === 'image' || into.type_key === 'image')
+      throw new WikiError('INVALID', 'Images are one per file (by fingerprint): they are not merged.');
+    if (from.type_key !== into.type_key && !allowTypeChange)
+      throw new WikiError(
+        'INVALID',
+        `${from.display_name} is a ${from.type_key} and ${into.display_name} a ${into.type_key}: merging would change what it is. Pass allowTypeChange: true if that is meant.`,
+      );
+    if (from.person_id !== null && into.person_id === null)
+      throw new WikiError(
+        'INVALID',
+        `${from.display_name} is one life of a person: merge it into another life.`,
+      );
+
+    // Lives: each of from's lives merges into into's life of the same place; the rest join into's lives.
+    const lifeRows = (id: number) =>
+      this.db
+        .prepare<[number], EntityRow>(
+          'SELECT * FROM entities WHERE person_id = ? AND deleted = 0 ORDER BY ordinal',
+        )
+        .all(id);
+    const fromLives = lifeRows(from.id);
+    if (fromLives.length) {
+      const intoLives = lifeRows(into.id);
+      let next = Math.max(0, ...intoLives.map((l) => l.ordinal ?? 0));
+      for (const life of fromLives) {
+        const match = intoLives.find((l) => l.ordinal === life.ordinal);
+        if (match) this.mergeEntities(life.uid, match.uid, true);
+        else {
+          const cur = this.store.entity(life.id);
+          this.store.writeEntity(this.wiki, this.rev, life.id, {
+            ...this.store.entityState(cur),
+            person: into.uid,
+            ordinal: ++next,
+          });
+        }
+      }
+    }
+
+    const intoDef = this.store.typeDef(this.wiki, into.type_key);
+    const single = (property: string) => {
+      const f = intoDef?.fields.find((x) => x.key === property);
+      return f?.single ?? SINGLE_VALUED.has(property);
+    };
+    const factsOf = (id: number) =>
+      this.db
+        .prepare<[number], FactRow>('SELECT * FROM facts WHERE subject_id = ? AND deleted = 0 ORDER BY id')
+        .all(id);
+    const intoFacts = factsOf(into.id);
+    const sameDates = (a: FactState, b: FactState) =>
+      canonical(a.start) === canonical(b.start) && canonical(a.end) === canonical(b.end);
+    const overlaps = (a: FactRow, b: FactRow) => a.start_lo <= b.end_hi && b.start_lo <= a.end_hi;
+
+    // 1. Facts about from.
+    for (const f of factsOf(from.id)) {
+      const fs = this.store.factState(f);
+      if (fs.property === 'name') {
+        this.store.writeFact(
+          this.wiki,
+          this.rev,
+          f.id,
+          { ...fs, subject: into.uid, role: 'alias' },
+          this.touched,
+        );
+        this.touched.names.add(into.id);
+        continue;
+      }
+      const dup = intoFacts.find((g) => {
+        const gs = this.store.factState(g);
+        return (
+          gs.property === fs.property &&
+          gs.role === fs.role &&
+          canonical(gs.value) === canonical(fs.value) &&
+          (sameDates(gs, fs) || (fs.start === null && fs.end === null))
+        );
+      });
+      if (dup) {
+        this.collapseFact(f, dup);
+        continue;
+      }
+      this.store.writeFact(this.wiki, this.rev, f.id, { ...fs, subject: into.uid }, this.touched);
+      if (single(fs.property) && fs.status === 'established') {
+        const rivals = intoFacts.filter((g) => {
+          const gs = this.store.factState(this.store.fact(g.id));
+          return (
+            gs.property === fs.property &&
+            gs.role === fs.role &&
+            !gs.deleted &&
+            gs.status === 'established' &&
+            canonical(gs.value) !== canonical(fs.value) &&
+            overlaps(g, f)
+          );
+        });
+        if (rivals.length)
+          this.contest(
+            into,
+            fs.property,
+            [this.store.fact(f.id), ...rivals.map((g) => this.store.fact(g.id))],
+            `${from.display_name} merged into ${into.display_name}`,
+          );
+      }
+    }
+
+    // 2. What refers to from: facts whose value or dates name it, blocks that mention it (their words kept).
+    for (const r of this.db
+      .prepare<[number], { from_kind: 'fact' | 'block'; from_id: number }>(
+        "SELECT DISTINCT from_kind, from_id FROM refs WHERE to_kind = 'entity' AND to_id = ?",
+      )
+      .all(from.id)) {
+      const swap = (u: string) => (u === from.uid ? into.uid : u);
+      if (r.from_kind === 'block') {
+        const b = this.store.block(r.from_id);
+        if (b.deleted) continue;
+        const st = this.store.blockState(b);
+        this.store.writeBlock(this.wiki, this.rev, b.id, {
+          ...st,
+          content: normalContent(mapReferences(st.content, swap, (x) => x)),
+        });
+      } else {
+        const g = this.store.fact(r.from_id);
+        if (g.deleted) continue;
+        const gs = this.store.factState(g);
+        this.store.writeFact(
+          this.wiki,
+          this.rev,
+          g.id,
+          {
+            ...gs,
+            subject: swap(gs.subject),
+            value: gs.value.kind === 'entity' ? { kind: 'entity', entity: swap(gs.value.entity) } : gs.value,
+            start: gs.start ? mapAnchors(gs.start, swap) : null,
+            end: gs.end ? mapAnchors(gs.end, swap) : null,
+          },
+          this.touched,
+        );
+      }
+    }
+    // Facts of other entities whose value is from (not always indexed as a reference).
+    for (const g of this.db
+      .prepare<[number], FactRow>(
+        "SELECT * FROM facts WHERE value_kind = 'entity' AND value_entity = ? AND deleted = 0",
+      )
+      .all(from.id)) {
+      const gs = this.store.factState(g);
+      this.store.writeFact(
+        this.wiki,
+        this.rev,
+        g.id,
+        { ...gs, value: { kind: 'entity', entity: into.uid } },
+        this.touched,
+      );
+    }
+
+    // 3. Documents: they move whole, keeping their uids.
+    for (const d of this.db
+      .prepare<[number], DocumentRow>(
+        'SELECT * FROM documents WHERE entity_id = ? AND deleted = 0 ORDER BY id',
+      )
+      .all(from.id)) {
+      const st = this.store.documentState(d);
+      this.store.writeDocument(this.wiki, this.rev, d.id, {
+        ...st,
+        entity: into.uid,
+        name: this.arrivingName(d.name, into.id, from.display_name),
+      });
+    }
+
+    // 4. Records without history of their own, each change recorded with its undoing.
+    this.repoint('tags', ['wiki_id', 'entity_id', 'tag'], 'entity_id', from.id, into.id);
+    this.repoint('question_items', ['question_id', 'item_kind', 'item_id'], 'item_id', from.id, into.id);
+    this.repoint('ruling_scope', ['ruling_id', 'item_kind', 'item_id'], 'item_id', from.id, into.id);
+    this.repointLinks(from.id, into.id);
+    this.repointById('contests', 'subject_id', from.id, into.id);
+    this.repointById('knowledge', 'holder_id', from.id, into.id);
+    for (const r of this.db
+      .prepare<[number], { wiki_id: number; lk_ref: string }>(
+        'SELECT wiki_id, lk_ref FROM image_lk WHERE entity_id = ?',
+      )
+      .all(from.id))
+      this.side(
+        {
+          sql: 'UPDATE image_lk SET entity_id = ? WHERE wiki_id = ? AND lk_ref = ?',
+          params: [into.id, r.wiki_id, r.lk_ref],
+        },
+        {
+          sql: 'UPDATE image_lk SET entity_id = ? WHERE wiki_id = ? AND lk_ref = ?',
+          params: [from.id, r.wiki_id, r.lk_ref],
+        },
+      );
+
+    // 5. From becomes a redirect: its addresses and old names still lead to into.
+    const cur = this.store.entity(from.id);
+    this.store.writeEntity(this.wiki, this.rev, from.id, {
+      ...this.store.entityState(cur),
+      deleted: true,
+      redirect: into.uid,
+    });
+  }
+
+  /** A duplicate fact folds into the one it repeats: what cited it cites that one. */
+  private collapseFact(f: FactRow, keep: FactRow): void {
+    const swap = (u: string) => (u === f.uid ? keep.uid : u);
+    for (const r of this.db
+      .prepare<[number], { from_kind: 'fact' | 'block'; from_id: number }>(
+        "SELECT DISTINCT from_kind, from_id FROM refs WHERE to_kind = 'fact' AND to_id = ?",
+      )
+      .all(f.id)) {
+      if (r.from_kind === 'block') {
+        const b = this.store.block(r.from_id);
+        if (b.deleted) continue;
+        const st = this.store.blockState(b);
+        this.store.writeBlock(this.wiki, this.rev, b.id, {
+          ...st,
+          content: normalContent(mapReferences(st.content, (x) => x, swap)),
+        });
+      } else {
+        const g = this.store.fact(r.from_id);
+        if (g.deleted) continue;
+        const gs = this.store.factState(g);
+        this.store.writeFact(
+          this.wiki,
+          this.rev,
+          g.id,
+          { ...gs, sources: [...new Set(gs.sources.map(swap))] },
+          this.touched,
+        );
+      }
+    }
+    this.repoint('question_items', ['question_id', 'item_kind', 'item_id'], 'item_id', f.id, keep.id);
+    this.repointById('knowledge', 'fact_id', f.id, keep.id);
+    const fs = this.store.factState(this.store.fact(f.id));
+    const ks = this.store.factState(this.store.fact(keep.id));
+    // The kept fact gathers the duplicate's sources, rulings and owning document where it had none.
+    this.store.writeFact(
+      this.wiki,
+      this.rev,
+      keep.id,
+      {
+        ...ks,
+        sources: [...new Set([...ks.sources, ...fs.sources])],
+        rulings: [...new Set([...ks.rulings, ...fs.rulings])],
+        document: ks.document ?? fs.document,
+      },
+      this.touched,
+    );
+    this.store.writeFact(this.wiki, this.rev, f.id, { ...fs, deleted: true }, this.touched);
+  }
+
+  /** Links from or to `from` now from or to `into`; a link into already has is dropped, as is one to itself. */
+  private repointLinks(from: number, into: number): void {
+    type L = {
+      id: number;
+      wiki_id: number;
+      from_entity: number;
+      rel: string;
+      to_entity: number | null;
+      to_document: number | null;
+      to_view: string | null;
+    };
+    for (const l of this.db
+      .prepare<[number, number], L>('SELECT * FROM links WHERE from_entity = ? OR to_entity = ?')
+      .all(from, from)) {
+      const next = {
+        ...l,
+        from_entity: l.from_entity === from ? into : l.from_entity,
+        to_entity: l.to_entity === from ? into : l.to_entity,
+      };
+      const insertBack = {
+        sql: 'INSERT OR IGNORE INTO links (id, wiki_id, from_entity, rel, to_entity, to_document, to_view) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        params: [l.id, l.wiki_id, l.from_entity, l.rel, l.to_entity, l.to_document, l.to_view],
+      };
+      const clash =
+        next.from_entity === next.to_entity ||
+        this.db
+          .prepare(
+            "SELECT 1 FROM links WHERE wiki_id = ? AND from_entity = ? AND rel = ? AND ifnull(to_entity, 0) = ifnull(?, 0) AND ifnull(to_document, 0) = ifnull(?, 0) AND ifnull(to_view, '') = ifnull(?, '') AND id != ?",
+          )
+          .get(l.wiki_id, next.from_entity, l.rel, next.to_entity, l.to_document, l.to_view, l.id) !==
+          undefined;
+      if (clash) this.side({ sql: 'DELETE FROM links WHERE id = ?', params: [l.id] }, insertBack);
+      else
+        this.side(
+          {
+            sql: 'UPDATE links SET from_entity = ?, to_entity = ? WHERE id = ?',
+            params: [next.from_entity, next.to_entity, l.id],
+          },
+          {
+            sql: 'UPDATE links SET from_entity = ?, to_entity = ? WHERE id = ?',
+            params: [l.from_entity, l.to_entity, l.id],
+          },
+        );
+    }
+  }
+
+  /** Opens a contest over competing facts (or adds them to one already open); a revert of this revision settles it. */
+  private contest(subject: EntityRow, property: string, facts: FactRow[], why: string): void {
+    const existing = facts.map((f) => f.contest_id).find((c) => c !== null) ?? null;
+    let uid: string;
+    if (existing !== null)
+      uid = this.db
+        .prepare<[number], { uid: string }>('SELECT uid FROM contests WHERE id = ?')
+        .get(existing)!.uid;
+    else {
+      uid = this.store.uid('c');
+      this.side(
+        {
+          sql: "INSERT INTO contests (uid, wiki_id, subject_id, property, description, created_rev, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (uid) DO UPDATE SET state = 'open'",
+          params: [
+            uid,
+            this.wiki,
+            subject.id,
+            property,
+            `Conflicting ${property.replace(/_/g, ' ')}: ${why}.`,
+            this.rev,
+            this.store.now(),
+          ],
+        },
+        { sql: "UPDATE contests SET state = 'settled' WHERE uid = ?", params: [uid] },
+      );
+    }
+    for (const f of facts) {
+      const fs = this.store.factState(this.store.fact(f.id));
+      if (fs.contest === uid) continue;
+      this.store.writeFact(this.wiki, this.rev, f.id, { ...fs, contest: uid }, this.touched);
     }
   }
 
@@ -790,11 +1357,14 @@ class Applier {
   }
 
   /** Mentions and fact references may name records created earlier in this revision. */
+  /** A block's content as stored: references bound, and in its normal form (W3a, ADR 0113). */
   private content(c: BlockContent): BlockContent {
-    return mapReferences(
-      c,
-      (x) => this.u(x),
-      (x) => this.u(x),
+    return normalContent(
+      mapReferences(
+        c,
+        (x) => this.u(x),
+        (x) => this.u(x),
+      ),
     );
   }
 
@@ -1147,6 +1717,14 @@ class Applier {
         },
       );
     }
+    // W3a: what the revision changed outside the versioned records is undone, last first (and recorded the other way
+    // round, so a revert of this revert does it again).
+    for (const fx of this.db
+      .prepare<[number], { do_stmt: string; undo_stmt: string }>(
+        'SELECT do_stmt, undo_stmt FROM side_effects WHERE revision_id = ? ORDER BY seq DESC',
+      )
+      .all(targetId))
+      this.side(JSON.parse(fx.undo_stmt) as Stmt, JSON.parse(fx.do_stmt) as Stmt);
     return { reverted: target.uid, restored, questions, dependents: this.dependents(target, items) };
   }
 

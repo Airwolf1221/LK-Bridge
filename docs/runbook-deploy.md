@@ -953,6 +953,45 @@ format changes. It writes only into a new folder under `/var/lib/lk-bridge/offsi
 
 Record the date and the counts in the deploy log.
 
+## The trial wiki and the round trip (W3a)
+
+[ADR 0113](adr/0113-w3a-agents-write-the-wiki-through-revisions.md). While the live wiki is a shadow of LegendKeeper,
+agents write only to the **trial wiki**: a copy of the live wiki in a file of its own (`WIKI_TRIAL_DB_PATH`, default
+`/var/lib/lk-bridge/wiki-trial.db`, beside the wiki), with the same uids and the same image files. Nothing written
+there reaches the live wiki or LegendKeeper; the shadow sync never touches it; it is not backed up. Throw it away and
+clone it again whenever you like.
+
+- **From the dashboard:** Wiki review (navigation: Repository) › **Clone the trial wiki** (or **Clone the trial wiki
+  again**, which asks first: the trial there now is thrown away) and **Throw the trial away**. The page says what it is
+  doing, then how it ended ("Cloned arkona into the trial wiki arkona-trial: … The live wiki is unchanged.").
+- **From the server's shell** (the live wiki is opened read-only; a running bridge picks the new trial up on its next
+  call):
+
+  ```bash
+  sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run --silent wiki:clone -- --from arkona --to arkona-trial
+  ```
+
+  It prints what it copied ("Cloned arkona into the trial wiki arkona-trial (…): N entities, N documents, N blocks,
+  in N ms. The live wiki is unchanged."). `--wiki <file>` and `--trial <file>` name other files; to throw the trial
+  away:
+
+  ```bash
+  sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run --silent wiki:clone -- --discard
+  ```
+
+- **Check the Markdown round trip on a whole wiki** (read-only; it opens the file with `query_only` and refuses one
+  that is not a wiki or whose migrations lag the code):
+
+  ```bash
+  sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run --silent wiki:roundtrip -- --wiki /var/lib/lk-bridge/wiki.db
+  ```
+
+  It writes every document as agents read it (`wiki_read`), reads it back, and ends with "Round trip clean: N blocks
+  in N documents all come back identical (N ms)." or "Round trip: N of M blocks … do not come back identical", listing
+  each with a short diff (`--limit <n>` lines, `--json` for all of it, `--slug <wiki>` for one wiki). Exit 0 when
+  clean, 1 with failures, 2 when it refused the file. Run it after each deploy that touches `src/wiki/markdown.ts` or
+  `src/wiki/mdparse.ts`, and before the switch-over.
+
 ## Rollback
 
 Each deploy prints the previous commit. To go back (🔒 sudo):

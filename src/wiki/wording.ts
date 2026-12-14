@@ -1,0 +1,359 @@
+/**
+ * W3a (ADR 0113; design 5D): what a revision changes, said in words, and whether it is housekeeping.
+ *
+ * - The diff in words: a fact as a sentence (“Mehrana al-Azraq’s title: Sultana → Queen, from 900 KCY”), prose as
+ *   word-level changes (`[-spring-]{+summer+}`), with long unchanged stretches cut.
+ * - Housekeeping is decided by the store from what a revision changed, never claimed by its author: it may change only
+ *   formatting (marks, heading levels, block kinds), whitespace, link targets and spelling. Any change to a mention,
+ *   a fact reference, a number, a date or a name (a capitalised word), any fact, entity or document, and any block
+ *   added, deleted, moved or put in another container, is not housekeeping.
+ */
+import { runsOf, type BlockContent, type Inline } from './content.js';
+import {
+  canonical,
+  type BlockState,
+  type DocumentState,
+  type EntityState,
+  type FactState,
+  type FactValue,
+  type ItemKind,
+  type ItemState,
+} from './store.js';
+import type { DateSpec } from './dates.js';
+
+// ------------------------------------------------------------------------------------------------- words
+
+/** A token of a block's words: a word, a punctuation mark, or a reference (mention or fact) whole. */
+export interface Word {
+  readonly t: 'w' | 'p' | 'r';
+  readonly s: string;
+}
+
+const WORD_RE = /[\p{L}\p{N}]+(?:['’\-.][\p{L}\p{N}]+)*|[^\s\p{L}\p{N}]/gu;
+
+function runWords(run: readonly Inline[], out: Word[]) {
+  let text = '';
+  const flush = () => {
+    for (const m of text.matchAll(WORD_RE)) out.push({ t: /^[\p{L}\p{N}]/u.test(m[0]) ? 'w' : 'p', s: m[0] });
+    text = '';
+  };
+  for (const i of run) {
+    if (i.type === 'text') text += i.text;
+    else if (i.type === 'break') text += ' ';
+    else {
+      flush();
+      out.push({
+        t: 'r',
+        s:
+          i.type === 'mention'
+            ? `[[${i.entity}|${i.words}${i.follow === undefined ? '' : `|${i.follow}`}]]`
+            : `{{${i.fact}}}`,
+      });
+    }
+  }
+  flush();
+}
+
+/** A block's words in reading order (runs separated), marks, links and whitespace left out. */
+export function wordsOf(c: BlockContent): Word[] {
+  const out: Word[] = [];
+  if (c.type === 'code') runWords([{ type: 'text', text: c.text }], out);
+  else if (c.type === 'image')
+    runWords([{ type: 'text', text: [c.alt ?? '', c.title ?? ''].join(' ') }], out);
+  else
+    for (const run of runsOf(c)) {
+      runWords(run, out);
+      out.push({ t: 'p', s: '¶' });
+    }
+  return out;
+}
+
+/** Pairs of equal items (indexes into a and b) in a longest common subsequence. */
+export function lcsPairs<T>(
+  a: readonly T[],
+  b: readonly T[],
+  eq: (x: T, y: T) => boolean,
+): [number, number][] {
+  // Common prefix and suffix first: most edits are small.
+  let p = 0;
+  while (p < a.length && p < b.length && eq(a[p]!, b[p]!)) p++;
+  let s = 0;
+  while (s < a.length - p && s < b.length - p && eq(a[a.length - 1 - s]!, b[b.length - 1 - s]!)) s++;
+  const A = a.slice(p, a.length - s);
+  const B = b.slice(p, b.length - s);
+  const pairs: [number, number][] = [];
+  for (let i = 0; i < p; i++) pairs.push([i, i]);
+  if (A.length && B.length) {
+    if (A.length * B.length > 4_000_000) {
+      // Too large to align exactly: no pairs in the middle (everything there reads as changed).
+    } else {
+      const n = A.length;
+      const m = B.length;
+      const dp = new Uint32Array((n + 1) * (m + 1));
+      for (let i = n - 1; i >= 0; i--)
+        for (let j = m - 1; j >= 0; j--)
+          dp[i * (m + 1) + j] = eq(A[i]!, B[j]!)
+            ? dp[(i + 1) * (m + 1) + j + 1]! + 1
+            : Math.max(dp[(i + 1) * (m + 1) + j]!, dp[i * (m + 1) + j + 1]!);
+      let i = 0;
+      let j = 0;
+      while (i < n && j < m) {
+        if (eq(A[i]!, B[j]!)) {
+          pairs.push([p + i, p + j]);
+          i++;
+          j++;
+        } else if (dp[(i + 1) * (m + 1) + j]! >= dp[i * (m + 1) + j + 1]!) i++;
+        else j++;
+      }
+    }
+  }
+  for (let k = s; k > 0; k--) pairs.push([a.length - k, b.length - k]);
+  return pairs;
+}
+
+function editDistance(a: string, b: string): number {
+  const d = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = d[0]!;
+    d[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const t = d[j]!;
+      d[j] = Math.min(d[j]! + 1, d[j - 1]! + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = t;
+    }
+  }
+  return d[b.length]!;
+}
+
+/** A word whose spelling may be corrected as housekeeping: lower-case letters only (not a name, number or date). */
+const correctable = (w: Word) => w.t === 'w' && /^[\p{Ll}'’\-.]+$/u.test(w.s);
+
+/** Whether `b` differs from `a` only as housekeeping allows (formatting, whitespace, link targets, spelling). */
+export function isHousekeepingEdit(a: BlockContent, b: BlockContent): boolean {
+  if (canonical(a.frames ?? null) !== canonical(b.frames ?? null)) return false;
+  if (a.type === 'image' || b.type === 'image') {
+    if (a.type !== 'image' || b.type !== 'image') return false;
+    const bare = (c: Extract<BlockContent, { type: 'image' }>) => canonical({ ...c, alt: null, title: null });
+    if (bare(a) !== bare(b)) return false;
+  }
+  const wa = wordsOf(a);
+  const wb = wordsOf(b);
+  const pairs = lcsPairs(wa, wb, (x, y) => x.t === y.t && x.s === y.s);
+  // Each gap between matched words: punctuation may come and go; words may only be respelt one for one.
+  let i = 0;
+  let j = 0;
+  for (const [pi, pj] of [...pairs, [wa.length, wb.length] as [number, number]]) {
+    const ga = wa.slice(i, pi).filter((w) => w.t !== 'p');
+    const gb = wb.slice(j, pj).filter((w) => w.t !== 'p');
+    if (ga.length !== gb.length) return false;
+    for (let k = 0; k < ga.length; k++) {
+      const x = ga[k]!;
+      const y = gb[k]!;
+      if (!correctable(x) || !correctable(y)) return false;
+      const d = editDistance(x.s, y.s);
+      if (d > 2 || d > Math.max(1, Math.floor(Math.max(x.s.length, y.s.length) / 3))) return false;
+    }
+    i = pi + 1;
+    j = pj + 1;
+  }
+  return true;
+}
+
+/** Whether a revision's changes are housekeeping only (the store's decision; see the module comment). */
+export function isHousekeeping(
+  changes: readonly { kind: ItemKind; before: ItemState | null; after: ItemState }[],
+): boolean {
+  if (changes.length === 0) return false;
+  for (const c of changes) {
+    if (c.kind !== 'block' || c.before === null) return false;
+    const a = c.before as BlockState;
+    const b = c.after as BlockState;
+    if (a.deleted || b.deleted || a.document !== b.document || a.position !== b.position) return false;
+    if (!isHousekeepingEdit(a.content, b.content)) return false;
+  }
+  return true;
+}
+
+// ------------------------------------------------------------------------------------------------- the diff in words
+
+/** Prose as word-level changes: `[-removed-]{+added+}`, unchanged stretches longer than `context` words cut. */
+export function wordDiff(a: string, b: string, context = 8): string {
+  const tok = (s: string) => s.match(/\s+|[\p{L}\p{N}]+|[^\s\p{L}\p{N}]/gu) ?? [];
+  const ta = tok(a);
+  const tb = tok(b);
+  const pairs = lcsPairs(ta, tb, (x, y) => x === y);
+  const parts: { k: '=' | '-' | '+'; s: string }[] = [];
+  const push = (k: '=' | '-' | '+', s: string) => {
+    if (s === '') return;
+    const last = parts[parts.length - 1];
+    if (last && last.k === k) parts[parts.length - 1] = { k, s: last.s + s };
+    else parts.push({ k, s });
+  };
+  let i = 0;
+  let j = 0;
+  for (const [pi, pj] of [...pairs, [ta.length, tb.length] as [number, number]]) {
+    push('-', ta.slice(i, pi).join(''));
+    push('+', tb.slice(j, pj).join(''));
+    if (pi < ta.length) push('=', ta[pi]!);
+    i = pi + 1;
+    j = pj + 1;
+  }
+  return parts
+    .map((p, n) => {
+      if (p.k === '-') return `[-${p.s}-]`;
+      if (p.k === '+') return `{+${p.s}+}`;
+      const words = p.s.split(/(\s+)/);
+      const keep = context * 2;
+      if (words.length <= keep * 2 + 1) return p.s;
+      const head = n === 0 ? '' : words.slice(0, keep).join('');
+      const tail = n === parts.length - 1 ? '' : words.slice(-keep).join('');
+      return `${head}…${tail}`;
+    })
+    .join('');
+}
+
+export interface Sayer {
+  entityName(uid: string): string;
+  date(d: DateSpec): string;
+  documentName(uid: string): string;
+  blockText(c: BlockContent): string;
+}
+
+const clip = (s: string, n = 240) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+function valueWords(v: FactValue, say: Sayer): string {
+  switch (v.kind) {
+    case 'text':
+      return v.text;
+    case 'entity':
+      return say.entityName(v.entity);
+    case 'date':
+      return say.date(v.date);
+    case 'number':
+      return String(v.number);
+    case 'enum':
+      return v.value;
+  }
+}
+
+function factWords(f: FactState, say: Sayer): string {
+  const when = [f.start ? `from ${say.date(f.start)}` : '', f.end ? `until ${say.date(f.end)}` : '']
+    .filter(Boolean)
+    .join(' ');
+  return `${valueWords(f.value, say)}${when ? `, ${when}` : ''}${f.status !== 'established' ? ` (${f.status})` : ''}`;
+}
+
+/** W3a: one version of a record in words (an overlap question's two sides on the Wiki review page). */
+export function stateWords(kind: ItemKind, s: ItemState | null, say: Sayer): string {
+  if (s === null || (s as { deleted?: boolean }).deleted) return '(not there)';
+  switch (kind) {
+    case 'fact': {
+      const f = s as FactState;
+      return `${say.entityName(f.subject)}’s ${f.property.replace(/_/g, ' ')}${f.role ? ` (${f.role})` : ''}: ${factWords(f, say)}`;
+    }
+    case 'block':
+      return say.blockText((s as BlockState).content);
+    case 'document':
+      return `the document “${(s as { name: string }).name}”`;
+    case 'entity':
+      return `the ${(s as EntityState).type} ${(s as EntityState).displayName}`;
+  }
+}
+
+/** One change in words. */
+export function describeChange(
+  c: { kind: ItemKind; uid: string; before: ItemState | null; after: ItemState },
+  say: Sayer,
+): string {
+  switch (c.kind) {
+    case 'fact': {
+      const a = c.before as FactState | null;
+      const b = c.after as FactState;
+      const who = `${say.entityName(b.subject)}’s ${b.property.replace(/_/g, ' ')}${b.role ? ` (${b.role})` : ''}`;
+      if (!a) return `${who}: ${factWords(b, say)} (new fact ${c.uid})`;
+      if (b.deleted && !a.deleted) return `${who}: ${factWords(a, say)} retracted (${c.uid})`;
+      const was = factWords(a, say);
+      const now = factWords(b, say);
+      return was === now
+        ? `${who}: ${now} (sources or notes changed; ${c.uid})`
+        : `${who}: ${was} → ${now} (${c.uid})`;
+    }
+    case 'entity': {
+      const a = c.before as EntityState | null;
+      const b = c.after as EntityState;
+      if (!a) return `creates ${b.type} “${b.displayName}” (${c.uid})`;
+      if (b.deleted && !a.deleted) return `deletes ${b.type} “${a.displayName}” (${c.uid})`;
+      if (a.displayName !== b.displayName)
+        return `“${a.displayName}” is now called “${b.displayName}” (${c.uid})`;
+      if (a.type !== b.type) return `“${b.displayName}” is now a ${b.type}, not a ${a.type} (${c.uid})`;
+      return `“${b.displayName}” changes (${c.uid})`;
+    }
+    case 'document': {
+      const a = c.before as DocumentState | null;
+      const b = c.after as DocumentState;
+      const owner = b.entity ? ` of ${say.entityName(b.entity)}` : '';
+      if (!a) return `creates document “${b.name}”${owner} (${c.uid})`;
+      if (b.deleted && !a.deleted) return `deletes document “${a.name}”${owner} (${c.uid})`;
+      if (a.entity !== b.entity)
+        return `moves document “${b.name}” from ${a.entity ? say.entityName(a.entity) : 'the wiki'} to ${b.entity ? say.entityName(b.entity) : 'the wiki'} (${c.uid})`;
+      if (a.name !== b.name) return `renames document “${a.name}” to “${b.name}”${owner} (${c.uid})`;
+      return `document “${b.name}”${owner} changes (${c.uid})`;
+    }
+    case 'block': {
+      const a = c.before as BlockState | null;
+      const b = c.after as BlockState;
+      const where = `in “${say.documentName(b.document)}”`;
+      if (!a) return `adds ${b.content.type} ${where}: “${clip(say.blockText(b.content))}” (${c.uid})`;
+      if (b.deleted && !a.deleted)
+        return `deletes ${a.content.type} ${where}: “${clip(say.blockText(a.content))}” (${c.uid})`;
+      const out: string[] = [];
+      if (a.document !== b.document)
+        out.push(`moves ${c.uid} from “${say.documentName(a.document)}” ${where}`);
+      else if (a.position !== b.position) out.push(`moves ${c.uid} ${where}`);
+      if (canonical(a.content) !== canonical(b.content)) {
+        const ta = say.blockText(a.content);
+        const tb = say.blockText(b.content);
+        out.push(
+          ta === tb
+            ? `formatting of ${c.uid} ${where}`
+            : `${where} (${c.uid}): ${clip(wordDiff(ta, tb), 600)}`,
+        );
+      }
+      return out.join('; ') || `${c.uid} ${where} changes`;
+    }
+  }
+}
+
+export interface RecordChange {
+  readonly kind: ItemKind;
+  readonly uid: string;
+  readonly before: ItemState | null;
+  readonly after: ItemState;
+}
+
+/** A revision's changes, one per record: its state before the first change and after the last. */
+export function collapseChanges(changes: readonly RecordChange[]): RecordChange[] {
+  const by = new Map<string, RecordChange>();
+  for (const c of changes) {
+    const k = `${c.kind}:${c.uid}`;
+    const had = by.get(k);
+    by.set(k, had ? { ...had, after: c.after } : c);
+  }
+  return [...by.values()];
+}
+
+/** A revision's changes in words, one line per record; the first name of an entity it creates goes without saying. */
+export function describeChanges(changes: readonly RecordChange[], say: Sayer): string[] {
+  const created = new Set(changes.filter((c) => c.kind === 'entity' && c.before === null).map((c) => c.uid));
+  return changes
+    .filter(
+      (c) =>
+        !(
+          c.kind === 'fact' &&
+          c.before === null &&
+          (c.after as FactState).property === 'name' &&
+          created.has((c.after as FactState).subject)
+        ),
+    )
+    .map((c) => describeChange(c, say));
+}

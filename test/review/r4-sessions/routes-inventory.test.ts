@@ -206,6 +206,11 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/snapshots/full': { kind: 'no' },
   // W2b.1 (ADR 0109): the running bridge imports the wiki again and fetches its missing images; never a credential change.
   'POST /api/admin/wiki/images/fetch': { kind: 'no' },
+  // W3a (ADR 0113): the trial wiki and the Wiki review page; wiki writes, each revertible, never a credential change.
+  'POST /api/admin/wiki/trial/clone': { kind: 'no' },
+  'POST /api/admin/wiki/trial/discard': { kind: 'no' },
+  'POST /api/admin/wiki/revisions/:revision/revert': { kind: 'no' },
+  'POST /api/admin/wiki/questions/:question/settle': { kind: 'no' },
   'POST /api/admin/snapshots/runs/:id/abandon': { kind: 'no' },
   'POST /api/admin/snapshots/restores/:id/finish': { kind: 'no' }, // makes a proposal
   'POST /api/admin/snapshots/restore': { kind: 'no' }, // makes a proposal

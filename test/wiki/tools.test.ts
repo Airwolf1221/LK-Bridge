@@ -36,7 +36,7 @@ async function call(name: string, args: Record<string, unknown>): Promise<{ body
 }
 
 describe('the wiki tools', () => {
-  it('are seven, all read-only, each with a short description', () => {
+  it('are seven, all read-only, each with a short description (W3a: each can read the trial wiki)', () => {
     expect([...tools.keys()]).toEqual([
       'wiki_entity',
       'wiki_read',

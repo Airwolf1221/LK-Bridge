@@ -25,6 +25,8 @@ export const fieldSchema = z
     level: z.enum(['person', 'incarnation', 'any']).optional(),
     /** Roles a fact of this field may carry (a participant's role); any when absent. */
     roles: z.array(z.string().min(1)).optional(),
+    /** W3a: it holds one value at a time (a merge contests two); absent: the default list (SINGLE_VALUED) decides. */
+    single: z.boolean().optional(),
   })
   .strict();
 export type FieldDef = z.infer<typeof fieldSchema>;

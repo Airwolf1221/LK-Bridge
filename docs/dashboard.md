@@ -22,16 +22,16 @@ the top. Every other page is in an expandable group;
 the code sorts the groups by name and their pages by label (locale-aware, ignoring case), so a new page only needs its
 group named in `NAV` (`ui/src/app.tsx`):
 
-| Group              | Pages                                                                |
-| ------------------ | -------------------------------------------------------------------- |
-| Access & Account   | Account · Clients & Access                                           |
-| Assets             | Asset Tree · Staging                                                 |
-| Backups & Recovery | Off-site copy · Snapshots                                            |
-| Limits             | Concurrent Writers · Request Budgets                                 |
-| Monitoring         | Errors · Journal · Tool calls                                        |
-| Quality            | Appraisal · Audits · Evaluation                                      |
-| Repository         | Archive and lifecycle · Chronology · Repository Tree · Wiki          |
-| Setup              | Maintenance Jobs · Packs · Projects · Repository Mappings · Settings |
+| Group              | Pages                                                                     |
+| ------------------ | ------------------------------------------------------------------------- |
+| Access & Account   | Account · Clients & Access                                                |
+| Assets             | Asset Tree · Staging                                                      |
+| Backups & Recovery | Off-site copy · Snapshots                                                 |
+| Limits             | Concurrent Writers · Request Budgets                                      |
+| Monitoring         | Errors · Journal · Tool calls                                             |
+| Quality            | Appraisal · Audits · Evaluation                                           |
+| Repository         | Archive and lifecycle · Chronology · Repository Tree · Wiki · Wiki review |
+| Setup              | Maintenance Jobs · Packs · Projects · Repository Mappings · Settings      |
 
 The current page's group opens whenever the page changes. The owner's open and closed choices are kept in this browser
 (`localStorage`, key `lkb-nav-open`); on a first visit only the current page's group is open. A closed group shows the
@@ -1250,6 +1250,27 @@ shows the wiki's shadow sync for the selected project, from `GET /api/admin/wiki
 - **Image completeness**: the quick report (files present, not re-hashed) and a link to the full report.
 - When the wiki or the shadow sync is off, the wiki has not been imported into the bridge's own file, or the image
   directory is unset, the page says which and **what to do**, instead of an error.
+
+## Wiki review (W3a)
+
+The **Wiki review** page (navigation: Repository; [ADR 0113](adr/0113-w3a-agents-write-the-wiki-through-revisions.md))
+is where the owner sees every change to the wiki, for the selected project. Nothing here reads LegendKeeper.
+
+- **Trial wiki** (`GET /api/admin/wiki/trial`): whether there is one and what it holds. **Clone the trial wiki**
+  (`POST /api/admin/wiki/trial/clone`) copies the live wiki into it; when a trial is there it asks first, since that
+  trial is thrown away. **Throw the trial away** (`POST /api/admin/wiki/trial/discard`) asks first too.
+- **Revisions** (`GET /api/admin/wiki/revisions?wiki=trial|live`), newest first, 50 to a page: each with its author
+  (an agent as "connection (profile)", "you", or "the import"), summary, what it changed in words (deletions struck
+  through, insertions marked; a large revision by its first 30 changes and "…and N more"), its findings (W3b's checks;
+  "No findings." until then), its state, what it reverts and what reverted it. Runs of housekeeping revisions
+  (formatting, spelling, link targets, decided by the wiki) are grouped and collapsed.
+- **Revert** on every applied revision, a revert included (`POST /api/admin/wiki/revisions/:revision/revert`). It asks
+  first, then says what it put back. Where a later edit changed the same thing, it leaves a **question** with both
+  versions (what the revert would put back, and what stands now): **Keep what stands now**, or, for a block, **Put the
+  earlier version back** (`POST /api/admin/wiki/questions/:question/settle`).
+- **Trial wiki / Live wiki**: the live wiki's revisions are listed too, but its Revert is greyed out while it is a
+  shadow of LegendKeeper (only the import changes it).
+- A status line says what the page is doing ("Reverting r_…") and then how it ended.
 
 ## Off-site copy (v2 E1b)
 

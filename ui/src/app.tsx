@@ -44,6 +44,7 @@ import { AutomationPage } from './pages/automation';
 import { WorkstreamsPage } from './pages/workstreams';
 import { EvaluationPanel } from './pages/evaluation';
 import { InconsistenciesPage } from './pages/inconsistencies';
+import { WikiReviewPage } from './pages/wiki-review';
 import { CleanupPage } from './pages/cleanup';
 
 type Theme = 'system' | 'light' | 'dark';
@@ -88,6 +89,8 @@ export const NAV: NavItem[] = [
   { to: '/offsite', label: 'Off-site copy', group: 'Backups & Recovery' },
   // OPS1 (ADR 0111): the wiki's shadow sync and "Catch up now".
   { to: '/wiki', label: 'Wiki', group: 'Repository' },
+  // W3a (ADR 0113): the wiki's revisions and the trial wiki.
+  { to: '/wiki-review', label: 'Wiki review', group: 'Repository' },
   { to: '/snapshots', label: 'Snapshots', group: 'Backups & Recovery' },
   { to: '/writers', label: 'Concurrent Writers', group: 'Limits' },
   { to: '/budgets', label: 'Request Budgets', group: 'Limits' },
@@ -184,6 +187,7 @@ export const ROUTES: { path: string; prefix?: boolean; render: (session: Session
   { path: '/nation-subindexes', render: () => <NationSubindexesPage /> },
   { path: '/templated-names', render: () => <TemplatedNamesPage /> },
   { path: '/inconsistencies', render: () => <InconsistenciesPage /> },
+  { path: '/wiki-review', render: () => <WikiReviewPage /> },
   { path: '/cleanup', render: () => <CleanupPage /> },
 ];
 

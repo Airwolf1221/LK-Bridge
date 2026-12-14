@@ -9,12 +9,13 @@
 import * as z from 'zod';
 import type { BlockContent, Frame } from '../../wiki/content.js';
 import type { DateSpec } from '../../wiki/dates.js';
-import { blocksToMarkdown, tableLines, type MarkdownContext } from '../../wiki/markdown.js';
+import { blockMarkdown, blocksToMarkdown, tableLines, type MarkdownContext } from '../../wiki/markdown.js';
 import type { WikiService } from '../../wiki/service.js';
 import { type FactView } from '../../wiki/service.js';
 import { WikiError } from '../../wiki/store.js';
 import { textDate } from '../../wiki/import/dates.js';
 import { viewOf } from '../../wiki/views.js';
+import { trialSlug } from '../../wiki/trial.js';
 import type { McpToolProvider } from '../server.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
 import { errorResult, projectArg, render, withProject, type ProjectDeps, type ToolDeps } from './shape.js';
@@ -24,7 +25,7 @@ export const WIKI_READ_MAX_CHARS = 40_000;
 export const WIKI_READ_DEFAULT_CHARS = 12_000;
 
 const SHADOW =
-  'The wiki is a shadow copy of LegendKeeper during W2: read it and compare it; LegendKeeper stays the source of truth, and nothing writes to the wiki but the import.';
+  'The live wiki is a shadow of LegendKeeper (the source of truth); only the import writes to it. Changes are tried in the trial wiki (wiki: "trial").';
 
 const ref = (what: string) => z.string().min(1).max(300).describe(what);
 const dateArg = z
@@ -34,40 +35,69 @@ const dateArg = z
   .optional()
   .describe('A date in the world’s calendar (e.g. "5A 931", "Isar 5A 910"); default: the world’s present.');
 
-type Ctx = { svc: WikiService; slug: string; pd: ProjectDeps };
+export type Ctx = { svc: WikiService; slug: string; pd: ProjectDeps; trial: boolean };
 
-function wikiCall(
+/** W3a (ADR 0113): which wiki a call reads or writes: the live one (default for reads) or the trial copy. */
+export const wikiArg = z
+  .enum(['live', 'trial'])
+  .optional()
+  .describe(
+    'Which wiki: live (the default for reading) or trial (the copy agents may write to; it never reaches the live wiki).',
+  );
+
+/** How a result names the trial wiki, plainly, so no one takes a trial change for a live one. */
+export const TRIAL_NOTE =
+  'This is the trial wiki: a copy of the live wiki for trying changes. Nothing here reaches the live wiki or LegendKeeper.';
+
+export function wikiCall(
   deps: ToolDeps,
   wiki: () => WikiService | null,
   project: string | undefined,
   fn: (c: Ctx) => unknown,
+  o: { which: 'live' | 'trial'; access: 'read' | 'write' } = { which: 'live', access: 'read' },
 ) {
-  return withProject(deps, project, 'read', (pd) => {
+  return withProject(deps, project, o.access, (pd) => {
+    const trial = o.which === 'trial';
     const svc = wiki();
     if (!svc)
       return errorResult(
-        {
-          code: 'WIKI_UNAVAILABLE',
-          message: 'The wiki is not open here (WIKI_ENABLED is off, or it failed to open).',
-        },
+        trial
+          ? {
+              code: 'WIKI_NO_TRIAL',
+              message:
+                'There is no trial wiki yet: the owner clones one from the live wiki (dashboard, Wiki review: Clone the trial wiki; or npm run wiki:clone).',
+            }
+          : {
+              code: 'WIKI_UNAVAILABLE',
+              message: 'The wiki is not open here (WIKI_ENABLED is off, or it failed to open).',
+            },
         pd,
       );
-    const slug = pd.project.name;
+    const slug = trial ? trialSlug(pd.project.name) : pd.project.name;
     try {
       svc.wiki(slug);
     } catch {
       return errorResult(
         {
-          code: 'WIKI_NOT_IMPORTED',
-          message: `There is no wiki for ${slug} yet: the owner imports it first (npm run wiki:import).`,
+          code: trial ? 'WIKI_NO_TRIAL' : 'WIKI_NOT_IMPORTED',
+          message: trial
+            ? `The trial wiki has no ${slug}: the owner clones it again from the live wiki.`
+            : `There is no wiki for ${slug} yet: the owner imports it first (npm run wiki:import).`,
         },
         pd,
       );
     }
     try {
-      return render(fn({ svc, slug, pd }), pd);
+      const out = fn({ svc, slug, pd, trial });
+      return render(
+        trial && out !== null && typeof out === 'object' && !Array.isArray(out)
+          ? { wiki: slug, trial: TRIAL_NOTE, ...(out as Record<string, unknown>) }
+          : out,
+        pd,
+      );
     } catch (e) {
-      if (e instanceof WikiError) return errorResult({ code: e.code, message: e.message }, pd);
+      if (e instanceof WikiError)
+        return errorResult({ code: e.code, message: e.message, ...(trial ? { wiki: slug } : {}) }, pd);
       if (e instanceof DateArgError) return errorResult({ code: 'INVALID_DATE', message: e.message }, pd);
       throw e;
     }
@@ -77,7 +107,7 @@ function wikiCall(
 class DateArgError extends Error {}
 
 /** A date argument as a date spec: the text read by the calendar, or the world's present. */
-function dateOf(svc: WikiService, slug: string, text: string | undefined): DateSpec {
+export function dateOf(svc: WikiService, slug: string, text: string | undefined): DateSpec {
   if (text === undefined) {
     const p = svc.present(slug);
     if (!p) throw new DateArgError('This wiki has no present set: name a date.');
@@ -90,22 +120,7 @@ function dateOf(svc: WikiService, slug: string, text: string | undefined): DateS
 
 /** The context the Markdown serialiser needs: names and values as they stand now. */
 export function markdownContext(svc: WikiService): MarkdownContext {
-  return {
-    entityName: (uid) => {
-      try {
-        return svc.store.entity(uid).display_name;
-      } catch {
-        return uid;
-      }
-    },
-    factText: (uid) => {
-      try {
-        return valueText(svc.factView(svc.store.fact(uid)).value);
-      } catch {
-        return '?';
-      }
-    },
-  };
+  return svc.markdownContext();
 }
 
 function valueText(v: FactView['value']): string {
@@ -133,8 +148,19 @@ function factLine(f: FactView & { truth?: string; reason?: string; reasons?: rea
   };
 }
 
-export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpToolProvider[] {
-  const call = (project: string | undefined, fn: (c: Ctx) => unknown) => wikiCall(deps, wiki, project, fn);
+export function wikiTools(
+  deps: ToolDeps,
+  wiki: () => WikiService | null,
+  trial: () => WikiService | null = () => null,
+): McpToolProvider[] {
+  const call = (
+    a: { project?: string | undefined; wiki?: 'live' | 'trial' | undefined },
+    fn: (c: Ctx) => unknown,
+  ) =>
+    wikiCall(deps, a.wiki === 'trial' ? trial : wiki, a.project, fn, {
+      which: a.wiki ?? 'live',
+      access: 'read',
+    });
 
   const entity = defineTool({
     name: 'wiki_entity',
@@ -144,11 +170,12 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
     inputSchema: z.object({
       entity: ref('Entity uid (e_…), address or any name, current or former.'),
       asOf: dateArg,
+      wiki: wikiArg,
       project: projectArg,
     }),
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
-      call(a.project, ({ svc, slug }) => {
+      call(a, ({ svc, slug }) => {
         // W2a.2 (ADR 0107): a name several entities share returns them all, labelled by type.
         const found = svc.matches(slug, a.entity);
         if (found.length > 1)
@@ -251,11 +278,12 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
         .max(WIKI_READ_MAX_CHARS)
         .optional()
         .describe(`Characters per page (default ${WIKI_READ_DEFAULT_CHARS}).`),
+      wiki: wikiArg,
       project: projectArg,
     }),
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
-      call(a.project, ({ svc, slug }) => {
+      call(a, ({ svc, slug }) => {
         // W2b (ADR 0108): a generated view (wiki:view/chronology): the wiki's chronology, paged by event.
         if (a.document && viewOf(a.document)) {
           const from = a.from === undefined ? 0 : Number(a.from);
@@ -363,11 +391,12 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
     inputSchema: z.object({
       text: z.string().min(1).max(300).describe('Words to find.'),
       limit: z.number().int().min(1).max(50).optional().describe('Hits of each kind (default 20).'),
+      wiki: wikiArg,
       project: projectArg,
     }),
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
-      call(a.project, ({ svc, slug }) => {
+      call(a, ({ svc, slug }) => {
         const r = svc.search(slug, a.text, { limit: a.limit ?? 20 });
         return {
           passages: r.blocks,
@@ -390,11 +419,12 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
       entity: ref('Entity uid, address or any name, current or former.'),
       date: dateArg,
       includeFalse: z.boolean().optional(),
+      wiki: wikiArg,
       project: projectArg,
     }),
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
-      call(a.project, ({ svc, slug }) => {
+      call(a, ({ svc, slug }) => {
         const r = svc.asOf(slug, a.entity, dateOf(svc, slug, a.date), {
           includeFalse: a.includeFalse === true,
         });
@@ -427,11 +457,12 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
       item: ref('An entity (uid or any name), a fact (f_…) or a block (b_…).'),
       depth: z.number().int().min(1).max(6).optional(),
       limit: z.number().int().min(1).max(500).optional(),
+      wiki: wikiArg,
       project: projectArg,
     }),
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
-      call(a.project, ({ svc, slug }) => {
+      call(a, ({ svc, slug }) => {
         const depth = a.depth ?? 3;
         const limit = a.limit ?? 200;
         if (!/^[fb]_[0-9a-z]{16}$/.test(a.item)) {
@@ -457,10 +488,10 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
     title: 'Why a wiki fact stands (read-only)',
     access: 'read',
     description: `Why a fact stands: the rulings it cites (the owner's answers and decisions), the facts a deduction follows from, and its history (every revision that changed it; the import's are by "importer"). ${SHADOW} Cost: none.`,
-    inputSchema: z.object({ fact: ref('A fact uid (f_…).'), project: projectArg }),
+    inputSchema: z.object({ fact: ref('A fact uid (f_…).'), wiki: wikiArg, project: projectArg }),
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
-      call(a.project, ({ svc }) => {
+      call(a, ({ svc }) => {
         const r = svc.why(a.fact);
         return {
           fact: factLine(r.fact),
@@ -479,11 +510,12 @@ export function wikiTools(deps: ToolDeps, wiki: () => WikiService | null): McpTo
     inputSchema: z.object({
       limit: z.number().int().min(1).max(200).optional(),
       offset: z.number().int().min(0).max(100_000).optional(),
+      wiki: wikiArg,
       project: projectArg,
     }),
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
-      call(a.project, ({ svc, slug }) => {
+      call(a, ({ svc, slug }) => {
         const all = svc.openQuestions(slug);
         const offset = a.offset ?? 0;
         const limit = a.limit ?? 50;
@@ -579,10 +611,12 @@ function partOf(
       size += lines.rows[to++]!.length + quote + 1;
     if (to === from && from < total) to = from + 1; // one row longer than a page: alone (cut below if need be)
     const body = c.headerRow ? [c.rows[0]!, ...c.rows.slice(1 + from, 1 + to)] : c.rows.slice(from, to);
-    let markdown = blocksToMarkdown([{ uid: b.uid, content: { ...c, rows: body } }], ctx, prev).replace(
-      `<!-- ${b.uid} -->`,
-      `<!-- ${b.uid} rows ${from + 1}–${to} of ${total} -->`,
-    );
+    let markdown = blockMarkdown(
+      { uid: b.uid, content: { ...c, rows: body } },
+      ctx,
+      prev,
+      `rows ${from + 1}–${to} of ${total}`,
+    ).markdown;
     if (markdown.length > limit)
       markdown = `${markdown.slice(0, limit - 40)}\n<!-- row cut at ${limit} characters -->`;
     return { markdown, rows: { from: from + 1, to, total }, next: to < total ? { row: to } : null };

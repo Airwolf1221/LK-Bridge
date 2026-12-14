@@ -20,6 +20,8 @@ import { sourceOf } from '../../audits/reader.js';
 import { shadowCompare } from '../../wiki/import/shadow.js';
 import { reportJson } from '../../wiki/import/report.js';
 import { completenessReport } from '../../wiki/images/completeness.js';
+import { trialSlug } from '../../wiki/trial.js';
+import { WikiError } from '../../wiki/store.js';
 import { wikiStatus } from '../../wiki/import/status.js';
 import { AdminHttpError } from '../http.js';
 import type { Register } from './util.js';
@@ -150,5 +152,205 @@ export const registerWiki: Register = (api, ctx) => {
       enabled: (rt.wiki?.sync ?? null) !== null,
       runs: (rt.wiki?.sync?.recent() ?? []).map((r) => reportJson(r)),
     };
+  });
+};
+
+/**
+ * W3a (ADR 0113): the trial wiki and the Wiki review page, behind the owner session.
+ *
+ * - `GET /wiki/trial?project=`: whether a trial is there, its file and slug, and what it holds.
+ * - `POST /wiki/trial/clone?project=`: clones the live wiki over the trial (any trial there is thrown away).
+ * - `POST /wiki/trial/discard`: throws the trial away.
+ * - `GET /wiki/revisions?project=&wiki=trial|live&offset=&limit=`: the wiki's revisions, newest first, in words, with
+ *   the overlap questions reverts left open (both versions).
+ * - `POST /wiki/revisions/:revision/revert?project=&wiki=`: reverts an applied revision (a revert too), as the owner.
+ * - `POST /wiki/questions/:question/settle?project=&wiki=` `{choice: keep|put_back}`: settles an overlap question.
+ *
+ * While the live wiki is a shadow of LegendKeeper it takes no writes from here either: its revisions are listed with
+ * Revert refused (the import is what changes it). No route here makes a LegendKeeper request.
+ */
+export const registerWikiReview: Register = (api, ctx) => {
+  const rt = ctx.deps.runtime;
+  const live = () => {
+    const svc = rt.wiki?.wiki();
+    if (!svc)
+      throw new AdminHttpError(
+        503,
+        'WIKI_UNAVAILABLE',
+        'The wiki is not open in this bridge (WIKI_ENABLED is off).',
+      );
+    return svc;
+  };
+  const trialOf = () => {
+    const t = rt.wiki?.trial;
+    if (!t)
+      throw new AdminHttpError(
+        503,
+        'WIKI_TRIAL_UNAVAILABLE',
+        'This bridge has no file for a trial wiki (WIKI_TRIAL_DB_PATH, or the wiki is in memory).',
+      );
+    return t;
+  };
+  /** The wiki a request names (`wiki=trial`, the default, or `live`) and its slug for the project. */
+  const target = (q: { project?: string; wiki?: string }) => {
+    const p = ctx.project(q.project);
+    const which = q.wiki === 'live' ? 'live' : 'trial';
+    const svc = which === 'live' ? live() : trialOf().wiki();
+    const slug = which === 'live' ? p.name : trialSlug(p.name);
+    if (!svc)
+      throw new AdminHttpError(
+        404,
+        'WIKI_NO_TRIAL',
+        'There is no trial wiki yet: clone one from the live wiki.',
+      );
+    try {
+      svc.wiki(slug);
+    } catch {
+      throw new AdminHttpError(
+        404,
+        which === 'live' ? 'WIKI_NOT_IMPORTED' : 'WIKI_NO_TRIAL',
+        which === 'live'
+          ? `There is no wiki for ${p.name} yet: import it first.`
+          : `The trial wiki has no ${slug}: clone it again from the live wiki.`,
+      );
+    }
+    return { svc, slug, which, project: p };
+  };
+  const wikiFail = (e: unknown): never => {
+    if (e instanceof WikiError)
+      throw new AdminHttpError(
+        e.code === 'NOT_FOUND' ? 404 : e.code === 'CONFLICT' ? 409 : 400,
+        e.code,
+        e.message,
+      );
+    throw e;
+  };
+  const writable = (which: 'live' | 'trial') => {
+    if (which === 'live')
+      throw new AdminHttpError(
+        409,
+        'WIKI_SHADOW',
+        'The live wiki is a shadow of LegendKeeper: only the import changes it. Revert in the trial wiki instead.',
+      );
+  };
+
+  api.get('/wiki/trial', (req) => {
+    const p = ctx.project((req.query as { project?: string }).project);
+    const t = rt.wiki?.trial ?? null;
+    const svc = t?.wiki() ?? null;
+    const slug = trialSlug(p.name);
+    let held: { entities: number; documents: number; revisions: number } | null = null;
+    if (svc)
+      try {
+        const id = svc.wiki(slug).id;
+        const n = (sql: string) => svc.db.prepare<[number], { n: number }>(sql).get(id)!.n;
+        held = {
+          entities: n('SELECT COUNT(*) AS n FROM entities WHERE wiki_id = ? AND deleted = 0'),
+          documents: n('SELECT COUNT(*) AS n FROM documents WHERE wiki_id = ? AND deleted = 0'),
+          revisions: n('SELECT COUNT(*) AS n FROM revisions WHERE wiki_id = ?'),
+        };
+      } catch {
+        held = null;
+      }
+    return {
+      available: t !== null,
+      exists: held !== null,
+      slug,
+      path: t?.path ?? null,
+      ...(held ? held : {}),
+    };
+  });
+
+  api.post('/wiki/trial/clone', async (req) => {
+    const p = ctx.project((req.query as { project?: string }).project);
+    const svc = live();
+    try {
+      svc.wiki(p.name);
+    } catch {
+      throw new AdminHttpError(
+        404,
+        'WIKI_NOT_IMPORTED',
+        `There is no wiki for ${p.name} to clone yet: import it first.`,
+      );
+    }
+    const r = await trialOf()
+      .clone(svc, p.name)
+      .catch((e: unknown) => wikiFail(e));
+    return {
+      ...r,
+      message: `Cloned ${p.name} into the trial wiki ${r.to}: ${r.entities} entities, ${r.documents} documents and ${r.blocks} blocks, in ${r.ms} ms. The live wiki is unchanged.`,
+    };
+  });
+
+  api.post('/wiki/trial/discard', () => {
+    const had = trialOf().discard();
+    return {
+      discarded: had,
+      message: had
+        ? 'Threw the trial wiki away. Clone it again from the live wiki when you want one.'
+        : 'There was no trial wiki to throw away.',
+    };
+  });
+
+  api.get('/wiki/revisions', (req) => {
+    const q = req.query as { project?: string; wiki?: string; offset?: string; limit?: string };
+    const t = target(q);
+    const page = t.svc.reviewPage(t.slug, {
+      ...(q.offset ? { offset: Number(q.offset) } : {}),
+      ...(q.limit ? { limit: Number(q.limit) } : {}),
+    });
+    return {
+      wiki: t.which,
+      slug: t.slug,
+      writable: t.which === 'trial',
+      ...page,
+      questions: t.svc.overlapQuestions(t.slug),
+    };
+  });
+
+  api.post('/wiki/revisions/:revision/revert', (req) => {
+    const t = target(req.query as { project?: string; wiki?: string });
+    writable(t.which as 'live' | 'trial');
+    const uid = (req.params as { revision: string }).revision;
+    try {
+      t.svc.revisionOf(t.slug, uid);
+      const r = t.svc.revert(t.slug, uid, { author: 'owner', summary: `Revert ${uid}` });
+      const n = r.revert?.restored.length ?? 0;
+      const qs = r.revert?.questions ?? [];
+      return {
+        revision: r.revision,
+        reverted: uid,
+        restored: n,
+        questions: qs,
+        message:
+          `Reverted ${uid} as ${r.revision}: ${n} record${n === 1 ? '' : 's'} put back` +
+          (qs.length
+            ? `; ${qs.length} left as a question because a later edit changed the same thing (below, with both versions).`
+            : '.'),
+      };
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+
+  api.post('/wiki/questions/:question/settle', (req) => {
+    const t = target(req.query as { project?: string; wiki?: string });
+    writable(t.which as 'live' | 'trial');
+    const uid = (req.params as { question: string }).question;
+    const choice = (req.body as { choice?: string } | undefined)?.choice;
+    if (choice !== 'keep' && choice !== 'put_back')
+      throw new AdminHttpError(400, 'INVALID', 'choice is keep or put_back.');
+    try {
+      const r = t.svc.settleOverlap(t.slug, uid, choice);
+      return {
+        revision: r.revision,
+        message:
+          choice === 'keep'
+            ? `Kept the later edit (${r.revision}); the question is answered.`
+            : `Put the earlier version back (${r.revision}); the question is answered.`,
+      };
+    } catch (e) {
+      return wikiFail(e);
+    }
   });
 };
