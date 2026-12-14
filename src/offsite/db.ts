@@ -6,7 +6,12 @@
  * No token, client secret or key is ever stored here: those live in the encrypted secret store (scope `offsite`).
  */
 import type { Db } from '../db/open.js';
-import { describeProcess, inspectProcess, processStartToken, type ProcessInfo } from '../observability/liveness.js';
+import {
+  describeProcess,
+  inspectProcess,
+  processStartToken,
+  type ProcessInfo,
+} from '../observability/liveness.js';
 import { generationPath, parseOffsiteSettings, type OffsiteSettings } from './settings.js';
 
 export type ConnectionState = 'none' | 'connected' | 'broken';
@@ -288,7 +293,8 @@ export class OffsiteDb {
     /** OPS3: the process's start token; read from /proc for `pid` when not given. */
     pidStart?: string | null;
   }): number {
-    const pidStart = o.pidStart !== undefined ? o.pidStart : o.pid !== undefined ? processStartToken(o.pid) : null;
+    const pidStart =
+      o.pidStart !== undefined ? o.pidStart : o.pid !== undefined ? processStartToken(o.pid) : null;
     return Number(
       this.db
         .prepare(
@@ -350,7 +356,11 @@ export class OffsiteDb {
         unknown
       >[]
     ).map(toRun);
-    const out = { interrupted: [] as RunLiveness[], frozen: [] as RunLiveness[], running: [] as RunLiveness[] };
+    const out = {
+      interrupted: [] as RunLiveness[],
+      frozen: [] as RunLiveness[],
+      running: [] as RunLiveness[],
+    };
     for (const run of rows) {
       const info = inspect(run);
       if (info.kind === 'running') {
@@ -368,7 +378,11 @@ export class OffsiteDb {
         .prepare(
           "UPDATE offsite_runs SET state = 'interrupted', ended_at = ?, message = COALESCE(message, ?) WHERE id = ? AND state = 'running'",
         )
-        .run(at, `Interrupted: ${what}, when this was found at ${new Date(at).toISOString()}.`, run.id).changes;
+        .run(
+          at,
+          `Interrupted: ${what}, when this was found at ${new Date(at).toISOString()}.`,
+          run.id,
+        ).changes;
       if (changed) out.interrupted.push({ run: this.run(run.id) ?? run, info });
     }
     return out;

@@ -732,8 +732,18 @@ export function processView(info: ProcessInfo | undefined): {
 } {
   if (!info) return { state: 'unknown', description: 'not checked', since: null, endCommand: null };
   if (info.kind === 'frozen')
-    return { state: 'frozen', description: describeProcess(info), since: info.since, endCommand: info.endCommand };
-  return { state: info.kind === 'running' ? 'running' : 'unknown', description: describeProcess(info), since: null, endCommand: null };
+    return {
+      state: 'frozen',
+      description: describeProcess(info),
+      since: info.since,
+      endCommand: info.endCommand,
+    };
+  return {
+    state: info.kind === 'running' ? 'running' : 'unknown',
+    description: describeProcess(info),
+    since: null,
+    endCommand: null,
+  };
 }
 
 /** OPS1 (ADR 0111): the reason a copy run went without its fresh database copy (its detail), or null. */

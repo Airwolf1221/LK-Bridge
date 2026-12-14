@@ -218,7 +218,9 @@ function main(argv: string[]): number {
   // may be half written.
   const held = readWikiLock(path);
   if (held && held.info.kind !== 'gone')
-    process.stderr.write(`Note: ${heldMessage(path, held.holder, held.info)} The round trip reads the wiki as it is now.\n`);
+    process.stderr.write(
+      `Note: ${heldMessage(path, held.holder, held.info)} The round trip reads the wiki as it is now.\n`,
+    );
   let svc: WikiService;
   try {
     svc = openReadOnly(path);

@@ -141,7 +141,10 @@ export class ShadowSync {
             message: e.message,
             frozen: e.info.kind === 'frozen',
           });
-          this.o.log?.warn({ project: projectId, kind, holder: e.holder }, 'wiki shadow sync: the wiki is held by another writer');
+          this.o.log?.warn(
+            { project: projectId, kind, holder: e.holder },
+            'wiki shadow sync: the wiki is held by another writer',
+          );
         }
         throw e;
       }

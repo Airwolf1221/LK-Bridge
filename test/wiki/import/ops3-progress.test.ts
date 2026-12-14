@@ -49,13 +49,22 @@ describe('a first import says where it is', () => {
 
     const created = r.entities.created;
     expect(created).toBeGreaterThan(0);
-    expect(text).toMatch(new RegExp(`^Phase 3 of 6: creating the entities the wiki does not have yet \\(${created.toLocaleString('en-GB')} to create, in batches of 400\\)`, 'm'));
-    expect(text).toContain(`… creating entities: ${created.toLocaleString('en-GB')} of ${created.toLocaleString('en-GB')}`);
+    expect(text).toMatch(
+      new RegExp(
+        `^Phase 3 of 6: creating the entities the wiki does not have yet \\(${created.toLocaleString('en-GB')} to create, in batches of 400\\)`,
+        'm',
+      ),
+    );
+    expect(text).toContain(
+      `… creating entities: ${created.toLocaleString('en-GB')} of ${created.toLocaleString('en-GB')}`,
+    );
     const ent = seen.filter((p) => p.phase === 'entities');
     expect(ent.at(-1)?.entities).toEqual({ done: created, total: created });
 
     // The subjects' count moves from the first report: never stuck at 0.
-    const counts = [...text.matchAll(/^… writing subjects: ([\d,]+) of ([\d,]+) \(/gm)].map((m) => Number(m[1]!.replace(/,/g, '')));
+    const counts = [...text.matchAll(/^… writing subjects: ([\d,]+) of ([\d,]+) \(/gm)].map((m) =>
+      Number(m[1]!.replace(/,/g, '')),
+    );
     expect(counts.length).toBeGreaterThan(1);
     expect(counts[0]).toBeGreaterThan(0);
     for (let i = 1; i < counts.length; i++) expect(counts[i]).toBeGreaterThan(counts[i - 1]!);
@@ -65,8 +74,14 @@ describe('a first import says where it is', () => {
   it('a second import creates nothing and says so; a check lists its own phases', async () => {
     await runImport(wiki, new BridgeReader(g.db), g.world, { wiki: 'arkona', imageDir: dir });
     const lines: string[] = [];
-    await runImport(wiki, new BridgeReader(g.db), g.world, { wiki: 'arkona', imageDir: dir, log: (m) => lines.push(m) });
-    expect(lines).toContain('Phase 3 of 6: creating the entities the wiki does not have yet (none to create) ...');
+    await runImport(wiki, new BridgeReader(g.db), g.world, {
+      wiki: 'arkona',
+      imageDir: dir,
+      log: (m) => lines.push(m),
+    });
+    expect(lines).toContain(
+      'Phase 3 of 6: creating the entities the wiki does not have yet (none to create) ...',
+    );
     const check: string[] = [];
     await runImport(wiki, new BridgeReader(g.db), g.world, {
       wiki: 'arkona',
@@ -75,6 +90,8 @@ describe('a first import says where it is', () => {
       kind: 'check',
       log: (m) => check.push(m),
     });
-    expect(check[0]).toMatch(/^This check goes through 5 phases: 1\. reading the snapshots; .*4\. comparing the subjects with the wiki \(nothing is written\); 5\. finishing\.$/);
+    expect(check[0]).toMatch(
+      /^This check goes through 5 phases: 1\. reading the snapshots; .*4\. comparing the subjects with the wiki \(nothing is written\); 5\. finishing\.$/,
+    );
   });
 });

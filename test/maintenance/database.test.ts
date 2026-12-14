@@ -387,11 +387,15 @@ describe('npm run db:vacuum', () => {
         { stdio: ['ignore', 'pipe', 'inherit'] },
       );
       try {
-        await new Promise((r) => holder.stdout!.once('data', r));
+        await new Promise((r) => holder.stdout.once('data', r));
         process.kill(holder.pid!, 'SIGSTOP');
         await new Promise((r) => setTimeout(r, 100));
         const lines: string[] = [];
-        const r = await vacuumDatabase(file, { out: (l) => lines.push(l), freeSpace: plenty, tempDir: () => '/tmp' });
+        const r = await vacuumDatabase(file, {
+          out: (l) => lines.push(l),
+          freeSpace: plenty,
+          tempDir: () => '/tmp',
+        });
         expect(r.code).toBe(1);
         const text = lines.join('\n');
         expect(text).toMatch(

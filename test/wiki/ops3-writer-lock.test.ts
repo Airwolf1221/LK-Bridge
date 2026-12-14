@@ -66,7 +66,7 @@ async function otherHolder(command = 'wiki:import --wiki /var/lib/lk-bridge/wiki
   await state(c.pid!, /^[SR]$/);
   writeFileSync(
     lockPathFor(wikiPath),
-    `${JSON.stringify({ pid: c.pid, pidStart: processStartToken(c.pid!), command, startedAt: Date.now() - 1000, host: hostname() })}\n`,
+    `${JSON.stringify({ pid: c.pid, pidStart: processStartToken(c.pid), command, startedAt: Date.now() - 1000, host: hostname() })}\n`,
     { mode: 0o600 },
   );
   return c;
@@ -126,7 +126,9 @@ describe.runIf(LINUX)('a second writer', () => {
     await new Promise((r) => c.once('exit', r));
     const lock = acquireWikiLock(wikiPath, 'wiki:import');
     expect(lock.tookOver).toMatch(
-      new RegExp(`^Took over the lock of wiki:import .*\\(pid ${c.pid}, started .*\\): its process had gone \\(no process ${c.pid}\\)\\.$`),
+      new RegExp(
+        `^Took over the lock of wiki:import .*\\(pid ${c.pid}, started .*\\): its process had gone \\(no process ${c.pid}\\)\\.$`,
+      ),
     );
     expect(readWikiLock(wikiPath)?.holder.pid).toBe(process.pid);
     lock.release();
@@ -135,10 +137,18 @@ describe.runIf(LINUX)('a second writer', () => {
   it('takes over a lock whose holder is a zombie (killed while its frozen parent could not reap it)', async () => {
     const sh = spawn('bash', ['-c', 'sleep 300 & echo $!; wait'], { stdio: ['ignore', 'pipe', 'ignore'] });
     spawned.push(sh);
-    const child = Number(await new Promise<string>((r) => sh.stdout!.once('data', (d) => r(String(d).trim()))));
+    const child = Number(
+      await new Promise<string>((r) => sh.stdout.once('data', (d) => r(String(d).trim()))),
+    );
     writeFileSync(
       lockPathFor(wikiPath),
-      JSON.stringify({ pid: child, pidStart: processStartToken(child), command: 'wiki:images', startedAt: Date.now(), host: hostname() }),
+      JSON.stringify({
+        pid: child,
+        pidStart: processStartToken(child),
+        command: 'wiki:images',
+        startedAt: Date.now(),
+        host: hostname(),
+      }),
     );
     process.kill(sh.pid!, 'SIGSTOP');
     process.kill(child, 'SIGSTOP');
@@ -165,7 +175,9 @@ describe.runIf(LINUX)('a second writer', () => {
     try {
       const code = await importCli('import', ['--wiki', wikiPath]);
       expect(code).toBe(LOCKED_EXIT);
-      expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(/^REFUSED: This wiki .* is held by wiki:import/);
+      expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(
+        /^REFUSED: This wiki .* is held by wiki:import/,
+      );
     } finally {
       err.mockRestore();
     }
@@ -193,7 +205,9 @@ describe.runIf(LINUX)('the bridge’s sync and catch-up honour the lock', () => 
       const last = sync.lastCatchUp(PROJECT)!;
       expect(last.ok).toBe(false);
       expect(last.summary).toMatch(
-        new RegExp(`^The catch-up did not run: This wiki .* is held by wiki:import .*\\(pid ${c.pid}\\), running since .* then ask for it again\\.$`),
+        new RegExp(
+          `^The catch-up did not run: This wiki .* is held by wiki:import .*\\(pid ${c.pid}\\), running since .* then ask for it again\\.$`,
+        ),
       );
       expect(sync.held(PROJECT)?.kind).toBe('catch-up');
       const st = wikiStatus({
@@ -237,7 +251,13 @@ describe.runIf(LINUX)('the bridge’s sync and catch-up honour the lock', () => 
   it('a command started while the bridge’s run holds the wiki is told to wait, not to kill the bridge', () => {
     writeFileSync(
       lockPathFor(wikiPath),
-      JSON.stringify({ pid: process.pid, pidStart: processStartToken(), command: 'lk-bridge: catch-up', startedAt: Date.now(), host: hostname() }),
+      JSON.stringify({
+        pid: process.pid,
+        pidStart: processStartToken(),
+        command: 'lk-bridge: catch-up',
+        startedAt: Date.now(),
+        host: hostname(),
+      }),
     );
     const info = readWikiLock(wikiPath)!;
     expect(info.info.kind).toBe('running');

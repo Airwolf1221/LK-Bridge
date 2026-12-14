@@ -233,7 +233,8 @@ export function WikiPage() {
         {d.heldBy && (
           <p className={d.heldBy.frozen ? 'note note-bad' : 'note note-warn'} data-testid="wiki-held">
             <Badge tone={d.heldBy.frozen ? 'bad' : 'warn'}>{d.heldBy.frozen ? 'Held: frozen' : 'Held'}</Badge>{' '}
-            {d.heldBy.message.replace(/[;,]? then run this again\.$/, '.')} The sync and catch-ups wait until it is free.
+            {d.heldBy.message.replace(/[;,]? then run this again\.$/, '.')} The sync and catch-ups wait until
+            it is free.
           </p>
         )}
         {d.running ? (

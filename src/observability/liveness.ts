@@ -138,7 +138,7 @@ function procAvailable(procRoot: string): boolean {
 }
 
 function ref(procRoot: string, pid: number, f: StatFields): ProcessRef {
-  let uid: number | null = null;
+  let uid: number | null;
   try {
     uid = statSync(join(procRoot, String(pid))).uid;
   } catch {
@@ -190,14 +190,21 @@ function fallbackInspect(pid: number): ProcessInfo {
     return { kind: 'running', pid, process: p, startedAt: null };
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
-    return { kind: 'gone', pid, reason: code === 'EPERM' ? 'other_user' : 'no_process', process: null, parent: null };
+    return {
+      kind: 'gone',
+      pid,
+      reason: code === 'EPERM' ? 'other_user' : 'no_process',
+      process: null,
+      parent: null,
+    };
   }
 }
 
 /** Whether the recorded process `pid` is running, frozen or gone (see the file's comment). */
 export function inspectProcess(pid: number, o: InspectOptions = {}): ProcessInfo {
   const procRoot = o.procRoot ?? '/proc';
-  if (!Number.isInteger(pid) || pid <= 0) return { kind: 'gone', pid, reason: 'no_process', process: null, parent: null };
+  if (!Number.isInteger(pid) || pid <= 0)
+    return { kind: 'gone', pid, reason: 'no_process', process: null, parent: null };
   if (!o.procRoot && !procAvailable(procRoot)) return fallbackInspect(pid);
   const f = statOf(procRoot, pid);
   if (!f) return { kind: 'gone', pid, reason: 'no_process', process: null, parent: null };
@@ -268,9 +275,7 @@ export function describeProcess(i: ProcessInfo): string {
     case 'gone':
       switch (i.reason) {
         case 'zombie':
-          return (
-            `gone (pid ${i.pid} has ended but was never reaped${i.parent ? `: its parent, ${who(i.parent)}, ${isFrozen(i.parent.state) ? 'is frozen' : 'has not collected it'}` : ''})`
-          );
+          return `gone (pid ${i.pid} has ended but was never reaped${i.parent ? `: its parent, ${who(i.parent)}, ${isFrozen(i.parent.state) ? 'is frozen' : 'has not collected it'}` : ''})`;
         case 'other_user':
           return `gone (pid ${i.pid} now belongs to another user's process)`;
         case 'reused':

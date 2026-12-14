@@ -377,7 +377,9 @@ describe('deploy.sh self-check of the installed scripts (OPS1)', () => {
     git(s.app, 'replace', real, fake);
     const r = deploy(s);
     expect(r.status).toBe(1);
-    expect(r.out).toMatch(/MISMATCH deploy\/lib\.sh: GitHub has blob [0-9a-f]{12}, the checkout gave blob [0-9a-f]{12}/);
+    expect(r.out).toMatch(
+      /MISMATCH deploy\/lib\.sh: GitHub has blob [0-9a-f]{12}, the checkout gave blob [0-9a-f]{12}/,
+    );
     expect(r.err).toMatch(/ALARM: the release in the checkout is not exactly GitHub's main/);
     expect(r.err).toMatch(/Nothing was installed, nothing was changed/);
     expect(readFileSync(join(s.bin, 'lib.sh'), 'utf8')).not.toMatch(/pwned|release marker/);
@@ -410,7 +412,9 @@ describe('deploy.sh self-check of the installed scripts (OPS1)', () => {
     s.githubDown(true);
     const no = run(s, 'deploy.sh', [], 'n\n');
     expect(no.status).toBe(1);
-    expect(no.err).toMatch(/GitHub could not be reached to confirm the release .* Falling back to showing the difference and asking/);
+    expect(no.err).toMatch(
+      /GitHub could not be reached to confirm the release .* Falling back to showing the difference and asking/,
+    );
     expect(no.out).toMatch(/^\+# release marker 9\.9\.10$/m); // the diff, in full
     expect(no.out).toMatch(/GitHub could not confirm them\. Install lib\.sh \(the difference is above/);
     expect(no.err).toMatch(/Nothing was installed or changed/);
@@ -418,7 +422,9 @@ describe('deploy.sh self-check of the installed scripts (OPS1)', () => {
 
     const yes = deploy(s, '--yes', '--local-health');
     expect(yes.status).toBe(0);
-    expect(yes.out).toMatch(/Installed .*\/bin\/lib\.sh \(not confirmed with GitHub; installed after the difference was shown and accepted/);
+    expect(yes.out).toMatch(
+      /Installed .*\/bin\/lib\.sh \(not confirmed with GitHub; installed after the difference was shown and accepted/,
+    );
     expect(readFileSync(join(s.bin, 'lib.sh'), 'utf8')).toMatch(/release marker/);
   });
 
@@ -634,7 +640,9 @@ describe('deploy.sh --update-self and the other units (v2 E1b: the off-site copy
     expect(r.err).not.toMatch(/ERROR|WARNING/);
     expect(r.status).toBe(0);
     for (const u of OFFSITE) {
-      expect(r.out).toMatch(new RegExp(`Installed .*${u.replace('.', '\\.')} \\(verified against GitHub's main`));
+      expect(r.out).toMatch(
+        new RegExp(`Installed .*${u.replace('.', '\\.')} \\(verified against GitHub's main`),
+      );
       expect(readFileSync(join(s.unitDir, u), 'utf8')).toBe(repoUnit(u));
       expect(statSync(join(s.unitDir, u)).mode & 0o7777).toBe(0o644);
     }
@@ -671,7 +679,9 @@ describe('deploy.sh --update-self and the other units (v2 E1b: the off-site copy
     const r = deploy(s, '--update-self', '--yes', '--local-health');
     expect(r.status).toBe(0);
     const diffs = readdirSync(s.unitDir).filter((f) => f.endsWith('.diff'));
-    expect(diffs.map((f) => readFileSync(join(s.unitDir, f), 'utf8')).join('')).toMatch(/^-# an old local edit$/m);
+    expect(diffs.map((f) => readFileSync(join(s.unitDir, f), 'utf8')).join('')).toMatch(
+      /^-# an old local edit$/m,
+    );
     expect(r.out).toMatch(/only the units above were installed; the bridge was not restarted/);
     expect(readFileSync(timer, 'utf8')).toBe(repoUnit('lk-bridge-offsite.timer'));
     expect(readdirSync(s.unitDir).filter((f) => f.startsWith('lk-bridge-offsite.timer.bak.'))).toHaveLength(

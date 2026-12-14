@@ -58,8 +58,12 @@ export function describeHolders(file: string, holding = processesHolding): strin
       : i.kind === 'running'
         ? 'running'
         : 'ending';
-  const named = holders.map((h) => `pid ${h.pid} (user ${userName(h.uid)}, \`${h.command}\`, ${stateOf(h.info)})`);
-  const tail = unseen ? ' (another user’s processes cannot be looked at from here: sudo lsof ' + file + ' shows them)' : '';
+  const named = holders.map(
+    (h) => `pid ${h.pid} (user ${userName(h.uid)}, \`${h.command}\`, ${stateOf(h.info)})`,
+  );
+  const tail = unseen
+    ? ' (another user’s processes cannot be looked at from here: sudo lsof ' + file + ' shows them)'
+    : '';
   if (named.length === 0) return `No process of this user has it open${tail}.`;
   return `Held by ${named.join('; ')}${tail}.`;
 }

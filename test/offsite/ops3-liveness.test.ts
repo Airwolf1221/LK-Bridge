@@ -45,7 +45,7 @@ async function until(pid: number, states: RegExp): Promise<void> {
 async function scriptWithChild(): Promise<{ sh: ChildProcess; script: number; child: number }> {
   const sh = spawn('bash', ['-c', 'sleep 300 & echo $!; wait'], { stdio: ['ignore', 'pipe', 'ignore'] });
   const child = Number(
-    await new Promise<string>((resolve) => sh.stdout!.once('data', (d) => resolve(String(d).trim()))),
+    await new Promise<string>((resolve) => sh.stdout.once('data', (d) => resolve(String(d).trim()))),
   );
   return { sh, script: sh.pid!, child };
 }
@@ -77,7 +77,9 @@ describe.runIf(LINUX)('the shared liveness helper, against the kernel', () => {
     expect(info.kind).toBe('gone');
     expect(info.kind === 'gone' && info.reason).toBe('zombie');
     expect(describeProcess(info)).toMatch(
-      new RegExp(`^gone \\(pid ${child} has ended but was never reaped: its parent, pid ${script}, bash, is frozen\\)$`),
+      new RegExp(
+        `^gone \\(pid ${child} has ended but was never reaped: its parent, pid ${script}, bash, is frozen\\)$`,
+      ),
     );
   });
 
@@ -120,7 +122,7 @@ describe.runIf(LINUX)('the shared liveness helper, against the kernel', () => {
     const c = spawn('sleep', ['30']);
     spawned.push(c);
     await until(c.pid!, /^[SR]$/);
-    const token = processStartToken(c.pid!);
+    const token = processStartToken(c.pid);
     expect(token).toMatch(/^.+:\d+$/);
     expect(inspectProcess(c.pid!, { startToken: token }).kind).toBe('running');
     const reused = inspectProcess(c.pid!, { startToken: `${token}0` });
@@ -184,7 +186,9 @@ describe('parsing /proc (fixtures)', () => {
       expect(info.frozenChain.map((p) => p.pid)).toEqual([95, 96]);
       expect(info.endCommand).toBe('sudo kill -TERM 95 96 && sudo kill -CONT 95 96');
       // A token from another boot: a later process.
-      expect(inspectProcess(96, { procRoot: proc, uid: null, startToken: 'boot-0:360000' }).kind).toBe('gone');
+      expect(inspectProcess(96, { procRoot: proc, uid: null, startToken: 'boot-0:360000' }).kind).toBe(
+        'gone',
+      );
     } finally {
       rmSync(proc, { recursive: true, force: true });
     }
@@ -217,7 +221,9 @@ describe.runIf(LINUX)('the off-site runs and the dashboard check for themselves'
     expect(st.running).toBeNull();
     expect(st.runs.find((r) => r.id === id)?.state).toBe('interrupted');
     expect(w.store.run(id)!.message).toMatch(
-      new RegExp(`^Interrupted: its process had gone \\(pid ${child} has ended but was never reaped: its parent, pid ${script}, bash, is frozen\\), when this was found at `),
+      new RegExp(
+        `^Interrupted: its process had gone \\(pid ${child} has ended but was never reaped: its parent, pid ${script}, bash, is frozen\\), when this was found at `,
+      ),
     );
   });
 
@@ -239,7 +245,9 @@ describe.runIf(LINUX)('the off-site runs and the dashboard check for themselves'
     );
     const h = svc.health();
     expect(h.state).not.toBe('ok');
-    expect(h.messages.join('\n')).toMatch(new RegExp(`run ${id} \\(restore\\) is frozen \\(stopped, e\\.g\\. by Ctrl-Z\\) since`));
+    expect(h.messages.join('\n')).toMatch(
+      new RegExp(`run ${id} \\(restore\\) is frozen \\(stopped, e\\.g\\. by Ctrl-Z\\) since`),
+    );
     expect(w.store.run(id)!.state).toBe('running');
     const lines: string[] = [];
     const r = await w.runner({ log: (l) => lines.push(l) }).startUp();
@@ -249,7 +257,13 @@ describe.runIf(LINUX)('the off-site runs and the dashboard check for themselves'
 
   it('a recorded pid now held by a later process is not the run’s: interrupted', () => {
     // This test process stands in for the later process: the run recorded another start token.
-    const id = w.store.startRun({ kind: 'copy', trigger: 'cli', folder: 'x', pid: process.pid, pidStart: 'boot-0:1' });
+    const id = w.store.startRun({
+      kind: 'copy',
+      trigger: 'cli',
+      folder: 'x',
+      pid: process.pid,
+      pidStart: 'boot-0:1',
+    });
     const r = w.store.checkRunning();
     expect(r.interrupted.map((x) => x.run.id)).toEqual([id]);
     expect(w.store.run(id)!.message).toMatch(/now belongs to a later process/);

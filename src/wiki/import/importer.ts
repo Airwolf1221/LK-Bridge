@@ -525,7 +525,11 @@ export class Importer {
     this.report.project = this.project.name;
     if (!this.o.dryRun && !this.o.planOnly && !this.o.rebuild) this.refuseIfPrimary();
     // OPS3 (ADR 0115): the phases, listed at the start, then each named as it begins with its own count.
-    this.phases = this.o.planOnly ? IMPORT_PHASES.plan : this.o.dryRun ? IMPORT_PHASES.check : IMPORT_PHASES.write;
+    this.phases = this.o.planOnly
+      ? IMPORT_PHASES.plan
+      : this.o.dryRun
+        ? IMPORT_PHASES.check
+        : IMPORT_PHASES.write;
     this.log(
       `This ${this.o.planOnly ? 'plan' : this.o.dryRun ? 'check' : 'import'} goes through ${this.phases.length} phases: ${this.phases
         .map((p, i) => `${i + 1}. ${p}`)

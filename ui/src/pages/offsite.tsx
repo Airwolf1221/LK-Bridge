@@ -590,9 +590,9 @@ function CopyCard({ d, onChanged }: { d: OffsiteStatus; onChanged: () => void })
         <p className="note note-bad" data-testid="run-frozen">
           {d.running.kind === 'copy' ? 'A copy' : d.running.kind === 'verify' ? 'A verify' : 'A run'} started{' '}
           {fmtTime(d.running.startedAt)} is <strong>frozen</strong>
-          {d.running.process.since !== null ? <> since {fmtTime(d.running.process.since)}</> : null}: its process
-          was stopped (e.g. by Ctrl-Z) and does nothing until it is continued or ended. To end it, run on the server:{' '}
-          <code>{d.running.process.endCommand}</code>
+          {d.running.process.since !== null ? <> since {fmtTime(d.running.process.since)}</> : null}: its
+          process was stopped (e.g. by Ctrl-Z) and does nothing until it is continued or ended. To end it, run
+          on the server: <code>{d.running.process.endCommand}</code>
           <br />
           <span className="small-text">{d.running.process.description}</span>
         </p>

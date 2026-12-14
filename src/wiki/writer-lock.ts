@@ -80,8 +80,18 @@ export function readWikiLock(
   const holder = parseHolder(raw);
   if (!holder) {
     // Unreadable (a crash while it was written): nobody can be holding it.
-    const h: LockHolder = { pid: 0, pidStart: null, command: 'an unreadable lock file', startedAt: 0, host: '' };
-    return { holder: h, info: { kind: 'gone', pid: 0, reason: 'no_process', process: null, parent: null }, raw };
+    const h: LockHolder = {
+      pid: 0,
+      pidStart: null,
+      command: 'an unreadable lock file',
+      startedAt: 0,
+      host: '',
+    };
+    return {
+      holder: h,
+      info: { kind: 'gone', pid: 0, reason: 'no_process', process: null, parent: null },
+      raw,
+    };
   }
   return { holder, info: inspect(holder), raw };
 }
@@ -193,7 +203,7 @@ export function acquireWikiLock(
       } catch {
         continue; // another taker moved it first
       }
-      let movedText = '';
+      let movedText: string;
       try {
         movedText = readFileSync(aside, 'utf8');
       } catch {
