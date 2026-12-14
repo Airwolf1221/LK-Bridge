@@ -23,6 +23,8 @@
     "gen:registry": "tsx scripts/gen-registry.ts",
     "gen:confusables": "tsx scripts/gen-confusables.ts",
     "check:drift": "tsx scripts/check-spec-drift.ts",
+    "check:quick": "tsx scripts/check-quick.ts",
+    "ci:wait": "tsx scripts/ci-wait.ts",
     "ci": "npm run typecheck && npm run lint && npm run format && npm run gen:registry -- --check && npm run gen:confusables -- --check && npm run check:drift && npm test && npm run test:e2e -- --trace off",
     "start": "node dist/server.js",
     "dev": "tsx src/server.ts",

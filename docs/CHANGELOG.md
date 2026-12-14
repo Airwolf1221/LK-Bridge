@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased — CI1 Checks run on GitHub, not in the session
+
+- **A session no longer runs the whole suite** ([ADR 0118](adr/0118-ci1-checks-run-on-github-not-in-the-session.md)). The
+  suite is about 92 minutes of recorded test time (`test/ci-timings.json`); CI's nine shards take about 8, a session's
+  4-core container took 30 to 60 minutes, sometimes twice. The repository is public, so GitHub's standard hosted runners
+  cost nothing.
+- **`npm run check:quick`**: typecheck; eslint and `prettier --check` on the files changed against `origin/main`; the
+  test files changed or added plus `vitest related --run` for the changed source. When the related set's recorded time
+  is over 5 minutes, only the changed test files run and CI covers the rest. It prints what ran and what was left to CI.
+- **`npm run ci:wait [sha]`** (default `HEAD`): polls the commit's REST check runs once a minute, quietly, until `check`
+  completes; prints a line per job and the run's address; for a failure, the failing jobs' names and the tail of each
+  log. Exit 0 when green, 1 otherwise; a clear message after 45 minutes.
+- **`CLAUDE.md`**: the testing rule is now `check:quick` while working, never the whole suite locally, a draft PR to
+  `main` for CI to run the suite, `ci:wait` in the background, rerun only the failing files, finish when CI is green
+  and the PR is ready for review, with the run linked. `AGENTS.md` carries no tests rule and is unchanged.
+- **`.github/workflows/ci.yml`**: the comment that said every session runs the full CI locally is corrected, and says why
+  CI costs nothing here. Triggers and shards are unchanged. `npm run ci` stays for a person's own machine.
+- Documented in the runbook's new "Tests and CI" section and the README.
+
 ## Unreleased — W3b.2 The names gate checks what changed; linked vocabulary counts; trial-test fixes
 
 From the owner's trial of W3b on the trial wiki (14 December; [ADR 0117](adr/0117-w3b2-names-gate-checks-what-changed.md)).

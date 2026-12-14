@@ -4,7 +4,13 @@
 - NEVER call LegendKeeper except through src/lk/governor (no raw fetch to legendkeeper.com).
 - NEVER write a versioned LK entity without If-Match. NEVER drop `unsupported` blocks.
 - NEVER commit secrets or real API keys; this repo may be public. Use .env.example names only.
-- Tests: unit + contract (mock LK) must pass before finishing. Sandbox tests are opt-in (npm run test:sandbox).
+- Tests (ADR 0118): CI runs the full suite on GitHub, never your container (92 minutes of tests; CI's nine shards take 8).
+  - While working, run `npm run check:quick` (typecheck, eslint and prettier on changed files, the test files you changed and the tests related to your source changes).
+  - NEVER run the whole suite locally: no `npm test`, no `npm run ci`, no `vitest run` without a file list.
+  - Push, open the PR to `main` as a draft, and let CI run the full suite. Run `npm run ci:wait` in the background.
+  - On a failure, rerun only the failing files (`npx vitest run <files>`), fix, push, wait again.
+  - Finish when CI's `check` is green: mark the PR ready for review and link the run in your report.
+  - Sandbox tests are opt-in (npm run test:sandbox). `npm run ci` stays for a person who wants everything on their own machine.
 - Work only on this session's own automatic branch; never create another branch; never force-push; merge `main` in rather than rebasing. End with a summary of what changed and what's left.
 - British English in docs and UI copy.
 - Every new setting goes in `src/config/registry.ts` (it then appears on the Settings page); secrets and bootstrap settings are marked so.

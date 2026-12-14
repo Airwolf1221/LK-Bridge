@@ -11,6 +11,8 @@ Requires Node 24.
 ```bash
 npm ci
 npm run ci          # typecheck, lint, format, registry + drift checks, tests, browser tests (needs Chromium: see below)
+npm run check:quick  # while working: typecheck, lint and format of changed files, the changed and related tests (never the whole suite)
+npm run ci:wait      # after pushing: wait for CI's full run on HEAD and print each job; see docs/runbook-deploy.md#tests-and-ci-ci1
 npm run gen:registry  # regenerate the operation registry after changing the vendored spec
 npm run test:sandbox  # opt-in; needs a sandbox LegendKeeper project (see test/sandbox/README.md)
 npm run build && npm run setup:owner   # owner password hash (and optional TOTP) for the env file
