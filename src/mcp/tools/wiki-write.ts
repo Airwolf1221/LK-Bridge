@@ -18,6 +18,7 @@ import { errorResult, projectArg, render, withProject, type ToolDeps } from './s
 import { dateOf, wikiCall, type Ctx } from './wiki.js';
 import type { WikiMode } from '../../wiki/mode.js';
 import { normName } from '../../wiki/checks/names.js';
+import { wikiFictionTools } from './wiki-fiction.js';
 
 export const SHADOW_REFUSAL =
   'The live wiki is a shadow of LegendKeeper: it takes no writes from agents yet. Make the change in the trial wiki (wiki: "trial", the default); the owner clones it from the live wiki.';
@@ -151,6 +152,15 @@ export function wikiWriteTools(
     return which === 'live'
       ? wikiCall(deps, wiki, a.project, fn, { which: 'live', access: 'write' })
       : wikiCall(deps, trial, a.project, fn, { which: 'trial', access: 'write' });
+  };
+
+  /** W4b.1: a read of the wiki writes go to (the trial in shadow, the live wiki in primary), unless told which. */
+  const readWritten = (
+    a: { project?: string | undefined; wiki?: 'trial' | 'live' | undefined },
+    fn: (c: Ctx) => unknown,
+  ) => {
+    const which = a.wiki ?? (primary ? 'live' : 'trial');
+    return wikiCall(deps, which === 'live' ? wiki : trial, a.project, fn, { which, access: 'read' });
   };
 
   /** Applies operations at once (a revision of their own), or adds them to a draft. */
@@ -850,7 +860,10 @@ export function wikiWriteTools(
       question: z.string().min(1).max(200),
       sides: z.array(z.string().min(1).max(80)).max(6).optional(),
       context: z.string().min(1).max(300).optional(),
-      about: z.array(ref('An entity, fact or block uid.')).max(20).optional(),
+      about: z
+        .array(ref('An entity, fact or block uid, or a document (d_…: a chapter plan, whose Question Gate it holds open).'))
+        .max(20)
+        .optional(),
       revision: revisionArg,
       wiki: writeWikiArg,
       project: projectArg,
@@ -866,7 +879,7 @@ export function wikiWriteTools(
               op: 'open_question',
               ref: '$q',
               text: a.question,
-              ...(a.about ? { items: a.about.map((x) => (/^[efb]_/.test(x) ? x : entityOf(c, x))) } : {}),
+              ...(a.about ? { items: a.about.map((x) => (/^[efbd]_/.test(x) ? x : entityOf(c, x))) } : {}),
               ...(a.sides ? { sides: a.sides } : {}),
               ...(a.context ? { context: a.context } : {}),
             },
@@ -965,6 +978,19 @@ export function wikiWriteTools(
     ask,
     ruling,
     guide,
+    // W4b.1 (ADR 0120): fiction in the wiki.
+    ...wikiFictionTools(deps, {
+      write,
+      read: readWritten,
+      run: run as never,
+      entityOf,
+      factOps: factOps as never,
+      nameOps: nameOps as never,
+      freshRef,
+      factArg,
+      namesArg,
+      wikiArg: writeWikiArg,
+    }),
   ];
 }
 

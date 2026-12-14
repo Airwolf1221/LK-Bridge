@@ -94,19 +94,33 @@ export const MONONYM_SURNAME = 'no surname (mononym)';
  * established (mononym)”, “None — mononym”, “None - Old Shenxian adopted mononym”, “Mononym”), and the words beyond
  * “none … mononym” to keep as the fact's note (“Old Shenxian adopted mononym”). Null when it does not say so.
  */
-export function mononymOf(value: string): { note: string | null } | null {
+export function mononymOf(value: string): { note: string | null; settled: boolean } | null {
   const v = value.trim();
-  if (norm(v) === MONONYM_SURNAME) return { note: null };
+  if (norm(v) === MONONYM_SURNAME) return { note: null, settled: true };
   if (!/\bmononym(?:ous)?\b/iu.test(v)) return null;
+  // W4b.1 (ADR 0120; the owner's ruling of 14 December 2026): wording that says the surname is NOT ESTABLISHED (“None
+  // established (mononym)”, “Not established (mononym)”, “None yet recorded — mononym”) leaves it unresolved, for
+  // enrichment to settle; wording that settles it (“None — mononym”, “None - Old Shenxian adopted mononym”) is an
+  // established absence. The unresolved surname's note is the words as written.
+  if (UNSETTLED.test(v)) return { note: v, settled: false };
   const lead = /^\s*(?:none|no (?:surname|family name|family)|not applicable|n\/a|mononym(?:ous)?)\b/iu;
   if (!lead.test(v)) return null;
   const rest = v
     .replace(lead, ' ')
-    .replace(/^\s*(?:established|recorded|given|known|yet)\b/iu, ' ')
     .replace(/^[\s()[\]{}:;,.\-–—]+|[\s()[\]{}:;,.\-–—]+$/gu, '')
     .trim();
-  return { note: !hasWords(rest) || /^mononym(?:ous)?$/iu.test(rest) ? null : rest };
+  return { note: !hasWords(rest) || /^mononym(?:ous)?$/iu.test(rest) ? null : rest, settled: true };
 }
+
+/** W4b.1: words saying a surname has not been established (yet), rather than that there is none. */
+const UNSETTLED =
+  /^\s*(?:(?:none|no (?:surname|family name))\s+(?:yet\s+)?(?:established|recorded|given|known|determined|assigned)\b|(?:not|un)\s*(?:yet\s+)?(?:established|recorded|known|determined|assigned)\b|unknown\b|undetermined\b|unrecorded\b)/iu;
+
+/**
+ * W4b.1 (ADR 0120): the value an unresolved surname holds (its status says it is unresolved; its note keeps the words
+ * the source wrote; its open question asks the owner, and enrichment settles it).
+ */
+export const UNRESOLVED_SURNAME = 'not established';
 
 export type Mark = 'earlier' | 'adopted' | 'later';
 /** Marker words before a term (“formerly Rangawan”, “adopted Shahravi”). */

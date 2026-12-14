@@ -102,7 +102,7 @@ describe('containment for places from the LegendKeeper hierarchy', () => {
     const f = buildFixture({ specs: specs(), rules: RULES });
     const svc = WikiService.open(':memory:');
     const r = await runImport(svc, new BridgeReader(f.db), f.world, { wiki: WIKI, guard: false });
-    expect(IMPORT_VERSION).toBe('w4a-2');
+    expect(IMPORT_VERSION).toBe('w4b-1');
     const within = (name: string) =>
       svc.db
         .prepare<

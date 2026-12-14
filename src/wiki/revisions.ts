@@ -23,6 +23,7 @@ import {
 import { dateSpecSchema, mapAnchors, POS_MAX, type DateSpec } from './dates.js';
 import { fieldOf } from './types.js';
 import { merge3 } from './merge.js';
+import { narrativeSchema, supersededSchema } from './narrative.js';
 import { isHousekeeping } from './wording.js';
 import { between, spread } from './order.js';
 import { Findings, type FindingRow } from './checks/findings.js';
@@ -179,6 +180,10 @@ export const opSchema = z.discriminatedUnion('op', [
       /** W2a.2: a wiki-level document's place (the indexes it sat under) and its order. */
       folder: z.string().max(1000).optional(),
       position: z.number().int().optional(),
+      /** W4b.1 (ADR 0120): a narrative document's fields (src/wiki/narrative.ts). */
+      narrative: narrativeSchema.optional(),
+      /** W4b.1: a wiki-level document superseded by the wiki. */
+      superseded: supersededSchema.optional(),
       uid: uidOf('d'),
     })
     .strict()
@@ -196,6 +201,10 @@ export const opSchema = z.discriminatedUnion('op', [
       /** W2a.2: a wiki-level document's place and order. */
       folder: z.string().max(1000).optional(),
       position: z.number().int().nullable().optional(),
+      /** W4b.1 (ADR 0120): a narrative document's fields, whole (null removes them). */
+      narrative: narrativeSchema.nullable().optional(),
+      /** W4b.1: marks a wiki-level document superseded (null: no longer). */
+      superseded: supersededSchema.nullable().optional(),
       deleted: z.boolean().optional(),
     })
     .strict(),
@@ -774,11 +783,18 @@ export class Revisions {
     const dict = new NameDictionary(this.db, rev.wiki_id);
     let names: UnresolvedName[] = [];
     let alsoUnlinked: AlsoUnlinked[] = [];
+    // W4b.1 (ADR 0120): fiction is never canon evidence (design F4c, E2): a narrative document's prose is not held to
+    // the names gate or checked against facts. Its names are the chapter check's new-lore candidates, and canon drawn
+    // out of it goes through wiki_promote_from_chapter, where the gate applies.
+    const inNarrative = this.db.prepare<[number], { n: number }>(
+      "SELECT 1 AS n FROM blocks b JOIN documents d ON d.id = b.document_id WHERE b.id = ? AND d.kind = 'narrative'",
+    );
+    const notFiction = (c: { kind: string; id: number }) => c.kind !== 'block' || !inNarrative.get(c.id);
     if (rev.reverts === null && !housekeeping) {
       ({ open: names, alsoUnlinked } = namesPhase(
         this.store,
         rev.wiki_id,
-        changedBy(this.store, rev.id),
+        changedBy(this.store, rev.id).filter(notFiction),
         run.nameChoices,
         run.stubNames(),
         (id, content) => run.relink(id, content),
@@ -803,7 +819,7 @@ export class Revisions {
     checkIntegrity(this.store, changed);
     const blocks = [
       ...new Set([...proseChanged(changed).map((c) => c.id), ...proseRecheck(this.store, changed)]),
-    ];
+    ].filter((id) => !inNarrative.get(id));
     const lives = checkLifeSpans(this.store, rev.wiki_id, changed);
     const deductions = checkDeductions(this.store, rev.wiki_id, changed);
     const prose = checkProse(this.store, rev.wiki_id, blocks, {
@@ -1184,6 +1200,8 @@ class Applier {
             name: o.name,
             scope: o.scope ?? [],
             deleted: false,
+            ...(o.narrative ? { narrative: o.narrative } : {}),
+            ...(o.superseded ? { superseded: o.superseded } : {}),
           },
           o.uid,
         );
@@ -1262,10 +1280,17 @@ class Applier {
       }
       case 'update_document': {
         const d = this.store.document(this.u(o.document));
-        const { position: _p, ...rest } = this.store.documentState(d);
-        const cur = { ...rest, ...(_p !== undefined && o.position !== null ? { position: _p } : {}) };
+        const { position: _p, narrative: _n, superseded: _s, ...rest } = this.store.documentState(d);
+        const cur = {
+          ...rest,
+          ...(_p !== undefined && o.position !== null ? { position: _p } : {}),
+          ...(_n !== undefined && o.narrative !== null ? { narrative: _n } : {}),
+          ...(_s !== undefined && o.superseded !== null ? { superseded: _s } : {}),
+        };
         this.store.writeDocument(this.wiki, this.rev, d.id, {
           ...cur,
+          ...(o.narrative ? { narrative: o.narrative } : {}),
+          ...(o.superseded ? { superseded: o.superseded } : {}),
           ...(o.name !== undefined ? { name: o.name } : {}),
           ...(o.scope !== undefined ? { scope: o.scope } : {}),
           ...(o.folder !== undefined ? { folder: o.folder } : {}),
@@ -2302,14 +2327,20 @@ class Applier {
     );
     for (const i of items) {
       const k = kindOfUid(i);
-      if (k !== 'entity' && k !== 'fact' && k !== 'block')
-        throw new WikiError('INVALID', `A question is about entities, facts or blocks, not ${i}.`);
+      if (k !== 'entity' && k !== 'fact' && k !== 'block' && k !== 'document')
+        throw new WikiError(
+          'INVALID',
+          `A question is about entities, facts, blocks or documents, not ${i}.`,
+        );
+      // W4b.1 (ADR 0120): a question about a document (a chapter plan's Question Gate).
       const itemId =
         k === 'entity'
           ? this.store.entity(i).id
           : k === 'fact'
             ? this.store.fact(i).id
-            : this.store.block(i).id;
+            : k === 'block'
+              ? this.store.block(i).id
+              : this.store.document(i).id;
       this.db
         .prepare('INSERT OR IGNORE INTO question_items (question_id, item_kind, item_id) VALUES (?, ?, ?)')
         .run(id, k, itemId);
@@ -2366,7 +2397,13 @@ class Applier {
     };
     // Facts and blocks first, then documents, then entities: an entity is removed only once nothing of it is left.
     const order: Record<ItemKind, number> = { block: 0, fact: 1, document: 2, entity: 3 };
-    const list = [...items.values()].sort((a, b) => order[a.kind] - order[b.kind]);
+    // W4b.1 (ADR 0120): among documents, those the revision created go first, so their names are free again for the
+    // documents a renumbering renamed (Chapter 1 Plan made at an insert, the old Chapter 1 Plan renamed back).
+    const rank = (it: { kind: ItemKind; before: ItemState | null }) =>
+      order[it.kind] + (it.kind === 'document' && it.before !== null ? 0.5 : 0);
+    const list = [...items.values()].sort((a, b) => rank(a) - rank(b));
+    // Documents whose restored name another document of this revert still holds: renamed through a temporary name.
+    const renamedLater: { kind: ItemKind; id: number; goal: ItemState }[] = [];
     for (const it of list) {
       const current = this.store.stateOf(it.kind, it.id);
       const goal: ItemState = it.before ?? { ...it.after, deleted: true };
@@ -2386,7 +2423,22 @@ class Applier {
             continue;
           }
         }
-        this.store.writeState(this.wiki, this.rev, it.kind, it.id, goal, this.touched);
+        try {
+          this.store.writeState(this.wiki, this.rev, it.kind, it.id, goal, this.touched);
+        } catch (e) {
+          if (!(it.kind === 'document' && e instanceof WikiError && e.code === 'INVALID' && /already has/.test(e.message)))
+            throw e;
+          const g = goal as { name: string };
+          this.store.writeState(
+            this.wiki,
+            this.rev,
+            'document',
+            it.id,
+            { ...goal, name: `${g.name} (reverting ${this.store.uidOf('document', it.id)})` } as ItemState,
+            this.touched,
+          );
+          renamedLater.push({ kind: it.kind, id: it.id, goal });
+        }
         restored.push({ kind: it.kind, uid: this.store.uidOf(it.kind, it.id) });
         continue;
       }
@@ -2418,6 +2470,7 @@ class Applier {
         },
       );
     }
+    for (const r of renamedLater) this.store.writeState(this.wiki, this.rev, r.kind, r.id, r.goal, this.touched);
     // W3a: what the revision changed outside the versioned records is undone, last first (and recorded the other way
     // round, so a revert of this revert does it again).
     for (const fx of this.db

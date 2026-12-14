@@ -43,7 +43,8 @@ describe('the import version', () => {
   it('is bumped, so every page is written again', () => {
     // W3b.2 (ADR 0117): placeholders in name fields make no fact (W3b.1: identity copies on positive evidence;
     // W3b: places gained contained_in).
-    expect(IMPORT_VERSION).toBe('w4a-2');
+    // W4b.1 (ADR 0120): narrative documents structured, guides marked superseded, the mononym ruling.
+    expect(IMPORT_VERSION).toBe('w4b-1');
   });
 });
 
@@ -166,7 +167,8 @@ describe('material for agents', () => {
       'Act 3 Map',
       'Chapter 1 - The Gate',
     ]);
-    expect(n[2]!.folder).toBe('Main CANON › The Hollow Crown › Story Map › Act 2 Map');
+    // W4b.1 (ADR 0120): a story's documents share its folder; acts and numbers are fields, not folders.
+    expect(n[2]!.folder).toBe('Main CANON › The Hollow Crown');
     const storyMap = n[0]!.uid;
     const para = blocksOf('shenxia', 'Place Reference')[0];
     expect(para.content).toContainEqual({

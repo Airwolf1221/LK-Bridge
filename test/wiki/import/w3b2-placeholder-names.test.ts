@@ -9,6 +9,7 @@ import {
   isPlaceholderName,
   MONONYM_SURNAME,
   mononymOf,
+  UNRESOLVED_SURNAME,
   readIdentityCopies,
   vocabulary,
 } from '../../../src/wiki/import/identity-copies.js';
@@ -40,7 +41,7 @@ describe('placeholder values in name fields', () => {
     const f = buildFixture({ specs });
     const svc = WikiService.open(':memory:');
     const r = await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona', guard: false });
-    expect(IMPORT_VERSION).toBe('w4a-2');
+    expect(IMPORT_VERSION).toBe('w4b-1');
     const values = (property: string) =>
       svc.db
         .prepare<[string], { value_text: string }>(
@@ -77,13 +78,21 @@ describe('placeholder values in name fields', () => {
   });
 
   it('W4a L2: a mononym’s surname is recognised, with its further words as the note', () => {
-    expect(mononymOf('None established (mononym)')).toEqual({ note: null });
-    expect(mononymOf('None — mononym')).toEqual({ note: null });
+    // W4b.1 (ADR 0120; the owner's ruling of 14 December 2026): “not established” leaves the surname unresolved, its
+    // words the note; wording that settles it is an established absence.
+    expect(mononymOf('None established (mononym)')).toEqual({
+      note: 'None established (mononym)',
+      settled: false,
+    });
+    expect(mononymOf('Not established (mononym)')).toMatchObject({ settled: false });
+    expect(mononymOf('None yet recorded — mononym')).toMatchObject({ settled: false });
+    expect(mononymOf('None — mononym')).toEqual({ note: null, settled: true });
     expect(mononymOf('None - Old Shenxian adopted mononym')).toEqual({
       note: 'Old Shenxian adopted mononym',
+      settled: true,
     });
-    expect(mononymOf('Mononym')).toEqual({ note: null });
-    expect(mononymOf(MONONYM_SURNAME)).toEqual({ note: null });
+    expect(mononymOf('Mononym')).toEqual({ note: null, settled: true });
+    expect(mononymOf(MONONYM_SURNAME)).toEqual({ note: null, settled: true });
     expect(mononymOf('None established')).toBeNull();
     expect(mononymOf('Karahan')).toBeNull();
   });
@@ -107,12 +116,44 @@ describe('placeholder values in name fields', () => {
     expect(facts[0]!.note).toContain('Old Shenxian adopted mononym');
     expect(r.names.mononyms?.entities).toBe(1);
     expect(r.names.placeholders).toBeUndefined();
-    expect(summarise(r)).toContain('Mononyms (no surname, an established fact): 1');
+    expect(summarise(r)).toContain('Mononyms, settled (no surname, an established absence): 1');
     // wiki_entity and as-of read it as written.
     const as = svc.asOf('arkona', 'Mehrana al-Khalid', svc.present('arkona')!.date);
     expect(
       as.facts.concat(as.incarnations.flatMap((l) => l.facts)).some((x) => x.value === MONONYM_SURNAME),
     ).toBe(true);
+  });
+
+  it('W4b.1: “None established (mononym)” is an unresolved surname with a question, its words the note; both counted', async () => {
+    const specs = pageSpecs();
+    const core = specs.find((s) => s.id === 'core')!;
+    (core.rows as unknown[]).push(row('y', 'Family / Surname', t('None established (mononym)')));
+    const f = buildFixture({ specs });
+    const svc = WikiService.open(':memory:');
+    const r = await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona', guard: false });
+    const facts = svc.db
+      .prepare<[], { value_text: string; status: string; note: string | null; question_id: number | null }>(
+        `SELECT f.value_text, f.status, f.note, f.question_id FROM facts f JOIN entities e ON e.id = f.subject_id
+          WHERE f.property = 'surname' AND f.deleted = 0 AND e.display_name LIKE 'Mehrana al-Khalid%'`,
+      )
+      .all();
+    expect(facts).toHaveLength(1);
+    expect(facts[0]!.status).toBe('unresolved');
+    expect(facts[0]!.value_text).toBe(UNRESOLVED_SURNAME);
+    expect(facts[0]!.note).toContain('None established (mononym)');
+    const q = svc.openQuestions('arkona').find((x) => x.text.includes('surname'));
+    expect(q?.text).toContain('Mehrana al-Khalid');
+    expect(r.names.unresolvedSurnames?.entities).toBe(1);
+    expect(r.names.mononyms).toBeUndefined();
+    expect(summarise(r)).toContain('Surnames not established (unresolved, each with a question for enrichment): 1');
+    // As of the present, the surname is unresolved, never “no surname”.
+    const as = svc.asOf('arkona', 'Mehrana al-Khalid', svc.present('arkona')!.date);
+    const sur = as.facts.concat(as.incarnations.flatMap((l) => l.facts)).find((x) => x.property === 'surname');
+    expect(sur).toMatchObject({ truth: 'unresolved', canon: 'unresolved' });
+    // A second run changes nothing and asks nothing twice.
+    const again = await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona', guard: false });
+    expect(again.questions.created).toBe(0);
+    expect(svc.openQuestions('arkona').filter((x) => x.text.includes('surname'))).toHaveLength(1);
   });
 
   it('W4a L2: the identity-copy comparison reads a mononym the same way', () => {
