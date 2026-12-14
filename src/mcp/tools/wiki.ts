@@ -19,6 +19,7 @@ import { trialSlug } from '../../wiki/trial.js';
 import { FINDING_KINDS } from '../../wiki/checks/findings.js';
 import type { McpToolProvider } from '../server.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
+import { wikiImageTool } from './wiki-image.js';
 import { errorResult, projectArg, render, withProject, type ProjectDeps, type ToolDeps } from './shape.js';
 
 /** The most characters one `wiki_read` call returns (design 5B: never a whole 150,000-character page at once). */
@@ -158,7 +159,7 @@ export function wikiTools(
   deps: ToolDeps,
   wiki: () => WikiService | null,
   trial: () => WikiService | null = () => null,
-  o: { mode?: 'shadow' | 'primary' } = {},
+  o: { mode?: 'shadow' | 'primary'; imageDir?: () => string | null } = {},
 ): McpToolProvider[] {
   const SHADOW = o.mode === 'primary' ? PRIMARY_NOTE : SHADOW_NOTE;
   const call = (
@@ -578,10 +579,10 @@ export function wikiTools(
     name: 'wiki_findings',
     title: 'The wiki’s findings (read-only)',
     access: 'read',
-    description: `What the live checks found and left open (W3b): a fact dated outside its subject's life (lifespan), prose that contradicts an identity fact or uses a name not held at its date (prose), a necessary deduction whose sources changed (deduction), a relationship page's copy of a participant's identity that disagrees with their own (identity_copy). List them by entity (uid or any name), kind or the revision that found them, so a scheduled agent can work through them: a finding closes when a later revision puts it right, or when the owner dismisses it on the Review page. Newest first, paged. ${SHADOW} Cost: none.`,
+    description: `What the live checks found and left open (W3b): a fact dated outside its subject's life (lifespan), prose that contradicts an identity fact or uses a name not held at its date (prose), a necessary deduction whose sources changed (deduction), a relationship page's copy of a participant's identity that disagrees with their own (identity_copy), and what a nightly sweep could not fix (sweep, W4b). List them by entity (uid or any name), kind or the revision that found them, so a scheduled agent can work through them: a finding closes when a later revision puts it right, or when the owner dismisses it on the Review page. Newest first, paged. ${SHADOW} Cost: none.`,
     inputSchema: z.object({
       entity: ref('Entity uid (e_…), address or any name.').optional(),
-      kind: z.enum(FINDING_KINDS).optional().describe('lifespan, prose, deduction or identity_copy.'),
+      kind: z.enum(FINDING_KINDS).optional().describe('lifespan, prose, deduction, identity_copy or sweep.'),
       revision: z.string().min(1).max(100).optional().describe('The revision (r_…) whose checks found them.'),
       state: z
         .enum(['open', 'resolved', 'dismissed', 'all'])
@@ -617,7 +618,9 @@ export function wikiTools(
       }),
   });
 
-  return [entity, read, search, asOf, impact, why, questions, findings];
+  // W4b.2 (ADR 0121, amendment 1): seeing the wiki's images, from its own store.
+  const image = wikiImageTool(deps, wiki, trial, o.imageDir ?? (() => null));
+  return [entity, read, search, asOf, impact, why, questions, findings, image];
 }
 
 /** One page of a document's blocks as Markdown, cut at a block boundary within the limit. */

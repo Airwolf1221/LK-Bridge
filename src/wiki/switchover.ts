@@ -20,6 +20,7 @@ import { completenessReport } from './images/completeness.js';
 import { shadowCompare } from './import/shadow.js';
 import { BridgeReader, openBridgeReadOnly, storeSource } from './import/source.js';
 import { primaryRevisions, type WikiMode } from './mode.js';
+import { FROZEN_JOBS, LK_STOPS } from './freeze.js';
 import { WikiService } from './service.js';
 import { LOCKED_EXIT, lockForCommand } from './writer-lock.js';
 
@@ -50,6 +51,16 @@ export interface SwitchoverFacts {
   readonly primaryRevisions: number;
   /** The switch-over's test edit and its revert, made since primary. */
   readonly verification: { readonly revision: string; readonly revert: string } | null;
+  /**
+   * W4b.2 (ADR 0121): LegendKeeper's automation since the wiki became primary, read from the bridge's database: change
+   * snapshots taken, runs of the frozen maintenance jobs that did not skip, and audits run. Null in shadow, or when the
+   * bridge's database could not say.
+   */
+  readonly lkSincePrimary?: {
+    readonly changeSnapshots: number;
+    readonly frozenRuns: readonly { readonly job: string; readonly runs: number }[];
+    readonly audits: number;
+  } | null;
 }
 
 export type StepState = 'ready' | 'not_ready' | 'owner' | 'done' | 'later';
@@ -233,6 +244,49 @@ export function judgeSwitchover(f: SwitchoverFacts): SwitchoverCheck {
           },
   );
 
+  // 7. W4b.2 (ADR 0121): LegendKeeper frozen: its automation stopped once primary (the nightly full snapshot goes on).
+  const lk = f.lkSincePrimary ?? null;
+  const ran = lk
+    ? [
+        ...(lk.changeSnapshots > 0
+          ? [`${lk.changeSnapshots} change snapshot${lk.changeSnapshots === 1 ? '' : 's'}`]
+          : []),
+        ...lk.frozenRuns
+          .filter((r) => r.runs > 0)
+          .map((r) => `${r.job} ran ${r.runs} time${r.runs === 1 ? '' : 's'}`),
+        ...(lk.audits > 0 ? [`${lk.audits} audit${lk.audits === 1 ? '' : 's'}`] : []),
+      ]
+    : [];
+  steps.push(
+    !primary
+      ? {
+          step: 7,
+          title: 'LegendKeeper automation stopped',
+          state: 'later',
+          why: `In primary: ${LK_STOPS.join('; ')}. The nightly full snapshot goes on.`,
+        }
+      : lk === null
+        ? {
+            step: 7,
+            title: 'LegendKeeper automation stopped',
+            state: 'not_ready',
+            why: 'The bridge’s database could not say what ran since the switch-over.',
+          }
+        : ran.length === 0
+          ? {
+              step: 7,
+              title: 'LegendKeeper automation stopped',
+              state: 'done',
+              why: `Stopped since ${when(f.primarySince)}: no change snapshot, audit, automation, block-id sweep, chronology check or link sweep ran. The nightly full snapshot goes on as the backup.`,
+            }
+          : {
+              step: 7,
+              title: 'LegendKeeper automation stopped',
+              state: 'not_ready',
+              why: `Since ${when(f.primarySince)}: ${ran.join(', ')}. Was the bridge restarted with WIKI_MODE=primary? It stops them at start.`,
+            },
+  );
+
   const goingBack = !primary
     ? f.mode === 'primary'
       ? 'Set WIKI_MODE=shadow again before restarting: nothing has changed yet.'
@@ -243,7 +297,9 @@ export function judgeSwitchover(f: SwitchoverFacts): SwitchoverCheck {
 
   const verdict = primary
     ? f.verification
-      ? 'The wiki is primary and verified.'
+      ? ran.length > 0
+        ? 'The wiki is primary and verified, but LegendKeeper automation ran since: see step 7.'
+        : 'The wiki is primary and verified.'
       : 'The wiki is primary: verify it with a test edit and its revert.'
     : ready
       ? 'Ready to switch over when the owner decides.'
@@ -337,6 +393,37 @@ function arg(argv: readonly string[], name: string): string | undefined {
   return i >= 0 ? argv[i + 1] : undefined;
 }
 
+/** W4b.2 (ADR 0121): what LegendKeeper automation ran since `since` (null when the bridge's database cannot say). */
+function lkSince(
+  db: ReturnType<typeof openBridgeReadOnly>,
+  projectId: string,
+  since: number,
+  source: ReturnType<typeof storeSource>,
+): NonNullable<SwitchoverFacts['lkSincePrimary']> | null {
+  try {
+    const jobs = [...FROZEN_JOBS];
+    const rows = db
+      .prepare<unknown[], { job_id: string; n: number }>(
+        `SELECT job_id, COUNT(*) AS n FROM maintenance_runs
+          WHERE started_at >= ? AND outcome <> 'skipped' AND job_id IN (${jobs.map(() => '?').join(', ')})
+          GROUP BY job_id`,
+      )
+      .all(since, ...jobs);
+    const audits = db
+      .prepare<[string, number], { n: number }>(
+        "SELECT COUNT(*) AS n FROM audit_runs WHERE project_id = ? AND started_at >= ? AND state <> 'skipped'",
+      )
+      .get(projectId, since)!.n;
+    return {
+      changeSnapshots: source.changesAfter(projectId, since).length,
+      frozenRuns: rows.map((r) => ({ job: r.job_id, runs: r.n })),
+      audits,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function main(argv: readonly string[]): Promise<number> {
   const dbPath = process.env.DB_PATH ?? './data/bridge.db';
   const dataDir = dirname(dbPath);
@@ -405,6 +492,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       offsite,
       primaryRevisions: own?.primaryRevisions ?? 0,
       verification: own?.verification ?? null,
+      lkSincePrimary: own?.primarySince ? lkSince(bridgeDb, p.id, own.primarySince, source) : null,
     });
     process.stdout.write(argv.includes('--json') ? `${JSON.stringify(c)}\n` : `${summariseSwitchover(c)}\n`);
     const through = c.steps.every((s) => s.state === 'done' || s.state === 'ready');

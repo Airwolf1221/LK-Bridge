@@ -10,6 +10,40 @@ agents at `wiki_guide`.
 The setting is **`WIKI_MODE`** (`shadow` by default), on the Settings page. It is a bootstrap setting: it lives in the
 env file and takes effect at a restart.
 
+W4b ([ADR 0120](adr/0120-w4b1-fiction-in-the-wiki.md), [ADR 0121](adr/0121-w4b2-primary-and-nightly-sweeps.md)) made
+the switch-over ready: fiction lives in the wiki, and in primary **LegendKeeper is frozen** (below).
+
+## The order
+
+1. **Deploy W4b** (`sudo /opt/lk-bridge/bin/deploy.sh`). The wiki stays in shadow.
+2. **Re-import in shadow.** `IMPORT_VERSION` is `w4b-1`: the import now makes the narrative model (stories, acts,
+   chapter plans and chapters as data) and applies the mononym ruling ("None established (mononym)" is an unresolved
+   surname with a question for enrichment). A catch-up on the Wiki page re-imports every page the version touched. Then
+   clone the trial wiki again (Wiki review › **Clone the trial wiki again**).
+3. **A full snapshot, then a catch-up**: step 1 of the procedure below.
+4. **The procedure**, steps 2 to 6.
+
+## LegendKeeper frozen
+
+From the first start in primary, nothing may write to LegendKeeper's AI REPOSITORY (until W6). The bridge, at that
+start:
+
+- makes the job engine **read-only**, whatever `LK_READ_ONLY` or the dashboard's switch say;
+- withdraws every tool but the bridge's operations, the calendar, the project list, the snapshot listing and the
+  wiki's own: the tool table, kept or withdrawn and why, is in
+  [ADR 0121 › Every tool is classified](adr/0121-w4b2-primary-and-nightly-sweeps.md#1-every-tool-is-classified)
+  (17 kept, 110 withdrawn); agents see character art with `wiki_image`, from the wiki's own image store;
+- **stops**: the nightly LegendKeeper audit and the appraisal after it; automation (its automatic and proposed fixes)
+  and the block-id sweep; the chronology check and the link index sweep (their Maintenance runs say "Skipped:
+  LegendKeeper is frozen"); retag runs, the inconsistency sweep and the clean-up; change snapshots;
+- **keeps** one nightly full snapshot (the backup until W7), its retention, verification and off-site copy, and the
+  tree and asset sweeps the snapshot reads;
+- shows "LegendKeeper is frozen since <date>: the wiki is primary." on the LegendKeeper-era dashboard pages, which
+  offer no actions (the server refuses them too); the Wiki page shows that date instead of the catch-up.
+
+The wiki is reviewed instead by the nightly sweep: a scheduled agent working through `wiki_sweep` (`wiki_guide` topic
+`nightly`), up to `WIKI_SWEEP_NIGHTLY_CAP` entities a night. Going back to shadow lifts the freeze at the restart.
+
 ## The check
 
 At any point, this says which steps are done, which are not and why, and how to go back from where things stand. It
@@ -20,7 +54,9 @@ sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run --silent wiki:switc
 ```
 
 Options: `--wiki <file>` (default `WIKI_DB_PATH`), `--quick` (images: check each file exists without hashing it),
-`--json`. It exits 0 when steps 1 to 4 are ready (or the wiki is already primary and verified), 1 otherwise.
+`--json`. It exits 0 when steps 1 to 4 are ready (or the wiki is already primary and verified), 1 otherwise. Once
+primary, step 7 says whether the LegendKeeper automation has stopped: no change snapshot, audit, automation run,
+block-id sweep, chronology check or link sweep since the switch-over (or what ran).
 
 ## The procedure
 
@@ -53,6 +89,9 @@ Options: `--wiki <file>` (default `WIKI_DB_PATH`), `--quick` (images: check each
    `wiki: "live"`, or the trial-tested way you prefer), see it on the Wiki review page, then **Revert** it there. Run
    the check again: step 6 names the edit and its revert. A test edit and its revert cancel out: they do not stop you
    going back by the setting alone.
+7. **LegendKeeper frozen.** The next morning, run the check again: step 7 says the LegendKeeper automation has stopped,
+   and the Maintenance page shows the night's full snapshot and the frozen jobs skipped. Schedule the nightly sweep
+   agent (`wiki_guide` topic `nightly`).
 
 ## Going back
 

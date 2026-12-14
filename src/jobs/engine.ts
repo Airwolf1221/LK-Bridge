@@ -3596,8 +3596,9 @@ export class JobEngine {
     };
   }
 
-  /** The bridge-wide read-only flag: the runtime override if set, else LK_READ_ONLY. */
+  /** The bridge-wide read-only flag: the runtime override if set, else LK_READ_ONLY; always, while frozen (W4b.2). */
   private readOnly(): boolean {
+    if (this.settings.frozen === true) return true;
     return this.readOnlyOverride ?? this.settings.readOnly;
   }
 

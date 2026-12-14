@@ -10,7 +10,8 @@
 import type { WikiStore } from '../store.js';
 import { WikiError } from '../store.js';
 
-export const FINDING_KINDS = ['lifespan', 'prose', 'deduction', 'identity_copy'] as const;
+/** W4b.2 (ADR 0121): `sweep`, what a nightly sweep could not fix after one retry. */
+export const FINDING_KINDS = ['lifespan', 'prose', 'deduction', 'identity_copy', 'sweep'] as const;
 export type FindingKind = (typeof FINDING_KINDS)[number];
 export type FindingItemKind = 'entity' | 'fact' | 'block';
 

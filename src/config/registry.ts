@@ -1220,6 +1220,16 @@ const SPECS: readonly Spec[] = [
     unit: UNITS.count,
     applies: 'now',
   },
+  {
+    key: 'WIKI_SWEEP_NIGHTLY_CAP',
+    schema: 'tools',
+    group: 'wiki',
+    label: 'Nightly sweep: entities reviewed per night',
+    description:
+      'W4b.2 (ADR 0121): the most entities one night’s sweep hands out for review (wiki_sweep): those changed since their last review first, then the least recently reviewed. Read when a night’s run starts.',
+    unit: UNITS.count,
+    applies: 'now',
+  },
 
   // ---------------------------------------------------------------- Dashboard and auth
   {

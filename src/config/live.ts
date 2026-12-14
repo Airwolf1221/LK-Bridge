@@ -211,6 +211,8 @@ export const LIVE_TOOL_SETTINGS: Readonly<Record<string, readonly [Section, stri
   WIKI_IMPORT_MAX_DISPOSITION_SHARE: [null, 'wikiImportMaxDispositionShare'],
   // W2b (ADR 0108): read by the import's image pass on each run.
   WIKI_IMAGE_CONCURRENCY: [null, 'wikiImageConcurrency'],
+  // W4b.2 (ADR 0121): read by wiki_sweep each time it starts a night's run.
+  WIKI_SWEEP_NIGHTLY_CAP: [null, 'wikiSweepNightlyCap'],
 };
 
 /** The registry's `now` settings that are read through {@link liveToolsSettings} (the rest are the pre-F8 ones). */

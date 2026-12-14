@@ -106,7 +106,9 @@ import { Appraisal } from './appraisal/index.js';
 import { sourceOf } from './audits/reader.js';
 import { wikiTools } from './mcp/tools/wiki.js';
 import { wikiWriteTools } from './mcp/tools/wiki-write.js';
-import { REPOSITORY_CONTENT_TOOLS, WIKI_PRIMARY_INSTRUCTIONS } from './wiki/mode.js';
+import { WIKI_PRIMARY_INSTRUCTIONS } from './wiki/mode.js';
+import { keptInPrimary } from './wiki/primary-tools.js';
+import { FROZEN_JOBS, FROZEN_JOB_REASON } from './wiki/freeze.js';
 import { createWikiRuntime, type WikiRuntime } from './wiki/runtime.js';
 import { Consistency } from './consistency/service.js';
 import { bridgePicker } from './consistency/fix.js';
@@ -512,7 +514,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     protectRead: protectRawReads(hidden),
     db: o.db,
     projects,
-    settings: jobsSettingsFrom(config),
+    // W4b.2 (ADR 0121): in primary LegendKeeper is frozen: the engine is read-only whatever the switch says.
+    settings: { ...jobsSettingsFrom(config), frozen: config.wiki.mode === 'primary' },
     log,
     policyGate: policy.gate,
     proposalSink: policy.proposals,
@@ -1013,11 +1016,15 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     },
     now: () => (o.clock ?? systemClock).now(),
     log: { info: (obj, msg) => log.info(obj, msg), warn: (obj, msg) => log.warn(obj, msg) },
+    // W4b.2 (ADR 0121): in primary LegendKeeper is frozen: no change snapshots (the nightly full one goes on).
+    changeSnapshots: config.wiki.mode !== 'primary',
     afterFull: async (projectId) => {
       // CR-2026-11-R3 (R3-65): background work: its start and finish in the log, with the memory.
       await loggedTask(taskLog, 'off-site copy after the full snapshot', { project: projectId }, () =>
         offsite.afterFullSnapshot(),
       );
+      // W4b.2 (ADR 0121): in primary the full snapshot is the backup only: no audit or appraisal follows it.
+      if (config.wiki.mode === 'primary') return;
       // v2 E2: an audit of the snapshot just completed (in the background; it reads no LegendKeeper).
       audits?.afterFullSnapshot(projectId);
       // v3 F3c (ADR 0054): the appraisal's overlay and full-text index rebuilt from it (likewise).
@@ -1993,6 +2000,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   const maintenance = createMaintenance({
     db: o.db,
     upkeep,
+    // W4b.2 (ADR 0121): LegendKeeper frozen in primary: its automation, audits and checks stop.
+    ...(config.wiki.mode === 'primary' ? { frozen: { jobs: FROZEN_JOBS, reason: FROZEN_JOB_REASON } } : {}),
     engine,
     projects,
     policy,
@@ -2212,12 +2221,14 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   const bridgeTools = createBridgeTools(toolDeps, { exposePerOpTools: config.mcp.exposePerOpTools });
   // The agent-facing proposal tools (read-only, own proposals only, per project), with the budget footer like every
   // tool.
-  // W3b (ADR 0114): in primary the wiki holds the canon, and LegendKeeper's content tools for the AI REPOSITORY leave the
-  // tool list (kept in the code until W7).
+  // W3b (ADR 0114), W4b.2 (ADR 0121): in primary the wiki holds the canon and LegendKeeper's AI REPOSITORY is frozen:
+  // only the tools the classification keeps (src/wiki/primary-tools.ts) stay on the list, besides the wiki's own; the
+  // rest stay in the code until W7.
   const primary = config.wiki.mode === 'primary';
+  const inPrimary = (t: McpToolProvider) => !primary || keptInPrimary(t.name);
   const tools: McpToolProvider[] = [
-    ...(primary ? bridgeTools.filter((t) => !REPOSITORY_CONTENT_TOOLS.has(t.name)) : bridgeTools),
-    ...policy.tools,
+    ...bridgeTools.filter(inPrimary),
+    ...policy.tools.filter(inPrimary),
     // W2a (ADR 0105): the wiki's read tools, only when WIKI_ENABLED; W3a (ADR 0113): its write tools (the trial wiki).
     ...(config.wiki.enabled
       ? [
@@ -2225,13 +2236,13 @@ export function createRuntime(o: RuntimeOptions): Runtime {
             toolDeps,
             () => wikiRuntime.wiki(),
             () => wikiRuntime.trial?.wiki() ?? null,
-            { mode: config.wiki.mode },
+            { mode: config.wiki.mode, imageDir: () => wikiRuntime.imageDir },
           ),
           ...wikiWriteTools(
             toolDeps,
             () => wikiRuntime.wiki(),
             () => wikiRuntime.trial?.wiki() ?? null,
-            { mode: config.wiki.mode },
+            { mode: config.wiki.mode, sweepCap: () => toolsSettings.wikiSweepNightlyCap ?? 50 },
           ),
         ]
       : []),
@@ -2241,7 +2252,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   // v3 F3a (ADR 0050): a pack's tools follow its data: every tool name its types name besides the explicit ones gets the
   // generic pack tool, added (and removed) in this same list when the pack's rules change, so a new type needs no code.
   const syncPackTools = () => {
-    const want = genericPackToolNames(packs.list(), EXPLICIT_PACK_TOOLS);
+    // W4b.2 (ADR 0121): a pack's generic creation tools write to LegendKeeper, so primary lists none.
+    const want = primary ? [] : genericPackToolNames(packs.list(), EXPLICIT_PACK_TOOLS);
     for (let i = tools.length - 1; i >= 0; i--) {
       const t = tools[i] as McpToolProvider & { packGeneric?: boolean };
       if (t.packGeneric === true && !want.some((x) => x.name === t.name)) tools.splice(i, 1);

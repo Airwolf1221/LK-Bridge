@@ -230,8 +230,10 @@ one ProseMirror schema module for the reader and the editor, documents rendered 
 references filled in when serving; round trips tested over the whole imported world; the trial's loose ends L1 to L5.
 **W4b** (the owner's decision of 14 December: the switch-over comes before the editor): the switch-over, with fiction
 moved into the wiki. **W4b.1** ([ADR 0120](adr/0120-w4b1-fiction-in-the-wiki.md)): narratives as wiki data, the fiction
-tools rebuilt on the wiki, the reader's story view, the mononym ruling. **W4b.2**: primary mode completed (every tool
-classified, LegendKeeper frozen) and the nightly sweeps. **W4c**: the Tiptap editor on that schema, edit in place,
+tools rebuilt on the wiki, the reader's story view, the mononym ruling. **W4b.2**
+([ADR 0121](adr/0121-w4b2-primary-and-nightly-sweeps.md)): primary mode completed (every tool classified, 17 kept and
+110 withdrawn; LegendKeeper frozen, its automation stopped but for the nightly full snapshot) and the nightly sweeps
+(`wiki_sweep`). **W4c**: the Tiptap editor on that schema, edit in place,
 pasted content cleaned, concurrent edits; collections.
 
 ### W5: maps, timelines and the gallery

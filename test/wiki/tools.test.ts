@@ -46,6 +46,8 @@ describe('the wiki tools', () => {
       'wiki_why',
       'wiki_open_questions',
       'wiki_findings',
+      // W4b.2 (ADR 0121, amendment 1)
+      'wiki_image',
     ]);
     for (const t of tools.values()) {
       expect(t.access).toBe('read');

@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { background } from '../api';
+import { frozenSince } from '../frozen';
 import { Badge, Button, ErrorNote, Loading, PageHeader, useAction, useToast } from '../components';
 import { fmtAgo, fmtDuration, fmtInt, fmtTime } from '../format';
 import { useNow } from '../hooks';
@@ -65,6 +66,9 @@ export interface WikiStatus {
   } | null;
   catchUpRequestedAt: number | null;
   lastCatchUp: CatchUpResult | null;
+  /** W4b.2 (ADR 0121): the wiki's mode, and when it became primary (shown instead of the catch-up in primary). */
+  mode?: 'shadow' | 'primary';
+  primarySince?: number | null;
   /** OPS3 (ADR 0115): another writer holds the wiki's lock: who, running or frozen, and the fix. */
   heldBy: { message: string; frozen: boolean; since: number } | null;
   images: {
@@ -223,41 +227,55 @@ export function WikiPage() {
         ) : null}
       </section>
 
-      <section className="card" aria-labelledby="wiki-catch-up-h" data-testid="wiki-catch-up">
-        <h2 id="wiki-catch-up-h">Catch up now</h2>
-        <p className="small-text">
-          Imports the wiki again from the snapshots the bridge already holds (pages that have not changed are
-          skipped), then fetches every missing image through the governor, paced and budgeted like any other
-          read. Nothing is written to LegendKeeper.
-        </p>
-        {d.heldBy && (
-          <p className={d.heldBy.frozen ? 'note note-bad' : 'note note-warn'} data-testid="wiki-held">
-            <Badge tone={d.heldBy.frozen ? 'bad' : 'warn'}>{d.heldBy.frozen ? 'Held: frozen' : 'Held'}</Badge>{' '}
-            {d.heldBy.message.replace(/[;,]? then run this again\.$/, '.')} The sync and catch-ups wait until
-            it is free.
+      {d.mode === 'primary' ? (
+        <section className="card" aria-labelledby="wiki-primary-h" data-testid="wiki-primary">
+          <h2 id="wiki-primary-h">The wiki is primary</h2>
+          <p>
+            The wiki has held the canon since{' '}
+            <strong data-testid="wiki-primary-since">{frozenSince(d.primarySince ?? null)}</strong>.
+            LegendKeeper is frozen: nothing is written to it, and there is nothing to catch up from it. The
+            nightly full snapshot goes on as the backup.
           </p>
-        )}
-        {d.running ? (
-          <RunningCard running={d.running} now={now} />
-        ) : d.catchUpRequestedAt !== null ? (
-          <p className="note" data-testid="wiki-queued">
-            A catch-up is queued (asked for at {fmtTime(d.catchUpRequestedAt)}); it starts when the run in
-            progress ends.
+        </section>
+      ) : (
+        <section className="card" aria-labelledby="wiki-catch-up-h" data-testid="wiki-catch-up">
+          <h2 id="wiki-catch-up-h">Catch up now</h2>
+          <p className="small-text">
+            Imports the wiki again from the snapshots the bridge already holds (pages that have not changed
+            are skipped), then fetches every missing image through the governor, paced and budgeted like any
+            other read. Nothing is written to LegendKeeper.
           </p>
-        ) : null}
-        <div className="actions">
-          <Button
-            variant="primary"
-            busy={busy}
-            disabled={d.blocked !== null || d.catchUpRequestedAt !== null}
-            onClick={catchUp}
-            data-testid="wiki-catch-up-button"
-          >
-            Catch up now
-          </Button>
-        </div>
-        {d.blocked && <p className="muted small-text">Not available: {d.blocked.message}</p>}
-      </section>
+          {d.heldBy && (
+            <p className={d.heldBy.frozen ? 'note note-bad' : 'note note-warn'} data-testid="wiki-held">
+              <Badge tone={d.heldBy.frozen ? 'bad' : 'warn'}>
+                {d.heldBy.frozen ? 'Held: frozen' : 'Held'}
+              </Badge>{' '}
+              {d.heldBy.message.replace(/[;,]? then run this again\.$/, '.')} The sync and catch-ups wait
+              until it is free.
+            </p>
+          )}
+          {d.running ? (
+            <RunningCard running={d.running} now={now} />
+          ) : d.catchUpRequestedAt !== null ? (
+            <p className="note" data-testid="wiki-queued">
+              A catch-up is queued (asked for at {fmtTime(d.catchUpRequestedAt)}); it starts when the run in
+              progress ends.
+            </p>
+          ) : null}
+          <div className="actions">
+            <Button
+              variant="primary"
+              busy={busy}
+              disabled={d.blocked !== null || d.catchUpRequestedAt !== null}
+              onClick={catchUp}
+              data-testid="wiki-catch-up-button"
+            >
+              Catch up now
+            </Button>
+          </div>
+          {d.blocked && <p className="muted small-text">Not available: {d.blocked.message}</p>}
+        </section>
+      )}
 
       {d.imported && (
         <section className="card" aria-labelledby="wiki-images-h" data-testid="wiki-images">
