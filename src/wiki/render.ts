@@ -1,0 +1,241 @@
+/**
+ * W4a (ADR 0119): documents as HTML for the reader, rendered on the server from their blocks through the wiki's schema
+ * (`schema.ts`), once per document version, and cached.
+ *
+ * The cache holds the document's own HTML: what its blocks say. A document's version alone does not move when one of
+ * its blocks is edited (blocks are versioned on their own), so the key is the document's version with every live
+ * block's uid, version and position. It lives in memory beside its service (a trial wiki replaced on disk opens a new
+ * service, and so a new cache), bounded by size, least recently used first out.
+ *
+ * Three things in a document depend on records elsewhere: a mention's target (renamed, merged, folded or deleted since),
+ * a fact reference's value (changed since) and an image's name (its alt text). The cache never holds them as they were:
+ * they are filled in on every serve (`fill`), from the records as they stand, in a handful of queries however many there
+ * are. This is the brief's second way (fill when serving, not invalidate): no write path has to know which documents
+ * show a fact, and a serve is still well under its 20 ms budget (the perf job measures it).
+ */
+import { createHash } from 'node:crypto';
+import { blocksToDoc, docToHtml, escapeAttr, escapeHtml } from './schema.js';
+import type { BlockContent } from './content.js';
+import type { WikiService } from './service.js';
+import { WikiError } from './store.js';
+
+/** The rendered cache's bound, in characters of HTML (the world's whole prose is about 12 million). */
+const CACHE_CHARS = 48_000_000;
+
+interface Entry {
+  key: string;
+  html: string;
+}
+
+class RenderCache {
+  private readonly map = new Map<string, Entry>();
+  private chars = 0;
+  hits = 0;
+  misses = 0;
+  get(doc: string, key: string): string | null {
+    const e = this.map.get(doc);
+    if (!e || e.key !== key) return null;
+    // Most recently used last.
+    this.map.delete(doc);
+    this.map.set(doc, e);
+    return e.html;
+  }
+  set(doc: string, key: string, html: string): void {
+    const old = this.map.get(doc);
+    if (old) {
+      this.chars -= old.html.length;
+      this.map.delete(doc);
+    }
+    this.map.set(doc, { key, html });
+    this.chars += html.length;
+    for (const [k, v] of this.map) {
+      if (this.chars <= CACHE_CHARS || this.map.size <= 1) break;
+      this.map.delete(k);
+      this.chars -= v.html.length;
+    }
+  }
+  get size(): number {
+    return this.map.size;
+  }
+}
+
+const caches = new WeakMap<WikiService, RenderCache>();
+const cacheOf = (svc: WikiService): RenderCache => {
+  let c = caches.get(svc);
+  if (!c) caches.set(svc, (c = new RenderCache()));
+  return c;
+};
+
+/** The render cache's counts (for tests and the perf job). */
+export function renderCacheStats(svc: WikiService): { size: number; hits: number; misses: number } {
+  const c = cacheOf(svc);
+  return { size: c.size, hits: c.hits, misses: c.misses };
+}
+
+export interface RenderedDocument {
+  readonly uid: string;
+  readonly name: string;
+  /** The entity it belongs to; null for a wiki-level document. */
+  readonly entity: string | null;
+  readonly kind: string;
+  readonly folder: string;
+  readonly scope: readonly string[];
+  readonly blocks: number;
+  readonly html: string;
+  /** Whether the document's own HTML came from the cache (its references are filled in either way). */
+  readonly cached: boolean;
+}
+
+/** A document as HTML: its own content from the cache (rendered on a miss), its references filled in as they stand. */
+export function renderDocument(svc: WikiService, wiki: string, uid: string): RenderedDocument {
+  const w = svc.wiki(wiki);
+  const d = svc.store.document(uid);
+  if (d.wiki_id !== w.id) throw new WikiError('NOT_FOUND', `No document ${uid}.`);
+  if (d.deleted) throw new WikiError('NOT_FOUND', `Document ${uid} has been deleted.`);
+  const marks = svc.db
+    .prepare<[number], { uid: string; version: number; position: string }>(
+      'SELECT uid, version, position FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position',
+    )
+    .all(d.id);
+  const h = createHash('sha1');
+  for (const m of marks) h.update(`${m.uid}:${m.version}:${m.position}\n`);
+  const key = `${d.version}:${marks.length}:${h.digest('base64url')}`;
+  const cache = cacheOf(svc);
+  let html = cache.get(d.uid, key);
+  const cached = html !== null;
+  if (html === null) {
+    cache.misses++;
+    html = renderBlocks(
+      svc.db
+        .prepare<[number], { uid: string; content: string }>(
+          'SELECT uid, content FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position',
+        )
+        .all(d.id)
+        .map((b) => ({ uid: b.uid, content: JSON.parse(b.content) as BlockContent })),
+    );
+    cache.set(d.uid, key, html);
+  } else cache.hits++;
+  return {
+    uid: d.uid,
+    name: d.name,
+    entity: d.entity_id !== null ? svc.store.uidOf('entity', d.entity_id) : null,
+    kind: d.kind,
+    folder: d.folder,
+    scope: JSON.parse(d.scope) as string[],
+    blocks: marks.length,
+    html: fill(svc, w.id, html),
+    cached,
+  };
+}
+
+/** Blocks as the document's own HTML (no references filled in). */
+export function renderBlocks(blocks: readonly { uid: string; content: BlockContent }[]): string {
+  return docToHtml(blocksToDoc(blocks));
+}
+
+// ------------------------------------------------------------------------------------------------ filling in
+
+const MENTION =
+  /<a class="wiki-mention" data-entity="(e_[0-9a-z]+)"( data-follow="1")? href="[^"]*">([^<]*)<\/a>/g;
+const FACT = /<span class="wiki-fact" data-fact="(f_[0-9a-z]+)">[^<]*<\/span>/g;
+const IMAGE = /<img src="([^"]*)" alt="[^"]*"( loading="lazy" decoding="async") data-image="(e_[0-9a-z]+)">/g;
+
+const unescape = (s: string): string =>
+  s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e: string) =>
+    e === 'amp' ? '&' : e === 'lt' ? '<' : e === 'gt' ? '>' : e === 'quot' ? '"' : "'",
+  );
+const norm = (s: string) => s.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+/** The reader's address of an entity. */
+export const readerHref = (slug: string): string => `/ui/w/${encodeURIComponent(slug).replace(/%2F/g, '/')}`;
+
+/** Fills a document's references in from the records as they stand (never cached). */
+export function fill(svc: WikiService, wikiId: number, html: string): string {
+  const store = svc.store;
+  const typeLabel = (key: string) => store.typeDef(wikiId, key)?.label ?? key;
+  const nameFacts = svc.db.prepare<[number], { value_text: string | null; end_date: string | null }>(
+    "SELECT value_text, end_date FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0",
+  );
+  const entities = new Map<string, ReturnType<typeof store.entity> | null>();
+  const entityOf = (uid: string) => {
+    if (!entities.has(uid)) {
+      try {
+        entities.set(uid, store.entity(uid));
+      } catch {
+        entities.set(uid, null);
+      }
+    }
+    return entities.get(uid) ?? null;
+  };
+
+  let out = html.replace(MENTION, (_all, uid: string, follow: string | undefined, written: string) => {
+    const e = entityOf(uid);
+    if (!e || e.wiki_id !== wikiId)
+      return `<span class="wiki-mention wiki-mention-gone" title="An entity no longer in the wiki">${written}</span>`;
+    const target = store.follow(e);
+    const words = follow ? escapeHtml(target.display_name) : written;
+    if (target.deleted)
+      return `<span class="wiki-mention wiki-mention-gone" data-entity="${uid}" title="${escapeAttr(`${typeLabel(e.type_key)} · ${e.display_name} (deleted)`)}">${words}</span>`;
+    const plain = unescape(written);
+    let title = `${typeLabel(target.type_key)} · ${target.display_name}`;
+    if (target.id !== e.id) title += ` (${e.display_name} was ${foldedOrMerged(svc, wikiId, e.uid)} into it)`;
+    else if (!follow && norm(plain) !== norm(target.display_name)) {
+      const former = nameFacts
+        .all(target.id)
+        .some((f) => norm(f.value_text ?? '') === norm(plain) && f.value_text !== target.display_name);
+      if (former) title += ` (formerly “${plain}”)`;
+    }
+    return `<a class="wiki-mention" data-entity="${target.uid}" href="${escapeAttr(readerHref(target.slug))}" title="${escapeAttr(title)}">${words}</a>`;
+  });
+
+  out = out.replace(FACT, (_all, uid: string) => factHtml(svc, wikiId, uid));
+
+  out = out.replace(IMAGE, (all, src: string, rest: string, uid: string) => {
+    const e = entityOf(uid);
+    if (!e || e.deleted) return all;
+    return `<img src="${src}" alt="${escapeAttr(e.display_name)}"${rest} data-image="${uid}">`;
+  });
+  return out;
+}
+
+const foldedOrMerged = (svc: WikiService, wiki: number, uid: string): string => {
+  const w = svc.store.wikiById(wiki);
+  return svc.whereabouts(w.slug, uid)?.how ?? 'merged';
+};
+
+/** A fact reference as it stands: its value with its precision, and its status where it is not plain canon. */
+function factHtml(svc: WikiService, wikiId: number, uid: string): string {
+  let f: ReturnType<typeof svc.store.fact>;
+  try {
+    f = svc.store.fact(uid);
+  } catch {
+    return `<span class="wiki-fact wiki-fact-gone" data-fact="${escapeAttr(uid)}">(a fact no longer in the wiki)</span>`;
+  }
+  if (f.wiki_id !== wikiId || f.deleted)
+    return `<span class="wiki-fact wiki-fact-gone" data-fact="${uid}" title="This fact has been retracted">(a retracted fact)</span>`;
+  const v = svc.factView(f);
+  const value =
+    typeof v.value === 'string' || typeof v.value === 'number'
+      ? String(v.value)
+      : 'name' in v.value
+        ? v.value.name
+        : v.value.text;
+  const status = factStatus(v);
+  const subject = svc.store.entity(f.subject_id).display_name;
+  const when =
+    v.start || v.end
+      ? ` · ${[v.start ? `from ${v.start}` : '', v.end ? `until ${v.end}` : ''].filter(Boolean).join(' ')}`
+      : '';
+  const title = `${v.property.replace(/_/g, ' ')} of ${subject}${when}${status ? ` · ${status}` : ''}`;
+  const cls = status ? ` wiki-fact-${status.split(' ')[0]}` : '';
+  return `<span class="wiki-fact${cls}" data-fact="${uid}" title="${escapeAttr(title)}">${escapeHtml(value)}${status ? `<span class="wiki-fact-status">${escapeHtml(status)}</span>` : ''}</span>`;
+}
+
+/** A fact's standing in words, when it is anything other than plain established canon. */
+export function factStatus(v: { canon: string; stale?: true; contest?: string; question?: string }): string {
+  if (v.contest) return 'contested';
+  if (v.canon === 'unresolved') return 'unresolved';
+  if (v.canon === 'deduction') return v.stale ? 'deduction (sources changed)' : 'deduction';
+  if (v.stale) return 'sources changed';
+  return '';
+}
