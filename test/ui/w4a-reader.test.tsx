@@ -1,0 +1,176 @@
+// @vitest-environment jsdom
+/**
+ * W4a (ADR 0119): the reader at /ui/w, in the browser's place (jsdom). The fake API answers from the real reading
+ * functions over the reader world, built in memory (test/wiki/reader-world.ts), so the payloads are the server's own.
+ *
+ * - The reader has its own layout: no admin sidebar, a way back to the dashboard, the wiki's name.
+ * - An entity by a former name: the arrival line, its name now, identity facts with a deduction labelled, its lives with
+ *   the current one first, the first document's HTML.
+ * - The date control: said back as understood, carried in the address, the name following it; an unreadable date gets a
+ *   clear message and the page keeps its date.
+ * - The tabs work from the keyboard (arrows), and a generated tab loads its view.
+ * - The trial wiki: the exact banner.
+ */
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { seededRandom } from '../../src/wiki/ids.js';
+import {
+  Ambiguous,
+  entityPage,
+  mentionsTab,
+  questionsTab,
+  readDate,
+  relationshipsTab,
+  search,
+  timelineTab,
+} from '../../src/wiki/reader.js';
+import { renderDocument } from '../../src/wiki/render.js';
+import { WikiService } from '../../src/wiki/service.js';
+import { WikiError } from '../../src/wiki/store.js';
+import { buildReaderWorld } from '../wiki/reader-world.js';
+import type { Call } from './helpers';
+import { baseRoutes, installApi, renderApp, useDom } from './helpers';
+
+useDom();
+
+const W = 'arkona';
+let svc: WikiService;
+beforeAll(() => {
+  let t = Date.UTC(2026, 11, 14);
+  svc = WikiService.open(':memory:', { now: () => (t += 1000), random: seededRandom(11), liveChecks: false });
+  buildReaderWorld(svc, W);
+});
+
+type Q = Record<string, string>;
+const query = (c: Call): Q => Object.fromEntries(new URLSearchParams(c.query));
+/** A read as the route answers it: the wiki and date resolved, a WikiError as its status and words. */
+const read =
+  (f: (q: Q, which: 'live' | 'trial') => unknown) =>
+  (c: Call): unknown => {
+    const q = query(c);
+    const which = q.wiki === 'trial' ? 'trial' : 'live';
+    try {
+      return f(q, which);
+    } catch (e) {
+      if (e instanceof WikiError)
+        return {
+          status: e.code === 'NOT_FOUND' ? 404 : 400,
+          body: { error: { code: e.code, message: e.message } },
+        };
+      throw e;
+    }
+  };
+const date = (q: Q) => {
+  try {
+    return readDate(svc, W, q.asOf);
+  } catch (e) {
+    throw e instanceof WikiError ? new WikiError('INVALID', e.message) : e;
+  }
+};
+
+const routes = () => ({
+  ...baseRoutes(),
+  'GET /wiki/read/info': read((q, which) => ({
+    wiki: which,
+    slug: W,
+    name: 'Arkona',
+    date: date(q),
+    trial: true,
+    documents: svc.wikiDocuments(W).length,
+  })),
+  'GET /wiki/read/entity': read((q, which) => {
+    const d = date(q);
+    try {
+      return { wiki: which, ...entityPage(svc, W, q.ref!, d) };
+    } catch (e) {
+      if (e instanceof Ambiguous)
+        return { wiki: which, date: d, ambiguous: { ref: e.ref, choices: e.choices } };
+      throw e;
+    }
+  }),
+  'GET /wiki/read/document': read((q) => {
+    const d = renderDocument(svc, W, q.uid!);
+    const owner = d.entity ? svc.store.entity(d.entity) : null;
+    return { ...d, entityName: owner?.display_name ?? null, entityAddress: owner?.slug ?? null };
+  }),
+  'GET /wiki/read/relationships': read((q) => relationshipsTab(svc, W, q.ref!, date(q))),
+  'GET /wiki/read/timeline': read((q) => timelineTab(svc, W, q.ref!)),
+  'GET /wiki/read/questions': read((q) => questionsTab(svc, W, q.ref!)),
+  'GET /wiki/read/mentions': read((q) => mentionsTab(svc, W, q.ref!, { offset: 0, limit: 50 })),
+  'GET /wiki/read/search': read((q) => search(svc, W, q.q ?? '')),
+  'GET /wiki/read/documents': read(() => ({ documents: svc.wikiDocuments(W) })),
+});
+
+describe('the reader', () => {
+  it('has its own layout and opens an entity by a former name, as of the present', async () => {
+    installApi(routes());
+    renderApp('/ui/w/Mehrana%20al-Khalid');
+    expect(await screen.findByTestId('entity-name')).toHaveTextContent('Mehrana the Twice-Born');
+    // No admin sidebar; a way back to the dashboard.
+    expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull();
+    expect(screen.getByRole('link', { name: /Dashboard/ })).toHaveAttribute('href', '/ui');
+    expect(screen.getByTestId('arrival')).toHaveTextContent(
+      'Mehrana the Twice-Born was formerly Mehrana al-Khalid.',
+    );
+    const identity = within(screen.getAllByTestId('identity')[0]!); // the header's (each life has its own)
+    expect(identity.getByText('Djinn')).toBeInTheDocument();
+    expect(identity.getByText('deduction')).toBeInTheDocument();
+    expect(identity.getByText(/no surname \(mononym\)/)).toBeInTheDocument();
+    // The life the date falls in comes first.
+    const lives = within(screen.getByTestId('lives'));
+    expect(lives.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
+      'Mehrana · the date falls in this life',
+      'Mehrana al-Khalid',
+    ]);
+    expect(await screen.findByTestId('wiki-document')).toHaveTextContent('In her second life she is Djinn');
+    expect(screen.getByTestId('date-said')).toHaveTextContent('Reading as of 5A 931 (the present)');
+  });
+
+  it('reads as of another date: said back, carried in the address, the name following it; a bad date explained', async () => {
+    const user = userEvent.setup();
+    installApi(routes());
+    renderApp('/ui/w/Mehrana%20al-Khalid');
+    await screen.findByTestId('entity-name');
+    const input = screen.getByLabelText('As of');
+    await user.clear(input);
+    await user.type(input, 'Isar 5A 910');
+    await user.click(screen.getByRole('button', { name: 'Read' }));
+    await waitFor(() => expect(screen.getByTestId('entity-name')).toHaveTextContent(/^Mehrana al-Khalid$/));
+    expect(new URLSearchParams(window.location.search).get('asOf')).toBe('Isar 5A 910');
+    expect(screen.getByTestId('date-said')).toHaveTextContent('Reading as of Isar 5A 910');
+
+    await user.clear(input);
+    await user.type(input, 'nonsense');
+    await user.click(screen.getByRole('button', { name: 'Read' }));
+    expect(await screen.findByText(/I can’t read “nonsense” as a date/)).toBeInTheDocument();
+    expect(new URLSearchParams(window.location.search).get('asOf')).toBe('Isar 5A 910');
+    expect(screen.getByTestId('entity-name')).toHaveTextContent(/^Mehrana al-Khalid$/);
+  });
+
+  it('moves between tabs from the keyboard, and a generated tab loads its view', async () => {
+    const user = userEvent.setup();
+    installApi(routes());
+    renderApp('/ui/w/Mehrana%20al-Khalid');
+    const first = await screen.findByRole('tab', { name: /Biography/ });
+    expect(first).toHaveAttribute('aria-selected', 'true');
+    first.focus();
+    await user.keyboard('{ArrowRight}');
+    const second = screen.getByRole('tab', { name: /Personality/ });
+    await waitFor(() => expect(second).toHaveAttribute('aria-selected', 'true'));
+    expect(second).toHaveFocus();
+    expect(window.location.pathname).toBe('/ui/w/Mehrana%20al-Khalid/personality');
+    await user.keyboard('{End}');
+    const last = screen.getByRole('tab', { name: /Mentioned in/ });
+    await waitFor(() => expect(last).toHaveAttribute('aria-selected', 'true'));
+    expect(await screen.findByText('No passage elsewhere mentions it yet.')).toBeInTheDocument();
+  });
+
+  it('says plainly when it shows the trial wiki', async () => {
+    installApi(routes());
+    renderApp('/ui/w?wiki=trial');
+    expect(await screen.findByTestId('trial-banner')).toHaveTextContent(
+      'Trial wiki: a copy agents write to. Nothing here is canon.',
+    );
+  });
+});

@@ -3,12 +3,16 @@
  * LegendKeeper defines it (test/fixtures/calendar/oracle.json): no LegendKeeper, no bridge database.
  */
 import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { seededRandom } from '../../src/wiki/ids.js';
 import { IMPORT_TYPES } from '../../src/wiki/import/mapping.js';
 import { WikiService } from '../../src/wiki/service.js';
 
 export const ARKONA_CALENDAR = (
-  JSON.parse(readFileSync(new URL('../fixtures/calendar/oracle.json', import.meta.url), 'utf8')) as {
+  JSON.parse(
+    readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../fixtures/calendar/oracle.json'), 'utf8'),
+  ) as {
     calendar: Record<string, unknown>;
   }
 ).calendar;

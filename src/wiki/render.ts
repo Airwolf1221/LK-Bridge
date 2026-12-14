@@ -72,6 +72,11 @@ export function renderCacheStats(svc: WikiService): { size: number; hits: number
   return { size: c.size, hits: c.hits, misses: c.misses };
 }
 
+/** Empties a service's render cache (the perf job's cold renders; nothing else needs it). */
+export function clearRenderCache(svc: WikiService): void {
+  caches.delete(svc);
+}
+
 export interface RenderedDocument {
   readonly uid: string;
   readonly name: string;

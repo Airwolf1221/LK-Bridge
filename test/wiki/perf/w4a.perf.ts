@@ -1,0 +1,130 @@
+/**
+ * W4a (ADR 0119): the reading view's budgets, at the 95th percentile on the fixture world at three times Arkona's
+ * estimated size, through the same functions the reader's endpoints call:
+ *
+ * - an entity page's data (header, identity facts as of the date, lives, portrait, tabs, sidebar): under 100 ms;
+ * - a document's HTML from the cache (references filled in as they stand): under 20 ms;
+ * - a cold render of the largest document (Arkona's is about 150,000 characters): under 500 ms;
+ * - the reader's search (names with "formerly", passages, facts): still under 100 ms.
+ *
+ * The world's very largest document (the generated chronology, several times Arkona's largest) is rendered cold too,
+ * and reported without a budget.
+ */
+import { readFileSync } from 'node:fs';
+import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import { entityPage, readDate, search, type ReaderDate } from '../../../src/wiki/reader.js';
+import { clearRenderCache, renderDocument } from '../../../src/wiki/render.js';
+import { WikiService } from '../../../src/wiki/service.js';
+import { MULTIPLIER, record, sample, stats, summarise } from './results.js';
+import { uniform } from './world.js';
+
+const path = inject('wikiPerfWorld');
+const S = JSON.parse(readFileSync(`${path}.sample.json`, 'utf8')) as {
+  characters: string[];
+  places: string[];
+  documents: string[];
+  words: string[];
+};
+const WIKI = 'arkona';
+/** Arkona's largest document, in characters of text (the brief's figure); the budgeted cold render is the world's
+ * largest document at or under a tenth more than it. */
+const LARGEST = 150_000;
+const rnd = uniform(4_119);
+const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rnd() * xs.length)]!;
+
+let w: WikiService;
+let date: ReaderDate;
+beforeAll(() => {
+  w = WikiService.open(path);
+  // The fixture world's present (4A 611), named: the world may have no present set.
+  date = readDate(w, WIKI, '4A 611');
+});
+afterAll(() => {
+  w.close();
+  summarise('Wiki performance budgets (W4a: the reading view)', `Budget multiplier ${MULTIPLIER}.`);
+});
+
+const budget = (name: string, xs: number[], limit: number | null) => {
+  const m = record({ name, unit: 'ms', ...stats(xs), budget: limit });
+  console.log(`${name}: p50 ${m.p50.toFixed(2)} ms, p95 ${m.p95.toFixed(2)} ms, max ${m.max.toFixed(2)} ms`);
+  if (limit !== null)
+    expect(m.p95, `${name} p95 (budget ${limit} ms × ${MULTIPLIER})`).toBeLessThanOrEqual(limit * MULTIPLIER);
+  return m;
+};
+
+/** Documents by their text's length, largest first. */
+function sizes(): { uid: string; chars: number; blocks: number }[] {
+  return w.db
+    .prepare<[], { uid: string; chars: number; blocks: number }>(
+      `SELECT d.uid, SUM(length(b.text)) AS chars, COUNT(*) AS blocks
+         FROM documents d JOIN blocks b ON b.document_id = d.id AND b.deleted = 0
+        WHERE d.deleted = 0
+        GROUP BY d.id ORDER BY chars DESC`,
+    )
+    .all();
+}
+
+describe('the reading view', () => {
+  it('an entity page’s data: under 100 ms', () => {
+    const people = [...S.characters, ...S.places];
+    const xs = sample(300, () => {
+      const p = entityPage(w, WIKI, pick(people), date);
+      expect(p.name.name.length).toBeGreaterThan(0);
+    });
+    budget('Reader: an entity page’s data', xs, 100);
+  });
+
+  it('a document’s HTML from the cache: under 20 ms', () => {
+    const docs = Array.from({ length: 200 }, () => pick(S.documents));
+    for (const d of docs) renderDocument(w, WIKI, d);
+    const xs = sample(500, (i) => {
+      const r = renderDocument(w, WIKI, docs[(i < 0 ? -i : i) % docs.length]!);
+      expect(r.cached).toBe(true);
+    });
+    budget('Reader: a document’s HTML, cached', xs, 20);
+  });
+
+  it('a cold render of the largest document (about 150,000 characters): under 500 ms', () => {
+    const all = sizes();
+    const largest = all.find((d) => d.chars <= LARGEST * 1.1) ?? all[all.length - 1]!;
+    console.log(
+      `Largest document within Arkona's size: ${largest.chars.toLocaleString('en-GB')} characters in ${largest.blocks} blocks`,
+    );
+    expect(largest.chars).toBeGreaterThan(LARGEST * 0.5);
+    const xs = sample(
+      30,
+      () => {
+        clearRenderCache(w);
+        const r = renderDocument(w, WIKI, largest.uid);
+        expect(r.cached).toBe(false);
+      },
+      3,
+    );
+    budget('Reader: the largest document, rendered cold', xs, 500);
+
+    // The world's very largest, several times Arkona's: reported, not budgeted.
+    const huge = all[0]!;
+    if (huge.uid !== largest.uid) {
+      const ys = sample(
+        5,
+        () => {
+          clearRenderCache(w);
+          renderDocument(w, WIKI, huge.uid);
+        },
+        1,
+      );
+      budget(
+        `Reader: the world's largest document (${huge.chars.toLocaleString('en-GB')} characters), cold`,
+        ys,
+        null,
+      );
+    }
+  });
+
+  it('the reader’s search: under 100 ms', () => {
+    const xs = sample(300, () => {
+      search(w, WIKI, pick(S.words));
+    });
+    budget('Reader: search (names, passages, facts)', xs, 100);
+  });
+});
