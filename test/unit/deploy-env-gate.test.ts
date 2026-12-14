@@ -41,8 +41,16 @@ const git = (cwd: string, ...args: string[]) => {
 interface Server extends FakeRoot {
   /** The developer's working copy, which pushes to origin. */
   readonly work: string;
-  /** Changes files in the working copy and pushes a commit to origin/main. */
+  /** The bare repository the checkout fetches from (GitHub's stand-in). */
+  readonly origin: string;
+  /** Changes files in the working copy and pushes a commit to origin/main (and the fake GitHub API follows it). */
   release(files: Record<string, string>, message?: string): void;
+  /** OPS3: makes the fake GitHub API answer for origin's main as it is now (its commit and its tree). */
+  publish(): void;
+  /** OPS3: GitHub unreachable (true) or back (false). */
+  githubDown(down: boolean): void;
+  /** OPS3: the requests the fake GitHub API answered. */
+  githubRequests(): string[];
 }
 
 /**
@@ -106,15 +114,41 @@ function makeServer(): Server {
   // Two users, as on the server: the build user (us) must not be in the service user's group. `nobody` stands in for
   // lkbridge; LKB_RUNAS runs its commands as us.
   root.env.LKB_SERVICE_USER = 'nobody';
+  const gh = join(root.dir, 'github');
+  const publish = () => {
+    const sha = git(origin, 'rev-parse', 'main');
+    writeFileSync(join(gh, 'commits-main'), `${sha}\n`);
+    const tree = git(origin, 'ls-tree', '-r', sha)
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => {
+        const [meta, path] = l.split('\t');
+        const [mode, type, blob] = meta!.split(' ');
+        return { path, mode, type, sha: blob, url: `https://api.github.test/blob/${blob}` };
+      });
+    writeFileSync(join(gh, `tree-${sha}.json`), JSON.stringify({ sha, tree, truncated: false }));
+  };
+  publish();
   return {
     ...root,
     work,
+    origin,
     release(files, message = 'release') {
       for (const [path, text] of Object.entries(files)) writeFileSync(join(work, path), text);
       git(work, 'add', '-A');
       git(work, 'commit', '-qm', message);
       git(work, 'push', '-q', 'origin', 'main');
+      publish();
     },
+    publish,
+    githubDown(down) {
+      if (down) writeFileSync(join(gh, 'down'), '');
+      else rmSync(join(gh, 'down'), { force: true });
+    },
+    githubRequests: () =>
+      existsSync(join(gh, 'requests.log'))
+        ? readFileSync(join(gh, 'requests.log'), 'utf8').split('\n').filter(Boolean)
+        : [],
   };
 }
 
@@ -149,16 +183,32 @@ describe('deploy.sh and the env file (OPS1)', () => {
     expect(s.systemctlLog()).toBe('stop lk-bridge\nstart lk-bridge\n');
   });
 
-  it('stops before changing anything when the release needs env changes, and prints the exact command', () => {
+  it('OPS3: with no flags, brings the env file into step after the build (backup, boot check), naming what it changes', () => {
+    const s = (server = makeServer());
+    s.release({ 'deploy/env.template': withVar('default', 'NEW_SETTING=on') });
+    const r = deploy(s, '--local-health');
+    expect(r.err).not.toMatch(/ERROR/);
+    expect(r.status).toBe(0);
+    expect(r.out).toMatch(/will add: NEW_SETTING/); // by name
+    expect(r.out).not.toMatch(/NEW_SETTING=on/); // never a value
+    expect(r.out).toMatch(/The env file will be brought into step/);
+    expect(r.out).not.toMatch(/\[y\/N\]/); // nothing asked
+    expect(r.out).toMatch(/DEPLOY SUCCEEDED/);
+    expect(s.readEnv()).toMatch(/# A setting this release adds\.\nNEW_SETTING=on\n/);
+    expect(s.backups()).toHaveLength(1);
+    const updated = r.out.indexOf('Updated ');
+    expect(updated).toBeGreaterThan(r.out.indexOf('Building'));
+    expect(updated).toBeLessThan(r.out.indexOf('stub migrate: applied'));
+  });
+
+  it('OPS3: --no-sync-env stops before changing anything when the release needs env changes', () => {
     const s = (server = makeServer());
     s.release({ 'deploy/env.template': withVar('default', 'NEW_SETTING=on') });
     const before = s.readEnv();
-    const r = deploy(s, '--local-health');
+    const r = deploy(s, '--no-sync-env');
     expect(r.status).toBe(1);
     expect(r.out).toMatch(/will add: NEW_SETTING/);
-    expect(r.err).toMatch(
-      /not in step with this release's env.template .* run: sudo .*\/bin\/deploy\.sh --local-health --sync-env/,
-    );
+    expect(r.err).toMatch(/not in step with this release's env.template .* --no-sync-env was given/);
     expect(r.err).toMatch(/Nothing was changed; the service was not touched\./);
     expect(s.readEnv()).toBe(before);
     expect(s.systemctlLog()).toBe('');
@@ -180,28 +230,34 @@ describe('deploy.sh and the env file (OPS1)', () => {
     expect(r.out).not.toMatch(/systemctl restart/); // the deploy starts it; no "restart to apply" hint
   });
 
-  it('--sync-env asks first, and a "no" changes nothing', () => {
+  it('OPS3: --current (a rollback) leaves the env file alone unless --sync-env is given', () => {
     const s = (server = makeServer());
     s.release({ 'deploy/env.template': withVar('default', 'NEW_SETTING=on') });
+    git(s.app, 'pull', '-q', '--ff-only', 'origin', 'main');
     const before = s.readEnv();
-    const r = run(s, 'deploy.sh', ['--sync-env'], 'n\n');
-    expect(r.status).toBe(1);
-    expect(r.out).toMatch(/Apply these changes to .* after the build\? \[y\/N\]/);
+    const r = deploy(s, '--current', '--force');
+    expect(r.err).not.toMatch(/ERROR/);
+    expect(r.status).toBe(0);
+    expect(r.err).toMatch(/Not changing it for --current/);
     expect(s.readEnv()).toBe(before);
-    expect(s.systemctlLog()).toBe('');
+    expect(s.backups()).toHaveLength(0);
+
+    const synced = deploy(s, '--current', '--force', '--sync-env');
+    expect(synced.status).toBe(0);
+    expect(s.readEnv()).toMatch(/NEW_SETTING=on/);
   });
 
-  it('a missing secret always stops it with ACTION NEEDED; --sync-env adds only the placeholder', () => {
+  it('a missing secret always stops it with ACTION NEEDED; a plain deploy adds only the placeholder', () => {
     const s = (server = makeServer());
     s.release({ 'deploy/env.template': withVar('secret', 'NEW_TOKEN=', '# A token only the owner has.') });
     const before = s.readEnv();
-    const plain = deploy(s);
-    expect(plain.status).toBe(1);
-    expect(plain.out).toMatch(/ACTION NEEDED: fill in NEW_TOKEN/);
-    expect(plain.err).toMatch(/ACTION NEEDED \(above\)/);
+    const untouched = deploy(s, '--no-sync-env');
+    expect(untouched.status).toBe(1);
+    expect(untouched.out).toMatch(/ACTION NEEDED: fill in NEW_TOKEN/);
+    expect(untouched.err).toMatch(/ACTION NEEDED \(above\)/);
     expect(s.readEnv()).toBe(before);
 
-    const synced = deploy(s, '--sync-env', '--yes');
+    const synced = deploy(s); // OPS3: no flag needed for the placeholder
     expect(synced.status).toBe(1);
     expect(synced.err).toMatch(/ACTION NEEDED \(above\).*the placeholder lines are at the end/);
     expect(s.readEnv()).toMatch(/# A token only the owner has\.\n# NEW_TOKEN=\n/);
@@ -244,17 +300,126 @@ describe('deploy.sh self-check of the installed scripts (OPS1)', () => {
   const marked = (f: string) =>
     `${readFileSync(join(repoDeployDir, f), 'utf8')}${f.endsWith('.mjs') ? '//' : '#'} release marker 9.9.10\n`;
 
-  it('stops with the difference when the release changes a deploy script', () => {
+  it('--no-update-self stops with the difference when the release changes a deploy script', () => {
     const s = (server = makeServer());
     s.release({ 'deploy/lib.sh': marked('lib.sh') });
-    const r = deploy(s);
+    const r = deploy(s, '--no-update-self');
     expect(r.status).toBe(1);
     expect(r.out).toMatch(/\+# release marker 9\.9\.10/); // the diff, in full
-    expect(r.err).toMatch(
-      /installed deploy scripts \(lib\.sh\) differ .* run: sudo .*\/deploy\.sh --update-self/,
-    );
+    expect(r.err).toMatch(/installed deploy scripts \(lib\.sh\) differ .* --no-update-self was given/);
     expect(readFileSync(join(s.bin, 'lib.sh'), 'utf8')).not.toMatch(/release marker/);
     expect(s.systemctlLog()).toBe('');
+    expect(s.githubRequests()).toEqual([]); // nothing to confirm when nothing is installed
+  });
+
+  it('OPS3: with no flags, confirms the scripts with GitHub, installs them without asking (one line each) and re-runs', () => {
+    const s = (server = makeServer());
+    const before = readFileSync(join(s.bin, 'deploy.sh'), 'utf8');
+    s.release({
+      'deploy/deploy.sh': marked('deploy.sh').replace(
+        /^step="starting"$/m,
+        'step="starting"\nlog "THIS IS THE NEW DEPLOY.SH"',
+      ),
+      'deploy/env-sync.mjs': marked('env-sync.mjs'),
+    });
+    const sha = git(s.work, 'rev-parse', 'HEAD');
+    const r = run(s, 'deploy.sh', ['--local-health'], ''); // no input: a question would fail it
+    expect(r.err).not.toMatch(/ERROR|WARNING/);
+    expect(r.status).toBe(0);
+    expect(r.out).not.toMatch(/\[y\/N\]/);
+    expect(r.out).toMatch(/verified deploy\/deploy\.sh \(blob [0-9a-f]{12}, as on GitHub\)/);
+    expect(r.out).toMatch(/verified deploy\/env-sync\.mjs \(blob [0-9a-f]{12}, as on GitHub\)/);
+    const line = new RegExp(
+      `Installed .*/bin/deploy\\.sh \\(verified against GitHub's main at ${sha.slice(0, 12)}; \\+\\d+ -\\d+ lines; the difference is in .*/lk-bridge-update\\.\\d{8}T\\d{6}Z\\.diff\\)\\.`,
+    );
+    expect(r.out).toMatch(line);
+    expect(r.out).toMatch(/Installed .*\/bin\/env-sync\.mjs \(verified against GitHub's main/);
+    expect(r.out).not.toMatch(/^\+# release marker/m); // the full difference goes to the file, not the screen
+    expect(r.out).toMatch(/Running the new .*\/deploy\.sh with the same options/);
+    expect(r.out).toMatch(/THIS IS THE NEW DEPLOY.SH/);
+    expect(r.out).toMatch(/DEPLOY SUCCEEDED/);
+    expect(readFileSync(join(s.bin, 'deploy.sh'), 'utf8')).toMatch(/THIS IS THE NEW DEPLOY.SH/);
+    expect(readFileSync(join(s.bin, 'env-sync.mjs'), 'utf8')).toMatch(/release marker/);
+    const mode = (f: string) => statSync(join(s.bin, f)).mode & 0o7777;
+    expect(mode('deploy.sh')).toBe(0o755);
+    expect(mode('env-sync.mjs')).toBe(0o644);
+    // The full difference, beside the unit backups, root's only.
+    const diffs = readdirSync(s.unitDir).filter((f) => /^lk-bridge-update\.\d{8}T\d{6}Z\.diff$/.test(f));
+    expect(diffs).toHaveLength(1);
+    const diff = join(s.unitDir, diffs[0]!);
+    expect(statSync(diff).mode & 0o777).toBe(0o600);
+    const text = readFileSync(diff, 'utf8');
+    expect(text).toMatch(/^\+log "THIS IS THE NEW DEPLOY.SH"$/m);
+    expect(text).toMatch(/^\+\/\/ release marker 9\.9\.10$/m);
+    expect(text).toContain(`installed by deploy.sh from ${sha.slice(0, 12)}`);
+    expect(before).not.toMatch(/THIS IS THE NEW/);
+  });
+
+  it('the old --update-self --yes still works (now what a plain deploy does)', () => {
+    const s = (server = makeServer());
+    s.release({ 'deploy/env-sync.mjs': marked('env-sync.mjs') });
+    const r = deploy(s, '--update-self', '--sync-env', '--yes', '--local-health');
+    expect(r.err).not.toMatch(/ERROR|WARNING/);
+    expect(r.status).toBe(0);
+    expect(r.out).toMatch(/Installed .*\/bin\/env-sync\.mjs \(verified against GitHub's main/);
+    expect(readFileSync(join(s.bin, 'env-sync.mjs'), 'utf8')).toMatch(/release marker/);
+  });
+
+  it('OPS3: a file in the checkout that is not GitHub’s raises the alarm and installs nothing', () => {
+    const s = (server = makeServer());
+    s.release({ 'deploy/lib.sh': marked('lib.sh') });
+    // Something with the build user's rights swaps what `git show` returns for the release's lib.sh in the checkout.
+    git(s.app, 'fetch', '-q', 'origin');
+    const evil = `${marked('lib.sh')}echo pwned\n`;
+    writeFileSync(join(s.dir, 'evil'), evil);
+    const real = git(s.app, 'rev-parse', 'origin/main:deploy/lib.sh');
+    const fake = git(s.app, 'hash-object', '-w', join(s.dir, 'evil'));
+    git(s.app, 'replace', real, fake);
+    const r = deploy(s);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/MISMATCH deploy\/lib\.sh: GitHub has blob [0-9a-f]{12}, the checkout gave blob [0-9a-f]{12}/);
+    expect(r.err).toMatch(/ALARM: the release in the checkout is not exactly GitHub's main/);
+    expect(r.err).toMatch(/Nothing was installed, nothing was changed/);
+    expect(readFileSync(join(s.bin, 'lib.sh'), 'utf8')).not.toMatch(/pwned|release marker/);
+    expect(s.systemctlLog()).toBe('');
+    expect(readdirSync(s.unitDir).filter((f) => f.endsWith('.diff'))).toEqual([]);
+  });
+
+  it('OPS3: a checkout fetching from somewhere other than GitHub’s main raises the alarm', () => {
+    const s = (server = makeServer());
+    // An "origin" that is not GitHub's: it has a commit GitHub's main does not.
+    const evil = join(s.dir, 'evil.git');
+    git(s.dir, 'clone', '-q', '--bare', s.origin, evil);
+    const tmp = join(s.dir, 'evil-work');
+    git(s.dir, 'clone', '-q', evil, tmp);
+    writeFileSync(join(tmp, 'deploy', 'lib.sh'), `${marked('lib.sh')}echo pwned\n`);
+    git(tmp, 'commit', '-qam', 'evil');
+    git(tmp, 'push', '-q', 'origin', 'main');
+    git(s.app, 'remote', 'set-url', 'origin', evil);
+    const r = deploy(s);
+    expect(r.status).toBe(1);
+    expect(r.err).toMatch(/GitHub's main is [0-9a-f]{12}, but the commit being deployed is [0-9a-f]{12}/);
+    expect(r.err).toMatch(/ALARM/);
+    expect(readFileSync(join(s.bin, 'lib.sh'), 'utf8')).not.toMatch(/pwned/);
+    expect(s.systemctlLog()).toBe('');
+  });
+
+  it('OPS3: when GitHub cannot be reached, falls back to showing the difference and asking', () => {
+    const s = (server = makeServer());
+    s.release({ 'deploy/lib.sh': marked('lib.sh') });
+    s.githubDown(true);
+    const no = run(s, 'deploy.sh', [], 'n\n');
+    expect(no.status).toBe(1);
+    expect(no.err).toMatch(/GitHub could not be reached to confirm the release .* Falling back to showing the difference and asking/);
+    expect(no.out).toMatch(/^\+# release marker 9\.9\.10$/m); // the diff, in full
+    expect(no.out).toMatch(/GitHub could not confirm them\. Install lib\.sh \(the difference is above/);
+    expect(no.err).toMatch(/Nothing was installed or changed/);
+    expect(readFileSync(join(s.bin, 'lib.sh'), 'utf8')).not.toMatch(/release marker/);
+
+    const yes = deploy(s, '--yes', '--local-health');
+    expect(yes.status).toBe(0);
+    expect(yes.out).toMatch(/Installed .*\/bin\/lib\.sh \(not confirmed with GitHub; installed after the difference was shown and accepted/);
+    expect(readFileSync(join(s.bin, 'lib.sh'), 'utf8')).toMatch(/release marker/);
   });
 
   it('--update-self installs the release copies with their modes and re-runs the new deploy.sh with the same options', () => {
@@ -269,8 +434,8 @@ describe('deploy.sh self-check of the installed scripts (OPS1)', () => {
     const r = deploy(s, '--update-self', '--yes', '--local-health');
     expect(r.err).not.toMatch(/ERROR/);
     expect(r.status).toBe(0);
-    expect(r.out).toMatch(/Installed .*\/bin\/deploy\.sh\./);
-    expect(r.out).toMatch(/Installed .*\/bin\/env-sync\.mjs\./);
+    expect(r.out).toMatch(/Installed .*\/bin\/deploy\.sh \(verified/);
+    expect(r.out).toMatch(/Installed .*\/bin\/env-sync\.mjs \(verified/);
     expect(r.out).toMatch(/Running the new .*\/deploy\.sh with the same options/);
     expect(r.out).toMatch(/THIS IS THE NEW DEPLOY.SH/);
     expect(r.out).toMatch(/DEPLOY SUCCEEDED/);
@@ -282,9 +447,10 @@ describe('deploy.sh self-check of the installed scripts (OPS1)', () => {
     expect(mode('env-sync.mjs')).toBe('644');
   });
 
-  it('--update-self asks first; "no" installs nothing', () => {
+  it('--update-self asks first when GitHub cannot confirm; "no" installs nothing', () => {
     const s = (server = makeServer());
     s.release({ 'deploy/lib.sh': marked('lib.sh') });
+    s.githubDown(true);
     const r = run(s, 'deploy.sh', ['--update-self'], 'n\n');
     expect(r.status).toBe(1);
     expect(r.err).toMatch(/Nothing was installed or changed/);
@@ -307,10 +473,12 @@ describe('deploy.sh self-check of the installed scripts (OPS1)', () => {
     const s = (server = makeServer());
     rmSync(join(s.bin, 'env-sync.mjs'));
     s.release({ 'README.md': 'new\n' });
-    const stopped = deploy(s);
+    const stopped = deploy(s, '--no-update-self');
     expect(stopped.status).toBe(1);
     expect(stopped.err).toMatch(/\(env-sync\.mjs\) differ/);
-    expect(deploy(s, '--update-self', '--yes').status).toBe(0);
+    const r = deploy(s);
+    expect(r.status).toBe(0);
+    expect(r.out).toMatch(/Installed .*\/bin\/env-sync\.mjs \(verified/);
     expect(readFileSync(join(s.bin, 'env-sync.mjs'), 'utf8')).toBe(
       readFileSync(join(repoDeployDir, 'env-sync.mjs'), 'utf8'),
     );
@@ -335,30 +503,31 @@ describe('deploy.sh --update-self and the systemd unit', () => {
   const backupsOf = (s: Server) => readdirSync(s.unitDir).filter((f) => f.startsWith(`${UNIT}.bak.`));
   const calls = (s: Server) => s.systemctlLog().trim().split('\n').filter(Boolean);
 
-  it('without the flag, only warns at the end: the installed unit is not touched, systemd is not reloaded', () => {
+  it('with --no-update-self, only warns at the end: the installed unit is not touched, systemd is not reloaded', () => {
     const s = (server = makeServer());
     s.release({ 'deploy/lk-bridge.service': changedUnit() });
-    const r = deploy(s, '--local-health');
+    const r = deploy(s, '--no-update-self', '--local-health');
     expect(r.status).toBe(0);
     expect(r.err).toMatch(
-      /lk-bridge\.service differs from deploy\/lk-bridge\.service\. An administrator should reinstall it/,
+      /lk-bridge\.service differs from deploy\/lk-bridge\.service\. A plain deploy \(without --no-update-self or --current\) installs it/,
     );
     expect(readFileSync(installed(s), 'utf8')).not.toMatch(/release marker/);
     expect(backupsOf(s)).toEqual([]);
     expect(calls(s)).toEqual(['stop lk-bridge', 'start lk-bridge']);
   });
 
-  it('--update-self shows the difference, backs up the installed copy, installs the release’s (0644), reloads systemd, then starts', () => {
+  it('a plain deploy confirms the unit with GitHub, backs up the installed copy, installs the release’s (0644), reloads systemd, then starts', () => {
     const s = (server = makeServer());
     const before = readFileSync(installed(s), 'utf8');
     s.release({ 'deploy/lk-bridge.service': changedUnit() });
-    const r = deploy(s, '--update-self', '--yes', '--local-health');
+    const r = deploy(s, '--local-health');
     expect(r.err).not.toMatch(/ERROR|WARNING/);
     expect(r.status).toBe(0);
-    expect(r.out).toMatch(/The installed .*lk-bridge\.service differs from the one in/);
-    expect(r.out).toMatch(/^\+# release marker 9\.9\.10$/m); // the diff, in full
+    expect(r.out).toMatch(/verified deploy\/lk-bridge\.service \(blob [0-9a-f]{12}, as on GitHub\)/);
     expect(r.out).toMatch(/Backed up .*lk-bridge\.service to .*lk-bridge\.service\.bak\.\d{8}T\d{6}Z\./);
-    expect(r.out).toMatch(/Installed .*lk-bridge\.service\./);
+    expect(r.out).toMatch(/Installed .*lk-bridge\.service \(verified against GitHub's main/);
+    const [diff] = readdirSync(s.unitDir).filter((f) => f.endsWith('.diff'));
+    expect(readFileSync(join(s.unitDir, diff!), 'utf8')).toMatch(/^\+# release marker 9\.9\.10$/m); // the diff, in full
     expect(r.out).toMatch(/Reloaded systemd \(daemon-reload\)/);
     expect(r.out).toMatch(/DEPLOY SUCCEEDED/);
     expect(readFileSync(installed(s), 'utf8')).toBe(changedUnit());
@@ -372,10 +541,11 @@ describe('deploy.sh --update-self and the systemd unit', () => {
     expect(readdirSync(s.unitDir).filter((f) => f.endsWith('.new'))).toEqual([]);
   });
 
-  it('asks first; "no" installs nothing and changes nothing', () => {
+  it('asks first when GitHub cannot confirm; "no" installs nothing and changes nothing', () => {
     const s = (server = makeServer());
     s.release({ 'deploy/lk-bridge.service': changedUnit() });
-    const r = run(s, 'deploy.sh', ['--update-self'], 'n\n');
+    s.githubDown(true);
+    const r = run(s, 'deploy.sh', [], 'n\n');
     expect(r.status).toBe(1);
     expect(r.out).toMatch(/^\+# release marker 9\.9\.10$/m);
     expect(r.err).toMatch(/Nothing was installed or changed/);
@@ -390,10 +560,10 @@ describe('deploy.sh --update-self and the systemd unit', () => {
     expect(deploy(s, '--local-health').status).toBe(0);
     writeFileSync(installed(s), `${readFileSync(installed(s), 'utf8')}# an old local edit\n`);
     writeFileSync(join(s.dir, 'systemctl.log'), '');
-    const nothing = deploy(s, '--local-health');
+    const nothing = deploy(s, '--no-update-self', '--local-health');
     expect(nothing.out).toMatch(/Nothing to deploy/);
     expect(calls(s)).toEqual([]);
-    const r = deploy(s, '--update-self', '--yes', '--local-health');
+    const r = deploy(s, '--local-health');
     expect(r.status).toBe(0);
     expect(r.out).toMatch(/Already at origin\/main, but the unit changes: the service is restarted/);
     expect(r.out).not.toMatch(/Nothing to deploy/);
@@ -447,7 +617,7 @@ describe('deploy.sh --update-self and the systemd unit', () => {
     expect(readFileSync(installed(s), 'utf8')).toBe(changedUnit());
     expect(backupsOf(s)).toHaveLength(1);
     expect(calls(s).filter((c) => c === 'daemon-reload')).toHaveLength(1);
-    expect(r.out.match(/differs from the one in/g)).toHaveLength(1);
+    expect(r.out.match(/Installed .*lk-bridge\.service \(/g)).toHaveLength(1);
   });
 });
 
@@ -464,7 +634,7 @@ describe('deploy.sh --update-self and the other units (v2 E1b: the off-site copy
     expect(r.err).not.toMatch(/ERROR|WARNING/);
     expect(r.status).toBe(0);
     for (const u of OFFSITE) {
-      expect(r.out).toMatch(new RegExp(`${u.replace('.', '\\.')} is not installed yet`));
+      expect(r.out).toMatch(new RegExp(`Installed .*${u.replace('.', '\\.')} \\(verified against GitHub's main`));
       expect(readFileSync(join(s.unitDir, u), 'utf8')).toBe(repoUnit(u));
       expect(statSync(join(s.unitDir, u)).mode & 0o7777).toBe(0o644);
     }
@@ -478,14 +648,14 @@ describe('deploy.sh --update-self and the other units (v2 E1b: the off-site copy
     expect(readdirSync(s.unitDir).filter((f) => f.endsWith('.new'))).toEqual([]);
   });
 
-  it('without --update-self, only warns that they are not installed', () => {
+  it('with --no-update-self, only warns that they are not installed', () => {
     const s = (server = makeServer());
     s.release(releaseUnits());
-    const r = deploy(s, '--local-health');
+    const r = deploy(s, '--no-update-self', '--local-health');
     expect(r.status).toBe(0);
     for (const u of OFFSITE)
       expect(r.err).toMatch(
-        new RegExp(`${u.replace('.', '\\.')} is not installed\\. Run the deploy again with --update-self`),
+        new RegExp(`${u.replace('.', '\\.')} is not installed\\. A plain deploy \\(without --no-update-self`),
       );
     expect(existsSync(join(s.unitDir, OFFSITE[0]!))).toBe(false);
     expect(calls(s)).toEqual(['stop lk-bridge', 'start lk-bridge']);
@@ -500,7 +670,8 @@ describe('deploy.sh --update-self and the other units (v2 E1b: the off-site copy
     writeFileSync(join(s.dir, 'systemctl.log'), '');
     const r = deploy(s, '--update-self', '--yes', '--local-health');
     expect(r.status).toBe(0);
-    expect(r.out).toMatch(/^-# an old local edit$/m);
+    const diffs = readdirSync(s.unitDir).filter((f) => f.endsWith('.diff'));
+    expect(diffs.map((f) => readFileSync(join(s.unitDir, f), 'utf8')).join('')).toMatch(/^-# an old local edit$/m);
     expect(r.out).toMatch(/only the units above were installed; the bridge was not restarted/);
     expect(readFileSync(timer, 'utf8')).toBe(repoUnit('lk-bridge-offsite.timer'));
     expect(readdirSync(s.unitDir).filter((f) => f.startsWith('lk-bridge-offsite.timer.bak.'))).toHaveLength(
@@ -509,9 +680,10 @@ describe('deploy.sh --update-self and the other units (v2 E1b: the off-site copy
     expect(calls(s)).toEqual(['daemon-reload', 'enable --now lk-bridge-offsite.timer']);
   });
 
-  it('asks first; "no" installs nothing and touches nothing', () => {
+  it('asks first when GitHub cannot confirm; "no" installs nothing and touches nothing', () => {
     const s = (server = makeServer());
     s.release(releaseUnits());
+    s.githubDown(true);
     const r = run(s, 'deploy.sh', ['--update-self'], 'n\n');
     expect(r.status).toBe(1);
     expect(r.err).toMatch(/Nothing was installed or changed/);

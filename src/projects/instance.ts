@@ -12,6 +12,7 @@ import { loggedTask, type TaskLogger } from '../maintenance/task-log.js';
 import { randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
 import type { Db } from '../db/open.js';
+import { inspectProcess, isPresent } from '../observability/liveness.js';
 
 export class InstanceLockError extends Error {
   readonly code = 'INSTANCE_LOCKED';
@@ -41,16 +42,15 @@ export interface InstanceGuardOptions {
   /** Test seams. */
   readonly pid?: number;
   readonly hostname?: string;
-  readonly isAlive?: (pid: number) => boolean;
+  readonly isAlive?: (pid: number, startedAt: number) => boolean;
 }
 
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'EPERM';
-  }
+/**
+ * OPS3 (ADR 0115): the shared liveness helper. A zombie, another user's process or one that began after the holder
+ * recorded its start (a reused pid) is gone; a frozen bridge is still there (its heartbeat, gone stale, decides).
+ */
+function pidAlive(pid: number, startedAt: number): boolean {
+  return isPresent(inspectProcess(pid, { startedBy: startedAt }));
 }
 
 export class InstanceGuard {
@@ -79,7 +79,7 @@ export class InstanceGuard {
         if (row && row.instance_id !== this.instanceId) {
           const fresh = at - row.heartbeat_at < staleMs;
           const sameProcess = row.hostname === this.host && row.pid === this.pid;
-          const running = row.hostname === this.host ? alive(row.pid) && fresh : fresh;
+          const running = row.hostname === this.host ? alive(row.pid, row.started_at) && fresh : fresh;
           if (!sameProcess && running) {
             throw new InstanceLockError(
               `Another LK-Bridge process (pid ${row.pid} on ${row.hostname}, started ${new Date(row.started_at).toISOString()}) ` +

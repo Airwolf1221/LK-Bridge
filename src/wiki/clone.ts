@@ -11,6 +11,7 @@ import { resolve } from 'node:path';
 import { wikiDbPath, wikiTrialDbPath } from '../config/index.js';
 import { openReadOnly } from './roundtrip.js';
 import { cloneWiki, TrialWiki, trialSlug, type CloneResult } from './trial.js';
+import { LOCKED_EXIT, lockForCommand } from './writer-lock.js';
 
 export function cloneSummary(r: CloneResult): string {
   return `Cloned ${r.from} into the trial wiki ${r.to} (${r.path}): ${r.entities} entities, ${r.documents} documents, ${r.blocks} blocks, in ${r.ms} ms. The live wiki is unchanged.`;
@@ -32,6 +33,22 @@ async function main(argv: string[]): Promise<number> {
     process.stderr.write('The trial wiki needs a file of its own, not the live wiki’s.\n');
     return 2;
   }
+  // OPS3 (ADR 0115): the trial wiki's file is the one this writes (the live wiki is only read): one writer at a time.
+  const lock = lockForCommand(trialPath, `wiki:clone ${argv.join(' ')}`.trim());
+  if (!lock) return LOCKED_EXIT;
+  try {
+    return await cloneLocked(argv, wikiPath, trialPath, arg);
+  } finally {
+    lock.release();
+  }
+}
+
+async function cloneLocked(
+  argv: string[],
+  wikiPath: string,
+  trialPath: string,
+  arg: (name: string) => string | undefined,
+): Promise<number> {
   if (argv.includes('--discard')) {
     const had = new TrialWiki(trialPath).discard();
     process.stdout.write(

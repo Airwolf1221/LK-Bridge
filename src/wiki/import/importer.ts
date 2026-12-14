@@ -162,12 +162,39 @@ export interface ImportOptions {
   readonly rebuild?: boolean;
 }
 
-/** OPS1 (ADR 0111): a run's progress (ImportOptions.onProgress). */
+/**
+ * OPS1 (ADR 0111): a run's progress (ImportOptions.onProgress). OPS3 (ADR 0115): creating the entities the wiki does
+ * not have yet is a phase of its own with its own count (a first import of Arkona creates 2,403 of them in batches,
+ * and its subjects' count sat at 0 meanwhile).
+ */
 export interface ImportProgress {
-  readonly phase: 'reading' | 'planning' | 'images' | 'pages' | 'finishing';
+  readonly phase: 'reading' | 'planning' | 'entities' | 'images' | 'pages' | 'finishing';
+  readonly entities: { readonly done: number; readonly total: number };
   readonly pages: { readonly done: number; readonly total: number };
   readonly images: { readonly done: number; readonly total: number };
 }
+
+/** OPS3: the phases of each kind of run, in order, as the import lists them when it starts. */
+export const IMPORT_PHASES = {
+  write: [
+    'reading the snapshots',
+    'planning the pages',
+    'creating the entities the wiki does not have yet',
+    'settling the images',
+    'writing the subjects (their pages)',
+    'finishing (documents, links, tags and rulings)',
+  ],
+  check: [
+    'reading the snapshots',
+    'planning the pages',
+    'settling the images',
+    'comparing the subjects with the wiki (nothing is written)',
+    'finishing',
+  ],
+  plan: ['reading the snapshots', 'planning the pages (nothing is written)'],
+} as const;
+
+const n = (x: number) => x.toLocaleString('en-GB');
 
 // ------------------------------------------------------------------------------------------------- the plan
 
@@ -461,20 +488,35 @@ export class Importer {
   /** OPS1: the progress reported so far (ImportOptions.onProgress). */
   private readonly progress: {
     phase: ImportProgress['phase'];
+    entities: { done: number; total: number };
     pages: { done: number; total: number };
     images: { done: number; total: number };
-  } = { phase: 'reading', pages: { done: 0, total: 0 }, images: { done: 0, total: 0 } };
+  } = {
+    phase: 'reading',
+    entities: { done: 0, total: 0 },
+    pages: { done: 0, total: 0 },
+    images: { done: 0, total: 0 },
+  };
 
   private tell(change: Partial<ImportProgress> = {}) {
     if (!this.o.onProgress) return;
     if (change.phase) this.progress.phase = change.phase;
+    if (change.entities) this.progress.entities = { ...change.entities };
     if (change.pages) this.progress.pages = { ...change.pages };
     if (change.images) this.progress.images = { ...change.images };
     this.o.onProgress({
       phase: this.progress.phase,
+      entities: { ...this.progress.entities },
       pages: { ...this.progress.pages },
       images: { ...this.progress.images },
     });
+  }
+
+  /** OPS3: the phases this run goes through, and which one it is in (said as each starts). */
+  private phases: readonly string[] = [];
+  private phaseLog(i: number, detail = '') {
+    const name = this.phases[i];
+    if (name) this.log(`Phase ${i + 1} of ${this.phases.length}: ${name}${detail ? ` (${detail})` : ''} ...`);
   }
 
   async run(): Promise<ImportReport> {
@@ -482,6 +524,14 @@ export class Importer {
     this.project = this.bridge.project(this.o.project);
     this.report.project = this.project.name;
     if (!this.o.dryRun && !this.o.planOnly && !this.o.rebuild) this.refuseIfPrimary();
+    // OPS3 (ADR 0115): the phases, listed at the start, then each named as it begins with its own count.
+    this.phases = this.o.planOnly ? IMPORT_PHASES.plan : this.o.dryRun ? IMPORT_PHASES.check : IMPORT_PHASES.write;
+    this.log(
+      `This ${this.o.planOnly ? 'plan' : this.o.dryRun ? 'check' : 'import'} goes through ${this.phases.length} phases: ${this.phases
+        .map((p, i) => `${i + 1}. ${p}`)
+        .join('; ')}.`,
+    );
+    this.phaseLog(0);
     this.tell({ phase: 'reading' });
     const world = await layWorld(this.source, this.project.id, this.o.upTo ? { upTo: this.o.upTo } : {});
     if (!world)
@@ -501,6 +551,7 @@ export class Importer {
     this.rulings = effectiveRulings(this.svc, this.wiki, this.o.rulings ?? []);
     // The plan comes first, and writes nothing: its calendar is the wiki's when there is one, else the bridge's.
     this.planCal = this.svcCal() ?? this.bridgeCal();
+    this.phaseLog(1);
     this.tell({ phase: 'planning' });
     await this.plan();
     await this.planWikiDocs();
@@ -527,11 +578,13 @@ export class Importer {
     } else if (this.wikiExists()) this.presentPoint = this.svc.present(this.wiki)?.date ?? null;
     if (!this.o.dryRun) {
       this.ensureTypes();
-      this.ensureEntities();
+      await this.ensureEntities();
       this.recordOwnerRulings();
       // W2b: images before content, so image blocks are written pointing at the wiki's own files.
+      this.phaseLog(3);
       await this.writeImages();
       await this.writeSubjects();
+      this.phaseLog(5);
       this.tell({ phase: 'finishing' });
       await this.writeWikiDocuments();
       await this.writeWorking();
@@ -541,9 +594,12 @@ export class Importer {
       this.writeRetired();
       this.recordPages();
     } else {
+      this.phaseLog(2);
       await this.writeImages();
+      this.phaseLog(3);
       this.tell({ phase: 'pages' });
       await this.compareOnly();
+      this.phaseLog(4);
       this.tell({ phase: 'finishing' });
     }
     this.checkIdentityCopies();
@@ -1606,11 +1662,17 @@ export class Importer {
     return s.event !== undefined && this.o.only.has(s.anchor);
   }
 
-  private ensureEntities() {
+  private async ensureEntities() {
     const missing = [...this.subjects.values()].filter(
       (s) => this.svc.store.versionOf('entity', this.entityUid(s.key)) === null,
     );
+    // OPS3 (ADR 0115): its own phase and count, reported after each batch (and the event loop let go between them).
+    const total = missing.length;
+    let done = 0;
+    this.phaseLog(2, total ? `${n(total)} to create, in batches of 400` : 'none to create');
+    this.tell({ phase: 'entities', entities: { done: 0, total } });
     const ops: unknown[] = [];
+    let opsEntities = 0;
     const flush = () => {
       if (!ops.length) return;
       this.svc.edit(
@@ -1619,7 +1681,14 @@ export class Importer {
         ops.splice(0),
       );
       this.report.revisions++;
+      if (opsEntities) {
+        done += opsEntities;
+        opsEntities = 0;
+        this.log(`… creating entities: ${n(done)} of ${n(total)}`);
+        this.tell({ entities: { done, total } });
+      }
     };
+    const yieldNow = () => new Promise((r) => setImmediate(r));
     const keys: [string, string][] = [];
     for (const s of missing) {
       const uid = this.entityUid(s.key);
@@ -1641,7 +1710,11 @@ export class Importer {
       keys.push([`subject:${s.key}`, uid]);
       this.report.entities.created++;
       this.report.entities.byType[s.type] = (this.report.entities.byType[s.type] ?? 0) + 1;
-      if (ops.length >= 400) flush();
+      opsEntities++;
+      if (ops.length >= 400) {
+        flush();
+        await yieldNow();
+      }
     }
     flush();
     // W2b.1: an identity ruling's later incarnations, before any subject is written: another subject's mention of an
@@ -2821,20 +2894,25 @@ export class Importer {
     let pagesInBatch = 0;
     const failed: Subject[] = [];
     // OPS1: the pages this run writes (or finds unchanged by their fingerprint), for the progress it reports.
-    const pagesTotal = list.reduce((n, s) => n + Math.max(1, s.pages.length), 0);
+    const pagesTotal = list.reduce((x, s) => x + Math.max(1, s.pages.length), 0);
     let pagesDone = 0;
+    let subjectsDone = 0;
+    this.phaseLog(4, `${n(list.length)} subjects, ${n(pagesTotal)} pages`);
     this.tell({ phase: 'pages', pages: { done: 0, total: pagesTotal } });
     for (const s of list) {
       const before = this.report.failures.length;
       await this.writeSubject(s);
       if (this.report.failures.length > before) failed.push(s);
+      subjectsDone++;
       pagesDone += Math.max(1, s.pages.length);
       this.tell({ pages: { done: pagesDone, total: pagesTotal } });
       pagesInBatch += Math.max(1, s.pages.length);
       if (pagesInBatch >= batch) {
         pagesInBatch = 0;
+        // OPS3 (ADR 0115): every subject handled counts (written for the first time, updated or unchanged); the count
+        // before counted only updated and unchanged ones, so a first import's sat at 0.
         this.log(
-          `… ${this.report.entities.updated + this.report.entities.unchanged} of ${list.length} subjects`,
+          `… writing subjects: ${n(subjectsDone)} of ${n(list.length)} (${n(pagesDone)} of ${n(pagesTotal)} pages)`,
         );
         await new Promise((r) => setImmediate(r));
       }

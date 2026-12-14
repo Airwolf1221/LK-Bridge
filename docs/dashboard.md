@@ -1246,7 +1246,12 @@ shows the wiki's shadow sync for the selected project, from `GET /api/admin/wiki
 - **Catch up now** (`POST /api/admin/wiki/images/fetch`): re-imports the wiki from the snapshots the bridge holds
   (unchanged pages skipped) and fetches every missing image through the governor. While it runs the page shows its
   phase and the pages and images done, of the total, looking again every two seconds; then its result, without a
-  reload. Greyed out while a catch-up is queued, and when something is off.
+  reload. Greyed out while a catch-up is queued, and when something is off. OPS3: while an import creates entities, the
+  running card counts them ("Entities created: 400 of 2,403").
+- **Held** (OPS3, [ADR 0115](adr/0115-ops3-flagless-deploys-and-processes-that-tell-the-truth.md)): while another
+  command holds the wiki's lock (an import, `wiki:images`, `wiki:shadow`, the switch-over), a note names it, its pid
+  and since when, and, when it is frozen (stopped with Ctrl-Z), the command that ends it. The sync and catch-ups wait
+  until it is free.
 - **Image completeness**: the quick report (files present, not re-hashed) and a link to the full report.
 - When the wiki or the shadow sync is off, the wiki has not been imported into the bridge's own file, or the image
   directory is unset, the page says which and **what to do**, instead of an error.
@@ -1323,6 +1328,9 @@ every few seconds while a run is going.
   bandwidth limit, parallel transfers, the monthly verify (on or off, day, time, sample percentage and minimum), and the
   Overview's staleness warning (2 days).
 - **Runs**: every copy, verify and folder deletion.
+- OPS3 (ADR 0115): each time the page reads the runs it checks the process of every run marked running. One whose
+  process has gone (a zombie or a reused pid included) is marked **Interrupted** there and then; one stopped with Ctrl-Z
+  shows **Frozen**, with since when and the command that ends it.
 - Links to [drive-setup.md](drive-setup.md) and the runbook's [disaster recovery](runbook-deploy.md#disaster-recovery-from-google-drive).
 
 Saving the client, connecting, disconnecting and setting keys (the credentials) ask for the step-up if you have not

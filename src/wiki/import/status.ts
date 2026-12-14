@@ -7,6 +7,7 @@
  * Whatever the state, it answers: when the wiki or the shadow sync is off, or the wiki has not been imported into the
  * bridge's own file, `blocked` says so in words with what to do, instead of the bare 409 or 503 the action routes give.
  */
+import { heldMessage, readWikiLock } from '../writer-lock.js';
 import type { CompletenessReport } from '../images/completeness.js';
 import type { WikiService } from '../service.js';
 import type { CatchUpResult, ShadowSync, SyncRunning } from './sync.js';
@@ -65,6 +66,11 @@ export interface WikiStatus {
   /** When a catch-up of this project was asked for and has not finished (queued or running). */
   readonly catchUpRequestedAt: number | null;
   readonly lastCatchUp: CatchUpResult | null;
+  /**
+   * OPS3 (ADR 0115): another writer holds the wiki's lock now (a command-line import, clone or check), read from the
+   * lock file as the page reads it, or the last run the lock turned away: who, running or frozen since when, and the fix.
+   */
+  readonly heldBy: { readonly message: string; readonly frozen: boolean; readonly since: number } | null;
   readonly images: {
     readonly clean: boolean;
     readonly verdict: string;
@@ -118,6 +124,7 @@ export function wikiStatus(i: WikiStatusInput): WikiStatus {
     running: null,
     catchUpRequestedAt: null,
     lastCatchUp: null,
+    heldBy: null,
     images: null,
     imagesError: null,
   };
@@ -240,11 +247,24 @@ export function wikiStatus(i: WikiStatusInput): WikiStatus {
       message: 'The wiki’s image directory is not set in this bridge (WIKI_IMAGE_DIR).',
       todo: 'Set WIKI_IMAGE_DIR (or leave it at its default beside the database) and restart the bridge.',
     };
+  // OPS3 (ADR 0115): who holds the writer lock now (another process: the bridge's own runs show as running above).
+  let heldBy: WikiStatus['heldBy'] = null;
+  const file = i.wiki.db.name;
+  const lockNow = file && file !== ':memory:' ? readWikiLock(file) : null;
+  if (lockNow && lockNow.info.kind !== 'gone' && lockNow.holder.pid !== process.pid) {
+    heldBy = {
+      message: heldMessage(file, lockNow.holder, lockNow.info),
+      frozen: lockNow.info.kind === 'frozen',
+      since: lockNow.holder.startedAt,
+    };
+  }
   const missingImages = images ? images.assets.missing : null;
   const waitingPages = changes.reduce((n, c) => n + c.pages, 0);
   const pendingAt = i.sync?.catchUpPending(i.project.id) ?? null;
   let summary: string;
   if (blocked) summary = blocked.message;
+  else if (heldBy)
+    summary = `The shadow sync is on but waits: ${heldBy.message.replace(/[;,]? then run this again\.$/, '.')} The sync and catch-ups wait until it is free.`;
   else if (mine) summary = `The shadow sync is on and running ${RUNNING_LABEL[mine.kind]} now.`;
   else if (pendingAt !== null)
     summary = 'The shadow sync is on; a catch-up is queued behind the run in progress.';
@@ -270,6 +290,7 @@ export function wikiStatus(i: WikiStatusInput): WikiStatus {
     running: mine ? { ...mine, label: RUNNING_LABEL[mine.kind] } : null,
     catchUpRequestedAt: pendingAt,
     lastCatchUp: i.sync?.lastCatchUp(i.project.id) ?? null,
+    heldBy,
     images,
     imagesError,
   };

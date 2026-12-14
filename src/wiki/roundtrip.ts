@@ -22,6 +22,7 @@ import { planEdit } from './edit.js';
 import { blockMarkdown } from './markdown.js';
 import { WikiService } from './service.js';
 import { canonical, WikiError } from './store.js';
+import { heldMessage, readWikiLock } from './writer-lock.js';
 
 export interface RoundtripFailure {
   readonly wiki: string;
@@ -213,6 +214,11 @@ function main(argv: string[]): number {
     );
     return 2;
   }
+  // OPS3 (ADR 0115): read-only, so it takes no writer lock; it says when a writer holds the wiki, since what it reads
+  // may be half written.
+  const held = readWikiLock(path);
+  if (held && held.info.kind !== 'gone')
+    process.stderr.write(`Note: ${heldMessage(path, held.holder, held.info)} The round trip reads the wiki as it is now.\n`);
   let svc: WikiService;
   try {
     svc = openReadOnly(path);

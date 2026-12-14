@@ -4,7 +4,7 @@
 #
 #   sudo /opt/lk-bridge/bin/env-sync.sh [options]
 #
-# deploy.sh runs it too: `--check` on every deploy, and the update itself with `deploy.sh --sync-env`.
+# deploy.sh runs it too: `--check` on every deploy, and the update itself when the file is out of step (OPS3).
 #
 # Options
 #   --check              report only; change nothing. Exit status: 0 in step, 1 changes needed (or ACTION NEEDED), 2 error.
