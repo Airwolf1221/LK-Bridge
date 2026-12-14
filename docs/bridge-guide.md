@@ -113,7 +113,7 @@ only`** (you suggest or report; only the owner decides).
 - `Canon and approval`
 - `At write scope`
 - `When the low-level tools are right`
-- `The wiki (read-only shadow copy)`
+- `The wiki (a shadow copy, and the trial wiki)`
 - `Reference` (its parts at its top; errors: `When something goes wrong`), then `Operations`
 
 ## Find and read a page

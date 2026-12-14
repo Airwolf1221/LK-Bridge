@@ -339,6 +339,7 @@ describe('the registry’s own rules', () => {
         'WIKI_IMAGE_DIR', // W2b (ADR 0108)
         'WIKI_IMAGE_SERVING', // W2b (ADR 0108)
         'WIKI_SHADOW_SYNC', // W2a (ADR 0105)
+        'WIKI_TRIAL_DB_PATH', // W3a (ADR 0112)
       ].sort(),
     );
   });
