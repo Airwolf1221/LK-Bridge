@@ -330,6 +330,8 @@ export interface Job {
   pauseRequested: boolean;
   cancelRequested: boolean;
   uncertain: boolean;
+  /** OPS2 (ADR 0112): when the nightly database prune emptied its artefacts and step payloads, or null. */
+  payloadsPrunedAt?: number | null;
   lastError: { code?: string; message: string; requestId?: string; stepNo?: number } | null;
   result: Record<string, unknown> | null;
   createdAt: number;

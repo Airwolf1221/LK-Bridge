@@ -52,6 +52,8 @@ export interface RetagRun {
   readonly reconciliationId: string | null;
   readonly actor: string;
   readonly createdAt: number;
+  /** OPS2 (ADR 0112): when the nightly database prune deleted the run's pages (its counts stay), or null. */
+  readonly pagesPrunedAt: number | null;
 }
 
 export interface Classification {
@@ -190,6 +192,7 @@ interface RunRow {
   reconciliation_id: string | null;
   actor: string;
   created_at: number;
+  pages_pruned_at?: number | null;
 }
 
 const toRun = (r: RunRow): RetagRun => ({
@@ -218,7 +221,13 @@ const toRun = (r: RunRow): RetagRun => ({
   reconciliationId: r.reconciliation_id,
   actor: r.actor,
   createdAt: r.created_at,
+  pagesPrunedAt: r.pages_pruned_at ?? null,
 });
+
+/** OPS2 (ADR 0112): the words for a run whose pages the nightly prune deleted. */
+export function prunedRunMessage(run: RetagRun): string {
+  return `Retag audit run ${run.id}'s pages were deleted by the nightly database prune on ${new Date(run.pagesPrunedAt ?? 0).toISOString().slice(0, 10)} (only the newest RETAG_RUNS_KEPT runs of a project keep them; its counts are kept): audit again.`;
+}
 
 interface BatchRow {
   id: string;
@@ -261,7 +270,7 @@ export class RetagStore {
 
   // ============================================================================================ runs
 
-  saveRun(run: Omit<RetagRun, 'createdAt'>, verdicts: readonly RetagVerdict[]): RetagRun {
+  saveRun(run: Omit<RetagRun, 'createdAt' | 'pagesPrunedAt'>, verdicts: readonly RetagVerdict[]): RetagRun {
     const at = this.now();
     const insert = this.db.prepare(
       `INSERT INTO retag_run_pages (run_id, page_id, name, scope, disposition, verdict, inputs_hash)

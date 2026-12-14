@@ -94,6 +94,7 @@ import { bridgeCoreUpgrader } from './packs/core-fix.js';
 import { RenameService } from './packs/rename/service.js';
 import { subjectRenameRefusal } from './packs/rename/guard.js';
 import { createMaintenance, type Maintenance } from './maintenance/index.js';
+import { DatabaseUpkeep } from './maintenance/database.js';
 import { createMappings, type Mappings } from './mappings/index.js';
 import { createPolicy, type Policy } from './policy/index.js';
 import { systemClock } from './lk/index.js';
@@ -1971,8 +1972,20 @@ export function createRuntime(o: RuntimeOptions): Runtime {
 
   // Chunk 6: the maintenance scheduler (budget sampler, journal prune, proposal expiry, SQLite optimise). Its state is
   // in SQLite; at most one overdue run per job happens now, before any timer fires.
+  // OPS2 (ADR 0112): the database's prunes (budget samples, finished jobs' payloads, retag runs' pages), the vacuum
+  // after each, and the measurement of the largest tables for the Maintenance page's Database card.
+  const upkeep = new DatabaseUpkeep({
+    db: o.db,
+    settings: {
+      budgetSampleRetentionDays: maintenanceSettings.budgetSampleRetentionDays,
+      retagRunsKept: maintenanceSettings.retagRunsKept,
+      journal: config.journal,
+    },
+    now: () => (o.clock ?? systemClock).now(),
+  });
   const maintenance = createMaintenance({
     db: o.db,
+    upkeep,
     engine,
     projects,
     policy,

@@ -15,6 +15,7 @@ import { selectionArgs, selectionFrom } from './schemas.js';
 import { applySelection, leftOutWords, selectionOf } from '../../jobs/selection.js';
 import type { RetagVerdict } from '../../packs/retag/engine.js';
 import { RetagError, type RetagService } from '../../packs/retag/service.js';
+import { prunedRunMessage } from '../../packs/retag/store.js';
 import type { McpToolContext, McpToolProvider, McpToolResult } from '../server.js';
 import { liveReader } from './appraisal.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
@@ -226,6 +227,8 @@ export function retagTools(deps: ToolDeps): McpToolProvider[] {
                   },
                   pd,
                 );
+              if (run.pagesPrunedAt !== null)
+                return errorResult({ code: 'RUN_PAGES_PRUNED', message: prunedRunMessage(run) }, pd);
               verdicts = s.r.store.verdicts(run.id);
             } else {
               const given = [args.page, args.under, args.all ? 'all' : undefined].filter(

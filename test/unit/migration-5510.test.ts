@@ -40,6 +40,7 @@ it.each(['undated_events', 'narrative_kind'])('upgrades a database that used 550
       '5750_edits_on_formatted_text.sql', // C1.1 (ADR 0099): clean-up exclusions, negated-mention links, re-planned items
       '5760_answers_and_corrections.sql', // I1.3 (ADR 0102): answers, Not now, per-passage corrections, refused blocks
       '5770_sweep_lessons.sql', // I1.4 (ADR 0103): drop-in terms and explanations, reports reopened, structured proposals
+      '5780_database_upkeep.sql', // OPS2 (ADR 0112): pruned payloads and retag pages, the upkeep results
     ]);
     if (undated) {
       expect(db.prepare('SELECT * FROM undated_decisions').get()).toMatchObject({

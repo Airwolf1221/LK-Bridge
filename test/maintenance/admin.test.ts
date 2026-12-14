@@ -30,6 +30,9 @@ describe('routes and auth', () => {
         'POST /api/admin/maintenance/:id/disable',
         'PUT /api/admin/maintenance/:id/schedule',
         'POST /api/admin/maintenance/:id/run',
+        // OPS2 (ADR 0112): the Database card.
+        'GET /api/admin/maintenance/database',
+        'POST /api/admin/maintenance/database/measure',
       ]),
     );
   });
@@ -94,6 +97,7 @@ describe('the registry', () => {
       'snapshot-full', // v2 E1a
       'snapshot-prune',
       'snapshot-verify',
+      'database-prune',
     ]);
     expect(r.json.jobs[0]).toMatchObject({
       name: 'Budget sampler',
@@ -204,6 +208,35 @@ describe('changes', () => {
     expect((await stack.post('/api/admin/maintenance/budget-sampler/run')).status).toBe(202);
     await until(() => stack.runtime.maintenance.scheduler.get('budget-sampler').lastRun !== null);
     expect(await points()).toBeGreaterThan(before);
+  });
+
+  it('OPS2: database-prune reports each prune, vacuums, measures, and the Database card shows it all', async () => {
+    const before = (await stack.get('/api/admin/maintenance/database')).json.database;
+    expect(before).toMatchObject({
+      autoVacuum: 'incremental', // a new database has it from the start
+      prunes: { 'budget-samples': null, 'job-payloads': null, 'retag-pages': null },
+      settings: { budgetSampleRetentionDays: 14, retagRunsKept: 3 },
+      journal: {
+        retentionDays: expect.any(Number),
+        maxBytes: expect.any(Number),
+        entries: expect.any(Number),
+      },
+      jobsWindow: { by: 'age' },
+    });
+    expect(before.fileBytes).toBeGreaterThan(0);
+    expect((await stack.post('/api/admin/maintenance/database-prune/run')).status).toBe(202);
+    await until(() => stack.runtime.maintenance.scheduler.get('database-prune').lastRun !== null);
+    const job = (await stack.get('/api/admin/maintenance/database-prune')).json.job;
+    expect(job.history[0].detail).toMatch(
+      /Budget samples: deleted \d+ rows? from budget_samples.*Finished jobs: emptied .*Retag audit runs: deleted .*Vacuum: gave .*Measured the largest tables/,
+    );
+    const after = (await stack.get('/api/admin/maintenance/database')).json.database;
+    for (const n of ['budget-samples', 'job-payloads', 'retag-pages'])
+      expect(after.prunes[n]).toMatchObject({ removed: expect.any(Array), freedBytes: expect.any(Number) });
+    expect(after.vacuum).toMatchObject({ mode: 'incremental' });
+    expect(after.sizes.top.length).toBeGreaterThan(0);
+    // Measure now answers at once.
+    expect((await stack.post('/api/admin/maintenance/database/measure', {})).status).toBe(202);
   });
 
   it('the Jobs page can filter maintenance runs by origin', async () => {

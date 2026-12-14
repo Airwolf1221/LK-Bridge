@@ -42,6 +42,8 @@ interface Run {
   reconciliationId: string | null;
   actor: string;
   createdAt: number;
+  /** OPS2 (ADR 0112): when the nightly prune deleted its pages. */
+  pagesPrunedAt?: number | null;
 }
 interface PageView {
   pageId: string;
@@ -225,7 +227,7 @@ function AuditTab({ overview, onChanged }: { overview: Overview; onChanged: () =
   const [filter, setFilter] = useState<Filter | ''>('correction');
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const q = new URLSearchParams({ limit: '500', ...(filter ? { filter } : {}) });
-  const pages = useScopedApi<{ run: Run; total: number; pages: PageView[] }>(
+  const pages = useScopedApi<{ run: Run; total: number; pages: PageView[]; pruned?: string | null }>(
     runId ? `/tagging/runs/${runId}?${q.toString()}` : null,
   );
   const audit = (scope: Record<string, unknown>) =>
@@ -276,6 +278,7 @@ function AuditTab({ overview, onChanged }: { overview: Overview; onChanged: () =
               <option key={x.id} value={x.id}>
                 {new Date(x.createdAt).toISOString().slice(0, 16)} · {x.counts.correction} corrections,{' '}
                 {x.counts.hold} holds, {x.counts.exception} exceptions, {x.counts.compliant} compliant
+                {x.pagesPrunedAt ? ' (pages deleted by retention)' : ''}
               </option>
             ))}
           </select>
@@ -293,6 +296,11 @@ function AuditTab({ overview, onChanged }: { overview: Overview; onChanged: () =
           <option value="excluded">Excluded</option>
         </select>
       </label>
+      {pages.data?.pruned && (
+        <div className="note" role="status">
+          {pages.data.pruned}
+        </div>
+      )}
       {!runId ? (
         <Empty>No audit yet.</Empty>
       ) : !pages.data ? (

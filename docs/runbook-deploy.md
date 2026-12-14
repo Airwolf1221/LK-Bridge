@@ -718,6 +718,70 @@ sudo ls -l /etc/lk-bridge/
   the backup in place with mode 0600. Nothing is deleted: remove the `restore-aside-…` directory when you are sure. A
   backup from an older release is fine: the bridge applies the missing migrations when it starts.
 
+## Reclaiming the database's space (OPS2) ✋
+
+Since OPS2 ([ADR 0112](adr/0112-ops2-the-database-stops-growing.md)) the nightly `database-prune` (03:50 London, after
+the journal prune) deletes old budget samples, the payloads of old finished jobs that wrote nothing and the pages of
+old retag audit runs, and reports each on the Maintenance page's **Database** card (table, rows, space). Deleting rows
+does not shrink a SQLite file: the space goes on its free list and is reused. To give it back to the disk, the database
+must use **incremental auto-vacuum**. A database made by this release has it; an existing one needs **one full
+VACUUM, with the bridge stopped**. The card shows "auto-vacuum none" in amber until then.
+
+Do it **after the first nightly prune** (or after **Run now** on `database-prune`), so the VACUUM also compacts what
+the prune freed. It rewrites the whole file: on the 2.1 GB database of 13 December, allow a few minutes (roughly a
+minute or two per GiB; the command prints the time taken).
+
+1. A fresh backup first (the nightly one is fine if it is from today):
+
+   ```bash
+   sudo systemctl start lk-bridge-backup.service
+   ```
+
+2. Check it can run, changing nothing (it says the file's size, whether anything has the database open, and the free
+   disk it needs: the file's size where the database is and where SQLite writes its temporary copy, twice that when
+   both are the same disk):
+
+   ```bash
+   sudo systemctl stop lk-bridge
+   ```
+
+   ```bash
+   sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run --silent db:vacuum -- --db /var/lib/lk-bridge/bridge.db --dry-run
+   ```
+
+3. Vacuum. It prints each step, a line every 30 seconds while it works, then the time taken and the size before and
+   after. It refuses, changing nothing, while anything (the bridge, an off-site copy, a `sqlite3` shell) has the file
+   open, or when the disk is short; then it says what to do. If the temporary copy's disk is short, point
+   `SQLITE_TMPDIR` at a directory on a disk with room (for example `SQLITE_TMPDIR=/var/lib/lk-bridge/tmp`, made by
+   `lkbridge` first). Choose a time clear of the nightly backup (04:15) and the off-site copy's runs (00:45 and 04:45):
+   either would wait for the database, or fail and say so.
+
+   ```bash
+   sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run --silent db:vacuum -- --db /var/lib/lk-bridge/bridge.db
+   ```
+
+4. Start the bridge and check the card says **auto-vacuum incremental**:
+
+   ```bash
+   sudo systemctl start lk-bridge
+   ```
+
+   ```bash
+   sudo -u lkbridge /opt/lk-bridge/app/deploy/healthcheck.sh
+   ```
+
+From then on each prune is followed by an incremental vacuum that gives the freed pages back in small steps, and the
+card's **Vacuum** line says how much. A failed VACUUM is rolled back by SQLite (the database is as it was). A database
+**restored from a backup taken before this** is back to "none": run the steps again. The off-site copy and the
+nightly backup need nothing: they copy whatever mode the file has.
+
+**What is kept, and the settings** (Settings page; each applies at the next start): `BUDGET_SAMPLE_RETENTION_DAYS`
+(14; at least 2, since the Budgets page charts 48 hours at most), `RETAG_RUNS_KEPT` (3 per project; the latest always,
+and any run an open reconciliation or a batch being proposed or run names). Finished jobs follow the write journal's
+own `JOURNAL_RETENTION_DAYS` and `JOURNAL_MAX_BYTES`, unchanged; a job that wrote anything keeps its payloads (Revert,
+Review and the proposals read them), as does any job that is running, paused, resumable, uncertain, unreviewed or still
+in the journal. The card shows the journal's size against its cap, for you to decide on it.
+
 ## Wiki images (W2b) ✋
 
 [ADR 0108](adr/0108-w2b-images-backups-and-import-refinements.md). The wiki's images are files on this server, one

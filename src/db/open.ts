@@ -27,6 +27,9 @@ export function openDatabase(path: string, options: OpenDatabaseOptions = {}): D
     db.close();
     throw new Error(`${path} is the wiki's database (ADR 0104): the bridge never opens it. Check DB_PATH.`);
   }
+  // OPS2 (ADR 0112): a new database uses incremental auto-vacuum, so pruned space can be given back to the file system.
+  // SQLite takes the mode only before the first table is made; an existing file needs `npm run db:vacuum` once.
+  if ((db.pragma('page_count', { simple: true }) as number) === 0) db.pragma('auto_vacuum = INCREMENTAL');
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   db.pragma('busy_timeout = 5000');
