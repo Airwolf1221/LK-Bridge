@@ -4,7 +4,8 @@
  * watched, and a tiny control server (port + 1) the test uses to start work. Throwaway secrets only; nothing real.
  */
 import { createServer } from 'node:http';
-import { mkdtempSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hashPassword } from '../../src/auth/password.js';
@@ -14,6 +15,8 @@ import { runMigrations } from '../../src/db/migrate.js';
 import { openDatabase } from '../../src/db/open.js';
 import { systemClock } from '../../src/lk/index.js';
 import { createBridge } from '../../src/server.js';
+import { WikiService } from '../../src/wiki/service.js';
+import { buildReaderWorld } from '../wiki/reader-world.js';
 import { randomBytes } from 'node:crypto';
 import { MockLk, type MockRequest, type MockResponse } from '../contract/mock-lk.js';
 import { SidebarModel } from '../facts/sidebar-model.js';
@@ -118,6 +121,35 @@ const mock = new MockLk({ clock: systemClock, apiKey: API_KEY, respond: model.re
 const lkUrl = await mock.start();
 
 const dir = mkdtempSync(join(tmpdir(), 'lkb-e2e-'));
+
+// W4a (ADR 0119): a wiki for the reader (the reader world of test/wiki/reader-world.ts, as live and as the trial), with
+// a real WebP portrait in its image store. Written before the bridge starts; nothing here is real.
+const wikiPaths = {
+  live: join(dir, 'wiki.db'),
+  trial: join(dir, 'wiki-trial.db'),
+  images: join(dir, 'wiki-images'),
+};
+{
+  const sharp = (await import('sharp')).default;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="400"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d9a35c"/><stop offset="1" stop-color="#5c3a2e"/></linearGradient></defs><rect width="320" height="400" fill="url(#g)"/><circle cx="160" cy="150" r="70" fill="#2b1d1a"/><path d="M40 400 C60 260 260 260 280 400 Z" fill="#2b1d1a"/></svg>`;
+  const webp = await sharp(Buffer.from(svg)).webp({ quality: 80 }).toBuffer();
+  const sha = createHash('sha256').update(webp).digest('hex');
+  const at = join(wikiPaths.images, sha.slice(0, 2), sha.slice(2, 4));
+  mkdirSync(at, { recursive: true });
+  writeFileSync(join(at, `${sha}.webp`), webp);
+  for (const [path, slug] of [
+    [wikiPaths.live, 'test'],
+    [wikiPaths.trial, 'test-trial'],
+  ] as const) {
+    const w = WikiService.open(path);
+    buildReaderWorld(w, slug, { portraitSha: sha });
+    w.db
+      .prepare('UPDATE image_files SET bytes = ?, width = 320, height = 400 WHERE sha256 = ?')
+      .run(webp.length, sha);
+    w.close();
+  }
+}
+
 const db = openDatabase(join(dir, 'bridge.db'));
 runMigrations(db);
 const publicUrl = `http://127.0.0.1:${PORT}`;
@@ -134,6 +166,11 @@ const config = loadConfig({
   JWT_SIGNING_KEY: secret(),
   // OPS2: the encrypted secret store (a throwaway key made here).
   SECRETS_MASTER_KEY: secret(),
+  // W4a (ADR 0119): the wiki the reader reads (above).
+  WIKI_ENABLED: 'true',
+  WIKI_DB_PATH: wikiPaths.live,
+  WIKI_TRIAL_DB_PATH: wikiPaths.trial,
+  WIKI_IMAGE_DIR: wikiPaths.images,
 });
 const authConfig = loadAuthConfig({
   BRIDGE_PUBLIC_URL: publicUrl,
@@ -158,6 +195,8 @@ const { app, runtime } = await createBridge({
     return fetch(input, init);
   },
 });
+// W4a: the bridge's main() opens the wiki at start; createBridge leaves it to the caller, as here.
+runtime.wiki.attach(WikiService.open(wikiPaths.live, { bridgeDbPath: join(dir, 'bridge.db') }));
 await app.listen({ host: '127.0.0.1', port: PORT });
 
 const engine = runtime.engine;

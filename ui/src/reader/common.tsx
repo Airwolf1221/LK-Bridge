@@ -1,0 +1,253 @@
+/**
+ * W4a (ADR 0119): the reading view's shared parts: the shapes of `/api/admin/wiki/read/…`, the reader's own address
+ * parameters (`wiki` and `asOf`, carried from page to page so a shared link keeps them), links that keep them, and how a
+ * fact's truth is said.
+ */
+import type { MouseEvent, ReactNode } from 'react';
+import { useCallback } from 'react';
+import { BASE, useRoute } from '../router';
+import { useScopedApi } from '../project';
+import type { Resource } from '../hooks';
+
+export interface ReaderDate {
+  text: string;
+  present: boolean;
+  presentText: string | null;
+}
+
+export interface ReaderFact {
+  fact: string;
+  property: string;
+  label: string;
+  value: string;
+  entity?: { uid: string; href: string; type: string };
+  truth: string;
+  reason?: string;
+  status?: string;
+  start: string | null;
+  end: string | null;
+  note?: string;
+}
+
+export interface EntityPageData {
+  wiki: 'live' | 'trial';
+  slug: string;
+  date: ReaderDate;
+  arrival: {
+    uid: string;
+    via?: {
+      kind: 'former' | 'folded' | 'merged' | 'deleted';
+      words: string;
+      formerly?: string;
+      from?: string;
+    };
+  };
+  uid: string;
+  address: string;
+  href: string;
+  type: string;
+  typeLabel: string;
+  name: { name: string; truth: string; reason?: string };
+  otherNames: { name: string; truth: string; reason?: string }[];
+  names: { name: string; start: string | null; end: string | null; current: boolean }[];
+  person: { uid: string; name: string; href: string } | null;
+  identity: ReaderFact[];
+  lives: {
+    uid: string;
+    ordinal: number;
+    name: string;
+    href: string;
+    current: boolean;
+    names: { name: string; truth: string; reason?: string }[];
+    facts: ReaderFact[];
+  }[];
+  portrait: { uid: string; name: string; src: string } | null;
+  stub: boolean;
+  documents: { uid: string; name: string; slug: string; scope: string[] }[];
+  generated: { key: 'relationships' | 'timeline' | 'questions' | 'mentions'; label: string }[];
+  sidebar: {
+    belongs: ReaderFact[];
+    containedIn: { uid: string; name: string; href: string; truth: string; status?: string }[];
+    links: {
+      rel: string;
+      direction: 'outgoing' | 'incoming';
+      name: string;
+      href: string;
+      type?: string;
+      document?: string;
+    }[];
+    tags: string[];
+    workstreams: { uid: string; title: string }[];
+    facts: ReaderFact[];
+  };
+}
+
+export interface Ambiguity {
+  wiki: 'live' | 'trial';
+  date: ReaderDate;
+  ambiguous: {
+    ref: string;
+    choices: { uid: string; name: string; type: string; address: string; how: string }[];
+  };
+}
+
+export interface InfoData {
+  wiki: 'live' | 'trial';
+  slug: string;
+  name: string;
+  date: ReaderDate;
+  trial: boolean;
+  documents: number;
+}
+
+// --------------------------------------------------------------------------------------------- the address
+
+/** The reader's own parameters, from the address: which wiki and as of when. */
+export function useReaderParams(): { wiki: 'live' | 'trial'; asOf: string | null } {
+  const { query } = useRoute();
+  return { wiki: query.get('wiki') === 'trial' ? 'trial' : 'live', asOf: query.get('asOf') };
+}
+
+/** `?wiki=trial&asOf=…` (only what differs from the defaults), to append to a reader address. */
+export function paramsOf(
+  p: { wiki: 'live' | 'trial'; asOf: string | null },
+  extra: Record<string, string> = {},
+) {
+  const q = new URLSearchParams();
+  if (p.wiki === 'trial') q.set('wiki', 'trial');
+  if (p.asOf) q.set('asOf', p.asOf);
+  for (const [k, v] of Object.entries(extra)) if (v !== '') q.set(k, v);
+  const s = q.toString();
+  return s ? `?${s}` : '';
+}
+
+/** An API path of the reader's, with the wiki and date of the address. */
+export function useReadApi<T>(path: string | null, extra: Record<string, string> = {}): Resource<T> {
+  const p = useReaderParams();
+  const q = new URLSearchParams(extra);
+  if (p.wiki === 'trial') q.set('wiki', 'trial');
+  if (p.asOf) q.set('asOf', p.asOf);
+  const s = q.toString();
+  return useScopedApi<T>(
+    path === null ? null : `/wiki/read/${path}${s ? `${path.includes('?') ? '&' : '?'}${s}` : ''}`,
+  );
+}
+
+/** Splits a server address (`/ui/w/x/y#b_…`) into the router's path and hash. */
+export function innerOf(href: string): { path: string; hash: string } {
+  const [p, h = ''] = href.split('#');
+  const path = (p ?? '').startsWith(BASE) ? (p ?? '').slice(BASE.length) : (p ?? '');
+  return { path: path.replace(/\?.*$/, ''), hash: h };
+}
+
+/** Goes to a reader address, keeping the wiki and the date. */
+export function useGo(): (href: string, extra?: Record<string, string>) => void {
+  const { navigate } = useRoute();
+  const p = useReaderParams();
+  return useCallback(
+    (href: string, extra: Record<string, string> = {}) => {
+      const { path, hash } = innerOf(href);
+      navigate(`${path}${paramsOf(p, extra)}${hash ? `#${hash}` : ''}`);
+      // The router does not report a new hash: a document showing the block hears it from this event.
+      window.dispatchEvent(new Event('wiki-hash'));
+      if (!hash) window.scrollTo?.(0, 0);
+    },
+    [navigate, p],
+  );
+}
+
+/** A link to a reader address (server `/ui/w/…` or inner `/w/…`) that keeps the wiki and the date. */
+export function WLink({
+  href,
+  children,
+  className,
+  extra,
+  title,
+}: {
+  href: string;
+  children: ReactNode;
+  className?: string;
+  extra?: Record<string, string>;
+  title?: string;
+}) {
+  const p = useReaderParams();
+  const go = useGo();
+  const { path, hash } = innerOf(href);
+  const full = `${BASE}${path}${paramsOf(p, extra)}${hash ? `#${hash}` : ''}`;
+  return (
+    <a
+      href={full}
+      className={className}
+      title={title}
+      onClick={(e: MouseEvent<HTMLAnchorElement>) => {
+        if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        go(href, extra);
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
+// --------------------------------------------------------------------------------------------- truth in words
+
+/** How sure a fact is, as a label (nothing for plain established truth: nothing is rounded into certainty). */
+export function Truth({ truth, reason, status }: { truth: string; reason?: string; status?: string }) {
+  const parts: ReactNode[] = [];
+  if (truth === 'possibly')
+    parts.push(
+      <span key="t" className="truth truth-possibly" title={reason}>
+        possibly{reason ? `: ${reason}` : ''}
+      </span>,
+    );
+  else if (truth === 'unresolved' || truth === 'contested')
+    parts.push(
+      <span key="t" className={`truth truth-${truth}`} title={reason}>
+        {truth}
+      </span>,
+    );
+  if (
+    status &&
+    !(truth === 'contested' && status === 'contested') &&
+    !(truth === 'unresolved' && status === 'unresolved')
+  )
+    parts.push(
+      <span key="s" className={`truth truth-${status.split(' ')[0] ?? 'status'}`}>
+        {status}
+      </span>,
+    );
+  return parts.length ? <> {parts}</> : null;
+}
+
+/** A fact's value (linked when it is an entity), its dates and its truth. */
+export function FactValue({ f, dates = true }: { f: ReaderFact; dates?: boolean }) {
+  const when =
+    dates && (f.start || f.end)
+      ? [f.start ? `from ${f.start}` : '', f.end ? `until ${f.end}` : ''].filter(Boolean).join(' ')
+      : '';
+  return (
+    <>
+      {f.entity ? <WLink href={f.entity.href}>{f.value}</WLink> : <span>{f.value}</span>}
+      {when && <span className="muted small-text"> ({when})</span>}
+      <Truth
+        truth={f.truth}
+        {...(f.reason ? { reason: f.reason } : {})}
+        {...(f.status ? { status: f.status } : {})}
+      />
+      {f.note && <span className="muted small-text fact-note"> · {f.note}</span>}
+    </>
+  );
+}
+
+export const TYPE_NAMES: Record<string, string> = {
+  character: 'Characters',
+  place: 'Places',
+  polity: 'Polities',
+  institution: 'Institutions',
+  event: 'Events',
+  relationship: 'Relationships',
+  office: 'Offices',
+  artefact: 'Artefacts',
+  image: 'Images',
+};

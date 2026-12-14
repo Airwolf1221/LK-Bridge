@@ -54,7 +54,12 @@ const t = (text: string, extra: { marks?: ('bold' | 'italic')[]; href?: string }
 });
 const p = (...content: Inline[]): BlockContent => ({ type: 'paragraph', content });
 
-export function buildReaderWorld(svc: WikiService, slug: string, o: { create?: boolean } = {}): ReaderWorld {
+export function buildReaderWorld(
+  svc: WikiService,
+  slug: string,
+  o: { create?: boolean; portraitSha?: string } = {},
+): ReaderWorld {
+  const sha = o.portraitSha ?? PORTRAIT_SHA;
   if (o.create !== false) svc.createWiki(slug, 'Arkona', ARKONA_CALENDAR);
   for (const [key, def] of Object.entries(IMPORT_TYPES)) svc.defineType(slug, key, def, { approved: true });
   const cal = svc.calendar(slug);
@@ -181,7 +186,7 @@ export function buildReaderWorld(svc: WikiService, slug: string, o: { create?: b
       content: {
         type: 'image',
         state: 'local',
-        file: PORTRAIT_SHA,
+        file: sha,
         image: a.$img!,
         title: 'Mehrana, as she is',
       },
@@ -224,10 +229,10 @@ export function buildReaderWorld(svc: WikiService, slug: string, o: { create?: b
     .prepare(
       "INSERT OR IGNORE INTO image_files (sha256, bytes, width, height, mode, created_at) VALUES (?, 100, 64, 64, 'converted', 0)",
     )
-    .run(PORTRAIT_SHA);
+    .run(sha);
   svc.db
     .prepare('INSERT INTO images (entity_id, wiki_id, file_sha256) VALUES (?, ?, ?)')
-    .run(id(a.$img!), w.id, PORTRAIT_SHA);
+    .run(id(a.$img!), w.id, sha);
 
   return {
     mehrana: a.$m!,

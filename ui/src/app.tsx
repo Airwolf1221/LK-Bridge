@@ -47,6 +47,7 @@ import { InconsistenciesPage } from './pages/inconsistencies';
 import { WikiReviewPage } from './pages/wiki-review';
 import { WikiQuestionsPage } from './pages/wiki-questions';
 import { CleanupPage } from './pages/cleanup';
+import { ReaderPage } from './pages/reader';
 
 type Theme = 'system' | 'light' | 'dark';
 
@@ -94,6 +95,8 @@ export const NAV: NavItem[] = [
   { to: '/wiki-review', label: 'Wiki review', group: 'Repository' },
   // W3b (ADR 0114): the wiki's questions for the owner, answered (and made rulings) there.
   { to: '/wiki-questions', label: 'Wiki questions', group: 'Repository' },
+  // W4a (ADR 0119): the wiki's reading view, a surface of its own (no admin sidebar).
+  { to: '/w', label: 'Read the wiki', group: 'Repository' },
   { to: '/snapshots', label: 'Snapshots', group: 'Backups & Recovery' },
   { to: '/writers', label: 'Concurrent Writers', group: 'Limits' },
   { to: '/budgets', label: 'Request Budgets', group: 'Limits' },
@@ -153,7 +156,13 @@ export const SUB_PAGES: { module: string; parent: string }[] = [
 ];
 
 /** The router's table: a path, whether its sub-paths (`/jobs/abc`) are served too, and the page. */
-export const ROUTES: { path: string; prefix?: boolean; render: (session: SessionInfo) => ReactNode }[] = [
+export const ROUTES: {
+  path: string;
+  prefix?: boolean;
+  /** W4a: served without the dashboard's shell (the reader has a layout of its own). */
+  bare?: boolean;
+  render: (session: SessionInfo) => ReactNode;
+}[] = [
   { path: '/', render: () => <OverviewPage /> },
   { path: '/jobs', prefix: true, render: () => <JobsPage /> },
   { path: '/audit', render: () => <AuditLogPage /> },
@@ -193,6 +202,7 @@ export const ROUTES: { path: string; prefix?: boolean; render: (session: Session
   { path: '/wiki-review', render: () => <WikiReviewPage /> },
   { path: '/wiki-questions', render: () => <WikiQuestionsPage /> },
   { path: '/cleanup', render: () => <CleanupPage /> },
+  { path: '/w', prefix: true, bare: true, render: () => <ReaderPage /> },
 ];
 
 /** The Evaluation helper on a page of its own (it is also a panel on Tool calls), open from the start. */
@@ -376,6 +386,15 @@ function Shell({ session }: { session: SessionInfo }) {
   );
 }
 
+/** The dashboard's shell, or a page with a layout of its own (the reader) without it. */
+function Frame({ session }: { session: SessionInfo }) {
+  const { path } = useRoute();
+  const bare = ROUTES.find(
+    (r) => r.bare && (path === r.path || (r.prefix === true && path.startsWith(`${r.path}/`))),
+  );
+  return bare ? <>{bare.render(session)}</> : <Shell session={session} />;
+}
+
 export function App({ session, createSource }: { session: SessionInfo; createSource?: SourceFactory }) {
   return (
     <ToastProvider>
@@ -384,7 +403,7 @@ export function App({ session, createSource }: { session: SessionInfo; createSou
           <StreamProvider {...(createSource ? { createSource } : {})}>
             <ProjectProvider>
               <ReauthProvider totp={session.totpEnabled === true}>
-                <Shell session={session} />
+                <Frame session={session} />
               </ReauthProvider>
             </ProjectProvider>
           </StreamProvider>
