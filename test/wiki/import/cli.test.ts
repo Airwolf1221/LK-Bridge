@@ -68,7 +68,25 @@ it('imports from a bridge database file and an on-disk snapshot store, then comp
     expect(shadow.pages.compared).toBeGreaterThan(5);
     const svc = WikiService.open(wiki);
     expect(svc.entity('arkona', 'Mehrana al-Khalid').type).toBe('character');
+    // W3b (ADR 0114): once primary, the import refuses; --rebuild needs the owner to name the wiki.
+    svc.db.prepare('UPDATE wikis SET primary_since = ?').run(Date.UTC(2026, 11, 14));
     svc.close();
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      expect(await main('import', ['--wiki', wiki, '--json'])).toBe(2);
+      expect(String(err.mock.calls.at(-1)![0])).toContain('has been primary since');
+      expect(await main('import', ['--wiki', wiki, '--json', '--rebuild'])).toBe(2);
+      expect(String(err.mock.calls.at(-1)![0])).toContain('--confirm-rebuild arkona');
+      expect(
+        await main('import', ['--wiki', wiki, '--json', '--rebuild', '--confirm-rebuild', 'other']),
+      ).toBe(2);
+      expect(await main('import', ['--wiki', wiki, '--json', '--check'])).toBe(0);
+      expect(
+        await main('import', ['--wiki', wiki, '--json', '--rebuild', '--confirm-rebuild', 'arkona']),
+      ).toBe(0);
+    } finally {
+      err.mockRestore();
+    }
   } finally {
     out.mockRestore();
     vi.unstubAllEnvs();

@@ -172,6 +172,8 @@ export function generateWorld(size: WorldSize, o: GenerateOptions = {}): World {
 
   let clock = Date.UTC(2026, 11, 12);
   const w = WikiService.open(o.path ?? ':memory:', {
+    // W3b (ADR 0114): a generated world stands for imported content, written unchecked (the names in its prose unlinked).
+    liveChecks: false,
     now: () => (clock += 1000),
     random: seededRandom((o.seed ?? 611) + 1),
   });

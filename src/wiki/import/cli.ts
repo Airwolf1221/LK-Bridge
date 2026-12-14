@@ -20,6 +20,9 @@
  *   snapshot holds stays missing and listed; the running bridge's shadow sync fetches it through the governor.
  *   --rulings <file.json> records the owner's rulings (identity, image authority) in the wiki before the import obeys
  *   them (ADR 0108).
+ * - W3b (ADR 0114): a writing import into a primary wiki (the canon, WIKI_MODE=primary) is refused. `--rebuild
+ *   --confirm-rebuild <wiki slug>` lays LegendKeeper over it all the same; the slug, typed by the owner, is the
+ *   confirmation. A refusal exits 2 and says why. A dry run (--check) or a plan is never refused.
  * - `wiki:images`: the image completeness report (clean, or what is not). Writes nothing. --quick checks that each file
  *   exists without hashing it. Exits 0 when clean, 1 when not.
  *
@@ -39,6 +42,7 @@ import { summarisePlan } from './plan.js';
 import { reportJson, summarise } from './report.js';
 import { shadowCompare, summariseShadow } from './shadow.js';
 import { BridgeReader, openBridgeReadOnly, storeSource } from './source.js';
+import { WikiError } from '../store.js';
 
 function arg(argv: readonly string[], name: string): string | undefined {
   const i = argv.indexOf(name);
@@ -96,21 +100,49 @@ export async function main(command: string, argv: readonly string[]): Promise<nu
         const v = Number(reader.setting(key));
         return Number.isFinite(v) && v > 0 ? v : dflt;
       };
-      const r = await runImport(svc, reader, source, {
-        ...(rulings ? { rulings } : {}),
-        ...(images && !planOnly ? { imageDir: images } : {}),
-        imageConcurrency: Math.min(4, num('WIKI_IMAGE_CONCURRENCY', 2)),
-        imageLimits: {
-          maxPixels: num('IMAGE_MAX_PIXELS', 100_000_000),
-          maxFrames: num('IMAGE_MAX_FRAMES', 300),
-          timeoutMs: num('IMAGE_CONVERT_TIMEOUT_MS', 60_000),
-        },
-        ...(project ? { project } : {}),
-        ...(batch ? { batch: Number(batch) } : {}),
-        ...(check ? { dryRun: true, kind: 'check' as const } : {}),
-        ...(planOnly ? { planOnly: true } : {}),
-        ...(json ? {} : { log: (m: string) => process.stderr.write(`${m}\n`) }),
-      });
+      const rebuild = argv.includes('--rebuild');
+      if (rebuild && !check) {
+        const primary = svc.db
+          .prepare<[], { slug: string }>('SELECT slug FROM wikis WHERE primary_since IS NOT NULL')
+          .all()
+          .map((w) => w.slug);
+        const confirmed = arg(argv, '--confirm-rebuild');
+        if (!confirmed || !primary.includes(confirmed)) {
+          process.stderr.write(
+            primary.length
+              ? `--rebuild lays LegendKeeper over a primary wiki, replacing what was written in it since. Confirm by ` +
+                  `naming it: --confirm-rebuild ${primary.join(' or ')}. Take a backup first.\n`
+              : '--rebuild is only for a primary wiki, and this file has none: run the import without it.\n',
+          );
+          return 2;
+        }
+      }
+      let r: Awaited<ReturnType<typeof runImport>>;
+      try {
+        r = await runImport(svc, reader, source, {
+          ...(rebuild && !check ? { rebuild: true } : {}),
+          ...(rulings ? { rulings } : {}),
+          ...(images && !planOnly ? { imageDir: images } : {}),
+          imageConcurrency: Math.min(4, num('WIKI_IMAGE_CONCURRENCY', 2)),
+          imageLimits: {
+            maxPixels: num('IMAGE_MAX_PIXELS', 100_000_000),
+            maxFrames: num('IMAGE_MAX_FRAMES', 300),
+            timeoutMs: num('IMAGE_CONVERT_TIMEOUT_MS', 60_000),
+          },
+          ...(project ? { project } : {}),
+          ...(batch ? { batch: Number(batch) } : {}),
+          ...(check ? { dryRun: true, kind: 'check' as const } : {}),
+          ...(planOnly ? { planOnly: true } : {}),
+          ...(json ? {} : { log: (m: string) => process.stderr.write(`${m}\n`) }),
+        });
+      } catch (e) {
+        // A primary wiki: the refusal says why and what to do, without a stack trace.
+        if (e instanceof WikiError && e.code === 'WIKI_PRIMARY') {
+          process.stderr.write(`${e.message}\n`);
+          return 2;
+        }
+        throw e;
+      }
       if (planOnly) {
         if (reportFile) writeFileSync(reportFile, `${JSON.stringify(r.plan, null, 2)}\n`);
         process.stdout.write(

@@ -282,7 +282,11 @@ export function describeChange(
       const a = c.before as EntityState | null;
       const b = c.after as EntityState;
       if (!a) return `creates ${b.type} “${b.displayName}” (${c.uid})`;
+      if (b.deleted && !a.deleted && b.redirect)
+        return `“${a.displayName}” goes into ${say.entityName(b.redirect)}: its uid and addresses will redirect to ${say.entityName(b.redirect)} (${c.uid})`;
       if (b.deleted && !a.deleted) return `deletes ${b.type} “${a.displayName}” (${c.uid})`;
+      if (a.deleted && !b.deleted)
+        return `restores ${b.type} “${b.displayName}”${a.redirect ? `, removing its redirect to ${say.entityName(a.redirect)}` : ''} (${c.uid})`;
       if (a.displayName !== b.displayName)
         return `“${a.displayName}” is now called “${b.displayName}” (${c.uid})`;
       if (a.type !== b.type) return `“${b.displayName}” is now a ${b.type}, not a ${a.type} (${c.uid})`;

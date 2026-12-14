@@ -107,7 +107,7 @@ describe('agents’ writes (W3a)', () => {
     for (let i = -1; i < 10; i++) {
       // Set-up, not timed: the entity, its 20 documents, and 200 blocks elsewhere mentioning it.
       const ops: Record<string, unknown>[] = [
-        { op: 'create_entity', ref: '$from', type: 'place', name: `Merged ${run} ${i}` },
+        { op: 'create_entity', ref: '$from', type: 'place', name: `Merged ${run} ${i}`, distinct: true },
       ];
       for (let d = 0; d < 20; d++) {
         ops.push({ op: 'create_document', ref: `$d${d}`, entity: '$from', name: `Part ${d}` });

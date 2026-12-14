@@ -21,6 +21,7 @@ import { shadowCompare } from '../../wiki/import/shadow.js';
 import { reportJson } from '../../wiki/import/report.js';
 import { completenessReport } from '../../wiki/images/completeness.js';
 import { trialSlug } from '../../wiki/trial.js';
+import { FINDING_KINDS, type FindingKind } from '../../wiki/checks/findings.js';
 import { WikiError } from '../../wiki/store.js';
 import { wikiStatus } from '../../wiki/import/status.js';
 import { AdminHttpError } from '../http.js';
@@ -165,6 +166,14 @@ export const registerWiki: Register = (api, ctx) => {
  *   the overlap questions reverts left open (both versions).
  * - `POST /wiki/revisions/:revision/revert?project=&wiki=`: reverts an applied revision (a revert too), as the owner.
  * - `POST /wiki/questions/:question/settle?project=&wiki=` `{choice: keep|put_back}`: settles an overlap question.
+ * - W3b (ADR 0114; W3 part 9): `GET /wiki/questions?project=&wiki=&state=open|answered|all&offset=&limit=`: the
+ *   wiki's questions for the owner, every kind, with answers and the rulings they became; `POST
+ *   /wiki/questions/:question/answer?project=&wiki=` `{answer, ruling?: {summary}}`: the owner answers in their own
+ *   words, and, when they say it settles canon, the answer becomes a ruling too (one revision by the owner).
+ * - W3b (ADR 0114): `GET /wiki/findings?project=&wiki=&kind=&state=&offset=&limit=`: the live checks' findings (open by
+ *   default; the import's identity copies included), and `POST /wiki/findings/:finding/dismiss?project=&wiki=`
+ *   `{reason}`: the owner dismisses one, remembered so it is never raised again. Dismissing changes no record of the
+ *   wiki, so it is allowed in the live wiki too.
  *
  * While the live wiki is a shadow of LegendKeeper it takes no writes from here either: its revisions are listed with
  * Revert refused (the import is what changes it). No route here makes a LegendKeeper request.
@@ -225,8 +234,10 @@ export const registerWikiReview: Register = (api, ctx) => {
       );
     throw e;
   };
+  /** Whether the owner's actions may write this wiki: the trial always; the live wiki once it is primary (W3 part 10). */
+  const isWritable = (which: 'live' | 'trial') => which === 'trial' || rt.wiki?.mode === 'primary';
   const writable = (which: 'live' | 'trial') => {
-    if (which === 'live')
+    if (!isWritable(which))
       throw new AdminHttpError(
         409,
         'WIKI_SHADOW',
@@ -302,7 +313,8 @@ export const registerWikiReview: Register = (api, ctx) => {
     return {
       wiki: t.which,
       slug: t.slug,
-      writable: t.which === 'trial',
+      writable: isWritable(t.which as 'live' | 'trial'),
+      mode: rt.wiki?.mode ?? 'shadow',
       ...page,
       questions: t.svc.overlapQuestions(t.slug),
     };
@@ -327,6 +339,104 @@ export const registerWikiReview: Register = (api, ctx) => {
           (qs.length
             ? `; ${qs.length} left as a question because a later edit changed the same thing (below, with both versions).`
             : '.'),
+      };
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+
+  api.get('/wiki/findings', (req) => {
+    const q = req.query as {
+      project?: string;
+      wiki?: string;
+      kind?: string;
+      state?: string;
+      offset?: string;
+      limit?: string;
+    };
+    const t = target(q);
+    if (q.kind !== undefined && !(FINDING_KINDS as readonly string[]).includes(q.kind))
+      throw new AdminHttpError(400, 'INVALID', `kind is one of ${FINDING_KINDS.join(', ')}.`);
+    if (q.state !== undefined && !['open', 'resolved', 'dismissed', 'all'].includes(q.state))
+      throw new AdminHttpError(400, 'INVALID', 'state is open, resolved, dismissed or all.');
+    try {
+      const r = t.svc.findings(t.slug, {
+        ...(q.kind ? { kind: q.kind as FindingKind } : {}),
+        ...(q.state ? { state: q.state as 'open' | 'resolved' | 'dismissed' | 'all' } : {}),
+        ...(q.offset ? { offset: Number(q.offset) } : {}),
+        ...(q.limit ? { limit: Number(q.limit) } : {}),
+      });
+      return { wiki: t.which, slug: t.slug, ...r };
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+
+  api.post('/wiki/findings/:finding/dismiss', (req) => {
+    const t = target(req.query as { project?: string; wiki?: string });
+    const uid = (req.params as { finding: string }).finding;
+    const reason = (req.body as { reason?: unknown } | undefined)?.reason;
+    if (reason !== undefined && (typeof reason !== 'string' || reason.length > 500))
+      throw new AdminHttpError(400, 'INVALID', 'reason is text of at most 500 characters.');
+    try {
+      const f = t.svc.dismissFinding(t.slug, uid, (reason ?? '').trim());
+      return {
+        finding: f,
+        message: `Dismissed ${uid}${f.reason ? ` (“${f.reason}”)` : ''}: it will not be raised again.`,
+      };
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+
+  api.get('/wiki/questions', (req) => {
+    const q = req.query as {
+      project?: string;
+      wiki?: string;
+      state?: string;
+      offset?: string;
+      limit?: string;
+    };
+    const t = target(q);
+    if (q.state !== undefined && !['open', 'answered', 'all'].includes(q.state))
+      throw new AdminHttpError(400, 'INVALID', 'state is open, answered or all.');
+    try {
+      return {
+        wiki: t.which,
+        slug: t.slug,
+        writable: isWritable(t.which as 'live' | 'trial'),
+        ...t.svc.questions(t.slug, {
+          ...(q.state ? { state: q.state as 'open' | 'answered' | 'all' } : {}),
+          ...(q.offset ? { offset: Number(q.offset) } : {}),
+          ...(q.limit ? { limit: Number(q.limit) } : {}),
+        }),
+      };
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+
+  api.post('/wiki/questions/:question/answer', (req) => {
+    const t = target(req.query as { project?: string; wiki?: string });
+    writable(t.which as 'live' | 'trial');
+    const uid = (req.params as { question: string }).question;
+    const body = (req.body ?? {}) as { answer?: unknown; ruling?: { summary?: unknown } | null };
+    if (typeof body.answer !== 'string' || !body.answer.trim() || body.answer.length > 2000)
+      throw new AdminHttpError(400, 'INVALID', 'answer is your words, at most 2,000 characters.');
+    const ruling = body.ruling ?? null;
+    if (ruling !== null && (typeof ruling.summary !== 'string' || ruling.summary.length > 300))
+      throw new AdminHttpError(400, 'INVALID', 'ruling.summary is text of at most 300 characters.');
+    try {
+      const r = t.svc.answerQuestion(t.slug, uid, {
+        answer: body.answer,
+        ...(ruling ? { ruling: { summary: ruling.summary as string } } : {}),
+      });
+      return {
+        revision: r.revision,
+        ...(r.ruling ? { ruling: r.ruling } : {}),
+        message: r.ruling
+          ? `Answered ${uid} (${r.revision}); your words are now ruling ${r.ruling}. Agents see both with wiki_open_questions.`
+          : `Answered ${uid} (${r.revision}). Agents see your answer with wiki_open_questions.`,
       };
     } catch (e) {
       return wikiFail(e);

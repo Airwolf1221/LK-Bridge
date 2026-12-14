@@ -12,6 +12,7 @@
  * 6. (the shadow comparison's address rewrite is tested with the image pass, images.test.ts).
  */
 import { describe, expect, it } from 'vitest';
+import { Findings } from '../../../src/wiki/checks/findings.js';
 import { compareIdentityCopy, copyContent } from '../../../src/wiki/import/identity-copies.js';
 import { participantParts, runImport } from '../../../src/wiki/import/importer.js';
 import { summarise, type ImportReport } from '../../../src/wiki/import/report.js';
@@ -835,6 +836,61 @@ describe('the identity-copy check', () => {
       ['[BSRC] Thuraiya al-Noor & Zayn al-Mulk - Relationship', ['Zayn al-Mulk']],
     ]);
     expect(summarise(r)).toContain('disagrees for Zayn al-Mulk;');
+  });
+
+  it('records each disagreement as an open finding on the participant; a re-import finds them again, resolves the gone and never raises the dismissed (W3b)', async () => {
+    const svc = WikiService.open(':memory:');
+    const run = (fix: (s: PageSpec[]) => PageSpec[] = (s) => s) => {
+      const f = buildFixture({ specs: fix(specs()), rules: RULES });
+      return runImport(svc, new BridgeReader(f.db), f.world, {
+        wiki: WIKI,
+        rulings: [MEHRANA, ...fileRulings()],
+        guard: false,
+      });
+    };
+    const open = () =>
+      new Findings(svc.store)
+        .list(svc.wiki(WIKI).id, { kind: 'identity_copy' })
+        .findings.map((x) => `${svc.store.entity(x.entity_id!).display_name}: ${x.text}`)
+        .sort();
+    const r1 = await run();
+    expect(r1.facts.identityCopies.findings).toEqual({ raised: 3, open: 3, resolved: 0 });
+    expect(open()).toEqual([
+      expect.stringMatching(
+        /^Soraya bint al-Noor: The relationship page “\[BSRC\] Soraya bint al-Noor & Zayn al-Mulk - Relationship” gives Soraya bint al-Noor’s Naming Culture as “Soraya and Zayn Menkheti; both raised at court”, but Soraya bint al-Noor’s own is “Khayali”\.$/,
+      ),
+      expect.stringMatching(
+        /^Zayn al-Mulk: The relationship page “\[BSRC\] Soraya bint al-Noor & Zayn al-Mulk/,
+      ),
+      expect.stringMatching(/^Zayn al-Mulk: The relationship page “\[BSRC\] Thuraiya al-Noor & Zayn al-Mulk/),
+    ]);
+    const r2 = await run();
+    expect(r2.facts.identityCopies.findings).toEqual({ raised: 0, open: 3, resolved: 0 });
+    // The owner dismisses one; the page is put right for another: neither is open after the next re-import.
+    const findings = new Findings(svc.store);
+    const wikiId = svc.wiki(WIKI).id;
+    const sz = findings
+      .list(wikiId, { kind: 'identity_copy' })
+      .findings.find((x) => /Soraya bint al-Noor’s/.test(x.text))!;
+    findings.dismiss(wikiId, sz.uid, 'Menkheti at court, on purpose');
+    const r3 = await run((all) =>
+      all.map((p) =>
+        p.id === 'r-tz'
+          ? {
+              ...p,
+              rows: p.rows!.map((x) =>
+                (x as { id: string }).id === 'nc'
+                  ? row('nc', 'Naming Culture', t('Thuraiya Khayali; Zayn Khayali'))
+                  : x,
+              ),
+            }
+          : p,
+      ),
+    );
+    expect(r3.facts.identityCopies.findings).toEqual({ raised: 0, open: 1, resolved: 1 });
+    expect(open()).toEqual([
+      expect.stringMatching(/^Zayn al-Mulk: The relationship page “\[BSRC\] Soraya bint al-Noor & Zayn/),
+    ]);
   });
 
   const person = (participant: string, names: string[], values: string[]) => ({ participant, names, values });

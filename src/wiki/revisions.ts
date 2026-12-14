@@ -21,9 +21,26 @@ import {
   type BlockContent,
 } from './content.js';
 import { dateSpecSchema, mapAnchors, POS_MAX, type DateSpec } from './dates.js';
+import { fieldOf } from './types.js';
 import { merge3 } from './merge.js';
 import { isHousekeeping } from './wording.js';
 import { between, spread } from './order.js';
+import { Findings, type FindingRow } from './checks/findings.js';
+import {
+  changedBy,
+  checkDeductions,
+  checkIntegrity,
+  checkLifeSpans,
+  checkProse,
+  namesPhase,
+  proseChanged,
+  proseRecheck,
+  REVISION_KINDS,
+  vocabulary,
+  type NameChoice,
+  type UnresolvedName,
+} from './checks/live.js';
+import { editDistance, NameDictionary, nearLimit, normName } from './checks/names.js';
 import {
   addressName,
   canonical,
@@ -96,12 +113,22 @@ export const opSchema = z.discriminatedUnion('op', [
       firstLifeNameUid: uidOf('f'),
       /** W2a: a note on the name fact (as on any fact), e.g. that it was imported without dates. */
       nameNote: z.string().min(1).optional(),
+      /**
+       * W3b (ADR 0114): the author confirms it is a different entity from an existing one with the same or a nearly
+       * identical name (without it, a near-duplicate is refused, naming the existing entity).
+       */
+      distinct: z.boolean().optional(),
     })
     .strict(),
   z
     .object({ op: z.literal('rename_entity'), entity: ref, name: z.string().min(1), start: dateSpecSchema })
     .strict(),
-  z.object({ op: z.literal('delete_entity'), entity: ref }).strict(),
+  /**
+   * Deletes an entity that has no documents (move or fold them first). Its own facts are retracted. Anything that refers
+   * to it (mentions, facts, links, tags, questions, rulings) refuses the deletion, unless `redirect` names an entity:
+   * then each is re-pointed there (a mention keeps its words), and the deleted entity's uid and addresses lead there.
+   */
+  z.object({ op: z.literal('delete_entity'), entity: ref, redirect: ref.optional() }).strict(),
   z
     .object({
       op: z.literal('set_fact'),
@@ -136,6 +163,7 @@ export const opSchema = z.discriminatedUnion('op', [
       role: z.string().min(1).optional(),
       start: optDate,
       end: optDate,
+      uid: uidOf('f'),
     })
     .strict(),
   z
@@ -204,7 +232,32 @@ export const opSchema = z.discriminatedUnion('op', [
       uid: uidOf('q'),
     })
     .strict(),
-  z.object({ op: z.literal('answer_question'), question: ref, answer: z.string().min(1) }).strict(),
+  z
+    .object({
+      op: z.literal('answer_question'),
+      question: ref,
+      answer: z.string().min(1),
+      /** W3b (ADR 0114): the ruling the answer became (one this revision creates, or an existing one). */
+      ruling: ref.optional(),
+    })
+    .strict(),
+  /**
+   * W3b (ADR 0114; the names check): resolves a proper name in this revision's prose. `entity` links it (its plain words
+   * become mentions of that entity, or of a stub this revision creates); `notEntity` marks it not an entity, with the
+   * reason, remembered for the wiki so it is never asked about again.
+   */
+  z
+    .object({
+      op: z.literal('resolve_name'),
+      name: z.string().min(1).max(200),
+      entity: ref.optional(),
+      notEntity: z.string().min(1).max(300).optional(),
+    })
+    .strict()
+    .refine((o) => (o.entity === undefined) !== (o.notEntity === undefined), {
+      message:
+        'resolve_name takes either entity (link the name to it) or notEntity (why it is not an entity)',
+    }),
   z
     .object({
       op: z.literal('create_ruling'),
@@ -254,10 +307,21 @@ export const opSchema = z.discriminatedUnion('op', [
       allowTypeChange: z.boolean().optional(),
     })
     .strict(),
+  /**
+   * W3b amendment (ADR 0114): folds `from` into `into` as documents. The owner's ruling that pages such as a polity's
+   * government pages are documents of the polity, not other names for it. Its documents move (each named by `from`'s
+   * distinguishing title: its name less `into`'s), with the facts they own and its other facts; every reference (its
+   * words kept), link, tag, question and ruling scope is re-pointed to `into`; `from` becomes a redirect, so its uid
+   * and addresses lead to `into`, but its names are NOT added to `into`'s. Any types; not a person or a life.
+   */
+  z.object({ op: z.literal('fold_entity'), from: ref, into: ref }).strict(),
 ]);
 export type Op = z.infer<typeof opSchema>;
 
 const HOUSEKEEPING_OPS = new Set<Op['op']>(['insert_block', 'edit_block', 'delete_block', 'move_block']);
+
+/** The import's revisions are not checked live: it has its own report (and records identity-copy findings itself). */
+const UNCHECKED_AUTHOR = 'importer';
 
 /** A recorded statement (W3a side effects): its SQL and parameters. */
 interface Stmt {
@@ -318,6 +382,13 @@ export interface ApplyResult {
   /** Deductions flagged because a source changed. */
   readonly stale: number;
   readonly revert?: RevertReport;
+  /** W3b: whether the live checks ran (not for the import), and the findings they found (raised now or still open). */
+  readonly checked?: boolean;
+  readonly findings?: readonly { uid: string; kind: string; text: string; again?: boolean }[];
+  /** W3b: open findings this revision's changes resolved. */
+  readonly resolved?: readonly { uid: string; kind: string; text: string }[];
+  /** W3b, a preview only: the proper names still to resolve before it can apply. */
+  readonly names?: readonly UnresolvedName[];
 }
 
 export interface RevertReport {
@@ -325,7 +396,14 @@ export interface RevertReport {
   /** Records put back as they were before the reverted revision. */
   readonly restored: readonly { kind: ItemKind; uid: string; merged?: boolean }[];
   /** Overlaps with later edits: a question each, nothing overwritten. */
-  readonly questions: readonly { question: string; kind: ItemKind; uid: string; why: string }[];
+  readonly questions: readonly {
+    question: string;
+    kind: ItemKind;
+    uid: string;
+    why: string;
+    /** W3b amendment: the later revisions in the way (revert them first, or together with this one). */
+    later?: readonly string[];
+  }[];
   /** Later work depending on the reverted change (impact analysis), for the owner to look at. */
   readonly dependents: readonly { kind: 'fact' | 'block'; uid: string; rel: string; on: string }[];
 }
@@ -370,10 +448,15 @@ export class Revisions {
    * Adds operations to a draft, recording the base version of every existing record they touch (the first time it is
    * touched: the revision is checked against what its author read).
    */
-  add(uid: string, ops: readonly unknown[]): { operations: number } {
+  add(
+    uid: string,
+    ops: readonly unknown[],
+    o: { validate?: boolean } = {},
+  ): { operations: number; refs: Record<string, string> } {
     const rev = this.revision(uid);
     if (rev.state !== 'draft')
       throw new WikiError('REVISION_STATE', `Revision ${uid} is ${rev.state}, not a draft.`);
+    const before = JSON.parse(rev.ops) as Op[];
     const parsed = ops.map((o, i) => {
       const r = opSchema.safeParse(o);
       if (!r.success)
@@ -401,11 +484,150 @@ export class Revisions {
         if (v === null) throw new WikiError('NOT_FOUND', `No ${kind} ${u}.`);
         bases[key] = v;
       }
-    const all = [...(JSON.parse(rev.ops) as Op[]), ...parsed];
+    // W3b amendment (ADR 0114): a draft an agent builds up is checked as each operation is added, not first at preview:
+    // the records it creates get their uids now (so a preview shows the uids apply makes), a name already created
+    // earlier in the draft is refused, and the draft so far is tried (fields, value kinds, local refs; nothing kept).
+    const added = o.validate ? parsed.map((op) => this.withUids(rev.wiki_id, op)) : parsed;
+    const all = [...before, ...added];
+    if (o.validate) {
+      this.refuseDraftDuplicates(before, added);
+      this.tryOut(rev, all, before.length);
+    }
     this.db
       .prepare('UPDATE revisions SET ops = ?, bases = ? WHERE id = ?')
       .run(JSON.stringify(all), JSON.stringify(bases), rev.id);
-    return { operations: all.length };
+    return { operations: all.length, refs: localRefs(all) };
+  }
+
+  /**
+   * W3b amendment: takes one operation out of a draft (`index` counts from 1, as `show` lists them), or puts others in
+   * its place. What is left is tried as at add; a local ref a later operation still uses cannot go.
+   */
+  change(
+    uid: string,
+    index: number,
+    replacement: readonly unknown[] | null,
+  ): { operations: number; refs: Record<string, string> } {
+    const rev = this.revision(uid);
+    if (rev.state !== 'draft')
+      throw new WikiError('REVISION_STATE', `Revision ${uid} is ${rev.state}, not a draft.`);
+    const ops = JSON.parse(rev.ops) as Op[];
+    if (!Number.isInteger(index) || index < 1 || index > ops.length)
+      throw new WikiError(
+        'INVALID',
+        `The draft has ${ops.length} operation${ops.length === 1 ? '' : 's'}: give an index from 1 to ${ops.length}.`,
+      );
+    const parsed = (replacement ?? []).map((o, i) => {
+      const r = opSchema.safeParse(o);
+      if (!r.success)
+        throw new WikiError(
+          'INVALID',
+          `Replacement ${i + 1}: ${r.error.issues.map((x) => `${x.path.join('.')}: ${x.message}`).join('; ')}`,
+        );
+      return this.withUids(rev.wiki_id, r.data);
+    });
+    const next = [...ops.slice(0, index - 1), ...parsed, ...ops.slice(index)];
+    const gone = Object.keys(localRefs([ops[index - 1]!])).filter((r) => !(r in localRefs(next)));
+    if (gone.length) {
+      const users = next.filter((op) => gone.some((r) => JSON.stringify(op).includes(`"${r}"`)));
+      if (users.length)
+        throw new WikiError(
+          'IN_USE',
+          `Operation ${index} makes ${gone.join(', ')}, which ${users.length === 1 ? 'a later operation uses' : `${users.length} later operations use`}: take ${users.length === 1 ? 'it' : 'them'} out first, or replace it with one that makes the same ref.`,
+        );
+    }
+    const bases = JSON.parse(rev.bases) as Record<string, number>;
+    for (const op of parsed)
+      for (const [kind, u] of touchedBy(op)) {
+        if (u.startsWith('$') || `${kind}:${u}` in bases) continue;
+        const v = this.store.versionOf(kind, u);
+        if (v === null) throw new WikiError('NOT_FOUND', `No ${kind} ${u}.`);
+        bases[`${kind}:${u}`] = v;
+      }
+    this.refuseDraftDuplicates([], next);
+    this.tryOut(rev, next, 0);
+    this.db
+      .prepare('UPDATE revisions SET ops = ?, bases = ? WHERE id = ?')
+      .run(JSON.stringify(next), JSON.stringify(bases), rev.id);
+    return { operations: next.length, refs: localRefs(next) };
+  }
+
+  /** The uids an operation's new records will have, chosen now (only where the author chose none). */
+  private withUids(wikiId: number, op: Op): Op {
+    const u = (k: Parameters<WikiStore['uid']>[0]) => this.store.uid(k);
+    switch (op.op) {
+      case 'create_entity': {
+        const def = this.store.typeDef(wikiId, op.type);
+        return {
+          ...op,
+          uid: op.uid ?? u('e'),
+          nameUid: op.nameUid ?? u('f'),
+          ...(def?.incarnations === true
+            ? { firstLifeUid: op.firstLifeUid ?? u('e'), firstLifeNameUid: op.firstLifeNameUid ?? u('f') }
+            : {}),
+        };
+      }
+      case 'set_fact':
+        return op.fact ? op : { ...op, uid: op.uid ?? u('f') };
+      case 'link':
+        return { ...op, uid: op.uid ?? u('f') };
+      case 'create_document':
+        return { ...op, uid: op.uid ?? u('d') };
+      case 'insert_block':
+        return { ...op, uid: op.uid ?? u('b') };
+      case 'open_question':
+        return { ...op, uid: op.uid ?? u('q') };
+      case 'create_ruling':
+        return { ...op, uid: op.uid ?? u('ru') };
+      default:
+        return op;
+    }
+  }
+
+  /** A name created twice in one draft is one entity: the second names the first by its ref (or says distinct). */
+  private refuseDraftDuplicates(earlier: readonly Op[], added: readonly Op[]): void {
+    const seen = new Map<string, string>();
+    const note = (op: Op, i: number) => {
+      if (op.op !== 'create_entity' || op.person) return;
+      const key = normName(op.name);
+      const prior = seen.get(key);
+      if (prior !== undefined && op.distinct !== true)
+        throw new WikiError(
+          'NEAR_DUPLICATE',
+          `“${op.name}” is already created earlier in this draft (${prior}): name it by that ref, or say distinct: true if it is a different ${op.type}.`,
+          { existing: prior },
+        );
+      seen.set(key, op.ref ?? `operation ${i + 1}`);
+    };
+    [...earlier, ...added].forEach(note);
+  }
+
+  /** Tries a draft's operations (in a transaction rolled back, without the live checks), naming the one that fails. */
+  private tryOut(rev: RevisionRow, ops: readonly Op[], firstNew: number): void {
+    const rollback = new Error('try');
+    try {
+      this.db.transaction(() => {
+        const run = new Applier(this.store, rev);
+        ops.forEach((op, i) => {
+          try {
+            run.op(op);
+          } catch (e) {
+            if (!(e instanceof WikiError)) throw e;
+            const where =
+              i >= firstNew
+                ? `Operation ${i + 1} (${op.op})`
+                : `Operation ${i + 1} (${op.op}), already in the draft,`;
+            throw new WikiError(e.code, `${where} would fail: ${e.message} Nothing was added.`, {
+              ...(typeof e.details === 'object' && e.details ? e.details : {}),
+              operation: i + 1,
+            });
+          }
+        });
+        throw rollback;
+      })();
+    } catch (e) {
+      if (e !== rollback) throw e;
+    }
   }
 
   /** Applies a draft as one transaction. Throws `CONFLICT` naming each record changed since it was read. */
@@ -427,7 +649,7 @@ export class Revisions {
     let out: ReturnType<Revisions['preview']> | undefined;
     try {
       this.db.transaction(() => {
-        const result = this.applyIn(uid);
+        const result = this.applyIn(uid, true);
         const rev = this.revision(uid);
         const rows = this.db
           .prepare<[number], { item_kind: ItemKind; item_id: number; before: string | null; after: string }>(
@@ -449,7 +671,7 @@ export class Revisions {
     return out!;
   }
 
-  private applyIn(uid: string): ApplyResult {
+  private applyIn(uid: string, preview = false): ApplyResult {
     const rev = this.revision(uid);
     if (rev.state !== 'draft')
       throw new WikiError('REVISION_STATE', `Revision ${uid} is ${rev.state}, not a draft.`);
@@ -495,20 +717,96 @@ export class Revisions {
         'NOT_HOUSEKEEPING',
         'This revision is not housekeeping: housekeeping changes only formatting, whitespace, link targets and spelling, never a mention, fact, number, date or name, and adds, deletes or moves no block.',
       );
+    // W3b (ADR 0114): the live checks, once per revision, in this transaction.
+    const live =
+      this.store.liveChecks && rev.author !== UNCHECKED_AUTHOR
+        ? this.check(rev, run, housekeeping, preview)
+        : null;
+    const changesNow = live
+      ? (this.db
+          .prepare<[number], { n: number }>('SELECT COUNT(*) AS n FROM changes WHERE revision_id = ?')
+          .get(rev.id)?.n ?? changes)
+      : changes;
+    const brief = (f: FindingRow, again?: boolean) => ({
+      uid: f.uid,
+      kind: f.kind,
+      text: f.text,
+      ...(again ? { again } : {}),
+    });
     const result: ApplyResult = {
       revision: uid,
       refs: Object.fromEntries([...run.locals].map(([k, v]) => [k, v.uid])),
-      changes,
+      changes: changesNow,
       moved: settled.moved,
       stale: settled.stale,
       ...(revert ? { revert } : {}),
+      ...(live
+        ? {
+            checked: true,
+            findings: [...live.raised.map((f) => brief(f)), ...live.again.map((f) => brief(f, true))],
+            ...(live.resolved.length ? { resolved: live.resolved.map((f) => brief(f)) } : {}),
+            ...(live.names.length ? { names: live.names } : {}),
+          }
+        : {}),
     };
+    const state = live && live.raised.length + live.again.length === 0 ? 'verified' : 'applied';
     this.db
-      .prepare(
-        "UPDATE revisions SET state = 'applied', applied_at = ?, result = ?, housekeeping = ? WHERE id = ?",
-      )
-      .run(this.store.now(), JSON.stringify(result), housekeeping ? 1 : 0, rev.id);
+      .prepare('UPDATE revisions SET state = ?, applied_at = ?, result = ?, housekeeping = ? WHERE id = ?')
+      .run(state, this.store.now(), JSON.stringify(result), housekeeping ? 1 : 0, rev.id);
     return result;
+  }
+
+  /**
+   * W3b (ADR 0114): the names phase (prose added or changed: every proper name linked, made a stub or marked not an
+   * entity), then integrity (refuses), then the checks that find (life spans, prose against facts, deductions), whose
+   * findings are reconciled with those already open.
+   */
+  private check(rev: RevisionRow, run: Applier, housekeeping: boolean, preview: boolean) {
+    const dict = new NameDictionary(this.db, rev.wiki_id);
+    let names: UnresolvedName[] = [];
+    if (rev.reverts === null && !housekeeping) {
+      names = namesPhase(
+        this.store,
+        rev.wiki_id,
+        changedBy(this.store, rev.id),
+        run.nameChoices,
+        run.stubNames(),
+        (id, content) => run.relink(id, content),
+        dict,
+      );
+      if (names.length && !preview)
+        throw new WikiError(
+          'NAMES_UNRESOLVED',
+          `Every named thing is its own entity: resolve ${names.length === 1 ? 'this name' : `these ${names.length} names`} in the revision's prose before it applies (nothing was applied). For each, add a resolve_name operation: entity (an existing one, or a stub created in this revision) to link it, or notEntity with the reason. ${names
+            .slice(0, 15)
+            .map(
+              (n) =>
+                `“${n.name}” (${n.blocks.join(', ')}${n.candidates.length ? `; it may be ${n.candidates.map((c) => `${c.name} ${c.uid}, ${c.type}`).join(' or ')}` : ''})`,
+            )
+            .join('; ')}${names.length > 15 ? `; and ${names.length - 15} more` : ''}.`,
+          { names },
+        );
+    }
+    const changed = changedBy(this.store, rev.id);
+    checkIntegrity(this.store, changed);
+    const blocks = [
+      ...new Set([...proseChanged(changed).map((c) => c.id), ...proseRecheck(this.store, changed)]),
+    ];
+    const lives = checkLifeSpans(this.store, rev.wiki_id, changed);
+    const deductions = checkDeductions(this.store, rev.wiki_id, changed);
+    const prose = checkProse(this.store, rev.wiki_id, blocks, {
+      dictionary: dict,
+      vocabulary: blocks.length ? vocabulary(this.store, rev.wiki_id) : { phrases: new Map(), longest: 1 },
+    });
+    // Changed blocks that were deleted are examined too: their open findings resolve.
+    const items = new Set([...lives.examined, ...deductions.examined, ...prose.examined]);
+    for (const c of changed) if (c.kind === 'block' || c.kind === 'fact') items.add(`${c.kind}:${c.id}`);
+    const rec = new Findings(this.store).reconcile(rev.wiki_id, rev.id, { kinds: REVISION_KINDS, items }, [
+      ...lives.found,
+      ...deductions.found,
+      ...prose.found,
+    ]);
+    return { ...rec, names };
   }
 
   /** Reverts an applied revision: a new revision, applied at once, that can itself be reverted. */
@@ -536,8 +834,14 @@ export class Revisions {
 function touchedBy(op: Op): [ItemKind, string][] {
   switch (op.op) {
     case 'rename_entity':
-    case 'delete_entity':
       return [['entity', op.entity]];
+    case 'delete_entity':
+      return op.redirect
+        ? [
+            ['entity', op.entity],
+            ['entity', op.redirect],
+          ]
+        : [['entity', op.entity]];
     case 'set_fact':
       return op.fact ? [['fact', op.fact]] : [];
     case 'retract_fact':
@@ -553,6 +857,7 @@ function touchedBy(op: Op): [ItemKind, string][] {
     case 'rehome_document':
       return [['document', op.document]];
     case 'merge_entities':
+    case 'fold_entity':
       return [
         ['entity', op.from],
         ['entity', op.into],
@@ -572,6 +877,8 @@ interface Local {
 class Applier {
   readonly locals = new Map<string, Local>();
   readonly touched: Touched = newTouched();
+  /** W3b: the revision's resolve_name choices, by normalised name. */
+  readonly nameChoices = new Map<string, NameChoice>();
   private readonly wiki: number;
   private readonly rev: number;
   /** Appends to a document's end in this revision: keys spread at once, so long runs keep short keys. */
@@ -691,14 +998,60 @@ class Applier {
 
   // ------------------------------------------------------------------------------------------------ operations
 
+  /** W3b: entities this revision created, by their name normalised (a stub resolves its name in the prose). */
+  stubNames(): Map<string, string> {
+    const out = new Map<string, string>();
+    for (const c of this.db
+      .prepare<[number], { item_id: number }>(
+        "SELECT item_id FROM changes WHERE revision_id = ? AND item_kind = 'entity' AND before IS NULL",
+      )
+      .all(this.rev)) {
+      const e = this.store.entity(c.item_id);
+      if (e.deleted || e.person_id !== null) continue;
+      out.set(normName(e.display_name), e.uid);
+    }
+    return out;
+  }
+
+  /** W3b: a block rewritten with names linked (the names phase). */
+  relink(blockId: number, content: BlockContent): void {
+    const b = this.store.block(blockId);
+    this.store.writeBlock(this.wiki, this.rev, b.id, { ...this.store.blockState(b), content });
+  }
+
   op(o: Op): void {
     switch (o.op) {
       case 'create_entity':
         return this.createEntity(o);
+      case 'resolve_name': {
+        const norm = normName(o.name);
+        if (!norm) throw new WikiError('INVALID', `“${o.name}” is not a name.`);
+        if (o.entity !== undefined) {
+          const e = this.store.entity(this.u(o.entity));
+          if (e.wiki_id !== this.wiki || e.deleted)
+            throw new WikiError('NOT_FOUND', `No entity ${o.entity}.`);
+          this.nameChoices.set(norm, { name: o.name, entity: e.uid });
+          return;
+        }
+        this.nameChoices.set(norm, { name: o.name, notEntity: o.notEntity! });
+        this.side(
+          {
+            sql: 'INSERT OR IGNORE INTO name_decisions (wiki_id, norm, name, reason, revision_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+            params: [this.wiki, norm, o.name, o.notEntity!, this.rev, this.store.now()],
+          },
+          {
+            sql: 'DELETE FROM name_decisions WHERE wiki_id = ? AND norm = ? AND revision_id = ?',
+            params: [this.wiki, norm, this.rev],
+          },
+        );
+        return;
+      }
       case 'rename_entity':
         return this.renameEntity(o.entity, o.name, o.start);
       case 'delete_entity':
-        return this.deleteEntity(o.entity);
+        return o.redirect
+          ? this.mergeEntities(this.u(o.entity), this.u(o.redirect), true, 'redirect')
+          : this.deleteEntity(o.entity);
       case 'set_fact':
         return this.setFact(o);
       case 'retract_fact': {
@@ -722,6 +1075,7 @@ class Applier {
           ...(o.role ? { role: o.role } : {}),
           ...(o.start !== undefined ? { start: o.start } : {}),
           ...(o.end !== undefined ? { end: o.end } : {}),
+          ...(o.uid ? { uid: o.uid } : {}),
         });
       case 'create_document': {
         const e = o.entity !== undefined ? this.store.entity(this.u(o.entity)) : null;
@@ -800,9 +1154,18 @@ class Applier {
       case 'answer_question': {
         const q = this.store.question(this.u(o.question));
         if (q.state !== 'open') throw new WikiError('INVALID', `Question ${q.uid} is already answered.`);
-        this.db
-          .prepare("UPDATE questions SET state = 'answered', answer = ?, answered_at = ? WHERE id = ?")
-          .run(o.answer, this.store.now(), q.id);
+        const ruling = o.ruling !== undefined ? this.store.rulingId(this.u(o.ruling)) : null;
+        // W3b: a side effect, so reverting the answer opens the question again.
+        this.side(
+          {
+            sql: "UPDATE questions SET state = 'answered', answer = ?, answered_at = ?, ruling_id = ? WHERE id = ?",
+            params: [o.answer, this.store.now(), ruling, q.id],
+          },
+          {
+            sql: "UPDATE questions SET state = 'open', answer = NULL, answered_at = NULL, ruling_id = NULL WHERE id = ?",
+            params: [q.id],
+          },
+        );
         return;
       }
       case 'update_document': {
@@ -880,6 +1243,8 @@ class Applier {
         return this.rehomeDocument(this.u(o.document), this.u(o.to), o.facts ?? 'move');
       case 'merge_entities':
         return this.mergeEntities(this.u(o.from), this.u(o.into), o.allowTypeChange === true);
+      case 'fold_entity':
+        return this.mergeEntities(this.u(o.from), this.u(o.into), true, 'fold');
     }
   }
 
@@ -906,9 +1271,19 @@ class Applier {
   }
 
   /** Re-points a keyed row (`table` where `col` = from, matching `where`) at `to`; a row already there absorbs it. */
-  private repoint(table: string, keyCols: readonly string[], col: string, from: number, to: number): void {
+  private repoint(
+    table: string,
+    keyCols: readonly string[],
+    col: string,
+    from: number,
+    to: number,
+    itemKind?: 'entity' | 'fact',
+  ): void {
+    // An item table's ids are per kind: only rows of that kind are re-pointed.
     const rows = this.db
-      .prepare<[number], Record<string, string | number | null>>(`SELECT * FROM ${table} WHERE ${col} = ?`)
+      .prepare<[number], Record<string, string | number | null>>(
+        `SELECT * FROM ${table} WHERE ${col} = ?${itemKind ? ` AND item_kind = '${itemKind}'` : ''}`,
+      )
       .all(from);
     for (const r of rows) {
       const key = keyCols.map((k) => (k === col ? to : r[k]!));
@@ -1015,17 +1390,69 @@ class Applier {
     }
   }
 
-  private mergeEntities(fromUid: string, intoUid: string, allowTypeChange: boolean): void {
+  /**
+   * Merges `from` into `into` (W3a), or (W3b amendment) folds it in as documents (`fold`: its names stay its own, its
+   * documents take its distinguishing title), or deletes it with a redirect (`redirect`: it has no documents, and its
+   * own facts are retracted rather than moved). In every mode what refers to `from` is re-pointed to `into` and `from`
+   * becomes a redirect; each change is recorded, so the revision reverts like any other.
+   */
+  private mergeEntities(
+    fromUid: string,
+    intoUid: string,
+    allowTypeChange: boolean,
+    mode: 'merge' | 'fold' | 'redirect' = 'merge',
+  ): void {
     const from = this.store.entity(fromUid);
     const into = this.store.follow(this.store.entity(intoUid));
+    const verb = mode === 'merge' ? 'merged' : mode === 'fold' ? 'folded' : 'redirected';
     if (from.wiki_id !== this.wiki || into.wiki_id !== this.wiki)
       throw new WikiError('NOT_FOUND', 'No such entity in this wiki.');
     if (from.deleted)
       throw new WikiError('INVALID', `${from.display_name} (${from.uid}) is deleted or already merged.`);
     if (into.deleted) throw new WikiError('INVALID', `${into.display_name} (${into.uid}) is deleted.`);
-    if (from.id === into.id) throw new WikiError('INVALID', 'An entity cannot be merged into itself.');
+    if (from.id === into.id) throw new WikiError('INVALID', `An entity cannot be ${verb} into itself.`);
     if (from.type_key === 'image' || into.type_key === 'image')
-      throw new WikiError('INVALID', 'Images are one per file (by fingerprint): they are not merged.');
+      throw new WikiError('INVALID', `Images are one per file (by fingerprint): they are not ${verb}.`);
+    if (mode !== 'merge') {
+      const lives = this.db
+        .prepare<[number], { n: number }>(
+          'SELECT COUNT(*) AS n FROM entities WHERE person_id = ? AND deleted = 0',
+        )
+        .get(from.id)!.n;
+      if (from.person_id !== null || lives > 0)
+        throw new WikiError(
+          'INVALID',
+          `${from.display_name} is ${from.person_id !== null ? 'one life of a person' : 'a person with lives'}: merge it instead.`,
+        );
+    }
+    if (mode === 'fold') {
+      // A fact moves to into only as one of into's type's fields: any other is named, to be retracted or recast first.
+      const def = this.store.typeDef(this.wiki, into.type_key);
+      const misfits = this.db
+        .prepare<[number], { uid: string; property: string }>(
+          "SELECT uid, property FROM facts WHERE subject_id = ? AND deleted = 0 AND property <> 'name' ORDER BY id",
+        )
+        .all(from.id)
+        .filter((f) => !def || !fieldOf(def, f.property));
+      if (misfits.length)
+        throw new WikiError(
+          'NOT_A_FIELD',
+          `${from.display_name} has facts that are not fields of a ${into.type_key} (${misfits.map((f) => `${f.property} ${f.uid}`).join(', ')}): retract them, or set them as one of its fields, earlier in the same revision, then fold.`,
+          { facts: misfits },
+        );
+    }
+    if (mode === 'redirect') {
+      const docs = this.db
+        .prepare<[number], { name: string }>(
+          'SELECT name FROM documents WHERE entity_id = ? AND deleted = 0 ORDER BY name',
+        )
+        .all(from.id);
+      if (docs.length)
+        throw new WikiError(
+          'IN_USE',
+          `${from.display_name} still has ${docs.length} document${docs.length === 1 ? '' : 's'} (${docs.map((d) => d.name).join(', ')}): rehome or fold them first.`,
+        );
+    }
     if (from.type_key !== into.type_key && !allowTypeChange)
       throw new WikiError(
         'INVALID',
@@ -1044,7 +1471,7 @@ class Applier {
           'SELECT * FROM entities WHERE person_id = ? AND deleted = 0 ORDER BY ordinal',
         )
         .all(id);
-    const fromLives = lifeRows(from.id);
+    const fromLives = mode === 'merge' ? lifeRows(from.id) : [];
     if (fromLives.length) {
       const intoLives = lifeRows(into.id);
       let next = Math.max(0, ...intoLives.map((l) => l.ordinal ?? 0));
@@ -1077,8 +1504,27 @@ class Applier {
     const overlaps = (a: FactRow, b: FactRow) => a.start_lo <= b.end_hi && b.start_lo <= a.end_hi;
 
     // 1. Facts about from.
+    const retract = (id: number) =>
+      this.store.writeFact(
+        this.wiki,
+        this.rev,
+        id,
+        { ...this.store.factState(this.store.fact(id)), deleted: true },
+        this.touched,
+      );
     for (const f of factsOf(from.id)) {
       const fs = this.store.factState(f);
+      // Folded in or redirected, its names stay its own: they lead to into only as its old addresses do.
+      if (fs.property === 'name' && mode !== 'merge') continue;
+      if (mode === 'redirect') {
+        retract(f.id);
+        continue;
+      }
+      // A fact that would make into refer to itself (“part of” the entity it is folded into) says nothing any more.
+      if (fs.value.kind === 'entity' && (fs.value.entity === into.uid || fs.value.entity === from.uid)) {
+        retract(f.id);
+        continue;
+      }
       if (fs.property === 'name') {
         this.store.writeFact(
           this.wiki,
@@ -1145,14 +1591,21 @@ class Applier {
         const g = this.store.fact(r.from_id);
         if (g.deleted) continue;
         const gs = this.store.factState(g);
+        const subject = swap(gs.subject);
+        const value: FactValue =
+          gs.value.kind === 'entity' ? { kind: 'entity', entity: swap(gs.value.entity) } : gs.value;
+        if (mode !== 'merge' && value.kind === 'entity' && value.entity === subject) {
+          retract(g.id);
+          continue;
+        }
         this.store.writeFact(
           this.wiki,
           this.rev,
           g.id,
           {
             ...gs,
-            subject: swap(gs.subject),
-            value: gs.value.kind === 'entity' ? { kind: 'entity', entity: swap(gs.value.entity) } : gs.value,
+            subject,
+            value,
             start: gs.start ? mapAnchors(gs.start, swap) : null,
             end: gs.end ? mapAnchors(gs.end, swap) : null,
           },
@@ -1167,6 +1620,10 @@ class Applier {
       )
       .all(from.id)) {
       const gs = this.store.factState(g);
+      if (mode !== 'merge' && gs.subject === into.uid) {
+        retract(g.id);
+        continue;
+      }
       this.store.writeFact(
         this.wiki,
         this.rev,
@@ -1177,23 +1634,39 @@ class Applier {
     }
 
     // 3. Documents: they move whole, keeping their uids.
-    for (const d of this.db
+    const docs = this.db
       .prepare<[number], DocumentRow>(
         'SELECT * FROM documents WHERE entity_id = ? AND deleted = 0 ORDER BY id',
       )
-      .all(from.id)) {
+      .all(from.id);
+    const folded = mode === 'fold' ? this.foldedNames(from, into, docs) : null;
+    for (const d of docs) {
       const st = this.store.documentState(d);
       this.store.writeDocument(this.wiki, this.rev, d.id, {
         ...st,
         entity: into.uid,
-        name: this.arrivingName(d.name, into.id, from.display_name),
+        name: folded?.get(d.id) ?? this.arrivingName(d.name, into.id, from.display_name),
       });
     }
 
     // 4. Records without history of their own, each change recorded with its undoing.
     this.repoint('tags', ['wiki_id', 'entity_id', 'tag'], 'entity_id', from.id, into.id);
-    this.repoint('question_items', ['question_id', 'item_kind', 'item_id'], 'item_id', from.id, into.id);
-    this.repoint('ruling_scope', ['ruling_id', 'item_kind', 'item_id'], 'item_id', from.id, into.id);
+    this.repoint(
+      'question_items',
+      ['question_id', 'item_kind', 'item_id'],
+      'item_id',
+      from.id,
+      into.id,
+      'entity',
+    );
+    this.repoint(
+      'ruling_scope',
+      ['ruling_id', 'item_kind', 'item_id'],
+      'item_id',
+      from.id,
+      into.id,
+      'entity',
+    );
     this.repointLinks(from.id, into.id);
     this.repointById('contests', 'subject_id', from.id, into.id);
     this.repointById('knowledge', 'holder_id', from.id, into.id);
@@ -1220,6 +1693,37 @@ class Applier {
       deleted: true,
       redirect: into.uid,
     });
+  }
+
+  /**
+   * W3b amendment: the names a folded entity's documents take: its distinguishing title (its name less into's), or, for
+   * several documents, that title and each one's own name. A name into's documents already use falls back to the
+   * folded entity's whole name. Each depends only on the two entities, never on what was folded first.
+   */
+  private foldedNames(from: EntityRow, into: EntityRow, docs: readonly DocumentRow[]): Map<number, string> {
+    const intoNames = this.db
+      .prepare<[number], { value_text: string | null }>(
+        "SELECT value_text FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0",
+      )
+      .all(into.id)
+      .map((r) => r.value_text ?? '')
+      .filter(Boolean);
+    const title = distinguishingTitle(from.display_name, [into.display_name, ...intoNames]);
+    const taken = new Set(
+      this.db
+        .prepare<[number], { name: string }>('SELECT name FROM documents WHERE entity_id = ? AND deleted = 0')
+        .all(into.id)
+        .map((r) => r.name.toLowerCase()),
+    );
+    const out = new Map<number, string>();
+    for (const d of docs) {
+      const named = (t: string) => (docs.length === 1 ? t : `${t}: ${d.name}`);
+      let n = named(title);
+      if (taken.has(n.toLowerCase())) n = named(from.display_name);
+      if (taken.has(n.toLowerCase())) n = this.arrivingName(n, into.id, from.display_name);
+      out.set(d.id, n);
+    }
+    return out;
   }
 
   /** A duplicate fact folds into the one it repeats: what cited it cites that one. */
@@ -1251,7 +1755,7 @@ class Applier {
         );
       }
     }
-    this.repoint('question_items', ['question_id', 'item_kind', 'item_id'], 'item_id', f.id, keep.id);
+    this.repoint('question_items', ['question_id', 'item_kind', 'item_id'], 'item_id', f.id, keep.id, 'fact');
     this.repointById('knowledge', 'fact_id', f.id, keep.id);
     const fs = this.store.factState(this.store.fact(f.id));
     const ks = this.store.factState(this.store.fact(keep.id));
@@ -1371,6 +1875,8 @@ class Applier {
   private createEntity(o: Extract<Op, { op: 'create_entity' }>) {
     const def = this.store.typeDef(this.wiki, o.type);
     if (!def) throw new WikiError('INVALID', `This wiki has no type “${o.type}”.`);
+    if (!o.person && o.distinct !== true && this.store.liveChecks && this.row.author !== UNCHECKED_AUTHOR)
+      this.refuseNearDuplicate(o.name, o.type);
     let person: string | null = null;
     let ordinal: number | null = null;
     if (o.person) {
@@ -1475,22 +1981,114 @@ class Applier {
     );
   }
 
+  /**
+   * W3b (ADR 0114; W3 part 8): a new entity's name may not be a near-duplicate of an existing one unless the operation
+   * says it is a different entity (`distinct: true`): the same name once case, diacritics, hyphens, “al-” and spacing
+   * are ignored (any type), or within a small edit distance of a name of the same type.
+   */
+  private refuseNearDuplicate(name: string, type: string): void {
+    const norm = normName(name);
+    if (!norm) return;
+    const same = new NameDictionary(this.db, this.wiki).lookup(name);
+    const near: { uid: string; name: string; type: string; written: string }[] = same.map((e) => ({
+      uid: e.uid,
+      name: e.name,
+      type: e.type,
+      written: name,
+    }));
+    const limit = nearLimit(norm);
+    if (!near.length && limit > 0) {
+      for (const r of this.db
+        .prepare<
+          [number, string],
+          { value_text: string; uid: string; display_name: string; type_key: string }
+        >(
+          `SELECT DISTINCT f.value_text, e.uid, e.display_name, e.type_key FROM entities e
+             JOIN facts f ON f.subject_id = e.id AND f.property IN ('name', 'alias') AND f.deleted = 0
+            WHERE e.wiki_id = ? AND e.type_key = ? AND e.deleted = 0 AND f.value_text IS NOT NULL`,
+        )
+        .all(this.wiki, type)) {
+        const other = normName(r.value_text);
+        if (Math.abs(other.length - norm.length) > limit) continue;
+        const d = editDistance(norm, other, limit);
+        if (d > 0 && d <= limit)
+          near.push({ uid: r.uid, name: r.display_name, type: r.type_key, written: r.value_text });
+        if (near.length >= 5) break;
+      }
+    }
+    if (!near.length) return;
+    throw new WikiError(
+      'NEAR_DUPLICATE',
+      `“${name}” is ${same.length ? 'the name of' : 'very close to'} ${near
+        .map(
+          (n) =>
+            `${n.name} (${n.uid}, ${n.type}${n.written !== n.name && n.written !== name ? `, also called “${n.written}”` : ''})`,
+        )
+        .join(
+          ', ',
+        )}. If it is the same, use the existing entity; if it is a different one, create it with distinct: true.`,
+      { existing: near },
+    );
+  }
+
+  /**
+   * W3b amendment: deletes an entity with no documents and nothing referring to it (with a redirect, mergeEntities'
+   * `redirect` mode re-points what refers to it instead). Its own facts are retracted; its tags and its own links go,
+   * each recorded with its undoing.
+   */
   private deleteEntity(entity: string) {
     const e = this.store.entity(this.u(entity));
-    const users = this.db
-      .prepare<[number], { n: number }>(
-        "SELECT COUNT(*) AS n FROM refs WHERE to_kind = 'entity' AND to_id = ?",
+    if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${e.uid}.`);
+    const count = (sql: string, ...p: number[]) => this.db.prepare<number[], { n: number }>(sql).get(...p)!.n;
+    const docs = this.db
+      .prepare<[number], { name: string }>(
+        'SELECT name FROM documents WHERE entity_id = ? AND deleted = 0 ORDER BY name',
       )
-      .get(e.id)!.n;
-    const lives = this.db
-      .prepare<[number], { n: number }>(
-        'SELECT COUNT(*) AS n FROM entities WHERE person_id = ? AND deleted = 0',
-      )
-      .get(e.id)!.n;
-    if (users > 0 || lives > 0)
+      .all(e.id);
+    if (docs.length)
       throw new WikiError(
         'IN_USE',
-        `${e.display_name} is referred to ${users} times${lives ? ` and has ${lives} incarnations` : ''}; see its impact first.`,
+        `${e.display_name} still has ${docs.length} document${docs.length === 1 ? '' : 's'} (${docs.map((d) => d.name).join(', ')}): rehome or fold them first.`,
+      );
+    const lives = count('SELECT COUNT(*) AS n FROM entities WHERE person_id = ? AND deleted = 0', e.id);
+    const users: [string, number][] = [
+      [
+        'mentions and facts',
+        count(
+          `SELECT COUNT(*) AS n FROM refs r WHERE r.to_kind = 'entity' AND r.to_id = ? AND NOT (r.from_kind = 'fact'
+             AND EXISTS (SELECT 1 FROM facts f WHERE f.id = r.from_id AND f.subject_id = ?))`,
+          e.id,
+          e.id,
+        ),
+      ],
+      [
+        'facts naming it',
+        count(
+          "SELECT COUNT(*) AS n FROM facts WHERE value_kind = 'entity' AND value_entity = ? AND deleted = 0 AND subject_id <> ?",
+          e.id,
+          e.id,
+        ),
+      ],
+      [
+        'links to it',
+        count('SELECT COUNT(*) AS n FROM links WHERE to_entity = ? AND from_entity <> ?', e.id, e.id),
+      ],
+      [
+        'questions',
+        count("SELECT COUNT(*) AS n FROM question_items WHERE item_kind = 'entity' AND item_id = ?", e.id),
+      ],
+      [
+        'rulings',
+        count("SELECT COUNT(*) AS n FROM ruling_scope WHERE item_kind = 'entity' AND item_id = ?", e.id),
+      ],
+      ['incarnations', lives],
+    ];
+    const inUse = users.filter(([, n]) => n > 0);
+    if (inUse.length)
+      throw new WikiError(
+        'IN_USE',
+        `${e.display_name} is still referred to (${inUse.map(([k, n]) => `${n} ${k}`).join(', ')}): give a redirect (the entity they should lead to), or check wiki_impact and change them first.`,
+        { references: Object.fromEntries(inUse) },
       );
     for (const { id } of this.db
       .prepare<[number], { id: number }>('SELECT id FROM facts WHERE subject_id = ? AND deleted = 0')
@@ -1504,22 +2102,28 @@ class Applier {
         this.touched,
       );
     }
-    for (const d of this.db
-      .prepare<[number], { id: number }>('SELECT id FROM documents WHERE entity_id = ? AND deleted = 0')
-      .all(e.id)) {
-      for (const b of this.db
-        .prepare<[number], { id: number }>('SELECT id FROM blocks WHERE document_id = ? AND deleted = 0')
-        .all(d.id))
-        this.store.writeBlock(this.wiki, this.rev, b.id, {
-          ...this.store.blockState(this.store.block(b.id)),
-          deleted: true,
-        });
-      this.store.writeDocument(this.wiki, this.rev, d.id, {
-        ...this.store.documentState(this.store.document(d.id)),
-        deleted: true,
-      });
-    }
+    this.dropRows('tags', 'entity_id', e.id);
+    this.dropRows('links', 'from_entity', e.id);
     this.store.writeEntity(this.wiki, this.rev, e.id, { ...this.store.entityState(e), deleted: true });
+  }
+
+  /** Rows without history of their own removed, each recorded with the statement that puts it back. */
+  private dropRows(table: 'tags' | 'links', col: string, id: number): void {
+    for (const r of this.db
+      .prepare<[number], Record<string, string | number | null>>(`SELECT * FROM ${table} WHERE ${col} = ?`)
+      .all(id)) {
+      const cols = Object.keys(r);
+      this.side(
+        {
+          sql: `DELETE FROM ${table} WHERE ${cols.map((c) => (r[c] === null ? `${c} IS NULL` : `${c} = ?`)).join(' AND ')}`,
+          params: cols.filter((c) => r[c] !== null).map((c) => r[c]!),
+        },
+        {
+          sql: `INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
+          params: cols.map((c) => r[c]!),
+        },
+      );
+    }
   }
 
   private setFact(o: Extract<Op, { op: 'set_fact' }>) {
@@ -1652,17 +2256,21 @@ class Applier {
         });
     }
     const restored: { kind: ItemKind; uid: string; merged?: boolean }[] = [];
-    const questions: { question: string; kind: ItemKind; uid: string; why: string }[] = [];
+    const questions: RevertReport['questions'][number][] = [];
     const ownKeys = new Set(items.keys());
-    const ask = (kind: ItemKind, id: number, why: string, extra: object) => {
+    const ask = (kind: ItemKind, id: number, why: string, extra: object, users?: readonly string[]) => {
       const uid = this.store.uidOf(kind, id);
+      const later = this.laterRevisions(users ?? [`${kind}:${id}`], targetId);
+      const way = later.length
+        ? ` ${later.join(', ')} ${later.length === 1 ? 'is' : 'are'} in the way: revert ${later.length === 1 ? 'it' : 'them'} first, or revert ${later.length === 1 ? 'it' : 'them'} together with ${target.uid} (wiki_revert with together).`
+        : '';
       const q = this.openQuestion(
         'revert_overlap',
-        `Reverting ${target.uid} would undo a change to ${kind} ${uid} that a later edit has also changed: ${why}. Which should stand?`,
-        { reverting: target.uid, kind, uid, ...extra },
+        `Reverting ${target.uid} would undo a change to ${kind} ${uid} that a later edit has also changed: ${why}. Which should stand?${way}`,
+        { reverting: target.uid, kind, uid, ...extra, ...(later.length ? { later } : {}) },
         kind === 'document' ? [] : [uid],
       );
-      questions.push({ question: q, kind, uid, why });
+      questions.push({ question: q, kind, uid, why, ...(later.length ? { later } : {}) });
     };
     // Facts and blocks first, then documents, then entities: an entity is removed only once nothing of it is left.
     const order: Record<ItemKind, number> = { block: 0, fact: 1, document: 2, entity: 3 };
@@ -1675,12 +2283,13 @@ class Applier {
         // Untouched since: it goes back, unless later work now depends on a record the revert would remove.
         if ((goal as { deleted: boolean }).deleted && !(current as { deleted: boolean }).deleted) {
           const users = this.laterUsers(it.kind, it.id, ownKeys);
-          if (users > 0) {
+          if (users.length > 0) {
             ask(
               it.kind,
               it.id,
-              `it was created by the reverted revision and ${users} later records refer to it`,
+              `it was created by the reverted revision and ${users.length} later records refer to it`,
               {},
+              users,
             );
             continue;
           }
@@ -1729,7 +2338,23 @@ class Applier {
   }
 
   /** Records outside the reverted revision that refer to a record (by reference, or as their subject or document). */
-  private laterUsers(kind: ItemKind, id: number, own: Set<string>): number {
+  /** W3b amendment: the applied revisions after the target that changed any of these records, newest first. */
+  private laterRevisions(keys: readonly string[], targetId: number): string[] {
+    const out = new Set<string>();
+    const q = this.db.prepare<[string, number, number, number], { uid: string }>(
+      `SELECT DISTINCT r.uid FROM changes c JOIN revisions r ON r.id = c.revision_id
+        WHERE c.item_kind = ? AND c.item_id = ? AND r.id > ? AND r.id <> ? AND r.state IN ('applied', 'verified')
+        ORDER BY r.id DESC`,
+    );
+    for (const k of keys) {
+      const [kind, id] = k.split(':') as [string, string];
+      for (const r of q.all(kind, Number(id), targetId, this.rev)) out.add(r.uid);
+      if (out.size >= 5) break;
+    }
+    return [...out].slice(0, 5);
+  }
+
+  private laterUsers(kind: ItemKind, id: number, own: Set<string>): string[] {
     const users: string[] = [];
     if (kind === 'entity' || kind === 'fact') {
       for (const r of this.db
@@ -1758,7 +2383,7 @@ class Applier {
         .prepare<[number], { id: number }>('SELECT id FROM blocks WHERE document_id = ? AND deleted = 0')
         .all(id))
         users.push(`block:${r.id}`);
-    return users.filter((u) => !own.has(u)).length;
+    return users.filter((u) => !own.has(u));
   }
 
   /** Later work that depends on what the revision changed: references to its records from records changed after it. */
@@ -1818,3 +2443,58 @@ export function mergeBlock(before: BlockState, after: BlockState, current: Block
 }
 
 export type { EntityState };
+
+const EDGE_WORDS = new Set(['of', 'the', 'and', 'for', 'in', 'de', 'du', 'des', 'del', 'di', 'da', '&']);
+const foldKey = (w: string) =>
+  w
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/gu, '')
+    .toLowerCase()
+    .replace(/[’']s$/u, '')
+    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+
+/**
+ * W3b amendment (ADR 0114): a folded entity's distinguishing title: its name less the target's, where the target's
+ * name (or one of its names) begins or ends it ("Devlet-i Aliyye-i Mehraniye Census and Territorial Records" in
+ * "Devlet-i Aliyye-i Mehraniye" gives "Census and Territorial Records"); separators and joining words at the edges go.
+ * Where no name of the target begins or ends it, or nothing would be left, the whole name.
+ */
+export function distinguishingTitle(name: string, targetNames: readonly string[]): string {
+  const words = name.trim().split(/\s+/u);
+  const keys = words.map(foldKey);
+  let best: string | null = null;
+  for (const t of [...new Set(targetNames)].sort((a, b) => b.length - a.length)) {
+    const tk = t.trim().split(/\s+/u).map(foldKey).filter(Boolean);
+    if (!tk.length || tk.length >= words.length) continue;
+    const at = (i: number) => tk.every((k, j) => keys[i + j] === k);
+    let rest: string[] | null = null;
+    if (at(0)) rest = words.slice(tk.length);
+    else if (at(words.length - tk.length)) rest = words.slice(0, words.length - tk.length);
+    if (!rest) continue;
+    const edge = (w: string) => !foldKey(w) || EDGE_WORDS.has(foldKey(w));
+    while (rest.length && edge(rest[0]!)) rest.shift();
+    while (rest.length && edge(rest.at(-1)!)) rest.pop();
+    if (rest.length) {
+      best = rest.join(' ');
+      break;
+    }
+  }
+  return best ?? name.trim();
+}
+
+/** W3b amendment: the local refs a list of operations makes (`$ref` → the operation it comes from, in words). */
+export function localRefs(ops: readonly Op[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const op of ops) {
+    const r = op as { ref?: string; firstLife?: string };
+    const what =
+      op.op === 'create_entity'
+        ? `${op.type} “${op.name}”`
+        : op.op === 'create_document'
+          ? `document “${op.name}”`
+          : op.op.replace(/_/g, ' ');
+    if (r.ref) out[r.ref] = what;
+    if (op.op === 'create_entity' && r.firstLife) out[r.firstLife] = `first life of “${op.name}”`;
+  }
+  return out;
+}

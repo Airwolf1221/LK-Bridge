@@ -3,14 +3,14 @@
  *
  * Every record the wiki shows outside itself has a uid: a short prefix naming its kind and 16 random characters
  * (`e_…` an entity, `f_…` a fact, `b_…` a block, `d_…` a document, `r_…` a revision, `q_…` an open question, `ru_…` a
- * ruling, `c_…` a contest, `w_…` a workstream, `k_…` a knowledge fact). A uid never changes and is never reused. Rows
+ * ruling, `c_…` a contest, `w_…` a workstream, `k_…` a knowledge fact, `fi_…` a live check's finding, W3b). A uid never changes and is never reused. Rows
  * also have an integer key, used only inside the database for joins and indexes.
  */
 import { randomBytes } from 'node:crypto';
 
 const ALPHABET = '0123456789abcdefghjkmnpqrstvwxyz'; // Crockford's base 32, lower case
 
-export type UidKind = 'e' | 'f' | 'b' | 'd' | 'r' | 'q' | 'ru' | 'c' | 'w' | 'k';
+export type UidKind = 'e' | 'f' | 'b' | 'd' | 'r' | 'q' | 'ru' | 'c' | 'w' | 'k' | 'fi';
 
 export function newUid(kind: UidKind, random: () => Buffer = () => randomBytes(10)): string {
   const bytes = random();

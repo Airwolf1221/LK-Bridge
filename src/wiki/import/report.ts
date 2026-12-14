@@ -36,6 +36,12 @@ export interface ImportReport {
   /** Typed links written (all relations). */
   links: number;
   /**
+   * W3b amendment (ADR 0114): places contained in another place by where their page sat in LegendKeeper (under its
+   * index, or its "… Regions" or "… Settlements & Locations" folder): `contained_in`, undated. Never control or
+   * sovereignty. `given`: places whose own sidebar already said, left as they were.
+   */
+  containment?: { derived: number; given: number; examples: string[] };
+  /**
    * W2a.2 (ADR 0107): the sidebar's link collections (Dependencies, Related Sources) as typed links, with every item
    * that did not become one and why, and the collection titles the mapping does not know (listed, never guessed).
    */
@@ -171,6 +177,10 @@ export interface ImportReport {
       dropped: number;
       /** W2b.1: copies that are placeholders (“Not applicable …”, “jointly owned”), agreeing with everyone. */
       placeholders: number;
+      /** W3b (ADR 0114): copies that defer (“unknown”, “separately owned”), agreeing with anything. */
+      deferrals?: number;
+      /** W3b: the disagreements as open findings on their participants (raised now, open in all, resolved now). */
+      findings?: { raised: number; open: number; resolved: number };
       disagree: {
         page: string;
         key: string;
@@ -308,7 +318,7 @@ export function emptyReport(wiki: string, kind: ImportReport['kind']): ImportRep
       dropped: new Map(),
       unknownFields: new Map(),
       unmapped: [],
-      identityCopies: { dropped: 0, placeholders: 0, disagree: [], notCompared: [] },
+      identityCopies: { dropped: 0, placeholders: 0, deferrals: 0, disagree: [], notCompared: [] },
     },
     lifeDates: { imported: 0, conflicting: [], unreadable: [], legacy: [], gaps: 0, other: [] },
     names: { former: 0 },
@@ -421,7 +431,7 @@ export function detailLines(r: ImportReport): string[] {
   const ic = r.facts.identityCopies;
   if (ic.dropped) {
     lines.push(
-      `Identity copies on relationship pages (${n(ic.dropped)}; Naming Culture, Family / Surname, Personal / Given Name): dropped as duplicates of the participants' own facts; ${n(ic.placeholders ?? 0)} placeholders; ${n(ic.notCompared?.length ?? 0)} not compared (no participant to compare with); ${n(ic.disagree.length)} genuinely disagree with them (canon inconsistencies for the sweep)${ic.disagree.length ? ':' : '.'}`,
+      `Identity copies on relationship pages (${n(ic.dropped)}; Naming Culture, Family / Surname, Personal / Given Name): dropped as duplicates of the participants' own facts; ${n(ic.placeholders ?? 0)} placeholders; ${n(ic.deferrals ?? 0)} deferrals; ${n(ic.notCompared?.length ?? 0)} not compared (no participant to compare with); ${n(ic.disagree.length)} genuinely disagree with them${ic.findings ? ` (open findings on the participants: ${n(ic.findings.open)}, ${n(ic.findings.raised)} raised and ${n(ic.findings.resolved)} resolved by this run)` : ' (canon inconsistencies for the sweep)'}${ic.disagree.length ? ':' : '.'}`,
     );
     for (const d of ic.disagree)
       lines.push(
@@ -511,6 +521,10 @@ export function detailLines(r: ImportReport): string[] {
     );
     for (const [why, c] of count(r.mentions.unresolved, (u) => u.why)) lines.push(`  - ${why}: ${n(c)}`);
   }
+  if (r.containment)
+    lines.push(
+      `Containment from the LegendKeeper hierarchy: ${n(r.containment.derived)} places contained_in the place whose index (or Regions or Settlements & Locations folder) they sat under, undated; ${n(r.containment.given)} already said by their own sidebar.${r.containment.examples.length ? ` E.g. ${r.containment.examples.join('; ')}.` : ''}`,
+    );
   const tl = r.typedLinks;
   lines.push(
     `Typed links: ${n(r.links)} written from ${n(tl.collections)} sidebar link collections (${n(tl.items)} items): ${

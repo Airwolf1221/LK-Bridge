@@ -22,16 +22,16 @@ the top. Every other page is in an expandable group;
 the code sorts the groups by name and their pages by label (locale-aware, ignoring case), so a new page only needs its
 group named in `NAV` (`ui/src/app.tsx`):
 
-| Group              | Pages                                                                     |
-| ------------------ | ------------------------------------------------------------------------- |
-| Access & Account   | Account · Clients & Access                                                |
-| Assets             | Asset Tree · Staging                                                      |
-| Backups & Recovery | Off-site copy · Snapshots                                                 |
-| Limits             | Concurrent Writers · Request Budgets                                      |
-| Monitoring         | Errors · Journal · Tool calls                                             |
-| Quality            | Appraisal · Audits · Evaluation                                           |
-| Repository         | Archive and lifecycle · Chronology · Repository Tree · Wiki · Wiki review |
-| Setup              | Maintenance Jobs · Packs · Projects · Repository Mappings · Settings      |
+| Group              | Pages                                                                                      |
+| ------------------ | ------------------------------------------------------------------------------------------ |
+| Access & Account   | Account · Clients & Access                                                                 |
+| Assets             | Asset Tree · Staging                                                                       |
+| Backups & Recovery | Off-site copy · Snapshots                                                                  |
+| Limits             | Concurrent Writers · Request Budgets                                                       |
+| Monitoring         | Errors · Journal · Tool calls                                                              |
+| Quality            | Appraisal · Audits · Evaluation                                                            |
+| Repository         | Archive and lifecycle · Chronology · Repository Tree · Wiki · Wiki review · Wiki questions |
+| Setup              | Maintenance Jobs · Packs · Projects · Repository Mappings · Settings                       |
 
 The current page's group opens whenever the page changes. The owner's open and closed choices are kept in this browser
 (`localStorage`, key `lkb-nav-open`); on a first visit only the current page's group is open. A closed group shows the
@@ -1271,6 +1271,26 @@ is where the owner sees every change to the wiki, for the selected project. Noth
 - **Trial wiki / Live wiki**: the live wiki's revisions are listed too, but its Revert is greyed out while it is a
   shadow of LegendKeeper (only the import changes it).
 - A status line says what the page is doing ("Reverting r_…") and then how it ended.
+- **Open findings** (W3b, [ADR 0114](adr/0114-w3b-live-checks-names-questions-and-the-switch-over.md);
+  `GET /api/admin/wiki/findings?wiki=&kind=&state=`): what the live checks found and left open (a fact outside its
+  subject's life, prose against facts, a stale deduction, an identity copy that disagrees), each revision's under it
+  too. **Dismiss**, with an optional reason (`POST /api/admin/wiki/findings/:finding/dismiss`), for one that is as you
+  mean it: it is remembered and not raised again. Dismissing changes no record, so it works in the live wiki too.
+
+## Wiki questions (W3b)
+
+The **Wiki questions** page (navigation: Repository; [ADR 0114](adr/0114-w3b-live-checks-names-questions-and-the-switch-over.md))
+lists the wiki's questions for the owner, for the selected project and the trial or live wiki: an agent's `wiki_ask`
+(with its sides and context), a revert's overlap, a date a calendar change could not keep. Nothing here reads or
+writes LegendKeeper.
+
+- **Open questions** (`GET /api/admin/wiki/questions?wiki=&state=open|answered|all`): each with its kind, who asked,
+  when, the records it names. Pick a side, or answer **in your own words**; tick **This settles canon: keep my words as
+  a ruling** and give a line saying what it decides, and the answer becomes a ruling too
+  (`POST /api/admin/wiki/questions/:question/answer`, `{answer, ruling?: {summary}}`; one revision by you, revertible,
+  and reverting it opens the question again). In the live wiki answers are refused while it is a shadow of
+  LegendKeeper.
+- **Answered**: the answers, with the rulings they became. Agents read them with `wiki_open_questions`.
 
 ## Off-site copy (v2 E1b)
 

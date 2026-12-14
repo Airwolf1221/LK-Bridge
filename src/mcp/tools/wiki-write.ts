@@ -16,6 +16,8 @@ import { WikiError } from '../../wiki/store.js';
 import { defineTool } from './define.js';
 import { errorResult, projectArg, render, withProject, type ToolDeps } from './shape.js';
 import { dateOf, wikiCall, type Ctx } from './wiki.js';
+import type { WikiMode } from '../../wiki/mode.js';
+import { normName } from '../../wiki/checks/names.js';
 
 export const SHADOW_REFUSAL =
   'The live wiki is a shadow of LegendKeeper: it takes no writes from agents yet. Make the change in the trial wiki (wiki: "trial", the default); the owner clones it from the live wiki.';
@@ -34,7 +36,7 @@ const writeWikiArg = z
   .enum(['trial', 'live'])
   .optional()
   .describe(
-    'Which wiki: trial (the default; a copy for trying changes) or live (refused while the live wiki is a shadow of LegendKeeper).',
+    'Which wiki: trial (a copy for trying changes; the default while the live wiki is a shadow of LegendKeeper, when live is refused) or live (the default once the wiki is primary).',
   );
 
 const revisionArg = ref(
@@ -63,6 +65,36 @@ const markdownEdit = z.object({
   after: ref('Where new blocks go when no anchor in the Markdown places them: after this block.').optional(),
   before: ref('… or before this block.').optional(),
 });
+
+/** W3b (ADR 0114): how each proper name in the prose is resolved (the names check). */
+const namesArg = z
+  .array(
+    z
+      .object({
+        name: z.string().min(1).max(200).describe('The name as the prose writes it.'),
+        entity: ref('Link it to this entity (uid, address or name): its words become mentions.').optional(),
+        stub: z
+          .string()
+          .min(1)
+          .max(60)
+          .optional()
+          .describe(
+            'Make it a new stub of this type (character, place, …), in the same revision, and link it.',
+          ),
+        notEntity: z
+          .string()
+          .min(1)
+          .max(300)
+          .optional()
+          .describe('It is not an entity: why (remembered, so it is never asked again).'),
+      })
+      .strict(),
+  )
+  .max(100)
+  .optional()
+  .describe(
+    'Every proper name in prose you add or change must be a mention, or resolved here: entity (link), stub (a new entity, linked) or notEntity (with the reason). A preview lists the names still open, with the entities each might be.',
+  );
 
 const valueArg = z
   .union([
@@ -103,16 +135,22 @@ export function wikiWriteTools(
   deps: ToolDeps,
   wiki: () => WikiService | null,
   trial: () => WikiService | null,
+  o: { mode?: WikiMode } = {},
 ): McpToolProvider[] {
+  // W3b (ADR 0114): in primary the live wiki holds the canon and takes the writes (the default); the trial stays for trying.
+  const primary = o.mode === 'primary';
   const write = (
     a: { project?: string | undefined; wiki?: 'trial' | 'live' | undefined },
     fn: (c: Ctx) => unknown,
   ) => {
-    if ((a.wiki ?? 'trial') === 'live')
+    const which = a.wiki ?? (primary ? 'live' : 'trial');
+    if (which === 'live' && !primary)
       return withProject(deps, a.project, 'write', (pd) =>
         errorResult({ code: 'WIKI_SHADOW', message: SHADOW_REFUSAL }, pd),
       );
-    return wikiCall(deps, trial, a.project, fn, { which: 'trial', access: 'write' });
+    return which === 'live'
+      ? wikiCall(deps, wiki, a.project, fn, { which: 'live', access: 'write' })
+      : wikiCall(deps, trial, a.project, fn, { which: 'trial', access: 'write' });
   };
 
   /** Applies operations at once (a revision of their own), or adds them to a draft. */
@@ -124,13 +162,17 @@ export function wikiWriteTools(
   ) => {
     if (o.revision) {
       c.svc.revisionOf(c.slug, o.revision);
+      const had = new Set(c.svc.draftRefs(o.revision).map((r) => r.ref));
       const n = c.svc.addOperations(o.revision, ops);
+      // W3b amendment: what this call created, by the local ref later calls in the draft can name it by.
+      const made = Object.fromEntries(Object.entries(n.refs).filter(([r]) => !had.has(r)));
       return {
         revision: o.revision,
         added: ops.length,
         operations: n.operations,
+        ...(Object.keys(made).length ? { refs: made } : {}),
         applied: false,
-        next: 'wiki_revision preview, then apply',
+        next: 'name what it created by its ref (or its name) in later calls with this revision; then wiki_revision preview, then apply',
       };
     }
     const r = c.svc.edit(
@@ -143,10 +185,21 @@ export function wikiWriteTools(
 
   const applied = (c: Ctx, r: ApplyResult) => {
     const v = c.svc.revisionInWords(r.revision);
+    const restored = c.svc.revertInWords(r);
     return {
       revision: r.revision,
       applied: true,
-      ...(v.housekeeping ? { housekeeping: true } : {}),
+      state: v.state,
+      housekeeping: v.housekeeping,
+      ...(restored ? { restored } : {}),
+      ...(r.findings?.length
+        ? {
+            findings: r.findings.map((f) => ({ finding: f.uid, kind: f.kind, text: f.text })),
+            findingsNote:
+              'Live checks found these after it applied: put them right with another revision, or ask the owner.',
+          }
+        : {}),
+      ...(r.resolved?.length ? { resolvedFindings: r.resolved.map((f) => f.uid) } : {}),
       changes: v.changes.slice(0, CHANGES_SHOWN),
       ...(v.changes.length > CHANGES_SHOWN ? { more: v.changes.length - CHANGES_SHOWN } : {}),
       ...(Object.keys(r.refs).length ? { created: r.refs } : {}),
@@ -155,21 +208,65 @@ export function wikiWriteTools(
     };
   };
 
-  const entityOf = (c: Ctx, x: string) => c.svc.resolveMention(c.slug, x);
+  /**
+   * An entity by uid, address or name; in a draft (W3b amendment) also one an earlier call in the same draft created,
+   * named by its `$ref` or its name.
+   */
+  const entityOf = (c: Ctx, x: string, revision?: string) => {
+    if (revision) {
+      const made = c.svc.draftRefs(revision).filter((r) => r.kind === 'entity');
+      const byRef = made.find((r) => r.ref === x);
+      if (byRef) return byRef.ref;
+      const byName = made.filter(
+        (r) => r.name && normName(r.name) === normName(x) && r.type !== 'incarnation',
+      );
+      if (byName.length === 1) return byName[0]!.ref;
+    } else if (x.startsWith('$'))
+      throw new WikiError(
+        'INVALID',
+        `${x} is a local ref: it means something only inside the draft that made it (give revision).`,
+      );
+    return c.svc.resolveMention(c.slug, x);
+  };
+  /** A document by uid; in a draft also one created earlier in it (its `$ref`). */
+  const documentOf = (c: Ctx, x: string, revision?: string) => {
+    if (revision && x.startsWith('$')) {
+      if (c.svc.draftRefs(revision).some((r) => r.ref === x && r.kind === 'document')) return x;
+      throw new WikiError('NOT_FOUND', `This draft has made no document ${x}.`);
+    }
+    return x;
+  };
+  /** A local ref no operation of the draft uses yet, from a name (`$salahad-desert`, `$salahad-desert-2`, …). */
+  const freshRef = (c: Ctx, revision: string | undefined, name: string, taken: Set<string>) => {
+    const base =
+      '$' +
+      (name
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/gu, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/gu, '-')
+        .replace(/^-+|-+$/gu, '')
+        .slice(0, 40) || 'new');
+    if (revision) for (const r of c.svc.draftRefs(revision)) taken.add(r.ref);
+    let ref = base;
+    for (let n = 2; taken.has(ref); n++) ref = `${base}-${n}`;
+    taken.add(ref);
+    return ref;
+  };
   const dateSpec = (c: Ctx, x: string | null | undefined) =>
     x === undefined ? undefined : x === null ? null : dateOf(c.svc, c.slug, x);
-  const value = (c: Ctx, v: z.infer<typeof valueArg>) =>
+  const value = (c: Ctx, v: z.infer<typeof valueArg>, revision?: string) =>
     typeof v === 'string'
       ? { text: v }
       : typeof v === 'number'
         ? { number: v }
         : 'entity' in v
-          ? { entity: entityOf(c, v.entity) }
+          ? { entity: entityOf(c, v.entity, revision) }
           : 'date' in v
             ? { date: dateOf(c.svc, c.slug, v.date) }
             : { enum: v.enum };
 
-  const factOps = (c: Ctx, subject: string, facts: z.infer<typeof factArg>[]) =>
+  const factOps = (c: Ctx, subject: string, facts: z.infer<typeof factArg>[], revision?: string) =>
     facts.map((f) => {
       if (f.retract) {
         if (!f.fact) throw new WikiError('INVALID', 'Retracting needs the fact (f_…).');
@@ -181,7 +278,7 @@ export function wikiWriteTools(
         op: 'set_fact',
         ...(f.fact ? { fact: f.fact } : { subject }),
         ...(f.property ? { property: f.property } : {}),
-        ...(f.value !== undefined ? { value: value(c, f.value) } : {}),
+        ...(f.value !== undefined ? { value: value(c, f.value, revision) } : {}),
         ...(f.role !== undefined ? { role: f.role } : {}),
         ...(start !== undefined ? { start } : {}),
         ...(end !== undefined ? { end } : {}),
@@ -194,15 +291,57 @@ export function wikiWriteTools(
 
   const markdownOps = (c: Ctx, e: z.infer<typeof markdownEdit>) => c.svc.planMarkdown(c.slug, e);
 
+  /** W3b: the names' resolve_name operations (and a stub's create_entity before it). */
+  const nameOps = (
+    c: Ctx,
+    names: z.infer<typeof namesArg>,
+    revision?: string,
+    taken = new Set<string>(),
+  ): unknown[] =>
+    (names ?? []).flatMap((n): unknown[] => {
+      const chosen = [n.entity, n.stub, n.notEntity].filter((x) => x !== undefined).length;
+      if (chosen !== 1)
+        throw new WikiError('INVALID', `Name “${n.name}”: give exactly one of entity, stub or notEntity.`);
+      if (n.notEntity !== undefined) return [{ op: 'resolve_name', name: n.name, notEntity: n.notEntity }];
+      if (n.stub !== undefined) {
+        const ref = freshRef(c, revision, n.name, taken);
+        return [
+          { op: 'create_entity', ref, type: n.stub, name: n.name },
+          { op: 'resolve_name', name: n.name, entity: ref },
+        ];
+      }
+      return [{ op: 'resolve_name', name: n.name, entity: entityOf(c, n.entity!, revision) }];
+    });
+
+  /** W3b: what a preview says of the names still open and the findings the checks would raise. */
+  const previewChecks = (r: ApplyResult) => ({
+    ...(r.names?.length
+      ? {
+          namesToResolve: r.names.map((n) => ({
+            name: n.name,
+            sentence: n.sentence,
+            ...(n.candidates.length ? { mayBe: n.candidates } : {}),
+          })),
+        }
+      : {}),
+    ...(r.findings?.length ? { findings: r.findings.map((f) => `${f.kind}: ${f.text}`) } : {}),
+  });
+
   const revision = defineTool({
     name: 'wiki_revision',
     title: 'A revision of the wiki: open, add, preview, apply',
     access: 'write',
     description:
-      'A revision groups changes so they apply together or not at all. action open (summary, workstream) gives a draft; add puts operations or annotated Markdown edits in it (the other write tools take revision too); preview says in words what it would change and what depends on it, keeping nothing; apply applies it (refused, naming the one block or fact and showing it now, if another change touched what it read); abandon gives it up; show reads any revision. A single change needs none of this: the write tools apply it at once. Cost: none (the wiki only).',
+      'A revision groups changes so they apply together or not at all. action open (summary, workstream) gives a draft; add puts operations or annotated Markdown edits in it (each checked as it is added; the other write tools take revision too, and return the $ref of what they create, which later calls in the draft can name, as can its name); remove takes operation index out, replace puts operations in its place; preview says in words what it would do, what it would change and what depends on it, keeping nothing; apply applies it (refused, naming the one block or fact and showing it now, if another change touched what it read); abandon gives it up; show reads any revision (a draft: its operations, numbered). A single change needs none of this: the write tools apply it at once. Cost: none (the wiki only).',
     inputSchema: z.object({
-      action: z.enum(['open', 'add', 'preview', 'apply', 'abandon', 'show']),
+      action: z.enum(['open', 'add', 'remove', 'replace', 'preview', 'apply', 'abandon', 'show']),
       revision: ref('The revision (r_…); every action but open.').optional(),
+      index: z
+        .number()
+        .int()
+        .min(1)
+        .optional()
+        .describe('remove, replace: the operation’s number, as show lists them (from 1).'),
       summary: summaryArg,
       workstream: ref('A workstream (w_…) the revision belongs to (open).').optional(),
       operations: z
@@ -211,6 +350,7 @@ export function wikiWriteTools(
         .optional()
         .describe('Raw operations (add): see wiki_guide topic operations.'),
       markdown: z.array(markdownEdit).max(50).optional().describe('Annotated Markdown edits (add).'),
+      names: namesArg,
       wiki: writeWikiArg,
       project: projectArg,
     }),
@@ -232,19 +372,57 @@ export function wikiWriteTools(
             const ops = [
               ...(a.operations ?? []),
               ...(a.markdown ?? []).flatMap((e) => markdownOps(c, e).ops),
+              ...nameOps(c, a.names, a.revision),
             ];
             if (!ops.length) throw new WikiError('INVALID', 'Nothing to add: give operations or markdown.');
+            const had = new Set(c.svc.draftRefs(a.revision).map((r) => r.ref));
             const n = c.svc.addOperations(a.revision, ops);
-            return { revision: a.revision, added: ops.length, operations: n.operations };
+            const made = Object.fromEntries(Object.entries(n.refs).filter(([r]) => !had.has(r)));
+            return {
+              revision: a.revision,
+              added: ops.length,
+              operations: n.operations,
+              ...(Object.keys(made).length ? { refs: made } : {}),
+            };
+          }
+          case 'remove':
+          case 'replace': {
+            if (a.index === undefined)
+              throw new WikiError(
+                'INVALID',
+                `${a.action} needs index (the operation’s number, as show lists them).`,
+              );
+            if (a.action === 'replace' && !a.operations?.length)
+              throw new WikiError('INVALID', 'replace needs operations: what goes in the operation’s place.');
+            const n = c.svc.changeOperation(
+              c.slug,
+              a.revision,
+              a.index,
+              a.action === 'remove' ? null : a.operations!,
+            );
+            return {
+              revision: a.revision,
+              [a.action === 'remove' ? 'removed' : 'replaced']: a.index,
+              operations: n.operations,
+              now: c.svc.operationsInWords(a.revision),
+            };
           }
           case 'preview': {
             const p = c.svc.previewInWords(a.revision);
             return {
               revision: a.revision,
+              operations: p.operations ?? [],
               wouldChange: p.changes.slice(0, 40),
               ...(p.changes.length > 40 ? { more: p.changes.length - 40 } : {}),
               housekeeping: p.housekeeping,
-              ...(p.impact.length ? { dependsOnIt: p.impact } : {}),
+              dependsOnIt: p.impact,
+              ...(Object.keys(p.result.refs).length
+                ? {
+                    created: p.result.refs,
+                    uids: 'the uids apply will make: they were chosen as each operation was added',
+                  }
+                : {}),
+              ...previewChecks(p.result),
               kept: 'nothing (a preview)',
             };
           }
@@ -257,6 +435,7 @@ export function wikiWriteTools(
             const v = c.svc.revisionInWords(a.revision);
             return {
               ...v,
+              ...(v.state === 'draft' ? { next: 'preview says what the operations would change' } : {}),
               changes: v.changes.slice(0, 40),
               ...(v.changes.length > 40 ? { more: v.changes.length - 40 } : {}),
             };
@@ -273,6 +452,7 @@ export function wikiWriteTools(
     description:
       'Edits a document by sending back annotated Markdown as wiki_read gave it: one block, a run of blocks, a section (section: its heading) or the whole document (section: the document). Kept anchors are edits, blocks without one inserts, a new order moves, and in a section edit a left-out block is deleted. A mention names its entity by any name it has had; a name that means more than one entity, or none, is refused with the candidates (write the uid). Applied at once as a revision of its own unless revision is given. Cost: none (the wiki only).',
     inputSchema: markdownEdit.extend({
+      names: namesArg,
       summary: summaryArg,
       revision: revisionArg,
       wiki: writeWikiArg,
@@ -296,7 +476,7 @@ export function wikiWriteTools(
             moved: plan.moved.length,
             unchanged: plan.unchanged,
           },
-          ...run(c, ctx, plan.ops, a),
+          ...run(c, ctx, [...plan.ops, ...nameOps(c, a.names, a.revision)], a),
         };
       }),
   });
@@ -316,7 +496,8 @@ export function wikiWriteTools(
       project: projectArg,
     }),
     annotations: WRITE_ANNOTATIONS,
-    handler: (a, ctx) => write(a, (c) => run(c, ctx, factOps(c, entityOf(c, a.entity), a.facts), a)),
+    handler: (a, ctx) =>
+      write(a, (c) => run(c, ctx, factOps(c, entityOf(c, a.entity, a.revision), a.facts, a.revision), a)),
   });
 
   const create = defineTool({
@@ -335,6 +516,13 @@ export function wikiWriteTools(
         .array(z.object({ name: z.string().min(1).max(200), markdown: z.string().max(400_000).optional() }))
         .max(20)
         .optional(),
+      distinct: z
+        .boolean()
+        .optional()
+        .describe(
+          'It is a different entity from an existing one with the same or a nearly identical name (otherwise such a name is refused, naming the existing entity).',
+        ),
+      names: namesArg,
       summary: summaryArg,
       revision: revisionArg,
       wiki: writeWikiArg,
@@ -343,36 +531,42 @@ export function wikiWriteTools(
     annotations: WRITE_ANNOTATIONS,
     handler: (a, ctx) =>
       write(a, (c) => {
+        const taken = new Set<string>();
+        const me = freshRef(c, a.revision, a.name, taken);
         const ops: unknown[] = [
           {
             op: 'create_entity',
-            ref: '$new',
+            ref: me,
             type: a.type,
             name: a.name,
             ...(a.nameFrom ? { nameStart: dateOf(c.svc, c.slug, a.nameFrom) } : {}),
-            ...(a.person ? { person: entityOf(c, a.person) } : {}),
+            ...(a.person ? { person: entityOf(c, a.person, a.revision) } : {}),
+            ...(a.distinct ? { distinct: true } : {}),
           },
-          ...factOps(c, '$new', a.facts ?? []),
+          ...factOps(c, me, a.facts ?? [], a.revision),
         ];
         (a.documents ?? []).forEach((d, i) => {
-          const doc = `$doc${i}`;
-          ops.push({ op: 'create_document', ref: doc, entity: '$new', name: d.name });
-          if (d.markdown?.trim()) ops.push(...c.svc.planMarkdownNew(c.slug, doc, d.markdown, `d${i}_`).ops);
+          const doc = freshRef(c, a.revision, `${a.name} ${d.name}`, taken);
+          ops.push({ op: 'create_document', ref: doc, entity: me, name: d.name });
+          if (d.markdown?.trim())
+            ops.push(...c.svc.planMarkdownNew(c.slug, doc, d.markdown, `${doc.slice(1)}_${i}_`).ops);
         });
+        ops.push(...nameOps(c, a.names, a.revision, taken));
         return run(c, ctx, ops, a);
       }),
   });
 
   const rename = defineTool({
     name: 'wiki_rename',
-    title: 'Rename a wiki entity from a date',
+    title: 'Rename a wiki entity from a date, or a document',
     access: 'write',
     description:
-      'Gives an entity a new name from a date in the world: the name in use ends there and nothing earlier is rewritten (its old names still find it). Applied at once unless revision is given. Cost: none (the wiki only).',
+      'Gives an entity a new name from a date in the world (entity, name, from): the name in use ends there and nothing earlier is rewritten (its old names still find it). Or renames a document (document, name): a document’s name is a title, not dated. Applied at once unless revision is given. Cost: none (the wiki only).',
     inputSchema: z.object({
-      entity: ref('The entity (uid, address or name).'),
+      entity: ref('The entity (uid, address or name).').optional(),
+      document: ref('Or the document (d_…, or a $ref made earlier in the draft) to retitle.').optional(),
       name: z.string().min(1).max(300),
-      from: date('When the new name begins (in the world’s calendar).'),
+      from: date('An entity: when the new name begins (in the world’s calendar).').optional(),
       summary: summaryArg,
       revision: revisionArg,
       wiki: writeWikiArg,
@@ -380,21 +574,38 @@ export function wikiWriteTools(
     }),
     annotations: WRITE_ANNOTATIONS,
     handler: (a, ctx) =>
-      write(a, (c) =>
-        run(
+      write(a, (c) => {
+        if ((a.entity === undefined) === (a.document === undefined))
+          throw new WikiError(
+            'INVALID',
+            'Rename either an entity (entity, name, from) or a document (document, name).',
+          );
+        if (a.document !== undefined)
+          return run(
+            c,
+            ctx,
+            [{ op: 'update_document', document: documentOf(c, a.document, a.revision), name: a.name }],
+            a,
+          );
+        if (!a.from)
+          throw new WikiError(
+            'INVALID',
+            'An entity’s new name needs from: when it begins, in the world’s calendar.',
+          );
+        return run(
           c,
           ctx,
           [
             {
               op: 'rename_entity',
-              entity: entityOf(c, a.entity),
+              entity: entityOf(c, a.entity!, a.revision),
               name: a.name,
               start: dateOf(c.svc, c.slug, a.from),
             },
           ],
           a,
-        ),
-      ),
+        );
+      }),
   });
 
   const rehome = defineTool({
@@ -402,12 +613,18 @@ export function wikiWriteTools(
     title: 'Move a wiki document to another entity',
     access: 'write',
     description:
-      'Moves a document to another entity, keeping its uid; to may be an existing entity or a new one ({type, name}: created in the same revision, as when a region is split out of a polity). facts: the facts the document owns move with it (move, the default) or stay with the entity they describe (keep). Revertible. Cost: none (the wiki only).',
+      'Moves a document to another entity, keeping its uid; to may be an existing entity (in a draft, also one created earlier in it, by its $ref or name) or a new one ({type, name}: created in the same revision, as when a region is split out of a polity; a name the draft already creates is that entity, not a second one). facts: the facts the document owns move with it (move, the default) or stay with the entity they describe (keep). The entity it leaves keeps its tags, links and questions: to fold a whole entity in as documents, use wiki_merge as documents. Revertible. Cost: none (the wiki only).',
     inputSchema: z.object({
       document: ref('The document (d_…).'),
       to: z.union([
         ref('An entity (uid, address or name).'),
-        z.object({ type: z.string().min(1), name: z.string().min(1).max(300) }).strict(),
+        z
+          .object({
+            type: z.string().min(1),
+            name: z.string().min(1).max(300),
+            distinct: z.boolean().optional(),
+          })
+          .strict(),
       ]),
       facts: z.enum(['move', 'keep']).optional(),
       summary: summaryArg,
@@ -420,26 +637,89 @@ export function wikiWriteTools(
       write(a, (c) => {
         const ops: unknown[] = [];
         let to: string;
-        if (typeof a.to === 'string') to = entityOf(c, a.to);
+        if (typeof a.to === 'string') to = entityOf(c, a.to, a.revision);
         else {
-          ops.push({ op: 'create_entity', ref: '$to', type: a.to.type, name: a.to.name });
-          to = '$to';
+          // One way to create an entity: a name this draft already creates is that entity.
+          const already = a.revision
+            ? c.svc
+                .draftRefs(a.revision)
+                .find(
+                  (r) =>
+                    r.kind === 'entity' &&
+                    r.name &&
+                    normName(r.name) === normName((a.to as { name: string }).name),
+                )
+            : undefined;
+          if (already && !a.to.distinct) to = already.ref;
+          else {
+            to = freshRef(c, a.revision, a.to.name, new Set());
+            ops.push({
+              op: 'create_entity',
+              ref: to,
+              type: a.to.type,
+              name: a.to.name,
+              ...(a.to.distinct ? { distinct: true } : {}),
+            });
+          }
         }
-        ops.push({ op: 'rehome_document', document: a.document, to, facts: a.facts ?? 'move' });
+        ops.push({
+          op: 'rehome_document',
+          document: documentOf(c, a.document, a.revision),
+          to,
+          facts: a.facts ?? 'move',
+        });
         return run(c, ctx, ops, a);
       }),
   });
 
   const merge = defineTool({
     name: 'wiki_merge',
-    title: 'Merge one wiki entity into another',
+    title: 'Merge one wiki entity into another, or fold it in as documents',
     access: 'write',
     description:
-      'Merges from into into: its documents (a clashing name is told apart), facts (duplicates collapse; two different values of a one-at-a-time field are contested, never chosen), names (aliases of into), references with their words, links, tags, depictions, relationship participation, and question and ruling scope. from becomes a redirect: its addresses and names still lead to into. Different types only with allowTypeChange. Revertible (wiki_revert restores both, later edits kept). Cost: none (the wiki only).',
+      'as entity (the default) merges from into into: two records of one thing. Its documents (a clashing name is told apart), facts (duplicates collapse; two different values of a one-at-a-time field are contested, never chosen), names (aliases of into), references with their words, links, tags, depictions, relationship participation, and question and ruling scope; from becomes a redirect. Different types only with allowTypeChange. as documents folds from in: it was a part of into, not another name for it (a polity’s government pages). Its documents move, each titled by from’s name less into’s (“Census and Territorial Records”), with its facts; references, links, tags and questions follow; its uid and addresses redirect to into, but its names are not added to into’s. Any types; check wiki_impact first. Revertible (wiki_revert restores both, later edits kept). Cost: none (the wiki only).',
     inputSchema: z.object({
-      from: ref('The entity merged away (uid, address or name).'),
+      from: ref('The entity merged or folded away (uid, address or name; in a draft also its $ref).'),
       into: ref('The entity that remains.'),
+      as: z
+        .enum(['entity', 'documents'])
+        .optional()
+        .describe(
+          'entity: the same thing recorded twice (the default). documents: a part of into, folded in as its documents.',
+        ),
       allowTypeChange: z.boolean().optional(),
+      summary: summaryArg,
+      revision: revisionArg,
+      wiki: writeWikiArg,
+      project: projectArg,
+    }),
+    annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true },
+    handler: (a, ctx) =>
+      write(a, (c) => {
+        const from = entityOf(c, a.from, a.revision);
+        const into = entityOf(c, a.into, a.revision);
+        return run(
+          c,
+          ctx,
+          [
+            a.as === 'documents'
+              ? { op: 'fold_entity', from, into }
+              : { op: 'merge_entities', from, into, ...(a.allowTypeChange ? { allowTypeChange: true } : {}) },
+          ],
+          a,
+        );
+      }),
+  });
+
+  const remove = defineTool({
+    name: 'wiki_delete',
+    title: 'Delete an emptied wiki entity',
+    access: 'write',
+    description:
+      'Deletes an entity that has no documents left (rehome or fold them first): an emptied shell. If anything still refers to it (mentions, facts, links, tags, questions), give redirect: each is re-pointed there (a mention keeps its words), and its uid and addresses lead there; without one, the deletion is refused, saying what refers to it. Its own facts are retracted. Revertible. Cost: none (the wiki only).',
+    inputSchema: z.object({
+      entity: ref('The entity (uid, address or name).'),
+      redirect: ref('The entity what refers to it should lead to (uid, address or name).').optional(),
       summary: summaryArg,
       revision: revisionArg,
       wiki: writeWikiArg,
@@ -453,10 +733,9 @@ export function wikiWriteTools(
           ctx,
           [
             {
-              op: 'merge_entities',
-              from: entityOf(c, a.from),
-              into: entityOf(c, a.into),
-              ...(a.allowTypeChange ? { allowTypeChange: true } : {}),
+              op: 'delete_entity',
+              entity: entityOf(c, a.entity, a.revision),
+              ...(a.redirect ? { redirect: entityOf(c, a.redirect, a.revision) } : {}),
             },
           ],
           a,
@@ -469,9 +748,14 @@ export function wikiWriteTools(
     title: 'Revert a wiki revision',
     access: 'write',
     description:
-      'Reverts an applied revision (a revert too): a new revision that puts back what it changed, keeping later edits where they touched other words; where a later edit changed the same thing, an open question with both versions is left for the owner. Cost: none (the wiki only).',
+      'Reverts an applied revision (a revert too: reverting a revert is safe, and brings entities back with their uids): a new revision that puts back what it changed, keeping later edits where they touched other words; where a later edit changed the same thing, an open question with both versions is left for the owner, naming the later revision in the way. together reverts those as well, newest first, all or none. The result says what it restored. Cost: none (the wiki only).',
     inputSchema: z.object({
       revision: ref('The applied revision (r_…).'),
+      together: z
+        .array(ref('A later revision (r_…) to revert with it.'))
+        .max(20)
+        .optional()
+        .describe('Later revisions to revert with it, all or none (newest first).'),
       summary: summaryArg,
       wiki: writeWikiArg,
       project: projectArg,
@@ -480,13 +764,12 @@ export function wikiWriteTools(
     handler: (a, ctx) =>
       write(a, (c) => {
         c.svc.revisionOf(c.slug, a.revision);
-        return applied(
-          c,
-          c.svc.revert(c.slug, a.revision, {
-            author: authorOf(ctx),
-            ...(a.summary ? { summary: a.summary } : {}),
-          }),
-        );
+        const o = { author: authorOf(ctx), ...(a.summary ? { summary: a.summary } : {}) };
+        if (a.together?.length) {
+          const all = c.svc.revertTogether(c.slug, [a.revision, ...a.together], o);
+          return { reverted: all.length, revisions: all.map((r) => applied(c, r)) };
+        }
+        return applied(c, c.svc.revert(c.slug, a.revision, o));
       }),
   });
 
@@ -525,7 +808,7 @@ export function wikiWriteTools(
     title: 'Ask the owner a question',
     access: 'write',
     description:
-      'Leaves the owner an open question (on the Questions page): the question (at most 200 characters), the sides to choose between (each at most 80), and the context they need (at most 300), naming the entities, facts or blocks it is about. Ask rather than guess. Cost: none (the wiki only).',
+      'Leaves the owner an open question (on the dashboard’s Wiki questions page, where they answer it; the answer comes back in wiki_open_questions): the question (at most 200 characters), the sides to choose between (each at most 80), and the context they need (at most 300), naming the entities, facts or blocks it is about. Ask rather than guess. Cost: none (the wiki only).',
     inputSchema: z.object({
       question: z.string().min(1).max(200),
       sides: z.array(z.string().min(1).max(80)).max(6).optional(),
@@ -603,9 +886,24 @@ export function wikiWriteTools(
     title: 'How to write to the wiki (read-only)',
     access: 'read',
     description:
-      'How to write to the wiki: annotated Markdown, revisions, operations, rehome and merge, and the trial wiki. Cost: none.',
+      'The short wiki guide: finding, reading before writing, editing by block or section, resolving names, revisions and $ refs, regrouping (rehome, merge, fold-in), canon statuses, findings and questions, workstreams, the order of enrichment, and the trial wiki. Start with overview. Cost: none.',
     inputSchema: z.object({
-      topic: z.enum(['overview', 'markdown', 'revisions', 'operations', 'structure', 'trial']).optional(),
+      topic: z
+        .enum([
+          'overview',
+          'finding',
+          'markdown',
+          'names',
+          'revisions',
+          'operations',
+          'structure',
+          'canon',
+          'findings',
+          'workstreams',
+          'enrichment',
+          'trial',
+        ])
+        .optional(),
       project: projectArg,
     }),
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -616,20 +914,46 @@ export function wikiWriteTools(
       }),
   });
 
-  return [revision, edit, setFacts, create, rename, rehome, merge, revert, workstream, ask, ruling, guide];
+  return [
+    revision,
+    edit,
+    setFacts,
+    create,
+    rename,
+    rehome,
+    merge,
+    remove,
+    revert,
+    workstream,
+    ask,
+    ruling,
+    guide,
+  ];
 }
 
 export const WIKI_GUIDE: Record<string, string> = {
   overview:
-    'Read with wiki_read, wiki_entity and wiki_search; write with wiki_edit (prose, as annotated Markdown), wiki_set_facts (facts), wiki_create, wiki_rename, wiki_rehome, wiki_merge. Each write is a revision: applied at once, or grouped in a draft (wiki_revision open, add, preview, apply). Every revision can be reverted (wiki_revert), and the owner sees each one on the Wiki review page with its author and a diff in words. While the live wiki is a shadow of LegendKeeper, write to the trial wiki (the default). Ask the owner (wiki_ask) rather than guess.',
+    'The wiki is the world’s canon: entities (people, places, polities…) with documents of prose and dated facts. Find (wiki_search, wiki_entity), read before you write (wiki_read), then write: wiki_edit for prose, wiki_set_facts for facts, wiki_create, wiki_rename, wiki_rehome, wiki_merge, wiki_delete. Each write is a revision, applied at once or grouped in a draft you preview first; every one can be reverted, and the owner sees it on the Wiki review page. Every proper name in new prose must be resolved. Live checks run after each revision and leave findings; ask the owner (wiki_ask) rather than guess. Work that spans conversations goes in a workstream. Topics: finding, markdown, names, revisions, operations, structure, canon, findings, workstreams, enrichment, trial.',
+  finding:
+    'wiki_search finds passages and facts by any name an entity has ever had (earlier ones marked formerly); stubs: false leaves stubs out. wiki_entity takes a uid or any name and gives the entity as of a date (asOf; default the world’s present): the facts true then, the names it went by, a person’s lives. wiki_as_of says which facts hold at a date and why; wiki_why says why a fact stands (the rulings it cites, what a deduction follows from, every revision that changed it); wiki_impact shows what depends on an entity, fact or block, plus the text naming it without a link.',
   markdown:
-    'wiki_read gives annotated Markdown: each block after its anchor line <!-- b_… -->, which may carry the block’s attributes as JSON (containers, an image’s file, a shape). Send it back with the anchors kept: a kept anchor is an edit of that block (only if its words changed), a block without an anchor is new, a new order moves blocks, and in a section edit (section: the heading, or the document for all of it) a block left out is deleted. Mentions: [[Entity name|words written]] or [[e_…|words]]; [[Name]] alone when the words are the name; |follow makes the words follow renames. A name that means more than one entity, or none, is refused with the candidates: write the uid. Fact references {{f_…|value}} keep the fact; the value is regenerated. Containers are block quotes opened by > [!NOTE] (a callout; also INFO, WARNING, …), > **▸ Title** (an expand) or > **Secret**; a new block written inside one continues it. A table read by rows (<!-- b_… rows 3–40 of 900 -->) is edited by those rows only. A block read in parts by character cannot be edited from a part.',
+    'Read before you write: wiki_read gives annotated Markdown, each block after its anchor line <!-- b_… -->, which may carry the block’s attributes as JSON (containers, an image’s file, a shape). Edit by block (block: b_…) or by section (section: the heading, or the document for all of it), and send it back with the anchors kept: a kept anchor is an edit of that block (only if its words changed), a block without an anchor is new, a new order moves blocks, and in a section edit a block left out is deleted. Mentions: [[Entity name|words written]] or [[e_…|words]]; [[Name]] alone when the words are the name; |follow makes the words follow renames. A name that means more than one entity, or none, is refused with the candidates: write the uid. Fact references {{f_…|value}} keep the fact; the value is regenerated. Containers are block quotes opened by > [!NOTE] (a callout; also INFO, WARNING, …), > **▸ Title** (an expand) or > **Secret**; a new block written inside one continues it. A table read by rows (<!-- b_… rows 3–40 of 900 -->) is edited by those rows only. A block read in parts by character cannot be edited from a part.',
+  names:
+    'Every named thing is its own entity. Each proper name in prose you add or change must be a mention ([[…]]) or resolved in the same revision, with names: [{name, entity}] (link it), {name, stub: type} (a new stub, linked; draw out a named figure this way) or {name, notEntity: reason} (a month, a title, a phrase; remembered for the wiki). A revision with a name still open is refused, listing each with the entities it might be; a preview lists them too. A new entity whose name is near an existing one is refused (say distinct: true if it really is another). After a split (a region rehomed out of a polity) the names check lists the existing mentions that now mean the new entity: link them in a later edit.',
   revisions:
-    'wiki_revision open → add (operations or markdown edits; the other write tools take revision) → preview (what would change, in words, and what depends on it; nothing kept) → apply. Apply is refused if another change touched a block or fact the revision read since: the error names it and shows it now; read it again and redo the change. Housekeeping (formatting, whitespace, link targets, spelling only) is decided by the wiki from what changed, never claimed.',
+    'wiki_revision open → add (operations or markdown edits; the other write tools take revision) → preview → apply. add checks each operation at once (field names, value kinds, refs) and adds nothing if one fails; remove or replace one by its number (index). show lists a draft’s operations in words. The high-level tools return the refs of what they create in the draft ($desert), and later calls may name it by that ref or by its name. preview says what would change in words, what depends on it, the uids apply will make, and whether it is housekeeping (formatting, whitespace, link targets or spelling only: decided by the wiki from what changed, never claimed). On a conflict (another change touched a block or fact the revision read) nothing is applied, in preview or apply: the error shows the block as it is now; re-read it and redo the edit. wiki_revert undoes a revision; reverting a revert is safe and brings entities back with their original uids. If a later revision is in the way, the result names it: revert it first, or both at once (together).',
   operations:
-    'Raw operations (wiki_revision add): create_entity {type, name, ref}, rename_entity {entity, name, start}, set_fact {fact | subject, property, value, start, end, status, sources, question}, retract_fact {fact}, create_document {entity, name, ref}, insert_block {document, after|before, content, ref}, edit_block {block, content}, delete_block {block}, move_block {block, after|before}, open_question {text, items, sides, context}, create_ruling {summary, words, decidedOn, scope}, rehome_document {document, to, facts}, merge_entities {from, into, allowTypeChange}. A later operation may name what an earlier one created by its ref ($name). Prefer wiki_edit for prose.',
+    'Raw operations (wiki_revision add): create_entity {type, name, ref}, rename_entity {entity, name, start}, set_fact {fact | subject, property, value, start, end, status, sources, question}, retract_fact {fact}, create_document {entity, name, ref}, update_document {document, name}, insert_block {document, after|before, content, ref}, edit_block {block, content}, delete_block {block}, move_block {block, after|before}, resolve_name {name, entity | notEntity}, open_question {text, items, sides, context}, create_ruling {summary, words, decidedOn, scope}, rehome_document {document, to, facts}, merge_entities {from, into, allowTypeChange}, fold_entity {from, into}, delete_entity {entity, redirect}. A ref is written with $ and names, in a later operation, what an earlier one created: [{"op": "create_entity", "type": "place", "name": "Great Desert", "ref": "$desert"}, {"op": "rehome_document", "document": "d_…", "to": "$desert"}] creates an entity and moves a document into it in one revision. Prefer wiki_edit for prose.',
   structure:
-    'wiki_rehome moves a document to another entity (keeping its uid); to {type, name} creates the entity in the same revision (a region split out of a polity). facts move (the default) or keep. wiki_merge folds one entity into another: documents, facts (duplicates collapse, conflicting single values are contested), names (as aliases), references (their words kept), links, tags, depictions and participation, question and ruling scope; the merged entity redirects. Different types need allowTypeChange. Both are revertible.',
+    'Three ways to regroup. Rehome (wiki_rehome) moves a document to another entity, keeping its uid; to {type, name} creates that entity in the same revision (a region split out of a polity); its facts move (the default) or stay. Merge (wiki_merge) says two entities are one: documents, facts, names (as aliases), references (their words kept), links, tags, questions and rulings all go to the target, and the merged uid redirects; Kulu Menkhet’s pages are one person, so they merge (a separate incarnation is an identity, not a merge). Fold-in (wiki_merge as: documents) says an entity was only ever a page of another: its documents and their facts move, references and links redirect, its uid and addresses redirect, but its names are not added; each document takes its distinguishing title (Devlet-i Aliyye-i Mehraniye Census and Territorial Records folds into the Devlet as “Census and Territorial Records”). wiki_delete removes an entity with no documents, and with no references unless you give a redirect. Check wiki_impact before a merge or fold-in. Places nest by contained_in (a fact on the place: the region it lies in), not by documents; control and sovereignty are separate, dated facts. All of these are revertible.',
+  canon:
+    'A fact has a status. established: the owner wrote or said it (the default). deduction: a necessary deduction from established facts; give its sources, and a finding opens if they change. unresolved: explicitly not yet decided; it names the open question (wiki_ask) that holds the choice. Never present a guess as established: ask, or leave it unresolved. A ruling (wiki_ruling) records the owner’s decision, made in this conversation, with its words and the records it settles; an answer the owner marks as settling canon becomes one.',
+  findings:
+    'Live checks run after each revision applies: a fact outside its subject’s life (lifespan), prose that contradicts an identity fact or uses a name not held at its date (prose), a deduction whose sources changed (deduction), a relationship page’s copy of a participant’s identity that disagrees with their own (identity_copy). Only an integrity failure refuses a revision; the rest leave it applied with findings (verified when it has none). wiki_findings lists them by entity, kind or revision: put one right with a revision and it closes on its own; only the owner dismisses one. wiki_open_questions lists the owner’s questions and their answers (with the ruling an answer became): read the answers before you work on what they name.',
+  workstreams:
+    'A workstream is the hand-off between conversations: open one for a piece of work (wiki_workstream open, title), record each creative decision agreed in conversation (decide), and name it when you open a revision (wiki_revision open, workstream). show gives the next conversation its decisions and revisions, so it carries on rather than starts again.',
+  enrichment:
+    'The order of work: first Mehrana and Yue Bailu, reading each fully and drawing out the named figures in their prose as stubs (names: {name, stub: character}), so each becomes an entity others can link; then the grouping fixes in the owner’s backlog document (fold-ins, merges, rehomes and splits), checking wiki_impact before each and linking the mentions the names check lists after a split.',
   trial:
-    'The trial wiki is a copy of the live wiki (same uids, same images) that the owner clones from the dashboard or with npm run wiki:clone, and can throw away and clone again. Write tools default to it while the live wiki is a shadow of LegendKeeper; read it with wiki: "trial". Nothing written there reaches the live wiki or LegendKeeper, and every result says so.',
+    'The trial wiki is a copy of the live wiki (same uids, same images) that the owner clones from the dashboard or with npm run wiki:clone, and can throw away and clone again. While the live wiki is a shadow of LegendKeeper, write tools default to the trial; read it with wiki: "trial". Nothing written there reaches the live wiki or LegendKeeper, and every result says so. Once the owner switches the wiki to primary, writes go to the live wiki.',
 };

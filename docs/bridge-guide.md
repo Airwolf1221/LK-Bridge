@@ -2103,7 +2103,7 @@ move, delete, document, event or map job belongs to its own tool.
 ## The wiki (a shadow copy, and the trial wiki)
 
 When the owner has switched the wiki on, you also see `wiki_entity`, `wiki_read`, `wiki_search`, `wiki_as_of`,
-`wiki_impact`, `wiki_why` and `wiki_open_questions`, and the write tools below. The wiki is the bridge's own store,
+`wiki_impact`, `wiki_why`, `wiki_open_questions` and `wiki_findings`, and the write tools below. The wiki is the bridge's own store,
 imported from LegendKeeper's snapshots and kept in step with them. During this stage the live wiki is a **shadow
 copy**: LegendKeeper stays the source of truth, and the live wiki refuses every write (`WIKI_SHADOW`).
 
@@ -2115,14 +2115,18 @@ copy**: LegendKeeper stays the source of truth, and the live wiki refuses every 
 - **Writing.** Read `wiki_guide` first. Prose: `wiki_edit` with the annotated Markdown `wiki_read` gave you, its
   anchors kept (one block, a run, a section, or the whole document). Facts: `wiki_set_facts`. New entities:
   `wiki_create`; a new name from a date: `wiki_rename`; structure: `wiki_rehome` (a document to another entity) and
-  `wiki_merge` (one entity into another). Each change is a revision, applied at once; group several in a draft with
-  `wiki_revision` (open, add, preview, apply). `wiki_revert` undoes any revision. Ask the owner with `wiki_ask` rather
+  `wiki_merge` (one entity into another; `as: "documents"` folds a page-only entity in), `wiki_delete`. Each change
+  is a revision, applied at once; group several in a draft with `wiki_revision` (open, add, preview, apply), naming
+  what the draft created by its `$` ref. `wiki_revert` undoes any revision. Ask the owner with `wiki_ask` rather
   than guess; record the owner's explicit decisions with `wiki_ruling`; keep a piece of work's decisions with
   `wiki_workstream`.
 - **Mentions are never guessed.** Write `[[Entity name|words]]` with any name the entity has had, or its uid. A name
   that means more than one entity, or none, is refused with the candidates: write the uid.
 - **Conflicts.** If another change touched a block or fact since you read it, applying is refused; the error shows it
   as it is now. Read it again and redo your change on what it says.
+- **Names and findings (W3b).** Every proper name in new prose is linked, made a stub or marked not an entity (`names`);
+  the live checks run after each revision and leave findings (`wiki_findings`) to put right. When the owner switches
+  the wiki to primary, LegendKeeper's page tools are withdrawn and the wiki is where to write: `wiki_guide` says how.
 
 - **Read and compare.** Read a subject in both (`wiki_entity` or `wiki_read`, then `get_resource` or `read_document`)
   and tell the owner where they differ. Never "fix" either side to make them agree.

@@ -211,6 +211,8 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/wiki/trial/discard': { kind: 'no' },
   'POST /api/admin/wiki/revisions/:revision/revert': { kind: 'no' },
   'POST /api/admin/wiki/questions/:question/settle': { kind: 'no' },
+  'POST /api/admin/wiki/findings/:finding/dismiss': { kind: 'no' },
+  'POST /api/admin/wiki/questions/:question/answer': { kind: 'no' },
   'POST /api/admin/snapshots/runs/:id/abandon': { kind: 'no' },
   'POST /api/admin/snapshots/restores/:id/finish': { kind: 'no' }, // makes a proposal
   'POST /api/admin/snapshots/restore': { kind: 'no' }, // makes a proposal

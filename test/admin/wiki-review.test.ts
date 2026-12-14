@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runImport } from '../../src/wiki/import/importer.js';
 import { BridgeReader } from '../../src/wiki/import/source.js';
+import { Findings } from '../../src/wiki/checks/findings.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { buildFixture } from '../wiki/import/fixture.js';
 import { startAdminStack, type AdminStack } from './helpers.js';
@@ -37,8 +38,6 @@ afterAll(async () => {
   await stack.close();
   rmSync(dir, { recursive: true, force: true });
 });
-
-const paragraph = (text: string) => ({ type: 'paragraph', content: [{ type: 'text', text }] });
 
 describe('the trial wiki routes', () => {
   it('say there is none, clone one with a clear result, and throw it away', async () => {
@@ -77,6 +76,15 @@ describe('the Wiki review routes', () => {
     const doc = trial.entity(`${name}-trial`, 'Tarek Voss').documents[0]!;
     docUid = doc.uid;
     block = trial.document(doc.uid).blocks.find((b) => b.content.type === 'paragraph')!.uid;
+    // W3b: every name in new prose is linked (or a stub, or not an entity), so Tarek is a mention.
+    const tarek = trial.entity(`${name}-trial`, 'Tarek Voss').uid;
+    const paragraph = (text: string) => ({
+      type: 'paragraph' as const,
+      content: [
+        { type: 'mention' as const, entity: tarek, words: 'Tarek Voss' },
+        { type: 'text' as const, text: text.replace(/^Tarek Voss/u, '') },
+      ],
+    });
     edit1 = trial.edit(`${name}-trial`, { author: 'mcp:Claude desktop/writer', summary: 'Sharpen Tarek' }, [
       { op: 'edit_block', block, content: paragraph('Tarek Voss is a duellist of the river courts.') },
     ]).revision;
@@ -97,7 +105,7 @@ describe('the Wiki review routes', () => {
     const [hk, again, first] = r.json.revisions;
     expect(hk).toMatchObject({ housekeeping: true, canRevert: true, findings: [] });
     expect(again.summary).toBe('Tarek again');
-    expect(first).toMatchObject({ revision: edit1, author: 'mcp:Claude desktop/writer', state: 'applied' });
+    expect(first).toMatchObject({ revision: edit1, author: 'mcp:Claude desktop/writer', state: 'verified' });
     expect(first.changes.join('\n')).toMatch(/\{\+.*river courts.*\+\}/);
     // The import's revisions are there too; a large revision is described by its first changes only.
     const imp = r.json.revisions.at(-1);
@@ -142,6 +150,86 @@ describe('the Wiki review routes', () => {
     const r = await stack.post(`/api/admin/wiki/revisions/${rev}/revert?wiki=live`);
     expect(r.status).toBe(409);
     expect(r.json.error.code).toBe('WIKI_SHADOW');
+  });
+
+  it('lists the open findings and dismisses one with a reason, remembered so it is not raised again (W3b)', async () => {
+    const slug = `${name}-trial`;
+    const tarek = trial.store.entity(trial.entity(slug, 'Tarek Voss').uid);
+    const findings = new Findings(trial.store);
+    const raise = () =>
+      findings.reconcile(trial.wiki(slug).id, null, { kinds: ['identity_copy'], items: new Set() }, [
+        {
+          kind: 'identity_copy',
+          key: 'identity_copy:test',
+          entity: tarek.id,
+          item: null,
+          text: 'The relationship page “Tarek & Ilse” gives Tarek Voss’s Naming Culture as “Rangawan”, but his own is “Khayali”.',
+        },
+      ]);
+    expect(raise().raised).toHaveLength(1);
+    const list = await stack.get('/api/admin/wiki/findings?wiki=trial&kind=identity_copy');
+    expect(list.status, list.text).toBe(200);
+    expect(list.json.findings).toEqual([
+      expect.objectContaining({
+        kind: 'identity_copy',
+        state: 'open',
+        entityName: 'Tarek Voss',
+        raisedBy: null,
+      }),
+    ]);
+    const uid = list.json.findings[0].finding;
+    const d = await stack.post(`/api/admin/wiki/findings/${uid}/dismiss?wiki=trial`, {
+      reason: 'Khayali by choice',
+    });
+    expect(d.status, d.text).toBe(200);
+    expect(d.json.message).toBe(`Dismissed ${uid} (“Khayali by choice”): it will not be raised again.`);
+    expect((await stack.get('/api/admin/wiki/findings?wiki=trial&kind=identity_copy')).json.total).toBe(0);
+    expect(raise().raised).toHaveLength(0);
+    const twice = await stack.post(`/api/admin/wiki/findings/${uid}/dismiss?wiki=trial`, {});
+    expect(twice.status).toBe(400);
+    expect((await stack.get('/api/admin/wiki/findings?wiki=trial&kind=nonsense')).status).toBe(400);
+    const none = await stack.post('/api/admin/wiki/findings/fi_0000000000000000/dismiss?wiki=trial', {});
+    expect(none.status).toBe(404);
+  });
+
+  it('lists the wiki’s questions and answers one, made a ruling in the owner’s words (W3b part 9)', async () => {
+    const slug = `${name}-trial`;
+    const tarek = trial.entity(slug, 'Tarek Voss').uid;
+    const asked = trial.edit(slug, { author: 'mcp:Claude desktop/writer' }, [
+      { op: 'open_question', ref: '$q', text: 'Is Tarek the elder?', sides: ['yes', 'no'], items: [tarek] },
+    ]).refs.$q!;
+    const l = await stack.get('/api/admin/wiki/questions?wiki=trial');
+    expect(l.status, l.text).toBe(200);
+    expect(l.json.writable).toBe(true);
+    expect(l.json.questions).toContainEqual(
+      expect.objectContaining({
+        question: asked,
+        sides: ['yes', 'no'],
+        askedBy: 'mcp:Claude desktop/writer',
+      }),
+    );
+    const bad = await stack.post(`/api/admin/wiki/questions/${asked}/answer?wiki=trial`, { answer: ' ' });
+    expect(bad.status).toBe(400);
+    const a = await stack.post(`/api/admin/wiki/questions/${asked}/answer?wiki=trial`, {
+      answer: 'Yes, by four years.',
+      ruling: { summary: 'Tarek is the elder' },
+    });
+    expect(a.status, a.text).toBe(200);
+    expect(a.json.message).toMatch(
+      new RegExp(`^Answered ${asked} \\(r_\\w+\\); your words are now ruling ru_\\w+\\.`),
+    );
+    const done = await stack.get('/api/admin/wiki/questions?wiki=trial&state=answered');
+    expect(done.json.questions).toContainEqual(
+      expect.objectContaining({ question: asked, answer: 'Yes, by four years.', ruling: a.json.ruling }),
+    );
+    const again = await stack.post(`/api/admin/wiki/questions/${asked}/answer?wiki=trial`, { answer: 'No' });
+    expect(again.status).toBe(400);
+    // The live wiki shows its questions; while it is a shadow, answering there is refused.
+    const live = await stack.get('/api/admin/wiki/questions?wiki=live');
+    expect(live.json.writable).toBe(false);
+    const refused = await stack.post(`/api/admin/wiki/questions/${asked}/answer?wiki=live`, { answer: 'x' });
+    expect(refused.status).toBe(409);
+    expect(refused.json.error.code).toBe('WIKI_SHADOW');
   });
 
   it('refuses a bad choice and an unknown revision', async () => {

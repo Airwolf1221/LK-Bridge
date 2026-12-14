@@ -106,6 +106,7 @@ import { Appraisal } from './appraisal/index.js';
 import { sourceOf } from './audits/reader.js';
 import { wikiTools } from './mcp/tools/wiki.js';
 import { wikiWriteTools } from './mcp/tools/wiki-write.js';
+import { REPOSITORY_CONTENT_TOOLS, WIKI_PRIMARY_INSTRUCTIONS } from './wiki/mode.js';
 import { createWikiRuntime, type WikiRuntime } from './wiki/runtime.js';
 import { Consistency } from './consistency/service.js';
 import { bridgePicker } from './consistency/fix.js';
@@ -978,6 +979,9 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     assetHosts: imageSettings.assetHosts,
     // W3a (ADR 0113): the trial wiki agents may write to while the live wiki is a shadow.
     trialDbPath: config.wiki.trialDbPath,
+    // W3b (ADR 0114): who holds the canon (WIKI_MODE; in primary the shadow sync is off already, by the config).
+    mode: config.wiki.mode,
+    now: () => (o.clock ?? systemClock).now(),
     images: (projectId) => {
       const fetch = snapshots.imageFetcher(projectId, 'P4');
       return {
@@ -2208,8 +2212,11 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   const bridgeTools = createBridgeTools(toolDeps, { exposePerOpTools: config.mcp.exposePerOpTools });
   // The agent-facing proposal tools (read-only, own proposals only, per project), with the budget footer like every
   // tool.
+  // W3b (ADR 0114): in primary the wiki holds the canon, and LegendKeeper's content tools for the AI REPOSITORY leave the
+  // tool list (kept in the code until W7).
+  const primary = config.wiki.mode === 'primary';
   const tools: McpToolProvider[] = [
-    ...bridgeTools,
+    ...(primary ? bridgeTools.filter((t) => !REPOSITORY_CONTENT_TOOLS.has(t.name)) : bridgeTools),
     ...policy.tools,
     // W2a (ADR 0105): the wiki's read tools, only when WIKI_ENABLED; W3a (ADR 0113): its write tools (the trial wiki).
     ...(config.wiki.enabled
@@ -2218,11 +2225,13 @@ export function createRuntime(o: RuntimeOptions): Runtime {
             toolDeps,
             () => wikiRuntime.wiki(),
             () => wikiRuntime.trial?.wiki() ?? null,
+            { mode: config.wiki.mode },
           ),
           ...wikiWriteTools(
             toolDeps,
             () => wikiRuntime.wiki(),
             () => wikiRuntime.trial?.wiki() ?? null,
+            { mode: config.wiki.mode },
           ),
         ]
       : []),
@@ -2364,7 +2373,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     tools,
     toolList,
     resources: guideResources(),
-    instructions: BRIDGE_INSTRUCTIONS,
+    // W3b (ADR 0114): in primary, the MCP instructions point to the wiki guide.
+    instructions: config.wiki.mode === 'primary' ? WIKI_PRIMARY_INSTRUCTIONS : BRIDGE_INSTRUCTIONS,
     config,
     envConfig,
     configSettings: { live: configLive, env: settingsEnv, restart, dropped: o.droppedSettings ?? [] },

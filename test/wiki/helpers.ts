@@ -14,13 +14,24 @@ export const ARKONA_CALENDAR = (
 
 export const WIKI = 'arkona';
 
-/** A fresh wiki in memory, with a fixed clock and seeded uids (deterministic). */
-export function freshWiki(seed = 1): WikiService {
+/**
+ * A fresh wiki in memory, with a fixed clock and seeded uids (deterministic). W3b (ADR 0114): the live checks are off
+ * unless asked for, because these tests' seed worlds stand for imported content (prose with names nobody has linked yet,
+ * places and polities sharing a name), which the import writes unchecked; the W3b tests ask for them (`checkedWiki`).
+ */
+export function freshWiki(seed = 1, o: { liveChecks?: boolean } = {}): WikiService {
   let t = Date.UTC(2026, 11, 12);
-  const svc = WikiService.open(':memory:', { now: () => (t += 1000), random: seededRandom(seed) });
+  const svc = WikiService.open(':memory:', {
+    now: () => (t += 1000),
+    random: seededRandom(seed),
+    liveChecks: o.liveChecks ?? false,
+  });
   svc.createWiki(WIKI, 'Arkona', ARKONA_CALENDAR);
   return svc;
 }
+
+/** A fresh wiki with the live checks on, as the bridge runs it (W3b). */
+export const checkedWiki = (seed = 1): WikiService => freshWiki(seed, { liveChecks: true });
 
 /** A day of a KCY year, by month id (`jan` is Kumikas, `feb` Isar, …). */
 export const day = (year: number, month: string, d: number) => ({

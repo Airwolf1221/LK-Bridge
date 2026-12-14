@@ -5,11 +5,13 @@ import { useNow } from '../hooks';
 import { useProject, useProjectApi, useScopedApi } from '../project';
 
 /**
- * W3a (ADR 0113; design 5D): the Wiki review page, for the owner. Every change to the wiki is a revision: each is
+ * W3a (ADR 0113; design 5D), W3b (ADR 0114): the Wiki review page, for the owner. Every change to the wiki is a revision: each is
  * listed with its author, summary, what it changed in words, its findings and its state, with Revert on every applied
  * one (a revert too). Questions a revert left open show both versions. Housekeeping revisions (formatting, spelling,
  * link targets: decided by the wiki from what changed) are grouped and collapsed. While the live wiki is a shadow of
- * LegendKeeper, agents write to the trial wiki, which is cloned and thrown away here. Nothing here reads LegendKeeper.
+ * LegendKeeper, agents write to the trial wiki, which is cloned and thrown away here. W3b: the live checks' open
+ * findings are listed (each revision's under it too), each with Dismiss and an optional reason, remembered so it is not
+ * raised again. Nothing here reads LegendKeeper.
  */
 
 export interface ReviewRevision {
@@ -24,9 +26,36 @@ export interface ReviewRevision {
   revertedBy: string[];
   appliedAt: number | null;
   createdAt: number;
-  findings: string[];
+  findings: FindingView[];
   canRevert: boolean;
 }
+
+/** W3b (ADR 0114): what a live check found (or the import, for identity copies). */
+export interface FindingView {
+  finding: string;
+  kind: 'lifespan' | 'prose' | 'deduction' | 'identity_copy';
+  state: 'open' | 'resolved' | 'dismissed';
+  text: string;
+  entity: string | null;
+  entityName: string | null;
+  item: { kind: string; uid: string } | null;
+  raisedBy: string | null;
+  resolvedBy?: string;
+  reason?: string;
+  createdAt: number;
+}
+
+interface FindingsPayload {
+  total: number;
+  findings: FindingView[];
+}
+
+const KIND_WORDS: Record<FindingView['kind'], string> = {
+  lifespan: 'life span',
+  prose: 'prose against facts',
+  deduction: 'deduction',
+  identity_copy: 'identity copy',
+};
 
 export interface OverlapQuestion {
   question: string;
@@ -68,6 +97,7 @@ export function WikiReviewPage() {
   const [offset, setOffset] = useState(0);
   const trial = useScopedApi<TrialPayload>('/wiki/trial');
   const data = useScopedApi<ReviewPayload>(`/wiki/revisions?wiki=${which}&offset=${offset}&limit=${PAGE}`);
+  const open = useScopedApi<FindingsPayload>(`/wiki/findings?wiki=${which}&limit=${PAGE}`);
   const api = useProjectApi();
   const confirm = useConfirm();
   const { run, busy } = useAction();
@@ -85,6 +115,7 @@ export function WikiReviewPage() {
     );
     trial.reload();
     data.reload();
+    open.reload();
     return r;
   };
 
@@ -136,6 +167,11 @@ export function WikiReviewPage() {
       );
   };
 
+  const dismiss = (f: FindingView, reason: string) =>
+    act(`Dismissing ${f.finding}…`, () =>
+      api.post<{ message: string }>(`/wiki/findings/${f.finding}/dismiss?wiki=${which}`, { reason }),
+    );
+
   const settle = (q: OverlapQuestion, choice: 'keep' | 'put_back') =>
     act(choice === 'keep' ? 'Keeping what stands now…' : 'Putting the earlier version back…', () =>
       api.post<{ message: string }>(`/wiki/questions/${q.question}/settle?wiki=${which}`, { choice }),
@@ -161,6 +197,35 @@ export function WikiReviewPage() {
         onClone={() => void clone()}
         onDiscard={() => void discard()}
       />
+
+      <section className="card" aria-labelledby="wf-h">
+        <h2 id="wf-h">Open findings</h2>
+        <p className="muted">
+          What the live checks found and left open: a revision that puts it right resolves it on its own.
+          Dismiss one that is as you mean it; it is not raised again.
+        </p>
+        {open.error ? (
+          <ErrorNote error={open.error} onRetry={open.reload} />
+        ) : !open.data ? (
+          <Loading />
+        ) : open.data.total === 0 ? (
+          <Empty>No open findings in the {which === 'trial' ? 'trial' : 'live'} wiki.</Empty>
+        ) : (
+          <>
+            <ul className="findings" data-testid="open-findings">
+              {open.data.findings.map((f) => (
+                <Finding key={f.finding} f={f} busy={busy} onDismiss={(reason) => void dismiss(f, reason)} />
+              ))}
+            </ul>
+            {open.data.total > open.data.findings.length && (
+              <p className="muted">
+                Showing {open.data.findings.length} of {open.data.total}; agents list them all with
+                wiki_findings.
+              </p>
+            )}
+          </>
+        )}
+      </section>
 
       <section className="card" aria-labelledby="wr-h">
         <h2 id="wr-h">Revisions</h2>
@@ -190,6 +255,7 @@ export function WikiReviewPage() {
             now={now}
             busy={busy}
             onRevert={(r) => void revert(r)}
+            onDismiss={(f, reason) => void dismiss(f, reason)}
             onSettle={(q, c) => void settle(q, c)}
             onPage={setOffset}
           />
@@ -255,6 +321,7 @@ function Revisions(props: {
   now: number;
   busy: boolean;
   onRevert: (r: ReviewRevision) => void;
+  onDismiss: (f: FindingView, reason: string) => void;
   onSettle: (q: OverlapQuestion, choice: 'keep' | 'put_back') => void;
   onPage: (offset: number) => void;
 }) {
@@ -325,6 +392,7 @@ function Revision(props: {
   busy: boolean;
   writable: boolean;
   onRevert: (r: ReviewRevision) => void;
+  onDismiss: (f: FindingView, reason: string) => void;
 }) {
   const { r } = props;
   const when = r.appliedAt ?? r.createdAt;
@@ -352,9 +420,22 @@ function Revision(props: {
       ) : (
         <p className="muted">No change recorded.</p>
       )}
-      <p className="muted" data-testid="findings">
-        {r.findings.length ? `Findings: ${r.findings.join('; ')}` : 'No findings.'}
-      </p>
+      {r.findings.length ? (
+        <ul className="findings" data-testid="findings" aria-label={`Findings of ${r.revision}`}>
+          {r.findings.map((f) => (
+            <Finding
+              key={f.finding}
+              f={f}
+              busy={props.busy}
+              onDismiss={(reason) => props.onDismiss(f, reason)}
+            />
+          ))}
+        </ul>
+      ) : (
+        <p className="muted" data-testid="findings">
+          {r.state === 'verified' ? 'No findings: verified.' : 'No findings.'}
+        </p>
+      )}
       {r.canRevert && (
         <Button
           busy={props.busy}
@@ -371,6 +452,43 @@ function Revision(props: {
         </Button>
       )}
     </article>
+  );
+}
+
+/** A finding: its kind, its words, and, while it is open, Dismiss with a reason. */
+function Finding(props: { f: FindingView; busy: boolean; onDismiss: (reason: string) => void }) {
+  const { f } = props;
+  const [reason, setReason] = useState('');
+  const id = `dismiss-${f.finding}`;
+  return (
+    <li className="finding" data-finding={f.finding}>
+      <Badge tone={f.state === 'open' ? 'warn' : 'neutral'}>{KIND_WORDS[f.kind]}</Badge>{' '}
+      {f.state !== 'open' && <Badge tone="neutral">{f.state}</Badge>} {f.text}
+      {f.entityName && <span className="muted"> · {f.entityName}</span>}
+      {f.state === 'resolved' && f.resolvedBy && <span className="muted"> · resolved by {f.resolvedBy}</span>}
+      {f.state === 'dismissed' && f.reason && <span className="muted"> · dismissed: “{f.reason}”</span>}
+      {f.state === 'open' && (
+        <span className="inline">
+          {' '}
+          <input
+            id={id}
+            aria-label={`Why dismiss ${f.finding}`}
+            type="text"
+            placeholder="Why it is as you mean it (optional)"
+            value={reason}
+            maxLength={500}
+            onChange={(e) => setReason(e.target.value)}
+          />{' '}
+          <Button
+            busy={props.busy}
+            onClick={() => props.onDismiss(reason)}
+            aria-label={`Dismiss ${f.finding}`}
+          >
+            Dismiss
+          </Button>
+        </span>
+      )}
+    </li>
   );
 }
 

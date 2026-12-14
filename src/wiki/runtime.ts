@@ -14,6 +14,7 @@ import { ShadowSync, type ShadowSyncOptions } from './import/sync.js';
 import { BridgeReader, openBridgeReadOnly } from './import/source.js';
 import type { WikiService } from './service.js';
 import { TrialWiki } from './trial.js';
+import { backToShadow, markPrimary, type WikiMode } from './mode.js';
 
 export interface WikiRuntimeOptions {
   readonly shadowSync: boolean;
@@ -35,6 +36,9 @@ export interface WikiRuntimeOptions {
   readonly assetHosts?: readonly string[];
   /** W3a (ADR 0113): the trial wiki's file (WIKI_TRIAL_DB_PATH). */
   readonly trialDbPath?: string;
+  /** W3b (ADR 0114): WIKI_MODE (default shadow). */
+  readonly mode?: WikiMode;
+  readonly now?: () => number;
 }
 
 export interface WikiRuntime {
@@ -48,6 +52,8 @@ export interface WikiRuntime {
   readonly assetHosts: readonly string[] | null;
   /** W3a (ADR 0113): the trial wiki (a copy agents may write to while the live wiki is a shadow), or null. */
   readonly trial: TrialWiki | null;
+  /** W3b (ADR 0114): who holds the canon (WIKI_MODE, read at start). */
+  readonly mode: WikiMode;
   close(): Promise<void>;
 }
 
@@ -83,12 +89,26 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
     wiki: () => current,
     attach: (svc) => {
       current = svc;
+      if (!svc) return;
+      // W3b (ADR 0114): the first start in primary is recorded; a start in shadow after primary says what it found.
+      if ((o.mode ?? 'shadow') === 'primary') markPrimary(svc.db, (o.now ?? Date.now)());
+      else {
+        const back = backToShadow(svc.db);
+        if (back.cleared.length)
+          o.log?.info({ wikis: back.cleared }, 'wiki back in shadow mode: no revision since it was primary');
+        if (back.needRestore.length)
+          o.log?.warn(
+            { wikis: back.needRestore },
+            'wiki started in shadow mode after primary revisions: restore the wiki backup from before the switch-over (npm run wiki:switchover says so)',
+          );
+      }
     },
     sync,
     imageDir: o.imageDir ?? null,
     imageServing: o.imageServing ?? 'bridge',
     assetHosts: o.assetHosts ?? null,
     trial,
+    mode: o.mode ?? 'shadow',
     close: async () => {
       await sync?.idle();
       trial?.close();

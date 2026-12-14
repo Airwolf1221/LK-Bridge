@@ -3631,43 +3631,52 @@ it (W3a's write tools write only to the trial wiki, below). Every tool takes the
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `wiki_entity`         | An entity by uid, address or any name it has had (a former name labelled `foundBy`): type, names with dates, documents with scopes, facts as of a date (default the present), relationships, typed links, open questions.                                                                                                               |
 | `wiki_read`           | A document as annotated Markdown (anchors `<!-- b_… -->`, `[[Entity\|words]]`, `{{f_…\|value}}`, containers as quotes), paged at block boundaries (at most 40,000 characters; `nextBlock` to read on); a block larger than a page by ranges of rows (a table, `nextRow`) or characters (`nextChar`); one block, or a heading's section. |
-| `wiki_search`         | Full-text search: passages (block, document, entity) and facts, former names marked `formerly`.                                                                                                                                                                                                                                         |
+| `wiki_search`         | Full-text search: passages (block, document, entity) and facts, former names marked `formerly`; stubs marked `stub` (W3b), and left out with `stubs: false`.                                                                                                                                                                            |
 | `wiki_as_of`          | An entity at a date (default the present): each fact true, possibly (with the reason), unresolved or contested; names then; lives; relationships and phases.                                                                                                                                                                            |
 | `wiki_impact`         | What depends on an entity, fact or block, to a depth.                                                                                                                                                                                                                                                                                   |
 | `wiki_why`            | Why a fact stands: rulings, sources, history (the import's revisions are by `importer`).                                                                                                                                                                                                                                                |
-| `wiki_open_questions` | The wiki's open questions, paged.                                                                                                                                                                                                                                                                                                       |
+| `wiki_open_questions` | The wiki's questions, paged: `state` open (the default, with the latest answers), answered or all; each answer with the ruling it became (W3b).                                                                                                                                                                                         |
+| `wiki_findings`       | W3b: the live checks' findings (lifespan, prose, deduction, identity_copy), open by default, by entity, kind or revision; paged. A finding closes when a later revision puts it right or the owner dismisses it.                                                                                                                        |
 
 Errors: `WIKI_UNAVAILABLE` (the wiki is not open), `WIKI_NOT_IMPORTED` (no wiki for the project yet), `NOT_FOUND`,
 `INVALID` (a name that matches several entities lists them), `INVALID_DATE`.
 
 W3a: every read tool takes `wiki`: `live` (the default) or `trial`, the copy agents write to.
 
-## The wiki's write tools (W3a)
+## The wiki's write tools (W3a, W3b)
 
 Registered with the read tools ([ADR 0113](adr/0113-w3a-agents-write-the-wiki-through-revisions.md)); write scope, no
 LegendKeeper request. Each takes `wiki`: `trial` (the default) or `live`, which is refused (`WIKI_SHADOW`) while the
-live wiki is a shadow of LegendKeeper. A change is a revision applied at once, or added to a draft with `revision`.
+live wiki is a shadow of LegendKeeper. W3b: with `WIKI_MODE=primary` the live wiki takes writes and is the default
+([ADR 0114](adr/0114-w3b-live-checks-names-questions-and-the-switch-over.md)). The prose tools take `names`: each proper
+name in new prose linked (`entity`), made a stub (`stub`: a type) or marked `notEntity` with the reason. In a draft the
+tools return the local refs of what they create (`$archive-of-tides`), which later calls take by ref or by name. A change is a revision applied at once, or added to a draft with `revision`.
 Results are short (the revision, its changes in words, the uids it created) and end with the budget line; the trial's
 say `wiki: "<project>-trial"` and that they are in the trial wiki. Authors are recorded as `mcp:<connection>/<profile>`.
 
-| Tool              | What it does                                                                                                                              |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `wiki_revision`   | A draft revision: `open`, `add` (operations or annotated Markdown edits), `preview` (in words, nothing kept), `apply`, `abandon`, `show`. |
-| `wiki_edit`       | A document edited as annotated Markdown: one block, a run, a section (`section`: its heading) or the whole document.                      |
-| `wiki_set_facts`  | Facts of one entity set, changed or retracted (value, role, dates, canon).                                                                |
-| `wiki_create`     | An entity of a type, with its name, facts and documents (Markdown without anchors).                                                       |
-| `wiki_rename`     | A new name from a date in the world; earlier names still find it.                                                                         |
-| `wiki_rehome`     | A document moved to another entity (or a new one made in the same revision), keeping its uid; its facts move or stay.                     |
-| `wiki_merge`      | One entity merged into another; the merged one redirects. Different types only with `allowTypeChange`.                                    |
-| `wiki_revert`     | An applied revision reverted (a revert too); an overlap with a later edit becomes a question for the owner.                               |
-| `wiki_workstream` | A workstream opened, a decision recorded, or shown.                                                                                       |
-| `wiki_ask`        | A question for the owner (at most 200 characters; sides at most 80 each; context at most 300).                                            |
-| `wiki_ruling`     | The owner's ruling in this conversation, in their words, with its scope.                                                                  |
-| `wiki_guide`      | How to write to the wiki, by topic (read scope).                                                                                          |
+| Tool              | What it does                                                                                                                                                                                                                                                                                                         |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `wiki_revision`   | A draft revision: `open`, `add` (operations or annotated Markdown edits; each checked when added, its refs returned), `remove` and `replace` (by `index`), `preview` (in words, what depends on it, the uids apply makes, `housekeeping`; nothing kept), `apply`, `abandon`, `show` (a draft's operations in words). |
+| `wiki_edit`       | A document edited as annotated Markdown: one block, a run, a section (`section`: its heading) or the whole document.                                                                                                                                                                                                 |
+| `wiki_set_facts`  | Facts of one entity set, changed or retracted (value, role, dates, canon).                                                                                                                                                                                                                                           |
+| `wiki_create`     | An entity of a type, with its name, facts and documents (Markdown without anchors).                                                                                                                                                                                                                                  |
+| `wiki_rename`     | An entity's new name from a date in the world (earlier names still find it), or a document's new name (`document`).                                                                                                                                                                                                  |
+| `wiki_rehome`     | A document moved to another entity (or a new one made in the same revision), keeping its uid; its facts move or stay.                                                                                                                                                                                                |
+| `wiki_merge`      | One entity merged into another; the merged one redirects. Different types only with `allowTypeChange`. `as: "documents"` folds it in instead: its documents (under distinguishing titles) and their facts move, its names are not added.                                                                             |
+| `wiki_delete`     | W3b: an entity with no documents deleted; one still referred to needs `redirect` (references, links and questions go there).                                                                                                                                                                                         |
+| `wiki_revert`     | An applied revision reverted (a revert too); the result says what it restored. An overlap with a later edit becomes a question naming the later revision; `together` reverts both.                                                                                                                                   |
+| `wiki_workstream` | A workstream opened, a decision recorded, or shown.                                                                                                                                                                                                                                                                  |
+| `wiki_ask`        | A question for the owner (at most 200 characters; sides at most 80 each; context at most 300).                                                                                                                                                                                                                       |
+| `wiki_ruling`     | The owner's ruling in this conversation, in their words, with its scope.                                                                                                                                                                                                                                             |
+| `wiki_guide`      | The short wiki guide, by topic: finding, markdown, names, revisions, operations, structure, canon, findings, workstreams, enrichment, trial (read scope).                                                                                                                                                            |
 
 Errors: `WIKI_SHADOW`, `WIKI_NO_TRIAL` (no trial cloned yet), `CONFLICT` (another change touched what the revision read;
 the message shows it now), `INVALID` (an unresolved or ambiguous mention lists the candidates), `NOT_FOUND`,
-`NOT_HOUSEKEEPING`, `REVISION_STATE`, `INVALID_DATE`.
+`NOT_HOUSEKEEPING`, `REVISION_STATE`, `INVALID_DATE`. W3b: `NAMES_UNRESOLVED` (proper names still to resolve, with the
+candidates), `NEAR_DUPLICATE` (a new entity's name is nearly an existing one's, or one made earlier in the draft),
+`IN_USE` (an entity still referred to, or a ref a later operation uses), `NOT_A_FIELD` (a fold-in moving facts the
+target's type has no field for), `INTEGRITY` (a live check refused the revision). A revision applies with `findings`
+when the live checks found something; with none it is Verified.
 
 ## Image upload (v1: `lk_upload_image`)
 
