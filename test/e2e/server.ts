@@ -16,7 +16,7 @@ import { openDatabase } from '../../src/db/open.js';
 import { systemClock } from '../../src/lk/index.js';
 import { createBridge } from '../../src/server.js';
 import { WikiService } from '../../src/wiki/service.js';
-import { buildReaderWorld } from '../wiki/reader-world.js';
+import { addManyDocuments, buildReaderWorld } from '../wiki/reader-world.js';
 import { randomBytes } from 'node:crypto';
 import { MockLk, type MockRequest, type MockResponse } from '../contract/mock-lk.js';
 import { SidebarModel } from '../facts/sidebar-model.js';
@@ -142,7 +142,7 @@ const wikiPaths = {
     [wikiPaths.trial, 'test-trial'],
   ] as const) {
     const w = WikiService.open(path);
-    buildReaderWorld(w, slug, { portraitSha: sha });
+    addManyDocuments(w, slug, buildReaderWorld(w, slug, { portraitSha: sha }));
     w.db
       .prepare('UPDATE image_files SET bytes = ?, width = 320, height = 400 WHERE sha256 = ?')
       .run(webp.length, sha);

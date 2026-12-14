@@ -84,17 +84,18 @@ export function judge(store: WikiStore, f: FactRow, q: Range, say: Describer): J
   const reasons: string[] = [];
   if (!(f.start_hi <= q.hi)) {
     const s = f.start_date ? say.date(JSON.parse(f.start_date) as DateSpec) : 'unknown';
+    // W4a.1: an unknown start is said as it is ("its start is unknown (by 5A 931)"), never as a date in brackets.
     reasons.push(
-      f.start_lo === POS_MIN && f.start_hi === POS_MAX
-        ? `its start is unknown (${s})`
+      s.startsWith('unknown') || (f.start_lo === POS_MIN && f.start_hi === POS_MAX)
+        ? `its start is ${s.startsWith('unknown') ? s : `unknown (${s})`}`
         : `it may begin after this date (it begins ${s})`,
     );
   }
   if (!(f.end_lo >= q.lo)) {
     const e = f.end_date ? say.date(JSON.parse(f.end_date) as DateSpec) : 'unknown';
     reasons.push(
-      f.end_lo === POS_MIN && f.end_hi === POS_MAX
-        ? `its end is unknown (${e})`
+      e.startsWith('unknown') || (f.end_lo === POS_MIN && f.end_hi === POS_MAX)
+        ? `its end is ${e.startsWith('unknown') ? e : `unknown (${e})`}`
         : `it may have ended before this date (it ends ${e})`,
     );
   }

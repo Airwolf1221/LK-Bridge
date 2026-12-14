@@ -1503,36 +1503,46 @@ mark {
 .life-current {
   border-color: var(--accent);
 }
-.tabs {
+.tabs.tabs-wrap {
   display: flex;
-  gap: 0.25rem;
-  overflow-x: auto;
-  border-bottom: 1px solid var(--line);
-  margin-top: 1.5rem;
-  scrollbar-width: thin;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  overflow: visible;
+  margin: 1.5rem 0 0.4rem;
 }
-.tab {
-  border: 1px solid transparent;
-  border-bottom: none;
-  border-radius: 8px 8px 0 0;
+.tabs-break {
+  flex-basis: 100%;
+  height: 0;
+}
+.tabs.tabs-wrap .tab {
+  border: 1px solid var(--line);
+  border-radius: 8px;
   background: none;
-  padding: 0.4rem 0.8rem;
+  padding: 0.35rem 0.8rem;
   text-align: left;
-  display: flex;
-  flex-direction: column;
-  white-space: nowrap;
-  min-height: 2.4rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  min-height: 2.2rem;
 }
-.tab-current {
+.tabs.tabs-wrap .tab-current {
   background: var(--panel);
-  border-color: var(--line);
-  margin-bottom: -1px;
+  border-color: var(--accent);
   font-weight: 600;
 }
-.tab-scope {
-  font-size: 0.75rem;
+.tab-routing {
+  font-style: italic;
   color: var(--muted);
-  font-weight: 400;
+}
+.tab-scope-line {
+  margin: 0.2rem 0 0;
+  max-width: 70ch;
+  font-size: 0.85rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.undated-note {
+  margin: 0.2rem 0 0.6rem;
 }
 .tab-panel {
   padding: 1rem 0;

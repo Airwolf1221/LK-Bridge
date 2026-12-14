@@ -13,7 +13,7 @@
 import { describer } from './asof.js';
 import type { BlockContent } from './content.js';
 import { runsOf } from './content.js';
-import type { DateSpec } from './dates.js';
+import { IMPORTED_WITHOUT_DATES, type DateSpec } from './dates.js';
 import { slugify } from './ids.js';
 import { textDate } from './import/dates.js';
 import { readerHref, factStatus } from './render.js';
@@ -141,10 +141,47 @@ export interface ReaderFact {
   readonly reason?: string;
   /** Its standing when not plain established canon: deduction, unresolved, contested, sources changed. */
   readonly status?: string;
+  /** Its dates as the reader says them: only those it has (never "unknown"), each with the precision it was given. */
   readonly start: string | null;
   readonly end: string | null;
+  /** Its note, less the import's "imported without dates" (which `importedUndated` says once for a list). */
   readonly note?: string;
+  /** Imported without dates: the list it stands in says so once. */
+  readonly importedUndated?: true;
 }
+
+/**
+ * W4a.1: a date the reader shows. "unknown" and "unknown (by 5A 931)" are not dates: a fact that began at an unknown
+ * time has no start to show. What is left is the calendar's own phrase, which carries its precision ("5A 910", "Isar
+ * 5A 910", "c. 5A 910 (± 2 years)") and so is never wrapped in brackets of its own.
+ */
+export function shownDate(d: string | null | undefined): string | null {
+  if (d === null || d === undefined) return null;
+  const t = d.trim();
+  return t === '' || /^unknown\b/i.test(t) ? null : t;
+}
+
+/** A fact's note with the import's "imported without dates" taken out (alone, beside others, or in brackets). */
+export function noteWithoutImport(note: string | null | undefined): {
+  note?: string;
+  importedUndated: boolean;
+} {
+  if (!note) return { importedUndated: false };
+  const had = note.includes(IMPORTED_WITHOUT_DATES);
+  if (!had) return { note, importedUndated: false };
+  const rest = note
+    .split(`(${IMPORTED_WITHOUT_DATES})`)
+    .join('')
+    .split(IMPORTED_WITHOUT_DATES)
+    .join('')
+    .replace(/^[\s;,]+|[\s;,]+$/g, '')
+    .replace(/\s*;\s*;\s*/g, '; ')
+    .trim();
+  return { ...(rest ? { note: rest } : {}), importedUndated: true };
+}
+
+/** How a document made from a LegendKeeper [INDEX] page is named in the reader (W4a.1). */
+export const ROUTING_LABEL = 'LegendKeeper index';
 
 /** Field labels the reader uses where the type's own label is less clear. */
 const LABELS: Record<string, string> = {
@@ -191,6 +228,7 @@ function factWords(svc: WikiService, wikiId: number, f: FactAt): ReaderFact {
     entity = { uid: e.uid, href: readerHref(e.slug), type: e.type_key };
   } else value = v.text;
   const status = factStatus(f);
+  const n = noteWithoutImport(f.note);
   return {
     fact: f.fact,
     property: f.property,
@@ -200,9 +238,10 @@ function factWords(svc: WikiService, wikiId: number, f: FactAt): ReaderFact {
     truth: f.truth,
     ...(f.reason ? { reason: f.reason } : {}),
     ...(status ? { status } : {}),
-    start: f.start,
-    end: f.end,
-    ...(f.note ? { note: f.note } : {}),
+    start: shownDate(f.start),
+    end: shownDate(f.end),
+    ...(n.note ? { note: n.note } : {}),
+    ...(n.importedUndated ? { importedUndated: true as const } : {}),
   };
 }
 
@@ -242,7 +281,17 @@ export interface EntityPage {
   readonly lives: readonly ReaderLife[];
   readonly portrait: { readonly uid: string; readonly name: string; readonly src: string } | null;
   readonly stub: boolean;
-  readonly documents: readonly { uid: string; name: string; slug: string; scope: readonly string[] }[];
+  /**
+   * Its documents, a LegendKeeper [INDEX] page's last and named "LegendKeeper index" (`routing`); `slug` is made from
+   * the stored name, so an address stays the same.
+   */
+  readonly documents: readonly {
+    uid: string;
+    name: string;
+    slug: string;
+    scope: readonly string[];
+    routing: boolean;
+  }[];
   readonly generated: readonly {
     key: 'relationships' | 'timeline' | 'questions' | 'mentions';
     label: string;
@@ -343,13 +392,19 @@ export function entityPage(svc: WikiService, slug: string, ref: string, date: Re
     typeLabel,
     name: { name: name.name, truth: name.truth, ...(name.reason ? { reason: name.reason } : {}) },
     otherNames: names.filter((n) => n !== name),
-    names: view.names,
+    names: view.names.map((n) => ({ ...n, start: shownDate(n.start), end: shownDate(n.end) })),
     person: person ? { uid: person.uid, name: person.display_name, href: readerHref(person.slug) } : null,
     identity,
     lives,
     portrait: portraitOf(svc, [e.id, ...lives.map((l) => svc.store.entity(l.uid).id)]),
     stub,
-    documents: docsOf.map((d) => ({ uid: d.uid, name: d.name, slug: slugify(d.name), scope: d.scope })),
+    documents: docsOf.map((d) => ({
+      uid: d.uid,
+      name: d.routing ? ROUTING_LABEL : d.name,
+      slug: slugify(d.name),
+      scope: d.scope,
+      routing: d.routing,
+    })),
     generated: [
       ...(e.type_key === 'relationship' ? [] : [{ key: 'relationships' as const, label: 'Relationships' }]),
       { key: 'timeline' as const, label: 'Lived timeline' },
@@ -534,8 +589,8 @@ export function relationshipsTab(svc: WikiService, slug: string, ref: string, da
               role: f.role,
               truth: j.truth,
               ...(j.reason ? { reason: j.reason } : {}),
-              start: f.start_date ? say.date(JSON.parse(f.start_date) as DateSpec) : null,
-              end: f.end_date ? say.date(JSON.parse(f.end_date) as DateSpec) : null,
+              start: shownDate(f.start_date ? say.date(JSON.parse(f.start_date) as DateSpec) : null),
+              end: shownDate(f.end_date ? say.date(JSON.parse(f.end_date) as DateSpec) : null),
             };
           })
           .filter((p) => p.truth !== 'false'),
@@ -544,8 +599,9 @@ export function relationshipsTab(svc: WikiService, slug: string, ref: string, da
           truth: p.truth,
           ...(p.reason ? { reason: p.reason } : {}),
           ...(factStatus(p) ? { status: factStatus(p) } : {}),
-          start: p.start,
-          end: p.end,
+          start: shownDate(p.start),
+          end: shownDate(p.end),
+          ...(noteWithoutImport(p.note).importedUndated ? { importedUndated: true as const } : {}),
         })),
       };
     }),

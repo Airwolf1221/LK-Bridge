@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased — W4a.1 The reader's first-look fixes
+
+From the owner's first look at the live wiki (14 December). Presentation only, apart from one record the import now keeps.
+
+- **Text wraps.** A document tab shows only the document's name; the active document's scope appears in full under the
+  tab row, wrapping like body text. Both tab rows (documents, then the generated tabs) wrap onto further lines at
+  desktop and phone widths, with no sideways scrollbar.
+- **Undated facts read cleanly.** A fact's dates show only when it has some (start and end, as the calendar words them,
+  which carries their precision), never "unknown" and never inside brackets of their own. Where a list's facts were
+  imported without dates, "Imported without dates." is said once, quietly, under the list: in the header, each life,
+  the sidebar and a relationship's phases. A possibly-true fact's reason now reads "its start is unknown (by 5A 931)",
+  with no nested brackets. The truth labels are unchanged.
+- **LegendKeeper index pages come last.** The import now records the page each document came from
+  (`import_documents`, migration 0010) and whether it was an `[INDEX]` page, so about 116 documents named "Index" are
+  marked routing. The reader shows them last as "LegendKeeper index" (address unchanged) and opens an entity on its
+  first other document; `wiki_entity` lists them last with `routing: true` and a note, so agents do not take them for
+  owners. They will be retired during enrichment.
+- **Re-import the live wiki**: `IMPORT_VERSION` is now `w4a-2` (the routing record is written on re-import; until then
+  no document is marked). Then re-clone the trial wiki.
+- The drift check and the import now share one fingerprint function.
+- Playwright reader spec: a case for each of the three fixes on Mehrana with twenty documents; screenshots
+  `entity-many-documents-desktop.png` and `entity-many-documents-phone.png` in the `reader-screenshots` artifact.
+
 ## Unreleased — W4a The reading view, and the trial's loose ends
 
 The wiki can now be read as a wiki ([ADR 0119](adr/0119-w4a-the-reading-view-and-the-trials-loose-ends.md)).

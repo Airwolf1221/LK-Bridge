@@ -24,9 +24,12 @@ export interface ReaderFact {
   truth: string;
   reason?: string;
   status?: string;
+  /** Only the dates it has (the server leaves out "unknown"). */
   start: string | null;
   end: string | null;
   note?: string;
+  /** Imported without dates: the list says so once. */
+  importedUndated?: true;
 }
 
 export interface EntityPageData {
@@ -63,7 +66,8 @@ export interface EntityPageData {
   }[];
   portrait: { uid: string; name: string; src: string } | null;
   stub: boolean;
-  documents: { uid: string; name: string; slug: string; scope: string[] }[];
+  /** A LegendKeeper [INDEX] page's document is last, named "LegendKeeper index", `routing`. */
+  documents: { uid: string; name: string; slug: string; scope: string[]; routing: boolean }[];
   generated: { key: 'relationships' | 'timeline' | 'questions' | 'mentions'; label: string }[];
   sidebar: {
     belongs: ReaderFact[];
@@ -220,16 +224,30 @@ export function Truth({ truth, reason, status }: { truth: string; reason?: strin
   return parts.length ? <> {parts}</> : null;
 }
 
-/** A fact's value (linked when it is an entity), its dates and its truth. */
+/**
+ * A date phrase: "from 5A 910 until 5A 931", only the ends it has, or nothing. The calendar's own words carry the
+ * precision ("Isar 5A 910", "c. 5A 910 (± 2 years)"), so the phrase is never wrapped in brackets of its own.
+ */
+export function dateWords(start: string | null | undefined, end: string | null | undefined): string {
+  return [start ? `from ${start}` : '', end ? `until ${end}` : ''].filter(Boolean).join(' ');
+}
+
+/** Said once, quietly, under a list whose facts were imported without dates. */
+export function UndatedNote({ show }: { show: boolean }) {
+  return show ? (
+    <p className="muted small-text undated-note" data-testid="undated-note">
+      Imported without dates.
+    </p>
+  ) : null;
+}
+
+/** A fact's value (linked when it is an entity), its dates (only when it has some) and its truth. */
 export function FactValue({ f, dates = true }: { f: ReaderFact; dates?: boolean }) {
-  const when =
-    dates && (f.start || f.end)
-      ? [f.start ? `from ${f.start}` : '', f.end ? `until ${f.end}` : ''].filter(Boolean).join(' ')
-      : '';
+  const when = dates ? dateWords(f.start, f.end) : '';
   return (
     <>
       {f.entity ? <WLink href={f.entity.href}>{f.value}</WLink> : <span>{f.value}</span>}
-      {when && <span className="muted small-text"> ({when})</span>}
+      {when && <span className="muted small-text fact-dates"> · {when}</span>}
       <Truth
         truth={f.truth}
         {...(f.reason ? { reason: f.reason } : {})}

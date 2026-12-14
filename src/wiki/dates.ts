@@ -437,3 +437,6 @@ function writtenDate(cal: WikiCalendar, d: DateSpec): string {
       return 'a date';
   }
 }
+
+/** The note a fact imported without dates carries (W2a); the reader says it once under a list, not on every fact. */
+export const IMPORTED_WITHOUT_DATES = 'imported without dates';

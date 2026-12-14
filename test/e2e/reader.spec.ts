@@ -4,6 +4,11 @@
  * keyboard) and following a mention; changing the date and seeing a name and a fact change; a block-anchor link; search;
  * the trial's banner; the way in from the dashboard and back. Nothing the CSP refuses, no page error. It saves desktop
  * and phone screenshots of an entity page (`test-results/screenshots/`, uploaded by CI).
+ *
+ * W4a.1 (the owner's first look): an entity with about twenty documents (Mehrana): tab rows that wrap and never scroll
+ * sideways, a document's scope in full under the tab row, facts imported without dates read cleanly (no “unknown”, no
+ * bracketed dates, “Imported without dates.” said once under a list), and the LegendKeeper index last. Its screenshots
+ * (`entity-many-documents-desktop.png`, `…-phone.png`) are in the same folder.
  */
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
@@ -181,5 +186,129 @@ test('the reader: names, former names, tabs, mentions, the date, anchors, search
   await entry.click();
   await expect(page.getByRole('heading', { level: 1, name: 'The wiki' })).toBeVisible();
 
+  expect(problems).toEqual([]);
+});
+
+/** No tab row scrolls sideways, and the tabs do wrap: more than one line of them. */
+async function expectWrapping(page: Page) {
+  const rows = await page.getByRole('tablist').evaluate((el) => {
+    const tabs = [...el.querySelectorAll<HTMLElement>('[role="tab"]')];
+    const lines = new Set(tabs.map((t) => Math.round(t.getBoundingClientRect().top)));
+    return {
+      tabs: tabs.length,
+      lines: lines.size,
+      scrolls: el.scrollWidth > el.clientWidth + 1,
+      overflowX: getComputedStyle(el).overflowX,
+      spill: tabs.some((t) => t.getBoundingClientRect().right > document.documentElement.clientWidth + 1),
+    };
+  });
+  expect(rows.tabs).toBeGreaterThanOrEqual(24);
+  expect(rows.lines).toBeGreaterThan(2);
+  expect(rows.scrolls).toBe(false);
+  expect(['auto', 'scroll']).not.toContain(rows.overflowX);
+  expect(rows.spill).toBe(false);
+  const page_ = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(page_).toBeLessThanOrEqual(1);
+}
+
+test('the reader’s first look: wrapping tabs, undated facts that read cleanly, the LegendKeeper index last', async ({
+  page,
+  browser,
+}) => {
+  const problems = watch(page);
+  await signIn(page, '/ui/w/Mehrana%20al-Khalid');
+  await expect(heading(page)).toHaveText('Mehrana the Twice-Born');
+  const tabs = page.getByRole('tablist');
+
+  // 1. An entity opens on its first other document; the LegendKeeper index is the last document tab.
+  await expect(tabs.getByRole('tab').first()).toHaveAttribute('aria-selected', 'true');
+  await expect(tabs.getByRole('tab').first()).toHaveText('Biography');
+  const docTabs = await tabs.getByRole('tab').allTextContents();
+  const generated = ['Relationships', 'Lived timeline', 'Open questions', 'Mentioned in'];
+  expect(docTabs.slice(-5)).toEqual(['LegendKeeper index', ...generated]);
+  expect(docTabs).toHaveLength(24);
+  expect(docTabs).not.toContain('Index');
+
+  // 2. A document tab shows only the document's name; its scope, in full, sits under the tab row.
+  await expect(tabs.getByRole('tab', { name: /Biography/ })).not.toContainText('Both lives');
+  await expect(page.getByTestId('tab-scope')).toHaveText('Both lives');
+  const long = tabs.getByRole('tab', { name: 'Mehrana al-Khalid: The crossing of the Salahad' });
+  await expect(long).toHaveText('Mehrana al-Khalid: The crossing of the Salahad');
+  await long.click();
+  await expect(page.getByTestId('tab-scope')).toHaveText(
+    'Both lives, drawn from the Chronicle of the Salahad, the court records of Ashar and three later retellings',
+  );
+
+  // 3. Both tab rows wrap onto more lines, with no sideways scrollbar, at desktop width.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expectWrapping(page);
+
+  // 4. Undated facts: no “unknown”, no “imported without dates” on each fact, no bracketed dates; said once under a list.
+  const side = page.getByRole('complementary', { name: 'About it' });
+  await expect(side).toContainText('Order of the Veil');
+  await expect(side).toContainText('Kingdom of Ashar · from 5A 912');
+  const text = (await page.locator('main, body').first().innerText()).replace(/\s+/g, ' ');
+  expect(text).not.toMatch(/unknown \(by/i);
+  expect(text).not.toMatch(/\(from [^)]*\)/);
+  expect(text).not.toMatch(/\(until [^)]*\)/);
+  expect(text).not.toMatch(/\([^()]*\([^()]*\)[^()]*\)/);
+  // The words appear only as the quiet line under a list, never on a fact.
+  const note = page.getByTestId('undated-note');
+  expect(text.match(/imported without dates/gi)).toHaveLength(await note.count());
+  await expect(note.first()).toHaveText('Imported without dates.');
+  // Once under each list, not once per fact: the sidebar's one list of memberships has exactly one.
+  await expect(side.getByTestId('undated-note')).toHaveCount(1);
+  // The truth labels are still there (the deduction, in the header).
+  await expect(page.getByTestId('identity').first()).toContainText('Djinn');
+  await expect(page.getByTestId('identity').first()).toContainText('deduction');
+  // Relationships: the undated phase has no dates; the dated ones keep theirs; one quiet note under the list.
+  await tabs.getByRole('tab', { name: 'Relationships' }).click();
+  const phases = page.locator('.phases');
+  await expect(phases).toContainText('Reconciled');
+  await expect(phases).toContainText('Allies from 5A 915');
+  await expect(phases.getByText('Reconciled')).not.toContainText('from');
+  await expect(page.locator('#tab-panel').getByTestId('undated-note')).toHaveCount(1);
+  await tabs.getByRole('tab', { name: 'Biography' }).click();
+
+  // 5. The LegendKeeper index: last, in its own words, saying what it is; its address is its stored name's.
+  await tabs.getByRole('tab', { name: 'LegendKeeper index' }).click();
+  await expect(page).toHaveURL(/\/ui\/w\/Mehrana%20al-Khalid\/index/);
+  await expect(page.getByTestId('routing-note')).toContainText('routing for the old repository');
+  await expect(page.getByTestId('wiki-document')).toContainText('Routing for the old repository');
+  await page.goto('/ui/w/Mehrana%20al-Khalid');
+  await expect(tabs.getByRole('tab').first()).toHaveAttribute('aria-selected', 'true');
+  await expect(tabs.getByRole('tab').first()).toHaveText('Biography');
+
+  // Screenshots, from the top (the header is sticky), desktop and then phone width.
+  mkdirSync(SHOTS, { recursive: true });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: `${SHOTS}/entity-many-documents-desktop.png`, fullPage: true });
+
+  const state = await page.context().storageState();
+  const phone = await browser.newContext({
+    storageState: state,
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+  });
+  const p2 = await phone.newPage();
+  const phoneProblems = watch(p2);
+  await p2.goto('/ui/w/Mehrana%20al-Khalid');
+  await expect(p2.getByTestId('entity-name')).toHaveText('Mehrana the Twice-Born');
+  await p2.getByRole('tab', { name: 'Mehrana al-Khalid: The crossing of the Salahad' }).click();
+  await expect(p2.getByTestId('tab-scope')).toContainText('three later retellings');
+  await expectWrapping(p2);
+  // The scope wraps like body text: it is more than one line tall and not cut off.
+  const scope = await p2.getByTestId('tab-scope').evaluate((el) => {
+    const lh = parseFloat(getComputedStyle(el).lineHeight) || parseFloat(getComputedStyle(el).fontSize) * 1.4;
+    return { lines: el.getBoundingClientRect().height / lh, cut: el.scrollWidth > el.clientWidth + 1 };
+  });
+  expect(scope.lines).toBeGreaterThan(1.5);
+  expect(scope.cut).toBe(false);
+  await p2.evaluate(() => window.scrollTo(0, 0));
+  await p2.screenshot({ path: `${SHOTS}/entity-many-documents-phone.png`, fullPage: true });
+  await phone.close();
+  expect(phoneProblems).toEqual([]);
   expect(problems).toEqual([]);
 });

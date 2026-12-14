@@ -31,6 +31,8 @@ const SHADOW_NOTE =
 const PRIMARY_NOTE =
   'The live wiki holds the canon; the trial wiki (wiki: "trial") is a copy for trying changes.';
 
+const ROUTING_NOTE =
+  'Made from a LegendKeeper [INDEX] page: routing for the old repository, not a factual owner. Enrichment will retire it.';
 const ref = (what: string) => z.string().min(1).max(300).describe(what);
 const dateArg = z
   .string()
@@ -172,7 +174,7 @@ export function wikiTools(
     name: 'wiki_entity',
     title: 'An entity in the wiki (read-only)',
     access: 'read',
-    description: `An entity in the wiki, found by uid, address or any name it has ever had (a former name is labelled). Its type, names with their dates, documents with their scopes, key facts as of a date (default the world's present) with each one's truth and reason, relationships, typed links (Dependencies, Related Sources; to an entity, one of its documents, or a guide), free tags and open questions naming it. Two entities can share a name (Shenxia the continent and the state): then matches come back, labelled by type with address; ask again by uid or address. An exact name wins: entities whose names only begin with it (an image's “… - Portrait”) come as also. A folded, merged or deleted uid says what became of it. ${SHADOW} Cost: none.`,
+    description: `An entity in the wiki, found by uid, address or any name it has ever had (a former name is labelled). Its type, names with dates, documents with scopes (routing: old [INDEX] page, no owner; last), key facts as of a date (default the world's present) with each one's truth and reason, relationships, typed links (Dependencies, Related Sources; to an entity, one of its documents, or a guide), free tags and open questions naming it. Two entities can share a name (Shenxia the continent and the state): then matches come back, labelled by type with address; ask again by uid or address. An exact name wins: entities whose names only begin with it (an image's “… - Portrait”) are also. A folded, merged or deleted uid says what became of it. ${SHADOW} Cost: none.`,
     inputSchema: z.object({
       entity: ref('Entity uid (e_…), address or any name, current or former.'),
       asOf: dateArg,
@@ -240,7 +242,9 @@ export function wikiTools(
           })),
           ...(e.person ? { person: e.person } : {}),
           ...(e.incarnations.length ? { incarnations: e.incarnations } : {}),
-          documents: e.documents,
+          // W4a.1: a document made from a LegendKeeper [INDEX] page comes last and is marked routing: it was routing for the
+          // old repository, not a factual owner, and enrichment will retire it.
+          documents: e.documents.map((d) => (d.routing ? { ...d, note: ROUTING_NOTE } : d)),
           asOf: at.date.text,
           facts: at.facts.filter((f) => f.property !== 'name').map(factLine),
           ...(at.incarnations.length

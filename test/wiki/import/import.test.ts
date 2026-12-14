@@ -66,7 +66,21 @@ describe('the first import', () => {
     const e = svc.entity(WIKI, 'Mehrana al-Khalid');
     expect(e.type).toBe('character');
     expect(e.incarnations).toHaveLength(1);
-    expect(e.documents.map((d) => d.name)).toEqual(['Index', 'Character Core', 'Biography']);
+    // W4a.1: the document made from the [INDEX] page comes last, marked routing (the import records the page).
+    expect(e.documents.map((d) => d.name)).toEqual(['Character Core', 'Biography', 'Index']);
+    expect(e.documents.map((d) => d.routing)).toEqual([false, false, true]);
+    const recorded = svc.db
+      .prepare<[], { name: string; page_id: string; routing: number }>(
+        `SELECT d.name, i.page_id, i.routing FROM import_documents i JOIN documents d ON d.uid = i.document_uid
+          WHERE d.entity_id = (SELECT id FROM entities WHERE uid = '${e.uid}') ORDER BY d.id`,
+      )
+      .all();
+    expect(recorded.map((r) => [r.name, r.routing])).toEqual([
+      ['Index', 1],
+      ['Character Core', 0],
+      ['Biography', 0],
+    ]);
+    expect(recorded.every((r) => r.page_id !== '')).toBe(true);
     expect(e.documents.find((d) => d.name === 'Character Core')!.scope).toEqual(['Identity and life']);
     // Identity facts sit on the life; the sidebar's unestablished value is not a fact.
     const at = svc.asOf(WIKI, e.uid, svc.present(WIKI)!.date);

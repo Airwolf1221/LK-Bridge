@@ -69,7 +69,13 @@ describe('the wiki tools', () => {
     const { body } = await call('wiki_entity', { entity: 'Mehrana al-Khalid' });
     expect(body.project).toBe('arkona');
     expect(body.type).toBe('character');
-    expect(body.documents.map((d: any) => d.name)).toEqual(['Index', 'Character Core', 'Biography']);
+    // W4a.1: the document from the [INDEX] page comes last, marked routing, so no agent takes it for an owner.
+    expect(body.documents.map((d: any) => d.name)).toEqual(['Character Core', 'Biography', 'Index']);
+    expect(body.documents.at(-1)).toMatchObject({
+      routing: true,
+      note: expect.stringContaining('not a factual owner'),
+    });
+    expect(body.documents[0].routing).toBe(false);
     expect(body.asOf).toBe('5A 931');
     expect(body.lives[0].facts.map((f: any) => f.property)).toEqual(
       expect.arrayContaining(['species', 'born']),
