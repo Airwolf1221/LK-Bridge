@@ -256,7 +256,9 @@ describe('previews, conflicts and reverts in words', () => {
     );
 
     const both = (await call('wiki_revert', { revision: made.revision, together: [later.revision] })).body;
-    expect(both.reverted).toBe(2);
+    // W4a (ADR 0119, L3): one revision for both.
+    expect(both.revertedTogether).toEqual([later.revision, made.revision]);
+    expect(both.revision).toMatch(/^r_/);
     expect(w.store.entity(made.created['$salahad-desert']).deleted).toBe(1);
   });
 });
@@ -274,7 +276,7 @@ describe('the new tools', () => {
     expect(w.entity(WIKI, r.$g!).uid).toBe(r.$e);
     const renamed = await call('wiki_rename', { document: r.$gd, name: 'Census and Territorial Records' });
     expect(renamed.body.changes.join('\n')).toMatch(
-      /renames document “Polity \(from .*\)” to “Census and Territorial Records”/,
+      /renames document “Polity \(from .*\)” of Devlet-i Aliyye-i Mehraniye to “Census and Territorial Records”/,
     );
     const bad = await call('wiki_rename', { entity: 'Salahad', name: 'X' });
     expect(bad.body.error.message).toMatch(/needs from/);

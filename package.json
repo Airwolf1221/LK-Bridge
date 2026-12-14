@@ -65,6 +65,7 @@
     "micromark-extension-gfm-table": "^2.1.2",
     "micromark-extension-gfm-task-list-item": "^2.1.0",
     "pino": "^10.4.0",
+    "prosemirror-model": "^1.25.13",
     "sharp": "0.35.5",
     "yauzl": "3.4.0",
     "zod": "^4.6.7"

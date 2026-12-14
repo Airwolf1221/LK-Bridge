@@ -164,6 +164,15 @@ jobs:
       # server builds the dashboard itself (`npm run build:ui`).
       - name: Browser tests of the dashboard (mock LegendKeeper)
         run: npm run test:e2e -- --trace off
+      # W4a (ADR 0119): the reader's entity page at desktop and phone width (test/e2e/reader.spec.ts), for the report.
+      - name: Screenshots of the reader
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reader-screenshots
+          path: test-results/screenshots/
+          if-no-files-found: warn
+          retention-days: 30
 
   # The status a branch rule requires: green only when every job above succeeded (a failed, cancelled or skipped one
   # fails it). The one exception (W2b.1, ADR 0109): `perf-images` may be skipped, and only when `changes` succeeded and

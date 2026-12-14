@@ -1,0 +1,597 @@
+/**
+ * W4a (ADR 0119): an entity's page in the reader (design topic 4 D), as of the reader's date: its name then (earlier
+ * names one click away), its type, identity facts with their truth, its portrait, its lives (the one the date falls in
+ * first), a tab per document and the generated tabs, and the sidebar. Documents are shown as written.
+ */
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { Badge, Empty, ErrorNote, Loading } from '../components';
+import {
+  FactValue,
+  Truth,
+  WLink,
+  innerOf,
+  useGo,
+  useReadApi,
+  useReaderParams,
+  type Ambiguity,
+  type EntityPageData,
+  type ReaderFact,
+} from './common';
+
+/** The wiki's own HTML for one document, its links kept inside the reader and `#b_…` scrolled to and highlighted. */
+export function DocumentView({ uid, showWritten = true }: { uid: string; showWritten?: boolean }) {
+  const doc = useReadApi<{ uid: string; name: string; scope: string[]; html: string; blocks: number }>(
+    `document?uid=${encodeURIComponent(uid)}`,
+  );
+  const { asOf } = useReaderParams();
+  const box = useRef<HTMLDivElement>(null);
+  const go = useGo();
+  const [hash, setHash] = useState(() => window.location.hash);
+  useEffect(() => {
+    const on = () => setHash(window.location.hash);
+    window.addEventListener('hashchange', on);
+    window.addEventListener('wiki-hash', on);
+    window.addEventListener('popstate', on);
+    return () => {
+      window.removeEventListener('hashchange', on);
+      window.removeEventListener('wiki-hash', on);
+      window.removeEventListener('popstate', on);
+    };
+  }, []);
+  const html = doc.data?.html;
+  useEffect(() => {
+    const root = box.current;
+    if (!root || !html) return;
+    for (const old of root.querySelectorAll('.wiki-highlight')) old.classList.remove('wiki-highlight');
+    const id = decodeURIComponent(hash.replace(/^#/, ''));
+    if (!/^b_[0-9a-z]+$/.test(id)) return;
+    const el = root.querySelector<HTMLElement>(`[id="${id}"]`);
+    if (!el) return;
+    el.classList.add('wiki-highlight');
+    el.scrollIntoView?.({ block: 'center' });
+  }, [html, hash]);
+  if (doc.error) return <ErrorNote error={doc.error} onRetry={doc.reload} />;
+  if (!doc.data) return <Loading what="Loading the document…" />;
+  const onClick = (e: MouseEvent<HTMLDivElement>) => {
+    const a = (e.target as HTMLElement).closest('a');
+    const href = a?.getAttribute('href');
+    if (!a || !href || !href.startsWith('/ui/w/')) return;
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    go(href);
+  };
+  return (
+    <>
+      {showWritten && asOf && (
+        <p className="muted small-text written-note">
+          Shown as written: a document is not changed by the date. Names, facts and the sidebar follow it.
+        </p>
+      )}
+      {doc.data.blocks === 0 && <Empty>This document has no passages yet.</Empty>}
+      {/* The bridge renders this HTML from the wiki's schema: every text escaped, links only to safe addresses. */}
+      <div
+        ref={box}
+        className="wiki-prose"
+        data-testid="wiki-document"
+        onClick={onClick}
+        dangerouslySetInnerHTML={{ __html: doc.data.html }}
+      />
+    </>
+  );
+}
+
+function Identity({ facts }: { facts: ReaderFact[] }) {
+  if (!facts.length) return null;
+  return (
+    <dl className="identity" data-testid="identity">
+      {facts.map((f) => (
+        <div key={f.fact} className="identity-row">
+          <dt>{f.label}</dt>
+          <dd>
+            <FactValue f={f} />
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Names({ page }: { page: EntityPageData }) {
+  const [open, setOpen] = useState(false);
+  const earlier = page.names.filter((n) => n.name !== page.name.name || !n.current);
+  if (earlier.length === 0) return null;
+  return (
+    <div className="names">
+      <button type="button" className="link-button small" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? 'Hide its names' : `Every name it has had (${page.names.length})`}
+      </button>
+      {open && (
+        <ul className="names-list" data-testid="names-list">
+          {page.names.map((n, i) => (
+            <li key={`${n.name}-${i}`}>
+              <strong>{n.name}</strong>{' '}
+              <span className="muted small-text">
+                {n.start || n.end
+                  ? [n.start ? `from ${n.start}` : '', n.end ? `until ${n.end}` : '']
+                      .filter(Boolean)
+                      .join(' ')
+                  : 'undated'}
+                {n.current ? ' · current' : ''}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// --------------------------------------------------------------------------------------------- generated tabs
+
+interface Relationships {
+  relationships: {
+    uid: string;
+    name: string;
+    href: string;
+    role: string | null;
+    participation: string;
+    participants: {
+      uid: string;
+      name: string;
+      href: string;
+      role: string | null;
+      truth: string;
+      reason?: string;
+    }[];
+    phases: {
+      phase: string;
+      truth: string;
+      reason?: string;
+      status?: string;
+      start: string | null;
+      end: string | null;
+    }[];
+  }[];
+}
+
+function RelationshipsTab({ uid }: { uid: string }) {
+  const r = useReadApi<Relationships>(`relationships?ref=${uid}`);
+  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (!r.data) return <Loading />;
+  if (r.data.relationships.length === 0) return <Empty>No relationship holds at this date.</Empty>;
+  return (
+    <ul className="plain-list">
+      {r.data.relationships.map((rel) => (
+        <li key={rel.uid} className="card-lite">
+          <h3>
+            <WLink href={rel.href}>{rel.name}</WLink>
+            <Truth truth={rel.participation} />
+          </h3>
+          <p className="small-text">
+            {rel.participants.map((p, i) => (
+              <span key={p.uid}>
+                {i > 0 && ', '}
+                {p.uid === uid ? <strong>{p.name}</strong> : <WLink href={p.href}>{p.name}</WLink>}
+                {p.role && <span className="muted"> ({p.role})</span>}
+                <Truth truth={p.truth} {...(p.reason ? { reason: p.reason } : {})} />
+              </span>
+            ))}
+          </p>
+          {rel.phases.length > 0 && (
+            <ul className="phases">
+              {rel.phases.map((p, i) => (
+                <li key={i}>
+                  {p.phase}{' '}
+                  <span className="muted small-text">
+                    {[p.start ? `from ${p.start}` : '', p.end ? `until ${p.end}` : '']
+                      .filter(Boolean)
+                      .join(' ')}
+                  </span>
+                  <Truth
+                    truth={p.truth}
+                    {...(p.reason ? { reason: p.reason } : {})}
+                    {...(p.status ? { status: p.status } : {})}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function TimelineTab({ uid }: { uid: string }) {
+  const r = useReadApi<{
+    events: {
+      uid: string;
+      name: string;
+      href: string;
+      role: string | null;
+      date: string | null;
+      precision: string;
+      life?: string;
+    }[];
+  }>(`timeline?ref=${uid}`);
+  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (!r.data) return <Loading />;
+  if (r.data.events.length === 0) return <Empty>It took part in no event the wiki knows of.</Empty>;
+  return (
+    <ol className="timeline" data-testid="timeline">
+      {r.data.events.map((e) => (
+        <li key={`${e.uid}-${e.role ?? ''}-${e.life ?? ''}`}>
+          <span className="timeline-date">{e.date ?? 'Undated'}</span>
+          <span className="muted small-text"> ({e.precision})</span> <WLink href={e.href}>{e.name}</WLink>
+          {e.role && <span className="muted"> · {e.role}</span>}
+          {e.life && <span className="muted small-text"> · in the life “{e.life}”</span>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function QuestionsTab({ uid }: { uid: string }) {
+  const r = useReadApi<{ questions: { question: string; kind: string; text: string }[] }>(
+    `questions?ref=${uid}`,
+  );
+  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (!r.data) return <Loading />;
+  if (r.data.questions.length === 0) return <Empty>No open question about it.</Empty>;
+  return (
+    <ul className="plain-list">
+      {r.data.questions.map((q) => (
+        <li key={q.question} className="card-lite">
+          {q.text} <span className="muted small-text">({q.question})</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+interface Mentions {
+  total: number;
+  offset: number;
+  mentions: {
+    block: string;
+    document: string;
+    documentName: string;
+    entity: string | null;
+    entityName: string | null;
+    words: string[];
+    passage: string;
+    href: string;
+  }[];
+}
+
+export function MentionsTab({ uid }: { uid: string }) {
+  const [limit, setLimit] = useState(50);
+  const r = useReadApi<Mentions>(`mentions?ref=${uid}&limit=${limit}`);
+  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (!r.data) return <Loading />;
+  if (r.data.total === 0) return <Empty>No passage elsewhere mentions it yet.</Empty>;
+  return (
+    <>
+      <p className="muted small-text">
+        {r.data.total} passage{r.data.total === 1 ? '' : 's'} elsewhere mention{r.data.total === 1 ? 's' : ''}{' '}
+        it.
+      </p>
+      <ul className="plain-list" data-testid="mentions">
+        {r.data.mentions.map((m) => (
+          <li key={m.block} className="card-lite">
+            <p className="small-text">
+              <strong>{m.entityName ?? 'Wiki document'}</strong> · {m.documentName} · written as{' '}
+              {m.words.map((w) => `“${w}”`).join(', ')}
+            </p>
+            <p className="passage">{m.passage}</p>
+            <WLink href={m.href} className="small-text">
+              Read it in place
+            </WLink>
+          </li>
+        ))}
+      </ul>
+      {r.data.mentions.length < r.data.total && (
+        <button type="button" className="small" onClick={() => setLimit(limit + 50)}>
+          Show more
+        </button>
+      )}
+    </>
+  );
+}
+
+// --------------------------------------------------------------------------------------------- the page
+
+type Tab = { key: string; label: string; scope?: string[] };
+
+export function EntityView({ address, tab }: { address: string; tab: string | null }) {
+  const r = useReadApi<EntityPageData | Ambiguity>(`entity?ref=${encodeURIComponent(address)}`);
+  const go = useGo();
+  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (!r.data) return <Loading />;
+  if ('ambiguous' in r.data)
+    return (
+      <article>
+        <h1>“{r.data.ambiguous.ref}” names several entities</h1>
+        <ul className="plain-list">
+          {r.data.ambiguous.choices.map((c) => (
+            <li key={c.uid}>
+              <WLink href={`/w/${c.address}`}>{c.name}</WLink> <Badge>{c.type}</Badge>
+            </li>
+          ))}
+        </ul>
+      </article>
+    );
+  return <EntityArticle page={r.data} address={address} tab={tab} go={go} />;
+}
+
+function EntityArticle({
+  page,
+  address,
+  tab,
+  go,
+}: {
+  page: EntityPageData;
+  /** The address as written (a former name stays in the address, so the page and its note stay as they are). */
+  address: string;
+  tab: string | null;
+  go: ReturnType<typeof useGo>;
+}) {
+  const tabs: Tab[] = [
+    ...page.documents.map((d) => ({ key: d.uid, label: d.name, scope: d.scope })),
+    ...page.generated.map((g) => ({ key: g.key, label: g.label })),
+  ];
+  const wanted = tab
+    ? (tabs.find((t) => t.key === tab) ??
+      tabs.find((t) => page.documents.find((d) => d.uid === t.key)?.slug === tab))
+    : undefined;
+  const current = wanted ?? (page.stub ? tabs.find((t) => t.key === 'mentions') : tabs[0]) ?? tabs[0]!;
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const select = (t: Tab, focus = false) => {
+    const doc = page.documents.find((d) => d.uid === t.key);
+    go(`/w/${encodeURIComponent(address)}/${doc ? doc.slug : t.key}`);
+    if (focus) refs.current[tabs.indexOf(t)]?.focus();
+  };
+  const onKey = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
+    const n = tabs.length;
+    const to =
+      e.key === 'ArrowRight'
+        ? (i + 1) % n
+        : e.key === 'ArrowLeft'
+          ? (i - 1 + n) % n
+          : e.key === 'Home'
+            ? 0
+            : e.key === 'End'
+              ? n - 1
+              : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    select(tabs[to]!, true);
+  };
+  const via = page.arrival.via;
+  const current_life = page.lives[0];
+  return (
+    <div className="entity-layout">
+      <article className="entity-main">
+        {via && (
+          <p className="note note-info arrival" role="note" data-testid="arrival">
+            {via.kind === 'former' ? `You followed a former name. ${via.words}` : via.words}
+          </p>
+        )}
+        <header className="entity-header">
+          <div className="entity-head-text">
+            <p className="entity-type">
+              {page.typeLabel}
+              {page.stub && (
+                <>
+                  {' '}
+                  <Badge tone="warn">stub</Badge>
+                </>
+              )}
+            </p>
+            <h1 data-testid="entity-name">
+              {page.name.name}
+              <Truth truth={page.name.truth} {...(page.name.reason ? { reason: page.name.reason } : {})} />
+            </h1>
+            {page.otherNames.length > 0 && (
+              <p className="small-text muted">
+                Also, at this date:{' '}
+                {page.otherNames.map((n, i) => (
+                  <span key={n.name}>
+                    {i > 0 && ', '}
+                    {n.name}
+                    <Truth truth={n.truth} {...(n.reason ? { reason: n.reason } : {})} />
+                  </span>
+                ))}
+              </p>
+            )}
+            {page.person && (
+              <p className="small-text">
+                A life of <WLink href={page.person.href}>{page.person.name}</WLink>
+              </p>
+            )}
+            <Names page={page} />
+            <Identity facts={page.identity} />
+          </div>
+          {page.portrait && (
+            <figure className="portrait">
+              <img src={page.portrait.src} alt={page.portrait.name} loading="lazy" />
+            </figure>
+          )}
+        </header>
+
+        {page.lives.length > 1 && (
+          <section className="lives" aria-label="Lives" data-testid="lives">
+            <h2>Lives</h2>
+            <div className="lives-grid">
+              {page.lives.map((l) => (
+                <div key={l.uid} className={`life ${l === current_life && l.current ? 'life-current' : ''}`}>
+                  <h3>
+                    <WLink href={l.href}>{l.name}</WLink>
+                    {l.current && <span className="muted small-text"> · the date falls in this life</span>}
+                  </h3>
+                  {l.names.length > 1 && (
+                    <p className="small-text muted">Names: {l.names.map((n) => n.name).join(', ')}</p>
+                  )}
+                  <Identity facts={l.facts} />
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {page.stub && (
+          <p className="note" data-testid="stub-note">
+            {page.name.name} is a stub: no document of its own yet. This page is made from its facts and the
+            passages that mention it.
+          </p>
+        )}
+
+        <div className="tabs" role="tablist" aria-label={`${page.name.name}: documents and views`}>
+          {tabs.map((t, i) => (
+            <button
+              key={t.key}
+              ref={(el) => {
+                refs.current[i] = el;
+              }}
+              type="button"
+              role="tab"
+              id={`tab-${t.key}`}
+              aria-selected={t === current}
+              aria-controls="tab-panel"
+              tabIndex={t === current ? 0 : -1}
+              className={`tab ${t === current ? 'tab-current' : ''}`}
+              onClick={() => select(t)}
+              onKeyDown={(e) => onKey(e, i)}
+            >
+              <span className="tab-label">{t.label}</span>
+              {t.scope && t.scope.length > 0 && <span className="tab-scope">{t.scope.join(' · ')}</span>}
+            </button>
+          ))}
+        </div>
+        <section
+          id="tab-panel"
+          role="tabpanel"
+          aria-labelledby={`tab-${current.key}`}
+          className="tab-panel"
+          tabIndex={0}
+        >
+          {current.key === 'relationships' ? (
+            <RelationshipsTab uid={page.uid} />
+          ) : current.key === 'timeline' ? (
+            <TimelineTab uid={page.uid} />
+          ) : current.key === 'questions' ? (
+            <QuestionsTab uid={page.uid} />
+          ) : current.key === 'mentions' ? (
+            <MentionsTab uid={page.uid} />
+          ) : (
+            <DocumentView key={current.key} uid={current.key} />
+          )}
+        </section>
+      </article>
+
+      <aside className="entity-side" aria-label="About it">
+        {page.sidebar.belongs.length > 0 && (
+          <section>
+            <h2>Memberships and offices</h2>
+            <ul className="plain-list">
+              {page.sidebar.belongs.map((f) => (
+                <li key={f.fact}>
+                  <span className="muted small-text">{f.label}: </span>
+                  <FactValue f={f} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {page.sidebar.containedIn.length > 0 && (
+          <section>
+            <h2>Within</h2>
+            <ul className="plain-list">
+              {page.sidebar.containedIn.map((c) => (
+                <li key={c.uid}>
+                  <WLink href={c.href}>{c.name}</WLink>
+                  <Truth truth={c.truth} {...(c.status ? { status: c.status } : {})} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {page.sidebar.facts.length > 0 && (
+          <section>
+            <h2>Facts</h2>
+            <ul className="plain-list">
+              {page.sidebar.facts.map((f) => (
+                <li key={f.fact}>
+                  <span className="muted small-text">{f.label}: </span>
+                  <FactValue f={f} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {page.sidebar.links.length > 0 && (
+          <section>
+            <h2>Dependencies and related sources</h2>
+            <ul className="plain-list">
+              {page.sidebar.links.map((l, i) => (
+                <li key={i}>
+                  <span className="muted small-text">
+                    {l.direction === 'incoming' ? `${l.rel} (from)` : l.rel}:{' '}
+                  </span>
+                  <WLink href={l.href}>{l.name}</WLink>
+                  {l.document && l.document !== l.name && (
+                    <span className="muted small-text"> · {l.document}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {page.sidebar.tags.length > 0 && (
+          <section>
+            <h2>Tags</h2>
+            <p className="tags">
+              {page.sidebar.tags.map((t) => (
+                <Badge key={t}>{t}</Badge>
+              ))}
+            </p>
+          </section>
+        )}
+        {page.sidebar.workstreams.length > 0 && (
+          <section>
+            <h2>Workstreams</h2>
+            <ul className="plain-list">
+              {page.sidebar.workstreams.map((w) => (
+                <li key={w.uid}>{w.title}</li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </aside>
+    </div>
+  );
+}
+
+/** A wiki-level document read on its own. */
+export function WikiDocumentView({ uid }: { uid: string }) {
+  const r = useReadApi<{ name: string; kind: string; folder: string; entityAddress: string | null }>(
+    `document?uid=${encodeURIComponent(uid)}`,
+  );
+  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (!r.data) return <Loading />;
+  return (
+    <article>
+      <p className="entity-type">
+        {r.data.entityAddress ? (
+          <WLink href={`/w/${r.data.entityAddress}`}>Back to its entity</WLink>
+        ) : (
+          `${r.data.kind}${r.data.folder ? ` · ${r.data.folder}` : ''}`
+        )}
+      </p>
+      <h1>{r.data.name}</h1>
+      <DocumentView uid={uid} showWritten={false} />
+    </article>
+  );
+}
+
+export { innerOf };

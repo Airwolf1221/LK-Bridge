@@ -23,6 +23,8 @@ export interface ReviewRevision {
   changes: string[];
   more?: number;
   reverts: string | null;
+  /** W4a (ADR 0119, L3): every revision a revert of several together reverted. */
+  revertsTogether?: string[];
   revertedBy: string[];
   appliedAt: number | null;
   createdAt: number;
@@ -405,7 +407,9 @@ function Revision(props: {
       </header>
       <p className="muted">
         {r.revision} by <strong>{authorText(r.author)}</strong>, {fmtAgo(when, props.now)}
-        {r.reverts && <> · reverts {r.reverts}</>}
+        {r.reverts && (
+          <> · reverts {r.revertsTogether?.length ? `${r.revertsTogether.join(', ')} together` : r.reverts}</>
+        )}
         {r.revertedBy.length > 0 && <> · reverted by {r.revertedBy.join(', ')}</>}
       </p>
       {r.changes.length > 0 ? (

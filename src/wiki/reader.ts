@@ -1,0 +1,931 @@
+/**
+ * W4a (ADR 0119): the reading view's data, as of a date (design topic 4 D). Every answer is assembled from the service's
+ * own read methods (`entity`, `asOf`, `search`, `matches`, `whereabouts`, `links`, `tags`, `chronologyView`,
+ * `wikiDocuments`) and a few read-only queries of its tables; nothing here writes.
+ *
+ * - `readDate`: the reader's one date, read in the world's calendar and said back as understood ("Isar 5A 910").
+ * - `resolve`: what an address means: an entity by its address, a former address, a name it has had, or its uid; a
+ *   folded, merged or deleted uid lands on its target, saying what happened.
+ * - `entityPage`: the page's header, tabs and sidebar as of the date (its lives, the one the date falls in first).
+ * - The generated tabs (`relationshipsTab`, `timelineTab`, `questionsTab`, `mentionsTab`), `search`, `browse`,
+ *   `geography`.
+ */
+import { describer } from './asof.js';
+import type { BlockContent } from './content.js';
+import { runsOf } from './content.js';
+import type { DateSpec } from './dates.js';
+import { slugify } from './ids.js';
+import { textDate } from './import/dates.js';
+import { readerHref, factStatus } from './render.js';
+import type { FactAt, WikiService } from './service.js';
+import { WikiError, type EntityRow } from './store.js';
+
+// ------------------------------------------------------------------------------------------------ the date
+
+export interface ReaderDate {
+  /** What the reader understood, in the world's calendar ("Isar 5A 910"). */
+  readonly text: string;
+  readonly spec: DateSpec;
+  /** It is the world's present (no date was asked for). */
+  readonly present: boolean;
+  /** The world's present, for the date control's default. */
+  readonly presentText: string | null;
+}
+
+/** The reader's date: the one asked for, read in the world's calendar, or the world's present. */
+export function readDate(svc: WikiService, slug: string, asked: string | undefined | null): ReaderDate {
+  const present = svc.present(slug);
+  const text = asked?.trim();
+  if (!text) {
+    if (!present)
+      throw new WikiError('INVALID', 'This wiki has no present date set: name a date to read it as of.');
+    return { text: present.text, spec: present.date, present: true, presentText: present.text };
+  }
+  const r = textDate(svc.calendar(slug), text);
+  if ('why' in r)
+    throw new WikiError(
+      'INVALID',
+      `I can’t read “${text}” as a date. Try a year such as “5A 910”, a month such as “Isar 5A 910”, or a day such as “Isar 3rd, 5A 910”. (${r.why})`,
+    );
+  const w = svc.wiki(slug);
+  return {
+    text: describer(svc.store, w.id).date(r.date),
+    spec: r.date,
+    present: false,
+    presentText: present?.text ?? null,
+  };
+}
+
+// ------------------------------------------------------------------------------------------------ addresses
+
+export interface Arrival {
+  readonly uid: string;
+  /** How the address reached it, when it was not its current address or uid. */
+  readonly via?:
+    | { readonly kind: 'former'; readonly words: string; readonly formerly: string }
+    | { readonly kind: 'folded' | 'merged' | 'deleted'; readonly words: string; readonly from: string };
+}
+
+/** Several entities a name means: the reader lists them to choose from. */
+export class Ambiguous extends Error {
+  constructor(
+    readonly ref: string,
+    readonly choices: readonly { uid: string; name: string; type: string; address: string; how: string }[],
+  ) {
+    super(`“${ref}” names ${choices.length} entities.`);
+  }
+}
+
+const norm = (s: string) => s.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+/** What an address means. Throws NOT_FOUND (with what became of it, for a deleted uid) or `Ambiguous`. */
+export function resolve(svc: WikiService, slug: string, ref: string): Arrival {
+  const w = svc.wiki(slug);
+  const r = ref.trim();
+  if (/^e_[0-9a-z]{16}$/.test(r)) {
+    let e: EntityRow;
+    try {
+      e = svc.store.entity(r);
+    } catch {
+      throw new WikiError('NOT_FOUND', `No entity ${r}.`);
+    }
+    if (e.wiki_id !== w.id) throw new WikiError('NOT_FOUND', `No entity ${r}.`);
+    if (!e.deleted) return { uid: e.uid };
+    const where = svc.whereabouts(slug, e.uid);
+    if (where?.into)
+      return { uid: where.into.uid, via: { kind: where.how, words: where.words, from: where.name } };
+    throw new WikiError('NOT_FOUND', where?.words ?? `${e.display_name} (${e.uid}) has been deleted.`);
+  }
+  const at = svc.store.entityByAddress(w.id, r);
+  if (at) {
+    if (at.deleted) return resolve(svc, slug, at.uid);
+    if (at.slug === r) return { uid: at.uid };
+    const name = formerNameOf(svc, at, r);
+    return {
+      uid: at.uid,
+      via: { kind: 'former', formerly: name, words: `${at.display_name} was formerly ${name}.` },
+    };
+  }
+  const found = svc.matches(slug, r).filter((m) => m.how !== 'also' && m.how !== 'qualified');
+  const choices = found.length ? found : svc.matches(slug, r);
+  if (choices.length === 0) throw new WikiError('NOT_FOUND', `No entity is or was called “${r}”.`);
+  if (choices.length > 1) throw new Ambiguous(r, choices);
+  const m = choices[0]!;
+  if (m.how === 'former' && norm(m.name) !== norm(r))
+    return { uid: m.uid, via: { kind: 'former', formerly: r, words: `${m.name} was formerly ${r}.` } };
+  return { uid: m.uid };
+}
+
+/** The name a former address was made from (else the address itself). */
+function formerNameOf(svc: WikiService, e: EntityRow, address: string): string {
+  const names = svc.db
+    .prepare<[number], { value_text: string | null }>(
+      "SELECT value_text FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0 ORDER BY start_lo",
+    )
+    .all(e.id)
+    .map((f) => f.value_text ?? '');
+  const base = address.replace(/-\d+$/, '');
+  return names.find((n) => slugify(n) === address || slugify(n) === base) ?? address;
+}
+
+// ------------------------------------------------------------------------------------------------ facts in words
+
+export interface ReaderFact {
+  readonly fact: string;
+  readonly property: string;
+  readonly label: string;
+  readonly value: string;
+  /** An entity value's page. */
+  readonly entity?: { readonly uid: string; readonly href: string; readonly type: string };
+  readonly truth: string;
+  readonly reason?: string;
+  /** Its standing when not plain established canon: deduction, unresolved, contested, sources changed. */
+  readonly status?: string;
+  readonly start: string | null;
+  readonly end: string | null;
+  readonly note?: string;
+}
+
+/** Field labels the reader uses where the type's own label is less clear. */
+const LABELS: Record<string, string> = {
+  species: 'Race',
+  culture: 'Naming culture',
+  life_state: 'Life state',
+  living: 'Living',
+  surname: 'Surname',
+  given_name: 'Given name',
+  member_of: 'Member of',
+  office: 'Office held',
+};
+
+/** Identity facts, in the header's order. */
+const IDENTITY = [
+  'given_name',
+  'surname',
+  'species',
+  'culture',
+  'life_state',
+  'living',
+  'fate',
+  'born',
+  'died',
+];
+/** The sidebar's memberships and offices. */
+const BELONGING = ['member_of', 'office', 'title', 'allegiance', 'nationality'];
+/** Shown elsewhere on the page (or structural). */
+const ELSEWHERE = new Set(['name', 'alias', 'participant', 'phase', 'contained_in', 'depicts', 'authority']);
+
+function factWords(svc: WikiService, wikiId: number, f: FactAt): ReaderFact {
+  const def = svc.store.typeDef(wikiId, svc.store.entity(f.subject).type_key);
+  const label =
+    LABELS[f.property] ??
+    def?.fields.find((x) => x.key === f.property)?.label ??
+    f.property.replace(/_/g, ' ');
+  let value: string;
+  let entity: ReaderFact['entity'];
+  const v = f.value;
+  if (typeof v === 'string' || typeof v === 'number') value = String(v);
+  else if ('entity' in v) {
+    const e = svc.store.follow(svc.store.entity(v.entity));
+    value = e.display_name;
+    entity = { uid: e.uid, href: readerHref(e.slug), type: e.type_key };
+  } else value = v.text;
+  const status = factStatus(f);
+  return {
+    fact: f.fact,
+    property: f.property,
+    label,
+    value,
+    ...(entity ? { entity } : {}),
+    truth: f.truth,
+    ...(f.reason ? { reason: f.reason } : {}),
+    ...(status ? { status } : {}),
+    start: f.start,
+    end: f.end,
+    ...(f.note ? { note: f.note } : {}),
+  };
+}
+
+const byIdentityOrder = (keys: readonly string[]) => (a: ReaderFact, b: ReaderFact) =>
+  keys.indexOf(a.property) - keys.indexOf(b.property);
+
+// ------------------------------------------------------------------------------------------------ the entity page
+
+export interface ReaderLife {
+  readonly uid: string;
+  readonly ordinal: number;
+  readonly name: string;
+  readonly href: string;
+  /** The date falls within this life. */
+  readonly current: boolean;
+  readonly names: readonly { name: string; truth: string; reason?: string }[];
+  readonly facts: readonly ReaderFact[];
+}
+
+export interface EntityPage {
+  readonly slug: string;
+  readonly date: ReaderDate;
+  readonly arrival: Arrival;
+  readonly uid: string;
+  readonly address: string;
+  readonly href: string;
+  readonly type: string;
+  readonly typeLabel: string;
+  /** Its name as of the date, and how true that is. */
+  readonly name: { readonly name: string; readonly truth: string; readonly reason?: string };
+  /** Other names that may hold at the date (possibly, unresolved, contested). */
+  readonly otherNames: readonly { name: string; truth: string; reason?: string }[];
+  /** Every name it has had, with its dates. */
+  readonly names: readonly { name: string; start: string | null; end: string | null; current: boolean }[];
+  readonly person: { readonly uid: string; readonly name: string; readonly href: string } | null;
+  readonly identity: readonly ReaderFact[];
+  readonly lives: readonly ReaderLife[];
+  readonly portrait: { readonly uid: string; readonly name: string; readonly src: string } | null;
+  readonly stub: boolean;
+  readonly documents: readonly { uid: string; name: string; slug: string; scope: readonly string[] }[];
+  readonly generated: readonly {
+    key: 'relationships' | 'timeline' | 'questions' | 'mentions';
+    label: string;
+  }[];
+  readonly sidebar: {
+    readonly belongs: readonly ReaderFact[];
+    readonly containedIn: readonly {
+      uid: string;
+      name: string;
+      href: string;
+      truth: string;
+      status?: string;
+    }[];
+    readonly links: readonly {
+      rel: string;
+      direction: 'outgoing' | 'incoming';
+      name: string;
+      href: string;
+      type?: string;
+      document?: string;
+    }[];
+    readonly tags: readonly string[];
+    readonly workstreams: readonly { uid: string; title: string }[];
+    /** Its remaining facts as of the date (so nothing is hidden), for a stub its whole content. */
+    readonly facts: readonly ReaderFact[];
+  };
+}
+
+export function entityPage(svc: WikiService, slug: string, ref: string, date: ReaderDate): EntityPage {
+  const w = svc.wiki(slug);
+  const arrival = resolve(svc, slug, ref);
+  const view = svc.entity(slug, arrival.uid);
+  const e = svc.store.entity(view.uid);
+  const at = svc.asOf(slug, view.uid, date.spec);
+  const q = { lo: at.date.lo, hi: at.date.hi };
+  const typeLabel = svc.store.typeDef(w.id, e.type_key)?.label ?? e.type_key;
+
+  const names = at.names.filter((n) => n.truth !== 'false');
+  const trueName = names.find((n) => n.truth === 'true');
+  const name = trueName ?? names[0] ?? { name: e.display_name, truth: 'true' };
+
+  // Lives: the one the date falls in first, then in order.
+  const lifeRange = svc.db.prepare<[number], { property: string; lo: number | null; hi: number | null }>(
+    "SELECT property, value_lo AS lo, value_hi AS hi FROM facts WHERE subject_id = ? AND property IN ('born', 'died') AND deleted = 0",
+  );
+  const lives: ReaderLife[] = at.incarnations
+    .map((l) => {
+      const row = svc.store.entity(l.uid);
+      const rs = lifeRange.all(row.id);
+      const born = rs.find((x) => x.property === 'born');
+      const died = rs.find((x) => x.property === 'died');
+      const current =
+        (born?.lo === undefined || born.lo === null || born.lo <= q.hi) &&
+        (died?.hi === undefined || died.hi === null || died.hi >= q.lo) &&
+        (born !== undefined || died !== undefined);
+      const facts = l.facts.map((f) => factWords(svc, w.id, f));
+      return {
+        uid: l.uid,
+        ordinal: l.ordinal,
+        name: l.name,
+        href: readerHref(row.slug),
+        current,
+        names: l.facts
+          .filter((f) => f.property === 'name')
+          .map((f) => ({
+            name: typeof f.value === 'string' ? f.value : '',
+            truth: f.truth,
+            ...(f.reason ? { reason: f.reason } : {}),
+          })),
+        facts: facts.filter((f) => f.property !== 'name').sort(byIdentityOrder(IDENTITY)),
+      };
+    })
+    .sort((a, b) => Number(b.current) - Number(a.current) || a.ordinal - b.ordinal);
+
+  const own = at.facts.map((f) => factWords(svc, w.id, f));
+  const first = lives[0];
+  const pool = [...own, ...(first ? first.facts : [])];
+  const identity = pool.filter((f) => IDENTITY.includes(f.property)).sort(byIdentityOrder(IDENTITY));
+  const belongs = [...own, ...lives.flatMap((l) => (l === first ? l.facts : []))].filter((f) =>
+    BELONGING.includes(f.property),
+  );
+  const shown = new Set([...identity, ...belongs].map((f) => f.fact));
+  const rest = own.filter((f) => !shown.has(f.fact) && !ELSEWHERE.has(f.property));
+
+  const links = svc.links(slug, view.uid);
+  const person = view.person ? svc.store.entity(view.person.uid) : null;
+  const docsOf = view.documents.length || !person ? view.documents : svc.entity(slug, person.uid).documents;
+  const stub = svc.isStub(e.id);
+
+  return {
+    slug,
+    date,
+    arrival,
+    uid: view.uid,
+    address: view.address,
+    href: readerHref(view.address),
+    type: e.type_key,
+    typeLabel,
+    name: { name: name.name, truth: name.truth, ...(name.reason ? { reason: name.reason } : {}) },
+    otherNames: names.filter((n) => n !== name),
+    names: view.names,
+    person: person ? { uid: person.uid, name: person.display_name, href: readerHref(person.slug) } : null,
+    identity,
+    lives,
+    portrait: portraitOf(svc, [e.id, ...lives.map((l) => svc.store.entity(l.uid).id)]),
+    stub,
+    documents: docsOf.map((d) => ({ uid: d.uid, name: d.name, slug: slugify(d.name), scope: d.scope })),
+    generated: [
+      ...(e.type_key === 'relationship' ? [] : [{ key: 'relationships' as const, label: 'Relationships' }]),
+      { key: 'timeline' as const, label: 'Lived timeline' },
+      { key: 'questions' as const, label: 'Open questions' },
+      { key: 'mentions' as const, label: 'Mentioned in' },
+    ],
+    sidebar: {
+      belongs,
+      containedIn: containedIn(svc, w.id, e.id, q),
+      links: [
+        ...links.outgoing.map((l) => ({ ...linkWords(svc, l), direction: 'outgoing' as const })),
+        ...links.incoming.map((l) => ({ ...linkWords(svc, l), direction: 'incoming' as const })),
+      ],
+      tags: svc.tags(slug, view.uid),
+      workstreams: workstreamsOn(svc, e.id),
+      facts: rest,
+    },
+  };
+}
+
+function linkWords(
+  svc: WikiService,
+  l: ReturnType<WikiService['links']>['outgoing'][number],
+): { rel: string; name: string; href: string; type?: string; document?: string } {
+  const rel = l.rel === 'depends_on' ? 'Depends on' : 'Related';
+  if (l.view)
+    return {
+      rel,
+      name: l.view.name === 'chronology' ? 'The chronology' : l.view.name,
+      href: '/ui/w/chronology',
+    };
+  if (l.uid) {
+    const e = svc.store.entity(l.uid);
+    return {
+      rel,
+      name: l.name ?? e.display_name,
+      href: readerHref(e.slug) + (l.document ? `/${l.document.uid}` : ''),
+      ...(l.type ? { type: l.type } : {}),
+      ...(l.document ? { document: l.document.name } : {}),
+    };
+  }
+  return {
+    rel,
+    name: l.document?.name ?? '',
+    href: `/ui/w/doc/${l.document?.uid ?? ''}`,
+    ...(l.document ? { document: l.document.name } : {}),
+  };
+}
+
+/** The approved reference image that depicts it (or one of its lives), if any. */
+function portraitOf(svc: WikiService, ids: readonly number[]): EntityPage['portrait'] {
+  const marks = ids.map(() => '?').join(', ');
+  const r = svc.db
+    .prepare<number[], { uid: string; display_name: string; sha: string }>(
+      `SELECT e.uid, e.display_name, i.file_sha256 AS sha
+         FROM facts d JOIN images i ON i.entity_id = d.subject_id JOIN entities e ON e.id = i.entity_id
+         JOIN facts a ON a.subject_id = i.entity_id AND a.property = 'authority' AND a.deleted = 0
+        WHERE d.property = 'depicts' AND d.deleted = 0 AND d.value_entity IN (${marks}) AND e.deleted = 0
+          AND a.value_text = 'approved_reference'
+        ORDER BY d.value_entity = ? DESC, e.id LIMIT 1`,
+    )
+    .get(...ids, ids[0]!);
+  if (!r) return null;
+  return {
+    uid: r.uid,
+    name: r.display_name,
+    src: `/wiki-images/${r.sha.slice(0, 2)}/${r.sha.slice(2, 4)}/${r.sha}.webp`,
+  };
+}
+
+/** What a place is within as of the date, nearest first, up the chain. */
+function containedIn(
+  svc: WikiService,
+  wikiId: number,
+  entityId: number,
+  q: { lo: number; hi: number },
+): EntityPage['sidebar']['containedIn'] {
+  const say = describer(svc.store, wikiId);
+  const stmt = svc.db.prepare<[number, number, number], { id: number }>(
+    "SELECT id FROM facts WHERE subject_id = ? AND property = 'contained_in' AND deleted = 0 AND start_lo < ? AND end_hi > ? ORDER BY id",
+  );
+  const out: { uid: string; name: string; href: string; truth: string; status?: string }[] = [];
+  const seen = new Set<number>([entityId]);
+  let level = [entityId];
+  for (let depth = 0; depth < 12 && level.length; depth++) {
+    const next: number[] = [];
+    for (const id of level)
+      for (const { id: fid } of stmt.all(id, q.hi, q.lo)) {
+        const row = svc.store.fact(fid);
+        const at = svc.asOfFact(row, q, say);
+        if (at.truth === 'false' || row.value_entity === null) continue;
+        const p = svc.store.follow(svc.store.entity(row.value_entity));
+        if (seen.has(p.id)) continue;
+        seen.add(p.id);
+        next.push(p.id);
+        const status = factStatus(at);
+        out.push({
+          uid: p.uid,
+          name: p.display_name,
+          href: readerHref(p.slug),
+          truth: at.truth,
+          ...(status ? { status } : {}),
+        });
+      }
+    level = next;
+  }
+  return out;
+}
+
+/** Active workstreams whose revisions changed it, its facts, documents or blocks. */
+function workstreamsOn(svc: WikiService, entityId: number): { uid: string; title: string }[] {
+  return svc.db
+    .prepare<[number, number, number, number], { uid: string; title: string }>(
+      `SELECT DISTINCT ws.uid, ws.title FROM workstreams ws
+         JOIN revisions r ON r.workstream_id = ws.id JOIN changes c ON c.revision_id = r.id
+        WHERE ws.state = 'active' AND (
+              (c.item_kind = 'entity' AND c.item_id = ?)
+           OR (c.item_kind = 'fact' AND c.item_id IN (SELECT id FROM facts WHERE subject_id = ?))
+           OR (c.item_kind = 'document' AND c.item_id IN (SELECT id FROM documents WHERE entity_id = ?))
+           OR (c.item_kind = 'block' AND c.item_id IN
+                 (SELECT b.id FROM blocks b JOIN documents d ON d.id = b.document_id WHERE d.entity_id = ?)))
+        ORDER BY ws.title`,
+    )
+    .all(entityId, entityId, entityId, entityId);
+}
+
+// ------------------------------------------------------------------------------------------------ generated tabs
+
+const PRECISION: Record<DateSpec['kind'], string> = {
+  exact: 'day',
+  month: 'month',
+  year: 'year',
+  approximate: 'approximate',
+  bounded: 'between two dates',
+  event: 'at an event',
+  relative: 'relative to an event',
+  unknown: 'unknown',
+};
+
+/** The ids of an entity and its lives. */
+function selfAndLives(svc: WikiService, entityId: number): number[] {
+  return [
+    entityId,
+    ...svc.db
+      .prepare<[number], { id: number }>('SELECT id FROM entities WHERE person_id = ? AND deleted = 0')
+      .all(entityId)
+      .map((r) => r.id),
+  ];
+}
+
+/** Relationships as of the date: each with its participants and phases, and their dates. */
+export function relationshipsTab(svc: WikiService, slug: string, ref: string, date: ReaderDate) {
+  const w = svc.wiki(slug);
+  const { uid } = resolve(svc, slug, ref);
+  const at = svc.asOf(slug, uid, date.spec);
+  const say = describer(svc.store, w.id);
+  const q = { lo: at.date.lo, hi: at.date.hi };
+  const parts = svc.db.prepare<[number], { id: number }>(
+    "SELECT id FROM facts WHERE subject_id = ? AND property = 'participant' AND deleted = 0 ORDER BY id",
+  );
+  return {
+    date,
+    relationships: at.relationships.map((r) => {
+      const rel = svc.store.entity(r.uid);
+      return {
+        uid: r.uid,
+        name: rel.display_name,
+        href: readerHref(rel.slug),
+        role: r.role,
+        participation: r.participation,
+        participants: parts
+          .all(rel.id)
+          .map(({ id }) => svc.store.fact(id))
+          .filter((f) => f.value_entity !== null)
+          .map((f) => {
+            const j = svc.asOfFact(f, q, say);
+            const p = svc.store.follow(svc.store.entity(f.value_entity!));
+            return {
+              uid: p.uid,
+              name: p.display_name,
+              href: readerHref(p.slug),
+              role: f.role,
+              truth: j.truth,
+              ...(j.reason ? { reason: j.reason } : {}),
+              start: f.start_date ? say.date(JSON.parse(f.start_date) as DateSpec) : null,
+              end: f.end_date ? say.date(JSON.parse(f.end_date) as DateSpec) : null,
+            };
+          })
+          .filter((p) => p.truth !== 'false'),
+        phases: r.phases.map((p) => ({
+          phase: typeof p.value === 'string' ? p.value : '',
+          truth: p.truth,
+          ...(p.reason ? { reason: p.reason } : {}),
+          ...(factStatus(p) ? { status: factStatus(p) } : {}),
+          start: p.start,
+          end: p.end,
+        })),
+      };
+    }),
+  };
+}
+
+/** The lived timeline: every event it or one of its lives took part in, in calendar order, with its precision. */
+export function timelineTab(svc: WikiService, slug: string, ref: string) {
+  const w = svc.wiki(slug);
+  const { uid } = resolve(svc, slug, ref);
+  const e = svc.store.entity(uid);
+  const ids = selfAndLives(svc, e.id);
+  const say = describer(svc.store, w.id);
+  const marks = ids.map(() => '?').join(', ');
+  const rows = svc.db
+    .prepare<
+      number[],
+      {
+        uid: string;
+        display_name: string;
+        slug: string;
+        role: string | null;
+        via: number;
+        value_date: string | null;
+      }
+    >(
+      `SELECT ev.uid, ev.display_name, ev.slug, p.role, p.value_entity AS via,
+              (SELECT d.value_date FROM facts d WHERE d.subject_id = ev.id AND d.property = 'date' AND d.deleted = 0 LIMIT 1) AS value_date,
+              (SELECT d.value_lo FROM facts d WHERE d.subject_id = ev.id AND d.property = 'date' AND d.deleted = 0 LIMIT 1) AS lo
+         FROM facts p JOIN entities ev ON ev.id = p.subject_id
+        WHERE p.property = 'participant' AND p.deleted = 0 AND p.value_entity IN (${marks})
+          AND ev.type_key = 'event' AND ev.deleted = 0
+        ORDER BY lo IS NULL, lo, ev.display_name`,
+    )
+    .all(...ids);
+  const events = rows.map((r) => {
+    const spec = r.value_date ? (JSON.parse(r.value_date) as DateSpec) : null;
+    return {
+      uid: r.uid,
+      name: r.display_name,
+      href: readerHref(r.slug),
+      role: r.role,
+      date: spec ? say.date(spec) : null,
+      precision: spec ? PRECISION[spec.kind] : 'undated',
+      ...(r.via !== e.id ? { life: svc.store.entity(r.via).display_name } : {}),
+    };
+  });
+  return { events };
+}
+
+/** Open questions about it, its lives, facts or passages (read only). */
+export function questionsTab(svc: WikiService, slug: string, ref: string) {
+  const w = svc.wiki(slug);
+  const { uid } = resolve(svc, slug, ref);
+  const ids = selfAndLives(svc, svc.store.entity(uid).id);
+  const m = ids.map(() => '?').join(', ');
+  const rows = svc.db
+    .prepare<(number | string)[], { uid: string; kind: string; text: string; created_at: number }>(
+      `SELECT DISTINCT q.uid, q.kind, q.text, q.created_at FROM questions q
+        WHERE q.wiki_id = ? AND q.state = 'open' AND (
+              q.id IN (SELECT question_id FROM question_items WHERE item_kind = 'entity' AND item_id IN (${m}))
+           OR q.id IN (SELECT qi.question_id FROM question_items qi JOIN facts f ON f.id = qi.item_id
+                        WHERE qi.item_kind = 'fact' AND f.subject_id IN (${m}))
+           OR q.id IN (SELECT qi.question_id FROM question_items qi JOIN blocks b ON b.id = qi.item_id
+                         JOIN documents d ON d.id = b.document_id WHERE qi.item_kind = 'block' AND d.entity_id IN (${m}))
+           OR q.id IN (SELECT question_id FROM facts WHERE subject_id IN (${m}) AND deleted = 0 AND question_id IS NOT NULL))
+        ORDER BY q.created_at, q.uid`,
+    )
+    .all(w.id, ...ids, ...ids, ...ids, ...ids);
+  return { questions: rows.map((r) => ({ question: r.uid, kind: r.kind, text: r.text })) };
+}
+
+/** Every passage elsewhere that mentions it (or one of its lives), with the words written and a link to the block. */
+export function mentionsTab(
+  svc: WikiService,
+  slug: string,
+  ref: string,
+  o: { offset?: number; limit?: number } = {},
+) {
+  const { uid } = resolve(svc, slug, ref);
+  const e = svc.store.entity(uid);
+  const ids = selfAndLives(svc, e.id);
+  const uids = new Set(ids.map((id) => svc.store.uidOf('entity', id)));
+  const m = ids.map(() => '?').join(', ');
+  const base = `FROM refs r JOIN blocks b ON b.id = r.from_id JOIN documents d ON d.id = b.document_id
+     LEFT JOIN entities o ON o.id = d.entity_id
+    WHERE r.from_kind = 'block' AND r.to_kind = 'entity' AND r.rel = 'mention' AND r.to_id IN (${m})
+      AND b.deleted = 0 AND d.deleted = 0 AND (d.entity_id IS NULL OR d.entity_id NOT IN (${m}))`;
+  const total = svc.db
+    .prepare<number[], { n: number }>(`SELECT COUNT(DISTINCT b.id) AS n ${base}`)
+    .get(...ids, ...ids)!.n;
+  const offset = Math.max(0, o.offset ?? 0);
+  const limit = Math.min(200, Math.max(1, o.limit ?? 50));
+  const rows = svc.db
+    .prepare<
+      number[],
+      {
+        buid: string;
+        content: string;
+        text: string;
+        duid: string;
+        dname: string;
+        ouid: string | null;
+        oname: string | null;
+        oslug: string | null;
+      }
+    >(
+      `SELECT DISTINCT b.uid AS buid, b.content, b.text, d.uid AS duid, d.name AS dname, o.uid AS ouid,
+              o.display_name AS oname, o.slug AS oslug ${base}
+        ORDER BY o.display_name COLLATE NOCASE, d.name, b.position LIMIT ? OFFSET ?`,
+    )
+    .all(...ids, ...ids, limit, offset);
+  return {
+    total,
+    offset,
+    mentions: rows.map((r) => {
+      const words = wordsFor(JSON.parse(r.content) as BlockContent, uids);
+      return {
+        block: r.buid,
+        document: r.duid,
+        documentName: r.dname,
+        entity: r.ouid,
+        entityName: r.oname,
+        words,
+        passage: passage(r.text, words[0] ?? ''),
+        href: r.oslug ? `${readerHref(r.oslug)}/${r.duid}#${r.buid}` : `/ui/w/doc/${r.duid}#${r.buid}`,
+      };
+    }),
+  };
+}
+
+function wordsFor(c: BlockContent, uids: ReadonlySet<string>): string[] {
+  const out = new Set<string>();
+  for (const run of runsOf(c))
+    for (const i of run) if (i.type === 'mention' && uids.has(i.entity)) out.add(i.words);
+  return [...out];
+}
+
+/** About 240 characters of a block's text around the words. */
+function passage(text: string, words: string): string {
+  if (text.length <= 240) return text;
+  const at = Math.max(0, words ? text.indexOf(words) : 0);
+  const from = Math.max(0, at - 100);
+  const to = Math.min(text.length, from + 240);
+  return `${from > 0 ? '…' : ''}${text.slice(from, to)}${to < text.length ? '…' : ''}`;
+}
+
+// ------------------------------------------------------------------------------------------------ search
+
+/**
+ * Search (design 4E): every name an entity has had (exact names first, W3b.2's rule; earlier names labelled
+ * "formerly"), passages with their documents and blocks, and facts; filtered by type on request.
+ */
+export function search(
+  svc: WikiService,
+  slug: string,
+  text: string,
+  o: { type?: string; limit?: number } = {},
+) {
+  const limit = Math.min(50, Math.max(1, o.limit ?? 20));
+  const typeOk = (t: string | null | undefined) => !o.type || t === o.type;
+  const hit = svc.search(slug, text, { limit: o.type ? limit * 4 : limit });
+  const names = new Map<
+    string,
+    {
+      uid: string;
+      name: string;
+      type: string;
+      href: string;
+      matched: string;
+      formerly: boolean;
+      how: string;
+      stub: boolean;
+    }
+  >();
+  const add = (uid: string, matched: string, formerly: boolean, how: string) => {
+    if (names.has(uid)) return;
+    const e = svc.store.follow(svc.store.entity(uid));
+    if (e.deleted || !typeOk(e.type_key)) return;
+    names.set(e.uid, {
+      uid: e.uid,
+      name: e.display_name,
+      type: e.type_key,
+      href: readerHref(e.slug),
+      matched,
+      formerly,
+      how,
+      stub: svc.isStub(e.id),
+    });
+  };
+  for (const m of svc.matches(slug, text)) add(m.uid, text, m.how === 'former', m.how);
+  for (const f of hit.facts)
+    if (f.property === 'name' || f.property === 'alias')
+      add(
+        f.subject,
+        typeof f.value === 'string' ? f.value : '',
+        f.formerly,
+        f.property === 'alias' ? 'alias' : 'name',
+      );
+  const passages = hit.blocks
+    .filter((b) => !o.type || (b.entity !== null && typeOk(svc.store.entity(b.entity).type_key)))
+    .slice(0, limit)
+    .map((b) => {
+      const owner = b.entity ? svc.store.entity(b.entity) : null;
+      return {
+        ...b,
+        href: owner
+          ? `${readerHref(owner.slug)}/${b.document}#${b.block}`
+          : `/ui/w/doc/${b.document}#${b.block}`,
+      };
+    });
+  const facts = hit.facts
+    .filter((f) => f.property !== 'name' && f.property !== 'alias')
+    .filter((f) => typeOk(svc.store.entity(f.subject).type_key))
+    .slice(0, limit)
+    .map((f) => {
+      const s = svc.store.entity(f.subject);
+      const v = f.value;
+      return {
+        fact: f.fact,
+        entity: s.uid,
+        entityName: s.display_name,
+        href: readerHref(s.slug),
+        property: f.property,
+        value: typeof v === 'string' || typeof v === 'number' ? String(v) : 'entity' in v ? v.name : v.text,
+        status: factStatus(f) || undefined,
+      };
+    });
+  return { names: [...names.values()].slice(0, limit), passages, facts };
+}
+
+// ------------------------------------------------------------------------------------------------ browse
+
+export interface BrowseFilter {
+  readonly type?: string;
+  readonly species?: string;
+  readonly culture?: string;
+  readonly lifeState?: string;
+  /** A polity (or any entity) its members belong to, by uid. */
+  readonly memberOf?: string;
+  readonly hideStubs?: boolean;
+  readonly offset?: number;
+  readonly limit?: number;
+}
+
+/** Entities by type, with filters on identity facts holding at the date, and the values there are to filter by. */
+export function browse(svc: WikiService, slug: string, date: ReaderDate, f: BrowseFilter) {
+  const w = svc.wiki(slug);
+  const q = svc.asOfRange(slug, date.spec);
+  const types = svc.db
+    .prepare<[number], { type: string; n: number }>(
+      `SELECT type_key AS type, COUNT(*) AS n FROM entities WHERE wiki_id = ? AND deleted = 0 AND person_id IS NULL
+        GROUP BY type_key ORDER BY type_key`,
+    )
+    .all(w.id)
+    .map((t) => ({ ...t, label: svc.store.typeDef(w.id, t.type)?.label ?? t.type }));
+  // A fact of the entity or one of its lives that holds (or may) at the date.
+  const holds = (property: string, value: 'text' | 'entity') =>
+    `EXISTS (SELECT 1 FROM facts x WHERE x.subject_id IN (SELECT e.id UNION SELECT id FROM entities WHERE person_id = e.id)
+       AND x.property = '${property}' AND x.deleted = 0 AND x.start_lo < @hi AND x.end_hi > @lo
+       AND ${value === 'text' ? 'x.value_text = @' + property + ' COLLATE NOCASE' : 'x.value_entity = @' + property})`;
+  const where = ['e.wiki_id = @wiki', 'e.deleted = 0', 'e.person_id IS NULL'];
+  const params: Record<string, string | number> = { wiki: w.id, lo: q.lo, hi: q.hi };
+  if (f.type) {
+    where.push('e.type_key = @type');
+    params.type = f.type;
+  }
+  if (f.species) {
+    where.push(holds('species', 'text'));
+    params.species = f.species;
+  }
+  if (f.culture) {
+    where.push(holds('culture', 'text'));
+    params.culture = f.culture;
+  }
+  if (f.lifeState) {
+    where.push(holds('life_state', 'text'));
+    params.life_state = f.lifeState;
+  }
+  if (f.memberOf) {
+    const m = svc.store.entity(f.memberOf);
+    where.push(holds('member_of', 'entity'));
+    params.member_of = m.id;
+  }
+  const stubSql = `NOT EXISTS (SELECT 1 FROM documents d JOIN blocks b ON b.document_id = d.id
+                     WHERE d.entity_id = e.id AND d.deleted = 0 AND b.deleted = 0)`;
+  if (f.hideStubs) where.push(`NOT ${stubSql}`);
+  const sql = `FROM entities e WHERE ${where.join(' AND ')}`;
+  const total = svc.db.prepare(`SELECT COUNT(*) AS n ${sql}`).get(params) as { n: number };
+  const offset = Math.max(0, f.offset ?? 0);
+  const limit = Math.min(500, Math.max(1, f.limit ?? 100));
+  const rows = svc.db
+    .prepare(
+      `SELECT e.uid, e.display_name AS name, e.type_key AS type, e.slug, ${stubSql} AS stub ${sql}
+        ORDER BY e.display_name COLLATE NOCASE LIMIT ${limit} OFFSET ${offset}`,
+    )
+    .all(params) as { uid: string; name: string; type: string; slug: string; stub: number }[];
+  // The values there are to filter by (for the type chosen, or every type).
+  const facet = (property: string) =>
+    svc.db
+      .prepare(
+        `SELECT x.value_text AS value, COUNT(DISTINCT COALESCE(s.person_id, s.id)) AS n
+           FROM facts x JOIN entities s ON s.id = x.subject_id
+           LEFT JOIN entities p ON p.id = s.person_id
+          WHERE x.wiki_id = @wiki AND x.property = '${property}' AND x.deleted = 0 AND s.deleted = 0
+            AND x.value_text IS NOT NULL AND (@type IS NULL OR COALESCE(p.type_key, s.type_key) = @type)
+          GROUP BY x.value_text COLLATE NOCASE ORDER BY n DESC, value LIMIT 60`,
+      )
+      .all({ wiki: w.id, type: f.type ?? null }) as { value: string; n: number }[];
+  const polities = svc.db
+    .prepare(
+      `SELECT m.uid, m.display_name AS name, COUNT(DISTINCT COALESCE(s.person_id, s.id)) AS n
+         FROM facts x JOIN entities s ON s.id = x.subject_id JOIN entities m ON m.id = x.value_entity
+         LEFT JOIN entities p ON p.id = s.person_id
+        WHERE x.wiki_id = @wiki AND x.property = 'member_of' AND x.deleted = 0 AND s.deleted = 0 AND m.deleted = 0
+          AND (@type IS NULL OR COALESCE(p.type_key, s.type_key) = @type)
+        GROUP BY m.id ORDER BY n DESC, m.display_name LIMIT 60`,
+    )
+    .all({ wiki: w.id, type: f.type ?? null }) as { uid: string; name: string; n: number }[];
+  return {
+    date,
+    types,
+    total: total.n,
+    offset,
+    entities: rows.map((r) => ({
+      uid: r.uid,
+      name: r.name,
+      type: r.type,
+      href: readerHref(r.slug),
+      stub: r.stub === 1,
+    })),
+    facets: {
+      species: facet('species'),
+      culture: facet('culture'),
+      lifeState: facet('life_state'),
+      memberOf: polities,
+    },
+  };
+}
+
+// ------------------------------------------------------------------------------------------------ geography
+
+/** The geography tree from `contained_in` facts holding at the date: the children of a place (the roots when none). */
+export function geography(svc: WikiService, slug: string, date: ReaderDate, parent?: string) {
+  const w = svc.wiki(slug);
+  const q = svc.asOfRange(slug, date.spec);
+  const pid = parent ? svc.store.entity(resolve(svc, slug, parent).uid).id : null;
+  const within = `SELECT f.subject_id AS child, f.value_entity AS parent FROM facts f JOIN entities c ON c.id = f.subject_id
+     WHERE f.wiki_id = @wiki AND f.property = 'contained_in' AND f.deleted = 0 AND c.deleted = 0
+       AND f.value_entity IS NOT NULL AND f.start_lo < @hi AND f.end_hi > @lo`;
+  const params = { wiki: w.id, lo: q.lo, hi: q.hi, parent: pid };
+  const rows = (
+    pid === null
+      ? svc.db
+          .prepare(
+            `SELECT DISTINCT e.id, e.uid, e.display_name AS name, e.type_key AS type, e.slug FROM entities e
+              WHERE e.id IN (SELECT parent FROM (${within})) AND e.deleted = 0
+                AND e.id NOT IN (SELECT child FROM (${within}))
+              ORDER BY e.display_name COLLATE NOCASE`,
+          )
+          .all(params)
+      : svc.db
+          .prepare(
+            `SELECT DISTINCT e.id, e.uid, e.display_name AS name, e.type_key AS type, e.slug FROM entities e
+              WHERE e.id IN (SELECT child FROM (${within}) WHERE parent = @parent) AND e.deleted = 0
+              ORDER BY e.display_name COLLATE NOCASE`,
+          )
+          .all(params)
+  ) as { id: number; uid: string; name: string; type: string; slug: string }[];
+  const kids = svc.db.prepare(`SELECT COUNT(DISTINCT child) AS n FROM (${within}) WHERE parent = @parent`);
+  return {
+    date,
+    parent:
+      pid === null ? null : { uid: svc.store.uidOf('entity', pid), name: svc.store.entity(pid).display_name },
+    places: rows.map((r) => ({
+      uid: r.uid,
+      name: r.name,
+      type: r.type,
+      href: readerHref(r.slug),
+      children: (kids.get({ ...params, parent: r.id }) as { n: number }).n,
+    })),
+  };
+}

@@ -412,6 +412,8 @@ export interface RevertReport {
   }[];
   /** Later work depending on the reverted change (impact analysis), for the owner to look at. */
   readonly dependents: readonly { kind: 'fact' | 'block'; uid: string; rel: string; on: string }[];
+  /** W4a (ADR 0119, L3): every revision a revert of several together reverted, newest first (`reverted` is the first). */
+  readonly together?: readonly string[];
 }
 
 // ---------------------------------------------------------------------------------------------- the engine
@@ -696,7 +698,7 @@ export class Revisions {
       );
     const run = new Applier(this.store, rev);
     for (const op of JSON.parse(rev.ops) as Op[]) run.op(op);
-    const revert = rev.reverts !== null ? run.revert(rev.reverts) : undefined;
+    const revert = rev.reverts !== null ? this.revertAll(run, rev) : undefined;
     const settled = this.store.settle(rev.wiki_id, rev.id, run.touched);
     const changes =
       this.db
@@ -827,26 +829,96 @@ export class Revisions {
     target: string,
     o: { author: string; summary?: string; workstream?: string },
   ): ApplyResult {
-    const t = this.revision(target);
-    if (t.wiki_id !== wikiId) throw new WikiError('NOT_FOUND', `No revision ${target}.`);
-    if (t.state !== 'applied' && t.state !== 'verified')
-      throw new WikiError(
-        'REVISION_STATE',
-        `Revision ${target} is ${t.state}: only an applied revision can be reverted.`,
-      );
+    return this.revertTogether(wikiId, [target], o);
+  }
+
+  /**
+   * W4a (ADR 0119, L3): reverts several applied revisions as ONE revision, newest first (so a later revision that depends
+   * on an earlier one is undone before it), all or none. It shows once on Review, and reverting it puts them all back.
+   */
+  revertTogether(
+    wikiId: number,
+    targets: readonly string[],
+    o: { author: string; summary?: string; workstream?: string },
+  ): ApplyResult {
+    const rows = [...new Set(targets)].map((target) => {
+      const t = this.revision(target);
+      if (t.wiki_id !== wikiId) throw new WikiError('NOT_FOUND', `No revision ${target}.`);
+      if (t.state !== 'applied' && t.state !== 'verified')
+        throw new WikiError(
+          'REVISION_STATE',
+          `Revision ${target} is ${t.state}: only an applied revision can be reverted.`,
+        );
+      return t;
+    });
+    if (rows.length === 0) throw new WikiError('INVALID', 'Name a revision to revert.');
+    rows.sort((a, b) => b.id - a.id);
+    const names = rows.map((r) => r.uid);
     return this.db.transaction(() => {
-      const uid = this.open(wikiId, { ...o, summary: o.summary ?? `Revert ${target}` });
-      this.db.prepare('UPDATE revisions SET reverts = ? WHERE uid = ?').run(t.id, uid);
+      const uid = this.open(wikiId, {
+        ...o,
+        summary:
+          o.summary ??
+          (names.length === 1
+            ? `Revert ${names[0]}`
+            : `Revert ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} together`),
+      });
+      this.db.prepare('UPDATE revisions SET reverts = ? WHERE uid = ?').run(rows[0]!.id, uid);
+      if (rows.length > 1) {
+        const id = this.revision(uid).id;
+        const add = this.db.prepare(
+          'INSERT INTO revert_targets (revision_id, seq, target_id) VALUES (?, ?, ?)',
+        );
+        rows.forEach((r, i) => add.run(id, i, r.id));
+      }
       return this.applyIn(uid);
     })();
+  }
+
+  /** A revision row by its integer key. */
+  byId(id: number): RevisionRow {
+    const r = this.db.prepare<[number], RevisionRow>('SELECT * FROM revisions WHERE id = ?').get(id);
+    if (!r) throw new WikiError('NOT_FOUND', `No revision ${id}.`);
+    return r;
+  }
+
+  /** W4a (ADR 0119, L3): the revisions a revert reverts, newest first (one, or several together). */
+  targetsOf(rev: Pick<RevisionRow, 'id' | 'reverts'>): number[] {
+    if (rev.reverts === null) return [];
+    const listed = this.db
+      .prepare<[number], { target_id: number }>(
+        'SELECT target_id FROM revert_targets WHERE revision_id = ? ORDER BY seq',
+      )
+      .all(rev.id)
+      .map((r) => r.target_id);
+    return listed.length ? listed : [rev.reverts];
+  }
+
+  private revertAll(run: Applier, rev: RevisionRow): RevertReport {
+    const reports = this.targetsOf(rev).map((t) => run.revert(t));
+    if (reports.length === 1) return reports[0]!;
+    return {
+      reverted: reports[0]!.reverted,
+      restored: reports.flatMap((r) => r.restored),
+      questions: reports.flatMap((r) => r.questions),
+      dependents: reports.flatMap((r) => r.dependents),
+      together: reports.map((r) => r.reverted),
+    };
   }
 }
 
 /** W3b.2: “also unlinked in this block” in words, shortly. */
 export function alsoUnlinkedWords(list: readonly AlsoUnlinked[], max = 8): string {
-  const shown = list
-    .slice(0, max)
-    .map((a) => `also unlinked in ${a.block}: ${a.names.map((n) => `“${n}”`).join(', ')}`);
+  const shown = list.slice(0, max).map(
+    (a) =>
+      `also unlinked in ${a.block}: ${a.names
+        .map((n) => {
+          // W4a (ADR 0119, L4): the entity a name already finds, so that linking it is one step.
+          const found = (a.entities ?? []).filter((e) => e.name === n);
+          return `“${n}”${found.length ? ` (${found.map((e) => `${e.uid}, ${e.type}`).join('; or ')})` : ''}`;
+        })
+        .join(', ')}`,
+  );
   return `${shown.join('; ')}${list.length > max ? `; and ${list.length - max} more blocks` : ''}`;
 }
 

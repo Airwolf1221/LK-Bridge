@@ -29,6 +29,7 @@ const EXPECTED: [string, string[]][] = [
     [
       'Archive and lifecycle',
       'Chronology',
+      'Read the wiki',
       'Repository Tree',
       'Tagging',
       'Wiki',

@@ -7,7 +7,7 @@
  * the bridge's tables), and the bridge's `openDatabase` refuses a file with the wiki's stamp.
  */
 import { realpathSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runMigrations, type MigrationResult } from '../db/migrate.js';
 import { openDatabase, type Db } from '../db/open.js';
@@ -23,7 +23,8 @@ export class WikiDatabaseError extends Error {
 }
 
 export function wikiMigrationsDir(): string {
-  return fileURLToPath(new URL('./migrations/', import.meta.url));
+  // From the module's path, not `new URL(…, import.meta.url)`: the global URL may be a DOM's (the reader's jsdom tests).
+  return join(dirname(fileURLToPath(import.meta.url)), 'migrations') + '/';
 }
 
 const real = (p: string) => {

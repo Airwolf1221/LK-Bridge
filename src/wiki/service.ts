@@ -206,6 +206,8 @@ export interface SplitFollowUp {
 /** W3a: a revision as the Wiki review page shows it. */
 export interface ReviewRevision extends RevisionInWords {
   readonly reverts: string | null;
+  /** W4a (ADR 0119, L3): every revision a revert of several together reverted, newest first. */
+  readonly revertsTogether?: string[];
   readonly appliedAt: number | null;
   readonly createdAt: number;
   /** Changes left unsaid (a large revision is described by its first ones). */
@@ -736,6 +738,16 @@ export class WikiService {
   private queryRange(w: WikiRow, date: DateSpec): Range {
     const d = dateSpecSchema.parse(date);
     return rangeOf(this.store.calendar(w.id), d, (uid) => this.store.eventRange(this.store.entity(uid).id));
+  }
+
+  /** W4a (ADR 0119): the query interval of a date, for readers that judge facts themselves. */
+  asOfRange(wiki: string, date: DateSpec): Range {
+    return this.queryRange(this.wiki(wiki), date);
+  }
+
+  /** W4a: one fact judged at a query interval (as `asOf` judges each). */
+  asOfFact(f: FactRow, q: Range, say = describer(this.store, f.wiki_id)): FactAt {
+    return { ...this.factView(f, say), ...judge(this.store, f, q, say) };
   }
 
   private factsAt(
@@ -1736,7 +1748,12 @@ export class WikiService {
   revisionInWords(
     revision: string,
     o: { limit?: number } = {},
-  ): RevisionInWords & { reverts: string | null; appliedAt: number | null; more?: number } {
+  ): RevisionInWords & {
+    reverts: string | null;
+    revertsTogether?: string[];
+    appliedAt: number | null;
+    more?: number;
+  } {
     const rev = this.revisions.revision(revision);
     // A large revision (an import) is described by its first records only; `more` says how many are left unsaid.
     const limit = o.limit ?? Number.MAX_SAFE_INTEGER;
@@ -1782,6 +1799,10 @@ export class WikiService {
               .prepare<[number], { uid: string }>('SELECT uid FROM revisions WHERE id = ?')
               .get(rev.reverts)?.uid ?? null)
           : null,
+      ...(() => {
+        const all = this.revisions.targetsOf(rev);
+        return all.length > 1 ? { revertsTogether: all.map((id) => this.revisions.byId(id).uid) } : {};
+      })(),
       appliedAt: rev.applied_at,
     };
   }
@@ -1806,15 +1827,16 @@ export class WikiService {
         'SELECT id, uid, created_at FROM revisions WHERE wiki_id = ? ORDER BY id DESC LIMIT ? OFFSET ?',
       )
       .all(w.id, limit, offset);
-    const revertedBy = this.db.prepare<[number], { uid: string }>(
-      "SELECT uid FROM revisions WHERE reverts = ? AND state IN ('applied', 'verified') ORDER BY id",
+    const revertedBy = this.db.prepare<[number, number], { uid: string }>(
+      `SELECT uid FROM revisions r WHERE (r.reverts = ? OR EXISTS (SELECT 1 FROM revert_targets t WHERE t.revision_id = r.id AND t.target_id = ?))
+          AND r.state IN ('applied', 'verified') ORDER BY id`,
     );
     const revisions = rows.map((r) => {
       const v = this.revisionInWords(r.uid, { limit: o.changes ?? 30 });
       return {
         ...v,
         createdAt: r.created_at,
-        revertedBy: revertedBy.all(r.id).map((x) => x.uid),
+        revertedBy: revertedBy.all(r.id, r.id).map((x) => x.uid),
         findings: new Findings(this.store).ofRevision(r.id).map((f) => this.findingView(f)),
         canRevert: v.state === 'applied' || v.state === 'verified',
       };
@@ -2136,16 +2158,17 @@ export class WikiService {
 
   /**
    * W3b amendment: reverts several revisions together, all or none, newest first (so a later revision that depends on
-   * an earlier one is undone before it).
+   * an earlier one is undone before it). W4a (ADR 0119, L3): as one revision, which shows once on Review and reverts as
+   * a unit.
    */
   revertTogether(
     wiki: string,
     revisions: readonly string[],
     o: { author: string; summary?: string; workstream?: string },
-  ): ApplyResult[] {
-    const w = this.wiki(wiki);
-    const rows = [...new Set(revisions)].map((r) => this.revisionOf(wiki, r)).sort((a, b) => b.id - a.id);
-    return this.db.transaction(() => rows.map((r) => this.revisions.revert(w.id, r.uid, o)))();
+  ): ApplyResult {
+    // W4a (ADR 0119, L3): one revision for them all, not one per reverted revision.
+    for (const r of revisions) this.revisionOf(wiki, r);
+    return this.revisions.revertTogether(this.wiki(wiki).id, revisions, o);
   }
 
   /**

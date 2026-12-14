@@ -953,6 +953,11 @@ export interface NameChoice {
 export interface AlsoUnlinked {
   readonly block: string;
   readonly names: string[];
+  /**
+   * W4a (ADR 0119, L4): the entities those names already find (“Salahad Desert” → e_…, place), so that linking one is a
+   * single step (names: {name, entity}). A name that finds none is not listed here.
+   */
+  readonly entities?: { name: string; uid: string; type: string }[];
 }
 
 /** A block's plain words (mentions left out), possessives set aside, normalised: what was written before. */
@@ -1027,7 +1032,12 @@ export function namesPhase(
         candidates: dict.lookup(h.name).map((e) => ({ uid: e.uid, name: e.name, type: e.type })),
       });
     }
-    if (also.length) alsoUnlinked.push({ block: b.uid, names: also });
+    if (also.length) {
+      const entities = also.flatMap((name) =>
+        dict.lookup(name).map((e) => ({ name, uid: e.uid, type: e.type })),
+      );
+      alsoUnlinked.push({ block: b.uid, names: also, ...(entities.length ? { entities } : {}) });
+    }
     if (links.size) {
       content = linkNames(content, links);
       rewrite(b.id, content);

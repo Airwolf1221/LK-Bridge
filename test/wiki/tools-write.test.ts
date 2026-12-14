@@ -151,7 +151,8 @@ describe('the wiki write tools', () => {
     expect(refused.body.error.message).toContain('“Tarek Voss”');
     expect(refused.body.error.message).toMatch(/it may be Tarek Voss e_/);
     expect(refused.body.error.message).toMatch(
-      /Not asked \(already in the words before, still unlinked\): also unlinked in b_\w+: “Mehrana al-Khalid”, “Archive of Tides”/,
+      // W4a (ADR 0119, L4): with the entity a name already finds.
+      /Not asked \(already in the words before, still unlinked\): also unlinked in b_\w+: “Mehrana al-Khalid” \(e_\w+, character\), “Archive of Tides”/,
     );
     const r = await call('wiki_edit', {
       document: before.document,
@@ -216,7 +217,12 @@ describe('the wiki write tools', () => {
     // (Mehrana is a mention since the wiki_edit above; the link's text names the stub made there.)
     expect(early.body.namesToResolve).toBeUndefined();
     expect(early.body.alsoUnlinked).toEqual([
-      { block: p.anchor.match(/b_\w+/)![0], names: ['Archive of Tides'] },
+      {
+        block: p.anchor.match(/b_\w+/)![0],
+        names: ['Archive of Tides'],
+        // W4a (ADR 0119, L4): the entity the name already finds, so that linking it is one step.
+        entities: [expect.objectContaining({ name: 'Archive of Tides', uid: expect.stringMatching(/^e_/) })],
+      },
     ]);
     expect(early.body.alsoUnlinkedNote).toMatch(/Information only, not refused/);
     await call('wiki_revision', {

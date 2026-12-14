@@ -222,6 +222,14 @@ overwritten.
 
 Exit criteria: round-trip tests pass over the whole imported world; documents render to HTML once per revision.
 
+Status. **W4a** ([ADR 0119](adr/0119-w4a-the-reading-view-and-the-trials-loose-ends.md); this stage): the reader at
+`/ui/w` (its own layout, live by default, the trial bannered), addresses by name, former name and uid (folded, merged and
+deleted uids land on their targets, saying so), the entity page as of a date (header with identity truth, portrait,
+lives, document and generated tabs, sidebar), search with earlier names, browse, geography, documents and chronology;
+one ProseMirror schema module for the reader and the editor, documents rendered to HTML once per version and cached,
+references filled in when serving; round trips tested over the whole imported world; the trial's loose ends L1 to L5.
+**W4b**: the Tiptap editor on that schema, edit in place, pasted content cleaned, concurrent edits; collections.
+
 ### W5: maps, timelines and the gallery
 
 Scope: generated timelines (lanes, zoom, uncertain dates drawn as uncertain); tiled maps with dated features tied to
@@ -271,6 +279,10 @@ Acceptance criteria for every stage, measured at the 95th percentile on a seeded
 | W3a: a lossless round trip, 200,000 chars     | under 1 s    |
 | W3b: a one-block edit, all live checks        | under 300 ms |
 | W3b: the checks on a 50-entity revision       | under 5 s    |
+| W4a: an entity page's data                    | under 100 ms |
+| W4a: a document's HTML, cached                | under 20 ms  |
+| W4a: a cold render, about 150,000 chars       | under 500 ms |
+| W4a: the reader's search                      | under 100 ms |
 | Cold start                                    | under 10 s   |
 | Steady memory use                             | under 1 GB   |
 

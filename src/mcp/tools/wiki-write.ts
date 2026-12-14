@@ -192,6 +192,8 @@ export function wikiWriteTools(
       state: v.state,
       housekeeping: v.housekeeping,
       ...(restored ? { restored } : {}),
+      // W4a (ADR 0119, L3): a revert of several together is one revision; these are what it reverted.
+      ...(r.revert?.together ? { revertedTogether: r.revert.together } : {}),
       ...(r.findings?.length
         ? {
             findings: r.findings.map((f) => ({ finding: f.uid, kind: f.kind, text: f.text })),
@@ -351,9 +353,13 @@ export function wikiWriteTools(
   const alsoUnlinkedOf = (r: ApplyResult) =>
     r.alsoUnlinked?.length
       ? {
-          alsoUnlinked: r.alsoUnlinked.slice(0, 20).map((a) => ({ block: a.block, names: a.names })),
+          alsoUnlinked: r.alsoUnlinked.slice(0, 20).map((a) => ({
+            block: a.block,
+            names: a.names,
+            ...(a.entities?.length ? { entities: a.entities } : {}),
+          })),
           alsoUnlinkedNote:
-            'Information only, not refused: these names were in the block’s words before and are still not linked. Link them (names: {name, entity}) when they are entities.',
+            'Information only, not refused: these names were in the block’s words before and are still not linked. Where entities lists the entity a name already finds, link it in one step (names: {name, entity}).',
         }
       : {};
 
@@ -779,7 +785,7 @@ export function wikiWriteTools(
     title: 'Revert a wiki revision',
     access: 'write',
     description:
-      'Reverts an applied revision (a revert too: reverting a revert is safe, and brings entities back with their uids): a new revision that puts back what it changed, keeping later edits where they touched other words; where a later edit changed the same thing, an open question with both versions is left for the owner, naming the later revision in the way. together reverts those as well, newest first, all or none. The result says what it restored. Cost: none (the wiki only).',
+      'Reverts an applied revision (a revert too: reverting a revert is safe, and brings entities back with their uids): a new revision that puts back what it changed, keeping later edits where they touched other words; where a later edit changed the same thing, an open question with both versions is left for the owner, naming the later revision in the way. together reverts those as well, newest first, all or none, as one revision (one entry on Review, reverted back as a unit). The result says what it restored. Cost: none (the wiki only).',
     inputSchema: z.object({
       revision: ref('The applied revision (r_…).'),
       together: z
@@ -797,8 +803,8 @@ export function wikiWriteTools(
         c.svc.revisionOf(c.slug, a.revision);
         const o = { author: authorOf(ctx), ...(a.summary ? { summary: a.summary } : {}) };
         if (a.together?.length) {
-          const all = c.svc.revertTogether(c.slug, [a.revision, ...a.together], o);
-          return { reverted: all.length, revisions: all.map((r) => applied(c, r)) };
+          // W4a (ADR 0119, L3): one revision for them all, which reverts as a unit.
+          return applied(c, c.svc.revertTogether(c.slug, [a.revision, ...a.together], o));
         }
         return applied(c, c.svc.revert(c.slug, a.revision, o));
       }),
