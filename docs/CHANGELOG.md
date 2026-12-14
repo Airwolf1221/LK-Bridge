@@ -12,8 +12,10 @@
   release's deploy scripts and units are installed without asking once root has confirmed with GitHub's public API
   (no token; `curl`, `sha1sum` and root's private Node only, nothing from the checkout) that the commit is `main`'s and
   every file's blob hash is GitHub's. One line per file installed; the full difference is saved in
-  `/etc/systemd/system/lk-bridge-update.<UTC time>.diff`. A mismatch stops everything with an **ALARM** (runbook, "If
-  the deploy raises the alarm"); GitHub unreachable falls back to showing the difference and asking. `--current` does
+  `/etc/systemd/system/lk-bridge-update.<UTC time>.diff`. Before env-sync writes anything, the release's
+  `env.template` and `package.json` are confirmed with GitHub the same way. A mismatch stops everything with an
+  **ALARM** (runbook, "If the deploy raises the alarm"); GitHub unreachable falls back to showing the difference (or
+  the env changes) and asking. `--current` does
   not sync the env file unless `--sync-env` is given. The old flags are still accepted; `--no-sync-env` and
   `--no-update-self` are new.
 - **Processes judged truthfully.** One helper (`src/observability/liveness.ts`) reads `/proc/<pid>/stat` wherever a

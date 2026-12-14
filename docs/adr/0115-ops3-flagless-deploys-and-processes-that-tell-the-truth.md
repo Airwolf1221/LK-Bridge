@@ -32,6 +32,11 @@ import printed "… 0 of 2403 subjects" 27 times while it created entities in ba
   the build without a question (backup first, the boot check after, each change printed by name, never a value). A
   missing secret still stops the deploy with `ACTION NEEDED` (it adds the commented-out placeholder). With `--current`
   (a rollback) the file is left alone unless `--sync-env` is given: an older template would comment out newer settings.
+  Before env-sync writes anything (the update or the placeholder lines), the release's `deploy/env.template` and the
+  `package.json` it reads the release from are confirmed with GitHub exactly as the deploy scripts are (below): a
+  mismatch is the ALARM, before anything has changed; when GitHub cannot confirm them, the changes env-sync listed are
+  shown and the deploy asks (`--yes` answers). Only env-sync's `--check` comes first: the installed env-sync reads the
+  template as data there and writes nothing. A file already in step needs no word from GitHub.
 - **The deploy scripts and units.** When the release's copies of `deploy.sh`, `lib.sh`, `env-sync.sh`,
   `env-sync.mjs`, the bridge's unit or the backup and off-site units differ from those installed, root confirms they are
   exactly GitHub's before installing them:

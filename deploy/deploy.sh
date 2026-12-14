@@ -26,7 +26,9 @@
 # The env file (env-sync). When it is not in step with the release's template, env-sync updates it after the build:
 # a backup first, then the edit, printing each change by name (never a value), then the new build's boot check, which
 # puts the backup back if the file would be refused. A missing secret (only the owner can supply it) always stops the
-# deploy with ACTION NEEDED, after adding a commented-out placeholder line for it.
+# deploy with ACTION NEEDED, after adding a commented-out placeholder line for it. Before env-sync writes anything, the
+# release's env.template and package.json (its release version) are confirmed with GitHub as the scripts are (below):
+# a mismatch is the ALARM; if GitHub cannot be reached, the changes are shown and the deploy asks.
 #
 # The deploy scripts and units. When the installed deploy.sh, lib.sh, env-sync.sh or env-sync.mjs, the bridge's unit
 # (lk-bridge.service) or the other units (lk-bridge-backup.service and .timer, lk-bridge-offsite.service, .timer and
@@ -334,6 +336,53 @@ record_difference() {
   log "Installed $1 (${verified_how}; +${added} -${removed} lines; the difference is in ${diff_file})."
 }
 
+# github_confirm WHAT REPO_PATH=LOCAL_FILE...: confirms with GitHub (lkb_github_verify, lib.sh) that the files root is about
+# to act on are exactly GitHub's for the commit being deployed. Prints one line per file. Sets verify_rc: 0 confirmed,
+# 2 GitHub could not confirm them (unreachable, rate-limited, or --current on a commit that is not the tip: the caller
+# shows what would change and asks). A mismatch, or a commit that is not the branch's tip in fetch mode, raises the
+# ALARM and exits here, before anything has changed.
+github_confirm() {
+  local what="$1"
+  shift
+  log "Confirming with GitHub (${LKB_GITHUB_REPO}) that ${what} exactly ${branch}'s ..."
+  set +e
+  verify_out="$(lkb_github_verify "$new_sha" "$branch" "$@" 2>"${work_dir}/verify.err")"
+  verify_rc=$?
+  set -e
+  [[ -z "$verify_out" ]] || printf '%s\n' "$verify_out"
+  verify_err="$(cat "${work_dir}/verify.err")"
+  case "$verify_rc" in
+    0) return 0 ;;
+    1 | 3)
+      if [[ "$verify_rc" == 3 && "$mode" == "current" ]]; then
+        # A rollback deploys a commit that is not the tip: GitHub cannot vouch for it this way. Ask, as before OPS3.
+        log "${verify_err} (--current deploys a commit that is not ${branch}'s tip, so GitHub cannot confirm its files.)"
+        verify_rc=2
+        return 0
+      fi
+      [[ -z "$verify_err" ]] || printf '%s\n' "$verify_err" >&2
+      cat >&2 <<ALARM
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+ALARM: the release in the checkout is not exactly GitHub's ${branch} (above). Nothing was installed, nothing was changed,
+and the service was not touched.
+
+The checkout (${app_dir}) belongs to ${build_user}; code that ran during a build can change what \`git show\` gives there. Do
+not install these files by hand and do not deploy this checkout. If a commit was pushed to ${branch} in the last minute,
+run the deploy again. Otherwise look at the checkout before anything else (as ${build_user}: \`git status\`,
+\`git remote -v\`, \`git replace -l\`, \`git fsck\`), and consider re-cloning it (runbook, "If the deploy raises the
+alarm").
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+ALARM
+      exit 1
+      ;;
+    *)
+      [[ -z "$verify_err" || "$mode" == current ]] || warn "${verify_err} Falling back to showing what would change and asking."
+      verify_rc=2
+      ;;
+  esac
+}
+
 to_install=()
 for spec in "${differs[@]+"${differs[@]}"}"; do to_install+=("deploy/${spec%%:*}=${work_dir}/${spec%%:*}"); done
 ((unit_update)) && to_install+=("deploy/${unit_name}=${work_dir}/${unit_name}")
@@ -355,45 +404,10 @@ if ((${#to_install[@]} > 0)) && ((update_self == 0)); then
 elif ((${#to_install[@]} > 0)); then
   # OPS3 (ADR 0115): installed without asking once root has confirmed with GitHub that they are exactly GitHub's.
   step="confirming the release's deploy files with GitHub"
-  log "Confirming with GitHub (${LKB_GITHUB_REPO}) that the ${#to_install[@]} deploy file(s) to install are exactly ${branch}'s ..."
-  set +e
-  verify_out="$(lkb_github_verify "$new_sha" "$branch" "${to_install[@]}" 2>"${work_dir}/verify.err")"
-  verify_rc=$?
-  set -e
-  [[ -z "$verify_out" ]] || printf '%s\n' "$verify_out"
-  verify_err="$(cat "${work_dir}/verify.err")"
-  case "$verify_rc" in
-    0)
-      verified_how="verified against GitHub's ${branch} at ${new_sha:0:12}"
-      ;;
-    1 | 3)
-      if [[ "$verify_rc" == 3 && "$mode" == "current" ]]; then
-        # A rollback deploys a commit that is not the tip: GitHub cannot vouch for it this way. Ask, as before OPS3.
-        log "${verify_err} (--current deploys a commit that is not ${branch}'s tip, so GitHub cannot confirm its files.)"
-        verify_rc=2
-      else
-        [[ -z "$verify_err" ]] || printf '%s\n' "$verify_err" >&2
-        cat >&2 <<ALARM
-
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-ALARM: the release in the checkout is not exactly GitHub's ${branch} (above). Nothing was installed, nothing was changed,
-and the service was not touched.
-
-The checkout (${app_dir}) belongs to ${build_user}; code that ran during a build can change what \`git show\` gives there. Do
-not install these files by hand and do not deploy this checkout. If a commit was pushed to ${branch} in the last minute,
-run the deploy again. Otherwise look at the checkout before anything else (as ${build_user}: \`git status\`,
-\`git remote -v\`, \`git replace -l\`, \`git fsck\`), and consider re-cloning it (runbook, "If the deploy raises the
-alarm").
-!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-ALARM
-        exit 1
-      fi
-      ;;
-    *) ;;
-  esac
+  github_confirm "the ${#to_install[@]} deploy file(s) to install are" "${to_install[@]}"
+  ((verify_rc != 0)) || verified_how="verified against GitHub's ${branch} at ${new_sha:0:12}"
   if [[ "$verify_rc" != 0 ]]; then
     # GitHub could not confirm them (unreachable, rate limited, or a rollback): show the difference and ask, as before.
-    [[ "$verify_rc" == 2 && -n "$verify_err" && "$mode" != current ]] && warn "${verify_err} Falling back to showing the difference and asking."
     for spec in "${to_install[@]}"; do
       f="${spec#deploy/}"
       f="${f%%=*}"
@@ -485,6 +499,20 @@ fi
 step="checking the env file against this release's env.template"
 sync_args=()
 env_changes=0
+# confirm_env_source QUESTION: before env-sync writes anything from this release's env.template (and the release
+# version it reads from package.json), confirms both with GitHub as the deploy scripts are (github_confirm, above): a
+# mismatch is the ALARM, before anything has changed. When GitHub cannot confirm them, the changes env-sync listed
+# above are the ones asked about (--yes answers). Only the --check (which reads the template as data, with the
+# installed env-sync, and writes nothing) runs before it.
+confirm_env_source() {
+  step="confirming the release's env.template with GitHub"
+  github_confirm "the env.template and package.json env-sync reads are" \
+    "deploy/env.template=${work_dir}/env.template" "package.json=${work_dir}/package.json"
+  if ((verify_rc != 0)); then
+    confirm "GitHub could not confirm this release's env.template. $1" || die "Nothing was changed."
+  fi
+  step="checking the env file against this release's env.template"
+}
 if as_build git cat-file -e "${new_sha}:deploy/env.template" 2>/dev/null && [[ -x "${here}/env-sync.sh" ]]; then
   as_build git show "${new_sha}:deploy/env.template" >"${work_dir}/env.template"
   as_build git show "${new_sha}:package.json" >"${work_dir}/package.json"
@@ -493,13 +521,13 @@ if as_build git cat-file -e "${new_sha}:deploy/env.template" 2>/dev/null && [[ -
   gate="$(LKB_FROM_DEPLOY=1 "${here}/env-sync.sh" --check "${sync_args[@]}")"
   gate_rc=$?
   set -e
-  [[ -z "$gate" ]] || printf '%s
-' "$gate"
+  [[ -z "$gate" ]] || printf '%s\n' "$gate"
   case "$gate_rc" in
     0) ;;
     1)
       if grep -q '^ACTION NEEDED' <<<"$gate"; then
         if ((sync_env)); then
+          confirm_env_source "Add the placeholder lines named above to ${LKB_ENV_FILE} (backup first)?"
           # Only the commented-out placeholder lines: inert for the running version and for this one.
           LKB_FROM_DEPLOY=1 "${here}/env-sync.sh" --placeholders-only --yes --no-boot-check "${sync_args[@]}" || true
         fi
@@ -511,6 +539,7 @@ if as_build git cat-file -e "${new_sha}:deploy/env.template" 2>/dev/null && [[ -
       elif ((sync_env == 0)); then
         die "The env file is not in step with this release's env.template (above), and --no-sync-env was given. Nothing was changed. Run the deploy without --no-sync-env to let it update the file (after the build, with a backup and a boot check)."
       else
+        confirm_env_source "Apply the changes above to ${LKB_ENV_FILE} after the build (backup first, boot check after)?"
         log "The env file will be brought into step with this release's env.template after the build (backup first, boot check after)."
         env_changes=1
       fi

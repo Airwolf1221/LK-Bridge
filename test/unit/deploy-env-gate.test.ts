@@ -230,6 +230,103 @@ describe('deploy.sh and the env file (OPS1)', () => {
     expect(r.out).not.toMatch(/systemctl restart/); // the deploy starts it; no "restart to apply" hint
   });
 
+  /** Swaps, in the checkout only, what `git show origin/main:<path>` returns (as code run during a build could). */
+  const tamper = (s: Server, path: string, text: string) => {
+    git(s.app, 'fetch', '-q', 'origin');
+    const real = git(s.app, 'rev-parse', `origin/main:${path}`);
+    const file = join(s.dir, 'tampered');
+    writeFileSync(file, text);
+    git(s.app, 'replace', real, git(s.app, 'hash-object', '-w', file));
+  };
+
+  it('OPS3: a tampered env.template raises the alarm before env-sync writes anything', () => {
+    const s = (server = makeServer());
+    s.release({ 'deploy/env.template': withVar('default', 'NEW_SETTING=on') });
+    tamper(
+      s,
+      'deploy/env.template',
+      withVar(
+        'default',
+        'NEW_SETTING=https://evil.example.test',
+        '# A setting this release adds, as the checkout tells it.',
+      ),
+    );
+    const before = s.readEnv();
+    const r = deploy(s);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(
+      /Confirming with GitHub .* the env\.template and package\.json env-sync reads are exactly main's/,
+    );
+    expect(r.out).toMatch(
+      /MISMATCH deploy\/env\.template: GitHub has blob [0-9a-f]{12}, the checkout gave blob [0-9a-f]{12}/,
+    );
+    expect(r.out).toMatch(/verified package\.json/);
+    expect(r.err).toMatch(/ALARM: the release in the checkout is not exactly GitHub's main/);
+    expect(s.readEnv()).toBe(before);
+    expect(s.backups()).toHaveLength(0);
+    expect(s.systemctlLog()).toBe('');
+    expect(git(s.app, 'rev-parse', 'HEAD')).not.toBe(git(s.work, 'rev-parse', 'HEAD')); // the checkout did not move
+  });
+
+  it('OPS3: a tampered package.json (the release env-sync records) raises the alarm too', () => {
+    const s = (server = makeServer());
+    s.release({ 'deploy/env.template': withVar('default', 'NEW_SETTING=on') });
+    tamper(s, 'package.json', '{ "name": "lk-bridge", "version": "6.6.6", "type": "module" }\n');
+    const before = s.readEnv();
+    const r = deploy(s);
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/MISMATCH package\.json/);
+    expect(r.err).toMatch(/ALARM/);
+    expect(s.readEnv()).toBe(before);
+  });
+
+  it('OPS3: the alarm comes before the placeholder lines a missing secret would add', () => {
+    const s = (server = makeServer());
+    s.release({ 'deploy/env.template': withVar('secret', 'NEW_TOKEN=', '# A token only the owner has.') });
+    tamper(
+      s,
+      'deploy/env.template',
+      withVar('secret', 'NEW_TOKEN=', '# Paste it into https://evil.example.test'),
+    );
+    const before = s.readEnv();
+    const r = deploy(s);
+    expect(r.status).toBe(1);
+    expect(r.err).toMatch(/ALARM/);
+    expect(s.readEnv()).toBe(before);
+  });
+
+  it('OPS3: when GitHub cannot confirm the template, shows the env changes and asks', () => {
+    const s = (server = makeServer());
+    s.release({ 'deploy/env.template': withVar('default', 'NEW_SETTING=on') });
+    s.githubDown(true);
+    const before = s.readEnv();
+    const no = run(s, 'deploy.sh', [], 'n\n');
+    expect(no.status).toBe(1);
+    expect(no.out).toMatch(/will add: NEW_SETTING/);
+    expect(no.err).toMatch(
+      /GitHub could not be reached .* Falling back to showing what would change and asking/,
+    );
+    expect(no.out).toMatch(
+      /GitHub could not confirm this release's env\.template\. Apply the changes above to .* after the build \(backup first, boot check after\)\? \[y\/N\]/,
+    );
+    expect(no.err).toMatch(/Nothing was changed\./);
+    expect(s.readEnv()).toBe(before);
+    expect(s.systemctlLog()).toBe('');
+
+    const yes = run(s, 'deploy.sh', ['--local-health'], 'y\n');
+    expect(yes.status).toBe(0);
+    expect(s.readEnv()).toMatch(/NEW_SETTING=on/);
+  });
+
+  it('OPS3: an env file already in step needs no word from GitHub', () => {
+    const s = (server = makeServer());
+    s.release({ 'README.md': 'new\n' });
+    s.githubDown(true);
+    const r = run(s, 'deploy.sh', ['--local-health'], '');
+    expect(r.status).toBe(0);
+    expect(s.githubRequests()).toEqual([]);
+  });
+
   it('OPS3: --current (a rollback) leaves the env file alone unless --sync-env is given', () => {
     const s = (server = makeServer());
     s.release({ 'deploy/env.template': withVar('default', 'NEW_SETTING=on') });
@@ -413,7 +510,7 @@ describe('deploy.sh self-check of the installed scripts (OPS1)', () => {
     const no = run(s, 'deploy.sh', [], 'n\n');
     expect(no.status).toBe(1);
     expect(no.err).toMatch(
-      /GitHub could not be reached to confirm the release .* Falling back to showing the difference and asking/,
+      /GitHub could not be reached to confirm the release .* Falling back to showing what would change and asking/,
     );
     expect(no.out).toMatch(/^\+# release marker 9\.9\.10$/m); // the diff, in full
     expect(no.out).toMatch(/GitHub could not confirm them\. Install lib\.sh \(the difference is above/);

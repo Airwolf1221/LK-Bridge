@@ -589,8 +589,10 @@ start through `lkbridge`'s sudo rule. What it does, in order (it stops at the fi
      warning, so a rollback never downgrades the scripts by surprise (add `--update-self` to install that commit's
      copies; GitHub cannot vouch for a commit that is not `main`'s tip, so it asks).
    - **the env file** against the release's `deploy/env.template`, with `env-sync.sh --check` (names only, never a
-     value). If they differ, env-sync brings the file into step after the build (step 4) without asking, and prints
-     what it changes, by name only. A secret only you can supply (a new key, say) always stops it with
+     value). If they differ, the template (and the `package.json` it reads the release from) are first confirmed with
+     GitHub as the scripts are: a mismatch is the **ALARM**; GitHub unreachable shows the changes and asks. Confirmed,
+     env-sync brings the file into step after the build (step 4) without asking, and prints what it changes, by name
+     only. A secret only you can supply (a new key, say) always stops it with
      **`ACTION NEEDED`**; see [Updating the env file](#updating-the-env-file). With `--no-sync-env` a difference stops
      the deploy; with `--current` the file is left alone (an older template would comment out newer settings) unless
      you add `--sync-env`, and the boot check decides.
