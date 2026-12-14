@@ -75,9 +75,8 @@ import {
   type GuardThresholds,
 } from './plan.js';
 import { checkCalendar, pairChronologyRows, type ChronologyDoc } from './chronology.js';
-import { compareIdentityCopy } from './identity-copies.js';
+import { readIdentityCopies, vocabulary, type CopyInput, type Vocabulary } from './identity-copies.js';
 import { Findings, type Found } from '../checks/findings.js';
-import { normName } from '../checks/names.js';
 import { emptyReport, finishReport, type ImportReport } from './report.js';
 import { layWorld, type BridgeReader, type ProjectInfo, type World } from './source.js';
 
@@ -93,7 +92,7 @@ const NAV_REASON = 'a [NAV] index';
 /** W2b (part 4 item 2): the identity fields a relationship page copies from its participants. */
 const IDENTITY_COPY = new Set(['culture', 'surname', 'given_name']);
 
-export const IMPORT_VERSION = 'w3b-1';
+export const IMPORT_VERSION = 'w3b-2';
 const NOTE = 'imported without dates';
 const PLACEHOLDERS = new Set([
   'unestablished',
@@ -3039,8 +3038,10 @@ export class Importer {
   }
 
   /**
-   * W2b (part 4 item 2): the relationship pages' identity copies, each counted as a dropped duplicate, and listed where
-   * it disagrees with its participants' own facts: its value is none of theirs (a participant's lives included).
+   * W2b (part 4 item 2), W3b.1 (ADR 0115): the relationship pages' identity copies, each counted as a dropped duplicate,
+   * read on positive evidence (src/wiki/import/identity-copies.ts): one finding per participant and field where pages
+   * give them a term of the field's vocabulary that is not theirs, and enrichment notes for earlier or adopted values
+   * their facts do not record.
    */
   private checkIdentityCopies() {
     const out = this.report.facts.identityCopies;
@@ -3048,7 +3049,10 @@ export class Importer {
     out.disagree = [];
     out.placeholders = 0;
     out.deferrals = 0;
+    out.grouped = [];
+    out.enrichment = [];
     if (!this.wikiExists()) return;
+    const wikiId = this.svc.wiki(this.wiki).id;
     const theirs = this.svc.db.prepare<
       [string, string, string],
       { value_text: string | null; former: number }
@@ -3067,6 +3071,35 @@ export class Importer {
         ),
       };
     };
+    // W3b.1: each field's vocabulary: every value the wiki's facts give it; for naming cultures, a culture entity's
+    // names join its terms as aliases.
+    const vocabs = new Map<string, Vocabulary>();
+    const vocabOf = (property: string): Vocabulary => {
+      let v = vocabs.get(property);
+      if (v) return v;
+      const values = this.svc.db
+        .prepare<[number, string], { value_text: string }>(
+          `SELECT DISTINCT f.value_text FROM facts f JOIN entities s ON s.id = f.subject_id
+            WHERE s.wiki_id = ? AND f.property = ? AND f.deleted = 0 AND s.deleted = 0 AND f.value_text IS NOT NULL`,
+        )
+        .all(wikiId, property)
+        .map((r) => r.value_text);
+      const groups: string[][] = [];
+      if (property === 'culture') {
+        const aliases = this.svc.db.prepare<[number], { value_text: string }>(
+          "SELECT value_text FROM facts WHERE subject_id = ? AND property = 'alias' AND deleted = 0 AND value_text IS NOT NULL",
+        );
+        for (const e of this.svc.db
+          .prepare<[number], { id: number; display_name: string }>(
+            "SELECT id, display_name FROM entities WHERE wiki_id = ? AND type_key = 'culture' AND deleted = 0",
+          )
+          .all(wikiId))
+          groups.push([e.display_name, ...aliases.all(e.id).map((a) => a.value_text)]);
+      }
+      v = vocabulary(values, groups);
+      vocabs.set(property, v);
+      return v;
+    };
     out.notCompared = [];
     // W2b.2 (ADR 0110): every name a participant goes by (display name, aliases, given name), for attribution.
     const namesOf = (uid: string, display: string): string[] => {
@@ -3076,70 +3109,96 @@ export class Importer {
       if (!given.some(Boolean) && /\s/u.test(display.trim())) out.push(display.trim().split(/\s+/u)[0]!);
       return out;
     };
-    // W3b (ADR 0114; part 7e): each genuine disagreement is an open finding on the participant, on import and on every
-    // re-import; one no longer found is resolved, and one the owner dismissed is never raised again.
-    const found: Found[] = [];
     const examined = new Set<string>();
-    for (const c of this.identityCopies.values()) {
-      const parts = c.participants.map((uid) => {
+    const ids = new Map<string, number>();
+    const inputs: CopyInput[] = [...this.identityCopies.values()].map((c) => ({
+      page: c.page,
+      key: c.key,
+      property: c.property,
+      value: c.value,
+      participants: c.participants.map((uid) => {
         let name = uid;
-        let id: number | null = null;
         try {
           const e = this.svc.store.entity(uid);
           name = e.display_name;
-          id = e.id;
+          ids.set(uid, e.id);
+          examined.add(`entity:${e.id}`);
         } catch {
           // not written (a dry run before the first import): its uid stands
         }
-        if (id !== null) examined.add(`entity:${id}`);
         const v = valuesOf(c.property, uid);
-        return { uid, id, participant: name, names: namesOf(uid, name), values: v.now, former: v.former };
-      });
-      const v = compareIdentityCopy(c.value, parts);
-      const shown = parts.map((p) => ({
+        return { id: uid, participant: name, names: namesOf(uid, name), values: v.now, former: v.former };
+      }),
+    }));
+    const read = readIdentityCopies(inputs, vocabOf);
+    for (const { copy, reading } of read.readings) {
+      const shown = copy.participants.map((p) => ({
         participant: p.participant,
-        values: [...p.values, ...p.former.map((f) => `${f} (former)`)],
+        values: [...p.values, ...(p.former ?? []).map((f) => `${f} (former)`)],
       }));
-      if (v.kind === 'placeholder') out.placeholders++;
-      else if (v.kind === 'deferral') out.deferrals++;
-      else if (v.kind === 'not_compared')
-        out.notCompared.push({ page: c.page, key: c.key, value: c.value, why: v.why, participants: shown });
-      else if (v.kind === 'disagree') {
-        out.disagree.push({
-          page: c.page,
-          key: c.key,
-          value: c.value,
+      if (reading.kind === 'placeholder') out.placeholders++;
+      else if (reading.kind === 'deferral') out.deferrals++;
+      else if (reading.kind === 'not_compared')
+        out.notCompared.push({
+          page: copy.page,
+          key: copy.key,
+          value: copy.value,
+          why: reading.why,
           participants: shown,
-          disagreeing: v.who,
         });
-        for (const p of parts) {
-          if (p.id === null || !v.who.includes(p.participant)) continue;
-          const own = [...p.values.map((x) => `“${x}”`), ...p.former.map((x) => `“${x}” (former)`)].join(
-            ', ',
-          );
-          found.push({
-            kind: 'identity_copy',
-            key: `identity_copy:${p.uid}:${c.property}:${normName(c.page)}:${normName(c.value)}`,
-            entity: p.id,
-            item: null,
-            text: `The relationship page “${c.page}” gives ${p.participant}’s ${c.key} as “${c.value}”, but ${p.participant}’s own is ${own || 'not set'}.`,
-            details: {
-              page: c.page,
-              key: c.key,
-              property: c.property,
-              copy: c.value,
-              values: p.values,
-              former: p.former,
-            },
-          });
-        }
-      }
+      else if (reading.disagree.length)
+        out.disagree.push({
+          page: copy.page,
+          key: copy.key,
+          value: copy.value,
+          participants: shown,
+          disagreeing: reading.disagree.map((d) => d.participant),
+        });
     }
+    out.grouped = read.findings.map((f) => ({
+      participant: f.participant,
+      key: f.key,
+      property: f.property,
+      terms: f.terms.map((t) => (t.mark ? `${t.term} (${t.mark})` : t.term)),
+      own: [...f.values, ...f.former.map((x) => `${x} (former)`)],
+      pages: f.pages.map((p) => ({ page: p.page, value: p.copy, ...(p.support ? { support: true } : {}) })),
+      text: f.text,
+    }));
+    out.enrichment = read.notes.map((n) => ({
+      participant: n.participant,
+      key: n.key,
+      property: n.property,
+      value: n.value,
+      kind: n.mark,
+      pages: n.pages,
+      text: n.text,
+    }));
     out.notCompared.sort((a, b) => a.page.localeCompare(b.page) || a.key.localeCompare(b.key));
     out.disagree.sort((a, b) => a.page.localeCompare(b.page) || a.key.localeCompare(b.key));
     if (this.o.dryRun) return;
+    // W3b: each finding is open on the participant, on import and on every re-import; one no longer found is resolved,
+    // and one the owner dismissed is never raised again. W3b.1: one per participant and field (the key names no page).
+    const found: Found[] = [];
+    for (const f of read.findings) {
+      const entity = ids.get(f.id);
+      if (entity === undefined) continue;
+      found.push({
+        kind: 'identity_copy',
+        key: `identity_copy:${f.id}:${f.property}`,
+        entity,
+        item: null,
+        text: f.text,
+        details: {
+          key: f.key,
+          property: f.property,
+          terms: f.terms.map((t) => ({ term: t.term, mark: t.mark })),
+          pages: f.pages,
+          values: f.values,
+          former: f.former,
+        },
+      });
+    }
     // Every open identity-copy finding is in the scope: the import examines every copy each time.
-    const wikiId = this.svc.wiki(this.wiki).id;
     for (const r of this.svc.db
       .prepare<[number], { entity_id: number }>(
         "SELECT DISTINCT entity_id FROM findings WHERE wiki_id = ? AND kind = 'identity_copy' AND state = 'open' AND entity_id IS NOT NULL",

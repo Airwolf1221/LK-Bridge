@@ -49,13 +49,13 @@ describe('identity copies on relationship pages (item 2)', () => {
     ]);
     expect(r.facts.unmapped.filter((u) => u.page.endsWith('Relationship'))).toEqual([]);
     expect(detailLines(r).join('\n')).toMatch(
-      /Identity copies on relationship pages \(2; .*\): dropped as duplicates .*; 0 placeholders; 0 deferrals; 1 not compared .*; 0 genuinely disagree/,
+      /Identity copies on relationship pages \(2; .*\): dropped as duplicates .*; 0 placeholders; 0 deferrals; 1 not compared .*; 0 give a participant a term of the field's vocabulary that is not theirs, as 0 findings/,
     );
   });
 });
 
-describe('identity copies: placeholders and listed values agree; only genuine conflicts are listed (W2b.1)', () => {
-  it('lists “Both adopted Menkheti” and a value that is not one participant’s own, and nothing else', async () => {
+describe('identity copies: placeholders and listed values agree; only genuine conflicts are listed (W2b.1, W3b.1)', () => {
+  it('finds a vocabulary term attributed to a participant that is not theirs, once per participant and field', async () => {
     const specs = pageSpecs();
     specs.find((s) => s.id === 'tarek-core')!.rows!.push(row('n', 'Naming Culture', t('Vossic')));
     const rel = specs.find((s) => s.id === 'rel')!;
@@ -63,22 +63,29 @@ describe('identity copies: placeholders and listed values agree; only genuine co
       ...(rel.rows ?? []),
       row('c', 'Naming Culture', t('Not applicable — shared relationship page')),
       row('d', 'Naming Culture', t('Khalidi (Mehrana); Vossic (Tarek)')),
+      // W3b.1 (ADR 0115): Menkheti is no value of this wiki's, so not its vocabulary: no finding.
       row('e', 'Naming Culture', t('Both adopted Menkheti')),
+      // Said of nobody in particular: agreement only.
       row('f', 'Naming Culture', t('Khalidi')),
+      // Attributed, in the vocabulary (Tarek's own), not Mehrana's: a finding.
+      row('i', 'Naming Culture', t('Both adopted Vossic')),
       row('g', 'Family / Surname', t('Jointly owned estate')),
       row('h', 'Personal / Given Name', t('N/A')),
     ];
     const { r } = await importOf(specs);
     const ic = r.facts.identityCopies;
-    expect(ic.dropped).toBe(5); // “N/A” is an unestablished placeholder before this check
+    expect(ic.dropped).toBe(6); // “N/A” is an unestablished placeholder before this check
     expect(ic.placeholders).toBe(2);
-    expect(ic.disagree.map((d) => d.value)).toEqual(['Both adopted Menkheti', 'Khalidi']);
-    expect(ic.disagree[1]!.participants).toEqual([
+    expect(ic.disagree.map((d) => d.value)).toEqual(['Both adopted Vossic']);
+    expect(ic.disagree[0]!.participants).toEqual([
       { participant: 'Mehrana al-Khalid', values: ['Khalidi'] },
       { participant: 'Tarek Voss', values: ['Vossic'] },
     ]);
+    expect(ic.grouped?.map((g) => [g.participant, g.terms, g.own])).toEqual([
+      ['Mehrana al-Khalid', ['Vossic (adopted)'], ['Khalidi']],
+    ]);
     expect(detailLines(r).join('\n')).toMatch(
-      /; 2 placeholders; 0 deferrals; 0 not compared \(no participant to compare with\); 2 genuinely disagree with them \(open findings on the participants: 3, 3 raised/,
+      /; 2 placeholders; 0 deferrals; 0 not compared \(no participant to compare with\); 1 give a participant a term of the field's vocabulary that is not theirs, as 1 findings, one per participant and field \(open findings on the participants: 1, 1 raised/,
     );
   });
 });
