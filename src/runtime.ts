@@ -2236,7 +2236,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
             toolDeps,
             () => wikiRuntime.wiki(),
             () => wikiRuntime.trial?.wiki() ?? null,
-            { mode: config.wiki.mode },
+            { mode: config.wiki.mode, imageDir: () => wikiRuntime.imageDir },
           ),
           ...wikiWriteTools(
             toolDeps,

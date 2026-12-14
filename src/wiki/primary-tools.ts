@@ -156,7 +156,12 @@ export const PRIMARY_TOOLS: Readonly<Record<string, PrimaryClass>> = {
   ),
   browse_asset_tree: out('Images and character art', 'LegendKeeper’s asset library; W5'),
   arkona_add_character_art: out('Images and character art', W5),
-  arkona_get_art: out('Images and character art', 'character art waits for W5 (the gallery)'),
+  arkona_get_art: out('Images and character art', 'reads LegendKeeper’s assets; wiki_image replaces it'),
+  // The wiki's own tool that replaces it (ADR 0121, amendment 1): listed so the table shows how art is seen in primary.
+  wiki_image: kept(
+    'Images and character art',
+    'the wiki’s own images, from its image store: an entity’s approved reference art first, then alternatives',
+  ),
   // Chronology and dates.
   chronology_prose_fix: out('Chronology and dates', WRITES_LK),
   legacy_dates: out('Chronology and dates', QUEUE),

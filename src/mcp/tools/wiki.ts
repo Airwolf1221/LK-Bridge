@@ -19,6 +19,7 @@ import { trialSlug } from '../../wiki/trial.js';
 import { FINDING_KINDS } from '../../wiki/checks/findings.js';
 import type { McpToolProvider } from '../server.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
+import { wikiImageTool } from './wiki-image.js';
 import { errorResult, projectArg, render, withProject, type ProjectDeps, type ToolDeps } from './shape.js';
 
 /** The most characters one `wiki_read` call returns (design 5B: never a whole 150,000-character page at once). */
@@ -158,7 +159,7 @@ export function wikiTools(
   deps: ToolDeps,
   wiki: () => WikiService | null,
   trial: () => WikiService | null = () => null,
-  o: { mode?: 'shadow' | 'primary' } = {},
+  o: { mode?: 'shadow' | 'primary'; imageDir?: () => string | null } = {},
 ): McpToolProvider[] {
   const SHADOW = o.mode === 'primary' ? PRIMARY_NOTE : SHADOW_NOTE;
   const call = (
@@ -617,7 +618,9 @@ export function wikiTools(
       }),
   });
 
-  return [entity, read, search, asOf, impact, why, questions, findings];
+  // W4b.2 (ADR 0121, amendment 1): seeing the wiki's images, from its own store.
+  const image = wikiImageTool(deps, wiki, trial, o.imageDir ?? (() => null));
+  return [entity, read, search, asOf, impact, why, questions, findings, image];
 }
 
 /** One page of a document's blocks as Markdown, cut at a block boundary within the limit. */

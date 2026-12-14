@@ -36,13 +36,14 @@ const ADR = readFileSync(
 
 describe('the tool classification', () => {
   it('classifies every bridge tool outside the wiki’s own, and nothing else', () => {
-    const bridge = Object.keys(TOOL_STAGES).filter((n) => !n.startsWith('wiki_'));
+    // The bridge's tools, and wiki_image: the wiki's own tool the table lists where it replaces arkona_get_art.
+    const bridge = Object.keys(TOOL_STAGES).filter((n) => !n.startsWith('wiki_') || n === 'wiki_image');
     expect(Object.keys(PRIMARY_TOOLS).sort()).toEqual([...bridge].sort());
     for (const [name, c] of Object.entries(PRIMARY_TOOLS)) expect(c.why.length, name).toBeGreaterThan(10);
   });
 
   it('keeps the bridge’s operations, the calendar, the project list and the snapshot listing; withdraws the rest', () => {
-    expect(primaryCounts()).toEqual({ kept: 16, withdrawn: 110 });
+    expect(primaryCounts()).toEqual({ kept: 17, withdrawn: 110 });
     for (const n of [
       'bridge_info',
       'bridge_budget',
@@ -86,7 +87,7 @@ describe('the tool classification', () => {
 
   it('is ADR 0121’s table, word for word, with its counts', () => {
     expect(ADR).toContain(primaryToolTable());
-    expect(ADR).toContain('16 kept, 110 withdrawn');
+    expect(ADR).toContain('17 kept, 110 withdrawn');
   });
 });
 

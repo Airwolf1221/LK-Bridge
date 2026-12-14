@@ -6,7 +6,8 @@ The switch-over is ready ([ADR 0121](adr/0121-w4b2-primary-and-nightly-sweeps.md
 and LegendKeeper's AI REPOSITORY is frozen, by the owner's decision of 14 December (until W6).
 
 - **Every tool classified.** Each bridge tool outside the wiki's own is kept or withdrawn in primary, with the reason, in
-  the ADR's table: **16 kept** (the bridge's operations, the calendar, the project list, the snapshot listing), **110
+  the ADR's table: **17 kept** (the bridge's operations, the calendar, the project list, the snapshot listing, and
+  `wiki_image`), **110
   withdrawn** (everything that writes to LegendKeeper, maps and character art until W5, and the LK-era readers the wiki
   replaces). The per-operation tools and a pack's generic tools are withdrawn by rule. Every `wiki_` tool is kept. In
   shadow nothing changes.
@@ -22,7 +23,13 @@ and LegendKeeper's AI REPOSITORY is frozen, by the owner's decision of 14 Decemb
   (default 50, Settings page). It applies plain fixes as revisions, raises canon conflicts with `wiki_ask` (never picking
   a side), and records each review at its revision; what it cannot fix after one retry becomes a finding of the new kind
   `sweep`, never raised again once dismissed. The summary (reviewed, fixed, asked, left) is the night's report.
-- **`wiki_guide`** gains the topic `nightly`; `enrichment` says the work goes on night by night and that an unresolved
+- **Seeing images: `wiki_image`** (read-only), replacing the withdrawn `arkona_get_art`. Given an entity: the images that
+  depict it or its lives, approved reference art first, then alternatives and mood pieces (unreviewed and retired only
+  when asked), each with its name, authority, outfit, period and pinned notes; given an image entity, that image. Paged;
+  each image scaled for the model (longest side at most 1,568 px) from the wiki's own image store, the stored file never
+  altered.
+- **`wiki_guide`** names `wiki_image` (see the art before describing anyone, in `overview` and `fiction`) and gains the
+  topic `nightly`; `enrichment` says the work goes on night by night and that an unresolved
   surname is settled or asked, never inferred.
 - **The switch-over check** gains step 7: once primary, that the LegendKeeper automation has stopped (or what ran). The
   runbook gains the order (deploy W4b, re-import in shadow, full snapshot and catch-up, then the procedure), the freeze

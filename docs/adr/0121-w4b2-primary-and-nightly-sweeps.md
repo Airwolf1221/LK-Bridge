@@ -38,7 +38,8 @@ that the table below is the classification's, word for word.
 
 The withdrawn tools stay in the code until W7, and in shadow nothing changes.
 
-**16 kept, 110 withdrawn** (126 tools; the 31 `wiki_` tools are kept besides).
+**17 kept, 110 withdrawn**: 16 of the bridge's tools, and `wiki_image`, the wiki's own tool listed where it replaces
+`arkona_get_art` (section 5); the other 31 `wiki_` tools are kept besides.
 
 <!-- prettier-ignore -->
 | Tool | Group | In primary | Why |
@@ -121,7 +122,8 @@ The withdrawn tools stay in the code until W7, and in shadow nothing changes.
 | `list_assets` | Images and character art | withdrawn | LegendKeeper’s asset library; the wiki holds its images (W5: the gallery) |
 | `browse_asset_tree` | Images and character art | withdrawn | LegendKeeper’s asset library; W5 |
 | `arkona_add_character_art` | Images and character art | withdrawn | waits for W5 (maps, timelines and the gallery); LegendKeeper is frozen |
-| `arkona_get_art` | Images and character art | withdrawn | character art waits for W5 (the gallery) |
+| `arkona_get_art` | Images and character art | withdrawn | reads LegendKeeper’s assets; wiki_image replaces it |
+| `wiki_image` | Images and character art | kept | the wiki’s own images, from its image store: an entity’s approved reference art first, then alternatives |
 | `chronology_prose_fix` | Chronology and dates | withdrawn | writes to LegendKeeper, which is frozen |
 | `legacy_dates` | Chronology and dates | withdrawn | LK-era consistency work on LegendKeeper pages; in the wiki, live checks and the nightly sweep do this |
 | `legacy_date_set_kind` | Chronology and dates | withdrawn | writes to LegendKeeper, which is frozen |
@@ -220,9 +222,29 @@ stopped (no change snapshot, audit or frozen job has run since `primary_since`),
 order (deploy W4b, re-import in shadow, full snapshot and catch-up, then the procedure), the freeze and what stops, and a
 pointer to this table.
 
+### 5. Seeing images: `wiki_image`
+
+`arkona_get_art` reads LegendKeeper's assets, so it is withdrawn; but the owner treats character art as literal canon
+for appearance, and agents must still see it after the switch-over. `wiki_image` (read-only, `src/mcp/tools/wiki-image.ts`)
+shows the wiki's images from its own image store (`WIKI_IMAGE_DIR`), never LegendKeeper:
+
+- **Given an entity** (any name): the images that depict it or one of its lives, approved reference images first, then
+  alternatives, then mood pieces. Unreviewed and retired images only when asked (`unreviewed: true`, `retired: true`);
+  the answer counts those left out.
+- **Given an image entity:** that image.
+- Each comes with its name, authority (and what it means), what it depicts, outfit, period and the notes pinned on it
+  (a note marked canon says what that region establishes).
+- **Paged:** 4 a call by default, at most 6, with `nextCursor`.
+- **Scaled for the model:** each image follows the JSON as image content, its longest side at most 1,568 px, never
+  enlarged (the art tool's own resizer, `src/art/view/derive.ts`). The stored file is read, never altered. An image that
+  cannot be shown is said so in its place, with "Do not describe it".
+
+`wiki_guide` names it in `overview` (see the art before describing how anyone looks) and in `fiction` (look at the art
+before describing someone). It is in the tool table, kept; `arkona_get_art` stays withdrawn.
+
 ## Consequences
 
-- In primary the MCP tool list is the 16 kept tools and the wiki's. The server's instructions say LegendKeeper is
+- In primary the MCP tool list is the 16 kept bridge tools and the wiki's. The server's instructions say LegendKeeper is
   frozen and point to `wiki_guide`.
 - Going back to shadow (the runbook's "Going back") lifts the freeze at the restart: nothing in it is stored.
 - `WIKI_SWEEP_NIGHTLY_CAP` is a new setting (tools, applies at once). One new error code on the dashboard, `LK_FROZEN`.

@@ -32,7 +32,7 @@ start:
 - withdraws every tool but the bridge's operations, the calendar, the project list, the snapshot listing and the
   wiki's own: the tool table, kept or withdrawn and why, is in
   [ADR 0121 › Every tool is classified](adr/0121-w4b2-primary-and-nightly-sweeps.md#1-every-tool-is-classified)
-  (16 kept, 110 withdrawn);
+  (17 kept, 110 withdrawn); agents see character art with `wiki_image`, from the wiki's own image store;
 - **stops**: the nightly LegendKeeper audit and the appraisal after it; automation (its automatic and proposed fixes)
   and the block-id sweep; the chronology check and the link index sweep (their Maintenance runs say "Skipped:
   LegendKeeper is frozen"); retag runs, the inconsistency sweep and the clean-up; change snapshots;

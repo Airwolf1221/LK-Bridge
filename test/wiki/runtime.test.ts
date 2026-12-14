@@ -18,6 +18,7 @@ const WIKI_TOOLS = [
   'wiki_why',
   'wiki_open_questions',
   'wiki_findings',
+  'wiki_image',
 ];
 const WIKI_WRITE_TOOLS = [
   'wiki_revision',
