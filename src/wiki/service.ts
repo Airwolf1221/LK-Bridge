@@ -6,6 +6,7 @@
  * stands, open questions, an institution's lifecycle. Write: open a revision (optionally in a workstream), add
  * operations, preview, apply, revert; `edit` wraps a single change in a revision. Calendars and types are versioned data.
  */
+import type { Narrative, Superseded } from './narrative.js';
 import { judge, describer, type Judgement } from './asof.js';
 import {
   datePointSchema,
@@ -691,6 +692,9 @@ export class WikiService {
     kind: 'entity' | WikiDocumentKind;
     /** A wiki-level document's place (W2a.2): the indexes it sat under. */
     folder: string;
+    /** W4b.1 (ADR 0120): a narrative document's fields; a wiki-level document the wiki superseded. */
+    narrative?: Narrative;
+    superseded?: Superseded;
     blocks: { uid: string; content: BlockContent; text: string }[];
   } {
     const d = this.store.document(uid);
@@ -706,6 +710,8 @@ export class WikiService {
       entity: d.entity_id !== null ? this.store.uidOf('entity', d.entity_id) : null,
       kind: d.kind,
       folder: d.folder,
+      ...(d.narrative ? { narrative: JSON.parse(d.narrative) as Narrative } : {}),
+      ...(d.superseded ? { superseded: JSON.parse(d.superseded) as Superseded } : {}),
       blocks: blocks.map((b) => ({
         uid: b.uid,
         content: JSON.parse(b.content) as BlockContent,

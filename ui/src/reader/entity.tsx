@@ -588,9 +588,19 @@ function EntityArticle({
 
 /** A wiki-level document read on its own. */
 export function WikiDocumentView({ uid }: { uid: string }) {
-  const r = useReadApi<{ name: string; kind: string; folder: string; entityAddress: string | null }>(
-    `document?uid=${encodeURIComponent(uid)}`,
-  );
+  const r = useReadApi<{
+    name: string;
+    kind: string;
+    folder: string;
+    entityAddress: string | null;
+    narrative?: {
+      role: string;
+      number?: number;
+      dateline?: string;
+      story: { uid: string; title: string } | null;
+    };
+    superseded?: { note: string; tools: string[] };
+  }>(`document?uid=${encodeURIComponent(uid)}`);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   return (
@@ -598,11 +608,20 @@ export function WikiDocumentView({ uid }: { uid: string }) {
       <p className="entity-type">
         {r.data.entityAddress ? (
           <WLink href={`/w/${r.data.entityAddress}`}>Back to its entity</WLink>
+        ) : r.data.narrative?.story ? (
+          <WLink href={`/w/story/${r.data.narrative.story.uid}`}>{r.data.narrative.story.title}</WLink>
         ) : (
           `${r.data.kind}${r.data.folder ? ` · ${r.data.folder}` : ''}`
         )}
       </p>
       <h1>{r.data.name}</h1>
+      {r.data.superseded && (
+        <p className="note" role="note" data-testid="superseded">
+          Superseded: {r.data.superseded.note}
+          {r.data.superseded.tools.length > 0 &&
+            ` It names old tools: ${r.data.superseded.tools.join(', ')}.`}
+        </p>
+      )}
       <DocumentView uid={uid} showWritten={false} />
     </article>
   );

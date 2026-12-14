@@ -376,9 +376,17 @@ const KIND_NAMES: Record<string, string> = {
 };
 
 export function DocumentsView() {
-  const r = useReadApi<{ documents: { uid: string; name: string; kind: string; folder: string }[] }>(
-    'documents',
-  );
+  const r = useReadApi<{
+    documents: { uid: string; name: string; kind: string; folder: string }[];
+    stories?: {
+      uid: string;
+      role: string;
+      title: string;
+      continuity: string;
+      chapters: number;
+      plans: number;
+    }[];
+  }>('documents');
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   const kinds = [...new Set(r.data.documents.map((d) => d.kind))];
@@ -389,6 +397,25 @@ export function DocumentsView() {
         Guides, narratives and governance: the wiki’s own pages, not about one entity.
       </p>
       {kinds.length === 0 && <Empty>No wiki-level document yet.</Empty>}
+      {(r.data.stories ?? []).length > 0 && (
+        <section data-testid="stories">
+          <h2>Stories</h2>
+          <ul className="plain-list">
+            {r.data.stories!.map((s) => (
+              <li key={s.uid}>
+                <WLink href={s.role === 'story' ? `/w/story/${s.uid}` : `/w/doc/${s.uid}`}>{s.title}</WLink>
+                <span className="muted small-text">
+                  {' '}
+                  · {s.continuity}
+                  {s.role === 'story'
+                    ? ` · ${s.chapters} chapter${s.chapters === 1 ? '' : 's'}, ${s.plans} plan${s.plans === 1 ? '' : 's'}`
+                    : ' · life map'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {kinds.map((k) => (
         <section key={k}>
           <h2>{KIND_NAMES[k] ?? k}</h2>

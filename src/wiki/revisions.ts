@@ -2328,10 +2328,7 @@ class Applier {
     for (const i of items) {
       const k = kindOfUid(i);
       if (k !== 'entity' && k !== 'fact' && k !== 'block' && k !== 'document')
-        throw new WikiError(
-          'INVALID',
-          `A question is about entities, facts, blocks or documents, not ${i}.`,
-        );
+        throw new WikiError('INVALID', `A question is about entities, facts, blocks or documents, not ${i}.`);
       // W4b.1 (ADR 0120): a question about a document (a chapter plan's Question Gate).
       const itemId =
         k === 'entity'
@@ -2426,7 +2423,12 @@ class Applier {
         try {
           this.store.writeState(this.wiki, this.rev, it.kind, it.id, goal, this.touched);
         } catch (e) {
-          if (!(it.kind === 'document' && e instanceof WikiError && e.code === 'INVALID' && /already has/.test(e.message)))
+          if (!(
+            it.kind === 'document' &&
+            e instanceof WikiError &&
+            e.code === 'INVALID' &&
+            /already has/.test(e.message)
+          ))
             throw e;
           const g = goal as { name: string };
           this.store.writeState(
@@ -2434,7 +2436,7 @@ class Applier {
             this.rev,
             'document',
             it.id,
-            { ...goal, name: `${g.name} (reverting ${this.store.uidOf('document', it.id)})` } as ItemState,
+            { ...goal, name: `${g.name} (reverting ${this.store.uidOf('document', it.id)})` },
             this.touched,
           );
           renamedLater.push({ kind: it.kind, id: it.id, goal });
@@ -2470,7 +2472,8 @@ class Applier {
         },
       );
     }
-    for (const r of renamedLater) this.store.writeState(this.wiki, this.rev, r.kind, r.id, r.goal, this.touched);
+    for (const r of renamedLater)
+      this.store.writeState(this.wiki, this.rev, r.kind, r.id, r.goal, this.touched);
     // W3a: what the revision changed outside the versioned records is undone, last first (and recorded the other way
     // round, so a revert of this revert does it again).
     for (const fx of this.db

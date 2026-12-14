@@ -20,6 +20,8 @@ import { IMPORT_VERSION, runImport } from '../../../src/wiki/import/importer.js'
 import { summarise, type ImportReport } from '../../../src/wiki/import/report.js';
 import { BridgeReader } from '../../../src/wiki/import/source.js';
 import { WikiService } from '../../../src/wiki/service.js';
+import { Fiction } from '../../../src/wiki/fiction.js';
+import { datelineOf, narrativeDoc } from '../../../src/wiki/narrative.js';
 import { PROJECT } from './fixture.js';
 import { buildW2a2 } from './w2a2world.js';
 
@@ -99,7 +101,7 @@ describe('sidebar link collections', () => {
 
 describe('tags', () => {
   it('are read from the tree where it has them, and only free tags are imported', () => {
-    expect(r.tags.source).toEqual({ tree: 1, snapshot: 23 });
+    expect(r.tags.source).toEqual({ tree: 1, snapshot: 25 }); // W4b.1: and a life map with its index
     expect(svc.tags(WIKI, 'Lin Mei')).toEqual(['Favourite']);
     expect(svc.tags(WIKI, 'shenxia')).toEqual(['Geography', 'Jade']);
     expect(r.tags.groups).toEqual({
@@ -158,7 +160,7 @@ describe('material for agents', () => {
   it('keeps the narrative order and folders, and links between narrative pages', () => {
     const n = svc
       .wikiDocuments(WIKI, 'narrative')
-      .filter((d) => d.folder !== '')
+      .filter((d) => d.folder === 'Main CANON › The Hollow Crown')
       .sort((a, b) => a.position! - b.position!);
     expect(n.map((d) => d.name)).toEqual([
       'Story Map',
@@ -176,6 +178,79 @@ describe('material for agents', () => {
       text: 'story map',
       href: `wiki:document/${storyMap}`,
     });
+  });
+});
+
+describe('W4b.1 (ADR 0120): narratives are wiki data', () => {
+  const doc = (name: string, folder = 'Main CANON › The Hollow Crown') =>
+    narrativeDoc(
+      svc.db,
+      svc.wikiDocuments(WIKI, 'narrative').find((d) => d.name === name && d.folder === folder)!.uid,
+    )!;
+
+  it('a story, its acts, its plan and its chapter carry their fields, linked to one another', () => {
+    const story = doc('Story Map');
+    expect(story.narrative).toMatchObject({
+      role: 'story',
+      continuity: 'Main CANON',
+      title: 'The Hollow Crown',
+    });
+    expect(doc('Act 2 Map').narrative).toMatchObject({ role: 'act', act: 2, story: story.uid });
+    expect(doc('Act 3 Map').narrative).toMatchObject({ role: 'act', act: 3, story: story.uid });
+    const plan = doc('Chapter 1 Plan');
+    const chapter = doc('Chapter 1 - The Gate');
+    expect(plan.narrative).toMatchObject({ role: 'plan', number: 1, act: 2, story: story.uid, gate: 'open' });
+    expect(plan.narrative.date).toMatchObject({ kind: 'exact', month: expect.any(String), day: 1 });
+    expect(chapter.narrative).toMatchObject({
+      role: 'chapter',
+      number: 1,
+      title: 'The Gate',
+      story: story.uid,
+      plan: plan.uid,
+      status: 'Draft',
+    });
+    expect(plan.narrative.chapter).toBe(chapter.uid);
+    expect(datelineOf(svc.calendar(WIKI), chapter.narrative)).toMatch(/4A 645/);
+    expect(r.narrative).toMatchObject({
+      stories: 1,
+      acts: 2,
+      plans: 1,
+      chapters: 1,
+      lifeMaps: 1,
+      gates: { open: 1, closed: 0 },
+    });
+  });
+
+  it('a life map is the person’s, in its continuity', () => {
+    const lm = doc('Life Map', 'Main CANON › Lin Mei');
+    expect(lm.narrative).toMatchObject({
+      role: 'lifeMap',
+      continuity: 'Main CANON',
+      title: 'Lin Mei',
+      subject: svc.entity(WIKI, 'Lin Mei').uid,
+    });
+  });
+
+  it('the story reads as acts and chapters in order; its Drafting Gate is the imported Question Gate', () => {
+    const f = new Fiction(svc, WIKI);
+    const v = f.view(f.story('The Hollow Crown'));
+    expect(v.acts.map((a) => a.act)).toEqual([2, 3]);
+    expect(v.chapters).toEqual([
+      expect.objectContaining({ number: 1, act: 2, plan: expect.objectContaining({ gate: 'open' }) }),
+    ]);
+  });
+
+  it('a guide naming the old narrative tools is marked superseded, pointing to the fiction topic', () => {
+    const g = svc.wikiDocuments(WIKI, 'guide').find((d) => d.name === 'Fiction Writing Reference')!;
+    expect(svc.document(g.uid).superseded).toEqual({
+      note: expect.stringContaining('wiki_guide topic fiction'),
+      tools: ['arkona_chapter_save'],
+    });
+    expect(r.supersededGuides).toEqual([
+      { name: 'Fiction Writing Reference', tools: ['arkona_chapter_save'] },
+    ]);
+    const other = svc.wikiDocuments(WIKI, 'guide').find((d) => d.name.startsWith('Arkona - Narrative'))!;
+    expect(svc.document(other.uid).superseded).toBeUndefined();
   });
 });
 

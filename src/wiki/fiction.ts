@@ -127,7 +127,8 @@ export class Fiction {
   /** The continuities the wiki knows: Main CANON and every one a story or a life map is in. */
   continuities(): string[] {
     const out = new Set([MAIN_CONTINUITY]);
-    for (const s of storiesOf(this.db, this.w.id)) if (s.narrative.continuity) out.add(s.narrative.continuity);
+    for (const s of storiesOf(this.db, this.w.id))
+      if (s.narrative.continuity) out.add(s.narrative.continuity);
     return [...out];
   }
 
@@ -261,8 +262,7 @@ export class Fiction {
     const story = this.story(o.story, o.continuity);
     return {
       story,
-      doc:
-        this.docs(story).find((x) => x.narrative.role === role && x.narrative.number === o.number) ?? null,
+      doc: this.docs(story).find((x) => x.narrative.role === role && x.narrative.number === o.number) ?? null,
     };
   }
 
@@ -273,7 +273,12 @@ export class Fiction {
    * fits `n` when every number in earlier acts is below it and every number in later acts above it. Null: the story has
    * no acts. Refused when the given act does not fit, or when several fit and none is given.
    */
-  actFor(docs: readonly NarrativeDoc[], n: number, given?: number, ignore?: ReadonlySet<string>): number | null {
+  actFor(
+    docs: readonly NarrativeDoc[],
+    n: number,
+    given?: number,
+    ignore?: ReadonlySet<string>,
+  ): number | null {
     const acts = docs
       .filter((d) => d.narrative.role === 'act')
       .map((d) => d.narrative.act!)
@@ -335,10 +340,10 @@ export class Fiction {
       .all(r.id)
       .map((b) => JSON.parse(b.content) as BlockContent)
       .filter((c) => c.type === 'heading' && !/\d/.test(plainText(c)))
-      .map((c) => ({ ...c, frames: [] }) as BlockContent)
+      .map((c) => ({ ...c, frames: [] }))
       .map((c) => {
-        const { frames: _f, ...rest } = c as BlockContent & { frames?: unknown };
-        return rest as BlockContent;
+        const { frames: _f, ...rest } = c;
+        return rest;
       });
   }
 
@@ -439,7 +444,11 @@ export class Fiction {
     pov?: string | null;
     gate?: 'open' | 'closed';
     status?: string;
-    questions?: readonly { question: string; sides?: readonly string[] | undefined; context?: string | undefined }[];
+    questions?: readonly {
+      question: string;
+      sides?: readonly string[] | undefined;
+      context?: string | undefined;
+    }[];
   }): Planned & { plan: string; created: boolean } {
     const docs = this.docs(o.story);
     const existing = docs.find((d) => d.narrative.role === 'plan' && d.narrative.number === o.number);
@@ -557,7 +566,13 @@ export class Fiction {
     status?: string;
     markdown: string;
     override?: string;
-  }): Planned & { chapter: string; created: boolean; dateline: string; prose: string; gate: GateState | null } {
+  }): Planned & {
+    chapter: string;
+    created: boolean;
+    dateline: string;
+    prose: string;
+    gate: GateState | null;
+  } {
     const docs = this.docs(o.story);
     const existing = docs.find((d) => d.narrative.role === 'chapter' && d.narrative.number === o.number);
     if (existing && o.chapter !== existing.uid)
@@ -574,9 +589,10 @@ export class Fiction {
           : `${o.chapter} is not a chapter of this story.`,
       );
     }
-    const title = o.title ? words(o.title) : existing?.narrative.title;
-    if (!title) throw new WikiError('INVALID', 'A new chapter needs its title.');
     const plan = docs.find((d) => d.narrative.role === 'plan' && d.narrative.number === o.number) ?? null;
+    // A new chapter takes its plan's working title unless given one.
+    const title = o.title ? words(o.title) : (existing?.narrative.title ?? plan?.narrative.title);
+    if (!title) throw new WikiError('INVALID', 'A new chapter needs its title (its plan has none).');
     const act = this.actFor(
       docs,
       o.number,
@@ -593,8 +609,11 @@ export class Fiction {
           `The Drafting Gate: Chapter ${o.number}'s plan has its Question Gate open (${gate.why}) Nothing was saved. Settle the questions first, or save with overrideGate: {reason} (the reason is recorded on the chapter and on Review).`,
           { questions: gate.questions.filter((q) => q.state === 'open') },
         );
-      notes.push(`Saved with the Drafting Gate overridden: “${o.override}” (recorded on the chapter and on Review).`);
-    } else if (!plan) notes.push(`There is no Chapter ${o.number} Plan, so the Drafting Gate had nothing to check.`);
+      notes.push(
+        `Saved with the Drafting Gate overridden: “${o.override}” (recorded on the chapter and on Review).`,
+      );
+    } else if (!plan)
+      notes.push(`There is no Chapter ${o.number} Plan, so the Drafting Gate had nothing to check.`);
     const narrative: Record<string, unknown> = {
       ...(existing?.narrative ?? {}),
       role: 'chapter',
@@ -614,7 +633,7 @@ export class Fiction {
     if (plan) narrative.plan = plan.uid;
     if (gate?.state === 'open' && o.override) narrative.override = words(o.override).slice(0, 500);
     else delete narrative.override;
-    const dateline = datelineOf(this.cal(), narrative as Narrative)!;
+    const dateline = datelineOf(this.cal(), narrative)!;
     // The prose without the agent's own dateline; the dateline as its own first block.
     let prose = o.markdown.replace(/^\s+/, '');
     if (this.ownDateline(prose)) {
@@ -629,7 +648,8 @@ export class Fiction {
       const blocks = this.svc.document(uid).blocks;
       // Keep the dateline block (its uid) when it is the first block and reads as a date.
       const first = blocks[0];
-      const keep = first && first.content.type === 'paragraph' && this.ownDateline(first.text) ? first.uid : null;
+      const keep =
+        first && first.content.type === 'paragraph' && this.ownDateline(first.text) ? first.uid : null;
       const md = `${keep ? `<!-- ${keep} -->\n` : ''}${dateline}\n\n${prose}`;
       const plan2 = this.svc.planMarkdown(this.wiki, { document: uid, markdown: md, section: uid });
       ops.push(
@@ -699,10 +719,14 @@ export class Fiction {
    * Renumbering: every plan and chapter's new number (and act), as operations that change only names and fields, never
    * prose. Applied in an order that never makes two documents share a name.
    */
-  private renumberOps(changes: readonly { doc: NarrativeDoc; number: number; act: number | null }[]): unknown[] {
+  private renumberOps(
+    changes: readonly { doc: NarrativeDoc; number: number; act: number | null }[],
+  ): unknown[] {
     const nameFor = (d: NarrativeDoc, n: number) =>
       d.narrative.role === 'plan' ? planName(n) : chapterName(n, d.narrative.title ?? 'Untitled');
-    const real = changes.filter((c) => c.number !== c.doc.narrative.number || c.act !== (c.doc.narrative.act ?? null));
+    const real = changes.filter(
+      (c) => c.number !== c.doc.narrative.number || c.act !== (c.doc.narrative.act ?? null),
+    );
     const op = (c: (typeof real)[number], name: string) => {
       const n: Record<string, unknown> = { ...c.doc.narrative, number: c.number };
       if (c.act !== null) n.act = c.act;
@@ -782,7 +806,8 @@ export class Fiction {
     const docs = this.docs(o.story);
     const numbered = docs.filter((d) => d.narrative.role === 'plan' || d.narrative.role === 'chapter');
     const moving = numbered.filter((d) => d.narrative.number === o.from);
-    if (!moving.length) throw new WikiError('NOT_FOUND', `“${o.story.narrative.title}” has no Chapter ${o.from}.`);
+    if (!moving.length)
+      throw new WikiError('NOT_FOUND', `“${o.story.narrative.title}” has no Chapter ${o.from}.`);
     const max = Math.max(...numbered.map((d) => d.narrative.number!));
     if (o.to < 1 || o.to > max) throw new WikiError('INVALID', `Move to a number from 1 to ${max}.`);
     const hasActs = docs.some((d) => d.narrative.role === 'act');
@@ -919,12 +944,18 @@ export class Fiction {
    */
   context(o: { story?: string; continuity?: string; number?: number; document?: string; date?: DateSpec }) {
     const { story, doc: chapter } = this.find(o, 'chapter');
-    const number = chapter?.narrative.number ?? o.number ?? narrativeDoc(this.db, o.document ?? '')?.narrative.number;
-    const plan = this.docs(story).find((d) => d.narrative.role === 'plan' && d.narrative.number === number) ?? null;
+    const number =
+      chapter?.narrative.number ?? o.number ?? narrativeDoc(this.db, o.document ?? '')?.narrative.number;
+    const plan =
+      this.docs(story).find((d) => d.narrative.role === 'plan' && d.narrative.number === number) ?? null;
     const date = o.date ?? chapter?.narrative.date ?? plan?.narrative.date;
     const who = [
       ...new Set([
-        ...(chapter?.narrative.pov ? [chapter.narrative.pov] : plan?.narrative.pov ? [plan.narrative.pov] : []),
+        ...(chapter?.narrative.pov
+          ? [chapter.narrative.pov]
+          : plan?.narrative.pov
+            ? [plan.narrative.pov]
+            : []),
         ...(chapter?.narrative.present ?? []),
       ]),
     ];
@@ -933,14 +964,21 @@ export class Fiction {
       .filter((d) => d.narrative.role === 'chapter' && d.narrative.number! < (number ?? 0))
       .pop();
     const prevPlan = prev
-      ? this.docs(story).find((d) => d.narrative.role === 'plan' && d.narrative.number === prev.narrative.number)
+      ? this.docs(story).find(
+          (d) => d.narrative.role === 'plan' && d.narrative.number === prev.narrative.number,
+        )
       : null;
     const g = plan ? gateOf(this.db, plan) : null;
     return {
       story: { uid: story.uid, title: story.narrative.title, continuity: story.narrative.continuity },
       number,
       ...(chapter ? { chapter: { uid: chapter.uid, name: chapter.name } } : {}),
-      ...(date ? { asOf: this.when(date) } : { asOf: null, note: 'Neither the chapter nor its plan has a date: name one (date) to read canon as of it.' }),
+      ...(date
+        ? { asOf: this.when(date) }
+        : {
+            asOf: null,
+            note: 'Neither the chapter nor its plan has a date: name one (date) to read canon as of it.',
+          }),
       canon: date
         ? {
             evidence: 'canon: the wiki’s facts as they stood at the date',
@@ -977,10 +1015,16 @@ export class Fiction {
   }
 
   /** The lives of a person (or the entity itself), with their existence. */
-  private alive(uid: string, r: Range, spans: LifeSpans): { state: 'alive' | 'not yet born' | 'dead' | 'possibly' | 'unknown'; why?: string } {
+  private alive(
+    uid: string,
+    r: Range,
+    spans: LifeSpans,
+  ): { state: 'alive' | 'not yet born' | 'dead' | 'possibly' | 'unknown'; why?: string } {
     const e = this.svc.store.follow(this.svc.store.entity(uid));
     const lives = this.db
-      .prepare<[number], { id: number }>('SELECT id FROM entities WHERE person_id = ? AND deleted = 0 ORDER BY ordinal')
+      .prepare<[number], { id: number }>(
+        'SELECT id FROM entities WHERE person_id = ? AND deleted = 0 ORDER BY ordinal',
+      )
       .all(e.id)
       .map((x) => x.id);
     const ids = lives.length ? lives : [e.id];
@@ -1018,9 +1062,18 @@ export class Fiction {
     if (!chapter) throw new WikiError('NOT_FOUND', 'Name a saved chapter.');
     const n = chapter.narrative;
     const items: { label: string; what: string; detail: string; entity?: string; block?: string }[] = [];
-    const add = (label: string, what: string, detail: string, extra: { entity?: string; block?: string } = {}) =>
-      items.length < 200 && items.push({ label, what, detail, ...extra });
-    if (!n.date) add('Unestablished in canon', 'date', 'The chapter has no in-world date: it cannot be read against canon.');
+    const add = (
+      label: string,
+      what: string,
+      detail: string,
+      extra: { entity?: string; block?: string } = {},
+    ) => items.length < 200 && items.push({ label, what, detail, ...extra });
+    if (!n.date)
+      add(
+        'Unestablished in canon',
+        'date',
+        'The chapter has no in-world date: it cannot be read against canon.',
+      );
     const r = n.date ? this.range(n.date) : null;
     const spans = new LifeSpans(this.svc.store, this.w.id);
     const blocks = this.svc.document(chapter.uid).blocks.slice(1);
@@ -1044,17 +1097,29 @@ export class Fiction {
         const a = this.alive(uid, r, spans);
         const name = this.name(uid);
         if (a.state === 'not yet born' || a.state === 'dead')
-          add('Contradicts canon', name, `${name} is ${a.state === 'dead' ? 'dead' : 'not yet born'} at the chapter's date (${a.why}).`, { entity: uid });
+          add(
+            'Contradicts canon',
+            name,
+            `${name} is ${a.state === 'dead' ? 'dead' : 'not yet born'} at the chapter's date (${a.why}).`,
+            { entity: uid },
+          );
         else if (a.state === 'possibly')
-          add('Unestablished in canon', name, `${name} may not be alive at the chapter's date (${a.why}).`, { entity: uid });
+          add('Unestablished in canon', name, `${name} may not be alive at the chapter's date (${a.why}).`, {
+            entity: uid,
+          });
       }
     // Characters present against the prose, both ways.
     const namesOf = (uid: string) => {
       const e = this.svc.store.entity(uid);
-      return [e.display_name, ...this.db
-        .prepare<[number], { value_text: string }>("SELECT value_text FROM facts WHERE subject_id = ? AND property IN ('name', 'alias') AND deleted = 0 AND value_text IS NOT NULL")
-        .all(e.id)
-        .map((x) => x.value_text)];
+      return [
+        e.display_name,
+        ...this.db
+          .prepare<[number], { value_text: string }>(
+            "SELECT value_text FROM facts WHERE subject_id = ? AND property IN ('name', 'alias') AND deleted = 0 AND value_text IS NOT NULL",
+          )
+          .all(e.id)
+          .map((x) => x.value_text),
+      ];
     };
     const inProse = (uid: string) =>
       mentioned.has(uid) ||
@@ -1064,14 +1129,27 @@ export class Fiction {
       });
     for (const uid of present)
       if (!inProse(uid))
-        add('Unestablished in canon', this.name(uid), `${this.name(uid)} is listed as present but the prose never names them.`, { entity: uid });
+        add(
+          'Unestablished in canon',
+          this.name(uid),
+          `${this.name(uid)} is listed as present but the prose never names them.`,
+          { entity: uid },
+        );
     for (const [uid, block] of mentioned)
       if (this.svc.store.entity(uid).type_key === 'character' && !people.has(uid))
-        add('Unestablished in canon', this.name(uid), `The prose names ${this.name(uid)}, who is not in the characters present.`, { entity: uid, block });
+        add(
+          'Unestablished in canon',
+          this.name(uid),
+          `The prose names ${this.name(uid)}, who is not in the characters present.`,
+          { entity: uid, block },
+        );
     // Locations that are gone.
     for (const u of n.locations ?? []) {
       const e = this.svc.store.entity(u);
-      if (e.deleted && e.redirect_id === null) add('Contradicts canon', e.display_name, `The location ${e.display_name} has been deleted.`, { entity: u });
+      if (e.deleted && e.redirect_id === null)
+        add('Contradicts canon', e.display_name, `The location ${e.display_name} has been deleted.`, {
+          entity: u,
+        });
     }
     // Ages written in the prose against the birth recorded.
     if (n.date && 'year' in n.date)
@@ -1087,7 +1165,12 @@ export class Fiction {
             const lo = y - born.hi - 1;
             const hi = y - born.lo;
             if (age < lo || age > hi)
-              add('Contradicts canon', this.name(uid), `The prose says ${this.name(uid)} is ${age}; born ${born.text}, they are ${lo === hi ? lo : `${Math.max(0, lo)} to ${hi}`} at the chapter's date.`, { entity: uid, block: b.uid });
+              add(
+                'Contradicts canon',
+                this.name(uid),
+                `The prose says ${this.name(uid)} is ${age}; born ${born.text}, they are ${lo === hi ? lo : `${Math.max(0, lo)} to ${hi}`} at the chapter's date.`,
+                { entity: uid, block: b.uid },
+              );
           }
         }
     // Names in the prose that are no entity (new-lore candidates), or only a stub.
@@ -1100,23 +1183,39 @@ export class Fiction {
         seen.add(h.norm);
         const found = dict.lookup(h.name);
         if (!found.length)
-          add('Not in canon (candidate)', h.name, `“${h.name}” names nothing in the wiki: new lore? Offer it to the owner (wiki_promote_from_chapter) only if they want it.`, { block: b.uid });
+          add(
+            'Not in canon (candidate)',
+            h.name,
+            `“${h.name}” names nothing in the wiki: new lore? Offer it to the owner (wiki_promote_from_chapter) only if they want it.`,
+            { block: b.uid },
+          );
         else if (found.every((e) => this.svc.isStub(e.id)))
-          add('Unestablished in canon', h.name, `“${h.name}” is only a stub in the wiki (${found.map((e) => e.uid).join(', ')}).`, { block: b.uid, entity: found[0]!.uid });
+          add(
+            'Unestablished in canon',
+            h.name,
+            `“${h.name}” is only a stub in the wiki (${found.map((e) => e.uid).join(', ')}).`,
+            { block: b.uid, entity: found[0]!.uid },
+          );
       }
       for (const m of mentionsIn(b.content)) {
         try {
           const e = this.svc.store.follow(this.svc.store.entity(m));
           if (this.svc.isStub(e.id) && !seen.has(`stub:${e.uid}`)) {
             seen.add(`stub:${e.uid}`);
-            add('Unestablished in canon', e.display_name, `${e.display_name} is only a stub in the wiki.`, { block: b.uid, entity: e.uid });
+            add('Unestablished in canon', e.display_name, `${e.display_name} is only a stub in the wiki.`, {
+              block: b.uid,
+              entity: e.uid,
+            });
           }
         } catch {
           /* reported above */
         }
       }
     }
-    const counts = items.reduce<Record<string, number>>((c, i) => ({ ...c, [i.label]: (c[i.label] ?? 0) + 1 }), {});
+    const counts = items.reduce<Record<string, number>>(
+      (c, i) => ({ ...c, [i.label]: (c[i.label] ?? 0) + 1 }),
+      {},
+    );
     return {
       story: story.narrative.title,
       chapter: { uid: chapter.uid, name: chapter.name, ...(n.date ? { asOf: this.when(n.date) } : {}) },

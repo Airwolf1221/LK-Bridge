@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased — W4b.1 Fiction in the wiki
+
+Stories, plans and chapters now live in the wiki ([ADR 0120](adr/0120-w4b1-fiction-in-the-wiki.md)), ready for the
+switch-over, when LegendKeeper's AI REPOSITORY is frozen.
+
+- **Narratives are wiki data.** A story (its map), its acts, its chapter plans and its chapters are narrative documents
+  whose fields are held as data: number and title, act, in-world date (the dateline is written from it), place, POV,
+  characters present, locations, the plan↔chapter link, the plan's Question Gate, statuses. A person's life map belongs
+  to the person. Every change is a revision on the Review page that Revert undoes.
+- **The import makes them** from the LK-era pages and their sidebars (The Empire's Finest Mistake's Story Map, its four
+  Act Maps and Chapter 1 Plan; Mehrana al-Khalid's Life Map), counted in the report. A story's documents share one
+  folder, `<continuity> › <title>`.
+- **Nine fiction tools on the wiki**, replacing the `arkona_*` narrative tools: `wiki_story` (read), `wiki_story_create`,
+  `wiki_chapter_plan`, `wiki_chapter_save`, `wiki_chapter_insert`, `wiki_chapter_move`, `wiki_chapter_context` (read),
+  `wiki_chapter_check` (read) and `wiki_promote_from_chapter`. In shadow they work on the trial wiki.
+  - Chapter save: a new chapter or a revision of the same document (named, never by accident); the dateline written by
+    the tool; the prose read back word for word.
+  - **The Drafting Gate is the plan's own questions**: while a question about the plan is open the chapter is refused
+    (unless overridden with a reason, recorded on the chapter and on Review); once the owner has answered them all, the
+    gate is closed with no further step. `wiki_ask` can now be about a document.
+  - Insert and move renumber every later chapter and plan in one revision and never touch prose; reverting one does
+    too.
+  - Check reports Contradicts canon, Not in canon (candidate) and Unestablished in canon at the chapter's date;
+    promotion makes canon only when the owner asks, citing the chapter.
+- **Chapter prose is fiction**: it is not held to the names gate or the prose check, and never counts as canon evidence.
+- **The reader shows a story** at `/ui/w/story/<uid>`: its acts, then each chapter in order with its number, dateline,
+  status and the plan's Question Gate. The Documents page lists stories first.
+- **`wiki_guide` topic `fiction`.** The LK-era guides that name the old tools are marked superseded, pointing to it;
+  `wiki_read` and the reader show the note.
+- **The mononym ruling**: "None established (mononym)" and wording saying a surname is not established is now an
+  unresolved surname with the source's words as its note and a question for enrichment; settling wording ("None —
+  mononym") stays an established absence. The report counts both.
+- **Re-import the live wiki** (in shadow): `IMPORT_VERSION` is now `w4b-1`. Then re-clone the trial wiki.
+
 ## Unreleased — W4a.1 The reader's first-look fixes
 
 From the owner's first look at the live wiki (14 December). Presentation only, apart from one record the import now keeps.

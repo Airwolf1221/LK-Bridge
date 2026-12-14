@@ -228,7 +228,11 @@ deleted uids land on their targets, saying so), the entity page as of a date (he
 lives, document and generated tabs, sidebar), search with earlier names, browse, geography, documents and chronology;
 one ProseMirror schema module for the reader and the editor, documents rendered to HTML once per version and cached,
 references filled in when serving; round trips tested over the whole imported world; the trial's loose ends L1 to L5.
-**W4b**: the Tiptap editor on that schema, edit in place, pasted content cleaned, concurrent edits; collections.
+**W4b** (the owner's decision of 14 December: the switch-over comes before the editor): the switch-over, with fiction
+moved into the wiki. **W4b.1** ([ADR 0120](adr/0120-w4b1-fiction-in-the-wiki.md)): narratives as wiki data, the fiction
+tools rebuilt on the wiki, the reader's story view, the mononym ruling. **W4b.2**: primary mode completed (every tool
+classified, LegendKeeper frozen) and the nightly sweeps. **W4c**: the Tiptap editor on that schema, edit in place,
+pasted content cleaned, concurrent edits; collections.
 
 ### W5: maps, timelines and the gallery
 

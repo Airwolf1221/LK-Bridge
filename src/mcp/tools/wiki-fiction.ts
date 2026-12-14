@@ -15,8 +15,18 @@ import { defineTool } from './define.js';
 import { projectArg, type ToolDeps } from './shape.js';
 import { dateOf, type Ctx } from './wiki.js';
 
-const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
-const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
+const WRITE = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: false,
+} as const;
+const READ = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+} as const;
 
 /** What wiki-write.ts hands over: its write helpers and argument schemas. */
 export interface FictionKit {
@@ -46,7 +56,10 @@ export interface FictionKit {
 const text = (max: number, what: string) => z.string().min(1).max(max).describe(what);
 const numberArg = z.number().int().min(1).max(9999);
 const storyArg = text(300, 'The story: its title, or its document (d_…) as wiki_story gives it.');
-const continuityArg = text(200, 'The continuity (Main CANON, or an AU), when two stories share a title.').optional();
+const continuityArg = text(
+  200,
+  'The continuity (Main CANON, or an AU), when two stories share a title.',
+).optional();
 const summaryArg = text(300, 'What the change is, in a few words (shown on the Review page).').optional();
 const chapterRef = {
   story: storyArg.optional(),
@@ -70,7 +83,12 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
     access: 'read',
     description:
       'Fiction in the wiki (wiki_guide topic fiction). Without story: the wiki’s stories and life maps, by continuity. With story: the story as acts, then each chapter position in order with its plan (planned date, Question Gate open or closed) and its chapter (dateline, status, POV, any Drafting Gate override), each by document (d_…) for wiki_read. Narrative documents are fiction, never canon evidence. Cost: none (the wiki only).',
-    inputSchema: z.object({ story: storyArg.optional(), continuity: continuityArg, wiki: wikiArg, project: projectArg }),
+    inputSchema: z.object({
+      story: storyArg.optional(),
+      continuity: continuityArg,
+      wiki: wikiArg,
+      project: projectArg,
+    }),
     annotations: READ,
     handler: (a) =>
       read(a, (c) => {
@@ -79,7 +97,9 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
           const all = f.stories();
           return {
             stories: all.filter((s) => s.role === 'story'),
-            lifeMaps: all.filter((s) => s.role === 'lifeMap').map(({ uid, title, continuity }) => ({ uid, title, continuity })),
+            lifeMaps: all
+              .filter((s) => s.role === 'lifeMap')
+              .map(({ uid, title, continuity }) => ({ uid, title, continuity })),
             continuities: f.continuities(),
           };
         }
@@ -134,7 +154,9 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
       story: storyArg,
       continuity: continuityArg,
       number: numberArg.describe('The chapter’s number.'),
-      act: numberArg.optional().describe('Its act, when the story has acts and the number does not say which.'),
+      act: numberArg
+        .optional()
+        .describe('Its act, when the story has acts and the number does not say which.'),
       title: text(150, 'The chapter’s working title.').optional(),
       plannedDate: text(200, 'The planned in-world date (the calendar reads it).').nullable().optional(),
       pov: text(300, 'The POV character (uid, address or name).').nullable().optional(),
@@ -158,7 +180,9 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
         .min(1)
         .max(200_000)
         .optional()
-        .describe('A new plan’s text (annotated Markdown without anchors), in place of the template’s headings.'),
+        .describe(
+          'A new plan’s text (annotated Markdown without anchors), in place of the template’s headings.',
+        ),
       summary: summaryArg,
       wiki: wikiArg,
       project: projectArg,
@@ -173,7 +197,9 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
           number: a.number,
           ...(a.act !== undefined ? { act: a.act } : {}),
           ...(a.title ? { title: a.title } : {}),
-          ...(a.plannedDate !== undefined ? { date: a.plannedDate === null ? null : date(c, a.plannedDate) } : {}),
+          ...(a.plannedDate !== undefined
+            ? { date: a.plannedDate === null ? null : date(c, a.plannedDate) }
+            : {}),
           ...(a.pov !== undefined ? { pov: a.pov === null ? null : entityOf(c, a.pov) } : {}),
           ...(a.gate ? { gate: a.gate } : {}),
           ...(a.status ? { status: a.status } : {}),
@@ -182,14 +208,22 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
         let ops = p.ops;
         if (a.markdown) {
           if (!p.created)
-            throw new WikiError('INVALID', 'The plan exists: edit its text with wiki_edit (read it with wiki_read first).');
+            throw new WikiError(
+              'INVALID',
+              'The plan exists: edit its text with wiki_edit (read it with wiki_read first).',
+            );
           // The text in place of the template's headings.
           ops = [
             ...ops.filter((o) => (o as { op: string }).op !== 'insert_block'),
             ...c.svc.planMarkdownNew(c.slug, '$plan', a.markdown, 'pm').ops,
           ];
         }
-        return { ...run(c, ctx, ops, { summary: a.summary ?? p.summary }), plan: p.plan, new: p.created, notes: p.notes };
+        return {
+          ...run(c, ctx, ops, { summary: a.summary ?? p.summary }),
+          plan: p.plan,
+          new: p.created,
+          notes: p.notes,
+        };
       }),
   });
 
@@ -203,10 +237,21 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
       story: storyArg,
       continuity: continuityArg,
       number: numberArg.describe('The chapter’s number.'),
-      chapter: text(40, 'Revising: the chapter’s document (d_…), as wiki_story or wiki_read gave it.').optional(),
-      title: text(150, 'Its title (required for a new chapter; a new one renames it).').optional(),
-      act: numberArg.optional().describe('Its act, when the story has acts and the number does not say which.'),
-      inWorldDate: text(200, 'The in-world date: exact, or an approximate range (the dateline is written from it).'),
+      chapter: text(
+        40,
+        'Revising: the chapter’s document (d_…), as wiki_story or wiki_read gave it.',
+      ).optional(),
+      title: text(
+        150,
+        'Its title (a new chapter takes its plan’s working title unless given one; a new title renames it).',
+      ).optional(),
+      act: numberArg
+        .optional()
+        .describe('Its act, when the story has acts and the number does not say which.'),
+      inWorldDate: text(
+        200,
+        'The in-world date: exact, or an approximate range (the dateline is written from it).',
+      ),
       place: text(200, 'The place, after the date in the dateline.').nullable().optional(),
       pov: text(300, 'The POV character (uid, address or name).').optional(),
       charactersPresent: z.array(text(300, 'A character (uid, address or name).')).max(100).optional(),
@@ -216,12 +261,16 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
         .string()
         .min(1)
         .max(400_000)
-        .describe('The prose, in annotated Markdown (wiki_guide markdown), without the dateline. Revising: as wiki_read gave it, anchors kept.'),
+        .describe(
+          'The prose, in annotated Markdown (wiki_guide markdown), without the dateline. Revising: as wiki_read gave it, anchors kept.',
+        ),
       overrideGate: z
         .object({ reason: z.string().trim().min(1).max(500) })
         .strict()
         .optional()
-        .describe('Save although the plan’s Question Gate is open: why (recorded on the chapter and on Review).'),
+        .describe(
+          'Save although the plan’s Question Gate is open: why (recorded on the chapter and on Review).',
+        ),
       summary: summaryArg,
       wiki: wikiArg,
       project: projectArg,
@@ -248,7 +297,10 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
         });
         const summary = a.summary ?? p.summary;
         const r = run(c, ctx, p.ops, {
-          summary: p.gate?.state === 'open' && a.overrideGate ? `${summary}: ${a.overrideGate.reason}`.slice(0, 300) : summary,
+          summary:
+            p.gate?.state === 'open' && a.overrideGate
+              ? `${summary}: ${a.overrideGate.reason}`.slice(0, 300)
+              : summary,
         });
         const back = f.readBack(p.chapter, p.prose);
         return {
@@ -377,9 +429,21 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
       type: text(60, 'as entity: its type (character, place, …).').optional(),
       name: text(300, 'as entity: its name.').optional(),
       entity: text(300, 'as facts or text: the existing entity (uid, address or name).').optional(),
-      facts: z.array(kit.factArg).max(50).optional().describe('as entity or facts: the facts, as wiki_set_facts takes them.'),
-      document: text(40, 'as text: the document (d_…) the Markdown is added to (default: the entity’s first).').optional(),
-      markdown: z.string().min(1).max(50_000).optional().describe('as entity or text: prose (annotated Markdown without anchors).'),
+      facts: z
+        .array(kit.factArg)
+        .max(50)
+        .optional()
+        .describe('as entity or facts: the facts, as wiki_set_facts takes them.'),
+      document: text(
+        40,
+        'as text: the document (d_…) the Markdown is added to (default: the entity’s first).',
+      ).optional(),
+      markdown: z
+        .string()
+        .min(1)
+        .max(50_000)
+        .optional()
+        .describe('as entity or text: prose (annotated Markdown without anchors).'),
     })
     .strict();
 
@@ -421,9 +485,13 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
         const ops: unknown[] = [];
         for (const it of a.items) {
           if (it.as === 'entity') {
-            if (!it.type || !it.name) throw new WikiError('INVALID', `${it.candidate}: as entity needs type and name.`);
+            if (!it.type || !it.name)
+              throw new WikiError('INVALID', `${it.candidate}: as entity needs type and name.`);
             const me = kit.freshRef(c, undefined, it.name, taken);
-            ops.push({ op: 'create_entity', ref: me, type: it.type, name: it.name }, ...kit.factOps(c, me, withNote(it.facts)));
+            ops.push(
+              { op: 'create_entity', ref: me, type: it.type, name: it.name },
+              ...kit.factOps(c, me, withNote(it.facts)),
+            );
             if (it.markdown) {
               const doc = kit.freshRef(c, undefined, `${it.name} document`, taken);
               ops.push(
@@ -445,7 +513,11 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
           if (!doc) {
             const e = c.svc.entity(c.slug, entityOf(c, it.entity!));
             doc = e.documents[0]?.uid;
-            if (!doc) throw new WikiError('INVALID', `${it.candidate}: ${e.name} has no document: name one, or make one.`);
+            if (!doc)
+              throw new WikiError(
+                'INVALID',
+                `${it.candidate}: ${e.name} has no document: name one, or make one.`,
+              );
           }
           const blocks = c.svc.document(doc).blocks;
           ops.push(
