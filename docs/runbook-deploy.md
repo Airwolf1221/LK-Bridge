@@ -1408,6 +1408,33 @@ sudo -u lkbridge /opt/lk-bridge/app/deploy/markdown-roundtrip.sh --project arkon
   reproduction of each failing page beside it. Exit code 0 when every page passed, 1 when a page failed or could not be
   read, 2 when it refused to run. `--root <resourceId>` checks a subtree; `--list-keep paragraph` lists keep regions.
 
+## Tests and CI (CI1)
+
+The whole suite is about 92 minutes of test time (`test/ci-timings.json`). GitHub runs it in nine shards in about 8
+minutes (`.github/workflows/ci.yml`), at no cost: the repository is public, and standard hosted runners are free for
+public repositories. So a coding session does **not** run the suite in its own container
+([ADR 0117](adr/0117-ci1-checks-run-on-github-not-in-the-session.md)). It uses two scripts, on a computer or in a session,
+never on the server:
+
+```bash
+npm run check:quick   # while working: typecheck, eslint and prettier on the files changed against origin/main, then the test files you changed and the tests that depend on your source changes
+npm run ci:wait       # after pushing: wait for CI's `check` on HEAD (or `npm run ci:wait <sha>`), then print each job and any failure's log
+```
+
+- **`check:quick`** ends by printing what ran and what it left to CI. If the related tests add up to more than 5 minutes
+  in `test/ci-timings.json`, only the changed test files run and it says so (CI covers the rest). It exits 1 when a step
+  failed. It never runs the whole suite.
+- **`ci:wait [sha]`** polls GitHub's REST check runs once a minute, quietly (it needs `gh` signed in and a pushed commit),
+  until the job `check` completes. It prints one line per job and the workflow run's address. For each job that failed it
+  prints the job's name and the last 60 lines of its log. Exit 0 when `check` is green, 1 otherwise, including after 45
+  minutes (`--timeout <minutes>` and `--interval <seconds>` change that). A docs-only change starts no CI run (the
+  workflow ignores them), so after five minutes with no runs it says so.
+- A failure: read the log tail, rerun only the failing files (`npx vitest run test/path/one.test.ts`), fix, push and wait
+  again. A session finishes when `check` is green; it opens the pull request to `main` as a draft, marks it ready for
+  review then, and links the run in its report.
+- **`npm run ci` stays** for a person who wants everything on their own machine (typecheck, lint, format, the registry
+  and drift checks, the whole suite, the browser tests; see "Browser tests" below for Chromium).
+
 ## Browser tests
 
 `npm run test:e2e` drives the real dashboard in Chromium against a real bridge on a **mock** LegendKeeper, with throwaway
