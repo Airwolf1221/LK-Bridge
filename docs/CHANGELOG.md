@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased — W3b.1 Identity-copy findings from positive evidence only
+
+- **A finding needs something definite and wrong** ([ADR 0116](adr/0116-w3b1-identity-copy-findings-from-positive-evidence.md)).
+  A relationship page's copy of a participant's naming culture, surname or given name makes a finding only when it
+  gives them a term of the field's own vocabulary (the values the wiki's facts use, a culture's aliases joined) that
+  is neither their current value nor a former one. A copy that only lacks their value, describes ("retain their
+  individual … naming histories"), defers ("separately established", "not parsed as") or uses words outside the
+  vocabulary no longer finds anything. On the owner's live import of 14 December this takes 52 findings from 36
+  copies down to six: Soraya, Emine, Zayn, Nesrin and Al-Mansur XII (Menkheti), and Nahla (Faerie as her original
+  culture).
+- **Attribution.** "Name: value", "value (Name)", "value for Name", "Name value", any of the participant's names;
+  "both", "both spouses", "(both)" for everyone. A part naming nobody only agrees, and is listed behind a finding made
+  elsewhere for the same term; in a copy naming some participants, a single-term part speaks of the ones left out.
+- **Earlier values are enrichment.** "formerly X", "born X", "X by birth", "X upbringing", "original", "historical",
+  "adopted" values that the participant's facts don't record are listed as enrichment notes in the report and its
+  JSON (`facts.identityCopies.enrichment`), not findings, unless the facts record an original value they contradict.
+  Naeri's "Menkheti upbringing" is a note.
+- **One finding per participant and field**, listing every page behind it; a finding found again takes its new
+  wording, so its pages stay current. The old per-page findings resolve themselves on the next import.
+- `IMPORT_VERSION` is now `w3b-2`: rebuild the live wiki to apply it.
+
 ## Unreleased — OPS3 Deploys with no flags to remember, and processes that tell the truth
 
 > **Deploying this release:** the deploy script installed before it still needs its flags, once:

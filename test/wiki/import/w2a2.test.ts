@@ -41,8 +41,8 @@ const blocksOf = (entity: string, doc: string) => {
 
 describe('the import version', () => {
   it('is bumped, so every page is written again', () => {
-    // W3b (ADR 0114): places gain contained_in from the LegendKeeper hierarchy.
-    expect(IMPORT_VERSION).toBe('w3b-1');
+    // W3b.1 (ADR 0116): identity copies read on positive evidence (W3b: places gained contained_in).
+    expect(IMPORT_VERSION).toBe('w3b-2');
   });
 });
 

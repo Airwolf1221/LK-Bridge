@@ -13,7 +13,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { Findings } from '../../../src/wiki/checks/findings.js';
-import { compareIdentityCopy, copyContent } from '../../../src/wiki/import/identity-copies.js';
+import { compareIdentityCopy, vocabulary } from '../../../src/wiki/import/identity-copies.js';
 import { participantParts, runImport } from '../../../src/wiki/import/importer.js';
 import { summarise, type ImportReport } from '../../../src/wiki/import/report.js';
 import { readRulingsFile, rulingsFileSchema, type OwnerRuling } from '../../../src/wiki/import/rulings.js';
@@ -151,7 +151,8 @@ function specs(): PageSpec[] {
       [
         ['halime', 'Halime al-Sabri', []],
         ['nadira', 'Nadira al-Khalid', []],
-        ['daryavan', 'Daryavan Arshama', []],
+        // W3b.1 (ADR 0116): Daryavan's Menkheti puts it in the wiki's vocabulary of naming cultures.
+        ['daryavan', 'Daryavan Arshama', [['Naming Culture', 'Menkheti']]],
         [
           'thuraiya',
           'Thuraiya al-Noor',
@@ -835,7 +836,7 @@ describe('the identity-copy check', () => {
       ['[BSRC] Soraya bint al-Noor & Zayn al-Mulk - Relationship', ['Soraya bint al-Noor', 'Zayn al-Mulk']],
       ['[BSRC] Thuraiya al-Noor & Zayn al-Mulk - Relationship', ['Zayn al-Mulk']],
     ]);
-    expect(summarise(r)).toContain('disagrees for Zayn al-Mulk;');
+    expect(summarise(r)).toContain('Zayn al-Mulk, Naming Culture: “Menkheti” against “Khayali”, on 2 pages:');
   });
 
   it('records each disagreement as an open finding on the participant; a re-import finds them again, resolves the gone and never raises the dismissed (W3b)', async () => {
@@ -854,19 +855,15 @@ describe('the identity-copy check', () => {
         .findings.map((x) => `${svc.store.entity(x.entity_id!).display_name}: ${x.text}`)
         .sort();
     const r1 = await run();
-    expect(r1.facts.identityCopies.findings).toEqual({ raised: 3, open: 3, resolved: 0 });
+    expect(r1.facts.identityCopies.findings).toEqual({ raised: 2, open: 2, resolved: 0 });
     expect(open()).toEqual([
-      expect.stringMatching(
-        /^Soraya bint al-Noor: The relationship page “\[BSRC\] Soraya bint al-Noor & Zayn al-Mulk - Relationship” gives Soraya bint al-Noor’s Naming Culture as “Soraya and Zayn Menkheti; both raised at court”, but Soraya bint al-Noor’s own is “Khayali”\.$/,
-      ),
-      expect.stringMatching(
-        /^Zayn al-Mulk: The relationship page “\[BSRC\] Soraya bint al-Noor & Zayn al-Mulk/,
-      ),
-      expect.stringMatching(/^Zayn al-Mulk: The relationship page “\[BSRC\] Thuraiya al-Noor & Zayn al-Mulk/),
+      'Soraya bint al-Noor: The relationship page “[BSRC] Soraya bint al-Noor & Zayn al-Mulk - Relationship” gives Soraya bint al-Noor’s Naming Culture as “Menkheti”, but Soraya bint al-Noor’s own is “Khayali”.',
+      // W3b.1: one finding per participant and field, with every page behind it.
+      'Zayn al-Mulk: 2 relationship pages “[BSRC] Soraya bint al-Noor & Zayn al-Mulk - Relationship” and “[BSRC] Thuraiya al-Noor & Zayn al-Mulk - Relationship” give Zayn al-Mulk’s Naming Culture as “Menkheti”, but Zayn al-Mulk’s own is “Khayali”.',
     ]);
     const r2 = await run();
-    expect(r2.facts.identityCopies.findings).toEqual({ raised: 0, open: 3, resolved: 0 });
-    // The owner dismisses one; the page is put right for another: neither is open after the next re-import.
+    expect(r2.facts.identityCopies.findings).toEqual({ raised: 0, open: 2, resolved: 0 });
+    // The owner dismisses Soraya's; one of the two pages behind Zayn's is put right: his stays open, naming the other.
     const findings = new Findings(svc.store);
     const wikiId = svc.wiki(WIKI).id;
     const sz = findings
@@ -887,14 +884,29 @@ describe('the identity-copy check', () => {
           : p,
       ),
     );
-    expect(r3.facts.identityCopies.findings).toEqual({ raised: 0, open: 1, resolved: 1 });
+    expect(r3.facts.identityCopies.findings).toEqual({ raised: 0, open: 1, resolved: 0 });
     expect(open()).toEqual([
       expect.stringMatching(/^Zayn al-Mulk: The relationship page “\[BSRC\] Soraya bint al-Noor & Zayn/),
     ]);
+    // Both pages put right: Zayn's resolves; Soraya's, dismissed, is never raised again.
+    const r4 = await run((all) =>
+      all.map((p) =>
+        p.id === 'r-tz' || p.id === 'r-sz'
+          ? {
+              ...p,
+              rows: p.rows!.map((x) =>
+                (x as { id: string }).id === 'nc' ? row('nc', 'Naming Culture', t('Both Khayali')) : x,
+              ),
+            }
+          : p,
+      ),
+    );
+    expect(r4.facts.identityCopies.findings).toEqual({ raised: 0, open: 0, resolved: 1 });
+    expect(open()).toEqual([]);
   });
 
   const person = (participant: string, names: string[], values: string[]) => ({ participant, names, values });
-  it('agrees when either contains the other once notes are dropped; placeholders only when nothing else', () => {
+  it('agrees with parts naming nobody and with terms outside the vocabulary; placeholders only when nothing else (W3b.1)', () => {
     expect(
       compareIdentityCopy('Kawasaki; Nakai (historical)', [
         person('Kawasaki Kumiko', ['Kawasaki Kumiko', 'Kumiko'], ['Kawasaki']),
@@ -908,7 +920,6 @@ describe('the identity-copy check', () => {
     expect(compareIdentityCopy('Not applicable — shared relationship page', [])).toEqual({
       kind: 'placeholder',
     });
-    expect(copyContent('Not applicable - shared relationship (Murad: Menkheti)')).toBe('Murad: Menkheti');
     expect(
       compareIdentityCopy('Not applicable - shared relationship (Murad: Menkheti)', [
         person('Murad', ['Murad'], ['Menkheti']),
@@ -920,9 +931,15 @@ describe('the identity-copy check', () => {
         person('Nadira', ['Nadira al-Khalid', 'Nadira'], ['Khayali']),
         person('Mehrana', ['Mehrana al-Khalid', 'Mehrana'], ['Khalidi']),
       ]),
-    ).toEqual({ kind: 'disagree', who: ['Nadira'] });
-    // No stemming.
-    expect(compareIdentityCopy('Moon Elven', [person('Ilse', ['Ilse'], ['Moon Elf'])]).kind).toBe('disagree');
+    ).toEqual({ kind: 'agree' }); // Akashan Wishmaker is no naming culture of this wiki's: no positive evidence
+    // No stemming: two terms of the vocabulary are two values unless an entity's names join them.
+    expect(
+      compareIdentityCopy(
+        'Ilse: Moon Elven',
+        [person('Ilse', ['Ilse'], ['Moon Elf'])],
+        vocabulary(['Moon Elven']),
+      ),
+    ).toEqual({ kind: 'disagree', who: ['Ilse'] });
   });
 
   it('lists a copy with nobody to compare with apart, never as a disagreement', () => {
