@@ -60,6 +60,8 @@ export function perOpTools(deps: ToolDeps): McpToolProvider[] {
     return defineTool({
       name,
       lowLevel: true,
+      // W3b.2 (ADR 0117): the per-operation tools arrived with the MCP tools themselves.
+      since: 'Chunk 3',
       title: op.summary,
       access: isWrite ? 'write' : 'read',
       description:

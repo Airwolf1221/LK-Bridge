@@ -75,7 +75,13 @@ import {
   type GuardThresholds,
 } from './plan.js';
 import { checkCalendar, pairChronologyRows, type ChronologyDoc } from './chronology.js';
-import { readIdentityCopies, vocabulary, type CopyInput, type Vocabulary } from './identity-copies.js';
+import {
+  isPlaceholderName,
+  readIdentityCopies,
+  vocabulary,
+  type CopyInput,
+  type Vocabulary,
+} from './identity-copies.js';
 import { Findings, type Found } from '../checks/findings.js';
 import { emptyReport, finishReport, type ImportReport } from './report.js';
 import { layWorld, type BridgeReader, type ProjectInfo, type World } from './source.js';
@@ -91,8 +97,13 @@ const NAV_REASON = 'a [NAV] index';
 
 /** W2b (part 4 item 2): the identity fields a relationship page copies from its participants. */
 const IDENTITY_COPY = new Set(['culture', 'surname', 'given_name']);
+/** W3b.2: the fact fields that hold a name: a placeholder in one is no name. */
+const NAME_FIELDS = new Set(['surname', 'given_name']);
+/** W3b.2: a name field's names, its placeholders (“None established”) set aside. */
+const nameValues = (text: string) => parseAliases(text).filter((a) => !isPlaceholderName(a.name));
 
-export const IMPORT_VERSION = 'w3b-2';
+/** W3b.2 (ADR 0117): placeholders in name fields make no fact (W3b.1, ADR 0116, set w3b-2 too). */
+export const IMPORT_VERSION = 'w3b-3';
 const NOTE = 'imported without dates';
 const PLACEHOLDERS = new Set([
   'unestablished',
@@ -902,7 +913,7 @@ export class Importer {
         if (!strong) continue;
         if (c.canonicalName) set.add(normKey(c.canonicalName));
         for (const key of ['Aliases', 'Former Names', 'Former Name', 'Previous Names'])
-          for (const a of parseAliases(rowOf(c.rows, key)?.text ?? '')) set.add(normKey(a.name));
+          for (const a of nameValues(rowOf(c.rows, key)?.text ?? '')) set.add(normKey(a.name));
       }
       namesCache.set(index.id, set);
       return set;
@@ -1824,7 +1835,7 @@ export class Importer {
             roleAfter(p.display, anchor.display) !== null));
       if (!naming) continue;
       for (const key of ['Aliases', 'Former Names', 'Former Name', 'Previous Names'])
-        for (const a of parseAliases(rowOf(p.rows, key)?.text ?? '')) out.add(normKey(a.name));
+        for (const a of nameValues(rowOf(p.rows, key)?.text ?? '')) out.add(normKey(a.name));
     }
     out.delete('');
     return out;
@@ -2722,7 +2733,7 @@ export class Importer {
       });
       if (numbered.length) why.push(`pages with a regnal numeral beside the plain name (${numbered.length})`);
       const noted = pages.flatMap((p) =>
-        parseAliases(rowOf(p.rows, 'Aliases')?.text ?? '').filter(
+        nameValues(rowOf(p.rows, 'Aliases')?.text ?? '').filter(
           (a) => a.note && /\bregnal name\b|\bincarnation\b|\breborn\b|\brebirth\b/i.test(a.note),
         ),
       );
@@ -3385,8 +3396,15 @@ export class Importer {
           continue;
         }
         if (t.as === 'alias') {
-          // W2b (amendment A): top-level separators only; a bracketed note is a note on its name.
-          for (const a of parseAliases(r.text)) if (!aliases.has(a.name)) aliases.set(a.name, a.note);
+          // W2b (amendment A): top-level separators only; a bracketed note is a note on its name. W3b.2: a placeholder
+          // (“None established”) is no name: no fact, counted in the report.
+          for (const a of parseAliases(r.text)) {
+            if (isPlaceholderName(a.name)) {
+              this.countPlaceholderName(s, a.name);
+              continue;
+            }
+            if (!aliases.has(a.name)) aliases.set(a.name, a.note);
+          }
           continue;
         }
         // A Dependencies or Related Sources row: a typed link, written by the links pass (W2a.2, `linksOf`).
@@ -3427,6 +3445,10 @@ export class Importer {
             continue;
           }
           for (const e of es) add(t.property, { entity: e }, undated());
+        } else if (NAME_FIELDS.has(t.property) && isPlaceholderName(r.text)) {
+          // W3b.2: a surname or given name of “None established” is no name.
+          this.countPlaceholderName(s, r.text);
+          continue;
         } else add(t.property, { text: r.text }, undated());
         this.report.facts.mapped++;
       }
@@ -3530,6 +3552,10 @@ export class Importer {
     }
     // Former names (renames carry real-world times, never in-world dates: undated, ended by the present).
     for (const old of this.formerNames(s)) {
+      if (isPlaceholderName(old)) {
+        this.countPlaceholderName(s, old);
+        continue;
+      }
       add(
         'name',
         { text: old },
@@ -3563,6 +3589,18 @@ export class Importer {
     return /^lk:\/\/([A-Za-z0-9_-]+)$/i.exec(uri)?.[1] ?? null;
   }
   private docPage: Map<string, string> | null = null;
+
+  /** W3b.2: a placeholder in a name field (an alias, a former name, a surname, a given name), counted per subject. */
+  private readonly placeholderSubjects = new Set<string>();
+  private countPlaceholderName(s: Subject, value: string): void {
+    const p = (this.report.names.placeholders ??= { values: 0, entities: 0, examples: [] });
+    p.values++;
+    if (!this.placeholderSubjects.has(s.key)) {
+      this.placeholderSubjects.add(s.key);
+      p.entities++;
+      if (p.examples.length < 10) p.examples.push(`${s.name}: “${value}”`);
+    }
+  }
 
   private renamesByName: Map<string, string[]> | null = null;
   private formerNames(s: Subject): string[] {

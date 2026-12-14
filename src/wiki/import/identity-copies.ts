@@ -42,6 +42,32 @@ const HERITAGE =
   /(?:\b(?:with|of|has|have|also has|retains?|keeps?|keeping)\s+)?(?:[\p{L}\p{N}'’-]+\s+){0,3}(?:heritage|descent|ancestry|roots|origins?|bloodline|blood|inheritance)\b/giu;
 const BOTH = /\bboth\b/iu;
 
+/** Words that, beside a placeholder or a deferral, carry no name of their own (“None established”, “none yet”). */
+const NAME_FILLER =
+  /\b(?:established|yet|so far|currently|at present|given|known|recorded|assigned|specified|determined|confirmed|noted|listed|applicable|this|source|none|no|nil|not|n\/a|na)\b/giu;
+/** A placeholder written as punctuation alone (“?”, “—”, “…”). */
+const NO_NAME = /^[\s?\-–—…./]*$/u;
+
+/**
+ * W3b.2 (ADR 0117), on W3b.1's recognisers (ADR 0116): whether a name field's value (an alias, a former name, a
+ * surname, a given name) is a placeholder, not a name. It is one when nothing is left once the identity copies' own
+ * placeholder lead-in (`LEAD_IN`: “Not applicable”, “n/a” …) and describe-or-defer phrases (`DESCRIBE`: “Unestablished”,
+ * “Unknown”, “not assigned by this source”, “see her own page” …) are set aside, with the filler words a name field
+ * adds to them (“None established”, “None yet”, “None recorded”), brackets and punctuation. A name that only contains
+ * such a word (“Unknown Soldier”, “Nonesuch”, “Established One”) is a name.
+ */
+export function isPlaceholderName(value: string): boolean {
+  const v = value.trim();
+  if (NO_NAME.test(v)) return true;
+  NAME_FILLER.lastIndex = 0;
+  const rest = v
+    .replace(LEAD_IN, ' ')
+    .replace(new RegExp(DESCRIBE.source, 'giu'), ' ')
+    .replace(NAME_FILLER, ' ');
+  NAME_FILLER.lastIndex = 0;
+  return !hasWords(rest);
+}
+
 export type Mark = 'earlier' | 'adopted' | 'later';
 /** Marker words before a term (“formerly Rangawan”, “adopted Shahravi”). */
 const PRE: Record<string, Mark> = {

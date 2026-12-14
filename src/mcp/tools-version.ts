@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import * as z from 'zod';
 import type { Db } from '../db/open.js';
 import type { McpToolProvider } from './server.js';
+import { newestOf } from './tool-stages.js';
 
 /** A connection's tools version: the hash of its tools, how many, and the build. */
 export interface ToolsVersion {
@@ -29,6 +30,13 @@ export interface ToolsVersion {
   readonly tools: number;
   /** The package version, and the commit when the checkout can be read (`1.0.2+a87504b`). */
   readonly build: string;
+  /**
+   * W3b.2 (ADR 0117): the newest tools and options this connection is shown, derived from the stage each arrived in
+   * (src/mcp/tool-stages.ts), so a person can check their chat's list.
+   */
+  readonly newest?: readonly string[];
+  /** The stage they arrived in. */
+  readonly newestStage?: string;
 }
 
 const fingerprints = new WeakMap<McpToolProvider, string>();
@@ -64,7 +72,13 @@ export function toolFingerprint(t: McpToolProvider): string {
 export function toolsVersionOf(tools: readonly McpToolProvider[], build: string): ToolsVersion {
   const h = createHash('sha256');
   for (const fp of tools.map(toolFingerprint).sort()) h.update(fp).update('\n');
-  return { id: h.digest('hex').slice(0, 8), tools: tools.length, build };
+  const newest = newestOf(tools);
+  return {
+    id: h.digest('hex').slice(0, 8),
+    tools: tools.length,
+    build,
+    ...(newest ? { newest: newest.words, newestStage: newest.stage } : {}),
+  };
 }
 
 /**
@@ -176,20 +190,31 @@ export function versionStamp(v: ToolsVersion, listed: string | null): string {
     : ` · tools ${v.id}`;
 }
 
-/** What `bridge_info` and the guide's head say about the versions. */
+/**
+ * What `bridge_info` and the guide's head say about the versions. W3b.2 (ADR 0117): the bridge cannot see the tool list
+ * a chat holds; it knows only the list this connection (the key or sign-in, shared by every chat on it) last fetched.
+ * So it says that, and names the newest tools: a chat whose list lacks one holds an older list, whatever the record says.
+ */
 export function versionReport(v: ToolsVersion, listed: string | null) {
+  const newest = v.newest?.length
+    ? ` The newest tools and options (${v.newestStage}) are ${v.newest.join(', ')}: if your tool list lacks any of them, it is older.`
+    : '';
   return {
     version: v.id,
     build: v.build,
     tools: v.tools,
-    yourList: listed,
-    current: listed === null ? null : listed === v.id,
+    lastFetched: listed,
+    lastFetchedIsCurrent: listed === null ? null : listed === v.id,
+    knows:
+      'the list this connection last fetched (every chat on this connection shares the record; a chat opened before that fetch may still hold an older list)',
+    ...(v.newest?.length ? { newest: v.newest, newestStage: v.newestStage } : {}),
     note:
-      listed === null
-        ? 'The bridge has no record of the tool list this connection was given; if a tool looks different from its description, ask the person to refresh the connector’s tools.'
+      (listed === null
+        ? 'The bridge has no record of a tool list fetched by this connection; if a tool looks different from its description, ask the person to refresh the connector’s tools.'
         : listed === v.id
-          ? 'Your tool list is the bridge’s current one.'
-          : 'Your tool list is older than the bridge’s: ask the person to refresh this connector’s tools in their app (ChatGPT: the connector’s Refresh; Claude: reconnect it, or start a new chat), then use the new list.',
+          ? 'The list this connection last fetched is the bridge’s current one; this chat’s own list may be older if it was opened before that fetch.'
+          : 'The list this connection last fetched is older than the bridge’s: ask the person to refresh this connector’s tools in their app (ChatGPT: the connector’s Refresh; Claude: reconnect it, or start a new chat), then use the new list.') +
+      newest,
   };
 }
 

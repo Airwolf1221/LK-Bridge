@@ -131,7 +131,7 @@ function infoTool(deps: ToolDeps) {
     title: 'Bridge information',
     access: 'read',
     description:
-      'Shows the bridge version, the tools version (a hash of the tools you are shown, with the build; `tools.current` false means your tool list is older than the bridge’s: ask the person to refresh this connector’s tools), the project’s name and your key’s role, the read-only and paused flags, the writer pool, and who YOU are: your profile, your live scope (read, propose or write) and whether your writes are direct or proposals. Use it to learn what you may do; for the budget use bridge_budget. Cost: usually none (cached for 10 minutes).',
+      'Shows the bridge version, the tools version (a hash of the tools you are shown, with the build; the bridge knows only the list this connection last fetched, not this chat’s: `tools.lastFetchedIsCurrent` false means that list is older, and `tools.newest` names the newest tools and options, so if your list lacks one, ask the person to refresh this connector’s tools), the project’s name and your key’s role, the read-only and paused flags, the writer pool, and who YOU are: your profile, your live scope (read, propose or write) and whether your writes are direct or proposals. Use it to learn what you may do; for the budget use bridge_budget. Cost: usually none (cached for 10 minutes).',
     inputSchema: z.object({ project: projectArg }),
     annotations: READ_ANNOTATIONS,
     handler: ({ project: asked }, ctx) =>

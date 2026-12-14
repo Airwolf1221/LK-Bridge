@@ -236,7 +236,14 @@ export interface ImportReport {
     gaps: number;
     other: { kind: string; count: number }[];
   };
-  names: { former: number };
+  names: {
+    former: number;
+    /**
+     * W3b.2: placeholders in name fields (“None established” as an alias, a former name, a surname or a given name):
+     * no fact was made of them. Values, the entities they were on, and a few examples.
+     */
+    placeholders?: { values: number; entities: number; examples: string[] };
+  };
   events: {
     total: number;
     dated: number;
@@ -665,7 +672,7 @@ export function summarise(r: ImportReport): string {
     `Mentions: ${n(r.mentions.total)}, ${n(r.mentions.resolved)} resolved, ${n(r.mentions.unresolved.length)} unresolved. Facts: ${n(r.facts.mapped)} mapped, ${n(r.facts.unmapped.length)} unmapped, ${r.facts.unknownFields.size} unknown sidebar fields.`,
   );
   lines.push(
-    `Events: ${n(r.events.total)} (${n(r.events.dated)} dated; ${n(r.events.fromTableRows)} from chronology table rows with no timeline event; ${n(r.events.placeholders)} timeline placeholders skipped)${r.events.tableRows ? `; chronology table rows ${n(r.events.tableRows.rows)}, ${n(r.events.tableRows.paired)} paired with their timeline event by the chronology check's pairing` : ''}. Life dates: ${r.lifeDates.imported} imported, ${r.lifeDates.conflicting.length} conflicting, ${r.lifeDates.unreadable.length} unreadable, ${r.lifeDates.gaps} gaps. Former names: ${r.names.former}. Rulings: ${r.rulings.imported}. Retired descriptions: ${r.retired}.`,
+    `Events: ${n(r.events.total)} (${n(r.events.dated)} dated; ${n(r.events.fromTableRows)} from chronology table rows with no timeline event; ${n(r.events.placeholders)} timeline placeholders skipped)${r.events.tableRows ? `; chronology table rows ${n(r.events.tableRows.rows)}, ${n(r.events.tableRows.paired)} paired with their timeline event by the chronology check's pairing` : ''}. Life dates: ${r.lifeDates.imported} imported, ${r.lifeDates.conflicting.length} conflicting, ${r.lifeDates.unreadable.length} unreadable, ${r.lifeDates.gaps} gaps. Former names: ${r.names.former}.${r.names.placeholders ? ` Placeholder names (no fact made): ${n(r.names.placeholders.values)} on ${n(r.names.placeholders.entities)} entities (${r.names.placeholders.examples.slice(0, 3).join('; ')}).` : ''} Rulings: ${r.rulings.imported}. Retired descriptions: ${r.retired}.`,
   );
   const ip = r.imagePass;
   if (r.content.proseAddresses)

@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased — W3b.2 The names gate checks what changed; linked vocabulary counts; trial-test fixes
+
+From the owner's trial of W3b on the trial wiki (14 December; [ADR 0117](adr/0117-w3b2-names-gate-checks-what-changed.md)).
+
+- **The names gate asks only about names you add or change.** A block whose only change is where its mentions point
+  (a fold-in, merge, delete with a redirect or rehome) is not changed prose, so folding the Devlet's six polity pages
+  in now applies. A name that was already in an edited block and is still not linked is listed as information
+  (`alsoUnlinked`: “also unlinked in this block”), never refused: linking one name in the Nuhket Raptor sentence no
+  longer demands True Dragons, Dragonkin and Wyrmkin. “Mehrana’s” is looked up as Mehrana.
+- **A link to a race, culture or life state counts.** The prose check maps each value to the entities named by it, its
+  aliases, or its singular or plural (Human ↔ Humans), so “[[Soraya]] is [[Humans|Human]] by race.” is now a finding
+  against her Foxian race.
+- **Exact names win.** A name that is exactly one entity's name (or, failing that, alias) means that entity; entities
+  whose names only begin with it, such as the image entities “Soraya bint al-Noor - …” and “Zhuang Fangyi - Imperial
+  Regalia”, are listed as “also”, not as an ambiguity. An image's full name still finds it. A person's own lives
+  never outrank the person: a renamed person is still found by the old name (“formerly …”), not their life.
+- **“None established” is not a name.** The import makes no alias, former name, surname or given name of a placeholder
+  (“None established”, “Unestablished”, “Not applicable” and the like) and counts them in its report; lookups ignore
+  any already imported. A placeholder is what W3b.1's identity copies recognise as one (their placeholder lead-ins and
+  words that describe or defer), so the import has one definition. `IMPORT_VERSION` is now `w3b-3`: rebuild the live
+  wiki, then re-clone the trial wiki.
+- **After a split, what to link.** Rehoming a document into a new entity (Salahad Desert out of its empire) lists the
+  mentions of the old entity whose words name the new one, and the unlinked text naming it (`toLink`), in the preview
+  and the result.
+- **Clearer results.** A preview's “depends on it” counts typed links; new mentions read “links N names”, a merge's
+  alias “adds alias X”, a delete with a redirect “deletes X; its uid redirects to Y”; `wiki_entity` on a folded, merged
+  or deleted uid says so (“folded into Canthan by r_…”).
+- **`bridge_info` says what it can know.** `tools.lastFetched` and `tools.lastFetchedIsCurrent` (were `yourList` and
+  `current`) describe the list this connection last fetched, shared by every chat on it; `tools.newest` names the
+  newest tools and options (`wiki_delete`, `wiki_findings`, `wiki_merge`'s fold-in, `wiki_revert`'s `together` …), so a
+  person can tell whether a chat's list is older, and `tools.newestStage` the stage they arrived in. They are derived
+  from the stage each tool arrived in (`src/mcp/tool-stages.ts`), never kept by hand; a test checks that every tool
+  has one.
+
 ## Unreleased — W3b.1 Identity-copy findings from positive evidence only
 
 - **A finding needs something definite and wrong** ([ADR 0116](adr/0116-w3b1-identity-copy-findings-from-positive-evidence.md)).
