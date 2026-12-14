@@ -172,7 +172,7 @@ export function wikiTools(
     name: 'wiki_entity',
     title: 'An entity in the wiki (read-only)',
     access: 'read',
-    description: `An entity in the wiki, found by uid, address or any name it has ever had (a former name is labelled). Its type, names with their dates, documents with their scopes, key facts as of a date (default the world's present) with each one's truth and reason, relationships, typed links (Dependencies, Related Sources; to an entity, one of its documents, or a guide), free tags and open questions naming it. Two entities can share a name (Shenxia the continent, a place, and Shenxia the imperial state, a polity): a name that means more than one returns matches, each labelled by type with its address; ask again by uid or address. ${SHADOW} Cost: none.`,
+    description: `An entity in the wiki, found by uid, address or any name it has ever had (a former name is labelled). Its type, names with their dates, documents with their scopes, key facts as of a date (default the world's present) with each one's truth and reason, relationships, typed links (Dependencies, Related Sources; to an entity, one of its documents, or a guide), free tags and open questions naming it. Two entities can share a name (Shenxia the continent and the state): then matches come back, labelled by type with address; ask again by uid or address. An exact name wins: entities whose names only begin with it (an image's “… - Portrait”) come as also. A folded, merged or deleted uid says what became of it. ${SHADOW} Cost: none.`,
     inputSchema: z.object({
       entity: ref('Entity uid (e_…), address or any name, current or former.'),
       asOf: dateArg,
@@ -182,21 +182,29 @@ export function wikiTools(
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
       call(a, ({ svc, slug }) => {
-        // W2a.2 (ADR 0107): a name several entities share returns them all, labelled by type.
-        const found = svc.matches(slug, a.entity);
-        if (found.length > 1)
+        // W2a.2 (ADR 0107): a name several entities share returns them all, labelled by type. W3b.2 (ADR 0115): exact
+        // names win: an entity whose name only begins with it (an image's “Soraya bint al-Noor - Portrait”) is “also”.
+        const all = svc.matches(slug, a.entity);
+        const primary = all.filter((m) => m.how !== 'also');
+        const also = all.filter((m) => m.how === 'also');
+        const label = (m: (typeof all)[number]) => ({
+          entity: m.uid,
+          type: m.type,
+          name: m.name,
+          address: m.address,
+          ...(m.how === 'former' ? { foundBy: 'a former name' } : {}),
+          ...(m.how === 'alias' ? { foundBy: 'an alias' } : {}),
+          ...(m.how === 'qualified' ? { foundBy: 'its name qualified' } : {}),
+        });
+        if (primary.length > 1)
           return {
-            matches: found.map((m) => ({
-              entity: m.uid,
-              type: m.type,
-              name: m.name,
-              address: m.address,
-              ...(m.how === 'former' ? { foundBy: 'a former name' } : {}),
-              ...(m.how === 'qualified' ? { foundBy: 'its name qualified' } : {}),
-            })),
-            note: `“${a.entity}” names ${found.length} entities; ask again by uid or address for one of them.`,
+            matches: primary.map(label),
+            note: `“${a.entity}” names ${primary.length} entities; ask again by uid or address for one of them.`,
+            ...(also.length ? { also: also.map(label) } : {}),
           };
-        const e = svc.entity(slug, found[0]?.uid ?? a.entity);
+        // W3b.2: a uid folded, merged or deleted says so before the entity it now leads to.
+        const gone = svc.whereabouts(slug, a.entity);
+        const e = svc.entity(slug, primary[0]?.uid ?? a.entity);
         const matched = e.names.find((n) => n.name.toLowerCase() === a.entity.toLowerCase());
         const date = dateOf(svc, slug, a.asOf);
         const at = svc.asOf(slug, e.uid, date);
@@ -206,10 +214,23 @@ export function wikiTools(
           .filter((q) => q.items.includes(e.uid) || at.facts.some((f) => q.items.includes(f.fact)))
           .map((q) => ({ question: q.question, kind: q.kind, text: q.text }));
         return {
+          ...(gone
+            ? {
+                note: gone.words,
+                asked: { entity: gone.uid, name: gone.name, was: gone.how, by: gone.revision },
+              }
+            : {}),
           entity: e.uid,
           type: e.type,
           name: e.name,
           ...(matched && !matched.current ? { foundBy: `formerly ${matched.name}` } : {}),
+          ...(primary[0]?.how === 'alias' ? { foundBy: `the alias ${a.entity}` } : {}),
+          ...(also.length
+            ? {
+                also: also.map(label),
+                alsoNote: `Other entities whose names begin with “${a.entity}” (or had it otherwise): ask by uid or full name.`,
+              }
+            : {}),
           address: e.address,
           names: e.names.map((n) => ({
             name: n.name,

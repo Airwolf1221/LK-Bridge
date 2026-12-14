@@ -186,6 +186,52 @@ export interface EntityImpact extends Impact {
 const ftsPhrase = (name: string) => `"${name.replace(/"/g, '""')}"`;
 
 /**
+ * Blocks whose words contain one of `names` (full-text search), leaving out the blocks in `linked` (they mention it
+ * already) and those of the entities in `except` (their own words are about it). W3b.2: shared by wiki_impact and the
+ * follow-up of a split.
+ */
+export function unlinkedText(
+  store: WikiStore,
+  wikiId: number,
+  names: readonly string[],
+  o: { except?: readonly number[]; linked?: ReadonlySet<number>; limit?: number } = {},
+): { blocks: EntityImpact['unlinkedText']['blocks'][number][]; truncated: boolean } {
+  const limit = o.limit ?? 50;
+  const blocks: EntityImpact['unlinkedText']['blocks'][number][] = [];
+  let truncated = false;
+  const usable = names.filter((n) => n.trim().length >= 3);
+  if (!usable.length) return { blocks, truncated };
+  const seen = new Set<number>();
+  const rows = store.db
+    .prepare<
+      [string, number, number],
+      { id: number; uid: string; doc: string; entity_id: number | null; snip: string }
+    >(
+      `SELECT b.id, b.uid, d.uid AS doc, d.entity_id, snippet(blocks_fts, 0, '[', ']', '…', 12) AS snip
+         FROM blocks_fts JOIN blocks b ON b.id = blocks_fts.rowid JOIN documents d ON d.id = b.document_id
+        WHERE blocks_fts MATCH ? AND d.wiki_id = ? AND b.deleted = 0 AND d.deleted = 0 ORDER BY rank LIMIT ?`,
+    )
+    .all(usable.map(ftsPhrase).join(' OR '), wikiId, limit * 4);
+  for (const r of rows) {
+    if (o.linked?.has(r.id) || seen.has(r.id)) continue;
+    if (r.entity_id !== null && o.except?.includes(r.entity_id)) continue;
+    seen.add(r.id);
+    if (blocks.length >= limit) {
+      truncated = true;
+      break;
+    }
+    blocks.push({
+      block: r.uid,
+      document: r.doc,
+      entity: r.entity_id !== null ? store.uidOf('entity', r.entity_id) : null,
+      entityName: r.entity_id !== null ? store.entity(r.entity_id).display_name : null,
+      snippet: r.snip,
+    });
+  }
+  return { blocks, truncated };
+}
+
+/**
  * W2b (ADR 0108, amendment C): everything that points at an entity, its documents and its incarnations: mentions,
  * typed links, facts with it as their value, and event participation (and, to the depth asked, what depends on those);
  * then, apart, the unlinked occurrences of its names that full-text search finds. Every answer says what it covered.
@@ -268,39 +314,9 @@ export function entityImpact(
       .all(...ids)
       .map((r) => r.from_id),
   );
-  const textLimit = o.textLimit ?? 50;
-  const blocks: EntityImpact['unlinkedText']['blocks'][number][] = [];
-  let textTruncated = false;
-  const seenBlocks = new Set<number>();
-  if (names.length) {
-    const rows = db
-      .prepare<
-        [string, number, number],
-        { id: number; uid: string; doc: string; entity_id: number | null; snip: string }
-      >(
-        `SELECT b.id, b.uid, d.uid AS doc, d.entity_id, snippet(blocks_fts, 0, '[', ']', '…', 12) AS snip
-           FROM blocks_fts JOIN blocks b ON b.id = blocks_fts.rowid JOIN documents d ON d.id = b.document_id
-          WHERE blocks_fts MATCH ? AND d.wiki_id = ? AND b.deleted = 0 AND d.deleted = 0 ORDER BY rank LIMIT ?`,
-      )
-      .all(names.map(ftsPhrase).join(' OR '), e.wiki_id, textLimit * 4);
-    for (const r of rows) {
-      if (linked.has(r.id) || seenBlocks.has(r.id)) continue;
-      // Its own documents' words are about it already.
-      if (r.entity_id !== null && ids.includes(r.entity_id)) continue;
-      seenBlocks.add(r.id);
-      if (blocks.length >= textLimit) {
-        textTruncated = true;
-        break;
-      }
-      blocks.push({
-        block: r.uid,
-        document: r.doc,
-        entity: r.entity_id !== null ? store.uidOf('entity', r.entity_id) : null,
-        entityName: r.entity_id !== null ? name(r.entity_id) : null,
-        snippet: r.snip,
-      });
-    }
-  }
+  const text = unlinkedText(store, e.wiki_id, names, { except: ids, linked, limit: o.textLimit ?? 50 });
+  const blocks = text.blocks;
+  const textTruncated = text.truncated;
   const kinds = ['mentions', 'typed links', 'facts with it as their value', 'event participation'];
   const depth = o.depth ?? 3;
   const counts = {

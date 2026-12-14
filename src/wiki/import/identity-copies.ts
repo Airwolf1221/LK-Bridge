@@ -72,6 +72,34 @@ export type CopyVerdict =
   | { readonly kind: 'agree' }
   | { readonly kind: 'disagree'; readonly who: string[] };
 
+/** Words that, beside a placeholder or a deferral, carry no name of their own (“None established”, “none yet”). */
+const NAME_FILLER =
+  /\b(?:established|yet|so far|currently|at present|given|known|recorded|assigned|specified|determined|confirmed|noted|listed|applicable|this|source|none|no|nil|not|n\/a|na)\b/giu;
+/** A placeholder written as punctuation alone (“?”, “—”, “…”). */
+const NO_NAME = /^[\s?\-–—…./]*$/u;
+
+/**
+ * W3b.2 (ADR 0115): whether a name field's value (an alias, a former name, a surname, a given name) is a placeholder,
+ * not a name: “None established”, “Unestablished”, “None”, “Not applicable”, “Unknown”, “n/a”, “—”, or the placeholder
+ * and deferral phrases the identity copies recognise, with nothing else left once they and their filler are set aside.
+ * A name that only contains such a word (“Unknown Soldier”, “Nonesuch”) is a name.
+ */
+export function isPlaceholderName(value: string): boolean {
+  const v = value.replace(BRACKET, ' ').trim();
+  if (NO_NAME.test(v)) return true;
+  PLACEHOLDER_PHRASES.lastIndex = 0;
+  NAME_FILLER.lastIndex = 0;
+  const rest = v
+    .replace(new RegExp(DEFERRAL.source, 'giu'), ' ')
+    .replace(PLACEHOLDER_PHRASES, ' ')
+    .replace(NAME_FILLER, ' ')
+    .replace(FILLER, ' ');
+  PLACEHOLDER_PHRASES.lastIndex = 0;
+  NAME_FILLER.lastIndex = 0;
+  FILLER.lastIndex = 0;
+  return !hasWords(rest);
+}
+
 /** The copy with its placeholder phrases dropped, or null when nothing else is left (a placeholder). */
 export function copyContent(value: string): string | null {
   PLACEHOLDER_PHRASES.lastIndex = 0;

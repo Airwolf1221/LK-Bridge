@@ -240,8 +240,10 @@ on the page, in the same job or proposal, measured when the job runs; `lastMajor
 
 **`bridge_info`** `{ project? }`: version; since R4 B3 `tools`, the tools version: `version` (8 hex digits, the hash
 the budget line ends with), `build` (the package version and, when the checkout can be read, its commit:
-`1.0.2+a87504b`), `tools` (how many this connection is shown), `yourList` (the version its last `tools/list` gave it;
-null when none is recorded), `current` and a note saying what to do when it is false; the asked project (`projectInfo`: name, id, display name, default, read-only, available) and every project (`projects`); the project's LegendKeeper name and the key's role (`ADMIN`, `MEMBER` or `unknown`; inferred from `listMembers`, because LK shows member emails to ADMIN keys only); read-only flag (`effective`; `bridge`, the bridge-wide flag; `project`, the project's own flag; configured, overridden); whether writes are paused or draining, and `canWrite`; writer pool; the calling connection, its profile and its live scope (`read`, `propose` or `write`), and `canWriteAs` (`direct`, `proposal (the owner approves)` or `no (read-only)`); since v3 F5b, `automation`: the finding codes the bridge's automation handles in the project (`code`, `name`, `setting`: `propose automatically` or `apply automatically`, `paused`), `pausedAll`, and a note: the bridge fixes these after the nightly audit (or proposes the fix), so do not propose or apply the same fixes; only the owner changes these settings ([ADR 0068](adr/0068-v3-f5b-automatic-actions-for-audits.md)). The project name and role come from one lookup per project shared by every caller and cached for 10 minutes; it runs as the bridge's own work (`system` principal, v1.0.1), so a failure there shows on the dashboard's Errors page under `system`, not in a caller's `bridge_errors_recent`.
+`1.0.2+a87504b`), `tools` (how many this connection is shown), `lastFetched` (the version its last `tools/list` gave
+it; null when none is recorded), `lastFetchedIsCurrent`, `knows` (W3b.2: the bridge knows only the list this
+connection last fetched, shared by every chat on it, never a chat's own), `newest` (W3b.2: the newest tools and options
+this connection is shown, from `NEWEST_TOOLS`) and a note saying what to do when the list is older; the asked project (`projectInfo`: name, id, display name, default, read-only, available) and every project (`projects`); the project's LegendKeeper name and the key's role (`ADMIN`, `MEMBER` or `unknown`; inferred from `listMembers`, because LK shows member emails to ADMIN keys only); read-only flag (`effective`; `bridge`, the bridge-wide flag; `project`, the project's own flag; configured, overridden); whether writes are paused or draining, and `canWrite`; writer pool; the calling connection, its profile and its live scope (`read`, `propose` or `write`), and `canWriteAs` (`direct`, `proposal (the owner approves)` or `no (read-only)`); since v3 F5b, `automation`: the finding codes the bridge's automation handles in the project (`code`, `name`, `setting`: `propose automatically` or `apply automatically`, `paused`), `pausedAll`, and a note: the bridge fixes these after the nightly audit (or proposes the fix), so do not propose or apply the same fixes; only the owner changes these settings ([ADR 0068](adr/0068-v3-f5b-automatic-actions-for-audits.md)). The project name and role come from one lookup per project shared by every caller and cached for 10 minutes; it runs as the bridge's own work (`system` principal, v1.0.1), so a failure there shows on the dashboard's Errors page under `system`, not in a caller's `bridge_errors_recent`.
 
 **`bridge_budget`** `{ project?, allProjects? }`: one project's tiers (used, limit, remaining, seconds to reset, any block after a 429, drift), queue depth per priority, write pacing. `allProjects: true` lists every project's budget side by side. v2 E5.5: `learnedOperationLimits` (only when there are any) lists the limits LegendKeeper reported for an operation group that match no documented tier (the asset routes' about 20 a minute): group, operations, limit, window, remaining, seconds since last seen, seconds to expiry, any block.
 
@@ -3672,11 +3674,15 @@ say `wiki: "<project>-trial"` and that they are in the trial wiki. Authors are r
 
 Errors: `WIKI_SHADOW`, `WIKI_NO_TRIAL` (no trial cloned yet), `CONFLICT` (another change touched what the revision read;
 the message shows it now), `INVALID` (an unresolved or ambiguous mention lists the candidates), `NOT_FOUND`,
-`NOT_HOUSEKEEPING`, `REVISION_STATE`, `INVALID_DATE`. W3b: `NAMES_UNRESOLVED` (proper names still to resolve, with the
-candidates), `NEAR_DUPLICATE` (a new entity's name is nearly an existing one's, or one made earlier in the draft),
+`NOT_HOUSEKEEPING`, `REVISION_STATE`, `INVALID_DATE`. W3b: `NAMES_UNRESOLVED` (proper names the revision adds or
+changes still to resolve, with the candidates; W3b.2: names already in an edited block's words are not asked about, and
+are listed as `alsoUnlinked` on the result and the preview, never refused), `NEAR_DUPLICATE` (a new entity's name is nearly an existing one's, or one made earlier in the draft),
 `IN_USE` (an entity still referred to, or a ref a later operation uses), `NOT_A_FIELD` (a fold-in moving facts the
 target's type has no field for), `INTEGRITY` (a live check refused the revision). A revision applies with `findings`
-when the live checks found something; with none it is Verified.
+when the live checks found something; with none it is Verified. W3b.2: a rehome into a new entity (a split) returns
+`toLink`, the mentions of the entity it left whose words name the new one and the unlinked text naming it (the preview
+too); a preview's `dependsOnIt` counts typed links (`typedLinks`); `wiki_entity` resolves an exact name over names that
+only begin with it (those come back as `also`) and, on a folded, merged or deleted uid, says what became of it.
 
 ## Image upload (v1: `lk_upload_image`)
 

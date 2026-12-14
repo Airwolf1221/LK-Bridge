@@ -23,7 +23,14 @@ import { cleanTextDate } from '../import/dates.js';
 import { mapRuns, runsOf, type BlockContent, type Inline } from '../content.js';
 import { WikiError, type BlockState, type FactRow, type ItemKind, type WikiStore } from '../store.js';
 import type { Found, FindingKind } from './findings.js';
-import { NameDictionary, namesIn, normName, type NameHit, type NamedEntity } from './names.js';
+import {
+  NameDictionary,
+  namesIn,
+  normName,
+  stripPossessive,
+  type NameHit,
+  type NamedEntity,
+} from './names.js';
 
 // --------------------------------------------------------------------------------------------- what a revision changed
 
@@ -68,6 +75,26 @@ export function proseChanged(changed: readonly Changed[]): Changed[] {
   return changed.filter(
     (c) => c.kind === 'block' && !isDeleted(c.after) && contentOf(c.before) !== contentOf(c.after),
   );
+}
+
+/** A block's content with each mention's target left out: what was written, whoever it now points at. */
+const wordsOnly = (s: Record<string, unknown> | null) =>
+  s
+    ? JSON.stringify(s.content, (_k, v: unknown) => {
+        if (v && typeof v === 'object' && (v as { type?: unknown }).type === 'mention') {
+          const { entity: _e, ...rest } = v as Record<string, unknown>;
+          return rest;
+        }
+        return v;
+      })
+    : null;
+
+/**
+ * W3b.2: blocks whose written words changed (inserted, or edited), still there. A block whose only change is where its
+ * mentions point (re-pointed by a fold-in, a merge, a delete with a redirect or a rehome) is not changed prose.
+ */
+export function wordsChanged(changed: readonly Changed[]): Changed[] {
+  return proseChanged(changed).filter((c) => wordsOnly(c.before) !== wordsOnly(c.after));
 }
 
 // ----------------------------------------------------------------------------------------------------- a. integrity
@@ -438,10 +465,47 @@ interface Vocabulary {
   /** normalised phrase → the properties and values it stands for. */
   readonly phrases: Map<string, { property: string; value: string }[]>;
   readonly longest: number;
+  /**
+   * W3b.2: entity id → the values it stands for: an entity whose name or alias is a value, in the singular or the plural
+   * (“Humans” for Human). A mention of it is that value, not a reference to a subject.
+   */
+  readonly entities: Map<number, { property: string; value: string }[]>;
+}
+
+/** Types whose entities never stand for a vocabulary value (a person, a life, a picture, a pairing, an event). */
+const NOT_VOCABULARY = new Set(['character', 'incarnation', 'image', 'relationship', 'event']);
+
+/** A value's singular and plural forms (its last word changed): “Human” ↔ “Humans”, “Moon Elf” ↔ “Moon Elves”. */
+export function numberForms(value: string): string[] {
+  const m = /^(.*?)(\p{L}+)$/u.exec(value.trim());
+  if (!m) return [value];
+  const [, head, w] = m as unknown as [string, string, string];
+  const lw = w.toLowerCase();
+  const out = new Set<string>([w]);
+  // Plurals.
+  if (/[^aeiou]y$/u.test(lw)) out.add(`${w.slice(0, -1)}ies`);
+  if (/(?:s|x|z|ch|sh)$/u.test(lw)) out.add(`${w}es`);
+  if (/man$/u.test(lw)) out.add(`${w.slice(0, -3)}men`);
+  if (/(?:[^f]f|fe)$/u.test(lw)) out.add(`${w.replace(/fe?$/iu, '')}ves`);
+  out.add(`${w}s`);
+  // Singulars.
+  if (/ies$/u.test(lw)) out.add(`${w.slice(0, -3)}y`);
+  if (/men$/u.test(lw)) out.add(`${w.slice(0, -3)}man`);
+  if (/ves$/u.test(lw)) {
+    out.add(`${w.slice(0, -3)}f`);
+    out.add(`${w.slice(0, -3)}fe`);
+  }
+  if (/(?:s|x|z|ch|sh)es$/u.test(lw)) out.add(w.slice(0, -2));
+  if (/[^s]s$/u.test(lw)) out.add(w.slice(0, -1));
+  return [...out].map((x) => `${head}${x}`);
 }
 
 /** The closed vocabularies: every value in use for the identity properties, and their aliases. */
-export function vocabulary(store: WikiStore, wikiId: number): Vocabulary {
+export function vocabulary(
+  store: WikiStore,
+  wikiId: number,
+  dict: NameDictionary = new NameDictionary(store.db, wikiId),
+): Vocabulary {
   const db = store.db;
   const phrases = new Map<string, { property: string; value: string }[]>();
   const add = (phrase: string, property: string, value: string) => {
@@ -471,11 +535,25 @@ export function vocabulary(store: WikiStore, wikiId: number): Vocabulary {
     }
   let longest = 1;
   for (const k of phrases.keys()) longest = Math.max(longest, k.split(' ').length);
-  return { phrases, longest };
+  // W3b.2: the entities that stand for a value, by name or alias, singular or plural.
+  const entities = new Map<number, { property: string; value: string }[]>();
+  for (const [, list] of phrases)
+    for (const { property, value } of list)
+      for (const form of numberForms(value))
+        for (const e of dict.lookup(form)) {
+          if (NOT_VOCABULARY.has(e.type)) continue;
+          const had = entities.get(e.id) ?? [];
+          if (!had.some((x) => x.property === property && normName(x.value) === normName(value)))
+            had.push({ property, value });
+          entities.set(e.id, had);
+        }
+  return { phrases, longest, entities };
 }
 
 type Tok =
   | { readonly t: 'word'; readonly text: string; readonly norm: string }
+  /** W3b.2: a mention of an entity that stands for a vocabulary value (“[[Humans|Human]]”): that value. */
+  | { readonly t: 'vocab'; readonly list: { property: string; value: string }[]; readonly phrase: string }
   | { readonly t: 'ref'; readonly entity: number; readonly words: string; readonly via: 'mention' | 'name' }
   | { readonly t: 'gap' };
 
@@ -494,7 +572,7 @@ function proseSentences(store: WikiStore, run: readonly Inline[]): { toks: Tok[]
   const words = (s: string) => {
     for (const m of s.matchAll(TOKEN)) {
       if (/^[\p{L}\p{N}]/u.test(m[0])) {
-        const w = m[0].replace(/['’‐-]+$/u, '');
+        const w = stripPossessive(m[0]);
         toks.push({ t: 'word', text: w, norm: normName(w) });
       } else toks.push({ t: 'gap' });
     }
@@ -558,8 +636,8 @@ export function checkProse(
   const examined = new Set<string>(blocks.map((b) => `block:${b}`));
   const found: Found[] = [];
   if (!blocks.length) return { found, examined };
-  const vocab = o.vocabulary ?? vocabulary(store, wikiId);
   const dict = o.dictionary ?? new NameDictionary(store.db, wikiId);
+  const vocab = o.vocabulary ?? vocabulary(store, wikiId, dict);
   const cal = store.calendar(wikiId);
   const identity = new Map<number, IdentityFacts>();
   const identityOf = (id: number): IdentityFacts => {
@@ -595,7 +673,16 @@ export function checkProse(
     if (content.type === 'code' || content.type === 'image' || content.type === 'rule') continue;
     for (const run of runsOf(content))
       for (const s of proseSentences(store, run)) {
-        const toks = withNameRefs(s.toks, dict);
+        // W3b.2: a reference to an entity that stands for a value is that value, not a subject: a mention always; a name
+        // in plain words only when the words are themselves one of the vocabulary's phrases (else they are just words).
+        const toks = withNameRefs(s.toks, dict).map((x): Tok => {
+          if (x.t !== 'ref') return x;
+          const list = vocab.entities.get(x.entity);
+          if (!list) return x;
+          if (x.via === 'mention' || vocab.phrases.has(normName(x.words)))
+            return { t: 'vocab', list, phrase: x.words };
+          return { t: 'word', text: x.words, norm: normName(x.words) };
+        });
         const refs = toks
           .map((t, i) => ({ t, i }))
           .filter((x): x is { t: Extract<Tok, { t: 'ref' }>; i: number } => x.t.t === 'ref');
@@ -603,8 +690,9 @@ export function checkProse(
         // Values of the vocabularies in the sentence (outside references), longest phrase first.
         for (let i = 0; i < toks.length; i++) {
           const t = toks[i]!;
-          if (t.t !== 'word') continue;
-          let hit: { n: number; list: { property: string; value: string }[]; phrase: string } | null = null;
+          if (t.t !== 'word' && t.t !== 'vocab') continue;
+          let hit: { n: number; list: { property: string; value: string }[]; phrase: string } | null =
+            t.t === 'vocab' ? { n: 1, list: t.list, phrase: t.phrase } : null;
           for (let n = Math.min(vocab.longest, toks.length - i); n >= 1; n--) {
             const span = toks.slice(i, i + n);
             if (!span.every((x) => x.t === 'word')) continue;
@@ -861,10 +949,30 @@ export interface NameChoice {
   readonly notEntity?: string;
 }
 
+/** W3b.2: an edited block's names that were there before and are still not linked: information, never refused. */
+export interface AlsoUnlinked {
+  readonly block: string;
+  readonly names: string[];
+}
+
+/** A block's plain words (mentions left out), possessives set aside, normalised: what was written before. */
+function plainWords(content: BlockContent): string[] {
+  const out: string[] = [];
+  for (const run of runsOf(content)) {
+    let text = '';
+    for (const i of run) text += i.type === 'text' ? i.text : ' | ';
+    out.push(normName(text.replace(/(\p{L})['’]s(?![\p{L}\p{N}])/gu, '$1')));
+  }
+  return out;
+}
+
 /**
- * The names phase: every proper name in the prose this revision added or changed that is not a mention must be linked
- * (resolve_name with an entity, which turns its plain words into a mention), made a stub in this revision (a
- * create_entity with that name, linked the same way), or marked "not an entity" (remembered per wiki). Returns those
+ * The names phase: every proper name the revision ADDED or CHANGED in prose (W3b.2: the block's words diffed against
+ * what they were before the revision, in any block it changed) that is not a mention must be linked (resolve_name with
+ * an entity, which turns its plain words into a mention), made a stub in this revision (a create_entity with that
+ * name, linked the same way), or marked "not an entity" (remembered per wiki). A block whose only change is where its
+ * mentions point is not changed prose. A name that was already in the words before and is still not linked is listed
+ * as information ("also unlinked in this block"), never refused; a resolve_name for it still links it. Returns those
  * still unresolved; the blocks are rewritten with the links.
  */
 export function namesPhase(
@@ -875,24 +983,36 @@ export function namesPhase(
   stubs: ReadonlyMap<string, string>,
   rewrite: (blockId: number, content: BlockContent) => void,
   dict = new NameDictionary(store.db, wikiId),
-): UnresolvedName[] {
+): { open: UnresolvedName[]; alsoUnlinked: AlsoUnlinked[] } {
   const decided = store.db.prepare<[number, string], { norm: string }>(
     'SELECT norm FROM name_decisions WHERE wiki_id = ? AND norm = ?',
   );
   const calendarWords = calendarWordsOf(store, wikiId);
   const open = new Map<string, UnresolvedName & { blocks: string[] }>();
-  for (const c of proseChanged(changed)) {
+  const alsoUnlinked: AlsoUnlinked[] = [];
+  // What the revision's blocks said before it, all together: a name moved between them was not written anew.
+  const before: string[] = [];
+  for (const c of changed)
+    if (c.kind === 'block' && c.before && !isDeleted(c.before))
+      before.push(...plainWords(c.before.content as BlockContent));
+  const wasThere = (norm: string) => before.some((t) => ` ${t} `.includes(` ${norm} `));
+  for (const c of wordsChanged(changed)) {
     const b = store.block(c.id);
     let content = JSON.parse(b.content) as BlockContent;
     if (content.type === 'code') continue;
     const hits = namesIn(content, { inDictionary: dict.has, calendarWords });
     const links = new Map<string, { entity: string; hit: NameHit }>();
+    const also: string[] = [];
     for (const h of hits) {
       const choice = choices.get(h.norm);
       if (choice?.notEntity !== undefined || decided.get(wikiId, h.norm)) continue;
       const target = choice?.entity ?? stubs.get(h.norm);
       if (target) {
         links.set(h.name, { entity: target, hit: h });
+        continue;
+      }
+      if (wasThere(h.norm)) {
+        if (!also.some((x) => normName(x) === h.norm)) also.push(h.name);
         continue;
       }
       const prev = open.get(h.norm);
@@ -907,12 +1027,13 @@ export function namesPhase(
         candidates: dict.lookup(h.name).map((e) => ({ uid: e.uid, name: e.name, type: e.type })),
       });
     }
+    if (also.length) alsoUnlinked.push({ block: b.uid, names: also });
     if (links.size) {
       content = linkNames(content, links);
       rewrite(b.id, content);
     }
   }
-  return [...open.values()];
+  return { open: [...open.values()], alsoUnlinked };
 }
 
 /** The calendar's month, weekday and era names (lower case): never proper names of entities. */
