@@ -89,7 +89,7 @@ export class Findings {
     const link = this.db.prepare(
       'INSERT OR IGNORE INTO finding_revisions (finding_id, revision_id) VALUES (?, ?)',
     );
-    // W3b.1 (ADR 0115): a finding found again takes its new wording (a grouped finding's pages can change).
+    // W3b.1 (ADR 0116): a finding found again takes its new wording (a grouped finding's pages can change).
     const refresh = this.db.prepare<[string, string, number]>(
       'UPDATE findings SET text = ?, details = ? WHERE id = ?',
     );

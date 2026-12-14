@@ -224,16 +224,16 @@ describe('deploy.sh, env-sync and the self-check: order and separation (OPS1)', 
     );
   });
 
-  it('installs itself only with --update-self, root-owned and with fixed modes, then re-runs the new copy', () => {
+  it('installs itself (unless --no-update-self) only once GitHub confirms it or the owner accepts it, root-owned and with fixed modes, then re-runs the new copy', () => {
     expect(code).toMatch(/self_files=\(deploy\.sh:0755 lib\.sh:0644 env-sync\.sh:0755 env-sync\.mjs:0644\)/);
     expect(code).toMatch(
       /install -o root -g root -m "\$\{spec##\*:\}" -- "\$\{work_dir\}\/\$\{f\}" "\$\{here\}\/\$\{f\}\.new"/,
     );
-    expect(code).toMatch(/exec "\$\{here\}\/deploy\.sh" "\$\{orig_args\[@\]\}"/);
+    expect(code).toMatch(/exec "\$\{here\}\/deploy\.sh" "\$\{orig_args\[@\]\+"\$\{orig_args\[@\]\}"\}"/);
     expect(code).toMatch(/LKB_SELF_UPDATED/); // never a loop
   });
 
-  it('installs the systemd unit only with --update-self: backup first, root:root 0644, daemon-reload, all before the start', () => {
+  it('installs the systemd unit unless --no-update-self: backup first, root:root 0644, daemon-reload, all before the start', () => {
     expect(code).toMatch(/if \(\(update_self\)\) && \[\[ -f "\$unit_installed" \]\]/);
     const backup = code.indexOf(
       'cp --preserve=mode,ownership,timestamps -- "$unit_installed" "$unit_backup"',
@@ -253,9 +253,9 @@ describe('deploy.sh, env-sync and the self-check: order and separation (OPS1)', 
     expect(code).toMatch(
       /as_build git show "\$\{new_sha\}:deploy\/\$\{unit_name\}" >"\$\{work_dir\}\/\$\{unit_name\}"/,
     );
-    // Without the flag the existing warning stays.
+    // With --no-update-self the warning stays.
     expect(code).toMatch(
-      /warn "\$\{LKB_UNIT_DIR\}\/\$\{unit\} differs from deploy\/\$\{unit\}\. An administrator should reinstall it/,
+      /warn "\$\{LKB_UNIT_DIR\}\/\$\{unit\} differs from deploy\/\$\{unit\}\. A plain deploy \(without --no-update-self or --current\) installs it/,
     );
   });
 

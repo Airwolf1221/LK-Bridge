@@ -16,6 +16,7 @@
  *
  * Secrets: no method returns a stored secret, except the generated keys once (`shownOnce`). Errors are redacted.
  */
+import { describeProcess, type ProcessInfo } from '../observability/liveness.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { hostname } from 'node:os';
 import type { Db } from '../db/open.js';
@@ -556,6 +557,8 @@ export class OffsiteService {
 
   /** The Overview's view: one state and the messages behind it. */
   health(): { state: OverallState; messages: string[] } {
+    // OPS3 (ADR 0115): a run shown as running is checked when it is read: gone → interrupted now; frozen → said so.
+    const checked = this.store.checkRunning();
     const st = this.store.state();
     const { settings } = this.settings();
     const c = this.configured();
@@ -610,6 +613,10 @@ export class OffsiteService {
         `Off-site copy: the last copy went without a fresh database copy (${missed}); the newest earlier database copy went instead.`,
       );
     }
+    for (const { run, info } of checked.frozen) {
+      worse('warning');
+      messages.push(`Off-site copy: run ${run.id} (${run.kind}) is ${describeProcess(info)}`);
+    }
     const lastVerify = this.store.lastRun('verify', { states: ['succeeded', 'failed'] });
     if (lastVerify && lastVerify.state === 'failed') {
       worse('bad');
@@ -619,6 +626,9 @@ export class OffsiteService {
   }
 
   async status(): Promise<Record<string, unknown>> {
+    // OPS3 (ADR 0115): every run shown as running is checked as the page reads it (health() below checks again, cheap).
+    const checked = this.store.checkRunning();
+    const liveness = new Map([...checked.running, ...checked.frozen].map((x) => [x.run.id, x.info]));
     const st = this.store.state();
     const { settings, problems } = this.settings();
     const folder = this.store.currentFolder(settings.folder);
@@ -637,7 +647,13 @@ export class OffsiteService {
     const pwMeta = this.o.secrets.meta(OFFSITE_SCOPE, 'drive_crypt_password');
     const clientId = this.clientId();
     const view = (r: RunRow | null | undefined) =>
-      r ? { ...r, findings: r.kind === 'verify' ? this.store.findingCount(r.id) : undefined } : null;
+      r
+        ? {
+            ...r,
+            findings: r.kind === 'verify' ? this.store.findingCount(r.id) : undefined,
+            process: r.state === 'running' ? processView(liveness.get(r.id)) : undefined,
+          }
+        : null;
     return {
       redirectUri: this.redirectUri,
       setupDoc: 'docs/drive-setup.md',
@@ -705,6 +721,29 @@ export class OffsiteService {
     for (const [k, v] of this.connects) if (v.expiresAt < t - CONNECT_TTL_MS) this.connects.delete(k);
     for (const [k, v] of this.keys) if (v.expiresAt < t) this.keys.delete(k);
   }
+}
+
+/** OPS3 (ADR 0115): what the page shows of a running run's process: running or frozen, with the fix. */
+export function processView(info: ProcessInfo | undefined): {
+  state: 'running' | 'frozen' | 'unknown';
+  description: string;
+  since: number | null;
+  endCommand: string | null;
+} {
+  if (!info) return { state: 'unknown', description: 'not checked', since: null, endCommand: null };
+  if (info.kind === 'frozen')
+    return {
+      state: 'frozen',
+      description: describeProcess(info),
+      since: info.since,
+      endCommand: info.endCommand,
+    };
+  return {
+    state: info.kind === 'running' ? 'running' : 'unknown',
+    description: describeProcess(info),
+    since: null,
+    endCommand: null,
+  };
 }
 
 /** OPS1 (ADR 0111): the reason a copy run went without its fresh database copy (its detail), or null. */

@@ -1,5 +1,5 @@
 /**
- * W3b.1 (ADR 0115): identity-copy findings from positive evidence only. The 36 copies are the ones the owner's live
+ * W3b.1 (ADR 0116): identity-copy findings from positive evidence only. The 36 copies are the ones the owner's live
  * import of 14 December 2026 reported as disagreeing (52 findings, about 25 of them false), with the participants'
  * values as that report gives them. On the rebuilt reading they make six findings (one per participant and field) and
  * the enrichment notes; nothing else.

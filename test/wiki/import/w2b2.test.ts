@@ -151,7 +151,7 @@ function specs(): PageSpec[] {
       [
         ['halime', 'Halime al-Sabri', []],
         ['nadira', 'Nadira al-Khalid', []],
-        // W3b.1 (ADR 0115): Daryavan's Menkheti puts it in the wiki's vocabulary of naming cultures.
+        // W3b.1 (ADR 0116): Daryavan's Menkheti puts it in the wiki's vocabulary of naming cultures.
         ['daryavan', 'Daryavan Arshama', [['Naming Culture', 'Menkheti']]],
         [
           'thuraiya',

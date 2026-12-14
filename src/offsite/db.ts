@@ -6,6 +6,12 @@
  * No token, client secret or key is ever stored here: those live in the encrypted secret store (scope `offsite`).
  */
 import type { Db } from '../db/open.js';
+import {
+  describeProcess,
+  inspectProcess,
+  processStartToken,
+  type ProcessInfo,
+} from '../observability/liveness.js';
 import { generationPath, parseOffsiteSettings, type OffsiteSettings } from './settings.js';
 
 export type ConnectionState = 'none' | 'connected' | 'broken';
@@ -61,6 +67,20 @@ export interface RunRow {
   readonly message: string | null;
   readonly detail: unknown;
   readonly pid: number | null;
+  /** OPS3 (ADR 0115): the process's start token (liveness.ts), so a reused pid is never taken for the run's. */
+  readonly pidStart: string | null;
+}
+
+/** OPS3 (ADR 0115): a run marked running, and what is under its pid now. */
+export interface RunLiveness {
+  readonly run: RunRow;
+  readonly info: ProcessInfo;
+}
+
+/** What is under a running run's pid now: the shared liveness helper, with the run's start token and start time. */
+export function inspectRun(r: Pick<RunRow, 'pid' | 'pidStart' | 'startedAt'>): ProcessInfo {
+  if (r.pid === null) return { kind: 'gone', pid: 0, reason: 'no_process', process: null, parent: null };
+  return inspectProcess(r.pid, { startToken: r.pidStart, startedBy: r.startedAt });
 }
 
 export interface FindingRow {
@@ -270,14 +290,18 @@ export class OffsiteDb {
     generation?: number | null;
     folder?: string | null;
     pid?: number;
+    /** OPS3: the process's start token; read from /proc for `pid` when not given. */
+    pidStart?: string | null;
   }): number {
+    const pidStart =
+      o.pidStart !== undefined ? o.pidStart : o.pid !== undefined ? processStartToken(o.pid) : null;
     return Number(
       this.db
         .prepare(
-          `INSERT INTO offsite_runs (kind, trigger, generation, folder, started_at, state, pid)
-           VALUES (?, ?, ?, ?, ?, 'running', ?)`,
+          `INSERT INTO offsite_runs (kind, trigger, generation, folder, started_at, state, pid, pid_start)
+           VALUES (?, ?, ?, ?, ?, 'running', ?, ?)`,
         )
-        .run(o.kind, o.trigger, o.generation ?? null, o.folder ?? null, this.now(), o.pid ?? null)
+        .run(o.kind, o.trigger, o.generation ?? null, o.folder ?? null, this.now(), o.pid ?? null, pidStart)
         .lastInsertRowid,
     );
   }
@@ -314,30 +338,52 @@ export class OffsiteDb {
       );
   }
 
-  /** Runs still marked running whose process is gone (a crash, a kill, a reboot): marked interrupted. */
   /**
-   * Runs marked running whose recorded process has gone are marked interrupted, with the time this was found (OPS1,
-   * ADR 0111: also by `status` and at the start of every command-line run, not only by the timer's run). Returns them.
+   * Every run marked running, checked against its process (OPS3, ADR 0115; OPS1 for the idea): one whose process has
+   * gone (none under the pid, a zombie, another user's or a later process) is marked interrupted there and then, with
+   * the time this was found and what was found; a frozen one (stopped, e.g. by Ctrl-Z) is left running and returned, for
+   * the caller to show with its fix. Called by every reader that shows a run as running (the dashboard's Off-site page
+   * and Overview, `offsite.sh status`) and at the start of every runner command, not only by the timer's run.
    */
-  interruptStale(alive: (pid: number) => boolean): { id: number; pid: number | null }[] {
-    const rows = this.db.prepare("SELECT id, pid FROM offsite_runs WHERE state = 'running'").all() as {
-      id: number;
-      pid: number | null;
-    }[];
-    const out: { id: number; pid: number | null }[] = [];
-    for (const r of rows) {
-      if (r.pid !== null && alive(r.pid)) continue;
+  checkRunning(inspect: (r: RunRow) => ProcessInfo = inspectRun): {
+    interrupted: RunLiveness[];
+    frozen: RunLiveness[];
+    running: RunLiveness[];
+  } {
+    const rows = (
+      this.db.prepare("SELECT * FROM offsite_runs WHERE state = 'running' ORDER BY id").all() as Record<
+        string,
+        unknown
+      >[]
+    ).map(toRun);
+    const out = {
+      interrupted: [] as RunLiveness[],
+      frozen: [] as RunLiveness[],
+      running: [] as RunLiveness[],
+    };
+    for (const run of rows) {
+      const info = inspect(run);
+      if (info.kind === 'running') {
+        out.running.push({ run, info });
+        continue;
+      }
+      if (info.kind === 'frozen') {
+        out.frozen.push({ run, info });
+        continue;
+      }
       const at = this.now();
-      this.db
+      const what =
+        run.pid === null ? 'no process was recorded for it' : `its process had ${describeProcess(info)}`;
+      const changed = this.db
         .prepare(
-          "UPDATE offsite_runs SET state = 'interrupted', ended_at = ?, message = COALESCE(message, ?) WHERE id = ?",
+          "UPDATE offsite_runs SET state = 'interrupted', ended_at = ?, message = COALESCE(message, ?) WHERE id = ? AND state = 'running'",
         )
         .run(
           at,
-          `Interrupted: its process${r.pid !== null ? ` (pid ${r.pid})` : ''} had gone when this was found at ${new Date(at).toISOString()}.`,
-          r.id,
-        );
-      out.push(r);
+          `Interrupted: ${what}, when this was found at ${new Date(at).toISOString()}.`,
+          run.id,
+        ).changes;
+      if (changed) out.interrupted.push({ run: this.run(run.id) ?? run, info });
     }
     return out;
   }

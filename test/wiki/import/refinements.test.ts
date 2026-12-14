@@ -63,7 +63,7 @@ describe('identity copies: placeholders and listed values agree; only genuine co
       ...(rel.rows ?? []),
       row('c', 'Naming Culture', t('Not applicable — shared relationship page')),
       row('d', 'Naming Culture', t('Khalidi (Mehrana); Vossic (Tarek)')),
-      // W3b.1 (ADR 0115): Menkheti is no value of this wiki's, so not its vocabulary: no finding.
+      // W3b.1 (ADR 0116): Menkheti is no value of this wiki's, so not its vocabulary: no finding.
       row('e', 'Naming Culture', t('Both adopted Menkheti')),
       // Said of nobody in particular: agreement only.
       row('f', 'Naming Culture', t('Khalidi')),

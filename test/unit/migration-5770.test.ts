@@ -69,7 +69,11 @@ it('splits replacements into a drop-in and an explanation, and reopens reports o
     for (const k of [0, 1, 2]) row.run(`ps${k}`);
 
     const r = runMigrations(db);
-    expect(r.applied).toEqual(['5770_sweep_lessons.sql', '5780_database_upkeep.sql']); // OPS2 (ADR 0112) after it
+    expect(r.applied).toEqual([
+      '5770_sweep_lessons.sql',
+      '5780_database_upkeep.sql', // OPS2 (ADR 0112) after it
+      '5790_process_start_times.sql', // OPS3 (ADR 0115)
+    ]);
     const d = (id: string) =>
       db
         .prepare('SELECT replacement_term AS term, explanation FROM retired_descriptions WHERE id = ?')

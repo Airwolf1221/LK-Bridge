@@ -201,7 +201,7 @@ export interface ImportReport {
         participants: { participant: string; values: string[] }[];
       }[];
       /**
-       * W3b.1 (ADR 0115): the findings, one per participant and field: the vocabulary terms the pages give them that
+       * W3b.1 (ADR 0116): the findings, one per participant and field: the vocabulary terms the pages give them that
        * are not theirs (with “(earlier)” or “(adopted)” where the copy marks them), their own values, and every page
        * behind it (`support`: a page that says the term of nobody in particular).
        */

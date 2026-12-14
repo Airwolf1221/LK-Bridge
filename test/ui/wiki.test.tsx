@@ -39,6 +39,7 @@ const status = (over: Partial<WikiStatus> = {}): WikiStatus => ({
   waiting: { changeSnapshots: 2, pages: 4, since: NOW - 3_600_000, missingImages: 3 },
   running: null,
   catchUpRequestedAt: null,
+  heldBy: null,
   lastCatchUp: null,
   images: {
     clean: false,
@@ -74,6 +75,26 @@ describe('the Wiki page', () => {
       '/api/admin/wiki/images?project=baisheng',
     );
     expect(screen.getByTestId('wiki-catch-up-button')).toBeEnabled();
+  });
+
+  it('OPS3: names who holds the wiki, and how to end a frozen holder', async () => {
+    installApi({
+      ...baseRoutes(),
+      'GET /wiki/status': status({
+        heldBy: {
+          message:
+            'This wiki (/var/lib/lk-bridge/wiki.db) is held by wiki:import --wiki /var/lib/lk-bridge/wiki.db (pid 4242), frozen since 2026-12-13T22:04:11.000Z (stopped, e.g. by Ctrl-Z; it started 2026-12-13T21:58:40.000Z). End it with: sudo kill -TERM 4242 && sudo kill -CONT 4242 (or `fg` then Ctrl-C in the terminal where it was stopped), then run this again.',
+          frozen: true,
+          since: NOW - 3_600_000,
+        },
+      }),
+    });
+    renderApp('/ui/wiki');
+    const held = await screen.findByTestId('wiki-held');
+    expect(held).toHaveTextContent(/Held: frozen/);
+    expect(held).toHaveTextContent(/wiki:import .*\(pid 4242\), frozen since/);
+    expect(held).toHaveTextContent(/sudo kill -TERM 4242 && sudo kill -CONT 4242/);
+    expect(held).toHaveTextContent(/stopped\)\. The sync and catch-ups wait until it is free\./);
   });
 
   it('starts a catch-up, shows its progress while it runs, then its result, without a reload', async () => {

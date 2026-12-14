@@ -2,7 +2,7 @@
 
 ## Unreleased — W3b.1 Identity-copy findings from positive evidence only
 
-- **A finding needs something definite and wrong** ([ADR 0115](adr/0115-w3b1-identity-copy-findings-from-positive-evidence.md)).
+- **A finding needs something definite and wrong** ([ADR 0116](adr/0116-w3b1-identity-copy-findings-from-positive-evidence.md)).
   A relationship page's copy of a participant's naming culture, surname or given name makes a finding only when it
   gives them a term of the field's own vocabulary (the values the wiki's facts use, a culture's aliases joined) that
   is neither their current value nor a former one. A copy that only lacks their value, describes ("retain their
@@ -20,6 +20,43 @@
 - **One finding per participant and field**, listing every page behind it; a finding found again takes its new
   wording, so its pages stay current. The old per-page findings resolve themselves on the next import.
 - `IMPORT_VERSION` is now `w3b-2`: rebuild the live wiki to apply it.
+
+## Unreleased — OPS3 Deploys with no flags to remember, and processes that tell the truth
+
+> **Deploying this release:** the deploy script installed before it still needs its flags, once:
+> `sudo /opt/lk-bridge/bin/deploy.sh --update-self --sync-env --yes`. From then on it is
+> `sudo /opt/lk-bridge/bin/deploy.sh`, nothing more.
+
+- **`deploy.sh` with no flags** ([ADR 0115](adr/0115-ops3-flagless-deploys-and-processes-that-tell-the-truth.md)).
+  The env file is brought into step whenever it is out of step (after the build, with env-sync's backup and the boot
+  check; what changed is printed by name only); a missing secret still stops the deploy with `ACTION NEEDED`. The
+  release's deploy scripts and units are installed without asking once root has confirmed with GitHub's public API
+  (no token; `curl`, `sha1sum` and root's private Node only, nothing from the checkout) that the commit is `main`'s and
+  every file's blob hash is GitHub's. One line per file installed; the full difference is saved in
+  `/etc/systemd/system/lk-bridge-update.<UTC time>.diff`. Before env-sync writes anything, the release's
+  `env.template` and `package.json` are confirmed with GitHub the same way. A mismatch stops everything with an
+  **ALARM** (runbook, "If the deploy raises the alarm"); GitHub unreachable falls back to showing the difference (or
+  the env changes) and asking. `--current` does
+  not sync the env file unless `--sync-env` is given. The old flags are still accepted; `--no-sync-env` and
+  `--no-update-self` are new.
+- **Processes judged truthfully.** One helper (`src/observability/liveness.ts`) reads `/proc/<pid>/stat` wherever a
+  recorded process is checked (off-site runs, the instance check, the runner's own checks): a zombie, another user's
+  process or a reused pid is gone; a process stopped with Ctrl-Z is **frozen**, shown with when it stopped, its frozen
+  parents and the command that ends them. Off-site runs record their process's start time (migration `5790`). Run 96's
+  case (a zombie under a frozen `offsite-restore.sh`, "Running" for 21 hours) now reads as interrupted.
+- **Pages check for themselves.** The Off-site page, the health check and `offsite.sh status` check every running run
+  when they read it: a gone one is marked interrupted there and then; a frozen one shows **Frozen** with the fix.
+- **One writer per wiki.** `wiki:import` (and `--check`), `wiki:images`, `wiki:shadow`, `wiki:clone` and
+  `wiki:switchover` hold `<wiki file>.lock`; a second writer refuses at once (exit 4), naming the holder, whether it is
+  running or frozen, and how to end it. A lock whose process has gone (a zombie included) is taken over, with a note.
+  The bridge's shadow sync and catch-ups honour it (a sync retries a minute later, a catch-up says it did not run), and
+  the Wiki page names the holder. `wiki:roundtrip` only reads, so it takes no lock and says when the wiki is held.
+- **The vacuum names what holds the database**: each process with the file open (pid, user, command, running or
+  frozen with the command that ends it), then SQLite's own error. The runbook stops the off-site timer and path unit
+  around it, and ends by starting them again and confirming with `systemctl is-active`.
+- **The import's progress moves.** It lists its phases at the start, announces each, and counts entity creation on its
+  own ("creating entities: 400 of 2,403") instead of sitting at "0 of 2403 subjects"; the dashboard's running card
+  shows the entity count.
 
 ## Unreleased — W3b Live checks, names, questions, fold-in and the switch-over
 

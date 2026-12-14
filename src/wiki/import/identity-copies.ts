@@ -1,5 +1,5 @@
 /**
- * W2b.2 (ADR 0110), rebuilt by W3b (ADR 0114) and again by W3b.1 (ADR 0115) on positive evidence: a relationship page's
+ * W2b.2 (ADR 0110), rebuilt by W3b (ADR 0114) and again by W3b.1 (ADR 0116) on positive evidence: a relationship page's
  * copy of its participants' identity (Naming Culture, Family / Surname, Personal / Given Name), read against each
  * participant's own values. The copy was dropped at import as a duplicate; it makes a finding only where it says
  * something definite and wrong.
@@ -608,7 +608,7 @@ export function compareIdentityCopy(
     : { kind: 'agree' };
 }
 
-// ------------------------------------------------------------------------------------- grouped (W3b.1, ADR 0115)
+// ------------------------------------------------------------------------------------- grouped (W3b.1, ADR 0116)
 
 export interface CopyInput {
   /** The relationship page. */

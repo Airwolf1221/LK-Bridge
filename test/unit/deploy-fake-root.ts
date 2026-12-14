@@ -162,7 +162,35 @@ export function makeFakeRoot(
       mode: 0o755,
     },
   );
-  writeFileSync(join(stubs, 'curl'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  // OPS3: the curl stand-in. A request to the fake GitHub API (LKB_GITHUB_API, below) is answered from github/ under
+  // the fake root, as GitHub's REST API answers: `commits/<branch>` (with the sha Accept header) from
+  // github/commits-<branch>, `git/trees/<sha>?recursive=1` from github/tree-<sha>.json; a missing file is an HTTP error
+  // (exit 22); github/down makes GitHub unreachable (exit 7). Every other request (the health wait) succeeds silently.
+  writeFileSync(
+    join(stubs, 'curl'),
+    [
+      '#!/bin/bash',
+      'url="${!#}"',
+      `gh='${join(dir, 'github')}'`,
+      'case "$url" in',
+      '  https://api.github.test/repos/*)',
+      '    echo "$url" >> "$gh/requests.log"',
+      '    [[ -e "$gh/down" ]] && { echo "curl: (7) Failed to connect to api.github.test port 443" >&2; exit 7; }',
+      '    rest="${url#https://api.github.test/repos/Airwolf1221/LK-Bridge/}"',
+      '    case "$rest" in',
+      '      commits/*) f="$gh/commits-${rest#commits/}" ;;',
+      '      git/trees/*) f="${rest#git/trees/}"; f="$gh/tree-${f%%\\?*}.json" ;;',
+      '      *) f="$gh/none" ;;',
+      '    esac',
+      '    [[ -f "$f" ]] || { echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; }',
+      '    cat "$f" ;;',
+      '  *) exit 0 ;;',
+      'esac',
+      '',
+    ].join('\n'),
+    { mode: 0o755 },
+  );
+  mkdirSync(join(dir, 'github'), { recursive: true });
   writeFileSync(
     join(stubs, 'systemctl'),
     `#!/bin/sh\necho "$*" >> '${join(dir, 'systemctl.log')}'\nexit 0\n`,
@@ -194,6 +222,9 @@ export function makeFakeRoot(
     LKB_BUILD_USER: me,
     LKB_SUDO: '',
     LKB_SYSTEMCTL: join(stubs, 'systemctl'),
+    // OPS3: the fake GitHub the curl stand-in answers for.
+    LKB_GITHUB_API: 'https://api.github.test',
+    LKB_GITHUB_REPO: 'Airwolf1221/LK-Bridge',
   };
   return {
     dir,

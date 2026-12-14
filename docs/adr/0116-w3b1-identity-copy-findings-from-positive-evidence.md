@@ -1,4 +1,4 @@
-# ADR 0115 — W3b.1: identity-copy findings from positive evidence only
+# ADR 0116 — W3b.1: identity-copy findings from positive evidence only
 
 **Status** Proposed, 14 December 2026 (stage W3b.1). Supersedes decision 3 of
 [ADR 0114](0114-w3b-live-checks-names-questions-and-the-switch-over.md) (identity copies, rebuilt), which built on

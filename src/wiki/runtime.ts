@@ -110,6 +110,7 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
     trial,
     mode: o.mode ?? 'shadow',
     close: async () => {
+      sync?.stop();
       await sync?.idle();
       trial?.close();
       readOnly?.close();

@@ -46,14 +46,9 @@ afterEach(async () => {
   await w.close();
 });
 
-/** Whether a process is still running (a zombie, killed but not reaped by the container's init, has stopped). */
+/** Whether a process is still running (OPS3: the shared helper counts a zombie as gone). */
 function running(pid: number): boolean {
-  if (!pidAlive(pid)) return false;
-  try {
-    return !/^State:\s+Z/m.test(readFileSync(`/proc/${pid}/status`, 'utf8'));
-  } catch {
-    return false;
-  }
+  return pidAlive(pid);
 }
 
 /** A backup script that copies the bridge's database at once, then hangs on the wiki's (as at 00:45 on 13 Dec). */
@@ -307,11 +302,11 @@ describe('interrupted runs and what they left', () => {
     expect(run.state).toBe('interrupted');
     expect(run.message).toMatch(
       new RegExp(
-        `^Interrupted: its process \\(pid ${pid}\\) had gone when this was found at \\d{4}-\\d{2}-\\d{2}T`,
+        `^Interrupted: its process had gone \\(no process ${pid}\\), when this was found at \\d{4}-\\d{2}-\\d{2}T`,
       ),
     );
     expect(run.endedAt).not.toBeNull();
-    expect(lines).toContain(`Marked run ${id} interrupted: its process (pid ${pid}) had gone.`);
+    expect(lines).toContain(`Marked run ${id} interrupted: its process had gone (no process ${pid}).`);
     // A run whose process is alive is left alone.
     const live = w.store.startRun({ kind: 'copy', trigger: 'cli', folder: 'x', pid: process.pid });
     await w.runner().startUp();
