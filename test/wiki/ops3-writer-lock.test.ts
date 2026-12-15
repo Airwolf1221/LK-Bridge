@@ -52,7 +52,7 @@ afterEach(() => {
 /** Waits until a process has exec'd into `command` (its `comm`), as certain to happen as `state`'s waits: 10 s. */
 async function execed(pid: number, command: string): Promise<void> {
   for (let i = 0; i < 500; i++) {
-    let comm = '';
+    let comm: string;
     try {
       comm = readFileSync(`/proc/${pid}/comm`, 'utf8').trim();
     } catch {
