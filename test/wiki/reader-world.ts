@@ -361,3 +361,71 @@ export function addManyDocuments(svc: WikiService, slug: string, x: ReaderWorld)
     order: a.$order!,
   };
 }
+
+export interface LongDocument {
+  readonly document: string;
+  readonly name: string;
+  /** Its passages in order (headings included), and the last passage of all. */
+  readonly blocks: readonly string[];
+  readonly last: string;
+}
+
+/**
+ * W4c.4 (ADR 0125): the world's largest document, for the editor's panels deep in a long page: “A history of Arka”,
+ * eight sections (h2), each with a subsection (h3), 112 passages in all, every one long enough to wrap.
+ */
+export function addLongDocument(svc: WikiService, slug: string, x: ReaderWorld): LongDocument {
+  const author = { author: 'importer' };
+  const name = 'A history of Arka';
+  const made = svc.edit(slug, author, [
+    {
+      op: 'create_document',
+      ref: '$doc',
+      entity: x.arka,
+      name,
+      scope: ['The whole of Arka, from the first settlements'],
+    },
+  ]).refs;
+  const document = made.$doc!;
+  const eras = [
+    'The first settlements',
+    'The river kingdoms',
+    'The coming of the desert',
+    'The founding of Ashar',
+    'The years of rivalry',
+    'The Battle of Red Ford',
+    'The Twice-Born settlement',
+    'Arka in the present',
+  ];
+  const ops: unknown[] = [];
+  let prev: string | null = null;
+  let n = 0;
+  const add = (content: BlockContent) => {
+    const ref = `$b${n++}`;
+    ops.push({ op: 'insert_block', ref, document, ...(prev ? { after: prev } : {}), content });
+    prev = ref;
+  };
+  eras.forEach((era, i) => {
+    add({ type: 'heading', level: 2, content: [t(era)] });
+    for (let k = 0; k < 6; k++)
+      add(
+        p(
+          t(
+            `${era}, passage ${k + 1}. The chroniclers of the Salahad wrote at length of this age, and the court of Ashar kept its own account of the same years, which agrees with theirs in the main and differs in the names it gives to the towns along the river.`,
+          ),
+        ),
+      );
+    add({ type: 'heading', level: 3, content: [t(`What the later retellings add (${i + 1})`)] });
+    for (let k = 0; k < 6; k++)
+      add(
+        p(
+          t(
+            `A later retelling, passage ${k + 1}: it adds a festival, a quarrel over water rights and a marriage between two houses, none of which the older chronicles mention, and it moves the whole story a generation earlier.`,
+          ),
+        ),
+      );
+  });
+  const refs = svc.edit(slug, author, ops).refs;
+  const blocks = Array.from({ length: n }, (_, i) => refs[`$b${i}`]!);
+  return { document, name, blocks, last: blocks[blocks.length - 1]! };
+}

@@ -14,6 +14,7 @@
 import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { ApiError } from '../api';
 import { useProjectApi } from '../project';
 import { useLeaveGuard } from '../router';
@@ -40,6 +41,8 @@ import {
   type Trigger,
 } from './behaviour';
 import { storedHref } from './extensions';
+import { atPassageKey, atPassagePlugin, highlightKey, highlightPlugin, wordsIn } from './decorations';
+import { anchorOf, Floating, type Anchor } from './floating';
 import { NewEntityForm } from '../reader/facts';
 import {
   addTheirs,
@@ -48,14 +51,17 @@ import {
   dropDraft,
   editorBlocks,
   findBlock,
+  passagesOf,
   readDraft,
   referencesOf,
   savePayload,
+  sectionOf,
   stableJson,
   takeTheirs,
   writeDraft,
   type Draft,
   type SavePayload,
+  type SectionInfo,
   type Theirs,
 } from './session';
 import { undo, redo } from '@tiptap/pm/history';
@@ -154,6 +160,10 @@ export function DocumentEditor({
   wiki,
   types,
   startAt,
+  section,
+  keepAt,
+  onSection,
+  onWhole,
   onClose,
 }: {
   uid: string;
@@ -161,6 +171,17 @@ export function DocumentEditor({
   types: { key: string; label: string }[];
   /** Where the owner clicked: the block, and the point (the caret goes there). */
   startAt: { block: string | null; x: number; y: number } | null;
+  /**
+   * W4c.4 (ADR 0125): edit one section, not the whole document: the section the clicked passage opens, or (going back
+   * to a draft) the section as it was opened. Absent: the whole document.
+   */
+  section?: { clicked: string } | { info: SectionInfo } | null;
+  /** W4c.4: the clicked passage's place on the screen when clicked: the page is scrolled so it stays there. */
+  keepAt?: { uid: string; top: number } | null;
+  /** W4c.4: the section the editor holds, once it has opened the document (or null: the whole document). */
+  onSection?: (s: SectionInfo | null) => void;
+  /** W4c.4: "Edit the whole document" from a section. */
+  onWhole?: () => void;
   onClose: (saved: boolean) => void;
 }) {
   const api = useProjectApi();
@@ -169,7 +190,10 @@ export function DocumentEditor({
     (p: string) => `/wiki/edit/${p}${q ? `${p.includes('?') ? '&' : '?'}${q}` : ''}`,
     [q],
   );
-  const key = draftKey(wiki, uid);
+  // The draft's key: the document's, or (W4c.4) its section's, once the section is known.
+  const keyRef = useRef(draftKey(wiki, uid));
+  /** The section held (null: the whole document). */
+  const sectionRef = useRef<SectionInfo | null>(null);
 
   const mount = useRef<HTMLDivElement>(null);
   const editorRef = useRef<Editor | null>(null);
@@ -204,9 +228,27 @@ export function DocumentEditor({
   const [mentionAt, setMentionAt] = useState<number | null>(null);
   const [factPicker, setFactPicker] = useState(false);
   const [linkAsk, setLinkAsk] = useState<string | null>(null);
+  // W4c.4: panels follow the caret; the new names open from the toolbar.
+  const [caretTick, setCaretTick] = useState(0);
+  const [namesOpen, setNamesOpen] = useState(false);
+  const [highlighted, setHighlighted] = useState<string | null>(null);
+  const namesButton = useRef<HTMLButtonElement>(null);
+  const atPassage = useRef(new Map<string, HTMLElement>());
+  const elementAt = useCallback((u: string) => {
+    let el = atPassage.current.get(u);
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'editor-at-passage';
+      el.contentEditable = 'false';
+      atPassage.current.set(u, el);
+    }
+    return el;
+  }, []);
 
   useLeaveGuard(
-    dirty ? 'You have unsaved changes to this document. Leave anyway? (They are kept as a draft.)' : null,
+    dirty
+      ? `You have unsaved changes to this ${section ? 'section' : 'document'}. Leave anyway? (They are kept as a draft.)`
+      : null,
   );
   useEffect(() => {
     if (!dirty) return;
@@ -268,27 +310,52 @@ export function DocumentEditor({
   useEffect(() => {
     if (!opened || !mount.current) return;
     refs.current = opened.refs;
-    base.current = Object.fromEntries(opened.blocks.map((b) => [b.uid, b.version]));
-    images.current = new Set(opened.blocks.filter((b) => b.content.type === 'image').map((b) => b.uid));
+    // W4c.4: the section the click opens (a draft of a section keeps the section it was opened as).
+    let sec: SectionInfo | null = null;
+    if (section) {
+      if ('info' in section) sec = section.info;
+      else {
+        sec = sectionOf(passagesOf(opened.blocks), section.clicked);
+        const kept = sec ? readDraft(draftKey(wiki, uid, sec.start)) : null;
+        if (kept?.section) sec = kept.section;
+        if (!sec)
+          setNotice(
+            'That passage is no longer in the document (someone changed it meanwhile): the whole document is open.',
+          );
+      }
+    }
+    sectionRef.current = sec;
+    keyRef.current = draftKey(wiki, uid, sec?.start);
+    onSection?.(sec);
+    const held = sec ? opened.blocks.filter((b) => sec.uids.includes(b.uid)) : opened.blocks;
+    base.current = Object.fromEntries(held.map((b) => [b.uid, b.version]));
+    images.current = new Set(held.filter((b) => b.content.type === 'image').map((b) => b.uid));
     const hooks: EditorHooks = {
       save: () => saveRef.current(),
       notice: (t) => setNotice(t),
       images: () => images.current,
       entity: (u) => refs.current.entities[u],
       fact: (u) => refs.current.facts[u],
-      mentionClicked: (pos) => setMentionAt(pos),
+      mentionClicked: (pos) => {
+        setMentionAt(pos);
+        setCaretTick((t) => t + 1);
+      },
       keyHook: (e) => onKeyHook.current(e),
       views: views.current,
     };
-    const fresh = opened.blocks.length
-      ? (blocksToDoc(opened.blocks).toJSON() as Record<string, unknown>)
+    const fresh = held.length
+      ? (blocksToDoc(held).toJSON() as Record<string, unknown>)
       : { type: 'doc', content: [{ type: 'paragraph' }] };
     const editor = createWikiEditor({
       element: mount.current,
       content: fresh,
       hooks,
-      onUpdate: () => recompute.current(),
+      onUpdate: () => {
+        recompute.current();
+        setCaretTick((t) => t + 1);
+      },
       onSelection: (e) => {
+        setCaretTick((t) => t + 1);
         setKindState(kindOf(e.state));
         const $p = e.state.selection.$from;
         let t = false;
@@ -298,11 +365,13 @@ export function DocumentEditor({
       },
     });
     editorRef.current = editor;
+    editor.registerPlugin(atPassagePlugin(elementAt));
+    editor.registerPlugin(highlightPlugin());
     // What each block was as opened, in the editor's own form (so a block never touched is never "changed").
     original.current = new Map(editorBlocks(editor.state.doc).map((b) => [b.uid, stableJson(b.content)]));
 
     // A draft from before (a reload, a lost connection): brought back, saying so.
-    const draft = readDraft(key);
+    const draft = readDraft(keyRef.current);
     if (draft) {
       try {
         editor.commands.setContent(draft.doc, { emitUpdate: false });
@@ -316,8 +385,16 @@ export function DocumentEditor({
         void learn(editorBlocks(editor.state.doc).map((b) => b.content));
         void lookRef.current();
       } catch {
-        dropDraft(key);
+        dropDraft(keyRef.current);
       }
+    }
+    // W4c.4: the page doesn't jump: the clicked passage stays where it was on the screen.
+    if (keepAt) {
+      const at = findBlock(editor.state.doc, keepAt.uid);
+      const dom = at ? (editor.view.nodeDOM(at.pos) as HTMLElement | null) : null;
+      const top = dom?.getBoundingClientRect?.().top;
+      if (top !== undefined && top !== 0 && Math.abs(top - keepAt.top) > 1)
+        window.scrollBy(0, top - keepAt.top);
     }
     // The caret where the owner clicked.
     let at: { pos: number } | null;
@@ -345,7 +422,7 @@ export function DocumentEditor({
   const current = useCallback(() => {
     const e = editorRef.current;
     if (!e) return null;
-    return savePayload(uid, editorBlocks(e.state.doc), original.current, base.current);
+    return savePayload(uid, editorBlocks(e.state.doc), original.current, base.current, sectionRef.current);
   }, [uid]);
 
   recompute.current = () => {
@@ -363,9 +440,11 @@ export function DocumentEditor({
           base: base.current,
           original: [...original.current],
           names: [...names.current],
+          ...(sectionRef.current ? { section: sectionRef.current } : {}),
         };
-        if (!writeDraft(key, d)) setNotice('This browser would not keep a draft: save before you leave.');
-      } else dropDraft(key);
+        if (!writeDraft(keyRef.current, d))
+          setNotice('This browser would not keep a draft: save before you leave.');
+      } else dropDraft(keyRef.current);
       // New proper names in the changed blocks, after a pause in the typing.
       if (namesTimer.current !== null) window.clearTimeout(namesTimer.current);
       namesTimer.current = window.setTimeout(() => {
@@ -448,7 +527,7 @@ export function DocumentEditor({
         changed: Theirs[];
         added: (Theirs & { after: string | null })[];
         refs: Refs;
-      }>(path('changes'), { document: uid, base: base.current });
+      }>(path('changes'), { document: uid, base: base.current, section: sectionRef.current !== null });
       if (r.changed.length || r.added.length) bringIn(r);
     } catch {
       // Looked for again later, and at the latest when saving.
@@ -525,13 +604,18 @@ export function DocumentEditor({
         message: string;
         result: { findings?: { kind: string; text: string }[] } | null;
       }>(path('save'), payload);
-      base.current = { ...r.versions };
-      original.current = new Map(editorBlocks(e.state.doc).map((b) => [b.uid, stableJson(b.content)]));
+      // The new base: the versions of the passages the editor holds, and no others (a passage someone added
+      // meanwhile is brought in by the next look, never taken for one the owner deleted).
+      const heldNow = editorBlocks(e.state.doc);
+      base.current = Object.fromEntries(
+        heldNow.filter((b) => r.versions[b.uid] !== undefined).map((b) => [b.uid, r.versions[b.uid]!]),
+      );
+      original.current = new Map(heldNow.map((b) => [b.uid, stableJson(b.content)]));
       names.current = new Map();
       setNameChoices({});
       setOffered([]);
       setPinned([]);
-      dropDraft(key);
+      dropDraft(keyRef.current);
       setDraftNote(null);
       setDirty(false);
       setSavedOnce(true);
@@ -565,7 +649,7 @@ export function DocumentEditor({
     } finally {
       setSaving(false);
     }
-  }, [api, path, current, saving, conflicts.length, offered, nameChoices, key, learn, lookForChanges]);
+  }, [api, path, current, saving, conflicts.length, offered, nameChoices, learn, lookForChanges]);
   saveRef.current = () => void save();
 
   // Ctrl/⌘+S anywhere on the page while the editor is open (the toolbar, a panel).
@@ -580,6 +664,17 @@ export function DocumentEditor({
     return () => window.removeEventListener('keydown', on);
   }, [save]);
 
+  const whole = () => {
+    if (
+      dirty &&
+      !window.confirm(
+        'Your edit of this section is kept as a draft (go back to it from the document). Open the whole document?',
+      )
+    )
+      return;
+    onWhole?.();
+  };
+
   const done = () => {
     if (
       dirty &&
@@ -591,7 +686,7 @@ export function DocumentEditor({
 
   const discard = () => {
     if (!window.confirm('Discard your unsaved edit and go back to the document as it is?')) return;
-    dropDraft(key);
+    dropDraft(keyRef.current);
     setDirty(false);
     onClose(savedOnce);
   };
@@ -721,6 +816,128 @@ export function DocumentEditor({
     setOffered((o) => o.filter((x) => x.name !== n.name));
   };
 
+  // ------------------------------------------------------------------------------- where the panels go (W4c.4)
+
+  /** A position of the editor's document on the screen (the caret by default), or null with no layout to go by. */
+  const caretAt = useCallback((pos?: number): Anchor | null => {
+    const e = editorRef.current;
+    if (!e) return null;
+    try {
+      const at = pos ?? e.state.selection.head;
+      const c = e.view.coordsAtPos(Math.max(0, Math.min(at, e.state.doc.content.size)));
+      return anchorOf(c);
+    } catch {
+      return null;
+    }
+  }, []);
+  const belowNamesButton = useCallback(
+    (): Anchor | null => anchorOf(namesButton.current?.getBoundingClientRect() ?? null),
+    [],
+  );
+
+  // A conflict's side-by-side (and their version kept for merging) sits after its passage.
+  const editorNow = editorRef.current;
+  const inEditor = (u: string) => (editorNow ? findBlock(editorNow.state.doc, u) !== null : false);
+  const placedConflicts = conflicts.filter((c) => inEditor(c.uid));
+  const looseConflicts = conflicts.filter((c) => !inEditor(c.uid));
+  const atUids = [...new Set([...placedConflicts.map((c) => c.uid), ...pinned.map((t) => t.uid)])].sort();
+  const atKey = atUids.join(' ');
+  useEffect(() => {
+    const e = editorRef.current;
+    if (!e) return;
+    e.view.dispatch(
+      e.state.tr.setMeta(atPassageKey, atKey ? atKey.split(' ') : []).setMeta('addToHistory', false),
+    );
+    const first = atKey.split(' ')[0];
+    if (first) atPassage.current.get(first)?.scrollIntoView?.({ block: 'nearest' });
+  }, [atKey]);
+
+  /** A new name chosen in the list: its words scrolled to and highlighted. */
+  const showName = (n: OfferedName) => {
+    const e = editorRef.current;
+    if (!e) return;
+    const ranges = wordsIn(e.state.doc, new Set(n.blocks), n.name);
+    e.view.dispatch(e.state.tr.setMeta(highlightKey, ranges).setMeta('addToHistory', false));
+    setHighlighted(n.name);
+    const first = ranges[0];
+    if (!first) {
+      setNotice(`“${n.name}” is no longer written as plain words here.`);
+      return;
+    }
+    try {
+      const { node } = e.view.domAtPos(first.from);
+      const el = node.nodeType === 1 ? (node as HTMLElement) : node.parentElement;
+      el?.scrollIntoView?.({ block: 'center' });
+    } catch {
+      // No layout: nothing to scroll.
+    }
+  };
+  useEffect(() => {
+    if (namesOpen && offered.length === 0) setNamesOpen(false);
+  }, [namesOpen, offered.length]);
+  useEffect(() => {
+    if (namesOpen) return;
+    const e = editorRef.current;
+    if (e && highlighted) {
+      e.view.dispatch(e.state.tr.setMeta(highlightKey, []).setMeta('addToHistory', false));
+      setHighlighted(null);
+    }
+  }, [namesOpen, highlighted]);
+
+  const conflictCard = (c: Conflict) => (
+    <section key={c.uid} className="editor-conflict" aria-label="A passage changed by someone else">
+      <p>
+        <strong>
+          This passage was {c.theirs.version === null ? 'deleted' : 'changed'} by {who(c.theirs.author)}
+        </strong>
+        {c.theirs.summary ? ` (“${c.theirs.summary}”)` : ''} while you{' '}
+        {c.mine === 'deleted' ? 'deleted it' : 'were changing it'}.
+      </p>
+      <div className="editor-sides">
+        <div>
+          <h3>Yours</h3>
+          {c.mine === 'deleted' ? (
+            <p className="muted">You deleted it.</p>
+          ) : (
+            <MineNow editor={editorRef.current} uid={c.uid} refs={refs.current} />
+          )}
+        </div>
+        <div>
+          <h3>Theirs</h3>
+          <BlockPreview content={c.theirs.content} refs={refs.current} />
+        </div>
+      </div>
+      <p className="editor-actions">
+        <button type="button" onClick={() => resolve(c, 'mine')}>
+          Keep mine
+        </button>
+        <button type="button" onClick={() => resolve(c, 'theirs')}>
+          Take theirs
+        </button>
+        {c.mine === 'edited' && c.theirs.content && (
+          <button type="button" onClick={() => resolve(c, 'merge')}>
+            Merge by hand
+          </button>
+        )}
+      </p>
+    </section>
+  );
+  const pinnedCard = (t: Theirs) => (
+    <aside key={t.uid} className="editor-pinned" aria-label="Their version, for merging">
+      <p className="small-text muted">
+        Their version, for merging by hand into yours (it stays here until you save).{' '}
+        <button
+          type="button"
+          className="link-button"
+          onClick={() => setPinned((p) => p.filter((x) => x.uid !== t.uid))}
+        >
+          Hide
+        </button>
+      </p>
+      <BlockPreview content={t.content} refs={refs.current} />
+    </aside>
+  );
+
   if (loadError)
     return (
       <p className="note note-bad" role="alert">
@@ -817,6 +1034,23 @@ export function DocumentEditor({
           </Tool>
         </div>
         <span className="editor-toolbar-end">
+          {offered.length > 0 && (
+            <button
+              ref={namesButton}
+              type="button"
+              className="small names-count"
+              aria-expanded={namesOpen}
+              aria-haspopup="dialog"
+              onClick={() => setNamesOpen((o) => !o)}
+            >
+              {offered.length} new {offered.length === 1 ? 'name' : 'names'}
+            </button>
+          )}
+          {sectionRef.current && onWhole && (
+            <button type="button" className="small link-button" onClick={whole}>
+              Edit the whole document
+            </button>
+          )}
           <span className="muted small-text" aria-live="polite">
             {saving ? 'Saving…' : dirty ? 'Unsaved changes' : savedOnce ? 'Saved' : ''}
           </span>
@@ -830,27 +1064,41 @@ export function DocumentEditor({
       </div>
 
       {linkAsk !== null && (
-        <form
-          className="editor-panel"
-          onSubmit={(e) => {
-            e.preventDefault();
-            applyLink(linkAsk);
-          }}
+        <Floating
+          anchor={() => caretAt(editorRef.current?.state.selection.from)}
+          follow={caretTick}
+          testId="link-panel"
         >
-          <label>
-            Link address{' '}
-            <input
-              autoFocus
-              value={linkAsk}
-              placeholder="https://… (empty to remove the link)"
-              onChange={(e) => setLinkAsk(e.target.value)}
-            />
-          </label>{' '}
-          <button type="submit">Set</button>{' '}
-          <button type="button" className="link-button" onClick={() => setLinkAsk(null)}>
-            Cancel
-          </button>
-        </form>
+          <form
+            className="editor-panel"
+            aria-label="The link"
+            onSubmit={(e) => {
+              e.preventDefault();
+              applyLink(linkAsk);
+            }}
+          >
+            <label>
+              Link address{' '}
+              <input
+                autoFocus
+                value={linkAsk}
+                placeholder="https://… (empty to remove the link)"
+                onChange={(e) => setLinkAsk(e.target.value)}
+              />
+            </label>{' '}
+            <button type="submit">Set</button>{' '}
+            <button
+              type="button"
+              className="link-button"
+              onClick={() => {
+                setLinkAsk(null);
+                editorRef.current?.view.focus();
+              }}
+            >
+              Cancel
+            </button>
+          </form>
+        </Floating>
       )}
 
       {draftNote && (
@@ -885,147 +1133,124 @@ export function DocumentEditor({
         </div>
       )}
 
-      {conflicts.map((c) => (
-        <section key={c.uid} className="editor-conflict" aria-label="A passage changed by someone else">
-          <p>
-            <strong>
-              This passage was {c.theirs.version === null ? 'deleted' : 'changed'} by {who(c.theirs.author)}
-            </strong>
-            {c.theirs.summary ? ` (“${c.theirs.summary}”)` : ''} while you{' '}
-            {c.mine === 'deleted' ? 'deleted it' : 'were changing it'}.
-          </p>
-          <div className="editor-sides">
-            <div>
-              <h3>Yours</h3>
-              {c.mine === 'deleted' ? (
-                <p className="muted">You deleted it.</p>
-              ) : (
-                <MineNow editor={editorRef.current} uid={c.uid} refs={refs.current} />
-              )}
-            </div>
-            <div>
-              <h3>Theirs</h3>
-              <BlockPreview content={c.theirs.content} refs={refs.current} />
-            </div>
-          </div>
-          <p className="editor-actions">
-            <button type="button" onClick={() => resolve(c, 'mine')}>
-              Keep mine
-            </button>
-            <button type="button" onClick={() => resolve(c, 'theirs')}>
-              Take theirs
-            </button>
-            {c.mine === 'edited' && c.theirs.content && (
-              <button type="button" onClick={() => resolve(c, 'merge')}>
-                Merge by hand
-              </button>
-            )}
-          </p>
-        </section>
-      ))}
-
-      {pinned.map((t) => (
-        <aside key={t.uid} className="editor-pinned" aria-label="Their version, for merging">
-          <p className="small-text muted">
-            Their version, for merging by hand into yours (it stays here until you save).{' '}
-            <button
-              type="button"
-              className="link-button"
-              onClick={() => setPinned((p) => p.filter((x) => x.uid !== t.uid))}
-            >
-              Hide
-            </button>
-          </p>
-          <BlockPreview content={t.content} refs={refs.current} />
-        </aside>
-      ))}
+      {/* A conflict whose passage is no longer in your edit (you deleted it) is shown here; the rest at their passage. */}
+      {looseConflicts.map(conflictCard)}
+      {placedConflicts.map((c) => createPortal(conflictCard(c), elementAt(c.uid), `c-${c.uid}`))}
+      {pinned.map((t) =>
+        inEditor(t.uid) ? createPortal(pinnedCard(t), elementAt(t.uid), `p-${t.uid}`) : pinnedCard(t),
+      )}
 
       {trigger && choices.length > 0 && (
-        <ul className="editor-suggest" role="listbox" aria-label="Entities to mention">
-          {choices.map((c, i) => (
-            <li
-              key={c.uid}
-              role="option"
-              aria-selected={i === active}
-              className={i === active ? 'on' : ''}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                pick(c);
-              }}
-            >
-              <span>{c.name}</span>{' '}
-              {c.formerly && <span className="muted small-text">formerly {c.matched}</span>}{' '}
-              <span className="muted small-text">
-                {c.typeLabel}
-                {c.stub ? ' · stub' : ''}
-              </span>
-            </li>
-          ))}
-        </ul>
+        <Floating anchor={() => caretAt()} follow={caretTick} testId="mention-suggest">
+          <ul className="editor-suggest" role="listbox" aria-label="Entities to mention">
+            {choices.map((c, i) => (
+              <li
+                key={c.uid}
+                role="option"
+                aria-selected={i === active}
+                className={i === active ? 'on' : ''}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  pick(c);
+                }}
+              >
+                <span>{c.name}</span>{' '}
+                {c.formerly && <span className="muted small-text">formerly {c.matched}</span>}{' '}
+                <span className="muted small-text">
+                  {c.typeLabel}
+                  {c.stub ? ' · stub' : ''}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Floating>
       )}
 
       {mention && mention.type.name === 'mention' && mentionAt !== null && (
-        <MentionPanel
-          node={{
-            entity: String(mention.attrs.entity),
-            words: String(mention.attrs.words),
-            follow: mention.attrs.follow === true,
-          }}
-          entity={refs.current.entities[String(mention.attrs.entity)]}
-          onChange={(attrs) => {
-            const e = editorRef.current;
-            if (!e) return;
-            let tr = e.state.tr;
-            for (const [k, v] of Object.entries(attrs)) tr = tr.setNodeAttribute(mentionAt, k, v);
-            e.view.dispatch(tr);
-          }}
-          onUnlink={() => {
-            const e = editorRef.current;
-            if (!e) return;
-            e.view.dispatch(
-              e.state.tr.replaceWith(mentionAt, mentionAt + 1, e.schema.text(String(mention.attrs.words))),
-            );
-            setMentionAt(null);
-          }}
-          onClose={() => setMentionAt(null)}
-        />
+        <Floating
+          anchor={() => caretAt(mentionAt)}
+          follow={`${caretTick}:${mentionAt}`}
+          testId="mention-panel"
+        >
+          <MentionPanel
+            node={{
+              entity: String(mention.attrs.entity),
+              words: String(mention.attrs.words),
+              follow: mention.attrs.follow === true,
+            }}
+            entity={refs.current.entities[String(mention.attrs.entity)]}
+            onChange={(attrs) => {
+              const e = editorRef.current;
+              if (!e) return;
+              let tr = e.state.tr;
+              for (const [k, v] of Object.entries(attrs)) tr = tr.setNodeAttribute(mentionAt, k, v);
+              e.view.dispatch(tr);
+            }}
+            onUnlink={() => {
+              const e = editorRef.current;
+              if (!e) return;
+              e.view.dispatch(
+                e.state.tr.replaceWith(mentionAt, mentionAt + 1, e.schema.text(String(mention.attrs.words))),
+              );
+              setMentionAt(null);
+            }}
+            onClose={() => {
+              setMentionAt(null);
+              editorRef.current?.view.focus();
+            }}
+          />
+        </Floating>
       )}
 
       {factPicker && opened && (
-        <FactPicker
-          path={path}
-          entity={opened.document.entity}
-          onPick={(f) => {
-            refs.current.facts[f.fact] = { value: f.value, status: f.status, title: f.title };
-            run(insertFact(f.fact));
-            setFactPicker(false);
-          }}
-          onClose={() => setFactPicker(false)}
-        />
+        <Floating anchor={() => caretAt()} follow={caretTick} testId="fact-picker">
+          <FactPicker
+            path={path}
+            entity={opened.document.entity}
+            onPick={(f) => {
+              refs.current.facts[f.fact] = { value: f.value, status: f.status, title: f.title };
+              run(insertFact(f.fact));
+              setFactPicker(false);
+            }}
+            onClose={() => {
+              setFactPicker(false);
+              editorRef.current?.view.focus();
+            }}
+          />
+        </Floating>
       )}
 
       <div ref={mount} className="editor-surface" />
 
-      {offered.length > 0 && (
-        <section className="editor-names" aria-label="New names">
-          <h3>New names in your words</h3>
-          <p className="muted small-text">
-            Link each to its entity, make a stub, or mark it not an entity. None is needed to save: a name
-            left as it is is listed for enrichment.
-          </p>
-          <ul className="plain-list">
-            {offered.map((n) => (
-              <NameRow
-                key={n.name}
-                name={n}
-                choice={nameChoices[n.name.toLowerCase()] ?? null}
-                types={types}
-                onLink={(e) => linkTo(n, e)}
-                onChoose={(c) => nameChoose(n, c)}
-              />
-            ))}
-          </ul>
-        </section>
+      {offered.length > 0 && namesOpen && (
+        <Floating anchor={belowNamesButton} follow={`${caretTick}:${offered.length}`} testId="names-panel">
+          <section className="editor-names" role="dialog" aria-label="New names">
+            <h3>
+              New names in your words{' '}
+              <button type="button" className="link-button" onClick={() => setNamesOpen(false)}>
+                Close
+              </button>
+            </h3>
+            <p className="muted small-text">
+              Link each to its entity, make a stub, or mark it not an entity. None is needed to save: a name
+              left as it is is listed for enrichment.
+            </p>
+            <ul className="plain-list">
+              {offered.map((n) => (
+                <NameRow
+                  key={n.name}
+                  name={n}
+                  choice={nameChoices[n.name.toLowerCase()] ?? null}
+                  types={types}
+                  onLink={(e) => linkTo(n, e)}
+                  onChoose={(c) => nameChoose(n, c)}
+                  onShow={() => showName(n)}
+                  shown={highlighted === n.name}
+                />
+              ))}
+            </ul>
+          </section>
+        </Floating>
       )}
     </div>
   );
@@ -1208,12 +1433,17 @@ function NameRow({
   types,
   onLink,
   onChoose,
+  onShow,
+  shown,
 }: {
   name: OfferedName;
   choice: NameChoice | null;
   types: { key: string; label: string }[];
   onLink: (e: { uid: string; name: string; type: string }) => void;
   onChoose: (c: NameChoice | null) => void;
+  /** W4c.4: scroll to its words and highlight them. */
+  onShow: () => void;
+  shown: boolean;
 }) {
   const [stubType, setStubType] = useState(types.find((t) => t.key === 'person')?.key ?? types[0]?.key ?? '');
   // W4c.2: "More…" makes the entity now, with its identity facts (close names asked about first), and links to it.
@@ -1237,9 +1467,17 @@ function NameRow({
       </li>
     );
   return (
-    <li className="editor-name">
+    <li className={`editor-name${shown ? ' editor-name-shown' : ''}`}>
       <p>
-        <strong>“{name.name}”</strong> <span className="muted small-text">in “{name.sentence}”</span>
+        <button
+          type="button"
+          className="link-button name-show"
+          onClick={onShow}
+          aria-label={`Show “${name.name}” in the text`}
+        >
+          <strong>“{name.name}”</strong>
+        </button>{' '}
+        <span className="muted small-text">in “{name.sentence}”</span>
       </p>
       {choice ? (
         <p>

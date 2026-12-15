@@ -19,6 +19,14 @@ import { useProjectApi } from '../project';
 import { useRoute } from '../router';
 import { useGo, useReaderInfo, useReaderParams, WLink } from './common';
 
+/**
+ * W4c.4 (ADR 0125): a form opens where the owner clicked, and is brought into view if it opened past the window's
+ * edge, by the least scroll there is (the page doesn't jump when it is already in view). A callback ref, so once.
+ */
+function intoView(el: HTMLElement | null) {
+  el?.scrollIntoView?.({ block: 'nearest' });
+}
+
 // ---------------------------------------------------------------------------------------------- the API
 
 export type DateInput =
@@ -959,7 +967,13 @@ function FactFields({
 
   const title = form ? `Edit: ${form.words}` : (initial?.title ?? `Add a fact to ${fields!.entity.name}`);
   return (
-    <form className="fact-editor" onSubmit={(e) => save(e)} aria-label={title} data-testid="fact-editor">
+    <form
+      ref={intoView}
+      className="fact-editor"
+      onSubmit={(e) => save(e)}
+      aria-label={title}
+      data-testid="fact-editor"
+    >
       <p className="fact-editor-title">
         <strong>{title}</strong>
       </p>
@@ -1265,7 +1279,12 @@ export function RenameForm({
     }
   };
   return (
-    <form className="fact-editor" onSubmit={(e) => void submit(e)} aria-label={`A new name for ${name}`}>
+    <form
+      ref={intoView}
+      className="fact-editor"
+      onSubmit={(e) => void submit(e)}
+      aria-label={`A new name for ${name}`}
+    >
       <p className="fact-editor-title">
         <strong>A new name for {name}</strong>
       </p>
@@ -1318,7 +1337,7 @@ export function LinkForm({ entity, onDone }: { entity: string; onDone: (s: Saved
     }
   };
   return (
-    <form className="fact-editor" onSubmit={(e) => void submit(e)} aria-label="Add a link">
+    <form ref={intoView} className="fact-editor" onSubmit={(e) => void submit(e)} aria-label="Add a link">
       <label htmlFor="link-rel">Kind</label>
       <select
         id="link-rel"
@@ -1642,6 +1661,7 @@ export function NewDocumentForm({
   };
   return (
     <form
+      ref={intoView}
       className="fact-editor"
       onSubmit={(e) => void submit(e)}
       aria-label="A new document"

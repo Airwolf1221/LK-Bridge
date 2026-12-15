@@ -11,9 +11,30 @@ export interface Draft {
   base: Record<string, number>;
   original: [string, string][];
   names: [string, { name: string; stub?: { type: string }; notEntity?: string }][];
+  /** W4c.4 (ADR 0125): the section the draft is of (absent: the whole document). */
+  section?: { start: string; uids: string[]; after: string | null; before: string | null };
 }
 
-export const draftKey = (wiki: string, document: string) => `lkb.wiki.draft:${wiki}:${document}`;
+/** A document's draft, or (W4c.4) one section's: each section keeps its own, by its first passage. */
+export const draftKey = (wiki: string, document: string, section?: string | null) =>
+  `lkb.wiki.draft:${wiki}:${document}${section ? `#${section}` : ''}`;
+
+/** Every draft of a document, the whole document's and each section's, newest first. */
+export function draftsOf(wiki: string, document: string): { key: string; draft: Draft }[] {
+  const prefix = draftKey(wiki, document);
+  const out: { key: string; draft: Draft }[] = [];
+  try {
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const key = window.localStorage.key(i);
+      if (!key || (key !== prefix && !key.startsWith(`${prefix}#`))) continue;
+      const d = readDraft(key);
+      if (d) out.push({ key, draft: d });
+    }
+  } catch {
+    // No storage: no drafts.
+  }
+  return out.sort((a, b) => b.draft.at - a.draft.at);
+}
 
 export function readDraft(key: string): Draft | null {
   try {

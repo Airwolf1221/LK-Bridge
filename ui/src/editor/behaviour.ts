@@ -860,6 +860,8 @@ export function createWikiEditor(o: {
     // Tiptap's own keymap (Enter, Backspace and the like) gives way to the wiki's, which knows its schema.
     enableCoreExtensions: { keymap: false },
     editorProps: {
+      // The suggestions' keys (arrows, Enter, Tab, Escape) before any keymap: Enter picks, it doesn't split.
+      handleKeyDown: (_view, event) => o.hooks.keyHook?.(event) ?? false,
       attributes: {
         class: 'wiki-prose editor-prose',
         'aria-label': 'Document text',

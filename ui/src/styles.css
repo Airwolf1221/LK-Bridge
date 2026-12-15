@@ -2068,6 +2068,12 @@ img.ProseMirror-separator {
   .editor-toolbar-end {
     order: -1;
     justify-content: flex-end;
+    /* W4c.4: "Edit the whole document" with Save and Done; on a narrow phone they wrap, never widen the page. */
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .section-editor {
+    padding-left: 0.35rem;
   }
   .editor-tools {
     display: flex;
@@ -2087,6 +2093,77 @@ img.ProseMirror-separator {
   .editor-sides {
     grid-template-columns: 1fr;
   }
+}
+
+/* ------------------------------------------------------------------ W4c.4: a section edited where it stands */
+.section-editor {
+  margin: 0.4rem 0;
+  padding: 0.2rem 0;
+  border-left: 3px solid var(--accent);
+  padding-left: 0.6rem;
+}
+/* The reader's own header sticks at the top; the editor's toolbar sticks just under it, never behind it. */
+.reader .editor-toolbar {
+  top: var(--reader-header-h, 0);
+}
+/* What the editor asks or offers, floating at the caret; inside a test page with no layout it stays in the flow. */
+.floating {
+  z-index: 30;
+  max-width: min(28rem, calc(100vw - 16px));
+  overflow-y: auto;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.25);
+}
+.floating {
+  border-radius: 8px;
+}
+.floating > .editor-suggest,
+.floating > .editor-panel,
+.floating > .editor-names {
+  margin: 0;
+}
+.floating-inline {
+  position: static;
+  box-shadow: none;
+}
+.editor-at-passage {
+  margin: 0.4rem 0;
+  white-space: normal;
+  user-select: text;
+}
+.editor-at-passage .editor-conflict {
+  margin: 0.2rem 0 0.6rem;
+}
+.name-highlight {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.names-count[aria-expanded='true'] {
+  outline: 1px solid var(--accent);
+}
+.editor-name-shown {
+  outline: 1px solid var(--accent);
+  border-radius: 6px;
+}
+.editor-names {
+  max-height: 60vh;
+}
+/* In a floating panel the name's choices wrap at their own width, the type list no wider than it needs to be. */
+.floating .editor-stub {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.floating .editor-stub select {
+  width: auto;
+  max-width: 12rem;
+}
+.floating .editor-name button {
+  white-space: nowrap;
+}
+/* A form opened where the owner clicked comes into view below the reader's sticky header, not under it. */
+.reader .fact-editor {
+  scroll-margin-top: calc(var(--reader-header-h, 0px) + 8px);
+  scroll-margin-bottom: 8px;
 }
 
 /* ------------------------------------------------------------------ W4c.2: facts edited in place, new pages */

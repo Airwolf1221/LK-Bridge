@@ -129,6 +129,11 @@ async function openEditorOn(text: string | RegExp) {
   return editor;
 }
 
+/** The keys of the drafts kept in the browser. */
+function draftKeys(): string[] {
+  return Object.keys(window.localStorage).filter((k) => k.startsWith('lkb.wiki.draft:'));
+}
+
 /** Types words at the start of the block holding `text`, as input would. */
 function typeAt(editor: NonNullable<ReturnType<typeof editorOf>>, text: string, words: string) {
   let at = -1;
@@ -171,13 +176,15 @@ describe('the editor in the reader', () => {
     renderApp('/ui/w/Mehrana%20al-Khalid');
     const editor = await openEditorOn('Early life');
     typeAt(editor, 'Early life', 'Draft: ');
-    await waitFor(() => expect(window.localStorage.getItem(`lkb.wiki.draft:live:${bio()}`)).not.toBeNull());
+    // W4c.4: the draft is the section's, kept under the document's key and the section's first passage.
+    await waitFor(() => expect(draftKeys()).toHaveLength(1));
+    expect(draftKeys()[0]).toMatch(new RegExp(`^lkb\\.wiki\\.draft:live:${bio()}#b_`));
     // The page goes (a reload); nothing was saved.
     cleanup();
     expect(blocksOf(bio())[0]!.content).toMatchObject({ content: [{ text: 'Early life' }] });
     installApi(routes());
     renderApp('/ui/w/Mehrana%20al-Khalid');
-    const note = await screen.findByText(/You have an unsaved edit of this document/);
+    const note = await screen.findByText(/You have an unsaved edit of a section of this document/);
     fireEvent.click(within(note).getByRole('button', { name: 'Go back to it' }));
     expect(await screen.findByText(/Your unsaved edit from .* is back/)).toBeInTheDocument();
     const again = editorOf(await screen.findByRole('textbox', { name: 'Document text' }))!;
@@ -185,7 +192,7 @@ describe('the editor in the reader', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/^Saved as r_/)).toBeInTheDocument();
     expect(blocksOf(bio())[0]!.content).toMatchObject({ content: [{ text: 'Draft: Early life' }] });
-    expect(window.localStorage.getItem(`lkb.wiki.draft:live:${bio()}`)).toBeNull();
+    expect(draftKeys()).toEqual([]);
   });
 
   it('shows an agent’s change to the same passage beside the owner’s; nothing is saved until the owner chooses', async () => {
@@ -332,7 +339,9 @@ describe('mentions and new names in the editor', () => {
     renderApp('/ui/w/Mehrana%20al-Khalid');
     const editor = await openEditorOn('Early life');
     typeAt(editor, 'by most accounts', ' and a friend of Ysolde Varn');
-    const panel = await screen.findByRole('region', { name: 'New names' }, { timeout: 5000 });
+    // W4c.4: the toolbar counts the new names; the count opens the list.
+    fireEvent.click(await screen.findByRole('button', { name: '1 new name' }, { timeout: 5000 }));
+    const panel = await screen.findByRole('dialog', { name: 'New names' });
     expect(panel).toHaveTextContent('“Ysolde Varn”');
     fireEvent.change(within(panel).getByLabelText('Type of the stub for Ysolde Varn'), {
       target: { value: 'character' },

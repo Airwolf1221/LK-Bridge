@@ -4,8 +4,10 @@
  * wiki once it is primary (as Revert on Wiki review). No route here makes a LegendKeeper request.
  *
  * - `GET edit/document?uid=`: a document as the editor opens it (blocks with versions; what its references show).
- * - `POST edit/changes` `{document, base}`: what changed under the editor since its versions.
- * - `POST edit/save` `{document, order, blocks, base, names?, summary?}`: one revision by the owner. 409
+ * - `POST edit/changes` `{document, base, section?}`: what changed under the editor since its versions (W4c.4: with
+ *   `section`, only passages added inside the section are news).
+ * - `POST edit/save` `{document, order, blocks, base, names?, summary?, section?}`: one revision by the owner (W4c.4:
+ *   `section: {after, before}` saves one section, touching nothing outside it). 409
  *   `EDIT_CONFLICT` with `{conflicts, refs}` when a block the owner changed was changed by someone else meanwhile;
  *   400 with the store's words when a live check refuses it (the edit stays open in the editor).
  * - `POST edit/names` `{document, blocks}`: the new proper names in the owner's unsaved words, with likely entities.
@@ -92,6 +94,8 @@ const uidList = (prefix: string) =>
     .max(2000)
     .optional();
 
+const BLOCK = /^b_[0-9a-z]{16}$/;
+
 const saveBody = z.object({
   document: z.string().regex(/^d_[0-9a-z]{16}$/),
   order: z.array(z.string().min(1).max(40)).max(20_000),
@@ -108,6 +112,10 @@ const saveBody = z.object({
     .max(200)
     .optional(),
   summary: z.string().max(300).optional(),
+  // W4c.4 (ADR 0125): a section's save, placed against its neighbours.
+  section: z
+    .object({ after: z.string().regex(BLOCK).nullable(), before: z.string().regex(BLOCK).nullable() })
+    .optional(),
 });
 
 /** What the editor may write: the trial always; the live wiki once it is primary. */
@@ -195,11 +203,14 @@ export const registerWikiEdit: Register = (api, ctx) => {
       .object({
         document: z.string().regex(/^d_[0-9a-z]{16}$/),
         base: z.record(z.string(), z.number().int()),
+        section: z.boolean().optional(),
       })
       .safeParse(req.body);
     if (!b.success)
       throw new AdminHttpError(400, 'INVALID', 'Send the document and the versions the editor holds.');
-    return run(() => changesSince(t.svc, t.slug, b.data.document, b.data.base));
+    return run(() =>
+      changesSince(t.svc, t.slug, b.data.document, b.data.base, { section: b.data.section === true }),
+    );
   });
 
   api.post('/wiki/edit/save', { bodyLimit: 8 * 1024 * 1024 }, (req) => {

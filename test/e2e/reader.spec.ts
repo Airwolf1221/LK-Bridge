@@ -431,3 +431,124 @@ test('the owner’s collections: a saved search, a list from an entity’s page'
   await expect(list).toContainText('Rivals');
   expect(problems).toEqual([]);
 });
+
+/** Asserts that what `locator` finds is wholly inside the window. */
+async function inViewport(page: Page, what: string, locator: ReturnType<Page['locator']>) {
+  await expect(locator, what).toBeVisible();
+  const box = (await locator.boundingBox())!;
+  const view = page.viewportSize()!;
+  expect(
+    {
+      what,
+      left: box.x >= 0,
+      top: box.y >= 0,
+      right: box.x + box.width <= view.width,
+      bottom: box.y + box.height <= view.height,
+    },
+    `${what} at ${JSON.stringify(box)} in ${JSON.stringify(view)}`,
+  ).toEqual({ what, left: true, top: true, right: true, bottom: true });
+}
+
+/**
+ * W4c.4 (ADR 0125): a section edited where it stands, deep in the fixture world's largest document ("A history of
+ * Arka", 112 passages), in a real browser on the trial. Clicking its last passage opens that section in place, and the
+ * page doesn't jump; with the caret there, everything the editor asks or offers opens inside the window: the `@` and
+ * `[[` suggestions, the mention panel, the link panel, the fact picker, the new names from the toolbar's count (and
+ * the name chosen highlighted in view). A fact's form opened at the window's foot comes into view too. Nothing the
+ * CSP refuses, no page error, no refused request.
+ */
+test('a section edited in place deep in a long document; every panel inside the window', async ({ page }) => {
+  const problems = watch(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signIn(page, '/ui/w/Arka?wiki=trial');
+  await page.getByRole('tab', { name: /A history of Arka/ }).click();
+  const doc = page.getByTestId('wiki-document');
+  await expect(doc).toContainText('Arka in the present');
+  const last = doc.getByText(/^A later retelling, passage 6:/).last();
+  await last.scrollIntoViewIfNeeded();
+  // The page's foot: the passage wholly in view, so the click needs no scroll of its own.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await inViewport(page, 'the last passage', last);
+  const was = (await last.boundingBox())!.y;
+  await last.click({ position: { x: 40, y: 8 } });
+  const section = page.getByTestId('section-editor');
+  await expect(section.locator('.ProseMirror')).toBeVisible();
+  // Only the last era's subsection is in the editor; the rest reads as it was.
+  await expect(section.locator('.ProseMirror')).toContainText('What the later retellings add (8)');
+  await expect(section.locator('.ProseMirror')).not.toContainText('Arka in the present, passage 1');
+  await expect(doc.getByText(/^Arka in the present, passage 6\./)).toBeVisible();
+  // The page doesn't jump: the passage clicked is where it was.
+  const now = (await section.locator('.ProseMirror p').last().boundingBox())!.y;
+  expect(Math.abs(now - was), `the passage moved from ${was} to ${now}`).toBeLessThanOrEqual(24);
+  mkdirSync(SHOTS, { recursive: true });
+
+  // The caret at the end of the document's last passage.
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type(' Beside it stood @Asha');
+  await inViewport(page, 'the @ suggestions', page.getByTestId('mention-suggest'));
+  await page.screenshot({ path: `${SHOTS}/section-suggest.png` });
+  await page.keyboard.press('Enter');
+  await expect(section.locator('.editor-mention').last()).toBeVisible();
+  await section.locator('.editor-mention').last().click();
+  await inViewport(page, 'the mention panel', page.getByTestId('mention-panel'));
+  await page.getByTestId('mention-panel').getByRole('button', { name: 'Close' }).click();
+
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type(' and [[Mehr');
+  await inViewport(page, 'the [[ suggestions', page.getByTestId('mention-suggest'));
+  await page.keyboard.press('Escape');
+
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.getByRole('button', { name: 'Link', exact: true }).click();
+  await inViewport(page, 'the link panel', page.getByTestId('link-panel'));
+  await page.getByTestId('link-panel').getByRole('button', { name: 'Cancel' }).click();
+
+  await section.locator('.ProseMirror').press('Control+End');
+  await page.getByRole('button', { name: 'Insert a fact' }).click();
+  await inViewport(page, 'the fact picker', page.getByTestId('fact-picker'));
+  await page.getByTestId('fact-picker').getByRole('button', { name: 'Close' }).click();
+
+  await section.locator('.ProseMirror').press('Control+End');
+  await page.keyboard.type(', and a friend of Ysolde Varn came after.');
+  const count = page.getByRole('button', { name: /^\d+ new names?$/ });
+  await inViewport(page, 'the new names’ count', count);
+  await count.click();
+  const names = page.getByTestId('names-panel');
+  await inViewport(page, 'the new names', names);
+  await names.getByRole('button', { name: 'Show “Ysolde Varn” in the text' }).click();
+  await inViewport(page, 'the name shown', section.locator('.name-highlight'));
+  await page.screenshot({ path: `${SHOTS}/section-names.png` });
+
+  // A phone: the suggestions still open inside the window.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await names.getByRole('button', { name: 'Close' }).click();
+  await section.locator('.ProseMirror').press('Control+End');
+  await page.keyboard.type(' @Mehr');
+  await inViewport(page, 'the @ suggestions on a phone', page.getByTestId('mention-suggest'));
+  await page.screenshot({ path: `${SHOTS}/section-phone.png` });
+  await page.keyboard.press('Escape');
+  const spill = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(spill).toBeLessThanOrEqual(1);
+
+  // W4c.2's fact form, opened at the window's foot, comes into view.
+  page.on('dialog', (d) => void d.accept());
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/ui/w/Mehrana%20al-Khalid?wiki=trial');
+  const row = page.getByTestId('lives').locator('.fact-editable', { hasText: 'Mehrani' }).first();
+  await expect(row).toBeVisible();
+  const rowTop = (await row.boundingBox())!.y + (await page.evaluate(() => window.scrollY));
+  await page.evaluate((y) => window.scrollTo(0, y), rowTop - 800 + 40);
+  await row.getByRole('button', { name: /^Edit / }).click();
+  // Taller than the window here (the lives column is narrow): its start comes into view, below the header.
+  const form = page.getByTestId('fact-editor');
+  await expect(form).toBeVisible();
+  const headerFoot = (await page.locator('.reader-header').boundingBox())!.height;
+  await expect
+    .poll(async () => {
+      const b = (await form.boundingBox())!;
+      return b.y >= headerFoot && b.y < 800 - 120;
+    }, 'the fact’s form starts in view, below the header')
+    .toBe(true);
+  expect(problems).toEqual([]);
+});

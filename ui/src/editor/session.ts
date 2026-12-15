@@ -46,7 +46,12 @@ export interface SavePayload {
   base: Record<string, number>;
   names?: { name: string; stub?: { type: string }; notEntity?: string }[];
   summary?: string;
+  /** W4c.4: a section's save, placed against its neighbours (the bridge touches nothing outside it). */
+  section?: { after: string | null; before: string | null };
 }
+
+export { passagesInPage, passagesOf, sectionOf, type Passage, type SectionInfo } from './sections';
+import type { SectionInfo } from './sections';
 
 /**
  * What a save sends, and whether there is anything to save. `original` is each block's content as the editor opened
@@ -57,19 +62,26 @@ export function savePayload(
   blocks: readonly Block[],
   original: ReadonlyMap<string, string>,
   base: Readonly<Record<string, number>>,
+  section?: SectionInfo | null,
 ): { payload: SavePayload; dirty: boolean; changed: Block[] } {
   const order = blocks.map((b) => b.uid);
   const changed = blocks.filter((b) => original.get(b.uid) !== stableJson(b.content));
   const was = [...original.keys()];
   const reordered = was.length !== order.length || was.some((u, i) => order[i] !== u);
   return {
-    payload: { document, order, blocks: changed, base: { ...base } },
+    payload: {
+      document,
+      order,
+      blocks: changed,
+      base: { ...base },
+      ...(section ? { section: { after: section.after, before: section.before } } : {}),
+    },
     dirty: changed.length > 0 || reordered,
     changed,
   };
 }
 
-export { draftKey, dropDraft, readDraft, writeDraft, type Draft } from './drafts';
+export { draftKey, draftsOf, dropDraft, readDraft, writeDraft, type Draft } from './drafts';
 
 // -------------------------------------------------------------------------------------------- others' changes
 

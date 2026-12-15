@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased — W4c.4 Sections in place, panels at the caret
+
+Editing in the reader keeps your place ([ADR 0125](adr/0125-w4c4-sections-in-place.md), amending ADR 0122).
+
+- **Clicking a passage edits its section, where it stands**: from its heading to the next heading of the same or a
+  higher level (a heading clicked opens its own section; before the first heading, the passage alone). The rest of the
+  document stays as reading text, and the page doesn't jump. **Edit the whole document** stays, as a button.
+- **A section's save touches only the section**: passages outside it are never moved, deleted or sent, so an agent's
+  change elsewhere in the document never meets yours. New passages are placed against the section's neighbours.
+- **Drafts are per section**, and Go back to it reopens that section. Live updates and the leave guard work per section.
+- **A conflict appears at the passage in conflict**, inside the editor.
+- **The `@` and `[[` suggestions, the mention panel, the link panel and the fact picker float at the caret**, flipped to
+  stay inside the window and following the caret. The new names are a count on the toolbar ("3 new names") that opens
+  the list; choosing a name scrolls to its words and highlights them.
+- **The toolbar sticks under the reader's header**, never behind it. A fact's form that opens past the window's edge
+  comes into view.
+- **Fixed**: Enter on the suggestions now chooses the entity (it split the passage); closing a panel gives the caret
+  back to the text; after a save, a passage someone else added meanwhile is no longer later taken as deleted.
+- **Deploy**: no migration, no new settings. **No re-import** (`IMPORT_VERSION` unchanged).
+
 ## Unreleased — W4c.3 Collections
 
 The owner's own lists and saved searches, in the reader ([ADR 0124](adr/0124-w4c3-collections.md)), by the owner's

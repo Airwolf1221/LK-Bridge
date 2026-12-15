@@ -240,6 +240,9 @@ as `unlinked_name` findings, concurrent edits). **W4c.2** ([ADR 0123](adr/0123-w
 edited where the reader shows them (forms that follow the field, dates in the world's calendar said back in words, canon
 statuses, lives, concurrent edits), a new name from a date, links, new entities and documents. **W4c.3** ([ADR 0124](adr/0124-w4c3-collections.md)):
 collections (lists and saved searches, made in the reader, as owner revisions; `wiki_collection`, kept in primary).
+**W4c.4** ([ADR 0125](adr/0125-w4c4-sections-in-place.md)): a passage clicked edits its section where it stands (a
+section's save touches only the section; drafts, conflicts and live updates per section), and everything the editor
+asks or offers floats at the caret, inside the window.
 
 ### W5: maps, timelines and the gallery
 
