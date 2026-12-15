@@ -213,6 +213,12 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/wiki/questions/:question/settle': { kind: 'no' },
   'POST /api/admin/wiki/findings/:finding/dismiss': { kind: 'no' },
   'POST /api/admin/wiki/questions/:question/answer': { kind: 'no' },
+  // W4c.1 (ADR 0122): the owner's editor in the reader; reads of changes, names and references, and the save (one
+  // revision, revertible), never a credential change.
+  'POST /api/admin/wiki/edit/changes': { kind: 'no' },
+  'POST /api/admin/wiki/edit/save': { kind: 'no' },
+  'POST /api/admin/wiki/edit/names': { kind: 'no' },
+  'POST /api/admin/wiki/edit/refs': { kind: 'no' },
   'POST /api/admin/snapshots/runs/:id/abandon': { kind: 'no' },
   'POST /api/admin/snapshots/restores/:id/finish': { kind: 'no' }, // makes a proposal
   'POST /api/admin/snapshots/restore': { kind: 'no' }, // makes a proposal
