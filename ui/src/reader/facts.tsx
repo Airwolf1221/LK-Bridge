@@ -1793,3 +1793,206 @@ export function NewEntityPage() {
     </article>
   );
 }
+
+// ---------------------------------------------------------------------------------------------- retiring a document
+
+interface Target {
+  kind: 'entity' | 'document';
+  uid: string;
+  name: string;
+}
+
+/** W4e (ADR 0132): what retiring a document would do, as the bridge previews it. */
+export interface RetirePreview {
+  document: {
+    uid: string;
+    name: string;
+    entity: { uid: string; name: string };
+    blocks: number;
+    routing: boolean;
+  };
+  facts: { uid: string; words: string; to: Target }[];
+  links: { from: { uid: string; name: string }; rel: string; to: Target | null; absorbed?: true }[];
+  needsRedirect: boolean;
+  redirectChoices: Target[];
+  points: { uid: string; text: string }[];
+  questions: { uid: string; text: string }[];
+  findings: { uid: string; kind: string; text: string }[];
+  notReached: { uid: string; name: string; type: string }[];
+  words: string;
+}
+
+/**
+ * W4e (ADR 0132): "Retire this document": the preview (what moves, what is re-pointed and where, what is kept, for an
+ * index what is not otherwise reached), a choice of where links lead when some point at it, and the confirmation. One
+ * owner revision; Revert on Wiki review restores it.
+ */
+export function RetireForm({
+  document: doc,
+  onDone,
+  onCancel,
+}: {
+  document: string;
+  onDone: (s: Saved, entity: string) => void;
+  onCancel: () => void;
+}) {
+  const api = useEditApi();
+  const [redirect, setRedirect] = useState('');
+  const [factsTo, setFactsTo] = useState('');
+  const [preview, setPreview] = useState<RetirePreview | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const query = `retire?document=${doc}${redirect ? `&redirect=${redirect}` : ''}${factsTo ? `&factsTo=${factsTo}` : ''}`;
+  useEffect(() => {
+    let live = true;
+    api.get<RetirePreview>(query).then(
+      (p) => live && (setPreview(p), setProblem(null)),
+      (err: unknown) => live && setProblem(said(err)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [api, query]);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!preview || (preview.needsRedirect && !redirect)) return;
+    setBusy(true);
+    try {
+      const r = await api.post<{
+        revision: string;
+        entity: string;
+        message: string;
+        findings: Saved['findings'];
+      }>('retire', { document: doc, ...(redirect ? { redirect } : {}), ...(factsTo ? { factsTo } : {}) });
+      onDone({ revision: r.revision, findings: r.findings, message: r.message }, r.entity);
+    } catch (err) {
+      setProblem(said(err));
+      setBusy(false);
+    }
+  };
+  const documents = preview?.redirectChoices.filter((c) => c.kind === 'document') ?? [];
+  return (
+    <form
+      ref={intoView}
+      className="fact-editor retire-form"
+      onSubmit={(e) => void submit(e)}
+      aria-label="Retire this document"
+      data-testid="retire-form"
+    >
+      <h3>Retire “{preview?.document.name ?? '…'}”</h3>
+      {!preview && !problem && <p className="muted small-text">Working out what it would change…</p>}
+      {preview && (
+        <>
+          <p data-testid="retire-words">{preview.words}</p>
+          {preview.links.length > 0 && (
+            <>
+              <label htmlFor="retire-redirect">Typed links to it lead to</label>
+              <select
+                id="retire-redirect"
+                value={redirect}
+                onChange={(e) => setRedirect(e.target.value)}
+                data-testid="retire-redirect"
+              >
+                <option value="">Choose where…</option>
+                {preview.redirectChoices.map((c) => (
+                  <option key={c.uid} value={c.uid}>
+                    {c.kind === 'entity' ? `${c.name} itself` : `the document “${c.name}”`}
+                  </option>
+                ))}
+              </select>
+              <ul className="plain-list small-text" data-testid="retire-links">
+                {preview.links.map((l, i) => (
+                  <li key={i}>
+                    {l.from.name} ({l.rel === 'depends_on' ? 'depends on' : 'related'}) →{' '}
+                    {l.to
+                      ? `${l.to.kind === 'entity' ? `${l.to.name} itself` : `“${l.to.name}”`}${l.absorbed ? ' (already linked: this one goes)' : ''}`
+                      : 'needs a choice above'}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {preview.facts.length > 0 && (
+            <>
+              <label htmlFor="retire-facts">The facts it owns move to</label>
+              <select
+                id="retire-facts"
+                value={factsTo}
+                onChange={(e) => setFactsTo(e.target.value)}
+                data-testid="retire-facts"
+              >
+                <option value="">{preview.document.entity.name} itself</option>
+                {documents.map((c) => (
+                  <option key={c.uid} value={c.uid}>
+                    the document “{c.name}”
+                  </option>
+                ))}
+              </select>
+              <ul className="plain-list small-text">
+                {preview.facts.map((f) => (
+                  <li key={f.uid}>{f.words}</li>
+                ))}
+              </ul>
+            </>
+          )}
+          {(preview.points.length > 0 || preview.questions.length > 0) && (
+            <>
+              <p className="small-text">Kept, and shown as in a retired document:</p>
+              <ul className="plain-list small-text">
+                {preview.points.map((p) => (
+                  <li key={p.uid}>Unresolved: {p.text}</li>
+                ))}
+                {preview.questions.map((q) => (
+                  <li key={q.uid}>Question: {q.text}</li>
+                ))}
+              </ul>
+            </>
+          )}
+          {preview.findings.length > 0 && (
+            <>
+              <p className="small-text">Resolved (document retired):</p>
+              <ul className="plain-list small-text">
+                {preview.findings.map((f) => (
+                  <li key={f.uid}>{f.text}</li>
+                ))}
+              </ul>
+            </>
+          )}
+          {preview.notReached.length > 0 && (
+            <div className="note" role="status" data-testid="retire-not-reached">
+              <p>
+                Not otherwise reached from {preview.document.entity.name} (no typed link, relationship or
+                mention in its other documents). Link them first, unless they are deliberately left:
+              </p>
+              <ul className="plain-list small-text">
+                {preview.notReached.map((e) => (
+                  <li key={e.uid}>
+                    <WLink href={`/ui/w/${e.uid}`}>{e.name}</WLink> <span className="muted">({e.type})</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
+      )}
+      {problem && (
+        <p className="note note-bad" role="alert">
+          {problem}
+        </p>
+      )}
+      <p className="row fact-actions">
+        <button
+          type="submit"
+          className="primary danger"
+          disabled={busy || !preview || (preview.needsRedirect && !redirect)}
+          data-testid="retire-confirm"
+        >
+          {busy ? 'Retiring it…' : 'Retire it'}
+        </button>
+        <button type="button" onClick={onCancel} disabled={busy}>
+          Cancel
+        </button>
+      </p>
+    </form>
+  );
+}

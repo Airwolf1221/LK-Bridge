@@ -238,6 +238,8 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/wiki/edit/collection/change': { kind: 'no' },
   'POST /api/admin/wiki/edit/collection/add': { kind: 'no' },
   'POST /api/admin/wiki/edit/collection/delete': { kind: 'no' },
+  // W4e (ADR 0132): retiring a document, one owner revision in the wiki (revertible; no LegendKeeper request).
+  'POST /api/admin/wiki/edit/retire': { kind: 'no' },
   'POST /api/admin/snapshots/runs/:id/abandon': { kind: 'no' },
   'POST /api/admin/snapshots/restores/:id/finish': { kind: 'no' }, // makes a proposal
   'POST /api/admin/snapshots/restore': { kind: 'no' }, // makes a proposal

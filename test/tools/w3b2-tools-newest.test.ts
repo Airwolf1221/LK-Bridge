@@ -17,7 +17,7 @@ import {
   LATER_OPTIONS,
   STAGES,
   TOOL_STAGES,
-  newestOf,
+  newestOf as newestOfAll,
   stageIndex,
   stageOf,
 } from '../../src/mcp/tool-stages.js';
@@ -68,7 +68,17 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
-  it('the newest are those of the latest stage: W4d’s feedback tool and two options; before it, W4c’s and W4b’s', () => {
+  it('the newest are those of the latest stage: W4e’s retiring of documents; before it W4d’s, W4c’s and W4b’s', () => {
+    // W4e (ADR 0132): wiki_delete retires a document.
+    expect(newestOfAll(everyTool())).toEqual({
+      stage: 'W4e',
+      words: ['wiki_delete’s document (retiring a document)'],
+    });
+    const newestOf = (tools: Parameters<typeof newestOfAll>[0]) =>
+      newestOfAll(
+        tools,
+        LATER_OPTIONS.filter((o) => o.stage !== 'W4e'),
+      );
     // W4d (ADRs 0130, 0131): the feedback log's tool, a retrospective rename and the guide's topic types.
     expect(newestOf(everyTool())).toEqual({
       stage: 'W4d',
@@ -125,12 +135,9 @@ describe('the stage each tool arrived in', () => {
 
 describe('what bridge_info can know about the tool list', () => {
   it('names the newest tools and options the connection is shown, with their stage', () => {
-    const v = toolsVersionOf(
-      ['wiki_delete', 'wiki_findings', 'wiki_merge', 'wiki_revert', 'search'].map(tool),
-      '1.0.0',
-    );
+    // wiki_delete left out: its document option (W4e) would be the newest.
+    const v = toolsVersionOf(['wiki_findings', 'wiki_merge', 'wiki_revert', 'search'].map(tool), '1.0.0');
     expect(v.newest).toEqual([
-      'wiki_delete',
       'wiki_findings',
       'wiki_merge’s as: "documents" (fold-in)',
       'wiki_revert’s together',
@@ -145,7 +152,7 @@ describe('what bridge_info can know about the tool list', () => {
     });
     expect(r.knows).toMatch(/the list this connection last fetched/);
     expect(r.note).toMatch(
-      /The newest tools and options \(W3b\) are wiki_delete, wiki_findings, .*: if your tool list lacks any of them, it is older\./,
+      /The newest tools and options \(W3b\) are wiki_findings, .*: if your tool list lacks any of them, it is older\./,
     );
   });
 

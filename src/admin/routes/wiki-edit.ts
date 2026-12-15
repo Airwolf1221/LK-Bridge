@@ -38,6 +38,12 @@
  *   `CONFLICT` when it changed since `version`.
  * - `POST edit/collection/add` `{collection, entity, note?}`: an entity added to the end of a list.
  * - `POST edit/collection/delete` `{collection, version}`: deleted (Revert puts it back).
+ *
+ * W4e (ADR 0132): retiring a document.
+ *
+ * - `GET edit/retire?document=&redirect=&factsTo=`: what retiring it would do (what moves, what is re-pointed and where,
+ *   what is kept, for an index what is not otherwise reached); changes nothing.
+ * - `POST edit/retire` `{document, redirect?, factsTo?, summary?}`: retired, as one owner revision (Revert restores it).
  */
 import * as z from 'zod';
 import {
@@ -59,6 +65,8 @@ import {
   linkChangeSchema,
   newDocument,
   newDocumentSchema,
+  retireDocument,
+  retireSchema,
   newEntity,
   newEntitySchema,
   readDateInput,
@@ -383,6 +391,28 @@ export const registerWikiEdit: Register = (api, ctx) => {
     writable(t.which);
     const b = body(newDocumentSchema, req.body, 'The new document');
     return run(() => newDocument(t.svc, t.slug, b));
+  });
+
+  api.get('/wiki/edit/retire', (req) => {
+    const q = (req.query ?? {}) as Q & { document?: string; redirect?: string; factsTo?: string };
+    const t = target(q);
+    const b = body(
+      retireSchema.omit({ summary: true }),
+      {
+        document: q.document?.trim(),
+        ...(q.redirect?.trim() ? { redirect: q.redirect.trim() } : {}),
+        ...(q.factsTo?.trim() ? { factsTo: q.factsTo.trim() } : {}),
+      },
+      'The document',
+    );
+    return run(() => t.svc.retirePreview(t.slug, b));
+  });
+
+  api.post('/wiki/edit/retire', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable(t.which);
+    const b = body(retireSchema, req.body, 'The retirement');
+    return run(() => retireDocument(t.svc, t.slug, b));
   });
 
   api.post('/wiki/edit/collection', (req) => {

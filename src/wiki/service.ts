@@ -41,7 +41,8 @@ import {
 } from './store.js';
 import type { BlockContent } from './content.js';
 import { planEdit, type EditPlan } from './edit.js';
-import type { BlockState, DocumentState, ItemState } from './store.js';
+import type { BlockState, DocumentRow, DocumentState, ItemState } from './store.js';
+import { previewRetire, retiredBy, type RetireInput, type RetirePreview } from './retire.js';
 import {
   collapseChanges,
   describeChanges,
@@ -297,6 +298,8 @@ export interface PointView {
   readonly text: string;
   readonly state: 'open' | 'settled' | 'withdrawn';
   readonly items: readonly string[];
+  /** W4e (ADR 0132): those of its items that are blocks of a retired document (kept, shown as in a retired document). */
+  readonly retired?: readonly string[];
   readonly recordedBy: string | null;
   readonly recordedIn: string | null;
   readonly recordedAt: number;
@@ -752,7 +755,7 @@ export class WikiService {
     blocks: { uid: string; content: BlockContent; text: string }[];
   } {
     const d = this.store.document(uid);
-    if (d.deleted) throw new WikiError('NOT_FOUND', `Document ${uid} has been deleted.`);
+    if (d.deleted) throw new WikiError('NOT_FOUND', this.goneDocument(d));
     const blocks = this.db
       .prepare<[number], BlockRow>(
         'SELECT * FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position',
@@ -772,6 +775,17 @@ export class WikiService {
         text: b.text,
       })),
     };
+  }
+
+  /**
+   * W4e (ADR 0132): what became of a deleted document, in words: “retired, by r_…” (with where its links now lead), or
+   * deleted.
+   */
+  goneDocument(d: DocumentRow): string {
+    const by = retiredBy(this.store, d);
+    const of = d.entity_id !== null ? ` of ${this.store.entity(d.entity_id).display_name}` : '';
+    if (!by) return `Document ${d.uid} has been deleted.`;
+    return `“${d.name}”${of} (${d.uid}) was retired, by ${by}: it is kept in history and is no longer read; Revert on Wiki review restores it.`;
   }
 
   factView(f: FactRow, say = describer(this.store, f.wiki_id)): FactView {
@@ -1591,6 +1605,19 @@ export class WikiService {
     const questions = this.db.prepare<[number], { uid: string; text: string; state: string }>(
       "SELECT uid, text, state FROM questions WHERE point_id = ? AND became_point IS NULL ORDER BY state = 'open' DESC, id",
     );
+    // W4e (ADR 0132): a point keeps a block of a retired document among its items; that block is listed as retired.
+    const retiredBlock = this.db.prepare<[number], { n: number }>(
+      'SELECT 1 AS n FROM blocks b JOIN documents d ON d.id = b.document_id WHERE b.id = ? AND d.deleted = 1',
+    );
+    const pointItems = (rows: readonly { item_kind: 'fact' | 'block'; item_id: number }[]) => {
+      const retired = rows
+        .filter((i) => i.item_kind === 'block' && retiredBlock.get(i.item_id))
+        .map((i) => this.store.uidOf('block', i.item_id));
+      return {
+        items: rows.map((i) => this.store.uidOf(i.item_kind, i.item_id)),
+        ...(retired.length ? { retired } : {}),
+      };
+    };
     return {
       total,
       points: rows.map((p) => {
@@ -1600,7 +1627,7 @@ export class WikiService {
           entity: { uid: e.uid, name: e.display_name },
           text: p.text,
           state: p.state,
-          items: items.all(p.id, p.id).map((i) => this.store.uidOf(i.item_kind, i.item_id)),
+          ...pointItems(items.all(p.id, p.id)),
           recordedBy: p.author,
           recordedIn: p.created,
           recordedAt: p.created_at,
@@ -1835,8 +1862,23 @@ export class WikiService {
    * word-level changes), whether the store would count it housekeeping, and what depends on what it changes. Nothing
    * is kept.
    */
-  previewInWords(revision: string): RevisionInWords & { result: ApplyResult } {
+  previewInWords(revision: string): RevisionInWords & { result: ApplyResult; retirements?: RetirePreview[] } {
     const rev = this.revisions.revision(revision);
+    // W4e (ADR 0132): each document the draft retires, as it stands now: what moves, what is re-pointed, what stays.
+    const retirements: RetirePreview[] = [];
+    for (const op of JSON.parse(rev.ops) as Op[])
+      if (op.op === 'retire_document' && !op.document.startsWith('$'))
+        try {
+          retirements.push(
+            previewRetire(this.store, rev.wiki_id, {
+              document: op.document,
+              ...(op.redirect && !op.redirect.startsWith('$') ? { redirect: op.redirect } : {}),
+              ...(op.facts && !op.facts.to.startsWith('$') ? { factsTo: op.facts.to } : {}),
+            }),
+          );
+        } catch {
+          // The preview of the revision below says why it does not apply.
+        }
     let hk = false;
     let p: ReturnType<Revisions['preview']>;
     let toLink: SplitFollowUp[] = [];
@@ -1864,8 +1906,14 @@ export class WikiService {
       changes: p.words ?? [],
       impact: this.impactOf(touched),
       ...(toLink.length ? { toLink } : {}),
+      ...(retirements.length ? { retirements } : {}),
       result: p.result,
     };
+  }
+
+  /** W4e (ADR 0132): what retiring a document would do (nothing is changed). */
+  retirePreview(wiki: string, input: RetireInput): RetirePreview {
+    return previewRetire(this.store, this.wiki(wiki).id, input);
   }
 
   /** W3b.2: an applied revision's split follow-up (see `SplitFollowUp`), from its recorded changes. */

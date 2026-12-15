@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased — W4e Retiring documents
+
+A document can be retired ([ADR 0132](adr/0132-w4e-retiring-documents.md)).
+
+- **Retire this document**, in the reader's document menu: it leaves the entity's tabs, the reader, search and as-of
+  answers, and stays in history; Revert on Wiki review restores it exactly. The preview says what happens first.
+- **Links to it** need a redirect (another document, or the entity itself) and are re-pointed there; **facts it owns**
+  move to the entity or another of its documents; **points and questions** citing it are kept and shown as "in a
+  retired document"; its **open findings** are resolved, and come back on revert if they still hold.
+- **LegendKeeper index documents**: the preview lists what the index mentions that the entity does not otherwise reach,
+  so the enrichment can link it first.
+- Agents use `wiki_delete` with `document` (preview first), or the `retire_document` operation; the guide's `structure`
+  and `enrichment` topics say when.
+- No migration, no new setting, no re-import.
+
 ## Unreleased — W4d.4 A feedback log in the bridge
 
 The enrichment's feedback log moves into the bridge ([ADR 0131](adr/0131-w4d4-a-feedback-log-in-the-bridge.md)).

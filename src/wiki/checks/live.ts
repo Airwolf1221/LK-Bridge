@@ -24,7 +24,7 @@ import { describeDate, POS_MAX, POS_MIN, type DateSpec, type Range } from '../da
 import { cleanTextDate } from '../import/dates.js';
 import { mapRuns, referencesOf, runsOf, type BlockContent, type Inline } from '../content.js';
 import { WikiError, type BlockState, type FactRow, type ItemKind, type WikiStore } from '../store.js';
-import type { Found, FindingKind } from './findings.js';
+import { RETIRED_FINDING_REASON, type Found, type FindingKind } from './findings.js';
 import {
   bareName,
   NameDictionary,
@@ -80,10 +80,16 @@ export function changedBy(store: WikiStore, revisionId: number): Changed[] {
 const isDeleted = (s: Record<string, unknown> | null) => s !== null && s.deleted === true;
 const contentOf = (s: Record<string, unknown> | null) => (s ? JSON.stringify(s.content) : null);
 
-/** Blocks whose words changed (inserted, or edited), still there. */
+/**
+ * Blocks whose words changed (inserted, or edited), still there. W4e (ADR 0132): a block brought back (a revert of a
+ * retirement or a deletion) counts too, so its findings are raised again where they still hold.
+ */
 export function proseChanged(changed: readonly Changed[]): Changed[] {
   return changed.filter(
-    (c) => c.kind === 'block' && !isDeleted(c.after) && contentOf(c.before) !== contentOf(c.after),
+    (c) =>
+      c.kind === 'block' &&
+      !isDeleted(c.after) &&
+      (isDeleted(c.before) || contentOf(c.before) !== contentOf(c.after)),
   );
 }
 
@@ -1600,11 +1606,18 @@ export function unlinkedNames(
   const decided = store.db.prepare<[number, string], { norm: string }>(
     'SELECT norm FROM name_decisions WHERE wiki_id = ? AND norm = ?',
   );
+  // W4e (ADR 0132): a block brought back from a retired document looks again at what its retirement resolved.
+  const retired = store.db.prepare<[number, string], { details: string }>(
+    "SELECT details FROM findings WHERE kind = 'unlinked_name' AND item_kind = 'block' AND item_id = ? AND state = 'resolved' AND reason = ?",
+  );
   const ctx = contextOf(store, wikiId, dict);
   for (const c of changed) {
     if (c.kind !== 'block') continue;
     examined.add(`block:${c.id}`);
-    const rows = open.all(c.id);
+    const rows =
+      isDeleted(c.before) && !isDeleted(c.after)
+        ? [...open.all(c.id), ...retired.all(c.id, RETIRED_FINDING_REASON)]
+        : open.all(c.id);
     if (!rows.length) continue;
     const b = store.block(c.id);
     if (b.deleted) continue;

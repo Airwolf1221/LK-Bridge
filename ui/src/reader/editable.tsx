@@ -10,6 +10,7 @@ const FactForm = lazy(() => import('./facts').then((m) => ({ default: m.FactForm
 const RenameForm = lazy(() => import('./facts').then((m) => ({ default: m.RenameForm })));
 const LinkForm = lazy(() => import('./facts').then((m) => ({ default: m.LinkForm })));
 const NewDocumentForm = lazy(() => import('./facts').then((m) => ({ default: m.NewDocumentForm })));
+const RetireFormLazy = lazy(() => import('./facts').then((m) => ({ default: m.RetireForm })));
 const SavedNoteLazy = lazy(() => import('./facts').then((m) => ({ default: m.SavedNote })));
 const RemoveLinkLazy = lazy(() => import('./facts').then((m) => ({ default: m.RemoveLinkButton })));
 
@@ -226,5 +227,52 @@ export function SavedNote({ saved, onClose }: { saved: Saved; onClose: () => voi
     <Suspense fallback={null}>
       <SavedNoteLazy saved={saved} onClose={onClose} />
     </Suspense>
+  );
+}
+
+/**
+ * W4e (ADR 0132): the document's menu, with “Retire this document”: its preview and confirmation open in place; once
+ * retired, the entity's page opens without it.
+ */
+export function DocumentMenu({
+  document: doc,
+  onRetired,
+}: {
+  document: string;
+  onRetired: (entity: string) => void;
+}) {
+  const { writable, saved } = useEdit();
+  const [retiring, setRetiring] = useState(false);
+  if (!writable) return null;
+  if (retiring)
+    return (
+      <Suspense fallback={opening}>
+        <RetireFormLazy
+          document={doc}
+          onCancel={() => setRetiring(false)}
+          onDone={(s, entity) => {
+            setRetiring(false);
+            saved(s);
+            onRetired(entity);
+          }}
+        />
+      </Suspense>
+    );
+  return (
+    <details className="doc-menu" data-testid="document-menu">
+      <summary className="link-button small-text">Document ▾</summary>
+      <ul className="plain-list">
+        <li>
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => setRetiring(true)}
+            data-testid="retire-document"
+          >
+            Retire this document
+          </button>
+        </li>
+      </ul>
+    </details>
   );
 }
