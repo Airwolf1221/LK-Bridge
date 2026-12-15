@@ -51,17 +51,24 @@ const VALUE_FLAGS = new Set([
   '--backup-dir',
   '--min-age',
   '--include',
+  '--exclude',
+  '--filter',
   '--files-from',
   '--max-depth',
 ]);
 const flags = {};
 const includes = [];
+const excludes = [];
+/** Ordered `--filter` rules (`+ pattern` or `- pattern`): the first that matches a path decides, as rclone does. */
+const filters = [];
 const positional = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (VALUE_FLAGS.has(a)) {
     const v = argv[++i];
     if (a === '--include') includes.push(v);
+    else if (a === '--exclude') excludes.push(v);
+    else if (a === '--filter') filters.push(v);
     else flags[a] = v;
   } else if (a.startsWith('-') && a !== '-') flags[a] = true;
   else positional.push(a);
@@ -189,7 +196,48 @@ function walk(dir) {
   return out.sort();
 }
 const glob = (pat) => new RegExp(`^${pat.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`);
-const included = (rel) => includes.length === 0 || includes.some((p) => glob(p).test(rel.split('/').pop()));
+// rclone's filtering: mixing --filter with --include or --exclude is unreliable (rclone takes every --include before
+// any --exclude, whatever their order), so the fake refuses it, and an --exclude beside an --include.
+if (filters.length && (includes.length || excludes.length)) {
+  process.stderr.write('fake rclone: --filter mixed with --include/--exclude\n');
+  process.exit(2);
+}
+if (includes.length && excludes.length) {
+  process.stderr.write(
+    'fake rclone: --include and --exclude together are taken includes first; use --filter\n',
+  );
+  process.exit(2);
+}
+/**
+ * An rclone filter pattern on a path relative to the source: `**` any characters, `*` any but `/`; a pattern not
+ * starting with `/` matches the path's last segments (`*.webp` a file name anywhere, `thumbs/**` under any thumbs/).
+ */
+const rulePattern = (pat) => {
+  const anchored = pat.startsWith('/');
+  const body = (anchored ? pat.slice(1) : pat)
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*\*/g, '\u0000')
+    .replace(/\*/g, '[^/]*')
+    .replace(/\?/g, '[^/]')
+    .replace(/\u0000/g, '.*');
+  return new RegExp(`${anchored ? '^' : '(?:^|/)'}${body}$`);
+};
+const ruled = filters.map((r) => {
+  const m = /^([+-]) (.+)$/.exec(r);
+  if (!m) {
+    process.stderr.write(`fake rclone: a filter rule is "+ pattern" or "- pattern", not ${r}\n`);
+    process.exit(2);
+  }
+  return { keep: m[1] === '+', re: rulePattern(m[2]) };
+});
+const included = (rel) => {
+  if (ruled.length) {
+    const hit = ruled.find((r) => r.re.test(rel));
+    return hit ? hit.keep : true;
+  }
+  if (excludes.some((p) => rulePattern(p).test(rel))) return false;
+  return includes.length === 0 || includes.some((p) => glob(p).test(rel.split('/').pop()));
+};
 const minAgeMs = flags['--min-age'] ? Number(/^(\d+)s$/.exec(flags['--min-age'])[1]) * 1000 : 0;
 const oldEnough = (p) => !minAgeMs || Date.now() - statSync(p).mtimeMs >= minAgeMs;
 

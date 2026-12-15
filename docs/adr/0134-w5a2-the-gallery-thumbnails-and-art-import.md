@@ -54,8 +54,12 @@ about that image.
   `/wiki-images/*` block covers the new paths (no Caddy change). Only the two sizes and an exact fingerprint answer.
 - Conversion runs in sharp's thread pool, never on the event loop, at most `WIKI_IMAGE_CONCURRENCY` at once; a queue
   beyond 1,000 waiting answers 503 `BUSY` with `Retry-After: 2`.
-- **Kept out of the off-site sync** (`--exclude thumbs/**` before the include: rclone takes the first filter that
-  matches); local backups do not copy images; a restore checks only the images the wiki refers to. A lost thumbnail is
+- **Kept out of the off-site sync**, by ordered filter rules on the images step, first match deciding: `--filter
+'- thumbs/**' --filter '+ *.webp' --filter '- **'`, with no `--include` or `--exclude` beside them. rclone takes every
+  `--include` before any `--exclude` whatever their order on the command line, so `--exclude thumbs/** --include
+*.webp` would have sent the thumbnails (caught in review before merge). The test asserts that list, and the fake
+  rclone now applies filter rules as rclone does: a thumbnail and an unfinished file in the image directory never reach
+  the copy. Local backups do not copy images; a restore checks only the images the wiki refers to. A lost thumbnail is
   made again on request.
 
 ### 3. Art import
