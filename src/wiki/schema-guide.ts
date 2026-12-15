@@ -6,7 +6,7 @@
  */
 import { SINGLE_VALUED } from './revisions.js';
 import type { WikiStore } from './store.js';
-import { NAME_FIELD, type FieldDef } from './types.js';
+import { commonFields, type FieldDef } from './types.js';
 
 export interface FieldGuide {
   readonly field: string;
@@ -42,7 +42,7 @@ export function typesGuide(store: WikiStore, wikiId: number): TypeGuide[] {
     const def = store.typeDef(wikiId, key);
     if (!def) return [];
     const lives = def.incarnations === true || key === 'incarnation';
-    const fields = [NAME_FIELD, ...def.fields].map((f): FieldGuide => {
+    const fields = [...commonFields(def), ...def.fields].map((f): FieldGuide => {
       const single = f.key === 'name' ? false : (f.single ?? SINGLE_VALUED.has(f.key));
       return {
         field: f.key,

@@ -59,7 +59,9 @@ export type WikiErrorCode =
   /** W3b: the import refuses to write into a primary wiki unless told to rebuild it (with the owner's confirmation). */
   | 'WIKI_PRIMARY'
   /** W4b.1: the Drafting Gate: a chapter's plan has its Question Gate open (override with a recorded reason). */
-  | 'GATE_OPEN';
+  | 'GATE_OPEN'
+  /** W5a (ADR 0133): an agent's change to an image's authority, or a note marked canon, cites no ruling of the owner's. */
+  | 'RULING_REQUIRED';
 
 export class WikiError extends Error {
   constructor(

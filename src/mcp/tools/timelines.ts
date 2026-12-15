@@ -726,13 +726,19 @@ async function submit(pd: ProjectDeps, mctx: McpToolContext, s: Submit): Promise
 
 // ============================================================================================ calendar_date
 
+/** “between A and B” as the range “A - B”; null for any other text. */
+export function betweenAsRange(text: string): string | null {
+  const m = /^\s*between\s+(.+?)\s+and\s+(.+?)\s*$/iu.exec(text);
+  return m ? `${m[1]} - ${m[2]}` : null;
+}
+
 function calendarDateTool(deps: ToolDeps): McpToolProvider {
   return defineTool({
     name: 'calendar_date',
     title: 'Read or check a date in the chronology’s calendar',
     access: 'read',
     description:
-      'Reads or converts a date with the same calendar engine the timeline tools use: give `date` (any accepted form), or `minutes` (LegendKeeper minutes, with `detail` 1 year, 2 month or 3 day, and `endMinutes` for a range), or `kcy`. Answers the age, the minutes, the KCY as the tables write it and the text in both styles (`formatted`, as LegendKeeper writes it; `tableFormatted`, as the tables do), or exactly why a date is refused (unknown month, impossible day, outside its era, reversed range). Use it to check a date before create_timeline_event, never to work one out yourself. Forms: "Kumikas 1st, 1A 159" (a day), "4A 881" (a year), "Unknown, 4A 101" (a year, day unknown), "Zahras 4A 367" (a month), "Kumikas 19th, 4A 100 - Meshaph 10th, 4A 102" (a range), "Jehet 11th - 18th, 4A 424", "Kumikas - Azaakh, 4A 180", "4A 881 - 4A 900". "Unknown" alone is refused. Cost: none (1 read when the calendar is not cached).',
+      'Reads or converts a date with the same calendar engine the timeline tools use: give `date` (any accepted form), or `minutes` (LegendKeeper minutes, with `detail` 1 year, 2 month or 3 day, and `endMinutes` for a range), or `kcy`. Answers the age, the minutes, the KCY as the tables write it and the text in both styles (`formatted`, as LegendKeeper writes it; `tableFormatted`, as the tables do), or exactly why a date is refused (unknown month, impossible day, outside its era, reversed range). Use it to check a date before create_timeline_event, never to work one out yourself. Forms: "Kumikas 1st, 1A 159" (a day), "4A 881" (a year), "Unknown, 4A 101" (a year, day unknown), "Zahras 4A 367" (a month), "Kumikas 19th, 4A 100 - Meshaph 10th, 4A 102" (a range), "Jehet 11th - 18th, 4A 424", "Kumikas - Azaakh, 4A 180", "4A 881 - 4A 900", "between 4A 100 and 5A 931" (bounded). "Unknown" alone is refused. Cost: none (1 read when the calendar is not cached).',
     inputSchema: z.object({
       date: z.string().min(1).max(300).optional().describe('A date in any accepted form.'),
       minutes: z.number().int().optional().describe('LegendKeeper minutes (an event’s start).'),
@@ -830,11 +836,17 @@ function calendarDateTool(deps: ToolDeps): McpToolProvider {
             const form = cal.parser.formFor(args.minutes, args.endMinutes ?? null, detail);
             p = cal.parser.result(form, args.minutes, args.endMinutes ?? null, '', config.style.date);
             p = { ...p, input: p.text };
-          } else p = cal.parser.parse(args.date!, config.style.date);
+          } else p = cal.parser.parse(betweenAsRange(args.date!) ?? args.date!, config.style.date);
+          // W5a (FB-006): the wiki's “between A and B” (a moment known only to fall between them) is read as the range
+          // A - B and said to be bounded, so a date the wiki guide teaches is never refused here.
+          const bounded = args.date !== undefined && betweenAsRange(args.date) !== null;
           return render(
             {
               ...base,
               input: args.date ?? null,
+              ...(bounded
+                ? { bounded: true, boundedWords: 'A moment between these dates, not a span lasting through them.' }
+                : {}),
               formatted: p.formatted,
               tableFormatted: p.tableFormatted,
               text: p.text,

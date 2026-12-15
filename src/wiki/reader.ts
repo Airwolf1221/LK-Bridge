@@ -17,7 +17,7 @@ import { IMPORTED_WITHOUT_DATES, type DateSpec } from './dates.js';
 import { slugify } from './ids.js';
 import { textDate } from './import/dates.js';
 import { readerHref, factStatus } from './render.js';
-import type { FactAt, WikiService } from './service.js';
+import { nameStanding, type FactAt, type WikiService } from './service.js';
 import { WikiError, type EntityRow } from './store.js';
 
 // ------------------------------------------------------------------------------------------------ the date
@@ -111,8 +111,13 @@ export function resolve(svc: WikiService, slug: string, ref: string): Arrival {
   if (choices.length === 0) throw new WikiError('NOT_FOUND', `No entity is or was called “${r}”.`);
   if (choices.length > 1) throw new Ambiguous(r, choices);
   const m = choices[0]!;
-  if (m.how === 'former' && norm(m.name) !== norm(r))
+  if (m.how === 'former' && norm(m.name) !== norm(r)) {
+    // W5a (ADR 0133, FB-001): a retrospective name was never lived under: “later known as”, never “formerly”.
+    const e = svc.store.entity(m.uid);
+    if (nameStanding(svc.db, e.id, r, e.display_name)?.standing === 'retrospective')
+      return { uid: m.uid, via: { kind: 'former', formerly: r, words: `${m.name} is later known as ${r}.` } };
     return { uid: m.uid, via: { kind: 'former', formerly: r, words: `${m.name} was formerly ${r}.` } };
+  }
   return { uid: m.uid };
 }
 
@@ -846,21 +851,33 @@ export function search(
       href: string;
       matched: string;
       formerly: boolean;
+      /** W5a (ADR 0133, FB-001): matched a name given later (“later known as”), in use from `since`. */
+      retrospective?: true;
+      since?: string;
       how: string;
       stub: boolean;
     }
   >();
+  const say = describer(svc.store, svc.wiki(slug).id);
   const add = (uid: string, matched: string, formerly: boolean, how: string) => {
     if (names.has(uid)) return;
     const e = svc.store.follow(svc.store.entity(uid));
     if (e.deleted || !typeOk(e.type_key)) return;
+    const standing = how === 'alias' ? null : nameStanding(svc.db, e.id, matched, e.display_name);
+    const retro = standing?.standing === 'retrospective';
     names.set(e.uid, {
       uid: e.uid,
       name: e.display_name,
       type: e.type_key,
       href: readerHref(e.slug),
       matched,
-      formerly,
+      formerly: formerly && !retro,
+      ...(retro
+        ? {
+            retrospective: true as const,
+            ...(standing.start ? { since: say.date(JSON.parse(standing.start) as DateSpec) } : {}),
+          }
+        : {}),
       how,
       stub: svc.isStub(e.id),
     });

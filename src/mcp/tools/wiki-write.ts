@@ -350,11 +350,27 @@ export function wikiWriteTools(
    * W4d.1 (ADR 0128, item 4; BR-004, BR-014): new blocks get local refs no other operation of the revision uses: those
    * of the draft (`revision`), and those of the other edits and operations of the same call (`taken`, shared).
    */
+  /**
+   * W5a (ADR 0133, FB-014): the entities a draft creates (its own and those of this call's operations), by `$ref`, which
+   * a `[[$ref|words]]` mention may name.
+   */
+  const entityLocals = (c: Ctx, revision: string | undefined, ops: readonly unknown[] = []) => {
+    const out = new Set<string>();
+    if (revision) for (const r of c.svc.draftRefs(revision)) if (r.kind === 'entity') out.add(r.ref);
+    for (const o of ops) {
+      const x = o as { op?: string; ref?: string; firstLife?: string };
+      if (x.op === 'create_entity' && x.ref) out.add(x.ref);
+      if (x.op === 'create_entity' && x.firstLife) out.add(x.firstLife);
+    }
+    return out;
+  };
+
   const markdownOps = (
     c: Ctx,
     e: z.infer<typeof markdownEdit>,
     revision?: string,
     taken: Set<string> = new Set(),
+    also: readonly unknown[] = [],
   ) => {
     if (revision) for (const r of c.svc.draftRefsUsed(revision)) taken.add(r);
     return c.svc.planMarkdown(
@@ -368,6 +384,7 @@ export function wikiWriteTools(
         ...(e.before !== undefined ? { before: e.before } : {}),
       },
       taken,
+      entityLocals(c, revision, also),
     );
   };
 
@@ -493,7 +510,9 @@ export function wikiWriteTools(
             const taken = refsIn(a.operations ?? []);
             const ops = [
               ...(a.operations ?? []),
-              ...(a.markdown ?? []).flatMap((e) => markdownOps(c, e, a.revision, taken).ops),
+              ...(a.markdown ?? []).flatMap(
+                (e) => markdownOps(c, e, a.revision, taken, a.operations ?? []).ops,
+              ),
               ...nameOps(c, a.names, a.revision),
             ];
             if (!ops.length) throw new WikiError('INVALID', 'Nothing to add: give operations or markdown.');
@@ -672,7 +691,15 @@ export function wikiWriteTools(
           const doc = freshRef(c, a.revision, `${a.name} ${d.name}`, taken);
           ops.push({ op: 'create_document', ref: doc, entity: me, name: d.name });
           if (d.markdown?.trim())
-            ops.push(...c.svc.planMarkdownNew(c.slug, doc, d.markdown, `${doc.slice(1)}_${i}_`).ops);
+            ops.push(
+              ...c.svc.planMarkdownNew(
+                c.slug,
+                doc,
+                d.markdown,
+                `${doc.slice(1)}_${i}_`,
+                entityLocals(c, a.revision, ops),
+              ).ops,
+            );
         });
         ops.push(...nameOps(c, a.names, a.revision, taken));
         return run(c, ctx, ops, a);

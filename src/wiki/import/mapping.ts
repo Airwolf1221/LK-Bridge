@@ -196,6 +196,37 @@ export const VESSEL: TypeDefinition = {
   ],
 };
 
+/** An image's authority levels (design topic 7): approved reference, alternative, mood, retired, and unreviewed. */
+export const AUTHORITIES = ['approved_reference', 'alternative', 'mood', 'retired', 'unreviewed'] as const;
+export type Authority = (typeof AUTHORITIES)[number];
+
+/**
+ * W2b (ADR 0108; design topic 7): an image is an entity; its file is a record (`images`) and these are its facts. W5a
+ * (ADR 0133): its outfit is an outfit entity (it was free text), and a period (or form: mortal, vampiric) is dated where
+ * the dates are known, so the image applies only within them.
+ */
+export const IMAGE: TypeDefinition = {
+  label: 'Image',
+  fields: [
+    { key: 'depicts', label: 'Depicts', value: 'entity' },
+    { key: 'authority', label: 'Authority', value: 'enum', values: [...AUTHORITIES], single: true },
+    { key: 'outfit', label: 'Outfit', value: 'entity', entityTypes: ['outfit'] },
+    { key: 'period', label: 'Period or form', value: 'text' },
+  ],
+};
+
+/**
+ * W5a (ADR 0133; design topic 7, "Outfits and artefacts are entities with the dates they apply"): an outfit, worn by
+ * someone (dated: when it was worn), with documents for how it is made and worn.
+ */
+export const OUTFIT: TypeDefinition = {
+  label: 'Outfit',
+  fields: [
+    alias,
+    { key: 'worn_by', label: 'Worn by', value: 'entity' },
+  ],
+};
+
 const personExtras: FieldDef[] = [
   alias,
   { key: 'given_name', label: 'Personal / given name', value: 'text', level: 'incarnation' },
@@ -239,18 +270,8 @@ export const IMPORT_TYPES: Readonly<Record<string, TypeDefinition>> = {
   // W4d.3 (ADR 0130; the owner's decision of 15 December 2026): ships are vessels, with dated facts where they change.
   vessel: VESSEL,
   // W2b (ADR 0108; design topic 7): an image is an entity. Its file is a record (images); these are its facts.
-  image: {
-    label: 'Image',
-    fields: [
-      { key: 'depicts', label: 'Depicts', value: 'entity' },
-      {
-        key: 'authority',
-        label: 'Authority',
-        value: 'enum',
-        values: ['approved_reference', 'alternative', 'mood', 'retired', 'unreviewed'],
-      },
-      { key: 'outfit', label: 'Outfit', value: 'text' },
-      { key: 'period', label: 'Period or form', value: 'text' },
-    ],
-  },
+  // W5a (ADR 0133): its outfit is an outfit entity.
+  image: IMAGE,
+  // W5a (ADR 0133; design topic 7): outfits are entities, with the dates they were worn.
+  outfit: OUTFIT,
 };

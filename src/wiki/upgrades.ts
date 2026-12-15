@@ -214,6 +214,27 @@ export const VESSEL_TYPE: Upgrade = {
   },
 };
 
+export const FEEDBACK_RULE_REASON =
+  'Checked again under the W5a prose rule (ADR 0133; FB-002, FB-005): a sentence about a name being taken or looked back on, a summary of several dates, or another form of a culture (“Ancient Menkheti”) is not a clear claim.';
+
+/**
+ * W5a (ADR 0133, FB-002 and FB-005): the open prose findings checked again now that a sentence about a name being taken,
+ * a summary of several dates and a qualified culture (“ancient Draconic”) are not clear claims. Those it no longer finds
+ * are resolved, never dismissed.
+ */
+export const PROSE_FEEDBACK_RULE: Upgrade = {
+  name: 'w5a-prose-feedback-rule',
+  words: 'open prose findings checked again under the W5a rule (names taken, summaries, older forms of a culture)',
+  run(svc) {
+    const rows = svc.db
+      .prepare<[], FindingRow>("SELECT * FROM findings WHERE state = 'open' AND kind = 'prose' ORDER BY id")
+      .all();
+    const r = recheckFindings(svc.store, rows, FEEDBACK_RULE_REASON);
+    const name = r.resolved.filter((f) => f.key.includes(':name:')).length;
+    return { checked: r.checked, resolved: r.resolved.length, name, valueClaims: r.resolved.length - name };
+  },
+};
+
 /** Every upgrade, in the order they run. Later parts add theirs. */
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
@@ -222,6 +243,7 @@ export const UPGRADES: Upgrade[] = [
   PROSE_OWNERS_RULE,
   NAMES_RECHECKED,
   VESSEL_TYPE,
+  PROSE_FEEDBACK_RULE,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

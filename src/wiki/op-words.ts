@@ -119,5 +119,15 @@ export function operationWords(op: Op, say: OpNamer): string {
       return `folds ${say.entity(op.from)} into ${say.entity(op.into)} as documents (its names are not added); ${say.entity(op.from)}’s uid will redirect to ${say.entity(op.into)}`;
     case 'retire_document':
       return `retires ${say.document(op.document)} (it stays in history; Revert restores it)${op.redirect ? `; links to it will lead to ${op.redirect.startsWith('d_') ? say.document(op.redirect) : say.entity(op.redirect)}` : ''}; the facts it owns move to ${op.facts ? say.document(op.facts.to) : 'its entity'}`;
+    case 'add_image_note':
+      return `pins a note on ${say.entity(op.image)}: “${clip(op.text, 100)}”${op.canon === true ? ' (what it marks is canon)' : op.canon === false ? ' (what it marks is not canon)' : ''}`;
+    case 'edit_image_note':
+      return `changes the note ${say.other(op.note)}${op.text ? `: “${clip(op.text, 100)}”` : ''}${op.region ? ', its region' : ''}${op.canon === true ? ', canon' : op.canon === false ? ', not canon' : op.canon === null ? ', a note only' : ''}`;
+    case 'delete_image_note':
+      return `deletes the note ${say.other(op.note)}`;
+    case 'link_images':
+      return `links ${say.entity(op.from)} to ${say.entity(op.to)} as ${op.rel === 'same_outfit' ? 'the same outfit' : op.rel === 'variant' ? 'a variant' : `a sequence${op.position !== undefined ? ` (place ${op.position + 1})` : ''}`}`;
+    case 'unlink_images':
+      return `unlinks ${say.entity(op.from)} and ${say.entity(op.to)} (${op.rel.replace('_', ' ')})`;
   }
 }

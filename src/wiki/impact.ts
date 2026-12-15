@@ -15,9 +15,14 @@ export interface ImpactEntry {
   /** What it depends on (a uid). */
   readonly on: string;
   readonly depth: number;
-  /** The entity it belongs to (a fact's subject, a block's document's entity) and its current name. */
-  readonly entity: string;
+  /**
+   * The entity it belongs to (a fact's subject, a block's document's entity) and its current name. W5a (ADR 0133,
+   * FB-004): null for a block of a wiki-level document (`document` names it, and `entityName` says so).
+   */
+  readonly entity: string | null;
   readonly entityName: string;
+  /** A block's document (uid). */
+  readonly document?: string;
 }
 
 export interface Impact {
@@ -34,8 +39,11 @@ export function impactOf(store: WikiStore, uid: string, o: { depth?: number; lim
   const refsTo = db.prepare<[string, number], { from_kind: 'fact' | 'block'; from_id: number; rel: string }>(
     'SELECT from_kind, from_id, rel FROM refs WHERE to_kind = ? AND to_id = ?',
   );
-  const blockOwner = db.prepare<[number], { uid: string; entity_id: number }>(
-    'SELECT b.uid, d.entity_id FROM blocks b JOIN documents d ON d.id = b.document_id WHERE b.id = ? AND b.deleted = 0',
+  const blockOwner = db.prepare<
+    [number],
+    { uid: string; entity_id: number | null; doc_uid: string; doc_name: string }
+  >(
+    'SELECT b.uid, d.entity_id, d.uid AS doc_uid, d.name AS doc_name FROM blocks b JOIN documents d ON d.id = b.document_id WHERE b.id = ? AND b.deleted = 0 AND d.deleted = 0',
   );
   const factOwner = db.prepare<
     [number],
@@ -62,13 +70,20 @@ export function impactOf(store: WikiStore, uid: string, o: { depth?: number; lim
   queue.push({ kind: start.kind, id: start.row.id, uid, depth: 0 });
   seen.add(`${start.kind}:${start.row.id}`);
 
-  const push = (e: Omit<ImpactEntry, 'entityName'> & { entityId: number }, next?: Node) => {
+  const push = (
+    e: Omit<ImpactEntry, 'entityName'> & { entityId: number | null; documentName?: string },
+    next?: Node,
+  ) => {
     if (entries.length >= limit) {
       truncated = true;
       return;
     }
-    const { entityId, ...rest } = e;
-    entries.push({ ...rest, entityName: store.entity(entityId).display_name });
+    const { entityId, documentName, ...rest } = e;
+    // W5a (ADR 0133, FB-004): a block of a wiki-level document (a guide, a narrative) belongs to no entity.
+    entries.push({
+      ...rest,
+      entityName: entityId !== null ? store.entity(entityId).display_name : `wiki document “${documentName ?? ''}”`,
+    });
     if (next && next.depth < depthMax) queue.push(next);
   };
 
@@ -115,8 +130,10 @@ export function impactOf(store: WikiStore, uid: string, o: { depth?: number; lim
             rel: r.rel,
             on: t.on,
             depth: d,
-            entity: store.uidOf('entity', b.entity_id),
+            entity: b.entity_id !== null ? store.uidOf('entity', b.entity_id) : null,
             entityId: b.entity_id,
+            document: b.doc_uid,
+            documentName: b.doc_name,
           });
         } else {
           const f = factOwner.get(r.from_id)!;

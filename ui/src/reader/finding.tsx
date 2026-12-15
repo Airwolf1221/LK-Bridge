@@ -17,6 +17,8 @@ interface SearchData {
     href: string;
     matched: string;
     formerly: boolean;
+    retrospective?: boolean;
+    since?: string;
     how: string;
     stub: boolean;
   }[];
@@ -134,6 +136,12 @@ export function SearchView() {
                   <li key={n.uid}>
                     <WLink href={n.href}>{n.name}</WLink> <Badge>{n.type}</Badge>
                     {n.formerly && <span className="muted small-text"> · formerly “{n.matched}”</span>}
+                    {n.retrospective && (
+                      <span className="muted small-text">
+                        {' '}
+                        · later known as “{n.matched}”{n.since ? `, in use from ${n.since}` : ''}
+                      </span>
+                    )}
                     {n.how === 'alias' && (
                       <span className="muted small-text"> · also known as “{n.matched}”</span>
                     )}
