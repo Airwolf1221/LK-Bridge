@@ -9,7 +9,7 @@
  * - A pid the kernel has given to another process (another start time, another user) is gone.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -47,7 +47,19 @@ async function scriptWithChild(): Promise<{ sh: ChildProcess; script: number; ch
   const child = Number(
     await new Promise<string>((resolve) => sh.stdout.once('data', (d) => resolve(String(d).trim()))),
   );
-  return { sh, script: sh.pid!, child };
+  // `$!` is printed as soon as bash forks: the child is still a copy of bash until it execs `sleep` (CI once froze it
+  // before then, and it read as bash). Wait for the exec.
+  for (let i = 0; i < 500; i++) {
+    let comm: string;
+    try {
+      comm = readFileSync(`/proc/${child}/comm`, 'utf8').trim();
+    } catch {
+      comm = '';
+    }
+    if (comm === 'sleep') return { sh, script: sh.pid!, child };
+    await sleep(20);
+  }
+  throw new Error(`pid ${child} never became sleep`);
 }
 
 const spawned: ChildProcess[] = [];
