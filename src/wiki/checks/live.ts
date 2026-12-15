@@ -833,6 +833,25 @@ const OTHER_TIME = new Set(
     ' ',
   ),
 );
+/**
+ * W5a (FB-002): words that make a sentence about a name being taken, given or looked back on (“became”, “born X”,
+ * “adopted the name”, “later known as”): such a sentence is not a clear claim of the name held at its date, and is never
+ * compared for a name.
+ */
+const NAMING_CUES = new Set(
+  (
+    'became become becomes becoming born birth adopted adopt adopts adopting renamed rename renames renaming took take ' +
+    'takes taking chose choose chooses choosing chosen nee née bore entered enters known later formerly previously ' +
+    'originally eventually afterwards thereafter'
+  ).split(' '),
+);
+/**
+ * W5a (FB-005): qualifiers of a culture or race that name an earlier or other form of it (“Ancient Menkheti”, “ancient
+ * Draconic”). A value written with one is not compared with the present one; a stored value with one agrees with the
+ * plain value.
+ */
+const FORM_QUALIFIERS = new Set('ancient old classical archaic elder early late high low proto'.split(' '));
+
 /** Words before a reference that make it an object, not the subject (“the child of Bailu”). */
 const PREPOSITIONS = new Set(
   'of to from with by for among in on at about like than beside besides under over between against toward towards into onto upon through after before since until within without near behind'.split(
@@ -1022,6 +1041,10 @@ export function checkProse(
               (x): x is Extract<Tok, { t: 'word' }> => x?.t === 'word',
             );
             if (near.some((x) => HEDGES.has(x.norm)) || /^(?:half|part)[-‐]/iu.test(hit.phrase)) continue;
+            // W5a (FB-005): “ancient Draconic” names another form of the culture, not the present one.
+            const prev = toks[at - 1];
+            if (prev?.t === 'word' && FORM_QUALIFIERS.has(prev.norm)) continue;
+            if (FORM_QUALIFIERS.has(normName(hit.phrase.split(/\s+/u)[0] ?? ''))) continue;
             // The time the clause is about: its date; else, said of the beginning of a life, its birth; else none (any
             // value it has held agrees).
             const date = dateFor(at);
@@ -1072,39 +1095,45 @@ export function checkProse(
           }
         }
 
-        // b. A name the entity did not hold at the date its clause gives.
-        toks.forEach((ref, k) => {
-          if (ref.t !== 'ref') return;
-          const date = dateFor(k);
-          if (!date) return;
-          const words = wordsIn(clauseAt(k));
-          if (words.some((w) => NEGATION.has(w.norm) || OTHER_TIME.has(w.norm))) return;
-          const { names: mine, held } = identityOf(ref.entity);
-          // ADR 0114, amended in W4c: only words equal to a name held at another time, and matching nothing held at
-          // the date (a name, alias, given name or surname, or a whole-word part of a name; possessives aside).
-          const written = normName(withoutPossessive(ref.words));
-          const used = mine.filter((n) => n.norm === written);
-          if (!used.length) return;
-          const at = (f: FactRow) => (f.role === RETROSPECTIVE ? 'true' : judgeInterval(f, date.range));
-          if (heldAt(held, written, at)) return;
-          const then = mine.filter((n) => at(n.fact) === 'true');
-          if (!then.length) return;
-          const name = whoIs(store, ref.entity);
-          found.push({
-            kind: 'prose',
-            key: `prose:${b.uid}:${store.uidOf('entity', ref.entity)}:name:${normName(ref.words)}:${date.text}`,
-            entity: ref.entity,
-            item: { kind: 'block', id: b.id },
-            text: `“${clip(s.text)}” calls ${name} “${ref.words}” in ${date.text}, a name not held then (${used.map((n) => n.fact.uid).join(', ')}); then the name was ${[...new Set(then.map((n) => `“${n.text}”`))].join(' or ')}.`,
-            details: {
-              sentence: s.text,
-              block: b.uid,
-              written: ref.words,
-              date: date.text,
-              then: then.map((n) => n.text),
-            },
+        // b. A name the entity did not hold at the date its clause gives. W5a (FB-002): only a clear claim, so never in a
+        // sentence of several dates (a summary) or one about a name being taken or looked back on.
+        const naming =
+          dated.size > 1 ||
+          toks.some((x) => x.t === 'word' && NAMING_CUES.has(x.norm)) ||
+          /\bknown\s+as\b|\bthe\s+name\b/iu.test(s.text);
+        if (!naming)
+          toks.forEach((ref, k) => {
+            if (ref.t !== 'ref') return;
+            const date = dateFor(k);
+            if (!date) return;
+            const words = wordsIn(clauseAt(k));
+            if (words.some((w) => NEGATION.has(w.norm) || OTHER_TIME.has(w.norm))) return;
+            const { names: mine, held } = identityOf(ref.entity);
+            // ADR 0114, amended in W4c: only words equal to a name held at another time, and matching nothing held at
+            // the date (a name, alias, given name or surname, or a whole-word part of a name; possessives aside).
+            const written = normName(withoutPossessive(ref.words));
+            const used = mine.filter((n) => n.norm === written);
+            if (!used.length) return;
+            const at = (f: FactRow) => (f.role === RETROSPECTIVE ? 'true' : judgeInterval(f, date.range));
+            if (heldAt(held, written, at)) return;
+            const then = mine.filter((n) => at(n.fact) === 'true');
+            if (!then.length) return;
+            const name = whoIs(store, ref.entity);
+            found.push({
+              kind: 'prose',
+              key: `prose:${b.uid}:${store.uidOf('entity', ref.entity)}:name:${normName(ref.words)}:${date.text}`,
+              entity: ref.entity,
+              item: { kind: 'block', id: b.id },
+              text: `“${clip(s.text)}” calls ${name} “${ref.words}” in ${date.text}, a name not held then (${used.map((n) => n.fact.uid).join(', ')}); then the name was ${[...new Set(then.map((n) => `“${n.text}”`))].join(' or ')}.`,
+              details: {
+                sentence: s.text,
+                block: b.uid,
+                written: ref.words,
+                date: date.text,
+                then: then.map((n) => n.text),
+              },
+            });
           });
-        });
       }
   }
   return { found, examined };
@@ -1116,6 +1145,12 @@ function sameValue(theirs: string, written: string, vocab: Vocabulary, property:
   const a = normName(theirs);
   const b = normName(written);
   if (a === b) return true;
+  // W5a (FB-005): “Ancient Menkheti” stored is the Menkheti culture written plainly.
+  const plain = (n: string) => {
+    const w = n.split(' ');
+    return w.length > 1 && FORM_QUALIFIERS.has(w[0]!) ? w.slice(1).join(' ') : n;
+  };
+  if (plain(a) === plain(b)) return true;
   // Aliases: both stand for the same vocabulary value.
   const forms = (n: string) =>
     (vocab.phrases.get(n) ?? []).filter((x) => x.property === property).map((x) => normName(x.value));

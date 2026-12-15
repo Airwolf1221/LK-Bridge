@@ -59,7 +59,9 @@ export type WikiErrorCode =
   /** W3b: the import refuses to write into a primary wiki unless told to rebuild it (with the owner's confirmation). */
   | 'WIKI_PRIMARY'
   /** W4b.1: the Drafting Gate: a chapter's plan has its Question Gate open (override with a recorded reason). */
-  | 'GATE_OPEN';
+  | 'GATE_OPEN'
+  /** W5a (ADR 0133): an agent's change to an image's authority, or a note marked canon, cites no ruling of the owner's. */
+  | 'RULING_REQUIRED';
 
 export class WikiError extends Error {
   constructor(
@@ -993,11 +995,18 @@ export class WikiStore {
   private checkField(wikiId: number, subject: EntityRow, s: FactState) {
     const def = this.typeDef(wikiId, subject.type_key);
     const field = def ? fieldOf(def, s.property) : null;
-    if (!def || !field)
+    if (!def || !field) {
+      // W5a (FB-023): a lifecycle stage (founded, dissolved…) is not a field: it is an event the entity takes part in.
+      if (def?.lifecycle?.includes(s.property))
+        throw new WikiError(
+          'NOT_A_FIELD',
+          `“${s.property}” is a lifecycle stage of the type “${subject.type_key}”, not a field: record it as an event (wiki_create type event, with its date) whose participant fact names ${subject.display_name} with role “${s.property}”. Its names are untouched: a ${subject.type_key} that is dissolved keeps the names it had.`,
+        );
       throw new WikiError(
         'NOT_A_FIELD',
         `“${s.property}” is not a field of the type “${subject.type_key}”${def ? ` (its fields: name, ${def.fields.map((f) => f.key).join(', ')}; wiki_guide topic types says what each holds)` : ''}.`,
       );
+    }
     if (field.value !== s.value.kind)
       throw new WikiError('INVALID', `“${s.property}” holds a ${field.value} value, not a ${s.value.kind}.`);
     if (

@@ -161,7 +161,13 @@ export interface SearchHit {
     entityName: string | null;
     snippet: string;
   }[];
-  readonly facts: readonly (FactView & { entityName: string; formerly: boolean; stub?: boolean })[];
+  readonly facts: readonly (FactView & {
+    entityName: string;
+    formerly: boolean;
+    /** W5a (ADR 0133, FB-001): a name given later (in use from its start), never “formerly”. */
+    retrospective?: true;
+    stub?: boolean;
+  })[];
 }
 
 /** A typed link (W2a.2): to an entity, a document of it, or a wiki-level document alone. */
@@ -581,6 +587,22 @@ export class WikiService {
     );
   }
 
+  /**
+   * W5a (ADR 0133, FB-014): a mention's target, which may be an entity the same draft creates (its `$ref`): kept as the
+   * ref, bound to the new entity's uid when the revision is applied. A `$ref` the draft does not make is refused in words.
+   */
+  private mentionOrLocal(wiki: string, target: string, locals?: ReadonlySet<string>): string {
+    const t = target.trim();
+    if (t.startsWith('$')) {
+      if (locals?.has(t)) return t;
+      throw new WikiError(
+        'NOT_FOUND',
+        `${t} is not an entity this draft creates${locals?.size ? ` (it creates ${[...locals].join(', ')})` : ''}: name an entity by its uid or name, or create it first in this draft (create_entity with ref ${t}, in this call or an earlier one).`,
+      );
+    }
+    return this.resolveMention(wiki, t);
+  }
+
   /** How a mention of `uid` is written: its current name when that name finds it alone, else its uid. */
   mentionTarget(uid: string): string {
     const e = this.store.entity(uid);
@@ -648,6 +670,8 @@ export class WikiService {
     },
     /** W4d.1 (ADR 0128, item 4): the local refs the revision already uses; new blocks' refs avoid them. */
     taken?: Set<string>,
+    /** W5a (ADR 0133, FB-014): entities the draft creates, by their `$ref`: a mention may name one (`[[$ref|words]]`). */
+    locals?: ReadonlySet<string>,
   ): EditPlan {
     const d = this.document(input.document);
     const w = this.wiki(wiki);
@@ -656,7 +680,7 @@ export class WikiService {
     return planEdit({
       ...input,
       blocks: d.blocks,
-      resolve: (t) => this.resolveMention(wiki, t),
+      resolve: (t) => this.mentionOrLocal(wiki, t, locals),
       ctx: this.markdownContext(),
       ...(taken ? { taken } : {}),
     });
@@ -666,13 +690,19 @@ export class WikiService {
    * W3a: the blocks of a document created in the same revision (`document` is its local `$ref`), written as Markdown
    * without anchors. Their local refs are prefixed with `prefix` so several new documents can share a revision.
    */
-  planMarkdownNew(wiki: string, document: string, markdown: string, prefix = ''): EditPlan {
+  planMarkdownNew(
+    wiki: string,
+    document: string,
+    markdown: string,
+    prefix = '',
+    locals?: ReadonlySet<string>,
+  ): EditPlan {
     const plan = planEdit({
       document,
       markdown,
       section: document,
       blocks: [],
-      resolve: (t) => this.resolveMention(wiki, t),
+      resolve: (t) => this.mentionOrLocal(wiki, t, locals),
       ctx: this.markdownContext(),
     });
     if (!prefix) return plan;
@@ -701,7 +731,7 @@ export class WikiService {
         name: f.value_text ?? '',
         start: f.start_date ? say.date(JSON.parse(f.start_date) as DateSpec) : null,
         end: f.end_date ? say.date(JSON.parse(f.end_date) as DateSpec) : null,
-        current: !isFormerName(f, e.display_name),
+        current: f.role !== 'retrospective' && !isFormerName(f, e.display_name),
         ...(f.role === 'retrospective' ? { retrospective: true as const } : {}),
       }));
     const person = e.person_id !== null ? this.store.entity(e.person_id) : null;
@@ -1061,6 +1091,40 @@ export class WikiService {
       .get(entityId, entityId);
   }
 
+  /**
+   * W5a (FB-008): the entities of one type, by name, paged: what a type-wide pass works through. `after` is the last uid
+   * of the page before.
+   */
+  listOfType(
+    wiki: string,
+    type: string,
+    o: { limit?: number; after?: string; stubs?: boolean } = {},
+  ): { entities: { uid: string; name: string; stub?: true }[]; total: number; next: string | null } {
+    const w = this.wiki(wiki);
+    if (!this.store.typeDef(w.id, type))
+      throw new WikiError('NOT_FOUND', `No type “${type}” in this wiki; wiki_guide topic types lists them.`);
+    const limit = o.limit ?? 50;
+    const rows = this.db
+      .prepare<[number, string], { id: number; uid: string; display_name: string }>(
+        `SELECT id, uid, display_name FROM entities WHERE wiki_id = ? AND type_key = ? AND deleted = 0
+          ORDER BY display_name COLLATE NOCASE, uid`,
+      )
+      .all(w.id, type)
+      .map((r) => ({ ...r, stub: this.isStub(r.id) }))
+      .filter((r) => o.stubs !== false || !r.stub);
+    const from = o.after ? rows.findIndex((r) => r.uid === o.after) + 1 : 0;
+    const page = rows.slice(from, from + limit);
+    return {
+      entities: page.map((r) => ({
+        uid: r.uid,
+        name: r.display_name,
+        ...(r.stub ? { stub: true as const } : {}),
+      })),
+      total: rows.length,
+      next: from + limit < rows.length ? page[page.length - 1]!.uid : null,
+    };
+  }
+
   search(wiki: string, text: string, o: { limit?: number; stubs?: boolean } = {}): SearchHit {
     const w = this.wiki(wiki);
     const q = ftsQuery(text);
@@ -1101,6 +1165,7 @@ export class WikiService {
         ...this.factView(f, say),
         entityName: this.store.entity(f.subject_id).display_name,
         formerly: isFormerName(f, this.store.entity(f.subject_id).display_name),
+        ...(f.property === 'name' && f.role === 'retrospective' ? { retrospective: true as const } : {}),
         ...(stub ? { stub: true } : {}),
       }));
     return { blocks, facts };
@@ -1728,6 +1793,34 @@ export class WikiService {
     this.db
       .prepare('UPDATE workstreams SET decisions = ? WHERE id = ?')
       .run(JSON.stringify(decisions), row.id);
+  }
+
+  /**
+   * W5a (FB-022): closes a finished workstream, with an optional hand-off summary (kept as its last decision), or reopens
+   * one on purpose. A closed workstream takes no new revision until reopened.
+   */
+  setWorkstreamState(wiki: string, workstream: string, state: 'active' | 'closed', summary?: string): void {
+    const w = this.wiki(wiki);
+    const row = this.db
+      .prepare<[string, number], { id: number; state: string; decisions: string }>(
+        'SELECT id, state, decisions FROM workstreams WHERE uid = ? AND wiki_id = ?',
+      )
+      .get(workstream, w.id);
+    if (!row) throw new WikiError('NOT_FOUND', `No workstream ${workstream} in this wiki.`);
+    if (row.state === state)
+      throw new WikiError(
+        'INVALID',
+        `Workstream ${workstream} is already ${state === 'closed' ? 'closed' : 'open'}.`,
+      );
+    const decisions = JSON.parse(row.decisions) as { text: string; at: number }[];
+    const said = summary?.trim();
+    decisions.push({
+      text: state === 'closed' ? `Closed${said ? `: ${said}` : '.'}` : `Reopened${said ? `: ${said}` : '.'}`,
+      at: this.store.now(),
+    });
+    this.db
+      .prepare('UPDATE workstreams SET state = ?, decisions = ? WHERE id = ?')
+      .run(state, JSON.stringify(decisions), row.id);
   }
 
   /** W3a: a workstream as an agent reads it: its title, state, decisions and revisions (oldest first). */
@@ -2499,10 +2592,44 @@ export class WikiService {
  * the entity goes by now (W2a: a rename recorded without in-world dates; ADR 0105).
  */
 export function isFormerName(
-  f: Pick<FactRow, 'property' | 'end_date' | 'value_text'>,
+  f: Pick<FactRow, 'property' | 'end_date' | 'value_text'> & { role?: string | null },
   current: string,
 ): boolean {
+  // W5a (ADR 0133, FB-001): a retrospective name was never lived under, so it is never “formerly”.
+  if (f.role === 'retrospective') return false;
   return f.property === 'name' && (f.end_date !== null || f.value_text !== current);
+}
+
+/**
+ * W5a (ADR 0133, FB-001): how a name an entity has had stands: `retrospective` (given later, in use from its start),
+ * `former`, or `current`; null when the entity never had it. Case and accents ignored.
+ */
+export function nameStanding(
+  db: Db,
+  entityId: number,
+  name: string,
+  current: string,
+): { standing: 'retrospective' | 'former' | 'current'; start: string | null } | null {
+  const norm = (s: string) =>
+    s
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+  const want = norm(name);
+  const rows = db
+    .prepare<[number], Pick<FactRow, 'property' | 'end_date' | 'value_text' | 'role' | 'start_date'>>(
+      "SELECT property, end_date, value_text, role, start_date FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0 ORDER BY start_lo, id",
+    )
+    .all(entityId)
+    .filter((f) => norm(f.value_text ?? '') === want);
+  if (!rows.length) return null;
+  const now = rows.find((f) => !isFormerName(f, current) && f.role !== 'retrospective');
+  if (now) return { standing: 'current', start: null };
+  const retro = rows.find((f) => f.role === 'retrospective');
+  if (retro && rows.every((f) => f.role === 'retrospective'))
+    return { standing: 'retrospective', start: retro.start_date };
+  return { standing: 'former', start: null };
 }
 
 /** W4d.1 (ADR 0128, item 4): every `$ref` string anywhere in some operations (made or used). */

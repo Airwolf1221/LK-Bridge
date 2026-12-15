@@ -164,13 +164,10 @@ describe('at start', () => {
         text: 'the old rule’s finding',
       },
     ]).raised[0]!;
-    // W4d.2 (ADR 0129): the owner's-rule upgrade, once, would recheck this finding first; here it has already run, so
-    // the check made at every start is the one that resolves it.
-    w.db
-      .prepare(
-        "INSERT INTO wiki_upgrades (name, applied_at, report) VALUES ('w4d2-prose-owners-rule', 0, '{}')",
-      )
-      .run();
+    // W4d.2 (ADR 0129) and W5a (ADR 0133): the prose rule upgrades, once, would recheck this finding first; here they
+    // have already run, so the check made at every start is the one that resolves it.
+    for (const name of ['w4d2-prose-owners-rule', 'w5a-prose-feedback-rule'])
+      w.db.prepare("INSERT INTO wiki_upgrades (name, applied_at, report) VALUES (?, 0, '{}')").run(name);
     const logged: object[] = [];
     const rt = createWikiRuntime({
       shadowSync: false,

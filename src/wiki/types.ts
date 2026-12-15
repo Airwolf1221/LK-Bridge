@@ -112,8 +112,31 @@ export const STARTER_TYPES: Readonly<Record<string, TypeDefinition>> = {
   artefact: { label: 'Artefact', fields: [{ key: 'held_by', label: 'Held by', value: 'entity' }] },
 };
 
-/** A type's field by key (`name` on every type), or null. */
+/**
+ * W5a (ADR 0133; design 4D): the main portrait, a field every type but `image` has: the approved reference the owner
+ * chose to head the entity's page, a fact with the dates it applies (so it follows the as-of date like everything else).
+ * Without one the header shows the first approved reference that applies at the date.
+ */
+export const MAIN_PORTRAIT_FIELD: FieldDef = {
+  key: 'main_portrait',
+  label: 'Main portrait',
+  value: 'entity',
+  entityTypes: ['image'],
+  level: 'any',
+  single: true,
+};
+
+/** The fields every type has besides its own: the name, and (but on an image) the main portrait. */
+export function commonFields(def: TypeDefinition): FieldDef[] {
+  return def.fields.some((f) => f.key === 'depicts') ? [NAME_FIELD] : [NAME_FIELD, MAIN_PORTRAIT_FIELD];
+}
+
+/** A type's field by key (`name` on every type; W5a: `main_portrait` on every type but an image), or null. */
 export function fieldOf(def: TypeDefinition, key: string): FieldDef | null {
   if (key === 'name') return NAME_FIELD;
-  return def.fields.find((f) => f.key === key) ?? null;
+  const own = def.fields.find((f) => f.key === key);
+  if (own) return own;
+  if (key === MAIN_PORTRAIT_FIELD.key && commonFields(def).includes(MAIN_PORTRAIT_FIELD))
+    return MAIN_PORTRAIT_FIELD;
+  return null;
 }

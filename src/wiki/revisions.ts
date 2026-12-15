@@ -36,6 +36,16 @@ import {
 } from './collection-store.js';
 import { merge3 } from './merge.js';
 import {
+  IMAGE_LINK_RELS,
+  imageLinkState,
+  imageNoteState,
+  regionSchema,
+  writeImageLink,
+  writeImageNote,
+  type ImageLinkState,
+  type ImageNoteState,
+} from './images/records.js';
+import {
   findingsOn,
   linksTo,
   ownedFacts,
@@ -494,8 +504,61 @@ export const opSchema = z.discriminatedUnion('op', [
       facts: z.object({ to: ref }).strict().optional(),
     })
     .strict(),
+  /**
+   * W5a (ADR 0133; design topic 7): a note pinned to a region of an image (a rectangle or a polygon, in fractions of the
+   * image from its top-left corner), saying what in that region is canon (`canon: true`), what is not (`false`), or
+   * just a note (null or absent). An agent marks a note canon or not canon only citing the owner's ruling (`rulings`).
+   * Each is recorded with its whole state, so a revert puts back exactly what was there.
+   */
+  z
+    .object({
+      op: z.literal('add_image_note'),
+      ref: local.optional(),
+      image: ref,
+      region: regionSchema,
+      text: z.string().trim().min(1).max(2000),
+      canon: z.boolean().nullable().optional(),
+      rulings: z.array(ref).optional(),
+      uid: uidOf('in'),
+    })
+    .strict(),
+  z
+    .object({
+      op: z.literal('edit_image_note'),
+      note: ref,
+      region: regionSchema.optional(),
+      text: z.string().trim().min(1).max(2000).optional(),
+      canon: z.boolean().nullable().optional(),
+      rulings: z.array(ref).optional(),
+    })
+    .strict(),
+  z.object({ op: z.literal('delete_image_note'), note: ref }).strict(),
+  /**
+   * W5a (ADR 0133): images linked to each other: a variant, the same outfit (from another angle), or a sequence (ordered:
+   * `position` is the place of `to` in `from`'s sequence; absent, after the last). Linking again changes the position.
+   */
+  z
+    .object({
+      op: z.literal('link_images'),
+      from: ref,
+      rel: z.enum(IMAGE_LINK_RELS),
+      to: ref,
+      position: z.number().int().min(0).max(100000).optional(),
+    })
+    .strict(),
+  z.object({ op: z.literal('unlink_images'), from: ref, rel: z.enum(IMAGE_LINK_RELS), to: ref }).strict(),
 ]);
 export type Op = z.infer<typeof opSchema>;
+
+/** W5a (FB-018): what a refused value may be, said when a value or a date is what was refused. */
+function valueHint(issues: readonly { path: readonly PropertyKey[] }[]): string {
+  const at = new Set(issues.map((x) => String(x.path[0] ?? '')));
+  if (at.has('value'))
+    return ' (a value is {text: "…"}, {number: n}, {entity: "e_… or $ref"}, {enum: "…"} or {date: "a date in words"}; plain text or a number is read as text or a number)';
+  if (at.has('start') || at.has('end') || at.has('nameStart'))
+    return ' (a date is written in words, such as "Jehet 3rd, 3A 91", "Surion 17th - 27th, 3A 91" or "between 4A 157 and 4A 207")';
+  return '';
+}
 
 const HOUSEKEEPING_OPS = new Set<Op['op']>(['insert_block', 'edit_block', 'delete_block', 'move_block']);
 
@@ -621,6 +684,8 @@ export interface RevertReport {
   readonly dependents: readonly { kind: 'fact' | 'block'; uid: string; rel: string; on: string }[];
   /** W4a (ADR 0119, L3): every revision a revert of several together reverted, newest first (`reverted` is the first). */
   readonly together?: readonly string[];
+  /** W5a (ADR 0133): notes and links between images put back (a note's uid, or a link's key). */
+  readonly images?: readonly { kind: 'note' | 'link'; item: string }[];
 }
 
 // ---------------------------------------------------------------------------------------------- the engine
@@ -643,11 +708,19 @@ export class Revisions {
     const ws =
       o.workstream !== undefined
         ? this.db
-            .prepare<[string], { id: number }>('SELECT id FROM workstreams WHERE uid = ?')
-            .get(o.workstream)?.id
+            .prepare<[string], { id: number; state: string }>(
+              'SELECT id, state FROM workstreams WHERE uid = ?',
+            )
+            .get(o.workstream)
         : null;
     if (o.workstream !== undefined && ws === undefined)
       throw new WikiError('NOT_FOUND', `No workstream ${o.workstream}.`);
+    // W5a (FB-022): a closed workstream takes no new work until it is reopened on purpose.
+    if (ws && ws.state === 'closed')
+      throw new WikiError(
+        'INVALID',
+        `Workstream ${o.workstream} is closed: reopen it (wiki_workstream reopen) to do more of its work, or open a new one.`,
+      );
     // W4c.5 (ADR 0126): the owner's own revisions are reviewed when made, and so are the import's (the starting state).
     const now = this.store.now();
     const own = o.author === OWNER_AUTHOR ? 'own' : o.author === UNCHECKED_AUTHOR ? 'import' : null;
@@ -659,7 +732,7 @@ export class Revisions {
       .run(
         uid,
         wikiId,
-        ws ?? null,
+        ws?.id ?? null,
         o.author,
         o.summary ?? '',
         o.housekeeping ? 1 : 0,
@@ -689,7 +762,7 @@ export class Revisions {
       if (!r.success)
         throw new WikiError(
           'INVALID',
-          `Operation ${i + 1}: ${r.error.issues.map((x) => `${x.path.join('.')}: ${x.message}`).join('; ')}`,
+          `Operation ${i + 1}: ${r.error.issues.map((x) => `${x.path.join('.')}: ${x.message}`).join('; ')}${valueHint(r.error.issues)}`,
         );
       return r.data;
     });
@@ -749,7 +822,7 @@ export class Revisions {
       if (!r.success)
         throw new WikiError(
           'INVALID',
-          `Replacement ${i + 1}: ${r.error.issues.map((x) => `${x.path.join('.')}: ${x.message}`).join('; ')}`,
+          `Replacement ${i + 1}: ${r.error.issues.map((x) => `${x.path.join('.')}: ${x.message}`).join('; ')}${valueHint(r.error.issues)}`,
         );
       return this.withUids(rev.wiki_id, r.data);
     });
@@ -810,6 +883,8 @@ export class Revisions {
         return { ...op, uid: op.uid ?? u('ru') };
       case 'create_collection':
         return { ...op, uid: op.uid ?? u('co') };
+      case 'add_image_note':
+        return { ...op, uid: op.uid ?? u('in') };
       default:
         return op;
     }
@@ -1744,13 +1819,246 @@ class Applier {
         return this.mergeEntities(this.u(o.from), this.u(o.into), true, 'fold');
       case 'retire_document':
         return this.retireDocument(o);
+      case 'add_image_note':
+      case 'edit_image_note':
+      case 'delete_image_note':
+        return this.imageNote(o);
+      case 'link_images':
+      case 'unlink_images':
+        return this.imageLink(o);
     }
+  }
+
+  // ------------------------------------------------------------------------------------- W5a: images in the model
+
+  /** W5a (ADR 0133): an image entity of this wiki, live. */
+  private liveImage(r: string): EntityRow {
+    const e = this.store.follow(this.store.entity(this.u(r)));
+    if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${r}.`);
+    if (e.type_key !== 'image')
+      throw new WikiError('INVALID', `${e.display_name} (${e.uid}) is a ${e.type_key}, not an image.`);
+    return e;
+  }
+
+  /** W5a (ADR 0133): whether this revision is an agent's (not the owner's own, nor the import's or an upgrade's). */
+  private get byAgent(): boolean {
+    return this.row.author !== OWNER_AUTHOR && this.row.author !== UNCHECKED_AUTHOR;
+  }
+
+  /** W5a: the rulings cited, each one of this wiki's (a `$ref` resolved). */
+  private citedRulings(list: readonly string[]): string[] {
+    return list.map((r) => {
+      const u = this.u(r);
+      this.store.rulingId(u);
+      return u;
+    });
+  }
+
+  /** W5a (ADR 0133): records what a revision did to a note or a link (its whole state before and after). */
+  private imageRecord(
+    kind: 'note' | 'link',
+    item: string,
+    imageId: number,
+    before: object | null,
+    after: object | null,
+  ): void {
+    if (this.imageSeq === 0)
+      this.imageSeq =
+        this.db
+          .prepare<[number], { n: number | null }>(
+            'SELECT MAX(seq) AS n FROM image_changes WHERE revision_id = ?',
+          )
+          .get(this.rev)?.n ?? 0;
+    this.db
+      .prepare(
+        'INSERT INTO image_changes (revision_id, seq, kind, item, image_id, before, after) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        this.rev,
+        ++this.imageSeq,
+        kind,
+        item,
+        imageId,
+        before ? JSON.stringify(before) : null,
+        after ? JSON.stringify(after) : null,
+      );
+  }
+  private imageSeq = 0;
+
+  private imageNote(
+    o: Extract<Op, { op: 'add_image_note' | 'edit_image_note' | 'delete_image_note' }>,
+  ): void {
+    const rulingWords =
+      'An agent marks a note canon or not canon only citing the owner’s ruling (wiki_ruling, the owner’s own words in this conversation): rulings: [the ruling’s uid]. A plain note (canon null) needs none.';
+    if (o.op === 'add_image_note') {
+      const img = this.liveImage(o.image);
+      const rulings = this.citedRulings(o.rulings ?? []);
+      const canon = o.canon ?? null;
+      if (canon !== null && this.byAgent && rulings.length === 0)
+        throw new WikiError('RULING_REQUIRED', `Not added: ${rulingWords}`);
+      const uid = o.uid ?? this.store.uid('in');
+      if (this.db.prepare('SELECT 1 FROM image_notes WHERE uid = ?').get(uid))
+        throw new WikiError('INVALID', `The note ${uid} already exists.`);
+      const state: ImageNoteState = {
+        image: img.uid,
+        region: o.region,
+        text: o.text.trim(),
+        canon,
+        rulings,
+        deleted: false,
+      };
+      writeImageNote(this.store, this.wiki, uid, state, this.row.author);
+      this.imageRecord('note', uid, img.id, null, state);
+      this.bind(o.ref, 'note', uid);
+      return;
+    }
+    const uid = this.u(o.note);
+    const cur = imageNoteState(this.store, uid);
+    if (!cur || cur.state.deleted || cur.wikiId !== this.wiki)
+      throw new WikiError('NOT_FOUND', `No note ${uid} on an image.`);
+    const next: ImageNoteState =
+      o.op === 'delete_image_note'
+        ? { ...cur.state, deleted: true }
+        : {
+            ...cur.state,
+            ...(o.region !== undefined ? { region: o.region } : {}),
+            ...(o.text !== undefined ? { text: o.text.trim() } : {}),
+            ...(o.canon !== undefined ? { canon: o.canon } : {}),
+            ...(o.rulings !== undefined ? { rulings: this.citedRulings(o.rulings) } : {}),
+          };
+    if (
+      o.op === 'edit_image_note' &&
+      this.byAgent &&
+      next.canon !== cur.state.canon &&
+      next.canon !== null &&
+      next.rulings.length === 0
+    )
+      throw new WikiError('RULING_REQUIRED', `Not changed: ${rulingWords}`);
+    if (canonical(next) === canonical(cur.state)) return;
+    writeImageNote(this.store, this.wiki, uid, next, this.row.author);
+    this.imageRecord('note', uid, cur.imageId, cur.state, next);
+  }
+
+  private imageLink(o: Extract<Op, { op: 'link_images' | 'unlink_images' }>): void {
+    const from = this.liveImage(o.from);
+    const to = this.liveImage(o.to);
+    if (from.id === to.id) throw new WikiError('INVALID', 'An image is not linked to itself.');
+    // Variants and the same outfit go both ways: an existing link the other way round is the same link.
+    const symmetric = o.rel !== 'sequence';
+    const existing = (a: number, b: number) => imageLinkState(this.store, this.wiki, a, o.rel, b);
+    let [a, b] = [from, to];
+    if (symmetric && !existing(a.id, b.id) && existing(b.id, a.id)) [a, b] = [to, from];
+    const cur = existing(a.id, b.id);
+    const item = `${a.id}:${o.rel}:${b.id}`;
+    if (o.op === 'unlink_images') {
+      if (!cur)
+        throw new WikiError(
+          'NOT_FOUND',
+          `${from.display_name} and ${to.display_name} are not linked as ${o.rel.replace('_', ' ')}.`,
+        );
+      writeImageLink(this.store, this.wiki, a.id, o.rel, b.id, null);
+      this.imageRecord('link', item, a.id, cur, null);
+      return;
+    }
+    const position =
+      o.rel !== 'sequence'
+        ? null
+        : (o.position ??
+          cur?.position ??
+          (this.db
+            .prepare<[number, number], { n: number | null }>(
+              "SELECT MAX(position) AS n FROM image_links WHERE wiki_id = ? AND from_image = ? AND rel = 'sequence'",
+            )
+            .get(this.wiki, a.id)?.n ?? -1) + 1);
+    const next: ImageLinkState = { from: a.uid, rel: o.rel, to: b.uid, position };
+    if (cur && canonical(cur) === canonical(next)) return;
+    writeImageLink(this.store, this.wiki, a.id, o.rel, b.id, next);
+    this.imageRecord('link', item, a.id, cur, next);
+  }
+
+  /**
+   * W5a (ADR 0133): the notes and links a reverted revision changed, three ways like a fact: one nothing has changed
+   * since goes back; one a later edit changed becomes a question, never overwritten.
+   */
+  private revertImageRecords(
+    targetId: number,
+    ask: (imageId: number, why: string, extra: object, later: string[]) => void,
+  ): { kind: 'note' | 'link'; item: string }[] {
+    const rows = this.db
+      .prepare<
+        [number],
+        { kind: 'note' | 'link'; item: string; image_id: number; before: string | null; after: string | null }
+      >('SELECT kind, item, image_id, before, after FROM image_changes WHERE revision_id = ? ORDER BY seq')
+      .all(targetId);
+    const per = new Map<
+      string,
+      { kind: 'note' | 'link'; item: string; image: number; before: string | null; after: string | null }
+    >();
+    for (const r of rows) {
+      const k = `${r.kind}|${r.item}`;
+      const cur = per.get(k);
+      if (cur) cur.after = r.after;
+      else per.set(k, { kind: r.kind, item: r.item, image: r.image_id, before: r.before, after: r.after });
+    }
+    const restored: { kind: 'note' | 'link'; item: string }[] = [];
+    for (const it of per.values()) {
+      const nowState =
+        it.kind === 'note'
+          ? (imageNoteState(this.store, it.item)?.state ?? null)
+          : (() => {
+              const [f, rel, t] = it.item.split(':') as [string, (typeof IMAGE_LINK_RELS)[number], string];
+              return imageLinkState(this.store, this.wiki, Number(f), rel, Number(t));
+            })();
+      const now = nowState === null ? null : canonical(nowState);
+      const after = it.after === null ? null : canonical(JSON.parse(it.after));
+      const before = it.before === null ? null : canonical(JSON.parse(it.before));
+      if (now === before) continue;
+      if (now !== after) {
+        const later = this.db
+          .prepare<[string, string, number, number, number], { uid: string }>(
+            `SELECT r.uid FROM image_changes c JOIN revisions r ON r.id = c.revision_id
+              WHERE c.kind = ? AND c.item = ? AND r.state IN ('applied', 'verified') AND r.id NOT IN (?, ?)
+                AND r.applied_at >= (SELECT applied_at FROM revisions WHERE id = ?)
+              GROUP BY r.uid ORDER BY MAX(r.applied_at) DESC, MAX(r.id) DESC LIMIT 5`,
+          )
+          .all(it.kind, it.item, targetId, this.rev, targetId)
+          .map((r) => r.uid);
+        ask(
+          it.image,
+          it.kind === 'note' ? 'a later edit changed the same note' : 'a later edit changed the same link',
+          {
+            [it.kind]: it.item,
+            before: it.before ? (JSON.parse(it.before) as unknown) : null,
+            after: it.after ? (JSON.parse(it.after) as unknown) : null,
+            current: nowState,
+          },
+          later,
+        );
+        continue;
+      }
+      if (it.kind === 'note') {
+        const goal = it.before
+          ? (JSON.parse(it.before) as ImageNoteState)
+          : { ...(JSON.parse(it.after!) as ImageNoteState), deleted: true };
+        writeImageNote(this.store, this.wiki, it.item, goal, this.row.author);
+        this.imageRecord('note', it.item, it.image, nowState, goal);
+      } else {
+        const [f, rel, t] = it.item.split(':') as [string, (typeof IMAGE_LINK_RELS)[number], string];
+        const goal = it.before ? (JSON.parse(it.before) as ImageLinkState) : null;
+        writeImageLink(this.store, this.wiki, Number(f), rel, Number(t), goal);
+        this.imageRecord('link', it.item, it.image, nowState, goal);
+      }
+      restored.push({ kind: it.kind, item: it.item });
+    }
+    return restored;
   }
 
   /**
    * W4e (ADR 0132): a document retired (see the operation). Links are re-pointed by their natural key, as merges and
-   * `set_link` record them; the facts it owns move by recorded fact changes; its blocks are deleted in one recorded
-   * step each (`retireBlocks`); its open findings are resolved with the reason; the document is marked deleted last.
+   * `set_link` record them; the facts it owns move by recorded fact changes; its open findings are resolved with the
+   * reason. Its blocks are left exactly as they are (not deleted, their history untouched): only the references they
+   * hold are lifted, by one side effect whose undo puts the same rows back. The document is marked deleted last, the
+   * one recorded change that retires it; every reader of blocks skips a deleted document's.
    */
   private retireDocument(o: Extract<Op, { op: 'retire_document' }>): void {
     const plan = planRetire(this.store, this.wiki, {
@@ -2912,6 +3220,7 @@ class Applier {
         ...(o.rulings !== undefined ? { rulings: o.rulings.map((s) => this.u(s)) } : {}),
       };
       this.checkStatus(next);
+      this.imageFactRules(next, cur);
       this.store.writeFact(this.wiki, this.rev, f.id, next, this.touched);
       this.bind(o.ref, 'fact', f.uid);
       return;
@@ -2931,6 +3240,7 @@ class Applier {
       ...(o.note ? { note: o.note } : {}),
     };
     this.checkStatus(s);
+    this.imageFactRules(s, null);
     this.fresh('fact', o.uid);
     const f = this.store.writeFact(this.wiki, this.rev, null, s, this.touched, o.uid);
     this.bind(o.ref, 'fact', f.uid);
@@ -2958,6 +3268,53 @@ class Applier {
       { sql: 'UPDATE questions SET point_id = NULL WHERE id = ?', params: [q.id] },
     );
     return p.uid;
+  }
+
+  /**
+   * W5a (ADR 0133; the owner's decisions of 15 December 2026). Authority stays the owner's: an agent's revision that
+   * sets an image's authority to anything but unreviewed cites the owner's ruling (`rulings`), or is refused in words.
+   * The owner's own edits and the import need none. A main portrait is an approved reference that depicts the entity
+   * (or its person, or one of its lives).
+   */
+  private imageFactRules(next: FactState, prev: FactState | null): void {
+    if (next.property === 'authority' && next.value.kind === 'enum' && next.value.value !== 'unreviewed') {
+      const changed = prev === null || prev.value.kind !== 'enum' || prev.value.value !== next.value.value;
+      if (changed && this.byAgent && next.rulings.length === 0) {
+        const subject = this.store.entity(next.subject);
+        throw new WikiError(
+          'RULING_REQUIRED',
+          `Not changed: the authority of ${subject.display_name} (${subject.uid}) is the owner’s to rule on. Set it to ${next.value.value} only citing the owner’s ruling (record their own words in this conversation with wiki_ruling, then rulings: [its uid]); otherwise leave it unreviewed and point the owner to the gallery’s Unreviewed queue.`,
+        );
+      }
+    }
+    if (next.property === 'main_portrait' && next.value.kind === 'entity') {
+      const img = this.store.follow(this.store.entity(next.value.entity));
+      const subject = this.store.entity(next.subject);
+      const family = [
+        subject.id,
+        ...(subject.person_id !== null ? [subject.person_id] : []),
+        ...this.db
+          .prepare<[number], { id: number }>('SELECT id FROM entities WHERE person_id = ? AND deleted = 0')
+          .all(subject.id)
+          .map((r) => r.id),
+      ];
+      const depicts = this.db
+        .prepare<[number, string], { x: number }>(
+          `SELECT 1 AS x FROM facts WHERE subject_id = ? AND property = 'depicts' AND deleted = 0
+              AND value_entity IN (SELECT value FROM json_each(?)) LIMIT 1`,
+        )
+        .get(img.id, JSON.stringify(family));
+      const approved = this.db
+        .prepare<[number], { x: number }>(
+          "SELECT 1 AS x FROM facts WHERE subject_id = ? AND property = 'authority' AND deleted = 0 AND value_text = 'approved_reference' LIMIT 1",
+        )
+        .get(img.id);
+      if (!depicts || !approved)
+        throw new WikiError(
+          'INVALID',
+          `${img.display_name} (${img.uid}) cannot be ${subject.display_name}’s main portrait: a main portrait is an approved reference that depicts ${subject.display_name}${!depicts ? ' (it does not depict them)' : ' (it is not an approved reference)'}.`,
+        );
+    }
   }
 
   /** Design 3A: a deduction cites its sources; an unresolved fact cites its unresolved point (W4c.6, ADR 0127). */
@@ -3222,6 +3579,20 @@ class Applier {
       this.store.writeState(this.wiki, this.rev, r.kind, r.id, r.goal, this.touched);
     // W4c.3 (ADR 0124): collections go back to their state before (refused, naming it, if one changed again since).
     revertCollections(this.store, this.rev, targetId);
+    // W5a (ADR 0133): notes pinned to images and links between images, three ways like facts.
+    const images = this.revertImageRecords(targetId, (imageId, why, extra, later) => {
+      const uid = this.store.uidOf('entity', imageId);
+      const way = later.length
+        ? ` ${later.join(', ')} ${later.length === 1 ? 'is' : 'are'} in the way: revert ${later.length === 1 ? 'it' : 'them'} first, or revert ${later.length === 1 ? 'it' : 'them'} together with ${target.uid} (wiki_revert with together).`
+        : '';
+      const q = this.openQuestion(
+        'revert_overlap',
+        `Reverting ${target.uid} would undo a change to the image ${uid} that a later edit has also changed: ${why}. Which should stand?${way}`,
+        { reverting: target.uid, kind: 'entity', uid, ...extra, ...(later.length ? { later } : {}) },
+        [uid],
+      );
+      questions.push({ question: q, kind: 'entity', uid, why, ...(later.length ? { later } : {}) });
+    });
     // W3a: what the revision changed outside the versioned records is undone, last first (and recorded the other way
     // round, so a revert of this revert does it again).
     for (const fx of this.db
@@ -3230,21 +3601,53 @@ class Applier {
       )
       .all(targetId))
       this.side(JSON.parse(fx.undo_stmt) as Stmt, JSON.parse(fx.do_stmt) as Stmt);
-    return { reverted: target.uid, restored, questions, dependents: this.dependents(target, items) };
+    return {
+      reverted: target.uid,
+      restored,
+      questions,
+      dependents: this.dependents(target, items),
+      ...(images.length ? { images } : {}),
+    };
   }
 
   /** Records outside the reverted revision that refer to a record (by reference, or as their subject or document). */
-  /** W3b amendment: the applied revisions after the target that changed any of these records, newest first. */
+  /**
+   * W5a (ADR 0133): where the target revision sits in the order revisions were applied: the last change it recorded.
+   * Changes are numbered as they are written, so a change with a higher id was applied after it, whenever its revision
+   * was opened (a draft opened before the target and applied after it is later work; its revision id is lower). For a
+   * revision that recorded no change, the last change written by any revision applied before it.
+   */
+  private appliedMark(targetId: number): number {
+    const own = this.db
+      .prepare<[number], { m: number | null }>('SELECT MAX(id) AS m FROM changes WHERE revision_id = ?')
+      .get(targetId)!.m;
+    if (own !== null) return own;
+    return (
+      this.db
+        .prepare<[number, number, number], { m: number | null }>(
+          `SELECT MAX(c.id) AS m FROM changes c JOIN revisions r ON r.id = c.revision_id
+          WHERE r.applied_at < (SELECT applied_at FROM revisions WHERE id = ?)
+             OR (r.applied_at = (SELECT applied_at FROM revisions WHERE id = ?) AND r.id < ?)`,
+        )
+        .get(targetId, targetId, targetId)!.m ?? 0
+    );
+  }
+
+  /**
+   * W3b amendment: the applied revisions after the target that changed any of these records, newest first. W5a (ADR
+   * 0133): "after" is the order they were applied in, not the order they were opened.
+   */
   private laterRevisions(keys: readonly string[], targetId: number): string[] {
     const out = new Set<string>();
+    const mark = this.appliedMark(targetId);
     const q = this.db.prepare<[string, number, number, number], { uid: string }>(
-      `SELECT DISTINCT r.uid FROM changes c JOIN revisions r ON r.id = c.revision_id
-        WHERE c.item_kind = ? AND c.item_id = ? AND r.id > ? AND r.id <> ? AND r.state IN ('applied', 'verified')
-        ORDER BY r.id DESC`,
+      `SELECT r.uid FROM changes c JOIN revisions r ON r.id = c.revision_id
+        WHERE c.item_kind = ? AND c.item_id = ? AND c.id > ? AND r.id <> ? AND r.state IN ('applied', 'verified')
+        GROUP BY r.uid ORDER BY MAX(c.id) DESC`,
     );
     for (const k of keys) {
       const [kind, id] = k.split(':') as [string, string];
-      for (const r of q.all(kind, Number(id), targetId, this.rev)) out.add(r.uid);
+      for (const r of q.all(kind, Number(id), mark, this.rev)) out.add(r.uid);
       if (out.size >= 5) break;
     }
     return [...out].slice(0, 5);
@@ -3276,13 +3679,19 @@ class Applier {
     }
     // W4e (ADR 0132): a document's blocks are later work only when changed after the reverted revision (a retired
     // document's own blocks, untouched since, are not: reverting the revert of a retirement retires it again).
-    if (kind === 'document')
+    // W5a (ADR 0133): "after" by the order revisions were applied (`appliedMark`), not by revision id: a draft opened
+    // before the reverted revision and applied after it is later work.
+    if (kind === 'document') {
+      const mark = this.appliedMark(targetId);
       for (const r of this.db
-        .prepare<[number, number], { id: number }>(
-          'SELECT id FROM blocks WHERE document_id = ? AND deleted = 0 AND COALESCE(updated_rev, 0) > ?',
+        .prepare<[number, number, number], { id: number }>(
+          `SELECT b.id FROM blocks b WHERE b.document_id = ? AND b.deleted = 0
+              AND EXISTS (SELECT 1 FROM changes c WHERE c.item_kind = 'block' AND c.item_id = b.id AND c.id > ?
+                            AND c.revision_id <> ?)`,
         )
-        .all(id, targetId))
+        .all(id, mark, this.rev))
         users.push(`block:${r.id}`);
+    }
     return users.filter((u) => !own.has(u));
   }
 

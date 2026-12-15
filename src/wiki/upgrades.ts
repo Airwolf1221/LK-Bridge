@@ -10,19 +10,33 @@ import type { FindingRow } from './checks/findings.js';
 import { recheckFindings, resolveDuplicateFindings } from './checks/recheck.js';
 import { yearDate } from './import/dates.js';
 import { VESSEL } from './import/mapping.js';
+import { carryLkOutfits, convertTextOutfits, type LkOutfitSource } from './outfits.js';
 import type { WikiService } from './service.js';
+
+/** What an upgrade may count or list (a list: what it could not do, line by line). */
+export type UpgradeCounts = Record<string, number | readonly string[]>;
+
+/**
+ * W5a (ADR 0133): what an upgrade may read beyond the wiki: the bridge's database (read only), for one carrying
+ * LegendKeeper-era records over. An upgrade that needs it waits, unrecorded, for a start that has it.
+ */
+export interface UpgradeContext {
+  readonly bridge?: LkOutfitSource;
+}
 
 export interface Upgrade {
   readonly name: string;
   /** What it does, in a sentence (logged beside its counts). */
   readonly words: string;
-  run(svc: WikiService): Record<string, number>;
+  /** W5a: it needs the bridge's database (it waits for a start that has it). */
+  readonly needs?: 'bridge';
+  run(svc: WikiService, ctx: UpgradeContext): UpgradeCounts;
 }
 
 export interface UpgradeReport {
   readonly name: string;
   readonly words: string;
-  readonly counts: Record<string, number>;
+  readonly counts: UpgradeCounts;
 }
 
 /** The import's own author (src/wiki/revisions.ts, UNCHECKED_AUTHOR). */
@@ -214,6 +228,50 @@ export const VESSEL_TYPE: Upgrade = {
   },
 };
 
+export const FEEDBACK_RULE_REASON =
+  'Checked again under the W5a prose rule (ADR 0133; FB-002, FB-005): a sentence about a name being taken or looked back on, a summary of several dates, or another form of a culture (“Ancient Menkheti”) is not a clear claim.';
+
+/**
+ * W5a (ADR 0133, FB-002 and FB-005): the open prose findings checked again now that a sentence about a name being taken,
+ * a summary of several dates and a qualified culture (“ancient Draconic”) are not clear claims. Those it no longer finds
+ * are resolved, never dismissed.
+ */
+export const PROSE_FEEDBACK_RULE: Upgrade = {
+  name: 'w5a-prose-feedback-rule',
+  words:
+    'open prose findings checked again under the W5a rule (names taken, summaries, older forms of a culture)',
+  run(svc) {
+    const rows = svc.db
+      .prepare<[], FindingRow>("SELECT * FROM findings WHERE state = 'open' AND kind = 'prose' ORDER BY id")
+      .all();
+    const r = recheckFindings(svc.store, rows, FEEDBACK_RULE_REASON);
+    const name = r.resolved.filter((f) => f.key.includes(':name:')).length;
+    return { checked: r.checked, resolved: r.resolved.length, name, valueClaims: r.resolved.length - name };
+  },
+};
+
+/**
+ * W5a (ADR 0133, part 1): the outfit and image types defined (approved), and each image's text outfit made an outfit
+ * entity worn by the person it depicts (src/wiki/outfits.ts).
+ */
+export const OUTFITS: Upgrade = {
+  name: 'w5a-outfits',
+  words: 'outfits are entities: the types defined and the images’ text outfits made outfit entities',
+  run: (svc) => convertTextOutfits(svc),
+};
+
+/**
+ * W5a (ADR 0133, part 1): the LegendKeeper-era outfit records (v3 F7, ADR 0070) carried over from the bridge's database,
+ * with their aliases and pieces; what cannot be matched is listed (src/wiki/outfits.ts).
+ */
+export const LK_OUTFITS: Upgrade = {
+  name: 'w5a-lk-outfits',
+  words:
+    'the LegendKeeper-era outfit records carried over as outfit entities, their pieces’ images given the outfit',
+  needs: 'bridge',
+  run: (svc, ctx) => carryLkOutfits(svc, ctx.bridge!),
+};
+
 /** Every upgrade, in the order they run. Later parts add theirs. */
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
@@ -222,17 +280,25 @@ export const UPGRADES: Upgrade[] = [
   PROSE_OWNERS_RULE,
   NAMES_RECHECKED,
   VESSEL_TYPE,
+  PROSE_FEEDBACK_RULE,
+  OUTFITS,
+  LK_OUTFITS,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */
-export function runUpgrades(svc: WikiService, list: readonly Upgrade[] = UPGRADES): UpgradeReport[] {
+export function runUpgrades(
+  svc: WikiService,
+  list: readonly Upgrade[] = UPGRADES,
+  ctx: UpgradeContext = {},
+): UpgradeReport[] {
   const done = svc.db.prepare<[string], { name: string }>('SELECT name FROM wiki_upgrades WHERE name = ?');
   const record = svc.db.prepare('INSERT INTO wiki_upgrades (name, applied_at, report) VALUES (?, ?, ?)');
   const out: UpgradeReport[] = [];
   for (const u of list) {
     if (done.get(u.name)) continue;
+    if (u.needs === 'bridge' && !ctx.bridge) continue;
     const counts = svc.db.transaction(() => {
-      const c = u.run(svc);
+      const c = u.run(svc, ctx);
       record.run(u.name, svc.store.now(), JSON.stringify(c));
       return c;
     })();

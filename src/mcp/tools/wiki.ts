@@ -261,7 +261,13 @@ export function wikiTools(
                 ...(at.names.length > 1 ? { namesAsOf: at.names.map((n) => `${n.name} (${n.truth})`) } : {}),
               }
             : {}),
-          ...(matched && !matched.current ? { foundBy: `formerly ${matched.name}` } : {}),
+          ...(matched && !matched.current
+            ? {
+                foundBy: matched.retrospective
+                  ? `the retrospective name ${matched.name}${matched.start ? `, in use from ${matched.start}` : ''}`
+                  : `formerly ${matched.name}`,
+              }
+            : {}),
           ...(primary[0]?.how === 'alias' ? { foundBy: `the alias ${a.entity}` } : {}),
           ...(also.length
             ? {
@@ -270,12 +276,18 @@ export function wikiTools(
               }
             : {}),
           address: e.address,
-          names: e.names.map((n) => ({
-            name: n.name,
-            ...(n.current ? {} : { formerly: true }),
-            ...(n.start ? { start: n.start } : {}),
-            ...(n.end ? { end: n.end } : {}),
-          })),
+          // W5a (ADR 0133, FB-001): a retrospective name was never lived under: listed as such, with the date it came
+          // into use, never as “formerly”.
+          names: e.names.map((n) =>
+            n.retrospective
+              ? { name: n.name, retrospective: true, ...(n.start ? { inUseFrom: n.start } : {}) }
+              : {
+                  name: n.name,
+                  ...(n.current ? {} : { formerly: true }),
+                  ...(n.start ? { start: n.start } : {}),
+                  ...(n.end ? { end: n.end } : {}),
+                },
+          ),
           ...(e.person ? { person: e.person } : {}),
           ...(e.incarnations.length ? { incarnations: e.incarnations } : {}),
           // W4a.1: a document made from a LegendKeeper [INDEX] page comes last and is marked routing: it was routing for the
@@ -462,10 +474,23 @@ export function wikiTools(
     name: 'wiki_search',
     title: 'Search the wiki (read-only)',
     access: 'read',
-    description: `Full-text search of the wiki: passages (each with its block and document) and facts, every name an entity has ever had included (earlier ones marked formerly). ${SHADOW} Cost: none.`,
+    description: `Full-text search of the wiki: passages (each with its block and document) and facts, every name an entity has ever had included (earlier ones marked formerly, retrospective ones marked so). With \`type\` and no text: every entity of that type, by name, paged (\`after\` the last uid), for a pass through a type. ${SHADOW} Cost: none.`,
     inputSchema: z.object({
-      text: z.string().min(1).max(300).describe('Words to find.'),
-      limit: z.number().int().min(1).max(50).optional().describe('Hits of each kind (default 20).'),
+      text: z
+        .string()
+        .min(1)
+        .max(300)
+        .optional()
+        .describe('Words to find (or give type alone to list a type).'),
+      type: z.string().min(1).max(60).optional().describe('List the entities of this type (with no text).'),
+      after: z.string().min(1).max(40).optional().describe('With type: the last uid of the page before.'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(50)
+        .optional()
+        .describe('Hits of each kind (default 20; a type’s page 50).'),
       stubs: z
         .boolean()
         .optional()
@@ -478,6 +503,17 @@ export function wikiTools(
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
       call(a, ({ svc, slug }) => {
+        if (a.type !== undefined && a.text === undefined)
+          return svc.listOfType(slug, a.type, {
+            limit: a.limit ?? 50,
+            ...(a.after ? { after: a.after } : {}),
+            ...(a.stubs === false ? { stubs: false } : {}),
+          });
+        if (a.text === undefined || a.type !== undefined)
+          throw new WikiError(
+            'INVALID',
+            'Give text to search, or type alone to list the entities of a type.',
+          );
         const r = svc.search(slug, a.text, {
           limit: a.limit ?? 20,
           ...(a.stubs === false ? { stubs: false } : {}),
@@ -489,6 +525,7 @@ export function wikiTools(
             entityName: f.entityName,
             ...factLine(f),
             ...(f.formerly ? { formerly: true } : {}),
+            ...(f.retrospective ? { retrospective: true, ...(f.start ? { inUseFrom: f.start } : {}) } : {}),
             ...(f.stub ? { stub: true } : {}),
           })),
         };

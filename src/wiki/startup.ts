@@ -6,7 +6,7 @@
  */
 import { recheckHeldNames } from './checks/held-names.js';
 import type { WikiService } from './service.js';
-import { runUpgrades, type UpgradeReport } from './upgrades.js';
+import { runUpgrades, type UpgradeContext, type UpgradeReport } from './upgrades.js';
 
 export interface StartupLog {
   info(o: object, m: string): void;
@@ -18,10 +18,10 @@ export interface StartupReport {
   readonly heldNames: { readonly checked: number; readonly resolved: number } | null;
 }
 
-export function startupPasses(svc: WikiService, log?: StartupLog): StartupReport {
+export function startupPasses(svc: WikiService, log?: StartupLog, ctx: UpgradeContext = {}): StartupReport {
   let upgrades: UpgradeReport[] = [];
   try {
-    upgrades = runUpgrades(svc);
+    upgrades = runUpgrades(svc, undefined, ctx);
     for (const u of upgrades) log?.info({ upgrade: u.name, ...u.counts }, `wiki upgrade: ${u.words}`);
   } catch (e) {
     log?.warn(

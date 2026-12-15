@@ -19,6 +19,7 @@
 import { createHash } from 'node:crypto';
 import type { SnapshotSource } from '../../audits/reader.js';
 import type { DateSpec } from '../dates.js';
+import { newUid } from '../ids.js';
 import { ImageError, mapLimit, type WikiImageFiles } from '../images/store.js';
 import type { WikiService } from '../service.js';
 import { derivedUid, type LocalImageOf } from './blocks.js';
@@ -582,9 +583,28 @@ export class ImagePass {
       const img = db.prepare(
         'INSERT INTO images (entity_id, wiki_id, file_sha256) VALUES (?, ?, ?) ON CONFLICT (entity_id) DO NOTHING',
       );
+      // W5a (ADR 0133): each image the import holds is in the wiki's "LegendKeeper import" batch (made the first time).
+      let batch = db
+        .prepare<[number], { id: number }>(
+          "SELECT id FROM image_batches WHERE wiki_id = ? AND source = 'legendkeeper' ORDER BY id LIMIT 1",
+        )
+        .get(w)?.id;
+      if (batch === undefined && byFile.size)
+        batch = Number(
+          db
+            .prepare(
+              `INSERT INTO image_batches (uid, wiki_id, name, source, created_at, finished_at)
+               VALUES (?, ?, 'LegendKeeper import', 'legendkeeper', ?, ?)`,
+            )
+            .run(newUid('ib'), w, now, now).lastInsertRowid,
+        );
+      const member = db.prepare(
+        'INSERT INTO image_batch_items (batch_id, image_id) VALUES (?, ?) ON CONFLICT DO NOTHING',
+      );
       for (const file of byFile.keys()) {
         const e = svc.store.entity(imageEntityUid(wiki, file));
         img.run(e.id, w, file);
+        if (batch !== undefined) member.run(batch, e.id);
       }
       const lk = db.prepare(
         `INSERT INTO image_lk (wiki_id, lk_ref, asset_id, origins, state, reason, source_sha256, entity_id, updated_at)

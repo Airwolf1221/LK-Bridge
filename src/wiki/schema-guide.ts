@@ -6,7 +6,7 @@
  */
 import { SINGLE_VALUED } from './revisions.js';
 import type { WikiStore } from './store.js';
-import { NAME_FIELD, type FieldDef } from './types.js';
+import { commonFields, type FieldDef } from './types.js';
 
 export interface FieldGuide {
   readonly field: string;
@@ -42,7 +42,7 @@ export function typesGuide(store: WikiStore, wikiId: number): TypeGuide[] {
     const def = store.typeDef(wikiId, key);
     if (!def) return [];
     const lives = def.incarnations === true || key === 'incarnation';
-    const fields = [NAME_FIELD, ...def.fields].map((f): FieldGuide => {
+    const fields = [...commonFields(def), ...def.fields].map((f): FieldGuide => {
       const single = f.key === 'name' ? false : (f.single ?? SINGLE_VALUED.has(f.key));
       return {
         field: f.key,
@@ -79,4 +79,4 @@ export function typesGuide(store: WikiStore, wikiId: number): TypeGuide[] {
 }
 
 export const TYPES_GUIDE =
-  'The wiki’s types, read from the wiki itself: each with its fields, what each holds (text, an entity of the types named, a date, a number, or one of a vocabulary: values), and whether it holds one value at a time (a second that overlaps is warned of; date each with start and end) or many. A type with lives (a character) keeps a fact on the person or on one life (an incarnation): belongsTo says which. A field not listed is refused, naming the type’s fields; a type not listed is refused, naming the types. An entity made as the wrong type (a ship made as equipment) becomes the right one with the retype operation ({op: "retype", entity, type, fields: {old: new}}), revertible, refused in words if a fact fits nowhere.';
+  'The wiki’s types, read from the wiki itself: each with its fields, what each holds (text, an entity of the types named, a date, a number, or one of a vocabulary: values), and whether it holds one value at a time (a second that overlaps is warned of; date each with start and end) or many. A type with lives (a character) keeps a fact on the person or on one life (an incarnation): belongsTo says which. A field not listed is refused, naming the type’s fields; a type not listed is refused, naming the types. An entity made as the wrong type (a ship made as equipment) becomes the right one with the retype operation ({op: "retype", entity, type, fields: {old: new}}), revertible, refused in words if a fact fits nowhere. A lifecycle stage (founded, reformed, dissolved…) is not a field: it is an event (with its date) whose participant fact names the entity with that stage as its role; a dissolved entity keeps its names.';

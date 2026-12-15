@@ -7,6 +7,9 @@
  *   alternatives, then mood pieces; unreviewed and retired ones only when asked. Each with its name, authority, outfit,
  *   period and the notes pinned on it.
  * - Given an image entity: that image.
+ * - W5a (ADR 0133): a queue agents work through, oldest first: `unidentified` (depicting nothing) or `unreviewed` (no
+ *   ruling on its authority), narrowed to one import batch on request; each image with its facts, batch and file name.
+ * - W5a: `asOf` on every form: an image whose period is dated applies only within those dates (src/wiki/gallery.ts).
  *
  * Paged (a few images a call). Each image is returned as MCP image content after the JSON, scaled for the model (its
  * longest side at most 1,568 px, never enlarged; src/art/view/derive.ts), from the stored file, which is never altered.
@@ -16,77 +19,30 @@ import { join } from 'node:path';
 import * as z from 'zod';
 import { deriveInline, fitWithin, MAX_EDGE } from '../../art/view/derive.js';
 import { relativePathOf } from '../../wiki/images/store.js';
+import {
+  AUTHORITY_WORDS,
+  galleryImage,
+  imageQueue,
+  imagesDepicting,
+  selfAndLives,
+  type GalleryImage,
+  type Moment,
+} from '../../wiki/gallery.js';
 import type { WikiService } from '../../wiki/service.js';
 import { WikiError, type FactRow } from '../../wiki/store.js';
 import type { McpToolProvider, McpToolResult } from '../server.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
 import { projectArg, type ToolDeps } from './shape.js';
-import { wikiArg, wikiCall } from './wiki.js';
+import { dateOf, wikiArg, wikiCall } from './wiki.js';
 
 /** The most images one call returns (each is image content the model reads). */
 export const WIKI_IMAGE_MAX = 6;
 const WIKI_IMAGE_DEFAULT = 4;
 
-/** The order images are shown in, by authority; the last two only when asked. */
-const AUTHORITY_ORDER = ['approved_reference', 'alternative', 'mood', 'unreviewed', 'retired'] as const;
-type Authority = (typeof AUTHORITY_ORDER)[number];
-
-const AUTHORITY_WORDS: Record<Authority, string> = {
-  approved_reference:
-    'Approved reference: the owner’s canon for appearance. Describe from it, literally; pinned notes say what in it is canon.',
-  alternative: 'Alternative: an approved variant (another look, angle or moment), not the main reference.',
-  mood: 'Mood: atmosphere only; it establishes nothing about appearance.',
-  unreviewed: 'Unreviewed: the owner has not ruled on it; it establishes nothing until they do.',
-  retired: 'Retired: no longer canon; shown only because it was asked for.',
-};
-
-interface Picked {
-  readonly id: number;
-  readonly uid: string;
-  readonly name: string;
-  readonly sha: string;
-  readonly width: number;
-  readonly height: number;
-  readonly authority: Authority | null;
-}
-
-/** The images that depict `ids`, in the order shown (authority, then the entity itself before its lives, then age). */
-function depicting(svc: WikiService, wikiId: number, ids: readonly number[]): Picked[] {
-  const marks = ids.map(() => '?').join(', ');
-  const rows = svc.db
-    .prepare<number[], Omit<Picked, 'authority'> & { authority: string | null; own: number }>(
-      `SELECT e.id, e.uid, e.display_name AS name, i.file_sha256 AS sha, f.width, f.height,
-              (SELECT a.value_text FROM facts a WHERE a.subject_id = e.id AND a.property = 'authority' AND a.deleted = 0
-                ORDER BY a.id DESC LIMIT 1) AS authority,
-              MAX(d.value_entity = ?) AS own
-         FROM facts d JOIN images i ON i.entity_id = d.subject_id JOIN entities e ON e.id = i.entity_id
-         JOIN image_files f ON f.sha256 = i.file_sha256
-        WHERE d.property = 'depicts' AND d.deleted = 0 AND d.value_entity IN (${marks})
-          AND e.deleted = 0 AND e.wiki_id = ?
-        GROUP BY e.id`,
-    )
-    .all(ids[0]!, ...ids, wikiId);
-  const rank = (a: string | null) => {
-    const i = AUTHORITY_ORDER.indexOf((a ?? 'unreviewed') as Authority);
-    return i < 0 ? AUTHORITY_ORDER.indexOf('unreviewed') : i;
-  };
-  return rows
-    .map((r) => ({
-      id: r.id,
-      uid: r.uid,
-      name: r.name,
-      sha: r.sha,
-      width: r.width,
-      height: r.height,
-      authority: AUTHORITY_ORDER[rank(r.authority)]!,
-      own: r.own,
-    }))
-    .sort((a, b) => rank(a.authority) - rank(b.authority) || b.own - a.own || a.id - b.id)
-    .map(({ own: _own, ...p }) => p);
-}
+type Picked = GalleryImage;
 
 /** One image's record: what it depicts, its authority, outfit, period and pinned notes. */
-function describe(svc: WikiService, p: Picked) {
+function describe(svc: WikiService, p: Picked, asOf: boolean) {
   const facts = svc.db
     .prepare<[number], FactRow>(
       "SELECT * FROM facts WHERE subject_id = ? AND deleted = 0 AND property IN ('depicts', 'outfit', 'period') ORDER BY property, start_lo, id",
@@ -97,7 +53,14 @@ function describe(svc: WikiService, p: Picked) {
     views
       .filter((x) => x.f.property === prop)
       .map((x) => {
-        const value = typeof x.v.value === 'string' ? x.v.value : JSON.stringify(x.v.value);
+        // W5a: an outfit is an entity, named by its name.
+        const v = x.v.value as unknown;
+        const value =
+          typeof v === 'string'
+            ? v
+            : v && typeof v === 'object' && 'name' in v && typeof v.name === 'string'
+              ? v.name
+              : JSON.stringify(v);
         return x.v.start ? `${value} (${x.v.start})` : value;
       });
   const depicts = views
@@ -119,11 +82,23 @@ function describe(svc: WikiService, p: Picked) {
       region: JSON.parse(n.region) as unknown,
     }));
   const shown = fitWithin(p.width, p.height, MAX_EDGE);
+  // W5a: the batches it arrived in, with the file's name as it arrived.
+  const batches = svc.db
+    .prepare<[number], { uid: string; name: string; file_name: string | null }>(
+      `SELECT b.uid, b.name, i.file_name FROM image_batch_items i JOIN image_batches b ON b.id = i.batch_id
+        WHERE i.image_id = ? ORDER BY b.id`,
+    )
+    .all(p.id)
+    .map((b) => ({ batch: b.uid, name: b.name, ...(b.file_name ? { file: b.file_name } : {}) }));
   return {
     image: p.uid,
     name: p.name,
-    authority: p.authority ?? 'unreviewed',
-    authorityMeans: AUTHORITY_WORDS[p.authority ?? 'unreviewed'],
+    authority: p.authority,
+    authorityMeans: AUTHORITY_WORDS[p.authority],
+    ...(asOf && !p.applies
+      ? { appliesThen: false, appliesNote: 'Its dated period does not reach the date asked.' }
+      : {}),
+    ...(batches.length ? { batches } : {}),
     ...(depicts.length ? { depicts } : {}),
     ...(texts('outfit').length ? { outfit: texts('outfit').join('; ') } : {}),
     ...(texts('period').length ? { period: texts('period').join('; ') } : {}),
@@ -144,13 +119,31 @@ export function wikiImageTool(
     title: 'See the wiki’s images: an entity’s art, or one image (read-only)',
     access: 'read',
     description:
-      'SEE images from the wiki’s own image store, as image content after the JSON (scaled to at most 1,568 px; the stored file is never changed). Call it before describing anyone’s or anything’s appearance: approved reference art is literal canon for appearance. Given an entity (any name): the images that depict it or one of its lives, approved reference images first, then alternatives, then mood pieces; unreviewed (and retired) ones only with unreviewed (retired): true. Given an image entity: that image. Each comes with its name, authority (and what it means), outfit, period and the notes pinned on it (a note marked canon says what in that region is canon). A few a call: pass nextCursor for more. If you cannot see an image, say so: never describe one you could not see. Cost: none (the wiki only).',
+      'SEE images from the wiki’s own store, as image content after the JSON (at most 1,568 px; the file is never changed). Call it before describing appearance: approved reference art is literal canon for it. entity (any name): the images depicting it or its lives, approved reference first, then alternatives, then mood; unreviewed and retired only when asked. An image entity: that image. queue unidentified (depicting nothing) or unreviewed (no ruling yet), oldest first, optionally one batch: the work of identifying art (wiki_guide topic gallery). asOf (any form): an image with a dated period applies only then. Each comes with its authority (and what it means), depicts, outfit, period, batch, file name and pinned notes. Pass nextCursor for more. Never describe an image you could not see. Cost: none.',
     inputSchema: z.object({
       entity: z
         .string()
         .min(1)
         .max(300)
+        .optional()
         .describe('An entity (uid, address or any name), or an image entity for that image alone.'),
+      queue: z
+        .enum(['unidentified', 'unreviewed'])
+        .optional()
+        .describe(
+          'A queue instead of an entity: images depicting nothing, or with no ruling on their authority.',
+        ),
+      batch: z
+        .string()
+        .regex(/^ib_[0-9a-z]{16}$/)
+        .optional()
+        .describe('With queue: only this import batch (ib_…).'),
+      asOf: z
+        .string()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe('A date: only images that apply then (a dated period).'),
       unreviewed: z.boolean().optional().describe('Also the unreviewed images (they establish nothing).'),
       retired: z.boolean().optional().describe('Also the retired images (no longer canon).'),
       limit: z
@@ -162,7 +155,7 @@ export function wikiImageTool(
         .describe(`Images this call (default ${WIKI_IMAGE_DEFAULT}, at most ${WIKI_IMAGE_MAX}).`),
       cursor: z
         .string()
-        .regex(/^\d{1,5}$/)
+        .regex(/^\d{1,9}$/)
         .optional()
         .describe('The previous answer’s nextCursor.'),
       wiki: wikiArg,
@@ -177,41 +170,77 @@ export function wikiImageTool(
         a.wiki === 'trial' ? trial : wiki,
         a.project,
         ({ svc, slug }) => {
+          if ((a.entity === undefined) === (a.queue === undefined))
+            throw new WikiError(
+              'INVALID',
+              'Give an entity, or a queue (unidentified or unreviewed), not both.',
+            );
+          if (a.batch !== undefined && a.queue === undefined)
+            throw new WikiError('INVALID', 'batch narrows a queue: give queue with it.');
+          const w = svc.wiki(slug);
+          // W5a (ADR 0133): the date asked, as the reader judges it.
+          const q: Moment | null =
+            a.asOf !== undefined ? svc.asOfRange(slug, dateOf(svc, slug, a.asOf)) : null;
+          const limit = a.limit ?? WIKI_IMAGE_DEFAULT;
+          if (a.queue !== undefined) {
+            let r: ReturnType<typeof imageQueue>;
+            try {
+              r = imageQueue(svc, w.id, a.queue, {
+                ...(a.batch ? { batch: a.batch } : {}),
+                ...(a.cursor ? { after: Number(a.cursor) } : {}),
+                limit,
+                q,
+              });
+            } catch (e) {
+              if (e instanceof Error && e.message.startsWith('NO_BATCH:'))
+                throw new WikiError('NOT_FOUND', `No import batch ${a.batch} in this wiki.`);
+              throw e;
+            }
+            files = r.images.map((p) => ({ sha: p.sha, name: p.name }));
+            return {
+              queue: a.queue,
+              ...(r.batch ? { batch: r.batch } : {}),
+              ...(q ? { asOf: a.asOf } : {}),
+              total: r.total,
+              images: r.images.map((p, i) => ({ n: i + 1, ...describe(svc, p, q !== null) })),
+              ...(r.next !== null ? { nextCursor: String(r.next) } : {}),
+              ...(r.total === 0
+                ? { note: `The ${a.queue} queue is empty${r.batch ? ' for this batch' : ''}.` }
+                : {
+                    look: 'The images follow this JSON, in the same order. Suggest what each shows as facts (wiki_guide topic gallery); never set authority without the owner’s ruling.',
+                  }),
+            };
+          }
           // W4d.2 (ADR 0129): images are asked for here, so an image whose title only begins with the name answers
           // when nothing bears the name itself.
-          const found = svc.matches(slug, a.entity);
+          const asked = a.entity!;
+          const found = svc.matches(slug, asked);
           const named = found.filter((m) => m.how !== 'also');
           const all = named.length ? named : found.filter((m) => m.type === 'image');
           if (all.length > 1)
             return {
               matches: all.map((m) => ({ entity: m.uid, type: m.type, name: m.name, address: m.address })),
-              note: `“${a.entity}” names ${all.length} entities; ask again by uid or address for one of them.`,
+              note: `“${asked}” names ${all.length} entities; ask again by uid or address for one of them.`,
             };
-          const e = svc.store.follow(svc.store.entity(svc.resolveMention(slug, all[0]?.uid ?? a.entity)));
-          const w = svc.wiki(slug);
+          const e = svc.store.follow(svc.store.entity(svc.resolveMention(slug, all[0]?.uid ?? asked)));
           let picked: Picked[];
           let hidden: Record<string, number> = {};
           if (e.type_key === 'image') {
-            picked = depictingSelf(svc, e.id);
-            if (!picked.length)
-              throw new WikiError('NOT_FOUND', `${e.display_name} has no stored image file.`);
+            const one = galleryImage(svc, e.id, q);
+            if (!one) throw new WikiError('NOT_FOUND', `${e.display_name} has no stored image file.`);
+            picked = [one];
           } else {
-            const lives = svc.db
-              .prepare<[number], { id: number }>(
-                'SELECT id FROM entities WHERE person_id = ? AND deleted = 0',
-              )
-              .all(e.id)
-              .map((r) => r.id);
-            const every = depicting(svc, w.id, [e.id, ...lives]);
+            const every = imagesDepicting(svc, w.id, selfAndLives(svc.db, e.id), q);
             const wanted = (p: Picked) =>
               (p.authority !== 'unreviewed' || a.unreviewed === true) &&
               (p.authority !== 'retired' || a.retired === true);
-            picked = every.filter(wanted);
+            picked = every.filter((p) => wanted(p) && p.applies);
             for (const p of every.filter((x) => !wanted(x)))
-              hidden = { ...hidden, [p.authority!]: (hidden[p.authority!] ?? 0) + 1 };
+              hidden = { ...hidden, [p.authority]: (hidden[p.authority] ?? 0) + 1 };
+            const otherTimes = every.filter((p) => wanted(p) && !p.applies).length;
+            if (otherTimes) hidden = { ...hidden, otherPeriods: otherTimes };
           }
           const from = a.cursor ? Number(a.cursor) : 0;
-          const limit = a.limit ?? WIKI_IMAGE_DEFAULT;
           const page = picked.slice(from, from + limit);
           files = page.map((p) => ({ sha: p.sha, name: p.name }));
           const next = from + page.length < picked.length ? String(from + page.length) : null;
@@ -224,10 +253,11 @@ export function wikiImageTool(
               ? {
                   notShown: hidden,
                   notShownNote:
-                    'Left out unless asked: unreviewed (unreviewed: true) and retired (retired: true) images establish nothing.',
+                    'Left out unless asked: unreviewed (unreviewed: true) and retired (retired: true) images establish nothing; otherPeriods: images whose dated period does not reach the date asked.',
                 }
               : {}),
-            images: page.map((p, i) => ({ n: from + i + 1, ...describe(svc, p) })),
+            ...(q ? { asOf: a.asOf } : {}),
+            images: page.map((p, i) => ({ n: from + i + 1, ...describe(svc, p, q !== null) })),
             ...(next ? { nextCursor: next } : {}),
             ...(picked.length === 0
               ? {
@@ -244,24 +274,6 @@ export function wikiImageTool(
       return withImages(result, files, imageDir(), deps);
     },
   });
-}
-
-/** An image entity's own file, as a one-item selection. */
-function depictingSelf(svc: WikiService, id: number): Picked[] {
-  const r = svc.db
-    .prepare<[number], Omit<Picked, 'authority'> & { authority: string | null }>(
-      `SELECT e.id, e.uid, e.display_name AS name, i.file_sha256 AS sha, f.width, f.height,
-              (SELECT a.value_text FROM facts a WHERE a.subject_id = e.id AND a.property = 'authority' AND a.deleted = 0
-                ORDER BY a.id DESC LIMIT 1) AS authority
-         FROM entities e JOIN images i ON i.entity_id = e.id JOIN image_files f ON f.sha256 = i.file_sha256
-        WHERE e.id = ?`,
-    )
-    .get(id);
-  if (!r) return [];
-  const authority = (AUTHORITY_ORDER as readonly string[]).includes(r.authority ?? '')
-    ? (r.authority as Authority)
-    : 'unreviewed';
-  return [{ ...r, authority }];
 }
 
 /** The result with each image's scaled copy after the JSON; one that cannot be shown is said so, in its place. */

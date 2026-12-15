@@ -104,7 +104,18 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
           );
       }
       // W4d.1 (ADR 0128): the upgrades not yet run (once each), and the checks run at every start.
-      startupPasses(svc, o.log);
+      // W5a (ADR 0133): the bridge's database for an upgrade carrying LegendKeeper-era records over (none if it cannot
+      // be opened: that upgrade waits for a start that can).
+      let lk: { db: Db; slugOf: (id: string) => string | null } | undefined;
+      try {
+        lk = { db: bridge().db, slugOf: o.projectName };
+      } catch (e) {
+        o.log?.warn(
+          { err: e instanceof Error ? e.message : String(e) },
+          'wiki: the bridge database is not readable',
+        );
+      }
+      startupPasses(svc, o.log, lk ? { bridge: lk } : {});
       // W4c.6 (ADR 0127): what migration 0017 carried forward, said once at start (the ADR's live counts).
       try {
         const n = (sql: string) => svc.db.prepare<[], { n: number }>(sql).get()!.n;

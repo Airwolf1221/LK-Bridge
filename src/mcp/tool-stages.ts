@@ -59,6 +59,7 @@ export const STAGES = [
   'W4c',
   'W4d',
   'W4e',
+  'W5a',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -284,6 +285,17 @@ export const LATER_OPTIONS: readonly {
   { tool: 'wiki_guide', words: 'wiki_guide’s topic types', stage: 'W4d' },
   // W4e (ADR 0132).
   { tool: 'wiki_delete', words: 'wiki_delete’s document (retiring a document)', stage: 'W4e' },
+  // W5a (ADR 0133): the gallery and art identification.
+  { tool: 'wiki_image', words: 'wiki_image’s queue (unidentified, unreviewed) and batch', stage: 'W5a' },
+  { tool: 'wiki_image', words: 'wiki_image’s asOf', stage: 'W5a' },
+  { tool: 'wiki_guide', words: 'wiki_guide’s topic gallery', stage: 'W5a' },
+  { tool: 'wiki_search', words: 'wiki_search’s type (every entity of a type, paged)', stage: 'W5a' },
+  {
+    tool: 'wiki_revision',
+    words: 'the image note and link operations (add_image_note, link_images, …)',
+    stage: 'W5a',
+  },
+  { tool: 'wiki_workstream', words: 'wiki_workstream’s close and reopen', stage: 'W5a' },
 ];
 
 /** A tool's stage: its own (`since`, for tools made from data), else the table's; undefined when neither has one. */
