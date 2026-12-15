@@ -663,7 +663,8 @@ export function planFacts(
         point = ref;
       } else if (c.point) {
         const p = svc.store.point(c.point);
-        if (p.wiki_id !== svc.wiki(slug).id) throw new WikiError('NOT_FOUND', `No unresolved point ${c.point}.`);
+        if (p.wiki_id !== svc.wiki(slug).id)
+          throw new WikiError('NOT_FOUND', `No unresolved point ${c.point}.`);
         point = p.uid;
       }
       if (point === null)

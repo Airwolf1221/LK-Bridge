@@ -570,7 +570,10 @@ export class WikiStore {
     if (!r) throw new WikiError('NOT_FOUND', `No contest ${uid}.`);
     return r.id;
   }
-  uidOf(kind: 'entity' | 'fact' | 'document' | 'block' | 'question' | 'contest' | 'point', id: number): string {
+  uidOf(
+    kind: 'entity' | 'fact' | 'document' | 'block' | 'question' | 'contest' | 'point',
+    id: number,
+  ): string {
     const r = this.stmt.uidById[kind].get(id);
     if (!r) throw new WikiError('NOT_FOUND', `No ${kind} ${id}.`);
     return r.uid;

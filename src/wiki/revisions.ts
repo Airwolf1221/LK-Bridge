@@ -1441,7 +1441,8 @@ class Applier {
       }
       case 'open_question': {
         const point = o.point !== undefined ? this.store.point(this.u(o.point)) : null;
-        if (point && point.wiki_id !== this.wiki) throw new WikiError('NOT_FOUND', `No unresolved point ${point.uid}.`);
+        if (point && point.wiki_id !== this.wiki)
+          throw new WikiError('NOT_FOUND', `No unresolved point ${point.uid}.`);
         const items = (o.items ?? []).map((i) => this.u(i));
         if (point && !items.length) items.push(this.store.uidOf('entity', point.entity_id));
         const q = this.openQuestion(
@@ -1497,7 +1498,11 @@ class Applier {
       }
       case 'settle_point': {
         const p = this.openPoint(this.u(o.point));
-        this.settlePoint(p.id, o.settlement.trim(), o.ruling !== undefined ? this.store.rulingId(this.u(o.ruling)) : null);
+        this.settlePoint(
+          p.id,
+          o.settlement.trim(),
+          o.ruling !== undefined ? this.store.rulingId(this.u(o.ruling)) : null,
+        );
         return;
       }
       case 'answer_question': {
@@ -1511,7 +1516,10 @@ class Applier {
         const ruling = o.ruling !== undefined ? this.store.rulingId(this.u(o.ruling)) : null;
         if (o.settles) {
           if (q.point_id === null)
-            throw new WikiError('INVALID', `Question ${q.uid} is not about an unresolved point: there is none to settle.`);
+            throw new WikiError(
+              'INVALID',
+              `Question ${q.uid} is not about an unresolved point: there is none to settle.`,
+            );
           const p = this.store.point(q.point_id);
           if (p.state === 'open') this.settlePoint(p.id, o.answer.trim(), ruling);
         }
@@ -2517,7 +2525,10 @@ class Applier {
         'questions',
         count("SELECT COUNT(*) AS n FROM question_items WHERE item_kind = 'entity' AND item_id = ?", e.id),
       ],
-      ['unresolved points', count("SELECT COUNT(*) AS n FROM points WHERE entity_id = ? AND state <> 'withdrawn'", e.id)],
+      [
+        'unresolved points',
+        count("SELECT COUNT(*) AS n FROM points WHERE entity_id = ? AND state <> 'withdrawn'", e.id),
+      ],
       [
         'rulings',
         count("SELECT COUNT(*) AS n FROM ruling_scope WHERE item_kind = 'entity' AND item_id = ?", e.id),
