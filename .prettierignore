@@ -24,3 +24,6 @@ docs/design/F5-orchestration.md
 
 # CR-2026-11-R4: a coding agent's worktrees (full copies of the repository) when they sit inside the checkout.
 .claude
+
+# W4c.1: hand-made clipboard contents, kept exactly as an application puts them on the clipboard (whitespace matters).
+test/fixtures/clipboard/*.html

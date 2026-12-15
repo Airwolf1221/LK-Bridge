@@ -5,7 +5,8 @@
  * 3,993). Here, on the mock: a story of that size (13 pages: its Story Map, an act with its Act Map, nine Chapter Plans,
  * two chapters of a few thousand words each naming a dozen characters), and the same three steps, each measured by a
  * probe that asks the loop for a turn every 5 ms; a request made meanwhile (the jobs list a dashboard GET reads) is
- * answered within the watchdog's threshold (EVENT_LOOP_LAG_WARN_MS), and no stretch passes R4 B12's 500 ms bound.
+ * answered within the watchdog's threshold (EVENT_LOOP_LAG_WARN_MS), and no stretch passes R4 B12's 500 ms bound (1,000 ms in the
+ * suite, ADR 0122).
  *
  * On the development machine with 800 characters in the tree and 106 KiB of chapters: before C5 the chapter check held
  * the loop for 1.35 s in one stretch (1.23 to 1.52 s over the runs: its pass over every character's names against the
@@ -22,8 +23,12 @@ import { narrativeWorld, PROJECT, type NarrativeWorld } from './world.js';
 let w: NarrativeWorld;
 const story = 'Glass Harbour';
 const NAMES = ['Harun al-Saffar', 'Rashad al-Khalid', 'Kamigawa Haru'];
-/** The bound on the longest stretch, as R4 B12's audit test has it (before C5 the chapter check held 1.35 s). */
-const STRETCH_MAX_MS = 500;
+/**
+ * The bound on the longest stretch. R4 B12's audit test has 500 ms, but a shared CI runner's own pauses stretched one
+ * past it with no change to the code (762 ms, CI run 48983138341; W4c.1, ADR 0122): 1,000 ms in the suite, which the
+ * chapter check before C5 (1.23 to 1.52 s in one stretch) still fails.
+ */
+const STRETCH_MAX_MS = 1_000;
 let storyBytes = 0;
 const OTHERS = [
   'Leila Darvish',

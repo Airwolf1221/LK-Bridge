@@ -37,6 +37,7 @@ import {
   proseChanged,
   proseRecheck,
   REVISION_KINDS,
+  unlinkedNames,
   vocabulary,
   type AlsoUnlinked,
   type NameChoice,
@@ -332,6 +333,13 @@ const HOUSEKEEPING_OPS = new Set<Op['op']>(['insert_block', 'edit_block', 'delet
 
 /** The import's revisions are not checked live: it has its own report (and records identity-copy findings itself). */
 const UNCHECKED_AUTHOR = 'importer';
+
+/**
+ * The owner's revisions (the dashboard, the reader's editor). W4c.1 (ADR 0122): the owner's own new names are
+ * suggested, never blocked: the names gate refuses only agents' revisions, and a name the owner leaves unlinked becomes
+ * an `unlinked_name` finding for enrichment.
+ */
+export const OWNER_AUTHOR = 'owner';
 
 /** A recorded statement (W3a side effects): its SQL and parameters. */
 interface Stmt {
@@ -800,7 +808,7 @@ export class Revisions {
         (id, content) => run.relink(id, content),
         dict,
       ));
-      if (names.length && !preview)
+      if (names.length && !preview && rev.author !== OWNER_AUTHOR)
         throw new WikiError(
           'NAMES_UNRESOLVED',
           `Every named thing is its own entity: resolve ${names.length === 1 ? 'this name' : `these ${names.length} names`} in the revision's prose before it applies (nothing was applied). For each, add a resolve_name operation: entity (an existing one, or a stub created in this revision) to link it, or notEntity with the reason. ${names
@@ -828,14 +836,28 @@ export class Revisions {
         ? vocabulary(this.store, rev.wiki_id, dict)
         : { phrases: new Map(), longest: 1, entities: new Map() },
     });
+    // W4c.1 (ADR 0122): the names the owner left unlinked, and those still unlinked in the blocks changed.
+    const unlinked = unlinkedNames(
+      this.store,
+      rev.wiki_id,
+      changed.filter(notFiction),
+      rev.author === OWNER_AUTHOR ? names : [],
+      dict,
+    );
     // Changed blocks that were deleted are examined too: their open findings resolve.
-    const items = new Set([...lives.examined, ...deductions.examined, ...prose.examined]);
-    for (const c of changed) if (c.kind === 'block' || c.kind === 'fact') items.add(`${c.kind}:${c.id}`);
-    const rec = new Findings(this.store).reconcile(rev.wiki_id, rev.id, { kinds: REVISION_KINDS, items }, [
-      ...lives.found,
-      ...deductions.found,
-      ...prose.found,
+    const items = new Set([
+      ...lives.examined,
+      ...deductions.examined,
+      ...prose.examined,
+      ...unlinked.examined,
     ]);
+    for (const c of changed) if (c.kind === 'block' || c.kind === 'fact') items.add(`${c.kind}:${c.id}`);
+    const rec = new Findings(this.store).reconcile(
+      rev.wiki_id,
+      rev.id,
+      { kinds: [...REVISION_KINDS, 'unlinked_name'], items },
+      [...lives.found, ...deductions.found, ...prose.found, ...unlinked.found],
+    );
     return { ...rec, names, alsoUnlinked };
   }
 

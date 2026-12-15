@@ -1046,6 +1046,112 @@ export function namesPhase(
   return { open: [...open.values()], alsoUnlinked };
 }
 
+/**
+ * W4c.1 (ADR 0122): the names the owner's unsaved words bring in, for the editor to offer (link, make a stub, or mark
+ * not an entity), with the same recogniser and the same rules as the names phase: only words added or changed (a name
+ * already in the blocks' words before is not offered), names decided not entities left out, mentions never. Nothing
+ * is written. `items` are the blocks as the editor has them, each with what it said when the editor opened it (null for
+ * a new block).
+ */
+export function offerNames(
+  store: WikiStore,
+  wikiId: number,
+  items: readonly { uid: string | null; before: BlockContent | null; content: BlockContent }[],
+  dict = new NameDictionary(store.db, wikiId),
+): UnresolvedName[] {
+  const decided = store.db.prepare<[number, string], { norm: string }>(
+    'SELECT norm FROM name_decisions WHERE wiki_id = ? AND norm = ?',
+  );
+  const calendarWords = calendarWordsOf(store, wikiId);
+  const before: string[] = [];
+  for (const it of items) if (it.before) before.push(...plainWords(it.before));
+  const wasThere = (norm: string) => before.some((t) => ` ${t} `.includes(` ${norm} `));
+  const open = new Map<string, UnresolvedName & { blocks: string[] }>();
+  for (const it of items) {
+    if (it.content.type === 'code') continue;
+    for (const h of namesIn(it.content, { inDictionary: dict.has, calendarWords })) {
+      if (decided.get(wikiId, h.norm) || wasThere(h.norm)) continue;
+      const prev = open.get(h.norm);
+      if (prev) {
+        if (it.uid && !prev.blocks.includes(it.uid)) prev.blocks.push(it.uid);
+        continue;
+      }
+      open.set(h.norm, {
+        name: h.name,
+        blocks: it.uid ? [it.uid] : [],
+        sentence: clip(h.sentence),
+        candidates: dict.lookup(h.name).map((e) => ({ uid: e.uid, name: e.name, type: e.type })),
+      });
+    }
+  }
+  return [...open.values()];
+}
+
+/**
+ * W4c.1 (ADR 0122): the owner's names are suggested, never blocked. A name the owner's revision added and left
+ * unlinked is a finding of kind `unlinked_name` on its block, listed for enrichment (wiki_findings). And an open one is
+ * found again while its block still has the name in plain words (not linked, not decided): a later edit that links it,
+ * or a decision that it is not an entity, resolves it.
+ */
+export function unlinkedNames(
+  store: WikiStore,
+  wikiId: number,
+  changed: readonly Changed[],
+  owners: readonly UnresolvedName[],
+  dict: NameDictionary,
+): { found: Found[]; examined: Set<string> } {
+  const found: Found[] = [];
+  const examined = new Set<string>();
+  const entityOfBlock = store.db.prepare<[number], { entity_id: number | null }>(
+    'SELECT d.entity_id FROM blocks b JOIN documents d ON d.id = b.document_id WHERE b.id = ?',
+  );
+  const make = (
+    blockUid: string,
+    n: { name: string; sentence: string; candidates: UnresolvedName['candidates'] },
+  ) => {
+    const b = store.block(blockUid);
+    const norm = normName(n.name);
+    found.push({
+      kind: 'unlinked_name',
+      key: `unlinked_name:${b.uid}:${norm}`,
+      entity: entityOfBlock.get(b.id)?.entity_id ?? null,
+      item: { kind: 'block', id: b.id },
+      text: `“${n.name}” is not linked to an entity (“${n.sentence}”). Link it, make a stub, or mark it not an entity.`,
+      details: { name: n.name, norm, block: b.uid, candidates: n.candidates },
+    });
+  };
+  for (const n of owners) for (const blockUid of n.blocks) make(blockUid, n);
+  const open = store.db.prepare<[number], { details: string }>(
+    "SELECT details FROM findings WHERE kind = 'unlinked_name' AND item_kind = 'block' AND item_id = ? AND state = 'open'",
+  );
+  const decided = store.db.prepare<[number, string], { norm: string }>(
+    'SELECT norm FROM name_decisions WHERE wiki_id = ? AND norm = ?',
+  );
+  const calendarWords = calendarWordsOf(store, wikiId);
+  for (const c of changed) {
+    if (c.kind !== 'block') continue;
+    examined.add(`block:${c.id}`);
+    const rows = open.all(c.id);
+    if (!rows.length) continue;
+    const b = store.block(c.id);
+    if (b.deleted) continue;
+    const content = JSON.parse(b.content) as BlockContent;
+    const still = new Set(namesIn(content, { inDictionary: dict.has, calendarWords }).map((h) => h.norm));
+    for (const r of rows) {
+      const d = JSON.parse(r.details) as {
+        name: string;
+        norm: string;
+        candidates?: UnresolvedName['candidates'];
+      };
+      if (!still.has(d.norm) || decided.get(wikiId, d.norm)) continue;
+      if (found.some((f) => f.key === `unlinked_name:${b.uid}:${d.norm}`)) continue;
+      const hit = namesIn(content, { inDictionary: dict.has, calendarWords }).find((h) => h.norm === d.norm);
+      make(b.uid, { name: d.name, sentence: clip(hit?.sentence ?? d.name), candidates: d.candidates ?? [] });
+    }
+  }
+  return { found, examined };
+}
+
 /** The calendar's month, weekday and era names (lower case): never proper names of entities. */
 export function calendarWordsOf(store: WikiStore, wikiId: number): Set<string> {
   const cal = store.calendar(wikiId);

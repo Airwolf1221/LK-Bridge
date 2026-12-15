@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased — W4c.1 The prose editor (and the test-flake tidy)
+
+The owner writes the wiki's prose in the reader ([ADR 0122](adr/0122-w4c1-the-prose-editor.md)), by the owner's
+decisions of 14 December: no edit mode, a save is a revision, the owner's names are suggestions.
+
+- **Click a passage to edit it.** The document's editor opens there, on the wiki's own schema (Tiptap, proved identical
+  to the reader's): headings, paragraphs, lists, tables, quotes and callouts, emphasis, links, mentions, fact
+  references; images moved or removed (pasting or dropping a new one is refused, with a line). Split, join, add, delete
+  and move passages; undo and redo; tables gain and lose rows and columns.
+- **Save** (button or Ctrl/⌘+S) makes one revision attributed to the owner, with the live checks, on Wiki review with
+  Revert. A refusal is explained in words with the edit still open; what the checks found is shown for a moment.
+- **Nothing is lost**: an unsaved edit survives a reload (Go back to it, or Discard); leaving with unsaved changes asks
+  first.
+- **Pasting is cleaned** to what the wiki holds, from LegendKeeper, Google Docs, Word or any web page; copying inside the
+  editor keeps everything. Every imported document round-trips through the editor unchanged.
+- **`@` or `[[`** offers entities by every name they have held ("formerly X"), with their type; a mention can follow
+  its entity's current name. Fact references from a picker, shown with their precision.
+- **New names are suggested, never blocked**: link, make a stub or not an entity, all optional. A name left unlinked is a
+  finding of the new kind `unlinked_name` (`wiki_findings`) for enrichment. Agents' names are still held to the gate.
+- **Someone else's edit while you edit**: a passage they changed that you left alone comes in as it is; one you both
+  changed is shown side by side: Keep mine, Take theirs, or Merge by hand.
+- **On a phone**: touch-sized tools, Save and Done always in reach.
+- **Budget**: a one-block owner save with the live checks, p95 under 300 ms on the fixture world (the perf job; 49 ms
+  measured).
+- **The test-flake tidy**: the zombie lock test made deterministic; the scale tests' loop and stretch bounds set to what
+  a shared runner holds, the regressions they were written for still failing (each with its CI run in the ADR).
+- **Deploy**: the wiki's migration 0013 runs at start (the findings table gains the kind, every row carried forward). No
+  new settings. **No re-import** (`IMPORT_VERSION` unchanged). The live wiki is editable in primary; the trial always.
+
 ## Unreleased — W4b.2 Primary mode completed, and the nightly sweeps
 
 The switch-over is ready ([ADR 0121](adr/0121-w4b2-primary-and-nightly-sweeps.md)): in primary the wiki holds the canon

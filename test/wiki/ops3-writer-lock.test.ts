@@ -143,7 +143,9 @@ describe.runIf(LINUX)('a second writer', () => {
     // (exec), so nothing in it ever waits for a child: once the holder is killed it stays a zombie until the parent
     // goes. (It used to stop the parent with SIGSTOP and kill the child, which raced: a parent not yet stopped reaped
     // the child first, and the test saw no zombie, as in CI run 49387918905.)
-    const sh = spawn('bash', ['-c', 'sleep 300 & echo $!; exec sleep 300'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    const sh = spawn('bash', ['-c', 'sleep 300 & echo $!; exec sleep 300'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
     spawned.push(sh);
     const child = Number(
       await new Promise<string>((r) => sh.stdout.once('data', (d) => r(String(d).trim()))),

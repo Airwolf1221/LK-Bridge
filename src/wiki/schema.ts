@@ -304,8 +304,9 @@ const marks: Record<string, MarkSpec> = {
   strike: { toDOM: () => ['s', 0] },
   code: { toDOM: () => ['code', 0] },
   underline: { toDOM: () => ['u', 0] },
-  sub: { excludes: 'sup', toDOM: () => ['sub', 0] },
-  sup: { excludes: 'sub', toDOM: () => ['sup', 0] },
+  // W4c.1: no longer exclusive of each other, as the stored form allows both on one run (the editor opens every block).
+  sub: { toDOM: () => ['sub', 0] },
+  sup: { toDOM: () => ['sup', 0] },
 };
 
 /** The wiki's schema (design 5A): the reader renders with it and W4b's editor edits with it. */
