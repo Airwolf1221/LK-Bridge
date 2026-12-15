@@ -49,6 +49,21 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+/** Waits until a process has exec'd into `command` (its `comm`), as certain to happen as `state`'s waits: 10 s. */
+async function execed(pid: number, command: string): Promise<void> {
+  for (let i = 0; i < 500; i++) {
+    let comm = '';
+    try {
+      comm = readFileSync(`/proc/${pid}/comm`, 'utf8').trim();
+    } catch {
+      comm = '';
+    }
+    if (comm === command) return;
+    await sleep(20);
+  }
+  throw new Error(`pid ${pid} never became ${command}`);
+}
+
 /**
  * Waits for the kernel to put a process in a state. Only ever a wait for something certain to happen (W4c.1, ADR 0122:
  * no races), so the bound is generous for a loaded shared runner: 10 s, polled every 20 ms.
@@ -151,6 +166,9 @@ describe.runIf(LINUX)('a second writer', () => {
       await new Promise<string>((r) => sh.stdout.once('data', (d) => r(String(d).trim()))),
     );
     await state(child, /^[SR]$/);
+    // Only once the parent IS `sleep`: before its exec, bash itself reaps a child that dies, and no zombie is left
+    // (CI run on 26f7f62, shard 4: the kill landed between the echo and the exec).
+    await execed(sh.pid!, 'sleep');
     writeFileSync(
       lockPathFor(wikiPath),
       JSON.stringify({
