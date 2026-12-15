@@ -57,6 +57,7 @@ export const STAGES = [
   'W3b',
   'W4b',
   'W4c',
+  'W4d',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -263,6 +264,8 @@ export const TOOL_STAGES: Readonly<Record<string, Stage>> = {
   wiki_sweep: 'W4b',
   wiki_image: 'W4b',
   wiki_collection: 'W4c',
+  // W4d.4 (ADR 0131): the feedback log.
+  wiki_feedback: 'W4d',
 };
 
 /** Options that arrived after their tool, each with its words for a person and its stage. */
@@ -275,6 +278,9 @@ export const LATER_OPTIONS: readonly {
   { tool: 'wiki_revert', words: 'wiki_revert’s together', stage: 'W3b' },
   { tool: 'wiki_revision', words: 'wiki_revision’s remove and replace', stage: 'W3b' },
   { tool: 'wiki_ask', words: 'wiki_ask’s about a document (a chapter plan’s Question Gate)', stage: 'W4b' },
+  // W4d.3 (ADR 0130).
+  { tool: 'wiki_rename', words: 'wiki_rename’s retrospective', stage: 'W4d' },
+  { tool: 'wiki_guide', words: 'wiki_guide’s topic types', stage: 'W4d' },
 ];
 
 /** A tool's stage: its own (`since`, for tools made from data), else the table's; undefined when neither has one. */

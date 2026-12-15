@@ -9,7 +9,8 @@
 export interface WikiChange {
   /** The wiki's slug (the live wiki's is its project's name; the trial's, `trialSlug` of it). */
   readonly wiki: string;
-  readonly change: 'applied' | 'reverted' | 'finding' | 'question';
+  /** W4d.4 (ADR 0131): `feedback`, an entry of the feedback log filed, noted or given a status (never canon). */
+  readonly change: 'applied' | 'reverted' | 'finding' | 'question' | 'feedback';
   readonly revision?: string;
 }
 

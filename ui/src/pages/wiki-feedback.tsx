@@ -1,0 +1,407 @@
+import { useState } from 'react';
+import { Badge, Button, copyText, Empty, ErrorNote, Loading, PageHeader, useAction } from '../components';
+import { fmtAgo } from '../format';
+import { useNow, useReloadOn } from '../hooks';
+import { useProject, useProjectApi, useScopedApi } from '../project';
+import { Link, useRoute } from '../router';
+import { authorText } from './wiki-review';
+
+/**
+ * W4d.4 (ADR 0131): the feedback log. Agents report here what the bridge's tools did wrong or made hard (wiki_feedback);
+ * the owner reads each report with the items it is about (opening in the reader), notes and sets its status (fixed with
+ * the version it was fixed in), and copies entries as Markdown for a build brief. It is never canon: nothing here changes
+ * the wiki's content. The live wiki's log is the default, where agents report; it updates as they do.
+ */
+
+export const FEEDBACK_STATUSES = [
+  'observed',
+  'reproduced',
+  'fixed',
+  'retested',
+  'not a defect',
+  'won’t fix',
+] as const;
+type Status = (typeof FEEDBACK_STATUSES)[number];
+const KINDS = ['defect', 'data loss', 'ergonomics', 'documentation', 'schema request'] as const;
+
+interface Summary {
+  entry: string;
+  title: string;
+  kind: string;
+  severity: string;
+  status: Status;
+  tool: string | null;
+  author: string;
+  createdAt: number;
+  updatedAt: number;
+  notes: number;
+  items: string[];
+  fixedIn?: string;
+}
+
+interface ListPayload {
+  wiki: 'live' | 'trial';
+  total: number;
+  open: number;
+  counts: Record<Status, number>;
+  entries: Summary[];
+}
+
+interface Entry extends Omit<Summary, 'items' | 'notes'> {
+  report: {
+    did: { tool: string; args?: unknown; steps?: string };
+    happened: string;
+    expected: string;
+    canon: { effect: string; revisions?: string[] };
+    workaround?: string;
+    confidence: string;
+  };
+  items: { uid: string; kind: string; label: string; href: string; exists: boolean }[];
+  notes: {
+    text: string;
+    statusFrom?: Status;
+    statusTo?: Status;
+    author: string;
+    build: string | null;
+    at: number;
+  }[];
+  build: string | null;
+  toolsHash: string | null;
+}
+
+const SEVERITY_TONE: Record<string, 'bad' | 'warn' | 'neutral'> = {
+  'wrong or lost canon': 'bad',
+  'blocks work': 'warn',
+  friction: 'neutral',
+};
+const STATUS_TONE: Record<Status, 'neutral' | 'info' | 'ok' | 'warn'> = {
+  observed: 'warn',
+  reproduced: 'warn',
+  fixed: 'info',
+  retested: 'ok',
+  'not a defect': 'neutral',
+  'won’t fix': 'neutral',
+};
+
+const qs = (o: Record<string, string>) => {
+  const p = new URLSearchParams(Object.entries(o).filter(([, v]) => v !== ''));
+  const s = p.toString();
+  return s ? `?${s}` : '';
+};
+
+export function WikiFeedbackPage() {
+  const { selected } = useProject();
+  const { query, navigate } = useRoute();
+  const which = query.get('wiki') === 'trial' ? 'trial' : 'live';
+  const [status, setStatus] = useState<string>('open');
+  const [kind, setKind] = useState('');
+  const [tool, setTool] = useState('');
+  const [item, setItem] = useState('');
+  const list = useScopedApi<ListPayload>(
+    `/wiki/feedback${qs({ wiki: which, status: status === 'all' ? '' : status, kind, tool: tool.trim(), item: item.trim(), limit: '100' })}`,
+  );
+  // An agent's report, note or status, here or elsewhere, arrives on the wiki's event stream.
+  useReloadOn(['wiki'], list.reload, 500);
+  const now = useNow(30_000);
+  const [open, setOpen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [brief, setBrief] = useState<{ text: string; copied: boolean } | null>(null);
+  const api = useProjectApi();
+  const { run, busy } = useAction();
+
+  const toggle = (e: string) =>
+    setChosen((s) => {
+      const n = new Set(s);
+      if (n.has(e)) n.delete(e);
+      else n.add(e);
+      return n;
+    });
+  const copyBrief = async () => {
+    const entries = chosen.size ? [...chosen] : (list.data?.entries.map((e) => e.entry) ?? []);
+    if (!entries.length) return;
+    const r = await run(() =>
+      api.post<{ markdown: string }>(`/wiki/feedback/brief${qs({ wiki: which })}`, { entries }),
+    );
+    if (r) setBrief({ text: r.markdown, copied: await copyText(r.markdown) });
+  };
+
+  return (
+    <>
+      <PageHeader title="Feedback" project={selected} />
+      <p className="muted">
+        What agents found wrong or hard in the bridge’s tools: defects, lost data, friction, unclear words, a
+        missing type or field. It is never canon. Open an entry to read its report and the items it is about;
+        note it, set its status, and copy entries for a build brief.
+      </p>
+      <fieldset className="inline" aria-label="Which wiki">
+        {(['live', 'trial'] as const).map((w) => (
+          <label key={w} className="inline">
+            <input
+              type="radio"
+              name="wiki"
+              checked={which === w}
+              onChange={() =>
+                navigate(`/wiki-feedback${qs({ wiki: w === 'live' ? '' : w })}`, { replace: true })
+              }
+            />{' '}
+            {w === 'live' ? 'Live wiki (where agents report)' : 'Trial wiki'}
+          </label>
+        ))}
+      </fieldset>
+      <div className="filters" role="group" aria-label="Filters">
+        <label>
+          Status{' '}
+          <select value={status} onChange={(e) => setStatus(e.target.value)}>
+            <option value="open">Open (observed, reproduced, fixed)</option>
+            <option value="all">All</option>
+            {FEEDBACK_STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {s}
+                {list.data ? ` (${list.data.counts[s] ?? 0})` : ''}
+              </option>
+            ))}
+          </select>
+        </label>{' '}
+        <label>
+          Kind{' '}
+          <select value={kind} onChange={(e) => setKind(e.target.value)}>
+            <option value="">Any</option>
+            {KINDS.map((k) => (
+              <option key={k} value={k}>
+                {k}
+              </option>
+            ))}
+          </select>
+        </label>{' '}
+        <label>
+          Tool <input type="text" value={tool} maxLength={80} onChange={(e) => setTool(e.target.value)} />
+        </label>{' '}
+        <label>
+          Item{' '}
+          <input
+            type="text"
+            value={item}
+            maxLength={40}
+            placeholder="e_…, r_…"
+            onChange={(e) => setItem(e.target.value)}
+          />
+        </label>
+      </div>
+
+      <section className="card" aria-labelledby="fb-h">
+        <h2 id="fb-h">
+          Entries{list.data ? ` (${list.data.total})` : ''}
+          {list.data && list.data.open > 0 && (
+            <>
+              {' '}
+              <Badge tone="warn">{list.data.open} waiting for you</Badge>
+            </>
+          )}
+        </h2>
+        <div className="actions">
+          <Button busy={busy} disabled={!list.data?.entries.length} onClick={() => void copyBrief()}>
+            Copy for a build brief{chosen.size ? ` (${chosen.size} chosen)` : ' (all shown)'}
+          </Button>
+        </div>
+        {brief && (
+          <div role="status" data-testid="brief">
+            <p className={brief.copied ? 'ok' : 'muted'}>
+              {brief.copied
+                ? 'Copied as Markdown.'
+                : 'Copying was refused by the browser: select the text below.'}
+            </p>
+            <textarea readOnly rows={8} value={brief.text} aria-label="The build brief, as Markdown" />
+          </div>
+        )}
+        {list.error ? (
+          <ErrorNote error={list.error} onRetry={list.reload} />
+        ) : !list.data ? (
+          <Loading />
+        ) : list.data.entries.length === 0 ? (
+          <Empty>
+            No entries {status === 'open' ? 'open ' : ''}in the {which} wiki’s log.
+          </Empty>
+        ) : (
+          <ul className="feedback-list" data-testid="feedback-list">
+            {list.data.entries.map((e) => (
+              <li key={e.entry} data-entry={e.entry} className="card-lite">
+                <label className="inline">
+                  <input
+                    type="checkbox"
+                    checked={chosen.has(e.entry)}
+                    onChange={() => toggle(e.entry)}
+                    aria-label={`Choose ${e.entry} for the brief`}
+                  />
+                </label>{' '}
+                <button
+                  type="button"
+                  className="link-button"
+                  aria-expanded={open === e.entry}
+                  onClick={() => setOpen(open === e.entry ? null : e.entry)}
+                >
+                  <strong>{e.entry}</strong> {e.title}
+                </button>{' '}
+                <Badge tone={STATUS_TONE[e.status]}>{e.status}</Badge> <Badge>{e.kind}</Badge>{' '}
+                <Badge tone={SEVERITY_TONE[e.severity] ?? 'neutral'}>{e.severity}</Badge>
+                <span className="muted small-text">
+                  {e.tool && <> · {e.tool}</>} · {authorText(e.author)} · {fmtAgo(e.updatedAt, now)}
+                  {e.notes > 0 && <> · {e.notes === 1 ? '1 note' : `${e.notes} notes`}</>}
+                </span>
+                {open === e.entry && (
+                  <Detail entry={e.entry} which={which} now={now} onChanged={list.reload} />
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
+  );
+}
+
+/** One entry: its report, its items (opening in the reader), its notes, and the owner's note and status. */
+function Detail(props: { entry: string; which: 'live' | 'trial'; now: number; onChanged: () => void }) {
+  const e = useScopedApi<Entry>(`/wiki/feedback/${props.entry}${qs({ wiki: props.which })}`);
+  useReloadOn(['wiki'], e.reload, 500);
+  const api = useProjectApi();
+  const { run, busy } = useAction();
+  const [text, setText] = useState('');
+  const [status, setStatus] = useState<Status | ''>('');
+  const [fixedIn, setFixedIn] = useState('');
+  const [said, setSaid] = useState<string | null>(null);
+  if (e.error) return <ErrorNote error={e.error} onRetry={e.reload} />;
+  if (!e.data) return <Loading />;
+  const f = e.data;
+  const r = f.report;
+  const save = async () => {
+    const out = await run(() =>
+      api.post<{ message: string }>(`/wiki/feedback/${f.entry}/note${qs({ wiki: props.which })}`, {
+        text,
+        ...(status ? { status } : {}),
+        ...(status === 'fixed' ? { fixedIn } : {}),
+      }),
+    );
+    if (out) {
+      setSaid(out.message);
+      setText('');
+      setStatus('');
+      setFixedIn('');
+      e.reload();
+      props.onChanged();
+    }
+  };
+  return (
+    <article className="feedback-detail" aria-label={`Entry ${f.entry}`}>
+      <dl>
+        <dt>What was done</dt>
+        <dd>
+          <code>{r.did.tool}</code>
+          {r.did.args !== undefined && <pre data-testid="args">{JSON.stringify(r.did.args, null, 2)}</pre>}
+          {r.did.steps && <p>{r.did.steps}</p>}
+        </dd>
+        <dt>What happened</dt>
+        <dd>{r.happened}</dd>
+        <dt>Expected</dt>
+        <dd>{r.expected}</dd>
+        <dt>Effect on canon</dt>
+        <dd>
+          {r.canon.effect}
+          {r.canon.revisions?.length ? ` (${r.canon.revisions.join(', ')})` : ''}
+        </dd>
+        {r.workaround && (
+          <>
+            <dt>Workaround</dt>
+            <dd>{r.workaround}</dd>
+          </>
+        )}
+        <dt>Confidence</dt>
+        <dd>{r.confidence}</dd>
+        <dt>Reported</dt>
+        <dd>
+          by {authorText(f.author)}, {fmtAgo(f.createdAt, props.now)}
+          {f.build && <> · build {f.build}</>}
+          {f.toolsHash && <> · tools {f.toolsHash}</>}
+          {f.fixedIn && <> · fixed in {f.fixedIn}</>}
+        </dd>
+      </dl>
+      {f.items.length > 0 && (
+        <>
+          <h4>About</h4>
+          <ul data-testid="items">
+            {f.items.map((i) => (
+              <li key={i.uid}>
+                {i.href ? <Link to={i.href}>{i.label}</Link> : i.label}{' '}
+                <span className="muted small-text">
+                  {i.kind} {i.uid}
+                  {!i.exists && ' · no longer there'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {f.notes.length > 0 && (
+        <>
+          <h4>Notes</h4>
+          <ol data-testid="notes">
+            {f.notes.map((n, i) => (
+              <li key={i}>
+                {n.statusTo && (
+                  <>
+                    <Badge tone={STATUS_TONE[n.statusTo]}>
+                      {n.statusFrom} → {n.statusTo}
+                    </Badge>{' '}
+                  </>
+                )}
+                {n.text}{' '}
+                <span className="muted small-text">
+                  {authorText(n.author)} · {fmtAgo(n.at, props.now)}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+      <label htmlFor={`note-${f.entry}`}>Your note</label>
+      <textarea
+        id={`note-${f.entry}`}
+        rows={3}
+        maxLength={4000}
+        value={text}
+        onChange={(x) => setText(x.target.value)}
+      />
+      <label>
+        Status{' '}
+        <select value={status} onChange={(x) => setStatus(x.target.value as Status | '')}>
+          <option value="">Unchanged ({f.status})</option>
+          {FEEDBACK_STATUSES.filter((s) => s !== f.status).map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </select>
+      </label>
+      {status === 'fixed' && (
+        <label>
+          Fixed in (the version){' '}
+          <input type="text" value={fixedIn} maxLength={80} onChange={(x) => setFixedIn(x.target.value)} />
+        </label>
+      )}
+      <div className="actions">
+        <Button
+          busy={busy}
+          disabled={!text.trim() || (status === 'fixed' && !fixedIn.trim())}
+          onClick={() => void save()}
+          aria-label={`Save the note on ${f.entry}`}
+        >
+          {status ? `Set ${status}` : 'Add the note'}
+        </Button>
+      </div>
+      {said && (
+        <p className="ok" role="status">
+          {said}
+        </p>
+      )}
+    </article>
+  );
+}

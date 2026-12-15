@@ -31,6 +31,8 @@ const EXPECTED: [string, string[]][] = [
     [
       'Archive and lifecycle',
       'Chronology',
+      // W4d.4 (ADR 0131): the feedback log.
+      'Feedback',
       'Read the wiki',
       'Repository Tree',
       'Tagging',

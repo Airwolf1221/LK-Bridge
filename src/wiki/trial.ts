@@ -70,6 +70,8 @@ export async function cloneWiki(
           w.slug === from ? to : trialSlug(w.slug),
           w.id,
         );
+      // W4d.4 (ADR 0131): the feedback log is the live wiki's; the trial's starts empty (never a copy to triage twice).
+      db.exec('DELETE FROM feedback_notes; DELETE FROM feedback_items; DELETE FROM feedback;');
     })();
     const one = (sql: string) => db.prepare<[string], { n: number }>(sql).get(to)!.n;
     counts = {
