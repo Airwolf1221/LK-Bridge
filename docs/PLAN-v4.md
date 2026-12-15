@@ -264,7 +264,12 @@ never canon; `wiki_feedback` (search first, notes, agents' statuses); the guide'
 Feedback page with its open count and a Markdown export for build briefs. **W4e**
 ([ADR 0132](adr/0132-w4e-retiring-documents.md)): retiring a document (`retire_document`, `wiki_delete` with a
 document, the reader's Retire this document): soft, links re-pointed by a redirect, facts moved, findings resolved,
-routing documents' unreached mentions listed, revertible exactly.
+routing documents' unreached mentions listed, revertible exactly. **W4f**
+([ADR 0135](adr/0135-w4f-the-dashboard-and-reader-tidied-for-primary.md)): the dashboard and reader tidied for
+primary: the sidebar's top with live counts, the Overview's Wiki card, the shadow sync's Wiki page and the trial wiki
+retired (shadow refused once primary), the reader's tab titles; pronouns, a dated fact of each life; types changed
+through revisions (the reader's Types page, `wiki_type` on the owner's ask); feedback resolved and edited only on the
+owner's instruction, with Undo; names in order without dates (FB-028).
 
 ### W5: maps, timelines and the gallery
 

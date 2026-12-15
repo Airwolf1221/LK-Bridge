@@ -37,7 +37,16 @@ case), so a new page only needs its group named in `NAV` (`ui/src/app.tsx`):
 | Setup              | Index Classification · Maintenance Jobs · Nation Subindexes · Packs · Projects · Reference Types · Repository Mappings · Settings · Templated Names |
 
 The shadow sync's **Wiki** page is gone (W4f): the wiki is primary, and the date it became so is on the Overview's
-Wiki card. The browser's tab names the page: "Overview", a reader page's own title, and so on.
+Wiki card. In the reader, the browser's tab names the page from the wiki's name ("Arkona", an entity's name as of the
+reader's date, "Search · Arkona").
+
+The **Overview** opens with the **Wiki** card: the wiki's name, since when it is primary, and what waits for you
+(revisions not reviewed, questions waiting, open feedback entries, unreviewed images), each a link to its page. The
+reader's **Types** page (`/ui/w/types`, in the reader's menu) lists every type with its fields and what uses each; you
+add types and fields and change them there, each change one revision of yours on Review with Revert
+(`GET /api/admin/wiki/read/types`, `POST /api/admin/wiki/types/change`, `{operation, summary?}`). A change that would
+leave facts that no longer fit (removing a field or a vocabulary value facts use, changing a field's kind) is refused
+with the counts.
 
 The current page's group opens whenever the page changes. The owner's open and closed choices are kept in this browser
 (`localStorage`, key `lkb-nav-open`); on a first visit only the current page's group is open. A closed group shows the
@@ -1307,6 +1316,12 @@ content, so you can note and set statuses while the wiki is a shadow too. It upd
   about, each opening in the reader; its notes; the build and tools version it was reported on. **Your note** with a
   **Status** (`POST /api/admin/wiki/feedback/:entry/note`, `{text, status?, fixedIn?}`): any status, and **fixed** with
   the version it was fixed in, so a retest knows what to test.
+- **Changes made on your instruction** (W4f, [ADR 0135](adr/0135-w4f-the-dashboard-and-reader-tidied-for-primary.md)):
+  an agent may set your statuses (fixed, not a defect, won't fix, duplicate of another entry) or edit an entry's title,
+  kind, severity and items only with your own words from the conversation asking for it. The entry shows "set by
+  <agent> on the owner's instruction: '…'" with the values before and after, and **Undo** puts them back
+  (`POST /api/admin/wiki/feedback/:entry/changes/:change/undo`, itself recorded). A schema request settled by a type
+  change names the revision that settled it.
 - **Copy for a build brief** (`POST /api/admin/wiki/feedback/brief`, `{entries}`): the chosen entries (or all shown) as
   Markdown, copied to the clipboard.
 

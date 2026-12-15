@@ -3671,6 +3671,7 @@ Results are short (the revision, its changes in words, the uids it created) and 
 | `wiki_ask`        | A question for the owner (at most 200 characters; sides at most 80 each; context at most 300).                                                                                                                                                                                                                       |
 | `wiki_ruling`     | The owner's ruling in this conversation, in their words, with its scope.                                                                                                                                                                                                                                             |
 | `wiki_guide`      | The short wiki guide, by topic: finding, markdown, names, revisions, operations, structure, canon, findings, workstreams, enrichment (read scope; W4f: no `trial` topic).                                                                                                                                            |
+| `wiki_type`       | W4f: a type changed on the owner's ask only (`ownerWords`): `add_type`, `add_field`, `change_field`, `remove_field`, `change_type`; one revision, revertible exactly; `settles: "FB-…"` settles a schema request.                                                                                                    |
 
 Errors: `WIKI_SHADOW`, `CONFLICT` (another change touched what the revision read;
 the message shows it now), `INVALID` (an unresolved or ambiguous mention lists the candidates), `NOT_FOUND`,
@@ -3683,6 +3684,16 @@ when the live checks found something; with none it is Verified. W3b.2: a rehome 
 `toLink`, the mentions of the entity it left whose words name the new one and the unlinked text naming it (the preview
 too); a preview's `dependsOnIt` counts typed links (`typedLinks`); `wiki_entity` resolves an exact name over names that
 only begin with it (those come back as `also`) and, on a folded, merged or deleted uid, says what became of it.
+
+W4f ([ADR 0135](adr/0135-w4f-the-dashboard-and-reader-tidied-for-primary.md)): `wiki_entity` returns a person's or
+life's `pronouns` as of the date (null: none recorded; the field `pronouns` is dated, on the life, recorded where the
+prose consistently uses them, never guessed), and its names in order, with `after` and `alsoKnownAs`. A revision's
+`order_names {entity, names: [earliest … latest]}` records names known in order without dates: the last not ended is
+current, earlier ones formerly, a name with neither a date nor a place "also known as"; an order the dates contradict is
+refused (`ORDER_CONTRADICTS`, naming both). `wiki_feedback`'s `status` may set the owner's statuses (fixed, not a
+defect, won't fix, `duplicate` with `of`) and `edit` changes an entry's title, kind, severity and items, both only with
+`ownerWords` (else `OWNER_WORDS_REQUIRED`), each recorded and undoable on the Feedback page. `wiki_guide`'s `types`
+topic takes `type` for one type in full.
 
 ## Image upload (v1: `lk_upload_image`)
 

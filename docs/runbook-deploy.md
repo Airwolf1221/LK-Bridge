@@ -1059,6 +1059,15 @@ and never clones one again. `WIKI_TRIAL_DB_PATH` is gone from the settings: if t
 says so (a name no longer in the template); remove the line by hand (the bridge never writes the env file). The
 dashboard's clone and discard, `npm run wiki:clone` and every tool's `wiki` argument are gone.
 
+The same start runs W4f's other once-only pass after migration 0021: it gives the character type its `pronouns` field
+(one revision by the import, on Review with Revert) and logs
+
+```text
+wiki upgrade: the character type given pronouns, a dated fact of each life {"wikis":1,"added":1,"had":0}
+```
+
+No pronoun is written: agents record them from the prose. Neither pass needs a re-import.
+
 - **Check the Markdown round trip on a whole wiki** (read-only; it opens the file with `query_only` and refuses one
   that is not a wiki or whose migrations lag the code):
 

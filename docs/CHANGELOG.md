@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased — W4f The dashboard and reader, tidied for primary
+
+The wiki is primary; the dashboard and reader now say so
+([ADR 0135](adr/0135-w4f-the-dashboard-and-reader-tidied-for-primary.md)).
+
+- **The sidebar's top**: Overview, Read the wiki, Review (unreviewed count), Wiki Questions (questions waiting for you),
+  Feedback (open count), each count live. Everything else is in groups, sorted by name.
+- **The Overview's Wiki card**, first: since when the wiki is primary, and what waits for you (revisions, questions,
+  feedback, unreviewed images), each a link.
+- **The shadow years retired**: the shadow sync's Wiki page and its routes are gone; the bridge refuses to start with
+  `WIKI_MODE=shadow` once the wiki is primary, saying why. **The trial wiki is deleted** at the first start of the
+  release (a once-only pass, logging its size), and `WIKI_TRIAL_DB_PATH`, `npm run wiki:clone` and every tool's `wiki`
+  argument are gone: remove the setting from the env file by hand.
+- **The reader's tabs** name the page from the wiki's name ("Arkona", an entity's name as of the reader's date,
+  "Search · Arkona").
+- **Pronouns**, a dated fact of each life (she/her, he/him, they/them, it/its, or a new value with its forms). Existing
+  wikis get the field once at start (one revision by the import, revertible); no pronoun is ever inferred: agents record
+  them where the prose consistently uses them. `wiki_entity` returns them, and the reader's entity page uses them ("Her
+  names").
+- **Types change through revisions**: add a type, add, change or remove a field, reword a type; refused where facts
+  would no longer fit, with the counts; reverted exactly. The reader's **Types** page lets you do it in place; agents'
+  new **`wiki_type`** does it only on your ask (your words, `ownerWords`) and can settle a schema request with the
+  change. `wiki_guide`'s `types` topic takes one `type`.
+- **Feedback resolved and edited on your instruction** (your decision of 15 December 2026): `wiki_feedback` may set
+  fixed, not a defect, won't fix and the new `duplicate` (`of: FB-…`), and `edit` an entry's title, kind, severity and
+  items, only with your words; every change recorded with the values before and after, shown on the Feedback page as
+  "set by … on the owner's instruction", with **Undo**. The guide says: never on an agent's own judgement.
+- **Names in order without dates** (FB-028, your decision of 15 December 2026): `order_names` records that one name
+  came after another; the last not ended is current, earlier ones formerly, an unplaced undated one "also known as". No
+  date is invented; an order the dates contradict is refused, naming both. `wiki_entity`, the reader's header and names,
+  search and as-of answers follow it; the guide's `time` topic says how.
+- Migration 0021 (type changes; the feedback log rebuilt for `duplicate`, every entry carried forward); two once-only
+  start-up passes (`w4f-trial-wiki-deleted`, `w4f-pronouns-field`). No re-import; `IMPORT_VERSION` unchanged.
+
 ## Unreleased — W5a.2 The gallery, thumbnails and art import
 
 The second half of the gallery ([ADR 0134](adr/0134-w5a2-the-gallery-thumbnails-and-art-import.md)).
