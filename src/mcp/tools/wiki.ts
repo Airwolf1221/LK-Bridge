@@ -33,7 +33,7 @@ const PRIMARY_NOTE =
   'The live wiki holds the canon; the trial wiki (wiki: "trial") is a copy for trying changes.';
 
 const ROUTING_NOTE =
-  'Made from a LegendKeeper [INDEX] page: routing for the old repository, not a factual owner. Enrichment will retire it.';
+  'Made from a LegendKeeper [INDEX] page: routing for the old repository, not a factual owner. Enrichment will retire it (wiki_delete with document; preview first) once what it lists is reached otherwise.';
 const ref = (what: string) => z.string().min(1).max(300).describe(what);
 const dateArg = z
   .string()

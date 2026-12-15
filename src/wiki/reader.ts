@@ -730,6 +730,11 @@ export function questionsTab(svc: WikiService, slug: string, ref: string) {
         ORDER BY q.created_at, q.uid`,
     )
     .all(w.id, ...ids, ...ids, ...ids, ...ids);
+  // W4e (ADR 0132): a question citing a passage of a retired document keeps it, shown as in a retired document.
+  const inRetired = svc.db.prepare<[string], { n: number }>(
+    `SELECT 1 AS n FROM questions q JOIN question_items qi ON qi.question_id = q.id JOIN blocks b ON b.id = qi.item_id
+       JOIN documents d ON d.id = b.document_id WHERE q.uid = ? AND qi.item_kind = 'block' AND d.deleted = 1 LIMIT 1`,
+  );
   return {
     points,
     questions: rows.map((r) => ({
@@ -737,6 +742,7 @@ export function questionsTab(svc: WikiService, slug: string, ref: string) {
       kind: r.kind,
       text: r.text,
       ...(r.point ? { point: r.point } : {}),
+      ...(inRetired.get(r.uid) ? { retired: true } : {}),
     })),
   };
 }

@@ -1021,3 +1021,55 @@ export function newDocument(
   );
   return { document: r.refs.$d!, name, revision: r.revision, message: saidSaved(r) };
 }
+
+// ---------------------------------------------------------------------------------------------- retiring a document
+
+/** W4e (ADR 0132): the owner retires a document in the reader, after its preview. */
+export const retireSchema = z
+  .object({
+    document: z.string().regex(/^d_[0-9a-z]{16}$/),
+    redirect: z
+      .string()
+      .regex(/^[de]_[0-9a-z]{16}$/)
+      .optional(),
+    factsTo: z
+      .string()
+      .regex(/^d_[0-9a-z]{16}$/)
+      .optional(),
+    summary: z.string().max(300).optional(),
+  })
+  .strict();
+
+/** One owner revision retiring the document (Revert on Wiki review restores it). */
+export function retireDocument(
+  svc: WikiService,
+  slug: string,
+  input: z.infer<typeof retireSchema>,
+): {
+  revision: string;
+  entity: string;
+  message: string;
+  findings: { uid: string; kind: string; text: string }[];
+} {
+  const p = svc.retirePreview(slug, input);
+  const r = applyOwner(
+    svc,
+    slug,
+    [
+      {
+        op: 'retire_document',
+        document: input.document,
+        ...(input.redirect ? { redirect: input.redirect } : {}),
+        ...(input.factsTo ? { facts: { to: input.factsTo } } : {}),
+      },
+    ],
+    {},
+    input.summary?.trim() || `Retired “${p.document.name}” of ${p.document.entity.name} in the reader`,
+  );
+  return {
+    revision: r.revision,
+    entity: p.document.entity.uid,
+    findings: findingsOf(r),
+    message: `Retired “${p.document.name}” as ${r.revision}: Revert on Wiki review restores it.`,
+  };
+}

@@ -22,6 +22,9 @@ export const FINDING_KINDS = [
   'sweep',
   'unlinked_name',
 ] as const;
+/** W4e (ADR 0132): the reason an open finding on a retired document's block is resolved with. */
+export const RETIRED_FINDING_REASON = 'document retired';
+
 export type FindingKind = (typeof FINDING_KINDS)[number];
 export type FindingItemKind = 'entity' | 'fact' | 'block';
 
@@ -173,6 +176,20 @@ export class Findings {
       out.push(r);
     }
     return out;
+  }
+
+  /**
+   * W4e (ADR 0132): resolves open findings by revision `rev` with `reason` (a retired document's blocks: "document
+   * retired"). Never dismissed: a revert that restores the blocks checks them again and raises what still holds.
+   */
+  resolveFor(ids: readonly number[], rev: number, reason: string): void {
+    const get = this.db.prepare<[number], FindingRow>(
+      "SELECT * FROM findings WHERE id = ? AND state = 'open'",
+    );
+    for (const id of ids) {
+      const r = get.get(id);
+      if (r) this.close(r, 'resolved', rev, reason);
+    }
   }
 
   /**

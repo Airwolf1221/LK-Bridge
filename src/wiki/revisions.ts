@@ -35,6 +35,16 @@ import {
   type CollectionQuery,
 } from './collection-store.js';
 import { merge3 } from './merge.js';
+import {
+  findingsOn,
+  linksTo,
+  ownedFacts,
+  planRetire,
+  repointedKey,
+  RETIRED_REASON,
+  goneWords,
+  type LinkRow,
+} from './retire.js';
 import { narrativeSchema, supersededSchema } from './narrative.js';
 import { isHousekeeping } from './wording.js';
 import { wikiChanged } from './events.js';
@@ -56,6 +66,7 @@ import {
   unlinkedNames,
   vocabulary,
   type AlsoUnlinked,
+  type Changed,
   type NameChoice,
   type UnresolvedName,
 } from './checks/live.js';
@@ -468,6 +479,21 @@ export const opSchema = z.discriminatedUnion('op', [
    * and addresses lead to `into`, but its names are NOT added to `into`'s. Any types; not a person or a life.
    */
   z.object({ op: z.literal('fold_entity'), from: ref, into: ref }).strict(),
+  /**
+   * W4e (ADR 0132): retires an entity's document, softly: it and its blocks stay in history and leave the entity's tabs,
+   * the reader, search and as-of answers; its uid answers "retired, by r_…". Typed links to it are refused unless
+   * `redirect` names another document or the entity itself (then each is re-pointed there, by what the link joins). The
+   * facts it owns move to `facts.to` (another document of the entity) or to the entity. Points and questions citing its
+   * blocks keep the item; open findings on its blocks are resolved ("document retired"). Revertible exactly.
+   */
+  z
+    .object({
+      op: z.literal('retire_document'),
+      document: ref,
+      redirect: ref.optional(),
+      facts: z.object({ to: ref }).strict().optional(),
+    })
+    .strict(),
 ]);
 export type Op = z.infer<typeof opSchema>;
 
@@ -1033,6 +1059,9 @@ export class Revisions {
     }
     const changed = changedBy(this.store, rev.id);
     checkIntegrity(this.store, changed);
+    // W4e (ADR 0132): a document brought back (a revert of its retirement) has its blocks checked again, as blocks brought
+    // back, so the findings its retirement resolved are raised again where they still hold.
+    const restored = this.restoredBlocks(changed);
     // W4d.1 (ADR 0128, item 3; BR-020): the open findings citing a fact this revision retracted or changed are examined
     // again, each by the check that raised it, and resolved (never dismissed) when they no longer hold.
     const citing = new Findings(this.store).openCiting(
@@ -1048,6 +1077,7 @@ export class Revisions {
     const blocks = [
       ...new Set([
         ...proseChanged(changed).map((c) => c.id),
+        ...restored.map((c) => c.id),
         ...proseRecheck(this.store, changed),
         ...again('prose', 'block'),
         ...again('deduction', 'block'),
@@ -1077,7 +1107,7 @@ export class Revisions {
     const unlinked = unlinkedNames(
       this.store,
       rev.wiki_id,
-      changed.filter(notFiction),
+      [...changed, ...restored].filter(notFiction),
       rev.author === OWNER_AUTHOR ? names : [],
       dict,
     );
@@ -1088,7 +1118,8 @@ export class Revisions {
       ...prose.examined,
       ...unlinked.examined,
     ]);
-    for (const c of changed) if (c.kind === 'block' || c.kind === 'fact') items.add(`${c.kind}:${c.id}`);
+    for (const c of [...changed, ...restored])
+      if (c.kind === 'block' || c.kind === 'fact') items.add(`${c.kind}:${c.id}`);
     for (const f of citing) if (f.item_kind && f.item_id !== null) items.add(`${f.item_kind}:${f.item_id}`);
     const rec = new Findings(this.store).reconcile(
       rev.wiki_id,
@@ -1097,6 +1128,19 @@ export class Revisions {
       [...lives.found, ...deductions.found, ...prose.found, ...unlinked.found],
     );
     return { ...rec, names, alsoUnlinked };
+  }
+
+  /** W4e (ADR 0132): the standing blocks of documents this revision brought back, each as a block brought back. */
+  private restoredBlocks(changed: readonly Changed[]): Changed[] {
+    const out: Changed[] = [];
+    const blocks = this.db.prepare<[number], { id: number }>(
+      'SELECT id FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position',
+    );
+    for (const c of changed)
+      if (c.kind === 'document' && c.before?.deleted === true && c.after.deleted === false)
+        for (const b of blocks.all(c.id))
+          out.push({ kind: 'block', id: b.id, before: { deleted: true }, after: { deleted: false } });
+    return out;
   }
 
   /** Reverts an applied revision: a new revision, applied at once, that can itself be reverted. */
@@ -1217,6 +1261,12 @@ function touchedBy(op: Op): [ItemKind, string][] {
       return op.facts.map((f) => ['fact', f] as [ItemKind, string]);
     case 'rehome_document':
       return [['document', op.document]];
+    case 'retire_document':
+      return [
+        ['document', op.document],
+        ...(op.facts ? [['document', op.facts.to] as [ItemKind, string]] : []),
+        ...(op.redirect?.startsWith('d_') ? [['document', op.redirect] as [ItemKind, string]] : []),
+      ];
     case 'merge_entities':
     case 'fold_entity':
       return [
@@ -1492,7 +1542,7 @@ class Applier {
         return;
       }
       case 'edit_block': {
-        const b = this.store.block(this.u(o.block));
+        const b = this.liveBlock(this.u(o.block));
         if (b.deleted) throw new WikiError('NOT_FOUND', `Block ${b.uid} has been deleted.`);
         this.store.writeBlock(this.wiki, this.rev, b.id, {
           ...this.store.blockState(b),
@@ -1501,12 +1551,12 @@ class Applier {
         return;
       }
       case 'delete_block': {
-        const b = this.store.block(this.u(o.block));
+        const b = this.liveBlock(this.u(o.block));
         this.store.writeBlock(this.wiki, this.rev, b.id, { ...this.store.blockState(b), deleted: true });
         return;
       }
       case 'move_block': {
-        const b = this.store.block(this.u(o.block));
+        const b = this.liveBlock(this.u(o.block));
         const position = this.place(b.document_id, o.after, o.before, b.id);
         this.store.writeBlock(this.wiki, this.rev, b.id, { ...this.store.blockState(b), position });
         return;
@@ -1692,7 +1742,101 @@ class Applier {
         return this.mergeEntities(this.u(o.from), this.u(o.into), o.allowTypeChange === true);
       case 'fold_entity':
         return this.mergeEntities(this.u(o.from), this.u(o.into), true, 'fold');
+      case 'retire_document':
+        return this.retireDocument(o);
     }
+  }
+
+  /**
+   * W4e (ADR 0132): a document retired (see the operation). Links are re-pointed by their natural key, as merges and
+   * `set_link` record them; the facts it owns move by recorded fact changes; its blocks are deleted in one recorded
+   * step each (`retireBlocks`); its open findings are resolved with the reason; the document is marked deleted last.
+   */
+  private retireDocument(o: Extract<Op, { op: 'retire_document' }>): void {
+    const plan = planRetire(this.store, this.wiki, {
+      document: this.u(o.document),
+      ...(o.redirect !== undefined ? { redirect: this.u(o.redirect) } : {}),
+      ...(o.facts ? { factsTo: this.u(o.facts.to) } : {}),
+    });
+    const { doc, owner } = plan;
+    const links = linksTo(this.store, doc.id);
+    if (links.length && !plan.redirect)
+      throw new WikiError(
+        'IN_USE',
+        `${links.length} typed link${links.length === 1 ? '' : 's'} point${links.length === 1 ? 's' : ''} at “${doc.name}” (from ${[
+          ...new Set(links.map((l) => this.store.entity(l.from_entity).display_name)),
+        ]
+          .slice(0, 8)
+          .join(
+            ', ',
+          )}): give a redirect (another document, or ${owner.display_name} itself, ${owner.uid}) and they are re-pointed there.`,
+        { links: links.length },
+      );
+    const where =
+      'wiki_id = ? AND from_entity = ? AND rel = ? AND to_entity IS ? AND to_document IS ? AND to_view IS ?';
+    const key = (l: LinkRow) => [l.wiki_id, l.from_entity, l.rel, l.to_entity, l.to_document, l.to_view];
+    const remove = (k: Stmt['params']): Stmt => ({ sql: `DELETE FROM links WHERE ${where}`, params: k });
+    const add = (k: Stmt['params']): Stmt => ({
+      sql: `INSERT INTO links (wiki_id, from_entity, rel, to_entity, to_document, to_view)
+              SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM links WHERE ${where})`,
+      params: [...k, ...k],
+    });
+    const exists = this.db.prepare(`SELECT 1 FROM links WHERE ${where}`);
+    for (const l of links) {
+      const next = repointedKey(plan, l)!;
+      const self = next.to_document === null && next.from_entity === next.to_entity;
+      if (!self && exists.get(...key(next)) === undefined) this.side(add(key(next)), remove(key(next)));
+      this.side(remove(key(l)), add(key(l)));
+    }
+    for (const f of ownedFacts(this.store, doc.id))
+      this.store.writeFact(
+        this.wiki,
+        this.rev,
+        f.id,
+        { ...this.store.factState(f), document: plan.factsTo?.uid ?? null },
+        this.touched,
+      );
+    const open = findingsOn(this.store, doc.id).map((f) => f.id);
+    if (open.length) new Findings(this.store).resolveFor(open, this.rev, RETIRED_REASON);
+    // Its blocks stay as they are (their history untouched; every reader of blocks skips a deleted document's), but what
+    // they mention no longer counts as referred to: their references are lifted, and put back exactly by a revert.
+    const ids = this.db
+      .prepare<[number], { id: number }>(
+        'SELECT id FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY id',
+      )
+      .all(doc.id)
+      .map((b) => b.id);
+    const refs = this.db
+      .prepare<[number], { from_id: number; to_kind: string; to_id: number; rel: string }>(
+        `SELECT from_id, to_kind, to_id, rel FROM refs WHERE from_kind = 'block'
+           AND from_id IN (SELECT id FROM blocks WHERE document_id = ? AND deleted = 0) ORDER BY from_id, to_kind, to_id, rel`,
+      )
+      .all(doc.id);
+    if (refs.length)
+      this.side(
+        {
+          sql: "DELETE FROM refs WHERE from_kind = 'block' AND from_id IN (SELECT value FROM json_each(?))",
+          params: [JSON.stringify(ids)],
+        },
+        {
+          sql: `INSERT OR IGNORE INTO refs (from_kind, from_id, to_kind, to_id, rel)
+                  SELECT 'block', json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'),
+                         json_extract(value, '$[3]') FROM json_each(?)`,
+          params: [JSON.stringify(refs.map((r) => [r.from_id, r.to_kind, r.to_id, r.rel]))],
+        },
+      );
+    this.store.writeDocument(this.wiki, this.rev, doc.id, {
+      ...this.store.documentState(doc),
+      deleted: true,
+    });
+  }
+
+  /** W4e (ADR 0132): a block to change, refused in words when its document is retired (or deleted). */
+  private liveBlock(uid: string) {
+    const b = this.store.block(uid);
+    const d = this.store.document(b.document_id);
+    if (d.deleted) throw new WikiError('NOT_FOUND', `Block ${b.uid} is in ${goneWords(this.store, d)}`);
+    return b;
   }
 
   /** W4c.3 (ADR 0124): a collection made, changed or deleted, its whole state kept before and after. */
@@ -3010,7 +3154,7 @@ class Applier {
       if (canonical(current) === canonical(it.after)) {
         // Untouched since: it goes back, unless later work now depends on a record the revert would remove.
         if ((goal as { deleted: boolean }).deleted && !(current as { deleted: boolean }).deleted) {
-          const users = this.laterUsers(it.kind, it.id, ownKeys);
+          const users = this.laterUsers(it.kind, it.id, ownKeys, targetId);
           if (users.length > 0) {
             ask(
               it.kind,
@@ -3106,7 +3250,7 @@ class Applier {
     return [...out].slice(0, 5);
   }
 
-  private laterUsers(kind: ItemKind, id: number, own: Set<string>): string[] {
+  private laterUsers(kind: ItemKind, id: number, own: Set<string>, targetId: number): string[] {
     const users: string[] = [];
     if (kind === 'entity' || kind === 'fact') {
       for (const r of this.db
@@ -3130,10 +3274,14 @@ class Applier {
         .all(id))
         users.push(`entity:${r.id}`);
     }
+    // W4e (ADR 0132): a document's blocks are later work only when changed after the reverted revision (a retired
+    // document's own blocks, untouched since, are not: reverting the revert of a retirement retires it again).
     if (kind === 'document')
       for (const r of this.db
-        .prepare<[number], { id: number }>('SELECT id FROM blocks WHERE document_id = ? AND deleted = 0')
-        .all(id))
+        .prepare<[number, number], { id: number }>(
+          'SELECT id FROM blocks WHERE document_id = ? AND deleted = 0 AND COALESCE(updated_rev, 0) > ?',
+        )
+        .all(id, targetId))
         users.push(`block:${r.id}`);
     return users.filter((u) => !own.has(u));
   }

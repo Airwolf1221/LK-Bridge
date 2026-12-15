@@ -117,5 +117,7 @@ export function operationWords(op: Op, say: OpNamer): string {
       return `merges ${say.entity(op.from)} into ${say.entity(op.into)} (its names become aliases); ${say.entity(op.from)}’s uid will redirect to ${say.entity(op.into)}`;
     case 'fold_entity':
       return `folds ${say.entity(op.from)} into ${say.entity(op.into)} as documents (its names are not added); ${say.entity(op.from)}’s uid will redirect to ${say.entity(op.into)}`;
+    case 'retire_document':
+      return `retires ${say.document(op.document)} (it stays in history; Revert restores it)${op.redirect ? `; links to it will lead to ${op.redirect.startsWith('d_') ? say.document(op.redirect) : say.entity(op.redirect)}` : ''}; the facts it owns move to ${op.facts ? say.document(op.facts.to) : 'its entity'}`;
   }
 }

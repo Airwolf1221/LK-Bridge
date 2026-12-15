@@ -261,7 +261,10 @@ death with an end (a resuscitation); retrospective names; `wiki_guide` topic `ty
 `bridge_info` separates LegendKeeper from the wiki. **W4d.4**
 ([ADR 0131](adr/0131-w4d4-a-feedback-log-in-the-bridge.md)): the feedback log in the wiki's file (migration 0019),
 never canon; `wiki_feedback` (search first, notes, agents' statuses); the guide's `feedback` topic; the dashboard's
-Feedback page with its open count and a Markdown export for build briefs.
+Feedback page with its open count and a Markdown export for build briefs. **W4e**
+([ADR 0132](adr/0132-w4e-retiring-documents.md)): retiring a document (`retire_document`, `wiki_delete` with a
+document, the reader's Retire this document): soft, links re-pointed by a redirect, facts moved, findings resolved,
+routing documents' unreached mentions listed, revertible exactly.
 
 ### W5: maps, timelines and the gallery
 
@@ -316,6 +319,7 @@ Acceptance criteria for every stage, measured at the 95th percentile on a seeded
 | W4a: a document's HTML, cached                | under 20 ms  |
 | W4a: a cold render, about 150,000 chars       | under 500 ms |
 | W4a: the reader's search                      | under 100 ms |
+| W4e: retiring the largest document            | under 300 ms |
 | Cold start                                    | under 10 s   |
 | Steady memory use                             | under 1 GB   |
 

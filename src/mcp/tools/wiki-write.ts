@@ -841,13 +841,31 @@ export function wikiWriteTools(
 
   const remove = defineTool({
     name: 'wiki_delete',
-    title: 'Delete an emptied wiki entity',
+    title: 'Delete an emptied wiki entity, or retire a document',
     access: 'write',
     description:
-      'Deletes an entity that has no documents left (rehome or fold them first): an emptied shell. If anything still refers to it (mentions, facts, links, tags, questions), give redirect: each is re-pointed there (a mention keeps its words), and its uid and addresses lead there; without one, the deletion is refused, saying what refers to it. Its own facts are retracted. Revertible. Cost: none (the wiki only).',
+      'entity: deletes an entity with no documents left (rehome, fold or retire them first). Anything still referring to it needs redirect, where it is re-pointed (mentions keep their words) and its uid leads; otherwise refused, saying what refers. Its facts are retracted. document: retires a document (a LegendKeeper index, or one clean-up emptied): it stays in history but leaves the tabs, reader, search and as-of; its uid says by which revision. Typed links to it need redirect (another document, or the entity); its facts move to factsTo or the entity; points and questions keep its passages; its findings resolve. preview: true says all this, and for an index what the entity reaches no other way, changing nothing. Revertible. Cost: none (the wiki only).',
     inputSchema: z.object({
-      entity: ref('The entity (uid, address or name).'),
-      redirect: ref('The entity what refers to it should lead to (uid, address or name).').optional(),
+      entity: ref(
+        'The entity (uid, address or name); with documentName, the entity whose document is retired.',
+      ).optional(),
+      document: ref('The document to retire (d_…).').optional(),
+      documentName: z
+        .string()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe('With entity: which of its documents to retire.'),
+      redirect: ref(
+        'For an entity: the entity what refers to it should lead to. For a document: another document (d_…) or the entity itself, for links to it.',
+      ).optional(),
+      factsTo: ref(
+        'For a document: another document of the entity (d_…) for the facts it owns (default: the entity).',
+      ).optional(),
+      preview: z
+        .boolean()
+        .optional()
+        .describe('For a document: say what retiring it would do, changing nothing.'),
       summary: summaryArg,
       revision: revisionArg,
       wiki: writeWikiArg,
@@ -855,8 +873,57 @@ export function wikiWriteTools(
     }),
     annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true },
     handler: (a, ctx) =>
-      write(a, (c) =>
-        run(
+      write(a, (c) => {
+        let doc: string | undefined =
+          a.document !== undefined ? documentOf(c, a.document, a.revision) : undefined;
+        if (doc === undefined && a.documentName !== undefined) {
+          if (a.entity === undefined)
+            throw new WikiError('INVALID', 'documentName goes with entity: the entity whose document it is.');
+          const e = c.svc.entity(c.slug, a.entity);
+          const want = a.documentName.toLowerCase();
+          const d = e.documents.find((x) => x.name.toLowerCase() === want);
+          if (!d)
+            throw new WikiError(
+              'NOT_FOUND',
+              `${e.name} has no document “${a.documentName}” (it has: ${e.documents.map((x) => x.name).join(', ') || 'none'}).`,
+            );
+          doc = d.uid;
+        }
+        if (doc !== undefined) {
+          const redirect =
+            a.redirect === undefined
+              ? undefined
+              : /^d_/.test(a.redirect) || a.redirect.startsWith('$')
+                ? documentOf(c, a.redirect, a.revision)
+                : entityOf(c, a.redirect, a.revision);
+          const factsTo = a.factsTo !== undefined ? documentOf(c, a.factsTo, a.revision) : undefined;
+          if (a.preview) {
+            const p = c.svc.retirePreview(c.slug, {
+              document: doc,
+              ...(redirect !== undefined ? { redirect } : {}),
+              ...(factsTo !== undefined ? { factsTo } : {}),
+            });
+            return { preview: true, applied: false, ...p };
+          }
+          return run(
+            c,
+            ctx,
+            [
+              {
+                op: 'retire_document',
+                document: doc,
+                ...(redirect !== undefined ? { redirect } : {}),
+                ...(factsTo !== undefined ? { facts: { to: factsTo } } : {}),
+              },
+            ],
+            a,
+          );
+        }
+        if (a.entity === undefined)
+          throw new WikiError('INVALID', 'Name an entity to delete, or a document to retire.');
+        if (a.preview || a.factsTo !== undefined)
+          throw new WikiError('INVALID', 'preview and factsTo go with a document to retire.');
+        return run(
           c,
           ctx,
           [
@@ -867,8 +934,8 @@ export function wikiWriteTools(
             },
           ],
           a,
-        ),
-      ),
+        );
+      }),
   });
 
   const revert = defineTool({
@@ -1114,9 +1181,9 @@ export const WIKI_GUIDE: Record<string, string> = {
   revisions:
     'wiki_revision open → add (operations or markdown edits; the other write tools take revision) → preview → apply. add checks each operation at once (field names, value kinds, refs) and adds nothing if one fails; remove or replace one by its number (index). show lists a draft’s operations in words. The high-level tools return the refs of what they create in the draft ($desert), and later calls may name it by that ref or by its name. preview says what would change in words, what depends on it, the uids apply will make, and whether it is housekeeping (formatting, whitespace, link targets or spelling only: decided by the wiki from what changed, never claimed). On a conflict (another change touched a block or fact the revision read) nothing is applied, in preview or apply: the error shows the block as it is now; re-read it and redo the edit. wiki_revert undoes a revision; reverting a revert is safe and brings entities back with their original uids. If a later revision is in the way, the result names it: revert it first, or both at once (together).',
   operations:
-    'Raw operations (wiki_revision add): create_entity {type, name, ref}, rename_entity {entity, name, start}, retype {entity, type, fields: {old: new}}, set_fact {fact | subject, property, value, start, end, status, sources, point}, retract_fact {fact}, create_document {entity, name, ref}, update_document {document, name}, insert_block {document, after|before, content, ref} (an empty document: no after or before puts it first), edit_block {block, content}, delete_block {block}, move_block {block, after|before}, resolve_name {name, entity | notEntity}, open_question {text, items, sides, context, point}, answer_question {question, answer, ruling, settles}, record_point {entity, text, items, ref}, edit_point {point, text}, narrow_point {point, items, text}, settle_point {point, settlement, ruling}, create_ruling {summary, words, decidedOn, scope}, rehome_document {document, to, facts}, merge_entities {from, into, allowTypeChange}, fold_entity {from, into}, delete_entity {entity, redirect}. A ref is written with $ and names, in a later operation, what an earlier one created: [{"op": "create_entity", "type": "place", "name": "Great Desert", "ref": "$desert"}, {"op": "rehome_document", "document": "d_…", "to": "$desert"}] creates an entity and moves a document into it in one revision. A block’s content is a node, never a string: {"type": "paragraph", "content": [{"type": "text", "text": "Words."}, {"type": "mention", "entity": "e_…", "words": "Name"}]}. Prefer wiki_edit for prose.',
+    'Raw operations (wiki_revision add): create_entity {type, name, ref}, rename_entity {entity, name, start}, retype {entity, type, fields: {old: new}}, set_fact {fact | subject, property, value, start, end, status, sources, point}, retract_fact {fact}, create_document {entity, name, ref}, update_document {document, name}, insert_block {document, after|before, content, ref} (an empty document: no after or before puts it first), edit_block {block, content}, delete_block {block}, move_block {block, after|before}, resolve_name {name, entity | notEntity}, open_question {text, items, sides, context, point}, answer_question {question, answer, ruling, settles}, record_point {entity, text, items, ref}, edit_point {point, text}, narrow_point {point, items, text}, settle_point {point, settlement, ruling}, create_ruling {summary, words, decidedOn, scope}, rehome_document {document, to, facts}, merge_entities {from, into, allowTypeChange}, fold_entity {from, into}, delete_entity {entity, redirect}, retire_document {document, redirect, facts: {to}}. A ref is written with $ and names, in a later operation, what an earlier one created: [{"op": "create_entity", "type": "place", "name": "Great Desert", "ref": "$desert"}, {"op": "rehome_document", "document": "d_…", "to": "$desert"}] creates an entity and moves a document into it in one revision. A block’s content is a node, never a string: {"type": "paragraph", "content": [{"type": "text", "text": "Words."}, {"type": "mention", "entity": "e_…", "words": "Name"}]}. Prefer wiki_edit for prose.',
   structure:
-    'Three ways to regroup. Rehome (wiki_rehome) moves a document to another entity, keeping its uid; to {type, name} creates that entity in the same revision (a region split out of a polity); its facts move (the default) or stay. Merge (wiki_merge) says two entities are one: documents, facts, names (as aliases), references (their words kept), links, tags, questions and rulings all go to the target, and the merged uid redirects; Kulu Menkhet’s pages are one person, so they merge (a separate incarnation is an identity, not a merge). Fold-in (wiki_merge as: documents) says an entity was only ever a page of another: its documents and their facts move, references and links redirect, its uid and addresses redirect, but its names are not added; each document takes its distinguishing title (Devlet-i Aliyye-i Mehraniye Census and Territorial Records folds into the Devlet as “Census and Territorial Records”). wiki_delete removes an entity with no documents, and with no references unless you give a redirect. Check wiki_impact before a merge or fold-in. Places nest by contained_in (a fact on the place: the region it lies in), not by documents; control and sovereignty are separate, dated facts. All of these are revertible. Collections (wiki_collection) are the owner’s lists and saved queries, not structure: read them freely; make or change one only when the owner asked in this conversation.',
+    'Three ways to regroup. Rehome (wiki_rehome) moves a document to another entity, keeping its uid; to {type, name} creates that entity in the same revision (a region split out of a polity); its facts move (the default) or stay. Merge (wiki_merge) says two entities are one: documents, facts, names (as aliases), references (their words kept), links, tags, questions and rulings all go to the target, and the merged uid redirects; Kulu Menkhet’s pages are one person, so they merge (a separate incarnation is an identity, not a merge). Fold-in (wiki_merge as: documents) says an entity was only ever a page of another: its documents and their facts move, references and links redirect, its uid and addresses redirect, but its names are not added; each document takes its distinguishing title (Devlet-i Aliyye-i Mehraniye Census and Territorial Records folds into the Devlet as “Census and Territorial Records”). wiki_delete removes an entity with no documents (no references unless given a redirect), or retires one document (document; preview first): an index, or one clean-up emptied (kept in history). Links to it need a redirect (a document, or the entity); its facts move (factsTo, else the entity); findings resolve. Check wiki_impact before a merge or fold-in. Places nest by contained_in (a fact: the region a place lies in), not by documents; control and sovereignty are separate, dated facts. All of these are revertible. Collections (wiki_collection) are the owner’s lists and saved queries, not structure: read them freely; make or change one only when the owner asked in this conversation.',
   canon:
     'A fact has a status. established: the owner wrote or said it (the default). deduction: a necessary deduction from established facts; give its sources, and a finding opens if they change. unresolved: explicitly not established; it cites an unresolved point (point, or pointText to record one with wiki_set_facts). A point records what isn’t established about an entity (its words, the facts or blocks it concerns where known); a question asks the owner to decide (wiki_ask). They are different things: never open a question just to record that something is unknown, and never invent past a point. When the work needs a point settled, ask about it (wiki_ask with point): the owner’s answer can settle it. Points are recorded, reworded (edit_point), narrowed to the facts or blocks they concern (narrow_point) and settled with what settled them (settle_point: the owner’s ruling, or what canon now establishes) in revisions, each revertible; wiki_entity lists them. Never present a guess as established. A ruling (wiki_ruling) records the owner’s decision, made in this conversation, with its words and the records it settles; an answer the owner marks as settling canon becomes one.',
   time: 'Dates are written in the world’s calendar, at the precision known: a year (“3A 91”), a month (“Surion, 3A 91”) or a day (“Surion 17th, 3A 91”); calendar_date reads and orders them (check the order of two dates with it rather than assuming the order of the months). A span lasted from one date to another (“Surion 17th - 27th, 3A 91”: true throughout, drawn as a bar), while “between A and B” is one moment known only to fall between them. Write an event that lasted as a span, never as its beginning alone; a fact’s start and end are each one moment, and a birth or a death is a moment. A death may have an end, its resuscitation (end on the died fact); a life ends at its last death without one. A name others gave later (a posthumous regnal number) is retrospective (wiki_rename retrospective: true): never a name lived under; one already recorded as lived under is marked with wiki_set_facts (its fact, role retrospective), reopening the name it ended (end null). A period includes its end day: a fact that ends on Isar 1st holds that day, so a reign that ends as the next begins ends the day before; two facts of a one-at-a-time property (a sovereign, a culture, a home port) that overlap are warned of in the preview, never refused. As of a date (wiki_entity asOf, wiki_as_of) each fact is true, possibly (its dates may or may not reach the date) or false, and nameAsOf is the name it lived under then.',
@@ -1125,7 +1192,7 @@ export const WIKI_GUIDE: Record<string, string> = {
   workstreams:
     'A workstream is the hand-off between conversations: open one for a piece of work (wiki_workstream open, title), record each creative decision agreed in conversation (decide), and name it when you open a revision (wiki_revision open, workstream). show gives the next conversation its decisions and revisions, so it carries on rather than starts again.',
   enrichment:
-    'The order of work: first Mehrana and Yue Bailu, reading each fully and drawing out the named figures in their prose as stubs (names: {name, stub: character}), so each becomes an entity others can link; then the grouping fixes in the owner’s backlog document (fold-ins, merges, rehomes and splits), checking wiki_impact before each and linking what toLink lists after a split. A surname recorded as not established (a mononym the import could not settle) is unresolved: it cites an unresolved point, and the import’s question about it waits for the owner; settle each from the prose and the owner’s rulings (settle_point, and set the fact), or leave it; never infer one. Each entity’s unresolved points (wiki_entity: the import made one of each item of a page’s Unresolved Material) are what is not established: work within them; settle one only when canon or the owner’s answer settles it, and ask (wiki_ask with point) only when the work needs it settled. Before you write that one event came before another, check the order of their dates with calendar_date rather than assuming the order of the months (Kumikas opens the year; Camue is its twelfth month). Enrichment of the whole wiki goes on night by night through wiki_sweep (topic nightly): each entity reviewed in turn, changed ones first.',
+    'The order of work: first Mehrana and Yue Bailu, reading each fully and drawing out the named figures in their prose as stubs (names: {name, stub: character}), so each becomes an entity others can link; then the grouping fixes in the owner’s backlog document (fold-ins, merges, rehomes and splits), checking wiki_impact before each and linking what toLink lists after a split. A surname recorded as not established (a mononym the import could not settle) is unresolved: it cites an unresolved point, and the import’s question about it waits for the owner; settle each from the prose and the owner’s rulings (settle_point, and set the fact), or leave it; never infer one. Each entity’s unresolved points (wiki_entity: the import made one of each item of a page’s Unresolved Material) are what is not established: work within them; settle one only when canon or the owner’s answer settles it, and ask (wiki_ask with point) only when the work needs it settled. Before you write that one event came before another, check the order of their dates with calendar_date rather than assuming the order of the months (Kumikas opens the year; Camue is its twelfth month). Retire an entity’s LegendKeeper index (wiki_delete document) once what it lists is reached: preview first; notReached names what the entity reaches no other way: link it, then retire when the list is empty or what is left is deliberately left. A document clean-up emptied is retired the same way. Enrichment of the whole wiki goes on night by night through wiki_sweep (topic nightly): each entity reviewed in turn, changed ones first.',
   nightly:
     'The nightly sweep, for a scheduled agent. wiki_sweep next hands out the entities to review: changed since their last review first, then the least recently reviewed, up to the nightly cap (WIKI_SWEEP_NIGHTLY_CAP); each comes with its documents and facts. Keep the run uid it returns. For each: read it against canon. A plain fix (a typo, an unlinked name, a fact the prose states and the facts lack, a broken link) you apply as a revision. A conflict of canon you raise with wiki_ask, about the entity, block or fact, and never pick a side. Something merely not established is an unresolved point, not a question: record it (record_point) or leave the one there; settle a point only when canon or the owner’s answer settles it; ask about one (wiki_ask with point) only when the night’s work needs it settled. Check the order of two dates with calendar_date rather than assuming the order of the months. What you cannot fix after one retry you leave. Then wiki_sweep record: outcome clean, fixed (the revisions), asked (the questions) or left (what is wrong; it becomes a finding of kind sweep, and one the owner dismissed is never raised again). Ask for next until it says done, then wiki_sweep summary: reviewed, fixed, asked and left, the night’s report. Fiction is not canon evidence; leave it to the owner. A tool that fails or misleads you is not left as a finding: report it with wiki_feedback (topic feedback), searching first, and say so in the review’s note.',
   feedback:

@@ -39,6 +39,7 @@ import { passagesInPage, sectionOf, type SectionInfo } from '../editor/sections'
 import { Link, useRoute } from '../router';
 import {
   AddDocument,
+  DocumentMenu,
   AddFact,
   AddLink,
   AddName,
@@ -512,6 +513,8 @@ interface UnresolvedPoint {
   text: string;
   state: 'open' | 'settled' | 'withdrawn';
   items: string[];
+  /** W4e (ADR 0132): its items that are passages of a retired document. */
+  retired?: string[];
   recordedBy: string | null;
   recordedAt: number;
   settlement?: string;
@@ -526,7 +529,7 @@ interface UnresolvedPoint {
 function QuestionsTab({ uid }: { uid: string }) {
   const r = useReadApi<{
     points: UnresolvedPoint[];
-    questions: { question: string; kind: string; text: string; point?: string }[];
+    questions: { question: string; kind: string; text: string; point?: string; retired?: true }[];
   }>(`questions?ref=${uid}`);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
@@ -555,6 +558,14 @@ function QuestionsTab({ uid }: { uid: string }) {
                     : ''}
                   {p.questions.some((q) => q.state === 'open') ? '; asked about' : ''})
                 </span>
+                {p.retired?.length ? (
+                  <span className="muted small-text" data-testid="in-retired">
+                    {' '}
+                    {p.retired.length === p.items.length
+                      ? 'In a retired document.'
+                      : `${p.retired.length} of them in a retired document.`}
+                  </span>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -588,7 +599,8 @@ function QuestionsTab({ uid }: { uid: string }) {
                 {q.text}{' '}
                 <span className="muted small-text">
                   ({q.question}
-                  {q.point ? `, about ${q.point}` : ''})
+                  {q.point ? `, about ${q.point}` : ''}
+                  {q.retired ? '; a passage it cites is in a retired document' : ''})
                 </span>
               </li>
             ))}
@@ -866,6 +878,13 @@ function EntityArticle({
             Made from a LegendKeeper index page: routing for the old repository, not a source of facts. It
             will be retired during enrichment.
           </p>
+        )}
+        {page.documents.some((d) => d.uid === current.key) && (
+          <DocumentMenu
+            key={current.key}
+            document={current.key}
+            onRetired={(entity) => go(`/w/${encodeURIComponent(entity)}`)}
+          />
         )}
         <section
           id="tab-panel"

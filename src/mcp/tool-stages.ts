@@ -58,6 +58,7 @@ export const STAGES = [
   'W4b',
   'W4c',
   'W4d',
+  'W4e',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -281,6 +282,8 @@ export const LATER_OPTIONS: readonly {
   // W4d.3 (ADR 0130).
   { tool: 'wiki_rename', words: 'wiki_rename’s retrospective', stage: 'W4d' },
   { tool: 'wiki_guide', words: 'wiki_guide’s topic types', stage: 'W4d' },
+  // W4e (ADR 0132).
+  { tool: 'wiki_delete', words: 'wiki_delete’s document (retiring a document)', stage: 'W4e' },
 ];
 
 /** A tool's stage: its own (`since`, for tools made from data), else the table's; undefined when neither has one. */
@@ -297,6 +300,8 @@ export const stageIndex = (s: Stage): number => STAGES.indexOf(s);
  */
 export function newestOf(
   tools: readonly { readonly name: string; readonly since?: Stage; readonly retired?: boolean }[],
+  /** The later options to consider (all of them; a test looks back past a stage by leaving its options out). */
+  options: typeof LATER_OPTIONS = LATER_OPTIONS,
 ): {
   stage: Stage;
   words: string[];
@@ -308,7 +313,7 @@ export function newestOf(
       .map((t) => ({ words: t.name, stage: stageOf(t) }))
       .filter((x): x is { words: string; stage: Stage } => x.stage !== undefined)
       .sort((a, b) => a.words.localeCompare(b.words)),
-    ...LATER_OPTIONS.filter((o) => names.has(o.tool)),
+    ...options.filter((o) => names.has(o.tool)),
   ];
   if (!items.length) return null;
   const latest = Math.max(...items.map((x) => stageIndex(x.stage)));
