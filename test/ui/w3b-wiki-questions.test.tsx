@@ -110,7 +110,7 @@ describe('the Wiki questions page', () => {
     );
   });
 
-  it('W4c.6: a question about an unresolved point says so, and the answer settles the point unless the owner says not', async () => {
+  it('W4c.6: a question about an unresolved point says so; W5a (FB-020): the answer settles the point only when the owner ticks it', async () => {
     const about = {
       question: 'q_3',
       kind: 'open',
@@ -142,8 +142,10 @@ describe('the Wiki questions page', () => {
     expect(q3.getByTestId('about-point')).toHaveTextContent(
       'About what is not established: “His mother’s name.” (u_1)',
     );
-    const settles = q3.getByRole('checkbox', { name: 'My answer settles the point' });
-    expect(settles).toBeChecked();
+    const settles = q3.getByRole('checkbox', { name: /My answer settles all of this point/ });
+    expect(settles).not.toBeChecked();
+    expect(settles.closest('label')).toHaveTextContent('“His mother’s name.”');
+    await user.click(settles);
     await user.type(q3.getByLabelText('Your answer'), 'Sabra.');
     await user.click(q3.getByRole('button', { name: 'Answer q_3' }));
     await waitFor(() => expect(api.find('POST', '/wiki/questions/q_3/answer')).toHaveLength(1));

@@ -550,6 +550,16 @@ export const opSchema = z.discriminatedUnion('op', [
 ]);
 export type Op = z.infer<typeof opSchema>;
 
+/** W5a (FB-018): what a refused value may be, said when a value or a date is what was refused. */
+function valueHint(issues: readonly { path: readonly PropertyKey[] }[]): string {
+  const at = new Set(issues.map((x) => String(x.path[0] ?? '')));
+  if (at.has('value'))
+    return ' (a value is {text: "…"}, {number: n}, {entity: "e_… or $ref"}, {enum: "…"} or {date: "a date in words"}; plain text or a number is read as text or a number)';
+  if (at.has('start') || at.has('end') || at.has('nameStart'))
+    return ' (a date is written in words, such as "Jehet 3rd, 3A 91", "Surion 17th - 27th, 3A 91" or "between 4A 157 and 4A 207")';
+  return '';
+}
+
 const HOUSEKEEPING_OPS = new Set<Op['op']>(['insert_block', 'edit_block', 'delete_block', 'move_block']);
 
 /** The import's revisions are not checked live: it has its own report (and records identity-copy findings itself). */
@@ -698,11 +708,19 @@ export class Revisions {
     const ws =
       o.workstream !== undefined
         ? this.db
-            .prepare<[string], { id: number }>('SELECT id FROM workstreams WHERE uid = ?')
-            .get(o.workstream)?.id
+            .prepare<[string], { id: number; state: string }>(
+              'SELECT id, state FROM workstreams WHERE uid = ?',
+            )
+            .get(o.workstream)
         : null;
     if (o.workstream !== undefined && ws === undefined)
       throw new WikiError('NOT_FOUND', `No workstream ${o.workstream}.`);
+    // W5a (FB-022): a closed workstream takes no new work until it is reopened on purpose.
+    if (ws && ws.state === 'closed')
+      throw new WikiError(
+        'INVALID',
+        `Workstream ${o.workstream} is closed: reopen it (wiki_workstream reopen) to do more of its work, or open a new one.`,
+      );
     // W4c.5 (ADR 0126): the owner's own revisions are reviewed when made, and so are the import's (the starting state).
     const now = this.store.now();
     const own = o.author === OWNER_AUTHOR ? 'own' : o.author === UNCHECKED_AUTHOR ? 'import' : null;
@@ -714,7 +732,7 @@ export class Revisions {
       .run(
         uid,
         wikiId,
-        ws ?? null,
+        ws?.id ?? null,
         o.author,
         o.summary ?? '',
         o.housekeeping ? 1 : 0,
@@ -744,7 +762,7 @@ export class Revisions {
       if (!r.success)
         throw new WikiError(
           'INVALID',
-          `Operation ${i + 1}: ${r.error.issues.map((x) => `${x.path.join('.')}: ${x.message}`).join('; ')}`,
+          `Operation ${i + 1}: ${r.error.issues.map((x) => `${x.path.join('.')}: ${x.message}`).join('; ')}${valueHint(r.error.issues)}`,
         );
       return r.data;
     });
@@ -804,7 +822,7 @@ export class Revisions {
       if (!r.success)
         throw new WikiError(
           'INVALID',
-          `Replacement ${i + 1}: ${r.error.issues.map((x) => `${x.path.join('.')}: ${x.message}`).join('; ')}`,
+          `Replacement ${i + 1}: ${r.error.issues.map((x) => `${x.path.join('.')}: ${x.message}`).join('; ')}${valueHint(r.error.issues)}`,
         );
       return this.withUids(rev.wiki_id, r.data);
     });

@@ -295,6 +295,7 @@ export const LATER_OPTIONS: readonly {
     words: 'the image note and link operations (add_image_note, link_images, …)',
     stage: 'W5a',
   },
+  { tool: 'wiki_workstream', words: 'wiki_workstream’s close and reopen', stage: 'W5a' },
 ];
 
 /** A tool's stage: its own (`since`, for tools made from data), else the table's; undefined when neither has one. */

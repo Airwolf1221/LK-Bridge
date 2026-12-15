@@ -78,6 +78,7 @@ describe('the stage each tool arrived in', () => {
         'wiki_guide’s topic gallery',
         'wiki_search’s type (every entity of a type, paged)',
         'the image note and link operations (add_image_note, link_images, …)',
+        'wiki_workstream’s close and reopen',
       ],
     });
     // W4e (ADR 0132): wiki_delete retires a document.

@@ -180,9 +180,10 @@ function Question(props: {
   const [words, setWords] = useState('');
   const [makeRuling, setMakeRuling] = useState(false);
   const [summary, setSummary] = useState('');
-  // W4c.6 (ADR 0127): a question about an open point: the answer settles it, unless the owner says not.
+  // W4c.6 (ADR 0127): a question about an open point: the answer can settle it. W5a (ADR 0133, FB-020): only when the
+  // owner ticks it, never by default: a narrow answer (what type a thing is) must not settle a broad point it is part of.
   const canSettle = q.point?.state === 'open';
-  const [settles, setSettles] = useState(true);
+  const [settles, setSettles] = useState(false);
   const send = async (text: string) => {
     if (await props.onAnswer(text, makeRuling ? summary : null, canSettle && settles)) {
       setWords('');
@@ -252,7 +253,10 @@ function Question(props: {
             disabled={off}
             onChange={(e) => setSettles(e.target.checked)}
           />{' '}
-          My answer settles the point
+          My answer settles all of this point
+          {q.point && (
+            <span className="muted"> (“{q.point.text}”); leave it unticked if it settles only part</span>
+          )}
         </label>
       )}
       {makeRuling && (

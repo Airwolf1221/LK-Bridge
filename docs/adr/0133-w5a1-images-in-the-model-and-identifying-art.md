@@ -42,6 +42,29 @@ wiki feedback export (FB-001 to FB-014) arrived with the brief.
   model questions, FB-007 (an undated fact is true at every date), FB-009 (a legal status field), FB-010 (institution
   duty rotations), FB-011 (species fields), FB-012 (retyping to a type with lives), FB-013 (recurring ceremony dates).
 
+A second export (FB-015 to FB-023) arrived during the work:
+
+- **FB-020 (wrong canon).** Answering a question about an unresolved point settled the whole point by default: the
+  answer form's "My answer settles the point" started ticked (W4c.6, ADR 0127). It now starts unticked, reads "My answer
+  settles all of this point", and quotes the point beside it, so a narrow answer (what type a thing is) leaves a broad
+  point open unless the owner says it settles all of it. This amends ADR 0127's default; the operation is unchanged.
+- **FB-023.** A lifecycle stage (a polity's founded, reformed, dissolved) is not a field: it is an event whose
+  participant fact names the entity with the stage as its role, as `lifecycle` has always been read (design 1F). The
+  types guide says so, and writing a stage as a field is refused with how to record it; a dissolved entity keeps its
+  names.
+- **FB-018.** Raw `set_fact` (and `rename_entity`, `create_entity`) in `wiki_revision` take the forms `wiki_set_facts`
+  takes: plain text or a number as the value, `{date: "in words"}`, and a start or end in words. A refused value says
+  which forms there are.
+- **FB-022.** `wiki_workstream` closes a finished workstream (`close`, with a hand-off summary kept as its last
+  decision) and reopens one on purpose (`reopen`); a closed workstream takes no new revision, and the reader's sidebar
+  already lists only active ones.
+- **FB-021.** The sidebar link operation `set_link` (W4c.2) was missing from the guide's `operations` topic: it is
+  listed, with re-pointing after a split (remove, then add).
+- **FB-015.** Covered by FB-006's fix: `wiki_rename`'s `from` reads "between A and B" as a moment known only to fall
+  between them: before A the entity is read under its earlier name, after B under the new one. Tested.
+- **Left for the owner**: FB-016 (a vehicle type), FB-017 (event outcomes, counts and sides), FB-019 (magic fields).
+  FB-016's three provisional equipment entities can be retyped with `retype` once the owner adds the type.
+
 ### 1. Outfits are entities
 
 - A type `outfit` (alias; `worn_by`, an entity, dated: when it was worn), with documents like any entity, listed by

@@ -1795,6 +1795,34 @@ export class WikiService {
       .run(JSON.stringify(decisions), row.id);
   }
 
+  /**
+   * W5a (FB-022): closes a finished workstream, with an optional hand-off summary (kept as its last decision), or reopens
+   * one on purpose. A closed workstream takes no new revision until reopened.
+   */
+  setWorkstreamState(wiki: string, workstream: string, state: 'active' | 'closed', summary?: string): void {
+    const w = this.wiki(wiki);
+    const row = this.db
+      .prepare<[string, number], { id: number; state: string; decisions: string }>(
+        'SELECT id, state, decisions FROM workstreams WHERE uid = ? AND wiki_id = ?',
+      )
+      .get(workstream, w.id);
+    if (!row) throw new WikiError('NOT_FOUND', `No workstream ${workstream} in this wiki.`);
+    if (row.state === state)
+      throw new WikiError(
+        'INVALID',
+        `Workstream ${workstream} is already ${state === 'closed' ? 'closed' : 'open'}.`,
+      );
+    const decisions = JSON.parse(row.decisions) as { text: string; at: number }[];
+    const said = summary?.trim();
+    decisions.push({
+      text: state === 'closed' ? `Closed${said ? `: ${said}` : '.'}` : `Reopened${said ? `: ${said}` : '.'}`,
+      at: this.store.now(),
+    });
+    this.db
+      .prepare('UPDATE workstreams SET state = ?, decisions = ? WHERE id = ?')
+      .run(state, JSON.stringify(decisions), row.id);
+  }
+
   /** W3a: a workstream as an agent reads it: its title, state, decisions and revisions (oldest first). */
   workstreamView(wiki: string, workstream: string) {
     const w = this.wiki(wiki);

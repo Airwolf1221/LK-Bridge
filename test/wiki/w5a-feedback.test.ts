@@ -266,3 +266,89 @@ describe('FB-014: a `$ref` inside a mention', () => {
     expect(wrong.text).toMatch(/\$nowhere is not an entity this draft creates/);
   });
 });
+
+describe('the second export (FB-015 to FB-023)', () => {
+  it('FB-015: wiki_rename takes a change known only to fall between two dates', async () => {
+    const w = importTypedWiki();
+    const d = (text: string) => cleanTextDate(w.calendar(WIKI), text)!;
+    const e = w.edit(WIKI, OWNER, [
+      {
+        op: 'create_entity',
+        ref: '$f',
+        type: 'polity',
+        name: 'Erzherzogtum Falkenau',
+        nameStart: d('4A 100'),
+      },
+    ]).refs.$f!;
+    const tools = toolsOf(w);
+    const r = await call(tools, 'wiki_rename', {
+      entity: e,
+      name: 'Erzherzogtum Falkenau-Varadyn',
+      from: 'between 4A 157 and 4A 207',
+    });
+    expect(r.isError, r.text).toBe(false);
+    const at = async (date: string): Promise<{ nameAsOf: string }> =>
+      (await call(tools, 'wiki_entity', { entity: e, asOf: date })).body as { nameAsOf: string };
+    expect((await at('4A 150')).nameAsOf).toBe('Erzherzogtum Falkenau');
+    expect((await at('4A 300')).nameAsOf).toBe('Erzherzogtum Falkenau-Varadyn');
+  });
+
+  it('FB-023: a lifecycle stage written as a field says how to record it', async () => {
+    const w = freshWiki();
+    const e = w.edit(WIKI, OWNER, [
+      { op: 'create_entity', ref: '$p', type: 'polity', name: 'Sultanate of Menkhet' },
+    ]).refs.$p!;
+    const r = await call(toolsOf(w), 'wiki_set_facts', {
+      entity: e,
+      facts: [{ property: 'founded', value: 'today' }],
+    });
+    expect(r.isError).toBe(true);
+    expect(r.text).toMatch(/lifecycle stage of the type “polity”, not a field: record it as an event/);
+    expect(r.text).toMatch(/role “founded”/);
+  });
+
+  it('FB-018: raw set_fact takes text, numbers and dates in words', async () => {
+    const w = importTypedWiki();
+    const tools = toolsOf(w);
+    const opened = await call(tools, 'wiki_revision', { action: 'open', summary: 'A diagnosis' });
+    const revision = opened.body.revision as string;
+    const added = await call(tools, 'wiki_revision', {
+      action: 'add',
+      revision,
+      operations: [
+        { op: 'create_entity', ref: '$d', type: 'event', name: 'The diagnosis' },
+        { op: 'set_fact', subject: '$d', property: 'date', value: { date: 'Jehet 3rd, 3A 91' } },
+        { op: 'set_fact', subject: '$d', property: 'alias', value: 'The finding', start: '3A 91' },
+      ],
+    });
+    expect(added.isError, added.text).toBe(false);
+    const bad = await call(tools, 'wiki_revision', {
+      action: 'add',
+      revision,
+      operations: [{ op: 'set_fact', subject: '$d', property: 'date', value: { when: 'soon' } }],
+    });
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toMatch(/a value is \{text:.*\{date:/);
+  });
+
+  it('FB-022: a finished workstream is closed with a hand-off, takes no new work, and reopens on purpose', async () => {
+    const w = freshWiki();
+    const tools = toolsOf(w);
+    const ws = (await call(tools, 'wiki_workstream', { action: 'open', title: 'Navy links' })).body
+      .workstream as string;
+    const closed = await call(tools, 'wiki_workstream', {
+      action: 'close',
+      workstream: ws,
+      summary: 'Linked the navy; vehicles wait for a type.',
+    });
+    expect(closed.isError, closed.text).toBe(false);
+    expect(closed.body).toMatchObject({ state: 'closed' });
+    expect(closed.body.decisions).toContain('Closed: Linked the navy; vehicles wait for a type.');
+    const refused = await call(tools, 'wiki_revision', { action: 'open', workstream: ws });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toMatch(/is closed: reopen it/);
+    const again = await call(tools, 'wiki_workstream', { action: 'reopen', workstream: ws });
+    expect(again.body).toMatchObject({ state: 'active' });
+    expect((await call(tools, 'wiki_revision', { action: 'open', workstream: ws })).isError).toBe(false);
+  });
+});
