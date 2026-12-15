@@ -15,6 +15,7 @@ import { BridgeReader, openBridgeReadOnly } from './import/source.js';
 import type { WikiService } from './service.js';
 import { TrialWiki } from './trial.js';
 import { backToShadow, markPrimary, type WikiMode } from './mode.js';
+import { recheckHeldNames } from './checks/held-names.js';
 
 export interface WikiRuntimeOptions {
   readonly shadowSync: boolean;
@@ -101,6 +102,20 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
             { wikis: back.needRestore },
             'wiki started in shadow mode after primary revisions: restore the wiki backup from before the switch-over (npm run wiki:switchover says so)',
           );
+      }
+      // ADR 0114, amended in W4c: the open “a name not held then” findings checked again under the held-names rule.
+      try {
+        const held = recheckHeldNames(svc.store);
+        if (held.checked)
+          o.log?.info(
+            { checked: held.checked, resolved: held.resolved.length },
+            'wiki: “a name not held then” findings checked again under the held-names rule',
+          );
+      } catch (e) {
+        o.log?.warn(
+          { err: e instanceof Error ? e.message : String(e) },
+          'wiki: the held-names recheck failed',
+        );
       }
     },
     sync,

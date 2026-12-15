@@ -141,3 +141,25 @@ W3a merge's untimed set-up now says `distinct: true`, since its entities' names 
 - A latent W3a fault is fixed: a merge repointed questions and ruling scope by item id across kinds (an entity and a
   fact with the same id); it now matches the kind.
 - The wiki can now be the source of truth; whether and when is the owner's decision.
+
+## Amendment, 15 December 2026 (W4c): the held names
+
+The owner's fix. The prose check's "a name not held then" compared the words only with the entity's `name` facts. Once
+enrichment dated names, it flagged every "Bailu" after 3A 90, when her name became "Yue Bailu", though "Bailu" is her
+given name, held from 3A 67 with no end, and part of the name she held.
+
+- **What counts as held.** Words count as held at the date if, at that date, they equal a name, alias, given name or
+  surname the entity holds (its person and lives), or are a whole-word part of a name it holds ("Bailu" or "Yue" within
+  "Yue Bailu"; "Mehrana" within "Mehrana al-Khalid"), possessives aside ("Bailu’s"). A fact possibly held at the date
+  counts, as before (`heldAt`, `src/wiki/checks/live.ts`).
+- **What gets flagged.** Only words that equal a name held at another time and match nothing held at the date.
+  "Alvina" in 3A 91 is still caught; so is "Bailu" in 3A 30, before she took the name. The finding's wording and key
+  are unchanged.
+- **Existing findings.** At start (`src/wiki/checks/held-names.ts`), the open findings of this kind are checked again
+  under the rule, on the live wiki when it is attached and on a trial when it is opened; those no longer found are
+  resolved, never dismissed (closed by no revision, with the reason "Checked again when the rule changed"), so the same
+  words raise the finding again if they stop being held. It reads only those findings' blocks, so it runs at every
+  start and finds nothing to do once they are current. The live count is logged at start ("“a name not held then”
+  findings checked again", with `checked` and `resolved`). The imported fixture world has none of these findings (the
+  import doesn't date names), so there is no fixture count.
+- No migration, no setting, no re-import.

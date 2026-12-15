@@ -161,6 +161,20 @@ export class Findings {
     return { raised, again, resolved };
   }
 
+  /**
+   * ADR 0114, amended in W4c: resolves the open findings a re-check under a changed rule no longer finds (closed by no
+   * revision, with `reason` saying why). Never dismissed: the same words found again later raise it again.
+   */
+  resolveNotFound(rows: readonly FindingRow[], found: ReadonlySet<string>, reason: string): FindingRow[] {
+    const out: FindingRow[] = [];
+    for (const r of rows) {
+      if (r.state !== 'open' || found.has(r.key)) continue;
+      this.close(r, 'resolved', null, reason);
+      out.push(r);
+    }
+    return out;
+  }
+
   /** Closes a finding, and verifies each revision none of whose findings is still open. */
   private close(
     f: FindingRow,

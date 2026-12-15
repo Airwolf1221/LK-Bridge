@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased — The prose check's held names (amending ADR 0114)
+
+"A name not held then" no longer flags a name the person still goes by
+([ADR 0114, amended](adr/0114-w3b-live-checks-names-questions-and-the-switch-over.md#amendment-15-december-2026-w4c-the-held-names)).
+
+- **Held means held**: words count as held at a date if they equal a name, alias, given name or surname the entity
+  holds then, or are a whole-word part of a name it holds then ("Bailu" or "Yue" within "Yue Bailu"), possessives
+  aside. So "Bailu" after 3A 90 is no longer flagged; "Alvina" in 3A 91 and "Bailu" in 3A 30 still are.
+- **Old findings checked again at start**: the open findings of this kind are rechecked under the rule when the bridge
+  starts, and those that no longer hold are resolved (not dismissed). The log says how many.
+- No migration, no new setting, no re-import.
+
 ## Unreleased — W4c.4 Sections in place, panels at the caret
 
 Editing in the reader keeps your place ([ADR 0125](adr/0125-w4c4-sections-in-place.md), amending ADR 0122).

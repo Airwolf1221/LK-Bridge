@@ -12,6 +12,7 @@
  * The clone is written to a temporary file beside the trial's and renamed over it, so a running bridge never sees a
  * half-made trial; the bridge notices the new file (its inode changes) and reopens it on the next call.
  */
+import { recheckHeldNames } from './checks/held-names.js';
 import Database from 'better-sqlite3';
 import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -120,6 +121,12 @@ export class TrialWiki {
         this.options.bridgeDbPath ? { bridgeDbPath: this.options.bridgeDbPath } : {},
       );
       this.ino = ino;
+      // ADR 0114, amended in W4c: a trial cloned before the held-names rule is checked again under it.
+      try {
+        recheckHeldNames(this.svc.store);
+      } catch {
+        // A recheck that fails leaves the findings open, as they were.
+      }
     }
     return this.svc;
   }
