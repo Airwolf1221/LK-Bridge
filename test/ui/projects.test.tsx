@@ -204,12 +204,13 @@ describe('the project switcher', () => {
     renderApp('/ui');
     await screen.findByRole('heading', { level: 1, name: 'Overview' });
     await waitFor(() =>
-      expect(within(nav()).getByRole('link', { name: /^Proposals/ })).toHaveTextContent('2'),
+      // W4f (ADR 0135): Proposals are in the LegendKeeper group, closed here.
+      expect(within(nav()).getByRole('link', { name: /^Proposals/, hidden: true })).toHaveTextContent('2'),
     );
     expect(screen.getByTestId('pending-elsewhere')).toHaveTextContent('test 5');
     await user.selectOptions(await switcher(), 'test');
     await waitFor(() =>
-      expect(within(nav()).getByRole('link', { name: /^Proposals/ })).toHaveTextContent('5'),
+      expect(within(nav()).getByRole('link', { name: /^Proposals/, hidden: true })).toHaveTextContent('5'),
     );
     expect(screen.getByTestId('pending-elsewhere')).toHaveTextContent('baisheng 2');
   });

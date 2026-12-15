@@ -82,18 +82,7 @@ describe('serving wiki images', () => {
 });
 
 describe('GET /api/admin/wiki/images', () => {
-  it('reports the completeness, plainly clean or not, to the owner only', async () => {
-    const r = await stack.get('/api/admin/wiki/images');
-    expect(r.status).toBe(200);
-    const body = r.json as { clean: boolean; verdict: string };
-    // No image pass has run on this wiki: never "clean" by having nothing to check (images.test.ts has clean).
-    expect(body.clean).toBe(false);
-    expect(body.verdict).toBe(
-      'Not clean: no image pass has run on this wiki yet. The switch-over (W3) stays blocked until this report is clean.',
-    );
-    expect(((await stack.get('/api/admin/wiki/images?quick=1')).json as { clean: boolean }).clean).toBe(
-      false,
-    );
-    expect((await stack.get('/api/admin/wiki/images', { cookie: null })).status).toBe(401);
+  it('is gone with the shadow sync’s Wiki page (W4f, ADR 0135): the switch-over check reports completeness', async () => {
+    expect((await stack.get('/api/admin/wiki/images')).status).toBe(404);
   });
 });

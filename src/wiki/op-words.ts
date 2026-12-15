@@ -4,6 +4,7 @@
  * uid will lead: never just "deletes".
  */
 import type { Op } from './revisions.js';
+import { typeOpWords } from './type-changes.js';
 
 /** How a record a draft names is said: an existing record by its name, a `$ref` by what made it. */
 export interface OpNamer {
@@ -131,5 +132,11 @@ export function operationWords(op: Op, say: OpNamer): string {
       return `links ${say.entity(op.from)} to ${say.entity(op.to)} as ${op.rel === 'same_outfit' ? 'the same outfit' : op.rel === 'variant' ? 'a variant' : `a sequence${op.position !== undefined ? ` (place ${op.position + 1})` : ''}`}`;
     case 'unlink_images':
       return `unlinks ${say.entity(op.from)} and ${say.entity(op.to)} (${op.rel.replace('_', ' ')})`;
+    case 'add_type':
+    case 'add_field':
+    case 'change_field':
+    case 'remove_field':
+    case 'change_type':
+      return typeOpWords(op);
   }
 }

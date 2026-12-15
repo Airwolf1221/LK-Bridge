@@ -24,6 +24,15 @@ import {
 import { dateSpecSchema, mapAnchors, POS_MAX, type DateSpec } from './dates.js';
 import { fieldOf } from './types.js';
 import {
+  addFieldSchema,
+  addTypeSchema,
+  applyTypeOp,
+  changeFieldSchema,
+  changeTypeSchema,
+  removeFieldSchema,
+  revertTypes,
+} from './type-changes.js';
+import {
   cleanQuery,
   collectionItemSchema,
   collectionQuerySchema,
@@ -561,6 +570,12 @@ export const opSchema = z.discriminatedUnion('op', [
     })
     .strict(),
   z.object({ op: z.literal('unlink_images'), from: ref, rel: z.enum(IMAGE_LINK_RELS), to: ref }).strict(),
+  /** W4f (ADR 0135): type changes (src/wiki/type-changes.ts), revertible; what facts still use is never taken away. */
+  addTypeSchema,
+  addFieldSchema,
+  changeFieldSchema,
+  removeFieldSchema,
+  changeTypeSchema,
 ]);
 export type Op = z.infer<typeof opSchema>;
 
@@ -688,7 +703,8 @@ export interface RevertReport {
   /** Overlaps with later edits: a question each, nothing overwritten. */
   readonly questions: readonly {
     question: string;
-    kind: ItemKind;
+    /** W4f (ADR 0135): `type` for a type the revert could not take back (its key in `uid`). */
+    kind: ItemKind | 'type';
     uid: string;
     why: string;
     /** W3b amendment: the later revisions in the way (revert them first, or together with this one). */
@@ -942,7 +958,24 @@ export class Revisions {
     }
   }
 
+  /**
+   * W4f (ADR 0135): runs `fn` and, when it wrote a type, forgets the cached types afterwards: a transaction rolled back
+   * (a try-out, a preview, a refusal) must not leave the cache holding a type that was never kept.
+   */
+  private typesKept<T>(fn: () => T): T {
+    const n = this.store.typeWrites;
+    try {
+      return fn();
+    } finally {
+      if (this.store.typeWrites !== n) this.store.forgetTypes();
+    }
+  }
+
   private tryOut(rev: RevisionRow, ops: readonly Op[], firstNew: number): void {
+    this.typesKept(() => this.tryOutIn(rev, ops, firstNew));
+  }
+
+  private tryOutIn(rev: RevisionRow, ops: readonly Op[], firstNew: number): void {
     const rollback = new Error('try');
     try {
       this.db.transaction(() => {
@@ -971,7 +1004,7 @@ export class Revisions {
 
   /** Applies a draft as one transaction. Throws `CONFLICT` naming each record changed since it was read. */
   apply(uid: string): ApplyResult {
-    return this.db.transaction(() => this.applyIn(uid))();
+    return this.typesKept(() => this.db.transaction(() => this.applyIn(uid))());
   }
 
   /** What applying would change, without keeping any of it (the transaction is rolled back). */
@@ -986,6 +1019,7 @@ export class Revisions {
   } {
     const rollback = new Error('preview');
     let out: ReturnType<Revisions['preview']> | undefined;
+    const n = this.store.typeWrites;
     try {
       this.db.transaction(() => {
         const result = this.applyIn(uid, true);
@@ -1006,6 +1040,8 @@ export class Revisions {
       })();
     } catch (e) {
       if (e !== rollback) throw e;
+    } finally {
+      if (this.store.typeWrites !== n) this.store.forgetTypes();
     }
     return out!;
   }
@@ -1274,6 +1310,15 @@ export class Revisions {
     if (rows.length === 0) throw new WikiError('INVALID', 'Name a revision to revert.');
     rows.sort((a, b) => b.id - a.id);
     const names = rows.map((r) => r.uid);
+    return this.typesKept(() => this.revertTogetherIn(wikiId, rows, names, o));
+  }
+
+  private revertTogetherIn(
+    wikiId: number,
+    rows: readonly RevisionRow[],
+    names: readonly string[],
+    o: Authorship,
+  ): ApplyResult {
     return this.db.transaction(() => {
       const uid = this.open(wikiId, {
         ...o,
@@ -1889,6 +1934,12 @@ class Applier {
       case 'link_images':
       case 'unlink_images':
         return this.imageLink(o);
+      case 'add_type':
+      case 'add_field':
+      case 'change_field':
+      case 'remove_field':
+      case 'change_type':
+        return applyTypeOp(this.store, this.wiki, this.rev, o);
     }
   }
 
@@ -3658,6 +3709,9 @@ class Applier {
     const rank = (it: { kind: ItemKind; before: ItemState | null; after: ItemState }) =>
       retyped(it) ? -1 : order[it.kind] + (it.kind === 'document' && it.before !== null ? 0.5 : 0);
     const list = [...items.values()].sort((a, b) => rank(a) - rank(b));
+    // W4f (ADR 0135): a type that goes back without taking anything in use away goes back first, so the records put back
+    // below fit it (the rest go back after them).
+    revertTypes(this.store, this.wiki, this.rev, targetId, target.uid, 'first', () => '');
     // Documents whose restored name another document of this revert still holds: renamed through a temporary name.
     const renamedLater: { kind: ItemKind; id: number; goal: ItemState }[] = [];
     for (const it of list) {
@@ -3735,6 +3789,24 @@ class Applier {
       this.store.writeState(this.wiki, this.rev, r.kind, r.id, r.goal, this.touched);
     // W4c.3 (ADR 0124): collections go back to their state before (refused, naming it, if one changed again since).
     revertCollections(this.store, this.rev, targetId);
+    // W4f (ADR 0135): types go back too, after the facts (a fact the target made with a field it added goes first); while
+    // facts still use what it added, a question says so and no type changes.
+    const types = revertTypes(
+      this.store,
+      this.wiki,
+      this.rev,
+      targetId,
+      target.uid,
+      'last',
+      (text, details, items) => this.openQuestion('revert_overlap', text, details, items),
+    );
+    if (types.question)
+      questions.push({
+        question: types.question.question,
+        kind: 'type',
+        uid: types.question.type,
+        why: types.question.why,
+      });
     // W5a (ADR 0133): notes pinned to images and links between images, three ways like facts.
     const images = this.revertImageRecords(targetId, (imageId, why, extra, later) => {
       const uid = this.store.uidOf('entity', imageId);

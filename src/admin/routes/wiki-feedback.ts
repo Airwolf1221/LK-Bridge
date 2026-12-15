@@ -9,6 +9,9 @@
  *   reader) and its notes.
  * - `POST /wiki/feedback/:entry/note` `{text, status?, fixedIn?}`: the owner's note, and a status change if one is
  *   given (any status; fixed needs the version it was fixed in).
+ * - W4f (ADR 0135): `POST /wiki/feedback/:entry/changes/:change/undo`: undoes a status change or edit an agent made on
+ *   the owner's instruction (the values before it come back, recorded as an undo; refused when they changed again since).
+ *   The note takes `of` for a duplicate.
  * - `POST /wiki/feedback/brief` `{entries}`: the entries as Markdown for a build brief ("Copy for a build brief").
  *
  * Every answer passes the dashboard's redaction. No LegendKeeper request.
@@ -37,7 +40,11 @@ export const registerWikiFeedback: Register = (api, ctx) => {
   };
   const fail = (e: unknown): never => {
     if (e instanceof WikiError)
-      throw new AdminHttpError(e.code === 'NOT_FOUND' ? 404 : 400, e.code, e.message);
+      throw new AdminHttpError(
+        e.code === 'NOT_FOUND' ? 404 : e.code === 'CONFLICT' ? 409 : 400,
+        e.code,
+        e.message,
+      );
     throw e;
   };
 
@@ -101,13 +108,15 @@ export const registerWikiFeedback: Register = (api, ctx) => {
   api.post('/wiki/feedback/:entry/note', (req) => {
     const t = log(req.query as { project?: string; wiki?: string });
     const entry = (req.params as { entry: string }).entry;
-    const body = (req.body ?? {}) as { text?: unknown; status?: unknown; fixedIn?: unknown };
+    const body = (req.body ?? {}) as { text?: unknown; status?: unknown; fixedIn?: unknown; of?: unknown };
     if (typeof body.text !== 'string' || !body.text.trim())
       throw new AdminHttpError(400, 'INVALID', 'text is your note (a status change needs one too).');
     if (body.status !== undefined && !FEEDBACK_STATUSES.includes(body.status as FeedbackStatus))
       throw new AdminHttpError(400, 'INVALID', `status is one of ${FEEDBACK_STATUSES.join(', ')}.`);
     if (body.fixedIn !== undefined && typeof body.fixedIn !== 'string')
       throw new AdminHttpError(400, 'INVALID', 'fixedIn is the version it was fixed in.');
+    if (body.of !== undefined && typeof body.of !== 'string')
+      throw new AdminHttpError(400, 'INVALID', 'of is the entry it duplicates (FB-…).');
     try {
       const r = t.feedback.note(
         entry,
@@ -115,6 +124,7 @@ export const registerWikiFeedback: Register = (api, ctx) => {
           text: body.text,
           ...(body.status ? { status: body.status as FeedbackStatus } : {}),
           ...(body.fixedIn ? { fixedIn: body.fixedIn } : {}),
+          ...(body.of ? { of: body.of } : {}),
         },
         { author: 'owner', build: ctx.deps.version, toolsHash: null },
         'owner',
@@ -125,6 +135,24 @@ export const registerWikiFeedback: Register = (api, ctx) => {
           ? `${r.entry} is now ${r.status}; your note is kept with it.`
           : `Your note is kept with ${r.entry}.`,
       };
+    } catch (e) {
+      return fail(e);
+    }
+  });
+
+  api.post('/wiki/feedback/:entry/changes/:change/undo', (req) => {
+    const t = log(req.query as { project?: string; wiki?: string });
+    const p = req.params as { entry: string; change: string };
+    const change = Number(p.change);
+    if (!Number.isInteger(change) || change < 1)
+      throw new AdminHttpError(400, 'INVALID', 'change is a number.');
+    try {
+      const r = t.feedback.undo(p.entry, change, {
+        author: 'owner',
+        build: ctx.deps.version,
+        toolsHash: null,
+      });
+      return { ...r, message: `Undone: ${r.entry} is as it was before that change.` };
     } catch (e) {
       return fail(e);
     }

@@ -20,6 +20,7 @@ export const FEEDBACK_STATUSES = [
   'retested',
   'not a defect',
   'won’t fix',
+  'duplicate',
 ] as const;
 type Status = (typeof FEEDBACK_STATUSES)[number];
 const KINDS = ['defect', 'data loss', 'ergonomics', 'documentation', 'schema request'] as const;
@@ -37,6 +38,23 @@ interface Summary {
   notes: number;
   items: string[];
   fixedIn?: string;
+  /** W4f: for a duplicate, the entry it duplicates. */
+  duplicateOf?: string;
+  /** W4f: the revision that settled it (a schema request answered by a type change). */
+  settledBy?: string;
+}
+
+/** W4f (ADR 0135): what an agent changed on the owner's instruction, or the owner's undo of it. */
+interface Change {
+  id: number;
+  kind: 'status' | 'edit' | 'undo';
+  author: string;
+  ownerWords: string | null;
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+  at: number;
+  undoes?: number;
+  undoneBy?: number;
 }
 
 interface ListPayload {
@@ -66,6 +84,26 @@ interface Entry extends Omit<Summary, 'items' | 'notes'> {
   }[];
   build: string | null;
   toolsHash: string | null;
+  /** Absent from an older bridge. */
+  changes?: Change[];
+}
+
+/** A change's values in words: “status fixed (in r_…)”, “title “…””, “items r_…, e_…”. */
+function valuesText(v: Record<string, unknown>): string {
+  return Object.entries(v)
+    .filter(([, x]) => x !== null && x !== undefined)
+    .map(([k, x]) =>
+      k === 'status'
+        ? String(x)
+        : k === 'fixedIn'
+          ? `fixed in ${String(x)}`
+          : k === 'duplicateOf'
+            ? `of ${String(x)}`
+            : k === 'items'
+              ? `items ${(x as string[]).join(', ') || 'none'}`
+              : `${k} “${String(x)}”`,
+    )
+    .join(', ');
 }
 
 const SEVERITY_TONE: Record<string, 'bad' | 'warn' | 'neutral'> = {
@@ -80,6 +118,7 @@ const STATUS_TONE: Record<Status, 'neutral' | 'info' | 'ok' | 'warn'> = {
   retested: 'ok',
   'not a defect': 'neutral',
   'won’t fix': 'neutral',
+  duplicate: 'neutral',
 };
 
 const qs = (o: Record<string, string>) => {
@@ -244,6 +283,7 @@ function Detail(props: { entry: string; now: number; onChanged: () => void }) {
   const [text, setText] = useState('');
   const [status, setStatus] = useState<Status | ''>('');
   const [fixedIn, setFixedIn] = useState('');
+  const [of, setOf] = useState('');
   const [said, setSaid] = useState<string | null>(null);
   if (e.error) return <ErrorNote error={e.error} onRetry={e.reload} />;
   if (!e.data) return <Loading />;
@@ -255,6 +295,7 @@ function Detail(props: { entry: string; now: number; onChanged: () => void }) {
         text,
         ...(status ? { status } : {}),
         ...(status === 'fixed' ? { fixedIn } : {}),
+        ...(status === 'duplicate' ? { of } : {}),
       }),
     );
     if (out) {
@@ -262,6 +303,17 @@ function Detail(props: { entry: string; now: number; onChanged: () => void }) {
       setText('');
       setStatus('');
       setFixedIn('');
+      setOf('');
+      e.reload();
+      props.onChanged();
+    }
+  };
+  const undo = async (change: number) => {
+    const out = await run(() =>
+      api.post<{ message: string }>(`/wiki/feedback/${f.entry}/changes/${change}/undo`, {}),
+    );
+    if (out) {
+      setSaid(out.message);
       e.reload();
       props.onChanged();
     }
@@ -298,6 +350,8 @@ function Detail(props: { entry: string; now: number; onChanged: () => void }) {
           {f.build && <> · build {f.build}</>}
           {f.toolsHash && <> · tools {f.toolsHash}</>}
           {f.fixedIn && <> · fixed in {f.fixedIn}</>}
+          {f.duplicateOf && <> · a duplicate of {f.duplicateOf}</>}
+          {f.settledBy && <> · settled by {f.settledBy}</>}
         </dd>
       </dl>
       {f.items.length > 0 && (
@@ -338,6 +392,37 @@ function Detail(props: { entry: string; now: number; onChanged: () => void }) {
           </ol>
         </>
       )}
+      {(f.changes ?? []).some((c) => c.kind !== 'undo') && (
+        <>
+          <h4>Changed on your instruction</h4>
+          <ol data-testid="changes">
+            {(f.changes ?? [])
+              .filter((c) => c.kind !== 'undo')
+              .map((c) => (
+                <li key={c.id} data-change={c.id}>
+                  <span data-testid="set-by">
+                    {c.kind === 'status' ? `${valuesText(c.after)}: set` : `${valuesText(c.after)}: changed`}{' '}
+                    by {authorText(c.author)} on the owner’s instruction: ‘{c.ownerWords}’
+                  </span>{' '}
+                  <span className="muted small-text">
+                    {fmtAgo(c.at, props.now)} · was {valuesText(c.before) || 'unset'}
+                  </span>{' '}
+                  {c.undoneBy !== undefined ? (
+                    <Badge tone="neutral">undone</Badge>
+                  ) : (
+                    <Button
+                      busy={busy}
+                      onClick={() => void undo(c.id)}
+                      aria-label={`Undo the change ${c.id} to ${f.entry}`}
+                    >
+                      Undo
+                    </Button>
+                  )}
+                </li>
+              ))}
+          </ol>
+        </>
+      )}
       <label htmlFor={`note-${f.entry}`}>Your note</label>
       <textarea
         id={`note-${f.entry}`}
@@ -357,6 +442,12 @@ function Detail(props: { entry: string; now: number; onChanged: () => void }) {
           ))}
         </select>
       </label>
+      {status === 'duplicate' && (
+        <label>
+          A duplicate of (FB-…){' '}
+          <input type="text" value={of} maxLength={12} onChange={(x) => setOf(x.target.value)} />
+        </label>
+      )}
       {status === 'fixed' && (
         <label>
           Fixed in (the version){' '}
@@ -366,7 +457,9 @@ function Detail(props: { entry: string; now: number; onChanged: () => void }) {
       <div className="actions">
         <Button
           busy={busy}
-          disabled={!text.trim() || (status === 'fixed' && !fixedIn.trim())}
+          disabled={
+            !text.trim() || (status === 'fixed' && !fixedIn.trim()) || (status === 'duplicate' && !of.trim())
+          }
           onClick={() => void save()}
           aria-label={`Save the note on ${f.entry}`}
         >

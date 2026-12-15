@@ -534,7 +534,30 @@ export class WikiStore {
       )
       .run(wikiId, key, v, JSON.stringify(def), approved ? 1 : 0, this.now());
     this.types.delete(`${wikiId}:${key}`);
+    this.typeWrites++;
     return v;
+  }
+
+  /**
+   * W4f (ADR 0135): every version of a type removed (a revert of the revision that added it, nothing of the type left).
+   * Its versions are put back by writing the definition again (a revert of that revert).
+   */
+  removeType(wikiId: number, key: string): void {
+    this.db.prepare('DELETE FROM types WHERE wiki_id = ? AND key = ?').run(wikiId, key);
+    this.types.delete(`${wikiId}:${key}`);
+    this.typeWrites++;
+  }
+
+  /**
+   * W4f (ADR 0135): how many times a type was written since the store opened. A revision that changes a type and is then
+   * rolled back (a preview, a refused apply) leaves the cache holding what was rolled back: the caller compares this
+   * count before and after, and forgets the cache when it moved.
+   */
+  typeWrites = 0;
+
+  /** W4f: forgets every cached type definition (they are read again from the wiki). */
+  forgetTypes(): void {
+    this.types.clear();
   }
 
   // --------------------------------------------------------------------------------------------- lookups

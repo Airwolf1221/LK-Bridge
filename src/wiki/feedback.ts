@@ -36,6 +36,7 @@ export const FEEDBACK_STATUSES = [
   'retested',
   'not a defect',
   'won’t fix',
+  'duplicate',
 ] as const;
 export type FeedbackStatus = (typeof FEEDBACK_STATUSES)[number];
 /** Stored with a plain apostrophe (the SQL check's); shown with a typographic one. */
@@ -46,6 +47,7 @@ const STORED_STATUS: Record<FeedbackStatus, string> = {
   retested: 'retested',
   'not a defect': 'not a defect',
   'won’t fix': "won't fix",
+  duplicate: 'duplicate',
 };
 const shownStatus = (s: string): FeedbackStatus => (s === "won't fix" ? 'won’t fix' : (s as FeedbackStatus));
 /** What an agent may set, each with the statuses it may follow. */
@@ -55,6 +57,14 @@ export const AGENT_STATUSES: Readonly<Partial<Record<FeedbackStatus, readonly Fe
   // A fix confirmed by retesting.
   retested: ['fixed'],
 };
+/**
+ * W4f (ADR 0135, the owner's decision of 15 December 2026): the owner's statuses. An agent sets one only on the owner's
+ * instruction in the conversation, giving the owner's own words (`ownerWords`); every such change is recorded and the
+ * owner can undo it on the Feedback page.
+ */
+export const OWNER_STATUSES: readonly FeedbackStatus[] = ['fixed', 'not a defect', 'won’t fix', 'duplicate'];
+/** The owner's words that ask for a change: kept with it, at most this long. */
+export const OWNER_WORDS_MAX = 1000;
 /** Entries still needing something: the owner's attention (observed, reproduced) or a retest (fixed). */
 export const OPEN_STATUSES: readonly FeedbackStatus[] = ['observed', 'reproduced', 'fixed'];
 export const CANON_EFFECTS = ['none', 'prevented', 'changed'] as const;
@@ -122,12 +132,18 @@ export interface FeedbackSummary {
   readonly notes: number;
   readonly items: readonly string[];
   readonly fixedIn?: string;
+  /** W4f: for a duplicate, the entry it duplicates. */
+  readonly duplicateOf?: string;
+  /** W4f: the revision that settled it (a schema request answered by a type change). */
+  readonly settledBy?: string;
 }
 
 export interface FeedbackEntry extends Omit<FeedbackSummary, 'items' | 'notes'> {
   readonly report: FeedbackReport;
   readonly items: readonly FeedbackItem[];
   readonly notes: readonly FeedbackNote[];
+  /** W4f: changes made on the owner's instruction (and undos), oldest first. */
+  readonly changes: readonly FeedbackChange[];
   readonly toolsHash: string | null;
   readonly build: string | null;
 }
@@ -158,6 +174,35 @@ interface Row {
   readonly build: string | null;
   readonly created_at: number;
   readonly updated_at: number;
+  readonly duplicate_of: number | null;
+  readonly settled_by: string | null;
+}
+
+/** W4f: what an entry's change touched, before and after (only the fields it changed). */
+export interface FeedbackValues {
+  readonly status?: FeedbackStatus;
+  readonly fixedIn?: string | null;
+  readonly duplicateOf?: string | null;
+  readonly title?: string;
+  readonly kind?: FeedbackKind;
+  readonly severity?: FeedbackSeverity;
+  readonly items?: readonly string[];
+}
+
+/** W4f: a status change or edit made on the owner's instruction, or the owner's undo of one. */
+export interface FeedbackChange {
+  readonly id: number;
+  readonly kind: 'status' | 'edit' | 'undo';
+  readonly author: string;
+  /** The owner's words asking for it (none on the owner's own undo). */
+  readonly ownerWords: string | null;
+  readonly before: FeedbackValues;
+  readonly after: FeedbackValues;
+  readonly at: number;
+  /** For an undo: the change it undid. */
+  readonly undoes?: number;
+  /** The undo that undid this change. */
+  readonly undoneBy?: number;
 }
 
 type ItemKind = 'revision' | 'entity' | 'document' | 'block' | 'fact' | 'finding' | 'question' | 'point';
@@ -171,6 +216,10 @@ const ITEM_PREFIX: Readonly<Record<string, ItemKind>> = {
   q: 'question',
   u: 'point',
 };
+
+/** A value (or a list of item uids, in any order) as comparable text. */
+const canonicalList = (v: unknown): string =>
+  JSON.stringify(Array.isArray(v) ? [...(v as string[])].sort() : (v ?? null));
 
 /** FB-001, FB-012, FB-1234. */
 export const entryName = (n: number): string => `FB-${String(n).padStart(3, '0')}`;
@@ -466,7 +515,345 @@ export class Feedback {
       notes,
       items: this.itemUids(r.id),
       ...(r.fixed_in ? { fixedIn: r.fixed_in } : {}),
+      ...(r.duplicate_of !== null ? { duplicateOf: this.nameOfId(r.duplicate_of) } : {}),
+      ...(r.settled_by ? { settledBy: r.settled_by } : {}),
     };
+  }
+
+  private nameOfId(id: number): string {
+    return entryName(
+      this.db.prepare<[number], { number: number }>('SELECT number FROM feedback WHERE id = ?').get(id)!
+        .number,
+    );
+  }
+
+  /** W4f: the changes made on the owner's instruction, and the owner's undos, oldest first. */
+  changes(entry: string): FeedbackChange[] {
+    const r = this.row(entry);
+    return this.db
+      .prepare<
+        [number],
+        {
+          id: number;
+          kind: 'status' | 'edit' | 'undo';
+          author: string;
+          owner_words: string | null;
+          before: string;
+          after: string;
+          undoes: number | null;
+          undone_by: number | null;
+          created_at: number;
+        }
+      >('SELECT * FROM feedback_changes WHERE feedback_id = ? ORDER BY id')
+      .all(r.id)
+      .map((c) => ({
+        id: c.id,
+        kind: c.kind,
+        author: c.author,
+        ownerWords: c.owner_words,
+        before: JSON.parse(c.before) as FeedbackValues,
+        after: JSON.parse(c.after) as FeedbackValues,
+        at: c.created_at,
+        ...(c.undoes !== null ? { undoes: c.undoes } : {}),
+        ...(c.undone_by !== null ? { undoneBy: c.undone_by } : {}),
+      }));
+  }
+
+  /** The values a change may touch, as the entry holds them now. */
+  private values(r: Row): Required<FeedbackValues> {
+    return {
+      status: shownStatus(r.status),
+      fixedIn: r.fixed_in,
+      duplicateOf: r.duplicate_of !== null ? this.nameOfId(r.duplicate_of) : null,
+      title: r.title,
+      kind: r.kind as FeedbackKind,
+      severity: r.severity as FeedbackSeverity,
+      items: this.itemUids(r.id),
+    };
+  }
+
+  /** The owner's words, as kept; refused, saying why, when there are none. */
+  private ownerWords(words: string | undefined, what: string): string {
+    if (!words?.trim())
+      throw new WikiError(
+        'OWNER_WORDS_REQUIRED',
+        `${what} is the owner’s to decide: an agent makes it only when the owner asks for it in this conversation, giving ownerWords (the owner’s own words asking for it). Never on your own judgement, not even after you fixed something yourself. Nothing was changed.`,
+      );
+    return this.clean(words, 'ownerWords', OWNER_WORDS_MAX);
+  }
+
+  /** Writes values to an entry (only those given), in the caller's transaction. */
+  private writeValues(r: Row, v: FeedbackValues, now: number): void {
+    const set: string[] = [];
+    const args: (string | number | null)[] = [];
+    const put = (col: string, val: string | number | null) => {
+      set.push(`${col} = ?`);
+      args.push(val);
+    };
+    if (v.status !== undefined) put('status', STORED_STATUS[v.status]);
+    if (v.fixedIn !== undefined) put('fixed_in', v.fixedIn);
+    if (v.duplicateOf !== undefined)
+      put('duplicate_of', v.duplicateOf === null ? null : this.row(v.duplicateOf).id);
+    if (v.title !== undefined) put('title', v.title);
+    if (v.kind !== undefined) put('kind', v.kind);
+    if (v.severity !== undefined) put('severity', v.severity);
+    put('updated_at', now);
+    this.db.prepare(`UPDATE feedback SET ${set.join(', ')} WHERE id = ?`).run(...args, r.id);
+    if (v.items !== undefined) {
+      this.db.prepare('DELETE FROM feedback_items WHERE feedback_id = ?').run(r.id);
+      const link = this.db.prepare('INSERT OR IGNORE INTO feedback_items (feedback_id, uid) VALUES (?, ?)');
+      for (const uid of v.items) link.run(r.id, uid);
+    }
+  }
+
+  private recordChange(
+    r: Row,
+    kind: 'status' | 'edit' | 'undo',
+    author: string,
+    words: string | null,
+    before: FeedbackValues,
+    after: FeedbackValues,
+    now: number,
+    undoes?: number,
+  ): number {
+    return Number(
+      this.db
+        .prepare(
+          'INSERT INTO feedback_changes (feedback_id, kind, author, owner_words, before, after, undoes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run(r.id, kind, author, words, JSON.stringify(before), JSON.stringify(after), undoes ?? null, now)
+        .lastInsertRowid,
+    );
+  }
+
+  /**
+   * W4f (the owner's decision of 15 December 2026): an agent sets one of the owner's statuses (fixed, not a defect,
+   * won't fix, duplicate of another entry) on the owner's instruction, with the owner's own words. Recorded with who,
+   * when, the words, and the values before and after; the owner can undo it on the Feedback page.
+   */
+  ownerStatus(
+    entry: string,
+    o: { status: FeedbackStatus; ownerWords?: string; text?: string; fixedIn?: string; of?: string },
+    stamp: FeedbackStamp,
+  ): { entry: string; status: FeedbackStatus; change: number } {
+    if (!OWNER_STATUSES.includes(o.status))
+      throw new WikiError(
+        'INVALID',
+        `${o.status} is not one of the owner’s statuses (${OWNER_STATUSES.join(', ')}).`,
+      );
+    const words = this.ownerWords(o.ownerWords, `Setting ${o.status}`);
+    const r = this.row(entry);
+    const name = entryName(r.number);
+    const now = this.svc.store.now();
+    const was = this.values(r);
+    if (was.status === o.status && o.status !== 'duplicate')
+      throw new WikiError('INVALID', `${name} is already ${o.status}.`);
+    const fixedIn = o.fixedIn?.trim();
+    if (o.status === 'fixed' && !fixedIn)
+      throw new WikiError(
+        'INVALID',
+        'fixed needs the version it was fixed in (fixedIn), so a retest knows what to test.',
+      );
+    if (fixedIn && fixedIn.length > 80) throw new WikiError('INVALID', 'fixedIn is at most 80 characters.');
+    let of: string | null = null;
+    if (o.status === 'duplicate') {
+      if (!o.of) throw new WikiError('INVALID', 'duplicate needs of: the entry it duplicates (FB-…).');
+      of = entryName(this.row(o.of).number);
+      if (of === name) throw new WikiError('INVALID', `${name} cannot duplicate itself.`);
+    }
+    const after: FeedbackValues = {
+      status: o.status,
+      ...(o.status === 'fixed' ? { fixedIn: fixedIn! } : {}),
+      duplicateOf: of,
+    };
+    const before: FeedbackValues = {
+      status: was.status,
+      ...(o.status === 'fixed' ? { fixedIn: was.fixedIn } : {}),
+      duplicateOf: was.duplicateOf,
+    };
+    const text = o.text
+      ? this.clean(o.text, 'text')
+      : `Set ${o.status}${of ? ` of ${of}` : ''} on the owner’s instruction.`;
+    let change = 0;
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          'INSERT INTO feedback_notes (feedback_id, text, status_from, status_to, author, tools_hash, build, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run(
+          r.id,
+          text,
+          STORED_STATUS[was.status],
+          STORED_STATUS[o.status],
+          stamp.author,
+          stamp.toolsHash ?? null,
+          stamp.build ?? null,
+          now,
+        );
+      this.writeValues(r, after, now);
+      change = this.recordChange(r, 'status', stamp.author, words, before, after, now);
+    })();
+    wikiChanged({ wiki: this.wiki, change: 'feedback' });
+    return { entry: name, status: o.status, change };
+  }
+
+  /**
+   * W4f: an entry's title, kind, severity or items changed (items given whole), on the owner's instruction with the
+   * owner's own words. Notes stay append-only. Recorded and undoable as a status change is.
+   */
+  edit(
+    entry: string,
+    o: {
+      title?: string;
+      kind?: FeedbackKind;
+      severity?: FeedbackSeverity;
+      items?: readonly string[];
+      ownerWords?: string;
+    },
+    stamp: FeedbackStamp,
+  ): { entry: string; changed: string[]; change: number } {
+    const words = this.ownerWords(o.ownerWords, 'Editing an entry');
+    const r = this.row(entry);
+    const name = entryName(r.number);
+    const was = this.values(r);
+    const after: { -readonly [K in keyof FeedbackValues]: FeedbackValues[K] } = {};
+    if (o.title !== undefined) {
+      const t = this.clean(o.title, 'title', FEEDBACK_LIMITS.title);
+      if (t !== was.title) after.title = t;
+    }
+    if (o.kind !== undefined) {
+      if (!FEEDBACK_KINDS.includes(o.kind))
+        throw new WikiError('INVALID', `kind is one of ${FEEDBACK_KINDS.join(', ')}.`);
+      if (o.kind !== was.kind) after.kind = o.kind;
+    }
+    if (o.severity !== undefined) {
+      if (!FEEDBACK_SEVERITIES.includes(o.severity))
+        throw new WikiError('INVALID', `severity is one of ${FEEDBACK_SEVERITIES.join(', ')}.`);
+      if (o.severity !== was.severity) after.severity = o.severity;
+    }
+    if (o.items !== undefined) {
+      const items = this.items(o.items).map((i) => i.uid);
+      if (canonicalList(items) !== canonicalList(was.items)) after.items = items;
+    }
+    const changed = Object.keys(after);
+    if (changed.length === 0)
+      throw new WikiError(
+        'INVALID',
+        `Nothing to change: give title, kind, severity or items different from ${name}’s.`,
+      );
+    const before = Object.fromEntries(
+      changed.map((k) => [k, was[k as keyof FeedbackValues]]),
+    ) as FeedbackValues;
+    const now = this.svc.store.now();
+    let change = 0;
+    this.db.transaction(() => {
+      this.writeValues(r, after, now);
+      change = this.recordChange(r, 'edit', stamp.author, words, before, after, now);
+    })();
+    wikiChanged({ wiki: this.wiki, change: 'feedback' });
+    return { entry: name, changed, change };
+  }
+
+  /**
+   * W4f: the owner undoes a change an agent made on their instruction, from the Feedback page: the values before it
+   * come back, recorded as an undo. Refused when the entry changed those values again since (undo that first).
+   */
+  undo(
+    entry: string,
+    change: number,
+    stamp: FeedbackStamp,
+  ): { entry: string; undone: number; change: number } {
+    const r = this.row(entry);
+    const name = entryName(r.number);
+    const c = this.changes(entry).find((x) => x.id === change);
+    if (!c || c.kind === 'undo') throw new WikiError('NOT_FOUND', `${name} has no change ${change} to undo.`);
+    if (c.undoneBy !== undefined) throw new WikiError('INVALID', `That change to ${name} is already undone.`);
+    const now = this.values(r);
+    const keys = Object.keys(c.after) as (keyof FeedbackValues)[];
+    const moved = keys.filter((k) => canonicalList(now[k]) !== canonicalList(c.after[k] ?? null));
+    if (moved.length)
+      throw new WikiError(
+        'CONFLICT',
+        `${name}’s ${moved.join(', ')} changed again since: undo the later change first.`,
+      );
+    const at = this.svc.store.now();
+    let id = 0;
+    this.db.transaction(() => {
+      this.writeValues(r, c.before, at);
+      if (c.before.status !== undefined && c.before.status !== c.after.status)
+        this.db
+          .prepare(
+            'INSERT INTO feedback_notes (feedback_id, text, status_from, status_to, author, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+          )
+          .run(
+            r.id,
+            `Undid ${c.after.status} set by ${c.author}.`,
+            STORED_STATUS[c.after.status!],
+            STORED_STATUS[c.before.status],
+            stamp.author,
+            at,
+          );
+      id = this.recordChange(r, 'undo', stamp.author, null, c.after, c.before, at, c.id);
+      this.db.prepare('UPDATE feedback_changes SET undone_by = ? WHERE id = ?').run(id, c.id);
+    })();
+    wikiChanged({ wiki: this.wiki, change: 'feedback' });
+    return { entry: name, undone: c.id, change: id };
+  }
+
+  /**
+   * W4f (ADR 0135): a schema request settled by a type change the owner agreed to: the revision is linked, a note says
+   * so, and the entry is fixed in that revision (a retest confirms it).
+   */
+  settle(
+    entry: string,
+    revision: string,
+    stamp: FeedbackStamp,
+    ownerWords: string,
+  ): { entry: string; settledBy: string } {
+    const r = this.row(entry);
+    const name = entryName(r.number);
+    if (r.kind !== 'schema request')
+      throw new WikiError(
+        'INVALID',
+        `${name} is a ${r.kind}, not a schema request: only a schema request is settled by a type change.`,
+      );
+    const was = this.values(r);
+    const now = this.svc.store.now();
+    this.db.transaction(() => {
+      this.db.prepare('UPDATE feedback SET settled_by = ? WHERE id = ?').run(revision, r.id);
+      this.db
+        .prepare('INSERT OR IGNORE INTO feedback_items (feedback_id, uid) VALUES (?, ?)')
+        .run(r.id, revision);
+      if (was.status !== 'fixed' && was.status !== 'retested') {
+        this.db
+          .prepare(
+            'INSERT INTO feedback_notes (feedback_id, text, status_from, status_to, author, tools_hash, build, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          )
+          .run(
+            r.id,
+            `Settled by ${revision}, a type change the owner agreed to.`,
+            STORED_STATUS[was.status],
+            STORED_STATUS.fixed,
+            stamp.author,
+            stamp.toolsHash ?? null,
+            stamp.build ?? null,
+            now,
+          );
+        const after: FeedbackValues = { status: 'fixed', fixedIn: revision };
+        this.writeValues(r, after, now);
+        this.recordChange(
+          r,
+          'status',
+          stamp.author,
+          ownerWords,
+          { status: was.status, fixedIn: was.fixedIn },
+          after,
+          now,
+        );
+      }
+    })();
+    wikiChanged({ wiki: this.wiki, change: 'feedback' });
+    return { entry: name, settledBy: revision };
   }
 
   /** One entry in full: its report, its items (each with its words and where it opens) and its notes. */
@@ -512,6 +899,7 @@ export class Feedback {
         })),
       toolsHash: r.tools_hash,
       build: r.build,
+      changes: this.changes(entry),
     };
   }
 
@@ -694,7 +1082,7 @@ export class Feedback {
    */
   note(
     entry: string,
-    o: { text: string; status?: FeedbackStatus; fixedIn?: string; items?: readonly string[] },
+    o: { text: string; status?: FeedbackStatus; fixedIn?: string; items?: readonly string[]; of?: string },
     stamp: FeedbackStamp,
     by: 'agent' | 'owner',
   ): { entry: string; status: FeedbackStatus; notes: number } {
@@ -710,7 +1098,7 @@ export class Feedback {
       if (!after)
         throw new WikiError(
           'INVALID',
-          `${to} is the owner’s to set, on the dashboard’s Feedback page. You may set reproduced (with the smaller reproduction) or retested (a fix confirmed), with your note as the evidence.`,
+          `${to} is the owner’s to set: on the dashboard’s Feedback page, or by you only when the owner asks for it in this conversation (action status with ownerWords, the owner’s own words). You may set reproduced (with the smaller reproduction) or retested (a fix confirmed), with your note as the evidence.`,
         );
       if (!after.includes(from))
         throw new WikiError(
@@ -725,6 +1113,14 @@ export class Feedback {
         'fixed needs the version it was fixed in (fixedIn), so a retest knows what to test.',
       );
     if (fixedIn && fixedIn.length > 80) throw new WikiError('INVALID', 'fixedIn is at most 80 characters.');
+    // W4f: a duplicate names the entry it duplicates.
+    let duplicateOf: number | null = r.duplicate_of;
+    if (to === 'duplicate') {
+      if (!o.of) throw new WikiError('INVALID', 'duplicate needs of: the entry it duplicates (FB-…).');
+      const of = this.row(o.of);
+      if (of.id === r.id) throw new WikiError('INVALID', `${name} cannot duplicate itself.`);
+      duplicateOf = of.id;
+    } else if (to) duplicateOf = null;
     const items = this.items(o.items);
     const count = this.db
       .prepare<[number], { n: number }>('SELECT COUNT(*) AS n FROM feedback_notes WHERE feedback_id = ?')
@@ -752,8 +1148,10 @@ export class Feedback {
         );
       if (to)
         this.db
-          .prepare('UPDATE feedback SET status = ?, fixed_in = ?, updated_at = ? WHERE id = ?')
-          .run(STORED_STATUS[to], to === 'fixed' ? fixedIn! : r.fixed_in, now, r.id);
+          .prepare(
+            'UPDATE feedback SET status = ?, fixed_in = ?, duplicate_of = ?, updated_at = ? WHERE id = ?',
+          )
+          .run(STORED_STATUS[to], to === 'fixed' ? fixedIn! : r.fixed_in, duplicateOf, now, r.id);
       else this.db.prepare('UPDATE feedback SET updated_at = ? WHERE id = ?').run(now, r.id);
       const link = this.db.prepare('INSERT OR IGNORE INTO feedback_items (feedback_id, uid) VALUES (?, ?)');
       for (const i of items) link.run(r.id, i.uid);

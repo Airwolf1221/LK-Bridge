@@ -4,9 +4,10 @@
  * W4f (ADR 0135) on the dashboard: the Overview's Wiki card (the date the wiki became primary, moved from the shadow
  * sync's Wiki page; "Read the wiki"; the revisions not reviewed, the questions waiting, the open feedback and the
  * unreviewed images, each a link to its page); the Wiki page gone; Review, Wiki Questions and Feedback with no choice of
- * wiki.
+ * wiki. The Feedback page shows what an agent set on the owner's instruction, with the owner's words, and undoes it.
  */
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { baseRoutes, controls, installApi, renderApp, SESSION, snapshot, useDom } from './helpers';
 
@@ -112,5 +113,80 @@ describe('no choice of wiki on the dashboard', () => {
     expect(api.calls.filter((c) => c.path.startsWith('/wiki')).every((c) => !c.query.includes('wiki='))).toBe(
       true,
     );
+  });
+});
+
+describe('the Feedback page: a change made on the owner’s instruction', () => {
+  const NOW = Date.now();
+  const entry = {
+    entry: 'FB-001',
+    title: 'An empty document needs an anchor',
+    kind: 'defect',
+    severity: 'friction',
+    status: 'fixed',
+    tool: 'wiki_edit',
+    author: 'mcp:Claude desktop/writer',
+    createdAt: NOW - 120_000,
+    updatedAt: NOW - 60_000,
+    fixedIn: '1.0.3',
+    report: {
+      did: { tool: 'wiki_edit' },
+      happened: 'Refused.',
+      expected: 'Accepted.',
+      canon: { effect: 'prevented' },
+      confidence: 'certain',
+    },
+    items: [],
+    notes: [],
+    build: null,
+    toolsHash: null,
+    changes: [
+      {
+        id: 7,
+        kind: 'status',
+        author: 'mcp:Claude desktop/writer',
+        ownerWords: 'Yes, FB-001 is fixed now, mark it so.',
+        before: { status: 'observed', fixedIn: null, duplicateOf: null },
+        after: { status: 'fixed', fixedIn: '1.0.3', duplicateOf: null },
+        at: NOW - 60_000,
+      },
+    ],
+  };
+
+  it('says who set it, on the owner’s instruction, in the owner’s words; the owner undoes it', async () => {
+    const api = installApi({
+      ...baseRoutes(),
+      'GET /wiki/feedback': {
+        total: 1,
+        open: 1,
+        counts: {
+          observed: 0,
+          reproduced: 0,
+          fixed: 1,
+          retested: 0,
+          'not a defect': 0,
+          'won’t fix': 0,
+          duplicate: 0,
+        },
+        entries: [{ ...entry, notes: 0, items: [] }],
+      },
+      'GET /wiki/feedback/FB-001': entry,
+      'POST /wiki/feedback/FB-001/changes/7/undo': {
+        entry: 'FB-001',
+        undone: 7,
+        change: 8,
+        message: 'Undone: FB-001 is as it was before that change.',
+      },
+    });
+    const user = userEvent.setup();
+    renderApp('/ui/wiki-feedback');
+    await user.click(await screen.findByRole('button', { name: /FB-001/ }));
+    const card = within(await screen.findByRole('article', { name: 'Entry FB-001' }));
+    expect(card.getByTestId('set-by')).toHaveTextContent(
+      /fixed, fixed in 1\.0\.3: set by .*Claude desktop.* on the owner’s instruction: ‘Yes, FB-001 is fixed now, mark it so\.’/,
+    );
+    await user.click(card.getByRole('button', { name: 'Undo the change 7 to FB-001' }));
+    await waitFor(() => expect(api.find('POST', '/wiki/feedback/FB-001/changes/7/undo')).toHaveLength(1));
+    expect(await card.findByText('Undone: FB-001 is as it was before that change.')).toBeInTheDocument();
   });
 });

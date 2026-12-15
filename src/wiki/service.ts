@@ -7,6 +7,7 @@
  * operations, preview, apply, revert; `edit` wraps a single change in a revision. Calendars and types are versioned data.
  */
 import { collectionChangeWords } from './collection-store.js';
+import { typeChangeWords } from './type-changes.js';
 import type { Narrative, Superseded } from './narrative.js';
 import { judge, judgeEventDate, describer, type Judgement } from './asof.js';
 import {
@@ -2201,6 +2202,8 @@ export class WikiService {
           return uid;
         }
       }),
+      // W4f (ADR 0135): type changes keep their own records too.
+      ...typeChangeWords(this.store, rev.id),
     ];
     return {
       revision,

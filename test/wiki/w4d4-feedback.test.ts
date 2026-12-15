@@ -290,7 +290,8 @@ describe('17. wiki_feedback: search first, notes, statuses, list and read', () =
     );
     const owners = await call(tools, { action: 'status', entry: 'FB-001', status: 'fixed', text: 'Done.' });
     expect(owners.isError).toBe(true);
-    expect(owners.text).toMatch(/fixed is the owner’s to set, on the dashboard’s Feedback page/);
+    // W4f (ADR 0135): an owner's status only with the owner's words.
+    expect(owners.text).toMatch(/OWNER_WORDS_REQUIRED.*Setting fixed is the owner’s to decide/);
     const early = await call(tools, {
       action: 'status',
       entry: 'FB-001',

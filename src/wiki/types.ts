@@ -27,6 +27,8 @@ export const fieldSchema = z
     roles: z.array(z.string().min(1)).optional(),
     /** W3a: it holds one value at a time (a merge contests two); absent: the default list (SINGLE_VALUED) decides. */
     single: z.boolean().optional(),
+    /** W4f (ADR 0135): a line for agents saying what the field holds (wiki_guide topic types shows it). */
+    about: z.string().min(1).max(300).optional(),
   })
   .strict();
 export type FieldDef = z.infer<typeof fieldSchema>;
@@ -41,6 +43,8 @@ export const typeDefinitionSchema = z
     incarnations: z.boolean().optional(),
     /** What publishing scaffolding exports for this type (design topic 6; open, defined in a later stage). */
     exportLevels: z.record(z.string(), z.unknown()).optional(),
+    /** W4f (ADR 0135): a line for agents saying what the type is for. */
+    about: z.string().min(1).max(300).optional(),
   })
   .strict();
 export type TypeDefinition = z.infer<typeof typeDefinitionSchema>;

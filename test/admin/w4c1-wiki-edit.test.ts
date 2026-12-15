@@ -63,7 +63,9 @@ describe('the editor’s endpoints, the live wiki a shadow', () => {
     const lk = s.stack.mock.calls.length;
     const doc = await s.stack.get(`${E}/document?uid=${s.x.biography}`);
     expect(doc.status, doc.text).toBe(200);
-    expect(doc.json).toMatchObject({ which: 'live', writable: false, document: { uid: s.x.biography } });
+    expect(doc.json).toMatchObject({ writable: false, document: { uid: s.x.biography } });
+    // W4f (ADR 0135): one wiki: no `which`.
+    expect('which' in doc.json).toBe(false);
     expect(doc.json.blocks.length).toBeGreaterThan(2);
     const first = doc.json.blocks[0];
     const r = await s.stack.post(`${E}/save`, {
