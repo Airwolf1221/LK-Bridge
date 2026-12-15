@@ -245,7 +245,11 @@ section's save touches only the section; drafts, conflicts and live updates per 
 asks or offers floats at the caret, inside the window. **W4c.5** ([ADR 0126](adr/0126-w4c5-review-for-the-wiki.md)): Review rebuilt for
 the wiki on the old Review page's structure (every revision with its author, tool, summary and entities, each opening to
 its changes; grouped by workstream and connection; filters; Mark reviewed and Mark all reviewed; Revert with a preview,
-of several together; live on the dashboard's `wiki` event); the LegendKeeper-era Review moves to the LegendKeeper group.
+of several together; live on the dashboard's `wiki` event); the LegendKeeper-era Review moves to the LegendKeeper group. **W4c.6**
+([ADR 0127](adr/0127-w4c6-unresolved-points-are-not-questions.md)): unresolved points are not questions (the owner's
+decision): what is not established is a point on its entity, recorded, reworded, narrowed and settled in revisions; the
+import's questions from Unresolved Material became points (migration 0017); an unresolved fact cites a point; the entity
+page's tab is "Unresolved", and the Questions page shows only what the owner must decide.
 
 ### W5: maps, timelines and the gallery
 

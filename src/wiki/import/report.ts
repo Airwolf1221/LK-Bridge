@@ -151,8 +151,13 @@ export interface ImportReport {
   relationships: {
     short: { relationship: string; page: string; found: number; unresolved: string[] }[];
   };
-  /** W2b (amendment D): open questions made from pages' "Unresolved Material" sections, by page. */
+  /**
+   * W4b.1 (ADR 0120): the import's own questions for the owner (a mononym's surname), each about its point. Before
+   * W4c.6 this also counted the "Unresolved Material" items, by page (`pages` stays, empty).
+   */
   questions: { created: number; pages: { page: string; count: number }[] };
+  /** W2b (amendment D), W4c.6 (ADR 0127): unresolved points: each "Unresolved Material" item, by page, and each fact's. */
+  points: { created: number; pages: { page: string; count: number }[] };
   /** W2b: the image pass (absent when it did not run). */
   imagePass?: ImagesReport;
   mentions: {
@@ -368,6 +373,7 @@ export function emptyReport(wiki: string, kind: ImportReport['kind']): ImportRep
     grouping: { rejoined: [], likelySplits: [], joins: [], declined: [], rulings: [], types: [] },
     relationships: { short: [] },
     questions: { created: 0, pages: [] },
+    points: { created: 0, pages: [] },
     mentions: { total: 0, resolved: 0, unresolved: [] },
     facts: {
       mapped: 0,
@@ -569,10 +575,11 @@ export function detailLines(r: ImportReport): string[] {
     );
     for (const c of r.identity.candidates) lines.push(`  - ${c.subject}: ${c.why}`);
   }
-  if (r.questions.created)
+  if (r.points.created)
     lines.push(
-      `Open questions from “Unresolved Material”: ${n(r.questions.created)} on ${n(r.questions.pages.length)} pages.`,
+      `Unresolved points: ${n(r.points.created)}, ${n(r.points.pages.reduce((a, p) => a + p.count, 0))} from “Unresolved Material” on ${n(r.points.pages.length)} pages.`,
     );
+  if (r.questions.created) lines.push(`Questions for the owner: ${n(r.questions.created)}.`);
   // W2b (ADR 0108, part 4 item 5): every mention and typed link whose target is not in the snapshots, with its page.
   const gone = missingTargets(r);
   if (gone.mentions.length || gone.links.length) {

@@ -117,6 +117,25 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
           'wiki: the held-names recheck failed',
         );
       }
+      // W4c.6 (ADR 0127): what migration 0017 carried forward, said once at start (the ADR's live counts).
+      try {
+        const n = (sql: string) => svc.db.prepare<[], { n: number }>(sql).get()!.n;
+        const became = n('SELECT COUNT(*) AS n FROM questions WHERE became_point IS NOT NULL');
+        if (became)
+          o.log?.info(
+            {
+              becamePoints: became,
+              openPoints: n("SELECT COUNT(*) AS n FROM points WHERE state = 'open'"),
+              settledPoints: n("SELECT COUNT(*) AS n FROM points WHERE state = 'settled'"),
+              openQuestions: n(
+                "SELECT COUNT(*) AS n FROM questions WHERE state = 'open' AND became_point IS NULL",
+              ),
+            },
+            'wiki: unresolved points and questions (the import’s unresolved material became points)',
+          );
+      } catch (e) {
+        o.log?.warn({ err: e instanceof Error ? e.message : String(e) }, 'wiki: counting points failed');
+      }
     },
     sync,
     imageDir: o.imageDir ?? null,

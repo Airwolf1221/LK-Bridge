@@ -172,6 +172,41 @@ describe('facts in place', () => {
     ).toBeInTheDocument();
   });
 
+  it('W4c.6: an unresolved fact records what is not established as a point, which another fact can cite', async () => {
+    const user = userEvent.setup();
+    const api = installApi(routes());
+    renderApp('/ui/w/Mehrana%20al-Khalid');
+    const form = await openFact('Mehrani');
+    await user.click(within(form).getByRole('radio', { name: /Explicitly unresolved/ }));
+    await user.type(
+      within(form).getByLabelText('What is not established?'),
+      'Whether she kept the Mehrani naming in her second life.',
+    );
+    await user.click(within(form).getByRole('button', { name: 'Save' }));
+    expect(await screen.findByTestId('saved-note')).toHaveTextContent(/^Saved as r_/);
+    const fact = factOf(x.life2, 'culture');
+    expect(api.find('POST', '/wiki/edit/facts')[0]!.body).toEqual({
+      changes: [
+        {
+          fact,
+          version: expect.any(Number) as unknown,
+          status: 'unresolved',
+          pointText: 'Whether she kept the Mehrani naming in her second life.',
+        },
+      ],
+    });
+    const cited = factForm(svc, W, fact).point!;
+    expect(cited).toMatchObject({
+      text: 'Whether she kept the Mehrani naming in her second life.',
+      open: true,
+    });
+    // Not a question for the owner.
+    expect(svc.questions(W).questions.map((q) => q.text)).not.toContain(cited.text);
+    // The form offers it to another fact of the same person.
+    const other = factOf(x.life1, 'culture');
+    expect(factForm(svc, W, other).points.map((p) => p.uid)).toContain(cited.uid);
+  });
+
   it('says a date back in words as it is typed, and refuses one it can’t read in words', async () => {
     const user = userEvent.setup();
     installApi(routes());

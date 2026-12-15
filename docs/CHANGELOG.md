@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased — W4c.6 Unresolved points are not questions
+
+What the canon has not established is recorded as an **unresolved point**, not as a question
+([ADR 0127](adr/0127-w4c6-unresolved-points-are-not-questions.md)). A point records what isn't established; a question
+asks you to decide.
+
+- **The import's 1,309 "questions" from Unresolved Material are points now**, each on its entity, with the same words,
+  items and history; one you answered is a settled point, and reverting your answer opens it again. The mononym
+  surnames' questions and every agent's question stay questions.
+- **The entity page's tab is "Unresolved"**: its points (open, then settled with what settled them), and apart from
+  them the questions waiting for you.
+- **The Questions page and Review's count show only questions.** A question about a point shows the point, and your
+  answer settles it unless you untick "My answer settles the point".
+- **An explicitly unresolved fact cites a point**: the fact form offers the open points of the person and its lives, or
+  "A new point…" with its words. It no longer opens a question.
+- **Agents** see points and questions apart (`wiki_entity`), record, reword, narrow and settle points in revisions (each
+  revertible), cite one from `wiki_set_facts` (`point`, or `pointText` to record one), and ask about one (`wiki_ask`
+  with `point`) only when the work needs it settled. `wiki_guide` says the difference, and tells the nightly and
+  enrichment work to check the order of dates with `calendar_date` rather than assuming the order of the months.
+- Migration 0017 (points; the import's questions from Unresolved Material converted; facts cite points). The live counts
+  are logged once at start. No new setting, no re-import.
+
 ## Unreleased — W4c.5 Review, rebuilt for the wiki
 
 Review is the wiki's now ([ADR 0126](adr/0126-w4c5-review-for-the-wiki.md)), on the old Review page's structure.

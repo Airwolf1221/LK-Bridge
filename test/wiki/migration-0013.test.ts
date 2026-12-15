@@ -26,7 +26,7 @@ it('carries every finding of an imported wiki forward, and then takes the new ki
   mkdirSync(before);
   // W4c.5 (ADR 0126): with 0016 too, whose revision columns today's code writes as it imports.
   for (const f of readdirSync(wikiMigrationsDir()).filter(
-    (f) => /^\d{4}_.*\.sql$/.test(f) && (f < '0013' || f.startsWith('0016')),
+    (f) => /^\d{4}_.*\.sql$/.test(f) && (f < '0013' || f >= '0016'),
   ))
     copyFileSync(join(wikiMigrationsDir(), f), join(before, f));
   const db = openDatabase(join(dir, 'wiki.db'), { allowWiki: true });

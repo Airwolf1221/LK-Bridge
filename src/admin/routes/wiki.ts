@@ -435,16 +435,23 @@ export const registerWikiReview: Register = (api, ctx) => {
     const t = target(req.query as { project?: string; wiki?: string });
     writable(t.which as 'live' | 'trial');
     const uid = (req.params as { question: string }).question;
-    const body = (req.body ?? {}) as { answer?: unknown; ruling?: { summary?: unknown } | null };
+    const body = (req.body ?? {}) as {
+      answer?: unknown;
+      ruling?: { summary?: unknown } | null;
+      settles?: unknown;
+    };
     if (typeof body.answer !== 'string' || !body.answer.trim() || body.answer.length > 2000)
       throw new AdminHttpError(400, 'INVALID', 'answer is your words, at most 2,000 characters.');
     const ruling = body.ruling ?? null;
     if (ruling !== null && (typeof ruling.summary !== 'string' || ruling.summary.length > 300))
       throw new AdminHttpError(400, 'INVALID', 'ruling.summary is text of at most 300 characters.');
     try {
+      if (body.settles !== undefined && typeof body.settles !== 'boolean')
+        throw new AdminHttpError(400, 'INVALID', 'settles is true or false.');
       const r = t.svc.answerQuestion(t.slug, uid, {
         answer: body.answer,
         ...(ruling ? { ruling: { summary: ruling.summary as string } } : {}),
+        ...(body.settles === true ? { settles: true } : {}),
       });
       return {
         revision: r.revision,

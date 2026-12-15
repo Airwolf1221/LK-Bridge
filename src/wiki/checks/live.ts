@@ -7,7 +7,7 @@
  *   kinds, and dates existing in the current calendar, the store refuses as each record is written.)
  * - b. Life spans: a fact or event dated outside its subject's existence (before a birth, after a death; for a type with
  *   a lifecycle, before its founding or establishing event, after its dissolution), judged as the as-of rule does:
- *   certainly, possibly (with the reason), or unresolved (the bound is an open question). Never invented certainty.
+ *   certainly, possibly (with the reason), or unresolved (the bound is an open unresolved point). Never invented certainty.
  * - c. Prose against facts, high precision only: a sentence that refers to an entity (a mention, or a name only it
  *   bears) beside a value of a closed vocabulary (naming culture, race or species, life state: the values in use and
  *   their aliases) that none of its facts for that property has held; and a name the entity did not hold at a date the
@@ -195,7 +195,7 @@ interface Bound {
   readonly range: Range;
   readonly fact: string;
   readonly date: string;
-  /** The bound is an open question (status unresolved). */
+  /** The bound is unresolved: the open point its fact cites (W4c.6, ADR 0127). */
   readonly unresolved: string | null;
 }
 
@@ -232,9 +232,10 @@ export class LifeSpans {
   private bound(f: FactRow | undefined, range: Range | null): Bound | null {
     if (!f || !range || !known(range)) return null;
     let unresolved: string | null = null;
-    if (f.status === 'unresolved' && f.question_id !== null) {
-      const q = this.store.question(f.question_id);
-      if (q.state === 'open') unresolved = q.uid;
+    // W4c.6 (ADR 0127): an unresolved fact cites its point.
+    if (f.status === 'unresolved' && f.point_id !== null) {
+      const p = this.store.point(f.point_id);
+      if (p.state === 'open') unresolved = p.uid;
     }
     return { range, fact: f.uid, date: this.say(f.value_date ?? f.start_date), unresolved };
   }
@@ -394,7 +395,7 @@ export function checkLifeSpans(
         key: `lifespan:${f.uid}:${j.side}`,
         entity: f.value_entity,
         item: { kind: 'fact', id: f.id },
-        text: `${name(f.value_entity)} takes part in ${name(f.subject_id)} (${spansSay(store, wikiId, date.value_date)}), ${truthWords(j.truth)} ${j.side} ${name(f.value_entity)}’s ${word} (${j.bound.date}).${j.bound.unresolved ? ` That date is an open question (${j.bound.unresolved}).` : ''}`,
+        text: `${name(f.value_entity)} takes part in ${name(f.subject_id)} (${spansSay(store, wikiId, date.value_date)}), ${truthWords(j.truth)} ${j.side} ${name(f.value_entity)}’s ${word} (${j.bound.date}).${j.bound.unresolved ? ` That date is unresolved (${j.bound.unresolved}).` : ''}`,
         details: {
           truth: j.truth,
           side: j.side,
@@ -416,7 +417,7 @@ export function checkLifeSpans(
       key: `lifespan:${f.uid}:${j.side}`,
       entity: f.subject_id,
       item: { kind: 'fact', id: f.id },
-      text: `${name(f.subject_id)}’s ${f.property} (from ${spansSay(store, wikiId, f.start_date)}) begins ${truthWords(j.truth)} ${j.side} ${word} (${j.bound.date}).${j.bound.unresolved ? ` That date is an open question (${j.bound.unresolved}).` : ''}`,
+      text: `${name(f.subject_id)}’s ${f.property} (from ${spansSay(store, wikiId, f.start_date)}) begins ${truthWords(j.truth)} ${j.side} ${word} (${j.bound.date}).${j.bound.unresolved ? ` That date is unresolved (${j.bound.unresolved}).` : ''}`,
       details: { truth: j.truth, side: j.side, fact: f.uid, bound: j.bound.fact },
     });
   }

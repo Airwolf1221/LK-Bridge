@@ -1286,15 +1286,18 @@ is where the owner sees every change to the wiki, for the selected project. Noth
 
 The **Wiki questions** page (navigation: Repository; [ADR 0114](adr/0114-w3b-live-checks-names-questions-and-the-switch-over.md))
 lists the wiki's questions for the owner, for the selected project and the trial or live wiki: an agent's `wiki_ask`
-(with its sides and context), a revert's overlap, a date a calendar change could not keep. Nothing here reads or
-writes LegendKeeper.
+(with its sides and context), a revert's overlap, a date a calendar change could not keep, the import's mononym
+surnames. Unresolved points, what the canon has not established, are not questions: they are on each entity's
+**Unresolved** tab ([ADR 0127](adr/0127-w4c6-unresolved-points-are-not-questions.md)). Nothing here reads or writes
+LegendKeeper.
 
 - **Open questions** (`GET /api/admin/wiki/questions?wiki=&state=open|answered|all`): each with its kind, who asked,
   when, the records it names. Pick a side, or answer **in your own words**; tick **This settles canon: keep my words as
   a ruling** and give a line saying what it decides, and the answer becomes a ruling too
-  (`POST /api/admin/wiki/questions/:question/answer`, `{answer, ruling?: {summary}}`; one revision by you, revertible,
-  and reverting it opens the question again). In the live wiki answers are refused while it is a shadow of
-  LegendKeeper.
+  (`POST /api/admin/wiki/questions/:question/answer`, `{answer, ruling?: {summary}, settles?}`; one revision by you,
+  revertible, and reverting it opens the question again). A question about an unresolved point shows the point, and
+  **My answer settles the point** (ticked unless you untick it) settles it with your answer in the same revision. In the
+  live wiki answers are refused while it is a shadow of LegendKeeper.
 - **Answered**: the answers, with the rulings they became. Agents read them with `wiki_open_questions`.
 
 ## Off-site copy (v2 E1b)

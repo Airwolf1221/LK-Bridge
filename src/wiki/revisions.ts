@@ -158,6 +158,12 @@ export const opSchema = z.discriminatedUnion('op', [
       start: optDate,
       end: optDate,
       status: z.enum(['established', 'deduction', 'unresolved']).optional(),
+      /** W4c.6 (ADR 0127): the unresolved point an explicitly unresolved fact cites. */
+      point: ref.nullable().optional(),
+      /**
+       * Before W4c.6 an unresolved fact cited a question: a question that is about a point (or became one) names that
+       * point here; any other is refused.
+       */
       question: ref.nullable().optional(),
       contest: ref.nullable().optional(),
       document: ref.nullable().optional(),
@@ -313,6 +319,8 @@ export const opSchema = z.discriminatedUnion('op', [
       context: z.string().min(1).max(300).optional(),
       /** W2b: a chosen uid (the import's, derived from the page, so a re-run finds it). */
       uid: uidOf('q'),
+      /** W4c.6 (ADR 0127): the unresolved point it asks about (its entity is then among the question's items). */
+      point: ref.optional(),
     })
     .strict(),
   z
@@ -321,6 +329,42 @@ export const opSchema = z.discriminatedUnion('op', [
       question: ref,
       answer: z.string().min(1),
       /** W3b (ADR 0114): the ruling the answer became (one this revision creates, or an existing one). */
+      ruling: ref.optional(),
+      /** W4c.6 (ADR 0127): the answer settles the point the question is about (the answer its settlement). */
+      settles: z.boolean().optional(),
+    })
+    .strict(),
+  /**
+   * W4c.6 (ADR 0127): unresolved points. A point records what is not established about an entity (never invent past
+   * it); a question asks the owner to decide. A point is recorded on its entity, with the facts or blocks it concerns
+   * where known; edited (its words); narrowed (the facts or blocks it concerns, and its words if they narrow too); and
+   * settled, with what settled it (and the ruling, if one). Each is recorded so a revert undoes it: reverting the
+   * revision that recorded a point withdraws it, reverting one that settled it opens it again.
+   */
+  z
+    .object({
+      op: z.literal('record_point'),
+      ref: local.optional(),
+      entity: ref,
+      text: z.string().min(1).max(2000),
+      items: z.array(ref).optional(),
+      uid: uidOf('u'),
+    })
+    .strict(),
+  z.object({ op: z.literal('edit_point'), point: ref, text: z.string().min(1).max(2000) }).strict(),
+  z
+    .object({
+      op: z.literal('narrow_point'),
+      point: ref,
+      items: z.array(ref),
+      text: z.string().min(1).max(2000).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      op: z.literal('settle_point'),
+      point: ref,
+      settlement: z.string().min(1).max(2000),
       ruling: ref.optional(),
     })
     .strict(),
@@ -703,6 +747,8 @@ export class Revisions {
         return { ...op, uid: op.uid ?? u('b') };
       case 'open_question':
         return { ...op, uid: op.uid ?? u('q') };
+      case 'record_point':
+        return { ...op, uid: op.uid ?? u('u') };
       case 'create_ruling':
         return { ...op, uid: op.uid ?? u('ru') };
       case 'create_collection':
@@ -1394,20 +1440,81 @@ class Applier {
         return;
       }
       case 'open_question': {
+        const point = o.point !== undefined ? this.store.point(this.u(o.point)) : null;
+        if (point && point.wiki_id !== this.wiki) throw new WikiError('NOT_FOUND', `No unresolved point ${point.uid}.`);
+        const items = (o.items ?? []).map((i) => this.u(i));
+        if (point && !items.length) items.push(this.store.uidOf('entity', point.entity_id));
         const q = this.openQuestion(
           'open',
           o.text,
           { ...(o.sides ? { sides: o.sides } : {}), ...(o.context ? { context: o.context } : {}) },
-          (o.items ?? []).map((i) => this.u(i)),
+          items,
           o.uid,
+          point?.id,
         );
         this.bind(o.ref, 'question', q);
         return;
       }
+      case 'record_point': {
+        const e = this.store.entity(this.u(o.entity));
+        if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${e.uid}.`);
+        const p = this.recordPoint(e.id, o.text.trim(), this.pointItems(o.items ?? []), o.uid);
+        this.bind(o.ref, 'point', p.uid);
+        return;
+      }
+      case 'edit_point':
+      case 'narrow_point': {
+        const p = this.openPoint(this.u(o.point));
+        const text = o.text?.trim();
+        if (text !== undefined && text !== p.text)
+          this.side(
+            { sql: 'UPDATE points SET text = ? WHERE id = ?', params: [text, p.id] },
+            { sql: 'UPDATE points SET text = ? WHERE id = ?', params: [p.text, p.id] },
+          );
+        if (o.op === 'narrow_point') {
+          const want = this.pointItems(o.items);
+          const key = (k: string, i: number) => `${k}:${i}`;
+          const has = this.db
+            .prepare<[number], { item_kind: string; item_id: number }>(
+              'SELECT item_kind, item_id FROM point_items WHERE point_id = ?',
+            )
+            .all(p.id);
+          const wanted = new Set(want.map(([k, i]) => key(k, i)));
+          const held = new Set(has.map((r) => key(r.item_kind, r.item_id)));
+          const del = 'DELETE FROM point_items WHERE point_id = ? AND item_kind = ? AND item_id = ?';
+          const ins = 'INSERT OR IGNORE INTO point_items (point_id, item_kind, item_id) VALUES (?, ?, ?)';
+          for (const r of has)
+            if (!wanted.has(key(r.item_kind, r.item_id)))
+              this.side(
+                { sql: del, params: [p.id, r.item_kind, r.item_id] },
+                { sql: ins, params: [p.id, r.item_kind, r.item_id] },
+              );
+          for (const [k, i] of want)
+            if (!held.has(key(k, i)))
+              this.side({ sql: ins, params: [p.id, k, i] }, { sql: del, params: [p.id, k, i] });
+        }
+        return;
+      }
+      case 'settle_point': {
+        const p = this.openPoint(this.u(o.point));
+        this.settlePoint(p.id, o.settlement.trim(), o.ruling !== undefined ? this.store.rulingId(this.u(o.ruling)) : null);
+        return;
+      }
       case 'answer_question': {
         const q = this.store.question(this.u(o.question));
+        if (q.became_point !== null)
+          throw new WikiError(
+            'INVALID',
+            `${q.uid} is not a question: it became the unresolved point ${this.store.uidOf('point', q.became_point)} (W4c.6). Settle the point (settle_point), or ask the owner about it (wiki_ask with point).`,
+          );
         if (q.state !== 'open') throw new WikiError('INVALID', `Question ${q.uid} is already answered.`);
         const ruling = o.ruling !== undefined ? this.store.rulingId(this.u(o.ruling)) : null;
+        if (o.settles) {
+          if (q.point_id === null)
+            throw new WikiError('INVALID', `Question ${q.uid} is not about an unresolved point: there is none to settle.`);
+          const p = this.store.point(q.point_id);
+          if (p.state === 'open') this.settlePoint(p.id, o.answer.trim(), ruling);
+        }
         // W3b: a side effect, so reverting the answer opens the question again.
         this.side(
           {
@@ -2022,6 +2129,8 @@ class Applier {
       into.id,
       'entity',
     );
+    // W4c.6 (ADR 0127): its unresolved points go with it.
+    this.repointById('points', 'entity_id', from.id, into.id);
     this.repoint(
       'ruling_scope',
       ['ruling_id', 'item_kind', 'item_id'],
@@ -2119,6 +2228,7 @@ class Applier {
       }
     }
     this.repoint('question_items', ['question_id', 'item_kind', 'item_id'], 'item_id', f.id, keep.id, 'fact');
+    this.repoint('point_items', ['point_id', 'item_kind', 'item_id'], 'item_id', f.id, keep.id, 'fact');
     this.repointById('knowledge', 'fact_id', f.id, keep.id);
     const fs = this.store.factState(this.store.fact(f.id));
     const ks = this.store.factState(this.store.fact(keep.id));
@@ -2308,7 +2418,7 @@ class Applier {
       start,
       end: null,
       status: 'established',
-      question: null,
+      point: null,
       contest: null,
       document: null,
       sources: [],
@@ -2407,6 +2517,7 @@ class Applier {
         'questions',
         count("SELECT COUNT(*) AS n FROM question_items WHERE item_kind = 'entity' AND item_id = ?", e.id),
       ],
+      ['unresolved points', count("SELECT COUNT(*) AS n FROM points WHERE entity_id = ? AND state <> 'withdrawn'", e.id)],
       [
         'rulings',
         count("SELECT COUNT(*) AS n FROM ruling_scope WHERE item_kind = 'entity' AND item_id = ?", e.id),
@@ -2473,7 +2584,9 @@ class Applier {
         ...(o.start !== undefined ? { start: this.date(o.start) } : {}),
         ...(o.end !== undefined ? { end: this.date(o.end) } : {}),
         ...(o.status !== undefined ? { status: o.status } : {}),
-        ...(o.question !== undefined ? { question: o.question === null ? null : this.u(o.question) } : {}),
+        ...(o.point !== undefined || o.question !== undefined
+          ? { point: this.citedPoint(o, o.subject !== undefined ? this.u(o.subject) : rest.subject) }
+          : {}),
         ...(o.contest !== undefined ? { contest: o.contest === null ? null : this.u(o.contest) } : {}),
         ...(o.document !== undefined ? { document: o.document === null ? null : this.u(o.document) } : {}),
         ...(o.sources !== undefined ? { sources: o.sources.map((s) => this.u(s)) } : {}),
@@ -2491,7 +2604,7 @@ class Applier {
       role: o.role ?? null,
       end: this.date(o.end),
       status: o.status ?? 'established',
-      question: o.question ? this.u(o.question) : null,
+      point: this.citedPoint(o, this.u(o.subject)),
       contest: o.contest ? this.u(o.contest) : null,
       document: o.document ? this.u(o.document) : null,
       sources: (o.sources ?? []).map((x) => this.u(x)),
@@ -2504,12 +2617,106 @@ class Applier {
     this.bind(o.ref, 'fact', f.uid);
   }
 
-  /** Design 3A: a deduction cites its sources; an unresolved fact names its open question. */
+  /**
+   * W4c.6 (ADR 0127): the point a fact cites: `point`; or, written the way it was before W4c.6, `question`: the point
+   * that question is about (or became). A question about no point gets one, as the migration gave every question a fact
+   * cited: a point with the question's words is recorded on the fact's subject, the fact cites it, and the question is
+   * about it (each recorded, so a revert undoes them).
+   */
+  private citedPoint(
+    o: { point?: string | null | undefined; question?: string | null | undefined },
+    subject: string,
+  ): string | null {
+    if (o.point) return this.u(o.point);
+    if (!o.question) return null;
+    const q = this.store.question(this.u(o.question));
+    if (q.wiki_id !== this.wiki) throw new WikiError('NOT_FOUND', `No question ${q.uid}.`);
+    const id = q.became_point ?? q.point_id;
+    if (id !== null) return this.store.uidOf('point', id);
+    const p = this.recordPoint(this.store.entity(subject).id, q.text, []);
+    this.side(
+      { sql: 'UPDATE questions SET point_id = ? WHERE id = ?', params: [p.id, q.id] },
+      { sql: 'UPDATE questions SET point_id = NULL WHERE id = ?', params: [q.id] },
+    );
+    return p.uid;
+  }
+
+  /** Design 3A: a deduction cites its sources; an unresolved fact cites its unresolved point (W4c.6, ADR 0127). */
   private checkStatus(s: FactState) {
     if (s.status === 'deduction' && s.sources.length === 0)
       throw new WikiError('INVALID', 'A necessary deduction cites the facts it follows from (sources).');
-    if (s.status === 'unresolved' && s.question === null)
-      throw new WikiError('INVALID', 'An explicitly unresolved fact is attached to its open question.');
+    if (s.status === 'unresolved' && s.point === null)
+      throw new WikiError(
+        'INVALID',
+        'An explicitly unresolved fact cites its unresolved point (point): record one with record_point, or cite one its entity has.',
+      );
+    if (s.point !== null && this.store.point(s.point).wiki_id !== this.wiki)
+      throw new WikiError('NOT_FOUND', `No unresolved point ${s.point}.`);
+  }
+
+  /** W4c.6 (ADR 0127): an open point of this wiki (only an open one is edited, narrowed or settled). */
+  private openPoint(uid: string) {
+    const p = this.store.point(uid);
+    if (p.wiki_id !== this.wiki) throw new WikiError('NOT_FOUND', `No unresolved point ${uid}.`);
+    if (p.state !== 'open')
+      throw new WikiError(
+        'INVALID',
+        `Point ${uid} is ${p.state === 'settled' ? 'already settled' : 'withdrawn'}: record a new point, or revert the revision that ${p.state === 'settled' ? 'settled' : 'withdrew'} it.`,
+      );
+    return p;
+  }
+
+  /** Records an open point (recorded so a revert withdraws it, and a revert of that revert records it again). */
+  private recordPoint(
+    entityId: number,
+    text: string,
+    items: readonly ['fact' | 'block', number][],
+    chosen?: string,
+  ): { id: number; uid: string } {
+    if (chosen && this.db.prepare('SELECT 1 FROM points WHERE uid = ?').get(chosen))
+      throw new WikiError('CONFLICT', `The uid ${chosen} is already used.`);
+    const uid = chosen ?? this.store.uid('u');
+    const id = Number(
+      this.db
+        .prepare(
+          "INSERT INTO points (uid, wiki_id, entity_id, text, state, created_rev, created_at) VALUES (?, ?, ?, ?, 'open', ?, ?)",
+        )
+        .run(uid, this.wiki, entityId, text, this.rev, this.store.now()).lastInsertRowid,
+    );
+    this.side(
+      { sql: "UPDATE points SET state = 'open' WHERE id = ?", params: [id] },
+      { sql: "UPDATE points SET state = 'withdrawn' WHERE id = ?", params: [id] },
+    );
+    for (const [kind, itemId] of items)
+      this.db
+        .prepare('INSERT OR IGNORE INTO point_items (point_id, item_kind, item_id) VALUES (?, ?, ?)')
+        .run(id, kind, itemId);
+    return { id, uid };
+  }
+
+  /** The facts and blocks a point concerns. */
+  private pointItems(uids: readonly string[]): ['fact' | 'block', number][] {
+    return uids.map((r) => {
+      const i = this.u(r);
+      const k = kindOfUid(i);
+      if (k === 'fact') return ['fact', this.store.fact(i).id];
+      if (k === 'block') return ['block', this.store.block(i).id];
+      throw new WikiError('INVALID', `A point concerns facts or blocks of its entity, not ${i}.`);
+    });
+  }
+
+  /** Settles a point (a side effect: a revert of this revision opens it again). */
+  private settlePoint(id: number, settlement: string, ruling: number | null) {
+    this.side(
+      {
+        sql: "UPDATE points SET state = 'settled', settlement = ?, ruling_id = ?, settled_rev = ?, settled_at = ? WHERE id = ?",
+        params: [settlement, ruling, this.rev, this.store.now(), id],
+      },
+      {
+        sql: "UPDATE points SET state = 'open', settlement = NULL, ruling_id = NULL, settled_rev = NULL, settled_at = NULL WHERE id = ?",
+        params: [id],
+      },
+    );
   }
 
   openQuestion(
@@ -2518,6 +2725,7 @@ class Applier {
     details: object,
     items: string[],
     chosen?: string,
+    point?: number,
   ): string {
     if (chosen && this.db.prepare('SELECT 1 FROM questions WHERE uid = ?').get(chosen))
       throw new WikiError('CONFLICT', `The uid ${chosen} is already used.`);
@@ -2525,7 +2733,7 @@ class Applier {
     const id = Number(
       this.db
         .prepare(
-          'INSERT INTO questions (uid, wiki_id, kind, text, details, workstream_id, created_rev, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          'INSERT INTO questions (uid, wiki_id, kind, text, details, workstream_id, created_rev, created_at, point_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
         )
         .run(
           uid,
@@ -2536,6 +2744,7 @@ class Applier {
           this.row.workstream_id,
           this.rev,
           this.store.now(),
+          point ?? null,
         ).lastInsertRowid,
     );
     for (const i of items) {

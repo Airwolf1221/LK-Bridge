@@ -3935,13 +3935,29 @@ export class Importer {
       const prev = priorFacts.get(fkey);
       priorFacts.delete(fkey);
       const subject = f.subject === 'life' && life ? (f.life ? this.lifeUid(s.key, f.life) : life) : entity;
-      // W4b.1 (ADR 0120): an unresolved fact waits on its open question, made once (its uid derived from the fact's).
-      let question: string | null = null;
+      // W4b.1 (ADR 0120): an unresolved fact waits on the owner's answer, made once (its uids derived from the fact's).
+      // W4c.6 (ADR 0127): it cites an unresolved point (what is not established); the import's own question (the
+      // mononym surname's) stays a question, about that point. Before W4c.6 the question alone was made: its point is
+      // the one the migration gave it.
+      let point: string | null = null;
       if (f.unresolved) {
-        question = derivedUid('w', `${this.wiki}|question:${fkey}`).replace(/^w_/, 'q_');
-        if (!this.svc.db.prepare('SELECT 1 FROM questions WHERE uid = ?').get(question)) {
-          ops.push({ op: 'open_question', text: f.unresolved, items: [subject], uid: question });
-          this.report.questions.created++;
+        const question = derivedUid('w', `${this.wiki}|question:${fkey}`).replace(/^w_/, 'q_');
+        const had = this.svc.db
+          .prepare<[string], { point: string | null }>(
+            'SELECT p.uid AS point FROM questions q LEFT JOIN points p ON p.id = q.point_id WHERE q.uid = ?',
+          )
+          .get(question);
+        if (had?.point) point = had.point;
+        else {
+          point = derivedUid('w', `${this.wiki}|point:${fkey}`).replace(/^w_/, 'u_');
+          if (!this.svc.db.prepare('SELECT 1 FROM points WHERE uid = ?').get(point)) {
+            ops.push({ op: 'record_point', entity: subject, text: f.unresolved, uid: point });
+            this.report.points.created++;
+          }
+          if (!had) {
+            ops.push({ op: 'open_question', text: f.unresolved, items: [subject], uid: question, point });
+            this.report.questions.created++;
+          }
         }
       }
       const body = {
@@ -3950,7 +3966,7 @@ export class Importer {
         end: f.end ?? null,
         note: f.note ?? null,
         ...(f.rulings ? { rulings: f.rulings } : {}),
-        ...(question ? { status: 'unresolved', question } : {}),
+        ...(point ? { status: 'unresolved', point } : {}),
       };
       if (!prev || this.svc.store.versionOf('fact', uid) === null) {
         ops.push({
@@ -3973,19 +3989,23 @@ export class Importer {
         !this.svc.store.fact(gone.item_uid).deleted
       )
         ops.push({ op: 'retract_fact', fact: gone.item_uid });
-    // W2b (ADR 0108, amendment D): each item of a page's "Unresolved Material" section, an open question on the page's
-    // entity, worded as written, with no fact link yet. A question is never deleted by a re-run.
+    // W2b (ADR 0108, amendment D): each item of a page's "Unresolved Material" section, worded as written, with no fact
+    // link yet. W4c.6 (ADR 0127): an unresolved point on the page's entity, not a question. Never deleted by a re-run;
+    // one the import made as a question before W4c.6 became a point (its question uid is still found).
     for (const d of target.documents) {
       const owner = s.lifeOf?.has(d.page) ? this.lifeUid(s.key, s.lifeOf.get(d.page)!) : entity;
       for (const text of unresolvedItems(d.blocks.map((b) => b.content))) {
-        const quid = derivedUid('w', `${this.wiki}|question:${d.lkDoc}:${sha(text)}`).replace(/^w_/, 'q_');
+        const key = `${d.lkDoc}:${sha(text)}`;
+        const quid = derivedUid('w', `${this.wiki}|question:${key}`).replace(/^w_/, 'q_');
+        const puid = derivedUid('w', `${this.wiki}|point:${key}`).replace(/^w_/, 'u_');
         if (this.svc.db.prepare('SELECT 1 FROM questions WHERE uid = ?').get(quid)) continue;
-        ops.push({ op: 'open_question', text, items: [owner], uid: quid });
-        this.report.questions.created++;
+        if (this.svc.db.prepare('SELECT 1 FROM points WHERE uid = ?').get(puid)) continue;
+        ops.push({ op: 'record_point', entity: owner, text, uid: puid });
+        this.report.points.created++;
         const page = this.plans.get(d.page)!.rawName;
-        const had = this.report.questions.pages.find((x) => x.page === page);
+        const had = this.report.points.pages.find((x) => x.page === page);
         if (had) had.count++;
-        else this.report.questions.pages.push({ page, count: 1 });
+        else this.report.points.pages.push({ page, count: 1 });
       }
     }
     const checked = this.redirectReferences(ops.map((o) => JSON.parse(JSON.stringify(o)) as unknown));

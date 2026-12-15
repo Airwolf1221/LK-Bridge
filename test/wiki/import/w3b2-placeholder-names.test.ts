@@ -132,8 +132,8 @@ describe('placeholder values in name fields', () => {
     const svc = WikiService.open(':memory:');
     const r = await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona', guard: false });
     const facts = svc.db
-      .prepare<[], { value_text: string; status: string; note: string | null; question_id: number | null }>(
-        `SELECT f.value_text, f.status, f.note, f.question_id FROM facts f JOIN entities e ON e.id = f.subject_id
+      .prepare<[], { value_text: string; status: string; note: string | null; point_id: number | null }>(
+        `SELECT f.value_text, f.status, f.note, f.point_id FROM facts f JOIN entities e ON e.id = f.subject_id
           WHERE f.property = 'surname' AND f.deleted = 0 AND e.display_name LIKE 'Mehrana al-Khalid%'`,
       )
       .all();
@@ -143,6 +143,13 @@ describe('placeholder values in name fields', () => {
     expect(facts[0]!.note).toContain('None established (mononym)');
     const q = svc.openQuestions('arkona').find((x) => x.text.includes('surname'));
     expect(q?.text).toContain('Mehrana al-Khalid');
+    // W4c.6 (ADR 0127): the fact cites a point (what is not established); the import's question is about that point.
+    const point = svc.store.point(facts[0]!.point_id!);
+    expect(point).toMatchObject({ state: 'open', text: q!.text });
+    expect(svc.questions('arkona').questions.find((x) => x.question === q!.question)?.point?.uid).toBe(
+      point.uid,
+    );
+    expect(r.points.created).toBe(1);
     expect(r.names.unresolvedSurnames?.entities).toBe(1);
     expect(r.names.mononyms).toBeUndefined();
     expect(summarise(r)).toContain(
@@ -157,6 +164,7 @@ describe('placeholder values in name fields', () => {
     // A second run changes nothing and asks nothing twice.
     const again = await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona', guard: false });
     expect(again.questions.created).toBe(0);
+    expect(again.points.created).toBe(0);
     expect(svc.openQuestions('arkona').filter((x) => x.text.includes('surname'))).toHaveLength(1);
   });
 

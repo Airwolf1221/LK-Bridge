@@ -1,6 +1,6 @@
 /**
  * As-of queries (W1, ADR 0104 decision 8; design 2D). For a date, each fact is judged true, false, possibly (the dates
- * are not precise enough to decide; the reason is given), unresolved (the fact is an open question) or contested
+ * are not precise enough to decide; the reason is given), unresolved (the fact cites an open unresolved point) or contested
  * (competing claims; each shown, none taken as the truth). Uncertainty is never rounded into a definite statement.
  *
  * The rule, at the query date's own precision. A fact holds from a start moment somewhere in [start_lo, start_hi) until
@@ -57,9 +57,10 @@ export function describer(store: WikiStore, wikiId: number): Describer {
 export function judge(store: WikiStore, f: FactRow, q: Range, say: Describer): Judgement {
   const base = judgeInterval(f, q);
   if (base === 'false') return { truth: 'false' };
-  if (f.status === 'unresolved' && f.question_id !== null) {
-    const qn = store.question(f.question_id);
-    if (qn.state === 'open') return { truth: 'unresolved', reason: `open question ${qn.uid}: ${qn.text}` };
+  // W4c.6 (ADR 0127): an explicitly unresolved fact cites its unresolved point; settled, the fact is judged as written.
+  if (f.status === 'unresolved' && f.point_id !== null) {
+    const p = store.point(f.point_id);
+    if (p.state === 'open') return { truth: 'unresolved', reason: `unresolved point ${p.uid}: ${p.text}` };
   }
   if (f.contest_id !== null) {
     const c = store.db

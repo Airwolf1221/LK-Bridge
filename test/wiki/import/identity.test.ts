@@ -380,16 +380,16 @@ describe('Unresolved Material (amendment D)', () => {
             }
           : s,
     );
-  const questions = (svc: WikiService) =>
+  // W4c.6 (ADR 0127): each item is an unresolved point on its entity, not a question for the owner.
+  const points = (svc: WikiService) =>
     svc.db
       .prepare(
-        `SELECT q.text, q.kind, q.state, e.uid AS item, (SELECT COUNT(*) FROM question_items x WHERE x.question_id = q.id AND x.item_kind = 'fact') AS facts
-           FROM questions q JOIN question_items i ON i.question_id = q.id AND i.item_kind = 'entity'
-           JOIN entities e ON e.id = i.item_id ORDER BY q.id`,
+        `SELECT p.text, p.state, e.uid AS item, (SELECT COUNT(*) FROM point_items x WHERE x.point_id = p.id) AS facts
+           FROM points p JOIN entities e ON e.id = p.entity_id ORDER BY p.id`,
       )
-      .all() as { text: string; kind: string; state: string; item: string; facts: number }[];
+      .all() as { text: string; state: string; item: string; facts: number }[];
 
-  it('imports each item as an open question on the page’s entity (or its incarnation), worded as written', async () => {
+  it('imports each item as an unresolved point on the page’s entity (or its incarnation), worded as written', async () => {
     const f = buildFixture({ specs: withSections(), rules: RULES });
     const svc = WikiService.open(':memory:');
     const r = await runImport(svc, new BridgeReader(f.db), f.world, {
@@ -397,55 +397,39 @@ describe('Unresolved Material (amendment D)', () => {
       rulings: [MEHRANA_RULING],
     });
     const m = svc.entity(WIKI, 'Mehrana al-Khalid');
-    expect(questions(svc)).toEqual([
-      {
-        text: 'Whether her patience survived the second life.',
-        kind: 'open',
-        state: 'open',
-        item: m.uid,
-        facts: 0,
-      },
+    expect(points(svc)).toEqual([
+      { text: 'Whether her patience survived the second life.', state: 'open', item: m.uid, facts: 0 },
       {
         text: 'What she called the Founder’s sword\nPossibly “Ulkun’s Tooth”.',
-        kind: 'open',
         state: 'open',
         item: m.uid,
         facts: 0,
       },
       // No list in the section: each paragraph is an item, and a lower heading does not end the section.
-      {
-        text: 'The year of her second coronation.',
-        kind: 'open',
-        state: 'open',
-        item: m.incarnations[1]!.uid,
-        facts: 0,
-      },
-      {
-        text: 'Who stood regent in her minority.',
-        kind: 'open',
-        state: 'open',
-        item: m.incarnations[1]!.uid,
-        facts: 0,
-      },
+      { text: 'The year of her second coronation.', state: 'open', item: m.incarnations[1]!.uid, facts: 0 },
+      { text: 'Who stood regent in her minority.', state: 'open', item: m.incarnations[1]!.uid, facts: 0 },
     ]);
-    expect(r.questions.created).toBe(4);
-    expect(r.questions.pages).toEqual([
+    expect(r.points.created).toBe(4);
+    expect(r.points.pages).toEqual([
       { page: '[BSRC] Mehrana al-Khalid - Personality & Lifestyle', count: 2 },
       { page: '[BSRC] Mehrana II al-Khalid - Biography', count: 2 },
     ]);
+    // None is a question for the owner.
+    expect(r.questions.created).toBe(0);
+    expect(svc.questions(WIKI).total).toBe(0);
     // The words stay in the page too: the section's blocks are not dropped.
     expect(
       svc.db
         .prepare('SELECT COUNT(*) AS n FROM blocks_fts WHERE blocks_fts MATCH \'"regent in her minority"\'')
         .get(),
     ).toEqual({ n: 1 });
-    // A re-run creates none again, and a question answered meanwhile is left answered.
-    const q = svc.db.prepare('SELECT uid FROM questions ORDER BY id LIMIT 1').get() as { uid: string };
-    svc.edit(WIKI, { author: 'owner' }, [{ op: 'answer_question', question: q.uid, answer: 'It did.' }]);
+    // A re-run records none again, and a point settled meanwhile is left settled.
+    const u = svc.db.prepare('SELECT uid FROM points ORDER BY id LIMIT 1').get() as { uid: string };
+    svc.edit(WIKI, { author: 'owner' }, [{ op: 'settle_point', point: u.uid, settlement: 'It did.' }]);
     const again = await runImport(svc, new BridgeReader(f.db), f.world, { wiki: WIKI });
-    expect(again.questions.created).toBe(0);
+    expect(again.points.created).toBe(0);
     expect(again.revisions).toBe(0);
-    expect(questions(svc).map((x) => x.state)).toEqual(['answered', 'open', 'open', 'open']);
+    expect(points(svc).map((x) => x.state)).toEqual(['settled', 'open', 'open', 'open']);
   });
 });
 

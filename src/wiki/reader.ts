@@ -430,7 +430,7 @@ export function entityPage(svc: WikiService, slug: string, ref: string, date: Re
     generated: [
       ...(e.type_key === 'relationship' ? [] : [{ key: 'relationships' as const, label: 'Relationships' }]),
       { key: 'timeline' as const, label: 'Lived timeline' },
-      { key: 'questions' as const, label: 'Open questions' },
+      { key: 'questions' as const, label: 'Unresolved' },
       { key: 'mentions' as const, label: 'Mentioned in' },
     ],
     sidebar: {
@@ -692,26 +692,42 @@ export function timelineTab(svc: WikiService, slug: string, ref: string) {
   return { events };
 }
 
-/** Open questions about it, its lives, facts or passages (read only). */
+/**
+ * The Unresolved tab (W4c.6, ADR 0127): its unresolved points and its lives' (open, then settled), and apart from them
+ * the open questions for the owner about it, its lives, facts, passages or points (read only).
+ */
 export function questionsTab(svc: WikiService, slug: string, ref: string) {
   const w = svc.wiki(slug);
   const { uid } = resolve(svc, slug, ref);
   const ids = selfAndLives(svc, svc.store.entity(uid).id);
   const m = ids.map(() => '?').join(', ');
+  const points = svc.points(slug, { entities: ids.map((id) => svc.store.uidOf('entity', id)) }).points;
   const rows = svc.db
-    .prepare<(number | string)[], { uid: string; kind: string; text: string; created_at: number }>(
-      `SELECT DISTINCT q.uid, q.kind, q.text, q.created_at FROM questions q
-        WHERE q.wiki_id = ? AND q.state = 'open' AND (
+    .prepare<
+      (number | string)[],
+      { uid: string; kind: string; text: string; created_at: number; point: string | null }
+    >(
+      `SELECT DISTINCT q.uid, q.kind, q.text, q.created_at, p.uid AS point FROM questions q
+         LEFT JOIN points p ON p.id = q.point_id
+        WHERE q.wiki_id = ? AND q.state = 'open' AND q.became_point IS NULL AND (
               q.id IN (SELECT question_id FROM question_items WHERE item_kind = 'entity' AND item_id IN (${m}))
            OR q.id IN (SELECT qi.question_id FROM question_items qi JOIN facts f ON f.id = qi.item_id
                         WHERE qi.item_kind = 'fact' AND f.subject_id IN (${m}))
            OR q.id IN (SELECT qi.question_id FROM question_items qi JOIN blocks b ON b.id = qi.item_id
                          JOIN documents d ON d.id = b.document_id WHERE qi.item_kind = 'block' AND d.entity_id IN (${m}))
-           OR q.id IN (SELECT question_id FROM facts WHERE subject_id IN (${m}) AND deleted = 0 AND question_id IS NOT NULL))
+           OR q.point_id IN (SELECT id FROM points WHERE entity_id IN (${m})))
         ORDER BY q.created_at, q.uid`,
     )
     .all(w.id, ...ids, ...ids, ...ids, ...ids);
-  return { questions: rows.map((r) => ({ question: r.uid, kind: r.kind, text: r.text })) };
+  return {
+    points,
+    questions: rows.map((r) => ({
+      question: r.uid,
+      kind: r.kind,
+      text: r.text,
+      ...(r.point ? { point: r.point } : {}),
+    })),
+  };
 }
 
 /** Every passage elsewhere that mentions it (or one of its lives), with the words written and a link to the block. */

@@ -92,7 +92,8 @@ export interface FactState {
   readonly start: DateSpec | null;
   readonly end: DateSpec | null;
   readonly status: FactStatus;
-  readonly question: string | null;
+  /** W4c.6 (ADR 0127): the unresolved point an explicitly unresolved fact cites (never a question). */
+  readonly point: string | null;
   readonly contest: string | null;
   readonly document: string | null;
   readonly sources: readonly string[];
@@ -210,7 +211,8 @@ export interface FactRow {
   readonly end_hi: number;
   readonly date_problem: number | null;
   readonly status: FactStatus;
-  readonly question_id: number | null;
+  /** W4c.6 (ADR 0127): the unresolved point an explicitly unresolved fact cites (a fact never cites a question). */
+  readonly point_id: number | null;
   readonly contest_id: number | null;
   readonly document_id: number | null;
   readonly sources: string;
@@ -266,6 +268,27 @@ export interface QuestionRow {
   readonly answer: string | null;
   readonly created_rev: number | null;
   readonly created_at: number;
+  /** W4c.6 (ADR 0127): the point it asks about. */
+  readonly point_id: number | null;
+  /** W4c.6: the point it became (the import's unresolved material); no longer a question. */
+  readonly became_point: number | null;
+}
+
+/** W4c.6 (ADR 0127): an unresolved point, what is not established about an entity. */
+export interface PointRow {
+  readonly id: number;
+  readonly uid: string;
+  readonly wiki_id: number;
+  readonly entity_id: number;
+  readonly text: string;
+  readonly state: 'open' | 'settled' | 'withdrawn';
+  readonly settlement: string | null;
+  readonly ruling_id: number | null;
+  readonly settled_rev: number | null;
+  readonly settled_at: number | null;
+  readonly created_rev: number | null;
+  readonly created_at: number;
+  readonly from_question: number | null;
 }
 
 const TABLE: Record<ItemKind, string> = {
@@ -277,7 +300,7 @@ const TABLE: Record<ItemKind, string> = {
 
 const PREFIX_KIND: Record<
   string,
-  'entity' | 'fact' | 'document' | 'block' | 'question' | 'ruling' | 'contest'
+  'entity' | 'fact' | 'document' | 'block' | 'question' | 'ruling' | 'contest' | 'point'
 > = {
   e: 'entity',
   f: 'fact',
@@ -286,6 +309,7 @@ const PREFIX_KIND: Record<
   q: 'question',
   ru: 'ruling',
   c: 'contest',
+  u: 'point',
 };
 
 /** The kind of record a uid names, from its prefix (null for a local `$ref` or anything else). */
@@ -351,6 +375,8 @@ export class WikiStore {
       blockByUid: d.prepare<[string], BlockRow>('SELECT * FROM blocks WHERE uid = ?'),
       questionByUid: d.prepare<[string], QuestionRow>('SELECT * FROM questions WHERE uid = ?'),
       questionById: d.prepare<[number], QuestionRow>('SELECT * FROM questions WHERE id = ?'),
+      pointByUid: d.prepare<[string], PointRow>('SELECT * FROM points WHERE uid = ?'),
+      pointById: d.prepare<[number], PointRow>('SELECT * FROM points WHERE id = ?'),
       idByUid: {
         ruling: d.prepare<[string], { id: number }>('SELECT id FROM rulings WHERE uid = ?'),
         contest: d.prepare<[string], { id: number }>('SELECT id FROM contests WHERE uid = ?'),
@@ -361,6 +387,7 @@ export class WikiStore {
         document: d.prepare<[number], { uid: string }>('SELECT uid FROM documents WHERE id = ?'),
         block: d.prepare<[number], { uid: string }>('SELECT uid FROM blocks WHERE id = ?'),
         question: d.prepare<[number], { uid: string }>('SELECT uid FROM questions WHERE id = ?'),
+        point: d.prepare<[number], { uid: string }>('SELECT uid FROM points WHERE id = ?'),
         contest: d.prepare<[number], { uid: string }>('SELECT uid FROM contests WHERE id = ?'),
       },
       eventDate: d.prepare<
@@ -528,6 +555,11 @@ export class WikiStore {
     if (!r) throw new WikiError('NOT_FOUND', `No question ${ref}.`);
     return r;
   }
+  point(ref: string | number): PointRow {
+    const r = typeof ref === 'number' ? this.stmt.pointById.get(ref) : this.stmt.pointByUid.get(ref);
+    if (!r) throw new WikiError('NOT_FOUND', `No unresolved point ${ref}.`);
+    return r;
+  }
   rulingId(uid: string): number {
     const r = this.stmt.idByUid.ruling.get(uid);
     if (!r) throw new WikiError('NOT_FOUND', `No ruling ${uid}.`);
@@ -538,7 +570,7 @@ export class WikiStore {
     if (!r) throw new WikiError('NOT_FOUND', `No contest ${uid}.`);
     return r.id;
   }
-  uidOf(kind: 'entity' | 'fact' | 'document' | 'block' | 'question' | 'contest', id: number): string {
+  uidOf(kind: 'entity' | 'fact' | 'document' | 'block' | 'question' | 'contest' | 'point', id: number): string {
     const r = this.stmt.uidById[kind].get(id);
     if (!r) throw new WikiError('NOT_FOUND', `No ${kind} ${id}.`);
     return r.uid;
@@ -573,7 +605,7 @@ export class WikiStore {
       start: f.start_date ? (JSON.parse(f.start_date) as DateSpec) : null,
       end: f.end_date ? (JSON.parse(f.end_date) as DateSpec) : null,
       status: f.status,
-      question: f.question_id !== null ? this.uidOf('question', f.question_id) : null,
+      point: f.point_id !== null ? this.uidOf('point', f.point_id) : null,
       contest: f.contest_id !== null ? this.uidOf('contest', f.contest_id) : null,
       document: f.document_id !== null ? this.uidOf('document', f.document_id) : null,
       sources: JSON.parse(f.sources) as string[],
@@ -822,7 +854,7 @@ export class WikiStore {
         throw new WikiError(e.code === 'DATE_INVALID' ? 'INVALID' : 'DATE_GONE', e.message, { code: e.code });
       throw e;
     }
-    const questionId = s.question !== null ? this.question(s.question).id : null;
+    const pointId = s.point !== null ? this.point(s.point).id : null;
     const contestId = s.contest !== null ? this.contestId(s.contest) : null;
     const documentId = s.document !== null ? this.document(s.document).id : null;
     const sources = s.sources.map((u) => this.fact(u));
@@ -845,7 +877,7 @@ export class WikiStore {
       pos.end.lo,
       pos.end.hi,
       s.status,
-      questionId,
+      pointId,
       contestId,
       documentId,
       JSON.stringify(s.sources),
@@ -859,7 +891,7 @@ export class WikiStore {
         .prepare(
           `UPDATE facts SET subject_id = ?, property = ?, role = ?, value_kind = ?, value_text = ?, value_entity = ?,
              value_number = ?, value_date = ?, value_lo = ?, value_hi = ?, start_date = ?, end_date = ?, start_lo = ?,
-             start_hi = ?, end_lo = ?, end_hi = ?, status = ?, question_id = ?, contest_id = ?, document_id = ?,
+             start_hi = ?, end_lo = ?, end_hi = ?, status = ?, point_id = ?, contest_id = ?, document_id = ?,
              sources = ?, rulings = ?, note = ?, deleted = ?, date_problem = NULL, stale = 0, version = version + 1, updated_rev = ?
            WHERE id = ?`,
         )
@@ -870,7 +902,7 @@ export class WikiStore {
         this.db
           .prepare(
             `INSERT INTO facts (subject_id, property, role, value_kind, value_text, value_entity, value_number, value_date,
-               value_lo, value_hi, start_date, end_date, start_lo, start_hi, end_lo, end_hi, status, question_id,
+               value_lo, value_hi, start_date, end_date, start_lo, start_hi, end_lo, end_hi, status, point_id,
                contest_id, document_id, sources, rulings, note, deleted, uid, wiki_id, created_rev, updated_rev)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )

@@ -36,7 +36,7 @@ import {
 import { AddToCollection } from './collections';
 import { draftsOf } from '../editor/drafts';
 import { passagesInPage, sectionOf, type SectionInfo } from '../editor/sections';
-import { useRoute } from '../router';
+import { Link, useRoute } from '../router';
 import {
   AddDocument,
   AddFact,
@@ -493,21 +493,101 @@ function TimelineTab({ uid }: { uid: string }) {
   );
 }
 
+interface UnresolvedPoint {
+  point: string;
+  entity: { uid: string; name: string };
+  text: string;
+  state: 'open' | 'settled' | 'withdrawn';
+  items: string[];
+  recordedBy: string | null;
+  recordedAt: number;
+  settlement?: string;
+  settledIn?: string;
+  questions: { question: string; text: string; state: string }[];
+}
+
+/**
+ * W4c.6 (ADR 0127): the Unresolved tab. Its unresolved points (what is not established about it and its lives: open,
+ * then settled with what settled them), and apart from them the questions waiting for the owner.
+ */
 function QuestionsTab({ uid }: { uid: string }) {
-  const r = useReadApi<{ questions: { question: string; kind: string; text: string }[] }>(
-    `questions?ref=${uid}`,
-  );
+  const r = useReadApi<{
+    points: UnresolvedPoint[];
+    questions: { question: string; kind: string; text: string; point?: string }[];
+  }>(`questions?ref=${uid}`);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
-  if (r.data.questions.length === 0) return <Empty>No open question about it.</Empty>;
+  const points = r.data.points ?? [];
+  const open = points.filter((p) => p.state === 'open');
+  const settled = points.filter((p) => p.state === 'settled');
+  const { questions } = r.data;
+  if (!points.length && !questions.length)
+    return <Empty>Nothing is recorded as unresolved about it, and no question about it waits for you.</Empty>;
   return (
-    <ul className="plain-list">
-      {r.data.questions.map((q) => (
-        <li key={q.question} className="card-lite">
-          {q.text} <span className="muted small-text">({q.question})</span>
-        </li>
-      ))}
-    </ul>
+    <div className="unresolved-tab">
+      <section aria-label="Unresolved points">
+        <h3>Not established</h3>
+        {open.length === 0 ? (
+          <p className="muted">No open point.</p>
+        ) : (
+          <ul className="plain-list">
+            {open.map((p) => (
+              <li key={p.point} className="card-lite" data-testid="unresolved-point">
+                {p.text}{' '}
+                <span className="muted small-text">
+                  ({p.point}
+                  {p.entity.uid !== uid ? `, on ${p.entity.name}` : ''}
+                  {p.items.length
+                    ? `; about ${p.items.length} fact${p.items.length === 1 ? '' : 's'} or passages`
+                    : ''}
+                  {p.questions.some((q) => q.state === 'open') ? '; asked about' : ''})
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {settled.length > 0 && (
+          <details>
+            <summary>Settled ({settled.length})</summary>
+            <ul className="plain-list">
+              {settled.map((p) => (
+                <li key={p.point} className="card-lite muted">
+                  {p.text} <Badge tone="ok">settled</Badge>
+                  {p.settlement ? <> {p.settlement}</> : null}{' '}
+                  <span className="small-text">
+                    ({p.point}
+                    {p.settledIn ? `, by ${p.settledIn}` : ''})
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </section>
+      <section aria-label="Questions for you">
+        <h3>Questions for you</h3>
+        {questions.length === 0 ? (
+          <p className="muted">No open question about it.</p>
+        ) : (
+          <ul className="plain-list">
+            {questions.map((q) => (
+              <li key={q.question} className="card-lite">
+                {q.text}{' '}
+                <span className="muted small-text">
+                  ({q.question}
+                  {q.point ? `, about ${q.point}` : ''})
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {questions.length > 0 && (
+          <p className="small-text">
+            <Link to="/wiki-questions">Answer them on the Questions page</Link>
+          </p>
+        )}
+      </section>
+    </div>
   );
 }
 

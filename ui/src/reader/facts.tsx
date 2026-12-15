@@ -6,7 +6,8 @@
  *   said, never refused), one of a list, a number, an entity (searched by any name it has had), or a date with its
  *   precision (typed in the world's calendar, said back in words, refused in words when it can't be read).
  * - Then the period (start and end, each a date or an event), the canon status (established; a necessary deduction,
- *   citing facts; explicitly unresolved, opening its question), a note, and where it sits: the person or one life.
+ *   citing facts; explicitly unresolved, citing an unresolved point or recording one: W4c.6, ADR 0127), a note, and
+ *   where it sits: the person or one life.
  * - Saving makes one owner revision on Wiki review (with Revert); the live checks run and what they find is said.
  *   A fact someone else changed while the form was open is shown beside the owner's, and neither is overwritten
  *   silently: "Save mine anyway" or "Take theirs".
@@ -82,15 +83,24 @@ interface FactFormData {
   end: FormDate | null;
   status: 'established' | 'deduction' | 'unresolved';
   sources: { fact: string; words: string }[];
-  question: { uid: string; text: string; open: boolean } | null;
+  point: { uid: string; text: string; open: boolean } | null;
+  points: OpenPoint[];
   note: string | null;
   words: string;
+}
+
+/** W4c.6 (ADR 0127): an open unresolved point an unresolved fact may cite. */
+interface OpenPoint {
+  uid: string;
+  text: string;
+  entity: string;
 }
 
 interface Fields {
   entity: { uid: string; name: string; type: string; typeLabel: string };
   levels: Level[];
   fields: FieldInfo[];
+  points?: OpenPoint[];
 }
 
 interface Choice {
@@ -858,7 +868,14 @@ function FactFields({
   const [end, setEnd] = useState<DateState>(() => precisionOf(form?.end ?? null));
   const [status, setStatus] = useState<FactFormData['status']>(form?.status ?? 'established');
   const [sources, setSources] = useState<{ fact: string; words: string }[]>(form?.sources ?? []);
-  const [question, setQuestion] = useState('');
+  // W4c.6 (ADR 0127): the point an unresolved fact cites: its own, another open one of its levels, or a new one.
+  const pointOptions = useMemo(() => {
+    const own = form?.point ? [{ uid: form.point.uid, text: form.point.text, entity: '' }] : [];
+    const open = (form ? form.points : (fields?.points ?? [])).filter((p) => p.uid !== form?.point?.uid);
+    return [...own, ...open];
+  }, [form, fields]);
+  const [pointChoice, setPointChoice] = useState<string>(form?.point?.uid ?? 'new');
+  const [pointText, setPointText] = useState('');
   const [note, setNote] = useState(form?.note ?? '');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -919,7 +936,11 @@ function FactFields({
       if (note.trim()) c.note = note.trim();
     }
     if (status === 'deduction' && c.status !== undefined) c.sources = sources.map((s) => s.fact);
-    if (status === 'unresolved' && question.trim()) c.question = question.trim();
+    if (status === 'unresolved') {
+      if (pointChoice === 'new') {
+        if (pointText.trim()) c.pointText = pointText.trim();
+      } else if (pointChoice !== form?.point?.uid) c.point = pointChoice;
+    }
     return c;
   };
 
@@ -1059,7 +1080,7 @@ function FactFields({
           [
             ['established', 'Established'],
             ['deduction', 'Necessary deduction (cites the facts it follows from)'],
-            ['unresolved', 'Explicitly unresolved (opens a question)'],
+            ['unresolved', 'Explicitly unresolved (cites what is not established)'],
           ] as const
         ).map(([k, l]) => (
           <label key={k} className="inline">
@@ -1074,30 +1095,35 @@ function FactFields({
           onChange={setSources}
         />
       )}
-      {status === 'unresolved' &&
-        (form?.question ? (
-          <p className="small-text">
-            Its question: “{form.question.text}”{form.question.open ? '' : ' (answered)'}.{' '}
-            <label className="inline">
-              Or open another:
-              <input
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-                placeholder="What is unresolved?"
+      {status === 'unresolved' && (
+        <>
+          {pointOptions.length > 0 && (
+            <>
+              <label htmlFor="fact-point">Its unresolved point</label>
+              <select id="fact-point" value={pointChoice} onChange={(e) => setPointChoice(e.target.value)}>
+                {pointOptions.map((p) => (
+                  <option key={p.uid} value={p.uid}>
+                    {p.text.length > 90 ? `${p.text.slice(0, 89)}…` : p.text}
+                    {p.uid === form?.point?.uid && !form.point.open ? ' (settled)' : ''}
+                  </option>
+                ))}
+                <option value="new">A new point…</option>
+              </select>
+            </>
+          )}
+          {pointChoice === 'new' && (
+            <>
+              <label htmlFor="fact-point-text">What is not established?</label>
+              <textarea
+                id="fact-point-text"
+                value={pointText}
+                onChange={(e) => setPointText(e.target.value)}
+                placeholder="Saving records this on the entity’s Unresolved tab. It is not a question for you."
               />
-            </label>
-          </p>
-        ) : (
-          <>
-            <label htmlFor="fact-question">What is unresolved?</label>
-            <textarea
-              id="fact-question"
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              placeholder="Saving opens this as a question on its own page."
-            />
-          </>
-        ))}
+            </>
+          )}
+        </>
+      )}
 
       <label htmlFor="fact-note">Note</label>
       <input id="fact-note" value={note} onChange={(e) => setNote(e.target.value)} className="fact-text" />

@@ -67,7 +67,7 @@ describe('a relationship with phases', () => {
 });
 
 describe('Purandukht II’s unresolved fate', () => {
-  it('reports the fate as unresolved with its open question, and an approximate death as possibly', () => {
+  it('reports the fate as unresolved with its point (W4c.6: a point, not a question), and an approximate death as possibly', () => {
     const w = freshWiki();
     const { refs } = w.edit(WIKI, { author: 'owner' }, [
       { op: 'create_entity', ref: '$p', type: 'character', name: 'Purandukht II', firstLife: '$p1' },
@@ -79,7 +79,12 @@ describe('Purandukht II’s unresolved fate', () => {
         start: yearOf(Y - 40),
         end: yearOf(Y - 31),
       },
-      { op: 'open_question', ref: '$q', text: 'What became of Purandukht II after her deposition?' },
+      {
+        op: 'record_point',
+        ref: '$u',
+        entity: '$p1',
+        text: 'What became of Purandukht II after her deposition.',
+      },
       {
         op: 'set_fact',
         ref: '$fate',
@@ -87,7 +92,7 @@ describe('Purandukht II’s unresolved fate', () => {
         property: 'fate',
         value: { text: 'unknown' },
         status: 'unresolved',
-        question: '$q',
+        point: '$u',
       },
       {
         op: 'set_fact',
@@ -96,28 +101,29 @@ describe('Purandukht II’s unresolved fate', () => {
         value: { date: { kind: 'approximate', year: Y - 25, tolerance: { amount: 5, unit: 'years' } } },
         start: { kind: 'approximate', year: Y - 25, tolerance: { amount: 5, unit: 'years' } },
         status: 'unresolved',
-        question: '$q',
+        point: '$u',
       },
     ]);
     const life = w.asOf(WIKI, 'Purandukht II', yearOf(Y - 35)).incarnations[0]!;
     expect(truthOf(life.facts, 'title')).toEqual([['Shahbanu', 'true']]);
     const fate = life.facts.find((f) => f.property === 'fate')!;
-    expect(fate).toMatchObject({ truth: 'unresolved', question: refs.$q, canon: 'unresolved' });
+    expect(fate).toMatchObject({ truth: 'unresolved', point: refs.$u, canon: 'unresolved' });
     expect(fate.reason).toContain('What became of Purandukht II');
-    // The question lists the facts it holds open.
-    const open = w.openQuestions(WIKI);
-    expect(open.map((q) => [q.question, q.kind])).toEqual([[refs.$q, 'open']]);
-    expect(open[0]!.items).toContain(refs.$fate);
-    // Answering it does not settle the fact by itself: the owner's next edit does.
+    // A point lists the facts that cite it; it is not a question for the owner.
+    expect(w.openQuestions(WIKI)).toEqual([]);
+    const [point] = w.points(WIKI).points;
+    expect(point).toMatchObject({ point: refs.$u, state: 'open' });
+    expect(point!.items).toContain(refs.$fate);
+    // Settling the point does not change the fact by itself: the owner's next edit does.
     w.edit(WIKI, { author: 'owner' }, [
-      { op: 'answer_question', question: refs.$q, answer: 'She was exiled to Lake Aral and died there.' },
-      { op: 'set_fact', fact: refs.$fate, value: { text: 'exiled' }, status: 'established', question: null },
+      { op: 'settle_point', point: refs.$u!, settlement: 'She was exiled to Lake Aral and died there.' },
+      { op: 'set_fact', fact: refs.$fate, value: { text: 'exiled' }, status: 'established', point: null },
     ]);
     const after = w
       .asOf(WIKI, 'Purandukht II', yearOf(Y - 35))
       .incarnations[0]!.facts.find((f) => f.property === 'fate')!;
     expect(after).toMatchObject({ value: 'exiled', truth: 'true' });
-    expect(w.openQuestions(WIKI)).toEqual([]);
+    expect(w.points(WIKI, { state: 'open' }).total).toBe(0);
   });
 
   it('keeps an approximate date as possibly, never rounding it to a definite answer', () => {

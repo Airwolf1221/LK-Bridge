@@ -232,6 +232,35 @@ describe('the Wiki review routes', () => {
     expect(refused.json.error.code).toBe('WIKI_SHADOW');
   });
 
+  it('W4c.6: an answer to a question about a point settles the point when the owner says so', async () => {
+    const slug = `${name}-trial`;
+    const tarek = trial.entity(slug, 'Tarek Voss').uid;
+    const { refs } = trial.edit(slug, { author: 'mcp:Claude desktop/writer' }, [
+      { op: 'record_point', ref: '$u', entity: tarek, text: 'His mother’s name.' },
+      { op: 'open_question', ref: '$q', text: 'What was Tarek’s mother called?', point: '$u' },
+    ]);
+    const l = await stack.get('/api/admin/wiki/questions?wiki=trial');
+    expect(l.json.questions).toContainEqual(
+      expect.objectContaining({
+        question: refs.$q,
+        point: { uid: refs.$u, text: 'His mother’s name.', state: 'open' },
+      }),
+    );
+    // Points are not questions: never listed there.
+    expect(l.json.questions.map((q: { text: string }) => q.text)).not.toContain('His mother’s name.');
+    const bad = await stack.post(`/api/admin/wiki/questions/${refs.$q}/answer?wiki=trial`, {
+      answer: 'Sabra.',
+      settles: 'yes',
+    });
+    expect(bad.status).toBe(400);
+    const a = await stack.post(`/api/admin/wiki/questions/${refs.$q}/answer?wiki=trial`, {
+      answer: 'Sabra.',
+      settles: true,
+    });
+    expect(a.status, a.text).toBe(200);
+    expect(trial.store.point(refs.$u!)).toMatchObject({ state: 'settled', settlement: 'Sabra.' });
+  });
+
   it('refuses a bad choice and an unknown revision', async () => {
     const bad = await stack.post('/api/admin/wiki/questions/q_x/settle?wiki=trial', { choice: 'maybe' });
     expect(bad.status).toBe(400);

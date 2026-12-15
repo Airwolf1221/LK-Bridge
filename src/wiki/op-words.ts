@@ -84,9 +84,17 @@ export function operationWords(op: Op, say: OpNamer): string {
     case 'move_block':
       return `moves ${say.block(op.block)}`;
     case 'open_question':
-      return `asks: “${clip(op.text, 100)}”`;
+      return `asks: “${clip(op.text, 100)}”${op.point ? ` (about ${say.other(op.point)})` : ''}`;
     case 'answer_question':
-      return `answers ${say.other(op.question)}: “${clip(op.answer, 100)}”${op.ruling ? ` (a ruling: ${say.other(op.ruling)})` : ''}`;
+      return `answers ${say.other(op.question)}: “${clip(op.answer, 100)}”${op.ruling ? ` (a ruling: ${say.other(op.ruling)})` : ''}${op.settles ? ', settling the point it is about' : ''}`;
+    case 'record_point':
+      return `records an unresolved point on ${say.entity(op.entity)}: “${clip(op.text, 100)}”${op.items?.length ? ` (about ${op.items.length} fact${op.items.length === 1 ? '' : 's'} or blocks)` : ''}`;
+    case 'edit_point':
+      return `rewords ${say.other(op.point)}: “${clip(op.text, 100)}”`;
+    case 'narrow_point':
+      return `narrows ${say.other(op.point)} to ${op.items.length} fact${op.items.length === 1 ? '' : 's'} or blocks${op.text ? `: “${clip(op.text, 100)}”` : ''}`;
+    case 'settle_point':
+      return `settles ${say.other(op.point)}: “${clip(op.settlement, 100)}”${op.ruling ? ` (a ruling: ${say.other(op.ruling)})` : ''}`;
     case 'resolve_name':
       return op.entity
         ? `links the name “${op.name}” to ${say.entity(op.entity)}`
