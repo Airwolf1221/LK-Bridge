@@ -1,0 +1,127 @@
+# ADR 0134 — W5a.2: the gallery in the reader, thumbnails and art import
+
+**Status** Proposed, 15 December 2026. Governed by [PLAN-v4](../PLAN-v4.md) (W5) and the design record's topics 7 (art),
+3 (revisions and revert) and 4 (the reader). The first half, images in the model, outfits and agents identifying art,
+is [ADR 0133](0133-w5a1-images-in-the-model-and-identifying-art.md).
+
+## Context
+
+After W5a.1 every image is an entity whose authority, what it depicts, outfit and period are facts, with notes pinned
+to regions and links between images as revision operations, a dated main portrait, and batches. The owner had no way
+to see or rule on any of it except through agents. The owner's decisions of 15 December 2026 stand: authority stays
+Unreviewed until the owner rules, Unreviewed establishes nothing, and the owner's own edits need no ruling. With the
+brief came one addition (the same day): a ruling an agent cites for an image's authority, or for a canon note, must be
+about that image.
+
+## Decisions
+
+### 1. The gallery in the reader
+
+- **A Gallery tab on every entity page** (the first generated tab): approved references first, then alternatives, then
+  mood, each grouped by outfit and period (ungrouped last). A person's gallery includes its lives' images, each labelled
+  by its life. Couple art is the one image listed in each depicted entity's gallery, never copied. Unreviewed images sit
+  in a collapsed section with their count and a link to review them; retired ones are shown only when asked. It follows
+  the reader's as-of date: an image whose period is dated shows only within it, and the tab says how many are from other
+  periods.
+- **An image's own page** (the Image tab, where an image opens): the image large (the 1,280 px thumbnail), its notes
+  drawn as rectangles and polygons over it, and added (drag a rectangle; click a shape's corners, double-click or Enter
+  to finish), moved (drag), reworded, marked canon or not, and deleted in place; its facts (authority by a button for
+  each level, what it depicts, outfit and period, each added or taken off in place); its links, a sequence's images in
+  order; the documents it is embedded in; its batches; and **Make main portrait** of something it depicts, with optional
+  from and until dates.
+- **The lightbox**: the full-size image with its notes overlaid; the arrow keys move through the group (wrapping),
+  Escape or a click outside closes, and focus returns where it was.
+- **The Gallery page** (`/w/gallery`, in the reader's bar): every image, filtered by authority, depicts, outfit, period,
+  batch or unidentified (depicts nothing); it opens on the Unreviewed queue with its count. Click selects, shift-click
+  selects a range, **Select all** selects the page; a bulk change (authority, depicts, outfit, period) is one owner
+  revision; keys 1 to 5 set the selection's authority (approved, alternative, mood, unreviewed, retired), ignored while
+  typing in a field. Pages of 100.
+- **Every owner edit is one revision** by the owner (revertible on Review), announced on the wiki event so every open
+  page reloads, and refused with `WIKI_SHADOW` (409) when the wiki is not writable (the live wiki while it is a shadow).
+  The routes are `…/api/admin/wiki/gallery/…` (src/admin/routes/wiki-gallery.ts); each changing route is in the routes
+  inventory ([ADR 0081](0081-v3-f12-direct-writes-review-safety-net.md)): none asks for the code.
+- A period the owner adds (in bulk, on the image's page, or as a batch's choice) is dated when its words read as a date
+  of the world's calendar ("4A 300"), as the LegendKeeper import dates one; a form ("her youth") stays words.
+
+### 2. Thumbnails
+
+- Two derived sizes, **320 and 1,280 px** on the longer side, WebP at quality 82, never enlarged, made once: the 320 at
+  import, either on first request. They live under `WIKI_IMAGE_DIR/thumbs/<size>/<aa>/<bb>/<sha>.webp`, written to a
+  temporary file and renamed, mode 0640. The stored image is never altered, re-encoded or compressed again.
+- **Served to the signed-in owner only, in both `WIKI_IMAGE_SERVING` modes**, by the same checks as the images (another
+  site 403, no session 401 with `no-store`), the same year-long private cache header, and the ETag `"<sha>-<size>"`. In
+  `caddy` mode the bridge makes the thumbnail before granting it, so Caddy always finds the file; the existing
+  `/wiki-images/*` block covers the new paths (no Caddy change). Only the two sizes and an exact fingerprint answer.
+- Conversion runs in sharp's thread pool, never on the event loop, at most `WIKI_IMAGE_CONCURRENCY` at once; a queue
+  beyond 1,000 waiting answers 503 `BUSY` with `Retry-After: 2`.
+- **Kept out of the off-site sync** (`--exclude thumbs/**` before the include: rclone takes the first filter that
+  matches); local backups do not copy images; a restore checks only the images the wiki refers to. A lost thumbnail is
+  made again on request.
+
+### 3. Art import
+
+- On the Gallery page, **Import** takes image files or a ZIP, dragged in or chosen, with the batch's choices: what they
+  depict, an outfit, a period, and an authority (the owner's own choice, default Unreviewed), and **also apply these to
+  images already held** (off by default). Each file is streamed to the bridge as the request's body
+  (`application/x-wiki-art`, never parsed or buffered) into `wiki-art-uploads/` beside the image directory (never in
+  it); an upload left more than a day is removed when the next starts.
+- **A background job** with its progress (reading, storing, recording; the batch's state `running`, `done` or
+  `failed`), one at a time, tracked by the runtime for a clean shutdown. Each file is converted by the image pipeline
+  (WebP at quality 90, WebP kept byte for byte), fingerprinted and deduplicated; its 320 px thumbnail is made.
+- **A file already held makes no new image**: the report lists it with the image it is. A file twice in the batch is
+  one image (the report lists the duplicate). A file whose image was since removed (a revert) is not made again. The
+  batch's choices apply to held images only when "also apply" is ticked. New images are named from their tidied file
+  names ("jade_court-dress.v2.png" is "Jade court dress v2").
+- **One owner revision per batch** (the new images, their choices, and any applied to held images), with the images and
+  the batch's items recorded in the same transaction. Importing the same batch again creates nothing and makes no
+  revision.
+- **ZIP safety** is the image pipeline's (src/images/archive-zip.ts, [ADR 0075](0075-v3-f7c-image-archives.md)): the
+  number of entries (`IMAGE_ARCHIVE_MAX_ENTRIES`), each file's size (`UPLOAD_MAX_BYTES`) and the total uncompressed
+  (`IMAGE_ARCHIVE_MAX_UNCOMPRESSED_BYTES`), sizes checked against what is read, entries sniffed as images; entry names
+  are never used as paths; the converter's own limits (`IMAGE_MAX_PIXELS`, `IMAGE_MAX_FRAMES`, its timeout) apply.
+  Non-images and refused entries are skipped and listed with the reason. The same limits bound loose files (their
+  number and total). No new setting.
+- A batch a stopped bridge left `running` is marked failed in words ("import the files again: every image already
+  stored is reused") the next time a batch or the Gallery page is read.
+
+### 4. A cited ruling is about the image
+
+An agent's change of an image's authority (to anything but Unreviewed), and a note marked canon or not canon, already
+needed a cited ruling of the owner's (ADR 0133). The ruling must now have that image, or an entity it depicts (or that
+entity's person or lives), in its scope (or a fact of the image); any other is refused as `RULING_REQUIRED`, naming the
+ruling, its summary, what its scope names, and why. The `gallery` guide topic says to scope the ruling so. The owner's
+own edits are not checked.
+
+### 5. The budgets
+
+On a copy of the perf world at three times Arkona's size given 790 images (406 page images and 384 library assets; one
+character depicted by 200), test/wiki/perf/w5a.perf.ts, in the `perf` job:
+
+| Budget                                                      | Limit        | p95 measured (this container)                       |
+| ----------------------------------------------------------- | ------------ | --------------------------------------------------- |
+| an entity's gallery data, 200 images                        | under 100 ms | 4.5 ms                                              |
+| a Gallery page, 100 images, filtered                        | under 150 ms | 24 ms (queue), 17 ms (period), 21 ms (unidentified) |
+| a bulk change to 200 images, one owner revision             | under 5 s    | 90 ms                                               |
+| a 4K image's first thumbnail (320 px)                       | under 500 ms | 286 ms                                              |
+| an import batch's revision, 200 images, conversion excluded | under 10 s   | 199 ms                                              |
+
+The batch's report carries `recordMs`, the revision's own time, so the last budget measures it alone (the whole batch of
+200 small files took under 4 s with two converters).
+
+The budget found a fault, fixed before the PR: a new image was created as an ordinary entity, so the near-duplicate
+name check refused "Elsa 02" beside "Elsa 01" (and two `portrait.png` in different folders of a ZIP), failing the
+batch. An imported image is created as distinct: a picture's name is a caption, not an identity.
+
+## Consequences
+
+- Deploy: no migration (W5a.2 uses migration 0020's tables), no start-up pass, no new setting, no Caddy change, no
+  re-import. Thumbnails are made under `WIKI_IMAGE_DIR/thumbs` as they are first asked for; art uploads wait in
+  `wiki-art-uploads/` beside the image directory, which the bridge's user must be able to write (the data directory, as
+  installed).
+- The owner reviews art on the Gallery page; agents keep identifying it (`wiki_image`'s queues) and cite only rulings
+  about the image.
+
+## Not done
+
+- Moving a single corner of a polygon note (a note is redrawn instead).
+- Thumbnails made ahead for images held before W5a.2: each is made on its first request.

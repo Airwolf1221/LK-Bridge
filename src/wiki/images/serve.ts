@@ -16,11 +16,17 @@
  * A request without a live owner session is refused (401), as is one from another site (403, by Sec-Fetch-Site: no
  * hotlinking). Looking at an image is not a use of the session (it does not extend it), like the dashboard's own
  * background requests. Only the exact fingerprint path is answered: anything else is a 404, before the disk is touched.
+ *
+ * W5a.2 (ADR 0134): `GET /wiki-images/thumbs/<size>/<aa>/<bb>/<sha256>.webp`, a thumbnail of an image (thumbs.ts), on
+ * the same terms: the owner only, the same refusals, the same cache header, in both modes. The bridge makes the
+ * thumbnail first if it is not on disk yet (so in `caddy` mode Caddy always finds the file it is granted); the existing
+ * Caddy lines cover it unchanged, as its path is below `/wiki-images/`. Its ETag is the image's fingerprint and the size.
  */
 import { createReadStream, statSync } from 'node:fs';
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { OwnerAuth } from '../../auth/owner.js';
 import { relativePathOf } from './store.js';
+import { isThumbSize, ThumbnailBusyError, type Thumbnails } from './thumbs.js';
 import { join } from 'node:path';
 
 export const WIKI_IMAGE_PREFIX = '/wiki-images';
@@ -33,6 +39,8 @@ export interface WikiImageServing {
   /** The image directory, or null when the wiki is not open (every request then 404s). */
   readonly imageDir: () => string | null;
   readonly mode: () => 'bridge' | 'caddy';
+  /** W5a.2: the thumbnail maker, or null when the wiki is not open. */
+  readonly thumbs?: () => Thumbnails | null;
 }
 
 const SHA = /^[0-9a-f]{64}$/;
@@ -45,42 +53,84 @@ const refuse = (reply: FastifyReply, status: number, code: string, message: stri
     .send({ error: { code, message } });
 
 export function registerWikiImages(app: FastifyInstance, o: WikiImageServing): void {
+  /** The checks every image request passes first: another site, then the owner's session. */
+  const admitted = (req: FastifyRequest, reply: FastifyReply): boolean => {
+    reply.header('x-content-type-options', 'nosniff').header('referrer-policy', 'no-referrer');
+    const site = req.headers['sec-fetch-site'];
+    if (site === 'cross-site' || site === 'same-site') {
+      void refuse(reply, 403, 'CROSS_SITE', 'Wiki images are shown only on the bridge’s own pages.');
+      return false;
+    }
+    const token = req.cookies[o.owner.sessionCookie];
+    if (!token || !o.owner.peekSession(token)) {
+      void refuse(reply, 401, 'UNAUTHENTICATED', 'Sign in as the owner to see the wiki’s images.');
+      return false;
+    }
+    return true;
+  };
+  const shaOf = (a: string, b: string, file: string): string | null => {
+    const sha = file.endsWith('.webp') ? file.slice(0, -'.webp'.length) : '';
+    return SHA.test(sha) && a === sha.slice(0, 2) && b === sha.slice(2, 4) ? sha : null;
+  };
+  /** Sends a file that has been granted: Caddy's grant, a 304, or the bytes. */
+  const send = (req: FastifyRequest, reply: FastifyReply, path: string, tag: string) => {
+    let size: number;
+    try {
+      const st = statSync(path);
+      if (!st.isFile()) throw new Error('not a file');
+      size = st.size;
+    } catch {
+      return refuse(reply, 404, 'NOT_FOUND', 'No such image.');
+    }
+    reply.header('cache-control', WIKI_IMAGE_CACHE);
+    if (o.mode() === 'caddy') return reply.code(200).header(WIKI_IMAGE_GRANT_HEADER, 'granted').send();
+    const etag = `"${tag}"`;
+    reply.header('etag', etag);
+    const inm = req.headers['if-none-match'];
+    if (typeof inm === 'string' && inm.split(',').some((t) => t.trim().replace(/^W\//, '') === etag))
+      return reply.code(304).send();
+    return reply
+      .code(200)
+      .type('image/webp')
+      .header('content-length', String(size))
+      .send(createReadStream(path));
+  };
+
   app.get<{ Params: { a: string; b: string; file: string } }>(
     `${WIKI_IMAGE_PREFIX}/:a/:b/:file`,
     async (req, reply) => {
-      reply.header('x-content-type-options', 'nosniff').header('referrer-policy', 'no-referrer');
-      const site = req.headers['sec-fetch-site'];
-      if (site === 'cross-site' || site === 'same-site')
-        return refuse(reply, 403, 'CROSS_SITE', 'Wiki images are shown only on the bridge’s own pages.');
-      const token = req.cookies[o.owner.sessionCookie];
-      if (!token || !o.owner.peekSession(token))
-        return refuse(reply, 401, 'UNAUTHENTICATED', 'Sign in as the owner to see the wiki’s images.');
+      if (!admitted(req, reply)) return reply;
       const { a, b, file } = req.params;
-      const sha = file.endsWith('.webp') ? file.slice(0, -'.webp'.length) : '';
+      const sha = shaOf(a, b, file);
       const dir = o.imageDir();
-      if (!SHA.test(sha) || a !== sha.slice(0, 2) || b !== sha.slice(2, 4) || !dir)
-        return refuse(reply, 404, 'NOT_FOUND', 'No such image.');
-      const path = join(dir, relativePathOf(sha));
-      let size: number;
+      if (!sha || !dir) return refuse(reply, 404, 'NOT_FOUND', 'No such image.');
+      return send(req, reply, join(dir, relativePathOf(sha)), sha);
+    },
+  );
+
+  app.get<{ Params: { size: string; a: string; b: string; file: string } }>(
+    `${WIKI_IMAGE_PREFIX}/thumbs/:size/:a/:b/:file`,
+    async (req, reply) => {
+      if (!admitted(req, reply)) return reply;
+      const { size, a, b, file } = req.params;
+      const sha = shaOf(a, b, file);
+      const n = /^\d{1,5}$/.test(size) ? Number(size) : NaN;
+      const thumbs = o.thumbs?.() ?? null;
+      if (!sha || !isThumbSize(n) || !thumbs) return refuse(reply, 404, 'NOT_FOUND', 'No such image.');
       try {
-        const st = statSync(path);
-        if (!st.isFile()) throw new Error('not a file');
-        size = st.size;
-      } catch {
-        return refuse(reply, 404, 'NOT_FOUND', 'No such image.');
+        if (!(await thumbs.ensure(sha, n))) return refuse(reply, 404, 'NOT_FOUND', 'No such image.');
+      } catch (e) {
+        if (e instanceof ThumbnailBusyError) {
+          reply.header('retry-after', '2');
+          return refuse(reply, 503, 'BUSY', e.message);
+        }
+        req.log.warn(
+          { err: e instanceof Error ? e.message : String(e), sha },
+          'a thumbnail could not be made',
+        );
+        return refuse(reply, 500, 'THUMBNAIL_FAILED', 'The thumbnail could not be made from the image.');
       }
-      reply.header('cache-control', WIKI_IMAGE_CACHE);
-      if (o.mode() === 'caddy') return reply.code(200).header(WIKI_IMAGE_GRANT_HEADER, 'granted').send();
-      const etag = `"${sha}"`;
-      reply.header('etag', etag);
-      const inm = req.headers['if-none-match'];
-      if (typeof inm === 'string' && inm.split(',').some((t) => t.trim().replace(/^W\//, '') === etag))
-        return reply.code(304).send();
-      return reply
-        .code(200)
-        .type('image/webp')
-        .header('content-length', String(size))
-        .send(createReadStream(path));
+      return send(req, reply, thumbs.pathOf(sha, n), `${sha}-${n}`);
     },
   );
 }

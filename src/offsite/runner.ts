@@ -685,7 +685,8 @@ export class OffsiteRunner {
           });
         }
         // W2b (ADR 0108): the wiki's images, each sent once (a file never changes; its name is its fingerprint). Only
-        // finished files (*.webp), never one still being written.
+        // finished files (*.webp), never one still being written. W5a.2 (ADR 0134): never the thumbnails (thumbs/),
+        // which are derived and made again from the images when wanted.
         const images = this.o.wikiImageDir;
         if (images && (await exists(images))) {
           plan.push({
@@ -695,6 +696,8 @@ export class OffsiteRunner {
               images,
               `${CRYPT_REMOTE}:wiki-images`,
               '--ignore-existing',
+              '--exclude',
+              'thumbs/**',
               '--include',
               '*.webp',
             ],

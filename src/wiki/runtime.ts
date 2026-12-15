@@ -16,6 +16,9 @@ import type { WikiService } from './service.js';
 import { TrialWiki } from './trial.js';
 import { backToShadow, markPrimary, type WikiMode } from './mode.js';
 import { startupPasses } from './startup.js';
+import { Thumbnails } from './images/thumbs.js';
+import { ArtImports, DEFAULT_ART_LIMITS, type ArtImportLimits } from './images/art-import.js';
+import { dirname, join } from 'node:path';
 
 export interface WikiRuntimeOptions {
   readonly shadowSync: boolean;
@@ -33,6 +36,12 @@ export interface WikiRuntimeOptions {
   readonly imageDir?: string;
   /** W2b: who sends an image's bytes (WIKI_IMAGE_SERVING): the bridge itself, or Caddy after the bridge grants it. */
   readonly imageServing?: 'bridge' | 'caddy';
+  /** W5a.2 (ADR 0134): image work at once (WIKI_IMAGE_CONCURRENCY), read each time: thumbnails and art imports. */
+  readonly imageConcurrency?: () => number;
+  /** W5a.2 (ADR 0134): the art import's limits (UPLOAD_MAX_BYTES, IMAGE_ARCHIVE_*, IMAGE_MAX_*), read at each batch. */
+  readonly artLimits?: () => ArtImportLimits;
+  /** W5a.2: keeps a running art import for a clean shutdown (the runtime's background runner). */
+  readonly track?: (label: string, p: Promise<unknown>) => void;
   /** W2b: LegendKeeper's asset hosts (LK_ASSET_HOSTS), for the completeness report's address scan. */
   readonly assetHosts?: readonly string[];
   /** W3a (ADR 0113): the trial wiki's file (WIKI_TRIAL_DB_PATH). */
@@ -50,6 +59,12 @@ export interface WikiRuntime {
   /** W2b: the image directory (WIKI_IMAGE_DIR), or null. */
   readonly imageDir: string | null;
   readonly imageServing: 'bridge' | 'caddy';
+  /** W5a.2 (ADR 0134): the thumbnail maker, when there is an image directory. */
+  readonly thumbs: Thumbnails | null;
+  /** W5a.2: image work at once (WIKI_IMAGE_CONCURRENCY). */
+  readonly imageConcurrency: () => number;
+  /** W5a.2 (ADR 0134): the gallery's art import, when there is an image directory. */
+  readonly art: ArtImports | null;
   readonly assetHosts: readonly string[] | null;
   /** W3a (ADR 0113): the trial wiki (a copy agents may write to while the live wiki is a shadow), or null. */
   readonly trial: TrialWiki | null;
@@ -86,6 +101,20 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
     o.trialDbPath !== undefined && o.trialDbPath !== ':memory:'
       ? new TrialWiki(o.trialDbPath, o.bridgeDbPath !== ':memory:' ? { bridgeDbPath: o.bridgeDbPath } : {})
       : null;
+  const imageConcurrency = o.imageConcurrency ?? (() => 2);
+  const thumbs = o.imageDir ? new Thumbnails({ dir: o.imageDir, concurrency: imageConcurrency }) : null;
+  // Received files wait beside the image directory, never inside it (the off-site sync copies that).
+  const art = o.imageDir
+    ? new ArtImports({
+        uploadDir: join(dirname(o.imageDir), 'wiki-art-uploads'),
+        imageDir: o.imageDir,
+        concurrency: imageConcurrency,
+        limits: o.artLimits ?? (() => DEFAULT_ART_LIMITS),
+        thumbs,
+        ...(o.track ? { track: o.track } : {}),
+        ...(o.now ? { now: o.now } : {}),
+      })
+    : null;
   return {
     wiki: () => current,
     attach: (svc) => {
@@ -139,6 +168,9 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
     sync,
     imageDir: o.imageDir ?? null,
     imageServing: o.imageServing ?? 'bridge',
+    thumbs,
+    imageConcurrency,
+    art,
     assetHosts: o.assetHosts ?? null,
     trial,
     mode: o.mode ?? 'shadow',

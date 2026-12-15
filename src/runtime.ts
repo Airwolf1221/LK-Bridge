@@ -979,6 +979,21 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     // and read from there.
     imageDir: config.wiki.imageDir,
     imageServing: config.wiki.imageServing,
+    // W5a.2 (ADR 0134): thumbnails and art imports keep to the import's conversions at once.
+    imageConcurrency: () => toolsSettings.wikiImageConcurrency ?? 2,
+    // W5a.2 (ADR 0134): the gallery's art import keeps to the image pipeline's limits (no new limit).
+    artLimits: () => {
+      const s = toolsSettings.images ?? DEFAULT_IMAGE_SETTINGS;
+      return {
+        maxFileBytes: toolsSettings.upload.maxBytes,
+        maxEntries: s.archiveMaxEntries,
+        maxTotalBytes: s.archiveMaxUncompressedBytes,
+        maxPixels: s.maxPixels,
+        maxFrames: s.maxFrames,
+        timeoutMs: s.convertTimeoutMs,
+      };
+    },
+    track: (label, p) => void background.track(label, p),
     assetHosts: imageSettings.assetHosts,
     // W3a (ADR 0113): the trial wiki agents may write to while the live wiki is a shadow.
     trialDbPath: config.wiki.trialDbPath,

@@ -166,7 +166,7 @@ export class WikiImageFiles {
   }
 }
 
-function ensureDir(d: string): void {
+export function ensureDir(d: string): void {
   if (existsSync(d)) {
     if (!statSync(d).isDirectory()) throw new Error(`${d} is not a directory.`);
     return;

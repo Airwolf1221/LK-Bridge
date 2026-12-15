@@ -1854,6 +1854,65 @@ class Applier {
     });
   }
 
+  /**
+   * W5a.2 (ADR 0134; the owner's addition of 15 December 2026): a ruling an agent cites for an image's authority, or to
+   * mark a note canon or not canon, is about that image: its scope names the image (or one of its facts), or an entity
+   * it depicts (or that entity's person or lives, the same family the gallery reads). Any other ruling is refused,
+   * named, with what it is about instead. The owner's own edits and the import cite none, and are not checked.
+   */
+  private rulingsAboutImage(imageId: number, rulings: readonly string[], what: string): void {
+    if (!this.byAgent || !rulings.length) return;
+    const depicted = this.db
+      .prepare<[number], { id: number }>(
+        "SELECT value_entity AS id FROM facts WHERE subject_id = ? AND property = 'depicts' AND deleted = 0 AND value_entity IS NOT NULL",
+      )
+      .all(imageId)
+      .map((r) => this.store.follow(this.store.entity(r.id)));
+    const family = new Set<number>([imageId]);
+    for (const d of depicted) {
+      family.add(d.id);
+      if (d.person_id !== null) family.add(d.person_id);
+      for (const l of this.db
+        .prepare<[number], { id: number }>('SELECT id FROM entities WHERE person_id = ? AND deleted = 0')
+        .all(d.person_id ?? d.id))
+        family.add(l.id);
+    }
+    const image = this.store.entity(imageId);
+    for (const uid of rulings) {
+      const id = this.store.rulingId(uid);
+      const scope = this.db
+        .prepare<[number], { item_kind: string; item_id: number }>(
+          'SELECT item_kind, item_id FROM ruling_scope WHERE ruling_id = ?',
+        )
+        .all(id);
+      const about = scope.some((x) =>
+        x.item_kind === 'entity'
+          ? family.has(x.item_id)
+          : this.db
+              .prepare<[number, number], { x: number }>(
+                'SELECT 1 AS x FROM facts WHERE id = ? AND subject_id = ?',
+              )
+              .get(x.item_id, imageId) !== undefined,
+      );
+      if (about) continue;
+      const summary =
+        this.db.prepare<[number], { summary: string }>('SELECT summary FROM rulings WHERE id = ?').get(id)
+          ?.summary ?? '';
+      const names = scope
+        .filter((x) => x.item_kind === 'entity')
+        .slice(0, 5)
+        .map((x) => this.store.entity(x.item_id).display_name);
+      throw new WikiError(
+        'RULING_REQUIRED',
+        `Not changed: the ruling ${uid} (“${summary}”) is not about ${image.display_name} (${image.uid}): its scope ${
+          scope.length
+            ? `names ${names.length ? names.join(', ') : 'only facts of other entities'}`
+            : 'names nothing'
+        }, not this image nor anything it depicts${depicted.length ? ` (${depicted.map((d) => d.display_name).join(', ')})` : ''}. ${what} only citing a ruling of the owner’s about this image or what it shows (wiki_ruling with scope naming it); otherwise leave it and point the owner to the gallery’s Unreviewed queue.`,
+      );
+    }
+  }
+
   /** W5a (ADR 0133): records what a revision did to a note or a link (its whole state before and after). */
   private imageRecord(
     kind: 'note' | 'link',
@@ -1896,6 +1955,7 @@ class Applier {
       const canon = o.canon ?? null;
       if (canon !== null && this.byAgent && rulings.length === 0)
         throw new WikiError('RULING_REQUIRED', `Not added: ${rulingWords}`);
+      if (canon !== null) this.rulingsAboutImage(img.id, rulings, 'Mark a note canon or not canon');
       const uid = o.uid ?? this.store.uid('in');
       if (this.db.prepare('SELECT 1 FROM image_notes WHERE uid = ?').get(uid))
         throw new WikiError('INVALID', `The note ${uid} already exists.`);
@@ -1934,6 +1994,12 @@ class Applier {
       next.rulings.length === 0
     )
       throw new WikiError('RULING_REQUIRED', `Not changed: ${rulingWords}`);
+    if (
+      o.op === 'edit_image_note' &&
+      next.canon !== null &&
+      (next.canon !== cur.state.canon || o.rulings !== undefined)
+    )
+      this.rulingsAboutImage(cur.imageId, next.rulings, 'Mark a note canon or not canon');
     if (canonical(next) === canonical(cur.state)) return;
     writeImageNote(this.store, this.wiki, uid, next, this.row.author);
     this.imageRecord('note', uid, cur.imageId, cur.state, next);
@@ -3285,6 +3351,10 @@ class Applier {
           'RULING_REQUIRED',
           `Not changed: the authority of ${subject.display_name} (${subject.uid}) is the owner’s to rule on. Set it to ${next.value.value} only citing the owner’s ruling (record their own words in this conversation with wiki_ruling, then rulings: [its uid]); otherwise leave it unreviewed and point the owner to the gallery’s Unreviewed queue.`,
         );
+      }
+      if (changed) {
+        const subject = this.store.entity(next.subject);
+        this.rulingsAboutImage(subject.id, next.rulings, `Set its authority to ${next.value.value}`);
       }
     }
     if (next.property === 'main_portrait' && next.value.kind === 'entity') {

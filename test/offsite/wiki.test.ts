@@ -54,6 +54,12 @@ describe('the off-site copy of the wiki', () => {
       expect(readFileSync(onDrive(sha))).toEqual(readFileSync(join(imageDir, relativePathOf(sha))));
     const step = w.calls().find((c) => c.cmd === 'copy' && c.argv[2] === 'lkcrypt:wiki-images')!;
     expect(step.argv).toEqual(expect.arrayContaining(['--ignore-existing', '--include', '*.webp']));
+    // W5a.2 (ADR 0134): thumbnails are derived (made again on request), never sent: excluded before the include (rclone
+    // takes the first filter that matches).
+    const ex = step.argv.indexOf('--exclude');
+    expect(step.argv[ex + 1]).toBe('thumbs/**');
+    expect(ex).toBeGreaterThan(-1);
+    expect(ex).toBeLessThan(step.argv.indexOf('--include'));
 
     // The local file's time changes (as after a restore): it is not sent again. A new image is.
     const sentAt = statSync(onDrive(shas[0]!)).mtimeMs;
