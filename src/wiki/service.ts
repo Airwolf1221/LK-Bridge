@@ -6,7 +6,9 @@
  * stands, open questions, an institution's lifecycle. Write: open a revision (optionally in a workstream), add
  * operations, preview, apply, revert; `edit` wraps a single change in a revision. Calendars and types are versioned data.
  */
+import { nameOrder, type OrderStanding } from './name-order.js';
 import { collectionChangeWords } from './collection-store.js';
+import { typeChangeWords } from './type-changes.js';
 import type { Narrative, Superseded } from './narrative.js';
 import { judge, judgeEventDate, describer, type Judgement } from './asof.js';
 import {
@@ -101,6 +103,12 @@ export interface EntityView {
     current: boolean;
     /** W4d.3 (ADR 0130): given later by others, never lived under (“later known as”). */
     retrospective?: true;
+    /** W4f (ADR 0135, FB-028): in an order of names, the name it came after (no date is claimed). */
+    after?: string;
+    /** W4f: the name fact. */
+    fact: string;
+    /** W4f: among names in an order, one with neither a date nor a place in it (“also known as”). */
+    alsoKnownAs?: true;
   }[];
   readonly person: { uid: string; name: string } | null;
   readonly incarnations: readonly { uid: string; ordinal: number; name: string }[];
@@ -164,6 +172,8 @@ export interface SearchHit {
   readonly facts: readonly (FactView & {
     entityName: string;
     formerly: boolean;
+    /** W4f (ADR 0135, FB-028): among names in an order, one with neither a date nor a place in it. */
+    alsoKnownAs?: true;
     /** W5a (ADR 0133, FB-001): a name given later (in use from its start), never “formerly”. */
     retrospective?: true;
     stub?: boolean;
@@ -730,18 +740,35 @@ export class WikiService {
     const w = this.wiki(wiki);
     const e = this.entityRow(w, ref);
     const say = describer(this.store, w.id);
-    const names = this.db
+    // W4f (ADR 0135, FB-028): names in an order are listed in it, each with the name it came after.
+    const order = nameOrder(this.db, e.id);
+    const place = new Map(order.sequence.map((r, i) => [r.id, i]));
+    const rows = this.db
       .prepare<[number], FactRow>(
         "SELECT * FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0 ORDER BY start_lo, id",
       )
-      .all(e.id)
-      .map((f) => ({
+      .all(e.id);
+    if (order.ordered)
+      rows.sort(
+        (a, b) =>
+          (place.get(a.id) ?? 1e9) - (place.get(b.id) ?? 1e9) || a.start_lo - b.start_lo || a.id - b.id,
+      );
+    const names = rows.map((f) => {
+      const standing = order.ordered ? order.standing.get(f.id) : undefined;
+      const after = order.after.get(f.id);
+      return {
+        fact: f.uid,
         name: f.value_text ?? '',
         start: f.start_date ? say.date(JSON.parse(f.start_date) as DateSpec) : null,
         end: f.end_date ? say.date(JSON.parse(f.end_date) as DateSpec) : null,
-        current: f.role !== 'retrospective' && !isFormerName(f, e.display_name),
+        current: standing
+          ? standing === 'current'
+          : f.role !== 'retrospective' && !isFormerName(f, e.display_name),
         ...(f.role === 'retrospective' ? { retrospective: true as const } : {}),
-      }));
+        ...(after ? { after: after.value_text ?? '' } : {}),
+        ...(standing === 'aka' ? { alsoKnownAs: true as const } : {}),
+      };
+    });
     const person = e.person_id !== null ? this.store.entity(e.person_id) : null;
     return {
       uid: e.uid,
@@ -969,14 +996,32 @@ export class WikiService {
       facts: this.factsAt(l.id, q, say, o.includeFalse === true),
     }));
     // A name held then: the entity's own name facts, then its lives' (a life may carry the name it lived under).
+    // W4f (ADR 0135, FB-028): a name placed only by an order of names has no date: never claimed for this one.
+    const orderOnly = new Map<string, string>();
+    for (const id of [e.id, ...lives.map((l) => l.id)]) {
+      const o = nameOrder(this.db, id);
+      for (const r of o.sequence)
+        if (o.orderOnly.has(r.id)) {
+          const a = o.after.get(r.id);
+          orderOnly.set(
+            r.uid,
+            `its place in the order of names is known${a ? ` (after ${a.value_text ?? ''})` : ' (first)'}, not its dates`,
+          );
+        }
+    }
     const names = [...facts, ...incarnations.flatMap((l) => l.facts)]
       .filter((f) => f.property === 'name' && f.role !== 'retrospective' && f.truth !== 'false')
-      .map((f) => ({
-        name: typeof f.value === 'string' ? f.value : '',
-        truth: f.truth,
-        ...(f.reason ? { reason: f.reason } : {}),
-      }));
-    const lived = names.find((n) => n.truth === 'true') ?? names.find((n) => n.truth === 'possibly');
+      .map((f) => {
+        const placed = orderOnly.get(f.fact);
+        return {
+          name: typeof f.value === 'string' ? f.value : '',
+          truth: placed && f.truth === 'true' ? 'possibly' : f.truth,
+          ...(placed ? { reason: placed, orderOnly: true } : f.reason ? { reason: f.reason } : {}),
+        };
+      });
+    const lived =
+      names.find((n) => n.truth === 'true') ??
+      names.find((n) => n.truth === 'possibly' && !('orderOnly' in n));
     return {
       entity: { uid: e.uid, type: e.type_key, currentName: e.display_name },
       date: { text: say.date(date), lo: q.lo, hi: q.hi },
@@ -1195,7 +1240,7 @@ export class WikiService {
       .map(({ f, stub }) => ({
         ...this.factView(f, say),
         entityName: this.store.entity(f.subject_id).display_name,
-        formerly: isFormerName(f, this.store.entity(f.subject_id).display_name),
+        ...nameReading(this.db, f, this.store.entity(f.subject_id).display_name),
         ...(f.property === 'name' && f.role === 'retrospective' ? { retrospective: true as const } : {}),
         ...(stub ? { stub: true } : {}),
       }));
@@ -2201,6 +2246,8 @@ export class WikiService {
           return uid;
         }
       }),
+      // W4f (ADR 0135): type changes keep their own records too.
+      ...typeChangeWords(this.store, rev.id),
     ];
     return {
       revision,
@@ -2481,6 +2528,10 @@ export class WikiService {
           return uid;
         }
       },
+      factText: (uid) =>
+        this.db
+          .prepare<[string], { v: string | null }>('SELECT value_text AS v FROM facts WHERE uid = ?')
+          .get(uid)?.v ?? uid,
       blockText: (c) =>
         c.type === 'image' || c.type === 'code' || c.type === 'rule'
           ? plainText(c) || `(${c.type})`
@@ -2661,6 +2712,25 @@ export function isFormerName(
 }
 
 /**
+ * W4f (ADR 0135, FB-028): how a name fact reads in search: `formerly`, or (among names in an order, one with neither a
+ * date nor a place in it) `alsoKnownAs`. Not a name: neither.
+ */
+export function nameReading(
+  db: Db,
+  f: Pick<FactRow, 'id' | 'subject_id' | 'property' | 'end_date' | 'value_text' | 'role'>,
+  current: string,
+): { formerly: boolean; alsoKnownAs?: true } {
+  if (f.property === 'name' && f.role !== 'retrospective') {
+    const order = nameOrder(db, f.subject_id);
+    if (order.ordered) {
+      const st = order.standing.get(f.id);
+      if (st) return st === 'aka' ? { formerly: false, alsoKnownAs: true } : { formerly: st === 'former' };
+    }
+  }
+  return { formerly: isFormerName(f, current) };
+}
+
+/**
  * W5a (ADR 0133, FB-001): how a name an entity has had stands: `retrospective` (given later, in use from its start),
  * `former`, or `current`; null when the entity never had it. Case and accents ignored.
  */
@@ -2669,7 +2739,7 @@ export function nameStanding(
   entityId: number,
   name: string,
   current: string,
-): { standing: 'retrospective' | 'former' | 'current'; start: string | null } | null {
+): { standing: 'retrospective' | 'former' | 'current' | 'aka'; start: string | null } | null {
   const norm = (s: string) =>
     s
       .normalize('NFKD')
@@ -2684,6 +2754,15 @@ export function nameStanding(
     .all(entityId)
     .filter((f) => norm(f.value_text ?? '') === want);
   if (!rows.length) return null;
+  // W4f (ADR 0135, FB-028): names in an order stand by it.
+  const order = nameOrder(db, entityId);
+  if (order.ordered) {
+    const lived = order.sequence.filter((r) => norm(r.value_text ?? '') === want);
+    const by = (k: OrderStanding) => lived.some((r) => order.standing.get(r.id) === k);
+    if (by('current')) return { standing: 'current', start: null };
+    if (by('former')) return { standing: 'former', start: null };
+    if (by('aka')) return { standing: 'aka', start: null };
+  }
   const now = rows.find((f) => !isFormerName(f, current) && f.role !== 'retrospective');
   if (now) return { standing: 'current', start: null };
   const retro = rows.find((f) => f.role === 'retrospective');

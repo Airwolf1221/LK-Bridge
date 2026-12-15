@@ -71,8 +71,6 @@ describe('settings', () => {
     expect(c.wiki).toEqual({
       enabled: false,
       dbPath: '/var/lib/lk-bridge/wiki.db',
-      // W3a: the trial wiki beside the wiki by default.
-      trialDbPath: '/var/lib/lk-bridge/wiki-trial.db',
       mode: 'shadow',
       shadowSync: false,
       imageDir: '/var/lib/lk-bridge/wiki-images',
@@ -96,7 +94,6 @@ describe('settings', () => {
     ).toEqual({
       enabled: true,
       dbPath: '/srv/w.db',
-      trialDbPath: '/srv/wiki-trial.db',
       mode: 'shadow',
       shadowSync: false,
       // W2b: the image directory beside the bridge's database by default, served by the bridge.
@@ -105,21 +102,13 @@ describe('settings', () => {
     });
   });
 
-  it('refuses WIKI_TRIAL_DB_PATH equal to the wiki’s or the bridge’s file', () => {
-    for (const trial of ['/srv/w.db', '/srv/bridge.db'])
-      expect(() =>
-        loadConfig({
-          ...base,
-          DB_PATH: '/srv/bridge.db',
-          WIKI_ENABLED: 'true',
-          WIKI_DB_PATH: '/srv/w.db',
-          WIKI_TRIAL_DB_PATH: trial,
-        }),
-      ).toThrow(ConfigError);
+  it('W4f: WIKI_TRIAL_DB_PATH is retired: not a setting any more', () => {
+    expect(registryEntry('WIKI_TRIAL_DB_PATH')).toBeUndefined();
+    expect(loadConfig({ ...base, WIKI_TRIAL_DB_PATH: '/srv/w.db' }).wiki).not.toHaveProperty('trialDbPath');
   });
 
   it('registers the settings as bootstrap (they take effect at start-up)', () => {
-    for (const key of ['WIKI_ENABLED', 'WIKI_DB_PATH', 'WIKI_TRIAL_DB_PATH', 'WIKI_SHADOW_SYNC']) {
+    for (const key of ['WIKI_ENABLED', 'WIKI_DB_PATH', 'WIKI_SHADOW_SYNC']) {
       const s = registryEntry(key);
       expect(s, key).toMatchObject({ applies: 'bootstrap', editedOn: 'server' });
       expect(s && 'secret' in s ? s.secret : false, key).toBeFalsy();

@@ -7,14 +7,11 @@
  *   values replaced, a credential's shape refused); size limits.
  * - 17: `wiki_feedback`: report returns the similar open entries first and files nothing; a note, or differentFrom;
  *   agents set reproduced or retested only, with a note; the owner sets the rest (fixed with its version); list and read
- *   by status, kind, tool and item. The live wiki's log is the default, in shadow too.
+ *   by status, kind, tool and item. The wiki's log, in shadow too.
  * - 18: the guide's feedback topic, and the nightly topic sending tool faults there.
- * - 19: the brief for a build (Markdown); a change says so on the wiki's event stream; a clone's trial starts empty.
+ * - 19: the brief for a build (Markdown); a change says so on the wiki's event stream.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { McpToolProvider } from '../../src/mcp/server.js';
 import { STAGES, TOOL_STAGES } from '../../src/mcp/tool-stages.js';
 import type { ToolDeps } from '../../src/mcp/tools/shape.js';
@@ -22,10 +19,9 @@ import { WIKI_FEEDBACK_DESCRIPTION } from '../../src/mcp/tools/wiki-feedback.js'
 import { WIKI_GUIDE, wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
 import { onWikiChange, type WikiChange } from '../../src/wiki/events.js';
 import { Feedback, type FeedbackReport } from '../../src/wiki/feedback.js';
-import { WikiService } from '../../src/wiki/service.js';
-import { cloneWiki } from '../../src/wiki/trial.js';
+import type { WikiService } from '../../src/wiki/service.js';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
-import { ARKONA_CALENDAR, importTypedWiki, WIKI } from './helpers.js';
+import { importTypedWiki, WIKI } from './helpers.js';
 
 const t = (text: string): Inline => ({ type: 'text', text });
 const p = (...content: Inline[]): BlockContent => ({ type: 'paragraph', content });
@@ -42,14 +38,9 @@ const CTX = {
   toolsVersion: { version: { id: 'f00dcafe', tools: 40, build: '1.0.2+abc1234' }, listed: null },
 } as never;
 
-function toolsOf(svc: WikiService, mode: 'primary' | 'shadow' = 'primary', trial: WikiService | null = null) {
+function toolsOf(svc: WikiService, mode: 'primary' | 'shadow' = 'primary') {
   return new Map<string, McpToolProvider>(
-    wikiWriteTools(
-      deps,
-      () => svc,
-      () => trial,
-      { mode, sweepCap: () => 50 },
-    ).map((x) => [x.name, x]),
+    wikiWriteTools(deps, () => svc, { mode, sweepCap: () => 50 }).map((x) => [x.name, x]),
   );
 }
 
@@ -299,7 +290,8 @@ describe('17. wiki_feedback: search first, notes, statuses, list and read', () =
     );
     const owners = await call(tools, { action: 'status', entry: 'FB-001', status: 'fixed', text: 'Done.' });
     expect(owners.isError).toBe(true);
-    expect(owners.text).toMatch(/fixed is the owner’s to set, on the dashboard’s Feedback page/);
+    // W4f (ADR 0135): an owner's status only with the owner's words.
+    expect(owners.text).toMatch(/OWNER_WORDS_REQUIRED.*Setting fixed is the owner’s to decide/);
     const early = await call(tools, {
       action: 'status',
       entry: 'FB-001',
@@ -390,11 +382,9 @@ describe('17. wiki_feedback: search first, notes, statuses, list and read', () =
     expect((await call(tools, { action: 'read', entry: 'BR-001' })).text).toMatch(/entries are named FB-001/);
   });
 
-  it('reports to the live wiki by default, in shadow too (it is not canon); the trial’s log on asking', async () => {
+  it('reports to the wiki in shadow too (it is not canon)', async () => {
     const { w } = world();
-    const trial = importTypedWiki(2);
-    trial.createWiki(`${WIKI}-trial`, 'Arkona (trial)', ARKONA_CALENDAR);
-    const tools = toolsOf(w, 'shadow', trial);
+    const tools = toolsOf(w, 'shadow');
     const r = await call(tools, {
       action: 'report',
       title: 'Something',
@@ -408,8 +398,6 @@ describe('17. wiki_feedback: search first, notes, statuses, list and read', () =
     });
     expect(r.isError, r.text).toBe(false);
     expect(new Feedback(w, WIKI).list().total).toBe(1);
-    const inTrial = await call(tools, { action: 'list', wiki: 'trial' });
-    expect(inTrial.body.total).toBe(0);
   });
 
   it('describes itself as for the tools, never canon, within the description limit', () => {
@@ -445,7 +433,7 @@ describe('18. the guide', () => {
   });
 });
 
-describe('19. the brief, the event stream, the clone', () => {
+describe('19. the brief and the event stream', () => {
   it('writes chosen entries as Markdown for a build brief', () => {
     const { w, refs } = world();
     const log = new Feedback(w, WIKI);
@@ -478,27 +466,5 @@ describe('19. the brief, the event stream, the clone', () => {
       { wiki: WIKI, change: 'feedback' },
       { wiki: WIKI, change: 'feedback' },
     ]);
-  });
-
-  const dir = mkdtempSync(join(tmpdir(), 'w4d4-clone-'));
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
-
-  it('a clone’s trial wiki starts with an empty log; the live wiki keeps its own', async () => {
-    const { w } = world();
-    new Feedback(w, WIKI).report(
-      { title: 'Edit refused', kind: 'ergonomics', severity: 'friction', report: empty },
-      AGENT,
-    );
-    new Feedback(w, WIKI).note('FB-001', { text: 'Again.' }, AGENT, 'agent');
-    const path = join(dir, 'trial.db');
-    await cloneWiki(w.db, path, WIKI);
-    const trial = WikiService.open(path);
-    try {
-      expect(new Feedback(trial, `${WIKI}-trial`).list().total).toBe(0);
-      expect(trial.db.prepare('SELECT COUNT(*) AS n FROM feedback_notes').get()).toEqual({ n: 0 });
-    } finally {
-      trial.close();
-    }
-    expect(new Feedback(w, WIKI).list().total).toBe(1);
   });
 });

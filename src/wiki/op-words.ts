@@ -4,6 +4,7 @@
  * uid will lead: never just "deletes".
  */
 import type { Op } from './revisions.js';
+import { typeOpWords } from './type-changes.js';
 
 /** How a record a draft names is said: an existing record by its name, a `$ref` by what made it. */
 export interface OpNamer {
@@ -49,6 +50,8 @@ export function operationWords(op: Op, say: OpNamer): string {
       return `names ${say.entity(op.entity)} ${op.ref} (an entity that exists; nothing changes)`;
     case 'create_entity':
       return `creates ${op.type} “${op.name}”${op.ref ? ` as ${op.ref}` : ''}${op.uid ? ` (${op.uid})` : ''}${op.person ? `, a life of ${say.entity(op.person)}` : ''}`;
+    case 'order_names':
+      return `puts ${say.entity(op.entity)}’s names in order, without dates: ${op.names.map((n) => (/^f_/.test(n) ? n : `“${n}”`)).join(', then ')}`;
     case 'rename_entity':
       return op.retrospective
         ? `gives ${say.entity(op.entity)} the retrospective name “${op.name}” from a date`
@@ -131,5 +134,11 @@ export function operationWords(op: Op, say: OpNamer): string {
       return `links ${say.entity(op.from)} to ${say.entity(op.to)} as ${op.rel === 'same_outfit' ? 'the same outfit' : op.rel === 'variant' ? 'a variant' : `a sequence${op.position !== undefined ? ` (place ${op.position + 1})` : ''}`}`;
     case 'unlink_images':
       return `unlinks ${say.entity(op.from)} and ${say.entity(op.to)} (${op.rel.replace('_', ' ')})`;
+    case 'add_type':
+    case 'add_field':
+    case 'change_field':
+    case 'remove_field':
+    case 'change_type':
+      return typeOpWords(op);
   }
 }

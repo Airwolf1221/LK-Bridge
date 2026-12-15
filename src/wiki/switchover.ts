@@ -79,7 +79,7 @@ export interface SwitchoverCheck {
   readonly readyToSwitch: boolean;
   /** One sentence: where the switch-over stands. */
   readonly verdict: string;
-  /** How to go back to shadow from where things stand. */
+  /** How to go back to shadow from where things stand: retired once the wiki is primary (W4f, ADR 0135). */
   readonly goingBack: string;
 }
 
@@ -291,9 +291,7 @@ export function judgeSwitchover(f: SwitchoverFacts): SwitchoverCheck {
     ? f.mode === 'primary'
       ? 'Set WIKI_MODE=shadow again before restarting: nothing has changed yet.'
       : 'The wiki is in shadow: there is nothing to go back from.'
-    : f.primaryRevisions === 0
-      ? 'No revision has been made in primary (a test edit and its revert aside): set WIKI_MODE=shadow and restart; the shadow sync carries on.'
-      : `${f.primaryRevisions} revision${f.primaryRevisions === 1 ? ' has' : 's have'} been made in primary: restore the wiki backup taken before ${when(f.primarySince)} (docs/runbook-wiki-switch-over.md, "Going back"), then set WIKI_MODE=shadow and restart. The import refuses to write into a primary wiki, so restoring comes first.`;
+    : `Retired (W4f): the wiki has been primary since ${when(f.primarySince)}, and the bridge refuses to start with WIKI_MODE=shadow. To recover the wiki, restore its own backup (docs/runbook-wiki-switch-over.md, "Recovery").`;
 
   const verdict = primary
     ? f.verification
@@ -323,7 +321,7 @@ export function summariseSwitchover(c: SwitchoverCheck): string {
   return [
     `Switch-over check for the wiki ${c.wiki}: ${c.verdict}`,
     ...c.steps.map((s) => `  ${s.step}. ${s.title} — ${MARK[s.state]}: ${s.why}`),
-    `Going back: ${c.goingBack}`,
+    `Going back to shadow: ${c.goingBack}`,
   ].join('\n');
 }
 

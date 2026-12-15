@@ -15,13 +15,16 @@ export interface Draft {
   section?: { start: string; uids: string[]; after: string | null; before: string | null };
 }
 
-/** A document's draft, or (W4c.4) one section's: each section keeps its own, by its first passage. */
-export const draftKey = (wiki: string, document: string, section?: string | null) =>
-  `lkb.wiki.draft:${wiki}:${document}${section ? `#${section}` : ''}`;
+/**
+ * A document's draft, or (W4c.4) one section's: each section keeps its own, by its first passage. The key keeps the
+ * `live` it had while there was a trial wiki too (W4f), so a draft kept before stays found.
+ */
+export const draftKey = (document: string, section?: string | null) =>
+  `lkb.wiki.draft:live:${document}${section ? `#${section}` : ''}`;
 
 /** Every draft of a document, the whole document's and each section's, newest first. */
-export function draftsOf(wiki: string, document: string): { key: string; draft: Draft }[] {
-  const prefix = draftKey(wiki, document);
+export function draftsOf(document: string): { key: string; draft: Draft }[] {
+  const prefix = draftKey(document);
   const out: { key: string; draft: Draft }[] = [];
   try {
     for (let i = 0; i < window.localStorage.length; i++) {

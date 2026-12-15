@@ -29,6 +29,7 @@ import {
   useReadApi,
   useReaderInfo,
   useReaderParams,
+  useTabTitle,
   type Ambiguity,
   type EntityPageData,
   type ReaderFact,
@@ -82,7 +83,7 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
   const doc = useReadApi<{ uid: string; name: string; scope: string[]; html: string; blocks: number }>(
     `document?uid=${encodeURIComponent(uid)}`,
   );
-  const { asOf, wiki } = useReaderParams();
+  const { asOf } = useReaderParams();
   const info = useReaderInfo();
   const box = useRef<HTMLDivElement>(null);
   const go = useGo();
@@ -98,7 +99,7 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
   const [frozen, setFrozen] = useState<string | null>(null);
   const [mountAt, setMountAt] = useState<HTMLElement | null>(null);
   const hidden = useRef<{ el: HTMLElement; display: string }[]>([]);
-  const drafts = writable && !editing ? draftsOf(wiki, uid) : [];
+  const drafts = writable && !editing ? draftsOf(uid) : [];
   useEffect(() => {
     const on = () => setHash(window.location.hash);
     window.addEventListener('hashchange', on);
@@ -180,7 +181,7 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
   if (editing?.mode === 'whole' && writable)
     return (
       <Suspense fallback={<Loading what="Opening the editor…" />}>
-        <DocumentEditor uid={uid} wiki={wiki} types={info?.types ?? []} startAt={editing} onClose={close} />
+        <DocumentEditor uid={uid} types={info?.types ?? []} startAt={editing} onClose={close} />
       </Suspense>
     );
   const onClick = (e: MouseEvent<HTMLDivElement>) => {
@@ -266,7 +267,6 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
           <Suspense fallback={<Loading what="Opening the editor…" />}>
             <DocumentEditor
               uid={uid}
-              wiki={wiki}
               types={info?.types ?? []}
               startAt={{ block: editing.clicked, x: editing.x, y: editing.y }}
               section={editing.info ? { info: editing.info } : { clicked: editing.clicked }}
@@ -310,19 +310,24 @@ function Identity({ facts, entity, name }: { facts: ReaderFact[]; entity: string
   );
 }
 
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
 function Names({ page }: { page: EntityPageData }) {
   const [open, setOpen] = useState(false);
   const { writable } = useEdit();
   const earlier = page.names.filter((n) => n.name !== page.name.name || !n.current);
+  // W4f (ADR 0135): spoken of with its pronouns (a person's recorded ones; they/their when none are; it/its otherwise).
+  const p = page.pronouns ?? { subject: 'it', possessive: 'its', has: 'has' };
+  const ordered = page.names.some((n) => n.after !== undefined);
   if (earlier.length === 0 && !writable) return null;
   return (
     <div className="names">
       <button type="button" className="link-button small" aria-expanded={open} onClick={() => setOpen(!open)}>
         {open
-          ? 'Hide its names'
+          ? `Hide ${p.possessive} names`
           : earlier.length === 0
-            ? 'Its names'
-            : `Every name it has had (${page.names.length})`}
+            ? `${capital(p.possessive)} names`
+            : `Every name ${p.subject} ${p.has} had (${page.names.length})`}
       </button>
       {open && (
         <>
@@ -331,20 +336,27 @@ function Names({ page }: { page: EntityPageData }) {
               <li key={`${n.name}-${i}`}>
                 <EditableFact fact={n.fact} label={`the name ${n.name}`}>
                   {n.retrospective && <span className="muted small-text">later known as </span>}
+                  {n.alsoKnownAs && <span className="muted small-text">also known as </span>}
                   <strong>{n.name}</strong>{' '}
                   <span className="muted small-text">
                     {n.retrospective
                       ? n.start
                         ? `(in use from ${n.start})`
                         : ''
-                      : dateWords(n.start, n.end) || 'undated'}
-                    {n.current ? ' · current' : ''}
+                      : // W4f (ADR 0135, FB-028): in an order of names, each says what it came after (no date
+                        // claimed); the earlier ones read formerly.
+                        ordered && !n.alsoKnownAs
+                        ? [dateWords(n.start, n.end), n.after ? `after ${n.after}` : 'first']
+                            .filter(Boolean)
+                            .join(' · ')
+                        : dateWords(n.start, n.end) || 'undated'}
+                    {n.current ? ' · current' : ordered && !n.alsoKnownAs ? ' · formerly' : ''}
                   </span>
                 </EditableFact>
               </li>
             ))}
           </ul>
-          <AddName entity={page.uid} name={page.name.name} />
+          <AddName entity={page.uid} name={page.name.name} possessive={p.possessive} />
         </>
       )}
     </div>
@@ -676,6 +688,8 @@ type Tab = { key: string; label: string; scope?: string[]; routing?: boolean };
 
 export function EntityView({ address, tab }: { address: string; tab: string | null }) {
   const r = useReadApi<EntityPageData | Ambiguity>(`entity?ref=${encodeURIComponent(address)}`);
+  // W4f (ADR 0135): the tab names the entity as of the reader's date (never the open document).
+  useTabTitle(r.data ? ('ambiguous' in r.data ? r.data.ambiguous.ref : r.data.name.name) : undefined);
   const go = useGo();
   const info = useReaderInfo();
   const [said, setSaid] = useState<Saved | null>(null);
@@ -846,8 +860,9 @@ function EntityArticle({
 
         {page.stub && (
           <p className="note" data-testid="stub-note">
-            {page.name.name} is a stub: no document of its own yet. This page is made from its facts and the
-            passages that mention it.
+            {page.name.name} is a stub: no document of {page.pronouns?.possessive ?? 'its'} own yet. This page
+            is made from {page.pronouns?.possessive ?? 'its'} facts and the passages that mention{' '}
+            {page.pronouns?.object ?? 'it'}.
           </p>
         )}
 
@@ -1048,7 +1063,10 @@ export function WikiDocumentView({ uid }: { uid: string }) {
       story: { uid: string; title: string } | null;
     };
     superseded?: { note: string; tools: string[] };
+    entityName: string | null;
   }>(`document?uid=${encodeURIComponent(uid)}`);
+  // W4f: the tab names the document's entity as of the reader's date; a document of no entity by its story or itself.
+  useTabTitle(r.data ? (r.data.entityName ?? r.data.narrative?.story?.title ?? r.data.name) : undefined);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   return (

@@ -4,8 +4,8 @@
  *
  * The cache holds the document's own HTML: what its blocks say. A document's version alone does not move when one of
  * its blocks is edited (blocks are versioned on their own), so the key is the document's version with every live
- * block's uid, version and position. It lives in memory beside its service (a trial wiki replaced on disk opens a new
- * service, and so a new cache), bounded by size, least recently used first out.
+ * block's uid, version and position. It lives in memory beside its service (a wiki opened again gets a new service, and
+ * so a new cache), bounded by size, least recently used first out.
  *
  * Three things in a document depend on records elsewhere: a mention's target (renamed, merged, folded or deleted since),
  * a fact reference's value (changed since) and an image's name (its alt text). The cache never holds them as they were:

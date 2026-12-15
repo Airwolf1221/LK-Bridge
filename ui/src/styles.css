@@ -403,6 +403,18 @@ button.primary {
   color: var(--accent-ink);
   border-color: var(--accent);
 }
+/* W4f (ADR 0135): a link that reads as the primary button (Overview's "Read the wiki"). */
+a.button-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.2rem;
+  padding: 0.4rem 0.8rem;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  text-decoration: none;
+}
 button.danger {
   background: var(--bad-bg);
   color: var(--bad);
@@ -1297,15 +1309,6 @@ ins.tc-mark {
 .reader-nav a.on {
   text-decoration: underline;
   text-underline-offset: 0.25em;
-}
-.trial-banner {
-  margin: 0;
-  padding: 0.5rem 1rem;
-  text-align: center;
-  background: var(--warn-bg);
-  color: var(--warn);
-  border-bottom: 1px solid var(--warn);
-  font-weight: 600;
 }
 .reader-main {
   width: 100%;

@@ -111,18 +111,10 @@ beforeAll(async () => {
       JSON.stringify({ kind: 'rect', x: 0.4, y: 0, w: 0.2, h: 0.1 }),
     );
 
-  tool = wikiTools(
-    deps,
-    () => svc,
-    () => null,
-    { mode: 'primary', imageDir: () => dir },
-  ).find((t) => t.name === 'wiki_image')!;
-  noStore = wikiTools(
-    deps,
-    () => svc,
-    () => null,
-    { mode: 'primary' },
-  ).find((t) => t.name === 'wiki_image')!;
+  tool = wikiTools(deps, () => svc, { mode: 'primary', imageDir: () => dir }).find(
+    (t) => t.name === 'wiki_image',
+  )!;
+  noStore = wikiTools(deps, () => svc, { mode: 'primary' }).find((t) => t.name === 'wiki_image')!;
 });
 
 afterAll(() => {

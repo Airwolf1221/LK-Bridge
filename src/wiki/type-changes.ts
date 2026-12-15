@@ -1,0 +1,807 @@
+/**
+ * W4f (ADR 0135): types can be changed, as revisions. A type (design 1A) is a versioned record per wiki; until W4f only
+ * the import and code wrote one. Now a revision can:
+ *
+ * - add a type (`add_type`: its key, label, a line for agents, fields, whether its entities have lives, its lifecycle
+ *   stages);
+ * - add a field to a type (`add_field`, one at a time: key, label, value kind text, entity (of some types), date, number or
+ *   vocabulary (its values), its level (the person or one life) for a type with lives, and a line for agents);
+ * - change a field (`change_field`): add vocabulary values, reword its label or line, let it name more types, make it
+ *   hold one value at a time or many; and reword a type (`change_type`: label, line, lifecycle stages added);
+ * - remove a field (`remove_field`).
+ *
+ * What would leave facts that no longer fit is refused, with the counts of facts and where: removing a field, changing
+ * its value kind, narrowing the types it names, or removing a vocabulary value, while facts use them. A change applies at
+ * once, as a new approved version of the type; `type_changes` keeps each type's whole definition before and after, so a
+ * revert puts back exactly what was there. A revert never deletes facts: while facts use what the reverted revision
+ * added, the revert leaves a `revert_overlap` question saying so instead, and changes no type. A later change to the
+ * same type is reverted first (or together).
+ *
+ * A life-level field of a type with lives is held by the person's lives, which are entities of the type `incarnation`:
+ * the field is added to `incarnation` too (and taken from it only when no other type with lives still has it).
+ */
+import * as z from 'zod';
+import { canonical, WikiError, type WikiStore } from './store.js';
+import {
+  commonFields,
+  fieldSchema,
+  typeDefinitionSchema,
+  type FieldDef,
+  type TypeDefinition,
+} from './types.js';
+
+const key = z
+  .string()
+  .regex(/^[a-z][a-z0-9_]*$/, 'a key: lower-case letters, digits and _, starting with a letter');
+const label = z.string().min(1).max(80);
+const about = z.string().min(1).max(300);
+
+/** The value kinds as agents and the owner say them (`vocabulary` is stored as `enum`). */
+export const FIELD_KINDS = ['text', 'entity', 'date', 'number', 'vocabulary'] as const;
+export type FieldKind = (typeof FIELD_KINDS)[number];
+
+/** A new field, as given. */
+export const typeFieldInputSchema = z
+  .object({
+    key,
+    label,
+    value: z.enum(FIELD_KINDS),
+    /** An entity field: the types its value may be (any when absent). */
+    types: z.array(z.string().min(1)).min(1).max(20).optional(),
+    /** A vocabulary field: its values. */
+    values: z.array(z.string().min(1).max(60)).min(1).max(60).optional(),
+    /** A type with lives: whether a fact of it belongs to the person or to one life. */
+    level: z.enum(['person', 'life']).optional(),
+    /** It holds one value at a time (a second that overlaps is warned of); many when absent. */
+    single: z.boolean().optional(),
+    /** A line for agents: what the field holds and when to record it. */
+    about,
+  })
+  .strict();
+export type TypeFieldInput = z.infer<typeof typeFieldInputSchema>;
+
+export const addTypeSchema = z
+  .object({
+    op: z.literal('add_type'),
+    key,
+    label,
+    about,
+    lives: z.boolean().optional(),
+    lifecycle: z.array(z.string().min(1).max(40)).max(20).optional(),
+    fields: z.array(typeFieldInputSchema).max(40).optional(),
+  })
+  .strict();
+export const addFieldSchema = z
+  .object({ op: z.literal('add_field'), type: z.string().min(1), field: typeFieldInputSchema })
+  .strict();
+export const changeFieldSchema = z
+  .object({
+    op: z.literal('change_field'),
+    type: z.string().min(1),
+    field: key,
+    label: label.optional(),
+    about: about.optional(),
+    addValues: z.array(z.string().min(1).max(60)).min(1).max(60).optional(),
+    removeValues: z.array(z.string().min(1)).min(1).optional(),
+    addTypes: z.array(z.string().min(1)).min(1).optional(),
+    removeTypes: z.array(z.string().min(1)).min(1).optional(),
+    value: z.enum(FIELD_KINDS).optional(),
+    single: z.boolean().optional(),
+  })
+  .strict();
+export const removeFieldSchema = z
+  .object({ op: z.literal('remove_field'), type: z.string().min(1), field: key })
+  .strict();
+export const changeTypeSchema = z
+  .object({
+    op: z.literal('change_type'),
+    type: z.string().min(1),
+    label: label.optional(),
+    about: about.optional(),
+    addLifecycle: z.array(z.string().min(1).max(40)).min(1).max(20).optional(),
+  })
+  .strict();
+
+export type TypeOp =
+  | z.infer<typeof addTypeSchema>
+  | z.infer<typeof addFieldSchema>
+  | z.infer<typeof changeFieldSchema>
+  | z.infer<typeof removeFieldSchema>
+  | z.infer<typeof changeTypeSchema>;
+export const TYPE_OPS: ReadonlySet<string> = new Set([
+  'add_type',
+  'add_field',
+  'change_field',
+  'remove_field',
+  'change_type',
+]);
+
+const stored = (k: FieldKind): FieldDef['value'] => (k === 'vocabulary' ? 'enum' : k);
+export const kindWords = (v: FieldDef['value']): FieldKind => (v === 'enum' ? 'vocabulary' : v);
+
+// ---------------------------------------------------------------------------------------------- what uses a type
+
+/** Something a change would take away that facts (or entities) still use, with how many and where. */
+export interface TypeUse {
+  /** What it is, in words: “the field pronouns”, “the value “lost” of service_status”, “the type vessel”. */
+  readonly what: string;
+  readonly facts: number;
+  readonly entities: number;
+  /** Up to five of the entities, by name. */
+  readonly examples: readonly string[];
+  /** Their uids (up to twenty), for a question's items. */
+  readonly uids: readonly string[];
+}
+
+export function useWords(u: TypeUse): string {
+  const where = `${u.examples.join(', ')}${u.entities > u.examples.length ? `, and ${u.entities - u.examples.length} more` : ''}`;
+  return u.facts > 0
+    ? `${u.what}: ${u.facts} fact${u.facts === 1 ? '' : 's'} on ${u.entities} entit${u.entities === 1 ? 'y' : 'ies'} (${where})`
+    : `${u.what}: ${u.entities} entit${u.entities === 1 ? 'y is' : 'ies are'} of it (${where})`;
+}
+
+/** Facts on entities of `type` with `property`, narrowed by `extra` (SQL on `f` and `v`, the value's entity). */
+function factUse(
+  store: WikiStore,
+  wikiId: number,
+  type: string,
+  property: string,
+  what: string,
+  extra = '',
+  params: (string | number)[] = [],
+): TypeUse | null {
+  const rows = store.db
+    .prepare<(string | number)[], { uid: string; name: string; n: number }>(
+      `SELECT e.uid, e.display_name AS name, COUNT(*) AS n FROM facts f
+         JOIN entities e ON e.id = f.subject_id AND e.deleted = 0
+         LEFT JOIN entities v ON v.id = f.value_entity
+        WHERE f.wiki_id = ? AND f.deleted = 0 AND e.type_key = ? AND f.property = ?${extra}
+        GROUP BY e.id ORDER BY n DESC, e.display_name`,
+    )
+    .all(wikiId, type, property, ...params);
+  if (rows.length === 0) return null;
+  return {
+    what,
+    facts: rows.reduce((t, r) => t + r.n, 0),
+    entities: rows.length,
+    examples: rows.slice(0, 5).map((r) => r.name),
+    uids: rows.slice(0, 20).map((r) => r.uid),
+  };
+}
+
+/**
+ * What going from one definition of a type to another would take away that the wiki still uses: the type itself (its
+ * entities), a field (its facts), a field's value kind, a vocabulary value, or a type a field may name.
+ */
+export function usesLost(
+  store: WikiStore,
+  wikiId: number,
+  type: string,
+  from: TypeDefinition | null,
+  to: TypeDefinition | null,
+): TypeUse[] {
+  if (from === null) return [];
+  const out: TypeUse[] = [];
+  if (to === null) {
+    const rows = store.db
+      .prepare<[number, string], { uid: string; name: string }>(
+        'SELECT uid, display_name AS name FROM entities WHERE wiki_id = ? AND type_key = ? AND deleted = 0 ORDER BY display_name',
+      )
+      .all(wikiId, type);
+    if (rows.length)
+      out.push({
+        what: `the type ${type}`,
+        facts: 0,
+        entities: rows.length,
+        examples: rows.slice(0, 5).map((r) => r.name),
+        uids: rows.slice(0, 20).map((r) => r.uid),
+      });
+    return out;
+  }
+  for (const f of from.fields) {
+    const g = to.fields.find((x) => x.key === f.key);
+    const push = (u: TypeUse | null) => {
+      if (u) out.push(u);
+    };
+    if (!g) {
+      push(factUse(store, wikiId, type, f.key, `the field ${f.key}`));
+      continue;
+    }
+    if (g.value !== f.value) {
+      push(
+        factUse(
+          store,
+          wikiId,
+          type,
+          f.key,
+          `the field ${f.key} holding ${kindWords(f.value)}`,
+          ' AND f.value_kind = ?',
+          [f.value],
+        ),
+      );
+      continue;
+    }
+    if (f.values && g.values) {
+      const gone = f.values.filter((v) => !g.values!.includes(v));
+      for (const v of gone)
+        push(
+          factUse(store, wikiId, type, f.key, `the value “${v}” of ${f.key}`, ' AND f.value_text = ?', [v]),
+        );
+    }
+    if (g.entityTypes && f.value === 'entity') {
+      const allowed = g.entityTypes;
+      const outside = ` AND v.type_key NOT IN (${allowed.map(() => '?').join(', ')})`;
+      // Said by the types the facts in the way name.
+      const named = store.db
+        .prepare<(string | number)[], { t: string }>(
+          `SELECT DISTINCT v.type_key AS t FROM facts f JOIN entities e ON e.id = f.subject_id AND e.deleted = 0
+             JOIN entities v ON v.id = f.value_entity
+            WHERE f.wiki_id = ? AND f.deleted = 0 AND e.type_key = ? AND f.property = ?${outside} ORDER BY t`,
+        )
+        .all(wikiId, type, f.key, ...allowed)
+        .map((r) => r.t);
+      if (named.length)
+        push(factUse(store, wikiId, type, f.key, `${f.key} naming ${named.join(' or ')}`, outside, allowed));
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------- applying
+
+/** Records a type's change in the revision and writes it (a new approved version, or every version removed). */
+export function writeType(
+  store: WikiStore,
+  wikiId: number,
+  rev: number,
+  type: string,
+  next: TypeDefinition | null,
+): void {
+  const before = store.typeDef(wikiId, type);
+  if (canonical(before) === canonical(next)) return;
+  const seq =
+    (store.db
+      .prepare<[number], { n: number | null }>('SELECT MAX(seq) AS n FROM type_changes WHERE revision_id = ?')
+      .get(rev)?.n ?? 0) + 1;
+  store.db
+    .prepare('INSERT INTO type_changes (revision_id, seq, type_key, before, after) VALUES (?, ?, ?, ?, ?)')
+    .run(rev, seq, type, before ? JSON.stringify(before) : null, next ? JSON.stringify(next) : null);
+  if (next) store.defineType(wikiId, type, next, true);
+  else store.removeType(wikiId, type);
+}
+
+function typeOf(store: WikiStore, wikiId: number, type: string): TypeDefinition {
+  const def = store.typeDef(wikiId, type);
+  if (!def)
+    throw new WikiError(
+      'NOT_FOUND',
+      `This wiki has no type “${type}” (its types: ${store.typeKeys(wikiId).join(', ')}).`,
+    );
+  return def;
+}
+
+function fieldFrom(
+  store: WikiStore,
+  wikiId: number,
+  type: string,
+  def: TypeDefinition,
+  f: TypeFieldInput,
+): FieldDef {
+  const lives = def.incarnations === true;
+  if (f.value === 'vocabulary' && !f.values)
+    throw new WikiError('INVALID', `The field ${f.key} is a vocabulary: give its values.`);
+  if (f.value !== 'vocabulary' && f.values)
+    throw new WikiError('INVALID', `Only a vocabulary field has values; ${f.key} holds ${f.value}.`);
+  if (f.value !== 'entity' && f.types)
+    throw new WikiError('INVALID', `Only an entity field names types; ${f.key} holds ${f.value}.`);
+  if (lives && !f.level)
+    throw new WikiError(
+      'INVALID',
+      `A ${def.label} has lives: say whether ${f.key} belongs to the person or to one life (level: person or life).`,
+    );
+  if (!lives && f.level)
+    throw new WikiError('INVALID', `A ${def.label} has no lives: ${f.key} takes no level.`);
+  if (f.types) checkTypes(store, wikiId, f.types);
+  if (fieldOfAny(def, f.key))
+    throw new WikiError('INVALID', `The type ${type} already has a field ${f.key}.`);
+  return fieldSchema.parse({
+    key: f.key,
+    label: f.label,
+    value: stored(f.value),
+    ...(f.values ? { values: [...new Set(f.values)] } : {}),
+    ...(f.types ? { entityTypes: [...new Set(f.types)] } : {}),
+    ...(f.level ? { level: f.level === 'life' ? 'incarnation' : 'person' } : {}),
+    ...(f.single !== undefined ? { single: f.single } : {}),
+    about: f.about,
+  });
+}
+
+/** The type's own field or one every type has (name, main portrait). */
+function fieldOfAny(def: TypeDefinition, k: string): FieldDef | undefined {
+  return [...commonFields(def), ...def.fields].find((x) => x.key === k);
+}
+
+function checkTypes(store: WikiStore, wikiId: number, types: readonly string[]) {
+  const known = store.typeKeys(wikiId);
+  const unknown = types.filter((t) => !known.includes(t));
+  if (unknown.length)
+    throw new WikiError(
+      'NOT_FOUND',
+      `This wiki has no type ${unknown.map((t) => `“${t}”`).join(', ')} (its types: ${known.join(', ')}).`,
+    );
+}
+
+/** The other types with lives that hold a life-level field with this key. */
+function livesTypesWith(store: WikiStore, wikiId: number, k: string, except: string): string[] {
+  return store.typeKeys(wikiId).filter((t) => {
+    if (t === except || t === 'incarnation') return false;
+    const d = store.typeDef(wikiId, t);
+    return d?.incarnations === true && d.fields.some((f) => f.key === k && f.level === 'incarnation');
+  });
+}
+
+function refuseUses(type: string, uses: readonly TypeUse[], change: string): void {
+  if (uses.length === 0) return;
+  throw new WikiError(
+    'TYPE_IN_USE',
+    `${change} is refused: the wiki still uses it. ${uses.map(useWords).join('; ')}. Change or retract those facts first (a type change never deletes facts).`,
+    { type, uses },
+  );
+}
+
+/** Writes a type's next definition after checking that nothing in use is taken away. */
+function commit(
+  store: WikiStore,
+  wikiId: number,
+  rev: number,
+  type: string,
+  next: TypeDefinition,
+  change: string,
+): void {
+  const parsed = typeDefinitionSchema.parse(next);
+  refuseUses(type, usesLost(store, wikiId, type, store.typeDef(wikiId, type), parsed), change);
+  writeType(store, wikiId, rev, type, parsed);
+}
+
+export function applyTypeOp(store: WikiStore, wikiId: number, rev: number, op: TypeOp): void {
+  switch (op.op) {
+    case 'add_type': {
+      if (store.typeKeys(wikiId).includes(op.key))
+        throw new WikiError('INVALID', `This wiki already has a type ${op.key}.`);
+      const shell: TypeDefinition = {
+        label: op.label,
+        fields: [],
+        about: op.about,
+        ...(op.lives ? { incarnations: true } : {}),
+        ...(op.lifecycle?.length ? { lifecycle: [...new Set(op.lifecycle)] } : {}),
+      };
+      writeType(store, wikiId, rev, op.key, typeDefinitionSchema.parse(shell));
+      for (const f of op.fields ?? [])
+        applyTypeOp(store, wikiId, rev, { op: 'add_field', type: op.key, field: f });
+      return;
+    }
+    case 'add_field': {
+      const def = typeOf(store, wikiId, op.type);
+      const field = fieldFrom(store, wikiId, op.type, def, op.field);
+      commit(
+        store,
+        wikiId,
+        rev,
+        op.type,
+        { ...def, fields: [...def.fields, field] },
+        `Adding ${op.field.key}`,
+      );
+      // A life-level field is held by the lives (entities of the type incarnation).
+      if (field.level === 'incarnation' && op.type !== 'incarnation') {
+        const inc = typeOf(store, wikiId, 'incarnation');
+        const there = inc.fields.find((f) => f.key === field.key);
+        if (!there) writeType(store, wikiId, rev, 'incarnation', { ...inc, fields: [...inc.fields, field] });
+        else if (there.value !== field.value)
+          throw new WikiError(
+            'INVALID',
+            `A life already has a field ${field.key} holding ${kindWords(there.value)}: give this one another key.`,
+          );
+      }
+      return;
+    }
+    case 'change_field':
+    case 'remove_field': {
+      const def = typeOf(store, wikiId, op.type);
+      const old = def.fields.find((f) => f.key === op.field);
+      if (!old) {
+        const common = fieldOfAny(def, op.field);
+        throw new WikiError(
+          common ? 'INVALID' : 'NOT_A_FIELD',
+          common
+            ? `${op.field} is a field every type has; it cannot be changed here.`
+            : `“${op.field}” is not a field of the type “${op.type}” (its fields: ${def.fields.map((f) => f.key).join(', ')}).`,
+        );
+      }
+      const next = op.op === 'remove_field' ? null : changed(store, wikiId, old, op);
+      const fields = next
+        ? def.fields.map((f) => (f.key === old.key ? next : f))
+        : def.fields.filter((f) => f !== old);
+      const words =
+        op.op === 'remove_field' ? `Removing the field ${op.field}` : `Changing the field ${op.field}`;
+      // The lives' copy of a life-level field goes with it, unless another type with lives still has it.
+      const mirror = old.level === 'incarnation' && op.type !== 'incarnation' ? 'incarnation' : null;
+      if (mirror) {
+        const inc = typeOf(store, wikiId, mirror);
+        const there = inc.fields.find((f) => f.key === old.key);
+        const shared = livesTypesWith(store, wikiId, old.key, op.type).length > 0;
+        if (there && !(shared && next === null)) {
+          const incFields = next
+            ? inc.fields.map((f) => (f.key === old.key ? next : f))
+            : inc.fields.filter((f) => f.key !== old.key);
+          commit(store, wikiId, rev, mirror, { ...inc, fields: incFields }, words);
+        }
+      }
+      commit(store, wikiId, rev, op.type, { ...def, fields }, words);
+      return;
+    }
+    case 'change_type': {
+      const def = typeOf(store, wikiId, op.type);
+      commit(
+        store,
+        wikiId,
+        rev,
+        op.type,
+        {
+          ...def,
+          ...(op.label ? { label: op.label } : {}),
+          ...(op.about ? { about: op.about } : {}),
+          ...(op.addLifecycle
+            ? { lifecycle: [...new Set([...(def.lifecycle ?? []), ...op.addLifecycle])] }
+            : {}),
+        },
+        `Changing the type ${op.type}`,
+      );
+      return;
+    }
+  }
+}
+
+function changed(
+  store: WikiStore,
+  wikiId: number,
+  old: FieldDef,
+  op: z.infer<typeof changeFieldSchema>,
+): FieldDef {
+  const value = op.value ? stored(op.value) : old.value;
+  if (op.addValues || op.removeValues) {
+    if (value !== 'enum')
+      throw new WikiError(
+        'INVALID',
+        `Only a vocabulary field has values; ${old.key} holds ${kindWords(value)}.`,
+      );
+  }
+  if ((op.addTypes || op.removeTypes) && value !== 'entity')
+    throw new WikiError('INVALID', `Only an entity field names types; ${old.key} holds ${kindWords(value)}.`);
+  if (op.addTypes) checkTypes(store, wikiId, op.addTypes);
+  let values = value === 'enum' ? (old.values ?? []) : undefined;
+  if (values) {
+    values = [...values, ...(op.addValues ?? []).filter((v) => !values!.includes(v))];
+    if (op.removeValues) values = values.filter((v) => !op.removeValues!.includes(v));
+    if (values.length === 0) throw new WikiError('INVALID', `A vocabulary keeps at least one value.`);
+  }
+  let entityTypes = value === 'entity' ? old.entityTypes : undefined;
+  if (op.addTypes && entityTypes) entityTypes = [...new Set([...entityTypes, ...op.addTypes])];
+  if (op.removeTypes) {
+    const from = entityTypes ?? store.typeKeys(wikiId);
+    entityTypes = from.filter((t) => !op.removeTypes!.includes(t));
+    if (entityTypes.length === 0)
+      throw new WikiError('INVALID', `${old.key} must still name at least one type.`);
+  }
+  const { values: _v, entityTypes: _t, ...rest } = old;
+  return fieldSchema.parse({
+    ...rest,
+    value,
+    ...(op.label ? { label: op.label } : {}),
+    ...(op.about ? { about: op.about } : {}),
+    ...(op.single !== undefined ? { single: op.single } : {}),
+    ...(values ? { values } : {}),
+    ...(entityTypes ? { entityTypes } : {}),
+  });
+}
+
+// ---------------------------------------------------------------------------------------------- reverting
+
+interface TypeRow {
+  type_key: string;
+  before: string | null;
+  after: string | null;
+}
+
+/**
+ * Puts back each type the target revision changed, as it was before, in two phases around the revert of its records.
+ * `first` (before them): a type changed again since is refused, naming the later revisions (revert them first, or
+ * together); when going back takes nothing in use away, every type goes back now, so the records the revert puts
+ * back (facts of a field a revert of a revert adds again) fit it. `last` (after them, the target's own facts gone): the
+ * rest go back, unless facts still use what the target added: then nothing more changes, and `ask` opens one question
+ * saying what uses it.
+ */
+export function revertTypes(
+  store: WikiStore,
+  wikiId: number,
+  rev: number,
+  target: number,
+  targetUid: string,
+  phase: 'first' | 'last',
+  ask: (text: string, details: object, items: string[]) => string,
+): { restored: string[]; question?: { question: string; type: string; why: string } } {
+  const rows = store.db
+    .prepare<[number], TypeRow>(
+      'SELECT type_key, before, after FROM type_changes WHERE revision_id = ? ORDER BY seq',
+    )
+    .all(target);
+  if (rows.length === 0) return { restored: [] };
+  const per = new Map<string, { before: TypeDefinition | null; after: TypeDefinition | null }>();
+  const parse = (s: string | null) => (s ? typeDefinitionSchema.parse(JSON.parse(s)) : null);
+  for (const r of rows) {
+    const cur = per.get(r.type_key);
+    if (cur) cur.after = parse(r.after);
+    else per.set(r.type_key, { before: parse(r.before), after: parse(r.after) });
+  }
+  if (phase === 'last') {
+    for (const [type, c] of per)
+      if (canonical(store.typeDef(wikiId, type)) === canonical(c.before)) per.delete(type);
+    if (per.size === 0) return { restored: [] };
+  }
+  for (const [type, c] of per) {
+    if (phase === 'first' && canonical(store.typeDef(wikiId, type)) !== canonical(c.after)) {
+      const later = store.db
+        .prepare<[string, number, number], { uid: string }>(
+          `SELECT DISTINCT r.uid FROM type_changes t JOIN revisions r ON r.id = t.revision_id
+            WHERE t.type_key = ? AND t.revision_id > ? AND r.wiki_id = ? AND r.state IN ('applied', 'verified')
+            ORDER BY r.id DESC LIMIT 5`,
+        )
+        .all(type, target, wikiId)
+        .map((r) => r.uid);
+      throw new WikiError(
+        'CONFLICT',
+        `The type ${type} has changed since${later.length ? ` (${later.join(', ')})` : ''}: revert ${later.length === 1 ? 'that' : 'those'} first, or together with ${targetUid}.`,
+        { type, later },
+      );
+    }
+  }
+  const uses = [...per].flatMap(([type, c]) =>
+    usesLost(store, wikiId, type, c.after, c.before).map((u) => ({ type, u })),
+  );
+  if (phase === 'first') {
+    // All of the revision's types or none: a life-level field goes from the type and its lives together.
+    if (uses.length) return { restored: [] };
+    for (const [type, c] of per) writeType(store, wikiId, rev, type, c.before);
+    return { restored: [...per.keys()] };
+  }
+  if (uses.length) {
+    const types = [...new Set(uses.map((x) => x.type))];
+    const why = uses.map((x) => useWords(x.u)).join('; ');
+    const question = ask(
+      `Reverting ${targetUid} would take away what it gave the type ${types.join(' and ')}, and the wiki still uses it: ${why}. A type revert never deletes facts: change or retract them and revert again, or keep the change.`,
+      {
+        reverting: targetUid,
+        kind: 'type',
+        uid: types[0],
+        types,
+        uses: uses.map((x) => ({ type: x.type, ...x.u })),
+      },
+      [...new Set(uses.flatMap((x) => x.u.uids))].slice(0, 20),
+    );
+    return { restored: [], question: { question, type: types[0]!, why } };
+  }
+  // The lives' type last when it was added to, first when it was taken from: order does not matter to the records.
+  for (const [type, c] of per) writeType(store, wikiId, rev, type, c.before);
+  return { restored: [...per.keys()] };
+}
+
+// ---------------------------------------------------------------------------------------------- in words
+
+function fieldWords(f: FieldDef): string {
+  const kind =
+    f.value === 'entity' && f.entityTypes
+      ? `an entity (${f.entityTypes.join(' or ')})`
+      : f.value === 'enum'
+        ? `a vocabulary (${(f.values ?? []).join(', ')})`
+        : kindWords(f.value);
+  return `${f.key} “${f.label}”, ${kind}${f.level === 'person' ? ', of the person' : f.level === 'incarnation' ? ', of one life' : ''}`;
+}
+
+/** What one type change did, in words (for Review and a revision's changes). */
+export function typeDiffWords(
+  type: string,
+  before: TypeDefinition | null,
+  after: TypeDefinition | null,
+): string[] {
+  if (!before && after)
+    return [
+      `added the type ${type} “${after.label}”${after.incarnations ? ' (with lives)' : ''}${after.fields.length ? `, with ${after.fields.map((f) => f.key).join(', ')}` : ''}`,
+    ];
+  if (before && !after) return [`removed the type ${type} “${before.label}”`];
+  if (!before || !after) return [];
+  const out: string[] = [];
+  if (before.label !== after.label)
+    out.push(`renamed the type ${type} “${before.label}” to “${after.label}”`);
+  if (before.about !== after.about) out.push(`reworded the line for the type ${type}`);
+  const lc = (after.lifecycle ?? []).filter((s) => !(before.lifecycle ?? []).includes(s));
+  if (lc.length) out.push(`gave the type ${type} the lifecycle stages ${lc.join(', ')}`);
+  for (const f of after.fields) {
+    const b = before.fields.find((x) => x.key === f.key);
+    if (!b) {
+      out.push(`added the field ${fieldWords(f)} to ${type}`);
+      continue;
+    }
+    if (canonical(b) === canonical(f)) continue;
+    const parts: string[] = [];
+    if (b.label !== f.label) parts.push(`label “${b.label}” → “${f.label}”`);
+    if (b.about !== f.about) parts.push('its line reworded');
+    if (b.value !== f.value) parts.push(`holds ${kindWords(b.value)} → ${kindWords(f.value)}`);
+    const addV = (f.values ?? []).filter((v) => !(b.values ?? []).includes(v));
+    const goneV = (b.values ?? []).filter((v) => !(f.values ?? []).includes(v));
+    if (addV.length) parts.push(`values added: ${addV.join(', ')}`);
+    if (goneV.length) parts.push(`values removed: ${goneV.join(', ')}`);
+    const addT = (f.entityTypes ?? []).filter((v) => !(b.entityTypes ?? []).includes(v));
+    const goneT = (b.entityTypes ?? []).filter((v) => !(f.entityTypes ?? []).includes(v));
+    if (addT.length && b.entityTypes) parts.push(`may name ${addT.join(', ')} too`);
+    if (goneT.length || (!b.entityTypes && f.entityTypes))
+      parts.push(`names only ${(f.entityTypes ?? []).join(', ')}`);
+    if (b.single !== f.single) parts.push(f.single ? 'one value at a time' : 'many values');
+    out.push(`changed the field ${type}.${f.key}: ${parts.join('; ') || 'reworded'}`);
+  }
+  for (const b of before.fields)
+    if (!after.fields.some((f) => f.key === b.key)) out.push(`removed the field ${b.key} from ${type}`);
+  return out;
+}
+
+export function typeChangeWords(store: WikiStore, revisionId: number): string[] {
+  return store.db
+    .prepare<[number], TypeRow>(
+      'SELECT type_key, before, after FROM type_changes WHERE revision_id = ? ORDER BY seq',
+    )
+    .all(revisionId)
+    .flatMap((r) =>
+      typeDiffWords(
+        r.type_key,
+        r.before ? (JSON.parse(r.before) as TypeDefinition) : null,
+        r.after ? (JSON.parse(r.after) as TypeDefinition) : null,
+      ),
+    );
+}
+
+/** A type operation in words, before it is applied (a draft's `show` and a preview). */
+export function typeOpWords(op: TypeOp): string {
+  switch (op.op) {
+    case 'add_type':
+      return `adds the type ${op.key} “${op.label}”${op.lives ? ' (with lives)' : ''}${op.fields?.length ? `, with ${op.fields.map((f) => f.key).join(', ')}` : ''}`;
+    case 'add_field':
+      return `adds the field ${op.field.key} “${op.field.label}” (${op.field.value}${op.field.level ? `, of ${op.field.level === 'life' ? 'one life' : 'the person'}` : ''}) to ${op.type}`;
+    case 'change_field':
+      return `changes the field ${op.type}.${op.field}${op.addValues ? `: values ${op.addValues.join(', ')} added` : ''}${op.addTypes ? `: may name ${op.addTypes.join(', ')}` : ''}${op.label ? `: “${op.label}”` : ''}`;
+    case 'remove_field':
+      return `removes the field ${op.field} from ${op.type}`;
+    case 'change_type':
+      return `changes the type ${op.type}${op.label ? `: “${op.label}”` : ''}`;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------- the Types page
+
+export interface TypeFieldRow {
+  readonly key: string;
+  readonly label: string;
+  readonly kind: FieldKind;
+  readonly values?: readonly string[];
+  readonly types?: readonly string[];
+  /** For a type with lives: where a fact of it belongs. */
+  readonly level?: 'person' | 'life' | 'either';
+  readonly single: boolean;
+  readonly about?: string;
+  /** How many facts use it, and on how many entities (for a life-level field: on the lives). */
+  readonly facts: number;
+  readonly entities: number;
+  /** A field every type has (name; main portrait): shown, not changed here. */
+  readonly common: boolean;
+}
+
+export interface TypesPageType {
+  readonly key: string;
+  readonly label: string;
+  readonly about?: string;
+  readonly lives: boolean;
+  readonly lifecycle: readonly string[];
+  /** How many entities are of it. */
+  readonly entities: number;
+  readonly fields: readonly TypeFieldRow[];
+}
+
+/**
+ * W4f (ADR 0135): every type of a wiki for the reader's Types page, with its fields, and the counts of the entities and
+ * facts using each (what a change would have to respect).
+ */
+export function typesPage(
+  store: WikiStore,
+  wikiId: number,
+  single: (key: string) => boolean,
+): TypesPageType[] {
+  const entities = new Map(
+    store.db
+      .prepare<[number], { t: string; n: number }>(
+        'SELECT type_key AS t, COUNT(*) AS n FROM entities WHERE wiki_id = ? AND deleted = 0 GROUP BY type_key',
+      )
+      .all(wikiId)
+      .map((r) => [r.t, r.n]),
+  );
+  // Facts by the subject's type, and (for lives) by the life's person's type.
+  const own = new Map<string, { facts: number; entities: number }>();
+  for (const r of store.db
+    .prepare<[number], { t: string; p: string; n: number; e: number }>(
+      `SELECT e.type_key AS t, f.property AS p, COUNT(*) AS n, COUNT(DISTINCT e.id) AS e FROM facts f
+         JOIN entities e ON e.id = f.subject_id AND e.deleted = 0
+        WHERE f.wiki_id = ? AND f.deleted = 0 GROUP BY e.type_key, f.property`,
+    )
+    .all(wikiId))
+    own.set(`${r.t}:${r.p}`, { facts: r.n, entities: r.e });
+  const onLives = new Map<string, { facts: number; entities: number }>();
+  for (const r of store.db
+    .prepare<[number], { t: string; p: string; n: number; e: number }>(
+      `SELECT pe.type_key AS t, f.property AS p, COUNT(*) AS n, COUNT(DISTINCT e.id) AS e FROM facts f
+         JOIN entities e ON e.id = f.subject_id AND e.deleted = 0 AND e.person_id IS NOT NULL
+         JOIN entities pe ON pe.id = e.person_id
+        WHERE f.wiki_id = ? AND f.deleted = 0 GROUP BY pe.type_key, f.property`,
+    )
+    .all(wikiId))
+    onLives.set(`${r.t}:${r.p}`, { facts: r.n, entities: r.e });
+  return store.typeKeys(wikiId).flatMap((key) => {
+    const def = store.typeDef(wikiId, key);
+    if (!def) return [];
+    const lives = def.incarnations === true;
+    const common = commonFields(def);
+    const fields = [...common, ...def.fields].map((f): TypeFieldRow => {
+      const use = (lives && f.level === 'incarnation' ? onLives : own).get(`${key}:${f.key}`) ?? {
+        facts: 0,
+        entities: 0,
+      };
+      return {
+        key: f.key,
+        label: f.label,
+        kind: kindWords(f.value),
+        ...(f.values ? { values: f.values } : {}),
+        ...(f.entityTypes ? { types: f.entityTypes } : {}),
+        ...(lives
+          ? {
+              level:
+                f.level === 'person'
+                  ? ('person' as const)
+                  : f.level === 'incarnation'
+                    ? ('life' as const)
+                    : ('either' as const),
+            }
+          : {}),
+        single: f.key === 'name' ? false : (f.single ?? single(f.key)),
+        ...(f.about ? { about: f.about } : {}),
+        facts: use.facts,
+        entities: use.entities,
+        common: common.includes(f),
+      };
+    });
+    return [
+      {
+        key,
+        label: def.label,
+        ...(def.about ? { about: def.about } : {}),
+        lives,
+        lifecycle: def.lifecycle ?? [],
+        entities: entities.get(key) ?? 0,
+        fields,
+      },
+    ];
+  });
+}
+
+/** The type operations as one schema (the Types page's change, the agents' tool). */
+export const typeOpSchema = z.discriminatedUnion('op', [
+  addTypeSchema,
+  addFieldSchema,
+  changeFieldSchema,
+  removeFieldSchema,
+  changeTypeSchema,
+]);

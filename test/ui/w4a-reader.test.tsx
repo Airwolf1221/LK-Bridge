@@ -9,7 +9,8 @@
  * - The date control: said back as understood, carried in the address, the name following it; an unreadable date gets a
  *   clear message and the page keeps its date.
  * - The tabs work from the keyboard (arrows), and a generated tab loads its view.
- * - The trial wiki: the exact banner.
+ * - W4f (ADR 0135): the browser tab names the page, from the wiki's own name: the home "Arkona", an entity by its
+ *   name as of the reader's date (never the open document's), "Search · Arkona". No trial, no banner, no choice of wiki.
  */
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -47,12 +48,11 @@ type Q = Record<string, string>;
 const query = (c: Call): Q => Object.fromEntries(new URLSearchParams(c.query));
 /** A read as the route answers it: the wiki and date resolved, a WikiError as its status and words. */
 const read =
-  (f: (q: Q, which: 'live' | 'trial') => unknown) =>
+  (f: (q: Q) => unknown) =>
   (c: Call): unknown => {
     const q = query(c);
-    const which = q.wiki === 'trial' ? 'trial' : 'live';
     try {
-      return f(q, which);
+      return f(q);
     } catch (e) {
       if (e instanceof WikiError)
         return {
@@ -72,21 +72,18 @@ const date = (q: Q) => {
 
 const routes = () => ({
   ...baseRoutes(),
-  'GET /wiki/read/info': read((q, which) => ({
-    wiki: which,
+  'GET /wiki/read/info': read((q) => ({
     slug: W,
     name: 'Arkona',
     date: date(q),
-    trial: true,
     documents: svc.wikiDocuments(W).length,
   })),
-  'GET /wiki/read/entity': read((q, which) => {
+  'GET /wiki/read/entity': read((q) => {
     const d = date(q);
     try {
-      return { wiki: which, ...entityPage(svc, W, q.ref!, d) };
+      return { ...entityPage(svc, W, q.ref!, d) };
     } catch (e) {
-      if (e instanceof Ambiguous)
-        return { wiki: which, date: d, ambiguous: { ref: e.ref, choices: e.choices } };
+      if (e instanceof Ambiguous) return { date: d, ambiguous: { ref: e.ref, choices: e.choices } };
       throw e;
     }
   }),
@@ -212,16 +209,62 @@ describe('the reader', () => {
     renderApp(`/ui/w/${first}`);
     // Never the name she lived under: the life keeps its own.
     expect(await screen.findByTestId('entity-name')).toHaveTextContent(/^Mehrana al-Khalid$/);
-    await user.click(await screen.findByRole('button', { name: /Every name it has had/ }));
+    await user.click(await screen.findByRole('button', { name: /Every name they have had/ }));
     const name = (await screen.findByText('Mehrana I')).closest('li')!;
     expect(name).toHaveTextContent('later known as Mehrana I (in use from 5A 920)');
   });
 
-  it('says plainly when it shows the trial wiki', async () => {
-    installApi(routes());
-    renderApp('/ui/w?wiki=trial');
-    expect(await screen.findByTestId('trial-banner')).toHaveTextContent(
-      'Trial wiki: a copy agents write to. Nothing here is canon.',
+  it('W4f: speaks of a person with the pronouns recorded on the life (“Every name she has had”, “Hide her names”)', async () => {
+    const user = userEvent.setup();
+    const found = svc.entity(W, 'Mehrana al-Khalid');
+    const person = found.person ? svc.entity(W, found.person.uid) : found;
+    svc.edit(
+      W,
+      { author: 'owner' },
+      person.incarnations.map((l) => ({
+        op: 'set_fact',
+        subject: l.uid,
+        property: 'pronouns',
+        value: { enum: 'she/her' },
+      })),
     );
+    installApi(routes());
+    renderApp(`/ui/w/${person.uid}`);
+    await user.click(await screen.findByRole('button', { name: /^Every name she has had/ }));
+    expect(await screen.findByRole('button', { name: 'Hide her names' })).toBeInTheDocument();
+  });
+
+  it('W4f: the browser tab names the page, the entity by its name as of the reader’s date', async () => {
+    installApi(routes());
+    const home = renderApp('/ui/w');
+    await waitFor(() => expect(document.title).toBe('Arkona'));
+    home.unmount();
+
+    installApi(routes());
+    const now = renderApp('/ui/w/Mehrana%20al-Khalid/biography');
+    expect(await screen.findByTestId('entity-name')).toHaveTextContent('Mehrana the Twice-Born');
+    // The entity's name, never the open document's ("Biography").
+    await waitFor(() => expect(document.title).toBe('Mehrana the Twice-Born · Arkona'));
+    now.unmount();
+
+    installApi(routes());
+    const then = renderApp('/ui/w/Mehrana%20al-Khalid?asOf=Isar%205A%20910');
+    await waitFor(() => expect(screen.getByTestId('entity-name')).toHaveTextContent(/^Mehrana al-Khalid$/));
+    await waitFor(() => expect(document.title).toBe('Mehrana al-Khalid · Arkona'));
+    then.unmount();
+
+    installApi(routes());
+    const search = renderApp('/ui/w/search?q=duel');
+    await waitFor(() => expect(document.title).toBe('Search · Arkona'));
+    search.unmount();
+  });
+
+  it('W4f: there is no trial: no banner and no choice of wiki, whatever the address says', async () => {
+    const api = installApi(routes());
+    renderApp('/ui/w?wiki=trial');
+    await waitFor(() => expect(document.title).toBe('Arkona'));
+    expect(screen.queryByTestId('trial-banner')).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Which wiki' })).toBeNull();
+    expect(api.calls.every((c) => !c.query.includes('wiki='))).toBe(true);
   });
 });

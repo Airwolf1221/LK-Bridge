@@ -182,12 +182,12 @@ describe('the running bridge in primary', () => {
     expect((await stack.get('/api/admin/audits')).status).not.toBe(409);
   });
 
-  it('tells the dashboard the mode, and the Wiki page the date instead of the catch-up', async () => {
+  it('tells the dashboard the mode (W4f: the Wiki page is gone; the date is on the Overview’s Wiki card)', async () => {
     const s = await stack.get('/api/admin/session');
     expect(s.json).toMatchObject({ wikiMode: 'primary' });
-    const w = await stack.get('/api/admin/wiki/status');
-    expect(w.json).toMatchObject({ mode: 'primary' });
-    expect('primarySince' in (w.json as object)).toBe(true);
+    // No wiki is open in this stack, so the Overview has no Wiki card (test/admin/w4f-overview.test.ts has it).
+    expect(((await stack.get('/api/admin/overview')).json as { wiki: unknown }).wiki).toBeNull();
+    expect((await stack.get('/api/admin/wiki/status')).status).toBe(404);
   });
 });
 

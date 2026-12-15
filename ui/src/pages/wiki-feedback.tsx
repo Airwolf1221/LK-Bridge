@@ -3,7 +3,7 @@ import { Badge, Button, copyText, Empty, ErrorNote, Loading, PageHeader, useActi
 import { fmtAgo } from '../format';
 import { useNow, useReloadOn } from '../hooks';
 import { useProject, useProjectApi, useScopedApi } from '../project';
-import { Link, useRoute } from '../router';
+import { Link } from '../router';
 import { authorText } from './wiki-review';
 
 /**
@@ -20,6 +20,7 @@ export const FEEDBACK_STATUSES = [
   'retested',
   'not a defect',
   'won’t fix',
+  'duplicate',
 ] as const;
 type Status = (typeof FEEDBACK_STATUSES)[number];
 const KINDS = ['defect', 'data loss', 'ergonomics', 'documentation', 'schema request'] as const;
@@ -37,10 +38,26 @@ interface Summary {
   notes: number;
   items: string[];
   fixedIn?: string;
+  /** W4f: for a duplicate, the entry it duplicates. */
+  duplicateOf?: string;
+  /** W4f: the revision that settled it (a schema request answered by a type change). */
+  settledBy?: string;
+}
+
+/** W4f (ADR 0135): what an agent changed on the owner's instruction, or the owner's undo of it. */
+interface Change {
+  id: number;
+  kind: 'status' | 'edit' | 'undo';
+  author: string;
+  ownerWords: string | null;
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+  at: number;
+  undoes?: number;
+  undoneBy?: number;
 }
 
 interface ListPayload {
-  wiki: 'live' | 'trial';
   total: number;
   open: number;
   counts: Record<Status, number>;
@@ -67,6 +84,26 @@ interface Entry extends Omit<Summary, 'items' | 'notes'> {
   }[];
   build: string | null;
   toolsHash: string | null;
+  /** Absent from an older bridge. */
+  changes?: Change[];
+}
+
+/** A change's values in words: “status fixed (in r_…)”, “title “…””, “items r_…, e_…”. */
+function valuesText(v: Record<string, unknown>): string {
+  return Object.entries(v)
+    .filter(([, x]) => x !== null && x !== undefined)
+    .map(([k, x]) =>
+      k === 'status'
+        ? String(x)
+        : k === 'fixedIn'
+          ? `fixed in ${String(x)}`
+          : k === 'duplicateOf'
+            ? `of ${String(x)}`
+            : k === 'items'
+              ? `items ${(x as string[]).join(', ') || 'none'}`
+              : `${k} “${String(x)}”`,
+    )
+    .join(', ');
 }
 
 const SEVERITY_TONE: Record<string, 'bad' | 'warn' | 'neutral'> = {
@@ -81,6 +118,7 @@ const STATUS_TONE: Record<Status, 'neutral' | 'info' | 'ok' | 'warn'> = {
   retested: 'ok',
   'not a defect': 'neutral',
   'won’t fix': 'neutral',
+  duplicate: 'neutral',
 };
 
 const qs = (o: Record<string, string>) => {
@@ -91,14 +129,12 @@ const qs = (o: Record<string, string>) => {
 
 export function WikiFeedbackPage() {
   const { selected } = useProject();
-  const { query, navigate } = useRoute();
-  const which = query.get('wiki') === 'trial' ? 'trial' : 'live';
   const [status, setStatus] = useState<string>('open');
   const [kind, setKind] = useState('');
   const [tool, setTool] = useState('');
   const [item, setItem] = useState('');
   const list = useScopedApi<ListPayload>(
-    `/wiki/feedback${qs({ wiki: which, status: status === 'all' ? '' : status, kind, tool: tool.trim(), item: item.trim(), limit: '100' })}`,
+    `/wiki/feedback${qs({ status: status === 'all' ? '' : status, kind, tool: tool.trim(), item: item.trim(), limit: '100' })}`,
   );
   // An agent's report, note or status, here or elsewhere, arrives on the wiki's event stream.
   useReloadOn(['wiki'], list.reload, 500);
@@ -119,9 +155,7 @@ export function WikiFeedbackPage() {
   const copyBrief = async () => {
     const entries = chosen.size ? [...chosen] : (list.data?.entries.map((e) => e.entry) ?? []);
     if (!entries.length) return;
-    const r = await run(() =>
-      api.post<{ markdown: string }>(`/wiki/feedback/brief${qs({ wiki: which })}`, { entries }),
-    );
+    const r = await run(() => api.post<{ markdown: string }>('/wiki/feedback/brief', { entries }));
     if (r) setBrief({ text: r.markdown, copied: await copyText(r.markdown) });
   };
 
@@ -133,21 +167,6 @@ export function WikiFeedbackPage() {
         missing type or field. It is never canon. Open an entry to read its report and the items it is about;
         note it, set its status, and copy entries for a build brief.
       </p>
-      <fieldset className="inline" aria-label="Which wiki">
-        {(['live', 'trial'] as const).map((w) => (
-          <label key={w} className="inline">
-            <input
-              type="radio"
-              name="wiki"
-              checked={which === w}
-              onChange={() =>
-                navigate(`/wiki-feedback${qs({ wiki: w === 'live' ? '' : w })}`, { replace: true })
-              }
-            />{' '}
-            {w === 'live' ? 'Live wiki (where agents report)' : 'Trial wiki'}
-          </label>
-        ))}
-      </fieldset>
       <div className="filters" role="group" aria-label="Filters">
         <label>
           Status{' '}
@@ -218,9 +237,7 @@ export function WikiFeedbackPage() {
         ) : !list.data ? (
           <Loading />
         ) : list.data.entries.length === 0 ? (
-          <Empty>
-            No entries {status === 'open' ? 'open ' : ''}in the {which} wiki’s log.
-          </Empty>
+          <Empty>No entries {status === 'open' ? 'open ' : ''}in the log.</Empty>
         ) : (
           <ul className="feedback-list" data-testid="feedback-list">
             {list.data.entries.map((e) => (
@@ -247,9 +264,7 @@ export function WikiFeedbackPage() {
                   {e.tool && <> · {e.tool}</>} · {authorText(e.author)} · {fmtAgo(e.updatedAt, now)}
                   {e.notes > 0 && <> · {e.notes === 1 ? '1 note' : `${e.notes} notes`}</>}
                 </span>
-                {open === e.entry && (
-                  <Detail entry={e.entry} which={which} now={now} onChanged={list.reload} />
-                )}
+                {open === e.entry && <Detail entry={e.entry} now={now} onChanged={list.reload} />}
               </li>
             ))}
           </ul>
@@ -260,14 +275,15 @@ export function WikiFeedbackPage() {
 }
 
 /** One entry: its report, its items (opening in the reader), its notes, and the owner's note and status. */
-function Detail(props: { entry: string; which: 'live' | 'trial'; now: number; onChanged: () => void }) {
-  const e = useScopedApi<Entry>(`/wiki/feedback/${props.entry}${qs({ wiki: props.which })}`);
+function Detail(props: { entry: string; now: number; onChanged: () => void }) {
+  const e = useScopedApi<Entry>(`/wiki/feedback/${props.entry}`);
   useReloadOn(['wiki'], e.reload, 500);
   const api = useProjectApi();
   const { run, busy } = useAction();
   const [text, setText] = useState('');
   const [status, setStatus] = useState<Status | ''>('');
   const [fixedIn, setFixedIn] = useState('');
+  const [of, setOf] = useState('');
   const [said, setSaid] = useState<string | null>(null);
   if (e.error) return <ErrorNote error={e.error} onRetry={e.reload} />;
   if (!e.data) return <Loading />;
@@ -275,10 +291,11 @@ function Detail(props: { entry: string; which: 'live' | 'trial'; now: number; on
   const r = f.report;
   const save = async () => {
     const out = await run(() =>
-      api.post<{ message: string }>(`/wiki/feedback/${f.entry}/note${qs({ wiki: props.which })}`, {
+      api.post<{ message: string }>(`/wiki/feedback/${f.entry}/note`, {
         text,
         ...(status ? { status } : {}),
         ...(status === 'fixed' ? { fixedIn } : {}),
+        ...(status === 'duplicate' ? { of } : {}),
       }),
     );
     if (out) {
@@ -286,6 +303,17 @@ function Detail(props: { entry: string; which: 'live' | 'trial'; now: number; on
       setText('');
       setStatus('');
       setFixedIn('');
+      setOf('');
+      e.reload();
+      props.onChanged();
+    }
+  };
+  const undo = async (change: number) => {
+    const out = await run(() =>
+      api.post<{ message: string }>(`/wiki/feedback/${f.entry}/changes/${change}/undo`, {}),
+    );
+    if (out) {
+      setSaid(out.message);
       e.reload();
       props.onChanged();
     }
@@ -322,6 +350,8 @@ function Detail(props: { entry: string; which: 'live' | 'trial'; now: number; on
           {f.build && <> · build {f.build}</>}
           {f.toolsHash && <> · tools {f.toolsHash}</>}
           {f.fixedIn && <> · fixed in {f.fixedIn}</>}
+          {f.duplicateOf && <> · a duplicate of {f.duplicateOf}</>}
+          {f.settledBy && <> · settled by {f.settledBy}</>}
         </dd>
       </dl>
       {f.items.length > 0 && (
@@ -362,6 +392,37 @@ function Detail(props: { entry: string; which: 'live' | 'trial'; now: number; on
           </ol>
         </>
       )}
+      {(f.changes ?? []).some((c) => c.kind !== 'undo') && (
+        <>
+          <h4>Changed on your instruction</h4>
+          <ol data-testid="changes">
+            {(f.changes ?? [])
+              .filter((c) => c.kind !== 'undo')
+              .map((c) => (
+                <li key={c.id} data-change={c.id}>
+                  <span data-testid="set-by">
+                    {c.kind === 'status' ? `${valuesText(c.after)}: set` : `${valuesText(c.after)}: changed`}{' '}
+                    by {authorText(c.author)} on the owner’s instruction: ‘{c.ownerWords}’
+                  </span>{' '}
+                  <span className="muted small-text">
+                    {fmtAgo(c.at, props.now)} · was {valuesText(c.before) || 'unset'}
+                  </span>{' '}
+                  {c.undoneBy !== undefined ? (
+                    <Badge tone="neutral">undone</Badge>
+                  ) : (
+                    <Button
+                      busy={busy}
+                      onClick={() => void undo(c.id)}
+                      aria-label={`Undo the change ${c.id} to ${f.entry}`}
+                    >
+                      Undo
+                    </Button>
+                  )}
+                </li>
+              ))}
+          </ol>
+        </>
+      )}
       <label htmlFor={`note-${f.entry}`}>Your note</label>
       <textarea
         id={`note-${f.entry}`}
@@ -381,6 +442,12 @@ function Detail(props: { entry: string; which: 'live' | 'trial'; now: number; on
           ))}
         </select>
       </label>
+      {status === 'duplicate' && (
+        <label>
+          A duplicate of (FB-…){' '}
+          <input type="text" value={of} maxLength={12} onChange={(x) => setOf(x.target.value)} />
+        </label>
+      )}
       {status === 'fixed' && (
         <label>
           Fixed in (the version){' '}
@@ -390,7 +457,9 @@ function Detail(props: { entry: string; which: 'live' | 'trial'; now: number; on
       <div className="actions">
         <Button
           busy={busy}
-          disabled={!text.trim() || (status === 'fixed' && !fixedIn.trim())}
+          disabled={
+            !text.trim() || (status === 'fixed' && !fixedIn.trim()) || (status === 'duplicate' && !of.trim())
+          }
           onClick={() => void save()}
           aria-label={`Save the note on ${f.entry}`}
         >

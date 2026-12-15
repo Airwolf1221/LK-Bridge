@@ -4,8 +4,7 @@
  * Never canon: a disagreement in canon is wiki_ask, a gap in what is known an unresolved point. The owner reads the log on
  * the dashboard's Feedback page, sets the other statuses there and exports entries for a build brief.
  *
- * The log goes to the live wiki unless told otherwise, in shadow too: it is not canon, and the trial wiki is replaced by
- * each clone (whose log starts empty).
+ * The log is the live wiki's, in shadow too: it is not canon.
  */
 import * as z from 'zod';
 import { credentialValues } from '../../config/check.js';
@@ -17,6 +16,8 @@ import {
   FEEDBACK_LIMITS,
   FEEDBACK_SEVERITIES,
   FEEDBACK_STATUSES,
+  OWNER_STATUSES,
+  OWNER_WORDS_MAX,
   type FeedbackStamp,
 } from '../../wiki/feedback.js';
 import type { WikiService } from '../../wiki/service.js';
@@ -35,10 +36,10 @@ const itemArg = z
   .describe('A revision, entity, document, block, fact, finding, question or point, by uid.');
 
 export const WIKI_FEEDBACK_DESCRIPTION =
-  'The feedback log: what the bridge’s tools did wrong or made hard (wiki_guide topic feedback). It is for the tools, never canon: a disagreement in canon is wiki_ask, a gap in what is known an unresolved point. report: one issue, with the smallest reproduction (the tool and its fewest arguments, no secrets), what happened, what you expected, its effect on canon and your confidence; the open entries most like it come back first, and nothing is filed: add a note to the same issue, or report again with differentFrom naming those that differ. note: a second occurrence, a smaller case or a retest; status reproduced or retested with the note as evidence (fixed, not a defect and won’t fix are the owner’s). list and read, by status, kind, tool or item. Cost: none (the wiki only).';
+  'The feedback log: what the bridge’s tools did wrong or made hard (wiki_guide topic feedback). It is for the tools, never canon: a disagreement in canon is wiki_ask, a gap in what is known an unresolved point. report: one issue, the smallest reproduction (tool, fewest arguments, no secrets), what happened, what you expected, effect on canon, confidence; the open entries most like it come back first and nothing is filed: note the same issue, or report again with differentFrom. note: another occurrence, a smaller case or a retest. status: reproduced or retested with the note as evidence; fixed (fixedIn), not a defect, won’t fix or duplicate (of) only when the owner asks in this conversation, with ownerWords (their own words). edit (title, kind, severity, items) likewise only with ownerWords. list, read. Cost: none (the wiki only).';
 
 /** The server's stamp: who (the connection), the tools version and the build. */
-function stampOf(ctx: McpToolContext | undefined): FeedbackStamp {
+export function stampOf(ctx: McpToolContext | undefined): FeedbackStamp {
   const v = ctx?.toolsVersion?.version;
   return { author: authorOf(ctx), toolsHash: v?.id ?? null, build: v?.build ?? null };
 }
@@ -46,7 +47,6 @@ function stampOf(ctx: McpToolContext | undefined): FeedbackStamp {
 export function wikiFeedbackTool(
   deps: ToolDeps,
   wiki: () => WikiService | null,
-  trial: () => WikiService | null,
   o: { secrets?: () => readonly string[] } = {},
 ): McpToolProvider {
   const secrets = o.secrets ?? (() => credentialValues(process.env));
@@ -56,8 +56,8 @@ export function wikiFeedbackTool(
     access: 'write',
     description: WIKI_FEEDBACK_DESCRIPTION,
     inputSchema: z.object({
-      action: z.enum(['report', 'note', 'status', 'list', 'read']),
-      entry: entryArg.optional().describe('note, status, read: the entry (FB-001 …).'),
+      action: z.enum(['report', 'note', 'status', 'edit', 'list', 'read']),
+      entry: entryArg.optional().describe('note, status, edit, read: the entry (FB-001 …).'),
       title: z.string().min(1).max(FEEDBACK_LIMITS.title).optional().describe('report: the issue in a line.'),
       kind: z.enum(FEEDBACK_KINDS).optional().describe('report: its kind; list: only this kind.'),
       severity: z.enum(FEEDBACK_SEVERITIES).optional().describe('report: how much it matters.'),
@@ -99,7 +99,9 @@ export function wikiFeedbackTool(
         .array(itemArg)
         .max(FEEDBACK_LIMITS.items)
         .optional()
-        .describe('report, note: what it is about (checked; the owner opens each in the reader).'),
+        .describe(
+          'report, note: what it is about (checked; the owner opens each in the reader); edit: the whole list.',
+        ),
       differentFrom: z
         .array(entryArg)
         .max(10)
@@ -114,7 +116,22 @@ export function wikiFeedbackTool(
       status: z
         .enum(FEEDBACK_STATUSES)
         .optional()
-        .describe('status: reproduced or retested (the others are the owner’s); list: only this status.'),
+        .describe(
+          'status: reproduced or retested; the owner’s (with ownerWords) fixed, not a defect, won’t fix, duplicate. list: only this status.',
+        ),
+      ownerWords: z
+        .string()
+        .min(1)
+        .max(OWNER_WORDS_MAX)
+        .optional()
+        .describe('status (the owner’s), edit: the owner’s own words in this conversation asking for it.'),
+      of: entryArg.optional().describe('status duplicate: the entry it duplicates.'),
+      fixedIn: z
+        .string()
+        .min(1)
+        .max(80)
+        .optional()
+        .describe('status fixed: the version or revision it was fixed in.'),
       open: z.boolean().optional().describe('list: only the open entries (observed, reproduced, fixed).'),
       tool: z
         .string()
@@ -125,22 +142,17 @@ export function wikiFeedbackTool(
       item: itemArg.optional().describe('list: only entries about this item.'),
       offset: z.number().int().min(0).optional(),
       limit: z.number().int().min(1).max(100).optional(),
-      wiki: z
-        .enum(['live', 'trial'])
-        .optional()
-        .describe('Whose log: the live wiki’s (the default; it is not canon) or the trial’s.'),
       project: projectArg,
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     handler: (a, ctx) => {
-      const which = a.wiki ?? 'live';
       const reads = a.action === 'list' || a.action === 'read';
       return wikiCall(
         deps,
-        which === 'live' ? wiki : trial,
+        wiki,
         a.project,
         (c) => {
-          const log = new Feedback(c.svc, c.slug, { secrets, trial: c.trial });
+          const log = new Feedback(c.svc, c.slug, { secrets });
           const need = (v: unknown, what: string) => {
             if (v === undefined) throw new WikiError('INVALID', `${a.action} needs ${what}.`);
           };
@@ -182,6 +194,21 @@ export function wikiFeedbackTool(
             }
             case 'note':
             case 'status': {
+              // W4f: the owner's statuses, only with the owner's words.
+              if (a.action === 'status' && a.status && OWNER_STATUSES.includes(a.status)) {
+                need(a.entry, 'the entry (FB-…)');
+                return log.ownerStatus(
+                  a.entry!,
+                  {
+                    status: a.status,
+                    ...(a.ownerWords ? { ownerWords: a.ownerWords } : {}),
+                    ...(a.text ? { text: a.text } : {}),
+                    ...(a.fixedIn ? { fixedIn: a.fixedIn } : {}),
+                    ...(a.of ? { of: a.of } : {}),
+                  },
+                  stampOf(ctx),
+                );
+              }
               need(a.entry, 'the entry (FB-…)');
               need(a.text, a.action === 'status' ? 'text: the evidence for the status' : 'text');
               if (a.action === 'status') need(a.status, 'status (reproduced or retested)');
@@ -196,6 +223,19 @@ export function wikiFeedbackTool(
                 'agent',
               );
             }
+            case 'edit':
+              need(a.entry, 'the entry (FB-…)');
+              return log.edit(
+                a.entry!,
+                {
+                  ...(a.title !== undefined ? { title: a.title } : {}),
+                  ...(a.kind ? { kind: a.kind } : {}),
+                  ...(a.severity ? { severity: a.severity } : {}),
+                  ...(a.items ? { items: a.items } : {}),
+                  ...(a.ownerWords ? { ownerWords: a.ownerWords } : {}),
+                },
+                stampOf(ctx),
+              );
             case 'read':
               need(a.entry, 'the entry (FB-…)');
               return log.read(a.entry!);
@@ -210,7 +250,7 @@ export function wikiFeedbackTool(
               });
           }
         },
-        { which, access: reads ? 'read' : 'write' },
+        { access: reads ? 'read' : 'write' },
       );
     },
   });

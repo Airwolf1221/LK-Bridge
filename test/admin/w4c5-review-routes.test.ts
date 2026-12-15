@@ -1,9 +1,10 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return -- route JSON */
 /**
- * W4c.5 (ADR 0126): Review's routes, behind the owner session, on a trial cloned from the imported fixture world: the
+ * W4c.5 (ADR 0126): Review's routes, behind the owner session, on the imported fixture world in primary: the
  * list (newest first, filtered, with counts, authors and the fingerprint), one revision's changes, Mark reviewed, Mark
  * all reviewed (refused when the set changed), the revert preview (nothing changed by it), and Revert of several
- * together. In shadow Review's wiki is the trial by default; the live wiki refuses reverts. No LegendKeeper request.
+ * together. A shadow wiki refuses reverts. (W4f, ADR 0135: these ran on the trial wiki until it was deleted.) No
+ * LegendKeeper request.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,13 +14,13 @@ import { runImport } from '../../src/wiki/import/importer.js';
 import { BridgeReader } from '../../src/wiki/import/source.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { buildFixture } from '../wiki/import/fixture.js';
-import { startAdminStack, type AdminStack } from './helpers.js';
+import { inMode, startAdminStack, type AdminStack } from './helpers.js';
 
 let dir: string;
 let stack: AdminStack;
 let live: WikiService;
 let name: string;
-let trial: WikiService;
+let w: WikiService;
 let slug: string;
 const AGENT = { author: 'mcp:Claude desktop/writer', tool: 'wiki_edit' };
 const revs: Record<string, string> = {};
@@ -27,18 +28,17 @@ const revs: Record<string, string> = {};
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'w4c5-review-'));
   stack = await startAdminStack({
-    env: { WIKI_ENABLED: 'true', WIKI_TRIAL_DB_PATH: join(dir, 'trial', 'wiki-trial.db') },
+    env: { WIKI_ENABLED: 'true', WIKI_MODE: 'primary' },
   });
   name = stack.runtime.projects.agentDefault().name;
   const f = buildFixture();
   live = WikiService.open(':memory:');
   await runImport(live, new BridgeReader(f.db), f.world, { wiki: name });
   stack.runtime.wiki.attach(live);
-  await stack.post('/api/admin/wiki/trial/clone');
-  trial = stack.runtime.wiki.trial!.wiki()!;
-  slug = `${name}-trial`;
+  w = live;
+  slug = name;
   const place = (n: string, who: { author: string; tool?: string; summary?: string } = AGENT) =>
-    trial.edit(slug, { summary: `Make ${n}`, ...who }, [
+    w.edit(slug, { summary: `Make ${n}`, ...who }, [
       { op: 'create_entity', type: 'place', name: n, distinct: true },
     ]).revision;
   revs.one = place('Harbour One');
@@ -55,11 +55,11 @@ afterAll(async () => {
 });
 
 describe('Review’s routes', () => {
-  it('list the unreviewed revisions newest first, in the trial by default in shadow, with who and tool', async () => {
+  it('list the unreviewed revisions newest first, with who and tool', async () => {
     const lk = stack.mock.calls.length;
     const r = await stack.get('/api/admin/wiki/review');
     expect(r.status, r.text).toBe(200);
-    expect(r.json).toMatchObject({ wiki: 'trial', slug, writable: true, mode: 'shadow' });
+    expect(r.json).toMatchObject({ slug, writable: true, mode: 'primary' });
     expect(r.json.items.map((i: any) => i.revision)).toEqual([revs.three, revs.two, revs.one]);
     expect(r.json.items[0]).toMatchObject({
       who: { connection: 'ChatGPT', profile: 'enrichment', label: 'ChatGPT (enrichment)' },
@@ -83,7 +83,7 @@ describe('Review’s routes', () => {
       expect.arrayContaining(['Claude desktop (writer)', 'ChatGPT (enrichment)']),
     );
     // By entity.
-    const ent = trial.entity(slug, 'Harbour Two').uid;
+    const ent = w.entity(slug, 'Harbour Two').uid;
     const touching = await stack.get(`/api/admin/wiki/review?entity=${ent}`);
     expect(touching.json.items.map((i: any) => i.revision)).toEqual([revs.two]);
     expect(touching.json.entity).toMatchObject({ uid: ent, name: 'Harbour Two' });
@@ -106,7 +106,7 @@ describe('Review’s routes', () => {
     expect(list.json.items.map((i: any) => i.revision)).toEqual([revs.three, revs.two]);
     const { count, fingerprint } = list.json.markAll;
     // A revision arrives meanwhile: the confirmed set is no longer the set.
-    revs.four = trial.edit(slug, AGENT, [
+    revs.four = w.edit(slug, AGENT, [
       { op: 'create_entity', type: 'place', name: 'Harbour Four', distinct: true },
     ]).revision;
     const stale = await stack.post('/api/admin/wiki/review/mark-all', {
@@ -138,13 +138,13 @@ describe('Review’s routes', () => {
   });
 
   it('preview a revert without changing anything, then revert several together; reverted ones show so', async () => {
-    const before = trial.db.prepare('SELECT COUNT(*) AS n FROM revisions').get();
+    const before = w.db.prepare('SELECT COUNT(*) AS n FROM revisions').get();
     const p = await stack.get(`/api/admin/wiki/revert-preview?revisions=${revs.two},${revs.three}`);
     expect(p.status, p.text).toBe(200);
     expect(p.json).toMatchObject({ ok: true, revisions: [revs.two, revs.three], overlaps: [] });
     expect(p.json.goesBack.join('\n')).toMatch(/Harbour Two/);
-    expect(trial.db.prepare('SELECT COUNT(*) AS n FROM revisions').get()).toEqual(before);
-    expect(trial.entity(slug, 'Harbour Two').uid).toMatch(/^e_/);
+    expect(w.db.prepare('SELECT COUNT(*) AS n FROM revisions').get()).toEqual(before);
+    expect(w.entity(slug, 'Harbour Two').uid).toMatch(/^e_/);
 
     const r = await stack.post('/api/admin/wiki/revisions/revert-together', {
       revisions: [revs.three, revs.two],
@@ -160,14 +160,16 @@ describe('Review’s routes', () => {
     });
   });
 
-  it('on the live wiki in shadow, list but refuse a revert of several together', async () => {
-    const r = await stack.get('/api/admin/wiki/review?wiki=live');
-    expect(r.status, r.text).toBe(200);
-    expect(r.json).toMatchObject({ wiki: 'live', writable: false });
-    const refused = await stack.post('/api/admin/wiki/revisions/revert-together?wiki=live', {
-      revisions: ['r_0000000000000000', 'r_0000000000000001'],
+  it('on a shadow wiki, list but refuse a revert of several together', async () => {
+    await inMode(stack, 'shadow', async () => {
+      const r = await stack.get('/api/admin/wiki/review');
+      expect(r.status, r.text).toBe(200);
+      expect(r.json).toMatchObject({ writable: false, mode: 'shadow' });
+      const refused = await stack.post('/api/admin/wiki/revisions/revert-together', {
+        revisions: ['r_0000000000000000', 'r_0000000000000001'],
+      });
+      expect(refused.status).toBe(409);
+      expect(refused.json.error.code).toBe('WIKI_SHADOW');
     });
-    expect(refused.status).toBe(409);
-    expect(refused.json.error.code).toBe('WIKI_SHADOW');
   });
 });

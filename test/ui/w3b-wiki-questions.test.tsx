@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /**
- * W3b (ADR 0114; W3 part 9) on the Wiki questions page: every kind of question, a side picked in one click or an answer
- * in the owner's words, made a ruling when the owner says so; answers listed; the live wiki read-only while a shadow.
+ * W3b (ADR 0114; W3 part 9) on the Wiki Questions page: every kind of question, a side picked in one click or an answer
+ * in the owner's words, made a ruling when the owner says so; answers listed; the wiki read-only while a shadow. W4f
+ * (ADR 0135): one wiki, no choice of wiki; the heading is "Wiki Questions".
  */
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -46,16 +47,14 @@ const done = {
   ruling: 'ru_1',
 };
 
-const routes = () => ({
+const routes = (writable = true) => ({
   ...baseRoutes(),
   'GET /wiki/questions': (c: Call) => {
     const q = new URLSearchParams(c.query);
-    const live = q.get('wiki') === 'live';
     const answered = q.get('state') === 'answered';
     return {
-      wiki: live ? 'live' : 'trial',
-      slug: 'baisheng-trial',
-      writable: !live,
+      slug: 'baisheng',
+      writable,
       total: answered ? 1 : 2,
       questions: answered ? [done] : [asked, overlap],
     };
@@ -73,11 +72,12 @@ const routes = () => ({
 
 const card = (uid: string) => within(document.querySelector<HTMLElement>(`article[data-question="${uid}"]`)!);
 
-describe('the Wiki questions page', () => {
+describe('the Wiki Questions page', () => {
   it('shows each open question with its kind, sides, context and who asked; and the answers with their rulings', async () => {
     installApi(routes());
     renderApp('/ui/wiki-questions');
-    expect(await screen.findByRole('heading', { level: 1, name: 'Wiki questions' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Wiki Questions' })).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Which wiki' })).toBeNull();
     await screen.findByText('Was Soraya born Rangawan or Khayali?');
     const q1 = card('q_1');
     expect(q1.getByText('asked')).toBeInTheDocument();
@@ -126,8 +126,7 @@ describe('the Wiki questions page', () => {
       'GET /wiki/questions': (c: Call) => {
         const answered = new URLSearchParams(c.query).get('state') === 'answered';
         return {
-          wiki: 'trial',
-          slug: 'baisheng-trial',
+          slug: 'baisheng',
           writable: true,
           total: answered ? 0 : 1,
           questions: answered ? [] : [about],
@@ -155,12 +154,11 @@ describe('the Wiki questions page', () => {
     });
   });
 
-  it('on the live wiki, questions are shown but not answered while it is a shadow', async () => {
-    installApi(routes());
-    const user = userEvent.setup();
+  it('while the wiki is a shadow, questions are shown but not answered', async () => {
+    const api = installApi(routes(false));
     renderApp('/ui/wiki-questions');
     await screen.findByText('Was Soraya born Rangawan or Khayali?');
-    await user.click(screen.getByRole('radio', { name: 'Live wiki' }));
+    expect(api.find('GET', '/wiki/questions').every((c) => !c.query.includes('wiki='))).toBe(true);
     expect(await screen.findByTestId('questions-live-note')).toHaveTextContent('once the wiki is primary');
     expect(card('q_1').getByRole('button', { name: 'This side is right: Rangawan' })).toBeDisabled();
   });

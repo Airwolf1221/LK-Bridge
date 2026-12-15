@@ -2,12 +2,14 @@
  * W4a (ADR 0119): the wiki's reading view, at `/ui/w/…`: a surface of its own inside the dashboard (same sign-in), with
  * a reader's layout and no admin sidebar, built for comfortable reading on a desktop and a phone.
  *
- * - It reads the live wiki by default and can switch to the trial (with its banner: nothing there is canon).
+ * - It reads the wiki (W4f: there is one; the trial is gone). The browser tab names the page: an entity's name as of the
+ *   reader's date, "Search", "Gallery", a collection's title, each followed by the wiki's own name; the home is the
+ *   wiki's name alone.
  * - One date control in the header, in the world's calendar, defaulting to the world's present; it says back what it
- *   understood and gives a clear message for a date it cannot read. The date (`asOf`) and the wiki (`wiki`) are part of
- *   the address, carried from page to page, so a shared link keeps them.
+ *   understood and gives a clear message for a date it cannot read. The date (`asOf`) is part of the address, carried
+ *   from page to page, so a shared link keeps it.
  * - Addresses: `/w/<entity address>` (its uid, a former name or address too), `/w/<address>/<document or view>`,
- *   `/w/doc/<document>`, `/w/story/<story>` (W4b.1), `/w/search`, `/w/browse`, `/w/geography`, `/w/documents`, `/w/chronology`, `/w/gallery` (W5a.2); `#b_…` reaches a
+ *   `/w/doc/<document>`, `/w/story/<story>` (W4b.1), `/w/search`, `/w/browse`, `/w/geography`, `/w/documents`, `/w/chronology`, `/w/gallery` (W5a.2), `/w/types` (W4f); `#b_…` reaches a
  *   block. W4c.2: `/w/new` (`?name=&type=`) makes an entity, where the wiki is writable.
  */
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
@@ -15,15 +17,7 @@ import { ApiError } from '../api';
 import { Loading } from '../components';
 import { Link, useRoute } from '../router';
 import { useProject, useProjectApi } from '../project';
-import {
-  paramsOf,
-  ReaderInfo,
-  useGo,
-  useReadApi,
-  useReaderParams,
-  WLink,
-  type InfoData,
-} from '../reader/common';
+import { ReaderInfo, useGo, useReadApi, useReaderParams, WLink, type InfoData } from '../reader/common';
 import { EntityView, WikiDocumentView } from '../reader/entity';
 import { CollectionsView, CollectionView } from '../reader/collections';
 import { StoryView } from '../reader/story';
@@ -40,9 +34,11 @@ import {
 const NewEntityPage = lazy(() => import('../reader/facts').then((m) => ({ default: m.NewEntityPage })));
 /** W5a.2 (ADR 0134): the wiki-wide Gallery, in the gallery's own chunk. */
 const GalleryPage = lazy(() => import('../reader/gallery').then((m) => ({ default: m.GalleryPage })));
+/** W4f (ADR 0135): the Types page, in its own chunk. */
+const TypesPage = lazy(() => import('../reader/types').then((m) => ({ default: m.TypesPage })));
 
 function DateControl({ info }: { info: InfoData | undefined }) {
-  const { asOf, wiki } = useReaderParams();
+  const { asOf } = useReaderParams();
   const { path, navigate } = useRoute();
   const api = useProjectApi();
   const [text, setText] = useState(asOf ?? '');
@@ -53,7 +49,6 @@ function DateControl({ info }: { info: InfoData | undefined }) {
     const q = new URLSearchParams(window.location.search);
     if (next) q.set('asOf', next);
     else q.delete('asOf');
-    if (wiki === 'trial') q.set('wiki', 'trial');
     const s = q.toString();
     navigate(`${path}${s ? `?${s}` : ''}${window.location.hash}`);
   };
@@ -67,7 +62,7 @@ function DateControl({ info }: { info: InfoData | undefined }) {
     }
     setBusy(true);
     try {
-      await api.get(`/wiki/read/info?asOf=${encodeURIComponent(t)}${wiki === 'trial' ? '&wiki=trial' : ''}`);
+      await api.get(`/wiki/read/info?asOf=${encodeURIComponent(t)}`);
       setProblem(null);
       goTo(t);
     } catch (err) {
@@ -114,27 +109,6 @@ function DateControl({ info }: { info: InfoData | undefined }) {
         ) : null}
       </span>
     </form>
-  );
-}
-
-function WikiSwitch({ info }: { info: InfoData | undefined }) {
-  const p = useReaderParams();
-  const { path, navigate } = useRoute();
-  if (!info?.trial && p.wiki === 'live') return null;
-  return (
-    <span className="wiki-switch">
-      <label htmlFor="reader-wiki">Which wiki</label>{' '}
-      <select
-        id="reader-wiki"
-        value={p.wiki}
-        onChange={(e) =>
-          navigate(`${path}${paramsOf({ ...p, wiki: e.target.value === 'trial' ? 'trial' : 'live' })}`)
-        }
-      >
-        <option value="live">Live</option>
-        <option value="trial">Trial</option>
-      </select>
-    </span>
   );
 }
 
@@ -186,6 +160,12 @@ function Body() {
         <GalleryPage />
       </Suspense>
     );
+  if (first === 'types')
+    return (
+      <Suspense fallback={<Loading />}>
+        <TypesPage />
+      </Suspense>
+    );
   if (first === 'collection' && second) return <CollectionView key={second} uid={second} />;
   if (first === 'new')
     return (
@@ -200,12 +180,19 @@ function Body() {
 
 export function ReaderPage() {
   const { ready } = useProject();
-  const p = useReaderParams();
   const info = useReadApi<InfoData>('info');
   const { path } = useRoute();
+  // W4f: each view names the tab (useTabTitle); until the wiki's info arrives it is "The wiki", and leaving the reader
+  // puts the dashboard's own title back.
   useEffect(() => {
-    document.title = info.data ? `${info.data.name} · the wiki` : 'The wiki';
+    if (!info.data) document.title = 'The wiki';
   }, [info.data]);
+  useEffect(() => {
+    const was = document.title;
+    return () => {
+      document.title = was;
+    };
+  }, []);
   // The date in the address was refused (a link typed by hand): say so, and read as of the present instead.
   const badDate = info.error?.code === 'WIKI_DATE';
   // W4c.4: the header's height, for what sticks under it (the editor's toolbar); it wraps on a phone.
@@ -221,7 +208,7 @@ export function ReaderPage() {
     return () => o.disconnect();
   }, []);
   return (
-    <div ref={page} className={`reader ${p.wiki === 'trial' ? 'reader-trial' : ''}`}>
+    <div ref={page} className="reader">
       <a className="skip" href="#reader-content">
         Skip to content
       </a>
@@ -234,7 +221,6 @@ export function ReaderPage() {
             {info.data?.name ?? 'The wiki'}
           </WLink>
           <HeaderSearch />
-          <WikiSwitch info={info.data} />
         </div>
         <div className="reader-bar reader-bar-2">
           <DateControl info={info.data} />
@@ -257,6 +243,9 @@ export function ReaderPage() {
             <WLink href="/w/gallery" className={path.startsWith('/w/gallery') ? 'on' : ''}>
               Gallery
             </WLink>
+            <WLink href="/w/types" className={path.startsWith('/w/types') ? 'on' : ''}>
+              Types
+            </WLink>
             {info.data?.writable && (
               <WLink href="/w/new" className={path.startsWith('/w/new') ? 'on' : ''}>
                 New
@@ -265,16 +254,10 @@ export function ReaderPage() {
           </nav>
         </div>
       </header>
-      {p.wiki === 'trial' && (
-        <p className="trial-banner" role="status" data-testid="trial-banner">
-          Trial wiki: a copy agents write to. Nothing here is canon.
-        </p>
-      )}
       <main id="reader-content" className="reader-main">
         {badDate ? (
           <p className="note note-bad" role="alert">
-            {info.error?.message}{' '}
-            <Link to={`${path}${p.wiki === 'trial' ? '?wiki=trial' : ''}`}>Read as of the present</Link>
+            {info.error?.message} <Link to={path}>Read as of the present</Link>
           </p>
         ) : info.error ? (
           <p className="note note-bad" role="alert">

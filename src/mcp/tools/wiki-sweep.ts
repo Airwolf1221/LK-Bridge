@@ -16,7 +16,7 @@ const ref = (what: string) => z.string().min(1).max(300).describe(what);
 
 export function wikiSweepTool(
   _deps: ToolDeps,
-  kit: Pick<FictionKit, 'write' | 'wikiArg'>,
+  kit: Pick<FictionKit, 'write'>,
   cap: () => number,
 ): McpToolProvider {
   return defineTool({
@@ -43,7 +43,6 @@ export function wikiSweepTool(
         .optional()
         .describe('record, left: what could not be fixed after one retry, and why (the finding’s text).'),
       note: z.string().min(1).max(500).optional().describe('record: anything the owner should know.'),
-      wiki: kit.wikiArg,
       project: projectArg,
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },

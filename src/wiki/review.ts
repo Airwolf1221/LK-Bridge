@@ -23,6 +23,7 @@ import {
 } from './store.js';
 import { collapseChanges, describeChange, type Sayer } from './wording.js';
 import { collectionChangeWords } from './collection-store.js';
+import { typeChangeWords } from './type-changes.js';
 import type { DateSpec } from './dates.js';
 
 export type ReviewState = 'unreviewed' | 'reviewed' | 'all';
@@ -520,6 +521,8 @@ export function reviewDetail(svc: WikiService, slug: string, revision: string): 
         return uid;
       }
     }),
+    // W4f (ADR 0135): type changes keep their own records too.
+    ...typeChangeWords(svc.store, rev.id),
   );
   const byPos = (x: { pos: string }, y: { pos: string }) => (x.pos < y.pos ? -1 : x.pos > y.pos ? 1 : 0);
   const prose: ProseChange[] = [...docs].map(([uid, d]) => {
@@ -598,7 +601,8 @@ export function revertPreview(svc: WikiService, slug: string, revisions: readonl
         const words = svc.revisionInWords(r.revision, { limit: 40 });
         const rep = r.revert;
         const say = svc.sayer(svc.wiki(slug).id);
-        const name = (kind: ItemKind, uid: string) => {
+        const name = (kind: ItemKind | 'type', uid: string) => {
+          if (kind === 'type') return `the type ${uid}`;
           try {
             if (kind === 'entity') return `the entity ${say.entityName(uid)}`;
             if (kind === 'document') return `the document “${say.documentName(uid)}”`;
@@ -627,6 +631,9 @@ export function revertPreview(svc: WikiService, slug: string, revisions: readonl
     );
   } catch (e) {
     if (e !== rollback) throw e;
+  } finally {
+    // W4f (ADR 0135): a type the rolled-back revert changed is read again from the wiki.
+    svc.store.forgetTypes();
   }
   return out!;
 }

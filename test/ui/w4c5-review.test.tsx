@@ -4,19 +4,18 @@
  * nightly sweep its own), tool, summary and entities; each opens to its changes (prose as word diffs, facts as
  * sentences); grouped by workstream then connection, each group with Mark reviewed; housekeeping grouped and collapsed;
  * filters (Unreviewed / Reviewed / All, author, entity); Mark all reviewed confirmed with the set's fingerprint; Revert
- * with a preview first, of one or several together; the page reloads on the `wiki` event; which wiki is in the address
- * (live by default in primary, trial in shadow). W3a's trial card and overlap questions stay (ADR 0113).
+ * with a preview first, of one or several together; the page reloads on the `wiki` event. W3a's overlap questions stay
+ * (ADR 0113). W4f (ADR 0135): one wiki, no choice of wiki, no trial card.
  */
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { Call } from './helpers';
-import { baseRoutes, installApi, openStream, renderApp, SESSION, useDom } from './helpers';
+import { baseRoutes, installApi, openStream, renderApp, useDom } from './helpers';
 
 useDom();
 
 const NOW = Date.now();
-const PRIMARY = { ...SESSION, wikiMode: 'primary' as const };
 
 const who = (author: string) => {
   if (author === 'owner') return { key: 'owner', connection: 'You', profile: null, label: 'you' };
@@ -74,20 +73,18 @@ const ITEMS = [
   }),
 ];
 
-const list = (c: Call) => {
+const list = (c: Call, o: { shadow?: boolean } = {}) => {
   const q = new URLSearchParams(c.query);
-  const wiki = q.get('wiki') === 'live' ? 'live' : 'trial';
   const author = q.get('author');
   const entity = q.get('entity');
-  let items = wiki === 'live' ? [item({ revision: 'r_live', summary: 'On the live wiki' })] : ITEMS;
+  let items = o.shadow ? [item({ revision: 'r_live', summary: 'On the shadow wiki' })] : ITEMS;
   if (author) items = items.filter((i) => i.who.key === author);
   if (entity) items = items.filter((i) => i.entities.some((e) => e.uid === entity));
   const unreviewed = items.filter((i) => !i.reviewed);
   return {
-    wiki,
-    slug: wiki === 'trial' ? 'baisheng-trial' : 'baisheng',
-    writable: wiki === 'trial' || q.get('mode') === 'primary',
-    mode: 'shadow',
+    slug: 'baisheng',
+    writable: !o.shadow,
+    mode: o.shadow ? 'shadow' : 'primary',
     total: items.length,
     offset: 0,
     counts: { unreviewed: unreviewed.length, matching: items.length, unreviewedMatching: unreviewed.length },
@@ -108,15 +105,6 @@ const list = (c: Call) => {
 
 const routes = (over: Record<string, unknown> = {}) => ({
   ...baseRoutes(),
-  'GET /wiki/trial': {
-    available: true,
-    exists: true,
-    slug: 'baisheng-trial',
-    path: '/x',
-    entities: 12,
-    documents: 30,
-    revisions: 5,
-  },
   'GET /wiki/review': list,
   'GET /wiki/review/r_a': {
     revision: 'r_a',
@@ -166,7 +154,7 @@ const routes = (over: Record<string, unknown> = {}) => ({
   },
   'GET /wiki/revisions': (c: Call) => ({
     questions:
-      new URLSearchParams(c.query).get('wiki') === 'live'
+      new URLSearchParams(c.query).get('shadow') === '1'
         ? []
         : [
             {
@@ -213,10 +201,6 @@ const routes = (over: Record<string, unknown> = {}) => ({
     revision: 'r_s',
     message: 'Put the earlier version back (r_s); the question is answered.',
   },
-  'POST /wiki/trial/clone': {
-    message: 'Cloned baisheng into the trial wiki baisheng-trial: 12 entities. The live wiki is unchanged.',
-  },
-  'POST /wiki/trial/discard': { discarded: true, message: 'Threw the trial wiki away.' },
   ...over,
 });
 
@@ -248,9 +232,11 @@ describe('Review, for the wiki (W4c.5)', () => {
     expect(within(hk).getByText(/2 housekeeping revisions/)).toBeInTheDocument();
     // The open questions and findings, linked.
     expect(screen.getByTestId('open-questions')).toHaveTextContent('3 open questions');
-    expect(screen.getByTestId('open-questions')).toHaveAttribute('href', '/ui/wiki-questions?wiki=trial');
+    expect(screen.getByTestId('open-questions')).toHaveAttribute('href', '/ui/wiki-questions');
     expect(screen.getByTestId('open-findings-count')).toHaveTextContent('2 open findings');
-    expect(screen.getByTestId('trial-state')).toHaveTextContent('12 entities, 30 documents and 5 revisions');
+    // W4f (ADR 0135): no trial card, and no choice of wiki.
+    expect(screen.queryByTestId('trial-state')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Which wiki' })).toBeNull();
   });
 
   it('opens a revision to its changes: prose as a word diff, facts as sentences', async () => {
@@ -275,7 +261,7 @@ describe('Review, for the wiki (W4c.5)', () => {
     await user.click(within(row('r_a')).getByRole('button', { name: 'Mark r_a reviewed' }));
     await waitFor(() => expect(api.find('POST', '/wiki/review/mark')).toHaveLength(1));
     expect(api.find('POST', '/wiki/review/mark')[0]!.body).toEqual({ revisions: ['r_a'] });
-    expect(api.find('POST', '/wiki/review/mark')[0]!.query).toContain('wiki=trial');
+    expect(api.find('POST', '/wiki/review/mark')[0]!.query).not.toContain('wiki=');
     await user.click(screen.getByRole('button', { name: 'Mark reviewed: Duellists · Claude desktop' }));
     await waitFor(() => expect(api.find('POST', '/wiki/review/mark')).toHaveLength(2));
     expect(api.find('POST', '/wiki/review/mark')[1]!.body).toEqual({
@@ -388,40 +374,25 @@ describe('Review, for the wiki (W4c.5)', () => {
     await screen.findByText('Sharpen Tarek');
     const stream = await openStream();
     const before = api.find('GET', '/wiki/review').length;
-    act(() => stream.emit('wiki', { wiki: 'baisheng-trial', change: 'applied', revision: 'r_new' }));
+    act(() => stream.emit('wiki', { wiki: 'baisheng', change: 'applied', revision: 'r_new' }));
     await waitFor(() => expect(api.find('GET', '/wiki/review').length).toBeGreaterThan(before), {
       timeout: 3000,
     });
   });
 
-  it('which wiki is in the address: the trial in shadow, the live wiki in primary, ?wiki= over both', async () => {
-    const api = installApi(routes());
-    const user = userEvent.setup();
-    const first = renderApp('/ui/review');
-    await screen.findByText('Sharpen Tarek');
-    expect(api.find('GET', '/wiki/review')[0]!.query).toContain('wiki=trial');
-    // In shadow the live wiki is a shadow of LegendKeeper: Revert is refused there.
-    await user.click(screen.getByRole('radio', { name: 'Live wiki' }));
-    expect(await screen.findByText('On the live wiki')).toBeInTheDocument();
-    expect(window.location.search).toBe('?wiki=live');
+  it('W4f: one wiki, never chosen in the address; a shadow wiki is listed but not reverted', async () => {
+    const api = installApi(routes({ 'GET /wiki/review': (c: Call) => list(c, { shadow: true }) }));
+    renderApp('/ui/review?wiki=trial');
+    expect(await screen.findByText('On the shadow wiki')).toBeInTheDocument();
+    expect(api.find('GET', '/wiki/review').every((c) => !c.query.includes('wiki='))).toBe(true);
     expect(screen.getByTestId('live-note')).toHaveTextContent('only the import changes it');
     expect(within(row('r_live')).getByRole('button', { name: 'Revert r_live' })).toBeDisabled();
-    first.unmount();
-
-    installApi(routes());
-    const second = renderApp('/ui/review', PRIMARY);
-    expect(await screen.findByText('On the live wiki')).toBeInTheDocument();
-    second.unmount();
-
-    installApi(routes());
-    renderApp('/ui/review?wiki=trial', PRIMARY);
-    expect(await screen.findByText('Sharpen Tarek')).toBeInTheDocument();
   });
 
-  it('the old Wiki review address goes to Review, its wiki kept', async () => {
+  it('the old Wiki review address goes to Review', async () => {
     installApi(routes());
-    renderApp('/ui/wiki-review?wiki=live');
-    expect(await screen.findByText('On the live wiki')).toBeInTheDocument();
+    renderApp('/ui/wiki-review');
+    expect(await screen.findByText('Sharpen Tarek')).toBeInTheDocument();
     expect(window.location.pathname).toBe('/ui/review');
   });
 
@@ -435,25 +406,6 @@ describe('Review, for the wiki (W4c.5)', () => {
     await user.click(q.getByRole('button', { name: 'Put the earlier version back' }));
     await waitFor(() => expect(api.find('POST', '/wiki/questions/q_1/settle')).toHaveLength(1));
     expect(api.find('POST', '/wiki/questions/q_1/settle')[0]!.body).toEqual({ choice: 'put_back' });
-  });
-
-  it('clones the trial again and throws it away, asking first, with a clear result', async () => {
-    const api = installApi(routes());
-    const user = userEvent.setup();
-    renderApp('/ui/review');
-    await user.click(await screen.findByRole('button', { name: 'Clone the trial wiki again' }));
-    await user.click(
-      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Throw it away and clone' }),
-    );
-    await waitFor(() => expect(api.find('POST', '/wiki/trial/clone')).toHaveLength(1));
-    await waitFor(() =>
-      expect(screen.getByTestId('wiki-status')).toHaveTextContent('The live wiki is unchanged.'),
-    );
-    await user.click(screen.getByRole('button', { name: 'Throw the trial away' }));
-    await user.click(
-      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Throw it away' }),
-    );
-    await waitFor(() => expect(api.find('POST', '/wiki/trial/discard')).toHaveLength(1));
   });
 
   it('the navigation: Review at the top with the wiki’s unreviewed count; the LegendKeeper review under LegendKeeper', async () => {

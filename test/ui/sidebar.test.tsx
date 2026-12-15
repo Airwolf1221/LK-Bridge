@@ -21,24 +21,16 @@ const EXPECTED: [string, string[]][] = [
   ['Access & Account', ['Account', 'Clients & Access']],
   ['Assets', ['Asset Tree', 'Staging']],
   ['Backups & Recovery', ['Off-site copy', 'Snapshots']],
-  // W4c.5 (ADR 0126): the LegendKeeper-era Review, under the frozen LegendKeeper pages.
-  ['LegendKeeper', ['LegendKeeper review']],
+  // W4c.5 (ADR 0126): the LegendKeeper-era Review, under the frozen LegendKeeper pages; W4f (ADR 0135): Proposals too.
+  ['LegendKeeper', ['LegendKeeper review', 'Proposals']],
   ['Limits', ['Concurrent Writers', 'Request Budgets']],
-  ['Monitoring', ['Audit log', 'Errors', 'Journal', 'Tool calls', 'Workstreams']],
+  // W4f: Jobs are watched here.
+  ['Monitoring', ['Audit log', 'Errors', 'Jobs', 'Journal', 'Tool calls', 'Workstreams']],
   ['Quality', ['Appraisal', 'Audits', 'Automation', 'Clean-up', 'Evaluation', 'Inconsistencies']],
   [
     'Repository',
-    [
-      'Archive and lifecycle',
-      'Chronology',
-      // W4d.4 (ADR 0131): the feedback log.
-      'Feedback',
-      'Read the wiki',
-      'Repository Tree',
-      'Tagging',
-      'Wiki',
-      'Wiki questions',
-    ],
+    // W4f (ADR 0135): the wiki's pages moved to the top; the shadow sync's Wiki page is gone.
+    ['Archive and lifecycle', 'Chronology', 'Repository Tree', 'Tagging'],
   ],
   [
     'Setup',
@@ -85,18 +77,34 @@ function renderSidebar(path: string, items: readonly NavItem[] = NAV, badges: Re
 }
 
 describe('the sidebar', () => {
-  it('shows Overview, Jobs, Proposals and Review, then the groups and their pages in alphabetical order', async () => {
-    installApi({ ...baseRoutes(), 'GET /review/counts': { unreviewed: 3, byProject: { test: 3 } } });
+  it('shows Overview, Read the wiki, Review, Wiki Questions and Feedback, then the groups and their pages in alphabetical order', async () => {
+    const api = installApi({
+      ...baseRoutes(),
+      'GET /review/counts': { unreviewed: 3, byProject: { test: 3 } },
+      // W4f (ADR 0135): the wiki's counts, live like Review's.
+      'GET /wiki/review': { counts: { unreviewed: 4 } },
+      'GET /wiki/questions': { total: 3, questions: [] },
+      'GET /wiki/feedback': { open: 2, total: 5, entries: [] },
+    });
     renderApp('/ui/settings');
     await screen.findByRole('navigation', { name: 'Main' });
     const { top, groups } = rendered();
-    expect(top).toEqual(['Overview', 'Jobs', 'Proposals', 'Review']);
+    expect(top).toEqual(['Overview', 'Read the wiki', 'Review', 'Wiki Questions', 'Feedback']);
     expect(groups).toEqual(EXPECTED);
-    // Proposals keeps its pending count; v3 F3.4: Review counts the direct writes not reviewed yet.
+    // Review counts the wiki's revisions not reviewed; Wiki Questions the questions waiting (never the unresolved
+    // points); Feedback the open entries.
+    await waitFor(() => expect(within(main()).getByLabelText('4 unreviewed')).toBeInTheDocument());
+    expect(within(main()).getByRole('link', { name: /^Review/ })).toHaveTextContent('4');
+    await waitFor(() => expect(within(main()).getByLabelText('3 waiting')).toBeInTheDocument());
+    expect(within(main()).getByRole('link', { name: /^Wiki Questions/ })).toHaveTextContent('3');
+    await waitFor(() => expect(within(main()).getByLabelText('2 open')).toBeInTheDocument());
+    expect(within(main()).getByRole('link', { name: /^Feedback/ })).toHaveTextContent('2');
+    // Proposals keeps its pending count, in the LegendKeeper group (closed here: the group shows the sum, with the
+    // LegendKeeper review's 3).
     await waitFor(() =>
-      expect(within(main()).getByRole('link', { name: /^Proposals/ })).toHaveTextContent('2'),
+      expect(within(group('LegendKeeper')).getByLabelText('5 pending in LegendKeeper')).toBeInTheDocument(),
     );
-    await waitFor(() => expect(within(main()).getByLabelText('3 unreviewed')).toBeInTheDocument());
+    expect(api.find('GET', '/wiki/questions')[0]!.query).toContain('state=open');
   });
 
   it('sorts by code: a page added to a group lands in its place, and a new group in its own', () => {
@@ -135,6 +143,7 @@ describe('the sidebar', () => {
     expect(groups.find(([g]) => g === 'Monitoring')![1]).toEqual([
       'Audit log',
       'Errors',
+      'Jobs',
       'Journal',
       'Tool calls',
       'Workstreams',
@@ -161,12 +170,13 @@ describe('the sidebar', () => {
     expect(within(main()).getByRole('link', { name: label })).toHaveAttribute('aria-current', 'page');
   });
 
-  it('marks a top page as current on a sub-path (/jobs/abc), with every group closed', async () => {
+  it('marks a page as current on a sub-path (/jobs/abc), with its group open', async () => {
     installApi({ ...baseRoutes(), 'GET /jobs/abc': { status: 404, body: { error: { code: 'NOT_FOUND' } } } });
     renderApp('/ui/jobs/abc');
     await screen.findByRole('navigation', { name: 'Main' });
     expect(within(main()).getByRole('link', { name: 'Jobs' })).toHaveAttribute('aria-current', 'page');
-    for (const [name] of EXPECTED) expect(group(name)).toHaveAttribute('aria-expanded', 'false');
+    for (const [name] of EXPECTED)
+      expect(group(name)).toHaveAttribute('aria-expanded', name === 'Monitoring' ? 'true' : 'false');
   });
 
   it('opens a page’s group when the owner goes to it', async () => {
@@ -221,11 +231,11 @@ describe('the sidebar', () => {
 
   it('a closed group shows the sum of its pages’ badges; open, the badge is on the pages', async () => {
     const user = userEvent.setup();
-    renderSidebar('/', NAV, { '/errors': 3, '/journal': 2, '/proposals': 4 });
+    renderSidebar('/', NAV, { '/errors': 3, '/journal': 2, '/review': 4 });
     const monitoring = group('Monitoring');
     expect(within(monitoring).getByLabelText('5 pending in Monitoring')).toHaveTextContent('5');
     expect(within(group('Setup')).queryByText(/\d/)).toBeNull();
-    expect(within(main()).getByRole('link', { name: /^Proposals/ })).toHaveTextContent('4');
+    expect(within(main()).getByRole('link', { name: /^Review/ })).toHaveTextContent('4');
     await user.click(monitoring);
     expect(within(monitoring).queryByLabelText(/pending/)).toBeNull();
     expect(within(main()).getByRole('link', { name: /^Errors/ })).toHaveTextContent('3');
@@ -239,13 +249,15 @@ describe('the sidebar', () => {
     const listId = access.getAttribute('aria-controls')!;
     expect(document.getElementById(listId)).toHaveAttribute('hidden');
 
-    // Tab order: the four top links, then the first group's button.
+    // Tab order: the five top links, then the first group's button.
     within(main()).getByRole('link', { name: 'Overview' }).focus();
     await user.tab();
-    expect(within(main()).getByRole('link', { name: 'Jobs' })).toHaveFocus();
-    await user.tab();
+    expect(within(main()).getByRole('link', { name: 'Read the wiki' })).toHaveFocus();
     await user.tab();
     expect(within(main()).getByRole('link', { name: 'Review' })).toHaveFocus();
+    await user.tab();
+    await user.tab();
+    expect(within(main()).getByRole('link', { name: 'Feedback' })).toHaveFocus();
     await user.tab();
     expect(access).toHaveFocus();
 

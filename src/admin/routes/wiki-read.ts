@@ -1,10 +1,10 @@
 /**
  * W4a (ADR 0119): the reading view's endpoints, `GET /api/admin/wiki/read/…`, behind the owner session like every admin
- * route. Read-only: they write neither wiki nor the bridge, and make no LegendKeeper request. Each takes `wiki=live`
- * (the default) or `wiki=trial`, and `asOf` (a date in the world's calendar; the world's present when absent), and
+ * route. Read-only: they write neither wiki nor the bridge, and make no LegendKeeper request. Each reads the live wiki
+ * (W4f: there is no other) and takes `asOf` (a date in the world's calendar; the world's present when absent), and
  * answers from the service's own read methods (src/wiki/reader.ts).
  *
- * - `info`: the wiki read, the date understood, whether a trial exists, the types.
+ * - `info`: the wiki read (its name), the date understood, whether the owner may edit it, the types.
  * - `entity?ref=`: an entity's page (an address, a former one, a name it has had, or a uid; a folded, merged or deleted
  *   uid lands on its target); `{ambiguous}` when a name means several.
  * - `document?uid=`: a document's HTML (cached per version, its references filled in as they stand).
@@ -21,6 +21,7 @@
 import {
   Ambiguous,
   browse,
+  entityNameAsOf,
   entityPage,
   geography,
   mentionsTab,
@@ -36,9 +37,8 @@ import { datelineOf, narrativeDoc } from '../../wiki/narrative.js';
 import { renderDocument } from '../../wiki/render.js';
 import type { WikiService } from '../../wiki/service.js';
 import { WikiError } from '../../wiki/store.js';
-import { trialSlug } from '../../wiki/trial.js';
 import { AdminHttpError } from '../http.js';
-import { editorWritable } from './wiki-edit.js';
+import { liveWiki, ownerWritable, type WikiTarget } from './wiki-target.js';
 import type { Register } from './util.js';
 
 type Q = Record<string, string | undefined>;
@@ -51,42 +51,8 @@ const int = (s: string | undefined, d: number) => {
 export const registerWikiRead: Register = (api, ctx) => {
   const rt = ctx.deps.runtime;
 
-  /** The wiki a request reads: live (the default) or the trial, and its slug for the project. */
-  const target = (q: Q): { svc: WikiService; slug: string; which: 'live' | 'trial' } => {
-    const p = ctx.project(q.project);
-    const which = q.wiki === 'trial' ? 'trial' : 'live';
-    let svc: WikiService | null;
-    if (which === 'live') {
-      svc = rt.wiki?.wiki() ?? null;
-      if (!svc)
-        throw new AdminHttpError(
-          503,
-          'WIKI_UNAVAILABLE',
-          'The wiki is not open in this bridge (WIKI_ENABLED is off).',
-        );
-    } else {
-      svc = rt.wiki?.trial?.wiki() ?? null;
-      if (!svc)
-        throw new AdminHttpError(
-          404,
-          'WIKI_NO_TRIAL',
-          'There is no trial wiki yet: clone one from the live wiki.',
-        );
-    }
-    const slug = which === 'live' ? p.name : trialSlug(p.name);
-    try {
-      svc.wiki(slug);
-    } catch {
-      throw new AdminHttpError(
-        404,
-        which === 'live' ? 'WIKI_NOT_IMPORTED' : 'WIKI_NO_TRIAL',
-        which === 'live'
-          ? `There is no wiki for ${p.name} yet: import it first.`
-          : `The trial wiki has no ${slug}: clone it again from the live wiki.`,
-      );
-    }
-    return { svc, slug, which };
-  };
+  /** The live wiki for the request's project (W4f, ADR 0135: there is no other to choose). */
+  const target = (q: Q): WikiTarget => liveWiki(ctx, q.project);
 
   const fail = (e: unknown): never => {
     if (e instanceof WikiError)
@@ -124,31 +90,19 @@ export const registerWikiRead: Register = (api, ctx) => {
 
   api.get(
     '/wiki/read/info',
-    read(({ svc, slug, which, q }) => {
+    read(({ svc, slug, q }) => {
       const date = dateOf(svc, slug, q);
       const w = svc.wiki(slug);
-      const t = rt.wiki?.trial?.wiki() ?? null;
-      let trial = false;
-      if (t)
-        try {
-          t.wiki(trialSlug(ctx.project(q.project).name));
-          trial = true;
-        } catch {
-          trial = false;
-        }
       // W4c.1 (ADR 0122): whether the owner may edit this wiki in the reader, and the types a new stub may take.
-      const types = svc.db
-        .prepare<[number], { key: string }>('SELECT DISTINCT key FROM types WHERE wiki_id = ? ORDER BY key')
-        .all(w.id)
-        .map((r) => ({ key: r.key, label: svc.store.typeDef(w.id, r.key)?.label ?? r.key }));
+      const types = svc.store
+        .typeKeys(w.id)
+        .map((key) => ({ key, label: svc.store.typeDef(w.id, key)?.label ?? key }));
       return {
-        wiki: which,
         slug,
         name: w.name,
         date,
-        trial,
         documents: svc.wikiDocuments(slug).length,
-        writable: editorWritable(rt.wiki?.mode, which),
+        writable: ownerWritable(rt.wiki?.mode),
         types,
       };
     }),
@@ -156,13 +110,12 @@ export const registerWikiRead: Register = (api, ctx) => {
 
   api.get(
     '/wiki/read/entity',
-    read(({ svc, slug, which, q }) => {
+    read(({ svc, slug, q }) => {
       const date = dateOf(svc, slug, q);
       try {
-        return { wiki: which, ...entityPage(svc, slug, needRef(q), date) };
+        return { ...entityPage(svc, slug, needRef(q), date) };
       } catch (e) {
-        if (e instanceof Ambiguous)
-          return { wiki: which, date, ambiguous: { ref: e.ref, choices: e.choices } };
+        if (e instanceof Ambiguous) return { date, ambiguous: { ref: e.ref, choices: e.choices } };
         throw e;
       }
     }),
@@ -176,6 +129,7 @@ export const registerWikiRead: Register = (api, ctx) => {
         throw new AdminHttpError(400, 'INVALID', 'Name a document (uid).');
       const d = renderDocument(svc, slug, uid);
       const owner = d.entity ? svc.store.entity(d.entity) : null;
+      const date = dateOf(svc, slug, q);
       // W4b.1: a narrative document's place in its story (and its dateline); a guide the wiki superseded.
       const n = narrativeDoc(svc.db, uid);
       const row = svc.store.document(uid);
@@ -183,7 +137,8 @@ export const registerWikiRead: Register = (api, ctx) => {
       const dateline = n?.narrative.role === 'chapter' ? datelineOf(svc.calendar(slug), n.narrative) : null;
       return {
         ...d,
-        entityName: owner?.display_name ?? null,
+        // W4f: the entity's name as of the reader's date (the browser tab names the page by it).
+        entityName: owner ? entityNameAsOf(svc, slug, owner.uid, date) : null,
         entityAddress: owner?.slug ?? null,
         ...(n
           ? {

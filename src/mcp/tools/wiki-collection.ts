@@ -1,8 +1,7 @@
 /**
  * W4c.3 (ADR 0124): `wiki_collection`, collections for agents (design topic 4 C; src/wiki/collections.ts). Collections
  * are the owner's: an agent reads them freely, and makes or changes one only when the owner asked for it in the
- * conversation. Each make or change is an ordinary revision (on Review, with Revert), not canon. It works on the trial
- * like the other wiki tools.
+ * conversation. Each make or change is an ordinary revision (on Review, with Revert), not canon.
  */
 import * as z from 'zod';
 import type { McpToolProvider } from '../server.js';
@@ -25,7 +24,7 @@ const itemArg = z
 
 export function wikiCollectionTool(
   _deps: ToolDeps,
-  kit: Pick<FictionKit, 'write' | 'read' | 'run' | 'entityOf' | 'wikiArg'>,
+  kit: Pick<FictionKit, 'write' | 'read' | 'run' | 'entityOf'>,
 ): McpToolProvider {
   return defineTool({
     name: 'wiki_collection',
@@ -47,7 +46,6 @@ export function wikiCollectionTool(
       remove: z.array(ref('An entity')).max(100).optional().describe('change: taken out of a list.'),
       delete: z.literal(true).optional().describe('change: delete the collection.'),
       summary: z.string().min(1).max(300).optional(),
-      wiki: kit.wikiArg,
       project: projectArg,
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },

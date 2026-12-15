@@ -13,8 +13,8 @@ import type { Db } from '../db/open.js';
 import { ShadowSync, type ShadowSyncOptions } from './import/sync.js';
 import { BridgeReader, openBridgeReadOnly } from './import/source.js';
 import type { WikiService } from './service.js';
-import { TrialWiki } from './trial.js';
-import { backToShadow, markPrimary, type WikiMode } from './mode.js';
+import { markPrimary, shadowRefusal, type WikiMode } from './mode.js';
+import { WikiError } from './store.js';
 import { startupPasses } from './startup.js';
 import { Thumbnails } from './images/thumbs.js';
 import { ArtImports, DEFAULT_ART_LIMITS, type ArtImportLimits } from './images/art-import.js';
@@ -44,8 +44,11 @@ export interface WikiRuntimeOptions {
   readonly track?: (label: string, p: Promise<unknown>) => void;
   /** W2b: LegendKeeper's asset hosts (LK_ASSET_HOSTS), for the completeness report's address scan. */
   readonly assetHosts?: readonly string[];
-  /** W3a (ADR 0113): the trial wiki's file (WIKI_TRIAL_DB_PATH). */
-  readonly trialDbPath?: string;
+  /**
+   * W4f (ADR 0135): where W3a's trial wiki lived (wiki-trial.db beside the wiki's file, or the retired
+   * WIKI_TRIAL_DB_PATH while the env file still names it), for the once-only pass that deletes it.
+   */
+  readonly retiredTrialPath?: string;
   /** W3b (ADR 0114): WIKI_MODE (default shadow). */
   readonly mode?: WikiMode;
   readonly now?: () => number;
@@ -66,8 +69,6 @@ export interface WikiRuntime {
   /** W5a.2 (ADR 0134): the gallery's art import, when there is an image directory. */
   readonly art: ArtImports | null;
   readonly assetHosts: readonly string[] | null;
-  /** W3a (ADR 0113): the trial wiki (a copy agents may write to while the live wiki is a shadow), or null. */
-  readonly trial: TrialWiki | null;
   /** W3b (ADR 0114): who holds the canon (WIKI_MODE, read at start). */
   readonly mode: WikiMode;
   close(): Promise<void>;
@@ -97,10 +98,6 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
         ...(o.images ? { images: o.images } : {}),
       })
     : null;
-  const trial =
-    o.trialDbPath !== undefined && o.trialDbPath !== ':memory:'
-      ? new TrialWiki(o.trialDbPath, o.bridgeDbPath !== ':memory:' ? { bridgeDbPath: o.bridgeDbPath } : {})
-      : null;
   const imageConcurrency = o.imageConcurrency ?? (() => 2);
   const thumbs = o.imageDir ? new Thumbnails({ dir: o.imageDir, concurrency: imageConcurrency }) : null;
   // Received files wait beside the image directory, never inside it (the off-site sync copies that).
@@ -120,17 +117,15 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
     attach: (svc) => {
       current = svc;
       if (!svc) return;
-      // W3b (ADR 0114): the first start in primary is recorded; a start in shadow after primary says what it found.
+      // W3b (ADR 0114): the first start in primary is recorded. W4f (ADR 0135): a start in shadow after primary is
+      // refused (the way back to shadow is retired); the server stops, saying why.
       if ((o.mode ?? 'shadow') === 'primary') markPrimary(svc.db, (o.now ?? Date.now)());
       else {
-        const back = backToShadow(svc.db);
-        if (back.cleared.length)
-          o.log?.info({ wikis: back.cleared }, 'wiki back in shadow mode: no revision since it was primary');
-        if (back.needRestore.length)
-          o.log?.warn(
-            { wikis: back.needRestore },
-            'wiki started in shadow mode after primary revisions: restore the wiki backup from before the switch-over (npm run wiki:switchover says so)',
-          );
+        const refused = shadowRefusal(svc.db);
+        if (refused) {
+          current = null;
+          throw new WikiError('SHADOW_AFTER_PRIMARY', refused);
+        }
       }
       // W4d.1 (ADR 0128): the upgrades not yet run (once each), and the checks run at every start.
       // W5a (ADR 0133): the bridge's database for an upgrade carrying LegendKeeper-era records over (none if it cannot
@@ -144,7 +139,10 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
           'wiki: the bridge database is not readable',
         );
       }
-      startupPasses(svc, o.log, lk ? { bridge: lk } : {});
+      startupPasses(svc, o.log, {
+        ...(lk ? { bridge: lk } : {}),
+        ...(o.retiredTrialPath ? { trialPath: o.retiredTrialPath } : {}),
+      });
       // W4c.6 (ADR 0127): what migration 0017 carried forward, said once at start (the ADR's live counts).
       try {
         const n = (sql: string) => svc.db.prepare<[], { n: number }>(sql).get()!.n;
@@ -172,12 +170,10 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
     imageConcurrency,
     art,
     assetHosts: o.assetHosts ?? null,
-    trial,
     mode: o.mode ?? 'shadow',
     close: async () => {
       sync?.stop();
       await sync?.idle();
-      trial?.close();
       readOnly?.close();
       readOnly = null;
       reader = null;

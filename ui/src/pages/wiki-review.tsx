@@ -4,7 +4,7 @@ import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction, useCon
 import { fmtAgo, fmtTime } from '../format';
 import { useNow, useReloadOn } from '../hooks';
 import { useProject, useProjectApi, useScopedApi } from '../project';
-import { Link, useRoute } from '../router';
+import { Link } from '../router';
 import { TextChangesList } from '../text-change';
 import type { MarkdownDiff, TextChange } from '../types';
 import { MarkdownDiffView } from './proposals';
@@ -17,10 +17,10 @@ import { MarkdownDiffView } from './proposals';
  * grouped and collapsed. Filters: Unreviewed, Reviewed or All; by author; by entity. Mark reviewed on one, or Mark all
  * reviewed on the filtered set (confirmed, with the fingerprint of the set). Revert shows a preview first (what goes
  * back, what overlaps a later edit); several can be reverted together. The page reloads on the dashboard's `wiki`
- * event. Which wiki is in the address (`?wiki=trial`): the live wiki by default in primary, the trial in shadow.
+ * event. W4f (ADR 0135): one wiki; the trial and its card are gone.
  *
- * W3a (ADR 0113) and W3b (ADR 0114) stay here: the trial wiki's card (clone, throw away), the open findings with
- * Dismiss, and the questions a revert left open with both versions. Nothing here reads LegendKeeper.
+ * W3b (ADR 0114) stays here: the open findings with Dismiss, and the questions a revert left open with both versions.
+ * Nothing here reads LegendKeeper.
  */
 
 /** W3b (ADR 0114): what a live check found (or the import, for identity copies). */
@@ -96,7 +96,6 @@ export interface WikiReviewItem {
 }
 
 interface ReviewPayload {
-  wiki: 'trial' | 'live';
   slug: string;
   writable: boolean;
   mode: 'shadow' | 'primary';
@@ -145,32 +144,12 @@ interface RevertPreview {
   dependents: string[];
 }
 
-interface TrialPayload {
-  available: boolean;
-  exists: boolean;
-  slug: string;
-  path: string | null;
-  entities?: number;
-  documents?: number;
-  revisions?: number;
-}
-
 const PAGE = 50;
 
-type Which = 'trial' | 'live';
 type Show = 'unreviewed' | 'reviewed' | 'all';
 
-/** Review's wiki: the one in the address, else the live wiki in primary and the trial in shadow. */
-export function reviewWiki(query: URLSearchParams, mode: 'shadow' | 'primary' | undefined): Which {
-  const w = query.get('wiki');
-  if (w === 'trial' || w === 'live') return w;
-  return mode === 'primary' ? 'live' : 'trial';
-}
-
-export function WikiReviewPage({ mode }: { mode?: 'shadow' | 'primary' | undefined }) {
+export function WikiReviewPage() {
   const { selected } = useProject();
-  const { query, navigate } = useRoute();
-  const which = reviewWiki(query, mode);
   const [show, setShow] = useState<Show>('unreviewed');
   const [author, setAuthor] = useState('');
   const [entity, setEntity] = useState('');
@@ -179,11 +158,10 @@ export function WikiReviewPage({ mode }: { mode?: 'shadow' | 'primary' | undefin
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const filter = { ...(author ? { author } : {}), ...(entity ? { entity } : {}) };
   const list = useScopedApi<ReviewPayload>(
-    `/wiki/review${qs({ wiki: which, state: show, ...filter, offset, limit: PAGE })}`,
+    `/wiki/review${qs({ state: show, ...filter, offset, limit: PAGE })}`,
   );
-  const trial = useScopedApi<TrialPayload>('/wiki/trial');
-  const overlaps = useScopedApi<{ questions: OverlapQuestion[] }>(`/wiki/revisions?wiki=${which}&limit=1`);
-  const open = useScopedApi<FindingsPayload>(`/wiki/findings?wiki=${which}&limit=${PAGE}`);
+  const overlaps = useScopedApi<{ questions: OverlapQuestion[] }>('/wiki/revisions?limit=1');
+  const open = useScopedApi<FindingsPayload>(`/wiki/findings?limit=${PAGE}`);
   const api = useProjectApi();
   const confirm = useConfirm();
   const { run, busy } = useAction();
@@ -192,7 +170,6 @@ export function WikiReviewPage({ mode }: { mode?: 'shadow' | 'primary' | undefin
   const [status, setStatus] = useState<{ doing?: string; done?: string; failed?: boolean } | null>(null);
   const reloadAll = () => {
     list.reload();
-    trial.reload();
     overlaps.reload();
     open.reload();
   };
@@ -214,52 +191,14 @@ export function WikiReviewPage({ mode }: { mode?: 'shadow' | 'primary' | undefin
     return r;
   };
 
-  const pickWiki = (w: Which) => {
-    setOffset(0);
-    setPicked(new Set());
-    navigate(`/review${qs({ wiki: w })}`, { replace: true });
-  };
   const filterBy = (f: () => void) => {
     f();
     setOffset(0);
     setPicked(new Set());
   };
 
-  const clone = async () => {
-    if (trial.data?.exists) {
-      const yes = await confirm({
-        title: 'Clone the trial wiki again?',
-        message: (
-          <p>
-            The trial wiki there now is thrown away, with every change made in it, and the live wiki is copied
-            in its place. The live wiki is not changed.
-          </p>
-        ),
-        confirmLabel: 'Throw it away and clone',
-        danger: true,
-      });
-      if (!yes) return;
-    }
-    await act('Cloning the live wiki into the trial wiki…', () =>
-      api.post<{ message: string }>('/wiki/trial/clone'),
-    );
-  };
-
-  const discard = async () => {
-    const yes = await confirm({
-      title: 'Throw the trial wiki away?',
-      message: <p>Every change made in the trial wiki goes with it. The live wiki is not changed.</p>,
-      confirmLabel: 'Throw it away',
-      danger: true,
-    });
-    if (yes)
-      await act('Throwing the trial wiki away…', () => api.post<{ message: string }>('/wiki/trial/discard'));
-  };
-
   const mark = (revisions: string[], what: string) =>
-    act(`Marking ${what} reviewed…`, () =>
-      api.post<{ message: string }>(`/wiki/review/mark?wiki=${which}`, { revisions }),
-    );
+    act(`Marking ${what} reviewed…`, () => api.post<{ message: string }>(`/wiki/review/mark`, { revisions }));
 
   const markAll = async () => {
     const d = list.data;
@@ -271,15 +210,14 @@ export function WikiReviewPage({ mode }: { mode?: 'shadow' | 'primary' | undefin
         <p>
           Every unreviewed revision
           {author ? ` by ${d.facets.authors.find((a) => a.key === author)?.label ?? author}` : ''}
-          {d.entity ? ` touching ${d.entity.name}` : ''} in the {which === 'trial' ? 'trial' : 'live'} wiki is
-          marked reviewed. Nothing in the wiki changes.
+          {d.entity ? ` touching ${d.entity.name}` : ''} is marked reviewed. Nothing in the wiki changes.
         </p>
       ),
       confirmLabel: 'Mark all reviewed',
     });
     if (!ok) return;
     await act('Marking them reviewed…', () =>
-      api.post<{ message: string }>(`/wiki/review/mark-all?wiki=${which}`, {
+      api.post<{ message: string }>(`/wiki/review/mark-all`, {
         filter,
         count: n,
         fingerprint: d.markAll.fingerprint,
@@ -292,7 +230,7 @@ export function WikiReviewPage({ mode }: { mode?: 'shadow' | 'primary' | undefin
   const revert = async (revisions: string[]) => {
     setStatus({ doing: 'Working out what the revert would do…' });
     const p = await run(() =>
-      api.get<RevertPreview>(`/wiki/revert-preview?wiki=${which}&revisions=${revisions.join(',')}`),
+      api.get<RevertPreview>(`/wiki/revert-preview?revisions=${revisions.join(',')}`),
     );
     if (!p) {
       setStatus({ done: 'The preview did not finish: see the message.', failed: true });
@@ -312,20 +250,20 @@ export function WikiReviewPage({ mode }: { mode?: 'shadow' | 'primary' | undefin
     if (!yes) return;
     const r = await act(several ? 'Reverting them together…' : `Reverting ${revisions[0]}…`, () =>
       several
-        ? api.post<{ message: string }>(`/wiki/revisions/revert-together?wiki=${which}`, { revisions })
-        : api.post<{ message: string }>(`/wiki/revisions/${revisions[0]}/revert?wiki=${which}`),
+        ? api.post<{ message: string }>(`/wiki/revisions/revert-together`, { revisions })
+        : api.post<{ message: string }>(`/wiki/revisions/${revisions[0]}/revert`),
     );
     if (r) setPicked(new Set());
   };
 
   const dismiss = (f: FindingView, reason: string) =>
     act(`Dismissing ${f.finding}…`, () =>
-      api.post<{ message: string }>(`/wiki/findings/${f.finding}/dismiss?wiki=${which}`, { reason }),
+      api.post<{ message: string }>(`/wiki/findings/${f.finding}/dismiss`, { reason }),
     );
 
   const settle = (q: OverlapQuestion, choice: 'keep' | 'put_back') =>
     act(choice === 'keep' ? 'Keeping what stands now…' : 'Putting the earlier version back…', () =>
-      api.post<{ message: string }>(`/wiki/questions/${q.question}/settle?wiki=${which}`, { choice }),
+      api.post<{ message: string }>(`/wiki/questions/${q.question}/settle`, { choice }),
     );
 
   const d = list.data;
@@ -353,14 +291,6 @@ export function WikiReviewPage({ mode }: { mode?: 'shadow' | 'primary' | undefin
           Which revisions
         </h2>
         <div className="row">
-          <fieldset className="inline" aria-label="Which wiki">
-            {(['live', 'trial'] as const).map((w) => (
-              <label key={w} className="inline">
-                <input type="radio" name="wiki" checked={which === w} onChange={() => pickWiki(w)} />{' '}
-                {w === 'trial' ? 'Trial wiki' : 'Live wiki'}
-              </label>
-            ))}
-          </fieldset>
           <label htmlFor="review-state">Show</label>
           <select
             id="review-state"
@@ -424,10 +354,10 @@ export function WikiReviewPage({ mode }: { mode?: 'shadow' | 'primary' | undefin
         </div>
         {d && (
           <p className="muted small-text" data-testid="review-counts">
-            {d.counts.unreviewed} unreviewed in the {which === 'trial' ? 'trial' : 'live'} wiki
+            {d.counts.unreviewed} unreviewed
             {d.entity ? `; showing the revisions touching ${d.entity.name}` : ''}. Your own revisions are
             reviewed when you make them.{' '}
-            <Link to={`/wiki-questions${qs({ wiki: which })}`} data-testid="open-questions">
+            <Link to="/wiki-questions" data-testid="open-questions">
               {d.openQuestions} open question{d.openQuestions === 1 ? '' : 's'}
             </Link>{' '}
             ·{' '}
@@ -438,8 +368,8 @@ export function WikiReviewPage({ mode }: { mode?: 'shadow' | 'primary' | undefin
         )}
         {!writable && d && (
           <p className="muted" data-testid="live-note">
-            The live wiki is a shadow of LegendKeeper: only the import changes it, so its revisions cannot be
-            reverted here. Revert in the trial wiki.
+            The wiki is a shadow of LegendKeeper: only the import changes it, so its revisions cannot be
+            reverted here until the switch-over.
           </p>
         )}
         {picked.size > 0 && (
@@ -487,7 +417,6 @@ export function WikiReviewPage({ mode }: { mode?: 'shadow' | 'primary' | undefin
               now={now}
               busy={busy}
               writable={writable}
-              which={which}
               picked={picked}
               onPick={toggle}
               onMark={(revs, what) => void mark(revs, what)}
@@ -523,7 +452,7 @@ export function WikiReviewPage({ mode }: { mode?: 'shadow' | 'primary' | undefin
         ) : !open.data ? (
           <Loading />
         ) : open.data.total === 0 ? (
-          <Empty>No open findings in the {which === 'trial' ? 'trial' : 'live'} wiki.</Empty>
+          <Empty>No open findings.</Empty>
         ) : (
           <>
             <ul className="findings" data-testid="open-findings">
@@ -540,14 +469,6 @@ export function WikiReviewPage({ mode }: { mode?: 'shadow' | 'primary' | undefin
           </>
         )}
       </section>
-
-      <TrialCard
-        trial={trial.data}
-        error={trial.error}
-        busy={busy}
-        onClone={() => void clone()}
-        onDiscard={() => void discard()}
-      />
     </>
   );
 }
@@ -601,46 +522,6 @@ function RevertPreviewView({ p, several }: { p: RevertPreview; several: boolean 
   );
 }
 
-function TrialCard(props: {
-  trial: TrialPayload | undefined;
-  error: Error | undefined;
-  busy: boolean;
-  onClone: () => void;
-  onDiscard: () => void;
-}) {
-  const t = props.trial;
-  return (
-    <section className="card" aria-labelledby="wt-h">
-      <h2 id="wt-h">Trial wiki</h2>
-      {props.error ? (
-        <ErrorNote error={props.error} />
-      ) : !t ? (
-        <Loading />
-      ) : !t.available ? (
-        <p>This bridge has no file for a trial wiki (WIKI_TRIAL_DB_PATH, or the wiki is held in memory).</p>
-      ) : (
-        <>
-          <p data-testid="trial-state">
-            {t.exists
-              ? `The trial wiki ${t.slug} holds ${t.entities ?? 0} entities, ${t.documents ?? 0} documents and ${t.revisions ?? 0} revisions.`
-              : 'There is no trial wiki yet: clone one from the live wiki for agents to write to.'}
-          </p>
-          <div className="actions">
-            <Button variant="primary" busy={props.busy} onClick={props.onClone}>
-              {t.exists ? 'Clone the trial wiki again' : 'Clone the trial wiki'}
-            </Button>
-            {t.exists && (
-              <Button variant="danger" busy={props.busy} onClick={props.onDiscard}>
-                Throw the trial away
-              </Button>
-            )}
-          </div>
-        </>
-      )}
-    </section>
-  );
-}
-
 /** W4c.5 (ADR 0126), as ADR 0081 D2: the revisions by workstream, then by connection, in the list's order. */
 export interface ReviewGroupOf {
   readonly key: string;
@@ -675,7 +556,6 @@ interface RowActions {
   now: number;
   busy: boolean;
   writable: boolean;
-  which: Which;
   picked: ReadonlySet<string>;
   onPick: (rev: string) => void;
   onMark: (revisions: string[], what: string) => void;
@@ -835,7 +715,7 @@ function ItemRow(props: RowActions & { r: WikiReviewItem }) {
             title={
               props.writable
                 ? undefined
-                : 'The live wiki is a shadow of LegendKeeper: revert in the trial wiki.'
+                : 'The wiki is a shadow of LegendKeeper: it is reverted only once it is primary.'
             }
             onClick={() => props.onRevert(r.revision)}
             aria-label={`Revert ${r.revision}`}
@@ -858,11 +738,10 @@ const FACT_WORDS: Record<FactChange['what'], string> = {
 
 function ItemDetail(props: {
   revision: string;
-  which: Which;
   busy: boolean;
   onDismiss: (f: FindingView, reason: string) => void;
 }) {
-  const d = useScopedApi<DetailPayload>(`/wiki/review/${props.revision}?wiki=${props.which}`);
+  const d = useScopedApi<DetailPayload>(`/wiki/review/${props.revision}`);
   useReloadOn(['wiki'], d.reload, 800);
   if (d.error) return <ErrorNote error={d.error} onRetry={d.reload} />;
   if (!d.data) return <Loading />;

@@ -1,13 +1,13 @@
 /**
  * W4c.5 (ADR 0126): the wiki tells whoever listens that it changed: a revision applied or reverted, a finding dismissed
  * or left by a sweep, a question answered or settled. The dashboard's live stream relays it as a `wiki` event, and Review
- * and Wiki questions reload on it. One notifier for every wiki this process opens (the live wiki and the trial), so it
- * works however a wiki was opened. A listener can never break a write; a preview (a revision applied and rolled back)
+ * and Wiki Questions reload on it. One notifier for every wiki this process opens, so it works however a wiki was
+ * opened. A listener can never break a write; a preview (a revision applied and rolled back)
  * says nothing, run inside `quietly`.
  */
 
 export interface WikiChange {
-  /** The wiki's slug (the live wiki's is its project's name; the trial's, `trialSlug` of it). */
+  /** The wiki's slug (its project's name). */
   readonly wiki: string;
   /**
    * W4d.4 (ADR 0131): `feedback`, an entry of the feedback log filed, noted or given a status (never canon). W5a.2 (ADR

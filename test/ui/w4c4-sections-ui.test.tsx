@@ -76,12 +76,10 @@ const answer = (f: () => unknown): unknown => {
 
 const routes = () => ({
   ...baseRoutes(),
-  'GET /wiki/read/info': (c: Call) => ({
-    wiki: query(c).wiki === 'trial' ? 'trial' : 'live',
+  'GET /wiki/read/info': (_c: Call) => ({
     slug: W,
     name: 'Arkona',
     date: readDate(svc, W, undefined),
-    trial: true,
     documents: svc.wikiDocuments(W).length,
     writable: true,
     // As the route gives them: the wiki's own types.

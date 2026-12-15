@@ -1,5 +1,5 @@
 /**
- * What the wiki does each time it is opened by the running bridge (the live wiki at start, the trial wiki when opened):
+ * What the wiki does each time it is opened by the running bridge (at start):
  * the upgrades it has not had yet (src/wiki/upgrades.ts, once each, recorded), then the checks that run at every start
  * (the held-names recheck). Each part is said in the log with its counts; a part that fails is logged and leaves things
  * as they were.

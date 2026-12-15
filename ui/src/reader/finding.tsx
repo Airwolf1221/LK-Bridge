@@ -7,7 +7,7 @@ import { useState, type FormEvent } from 'react';
 import { Badge, Empty, ErrorNote, Loading } from '../components';
 import { useRoute } from '../router';
 import { SaveAsCollection } from './collections';
-import { TYPE_NAMES, WLink, useGo, useReadApi, useReaderInfo } from './common';
+import { TYPE_NAMES, WLink, useGo, useReadApi, useReaderInfo, useTabTitle } from './common';
 
 interface SearchData {
   names: {
@@ -17,6 +17,8 @@ interface SearchData {
     href: string;
     matched: string;
     formerly: boolean;
+    /** W4f (ADR 0135, FB-028): matched a name with neither a date nor a place in the order. */
+    alsoKnownAs?: boolean;
     retrospective?: boolean;
     since?: string;
     how: string;
@@ -64,6 +66,7 @@ function Snippet({ text }: { text: string }) {
 }
 
 export function SearchView() {
+  useTabTitle('Search');
   const { query } = useRoute();
   const q = query.get('q') ?? '';
   const type = query.get('type') ?? '';
@@ -142,7 +145,7 @@ export function SearchView() {
                         · later known as “{n.matched}”{n.since ? `, in use from ${n.since}` : ''}
                       </span>
                     )}
-                    {n.how === 'alias' && (
+                    {(n.how === 'alias' || n.alsoKnownAs) && (
                       <span className="muted small-text"> · also known as “{n.matched}”</span>
                     )}
                     {n.stub && <span className="muted small-text"> · stub</span>}
@@ -217,6 +220,7 @@ const FILTERS = [
 ] as const;
 
 export function BrowseView() {
+  useTabTitle('Browse');
   const { query } = useRoute();
   const go = useGo();
   const f = Object.fromEntries(FILTERS.map((k) => [k, query.get(k) ?? ''])) as Record<
@@ -421,6 +425,7 @@ function GeoLevel({ parent, depth }: { parent: string | null; depth: number }) {
 }
 
 export function GeographyView() {
+  useTabTitle('Geography');
   return (
     <article>
       <h1>Geography</h1>
@@ -437,6 +442,7 @@ const KIND_NAMES: Record<string, string> = {
 };
 
 export function DocumentsView() {
+  useTabTitle('Documents');
   const r = useReadApi<{
     documents: { uid: string; name: string; kind: string; folder: string }[];
     stories?: {
@@ -497,6 +503,7 @@ export function DocumentsView() {
 }
 
 export function ChronologyView() {
+  useTabTitle('Chronology');
   const { query } = useRoute();
   const go = useGo();
   const offset = Number(query.get('offset') ?? 0) || 0;
@@ -544,6 +551,7 @@ export function ChronologyView() {
 
 /** The reader's front page: search, the types to browse, and the other ways in. */
 export function ReaderHome() {
+  useTabTitle(null);
   const r = useReadApi<BrowseData>('browse?limit=1');
   const go = useGo();
   const [q, setQ] = useState('');

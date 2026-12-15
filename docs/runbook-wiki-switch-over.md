@@ -10,6 +10,12 @@ agents at `wiki_guide`.
 The setting is **`WIKI_MODE`** (`shadow` by default), on the Settings page. It is a bootstrap setting: it lives in the
 env file and takes effect at a restart.
 
+**W4f ([ADR 0135](adr/0135-w4f-the-dashboard-and-reader-tidied-for-primary.md)): the switch-over is done and the
+way back to shadow is retired.** Once the wiki has a `primary_since`, the bridge refuses to start with
+`WIKI_MODE=shadow`, saying why (the shadow sync would overwrite the wiki's canon with LegendKeeper's frozen copy). To
+recover the wiki, restore its own backup: [Recovery](#recovery). The shadow sync's Wiki page and the trial wiki are
+gone; the steps below that use them are kept as the record of how the switch-over was done.
+
 W4b ([ADR 0120](adr/0120-w4b1-fiction-in-the-wiki.md), [ADR 0121](adr/0121-w4b2-primary-and-nightly-sweeps.md)) made
 the switch-over ready: fiction lives in the wiki, and in primary **LegendKeeper is frozen** (below).
 
@@ -39,10 +45,12 @@ start:
 - **keeps** one nightly full snapshot (the backup until W7), its retention, verification and off-site copy, and the
   tree and asset sweeps the snapshot reads;
 - shows "LegendKeeper is frozen since <date>: the wiki is primary." on the LegendKeeper-era dashboard pages, which
-  offer no actions (the server refuses them too); the Wiki page shows that date instead of the catch-up.
+  offer no actions (the server refuses them too); the Overview's Wiki card shows that date (W4f: the Wiki page is
+  gone).
 
 The wiki is reviewed instead by the nightly sweep: a scheduled agent working through `wiki_sweep` (`wiki_guide` topic
-`nightly`), up to `WIKI_SWEEP_NIGHTLY_CAP` entities a night. Going back to shadow lifts the freeze at the restart.
+`nightly`), up to `WIKI_SWEEP_NIGHTLY_CAP` entities a night. (Going back to shadow lifted the freeze at the restart until W4f
+retired it.)
 
 ## The check
 
@@ -93,25 +101,28 @@ block-id sweep, chronology check or link sweep since the switch-over (or what ra
    and the Maintenance page shows the night's full snapshot and the frozen jobs skipped. Schedule the nightly sweep
    agent (`wiki_guide` topic `nightly`).
 
-## Going back
+## Going back (retired in W4f)
 
-The check's last line says which applies.
+Retired: once the wiki has been primary, a start with `WIKI_MODE=shadow` is refused, and the check's last line says
+so. Before W4f there were two ways back (the setting alone before the first revision in primary; after it, a restore of
+the step-4 backup and then the setting); neither is offered now, since the wiki holds canon that LegendKeeper never
+will. LegendKeeper stays frozen.
 
-- **Before the first revision in primary** (a test edit and its revert aside): set `WIKI_MODE=shadow` and restart. The
-  start clears `primary_since` and the shadow sync carries on.
-- **After it**: the wiki holds canon that LegendKeeper does not, and the import will not write over it. Restore the
-  wiki backup from step 4, then set `shadow` and restart:
+## Recovery
 
-  ```bash
-  sudo systemctl stop lk-bridge
-  sudo -u lkbridge /opt/lk-bridge/app/deploy/restore.sh --wiki /var/lib/lk-bridge/backups/wiki-<file>.db.gz
-  # set WIKI_MODE=shadow in the env file
-  sudo systemctl start lk-bridge
-  ```
+When the wiki itself needs recovering (a bad revision that a revert cannot put right, a damaged file), restore the
+wiki's own backup. The bridge stays in primary:
 
-  Anything written in primary is then gone from the wiki (it stays in the aside copy `restore.sh` keeps). A start in
-  shadow with revisions made in primary and no restore logs a warning, and the shadow sync's import refuses until the
-  backup is restored.
+```bash
+sudo systemctl stop lk-bridge
+sudo -u lkbridge /opt/lk-bridge/app/deploy/restore.sh --wiki /var/lib/lk-bridge/backups/wiki-nightly-<time>.db.gz
+sudo systemctl start lk-bridge
+sudo -u lkbridge /opt/lk-bridge/app/deploy/healthcheck.sh
+```
+
+Choose the newest backup from before the damage (`ls -lt /var/lib/lk-bridge/backups/wiki-*`, or the off-site copy:
+[runbook-deploy.md](runbook-deploy.md)). Anything written after that backup is gone from the wiki (it stays in the
+aside copy `restore.sh` keeps). Leave `WIKI_MODE=primary`: a start in shadow is refused.
 
 ## Rebuilding a primary wiki
 

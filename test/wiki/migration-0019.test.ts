@@ -40,9 +40,11 @@ it('adds the feedback log, empty, carrying every record forward', async () => {
     "INSERT INTO sweep_reviews (wiki_id, run_id, entity_id, outcome, revisions, reviewed_at) VALUES (?, ?, ?, 'clean', '[]', 2000)",
   ).run(wikiId, run, entity);
 
-  // Back to schema 0018, exactly.
-  db.exec('DROP TABLE feedback_notes; DROP TABLE feedback_items; DROP TABLE feedback;');
-  db.prepare("DELETE FROM schema_migrations WHERE version = '0019'").run();
+  // Back to schema 0018, exactly (W4f: and without 0021, which rebuilds the log and adds the type changes).
+  db.exec(
+    'DROP TABLE feedback_changes; DROP TABLE type_changes; DROP TABLE feedback_notes; DROP TABLE feedback_items; DROP TABLE feedback;',
+  );
+  db.prepare("DELETE FROM schema_migrations WHERE version IN ('0019', '0021')").run();
 
   const tables = db
     .prepare<[], { name: string }>(
@@ -58,11 +60,12 @@ it('adds the feedback log, empty, carrying every record forward', async () => {
 
   // 0019.
   const r = runMigrations(db, wikiMigrationsDir());
-  expect(r.applied).toEqual([expect.stringMatching(/^0019/)]);
+  // W4f: 0021 follows, so today's log works on it.
+  expect(r.applied).toEqual([expect.stringMatching(/^0019/), expect.stringMatching(/^0021/)]);
   expect(snapshot()).toEqual(was);
   expect(db.pragma('foreign_key_check')).toEqual([]);
   expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
-  for (const t of ['feedback', 'feedback_items', 'feedback_notes'])
+  for (const t of ['feedback', 'feedback_items', 'feedback_notes', 'feedback_changes', 'type_changes'])
     expect(db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get()).toEqual({ n: 0 });
 
   // The log works on the migrated wiki, linking an imported entity.

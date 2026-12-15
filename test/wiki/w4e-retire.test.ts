@@ -385,12 +385,7 @@ describe('wiki_delete with a document (the agent’s tool)', () => {
       projects: { anyClient: () => undefined, agentDefault: () => ({ id: 'p1', name: WIKI }) },
     } as never;
     const tools = new Map(
-      wikiWriteTools(
-        deps,
-        () => w,
-        () => null,
-        { mode: 'primary', sweepCap: () => 50 },
-      ).map((x) => [x.name, x]),
+      wikiWriteTools(deps, () => w, { mode: 'primary', sweepCap: () => 50 }).map((x) => [x.name, x]),
     );
     const CTX = {
       principal: { principalId: 'grant_1', profile: 'writer', label: 'Claude desktop' },

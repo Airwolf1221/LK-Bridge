@@ -7,6 +7,7 @@
  *
  * The store is synchronous (better-sqlite3); callers own the transaction (`src/wiki/revisions.ts`).
  */
+import { nameOrder } from './name-order.js';
 import type { Db } from '../db/open.js';
 import { blockContentSchema, plainText, referencesOf, type BlockContent } from './content.js';
 import {
@@ -61,7 +62,15 @@ export type WikiErrorCode =
   /** W4b.1: the Drafting Gate: a chapter's plan has its Question Gate open (override with a recorded reason). */
   | 'GATE_OPEN'
   /** W5a (ADR 0133): an agent's change to an image's authority, or a note marked canon, cites no ruling of the owner's. */
-  | 'RULING_REQUIRED';
+  | 'RULING_REQUIRED'
+  /** W4f (ADR 0135): a start in shadow over a wiki that has been primary (the way back to shadow is retired). */
+  | 'SHADOW_AFTER_PRIMARY'
+  /** W4f (ADR 0135, FB-028): an order of names that contradicts their dates, or goes round. */
+  | 'ORDER_CONTRADICTS'
+  /** W4f (ADR 0135): a type change that existing facts depend on (counted, and where). */
+  | 'TYPE_IN_USE'
+  /** W4f (ADR 0135): an agent's feedback status change or edit without the owner's words asking for it. */
+  | 'OWNER_WORDS_REQUIRED';
 
 export class WikiError extends Error {
   constructor(
@@ -528,7 +537,30 @@ export class WikiStore {
       )
       .run(wikiId, key, v, JSON.stringify(def), approved ? 1 : 0, this.now());
     this.types.delete(`${wikiId}:${key}`);
+    this.typeWrites++;
     return v;
+  }
+
+  /**
+   * W4f (ADR 0135): every version of a type removed (a revert of the revision that added it, nothing of the type left).
+   * Its versions are put back by writing the definition again (a revert of that revert).
+   */
+  removeType(wikiId: number, key: string): void {
+    this.db.prepare('DELETE FROM types WHERE wiki_id = ? AND key = ?').run(wikiId, key);
+    this.types.delete(`${wikiId}:${key}`);
+    this.typeWrites++;
+  }
+
+  /**
+   * W4f (ADR 0135): how many times a type was written since the store opened. A revision that changes a type and is then
+   * rolled back (a preview, a refused apply) leaves the cache holding what was rolled back: the caller compares this
+   * count before and after, and forgets the cache when it moved.
+   */
+  typeWrites = 0;
+
+  /** W4f: forgets every cached type definition (they are read again from the wiki). */
+  forgetTypes(): void {
+    this.types.clear();
   }
 
   // --------------------------------------------------------------------------------------------- lookups
@@ -1340,6 +1372,15 @@ export class WikiStore {
     const e = this.entity(entityId);
     const names = this.stmt.names.all(entityId);
     if (names.length === 0) return;
+    // W4f (ADR 0135, FB-028): names in an order: the last placed name that has not ended.
+    const order = nameOrder(this.db, entityId);
+    if (order.ordered && order.current) {
+      const now = order.current.value_text ?? '';
+      if (now === e.display_name) return;
+      const slug = this.uniqueSlug(wikiId, addressName(now, e.ordinal), e.id, e.type_key);
+      this.writeEntity(wikiId, rev, e.id, { ...this.entityState(e), displayName: now, slug });
+      return;
+    }
     // A name still in use has no end written (W2a: a former name imported without dates ends at an unknown time, which
     // leaves its latest end open too).
     const written = names.filter((n) => n.open_end === 1);

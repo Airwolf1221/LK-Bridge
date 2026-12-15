@@ -120,7 +120,7 @@ export function AddFact({
 }
 
 /** "A new name from a date". */
-export function AddName({ entity, name }: { entity: string; name: string }) {
+export function AddName({ entity, name, possessive }: { entity: string; name: string; possessive?: string }) {
   const { writable, saved } = useEdit();
   const [open, setOpen] = useState(false);
   if (!writable) return null;
@@ -129,6 +129,7 @@ export function AddName({ entity, name }: { entity: string; name: string }) {
       <RenameForm
         entity={entity}
         name={name}
+        {...(possessive ? { possessive } : {})}
         onDone={(s) => {
           setOpen(false);
           saved(s);

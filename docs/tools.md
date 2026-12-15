@@ -3643,18 +3643,18 @@ it (W3a's write tools write only to the trial wiki, below). Every tool takes the
 Errors: `WIKI_UNAVAILABLE` (the wiki is not open), `WIKI_NOT_IMPORTED` (no wiki for the project yet), `NOT_FOUND`,
 `INVALID` (a name that matches several entities lists them), `INVALID_DATE`.
 
-W3a: every read tool takes `wiki`: `live` (the default) or `trial`, the copy agents write to.
+W3a gave every read tool a `wiki` argument (`live` or `trial`); W4f
+([ADR 0135](adr/0135-w4f-the-dashboard-and-reader-tidied-for-primary.md)) removed it from every tool: there is one wiki.
 
 ## The wiki's write tools (W3a, W3b)
 
 Registered with the read tools ([ADR 0113](adr/0113-w3a-agents-write-the-wiki-through-revisions.md)); write scope, no
-LegendKeeper request. Each takes `wiki`: `trial` (the default) or `live`, which is refused (`WIKI_SHADOW`) while the
-live wiki is a shadow of LegendKeeper. W3b: with `WIKI_MODE=primary` the live wiki takes writes and is the default
+LegendKeeper request. They write to the wiki, and are refused (`WIKI_SHADOW`) while it is a shadow of LegendKeeper
+(W4f: no `wiki` argument, no trial). W3b: with `WIKI_MODE=primary` the wiki takes writes
 ([ADR 0114](adr/0114-w3b-live-checks-names-questions-and-the-switch-over.md)). The prose tools take `names`: each proper
 name in new prose linked (`entity`), made a stub (`stub`: a type) or marked `notEntity` with the reason. In a draft the
 tools return the local refs of what they create (`$archive-of-tides`), which later calls take by ref or by name. A change is a revision applied at once, or added to a draft with `revision`.
-Results are short (the revision, its changes in words, the uids it created) and end with the budget line; the trial's
-say `wiki: "<project>-trial"` and that they are in the trial wiki. Authors are recorded as `mcp:<connection>/<profile>`.
+Results are short (the revision, its changes in words, the uids it created) and end with the budget line. Authors are recorded as `mcp:<connection>/<profile>`.
 
 | Tool              | What it does                                                                                                                                                                                                                                                                                                         |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -3670,9 +3670,10 @@ say `wiki: "<project>-trial"` and that they are in the trial wiki. Authors are r
 | `wiki_workstream` | A workstream opened, a decision recorded, or shown; W5a: closed with a hand-off summary (it then takes no new revision) or reopened.                                                                                                                                                                                 |
 | `wiki_ask`        | A question for the owner (at most 200 characters; sides at most 80 each; context at most 300).                                                                                                                                                                                                                       |
 | `wiki_ruling`     | The owner's ruling in this conversation, in their words, with its scope.                                                                                                                                                                                                                                             |
-| `wiki_guide`      | The short wiki guide, by topic: finding, markdown, names, revisions, operations, structure, canon, findings, workstreams, enrichment, trial (read scope).                                                                                                                                                            |
+| `wiki_guide`      | The short wiki guide, by topic: finding, markdown, names, revisions, operations, structure, canon, findings, workstreams, enrichment (read scope; W4f: no `trial` topic).                                                                                                                                            |
+| `wiki_type`       | W4f: a type changed on the owner's ask only (`ownerWords`): `add_type`, `add_field`, `change_field`, `remove_field`, `change_type`; one revision, revertible exactly; `settles: "FB-…"` settles a schema request.                                                                                                    |
 
-Errors: `WIKI_SHADOW`, `WIKI_NO_TRIAL` (no trial cloned yet), `CONFLICT` (another change touched what the revision read;
+Errors: `WIKI_SHADOW`, `CONFLICT` (another change touched what the revision read;
 the message shows it now), `INVALID` (an unresolved or ambiguous mention lists the candidates), `NOT_FOUND`,
 `NOT_HOUSEKEEPING`, `REVISION_STATE`, `INVALID_DATE`. W3b: `NAMES_UNRESOLVED` (proper names the revision adds or
 changes still to resolve, with the candidates; W3b.2: names already in an edited block's words are not asked about, and
@@ -3683,6 +3684,16 @@ when the live checks found something; with none it is Verified. W3b.2: a rehome 
 `toLink`, the mentions of the entity it left whose words name the new one and the unlinked text naming it (the preview
 too); a preview's `dependsOnIt` counts typed links (`typedLinks`); `wiki_entity` resolves an exact name over names that
 only begin with it (those come back as `also`) and, on a folded, merged or deleted uid, says what became of it.
+
+W4f ([ADR 0135](adr/0135-w4f-the-dashboard-and-reader-tidied-for-primary.md)): `wiki_entity` returns a person's or
+life's `pronouns` as of the date (null: none recorded; the field `pronouns` is dated, on the life, recorded where the
+prose consistently uses them, never guessed), and its names in order, with `after` and `alsoKnownAs`. A revision's
+`order_names {entity, names: [earliest … latest]}` records names known in order without dates: the last not ended is
+current, earlier ones formerly, a name with neither a date nor a place "also known as"; an order the dates contradict is
+refused (`ORDER_CONTRADICTS`, naming both). `wiki_feedback`'s `status` may set the owner's statuses (fixed, not a
+defect, won't fix, `duplicate` with `of`) and `edit` changes an entry's title, kind, severity and items, both only with
+`ownerWords` (else `OWNER_WORDS_REQUIRED`), each recorded and undoable on the Feedback page. `wiki_guide`'s `types`
+topic takes `type` for one type in full.
 
 ## Image upload (v1: `lk_upload_image`)
 

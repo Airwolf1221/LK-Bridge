@@ -1,0 +1,506 @@
+/**
+ * W4f (ADR 0135): the reader's Types page, at `/w/types`. Every type of the wiki with its fields, and the counts of the
+ * entities and facts using each. Where the wiki is writable the owner changes them in place: add a type, add a field
+ * (one at a time), reword a label or a type's or field's line for agents, add vocabulary values, let an entity field
+ * name more types, remove a field. Each change is one revision by the owner, on Review with Revert. A change that would
+ * take away what facts use is refused in words, with the counts; a type change never deletes facts.
+ */
+import { useState, type FormEvent, type ReactNode } from 'react';
+import { ErrorNote, Loading } from '../components';
+import { useReloadOn } from '../hooks';
+import { useProjectApi } from '../project';
+import { useReadApi, useTabTitle } from './common';
+
+type Kind = 'text' | 'entity' | 'date' | 'number' | 'vocabulary';
+const KINDS: readonly Kind[] = ['text', 'entity', 'date', 'number', 'vocabulary'];
+
+interface FieldRow {
+  key: string;
+  label: string;
+  kind: Kind;
+  values?: string[];
+  types?: string[];
+  level?: 'person' | 'life' | 'either';
+  single: boolean;
+  about?: string;
+  facts: number;
+  entities: number;
+  common: boolean;
+}
+
+interface TypeRow {
+  key: string;
+  label: string;
+  about?: string;
+  lives: boolean;
+  lifecycle: string[];
+  entities: number;
+  fields: FieldRow[];
+}
+
+interface TypesData {
+  types: TypeRow[];
+  writable: boolean;
+}
+
+const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const list = (s: string) =>
+  s
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean);
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** Posts one type change; says back what happened, or why it was refused. */
+function useTypeChange(onDone: () => void) {
+  const api = useProjectApi();
+  const [busy, setBusy] = useState(false);
+  const [said_, setSaid] = useState<{ ok: boolean; text: string } | null>(null);
+  const send = async (operation: Record<string, unknown>): Promise<boolean> => {
+    setBusy(true);
+    setSaid(null);
+    try {
+      const r = await api.post<{ revision: string; message: string }>('/wiki/types/change', { operation });
+      setSaid({ ok: true, text: r.message });
+      onDone();
+      return true;
+    } catch (e) {
+      setSaid({ ok: false, text: said(e) });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, said: said_, send };
+}
+
+function Said({ said: s }: { said: { ok: boolean; text: string } | null }) {
+  if (!s) return null;
+  return (
+    <p className={s.ok ? 'note' : 'note note-warn'} role={s.ok ? 'status' : 'alert'}>
+      {s.text}
+    </p>
+  );
+}
+
+function Labelled({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      {children}
+    </label>
+  );
+}
+
+export function TypesPage() {
+  const r = useReadApi<TypesData>('types');
+  useTabTitle('Types');
+  useReloadOn(['wiki'], r.reload, 500);
+  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (!r.data) return <Loading />;
+  const { types, writable } = r.data;
+  return (
+    <article className="types-page">
+      <h1>Types</h1>
+      <p className="muted">
+        Every type of the wiki, its fields, and what uses each.{' '}
+        {writable
+          ? 'Each change is a revision of yours, on Review with Revert. A change that would take away what facts use is refused, with the counts; a type change never deletes facts.'
+          : 'The wiki is not writable here, so the types cannot be changed.'}
+      </p>
+      {writable && <AddType onDone={r.reload} />}
+      {types.map((t) => (
+        <TypeSection key={t.key} type={t} writable={writable} onDone={r.reload} />
+      ))}
+    </article>
+  );
+}
+
+function AddType({ onDone }: { onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const c = useTypeChange(onDone);
+  const [v, setV] = useState({ key: '', label: '', about: '', lives: false });
+  if (!open)
+    return (
+      <p>
+        <button type="button" onClick={() => setOpen(true)}>
+          Add a type
+        </button>
+        <Said said={c.said} />
+      </p>
+    );
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const ok = await c.send({
+      op: 'add_type',
+      key: v.key.trim(),
+      label: v.label.trim(),
+      about: v.about.trim(),
+      ...(v.lives ? { lives: true } : {}),
+    });
+    if (ok) setOpen(false);
+  };
+  return (
+    <form className="types-form" aria-label="Add a type" onSubmit={(e) => void submit(e)}>
+      <Labelled label="Key (lower case, e.g. vessel_class)">
+        <input value={v.key} onChange={(e) => setV({ ...v, key: e.target.value })} required />
+      </Labelled>
+      <Labelled label="Label">
+        <input value={v.label} onChange={(e) => setV({ ...v, label: e.target.value })} required />
+      </Labelled>
+      <Labelled label="A line for agents: what it is">
+        <input value={v.about} onChange={(e) => setV({ ...v, about: e.target.value })} required />
+      </Labelled>
+      <label className="check">
+        <input type="checkbox" checked={v.lives} onChange={(e) => setV({ ...v, lives: e.target.checked })} />{' '}
+        Its entities are persons with lives
+      </label>
+      <p>
+        <button type="submit" disabled={c.busy}>
+          Add the type
+        </button>{' '}
+        <button type="button" className="link-button" onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+      </p>
+      <Said said={c.said} />
+    </form>
+  );
+}
+
+function TypeSection({
+  type: t,
+  writable,
+  onDone,
+}: {
+  type: TypeRow;
+  writable: boolean;
+  onDone: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const c = useTypeChange(onDone);
+  return (
+    <section className="types-type" aria-labelledby={`type-${t.key}`}>
+      <h2 id={`type-${t.key}`}>
+        {t.label} <code className="muted">{t.key}</code>
+      </h2>
+      <p className="muted">
+        {plural(t.entities, 'entity', 'entities')}
+        {t.lives ? ' · persons with lives' : ''}
+        {t.lifecycle.length ? ` · stages: ${t.lifecycle.join(', ')}` : ''}
+      </p>
+      {t.about && <p>{t.about}</p>}
+      {writable && !editing && (
+        <p>
+          <button type="button" className="link-button" onClick={() => setEditing(true)}>
+            Edit the type
+          </button>
+          {' · '}
+          <button type="button" className="link-button" onClick={() => setAdding(true)}>
+            Add a field
+          </button>
+        </p>
+      )}
+      {editing && <EditType type={t} change={c} onClose={() => setEditing(false)} />}
+      {adding && <AddField type={t} change={c} onClose={() => setAdding(false)} />}
+      <Said said={c.said} />
+      <table className="types-fields">
+        <thead>
+          <tr>
+            <th scope="col">Field</th>
+            <th scope="col">Holds</th>
+            {t.lives && <th scope="col">Of</th>}
+            <th scope="col">Used by</th>
+            {writable && <th scope="col">Change</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {t.fields.map((f) => (
+            <FieldLine key={f.key} type={t} field={f} writable={writable} onDone={onDone} />
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+function EditType({
+  type: t,
+  change: c,
+  onClose,
+}: {
+  type: TypeRow;
+  change: ReturnType<typeof useTypeChange>;
+  onClose: () => void;
+}) {
+  const [v, setV] = useState({ label: t.label, about: t.about ?? '', stages: '' });
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const stages = list(v.stages);
+    const ok = await c.send({
+      op: 'change_type',
+      type: t.key,
+      ...(v.label.trim() !== t.label ? { label: v.label.trim() } : {}),
+      ...(v.about.trim() && v.about.trim() !== (t.about ?? '') ? { about: v.about.trim() } : {}),
+      ...(stages.length ? { addLifecycle: stages } : {}),
+    });
+    if (ok) onClose();
+  };
+  return (
+    <form className="types-form" aria-label={`Edit the type ${t.label}`} onSubmit={(e) => void submit(e)}>
+      <Labelled label="Label">
+        <input value={v.label} onChange={(e) => setV({ ...v, label: e.target.value })} required />
+      </Labelled>
+      <Labelled label="A line for agents">
+        <input value={v.about} onChange={(e) => setV({ ...v, about: e.target.value })} />
+      </Labelled>
+      <Labelled label="Add stages (commas)">
+        <input value={v.stages} onChange={(e) => setV({ ...v, stages: e.target.value })} />
+      </Labelled>
+      <p>
+        <button type="submit" disabled={c.busy}>
+          Save
+        </button>{' '}
+        <button type="button" className="link-button" onClick={onClose}>
+          Cancel
+        </button>
+      </p>
+    </form>
+  );
+}
+
+function AddField({
+  type: t,
+  change: c,
+  onClose,
+}: {
+  type: TypeRow;
+  change: ReturnType<typeof useTypeChange>;
+  onClose: () => void;
+}) {
+  const [v, setV] = useState({
+    key: '',
+    label: '',
+    kind: 'text' as Kind,
+    values: '',
+    types: '',
+    level: 'life' as 'person' | 'life',
+    single: false,
+    about: '',
+  });
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const values = list(v.values);
+    const types = list(v.types);
+    const ok = await c.send({
+      op: 'add_field',
+      type: t.key,
+      field: {
+        key: v.key.trim(),
+        label: v.label.trim(),
+        value: v.kind,
+        ...(v.kind === 'vocabulary' && values.length ? { values } : {}),
+        ...(v.kind === 'entity' && types.length ? { types } : {}),
+        ...(t.lives ? { level: v.level } : {}),
+        ...(v.single ? { single: true } : {}),
+        about: v.about.trim(),
+      },
+    });
+    if (ok) onClose();
+  };
+  return (
+    <form className="types-form" aria-label={`Add a field to ${t.label}`} onSubmit={(e) => void submit(e)}>
+      <Labelled label="Key (lower case)">
+        <input value={v.key} onChange={(e) => setV({ ...v, key: e.target.value })} required />
+      </Labelled>
+      <Labelled label="Label">
+        <input value={v.label} onChange={(e) => setV({ ...v, label: e.target.value })} required />
+      </Labelled>
+      <Labelled label="Holds">
+        <select value={v.kind} onChange={(e) => setV({ ...v, kind: e.target.value as Kind })}>
+          {KINDS.map((k) => (
+            <option key={k} value={k}>
+              {k}
+            </option>
+          ))}
+        </select>
+      </Labelled>
+      {v.kind === 'vocabulary' && (
+        <Labelled label="Values (commas)">
+          <input value={v.values} onChange={(e) => setV({ ...v, values: e.target.value })} required />
+        </Labelled>
+      )}
+      {v.kind === 'entity' && (
+        <Labelled label="Of the types (commas; any when empty)">
+          <input value={v.types} onChange={(e) => setV({ ...v, types: e.target.value })} />
+        </Labelled>
+      )}
+      {t.lives && (
+        <Labelled label="Of">
+          <select
+            value={v.level}
+            onChange={(e) => setV({ ...v, level: e.target.value as 'person' | 'life' })}
+          >
+            <option value="life">one life</option>
+            <option value="person">the person</option>
+          </select>
+        </Labelled>
+      )}
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={v.single}
+          onChange={(e) => setV({ ...v, single: e.target.checked })}
+        />{' '}
+        One value at a time
+      </label>
+      <Labelled label="A line for agents: what it holds and when to record it">
+        <input value={v.about} onChange={(e) => setV({ ...v, about: e.target.value })} required />
+      </Labelled>
+      <p>
+        <button type="submit" disabled={c.busy}>
+          Add the field
+        </button>{' '}
+        <button type="button" className="link-button" onClick={onClose}>
+          Cancel
+        </button>
+      </p>
+    </form>
+  );
+}
+
+function FieldLine({
+  type: t,
+  field: f,
+  writable,
+  onDone,
+}: {
+  type: TypeRow;
+  field: FieldRow;
+  writable: boolean;
+  onDone: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const c = useTypeChange(onDone);
+  const holds =
+    f.kind === 'vocabulary'
+      ? `vocabulary: ${(f.values ?? []).join(', ')}`
+      : f.kind === 'entity' && f.types
+        ? `entity (${f.types.join(' or ')})`
+        : f.kind;
+  const cols = 3 + (t.lives ? 1 : 0) + (writable ? 1 : 0);
+  return (
+    <>
+      <tr>
+        <td>
+          {f.label} <code className="muted">{f.key}</code>
+          {f.about && <div className="muted">{f.about}</div>}
+        </td>
+        <td>
+          {holds}
+          {f.single ? ' · one at a time' : ''}
+        </td>
+        {t.lives && (
+          <td>{f.level === 'person' ? 'the person' : f.level === 'life' ? 'one life' : 'either'}</td>
+        )}
+        <td>
+          {plural(f.facts, 'fact')} on {plural(f.entities, 'entity', 'entities')}
+        </td>
+        {writable && (
+          <td>
+            {f.common ? (
+              <span className="muted">every type’s</span>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="link-button"
+                  aria-label={`Edit the field ${f.label} of ${t.label}`}
+                  onClick={() => setEditing(!editing)}
+                >
+                  Edit
+                </button>
+                {' · '}
+                <button
+                  type="button"
+                  className="link-button"
+                  aria-label={`Remove the field ${f.label} from ${t.label}`}
+                  disabled={c.busy}
+                  onClick={() => void c.send({ op: 'remove_field', type: t.key, field: f.key })}
+                >
+                  Remove
+                </button>
+              </>
+            )}
+          </td>
+        )}
+      </tr>
+      {(editing || c.said) && (
+        <tr>
+          <td colSpan={cols}>
+            {editing && <EditField type={t} field={f} change={c} onClose={() => setEditing(false)} />}
+            <Said said={c.said} />
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+function EditField({
+  type: t,
+  field: f,
+  change: c,
+  onClose,
+}: {
+  type: TypeRow;
+  field: FieldRow;
+  change: ReturnType<typeof useTypeChange>;
+  onClose: () => void;
+}) {
+  const [v, setV] = useState({ label: f.label, about: f.about ?? '', values: '', types: '' });
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const values = list(v.values);
+    const types = list(v.types);
+    const ok = await c.send({
+      op: 'change_field',
+      type: t.key,
+      field: f.key,
+      ...(v.label.trim() !== f.label ? { label: v.label.trim() } : {}),
+      ...(v.about.trim() && v.about.trim() !== (f.about ?? '') ? { about: v.about.trim() } : {}),
+      ...(values.length ? { addValues: values } : {}),
+      ...(types.length ? { addTypes: types } : {}),
+    });
+    if (ok) onClose();
+  };
+  return (
+    <form className="types-form" aria-label={`Edit the field ${f.label}`} onSubmit={(e) => void submit(e)}>
+      <Labelled label="Label">
+        <input value={v.label} onChange={(e) => setV({ ...v, label: e.target.value })} required />
+      </Labelled>
+      <Labelled label="A line for agents">
+        <input value={v.about} onChange={(e) => setV({ ...v, about: e.target.value })} />
+      </Labelled>
+      {f.kind === 'vocabulary' && (
+        <Labelled label="Add values (commas)">
+          <input value={v.values} onChange={(e) => setV({ ...v, values: e.target.value })} />
+        </Labelled>
+      )}
+      {f.kind === 'entity' && f.types && (
+        <Labelled label="May also name the types (commas)">
+          <input value={v.types} onChange={(e) => setV({ ...v, types: e.target.value })} />
+        </Labelled>
+      )}
+      <p>
+        <button type="submit" disabled={c.busy}>
+          Save
+        </button>{' '}
+        <button type="button" className="link-button" onClick={onClose}>
+          Cancel
+        </button>
+      </p>
+    </form>
+  );
+}

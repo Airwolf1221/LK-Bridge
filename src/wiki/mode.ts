@@ -2,7 +2,7 @@
  * W3b (ADR 0114; W3 part 10): the wiki's mode, `WIKI_MODE`.
  *
  * - `shadow` (the default): LegendKeeper holds the canon. The shadow sync keeps the live wiki in step with it, and the
- *   live wiki refuses writes from agents and from the owner's Review actions (the trial wiki takes them).
+ *   live wiki refuses writes from agents and from the owner's Review actions.
  * - `primary`: the wiki holds the canon. The shadow sync stops; the import refuses to write into the wiki unless told
  *   `--rebuild` with the owner's confirmation; the wiki's write tools work on the live wiki; and the server's MCP
  *   instructions point to the wiki guide. W4b.2 (ADR 0121): LegendKeeper's AI REPOSITORY is frozen. Only the tools
@@ -10,8 +10,8 @@
  *   LegendKeeper automation stops (src/wiki/freeze.ts) but for the nightly full snapshot.
  *
  * The mode is read at start (a change needs a restart). The first start in primary records `primary_since` on each wiki
- * of the live file, so the switch-over check can say how to go back: before the first primary revision, set `shadow`
- * again; after it, restore the wiki backup and set `shadow`.
+ * of the live file. W4f (ADR 0135): from then on a start in shadow is refused (`shadowRefusal`): the way back to shadow
+ * is retired, and recovery is a restore of the wiki's own backup.
  */
 import type { Db } from '../db/open.js';
 
@@ -79,28 +79,18 @@ export function markPrimary(db: Db, now: number): void {
 }
 
 /**
- * At a start in shadow: a wiki that was primary but has no revision since (but the import's) goes back to shadow
- * cleanly, so `primary_since` is cleared. One with revisions since keeps it, and the start warns: going back then means
- * restoring the wiki backup first (the switch-over check says so).
+ * W4f (ADR 0135): once a wiki has been primary there is no way back to shadow: the shadow sync would overwrite the
+ * wiki's canon with LegendKeeper's frozen copy. A start in shadow over a wiki with `primary_since` set is refused, in
+ * words (null: the start may go on). Recovery is a restore of the wiki's own backup, never a return to shadow.
  */
-export function backToShadow(db: Db): {
-  cleared: string[];
-  needRestore: { slug: string; revisions: number }[];
-} {
-  const cleared: string[] = [];
-  const needRestore: { slug: string; revisions: number }[] = [];
-  for (const w of db
-    .prepare<[], { id: number; slug: string; primary_since: number }>(
-      'SELECT id, slug, primary_since FROM wikis WHERE primary_since IS NOT NULL',
+export function shadowRefusal(db: Db): string | null {
+  const w = db
+    .prepare<[], { slug: string; primary_since: number }>(
+      'SELECT slug, primary_since FROM wikis WHERE primary_since IS NOT NULL ORDER BY primary_since LIMIT 1',
     )
-    .all()) {
-    const n = primaryRevisions(db, w.id, w.primary_since);
-    if (n === 0) {
-      db.prepare('UPDATE wikis SET primary_since = NULL WHERE id = ?').run(w.id);
-      cleared.push(w.slug);
-    } else needRestore.push({ slug: w.slug, revisions: n });
-  }
-  return { cleared, needRestore };
+    .get();
+  if (!w) return null;
+  return `WIKI_MODE=shadow is refused: the wiki ${w.slug} has been primary since ${new Date(w.primary_since).toISOString().slice(0, 10)}, and the way back to shadow is retired (the shadow sync would overwrite the wiki's canon with LegendKeeper's frozen copy). Set WIKI_MODE=primary and start again. To recover the wiki, restore its own backup (docs/runbook-wiki-switch-over.md, "Recovery").`;
 }
 
 /**

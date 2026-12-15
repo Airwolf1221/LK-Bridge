@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-call -- route JSON */
 /**
  * W4a (ADR 0119): the reading view's endpoints, `GET /api/admin/wiki/read/…`, through the real admin stack: owner
- * session only; the live wiki by default and the trial on request; `asOf` on each, said back as understood, refused in
+ * session only; the wiki (W4f: one; the trial is gone); `asOf` on each, said back as understood, refused in
  * words when unreadable; every read answers from the service and makes no LegendKeeper request.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -22,7 +22,7 @@ const R = '/api/admin/wiki/read';
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'w4a-read-'));
   stack = await startAdminStack({
-    env: { WIKI_ENABLED: 'true', WIKI_TRIAL_DB_PATH: join(dir, 'trial', 'wiki-trial.db') },
+    env: { WIKI_ENABLED: 'true' },
   });
   name = stack.runtime.projects.agentDefault().name;
   live = WikiService.open(':memory:');
@@ -55,11 +55,11 @@ describe('the read endpoints', () => {
     const info = await stack.get(`${R}/info`);
     expect(info.status, info.text).toBe(200);
     expect(info.json).toMatchObject({
-      wiki: 'live',
       slug: name,
       date: { text: '5A 931', present: true },
-      trial: false,
     });
+    expect(info.json).not.toHaveProperty('trial');
+    expect(info.json).not.toHaveProperty('wiki');
     const asked = await stack.get(`${R}/info?asOf=${encodeURIComponent('Isar 5A 910')}`);
     expect(asked.json.date).toMatchObject({ text: 'Isar 5A 910', present: false, presentText: '5A 931' });
     const bad = await stack.get(`${R}/entity?ref=Tarek%20Voss&asOf=yesterday`);
@@ -73,7 +73,6 @@ describe('the read endpoints', () => {
     const now = await stack.get(`${R}/entity?ref=${x.mehrana}`);
     expect(now.status, now.text).toBe(200);
     expect(now.json).toMatchObject({
-      wiki: 'live',
       uid: x.mehrana,
       name: { name: 'Mehrana the Twice-Born' },
     });
@@ -135,16 +134,5 @@ describe('the read endpoints', () => {
     const ch = await stack.get(`${R}/chronology?limit=1`);
     expect(ch.json).toMatchObject({ view: 'chronology', total: 2, offset: 0 });
     expect(ch.json.events.map((e: any) => e.name)).toEqual(['Coronation of Ashar']);
-  });
-
-  it('read the trial on request: none yet, then the clone', async () => {
-    const none = await stack.get(`${R}/info?wiki=trial`);
-    expect(none.status).toBe(404);
-    expect(none.json.error.code).toBe('WIKI_NO_TRIAL');
-    expect((await stack.post('/api/admin/wiki/trial/clone')).status).toBe(200);
-    const t = await stack.get(`${R}/entity?wiki=trial&ref=${x.mehrana}`);
-    expect(t.status, t.text).toBe(200);
-    expect(t.json).toMatchObject({ wiki: 'trial', slug: `${name}-trial`, uid: x.mehrana });
-    expect((await stack.get(`${R}/info`)).json.trial).toBe(true);
   });
 });

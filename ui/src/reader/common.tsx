@@ -4,7 +4,7 @@
  * fact's truth is said.
  */
 import type { MouseEvent, ReactNode } from 'react';
-import { createContext, useCallback, useContext } from 'react';
+import { createContext, useCallback, useContext, useEffect } from 'react';
 import { BASE, useRoute } from '../router';
 import { useScopedApi } from '../project';
 import type { Resource } from '../hooks';
@@ -33,7 +33,6 @@ export interface ReaderFact {
 }
 
 export interface EntityPageData {
-  wiki: 'live' | 'trial';
   slug: string;
   date: ReaderDate;
   arrival: {
@@ -50,6 +49,14 @@ export interface EntityPageData {
   href: string;
   type: string;
   typeLabel: string;
+  /** W4f (ADR 0135): the pronouns the page speaks of it with (a person's recorded ones, else they/their; else it/its). */
+  pronouns?: {
+    value: string | null;
+    subject: string;
+    object: string;
+    possessive: string;
+    has: 'has' | 'have';
+  };
   name: { name: string; truth: string; reason?: string };
   /** W4d.1: its present name, when the page's date finds it under another. */
   presentName?: string | null;
@@ -62,6 +69,10 @@ export interface EntityPageData {
     current: boolean;
     fact?: string;
     retrospective?: boolean;
+    /** W4f (ADR 0135, FB-028): in an order of names, the name it came after. */
+    after?: string;
+    /** W4f: among names in an order, one with neither a date nor a place in it. */
+    alsoKnownAs?: boolean;
   }[];
   person: { uid: string; name: string; href: string } | null;
   identity: ReaderFact[];
@@ -103,7 +114,6 @@ export interface EntityPageData {
 }
 
 export interface Ambiguity {
-  wiki: 'live' | 'trial';
   date: ReaderDate;
   ambiguous: {
     ref: string;
@@ -112,48 +122,54 @@ export interface Ambiguity {
 }
 
 export interface InfoData {
-  wiki: 'live' | 'trial';
   slug: string;
+  /** The wiki's own name (the browser tab names pages with it, W4f). */
   name: string;
   date: ReaderDate;
-  trial: boolean;
   documents: number;
-  /** W4c.1: whether the owner may edit this wiki here (the trial always; the live wiki once it is primary). */
+  /** W4c.1: whether the owner may edit the wiki here (once it is primary). */
   writable?: boolean;
   /** W4c.1: the entity types, for a stub made from the editor. */
   types?: { key: string; label: string }[];
 }
 
-/** W4c.1: the reader's info (which wiki, whether it is writable), for the parts deep in a page. */
+/** W4c.1: the reader's info (the wiki's name, whether it is writable), for the parts deep in a page. */
 export const ReaderInfo = createContext<InfoData | undefined>(undefined);
 export const useReaderInfo = (): InfoData | undefined => useContext(ReaderInfo);
 
-// --------------------------------------------------------------------------------------------- the address
-
-/** The reader's own parameters, from the address: which wiki and as of when. */
-export function useReaderParams(): { wiki: 'live' | 'trial'; asOf: string | null } {
-  const { query } = useRoute();
-  return { wiki: query.get('wiki') === 'trial' ? 'trial' : 'live', asOf: query.get('asOf') };
+/**
+ * W4f (ADR 0135): names the browser tab after the page: "<what> · <the wiki's own name>", or the wiki's name alone (the
+ * reader's home). `undefined` while the page is loading leaves the tab as it is.
+ */
+export function useTabTitle(what: string | null | undefined): void {
+  const wiki = useReaderInfo()?.name;
+  useEffect(() => {
+    if (!wiki || what === undefined) return;
+    document.title = what ? `${what} · ${wiki}` : wiki;
+  }, [what, wiki]);
 }
 
-/** `?wiki=trial&asOf=…` (only what differs from the defaults), to append to a reader address. */
-export function paramsOf(
-  p: { wiki: 'live' | 'trial'; asOf: string | null },
-  extra: Record<string, string> = {},
-) {
+// --------------------------------------------------------------------------------------------- the address
+
+/** The reader's own parameters, from the address: as of when. (W4f: there is one wiki; the trial is gone.) */
+export function useReaderParams(): { asOf: string | null } {
+  const { query } = useRoute();
+  return { asOf: query.get('asOf') };
+}
+
+/** `?asOf=…` (only what differs from the default), to append to a reader address. */
+export function paramsOf(p: { asOf: string | null }, extra: Record<string, string> = {}) {
   const q = new URLSearchParams();
-  if (p.wiki === 'trial') q.set('wiki', 'trial');
   if (p.asOf) q.set('asOf', p.asOf);
   for (const [k, v] of Object.entries(extra)) if (v !== '') q.set(k, v);
   const s = q.toString();
   return s ? `?${s}` : '';
 }
 
-/** An API path of the reader's, with the wiki and date of the address. */
+/** An API path of the reader's, with the date of the address. */
 export function useReadApi<T>(path: string | null, extra: Record<string, string> = {}): Resource<T> {
   const p = useReaderParams();
   const q = new URLSearchParams(extra);
-  if (p.wiki === 'trial') q.set('wiki', 'trial');
   if (p.asOf) q.set('asOf', p.asOf);
   const s = q.toString();
   return useScopedApi<T>(

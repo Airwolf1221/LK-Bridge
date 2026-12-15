@@ -286,11 +286,13 @@ describe('the first import', () => {
   it('names: a renamed page’s former name is kept, undated, and finds the entity', () => {
     const e = svc.entity(WIKI, 'Ashari Realm');
     expect(e.name).toBe('Kingdom of Ashar');
+    // W4f (ADR 0135): each name carries its fact (the order of names refers to it).
     expect(e.names).toContainEqual({
       name: 'Ashari Realm',
       start: 'unknown',
       end: 'unknown (by 5A 931)',
       current: false,
+      fact: expect.stringMatching(/^f_/),
     });
     expect(svc.search(WIKI, 'Ashari').facts).toContainEqual(
       expect.objectContaining({ formerly: true, value: 'Ashari Realm' }),

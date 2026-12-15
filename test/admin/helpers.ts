@@ -26,6 +26,7 @@ import { openDatabase, type Db } from '../../src/db/open.js';
 import { systemClock } from '../../src/lk/index.js';
 import type { Policy } from '../../src/policy/index.js';
 import type { Runtime } from '../../src/runtime.js';
+import type { WikiMode } from '../../src/wiki/mode.js';
 import { createBridge } from '../../src/server.js';
 import { ownerCredentials, throwawaySecret, type TestBridge } from '../auth/helpers.js';
 import { MockLk, type MockOpTier, type MockRequest, type MockResponse } from '../contract/mock-lk.js';
@@ -443,5 +444,20 @@ export async function until(done: () => boolean, ms = 4000): Promise<void> {
   while (!done()) {
     if (Date.now() - start > ms) throw new Error('condition not met in time');
     await new Promise((r) => setTimeout(r, 15));
+  }
+}
+
+/**
+ * W4f (ADR 0135): the trial wiki is gone, so tests write to the attached wiki with the stack in primary. This runs `fn`
+ * with the runtime reporting `mode` instead, for the refusals a shadow wiki gives; the mode is put back after.
+ */
+export async function inMode<T>(stack: AdminStack, mode: WikiMode, fn: () => Promise<T>): Promise<T> {
+  const w = stack.runtime.wiki as { mode: WikiMode };
+  const was = w.mode;
+  w.mode = mode;
+  try {
+    return await fn();
+  } finally {
+    w.mode = was;
   }
 }

@@ -43,6 +43,7 @@ import { loadEffectiveConfiguration } from './config/effective.js';
 import { convertStoredListSettings } from './config/layered-lists.js';
 import { baselineScalarDefaults } from './config/default-notices.js';
 import { WikiService } from './wiki/service.js';
+import { WikiError } from './wiki/store.js';
 import { type Db, openDatabase, optimizeDatabase, type OptimizeResult } from './db/open.js';
 import {
   type BridgeInfo,
@@ -652,8 +653,18 @@ async function main(): Promise<void> {
   const wiki = config.wiki.enabled
     ? openWikiAtStart(config.wiki.dbPath, config.server.dbPath, app.log)
     : null;
-  // W2a (ADR 0105): the wiki's read tools and the shadow sync find it through the runtime.
-  runtime.wiki.attach(wiki);
+  // W2a (ADR 0105): the wiki's read tools and the shadow sync find it through the runtime. W4f (ADR 0135): a start in
+  // shadow over a wiki that has been primary is refused, saying why.
+  try {
+    runtime.wiki.attach(wiki);
+  } catch (err) {
+    if (!(err instanceof WikiError) || err.code !== 'SHADOW_AFTER_PRIMARY') throw err;
+    process.stderr.write(`${err.message}\n`);
+    app.log.error({ code: err.code }, err.message);
+    wiki?.close();
+    db.close();
+    process.exit(1);
+  }
   // CR-2026-11-R3 (fix A): SIGTERM (a deploy, `systemctl stop`) stops the bridge for a restart, every stage bounded,
   // well inside systemd's stop timeout: no new requests (503 BRIDGE_RESTARTING), every job parked at its next step
   // boundary for the next start (requests in flight finish), every wait ended, HTTP and the database closed. A watchdog

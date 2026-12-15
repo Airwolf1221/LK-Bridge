@@ -34,16 +34,15 @@ const tool = (name: string) =>
   }) as unknown as McpToolProvider;
 
 /** Every tool the bridge can make: its own, the per-operation tools, the wiki's, the proposal tools and a pack's. */
+/** Every tool but W4f's own (the stages before it). */
+const beforeW4f = () => everyTool().filter((t) => t.name !== 'wiki_type');
+
 function everyTool(): McpToolProvider[] {
   const deps = { settings: DEFAULT_TOOLS_SETTINGS } as unknown as ToolDeps;
   return [
     ...createBridgeTools(deps, { exposePerOpTools: true }),
     ...wikiTools(deps, () => null),
-    ...wikiWriteTools(
-      deps,
-      () => null,
-      () => null,
-    ),
+    ...wikiWriteTools(deps, () => null),
     ...proposalTools({} as ProposalService),
     genericPackTool(deps, 'arkona', 'arkona_', 'create_something'),
   ];
@@ -68,9 +67,24 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
-  it('the newest are those of the latest stage: W5a’s gallery options; before them W4e’s, W4d’s, W4c’s and W4b’s', () => {
-    // W5a (ADR 0133): the gallery's queues and dates, its guide topic, the type listing and the image operations.
+  it('the newest are those of the latest stage: W4f’s type changes; before them W5a’s, W4e’s, W4d’s, W4c’s and W4b’s', () => {
+    // W4f (ADR 0135): type changes on the owner's instruction, the feedback log's owner statuses and edit, and the
+    // types topic for one type.
     expect(newestOfAll(everyTool())).toEqual({
+      stage: 'W4f',
+      words: [
+        'wiki_type',
+        'wiki_feedback’s owner statuses and edit (with the owner’s words)',
+        'wiki_guide’s topic types for one type',
+      ],
+    });
+    // W5a (ADR 0133): the gallery's queues and dates, its guide topic, the type listing and the image operations.
+    expect(
+      newestOfAll(
+        beforeW4f(),
+        LATER_OPTIONS.filter((o) => o.stage !== 'W4f'),
+      ),
+    ).toEqual({
       stage: 'W5a',
       words: [
         'wiki_image’s queue (unidentified, unreviewed) and batch',
@@ -84,8 +98,8 @@ describe('the stage each tool arrived in', () => {
     // W4e (ADR 0132): wiki_delete retires a document.
     expect(
       newestOfAll(
-        everyTool(),
-        LATER_OPTIONS.filter((o) => o.stage !== 'W5a'),
+        beforeW4f(),
+        LATER_OPTIONS.filter((o) => o.stage !== 'W5a' && o.stage !== 'W4f'),
       ),
     ).toEqual({
       stage: 'W4e',
@@ -94,18 +108,18 @@ describe('the stage each tool arrived in', () => {
     const newestOf = (tools: Parameters<typeof newestOfAll>[0]) =>
       newestOfAll(
         tools,
-        LATER_OPTIONS.filter((o) => o.stage !== 'W4e' && o.stage !== 'W5a'),
+        LATER_OPTIONS.filter((o) => o.stage !== 'W4e' && o.stage !== 'W5a' && o.stage !== 'W4f'),
       );
     // W4d (ADRs 0130, 0131): the feedback log's tool, a retrospective rename and the guide's topic types.
-    expect(newestOf(everyTool())).toEqual({
+    expect(newestOf(beforeW4f())).toEqual({
       stage: 'W4d',
       words: ['wiki_feedback', 'wiki_rename’s retrospective', 'wiki_guide’s topic types'],
     });
     const beforeW4d = (t: { name: string }) =>
       !['wiki_feedback', 'wiki_rename', 'wiki_guide'].includes(t.name);
-    expect(newestOf(everyTool().filter(beforeW4d))).toEqual({ stage: 'W4c', words: ['wiki_collection'] });
+    expect(newestOf(beforeW4f().filter(beforeW4d))).toEqual({ stage: 'W4c', words: ['wiki_collection'] });
     // W4b's: the fiction tools, the sweep, the image tool and one option.
-    expect(newestOf(everyTool().filter((t) => beforeW4d(t) && t.name !== 'wiki_collection'))).toEqual({
+    expect(newestOf(beforeW4f().filter((t) => beforeW4d(t) && t.name !== 'wiki_collection'))).toEqual({
       stage: 'W4b',
       words: [
         'wiki_chapter_check',
@@ -125,7 +139,7 @@ describe('the stage each tool arrived in', () => {
     // W3b's, among the tools W3b knew.
     expect(
       newestOf(
-        everyTool().filter(
+        beforeW4f().filter(
           (t) =>
             beforeW4d(t) &&
             !/^wiki_(story|chapter|promote|sweep|image|collection)/.test(t.name) &&
@@ -143,7 +157,7 @@ describe('the stage each tool arrived in', () => {
       ],
     });
     // A connection shown no wiki tools is told of the newest it has.
-    const noWiki = everyTool().filter((t) => !t.name.startsWith('wiki_'));
+    const noWiki = beforeW4f().filter((t) => !t.name.startsWith('wiki_'));
     expect(newestOf(noWiki)?.stage).toBe('I1.2');
     // Retired names are never listed, so they never count.
     expect(newestOf([{ name: 'wiki_delete', retired: true }])).toBeNull();

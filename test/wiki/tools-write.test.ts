@@ -1,8 +1,8 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-argument -- tool JSON */
 /**
- * W3a (ADR 0113; design 5D): the wiki's write tools, on a trial cloned from the imported fixture world. The live wiki
- * refuses writes (shadow mode); the trial takes them, every result says it is the trial, and the live wiki is never
- * changed. The tools get no LegendKeeper client at all.
+ * W3a (ADR 0113; design 5D): the wiki's write tools, on the imported fixture world as a primary wiki. A shadow wiki
+ * refuses writes, and is never changed. The tools get no LegendKeeper client at all. (W4f, ADR 0135: these ran on W3a's
+ * trial wiki until it was deleted; they now run on a primary fixture.)
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,7 +15,6 @@ import { authorOf, WIKI_GUIDE, wikiWriteTools } from '../../src/mcp/tools/wiki-w
 import { runImport } from '../../src/wiki/import/importer.js';
 import { BridgeReader } from '../../src/wiki/import/source.js';
 import { WikiService } from '../../src/wiki/service.js';
-import { TrialWiki } from '../../src/wiki/trial.js';
 import { buildFixture, PROJECT } from './import/fixture.js';
 
 const deps = {
@@ -26,53 +25,50 @@ const deps = {
 const CTX = { principal: { principalId: 'grant_1', profile: 'writer', label: 'Claude desktop' } } as never;
 
 let dir: string;
-let live: WikiService;
-let trial: TrialWiki;
+let shadow: WikiService;
+let wiki: WikiService;
 let tools: Map<string, McpToolProvider>;
+let shadowTools: Map<string, McpToolProvider>;
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'w3a-tools-'));
   const f = buildFixture();
-  live = WikiService.open(join(dir, 'wiki.db'));
-  await runImport(live, new BridgeReader(f.db), f.world, { wiki: 'arkona' });
-  trial = new TrialWiki(join(dir, 'wiki-trial.db'));
-  await trial.clone(live, 'arkona');
+  shadow = WikiService.open(join(dir, 'shadow.db'));
+  await runImport(shadow, new BridgeReader(f.db), f.world, { wiki: 'arkona' });
+  wiki = WikiService.open(join(dir, 'wiki.db'));
+  await runImport(wiki, new BridgeReader(f.db), f.world, { wiki: 'arkona' });
+  const primary = { mode: 'primary' as const };
   tools = new Map(
-    [
-      ...wikiTools(
-        deps,
-        () => live,
-        () => trial.wiki(),
-      ),
-      ...wikiWriteTools(
-        deps,
-        () => live,
-        () => trial.wiki(),
-      ),
-    ].map((t) => [t.name, t]),
+    [...wikiTools(deps, () => wiki, primary), ...wikiWriteTools(deps, () => wiki, primary)].map((t) => [
+      t.name,
+      t,
+    ]),
+  );
+  shadowTools = new Map(
+    [...wikiTools(deps, () => shadow), ...wikiWriteTools(deps, () => shadow)].map((t) => [t.name, t]),
   );
 });
 
 afterAll(() => {
-  trial.close();
-  live.close();
+  wiki.close();
+  shadow.close();
   rmSync(dir, { recursive: true, force: true });
 });
 
 async function call(
   name: string,
   args: Record<string, unknown>,
+  set: 'primary' | 'shadow' = 'primary',
 ): Promise<{ body: any; text: string; isError: boolean }> {
-  const t = tools.get(name)!;
+  const t = (set === 'primary' ? tools : shadowTools).get(name)!;
   const input = t.inputSchema.parse(args);
   const r = await t.handler(input, CTX);
   const text = (r.content[0] as { text: string }).text;
   return { body: JSON.parse(text.split('\n')[0]!), text, isError: r.isError === true };
 }
 
-const readCore = async (which: 'live' | 'trial' = 'trial') =>
-  (await call('wiki_read', { document: 'Mehrana al-Khalid', documentName: 'Character Core', wiki: which }))
-    .body;
+const readCore = async (set: 'primary' | 'shadow' = 'primary') =>
+  (await call('wiki_read', { document: 'Mehrana al-Khalid', documentName: 'Character Core' }, set)).body;
 
 /** The first anchored paragraph of a document's Markdown: its anchor line and its text. */
 function firstParagraph(md: string): { anchor: string; text: string } {
@@ -94,11 +90,7 @@ function firstParagraph(md: string): { anchor: string; text: string } {
 
 describe('the wiki write tools', () => {
   it('are thirteen, then W4b.1’s fiction tools and W4b.2’s sweep; all but the guide and the fiction readers write; each with a short description', () => {
-    const names = wikiWriteTools(
-      deps,
-      () => null,
-      () => null,
-    ).map((t) => t.name);
+    const names = wikiWriteTools(deps, () => null).map((t) => t.name);
     expect(names).toEqual([
       'wiki_revision',
       'wiki_edit',
@@ -129,6 +121,8 @@ describe('the wiki write tools', () => {
       'wiki_collection',
       // W4d.4 (ADR 0131)
       'wiki_feedback',
+      // W4f (ADR 0135)
+      'wiki_type',
     ]);
     const readers = ['wiki_guide', 'wiki_story', 'wiki_chapter_context', 'wiki_chapter_check'];
     for (const n of names) {
@@ -138,23 +132,13 @@ describe('the wiki write tools', () => {
     }
   });
 
-  it('the live wiki refuses writes in shadow mode; without a trial the trial answers that there is none', async () => {
-    const r = await call('wiki_rename', { entity: 'Tarek Voss', name: 'X', from: '5A 931', wiki: 'live' });
+  it('a shadow wiki refuses writes', async () => {
+    const r = await call('wiki_rename', { entity: 'Tarek Voss', name: 'X', from: '5A 931' }, 'shadow');
     expect(r.isError).toBe(true);
     expect(r.body.error.code).toBe('WIKI_SHADOW');
-    const none = wikiWriteTools(
-      deps,
-      () => live,
-      () => null,
-    ).find((t) => t.name === 'wiki_rename')!;
-    const r2 = await none.handler(
-      none.inputSchema.parse({ entity: 'Tarek Voss', name: 'X', from: '5A 931' }),
-      CTX,
-    );
-    expect((r2.content[0] as { text: string }).text).toContain('WIKI_NO_TRIAL');
   });
 
-  it('wiki_edit: one block, applied as a revision of its own, in words, in the trial only, ending with the footer', async () => {
+  it('wiki_edit: one block, applied as a revision of its own, in words, in this wiki only, ending with the footer', async () => {
     const before = await readCore();
     const p = firstParagraph(before.markdown);
     const changed = p.text.replace(/(\p{L}+)/u, 'Truly $1');
@@ -181,19 +165,18 @@ describe('the wiki write tools', () => {
     });
     expect(r.isError, r.text).toBe(false);
     expect(r.body).toMatchObject({
-      wiki: 'arkona-trial',
+      project: 'arkona',
       applied: true,
       planned: { edited: 1, inserted: 0 },
     });
-    expect(r.body.trial).toMatch(/trial wiki/i);
     expect(r.body.changes.join('\n')).toContain('{+Truly +}');
     expect(r.body.state).toBe('verified');
     expect(Object.keys(r.body.created)).toEqual(['$archive-of-tides']);
     expect(r.text.split('\n').at(-1)).toMatch(/^budget \(arkona\)/);
-    const rev = trial.wiki()!.revisionInWords(r.body.revision);
+    const rev = wiki.revisionInWords(r.body.revision);
     expect(rev.author).toBe('mcp:Claude desktop/writer');
-    // The live wiki is untouched.
-    expect((await readCore('live')).markdown).toBe(before.markdown);
+    // Another wiki is untouched.
+    expect((await readCore('shadow')).markdown).toBe(before.markdown);
     expect((await readCore()).markdown).toContain('Truly ');
     // The names are mentions now; sending back what is there changes nothing.
     const now = firstParagraph((await readCore()).markdown);
@@ -285,12 +268,11 @@ describe('the wiki write tools', () => {
     expect(r.isError, r.text).toBe(false);
     const uid = r.body.created['$ilyas-merrow'];
     expect(uid).toMatch(/^e_/);
-    const e = await call('wiki_entity', { entity: 'Ilyas Merrow', wiki: 'trial' });
+    const e = await call('wiki_entity', { entity: 'Ilyas Merrow' });
     expect(e.body.documents.map((d: any) => d.name)).toEqual(['Biography']);
     const bio = await call('wiki_read', {
       document: 'Ilyas Merrow',
       documentName: 'Biography',
-      wiki: 'trial',
     });
     expect(bio.body.markdown).toContain('[[Tarek Voss|the duellist]]');
     expect(bio.body.markdown).toContain('He left young.');
@@ -310,7 +292,7 @@ describe('the wiki write tools', () => {
 
     const n = await call('wiki_rename', { entity: 'Ilyas Merrow', name: 'Ilyas the Elder', from: '5A 931' });
     expect(n.isError, n.text).toBe(false);
-    const again = await call('wiki_entity', { entity: 'Ilyas Merrow', wiki: 'trial' });
+    const again = await call('wiki_entity', { entity: 'Ilyas Merrow' });
     expect(again.body.uid ?? again.body.entity).toBeDefined();
     expect(again.body.foundBy).toMatch(/formerly/);
   });
@@ -319,29 +301,25 @@ describe('the wiki write tools', () => {
     await call('wiki_create', { type: 'character', name: 'Tarek the Younger' });
     const m = await call('wiki_merge', { from: 'Tarek the Younger', into: 'Tarek Voss' });
     expect(m.isError, m.text).toBe(false);
-    const found = await call('wiki_entity', { entity: 'Tarek the Younger', wiki: 'trial' });
+    const found = await call('wiki_entity', { entity: 'Tarek the Younger' });
     expect(found.body.name).toBe('Tarek Voss');
     const back = await call('wiki_revert', { revision: m.body.revision });
     expect(back.isError, back.text).toBe(false);
-    expect((await call('wiki_entity', { entity: 'Tarek the Younger', wiki: 'trial' })).body.name).toBe(
-      'Tarek the Younger',
-    );
+    expect((await call('wiki_entity', { entity: 'Tarek the Younger' })).body.name).toBe('Tarek the Younger');
     const again = await call('wiki_revert', { revision: back.body.revision });
     expect(again.isError, again.text).toBe(false);
-    expect((await call('wiki_entity', { entity: 'Tarek the Younger', wiki: 'trial' })).body.name).toBe(
-      'Tarek Voss',
-    );
+    expect((await call('wiki_entity', { entity: 'Tarek the Younger' })).body.name).toBe('Tarek Voss');
   });
 
   it('wiki_rehome to a new entity created in the same revision', async () => {
-    const e = await call('wiki_entity', { entity: 'Kingdom of Ashar', wiki: 'trial' });
+    const e = await call('wiki_entity', { entity: 'Kingdom of Ashar' });
     const doc = e.body.documents.at(-1);
     const r = await call('wiki_rehome', {
       document: doc.uid ?? doc.document,
       to: { type: 'place', name: 'Ashar Uplands' },
     });
     expect(r.isError, r.text).toBe(false);
-    const up = await call('wiki_entity', { entity: 'Ashar Uplands', wiki: 'trial' });
+    const up = await call('wiki_entity', { entity: 'Ashar Uplands' });
     expect(up.body.documents.map((d: any) => d.name)).toEqual([doc.name]);
   });
 
@@ -360,15 +338,15 @@ describe('the wiki write tools', () => {
       about: ['Tarek Voss'],
     });
     expect(q.isError, q.text).toBe(false);
-    const qs = await call('wiki_open_questions', { wiki: 'trial' });
+    const qs = await call('wiki_open_questions', {});
     const asked = qs.body.questions.find((x: any) => x.text === 'Is Tarek older than Mehrana?');
     expect(asked).toMatchObject({ sides: ['older', 'younger'], context: 'The biographies disagree.' });
     // W3b: the owner answers on the Wiki questions page, and the agent sees the answer (and the ruling it became).
-    const ans = trial.wiki()!.answerQuestion('arkona-trial', asked.question, {
+    const ans = wiki.answerQuestion('arkona', asked.question, {
       answer: 'Tarek is older, by four years.',
       ruling: { summary: 'Tarek is the elder' },
     });
-    const after = await call('wiki_open_questions', { wiki: 'trial' });
+    const after = await call('wiki_open_questions', {});
     expect(after.body.questions.map((x: any) => x.question)).not.toContain(asked.question);
     expect(after.body.answered).toEqual([
       expect.objectContaining({
@@ -429,7 +407,7 @@ describe('the wiki write tools', () => {
   it('FB-026, FB-035: names link in place in named blocks; wiki_read shows a document’s scope', async () => {
     const core = await readCore();
     // The owner's words, with the name left plain (the owner is never refused an open name).
-    const block = trial.wiki()!.edit('arkona-trial', { author: 'owner' }, [
+    const block = wiki.edit('arkona', { author: 'owner' }, [
       {
         op: 'insert_block',
         ref: '$b',
@@ -452,7 +430,7 @@ describe('the wiki write tools', () => {
       /links the name “Mehrana al-Khalid” to .* in block b_\w+ .*, in place/,
     );
     expect((await call('wiki_revision', { action: 'apply', revision: r })).isError).toBe(false);
-    expect(trial.wiki()!.store.blockState(trial.wiki()!.store.block(block)).content).toMatchObject({
+    expect(wiki.store.blockState(wiki.store.block(block)).content).toMatchObject({
       content: [
         { text: 'She wrote to ' },
         { type: 'mention', words: 'Mehrana al-Khalid' },
@@ -476,15 +454,5 @@ describe('the wiki write tools', () => {
     });
     expect((await call('wiki_revision', { action: 'apply', revision: t })).isError).toBe(false);
     expect((await readCore()).scope).toEqual(['Who she is, in brief.']);
-  });
-
-  it('the trial can be thrown away and cloned again (the bridge reopens it)', async () => {
-    const before = trial.wiki()!;
-    expect(trial.discard()).toBe(true);
-    expect(trial.wiki()).toBeNull();
-    await trial.clone(live, 'arkona');
-    const after = trial.wiki()!;
-    expect(after).not.toBe(before);
-    expect(() => after.entity('arkona-trial', 'Ilyas Merrow')).toThrow();
   });
 });

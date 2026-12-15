@@ -64,13 +64,11 @@ const item = (o: Record<string, unknown>) => ({
 // W4c.5 (ADR 0126): the page is Review now; a revision's own findings are under its changes.
 const routes = () => ({
   ...baseRoutes(),
-  'GET /wiki/trial': { available: true, exists: true, slug: 'baisheng-trial', path: '/x' },
   'GET /wiki/revisions': { questions: [] },
   'GET /wiki/review': {
-    wiki: 'trial',
-    slug: 'baisheng-trial',
+    slug: 'baisheng',
     writable: true,
-    mode: 'shadow',
+    mode: 'primary',
     total: 2,
     offset: 0,
     counts: { unreviewed: 1, matching: 2, unreviewedMatching: 1 },
@@ -143,7 +141,7 @@ describe('the Wiki review page’s findings (W3b)', () => {
     await waitFor(() => expect(api.find('POST', '/wiki/findings/fi_2/dismiss')).toHaveLength(1));
     const call = api.find('POST', '/wiki/findings/fi_2/dismiss')[0]!;
     expect(call.body).toEqual({ reason: 'Menkheti at court, on purpose' });
-    expect(call.query).toContain('wiki=trial');
+    expect(call.query).not.toContain('wiki=');
     await waitFor(() =>
       expect(screen.getByTestId('wiki-status')).toHaveTextContent('it will not be raised again'),
     );

@@ -1,15 +1,17 @@
 /**
  * W4d.4 (ADR 0131): the Feedback page's routes. The feedback log (src/wiki/feedback.ts) is for the bridge's tools, never
- * canon, so the owner may change it in the live wiki while it is a shadow too, as with a finding's dismissal. The live
- * wiki's log is the default: agents report there (the trial's is replaced by each clone).
+ * canon, so the owner may change it in the live wiki while it is a shadow too, as with a finding's dismissal.
  *
- * - `GET /wiki/feedback?project=&wiki=&status=&kind=&tool=&item=&offset=&limit=`: the entries, newest first, with the
+ * - `GET /wiki/feedback?project=&status=&kind=&tool=&item=&offset=&limit=`: the entries, newest first, with the
  *   count of each status and `open` (observed and reproduced: what waits for the owner). `status` may be `open` (those
  *   and fixed, waiting for a retest).
  * - `GET /wiki/feedback/:entry`: one entry: its report, its items (each with its words and where it opens in the
  *   reader) and its notes.
  * - `POST /wiki/feedback/:entry/note` `{text, status?, fixedIn?}`: the owner's note, and a status change if one is
  *   given (any status; fixed needs the version it was fixed in).
+ * - W4f (ADR 0135): `POST /wiki/feedback/:entry/changes/:change/undo`: undoes a status change or edit an agent made on
+ *   the owner's instruction (the values before it come back, recorded as an undo; refused when they changed again since).
+ *   The note takes `of` for a duplicate.
  * - `POST /wiki/feedback/brief` `{entries}`: the entries as Markdown for a build brief ("Copy for a build brief").
  *
  * Every answer passes the dashboard's redaction. No LegendKeeper request.
@@ -23,51 +25,26 @@ import {
   type FeedbackStatus,
 } from '../../wiki/feedback.js';
 import { WikiError } from '../../wiki/store.js';
-import { trialSlug } from '../../wiki/trial.js';
 import { AdminHttpError } from '../http.js';
 import { redactDeep } from '../redact.js';
 import type { Register } from './util.js';
+import { liveWiki } from './wiki-target.js';
 
 const LARGE = { maxString: 20_000, maxItems: 2000, maxKeys: 400, maxDepth: 24 } as const;
 
 export const registerWikiFeedback: Register = (api, ctx) => {
-  const rt = ctx.deps.runtime;
-  const log = (q: { project?: string; wiki?: string }) => {
-    const p = ctx.project(q.project);
-    const which = q.wiki === 'trial' ? 'trial' : 'live';
-    const svc = which === 'live' ? rt.wiki?.wiki() : rt.wiki?.trial?.wiki();
-    if (!svc)
-      throw new AdminHttpError(
-        which === 'live' ? 503 : 404,
-        which === 'live' ? 'WIKI_UNAVAILABLE' : 'WIKI_NO_TRIAL',
-        which === 'live'
-          ? 'The wiki is not open in this bridge (WIKI_ENABLED is off).'
-          : 'There is no trial wiki yet: clone one from the live wiki.',
-      );
-    const slug = which === 'live' ? p.name : trialSlug(p.name);
-    try {
-      svc.wiki(slug);
-    } catch {
-      throw new AdminHttpError(
-        404,
-        which === 'live' ? 'WIKI_NOT_IMPORTED' : 'WIKI_NO_TRIAL',
-        which === 'live'
-          ? `There is no wiki for ${p.name} yet: import it first.`
-          : `The trial wiki has no ${slug}.`,
-      );
-    }
-    return {
-      which,
-      slug,
-      feedback: new Feedback(svc, slug, {
-        secrets: () => credentialValues(process.env),
-        trial: which === 'trial',
-      }),
-    };
+  /** W4f (ADR 0135): the live wiki's log, the only one. */
+  const log = (q: { project?: string }) => {
+    const { svc, slug } = liveWiki(ctx, q.project);
+    return { slug, feedback: new Feedback(svc, slug, { secrets: () => credentialValues(process.env) }) };
   };
   const fail = (e: unknown): never => {
     if (e instanceof WikiError)
-      throw new AdminHttpError(e.code === 'NOT_FOUND' ? 404 : 400, e.code, e.message);
+      throw new AdminHttpError(
+        e.code === 'NOT_FOUND' ? 404 : e.code === 'CONFLICT' ? 409 : 400,
+        e.code,
+        e.message,
+      );
     throw e;
   };
 
@@ -85,7 +62,6 @@ export const registerWikiFeedback: Register = (api, ctx) => {
     try {
       return redactDeep(
         {
-          wiki: t.which,
           slug: t.slug,
           ...t.feedback.list({
             ...(q.status ? { status: q.status as FeedbackStatus | 'open' } : {}),
@@ -123,10 +99,7 @@ export const registerWikiFeedback: Register = (api, ctx) => {
   api.get('/wiki/feedback/:entry', (req) => {
     const t = log(req.query as { project?: string; wiki?: string });
     try {
-      return redactDeep(
-        { wiki: t.which, ...t.feedback.read((req.params as { entry: string }).entry) },
-        LARGE,
-      );
+      return redactDeep({ ...t.feedback.read((req.params as { entry: string }).entry) }, LARGE);
     } catch (e) {
       return fail(e);
     }
@@ -135,13 +108,15 @@ export const registerWikiFeedback: Register = (api, ctx) => {
   api.post('/wiki/feedback/:entry/note', (req) => {
     const t = log(req.query as { project?: string; wiki?: string });
     const entry = (req.params as { entry: string }).entry;
-    const body = (req.body ?? {}) as { text?: unknown; status?: unknown; fixedIn?: unknown };
+    const body = (req.body ?? {}) as { text?: unknown; status?: unknown; fixedIn?: unknown; of?: unknown };
     if (typeof body.text !== 'string' || !body.text.trim())
       throw new AdminHttpError(400, 'INVALID', 'text is your note (a status change needs one too).');
     if (body.status !== undefined && !FEEDBACK_STATUSES.includes(body.status as FeedbackStatus))
       throw new AdminHttpError(400, 'INVALID', `status is one of ${FEEDBACK_STATUSES.join(', ')}.`);
     if (body.fixedIn !== undefined && typeof body.fixedIn !== 'string')
       throw new AdminHttpError(400, 'INVALID', 'fixedIn is the version it was fixed in.');
+    if (body.of !== undefined && typeof body.of !== 'string')
+      throw new AdminHttpError(400, 'INVALID', 'of is the entry it duplicates (FB-…).');
     try {
       const r = t.feedback.note(
         entry,
@@ -149,6 +124,7 @@ export const registerWikiFeedback: Register = (api, ctx) => {
           text: body.text,
           ...(body.status ? { status: body.status as FeedbackStatus } : {}),
           ...(body.fixedIn ? { fixedIn: body.fixedIn } : {}),
+          ...(body.of ? { of: body.of } : {}),
         },
         { author: 'owner', build: ctx.deps.version, toolsHash: null },
         'owner',
@@ -159,6 +135,24 @@ export const registerWikiFeedback: Register = (api, ctx) => {
           ? `${r.entry} is now ${r.status}; your note is kept with it.`
           : `Your note is kept with ${r.entry}.`,
       };
+    } catch (e) {
+      return fail(e);
+    }
+  });
+
+  api.post('/wiki/feedback/:entry/changes/:change/undo', (req) => {
+    const t = log(req.query as { project?: string; wiki?: string });
+    const p = req.params as { entry: string; change: string };
+    const change = Number(p.change);
+    if (!Number.isInteger(change) || change < 1)
+      throw new AdminHttpError(400, 'INVALID', 'change is a number.');
+    try {
+      const r = t.feedback.undo(p.entry, change, {
+        author: 'owner',
+        build: ctx.deps.version,
+        toolsHash: null,
+      });
+      return { ...r, message: `Undone: ${r.entry} is as it was before that change.` };
     } catch (e) {
       return fail(e);
     }

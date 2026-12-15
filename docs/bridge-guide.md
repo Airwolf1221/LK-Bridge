@@ -113,7 +113,7 @@ only`** (you suggest or report; only the owner decides).
 - `Canon and approval`
 - `At write scope`
 - `When the low-level tools are right`
-- `The wiki (a shadow copy, and the trial wiki)`
+- `The wiki`
 - `Reference` (its parts at its top; errors: `When something goes wrong`), then `Operations`
 
 ## Find and read a page
@@ -2100,18 +2100,14 @@ move, delete, document, event or map job belongs to its own tool.
 - The high-level tools work only inside the AI REPOSITORY; the low-level tools can reach a page outside it, with the same
   guards and budget.
 
-## The wiki (a shadow copy, and the trial wiki)
+## The wiki
 
 When the owner has switched the wiki on, you also see `wiki_entity`, `wiki_read`, `wiki_search`, `wiki_as_of`,
 `wiki_impact`, `wiki_why`, `wiki_open_questions` and `wiki_findings`, and the write tools below. The wiki is the bridge's own store,
-imported from LegendKeeper's snapshots and kept in step with them. During this stage the live wiki is a **shadow
-copy**: LegendKeeper stays the source of truth, and the live wiki refuses every write (`WIKI_SHADOW`).
+imported from LegendKeeper's snapshots. Since the switch-over the wiki is **primary**: it holds the canon, and
+LegendKeeper is frozen. (Before it, the wiki was a shadow copy that refused every write, `WIKI_SHADOW`.) There is one
+wiki: the trial wiki, and every tool's `wiki` argument, are gone (W4f).
 
-- **The trial wiki.** To try changes, write to the trial wiki: a copy of the live wiki the owner clones (same uids,
-  same images). The write tools use it by default (`wiki: "trial"`); the read tools read it with `wiki: "trial"`.
-  Every answer from it says it is the trial. Nothing written there reaches the live wiki or LegendKeeper, and the
-  owner can throw it away and clone it again at any time. With no trial, the tools answer `WIKI_NO_TRIAL`: ask the
-  owner to clone one.
 - **Writing.** Read `wiki_guide` first. Prose: `wiki_edit` with the annotated Markdown `wiki_read` gave you, its
   anchors kept (one block, a run, a section, or the whole document). Facts: `wiki_set_facts`. New entities:
   `wiki_create`; a new name from a date: `wiki_rename`; structure: `wiki_rehome` (a document to another entity) and

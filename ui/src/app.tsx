@@ -29,7 +29,6 @@ import { AuditsPage } from './pages/audits';
 import { AppraisalPage } from './pages/appraisal';
 import { SnapshotsPage } from './pages/snapshots';
 import { OffsitePage } from './pages/offsite';
-import { WikiPage } from './pages/wiki';
 import { AssetsPage } from './pages/assets';
 import { TreePage } from './pages/tree';
 import { LifecyclePage } from './pages/lifecycle';
@@ -71,14 +70,19 @@ async function signOut(session: SessionInfo): Promise<void> {
 }
 
 /**
- * Always at the top of the sidebar, in this order (v3 F3c). Proposals carries the pending count; Review (v3 F3.4, ADR
- * 0055) the count of agents' direct writes not reviewed yet.
+ * Always at the top of the sidebar, in this order (W4f, ADR 0135: the wiki is primary, so its pages lead). Review
+ * carries the count of the wiki's revisions not reviewed yet; Wiki Questions the questions waiting for the owner (never
+ * the unresolved points); Feedback the open entries. Proposals moved to the LegendKeeper group, Jobs to Monitoring.
  */
 export const TOP_NAV: NavItem[] = [
   { to: '/', label: 'Overview' },
-  { to: '/jobs', label: 'Jobs' },
-  { to: '/proposals', label: 'Proposals' },
+  // W4a (ADR 0119): the wiki's reading view, a surface of its own (no admin sidebar).
+  { to: '/w', label: 'Read the wiki' },
   { to: '/review', label: 'Review' },
+  // W3b (ADR 0114): the wiki's questions for the owner, answered (and made rulings) there.
+  { to: '/wiki-questions', label: 'Wiki Questions' },
+  // W4d.4 (ADR 0131): the feedback log (agents' reports on the tools; never canon).
+  { to: '/wiki-feedback', label: 'Feedback' },
 ];
 
 /**
@@ -91,17 +95,12 @@ export const NAV: NavItem[] = [
   { to: '/assets', label: 'Asset Tree', group: 'Assets' },
   { to: '/staging', label: 'Staging', group: 'Assets' },
   { to: '/offsite', label: 'Off-site copy', group: 'Backups & Recovery' },
-  // OPS1 (ADR 0111): the wiki's shadow sync and "Catch up now".
-  { to: '/wiki', label: 'Wiki', group: 'Repository' },
   // W4c.5 (ADR 0126): the LegendKeeper-era Review (agents' direct writes), under the frozen LegendKeeper pages; the
   // wiki's Review (W3a's Wiki review rebuilt) has the Review place at the top.
   { to: '/lk-review', label: 'LegendKeeper review', group: 'LegendKeeper' },
-  // W3b (ADR 0114): the wiki's questions for the owner, answered (and made rulings) there.
-  { to: '/wiki-questions', label: 'Wiki questions', group: 'Repository' },
-  // W4d.4 (ADR 0131): the feedback log (agents' reports on the tools; never canon), with its open count.
-  { to: '/wiki-feedback', label: 'Feedback', group: 'Repository' },
-  // W4a (ADR 0119): the wiki's reading view, a surface of its own (no admin sidebar).
-  { to: '/w', label: 'Read the wiki', group: 'Repository' },
+  // W4f (ADR 0135): Proposals are LegendKeeper's; Jobs are watched, under Monitoring.
+  { to: '/proposals', label: 'Proposals', group: 'LegendKeeper' },
+  { to: '/jobs', label: 'Jobs', group: 'Monitoring' },
   { to: '/snapshots', label: 'Snapshots', group: 'Backups & Recovery' },
   { to: '/writers', label: 'Concurrent Writers', group: 'Limits' },
   { to: '/budgets', label: 'Request Budgets', group: 'Limits' },
@@ -178,7 +177,7 @@ export const ROUTES: {
   { path: '/writers', render: () => <WritersPage /> },
   { path: '/proposals', lkEra: true, render: () => <ProposalsPage /> },
   // W4c.5 (ADR 0126): Review is the wiki's; the LegendKeeper-era Review is read at /lk-review.
-  { path: '/review', render: (s) => <WikiReviewPage mode={s.wikiMode} /> },
+  { path: '/review', render: () => <WikiReviewPage /> },
   { path: '/lk-review', lkEra: true, render: () => <ReviewPage /> },
   { path: '/clients', render: (session) => <ClientsPage session={session} /> },
   { path: '/journal', render: () => <JournalPage /> },
@@ -198,7 +197,6 @@ export const ROUTES: {
   { path: '/automation', lkEra: true, render: () => <AutomationPage /> },
   { path: '/workstreams', render: () => <WorkstreamsPage /> },
   { path: '/offsite', render: () => <OffsitePage /> },
-  { path: '/wiki', render: () => <WikiPage /> },
   { path: '/settings', render: () => <SettingsPage /> },
   { path: '/account', render: () => <AccountPage /> },
   { path: '/maintenance', render: () => <MaintenancePage /> },
@@ -208,7 +206,7 @@ export const ROUTES: {
   { path: '/nation-subindexes', lkEra: true, render: () => <NationSubindexesPage /> },
   { path: '/templated-names', lkEra: true, render: () => <TemplatedNamesPage /> },
   { path: '/inconsistencies', lkEra: true, render: () => <InconsistenciesPage /> },
-  { path: '/wiki-questions', render: (s) => <WikiQuestionsPage mode={s.wikiMode} /> },
+  { path: '/wiki-questions', render: () => <WikiQuestionsPage /> },
   { path: '/wiki-feedback', render: () => <WikiFeedbackPage /> },
   { path: '/cleanup', lkEra: true, render: () => <CleanupPage /> },
   { path: '/w', prefix: true, bare: true, render: () => <ReaderPage /> },
@@ -371,14 +369,16 @@ function Shell({ session }: { session: SessionInfo }) {
   const review = useScopedApi<ReviewCounts>('/review/counts');
   useReloadOn(['job', 'policy', 'project'], review.reload, 800);
   const unreviewed = review.data?.unreviewed ?? 0;
-  // W4c.5 (ADR 0126): the wiki's revisions not reviewed yet, in Review's wiki (live in primary, trial in shadow).
-  const wikiReview = useScopedApi<{ counts: { unreviewed: number } }>(
-    `/wiki/review?wiki=${session.wikiMode === 'primary' ? 'live' : 'trial'}&limit=1`,
-  );
+  // W4c.5 (ADR 0126): the wiki's revisions not reviewed yet.
+  const wikiReview = useScopedApi<{ counts: { unreviewed: number } }>('/wiki/review?limit=1');
   useReloadOn(['wiki', 'project'], wikiReview.reload, 1000);
   const wikiUnreviewed = wikiReview.data?.counts.unreviewed ?? 0;
-  // W4d.4 (ADR 0131): the live wiki's feedback entries waiting for the owner (observed or reproduced).
-  const feedback = useScopedApi<{ open: number }>('/wiki/feedback?wiki=live&limit=1');
+  // W4f (ADR 0135): the wiki's questions waiting for the owner (open questions; unresolved points are not counted).
+  const questions = useScopedApi<{ total: number }>('/wiki/questions?state=open&limit=1');
+  useReloadOn(['wiki', 'project'], questions.reload, 1000);
+  const questionsWaiting = questions.data?.total ?? 0;
+  // W4d.4 (ADR 0131): the wiki's feedback entries still open (observed or reproduced).
+  const feedback = useScopedApi<{ open: number }>('/wiki/feedback?limit=1');
   useReloadOn(['wiki', 'project'], feedback.reload, 1000);
   const feedbackOpen = feedback.data?.open ?? 0;
   // C1.2 (ADR 0100): settings whose built-in defaults changed since the owner last looked; a save or Acknowledge clears it.
@@ -414,13 +414,15 @@ function Shell({ session }: { session: SessionInfo }) {
             '/review': wikiUnreviewed,
             '/lk-review': unreviewed,
             '/settings': settingsNews,
+            '/wiki-questions': questionsWaiting,
             '/wiki-feedback': feedbackOpen,
           }}
           badgeWords={{
             '/review': 'unreviewed',
             '/lk-review': 'unreviewed',
             '/settings': 'with changed defaults',
-            '/wiki-feedback': 'waiting for you',
+            '/wiki-questions': 'waiting',
+            '/wiki-feedback': 'open',
           }}
         />
         <div className="sidebar-foot">

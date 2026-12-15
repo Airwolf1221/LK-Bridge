@@ -3,8 +3,7 @@ import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction } from 
 import { fmtAgo } from '../format';
 import { useNow, useReloadOn } from '../hooks';
 import { useProject, useProjectApi, useScopedApi } from '../project';
-import { useRoute } from '../router';
-import { authorText, reviewWiki } from './wiki-review';
+import { authorText } from './wiki-review';
 
 /**
  * W3b (ADR 0114; W3 part 9): the wiki's questions for the owner, answered here. Every kind comes here: an agent's
@@ -32,7 +31,6 @@ export interface QuestionView {
 }
 
 interface QuestionsPayload {
-  wiki: 'trial' | 'live';
   slug: string;
   writable: boolean;
   total: number;
@@ -46,14 +44,10 @@ const KIND_WORDS: Record<string, string> = {
   date_conflict: 'date conflict',
 };
 
-export function WikiQuestionsPage({ mode }: { mode?: 'shadow' | 'primary' | undefined }) {
+export function WikiQuestionsPage() {
   const { selected } = useProject();
-  // W4c.5 (ADR 0126): the wiki is in the address, as on Review (live in primary, trial in shadow by default).
-  const { query, navigate } = useRoute();
-  const which = reviewWiki(query, mode);
-  const setWhich = (w: 'trial' | 'live') => navigate(`/wiki-questions?wiki=${w}`, { replace: true });
-  const open = useScopedApi<QuestionsPayload>(`/wiki/questions?wiki=${which}&state=open&limit=100`);
-  const answered = useScopedApi<QuestionsPayload>(`/wiki/questions?wiki=${which}&state=answered&limit=20`);
+  const open = useScopedApi<QuestionsPayload>('/wiki/questions?state=open&limit=100');
+  const answered = useScopedApi<QuestionsPayload>('/wiki/questions?state=answered&limit=20');
   const api = useProjectApi();
   const { run, busy } = useAction();
   const now = useNow(30_000);
@@ -72,7 +66,7 @@ export function WikiQuestionsPage({ mode }: { mode?: 'shadow' | 'primary' | unde
     const doing = `Answering ${q.question}…`;
     setStatus({ doing });
     const r = await run(() =>
-      api.post<{ message: string }>(`/wiki/questions/${q.question}/answer?wiki=${which}`, {
+      api.post<{ message: string }>(`/wiki/questions/${q.question}/answer`, {
         answer: words,
         ...(ruling !== null ? { ruling: { summary: ruling } } : {}),
         ...(settles ? { settles: true } : {}),
@@ -86,7 +80,7 @@ export function WikiQuestionsPage({ mode }: { mode?: 'shadow' | 'primary' | unde
 
   return (
     <>
-      <PageHeader title="Wiki questions" project={selected} />
+      <PageHeader title="Wiki Questions" project={selected} />
       <p className="muted">
         What agents, reverts and the calendar could not decide for themselves. Pick a side or answer in your
         own words; when the answer settles canon, make it a ruling and your words are kept as one. Agents see
@@ -96,14 +90,6 @@ export function WikiQuestionsPage({ mode }: { mode?: 'shadow' | 'primary' | unde
         {status?.doing && !status.done && <p>{status.doing}</p>}
         {status?.done && <p className={status.failed ? 'bad' : 'ok'}>{status.done}</p>}
       </div>
-      <fieldset className="inline" aria-label="Which wiki">
-        {(['trial', 'live'] as const).map((w) => (
-          <label key={w} className="inline">
-            <input type="radio" name="wiki" checked={which === w} onChange={() => setWhich(w)} />{' '}
-            {w === 'trial' ? 'Trial wiki' : 'Live wiki'}
-          </label>
-        ))}
-      </fieldset>
 
       <section className="card" aria-labelledby="wqo-h">
         <h2 id="wqo-h">Open questions</h2>
@@ -115,12 +101,12 @@ export function WikiQuestionsPage({ mode }: { mode?: 'shadow' | 'primary' | unde
           <>
             {!open.data.writable && (
               <p className="muted" data-testid="questions-live-note">
-                The live wiki is a shadow of LegendKeeper: its questions are shown here, and answered once the
-                wiki is primary. Answer in the trial wiki to try it.
+                The wiki is a shadow of LegendKeeper: its questions are shown here, and answered once the wiki
+                is primary.
               </p>
             )}
             {open.data.questions.length === 0 ? (
-              <Empty>No open questions in the {which === 'trial' ? 'trial' : 'live'} wiki.</Empty>
+              <Empty>No open questions.</Empty>
             ) : (
               open.data.questions.map((q) => (
                 <Question
