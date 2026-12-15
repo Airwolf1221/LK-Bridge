@@ -1562,6 +1562,20 @@ mark {
 .timeline-date {
   font-weight: 600;
 }
+/* W4d.1 (ADR 0128): an event that lasted (a span) is drawn as a bar beside its dates. */
+.timeline-lasts {
+  position: relative;
+}
+.timeline-bar {
+  display: inline-block;
+  width: 2.2rem;
+  height: 0.45rem;
+  margin-right: 0.4rem;
+  vertical-align: middle;
+  border-radius: 0.25rem;
+  background: var(--accent, #5a6fb0);
+  opacity: 0.75;
+}
 .phases {
   margin: 0.3rem 0 0;
   padding-left: 1.2rem;

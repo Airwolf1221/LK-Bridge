@@ -51,6 +51,8 @@ export interface EntityPageData {
   type: string;
   typeLabel: string;
   name: { name: string; truth: string; reason?: string };
+  /** W4d.1: its present name, when the page's date finds it under another. */
+  presentName?: string | null;
   otherNames: { name: string; truth: string; reason?: string }[];
   /** W4c.2: each with its name fact, to edit. */
   names: { name: string; start: string | null; end: string | null; current: boolean; fact?: string }[];

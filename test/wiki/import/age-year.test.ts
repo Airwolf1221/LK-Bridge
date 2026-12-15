@@ -83,8 +83,9 @@ describe('a year-only Age-year is clipped to its Age', () => {
     });
     const third = minuteOf({ kind: 'year', year: Y - 3 });
     const lastOf3A = minuteOf({ kind: 'exact', year: Y, month: 'jan', day: 1 });
+    // W4d.1 (ADR 0128): a timeline event with an end lasted: a span, its end still clipped to the Age.
     expect(eventDate(cal, third, lastOf3A, 1)).toEqual({
-      kind: 'bounded',
+      kind: 'span',
       from: { kind: 'year', year: Y - 3 },
       to: { kind: 'exact', year: Y, month: 'apr', day: 17 },
     });

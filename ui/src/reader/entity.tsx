@@ -457,6 +457,8 @@ function TimelineTab({ uid }: { uid: string }) {
       role: string | null;
       date: string | null;
       precision: string;
+      /** W4d.1 (ADR 0128): it lasted (a span), drawn as a bar. */
+      lasts?: true;
       life?: string;
       /** W4c.2: the event's date fact, to edit. */
       dateFact?: string;
@@ -470,7 +472,13 @@ function TimelineTab({ uid }: { uid: string }) {
     <EditContext.Provider value={edit}>
       <ol className="timeline" data-testid="timeline">
         {r.data.events.map((e) => (
-          <li key={`${e.uid}-${e.role ?? ''}-${e.life ?? ''}`}>
+          <li
+            key={`${e.uid}-${e.role ?? ''}-${e.life ?? ''}`}
+            className={e.lasts ? 'timeline-lasts' : undefined}
+          >
+            {e.lasts && (
+              <span className="timeline-bar" aria-label="lasted" title={`lasted ${e.date ?? ''}`} />
+            )}
             <EditableFact fact={e.dateFact} label={`the date of ${e.name}`}>
               <span className="timeline-date">{e.date ?? 'Undated'}</span>
               <span className="muted small-text"> ({e.precision})</span>
@@ -755,6 +763,11 @@ function EntityArticle({
               {page.name.name}
               <Truth truth={page.name.truth} {...(page.name.reason ? { reason: page.name.reason } : {})} />
             </h1>
+            {page.presentName && (
+              <p className="small-text muted" data-testid="present-name">
+                Known now as {page.presentName}
+              </p>
+            )}
             {page.otherNames.length > 0 && (
               <p className="small-text muted">
                 Also, at this date:{' '}

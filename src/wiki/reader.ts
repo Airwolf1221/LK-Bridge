@@ -273,6 +273,8 @@ export interface EntityPage {
   /** Its name as of the date, and how true that is. */
   readonly name: { readonly name: string; readonly truth: string; readonly reason?: string };
   /** Other names that may hold at the date (possibly, unresolved, contested). */
+  /** W4d.1 (ADR 0128): its present name, when the page's date finds it under another. */
+  readonly presentName: string | null;
   readonly otherNames: readonly { name: string; truth: string; reason?: string }[];
   /** Every name it has had, with its dates (W4c.2: and its name fact, to edit). */
   readonly names: readonly {
@@ -408,6 +410,8 @@ export function entityPage(svc: WikiService, slug: string, ref: string, date: Re
     type: e.type_key,
     typeLabel,
     name: { name: name.name, truth: name.truth, ...(name.reason ? { reason: name.reason } : {}) },
+    // W4d.1 (ADR 0128, item 6): the name it lived under at the date heads the page; its present name stands beside it.
+    presentName: name.name !== e.display_name ? e.display_name : null,
     otherNames: names.filter((n) => n !== name),
     names: view.names.map((n, i) => ({
       ...n,
@@ -574,6 +578,7 @@ const PRECISION: Record<DateSpec['kind'], string> = {
   year: 'year',
   approximate: 'approximate',
   bounded: 'between two dates',
+  span: 'lasting from one date to another',
   event: 'at an event',
   relative: 'relative to an event',
   unknown: 'unknown',
@@ -685,6 +690,7 @@ export function timelineTab(svc: WikiService, slug: string, ref: string) {
       role: r.role,
       date: spec ? say.date(spec) : null,
       precision: spec ? PRECISION[spec.kind] : 'undated',
+      ...(spec?.kind === 'span' ? { lasts: true as const } : {}),
       ...(r.date_fact ? { dateFact: r.date_fact } : {}),
       ...(r.via !== e.id ? { life: svc.store.entity(r.via).display_name } : {}),
     };

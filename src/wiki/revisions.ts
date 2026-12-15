@@ -38,6 +38,8 @@ import { merge3 } from './merge.js';
 import { narrativeSchema, supersededSchema } from './narrative.js';
 import { isHousekeeping } from './wording.js';
 import { wikiChanged } from './events.js';
+import { stillCompeting } from './contests.js';
+import { overlapsOf, type Overlap } from './checks/overlaps.js';
 import { between, spread } from './order.js';
 import { Findings, type FindingRow } from './checks/findings.js';
 import {
@@ -545,6 +547,11 @@ export interface ApplyResult {
    * (link them with resolve_name if they are entities).
    */
   readonly alsoUnlinked?: readonly AlsoUnlinked[];
+  /**
+   * W4d.1 (ADR 0128, item 5): one-at-a-time facts of one subject this revision left overlapping: a warning, never a
+   * refusal.
+   */
+  readonly overlaps?: readonly Overlap[];
 }
 
 export interface RevertReport {
@@ -865,6 +872,9 @@ export class Revisions {
     const run = new Applier(this.store, rev);
     for (const op of JSON.parse(rev.ops) as Op[]) run.op(op);
     const revert = rev.reverts !== null ? this.revertAll(run, rev) : undefined;
+    // W4d.1 (ADR 0128, item 2): a contest one of whose facts this revision retracted, changed or set again is
+    // recalculated (a reverting revision's contests were put back by the revert itself).
+    if (rev.reverts === null) run.recalculateContests();
     const settled = this.store.settle(rev.wiki_id, rev.id, run.touched);
     const changes =
       this.db
@@ -901,6 +911,10 @@ export class Revisions {
           .prepare<[number], { n: number }>('SELECT COUNT(*) AS n FROM changes WHERE revision_id = ?')
           .get(rev.id)?.n ?? changes)
       : changes;
+    const overlaps =
+      rev.author !== UNCHECKED_AUTHOR && rev.reverts === null
+        ? overlapsOf(this.store, rev.wiki_id, run.touched.facts)
+        : [];
     const brief = (f: FindingRow, again?: boolean) => ({
       uid: f.uid,
       kind: f.kind,
@@ -923,6 +937,7 @@ export class Revisions {
             ...(live.alsoUnlinked.length ? { alsoUnlinked: live.alsoUnlinked } : {}),
           }
         : {}),
+      ...(overlaps.length ? { overlaps } : {}),
     };
     const state = live && live.raised.length + live.again.length === 0 ? 'verified' : 'applied';
     this.db
@@ -994,11 +1009,40 @@ export class Revisions {
     }
     const changed = changedBy(this.store, rev.id);
     checkIntegrity(this.store, changed);
+    // W4d.1 (ADR 0128, item 3; BR-020): the open findings citing a fact this revision retracted or changed are examined
+    // again, each by the check that raised it, and resolved (never dismissed) when they no longer hold.
+    const citing = new Findings(this.store).openCiting(
+      rev.wiki_id,
+      changed
+        .filter((c) => c.kind === 'fact' && c.before !== null)
+        .map((c) => this.store.uidOf('fact', c.id)),
+    );
+    const again = (kind: string, item: 'fact' | 'block') =>
+      citing
+        .filter((f) => f.kind === kind && f.item_kind === item && f.item_id !== null)
+        .map((f) => f.item_id!);
     const blocks = [
-      ...new Set([...proseChanged(changed).map((c) => c.id), ...proseRecheck(this.store, changed)]),
+      ...new Set([
+        ...proseChanged(changed).map((c) => c.id),
+        ...proseRecheck(this.store, changed),
+        ...again('prose', 'block'),
+        ...again('deduction', 'block'),
+      ]),
     ].filter((id) => !inNarrative.get(id));
-    const lives = checkLifeSpans(this.store, rev.wiki_id, changed);
-    const deductions = checkDeductions(this.store, rev.wiki_id, changed);
+    const lives = checkLifeSpans(this.store, rev.wiki_id, changed, again('lifespan', 'fact'));
+    const deductions = checkDeductions(this.store, rev.wiki_id, changed, [
+      ...again('deduction', 'fact'),
+      ...citing
+        .filter((f) => f.kind === 'deduction')
+        .flatMap((f) => {
+          const u = (JSON.parse(f.details) as { fact?: string }).fact;
+          try {
+            return u ? [this.store.fact(u).id] : [];
+          } catch {
+            return [];
+          }
+        }),
+    ]);
     const prose = checkProse(this.store, rev.wiki_id, blocks, {
       dictionary: dict,
       vocabulary: blocks.length
@@ -1021,6 +1065,7 @@ export class Revisions {
       ...unlinked.examined,
     ]);
     for (const c of changed) if (c.kind === 'block' || c.kind === 'fact') items.add(`${c.kind}:${c.id}`);
+    for (const f of citing) if (f.item_kind && f.item_id !== null) items.add(`${f.item_kind}:${f.item_id}`);
     const rec = new Findings(this.store).reconcile(
       rev.wiki_id,
       rev.id,
@@ -1729,6 +1774,28 @@ class Applier {
   // ------------------------------------------------------------------------------------------ side effects (W3a)
 
   private sideSeq = 0;
+
+  /**
+   * W4d.1 (ADR 0128, item 2; BR-019): every open contest a fact of this revision belongs to is recalculated: settled when
+   * its standing facts no longer compete (src/wiki/contests.ts), as a side effect, so a revert opens it again.
+   */
+  recalculateContests(): void {
+    const ids = new Set<number>();
+    const of = this.db.prepare<[number], { contest_id: number | null }>(
+      'SELECT contest_id FROM facts WHERE id = ?',
+    );
+    for (const id of this.touched.facts) {
+      const c = of.get(id)?.contest_id;
+      if (c !== null && c !== undefined) ids.add(c);
+    }
+    const state = this.db.prepare<[number], { state: string }>('SELECT state FROM contests WHERE id = ?');
+    for (const c of ids)
+      if (state.get(c)?.state === 'open' && !stillCompeting(this.db, c))
+        this.side(
+          { sql: "UPDATE contests SET state = 'settled' WHERE id = ?", params: [c] },
+          { sql: "UPDATE contests SET state = 'open' WHERE id = ?", params: [c] },
+        );
+  }
 
   /**
    * Runs a statement on a record that has no history of its own (a link, a tag, a question's or ruling's scope, a

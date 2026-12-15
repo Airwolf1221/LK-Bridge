@@ -8,7 +8,7 @@
  */
 import { collectionChangeWords } from './collection-store.js';
 import type { Narrative, Superseded } from './narrative.js';
-import { judge, describer, type Judgement } from './asof.js';
+import { judge, judgeEventDate, describer, type Judgement } from './asof.js';
 import {
   datePointSchema,
   dateSpecSchema,
@@ -106,8 +106,13 @@ export interface EntityView {
 export interface AsOf {
   readonly entity: { uid: string; type: string; currentName: string };
   readonly date: { text: string; lo: number; hi: number };
-  /** The names it went by then (true or possibly). */
+  /** The names it went by then (true or possibly); a retrospective name (W4d.3) never counts. */
   readonly names: readonly { name: string; truth: string; reason?: string }[];
+  /**
+   * W4d.1 (ADR 0128, item 6): the name it lived under at the date (one it certainly held then, else one it possibly
+   * held), beside its present name; null when no name fact covers the date.
+   */
+  readonly livedName: string | null;
   readonly facts: readonly FactAt[];
   /** A person's lives, each with its own facts at the date. */
   readonly incarnations: readonly { uid: string; ordinal: number; name: string; facts: readonly FactAt[] }[];
@@ -130,6 +135,11 @@ export interface AsOf {
     role: string | null;
     date: string;
     via: string;
+    /**
+     * W4d.1 (ADR 0128): whether it was going on (a span: true throughout) or happened (one moment) within the date:
+     * true, or possibly when its date is not precise enough to say.
+     */
+    truth: 'true' | 'possibly';
   }[];
 }
 
@@ -164,7 +174,14 @@ export interface ChronologyView {
   /** Dated events, in date order (the earliest moment each could be); `offset` and `limit` page them. */
   readonly total: number;
   readonly offset: number;
-  readonly events: readonly { uid: string; name: string; date: string; participants: string[] }[];
+  readonly events: readonly {
+    uid: string;
+    name: string;
+    date: string;
+    participants: string[];
+    /** W4d.1 (ADR 0128): it lasted (a span), drawn as a bar; absent for an event at one moment. */
+    lasts?: true;
+  }[];
   /** Events with no date, or an unknown one: listed beside the chronology, never placed on it. */
   readonly undated: { readonly count: number; readonly names: readonly string[] };
 }
@@ -619,6 +636,8 @@ export class WikiService {
       after?: string | undefined;
       before?: string | undefined;
     },
+    /** W4d.1 (ADR 0128, item 4): the local refs the revision already uses; new blocks' refs avoid them. */
+    taken?: Set<string>,
   ): EditPlan {
     const d = this.document(input.document);
     const w = this.wiki(wiki);
@@ -629,6 +648,7 @@ export class WikiService {
       blocks: d.blocks,
       resolve: (t) => this.resolveMention(wiki, t),
       ctx: this.markdownContext(),
+      ...(taken ? { taken } : {}),
     });
   }
 
@@ -853,23 +873,28 @@ export class WikiService {
         phases,
       });
     }
+    const incarnations = lives.map((l) => ({
+      uid: l.uid,
+      ordinal: l.ordinal,
+      name: l.display_name,
+      facts: this.factsAt(l.id, q, say, o.includeFalse === true),
+    }));
+    // A name held then: the entity's own name facts, then its lives' (a life may carry the name it lived under).
+    const names = [...facts, ...incarnations.flatMap((l) => l.facts)]
+      .filter((f) => f.property === 'name' && f.role !== 'retrospective' && f.truth !== 'false')
+      .map((f) => ({
+        name: typeof f.value === 'string' ? f.value : '',
+        truth: f.truth,
+        ...(f.reason ? { reason: f.reason } : {}),
+      }));
+    const lived = names.find((n) => n.truth === 'true') ?? names.find((n) => n.truth === 'possibly');
     return {
       entity: { uid: e.uid, type: e.type_key, currentName: e.display_name },
       date: { text: say.date(date), lo: q.lo, hi: q.hi },
-      names: facts
-        .filter((f) => f.property === 'name')
-        .map((f) => ({
-          name: typeof f.value === 'string' ? f.value : '',
-          truth: f.truth,
-          ...(f.reason ? { reason: f.reason } : {}),
-        })),
+      names,
+      livedName: lived?.name ?? null,
       facts,
-      incarnations: lives.map((l) => ({
-        uid: l.uid,
-        ordinal: l.ordinal,
-        name: l.display_name,
-        facts: this.factsAt(l.id, q, say, o.includeFalse === true),
-      })),
+      incarnations,
       relationships,
       events: this.eventsWithin(
         e.id,
@@ -889,6 +914,7 @@ export class WikiService {
   ): AsOf['events'][number][] {
     const ids = [entityId, ...lives];
     const marks = ids.map(() => '?').join(', ');
+    const cal = this.store.calendar(this.store.entity(entityId).wiki_id);
     return this.db
       .prepare<
         (number | string)[],
@@ -899,9 +925,10 @@ export class WikiService {
           value_entity: number;
           value_date: string;
           value_lo: number;
+          value_hi: number;
         }
       >(
-        `SELECT ev.uid, ev.display_name, p.role, p.value_entity, d.value_date, d.value_lo
+        `SELECT ev.uid, ev.display_name, p.role, p.value_entity, d.value_date, d.value_lo, d.value_hi
            FROM facts p JOIN entities ev ON ev.id = p.subject_id
            JOIN facts d ON d.subject_id = ev.id AND d.property = 'date' AND d.deleted = 0
           WHERE p.property = 'participant' AND p.deleted = 0 AND p.value_entity IN (${marks})
@@ -909,14 +936,19 @@ export class WikiService {
           ORDER BY d.value_lo, ev.display_name`,
       )
       .all(...ids, q.hi, q.lo)
-      .map((r) => ({
-        kind: 'event' as const,
-        uid: r.uid,
-        name: r.display_name,
-        role: r.role,
-        date: say.date(JSON.parse(r.value_date) as DateSpec),
-        via: this.store.uidOf('entity', r.value_entity),
-      }));
+      .map((r) => {
+        const d = JSON.parse(r.value_date) as DateSpec;
+        const truth = judgeEventDate(cal, d, { lo: r.value_lo, hi: r.value_hi }, q);
+        return {
+          kind: 'event' as const,
+          uid: r.uid,
+          name: r.display_name,
+          role: r.role,
+          date: say.date(d),
+          via: this.store.uidOf('entity', r.value_entity),
+          truth: truth === 'true' ? ('true' as const) : ('possibly' as const),
+        };
+      });
   }
 
   /**
@@ -1197,12 +1229,16 @@ export class WikiService {
       href: viewHref('chronology'),
       total,
       offset,
-      events: rows.map((r) => ({
-        uid: r.uid,
-        name: r.display_name,
-        date: say.date(JSON.parse(r.value_date) as DateSpec),
-        participants: parts.all(r.id).map((p) => p.display_name),
-      })),
+      events: rows.map((r) => {
+        const d = JSON.parse(r.value_date) as DateSpec;
+        return {
+          uid: r.uid,
+          name: r.display_name,
+          date: say.date(d),
+          participants: parts.all(r.id).map((p) => p.display_name),
+          ...(d.kind === 'span' ? { lasts: true as const } : {}),
+        };
+      }),
       undated: { count: undated.length, names: undated.slice(0, 50) },
     };
   }
@@ -1691,6 +1727,11 @@ export class WikiService {
    * W3b amendment: what a draft creates, so later calls in the same draft can name it: each `$ref` with its operation,
    * and for an entity or document its type and name.
    */
+  /** W4d.1 (ADR 0128, item 4): every local ref a draft's operations make or use (`$…`), to plan new ones beside them. */
+  draftRefsUsed(revision: string): Set<string> {
+    return refsIn(JSON.parse(this.revisions.revision(revision).ops) as unknown[]);
+  }
+
   draftRefs(
     revision: string,
   ): { ref: string; kind: 'entity' | 'document' | 'other'; name?: string; type?: string }[] {
@@ -2392,6 +2433,19 @@ export function isFormerName(
   current: string,
 ): boolean {
   return f.property === 'name' && (f.end_date !== null || f.value_text !== current);
+}
+
+/** W4d.1 (ADR 0128, item 4): every `$ref` string anywhere in some operations (made or used). */
+export function refsIn(ops: readonly unknown[]): Set<string> {
+  const out = new Set<string>();
+  const walk = (x: unknown): void => {
+    if (typeof x === 'string') {
+      if (/^\$[A-Za-z0-9_.:-]+$/.test(x)) out.add(x);
+    } else if (Array.isArray(x)) x.forEach(walk);
+    else if (x && typeof x === 'object') Object.values(x).forEach(walk);
+  };
+  walk(ops);
+  return out;
 }
 
 /** A user's words as an FTS5 query: each word quoted (no operators), the last one a prefix. */

@@ -45,6 +45,12 @@ export interface EditRequest {
   readonly resolve: (target: string) => string;
   /** For reading anchors written without attributes the way the writer would have written them. */
   readonly ctx: MarkdownContext;
+  /**
+   * W4d.1 (ADR 0128, item 4; BR-004, BR-014): the local refs the revision already uses (its draft's, and those planned
+   * before in the same call). New blocks get `$n…` refs none of them has, and each is added to it, so several edits in
+   * one revision never collide.
+   */
+  readonly taken?: Set<string>;
 }
 
 export type PlannedOp =
@@ -321,7 +327,9 @@ export function planEdit(req: EditRequest): EditPlan {
     const place = (): { after?: string | null; before?: string | null } =>
       prevRef !== null ? { after: prevRef } : lead && (lead.after || lead.before) ? lead : {};
     if (it.uid === null) {
-      const ref = `$n${++k}`;
+      let ref = `$n${++k}`;
+      while (req.taken?.has(ref)) ref = `$n${++k}`;
+      req.taken?.add(ref);
       ops.push({ op: 'insert_block', ref, document: req.document, ...place(), content: it.content });
       inserted++;
       prevRef = ref;

@@ -34,6 +34,11 @@ import {
 
 // --------------------------------------------------------------------------------------------- what a revision changed
 
+/** The person a life belongs to, or the entity itself (the identity a claim is about). */
+function personOf(store: WikiStore, id: number): number {
+  return store.entity(id).person_id ?? id;
+}
+
 /** The name a finding uses for an entity: a life goes by its person’s name (a life keeps the name it was made with). */
 function whoIs(store: WikiStore, id: number): string {
   const e = store.entity(id);
@@ -324,21 +329,32 @@ export function checkLifeSpans(
   store: WikiStore,
   wikiId: number,
   changed: readonly Changed[],
+  /** W4d.1 (ADR 0128, item 3): facts to examine again besides those changed (the items of findings citing them). */
+  extra: readonly number[] = [],
 ): { found: Found[]; examined: Set<string> } {
   const db = store.db;
   const spans = new LifeSpans(store, wikiId);
   const examined = new Set<string>();
-  const facts = new Set<number>();
+  const facts = new Set<number>(extra);
   const subjects = new Set<number>();
   const events = new Set<number>();
   for (const c of changed) {
     if (c.kind !== 'fact') continue;
     examined.add(`fact:${c.id}`);
     const f = store.fact(c.id);
-    if (f.deleted) continue;
-    facts.add(f.id);
+    // W4d.1 (ADR 0128, item 3; BR-020): a birth or death retracted (or an event's date) moves the bound as much as one
+    // set: its subject's facts are examined again, so the findings it raised resolve.
     if (f.property === 'born' || f.property === 'died') subjects.add(f.subject_id);
     if (f.property === 'date') events.add(f.subject_id);
+    const was = c.before as { property?: string; subject?: string } | null;
+    if (was && (was.property === 'born' || was.property === 'died') && was.subject)
+      try {
+        subjects.add(store.entity(was.subject).id);
+      } catch {
+        // its subject is gone: nothing of it to examine
+      }
+    if (f.deleted) continue;
+    facts.add(f.id);
     if (
       f.property === 'participant' &&
       f.role &&
@@ -700,6 +716,7 @@ export function checkProse(
     return out;
   };
   const eraRe = dateRegex(store, wikiId);
+  const claims = new Set<string>();
   for (const blockId of blocks) {
     const b = store.block(blockId);
     if (b.deleted) continue;
@@ -767,6 +784,10 @@ export function checkProse(
             const ref = withValue[0]!.r.t;
             const theirs = identityOf(ref.entity).values.get(property)!;
             const name = whoIs(store, ref.entity);
+            // W4d.1 (ADR 0128, item 3; BR-026): one finding for one claim, however many values its words stand for.
+            const claim = `${b.id}|${personOf(store, ref.entity)}|${property}|${normName(hit.phrase)}|${normName(s.text)}`;
+            if (claims.has(claim)) continue;
+            claims.add(claim);
             found.push({
               kind: 'prose',
               key: `prose:${b.uid}:${store.uidOf('entity', ref.entity)}:${property}:${normName(value)}`,
@@ -917,10 +938,12 @@ export function checkDeductions(
   store: WikiStore,
   wikiId: number,
   changed: readonly Changed[],
+  /** W4d.1 (ADR 0128, item 3): facts to examine again besides those changed. */
+  extra: readonly number[] = [],
 ): { found: Found[]; examined: Set<string> } {
   const db = store.db;
   const examined = new Set<string>();
-  const facts = new Set<number>();
+  const facts = new Set<number>(extra);
   for (const c of changed) {
     if (c.kind !== 'fact') continue;
     facts.add(c.id);

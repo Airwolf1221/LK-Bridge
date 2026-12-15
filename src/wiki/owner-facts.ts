@@ -46,6 +46,8 @@ export const dateInputSchema = z.discriminatedUnion('kind', [
     })
     .strict(),
   z.object({ kind: z.literal('bounded'), from: z.string().max(100), to: z.string().max(100) }).strict(),
+  /** W4d.1 (ADR 0128): lasting from one date to another, both included (a duration, true throughout). */
+  z.object({ kind: z.literal('span'), from: z.string().max(100), to: z.string().max(100) }).strict(),
   /** At an event (an event entity, by uid or any name). */
   z.object({ kind: z.literal('event'), event: z.string().max(300) }).strict(),
   z
@@ -125,10 +127,12 @@ export function readDateInput(svc: WikiService, slug: string, input: DateInput):
       };
       break;
     }
-    case 'bounded': {
-      const from = point(svc, slug, input.from, 'the earliest it can be');
-      const to = point(svc, slug, input.to, 'the latest it can be');
-      date = { kind: 'bounded', from, to };
+    case 'bounded':
+    case 'span': {
+      const span = input.kind === 'span';
+      const from = point(svc, slug, input.from, span ? 'when it began' : 'the earliest it can be');
+      const to = point(svc, slug, input.to, span ? 'when it ended' : 'the latest it can be');
+      date = { kind: input.kind, from, to };
       const cal = svc.calendar(slug);
       const range = (d: typeof from) =>
         d.kind === 'year'
@@ -139,7 +143,9 @@ export function readDateInput(svc: WikiService, slug: string, input: DateInput):
       if (range(from).lo > range(to).hi)
         throw new WikiError(
           'INVALID',
-          `The earliest (${describer(svc.store, svc.wiki(slug).id).date(from)}) is after the latest.`,
+          span
+            ? `It begins (${describer(svc.store, svc.wiki(slug).id).date(from)}) after it ends.`
+            : `The earliest (${describer(svc.store, svc.wiki(slug).id).date(from)}) is after the latest.`,
         );
       break;
     }
@@ -196,7 +202,8 @@ function formInput(svc: WikiService, slug: string, d: DateSpec): Omit<FormDate, 
       };
     }
     case 'bounded':
-      return { input: { kind: 'bounded', from: say.date(d.from), to: say.date(d.to) }, words, events: [] };
+    case 'span':
+      return { input: { kind: d.kind, from: say.date(d.from), to: say.date(d.to) }, words, events: [] };
     case 'event':
       return { input: { kind: 'event', event: d.event }, words, events: [name(d.event)] };
     case 'relative':

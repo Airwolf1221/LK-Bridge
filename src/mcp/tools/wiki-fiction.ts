@@ -521,11 +521,16 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
           }
           const blocks = c.svc.document(doc).blocks;
           ops.push(
-            ...c.svc.planMarkdown(c.slug, {
-              document: doc,
-              markdown: it.markdown,
-              ...(blocks.length ? { after: blocks[blocks.length - 1]!.uid } : {}),
-            }).ops,
+            // W4d.1 (ADR 0128, item 4): every item's new blocks get refs of their own in the one revision.
+            ...c.svc.planMarkdown(
+              c.slug,
+              {
+                document: doc,
+                markdown: it.markdown,
+                ...(blocks.length ? { after: blocks[blocks.length - 1]!.uid } : {}),
+              },
+              taken,
+            ).ops,
           );
         }
         ops.push(...kit.nameOps(c, a.names as never, undefined, taken));

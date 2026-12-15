@@ -117,8 +117,9 @@ describe('the first import', () => {
     expect((coronation.value as { date: unknown }).date).toEqual({ kind: 'year', year: expect.any(Number) });
     expect((coronation.value as { text: string }).text).toBe('5A 900');
     const ford = dateOf('The Red Ford')!;
-    expect((ford.value as { date: { kind: string } }).date.kind).toBe('bounded');
-    expect((ford.value as { text: string }).text).toBe('between Isar 3rd, 5A 910 and Isar 5th, 5A 910');
+    // W4d.1 (ADR 0128): a timeline range lasted from its start to its end: a span, not a moment between them.
+    expect((ford.value as { date: { kind: string } }).date.kind).toBe('span');
+    expect((ford.value as { text: string }).text).toBe('Isar 3rd, 5A 910 – Isar 5th, 5A 910');
     // The coronation's participant (its uri), and no date given to the undated one.
     const parts = svc
       .asOf(WIKI, 'Coronation of Ashar', svc.present(WIKI)!.date)

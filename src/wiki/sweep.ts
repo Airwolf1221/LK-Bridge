@@ -24,11 +24,17 @@ interface RunRow {
   readonly handed: number;
   readonly started_at: number;
   readonly finished_at: number | null;
+  readonly active_at: number | null;
 }
 
 /** How much of each document a handed-out entity carries (the rest: wiki_read, from nextBlock). */
 const DOC_CHARS = 6000;
 const FACTS_SHOWN = 80;
+/**
+ * W4d.1 (ADR 0128, item 7): how long an unfinished run still holds the entities it handed out and has not recorded:
+ * while it has had activity within this time and is not summarised, another run leaves them out.
+ */
+export const SWEEP_HOLD_MS = 6 * 60 * 60 * 1000;
 
 /**
  * The latest revision that changed an entity: itself, its lives, their facts, documents and blocks. Deleted rows count
@@ -79,16 +85,26 @@ export class Sweeps {
   start(cap: number): RunRow {
     const uid = this.svc.store.uid('sw');
     this.db
-      .prepare('INSERT INTO sweep_runs (uid, wiki_id, cap, started_at) VALUES (?, ?, ?, ?)')
-      .run(uid, this.w.id, cap, this.svc.store.now());
+      .prepare('INSERT INTO sweep_runs (uid, wiki_id, cap, started_at, active_at) VALUES (?, ?, ?, ?, ?)')
+      .run(uid, this.w.id, cap, this.svc.store.now(), this.svc.store.now());
     return this.run(uid);
   }
 
-  /** The entities to review next, in order, leaving out those this run has handed out. */
+  /** A run's last activity: handing out or recording. */
+  private touch(run: RunRow): void {
+    this.db.prepare('UPDATE sweep_runs SET active_at = ? WHERE id = ?').run(this.svc.store.now(), run.id);
+  }
+
+  /**
+   * The entities to review next, in order, leaving out those this run has handed out and (W4d.1, ADR 0128) those
+   * another unfinished run still holds: handed out there and not yet recorded, while that run has had activity within
+   * SWEEP_HOLD_MS and is not summarised. A run abandoned for longer lets them go.
+   */
   private queue(run: RunRow, limit: number) {
+    const since = this.svc.store.now() - SWEEP_HOLD_MS;
     return this.db
       .prepare<
-        [number, number, number],
+        [number, number, number, number, number],
         {
           id: number;
           uid: string;
@@ -105,13 +121,18 @@ export class Sweeps {
                   (SELECT r.revision_id FROM sweep_reviews r WHERE r.entity_id = e.id ORDER BY r.reviewed_at DESC, r.id DESC LIMIT 1) AS reviewed_rev
              FROM entities e
             WHERE e.wiki_id = ? AND e.deleted = 0 AND e.person_id IS NULL
-              AND NOT EXISTS (SELECT 1 FROM sweep_handed h WHERE h.run_id = ? AND h.entity_id = e.id))
+              AND NOT EXISTS (SELECT 1 FROM sweep_handed h WHERE h.run_id = ? AND h.entity_id = e.id)
+              AND NOT EXISTS (
+                SELECT 1 FROM sweep_handed h JOIN sweep_runs o ON o.id = h.run_id
+                 WHERE h.entity_id = e.id AND o.wiki_id = e.wiki_id AND o.id <> ? AND o.finished_at IS NULL
+                   AND COALESCE(o.active_at, o.started_at) >= ?
+                   AND NOT EXISTS (SELECT 1 FROM sweep_reviews r WHERE r.run_id = o.id AND r.entity_id = e.id)))
          SELECT * FROM cand
           ORDER BY (reviewed_at IS NOT NULL AND last_rev > COALESCE(reviewed_rev, 0)) DESC,
                    reviewed_at IS NOT NULL, reviewed_at, id
           LIMIT ?`,
       )
-      .all(this.w.id, run.id, limit);
+      .all(this.w.id, run.id, run.id, since, limit);
   }
 
   /**
@@ -128,6 +149,7 @@ export class Sweeps {
     const hand = this.db.prepare('INSERT OR IGNORE INTO sweep_handed (run_id, entity_id) VALUES (?, ?)');
     for (const p of picked) hand.run(run.id, p.id);
     this.db.prepare('UPDATE sweep_runs SET handed = handed + ? WHERE id = ?').run(picked.length, run.id);
+    this.touch(run);
     const ctx = this.svc.markdownContext();
     const revUid = (id: number) => this.revisionUid(id);
     const when = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -196,7 +218,7 @@ export class Sweeps {
         ? {
             done:
               picked.length < want
-                ? 'Every entity has been handed out: review these, then ask for the summary (wiki_sweep summary).'
+                ? 'Every entity has been handed out, or is held by another unfinished run active in the last 6 hours: review these, then ask for the summary (wiki_sweep summary).'
                 : `The night’s cap (${run.cap}) is reached: review these, then ask for the summary (wiki_sweep summary).`,
           }
         : {}),
@@ -265,6 +287,7 @@ export class Sweeps {
         o.note?.slice(0, 500) ?? null,
         this.svc.store.now(),
       );
+    this.touch(run);
     // W4c.5 (ADR 0126): the revisions a review names as its fixes are the nightly sweep's, an author of its own on Review.
     if (revs.length)
       this.db

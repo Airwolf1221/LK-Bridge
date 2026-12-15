@@ -175,6 +175,21 @@ export class Findings {
     return out;
   }
 
+  /**
+   * W4d.1 (ADR 0128, item 3; BR-020): the open findings of the revision checks' kinds that cite a fact (its uid in their
+   * details), so a revision that retracts or changes the fact examines them again and resolves those that no longer hold.
+   */
+  openCiting(wikiId: number, factUids: readonly string[]): FindingRow[] {
+    if (!factUids.length) return [];
+    const q = this.db.prepare<[number, string], FindingRow>(
+      `SELECT * FROM findings WHERE wiki_id = ? AND state = 'open' AND kind IN ('lifespan', 'prose', 'deduction')
+          AND instr(details, ?) > 0`,
+    );
+    const out = new Map<number, FindingRow>();
+    for (const u of factUids) for (const r of q.all(wikiId, `"${u}"`)) out.set(r.id, r);
+    return [...out.values()];
+  }
+
   /** Closes a finding, and verifies each revision none of whose findings is still open. */
   private close(
     f: FindingRow,

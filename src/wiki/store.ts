@@ -835,6 +835,27 @@ export class WikiStore {
       throw new WikiError('NOT_FOUND', `No entity ${valueEntity.uid}.`);
     for (const d of [s.start, s.end, s.value.kind === 'date' ? s.value.date : null])
       if (d) dateSpecSchema.parse(d);
+    // W4d.1 (ADR 0128): a span lasts; a fact's start and end are each one moment, and so are a birth and a death.
+    if (!s.deleted) {
+      for (const [d, which] of [
+        [s.start, 'start'],
+        [s.end, 'end'],
+      ] as const)
+        if (d?.kind === 'span')
+          throw new WikiError(
+            'INVALID',
+            `A fact's ${which} is one moment, not a span: give when it began as start and when it ended as end, or “between A and B” where the ${which} is only known to fall between them.`,
+          );
+      if (
+        s.value.kind === 'date' &&
+        s.value.date.kind === 'span' &&
+        (s.property === 'born' || s.property === 'died')
+      )
+        throw new WikiError(
+          'INVALID',
+          `${s.property === 'born' ? 'A birth' : 'A death'} is a moment, not a span: give its date, or “between A and B” where it is only known to fall between them${s.property === 'died' ? '; a resuscitation is the death’s end (end)' : ''}.`,
+        );
+    }
     // An event's date anchored (through other events) to itself would never settle.
     if (s.property === 'date' && s.value.kind === 'date' && !s.deleted)
       for (const a of anchorsOf(s.value.date)) {
