@@ -78,7 +78,7 @@ describe('points, in revisions', () => {
   it('records, rewords, narrows and settles a point; each revision reverts', () => {
     const m = svc.entity(W, 'Mehrana al-Khalid');
     const [f1, f2] = svc.db
-      .prepare<[number], { uid: string }>(
+      .prepare<[number, number], { uid: string }>(
         'SELECT f.uid FROM facts f JOIN entities e ON e.id = f.subject_id WHERE (e.id = ? OR e.person_id = ?) AND f.deleted = 0 ORDER BY f.id LIMIT 2',
       )
       .all(svc.store.entity(m.uid).id, svc.store.entity(m.uid).id)
