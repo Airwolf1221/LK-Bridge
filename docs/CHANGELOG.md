@@ -27,8 +27,14 @@ decisions of 14 December.
 - **Links are recorded by what they join, never their ids**, for `set_link` and for merges: reverting a link's
   addition or removal, or a merge, after other links have come and gone never touches another link.
 - **Empty passages survive the editor's own copy and paste** (W4c.1 dropped them with Word's spacing paragraphs).
-- **Deploy**: no migration, no new settings. **No re-import** (`IMPORT_VERSION` unchanged). The live wiki is editable in
-  primary; the trial always.
+- **The nightly sweep no longer blocks the bridge**: `wiki_sweep next` took about 45 s a call on the live wiki (about 18
+  minutes at three times Arkona's size); now under 100 ms (p95 84 ms at three times), budgeted in the perf job.
+- **Wiki review's open findings are read a page at a time**, newest first from an index, never sorted whole (budgeted:
+  a page of 50 among 50,000 under 50 ms).
+- **An open dashboard tab is no longer "request still running"** in the journal every minute.
+- **Browse's Next and Previous work** (Next did nothing).
+- **Deploy**: migration 0014, indexes only, applied on start. No new settings. **No re-import** (`IMPORT_VERSION`
+  unchanged). The live wiki is editable in primary; the trial always.
 
 ## Unreleased — W4c.1 The prose editor (and the test-flake tidy)
 

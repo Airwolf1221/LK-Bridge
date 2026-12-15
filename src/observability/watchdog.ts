@@ -240,6 +240,8 @@ export class Watchdog {
     const live = new Set<number>();
     for (const a of running) {
       if (a.kind !== 'request' && a.kind !== 'tool') continue;
+      // Open by design (the dashboard's event stream): running for an hour is its job, not a hang.
+      if (a.fields.longLived === true) continue;
       live.add(a.id);
       if (a.ms < s.slowRequestWarnMs) continue;
       const last = this.warned.get(a.id);

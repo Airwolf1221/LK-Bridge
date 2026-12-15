@@ -29,13 +29,19 @@ interface RunRow {
 const DOC_CHARS = 6000;
 const FACTS_SHOWN = 80;
 
-/** The latest revision that changed an entity: itself, its lives, their facts, documents and blocks. */
-const LAST_REV = `MAX(
+/**
+ * The latest revision that changed an entity: itself, its lives, their facts, documents and blocks. Deleted rows count
+ * (a retraction or a deleted passage is a change), so the partial indexes cannot serve it: each part is a seek on a
+ * whole-table index ending in `updated_rev` (migration 0014), the entity's own facts and its lives' apart (an `OR` would
+ * scan the table).
+ */
+export const LAST_REV = `MAX(
   COALESCE(e.updated_rev, 0),
   COALESCE((SELECT MAX(x.updated_rev) FROM entities x WHERE x.person_id = e.id), 0),
-  COALESCE((SELECT MAX(f.updated_rev) FROM facts f WHERE f.subject_id = e.id OR f.subject_id IN (SELECT id FROM entities WHERE person_id = e.id)), 0),
+  COALESCE((SELECT MAX(f.updated_rev) FROM facts f WHERE f.subject_id = e.id), 0),
+  COALESCE((SELECT MAX(f.updated_rev) FROM entities x JOIN facts f ON f.subject_id = x.id WHERE x.person_id = e.id), 0),
   COALESCE((SELECT MAX(d.updated_rev) FROM documents d WHERE d.entity_id = e.id), 0),
-  COALESCE((SELECT MAX(b.updated_rev) FROM blocks b JOIN documents d ON d.id = b.document_id WHERE d.entity_id = e.id), 0)
+  COALESCE((SELECT MAX(b.updated_rev) FROM documents d JOIN blocks b ON b.document_id = d.id WHERE d.entity_id = e.id), 0)
 )`;
 
 export class Sweeps {

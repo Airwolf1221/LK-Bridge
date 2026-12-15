@@ -108,6 +108,31 @@ describe('slow requests', () => {
     expect(c.lines).toHaveLength(3);
   });
 
+  it('a long-lived request (the dashboard’s event stream) is never “still running”, however long it is open', () => {
+    let now = 1_000_000;
+    const activities = new Activities(() => now);
+    const c = capture();
+    const w = new Watchdog({
+      log: c.log,
+      settings: () => SETTINGS,
+      activities,
+      now: () => now,
+      memoryHigh: () => null,
+      lag: { max: () => 0, reset: () => undefined, stop: () => undefined },
+    });
+    activities.begin('request', 'GET /api/admin/stream', {
+      method: 'GET',
+      url: '/api/admin/stream',
+      longLived: true,
+    });
+    for (let i = 0; i < 10; i++) {
+      now += 60_000;
+      w.tick();
+    }
+    expect(c.lines).toEqual([]);
+    expect(activities.running().map((a) => a.name)).toEqual(['GET /api/admin/stream']);
+  });
+
   it('the threshold and the repeat are read on each check (registry settings, applies now)', () => {
     let now = 0;
     const activities = new Activities(() => now);

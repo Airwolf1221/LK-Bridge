@@ -89,8 +89,12 @@ it('carries every finding of an imported wiki forward, and then takes the new ki
     db.prepare("UPDATE findings SET kind = 'unlinked_name' WHERE id = (SELECT min(id) FROM findings)").run(),
   ).toThrow(/CHECK/);
 
-  // 0013.
-  const r = runMigrations(db, wikiMigrationsDir());
+  // 0013 (and only it: later migrations have tests of their own).
+  const through = join(dir, 'through');
+  mkdirSync(through);
+  for (const f of readdirSync(wikiMigrationsDir()).filter((f) => /^\d{4}_.*\.sql$/.test(f) && f < '0014'))
+    copyFileSync(join(wikiMigrationsDir(), f), join(through, f));
+  const r = runMigrations(db, through);
   expect(r.applied).toEqual([expect.stringMatching(/^0013/)]);
   expect(all('findings')).toEqual(findings);
   expect(all('finding_revisions')).toEqual(links);

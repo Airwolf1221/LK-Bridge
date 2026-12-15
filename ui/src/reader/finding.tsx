@@ -206,7 +206,8 @@ export function BrowseView() {
   params.set('limit', '100');
   const r = useReadApi<BrowseData>(`browse?${params.toString()}`);
   const set = (k: (typeof FILTERS)[number], v: string) => {
-    const next: Record<string, string> = { ...f, [k]: v, offset: '' };
+    // Any change starts at the first page, except a change of page itself: reset first, then apply.
+    const next: Record<string, string> = { ...f, offset: '', [k]: v };
     // A new type starts its filters afresh.
     if (k === 'type') for (const x of ['species', 'culture', 'lifeState', 'memberOf']) next[x] = '';
     go('/w/browse', Object.fromEntries(Object.entries(next).filter(([, x]) => x !== '')));

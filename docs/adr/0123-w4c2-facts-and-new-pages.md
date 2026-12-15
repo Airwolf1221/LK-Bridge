@@ -164,8 +164,9 @@ regrouping (rehome, merge, fold-in, delete), with chats; the Wiki questions and 
 
 ## Deployment
 
-- **No migration.** Nothing stored changes shape: `set_link` writes the existing `links` table through the existing
-  `side_effects`. **No re-import** (`IMPORT_VERSION` unchanged).
+- **One migration, indexes only** (amendment 1): `0014_ops_sweep_indexes.sql`. Otherwise nothing stored changes shape:
+  `set_link` writes the existing `links` table through the existing `side_effects`. **No re-import** (`IMPORT_VERSION`
+  unchanged).
 - **No new settings.**
 - The live wiki takes the owner's edits in primary; the trial always.
 
@@ -188,3 +189,48 @@ regrouping (rehome, merge, fold-in, delete), with chats; the Wiki questions and 
 - `test/ui/w4c2-facts-ui.test.tsx`: in the browser's place, a fact edited in place, a date said back and refused, a
   conflict, "New" with close names, a new document opening in the editor.
 - `test/e2e/reader.spec.ts`: the same in a real browser on the trial, at desktop and phone width.
+
+## Amendment 1 (15 December): the sweep, the open findings and the event stream
+
+Three operational faults on the live wiki, fixed in this PR because it deploys first.
+
+**`wiki_sweep next` blocked the event loop for about 45 s a call.** Choosing the night's entities ranks every entity by
+"the latest revision that changed it" (`LAST_REV` in `src/wiki/sweep.ts`): itself, its lives, their facts, documents and
+blocks. Deleted rows count (a retraction or a deleted passage is a change), so the partial indexes (`WHERE deleted = 0`)
+could not serve it, and the facts part, `subject_id = e.id OR subject_id IN (its lives)`, scanned the whole facts table
+for every entity. Now:
+
+- migration 0014 adds whole-table indexes ending in the revision: `facts (subject_id, updated_rev)`,
+  `documents (entity_id, updated_rev)` and `blocks (document_id, updated_rev)`;
+- the facts part is two subqueries, the entity's own facts and its lives' facts, each a seek on its index (the query
+  plan has no scan); the answer is the same for every entity, tested against the old query on the imported fixture
+  world.
+
+Measured on the fixture world at three times Arkona's size (14,130 candidates): before, the old `LAST_REV` took a median
+73 ms an entity, about 18 minutes for one `next` (the first perf run sat on its first call for over ten minutes); after,
+`next` handing out five entities takes p50 65 ms and p95 84 ms, of which about 36 ms is ranking the queue and the rest is
+reading the five entities' documents and facts. The perf job now budgets it: **p95 under 100 ms** (times the job's
+multiplier on CI).
+
+**`GET /api/admin/wiki/findings` blocked the loop for 2.1 s.** The open findings, newest first, were read through the
+partial `findings_open_key` index, then every open finding's whole row (text and details) was sorted to return a page of
+50: the cost grew with every open finding, and the listing binds the state, so the planner could not use the partial
+index's condition. Migration 0014 adds `findings (wiki_id, state, id)`: the page is read in order from the index and
+stops at 50, with no sort, and the count is from the index alone. A synthetic 48,000 open findings took 70 to 92 ms
+warm with the old plan; the 2.1 s is most likely many more open findings than that, or a cold page cache after the
+sweep's long scans, which cannot be confirmed without the live journal. The perf job now budgets **a page of 50 among
+50,000 findings under 50 ms** at p95 (measured p95 1.3 ms).
+
+**The event stream was "request still running" every minute.** `GET /api/admin/stream` stays open as long as a dashboard
+tab does. It stays on the list of what is running (so a lag report still names it), marked `longLived`, and the
+watchdog's slow-request warning skips what is so marked.
+
+**Browse's Next did nothing.** Choosing a page set the offset and then reset it in the same step (a filter change
+resets the offset to the first page). The reset now comes first and the change after it; a filter change still starts at
+page 1.
+
+Tests: `test/wiki/migration-0014.test.ts` (on the imported fixture world: every row unchanged, the same answer as the old
+query for every entity, the plans use the new indexes, the sweep works); `test/wiki/perf/sweep.perf.ts` (the two
+budgets); `test/admin/stream.test.ts` and `test/f6a1/watchdog.test.ts` (the stream marked and never warned of);
+`test/ui/w4c2-browse-pager.test.tsx` (Next shows 101–200 on a type with 253 entities, Previous from page 3 shows page 2,
+a filter starts at page 1).
