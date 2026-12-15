@@ -1,7 +1,7 @@
 /**
  * W4c.1 (ADR 0122): the owner's editor in the reader, `…/api/admin/wiki/edit/…`, behind the owner session like every
- * admin route. Each takes `wiki=live` (the default) or `wiki=trial`. Writes go to the trial always, and to the live
- * wiki once it is primary (as Revert on Wiki review). No route here makes a LegendKeeper request.
+ * admin route. Each works on the live wiki (W4f, ADR 0135: there is no other), and writes only while it is primary
+ * (as Revert on Review). No route here makes a LegendKeeper request.
  *
  * - `GET edit/document?uid=`: a document as the editor opens it (blocks with versions; what its references show).
  * - `POST edit/changes` `{document, base, section?}`: what changed under the editor since its versions (W4c.4: with
@@ -88,11 +88,10 @@ import {
   makeCollectionSchema,
 } from '../../wiki/collections.js';
 import { factRef } from '../../wiki/render.js';
-import type { WikiService } from '../../wiki/service.js';
 import { WikiError } from '../../wiki/store.js';
-import { trialSlug } from '../../wiki/trial.js';
 import { AdminHttpError } from '../http.js';
 import type { Register } from './util.js';
+import { liveWiki, ownerWritable, requireWritable, type WikiTarget } from './wiki-target.js';
 
 type Q = Record<string, string | undefined>;
 
@@ -126,50 +125,13 @@ const saveBody = z.object({
     .optional(),
 });
 
-/** What the editor may write: the trial always; the live wiki once it is primary. */
-export function editorWritable(mode: string | undefined, which: 'live' | 'trial'): boolean {
-  return which === 'trial' || mode === 'primary';
-}
-
 export const registerWikiEdit: Register = (api, ctx) => {
   const rt = ctx.deps.runtime;
 
-  const target = (q: Q): { svc: WikiService; slug: string; which: 'live' | 'trial' } => {
-    const p = ctx.project(q.project);
-    const which = q.wiki === 'trial' ? 'trial' : 'live';
-    const svc = which === 'live' ? (rt.wiki?.wiki() ?? null) : (rt.wiki?.trial?.wiki() ?? null);
-    if (!svc)
-      throw which === 'live'
-        ? new AdminHttpError(
-            503,
-            'WIKI_UNAVAILABLE',
-            'The wiki is not open in this bridge (WIKI_ENABLED is off).',
-          )
-        : new AdminHttpError(
-            404,
-            'WIKI_NO_TRIAL',
-            'There is no trial wiki yet: clone one from the live wiki.',
-          );
-    const slug = which === 'live' ? p.name : trialSlug(p.name);
-    try {
-      svc.wiki(slug);
-    } catch {
-      throw new AdminHttpError(
-        404,
-        which === 'live' ? 'WIKI_NOT_IMPORTED' : 'WIKI_NO_TRIAL',
-        'There is no such wiki yet.',
-      );
-    }
-    return { svc, slug, which };
-  };
-  const writable = (which: 'live' | 'trial') => {
-    if (!editorWritable(rt.wiki?.mode, which))
-      throw new AdminHttpError(
-        409,
-        'WIKI_SHADOW',
-        'The live wiki is a shadow of LegendKeeper: only the import changes it. Edit in the trial wiki instead.',
-      );
-  };
+  /** W4f (ADR 0135): the live wiki, the only one. */
+  const target = (q: Q): WikiTarget => liveWiki(ctx, q.project);
+  const writable = () => requireWritable(rt.wiki?.mode);
+
   const fail = (e: unknown): never => {
     if (e instanceof EditConflictError)
       throw new AdminHttpError(409, 'EDIT_CONFLICT', e.message, { conflicts: e.conflicts, refs: e.refs });
@@ -200,8 +162,7 @@ export const registerWikiEdit: Register = (api, ctx) => {
       throw new AdminHttpError(400, 'INVALID', 'Name a document (uid).');
     return run(() => ({
       ...editorDocument(t.svc, t.slug, uid),
-      which: t.which,
-      writable: editorWritable(rt.wiki?.mode, t.which),
+      writable: ownerWritable(rt.wiki?.mode),
     }));
   });
 
@@ -223,7 +184,7 @@ export const registerWikiEdit: Register = (api, ctx) => {
 
   api.post('/wiki/edit/save', { bodyLimit: 8 * 1024 * 1024 }, (req) => {
     const t = target((req.query ?? {}) as Q);
-    writable(t.which);
+    writable();
     const b = saveBody.safeParse(req.body);
     if (!b.success)
       throw new AdminHttpError(
@@ -351,21 +312,21 @@ export const registerWikiEdit: Register = (api, ctx) => {
 
   api.post('/wiki/edit/facts', (req) => {
     const t = target((req.query ?? {}) as Q);
-    writable(t.which);
+    writable();
     const b = body(saveFactsSchema, req.body, 'The save');
     return run(() => saveFacts(t.svc, t.slug, b));
   });
 
   api.post('/wiki/edit/rename', (req) => {
     const t = target((req.query ?? {}) as Q);
-    writable(t.which);
+    writable();
     const b = body(renameSchema, req.body, 'The rename');
     return run(() => renameEntity(t.svc, t.slug, b));
   });
 
   api.post('/wiki/edit/link', (req) => {
     const t = target((req.query ?? {}) as Q);
-    writable(t.which);
+    writable();
     const b = body(linkChangeSchema, req.body, 'The link');
     return run(() => changeLink(t.svc, t.slug, b));
   });
@@ -381,14 +342,14 @@ export const registerWikiEdit: Register = (api, ctx) => {
 
   api.post('/wiki/edit/entity', (req) => {
     const t = target((req.query ?? {}) as Q);
-    writable(t.which);
+    writable();
     const b = body(newEntitySchema, req.body, 'The new entity');
     return run(() => newEntity(t.svc, t.slug, b));
   });
 
   api.post('/wiki/edit/document', (req) => {
     const t = target((req.query ?? {}) as Q);
-    writable(t.which);
+    writable();
     const b = body(newDocumentSchema, req.body, 'The new document');
     return run(() => newDocument(t.svc, t.slug, b));
   });
@@ -410,35 +371,35 @@ export const registerWikiEdit: Register = (api, ctx) => {
 
   api.post('/wiki/edit/retire', (req) => {
     const t = target((req.query ?? {}) as Q);
-    writable(t.which);
+    writable();
     const b = body(retireSchema, req.body, 'The retirement');
     return run(() => retireDocument(t.svc, t.slug, b));
   });
 
   api.post('/wiki/edit/collection', (req) => {
     const t = target((req.query ?? {}) as Q);
-    writable(t.which);
+    writable();
     const b = body(makeCollectionSchema, req.body, 'The collection');
     return run(() => makeCollection(t.svc, t.slug, b));
   });
 
   api.post('/wiki/edit/collection/change', (req) => {
     const t = target((req.query ?? {}) as Q);
-    writable(t.which);
+    writable();
     const b = body(changeCollectionSchema, req.body, 'The change');
     return run(() => changeCollection(t.svc, t.slug, b));
   });
 
   api.post('/wiki/edit/collection/add', (req) => {
     const t = target((req.query ?? {}) as Q);
-    writable(t.which);
+    writable();
     const b = body(addToCollectionSchema, req.body, 'The addition');
     return run(() => addToCollection(t.svc, t.slug, b));
   });
 
   api.post('/wiki/edit/collection/delete', (req) => {
     const t = target((req.query ?? {}) as Q);
-    writable(t.which);
+    writable();
     const b = body(deleteCollectionSchema, req.body, 'The deletion');
     return run(() => deleteCollection(t.svc, t.slug, b));
   });

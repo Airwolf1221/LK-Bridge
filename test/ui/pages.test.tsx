@@ -45,8 +45,11 @@ describe('navigation', () => {
         within(nav).getByRole('link', { name: new RegExp(`^${name}`), hidden: true }),
       ).toBeInTheDocument();
     }
-    // The selected (default) project's pending count from the API; it arrives once the project list has loaded.
-    await waitFor(() => expect(within(nav).getByRole('link', { name: /^Proposals/ })).toHaveTextContent('2'));
+    // The selected (default) project's pending count from the API; it arrives once the project list has loaded. W4f
+    // (ADR 0135): Proposals is in the LegendKeeper group, closed here, so the count is on the link inside it.
+    await waitFor(() =>
+      expect(within(nav).getByRole('link', { name: /^Proposals/, hidden: true })).toHaveTextContent('2'),
+    );
     expect(within(nav).getByRole('link', { name: /^Overview/ })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByText('Owner dashboard · v9.9.9')).toBeInTheDocument();
   });

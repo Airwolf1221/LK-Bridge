@@ -30,7 +30,7 @@ import { Empty, ErrorNote, Loading } from '../components';
 import { useReloadOn, type Resource } from '../hooks';
 import { useProject, useProjectApi, useScopedApi } from '../project';
 import { useRoute } from '../router';
-import { useReaderInfo, useReaderParams, WLink } from './common';
+import { useReaderInfo, useReaderParams, useTabTitle, WLink } from './common';
 import { EntityPicker } from './facts';
 
 // ------------------------------------------------------------------------------------------- shapes
@@ -124,11 +124,10 @@ const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 // ------------------------------------------------------------------------------------------- the API
 
-/** A gallery read with the reader's wiki and date, reloaded on the live `wiki` event. */
+/** A gallery read with the reader's date, reloaded on the live `wiki` event. */
 function useGalleryRead<T>(path: string | null): Resource<T> {
   const p = useReaderParams();
   const q = new URLSearchParams();
-  if (p.wiki === 'trial') q.set('wiki', 'trial');
   if (p.asOf) q.set('asOf', p.asOf);
   const s = q.toString();
   const r = useScopedApi<T>(
@@ -138,14 +137,12 @@ function useGalleryRead<T>(path: string | null): Resource<T> {
   return r;
 }
 
-/** The gallery's changes, on the reader's wiki. */
+/** The gallery's changes, on the wiki. */
 function useGalleryApi() {
   const api = useProjectApi();
   const { withProject } = useProject();
-  const { wiki } = useReaderParams();
   return useMemo(() => {
-    const path = (p: string) =>
-      wiki === 'trial' ? `/wiki/gallery/${p}${p.includes('?') ? '&' : '?'}wiki=trial` : `/wiki/gallery/${p}`;
+    const path = (p: string) => `/wiki/gallery/${p}`;
     return {
       get: <T,>(p: string) => api.get<T>(path(p)),
       post: <T,>(p: string, body: unknown) => api.post<T>(path(p), body),
@@ -168,7 +165,7 @@ function useGalleryApi() {
         return json!;
       },
     };
-  }, [api, wiki, withProject]);
+  }, [api, withProject]);
 }
 
 /** A change's outcome, said once. */
@@ -1228,7 +1225,6 @@ function BulkBar({ selected, onDone }: { selected: string[]; onDone: () => void 
 
 function ImportDialog({ onClose }: { onClose: () => void }) {
   const api = useGalleryApi();
-  const { wiki } = useReaderParams();
   const [files, setFiles] = useState<File[]>([]);
   const [depicts, setDepicts] = useState<Picked[]>([]);
   const [outfit, setOutfit] = useState<Picked | null>(null);
@@ -1256,7 +1252,7 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
       revision: string | null;
       error?: string;
     } | null;
-  }>(batch ? `/wiki/gallery/import/batch?uid=${batch}${wiki === 'trial' ? '&wiki=trial' : ''}` : null);
+  }>(batch ? `/wiki/gallery/import/batch?uid=${batch}` : null);
   useEffect(() => {
     if (!batch || status.data?.state !== 'running') return;
     const t = setTimeout(status.reload, 1000);
@@ -1503,8 +1499,8 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
 }
 
 export function GalleryPage() {
+  useTabTitle('Gallery');
   const { query, path, navigate } = useRoute();
-  const p = useReaderParams();
   const info = useReaderInfo();
   const filter = {
     authority: query.get('authority') ?? '',
@@ -1533,7 +1529,6 @@ export function GalleryPage() {
     const q = new URLSearchParams(window.location.search);
     if (v) q.set(k, v);
     else q.delete(k);
-    if (p.wiki === 'trial') q.set('wiki', 'trial');
     setAfter([]);
     const s = q.toString();
     navigate(`${path}${s ? `?${s}` : ''}`);
@@ -1560,7 +1555,7 @@ export function GalleryPage() {
           <button
             type="button"
             className={shownAuthority === 'unreviewed' ? 'on' : ''}
-            onClick={() => navigate(`${path}${p.wiki === 'trial' ? '?wiki=trial' : ''}`)}
+            onClick={() => navigate(path)}
             data-testid="unreviewed-count"
           >
             Unreviewed: {r.data.unreviewed}

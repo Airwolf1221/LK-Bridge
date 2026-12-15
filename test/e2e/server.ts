@@ -122,11 +122,10 @@ const lkUrl = await mock.start();
 
 const dir = mkdtempSync(join(tmpdir(), 'lkb-e2e-'));
 
-// W4a (ADR 0119): a wiki for the reader (the reader world of test/wiki/reader-world.ts, as live and as the trial), with
-// a real WebP portrait in its image store. Written before the bridge starts; nothing here is real.
+// W4a (ADR 0119): a wiki for the reader (the reader world of test/wiki/reader-world.ts), with a real WebP portrait in its
+// image store. Written before the bridge starts; nothing here is real. W4f (ADR 0135): one wiki; the trial is gone.
 const wikiPaths = {
   live: join(dir, 'wiki.db'),
-  trial: join(dir, 'wiki-trial.db'),
   images: join(dir, 'wiki-images'),
 };
 {
@@ -137,10 +136,7 @@ const wikiPaths = {
   const at = join(wikiPaths.images, sha.slice(0, 2), sha.slice(2, 4));
   mkdirSync(at, { recursive: true });
   writeFileSync(join(at, `${sha}.webp`), webp);
-  for (const [path, slug] of [
-    [wikiPaths.live, 'test'],
-    [wikiPaths.trial, 'test-trial'],
-  ] as const) {
+  for (const [path, slug] of [[wikiPaths.live, 'test']] as const) {
     const w = WikiService.open(path);
     const world = buildReaderWorld(w, slug, { portraitSha: sha });
     addManyDocuments(w, slug, world);
@@ -172,7 +168,6 @@ const config = loadConfig({
   // W4a (ADR 0119): the wiki the reader reads (above).
   WIKI_ENABLED: 'true',
   WIKI_DB_PATH: wikiPaths.live,
-  WIKI_TRIAL_DB_PATH: wikiPaths.trial,
   WIKI_IMAGE_DIR: wikiPaths.images,
 });
 const authConfig = loadAuthConfig({
@@ -198,6 +193,10 @@ const { app, runtime } = await createBridge({
     return fetch(input, init);
   },
 });
+// W4f (ADR 0135): the owner's pages write to the wiki only in primary, and the trial they wrote to in shadow is gone. The
+// rest of this bridge stays in shadow (its LegendKeeper automation is what the dashboard's tests drive), so only the
+// wiki's runtime is told it is primary.
+(runtime.wiki as { mode: string }).mode = 'primary';
 // W4a: the bridge's main() opens the wiki at start; createBridge leaves it to the caller, as here.
 runtime.wiki.attach(WikiService.open(wikiPaths.live, { bridgeDbPath: join(dir, 'bridge.db') }));
 await app.listen({ host: '127.0.0.1', port: PORT });
@@ -598,11 +597,11 @@ createServer((req, res) => {
       a.store.finishRun(runId, 'succeeded', 'blank_paragraphs: 1 page; out_of_order: 2 pages', null);
       res.end(JSON.stringify({ runId }));
     } else if (url.pathname === '/wiki-agent-edit') {
-      // W4c.5 (ADR 0126): an agent's revision in the trial wiki, as wiki_create makes it, for Review to show live.
-      const trial = runtime.wiki?.trial?.wiki();
-      if (!trial) throw new Error('no trial wiki');
-      const r = trial.edit(
-        'test-trial',
+      // W4c.5 (ADR 0126): an agent's revision in the wiki, as wiki_create makes it, for Review to show live.
+      const w = runtime.wiki?.wiki();
+      if (!w) throw new Error('no wiki');
+      const r = w.edit(
+        'test',
         { author: 'mcp:Claude desktop/writer', tool: 'wiki_create', summary: 'Make the E2E Harbour' },
         [{ op: 'create_entity', type: 'place', name: 'E2E Harbour', distinct: true }],
       );

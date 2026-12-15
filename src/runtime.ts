@@ -39,7 +39,7 @@ import { pino } from 'pino';
 import type { Writable } from 'node:stream';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve as resolvePath } from 'node:path';
 import { applyStoredSettings } from './admin/index.js';
 import { DEFAULT_AUDIT_RECHECK_MAX_PAGES, DEFAULT_HIDDEN_DOCUMENT_NAME } from './config/tools.js';
 import { invalidateTextIndexForVisibility, isHiddenDocument, protectRawReads } from './documents/hidden.js';
@@ -995,8 +995,8 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     },
     track: (label, p) => void background.track(label, p),
     assetHosts: imageSettings.assetHosts,
-    // W3a (ADR 0113): the trial wiki agents may write to while the live wiki is a shadow.
-    trialDbPath: config.wiki.trialDbPath,
+    // W4f (ADR 0135): where W3a's trial wiki lived, for the once-only pass that deletes it.
+    ...retiredTrialOption(config.wiki.dbPath, runtimeDbPath, settingsEnv.WIKI_TRIAL_DB_PATH),
     // W3b (ADR 0114): who holds the canon (WIKI_MODE; in primary the shadow sync is off already, by the config).
     mode: config.wiki.mode,
     now: () => (o.clock ?? systemClock).now(),
@@ -2250,21 +2250,17 @@ export function createRuntime(o: RuntimeOptions): Runtime {
   const tools: McpToolProvider[] = [
     ...bridgeTools.filter(inPrimary),
     ...policy.tools.filter(inPrimary),
-    // W2a (ADR 0105): the wiki's read tools, only when WIKI_ENABLED; W3a (ADR 0113): its write tools (the trial wiki).
+    // W2a (ADR 0105): the wiki's read tools, only when WIKI_ENABLED; W3a (ADR 0113): its write tools.
     ...(config.wiki.enabled
       ? [
-          ...wikiTools(
-            toolDeps,
-            () => wikiRuntime.wiki(),
-            () => wikiRuntime.trial?.wiki() ?? null,
-            { mode: config.wiki.mode, imageDir: () => wikiRuntime.imageDir },
-          ),
-          ...wikiWriteTools(
-            toolDeps,
-            () => wikiRuntime.wiki(),
-            () => wikiRuntime.trial?.wiki() ?? null,
-            { mode: config.wiki.mode, sweepCap: () => toolsSettings.wikiSweepNightlyCap ?? 50 },
-          ),
+          ...wikiTools(toolDeps, () => wikiRuntime.wiki(), {
+            mode: config.wiki.mode,
+            imageDir: () => wikiRuntime.imageDir,
+          }),
+          ...wikiWriteTools(toolDeps, () => wikiRuntime.wiki(), {
+            mode: config.wiki.mode,
+            sweepCap: () => toolsSettings.wikiSweepNightlyCap ?? 50,
+          }),
         ]
       : []),
   ];
@@ -2567,4 +2563,23 @@ async function within(p: Promise<unknown>, ms: number): Promise<boolean> {
   ]);
   clearTimeout(timer);
   return done;
+}
+
+/**
+ * W4f (ADR 0135): W3a's trial wiki's file, for the once-only pass that deletes it: the retired WIKI_TRIAL_DB_PATH while
+ * the env file still names it, else wiki-trial.db beside the wiki's file. Never the wiki's own file or the bridge's.
+ */
+export function retiredTrialOption(
+  wikiPath: string,
+  bridgeDbPath: string,
+  setting: string | undefined,
+): { retiredTrialPath?: string } {
+  if (wikiPath === ':memory:') return {};
+  const path = setting?.trim() ? setting.trim() : join(dirname(wikiPath), 'wiki-trial.db');
+  if (
+    resolvePath(path) === resolvePath(wikiPath) ||
+    (bridgeDbPath !== ':memory:' && resolvePath(path) === resolvePath(bridgeDbPath))
+  )
+    return {};
+  return { retiredTrialPath: path };
 }

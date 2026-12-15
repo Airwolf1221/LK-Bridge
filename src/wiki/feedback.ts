@@ -226,8 +226,6 @@ const SIMILAR_SHOWN = 5;
 export interface FeedbackOptions {
   /** The bridge's own credential values (from its environment): replaced wherever they appear in a report. */
   readonly secrets?: () => readonly string[];
-  /** Whether this is the trial wiki (default: its slug ends in `-trial`). */
-  readonly trial?: boolean;
 }
 
 export class Feedback {
@@ -243,11 +241,6 @@ export class Feedback {
 
   private get w() {
     return this.svc.wiki(this.wiki);
-  }
-
-  /** The trial wiki's slug is its project's with `-trial` (src/wiki/trial.ts): its items open in the trial reader. */
-  private get trial(): boolean {
-    return this.o.trial ?? this.wiki.endsWith('-trial');
   }
 
   // -------------------------------------------------------------------------------------------- what goes in
@@ -339,7 +332,6 @@ export class Feedback {
   /** An item's words and address, deleted items included (undefined: no such item in this wiki). */
   private resolve(uid: string, kind: ItemKind): FeedbackItem | undefined {
     const wid = this.w.id;
-    const q = this.trial ? '?wiki=trial' : '';
     const one = <T>(sql: string): T | undefined => this.db.prepare<[string, number], T>(sql).get(uid, wid);
     const cut = (s: string, n = 80) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
     switch (kind) {
@@ -347,15 +339,13 @@ export class Feedback {
         const e = one<{ display_name: string; deleted: number }>(
           'SELECT display_name, deleted FROM entities WHERE uid = ? AND wiki_id = ?',
         );
-        return e && { uid, kind, label: e.display_name, href: `/w/${uid}${q}`, exists: !e.deleted };
+        return e && { uid, kind, label: e.display_name, href: `/w/${uid}`, exists: !e.deleted };
       }
       case 'document': {
         const d = one<{ name: string; entity: string; deleted: number }>(
           'SELECT d.name, e.display_name AS entity, d.deleted FROM documents d JOIN entities e ON e.id = d.entity_id WHERE d.uid = ? AND d.wiki_id = ?',
         );
-        return (
-          d && { uid, kind, label: `${d.entity}: ${d.name}`, href: `/w/doc/${uid}${q}`, exists: !d.deleted }
-        );
+        return d && { uid, kind, label: `${d.entity}: ${d.name}`, href: `/w/doc/${uid}`, exists: !d.deleted };
       }
       case 'block': {
         const b = one<{ text: string; doc: string; name: string; deleted: number }>(
@@ -366,7 +356,7 @@ export class Feedback {
             uid,
             kind,
             label: `${b.name}: “${cut(b.text, 60)}”`,
-            href: `/w/doc/${b.doc}${q}#${uid}`,
+            href: `/w/doc/${b.doc}#${uid}`,
             exists: !b.deleted,
           }
         );
@@ -380,7 +370,7 @@ export class Feedback {
             uid,
             kind,
             label: `${f.name}: ${f.property}`,
-            href: `/w/${f.entity}${q}`,
+            href: `/w/${f.entity}`,
             exists: !f.deleted,
           }
         );
@@ -394,14 +384,14 @@ export class Feedback {
             uid,
             kind,
             label: cut(f.text),
-            href: f.entity ? `/w/${f.entity}${q}` : `/review${q}`,
+            href: f.entity ? `/w/${f.entity}` : `/review`,
             exists: f.state === 'open',
           }
         );
       }
       case 'question': {
         const x = one<{ text: string }>('SELECT text FROM questions WHERE uid = ? AND wiki_id = ?');
-        return x && { uid, kind, label: cut(x.text), href: `/wiki-questions${q}`, exists: true };
+        return x && { uid, kind, label: cut(x.text), href: `/wiki-questions`, exists: true };
       }
       case 'point': {
         const p = one<{ text: string; entity: string; state: string }>(
@@ -412,7 +402,7 @@ export class Feedback {
             uid,
             kind,
             label: cut(p.text),
-            href: `/w/${p.entity}/questions${q}`,
+            href: `/w/${p.entity}/questions`,
             exists: p.state !== 'withdrawn',
           }
         );
@@ -426,7 +416,7 @@ export class Feedback {
             uid,
             kind,
             label: r.summary ? cut(r.summary) : `revision ${uid}`,
-            href: `/review${q}`,
+            href: `/review`,
             exists: r.state !== 'abandoned',
           }
         );
@@ -774,7 +764,7 @@ export class Feedback {
 
   /** The entries given as Markdown, for a build brief: each with its report, items and notes. */
   brief(entries: readonly string[]): string {
-    const out: string[] = [`# Feedback from the ${this.trial ? 'trial ' : ''}wiki (${entries.length})`, ''];
+    const out: string[] = [`# Feedback from the wiki (${entries.length})`, ''];
     for (const e of entries) {
       const f = this.read(e);
       const r = f.report;

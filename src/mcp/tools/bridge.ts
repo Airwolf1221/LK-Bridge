@@ -237,7 +237,7 @@ export function wikiAndLegendKeeper(deps: Pick<ToolDeps, 'wikiState'>, scope: st
           state: 'shadow',
           primary: false,
           canWrite: wikiWrites,
-          note: 'The wiki is a shadow copy: writes go to the trial wiki until the switch-over.',
+          note: 'The wiki is a shadow copy of LegendKeeper: it takes no writes until the switch-over.',
         },
   };
 }

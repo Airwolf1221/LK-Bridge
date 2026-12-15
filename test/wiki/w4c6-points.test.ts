@@ -3,7 +3,7 @@
  * W4c.6 (ADR 0127): unresolved points are not questions. A point records what is not established about an entity; it
  * is recorded, edited, narrowed and settled in revisions, each revertible. A question asks the owner to decide: it may be
  * about a point, and the owner's answer can settle it. An explicitly unresolved fact cites a point. Agents see points and
- * questions apart (wiki_entity), and the guide says the difference. On a trial cloned from the imported fixture world.
+ * questions apart (wiki_entity), and the guide says the difference. On the imported fixture world, primary.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,7 +17,6 @@ import { runImport } from '../../src/wiki/import/importer.js';
 import { BridgeReader } from '../../src/wiki/import/source.js';
 import { questionsTab } from '../../src/wiki/reader.js';
 import { WikiService } from '../../src/wiki/service.js';
-import { TrialWiki } from '../../src/wiki/trial.js';
 import { buildFixture, PROJECT } from './import/fixture.js';
 
 const deps = {
@@ -25,41 +24,28 @@ const deps = {
   projects: { anyClient: () => undefined, agentDefault: () => ({ id: PROJECT, name: 'arkona' }) },
 } as unknown as ToolDeps;
 const CTX = { principal: { principalId: 'grant_1', profile: 'writer', label: 'Claude desktop' } } as never;
-const W = 'arkona-trial';
+const W = 'arkona';
 
 let dir: string;
-let live: WikiService;
-let trial: TrialWiki;
 let svc: WikiService;
 let tools: Map<string, McpToolProvider>;
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'w4c6-'));
   const f = buildFixture();
-  live = WikiService.open(join(dir, 'wiki.db'));
-  await runImport(live, new BridgeReader(f.db), f.world, { wiki: 'arkona' });
-  trial = new TrialWiki(join(dir, 'wiki-trial.db'));
-  await trial.clone(live, 'arkona');
-  svc = trial.wiki()!;
+  svc = WikiService.open(join(dir, 'wiki.db'));
+  await runImport(svc, new BridgeReader(f.db), f.world, { wiki: 'arkona' });
+  const primary = { mode: 'primary' as const };
   tools = new Map(
-    [
-      ...wikiTools(
-        deps,
-        () => live,
-        () => trial.wiki(),
-      ),
-      ...wikiWriteTools(
-        deps,
-        () => live,
-        () => trial.wiki(),
-      ),
-    ].map((t) => [t.name, t]),
+    [...wikiTools(deps, () => svc, primary), ...wikiWriteTools(deps, () => svc, primary)].map((t) => [
+      t.name,
+      t,
+    ]),
   );
 });
 
 afterAll(() => {
-  trial.close();
-  live.close();
+  svc.close();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -192,15 +178,13 @@ describe('agents', () => {
           pointText: 'Her mother’s people.',
         },
       ],
-      wiki: 'trial',
     });
     expect(r.isError, JSON.stringify(r.body)).toBe(false);
     await call('wiki_ask', {
       question: 'Were her mother’s people from Ashar?',
       point: svc.points(W, { state: 'open' }).points.find((p) => p.text === 'Her mother’s people.')!.point,
-      wiki: 'trial',
     });
-    const e = (await call('wiki_entity', { entity: 'Mehrana al-Khalid', wiki: 'trial' })).body;
+    const e = (await call('wiki_entity', { entity: 'Mehrana al-Khalid' })).body;
     const p = e.unresolvedPoints.find((x: any) => x.text === 'Her mother’s people.');
     expect(p).toMatchObject({ point: expect.stringMatching(/^u_/), on: expect.any(String) });
     expect(e.openQuestions.find((q: any) => q.text === 'Were her mother’s people from Ashar?')).toMatchObject(

@@ -204,11 +204,9 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/archives/:id/discard': { kind: 'was-asked' },
   // ---- snapshots
   'POST /api/admin/snapshots/full': { kind: 'no' },
-  // W2b.1 (ADR 0109): the running bridge imports the wiki again and fetches its missing images; never a credential change.
-  'POST /api/admin/wiki/images/fetch': { kind: 'no' },
-  // W3a (ADR 0113): the trial wiki and the Wiki review page; wiki writes, each revertible, never a credential change.
-  'POST /api/admin/wiki/trial/clone': { kind: 'no' },
-  'POST /api/admin/wiki/trial/discard': { kind: 'no' },
+  // W2b.1 (ADR 0109)'s "Catch up now" went with the shadow sync's Wiki page (W4f, ADR 0135).
+  // W3a (ADR 0113): the Wiki review page; wiki writes, each revertible, never a credential change. (W4f, ADR 0135: the
+  // trial wiki's clone and discard routes went with the trial.)
   'POST /api/admin/wiki/revisions/:revision/revert': { kind: 'no' },
   // W4c.5 (ADR 0126): Review for the wiki.
   'POST /api/admin/wiki/review/mark': { kind: 'no' },

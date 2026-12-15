@@ -29,6 +29,7 @@ import {
   useReadApi,
   useReaderInfo,
   useReaderParams,
+  useTabTitle,
   type Ambiguity,
   type EntityPageData,
   type ReaderFact,
@@ -82,7 +83,7 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
   const doc = useReadApi<{ uid: string; name: string; scope: string[]; html: string; blocks: number }>(
     `document?uid=${encodeURIComponent(uid)}`,
   );
-  const { asOf, wiki } = useReaderParams();
+  const { asOf } = useReaderParams();
   const info = useReaderInfo();
   const box = useRef<HTMLDivElement>(null);
   const go = useGo();
@@ -98,7 +99,7 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
   const [frozen, setFrozen] = useState<string | null>(null);
   const [mountAt, setMountAt] = useState<HTMLElement | null>(null);
   const hidden = useRef<{ el: HTMLElement; display: string }[]>([]);
-  const drafts = writable && !editing ? draftsOf(wiki, uid) : [];
+  const drafts = writable && !editing ? draftsOf(uid) : [];
   useEffect(() => {
     const on = () => setHash(window.location.hash);
     window.addEventListener('hashchange', on);
@@ -180,7 +181,7 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
   if (editing?.mode === 'whole' && writable)
     return (
       <Suspense fallback={<Loading what="Opening the editor…" />}>
-        <DocumentEditor uid={uid} wiki={wiki} types={info?.types ?? []} startAt={editing} onClose={close} />
+        <DocumentEditor uid={uid} types={info?.types ?? []} startAt={editing} onClose={close} />
       </Suspense>
     );
   const onClick = (e: MouseEvent<HTMLDivElement>) => {
@@ -266,7 +267,6 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
           <Suspense fallback={<Loading what="Opening the editor…" />}>
             <DocumentEditor
               uid={uid}
-              wiki={wiki}
               types={info?.types ?? []}
               startAt={{ block: editing.clicked, x: editing.x, y: editing.y }}
               section={editing.info ? { info: editing.info } : { clicked: editing.clicked }}
@@ -676,6 +676,8 @@ type Tab = { key: string; label: string; scope?: string[]; routing?: boolean };
 
 export function EntityView({ address, tab }: { address: string; tab: string | null }) {
   const r = useReadApi<EntityPageData | Ambiguity>(`entity?ref=${encodeURIComponent(address)}`);
+  // W4f (ADR 0135): the tab names the entity as of the reader's date (never the open document).
+  useTabTitle(r.data ? ('ambiguous' in r.data ? r.data.ambiguous.ref : r.data.name.name) : undefined);
   const go = useGo();
   const info = useReaderInfo();
   const [said, setSaid] = useState<Saved | null>(null);
@@ -1048,7 +1050,10 @@ export function WikiDocumentView({ uid }: { uid: string }) {
       story: { uid: string; title: string } | null;
     };
     superseded?: { note: string; tools: string[] };
+    entityName: string | null;
   }>(`document?uid=${encodeURIComponent(uid)}`);
+  // W4f: the tab names the document's entity as of the reader's date; a document of no entity by its story or itself.
+  useTabTitle(r.data ? (r.data.entityName ?? r.data.narrative?.story?.title ?? r.data.name) : undefined);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   return (

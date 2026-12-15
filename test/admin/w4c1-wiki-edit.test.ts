@@ -18,7 +18,7 @@ const E = '/api/admin/wiki/edit';
 async function stackIn(mode: 'shadow' | 'primary') {
   const dir = mkdtempSync(join(tmpdir(), `w4c1-edit-${mode}-`));
   const stack = await startAdminStack({
-    env: { WIKI_ENABLED: 'true', WIKI_MODE: mode, WIKI_TRIAL_DB_PATH: join(dir, 'trial', 'wiki-trial.db') },
+    env: { WIKI_ENABLED: 'true', WIKI_MODE: mode },
   });
   const name = stack.runtime.projects.agentDefault().name;
   const live = WikiService.open(':memory:');
@@ -79,7 +79,7 @@ describe('the editor’s endpoints, the live wiki a shadow', () => {
     expect(r.status).toBe(409);
     expect(r.json.error).toMatchObject({
       code: 'WIKI_SHADOW',
-      message: expect.stringMatching(/Edit in the trial/),
+      message: expect.stringMatching(/until the switch-over/),
     });
     expect(s.stack.mock.calls.length).toBe(lk);
   });

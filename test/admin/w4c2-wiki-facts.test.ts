@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-return -- route JSON */
 /**
  * W4c.2 (ADR 0123): the owner's fact, name, link, entity and document endpoints, `…/api/admin/wiki/edit/…`, through the
- * real admin stack: owner session only; refused in words while the live wiki is a shadow (the trial always takes them);
+ * real admin stack: owner session only; refused in words while the wiki is a shadow;
  * each save one owner revision; a fact someone else changed meanwhile a 409 saying what it is now and who changed it.
  * No route makes a LegendKeeper request.
  */
@@ -18,7 +18,7 @@ const E = '/api/admin/wiki/edit';
 async function stackIn(mode: 'shadow' | 'primary') {
   const dir = mkdtempSync(join(tmpdir(), `w4c2-facts-${mode}-`));
   const stack = await startAdminStack({
-    env: { WIKI_ENABLED: 'true', WIKI_MODE: mode, WIKI_TRIAL_DB_PATH: join(dir, 'trial', 'wiki-trial.db') },
+    env: { WIKI_ENABLED: 'true', WIKI_MODE: mode },
   });
   const name = stack.runtime.projects.agentDefault().name;
   const live = WikiService.open(':memory:', { liveChecks: true });

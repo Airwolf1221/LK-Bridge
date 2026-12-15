@@ -39,18 +39,8 @@ const CTX = { principal: { principalId: 'grant_1', profile: 'writer', label: 'Cl
 function toolsOf(svc: WikiService): Map<string, McpToolProvider> {
   return new Map(
     [
-      ...wikiTools(
-        deps,
-        () => svc,
-        () => null,
-        { mode: 'primary' },
-      ),
-      ...wikiWriteTools(
-        deps,
-        () => svc,
-        () => null,
-        { mode: 'primary', sweepCap: () => 50 },
-      ),
+      ...wikiTools(deps, () => svc, { mode: 'primary' }),
+      ...wikiWriteTools(deps, () => svc, { mode: 'primary', sweepCap: () => 50 }),
     ].map((x) => [x.name, x]),
   );
 }

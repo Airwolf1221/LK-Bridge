@@ -33,7 +33,7 @@ import { WikiError, type FactRow } from '../../wiki/store.js';
 import type { McpToolProvider, McpToolResult } from '../server.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
 import { projectArg, type ToolDeps } from './shape.js';
-import { dateOf, wikiArg, wikiCall } from './wiki.js';
+import { dateOf, wikiCall } from './wiki.js';
 
 /** The most images one call returns (each is image content the model reads). */
 export const WIKI_IMAGE_MAX = 6;
@@ -111,7 +111,6 @@ function describe(svc: WikiService, p: Picked, asOf: boolean) {
 export function wikiImageTool(
   deps: ToolDeps,
   wiki: () => WikiService | null,
-  trial: () => WikiService | null,
   imageDir: () => string | null,
 ): McpToolProvider {
   return defineTool({
@@ -158,7 +157,6 @@ export function wikiImageTool(
         .regex(/^\d{1,9}$/)
         .optional()
         .describe('The previous answer’s nextCursor.'),
-      wiki: wikiArg,
       project: projectArg,
     }),
     annotations: READ_ANNOTATIONS,
@@ -167,7 +165,7 @@ export function wikiImageTool(
       let files: { sha: string; name: string }[] = [];
       const result = await wikiCall(
         deps,
-        a.wiki === 'trial' ? trial : wiki,
+        wiki,
         a.project,
         ({ svc, slug }) => {
           if ((a.entity === undefined) === (a.queue === undefined))
@@ -268,7 +266,7 @@ export function wikiImageTool(
                 }),
           };
         },
-        { which: a.wiki ?? 'live', access: 'read' },
+        { access: 'read' },
       );
       if (result.isError === true || files.length === 0) return result;
       return withImages(result, files, imageDir(), deps);

@@ -1,9 +1,8 @@
 /**
  * W4d.4 (ADR 0131): the Feedback page's routes. The feedback log (src/wiki/feedback.ts) is for the bridge's tools, never
- * canon, so the owner may change it in the live wiki while it is a shadow too, as with a finding's dismissal. The live
- * wiki's log is the default: agents report there (the trial's is replaced by each clone).
+ * canon, so the owner may change it in the live wiki while it is a shadow too, as with a finding's dismissal.
  *
- * - `GET /wiki/feedback?project=&wiki=&status=&kind=&tool=&item=&offset=&limit=`: the entries, newest first, with the
+ * - `GET /wiki/feedback?project=&status=&kind=&tool=&item=&offset=&limit=`: the entries, newest first, with the
  *   count of each status and `open` (observed and reproduced: what waits for the owner). `status` may be `open` (those
  *   and fixed, waiting for a retest).
  * - `GET /wiki/feedback/:entry`: one entry: its report, its items (each with its words and where it opens in the
@@ -23,47 +22,18 @@ import {
   type FeedbackStatus,
 } from '../../wiki/feedback.js';
 import { WikiError } from '../../wiki/store.js';
-import { trialSlug } from '../../wiki/trial.js';
 import { AdminHttpError } from '../http.js';
 import { redactDeep } from '../redact.js';
 import type { Register } from './util.js';
+import { liveWiki } from './wiki-target.js';
 
 const LARGE = { maxString: 20_000, maxItems: 2000, maxKeys: 400, maxDepth: 24 } as const;
 
 export const registerWikiFeedback: Register = (api, ctx) => {
-  const rt = ctx.deps.runtime;
-  const log = (q: { project?: string; wiki?: string }) => {
-    const p = ctx.project(q.project);
-    const which = q.wiki === 'trial' ? 'trial' : 'live';
-    const svc = which === 'live' ? rt.wiki?.wiki() : rt.wiki?.trial?.wiki();
-    if (!svc)
-      throw new AdminHttpError(
-        which === 'live' ? 503 : 404,
-        which === 'live' ? 'WIKI_UNAVAILABLE' : 'WIKI_NO_TRIAL',
-        which === 'live'
-          ? 'The wiki is not open in this bridge (WIKI_ENABLED is off).'
-          : 'There is no trial wiki yet: clone one from the live wiki.',
-      );
-    const slug = which === 'live' ? p.name : trialSlug(p.name);
-    try {
-      svc.wiki(slug);
-    } catch {
-      throw new AdminHttpError(
-        404,
-        which === 'live' ? 'WIKI_NOT_IMPORTED' : 'WIKI_NO_TRIAL',
-        which === 'live'
-          ? `There is no wiki for ${p.name} yet: import it first.`
-          : `The trial wiki has no ${slug}.`,
-      );
-    }
-    return {
-      which,
-      slug,
-      feedback: new Feedback(svc, slug, {
-        secrets: () => credentialValues(process.env),
-        trial: which === 'trial',
-      }),
-    };
+  /** W4f (ADR 0135): the live wiki's log, the only one. */
+  const log = (q: { project?: string }) => {
+    const { svc, slug } = liveWiki(ctx, q.project);
+    return { slug, feedback: new Feedback(svc, slug, { secrets: () => credentialValues(process.env) }) };
   };
   const fail = (e: unknown): never => {
     if (e instanceof WikiError)
@@ -85,7 +55,6 @@ export const registerWikiFeedback: Register = (api, ctx) => {
     try {
       return redactDeep(
         {
-          wiki: t.which,
           slug: t.slug,
           ...t.feedback.list({
             ...(q.status ? { status: q.status as FeedbackStatus | 'open' } : {}),
@@ -123,10 +92,7 @@ export const registerWikiFeedback: Register = (api, ctx) => {
   api.get('/wiki/feedback/:entry', (req) => {
     const t = log(req.query as { project?: string; wiki?: string });
     try {
-      return redactDeep(
-        { wiki: t.which, ...t.feedback.read((req.params as { entry: string }).entry) },
-        LARGE,
-      );
+      return redactDeep({ ...t.feedback.read((req.params as { entry: string }).entry) }, LARGE);
     } catch (e) {
       return fail(e);
     }

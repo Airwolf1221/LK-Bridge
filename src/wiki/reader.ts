@@ -358,6 +358,13 @@ export interface EntityPage {
   };
 }
 
+/** W4f (ADR 0135): an entity's name as of the reader's date, as its page heads it (the browser tab names it so). */
+export function entityNameAsOf(svc: WikiService, slug: string, uid: string, date: ReaderDate): string {
+  const at = svc.asOf(slug, uid, date.spec);
+  const names = at.names.filter((n) => n.truth !== 'false');
+  return (names.find((n) => n.truth === 'true') ?? names[0])?.name ?? svc.store.entity(uid).display_name;
+}
+
 export function entityPage(svc: WikiService, slug: string, ref: string, date: ReaderDate): EntityPage {
   const w = svc.wiki(slug);
   const arrival = resolve(svc, slug, ref);

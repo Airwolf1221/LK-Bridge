@@ -37,12 +37,7 @@ beforeEach(() => {
   ]).refs;
   cap = 10;
   tools = new Map(
-    wikiWriteTools(
-      deps,
-      () => svc,
-      () => null,
-      { mode: 'primary', sweepCap: () => cap },
-    ).map((t) => [t.name, t]),
+    wikiWriteTools(deps, () => svc, { mode: 'primary', sweepCap: () => cap }).map((t) => [t.name, t]),
   );
 });
 
@@ -181,17 +176,11 @@ describe('wiki_sweep record and summary', () => {
     expect(s.body.report).toBe(`Sweep ${run}: 3 reviewed (0 clean), 1 fixed, 1 asked, 1 left.`);
   });
 
-  it('in shadow, works on the trial wiki (the live one refuses)', async () => {
-    const shadow = new Map(
-      wikiWriteTools(
-        deps,
-        () => svc,
-        () => null,
-      ).map((t) => [t.name, t]),
-    );
+  it('in shadow, the wiki refuses it', async () => {
+    const shadow = new Map(wikiWriteTools(deps, () => svc).map((t) => [t.name, t]));
     const t = shadow.get('wiki_sweep')!;
     const r = await t.handler(t.inputSchema.parse({ action: 'next' }), CTX);
     expect(r.isError).toBe(true);
-    expect((r.content[0] as { text: string }).text).toMatch(/WIKI_NO_TRIAL/);
+    expect((r.content[0] as { text: string }).text).toMatch(/WIKI_SHADOW/);
   });
 });

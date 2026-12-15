@@ -1,27 +1,25 @@
 /**
- * W2a (ADR 0105): the wiki's shadow period, as JSON for the owner (no dashboard page yet), behind the owner session
- * like every admin route. The GET routes are read-only: they write neither the wiki nor the bridge, and make no
+ * The wiki's Review and Wiki Questions routes, behind the owner session. W4f (ADR 0135): they work on the live wiki,
+ * the only one (the trial wiki of W3a is gone), and the shadow sync's own routes (OPS1's Wiki page: its status, Catch
+ * up now, the image completeness report, the shadow comparison) went with that page. No route here makes a
  * LegendKeeper request.
  *
- * - `GET /wiki/shadow?project=`: the shadow comparison report: the newest snapshots against the wiki, page by page
- *   (matching exactly, or differing with the first difference), and the last import's mentions, facts, unclassified
- *   pages and what was not imported.
- * - `POST /wiki/images/fetch?project=` (W2b.1, ADR 0109): the one route here that writes: the running bridge imports
- *   the wiki again and fetches every image no snapshot holds through the governor (queued behind the sync).
- * - `GET /wiki/status?project=` (OPS1, ADR 0111): the shadow sync in plain words for the Wiki page: on or off, its last
- *   run and snapshot, what is waiting, the catch-up in progress with its progress, the last catch-up's result and the
- *   quick completeness summary. Never a bare 409 or 503: when something is off, `blocked` says what and what to do.
- * - `GET /wiki/sync`: the shadow sync's latest runs (re-imports after change snapshots, drift checks after full ones).
- * - `GET /wiki/images?project=&quick=1`: W2b (ADR 0108), the image completeness report: whether every LegendKeeper image
- *   is held, every image block is filled, every file is present and whole (re-hashed, unless `quick`), and no
- *   LegendKeeper image address is left. `clean` says plainly whether it is; the switch-over (W3) waits for it.
+ * - `GET /wiki/revisions?project=&offset=&limit=`: the wiki's revisions, newest first, in words, with the overlap
+ *   questions reverts left open (both versions).
+ * - `POST /wiki/revisions/:revision/revert?project=`: reverts an applied revision (a revert too), as the owner.
+ * - `POST /wiki/questions/:question/settle?project=` `{choice: keep|put_back}`: settles an overlap question.
+ * - W3b (ADR 0114; W3 part 9): `GET /wiki/questions?project=&state=open|answered|all&offset=&limit=`: the wiki's
+ *   questions for the owner, every kind, with answers and the rulings they became; `POST
+ *   /wiki/questions/:question/answer?project=` `{answer, ruling?: {summary}}`: the owner answers in their own words,
+ *   and, when they say it settles canon, the answer becomes a ruling too (one revision by the owner).
+ * - W3b (ADR 0114): `GET /wiki/findings?project=&kind=&state=&offset=&limit=`: the live checks' findings (open by
+ *   default; the import's identity copies included), and `POST /wiki/findings/:finding/dismiss?project=` `{reason}`:
+ *   the owner dismisses one, remembered so it is never raised again. Dismissing changes no record of the wiki, so it is
+ *   allowed while the wiki is a shadow too.
+ *
+ * While the live wiki is a shadow of LegendKeeper it takes no writes from here: its revisions are listed with Revert
+ * refused (the import is what changes it).
  */
-import { sourceOf } from '../../audits/reader.js';
-import { primarySinceOf } from '../../wiki/freeze.js';
-import { shadowCompare } from '../../wiki/import/shadow.js';
-import { reportJson } from '../../wiki/import/report.js';
-import { completenessReport } from '../../wiki/images/completeness.js';
-import { trialSlug } from '../../wiki/trial.js';
 import { FINDING_KINDS, type FindingKind } from '../../wiki/checks/findings.js';
 import { WikiError } from '../../wiki/store.js';
 import {
@@ -32,214 +30,15 @@ import {
   revertPreview,
   type ReviewFilter,
 } from '../../wiki/review.js';
-import { wikiStatus } from '../../wiki/import/status.js';
 import { AdminHttpError } from '../http.js';
 import type { Register } from './util.js';
+import { liveWiki, ownerWritable, requireWritable } from './wiki-target.js';
 
-export const registerWiki: Register = (api, ctx) => {
-  const rt = ctx.deps.runtime;
-  const wiki = () => {
-    const svc = rt.wiki?.wiki();
-    if (!svc)
-      throw new AdminHttpError(
-        503,
-        'WIKI_UNAVAILABLE',
-        'The wiki is not open in this bridge (WIKI_ENABLED is off).',
-      );
-    return svc;
-  };
-
-  api.get('/wiki/shadow', async (req) => {
-    const svc = wiki();
-    const p = ctx.project((req.query as { project?: string }).project);
-    try {
-      svc.wiki(p.name);
-    } catch {
-      throw new AdminHttpError(
-        404,
-        'WIKI_NOT_IMPORTED',
-        `There is no wiki for ${p.name} yet: import it first.`,
-      );
-    }
-    if (!rt.snapshots)
-      throw new AdminHttpError(
-        503,
-        'SNAPSHOTS_UNAVAILABLE',
-        'The snapshot store is not running in this bridge.',
-      );
-    return shadowCompare(svc, sourceOf(rt.snapshots), p.id, p.name);
-  });
-
-  api.get('/wiki/images', (req) => {
-    const svc = wiki();
-    const q = req.query as { project?: string; quick?: string };
-    const p = ctx.project(q.project);
-    try {
-      svc.wiki(p.name);
-    } catch {
-      throw new AdminHttpError(
-        404,
-        'WIKI_NOT_IMPORTED',
-        `There is no wiki for ${p.name} yet: import it first.`,
-      );
-    }
-    const dir = rt.wiki?.imageDir;
-    if (!dir)
-      throw new AdminHttpError(
-        503,
-        'WIKI_IMAGES_UNAVAILABLE',
-        'The wiki’s image directory is not set in this bridge.',
-      );
-    const hosts = rt.wiki?.assetHosts;
-    return completenessReport(svc.db, p.name, dir, {
-      ...(hosts?.length ? { hosts } : {}),
-      verifyBytes: q.quick !== '1' && q.quick !== 'true',
-    });
-  });
-
-  // W2b.1 (ADR 0109): the owner's trigger for images no snapshot holds (added after the last full snapshot): the running
-  // bridge imports the wiki again and fetches every missing image through the governor. Its run appears in
-  // `GET /wiki/sync`; the completeness report then says whether anything is still missing.
-  api.post('/wiki/images/fetch', (req, reply) => {
-    wiki();
-    const p = ctx.project((req.query as { project?: string }).project);
-    const sync = rt.wiki?.sync;
-    if (!sync)
-      throw new AdminHttpError(
-        503,
-        'WIKI_SYNC_OFF',
-        'The shadow sync is off in this bridge (WIKI_SHADOW_SYNC): it is what fetches images through the governor.',
-      );
-    const answer = sync.catchUp(p.id);
-    if (answer === 'not_imported')
-      throw new AdminHttpError(
-        409,
-        'WIKI_NOT_IMPORTED',
-        `There is no imported wiki for ${p.name} with an image directory yet: run the first import first.`,
-      );
-    void reply.code(202);
-    return {
-      queued: answer === 'queued',
-      already: answer === 'already',
-      project: p.name,
-      next: 'GET /api/admin/wiki/status for its progress and result (the dashboard’s Wiki page shows them).',
-    };
-  });
-
-  // OPS1 (ADR 0111): the Wiki page's view. Answers whatever the state: never 503 for the wiki or the sync being off.
-  api.get('/wiki/status', (req) => {
-    const p = ctx.project((req.query as { project?: string }).project);
-    const svc = rt.wiki?.wiki() ?? null;
-    const snaps = rt.snapshots;
-    const dir = rt.wiki?.imageDir ?? null;
-    const hosts = rt.wiki?.assetHosts;
-    const status = wikiStatus({
-      project: { id: p.id, name: p.name },
-      wiki: svc,
-      wikiEnabled: svc !== null || rt.config.wiki.enabled,
-      sync: rt.wiki?.sync ?? null,
-      imageDir: dir,
-      snapshot: (id) => snaps?.index.snapshot(id) ?? null,
-      changesAfter: (after) =>
-        (snaps?.index.snapshots(p.id, { kind: 'change', limit: 20_000 }) ?? [])
-          .filter((s) => s.takenAt > after)
-          .map((s) => ({ id: s.id, takenAt: s.takenAt, pages: s.pages })),
-      ...(svc && dir
-        ? {
-            completeness: () =>
-              completenessReport(svc.db, p.name, dir, {
-                ...(hosts?.length ? { hosts } : {}),
-                verifyBytes: false,
-              }),
-          }
-        : {}),
-    });
-    // W4b.2 (ADR 0121): in primary the page shows when the wiki became primary instead of the catch-up.
-    const mode = rt.config.wiki.mode;
-    return { ...status, mode, primarySince: mode === 'primary' ? primarySinceOf(svc?.db) : null };
-  });
-
-  api.get('/wiki/sync', () => {
-    wiki();
-    return {
-      enabled: (rt.wiki?.sync ?? null) !== null,
-      runs: (rt.wiki?.sync?.recent() ?? []).map((r) => reportJson(r)),
-    };
-  });
-};
-
-/**
- * W3a (ADR 0113): the trial wiki and the Wiki review page, behind the owner session.
- *
- * - `GET /wiki/trial?project=`: whether a trial is there, its file and slug, and what it holds.
- * - `POST /wiki/trial/clone?project=`: clones the live wiki over the trial (any trial there is thrown away).
- * - `POST /wiki/trial/discard`: throws the trial away.
- * - `GET /wiki/revisions?project=&wiki=trial|live&offset=&limit=`: the wiki's revisions, newest first, in words, with
- *   the overlap questions reverts left open (both versions).
- * - `POST /wiki/revisions/:revision/revert?project=&wiki=`: reverts an applied revision (a revert too), as the owner.
- * - `POST /wiki/questions/:question/settle?project=&wiki=` `{choice: keep|put_back}`: settles an overlap question.
- * - W3b (ADR 0114; W3 part 9): `GET /wiki/questions?project=&wiki=&state=open|answered|all&offset=&limit=`: the
- *   wiki's questions for the owner, every kind, with answers and the rulings they became; `POST
- *   /wiki/questions/:question/answer?project=&wiki=` `{answer, ruling?: {summary}}`: the owner answers in their own
- *   words, and, when they say it settles canon, the answer becomes a ruling too (one revision by the owner).
- * - W3b (ADR 0114): `GET /wiki/findings?project=&wiki=&kind=&state=&offset=&limit=`: the live checks' findings (open by
- *   default; the import's identity copies included), and `POST /wiki/findings/:finding/dismiss?project=&wiki=`
- *   `{reason}`: the owner dismisses one, remembered so it is never raised again. Dismissing changes no record of the
- *   wiki, so it is allowed in the live wiki too.
- *
- * While the live wiki is a shadow of LegendKeeper it takes no writes from here either: its revisions are listed with
- * Revert refused (the import is what changes it). No route here makes a LegendKeeper request.
- */
 export const registerWikiReview: Register = (api, ctx) => {
   const rt = ctx.deps.runtime;
-  const live = () => {
-    const svc = rt.wiki?.wiki();
-    if (!svc)
-      throw new AdminHttpError(
-        503,
-        'WIKI_UNAVAILABLE',
-        'The wiki is not open in this bridge (WIKI_ENABLED is off).',
-      );
-    return svc;
-  };
-  const trialOf = () => {
-    const t = rt.wiki?.trial;
-    if (!t)
-      throw new AdminHttpError(
-        503,
-        'WIKI_TRIAL_UNAVAILABLE',
-        'This bridge has no file for a trial wiki (WIKI_TRIAL_DB_PATH, or the wiki is in memory).',
-      );
-    return t;
-  };
-  /** The wiki a request names (`wiki=trial`, the default, or `live`) and its slug for the project. */
-  const target = (q: { project?: string; wiki?: string }) => {
-    const p = ctx.project(q.project);
-    const which = q.wiki === 'live' ? 'live' : 'trial';
-    const svc = which === 'live' ? live() : trialOf().wiki();
-    const slug = which === 'live' ? p.name : trialSlug(p.name);
-    if (!svc)
-      throw new AdminHttpError(
-        404,
-        'WIKI_NO_TRIAL',
-        'There is no trial wiki yet: clone one from the live wiki.',
-      );
-    try {
-      svc.wiki(slug);
-    } catch {
-      throw new AdminHttpError(
-        404,
-        which === 'live' ? 'WIKI_NOT_IMPORTED' : 'WIKI_NO_TRIAL',
-        which === 'live'
-          ? `There is no wiki for ${p.name} yet: import it first.`
-          : `The trial wiki has no ${slug}: clone it again from the live wiki.`,
-      );
-    }
-    return { svc, slug, which, project: p };
-  };
-  /** W4c.5 (ADR 0126): Review's wiki when none is named: the live wiki in primary, the trial in shadow. */
-  const reviewTarget = (q: { project?: string; wiki?: string }) =>
-    target({ ...q, wiki: q.wiki ?? (rt.wiki?.mode === 'primary' ? 'live' : 'trial') });
+  /** W4f (ADR 0135): the live wiki for the request's project (the only one). */
+  const target = (q: { project?: string }) => liveWiki(ctx, q.project);
+  const reviewTarget = target;
   const wikiFail = (e: unknown): never => {
     if (e instanceof WikiError)
       throw new AdminHttpError(
@@ -249,86 +48,19 @@ export const registerWikiReview: Register = (api, ctx) => {
       );
     throw e;
   };
-  /** Whether the owner's actions may write this wiki: the trial always; the live wiki once it is primary (W3 part 10). */
-  const isWritable = (which: 'live' | 'trial') => which === 'trial' || rt.wiki?.mode === 'primary';
-  const writable = (which: 'live' | 'trial') => {
-    if (!isWritable(which))
-      throw new AdminHttpError(
-        409,
-        'WIKI_SHADOW',
-        'The live wiki is a shadow of LegendKeeper: only the import changes it. Revert in the trial wiki instead.',
-      );
-  };
-
-  api.get('/wiki/trial', (req) => {
-    const p = ctx.project((req.query as { project?: string }).project);
-    const t = rt.wiki?.trial ?? null;
-    const svc = t?.wiki() ?? null;
-    const slug = trialSlug(p.name);
-    let held: { entities: number; documents: number; revisions: number } | null = null;
-    if (svc)
-      try {
-        const id = svc.wiki(slug).id;
-        const n = (sql: string) => svc.db.prepare<[number], { n: number }>(sql).get(id)!.n;
-        held = {
-          entities: n('SELECT COUNT(*) AS n FROM entities WHERE wiki_id = ? AND deleted = 0'),
-          documents: n('SELECT COUNT(*) AS n FROM documents WHERE wiki_id = ? AND deleted = 0'),
-          revisions: n('SELECT COUNT(*) AS n FROM revisions WHERE wiki_id = ?'),
-        };
-      } catch {
-        held = null;
-      }
-    return {
-      available: t !== null,
-      exists: held !== null,
-      slug,
-      path: t?.path ?? null,
-      ...(held ? held : {}),
-    };
-  });
-
-  api.post('/wiki/trial/clone', async (req) => {
-    const p = ctx.project((req.query as { project?: string }).project);
-    const svc = live();
-    try {
-      svc.wiki(p.name);
-    } catch {
-      throw new AdminHttpError(
-        404,
-        'WIKI_NOT_IMPORTED',
-        `There is no wiki for ${p.name} to clone yet: import it first.`,
-      );
-    }
-    const r = await trialOf()
-      .clone(svc, p.name)
-      .catch((e: unknown) => wikiFail(e));
-    return {
-      ...r,
-      message: `Cloned ${p.name} into the trial wiki ${r.to}: ${r.entities} entities, ${r.documents} documents and ${r.blocks} blocks, in ${r.ms} ms. The live wiki is unchanged.`,
-    };
-  });
-
-  api.post('/wiki/trial/discard', () => {
-    const had = trialOf().discard();
-    return {
-      discarded: had,
-      message: had
-        ? 'Threw the trial wiki away. Clone it again from the live wiki when you want one.'
-        : 'There was no trial wiki to throw away.',
-    };
-  });
+  const isWritable = () => ownerWritable(rt.wiki?.mode);
+  const writable = () => requireWritable(rt.wiki?.mode);
 
   api.get('/wiki/revisions', (req) => {
-    const q = req.query as { project?: string; wiki?: string; offset?: string; limit?: string };
+    const q = req.query as { project?: string; offset?: string; limit?: string };
     const t = target(q);
     const page = t.svc.reviewPage(t.slug, {
       ...(q.offset ? { offset: Number(q.offset) } : {}),
       ...(q.limit ? { limit: Number(q.limit) } : {}),
     });
     return {
-      wiki: t.which,
       slug: t.slug,
-      writable: isWritable(t.which as 'live' | 'trial'),
+      writable: isWritable(),
       mode: rt.wiki?.mode ?? 'shadow',
       ...page,
       questions: t.svc.overlapQuestions(t.slug),
@@ -336,8 +68,8 @@ export const registerWikiReview: Register = (api, ctx) => {
   });
 
   api.post('/wiki/revisions/:revision/revert', (req) => {
-    const t = target(req.query as { project?: string; wiki?: string });
-    writable(t.which as 'live' | 'trial');
+    const t = target(req.query as { project?: string });
+    writable();
     const uid = (req.params as { revision: string }).revision;
     try {
       t.svc.revisionOf(t.slug, uid);
@@ -363,7 +95,6 @@ export const registerWikiReview: Register = (api, ctx) => {
   api.get('/wiki/findings', (req) => {
     const q = req.query as {
       project?: string;
-      wiki?: string;
       kind?: string;
       state?: string;
       offset?: string;
@@ -381,14 +112,14 @@ export const registerWikiReview: Register = (api, ctx) => {
         ...(q.offset ? { offset: Number(q.offset) } : {}),
         ...(q.limit ? { limit: Number(q.limit) } : {}),
       });
-      return { wiki: t.which, slug: t.slug, ...r };
+      return { slug: t.slug, ...r };
     } catch (e) {
       return wikiFail(e);
     }
   });
 
   api.post('/wiki/findings/:finding/dismiss', (req) => {
-    const t = target(req.query as { project?: string; wiki?: string });
+    const t = target(req.query as { project?: string });
     const uid = (req.params as { finding: string }).finding;
     const reason = (req.body as { reason?: unknown } | undefined)?.reason;
     if (reason !== undefined && (typeof reason !== 'string' || reason.length > 500))
@@ -407,7 +138,6 @@ export const registerWikiReview: Register = (api, ctx) => {
   api.get('/wiki/questions', (req) => {
     const q = req.query as {
       project?: string;
-      wiki?: string;
       state?: string;
       offset?: string;
       limit?: string;
@@ -417,9 +147,8 @@ export const registerWikiReview: Register = (api, ctx) => {
       throw new AdminHttpError(400, 'INVALID', 'state is open, answered or all.');
     try {
       return {
-        wiki: t.which,
         slug: t.slug,
-        writable: isWritable(t.which as 'live' | 'trial'),
+        writable: isWritable(),
         ...t.svc.questions(t.slug, {
           ...(q.state ? { state: q.state as 'open' | 'answered' | 'all' } : {}),
           ...(q.offset ? { offset: Number(q.offset) } : {}),
@@ -432,8 +161,8 @@ export const registerWikiReview: Register = (api, ctx) => {
   });
 
   api.post('/wiki/questions/:question/answer', (req) => {
-    const t = target(req.query as { project?: string; wiki?: string });
-    writable(t.which as 'live' | 'trial');
+    const t = target(req.query as { project?: string });
+    writable();
     const uid = (req.params as { question: string }).question;
     const body = (req.body ?? {}) as {
       answer?: unknown;
@@ -466,8 +195,8 @@ export const registerWikiReview: Register = (api, ctx) => {
   });
 
   api.post('/wiki/questions/:question/settle', (req) => {
-    const t = target(req.query as { project?: string; wiki?: string });
-    writable(t.which as 'live' | 'trial');
+    const t = target(req.query as { project?: string });
+    writable();
     const uid = (req.params as { question: string }).question;
     const choice = (req.body as { choice?: string } | undefined)?.choice;
     if (choice !== 'keep' && choice !== 'put_back')
@@ -514,14 +243,13 @@ export const registerWikiReview: Register = (api, ctx) => {
   };
 
   /**
-   * `GET /wiki/review?project=&wiki=&state=unreviewed|reviewed|all&author=&entity=&offset=&limit=`: the wiki's revisions
+   * `GET /wiki/review?project=&state=unreviewed|reviewed|all&author=&entity=&offset=&limit=`: the wiki's revisions
    * for Review, newest first, filtered; with the counts, the authors to filter by, the fingerprint "Mark all reviewed"
    * confirms, and the open findings and open questions (linked to Wiki questions).
    */
   api.get('/wiki/review', (req) => {
     const q = req.query as {
       project?: string;
-      wiki?: string;
       state?: string;
       author?: string;
       entity?: string;
@@ -536,9 +264,8 @@ export const registerWikiReview: Register = (api, ctx) => {
         ...(q.limit ? { limit: Number(q.limit) } : {}),
       });
       return {
-        wiki: t.which,
         slug: t.slug,
-        writable: isWritable(t.which as 'live' | 'trial'),
+        writable: isWritable(),
         mode: rt.wiki?.mode ?? 'shadow',
         ...list,
         openQuestions: t.svc.questions(t.slug, { state: 'open', limit: 1 }).total,
@@ -549,9 +276,9 @@ export const registerWikiReview: Register = (api, ctx) => {
     }
   });
 
-  /** `GET /wiki/review/:revision?project=&wiki=`: one revision's changes (prose as word diffs, facts as sentences). */
+  /** `GET /wiki/review/:revision?project=`: one revision's changes (prose as word diffs, facts as sentences). */
   api.get('/wiki/review/:revision', (req) => {
-    const t = reviewTarget(req.query as { project?: string; wiki?: string });
+    const t = reviewTarget(req.query as { project?: string });
     const uid = (req.params as { revision: string }).revision;
     try {
       return {
@@ -563,9 +290,9 @@ export const registerWikiReview: Register = (api, ctx) => {
     }
   });
 
-  /** `POST /wiki/review/mark?project=&wiki=` `{revisions}`: marks them reviewed. Changes no record of the wiki. */
+  /** `POST /wiki/review/mark?project=` `{revisions}`: marks them reviewed. Changes no record of the wiki. */
   api.post('/wiki/review/mark', (req) => {
-    const t = reviewTarget(req.query as { project?: string; wiki?: string });
+    const t = reviewTarget(req.query as { project?: string });
     const revs = revisionsOf((req.body as { revisions?: unknown } | undefined)?.revisions);
     try {
       const n = markReviewed(t.svc, t.slug, revs);
@@ -576,11 +303,11 @@ export const registerWikiReview: Register = (api, ctx) => {
   });
 
   /**
-   * `POST /wiki/review/mark-all?project=&wiki=` `{filter, count, fingerprint, confirm: true}`: marks the filtered set
+   * `POST /wiki/review/mark-all?project=` `{filter, count, fingerprint, confirm: true}`: marks the filtered set
    * reviewed, as the owner confirmed it; refused if the set changed since (a revision arrived, or one was marked).
    */
   api.post('/wiki/review/mark-all', (req) => {
-    const t = reviewTarget(req.query as { project?: string; wiki?: string });
+    const t = reviewTarget(req.query as { project?: string });
     const b = (req.body ?? {}) as {
       filter?: { author?: string; entity?: string };
       count?: unknown;
@@ -605,12 +332,12 @@ export const registerWikiReview: Register = (api, ctx) => {
   });
 
   /**
-   * `GET /wiki/revert-preview?project=&wiki=&revisions=r_…,r_…`: what reverting them (one, or several together) would
+   * `GET /wiki/revert-preview?project=&revisions=r_…,r_…`: what reverting them (one, or several together) would
    * do now: what goes back, what overlaps a later edit (left as a question), and later work that depends on it. Nothing
    * is changed.
    */
   api.get('/wiki/revert-preview', (req) => {
-    const q = req.query as { project?: string; wiki?: string; revisions?: string };
+    const q = req.query as { project?: string; revisions?: string };
     const t = reviewTarget(q);
     const revs = revisionsOf((q.revisions ?? '').split(',').filter(Boolean));
     try {
@@ -621,12 +348,12 @@ export const registerWikiReview: Register = (api, ctx) => {
   });
 
   /**
-   * `POST /wiki/revisions/revert-together?project=&wiki=` `{revisions}`: reverts several revisions as ONE revision by
+   * `POST /wiki/revisions/revert-together?project=` `{revisions}`: reverts several revisions as ONE revision by
    * the owner, all or none (newest first).
    */
   api.post('/wiki/revisions/revert-together', (req) => {
-    const t = reviewTarget(req.query as { project?: string; wiki?: string });
-    writable(t.which as 'live' | 'trial');
+    const t = reviewTarget(req.query as { project?: string });
+    writable();
     const revs = revisionsOf((req.body as { revisions?: unknown } | undefined)?.revisions);
     try {
       const r = t.svc.revertTogether(t.slug, revs, { author: 'owner' });

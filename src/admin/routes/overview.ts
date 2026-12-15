@@ -5,6 +5,9 @@ import { redactDeep } from '../redact.js';
 import type { Health } from '../health.js';
 import { limitSchema, parseInput, projectParam, type Register } from './util.js';
 import { primarySinceOf } from '../../wiki/freeze.js';
+import { Feedback } from '../../wiki/feedback.js';
+import { unreviewedImages } from '../../wiki/gallery-page.js';
+import { reviewList } from '../../wiki/review.js';
 
 const ACTIVE = ['queued', 'running', 'waiting_budget', 'waiting_lock', 'paused'] as const;
 
@@ -121,6 +124,26 @@ export const registerOverview: Register = (api, ctx) => {
             gauges: headline.map((t) => budget.snapshot.tiers[t]),
           }
         : null,
+      // W4f (ADR 0135): the Wiki card, first on the page: since when the wiki is primary, and what waits for the owner.
+      wiki: (() => {
+        const svc = deps.runtime.wiki?.wiki() ?? null;
+        if (!svc) return null;
+        let w;
+        try {
+          w = svc.wiki(project.name);
+        } catch {
+          return null;
+        }
+        return {
+          name: w.name,
+          mode: deps.runtime.wiki?.mode ?? 'shadow',
+          primarySince: primarySinceOf(svc.db),
+          unreviewedRevisions: reviewList(svc, project.name, {}, { limit: 1 }).counts.unreviewed,
+          questionsWaiting: svc.questions(project.name, { state: 'open', limit: 1 }).total,
+          openFeedback: new Feedback(svc, project.name).list({ limit: 1 }).open,
+          unreviewedImages: unreviewedImages(svc, w.id),
+        };
+      })(),
       // v2 E1b (ADR 0043): the off-site copy's health, so a broken backup cannot go unnoticed: a broken Google
       // connection, a last good copy older than the setting (2 days), a failed copy, or a verify that found problems.
       offsite: deps.runtime.offsite ? deps.runtime.offsite.health() : null,

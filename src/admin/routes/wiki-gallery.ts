@@ -1,6 +1,6 @@
 /**
  * W5a.2 (ADR 0134): the gallery's endpoints, `…/api/admin/wiki/gallery/…`, behind the owner session like every admin
- * route. Each takes `wiki=live` (the default) or `wiki=trial`; the reads take `asOf` (a date in the world's calendar;
+ * route. Each works on the project's wiki (W4f: there is one); the reads take `asOf` (a date in the world's calendar;
  * the world's present when absent, every image when the wiki has none). No route here makes a LegendKeeper request.
  *
  * Reads (src/wiki/gallery-page.ts):
@@ -48,10 +48,9 @@ import { FactConflictError } from '../../wiki/owner-facts.js';
 import { readDate } from '../../wiki/reader.js';
 import type { WikiService } from '../../wiki/service.js';
 import { WikiError } from '../../wiki/store.js';
-import { trialSlug } from '../../wiki/trial.js';
 import { AdminHttpError } from '../http.js';
-import { editorWritable } from './wiki-edit.js';
 import type { Register } from './util.js';
+import { liveWiki, ownerWritable, requireWritable, type WikiTarget } from './wiki-target.js';
 
 type Q = Record<string, string | undefined>;
 
@@ -63,42 +62,10 @@ export const registerWikiGallery: Register = (api, ctx) => {
 
   api.addContentTypeParser(ART_CONTENT_TYPE, (_req, payload, done) => done(null, payload));
 
-  const target = (q: Q): { svc: WikiService; slug: string; which: 'live' | 'trial' } => {
-    const p = ctx.project(q.project);
-    const which = q.wiki === 'trial' ? 'trial' : 'live';
-    const svc = which === 'live' ? (rt.wiki?.wiki() ?? null) : (rt.wiki?.trial?.wiki() ?? null);
-    if (!svc)
-      throw which === 'live'
-        ? new AdminHttpError(
-            503,
-            'WIKI_UNAVAILABLE',
-            'The wiki is not open in this bridge (WIKI_ENABLED is off).',
-          )
-        : new AdminHttpError(
-            404,
-            'WIKI_NO_TRIAL',
-            'There is no trial wiki yet: clone one from the live wiki.',
-          );
-    const slug = which === 'live' ? p.name : trialSlug(p.name);
-    try {
-      svc.wiki(slug);
-    } catch {
-      throw new AdminHttpError(
-        404,
-        which === 'live' ? 'WIKI_NOT_IMPORTED' : 'WIKI_NO_TRIAL',
-        'There is no such wiki yet.',
-      );
-    }
-    return { svc, slug, which };
-  };
-  const writable = (which: 'live' | 'trial') => {
-    if (!editorWritable(rt.wiki?.mode, which))
-      throw new AdminHttpError(
-        409,
-        'WIKI_SHADOW',
-        'The live wiki is a shadow of LegendKeeper: only the import changes it. Change the gallery in the trial wiki instead.',
-      );
-  };
+  /** W4f (ADR 0135): the live wiki, the only one. */
+  const target = (q: Q): WikiTarget => liveWiki(ctx, q.project);
+  const writable = () => requireWritable(rt.wiki?.mode);
+
   const fail = (e: unknown): never => {
     if (e instanceof ArtImportError) throw new AdminHttpError(e.status, e.code, e.message);
     if (e instanceof FactConflictError)
@@ -162,8 +129,7 @@ export const registerWikiGallery: Register = (api, ctx) => {
     const ref = q.ref?.trim();
     if (!ref) throw new AdminHttpError(400, 'INVALID', 'Name an entity (ref).');
     return run(() => ({
-      wiki: t.which,
-      writable: editorWritable(rt.wiki?.mode, t.which),
+      writable: ownerWritable(rt.wiki?.mode),
       ...entityGallery(t.svc, t.slug, ref, momentOf(t.svc, t.slug, q), { retired: q.retired === '1' }),
     }));
   });
@@ -174,8 +140,7 @@ export const registerWikiGallery: Register = (api, ctx) => {
     const ref = q.ref?.trim();
     if (!ref) throw new AdminHttpError(400, 'INVALID', 'Name an image (ref).');
     return run(() => ({
-      wiki: t.which,
-      writable: editorWritable(rt.wiki?.mode, t.which),
+      writable: ownerWritable(rt.wiki?.mode),
       ...imagePage(t.svc, t.slug, ref, momentOf(t.svc, t.slug, q)),
     }));
   });
@@ -197,8 +162,7 @@ export const registerWikiGallery: Register = (api, ctx) => {
       const w = t.svc.wiki(t.slug);
       rt.wiki?.art?.settleOrphans(t.svc, w.id);
       return {
-        wiki: t.which,
-        writable: editorWritable(rt.wiki?.mode, t.which),
+        writable: ownerWritable(rt.wiki?.mode),
         filter,
         ...galleryList(t.svc, t.slug, filter, { after, limit }, momentOf(t.svc, t.slug, q)),
       };
@@ -209,28 +173,28 @@ export const registerWikiGallery: Register = (api, ctx) => {
 
   api.post('/wiki/gallery/note', (req) => {
     const t = target((req.query ?? {}) as Q);
-    writable(t.which);
+    writable();
     const b = body(imageNoteEditSchema, req.body);
     return run(() => saveImageNote(t.svc, t.slug, b));
   });
 
   api.post('/wiki/gallery/link', (req) => {
     const t = target((req.query ?? {}) as Q);
-    writable(t.which);
+    writable();
     const b = body(imageLinkEditSchema, req.body);
     return run(() => changeImageLink(t.svc, t.slug, b));
   });
 
   api.post('/wiki/gallery/main-portrait', (req) => {
     const t = target((req.query ?? {}) as Q);
-    writable(t.which);
+    writable();
     const b = body(mainPortraitSchema, req.body);
     return run(() => makeMainPortrait(t.svc, t.slug, b));
   });
 
   api.post('/wiki/gallery/bulk', { bodyLimit: 1024 * 1024 }, (req) => {
     const t = target((req.query ?? {}) as Q);
-    writable(t.which);
+    writable();
     const b = body(bulkChangeSchema, req.body);
     return run(() => bulkChange(t.svc, t.slug, b));
   });
@@ -239,8 +203,8 @@ export const registerWikiGallery: Register = (api, ctx) => {
 
   api.post('/wiki/gallery/import/file', async (req) => {
     const q = (req.query ?? {}) as Q;
-    const t = target(q);
-    writable(t.which);
+    target(q); // the project's wiki is open and imported
+    writable();
     const name = (q.name ?? '').trim();
     if (!name || name.length > 300) throw new AdminHttpError(400, 'INVALID', 'Give the file’s name (name).');
     if (q.upload !== undefined && !UPLOAD_ID.test(q.upload))
@@ -255,8 +219,8 @@ export const registerWikiGallery: Register = (api, ctx) => {
   });
 
   api.post('/wiki/gallery/import/discard', async (req) => {
-    const t = target((req.query ?? {}) as Q);
-    writable(t.which);
+    target((req.query ?? {}) as Q);
+    writable();
     const b = body(z.object({ upload: z.string().regex(UPLOAD_ID) }).strict(), req.body);
     await runAsync(() => art().discard(b.upload));
     return { discarded: true };
@@ -264,7 +228,7 @@ export const registerWikiGallery: Register = (api, ctx) => {
 
   api.post('/wiki/gallery/import/start', async (req) => {
     const t = target((req.query ?? {}) as Q);
-    writable(t.which);
+    writable();
     const b = body(
       z
         .object({

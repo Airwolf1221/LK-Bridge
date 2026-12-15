@@ -18,7 +18,7 @@ const R = '/api/admin/wiki/read';
 async function stackIn(mode: 'shadow' | 'primary') {
   const dir = mkdtempSync(join(tmpdir(), `w4c3-collections-${mode}-`));
   const stack = await startAdminStack({
-    env: { WIKI_ENABLED: 'true', WIKI_MODE: mode, WIKI_TRIAL_DB_PATH: join(dir, 'trial', 'wiki-trial.db') },
+    env: { WIKI_ENABLED: 'true', WIKI_MODE: mode },
   });
   const name = stack.runtime.projects.agentDefault().name;
   const live = WikiService.open(':memory:', { liveChecks: true });
@@ -127,17 +127,5 @@ describe('collections, the live wiki primary', () => {
     expect((await s.stack.get(`${R}/collections`)).json.collections).toEqual([]);
     expect((await s.stack.get(`${R}/collection?uid=${uid}`)).status).toBe(404);
     expect(s.stack.mock.calls.length).toBe(lk);
-  });
-
-  it('works on the trial under its banner', async () => {
-    const t = await s.stack.post('/api/admin/wiki/trial/clone', {});
-    expect([200, 202]).toContain(t.status);
-    const made = await s.stack.post(`${E}/collection?wiki=trial`, {
-      title: 'Trial only',
-      query: { type: 'event' },
-    });
-    expect(made.status, made.text).toBe(200);
-    expect((await s.stack.get(`${R}/collections?wiki=trial`)).json.collections).toHaveLength(1);
-    expect((await s.stack.get(`${R}/collections`)).json.collections).toEqual([]);
   });
 });

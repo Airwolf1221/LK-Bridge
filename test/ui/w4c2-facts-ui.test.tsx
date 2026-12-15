@@ -81,7 +81,6 @@ const routes = () => ({
     slug: W,
     name: 'Arkona',
     date: readDate(svc, W, undefined),
-    trial: true,
     documents: svc.wikiDocuments(W).length,
     writable: true,
     types: [

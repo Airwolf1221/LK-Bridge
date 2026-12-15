@@ -2,8 +2,8 @@
 /**
  * W4c.3 (ADR 0124): `wiki_collection`, on the imported fixture world: its description's rule (make or change only when
  * the owner asked; reading always), list and read, make, change (add, remove, a whole list, delete) as revisions by the
- * agent, and the trial: in shadow it writes to the trial and the live wiki is refused, as for the other tools. Fixtures
- * only; nothing here touches a live system.
+ * agent, on a primary wiki; a shadow wiki refuses it, as the other tools do. Fixtures only; nothing here touches a live
+ * system.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,7 +15,6 @@ import { wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
 import { runImport } from '../../src/wiki/import/importer.js';
 import { BridgeReader } from '../../src/wiki/import/source.js';
 import { WikiService } from '../../src/wiki/service.js';
-import { TrialWiki } from '../../src/wiki/trial.js';
 import { buildFixture, PROJECT } from './import/fixture.js';
 
 const deps = {
@@ -25,33 +24,31 @@ const deps = {
 const CTX = { principal: { principalId: 'grant_1', profile: 'writer', label: 'Claude desktop' } } as never;
 
 let dir: string;
-let live: WikiService;
-let trial: TrialWiki;
+let shadow: WikiService;
+let wiki: WikiService;
 let tool: McpToolProvider;
+let shadowTool: McpToolProvider;
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'w4c3-tool-'));
   const f = buildFixture();
-  live = WikiService.open(join(dir, 'wiki.db'));
-  await runImport(live, new BridgeReader(f.db), f.world, { wiki: 'arkona' });
-  trial = new TrialWiki(join(dir, 'wiki-trial.db'));
-  await trial.clone(live, 'arkona');
-  // Shadow (no mode given): writes go to the trial.
-  tool = wikiWriteTools(
-    deps,
-    () => live,
-    () => trial.wiki(),
-  ).find((t) => t.name === 'wiki_collection')!;
+  shadow = WikiService.open(join(dir, 'shadow.db'));
+  await runImport(shadow, new BridgeReader(f.db), f.world, { wiki: 'arkona' });
+  wiki = WikiService.open(join(dir, 'wiki.db'));
+  await runImport(wiki, new BridgeReader(f.db), f.world, { wiki: 'arkona' });
+  tool = wikiWriteTools(deps, () => wiki, { mode: 'primary' }).find((t) => t.name === 'wiki_collection')!;
+  // Shadow (no mode given): refused.
+  shadowTool = wikiWriteTools(deps, () => shadow).find((t) => t.name === 'wiki_collection')!;
 });
 
 afterAll(() => {
-  trial.close();
-  live.close();
+  wiki.close();
+  shadow.close();
   rmSync(dir, { recursive: true, force: true });
 });
 
-async function call(args: Record<string, unknown>): Promise<{ body: any; isError: boolean }> {
-  const r = await tool.handler(tool.inputSchema.parse(args), CTX);
+async function call(args: Record<string, unknown>, t = tool): Promise<{ body: any; isError: boolean }> {
+  const r = await t.handler(t.inputSchema.parse(args), CTX);
   const text = (r.content[0] as { text: string }).text;
   return { body: JSON.parse(text.split('\n')[0]!), isError: r.isError === true };
 }
@@ -63,7 +60,7 @@ describe('wiki_collection', () => {
     expect(tool.access).toBe('write');
   });
 
-  it('makes, reads, changes and deletes on the trial, each a revision by the agent', async () => {
+  it('makes, reads, changes and deletes, each a revision by the agent', async () => {
     expect((await call({ action: 'list' })).body.collections).toEqual([]);
     const made = await call({
       action: 'make',
@@ -73,9 +70,9 @@ describe('wiki_collection', () => {
     expect(made.isError).toBe(false);
     expect(made.body.applied).toBe(true);
     const uid = made.body.created.$collection as string;
-    const t = trial.wiki()!;
-    expect(t.revisionOf('arkona-trial', made.body.revision).author).toBe('mcp:Claude desktop/writer');
-    expect(live.db.prepare('SELECT COUNT(*) AS n FROM collections').get()).toEqual({ n: 0 });
+    const t = wiki;
+    expect(t.revisionOf('arkona', made.body.revision).author).toBe('mcp:Claude desktop/writer');
+    expect(shadow.db.prepare('SELECT COUNT(*) AS n FROM collections').get()).toEqual({ n: 0 });
 
     const read = (await call({ action: 'read', collection: uid })).body;
     expect(read).toMatchObject({ title: 'Mehrana’s circle', kind: 'list', total: 1 });
@@ -107,8 +104,8 @@ describe('wiki_collection', () => {
     expect((await call({ action: 'list' })).body.collections.map((c: any) => c.uid)).toEqual([uid]);
   });
 
-  it('refuses the live wiki while it is a shadow, as the other tools do', async () => {
-    const r = await call({ action: 'make', title: 'Nope', query: {}, wiki: 'live' });
+  it('refuses a wiki that is a shadow, as the other tools do', async () => {
+    const r = await call({ action: 'make', title: 'Nope', query: {} }, shadowTool);
     expect(r.isError).toBe(true);
     expect(r.body.error.code).toBe('WIKI_SHADOW');
   });

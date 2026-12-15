@@ -20,14 +20,11 @@ import { wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
 import type { WikiService } from '../../src/wiki/service.js';
 import { PROJECT } from './import/fixture.js';
-import { freshWiki, WIKI as LIVE } from './helpers.js';
-
-/** The trial's slug (the tools write the trial while the live wiki is a shadow). */
-const WIKI = `${LIVE}-trial`;
+import { freshWiki, WIKI } from './helpers.js';
 
 const deps = {
-  selector: { select: () => ({ ok: true, project: { id: PROJECT, name: LIVE, isDefault: true } }) },
-  projects: { anyClient: () => undefined, agentDefault: () => ({ id: PROJECT, name: LIVE }) },
+  selector: { select: () => ({ ok: true, project: { id: PROJECT, name: WIKI, isDefault: true } }) },
+  projects: { anyClient: () => undefined, agentDefault: () => ({ id: PROJECT, name: WIKI }) },
 } as unknown as ToolDeps;
 const CTX = { principal: { principalId: 'grant_1', profile: 'writer', label: 'Claude desktop' } } as never;
 
@@ -41,7 +38,6 @@ let tools: Map<string, McpToolProvider>;
 
 beforeEach(() => {
   w = freshWiki();
-  w.db.prepare('UPDATE wikis SET slug = ? WHERE slug = ?').run(WIKI, LIVE);
   r = w.edit(WIKI, { author: 'owner' }, [
     { op: 'create_entity', ref: '$s', type: 'polity', name: 'Salahad' },
     { op: 'create_document', ref: '$ov', entity: '$s', name: 'Overview' },
@@ -62,16 +58,8 @@ beforeEach(() => {
   ]).refs;
   tools = new Map(
     [
-      ...wikiTools(
-        deps,
-        () => null,
-        () => w,
-      ),
-      ...wikiWriteTools(
-        deps,
-        () => null,
-        () => w,
-      ),
+      ...wikiTools(deps, () => w, { mode: 'primary' }),
+      ...wikiWriteTools(deps, () => w, { mode: 'primary' }),
     ].map((x) => [x.name, x]),
   );
 });
@@ -216,7 +204,7 @@ describe('previews, conflicts and reverts in words', () => {
 
   it('a conflict reads the same in preview and apply, with the block as it stands now', async () => {
     const rev = await open();
-    const md = (await call('wiki_read', { document: r.$ov, wiki: 'trial' })).body.markdown as string;
+    const md = (await call('wiki_read', { document: r.$ov })).body.markdown as string;
     const anchor = md.split('\n').find((l: string) => l.includes(r.$b!))!;
     await call('wiki_edit', {
       document: r.$ov,

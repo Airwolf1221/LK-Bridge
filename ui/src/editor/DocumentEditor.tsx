@@ -157,7 +157,6 @@ function BlockPreview({ content, refs }: { content: BlockContent | null; refs: R
 
 export function DocumentEditor({
   uid,
-  wiki,
   types,
   startAt,
   section,
@@ -167,7 +166,6 @@ export function DocumentEditor({
   onClose,
 }: {
   uid: string;
-  wiki: 'live' | 'trial';
   types: { key: string; label: string }[];
   /** Where the owner clicked: the block, and the point (the caret goes there). */
   startAt: { block: string | null; x: number; y: number } | null;
@@ -185,13 +183,9 @@ export function DocumentEditor({
   onClose: (saved: boolean) => void;
 }) {
   const api = useProjectApi();
-  const q = wiki === 'trial' ? 'wiki=trial' : '';
-  const path = useCallback(
-    (p: string) => `/wiki/edit/${p}${q ? `${p.includes('?') ? '&' : '?'}${q}` : ''}`,
-    [q],
-  );
+  const path = useCallback((p: string) => `/wiki/edit/${p}`, []);
   // The draft's key: the document's, or (W4c.4) its section's, once the section is known.
-  const keyRef = useRef(draftKey(wiki, uid));
+  const keyRef = useRef(draftKey(uid));
   /** The section held (null: the whole document). */
   const sectionRef = useRef<SectionInfo | null>(null);
 
@@ -316,7 +310,7 @@ export function DocumentEditor({
       if ('info' in section) sec = section.info;
       else {
         sec = sectionOf(passagesOf(opened.blocks), section.clicked);
-        const kept = sec ? readDraft(draftKey(wiki, uid, sec.start)) : null;
+        const kept = sec ? readDraft(draftKey(uid, sec.start)) : null;
         if (kept?.section) sec = kept.section;
         if (!sec)
           setNotice(
@@ -325,7 +319,7 @@ export function DocumentEditor({
       }
     }
     sectionRef.current = sec;
-    keyRef.current = draftKey(wiki, uid, sec?.start);
+    keyRef.current = draftKey(uid, sec?.start);
     onSection?.(sec);
     const held = sec ? opened.blocks.filter((b) => sec.uids.includes(b.uid)) : opened.blocks;
     base.current = Object.fromEntries(held.map((b) => [b.uid, b.version]));

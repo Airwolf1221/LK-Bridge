@@ -30,7 +30,6 @@ async function stackIn(mode: 'shadow' | 'primary', serving: 'bridge' | 'caddy' =
       WIKI_MODE: mode,
       WIKI_IMAGE_DIR: x.dir,
       WIKI_IMAGE_SERVING: serving,
-      WIKI_TRIAL_DB_PATH: join(dir, 'trial', 'wiki-trial.db'),
     },
   });
   // The fixture world's wiki is named for the stack's project.
@@ -105,7 +104,10 @@ describe('the gallery’s endpoints, the live wiki a shadow', () => {
     ] as const) {
       const r = await s.stack.post(G + path, body);
       expect(r.status, path).toBe(409);
-      expect(r.json.error).toMatchObject({ code: 'WIKI_SHADOW', message: expect.stringMatching(/trial/) });
+      expect(r.json.error).toMatchObject({
+        code: 'WIKI_SHADOW',
+        message: expect.stringMatching(/until the switch-over/),
+      });
     }
     expect(s.stack.mock.calls.length).toBe(lk);
   });

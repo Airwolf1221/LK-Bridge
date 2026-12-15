@@ -3,8 +3,8 @@
  * of its own and applied at once, or added to a draft the agent opened (`wiki_revision`), previewed and applied as one.
  * Results are short: the revision, what it changed in words, and the project's budget line.
  *
- * While the live wiki is a shadow of LegendKeeper (W3a has no other mode), the live wiki refuses every write; agents
- * write to the trial wiki (the default here), and every result says plainly that it is the trial.
+ * While the wiki is a shadow of LegendKeeper it refuses every write from agents. W4f (ADR 0135): there is one wiki (the
+ * trial wiki of W3a is gone), so no tool takes a choice of wiki.
  *
  * Authors are recorded on each revision: `mcp:<connection>/<profile>` for an agent, `owner` for the dashboard.
  */
@@ -25,7 +25,7 @@ import { wikiCollectionTool } from './wiki-collection.js';
 import { wikiFeedbackTool } from './wiki-feedback.js';
 
 export const SHADOW_REFUSAL =
-  'The live wiki is a shadow of LegendKeeper: it takes no writes from agents yet. Make the change in the trial wiki (wiki: "trial", the default); the owner clones it from the live wiki.';
+  'The wiki is a shadow of LegendKeeper: it takes no writes from agents until the owner switches it to primary.';
 
 const WRITE_ANNOTATIONS = {
   readOnlyHint: false,
@@ -36,13 +36,6 @@ const WRITE_ANNOTATIONS = {
 
 const ref = (what: string) => z.string().min(1).max(300).describe(what);
 const date = (what: string) => z.string().min(1).max(100).describe(what);
-
-const writeWikiArg = z
-  .enum(['trial', 'live'])
-  .optional()
-  .describe(
-    'Which wiki: trial (a copy for trying changes; the default while the live wiki is a shadow of LegendKeeper, when live is refused) or live (the default once the wiki is primary).',
-  );
 
 const revisionArg = ref(
   'A draft revision (r_…) from wiki_revision open: the change is added to it instead of applied at once.',
@@ -167,33 +160,20 @@ const CHANGES_SHOWN = 12;
 export function wikiWriteTools(
   deps: ToolDeps,
   wiki: () => WikiService | null,
-  trial: () => WikiService | null,
   o: { mode?: WikiMode; sweepCap?: () => number } = {},
 ): McpToolProvider[] {
-  // W3b (ADR 0114): in primary the live wiki holds the canon and takes the writes (the default); the trial stays for trying.
+  // W3b (ADR 0114): in primary the wiki holds the canon and takes the writes; in shadow they are refused.
   const primary = o.mode === 'primary';
-  const write = (
-    a: { project?: string | undefined; wiki?: 'trial' | 'live' | undefined },
-    fn: (c: Ctx) => unknown,
-  ) => {
-    const which = a.wiki ?? (primary ? 'live' : 'trial');
-    if (which === 'live' && !primary)
-      return withProject(deps, a.project, 'write', (pd) =>
-        errorResult({ code: 'WIKI_SHADOW', message: SHADOW_REFUSAL }, pd),
-      );
-    return which === 'live'
-      ? wikiCall(deps, wiki, a.project, fn, { which: 'live', access: 'write' })
-      : wikiCall(deps, trial, a.project, fn, { which: 'trial', access: 'write' });
-  };
+  const write = (a: { project?: string | undefined }, fn: (c: Ctx) => unknown) =>
+    primary
+      ? wikiCall(deps, wiki, a.project, fn, { access: 'write' })
+      : withProject(deps, a.project, 'write', (pd) =>
+          errorResult({ code: 'WIKI_SHADOW', message: SHADOW_REFUSAL }, pd),
+        );
 
-  /** W4b.1: a read of the wiki writes go to (the trial in shadow, the live wiki in primary), unless told which. */
-  const readWritten = (
-    a: { project?: string | undefined; wiki?: 'trial' | 'live' | undefined },
-    fn: (c: Ctx) => unknown,
-  ) => {
-    const which = a.wiki ?? (primary ? 'live' : 'trial');
-    return wikiCall(deps, which === 'live' ? wiki : trial, a.project, fn, { which, access: 'read' });
-  };
+  /** W4b.1: a read by a write tool (the wiki, the only one). */
+  const readWritten = (a: { project?: string | undefined }, fn: (c: Ctx) => unknown) =>
+    wikiCall(deps, wiki, a.project, fn, { access: 'read' });
 
   /** Applies operations at once (a revision of their own), or adds them to a draft. */
   const run = (
@@ -538,7 +518,6 @@ export function wikiWriteTools(
         .describe('Raw operations (add): see wiki_guide topic operations.'),
       markdown: z.array(markdownEdit).max(50).optional().describe('Annotated Markdown edits (add).'),
       names: namesArg,
-      wiki: writeWikiArg,
       project: projectArg,
     }),
     annotations: WRITE_ANNOTATIONS,
@@ -648,7 +627,6 @@ export function wikiWriteTools(
       names: namesArg,
       summary: summaryArg,
       revision: revisionArg,
-      wiki: writeWikiArg,
       project: projectArg,
     }),
     annotations: WRITE_ANNOTATIONS,
@@ -685,7 +663,6 @@ export function wikiWriteTools(
       facts: z.array(factArg).min(1).max(100),
       summary: summaryArg,
       revision: revisionArg,
-      wiki: writeWikiArg,
       project: projectArg,
     }),
     annotations: WRITE_ANNOTATIONS,
@@ -718,7 +695,6 @@ export function wikiWriteTools(
       names: namesArg,
       summary: summaryArg,
       revision: revisionArg,
-      wiki: writeWikiArg,
       project: projectArg,
     }),
     annotations: WRITE_ANNOTATIONS,
@@ -774,7 +750,6 @@ export function wikiWriteTools(
         .describe('An entity: a name given later by others, never lived under (W4d.3).'),
       summary: summaryArg,
       revision: revisionArg,
-      wiki: writeWikiArg,
       project: projectArg,
     }),
     annotations: WRITE_ANNOTATIONS,
@@ -835,7 +810,6 @@ export function wikiWriteTools(
       facts: z.enum(['move', 'keep']).optional(),
       summary: summaryArg,
       revision: revisionArg,
-      wiki: writeWikiArg,
       project: projectArg,
     }),
     annotations: WRITE_ANNOTATIONS,
@@ -896,7 +870,6 @@ export function wikiWriteTools(
       allowTypeChange: z.boolean().optional(),
       summary: summaryArg,
       revision: revisionArg,
-      wiki: writeWikiArg,
       project: projectArg,
     }),
     annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true },
@@ -946,7 +919,6 @@ export function wikiWriteTools(
         .describe('For a document: say what retiring it would do, changing nothing.'),
       summary: summaryArg,
       revision: revisionArg,
-      wiki: writeWikiArg,
       project: projectArg,
     }),
     annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true },
@@ -1030,7 +1002,6 @@ export function wikiWriteTools(
         .optional()
         .describe('Later revisions to revert with it, all or none (newest first).'),
       summary: summaryArg,
-      wiki: writeWikiArg,
       project: projectArg,
     }),
     annotations: WRITE_ANNOTATIONS,
@@ -1063,7 +1034,6 @@ export function wikiWriteTools(
         .max(1000)
         .optional()
         .describe('close or reopen: the hand-off (what was done and is left) or why it reopens.'),
-      wiki: writeWikiArg,
       project: projectArg,
     }),
     annotations: WRITE_ANNOTATIONS,
@@ -1111,7 +1081,6 @@ export function wikiWriteTools(
         'The unresolved point (u_…) the question asks the owner to settle; its entity is what it is about unless about says.',
       ).optional(),
       revision: revisionArg,
-      wiki: writeWikiArg,
       project: projectArg,
     }),
     annotations: WRITE_ANNOTATIONS,
@@ -1153,7 +1122,6 @@ export function wikiWriteTools(
       scope: z.array(ref('An entity or fact.')).max(50).optional(),
       supersedes: ref('An earlier ruling (ru_…).').optional(),
       revision: revisionArg,
-      wiki: writeWikiArg,
       project: projectArg,
     }),
     annotations: WRITE_ANNOTATIONS,
@@ -1183,7 +1151,7 @@ export function wikiWriteTools(
     title: 'How to write to the wiki (read-only)',
     access: 'read',
     description:
-      'The short wiki guide: finding, reading before writing, editing by block or section, resolving names, revisions and $ refs, regrouping (rehome, merge, fold-in), canon statuses, dates and time, findings and questions, workstreams, the order of enrichment, the nightly sweep, fiction (stories and chapters), the trial wiki, the wiki’s types with their fields (types), and identifying art (gallery). Start with overview. Cost: none.',
+      'The short wiki guide: finding, reading before writing, editing by block or section, resolving names, revisions and $ refs, regrouping (rehome, merge, fold-in), canon statuses, dates and time, findings and questions, workstreams, the order of enrichment, the nightly sweep, fiction (stories and chapters), the wiki’s types with their fields (types), and identifying art (gallery). Start with overview. Cost: none.',
     inputSchema: z.object({
       topic: z
         .enum([
@@ -1201,7 +1169,6 @@ export function wikiWriteTools(
           'enrichment',
           'nightly',
           'fiction',
-          'trial',
           'types',
           'feedback',
           'gallery',
@@ -1250,20 +1217,19 @@ export function wikiWriteTools(
       freshRef,
       factArg,
       namesArg,
-      wikiArg: writeWikiArg,
     }),
     // W4b.2 (ADR 0121): the nightly sweep.
-    wikiSweepTool(deps, { write, wikiArg: writeWikiArg }, o.sweepCap ?? (() => 50)),
+    wikiSweepTool(deps, { write }, o.sweepCap ?? (() => 50)),
     // W4c.3 (ADR 0124): the owner's collections.
-    wikiCollectionTool(deps, { write, read: readWritten, run, entityOf, wikiArg: writeWikiArg }),
+    wikiCollectionTool(deps, { write, read: readWritten, run, entityOf }),
     // W4d.4 (ADR 0131): the feedback log, for the tools (never canon).
-    wikiFeedbackTool(deps, wiki, trial),
+    wikiFeedbackTool(deps, wiki),
   ];
 }
 
 export const WIKI_GUIDE: Record<string, string> = {
   overview:
-    'The wiki is the world’s canon: entities (people, places, polities…) with documents of prose and dated facts. Find (wiki_search, wiki_entity), read before you write (wiki_read), see an entity’s art before describing how it looks (wiki_image: approved reference art is canon for appearance), then write: wiki_edit for prose, wiki_set_facts for facts, wiki_create, wiki_rename, wiki_rehome, wiki_merge, wiki_delete. Each write is a revision, applied at once or grouped in a draft you preview first; every one can be reverted, and the owner sees it on the Wiki review page. Every proper name in new prose must be resolved. Live checks run after each revision and leave findings; ask the owner (wiki_ask) rather than guess. A point records what isn’t established; a question asks the owner to decide. Never invent past a point; ask when the work needs it settled. Work that spans conversations goes in a workstream. Fiction (stories, chapter plans, chapters) lives in the wiki too: topic fiction. The nightly review is wiki_sweep: topic nightly. Before a fact on a type you have not used, read topic types (its fields, from the wiki). A tool that does wrong or gets in the way goes in the feedback log (wiki_feedback; topic feedback), never in canon. Topics: finding, markdown, names, revisions, operations, structure, canon, time, findings, workstreams, enrichment, nightly, fiction, trial, types, feedback, gallery.',
+    'The wiki is the world’s canon: entities (people, places, polities…) with documents of prose and dated facts. Find (wiki_search, wiki_entity), read before you write (wiki_read), see an entity’s art before describing how it looks (wiki_image: approved reference art is canon for appearance), then write: wiki_edit for prose, wiki_set_facts for facts, wiki_create, wiki_rename, wiki_rehome, wiki_merge, wiki_delete. Each write is a revision, applied at once or grouped in a draft you preview first; every one can be reverted, and the owner sees it on the Wiki review page. Every proper name in new prose must be resolved. Live checks run after each revision and leave findings; ask the owner (wiki_ask) rather than guess. A point records what isn’t established; a question asks the owner to decide. Never invent past a point; ask when the work needs it settled. Work that spans conversations goes in a workstream. Fiction (stories, chapter plans, chapters) lives in the wiki too: topic fiction. The nightly review is wiki_sweep: topic nightly. Before a fact on a type you have not used, read topic types (its fields, from the wiki). A tool that does wrong or gets in the way goes in the feedback log (wiki_feedback; topic feedback), never in canon. Topics: finding, markdown, names, revisions, operations, structure, canon, time, findings, workstreams, enrichment, nightly, fiction, types, feedback, gallery.',
   finding:
     'wiki_search finds passages and facts by any name an entity has ever had (earlier ones marked formerly); stubs: false leaves stubs out. wiki_entity takes a uid or any name and gives the entity as of a date (asOf; default the world’s present): the facts true then, the names it went by, a person’s lives. wiki_as_of says which facts hold at a date and why; wiki_why says why a fact stands (the rulings it cites, what a deduction follows from, every revision that changed it); wiki_impact shows what depends on an entity, fact or block, plus the text naming it without a link.',
   markdown:
@@ -1290,9 +1256,7 @@ export const WIKI_GUIDE: Record<string, string> = {
   feedback:
     'The feedback log is for the bridge’s tools, never canon: a disagreement in canon is wiki_ask; a gap in what is known is an unresolved point. Report (wiki_feedback report) when a tool does something wrong (a defect), loses or changes data it should not (data loss), makes the work needlessly hard (ergonomics), says something the guide or a message does not make clear (documentation), or lacks a type or field the canon needs (schema request). Your own mistake counts only when the error could have been clearer. One issue per entry. Search first: report returns the open entries most like yours and files nothing while any is; add a note to the same issue (note), or report again naming the different ones (differentFrom). Give the smallest reproduction: the tool and its fewest arguments, what happened, what you expected, its effect on canon (none, prevented, or changed with the revisions), the workaround and your confidence; link the items it is about. Never a key, token or password: one is refused. Never change canon to work around a defect without saying so, in the revision’s summary and the report’s workaround. You may set reproduced (a smaller case) or retested (a fix confirmed), with the note as the evidence; fixed, not a defect and won’t fix are the owner’s, on the dashboard’s Feedback page.',
   fiction:
-    'Stories, acts, chapter plans and chapters are narrative documents whose fields are data (number, act, title, in-world date, place, POV, present, locations, the plan↔chapter link, the Question Gate). Fiction is never canon evidence. Read: wiki_story (a story as acts and chapters in order), wiki_read, wiki_chapter_context (the canon a chapter needs at its date). Look at the art before describing someone: wiki_image (approved reference art first; it is literal canon for appearance, and pinned notes say what in it is canon). Write: wiki_story_create, wiki_chapter_plan (with questions for the owner), wiki_chapter_save (new, or revised in place with chapter: d_…; the tool writes the dateline and reads the prose back), wiki_chapter_insert and wiki_chapter_move (renumbering in one revision; prose untouched). The Drafting Gate: a plan’s gate is open while a question about it is open (or it was left open); the owner’s answers close it, or gate: closed once settled in conversation. Saving past an open gate needs overrideGate: {reason}, recorded on Review. Then wiki_chapter_check. Chapter prose skips the names check, and none of it becomes canon unless the owner asks: wiki_promote_from_chapter writes your canon, citing the chapter. In shadow these work on the trial. LK-era guides naming arkona_* tools are superseded by this topic.',
+    'Stories, acts, chapter plans and chapters are narrative documents whose fields are data (number, act, title, in-world date, place, POV, present, locations, the plan↔chapter link, the Question Gate). Fiction is never canon evidence. Read: wiki_story (a story as acts and chapters in order), wiki_read, wiki_chapter_context (the canon a chapter needs at its date). Look at the art before describing someone: wiki_image (approved reference art first; it is literal canon for appearance, and pinned notes say what in it is canon). Write: wiki_story_create, wiki_chapter_plan (with questions for the owner), wiki_chapter_save (new, or revised in place with chapter: d_…; the tool writes the dateline and reads the prose back), wiki_chapter_insert and wiki_chapter_move (renumbering in one revision; prose untouched). The Drafting Gate: a plan’s gate is open while a question about it is open (or it was left open); the owner’s answers close it, or gate: closed once settled in conversation. Saving past an open gate needs overrideGate: {reason}, recorded on Review. Then wiki_chapter_check. Chapter prose skips the names check, and none of it becomes canon unless the owner asks: wiki_promote_from_chapter writes your canon, citing the chapter. LK-era guides naming arkona_* tools are superseded by this topic.',
   gallery:
     'Images are entities: what each depicts, its outfits and periods are facts; its authority says what it establishes. Authority: approved_reference (the owner’s canon for appearance: describe from it literally), alternative (an approved variant), mood (atmosphere only), unreviewed (no ruling yet: it establishes nothing), retired (no longer canon). Work through wiki_image’s queues, oldest first: queue unidentified (depicting nothing) or unreviewed, optionally one batch. For each image you can see, suggest what it shows as facts (wiki_set_facts: they land at once; the owner can revert them): depicts each person, place or thing shown (couple art depicts both people and their relationship); outfit, an outfit entity worn_by its wearer (a new one made as a stub: names {name, stub: outfit}); period, the time or form shown, with start and end where known (a dated period makes the image apply only then; a form such as vampiric is undated). Never set authority to anything but unreviewed, nor mark a note canon or not canon, without the owner’s ruling in this conversation: record it (wiki_ruling, its scope naming the image or what it depicts) and cite it (rulings); without one it is refused. Set a main portrait (main_portrait on the depicted entity, an approved reference, dated where it changes) only when the owner asked in this conversation. Plain notes (add_image_note: a region and words) need no ruling. Link images with link_images: variant, same_outfit or sequence (ordered). The only step that is the owner’s: the Gallery page’s Unreviewed queue; point them to it.',
-  trial:
-    'The trial wiki is a copy of the live wiki (same uids, same images) that the owner clones from the dashboard or with npm run wiki:clone, and can throw away and clone again. While the live wiki is a shadow of LegendKeeper, write tools default to the trial; read it with wiki: "trial". Nothing written there reaches the live wiki or LegendKeeper, and every result says so. Once the owner switches the wiki to primary, writes go to the live wiki.',
 };

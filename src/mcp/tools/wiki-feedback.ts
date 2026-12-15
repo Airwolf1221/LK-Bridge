@@ -4,8 +4,7 @@
  * Never canon: a disagreement in canon is wiki_ask, a gap in what is known an unresolved point. The owner reads the log on
  * the dashboard's Feedback page, sets the other statuses there and exports entries for a build brief.
  *
- * The log goes to the live wiki unless told otherwise, in shadow too: it is not canon, and the trial wiki is replaced by
- * each clone (whose log starts empty).
+ * The log is the live wiki's, in shadow too: it is not canon.
  */
 import * as z from 'zod';
 import { credentialValues } from '../../config/check.js';
@@ -46,7 +45,6 @@ function stampOf(ctx: McpToolContext | undefined): FeedbackStamp {
 export function wikiFeedbackTool(
   deps: ToolDeps,
   wiki: () => WikiService | null,
-  trial: () => WikiService | null,
   o: { secrets?: () => readonly string[] } = {},
 ): McpToolProvider {
   const secrets = o.secrets ?? (() => credentialValues(process.env));
@@ -125,22 +123,17 @@ export function wikiFeedbackTool(
       item: itemArg.optional().describe('list: only entries about this item.'),
       offset: z.number().int().min(0).optional(),
       limit: z.number().int().min(1).max(100).optional(),
-      wiki: z
-        .enum(['live', 'trial'])
-        .optional()
-        .describe('Whose log: the live wiki’s (the default; it is not canon) or the trial’s.'),
       project: projectArg,
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     handler: (a, ctx) => {
-      const which = a.wiki ?? 'live';
       const reads = a.action === 'list' || a.action === 'read';
       return wikiCall(
         deps,
-        which === 'live' ? wiki : trial,
+        wiki,
         a.project,
         (c) => {
-          const log = new Feedback(c.svc, c.slug, { secrets, trial: c.trial });
+          const log = new Feedback(c.svc, c.slug, { secrets });
           const need = (v: unknown, what: string) => {
             if (v === undefined) throw new WikiError('INVALID', `${a.action} needs ${what}.`);
           };
@@ -210,7 +203,7 @@ export function wikiFeedbackTool(
               });
           }
         },
-        { which, access: reads ? 'read' : 'write' },
+        { access: reads ? 'read' : 'write' },
       );
     },
   });

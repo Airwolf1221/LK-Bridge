@@ -4,6 +4,7 @@ import { useNow } from '../hooks';
 import { useLiveBudget, useProject, useProjectReloadOn, useScopedApi } from '../project';
 import { Link } from '../router';
 import { WaitReasons } from './budgets';
+import { frozenSince } from '../frozen';
 import type { AutomationOvernight, Overview, ProjectStatusSummary } from '../types';
 
 /** Every project whose status is not `active` (a refused key, a mismatched id, not checked yet, no key), with why. */
@@ -108,10 +109,76 @@ function OffsiteAdvice({ offsite }: { offsite: Overview['offsite'] }) {
   );
 }
 
+/**
+ * W4f (ADR 0135): the Wiki card, first on the Overview: since when the wiki is primary (moved here from the shadow
+ * sync's Wiki page, which is gone), the way in to the reader, and what waits for the owner, each a link to its page.
+ */
+function WikiCard({ wiki }: { wiki: NonNullable<Overview['wiki']> }) {
+  const counts: { n: number; one: string; many: string; to: string; id: string }[] = [
+    {
+      n: wiki.unreviewedRevisions,
+      one: 'revision not reviewed',
+      many: 'revisions not reviewed',
+      to: '/review',
+      id: 'wiki-unreviewed',
+    },
+    {
+      n: wiki.questionsWaiting,
+      one: 'question waiting',
+      many: 'questions waiting',
+      to: '/wiki-questions',
+      id: 'wiki-questions',
+    },
+    {
+      n: wiki.openFeedback,
+      one: 'open feedback entry',
+      many: 'open feedback entries',
+      to: '/wiki-feedback',
+      id: 'wiki-feedback',
+    },
+    {
+      n: wiki.unreviewedImages,
+      one: 'unreviewed image',
+      many: 'unreviewed images',
+      to: '/w/gallery',
+      id: 'wiki-images',
+    },
+  ];
+  return (
+    <section className="card" aria-labelledby="wiki-card-h" data-testid="wiki-card">
+      <div className="row row-between">
+        <h2 id="wiki-card-h">Wiki</h2>
+        <Link to="/w" className="button-link" data-testid="read-the-wiki">
+          Read the wiki
+        </Link>
+      </div>
+      <p data-testid="wiki-primary-since">
+        {wiki.mode === 'primary' ? (
+          <>
+            {wiki.name} is primary since <strong>{frozenSince(wiki.primarySince)}</strong>: it holds the
+            canon, and LegendKeeper is frozen.
+          </>
+        ) : (
+          <>{wiki.name} is a shadow of LegendKeeper until the switch-over.</>
+        )}
+      </p>
+      <ul className="plain stack" data-testid="wiki-counts">
+        {counts.map((c) => (
+          <li key={c.id} data-testid={c.id}>
+            <Link to={c.to}>
+              <strong>{fmtInt(c.n)}</strong> {c.n === 1 ? c.one : c.many}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function OverviewPage() {
   const { selected } = useProject();
   const o = useScopedApi<Overview>('/overview');
-  useProjectReloadOn(['job', 'controls', 'error', 'proposal', 'project'], o.reload, 600);
+  useProjectReloadOn(['job', 'controls', 'error', 'proposal', 'project', 'wiki'], o.reload, 600);
   const live = useLiveBudget();
   const now = useNow();
 
@@ -134,6 +201,7 @@ export function OverviewPage() {
         </button>
       </PageHeader>
 
+      {d.wiki && <WikiCard wiki={d.wiki} />}
       <SecurityAdvice security={d.security} />
       <OffsiteAdvice offsite={d.offsite} />
       <ProjectsAttention projects={d.projects ?? []} />

@@ -18,7 +18,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ApiError } from '../api';
 import { useProjectApi } from '../project';
 import { useRoute } from '../router';
-import { useGo, useReaderInfo, useReaderParams, WLink } from './common';
+import { useGo, useReaderInfo, useReaderParams, useTabTitle, WLink } from './common';
 
 /**
  * W4c.4 (ADR 0125): a form opens where the owner clicked, and is brought into view if it opened past the window's
@@ -126,18 +126,16 @@ interface Conflict {
   by: string | null;
 }
 
-/** The owner's edit API on the reader's wiki (`wiki=trial` when the trial is shown). */
+/** The owner's edit API on the wiki. */
 function useEditApi() {
   const api = useProjectApi();
-  const { wiki } = useReaderParams();
   return useMemo(() => {
-    const path = (p: string) =>
-      wiki === 'trial' ? `/wiki/edit/${p}${p.includes('?') ? '&' : '?'}wiki=trial` : `/wiki/edit/${p}`;
+    const path = (p: string) => `/wiki/edit/${p}`;
     return {
       get: <T,>(p: string) => api.get<T>(path(p)),
       post: <T,>(p: string, body: unknown) => api.post<T>(path(p), body),
     };
-  }, [api, wiki]);
+  }, [api]);
 }
 
 const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -1767,6 +1765,7 @@ export function SavedNote({ saved, onClose }: { saved: Saved; onClose: () => voi
 
 /** "New" in the reader (`/w/new`, `?name=` and `?type=` from a search that found nothing). */
 export function NewEntityPage() {
+  useTabTitle('New');
   const info = useReaderInfo();
   const { query } = useRoute();
   const go = useGo();
@@ -1777,7 +1776,7 @@ export function NewEntityPage() {
       <article>
         <h1>A new entity</h1>
         <p className="note" role="note">
-          This wiki can’t be edited here: the live wiki takes edits once it is primary. The trial always can.
+          This wiki can’t be edited here: it takes edits once it is primary.
         </p>
       </article>
     );

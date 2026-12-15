@@ -61,7 +61,13 @@ export type WikiErrorCode =
   /** W4b.1: the Drafting Gate: a chapter's plan has its Question Gate open (override with a recorded reason). */
   | 'GATE_OPEN'
   /** W5a (ADR 0133): an agent's change to an image's authority, or a note marked canon, cites no ruling of the owner's. */
-  | 'RULING_REQUIRED';
+  | 'RULING_REQUIRED'
+  /** W4f (ADR 0135): a start in shadow over a wiki that has been primary (the way back to shadow is retired). */
+  | 'SHADOW_AFTER_PRIMARY'
+  /** W4f (ADR 0135): a type change that existing facts depend on (counted, and where). */
+  | 'TYPE_IN_USE'
+  /** W4f (ADR 0135): an agent's feedback status change or edit without the owner's words asking for it. */
+  | 'OWNER_WORDS_REQUIRED';
 
 export class WikiError extends Error {
   constructor(

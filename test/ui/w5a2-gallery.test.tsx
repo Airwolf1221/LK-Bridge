@@ -64,7 +64,6 @@ const routes = () => ({
     slug: WIKI,
     name: 'Arkona',
     date: readDate(x.svc, WIKI, q.asOf),
-    trial: false,
     documents: 1,
     writable: true,
   })),

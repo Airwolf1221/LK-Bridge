@@ -3,7 +3,7 @@
  * and either a list (entities in the owner's order, each with an optional note) or a saved query over Browse's filters,
  * read as of the reader's date. Its page shows each entity with the facts its header shows.
  *
- * Where the wiki is writable (the trial always; the live wiki once it is primary) the owner makes and changes them:
+ * Where the wiki is writable (once it is primary) the owner makes and changes them:
  * "Save as collection" on Browse and Search, "Add to collection" on an entity's page, and on the collection's own page
  * reordering, notes, the query's filters, its title and description, and Delete. Each change is one revision by the
  * owner, on Wiki review with Revert; a change made on a collection someone else changed meanwhile is refused in words.
@@ -12,7 +12,7 @@ import { useMemo, useState, type FormEvent } from 'react';
 import { ApiError } from '../api';
 import { Empty, ErrorNote, Loading } from '../components';
 import { useProjectApi } from '../project';
-import { TYPE_NAMES, useGo, useReadApi, useReaderInfo, useReaderParams, WLink } from './common';
+import { TYPE_NAMES, useGo, useReadApi, useReaderInfo, useTabTitle, WLink } from './common';
 
 // ------------------------------------------------------------------------------------------------- shapes
 
@@ -65,14 +65,13 @@ interface Changed {
 
 const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** The owner's collection changes on the reader's wiki (`wiki=trial` when the trial is shown). */
+/** The owner's collection changes on the wiki. */
 function useCollectionApi() {
   const api = useProjectApi();
-  const { wiki } = useReaderParams();
-  return useMemo(() => {
-    const path = (p: string) => `/wiki/edit/${p}${wiki === 'trial' ? '?wiki=trial' : ''}`;
-    return { post: <T,>(p: string, body: unknown) => api.post<T>(path(p), body) };
-  }, [api, wiki]);
+  return useMemo(
+    () => ({ post: <T,>(p: string, body: unknown) => api.post<T>(`/wiki/edit/${p}`, body) }),
+    [api],
+  );
 }
 
 /** A change refused because the collection moved on meanwhile: said, with a way to read it as it is now. */
@@ -91,6 +90,7 @@ function Refusal({ error, onReload }: { error: string; onReload: () => void }) {
 
 export function CollectionsView() {
   const r = useReadApi<{ collections: Summary[] }>('collections');
+  useTabTitle('Collections');
   const writable = useReaderInfo()?.writable === true;
   const [making, setMaking] = useState(false);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
@@ -349,6 +349,7 @@ export function CollectionView({ uid }: { uid: string }) {
   const r = useReadApi<CollectionData>(
     `collection?uid=${encodeURIComponent(uid)}${offset ? `&offset=${offset}` : ''}`,
   );
+  useTabTitle(r.data ? r.data.title : undefined);
   const writable = useReaderInfo()?.writable === true;
   const api = useCollectionApi();
   const go = useGo();

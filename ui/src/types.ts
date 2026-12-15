@@ -297,6 +297,19 @@ export interface Overview {
     gauges: TierSnapshot[];
   } | null;
   /** OPS2: the owner's sign-in and the secret store. */
+  /**
+   * W4f (ADR 0135): the Wiki card: the wiki's name and mode, since when it is primary, and what waits for the owner
+   * (null: no wiki open here, or none imported for this project).
+   */
+  wiki?: {
+    name: string;
+    mode: 'shadow' | 'primary';
+    primarySince: number | null;
+    unreviewedRevisions: number;
+    questionsWaiting: number;
+    openFeedback: number;
+    unreviewedImages: number;
+  } | null;
   /** v2 E1b: the off-site copy's health (absent from a bridge without it). */
   offsite?: { state: 'not_set_up' | 'ok' | 'warning' | 'bad'; messages: string[] } | null;
   security?: {

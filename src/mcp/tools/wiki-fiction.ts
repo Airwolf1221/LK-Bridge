@@ -2,7 +2,7 @@
  * W4b.1 (ADR 0120): the fiction tools, on the wiki. Today's narrative tools (arkona_story_create, arkona_chapter_plan,
  * arkona_chapter_save, arkona_chapter_insert, arkona_chapter_move, arkona_chapter_context, arkona_chapter_check,
  * arkona_promote_from_chapter) rebuilt with the same behaviour: a story is wiki data (src/wiki/narrative.ts), each write
- * a revision on the owner's Review page that Revert undoes, and in shadow they work on the trial wiki.
+ * a revision on the owner's Review page that Revert undoes, and they are refused while the wiki is a shadow.
  *
  * The service behind them is src/wiki/fiction.ts; the write helpers (which wiki, a revision of its own, the result in
  * words) are wiki-write.ts's, handed over as a kit.
@@ -31,11 +31,11 @@ const READ = {
 /** What wiki-write.ts hands over: its write helpers and argument schemas. */
 export interface FictionKit {
   readonly write: (
-    a: { project?: string | undefined; wiki?: 'trial' | 'live' | undefined },
+    a: { project?: string | undefined },
     fn: (c: Ctx) => unknown,
   ) => McpToolResult | Promise<McpToolResult>;
   readonly read: (
-    a: { project?: string | undefined; wiki?: 'trial' | 'live' | undefined },
+    a: { project?: string | undefined },
     fn: (c: Ctx) => unknown,
   ) => McpToolResult | Promise<McpToolResult>;
   readonly run: (
@@ -50,7 +50,6 @@ export interface FictionKit {
   readonly freshRef: (c: Ctx, revision: string | undefined, name: string, taken: Set<string>) => string;
   readonly factArg: z.ZodType;
   readonly namesArg: z.ZodType;
-  readonly wikiArg: z.ZodType<'trial' | 'live' | undefined>;
 }
 
 const text = (max: number, what: string) => z.string().min(1).max(max).describe(what);
@@ -70,9 +69,6 @@ const chapterRef = {
 
 export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvider[] {
   const { write, read, run, entityOf } = kit;
-  const wikiArg = kit.wikiArg.describe(
-    'Which wiki: in shadow the trial (the default; the live wiki takes no writes from agents), in primary the live wiki (the default).',
-  );
   const fiction = (c: Ctx) => new Fiction(c.svc, c.slug);
   const date = (c: Ctx, t: string) => dateOf(c.svc, c.slug, t);
   const entities = (c: Ctx, xs: readonly string[] | undefined) => xs?.map((x) => entityOf(c, x));
@@ -86,7 +82,6 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
     inputSchema: z.object({
       story: storyArg.optional(),
       continuity: continuityArg,
-      wiki: wikiArg,
       project: projectArg,
     }),
     annotations: READ,
@@ -121,7 +116,6 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
       principal: z.array(text(300, 'A character (uid, address or name).')).max(50).optional(),
       newContinuity: z.literal(true).optional().describe('Start a new continuity (the owner said so).'),
       summary: summaryArg,
-      wiki: wikiArg,
       project: projectArg,
     }),
     annotations: WRITE,
@@ -184,7 +178,6 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
           'A new plan’s text (annotated Markdown without anchors), in place of the template’s headings.',
         ),
       summary: summaryArg,
-      wiki: wikiArg,
       project: projectArg,
     }),
     annotations: WRITE,
@@ -272,7 +265,6 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
           'Save although the plan’s Question Gate is open: why (recorded on the chapter and on Review).',
         ),
       summary: summaryArg,
-      wiki: wikiArg,
       project: projectArg,
     }),
     annotations: WRITE,
@@ -330,7 +322,6 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
       act: numberArg.optional(),
       title: text(150, 'The new chapter’s working title.'),
       summary: summaryArg,
-      wiki: wikiArg,
       project: projectArg,
     }),
     annotations: WRITE,
@@ -360,7 +351,6 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
       to: numberArg.describe('Its number after the move.'),
       act: numberArg.optional().describe('The act it moves into, when the position does not say which.'),
       summary: summaryArg,
-      wiki: wikiArg,
       project: projectArg,
     }),
     annotations: WRITE,
@@ -387,7 +377,6 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
     inputSchema: z.object({
       ...chapterRef,
       date: text(200, 'Read canon as of this date instead (the calendar reads it).').optional(),
-      wiki: wikiArg,
       project: projectArg,
     }),
     annotations: READ,
@@ -409,7 +398,7 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
     access: 'read',
     description:
       'Reads a SAVED chapter against canon at its in-world date. People: a character not yet born or recorded dead at the date (or possibly so, where the dates are not precise enough), each life of a person read; characters present the prose never names, and characters the prose names who are not listed present. Ages written in the prose (“aged 14”, “a 14-year-old”) against the birth recorded. Names in the prose that are no entity (new-lore candidates) or only a stub; mentions of what is gone; locations deleted. Each item is labelled Contradicts canon, Not in canon (candidate) or Unestablished in canon. It never edits anything: offer candidates to the owner with wiki_promote_from_chapter. Cost: none (the wiki only).',
-    inputSchema: z.object({ ...chapterRef, wiki: wikiArg, project: projectArg }),
+    inputSchema: z.object({ ...chapterRef, project: projectArg }),
     annotations: READ,
     handler: (a) =>
       read(a, (c) =>
@@ -458,7 +447,6 @@ export function wikiFictionTools(deps: ToolDeps, kit: FictionKit): McpToolProvid
       ownerAsked: text(1000, 'The owner’s words asking for this, as they said them in this conversation.'),
       items: z.array(itemArg).min(1).max(20),
       names: kit.namesArg,
-      wiki: wikiArg,
       project: projectArg,
     }),
     annotations: WRITE,

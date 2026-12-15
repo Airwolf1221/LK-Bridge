@@ -1426,7 +1426,7 @@ const SPECS: readonly Spec[] = [
     group: 'server',
     label: 'Wiki mode',
     description:
-      'W3b (ADR 0114): who holds the canon. `shadow` (the default): LegendKeeper; the shadow sync keeps the live wiki in step and the live wiki refuses writes (agents use the trial wiki). `primary`: the wiki; the shadow sync stops, the import refuses to write into it unless told --rebuild with your confirmation, the wiki’s write tools work on the live wiki, LegendKeeper’s page tools for the AI REPOSITORY leave the MCP tool list and the MCP instructions point to the wiki guide. Needs a restart. Run npm run wiki:switchover first: it says what is ready, and how to go back.',
+      'W3b (ADR 0114): who holds the canon. `shadow` (the default): LegendKeeper; the shadow sync keeps the live wiki in step and the live wiki refuses writes. `primary`: the wiki; the shadow sync stops, the import refuses to write into it unless told --rebuild with your confirmation, the wiki’s write tools work on the live wiki, LegendKeeper’s page tools for the AI REPOSITORY leave the MCP tool list and the MCP instructions point to the wiki guide. Needs a restart. Run npm run wiki:switchover first: it says what is ready. W4f (ADR 0135): once the wiki has been primary a start in shadow is refused; recovery is a restore of the wiki’s own backup.',
     ...B(
       'It moves the canon between LegendKeeper and the wiki: set on the server as step 5 of the switch-over runbook (docs/runbook-wiki-switch-over.md), after the backup and its off-site copy, never from a dashboard session alone; read at start.',
     ),
@@ -1460,17 +1460,6 @@ const SPECS: readonly Spec[] = [
       'The wiki’s own SQLite file (never the bridge’s database), inside /var/lib/lk-bridge. Unset: wiki.db next to the database.',
     ...B(
       'Read before any database opens, and systemd lets the service write only under /var/lib/lk-bridge; the wiki refuses the bridge’s own file.',
-    ),
-  },
-  {
-    key: 'WIKI_TRIAL_DB_PATH',
-    schema: 'main',
-    group: 'server',
-    label: 'Trial wiki file',
-    description:
-      'W3a (ADR 0113): the trial wiki’s own SQLite file, a copy of the live wiki (same uids, images shared by fingerprint) that agents may write to while the live wiki is a shadow of LegendKeeper. Cloned and thrown away from the dashboard (Wiki review) or with npm run wiki:clone. Unset: wiki-trial.db next to the wiki’s file.',
-    ...B(
-      'Read before the wiki opens, and systemd lets the service write only under /var/lib/lk-bridge; it must not be the live wiki’s or the bridge’s file.',
     ),
   },
   {

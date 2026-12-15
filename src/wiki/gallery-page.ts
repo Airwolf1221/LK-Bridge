@@ -291,6 +291,16 @@ const AUTHORITY_SQL = `COALESCE((SELECT a.value_text FROM facts a WHERE a.subjec
   AND a.deleted = 0 ORDER BY a.id DESC LIMIT 1), 'unreviewed')`;
 
 /** The images the Gallery page lists: the filter's, oldest first, a page at a time after the image id `after`. */
+/** W5a: the images with no ruling on their authority yet (the Gallery's Unreviewed; W4f: Overview's Wiki card too). */
+export function unreviewedImages(svc: WikiService, wikiId: number): number {
+  return svc.db
+    .prepare<[number], { n: number }>(
+      `SELECT COUNT(*) AS n FROM entities e JOIN images i ON i.entity_id = e.id
+        WHERE e.deleted = 0 AND e.wiki_id = ? AND ${AUTHORITY_SQL} = 'unreviewed'`,
+    )
+    .get(wikiId)!.n;
+}
+
 export function galleryList(
   svc: WikiService,
   slug: string,
@@ -360,12 +370,7 @@ export function galleryList(
     .map((id) => galleryImage(svc, id, q))
     .filter((g) => g !== null)
     .map((g) => ({ ...tileOf(svc, g), id: g.id }));
-  const unreviewed = svc.db
-    .prepare<[number], { n: number }>(
-      `SELECT COUNT(*) AS n FROM entities e JOIN images i ON i.entity_id = e.id
-        WHERE e.deleted = 0 AND e.wiki_id = ? AND ${AUTHORITY_SQL} = 'unreviewed'`,
-    )
-    .get(w.id)!.n;
+  const unreviewed = unreviewedImages(svc, w.id);
   const batches = svc.db
     .prepare<
       [number],

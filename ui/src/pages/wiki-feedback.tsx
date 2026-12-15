@@ -3,7 +3,7 @@ import { Badge, Button, copyText, Empty, ErrorNote, Loading, PageHeader, useActi
 import { fmtAgo } from '../format';
 import { useNow, useReloadOn } from '../hooks';
 import { useProject, useProjectApi, useScopedApi } from '../project';
-import { Link, useRoute } from '../router';
+import { Link } from '../router';
 import { authorText } from './wiki-review';
 
 /**
@@ -40,7 +40,6 @@ interface Summary {
 }
 
 interface ListPayload {
-  wiki: 'live' | 'trial';
   total: number;
   open: number;
   counts: Record<Status, number>;
@@ -91,14 +90,12 @@ const qs = (o: Record<string, string>) => {
 
 export function WikiFeedbackPage() {
   const { selected } = useProject();
-  const { query, navigate } = useRoute();
-  const which = query.get('wiki') === 'trial' ? 'trial' : 'live';
   const [status, setStatus] = useState<string>('open');
   const [kind, setKind] = useState('');
   const [tool, setTool] = useState('');
   const [item, setItem] = useState('');
   const list = useScopedApi<ListPayload>(
-    `/wiki/feedback${qs({ wiki: which, status: status === 'all' ? '' : status, kind, tool: tool.trim(), item: item.trim(), limit: '100' })}`,
+    `/wiki/feedback${qs({ status: status === 'all' ? '' : status, kind, tool: tool.trim(), item: item.trim(), limit: '100' })}`,
   );
   // An agent's report, note or status, here or elsewhere, arrives on the wiki's event stream.
   useReloadOn(['wiki'], list.reload, 500);
@@ -119,9 +116,7 @@ export function WikiFeedbackPage() {
   const copyBrief = async () => {
     const entries = chosen.size ? [...chosen] : (list.data?.entries.map((e) => e.entry) ?? []);
     if (!entries.length) return;
-    const r = await run(() =>
-      api.post<{ markdown: string }>(`/wiki/feedback/brief${qs({ wiki: which })}`, { entries }),
-    );
+    const r = await run(() => api.post<{ markdown: string }>('/wiki/feedback/brief', { entries }));
     if (r) setBrief({ text: r.markdown, copied: await copyText(r.markdown) });
   };
 
@@ -133,21 +128,6 @@ export function WikiFeedbackPage() {
         missing type or field. It is never canon. Open an entry to read its report and the items it is about;
         note it, set its status, and copy entries for a build brief.
       </p>
-      <fieldset className="inline" aria-label="Which wiki">
-        {(['live', 'trial'] as const).map((w) => (
-          <label key={w} className="inline">
-            <input
-              type="radio"
-              name="wiki"
-              checked={which === w}
-              onChange={() =>
-                navigate(`/wiki-feedback${qs({ wiki: w === 'live' ? '' : w })}`, { replace: true })
-              }
-            />{' '}
-            {w === 'live' ? 'Live wiki (where agents report)' : 'Trial wiki'}
-          </label>
-        ))}
-      </fieldset>
       <div className="filters" role="group" aria-label="Filters">
         <label>
           Status{' '}
@@ -218,9 +198,7 @@ export function WikiFeedbackPage() {
         ) : !list.data ? (
           <Loading />
         ) : list.data.entries.length === 0 ? (
-          <Empty>
-            No entries {status === 'open' ? 'open ' : ''}in the {which} wiki’s log.
-          </Empty>
+          <Empty>No entries {status === 'open' ? 'open ' : ''}in the log.</Empty>
         ) : (
           <ul className="feedback-list" data-testid="feedback-list">
             {list.data.entries.map((e) => (
@@ -247,9 +225,7 @@ export function WikiFeedbackPage() {
                   {e.tool && <> · {e.tool}</>} · {authorText(e.author)} · {fmtAgo(e.updatedAt, now)}
                   {e.notes > 0 && <> · {e.notes === 1 ? '1 note' : `${e.notes} notes`}</>}
                 </span>
-                {open === e.entry && (
-                  <Detail entry={e.entry} which={which} now={now} onChanged={list.reload} />
-                )}
+                {open === e.entry && <Detail entry={e.entry} now={now} onChanged={list.reload} />}
               </li>
             ))}
           </ul>
@@ -260,8 +236,8 @@ export function WikiFeedbackPage() {
 }
 
 /** One entry: its report, its items (opening in the reader), its notes, and the owner's note and status. */
-function Detail(props: { entry: string; which: 'live' | 'trial'; now: number; onChanged: () => void }) {
-  const e = useScopedApi<Entry>(`/wiki/feedback/${props.entry}${qs({ wiki: props.which })}`);
+function Detail(props: { entry: string; now: number; onChanged: () => void }) {
+  const e = useScopedApi<Entry>(`/wiki/feedback/${props.entry}`);
   useReloadOn(['wiki'], e.reload, 500);
   const api = useProjectApi();
   const { run, busy } = useAction();
@@ -275,7 +251,7 @@ function Detail(props: { entry: string; which: 'live' | 'trial'; now: number; on
   const r = f.report;
   const save = async () => {
     const out = await run(() =>
-      api.post<{ message: string }>(`/wiki/feedback/${f.entry}/note${qs({ wiki: props.which })}`, {
+      api.post<{ message: string }>(`/wiki/feedback/${f.entry}/note`, {
         text,
         ...(status ? { status } : {}),
         ...(status === 'fixed' ? { fixedIn } : {}),

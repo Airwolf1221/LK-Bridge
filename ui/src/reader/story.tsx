@@ -3,7 +3,7 @@
  * chapter, their numbers and datelines, and the plan's Question Gate. Read-only, like the rest of the reader.
  */
 import { Badge, Empty, ErrorNote, Loading } from '../components';
-import { WLink, useReadApi } from './common';
+import { WLink, useReadApi, useTabTitle } from './common';
 
 interface StoryData {
   story: { uid: string; title: string; continuity: string; span?: string; status?: string };
@@ -71,6 +71,7 @@ function ChapterRows({ chapters }: { chapters: StoryData['chapters'] }) {
 
 export function StoryView({ uid }: { uid: string }) {
   const r = useReadApi<StoryData>(`story?uid=${encodeURIComponent(uid)}`);
+  useTabTitle(r.data ? r.data.story.title : undefined);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   const { story, acts, chapters, hasActs } = r.data;

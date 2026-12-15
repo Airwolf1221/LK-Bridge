@@ -1,7 +1,6 @@
 /**
  * OPS1 (ADR 0111): "Catch up now" reports what it is doing: the shadow sync records the run going on (pages and images
- * done, of the total) and how the owner's last catch-up ended; the Wiki page's status says the sync's state in plain
- * words, and when the wiki or the sync is off, or the wiki has not been imported, says so and what to do. Fixtures
+ * done, of the total) and how the owner's last catch-up ended; W4f (ADR 0135) removed the Wiki page that showed them. Fixtures
  * only: no snapshot service, governor or LegendKeeper.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -9,7 +8,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runImport, type ImportProgress } from '../../../src/wiki/import/importer.js';
-import { wikiStatus, type WikiStatusInput } from '../../../src/wiki/import/status.js';
 import { ShadowSync, type SyncRunning } from '../../../src/wiki/import/sync.js';
 import { BridgeReader } from '../../../src/wiki/import/source.js';
 import { WikiService } from '../../../src/wiki/service.js';
@@ -49,17 +47,6 @@ const syncOf = () =>
     slugOf: () => WIKI,
     images: () => ({ imageDir: dir }),
   });
-
-const input = (over: Partial<WikiStatusInput> = {}): WikiStatusInput => ({
-  project: { id: PROJECT, name: WIKI },
-  wiki,
-  wikiEnabled: true,
-  sync: null,
-  imageDir: dir,
-  snapshot: (id) => g.world.snapshots.find((s) => s.id === id) ?? null,
-  changesAfter: () => [],
-  ...over,
-});
 
 describe('the importer reports its progress', () => {
   it('goes through its phases, with pages and images done of the total, ending at the total', async () => {
@@ -143,73 +130,5 @@ describe('Catch up now', () => {
     const sync = syncOf();
     expect(sync.catchUp(PROJECT)).toBe('not_imported');
     expect(sync.fetchMissingImages(PROJECT)).toBe(false);
-  });
-});
-
-describe('the Wiki page’s status in plain words', () => {
-  it('says the wiki is off, and what to do', () => {
-    const s = wikiStatus(input({ wiki: null, wikiEnabled: false }));
-    expect(s.blocked).toMatchObject({ code: 'WIKI_OFF' });
-    expect(s.summary).toBe('The wiki is switched off in this bridge (WIKI_ENABLED).');
-    expect(s.blocked!.todo).toMatch(/Turn on WIKI_ENABLED/);
-    expect(s.syncEnabled).toBe(false);
-  });
-
-  it('says the shadow sync is off, and what to do, still showing the last run', async () => {
-    await runImport(wiki, new BridgeReader(g.db), g.world, { wiki: WIKI, imageDir: dir });
-    const s = wikiStatus(input());
-    expect(s.blocked).toMatchObject({ code: 'WIKI_SYNC_OFF' });
-    expect(s.blocked!.todo).toMatch(/Turn on WIKI_SHADOW_SYNC/);
-    expect(s.lastRun).toMatchObject({ kind: 'full', ok: true });
-  });
-
-  it('says the wiki has not been imported into the bridge’s own file, and what to do', () => {
-    const s = wikiStatus(input({ sync: syncOf() }));
-    expect(s.blocked).toMatchObject({ code: 'WIKI_NOT_IMPORTED' });
-    expect(s.blocked!.todo).toMatch(/npm run wiki:import/);
-    expect(s.imported).toBe(false);
-  });
-
-  it('gives the last run and its snapshot, what is waiting, and the quick image summary', async () => {
-    await runImport(wiki, new BridgeReader(g.db), g.world, { wiki: WIKI, imageDir: dir });
-    const { completenessReport } = await import('../../../src/wiki/images/completeness.js');
-    const newest = g.world.snapshots.at(-1)!;
-    let asked: number | null = null;
-    const s = wikiStatus(
-      input({
-        sync: syncOf(),
-        changesAfter: (after) => {
-          asked = after;
-          return [
-            { id: 'c1', takenAt: after + 1, pages: 3 },
-            { id: 'c2', takenAt: after + 2, pages: 1 },
-          ];
-        },
-        completeness: () =>
-          completenessReport(wiki.db, WIKI, dir, { hosts: ['assets.example'], verifyBytes: false }),
-      }),
-    );
-    expect(s.blocked).toBeNull();
-    expect(s.lastRun).toMatchObject({
-      kind: 'full',
-      label: 'an import (the first import, or a catch-up)',
-      snapshot: newest.id,
-      snapshotTakenAt: newest.takenAt,
-      ok: true,
-    });
-    expect(asked).toBe(newest.takenAt);
-    expect(s.waiting).toMatchObject({ changeSnapshots: 2, pages: 4 });
-    expect(s.waiting.missingImages).toBeGreaterThan(0);
-    expect(s.images!.clean).toBe(false);
-    expect(s.summary).toMatch(
-      /^The shadow sync is on; waiting: 4 pages from 2 change snapshots not yet caught up and \d+ missing images?\.$/,
-    );
-    expect(s.fullReport).toBe('/api/admin/wiki/images?project=arkona');
-  });
-
-  it('says plainly when nothing is waiting', async () => {
-    await runImport(wiki, new BridgeReader(g.db), g.world, { wiki: WIKI, imageDir: dir });
-    const s = wikiStatus(input({ sync: syncOf() }));
-    expect(s.summary).toBe('The shadow sync is on and the wiki is caught up: nothing is waiting.');
   });
 });

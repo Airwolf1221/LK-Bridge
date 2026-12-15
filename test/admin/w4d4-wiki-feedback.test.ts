@@ -70,7 +70,7 @@ describe('the Feedback routes', () => {
     const lk = stack.mock.calls.length;
     const all = await stack.get('/api/admin/wiki/feedback');
     expect(all.status, all.text).toBe(200);
-    expect(all.json).toMatchObject({ wiki: 'live', slug: name, total: 2, open: 2 });
+    expect(all.json).toMatchObject({ slug: name, total: 2, open: 2 });
     expect(all.json.entries.map((e: { entry: string }) => e.entry)).toEqual(['FB-002', 'FB-001']);
     const kind = await stack.get('/api/admin/wiki/feedback?kind=schema%20request');
     expect(kind.json.entries.map((e: { entry: string }) => e.entry)).toEqual(['FB-002']);
@@ -120,11 +120,5 @@ describe('the Feedback routes', () => {
     expect(r.json.markdown).toContain('## FB-001 — An empty document needs an anchor');
     expect(r.json.markdown).toContain('## FB-002 — Ships have no type');
     expect((await stack.post('/api/admin/wiki/feedback/brief', { entries: [] })).status).toBe(400);
-  });
-
-  it('say plainly when there is no trial wiki', async () => {
-    const r = await stack.get('/api/admin/wiki/feedback?wiki=trial');
-    expect(r.status).toBe(404);
-    expect(r.json.error.code).toBe('WIKI_NO_TRIAL');
   });
 });

@@ -2,8 +2,8 @@
 /**
  * W3b (ADR 0114, part 10): WIKI_MODE. In shadow the live wiki refuses writes; in primary the import refuses to write
  * into the wiki unless told to rebuild, the write tools work on the live wiki (and default to it), LegendKeeper's
- * content tools for the AI repository are withdrawn and the MCP instructions point at wiki_guide. Going back is by the
- * setting before the first revision in primary, by restoring the backup after it; the switch-over check says which.
+ * content tools for the AI repository are withdrawn and the MCP instructions point at wiki_guide. W4f (ADR 0135): once
+ * primary, the way back to shadow is retired: the bridge refuses WIKI_MODE=shadow, and recovery is the wiki's own backup.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ToolDeps } from '../../src/mcp/tools/shape.js';
@@ -11,10 +11,10 @@ import { wikiWriteTools } from '../../src/mcp/tools/wiki-write.js';
 import { runImport } from '../../src/wiki/import/importer.js';
 import { BridgeReader } from '../../src/wiki/import/source.js';
 import {
-  backToShadow,
   markPrimary,
   primaryRevisions,
   REPOSITORY_CONTENT_TOOLS,
+  shadowRefusal,
   WIKI_PRIMARY_INSTRUCTIONS,
 } from '../../src/wiki/mode.js';
 import { WikiService } from '../../src/wiki/service.js';
@@ -55,33 +55,23 @@ describe('the import and a primary wiki', () => {
   });
 });
 
-describe('going back to shadow', () => {
-  it('clears primary when only a test edit and its revert were made; keeps it (restore first) after a real one', () => {
+describe('going back to shadow (retired, W4f)', () => {
+  it('is refused once the wiki has been primary, saying why and how to recover', () => {
     const svc = WikiService.open(':memory:');
     svc.createWiki('arkona', 'Arkona', ARKONA_CALENDAR);
     const w = svc.wiki('arkona');
-    svc.edit('arkona', { author: 'importer' }, [
-      { op: 'create_entity', ref: '$e', type: 'polity', name: 'Ashar' },
-    ]);
+    expect(shadowRefusal(svc.db)).toBeNull();
     const since = Date.now() - 1;
     markPrimary(svc.db, since);
-    const test = svc.edit('arkona', { author: 'test' }, [
-      { op: 'create_entity', ref: '$t', type: 'polity', name: 'Test polity' },
-    ]);
-    svc.revert('arkona', test.revision, { author: 'owner' });
-    expect(primaryRevisions(svc.db, w.id, since)).toBe(0);
-    expect(backToShadow(svc.db)).toEqual({ cleared: ['arkona'], needRestore: [] });
-
-    // Primary again from a moment after everything so far (applied_at has millisecond resolution).
-    const again = (svc.db.prepare('SELECT MAX(applied_at) AS t FROM revisions').get() as { t: number }).t + 1;
-    while (Date.now() < again) {
-      /* wait out the millisecond */
-    }
-    markPrimary(svc.db, again);
     svc.edit('arkona', { author: 'agent' }, [
       { op: 'create_entity', ref: '$r', type: 'polity', name: 'Real polity' },
     ]);
-    expect(backToShadow(svc.db)).toEqual({ cleared: [], needRestore: [{ slug: 'arkona', revisions: 1 }] });
+    expect(primaryRevisions(svc.db, w.id, since)).toBe(1);
+    const why = shadowRefusal(svc.db)!;
+    expect(why).toMatch(/^WIKI_MODE=shadow is refused: the wiki arkona has been primary since /);
+    expect(why).toContain('the way back to shadow is retired');
+    expect(why).toContain('Set WIKI_MODE=primary and start again');
+    expect(why).toContain('restore its own backup');
     svc.close();
   });
 });
@@ -140,7 +130,7 @@ describe('the switch-over check', () => {
     ).toMatch(/but the newest is snap_change/);
   });
 
-  it('in primary: asks for the test edit, then says verified; going back by the setting or by restoring', () => {
+  it('in primary: asks for the test edit, then says verified; going back to shadow is retired', () => {
     const primary = {
       ...READY,
       mode: 'primary' as const,
@@ -159,12 +149,10 @@ describe('the switch-over check', () => {
       'not_ready',
       'done',
     ]);
-    expect(unverified.goingBack).toMatch(/set WIKI_MODE=shadow and restart/);
+    expect(unverified.goingBack).toMatch(/^Retired \(W4f\).*restore its own backup/);
     const verified = judgeSwitchover({ ...primary, verification: { revision: 'r_test', revert: 'r_back' } });
     expect(verified.verdict).toBe('The wiki is primary and verified.');
     expect(verified.steps[5]!.why).toBe('Test edit r_test, reverted by r_back.');
-    const later = judgeSwitchover({ ...primary, primaryRevisions: 4 });
-    expect(later.goingBack).toMatch(/^4 revisions have been made in primary: restore the wiki backup/);
     expect(judgeSwitchover({ ...READY, mode: 'primary' }).goingBack).toMatch(/before restarting/);
   });
 
@@ -199,23 +187,16 @@ describe('the switch-over check', () => {
 });
 
 describe('the write tools in primary', () => {
-  it('write the live wiki by default; in shadow the default is the trial and the live wiki refuses', async () => {
+  it('write the wiki in primary; in shadow it refuses', async () => {
     const svc = WikiService.open(':memory:');
     svc.createWiki('arkona', 'Arkona', ARKONA_CALENDAR);
     svc.edit('arkona', { author: 'importer' }, [
       { op: 'create_entity', ref: '$e', type: 'polity', name: 'Ashar' },
     ]);
-    const tool = (mode: 'shadow' | 'primary') =>
-      wikiWriteTools(
-        deps,
-        () => svc,
-        () => null,
-        { mode },
-      ).find((t) => t.name === 'wiki_rename')!;
-    const run = async (mode: 'shadow' | 'primary', extra: Record<string, unknown> = {}) => {
-      const t = tool(mode);
+    const run = async (mode: 'shadow' | 'primary') => {
+      const t = wikiWriteTools(deps, () => svc, { mode }).find((x) => x.name === 'wiki_rename')!;
       const r = await t.handler(
-        t.inputSchema.parse({ entity: 'Ashar', name: 'Ashar Imperial', from: '5A 931', ...extra }),
+        t.inputSchema.parse({ entity: 'Ashar', name: 'Ashar Imperial', from: '5A 931' }),
         CTX,
       );
       return {
@@ -223,9 +204,7 @@ describe('the write tools in primary', () => {
         isError: r.isError === true,
       };
     };
-    // In shadow the default is the trial (here there is none); the live wiki, named, refuses.
-    expect((await run('shadow')).body.error.code).toBe('WIKI_NO_TRIAL');
-    const shadow = await run('shadow', { wiki: 'live' });
+    const shadow = await run('shadow');
     expect(shadow.isError).toBe(true);
     expect(shadow.body.error.code).toBe('WIKI_SHADOW');
     const primary = await run('primary');

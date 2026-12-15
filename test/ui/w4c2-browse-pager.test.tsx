@@ -42,7 +42,6 @@ const routes = () => ({
     slug: W,
     name: 'Arkona',
     date: readDate(svc, W, undefined),
-    trial: true,
     documents: svc.wikiDocuments(W).length,
   }),
   'GET /wiki/read/browse': (c: Call) => {

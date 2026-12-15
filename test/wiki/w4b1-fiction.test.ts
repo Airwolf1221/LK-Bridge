@@ -33,27 +33,12 @@ beforeAll(async () => {
   await runImport(svc, new BridgeReader(f.db), f.world, { wiki: WIKI, guard: false });
   // Primary: the writes go to this wiki (in shadow they would go to the trial).
   tools = new Map(
-    [
-      ...wikiTools(
-        deps,
-        () => svc,
-        () => null,
-      ),
-      ...wikiWriteTools(
-        deps,
-        () => svc,
-        () => null,
-        { mode: 'primary' },
-      ),
-    ].map((t) => [t.name, t]),
+    [...wikiTools(deps, () => svc), ...wikiWriteTools(deps, () => svc, { mode: 'primary' })].map((t) => [
+      t.name,
+      t,
+    ]),
   );
-  shadow = new Map(
-    wikiWriteTools(
-      deps,
-      () => svc,
-      () => null,
-    ).map((t) => [t.name, t]),
-  );
+  shadow = new Map(wikiWriteTools(deps, () => svc).map((t) => [t.name, t]));
 });
 
 afterAll(() => svc.close());

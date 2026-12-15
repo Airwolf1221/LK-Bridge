@@ -39,11 +39,7 @@ function everyTool(): McpToolProvider[] {
   return [
     ...createBridgeTools(deps, { exposePerOpTools: true }),
     ...wikiTools(deps, () => null),
-    ...wikiWriteTools(
-      deps,
-      () => null,
-      () => null,
-    ),
+    ...wikiWriteTools(deps, () => null),
     ...proposalTools({} as ProposalService),
     genericPackTool(deps, 'arkona', 'arkona_', 'create_something'),
   ];

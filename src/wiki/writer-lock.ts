@@ -4,9 +4,8 @@
  * hour while nothing said so; a second import started meanwhile would have written the same wiki file at the same time.
  *
  * Every command that writes a wiki (or opens it through `WikiService.open`, which may create and migrate it) takes the
- * lock first: `wiki:import` (not `--plan`, which opens no wiki file), `wiki:images`, `wiki:shadow`, `wiki:switchover`,
- * `wiki:clone` (the trial wiki's file, which is the one it writes) and the bridge's own shadow sync and catch-up, each
- * run. The lock is a file beside the wiki, `<wiki file>.lock`, created with O_EXCL, holding the holder's pid, its
+ * lock first: `wiki:import` (not `--plan`, which opens no wiki file), `wiki:images`, `wiki:shadow`, `wiki:switchover`
+ * and the bridge's own shadow sync and catch-up, each run. (`wiki:clone`, W3a's trial wiki's, went with it in W4f.) The lock is a file beside the wiki, `<wiki file>.lock`, created with O_EXCL, holding the holder's pid, its
  * process start token (so a reused pid is never taken for it), its command and when it started (JSON, mode 0600).
  *
  * - A second writer refuses at once, naming the holder and saying whether it is running or frozen, and how to end it.

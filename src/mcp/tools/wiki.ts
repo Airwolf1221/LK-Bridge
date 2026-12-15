@@ -15,7 +15,6 @@ import { type FactView } from '../../wiki/service.js';
 import { WikiError } from '../../wiki/store.js';
 import { writtenDateSpec } from '../../wiki/import/dates.js';
 import { viewOf } from '../../wiki/views.js';
-import { trialSlug } from '../../wiki/trial.js';
 import { FINDING_KINDS } from '../../wiki/checks/findings.js';
 import type { McpToolProvider } from '../server.js';
 import { defineTool, READ_ANNOTATIONS } from './define.js';
@@ -27,10 +26,9 @@ export const WIKI_READ_MAX_CHARS = 40_000;
 export const WIKI_READ_DEFAULT_CHARS = 12_000;
 
 const SHADOW_NOTE =
-  'The live wiki is a shadow of LegendKeeper (the source of truth); only the import writes to it. Changes are tried in the trial wiki (wiki: "trial").';
-/** W3b (ADR 0114): in primary the live wiki holds the canon. */
-const PRIMARY_NOTE =
-  'The live wiki holds the canon; the trial wiki (wiki: "trial") is a copy for trying changes.';
+  ' The wiki is a shadow of LegendKeeper (the source of truth); only the import writes to it.';
+/** W3b (ADR 0114): in primary the wiki holds the canon. W4f (ADR 0135): there is one wiki, so no note is needed. */
+const PRIMARY_NOTE = '';
 
 const ROUTING_NOTE =
   'Made from a LegendKeeper [INDEX] page: routing for the old repository, not a factual owner. Enrichment will retire it (wiki_delete with document; preview first) once what it lists is reached otherwise.';
@@ -42,69 +40,42 @@ const dateArg = z
   .optional()
   .describe('A date in the world’s calendar (e.g. "5A 931", "Isar 5A 910"); default: the world’s present.');
 
-export type Ctx = { svc: WikiService; slug: string; pd: ProjectDeps; trial: boolean };
+export type Ctx = { svc: WikiService; slug: string; pd: ProjectDeps };
 
-/** W3a (ADR 0113): which wiki a call reads or writes: the live one (default for reads) or the trial copy. */
-export const wikiArg = z
-  .enum(['live', 'trial'])
-  .optional()
-  .describe(
-    'Which wiki: live (the default for reading) or trial (the copy agents may write to; it never reaches the live wiki).',
-  );
-
-/** How a result names the trial wiki, plainly, so no one takes a trial change for a live one. */
-export const TRIAL_NOTE =
-  'This is the trial wiki: a copy of the live wiki for trying changes. Nothing here reaches the live wiki or LegendKeeper.';
-
+/** W4f (ADR 0135): a call on the project's wiki (there is one: the live wiki; the trial wiki is gone). */
 export function wikiCall(
   deps: ToolDeps,
   wiki: () => WikiService | null,
   project: string | undefined,
   fn: (c: Ctx) => unknown,
-  o: { which: 'live' | 'trial'; access: 'read' | 'write' } = { which: 'live', access: 'read' },
+  o: { access: 'read' | 'write' } = { access: 'read' },
 ) {
   return withProject(deps, project, o.access, (pd) => {
-    const trial = o.which === 'trial';
     const svc = wiki();
     if (!svc)
       return errorResult(
-        trial
-          ? {
-              code: 'WIKI_NO_TRIAL',
-              message:
-                'There is no trial wiki yet: the owner clones one from the live wiki (dashboard, Wiki review: Clone the trial wiki; or npm run wiki:clone).',
-            }
-          : {
-              code: 'WIKI_UNAVAILABLE',
-              message: 'The wiki is not open here (WIKI_ENABLED is off, or it failed to open).',
-            },
+        {
+          code: 'WIKI_UNAVAILABLE',
+          message: 'The wiki is not open here (WIKI_ENABLED is off, or it failed to open).',
+        },
         pd,
       );
-    const slug = trial ? trialSlug(pd.project.name) : pd.project.name;
+    const slug = pd.project.name;
     try {
       svc.wiki(slug);
     } catch {
       return errorResult(
         {
-          code: trial ? 'WIKI_NO_TRIAL' : 'WIKI_NOT_IMPORTED',
-          message: trial
-            ? `The trial wiki has no ${slug}: the owner clones it again from the live wiki.`
-            : `There is no wiki for ${slug} yet: the owner imports it first (npm run wiki:import).`,
+          code: 'WIKI_NOT_IMPORTED',
+          message: `There is no wiki for ${slug} yet: the owner imports it first (npm run wiki:import).`,
         },
         pd,
       );
     }
     try {
-      const out = fn({ svc, slug, pd, trial });
-      return render(
-        trial && out !== null && typeof out === 'object' && !Array.isArray(out)
-          ? { wiki: slug, trial: TRIAL_NOTE, ...(out as Record<string, unknown>) }
-          : out,
-        pd,
-      );
+      return render(fn({ svc, slug, pd }), pd);
     } catch (e) {
-      if (e instanceof WikiError)
-        return errorResult({ code: e.code, message: e.message, ...(trial ? { wiki: slug } : {}) }, pd);
+      if (e instanceof WikiError) return errorResult({ code: e.code, message: e.message }, pd);
       if (e instanceof DateArgError) return errorResult({ code: 'INVALID_DATE', message: e.message }, pd);
       throw e;
     }
@@ -163,28 +134,20 @@ function factLine(f: FactView & { truth?: string; reason?: string; reasons?: rea
 export function wikiTools(
   deps: ToolDeps,
   wiki: () => WikiService | null,
-  trial: () => WikiService | null = () => null,
   o: { mode?: 'shadow' | 'primary'; imageDir?: () => string | null } = {},
 ): McpToolProvider[] {
   const SHADOW = o.mode === 'primary' ? PRIMARY_NOTE : SHADOW_NOTE;
-  const call = (
-    a: { project?: string | undefined; wiki?: 'live' | 'trial' | undefined },
-    fn: (c: Ctx) => unknown,
-  ) =>
-    wikiCall(deps, a.wiki === 'trial' ? trial : wiki, a.project, fn, {
-      which: a.wiki ?? 'live',
-      access: 'read',
-    });
+  const call = (a: { project?: string | undefined }, fn: (c: Ctx) => unknown) =>
+    wikiCall(deps, wiki, a.project, fn, { access: 'read' });
 
   const entity = defineTool({
     name: 'wiki_entity',
     title: 'An entity in the wiki (read-only)',
     access: 'read',
-    description: `An entity in the wiki, found by uid, address or any name it has ever had (a former name is labelled). Its type, names with dates, documents with scopes (routing: old [INDEX] page, no owner; last), key facts as of a date (default: the present) with each one's truth and reason (asOf adds nameAsOf, the name it lived under then), relationships, typed links (Dependencies, Related Sources), free tags, its unresolved points (open, then settled) and, apart, open questions naming it or its points. A shared name returns the matches, labelled by type with address: ask again by uid or address. An exact name wins: names only beginning with it (an image's “… - Portrait”) are also. A folded, merged or deleted uid says what became of it. ${SHADOW} Cost: none.`,
+    description: `An entity in the wiki, found by uid, address or any name it has ever had (a former name is labelled). Its type, names with dates, documents with scopes (routing: old [INDEX] page, no owner; last), key facts as of a date (default: the present) with each one's truth and reason (asOf adds nameAsOf, the name it lived under then), relationships, typed links (Dependencies, Related Sources), free tags, its unresolved points (open, then settled) and, apart, open questions naming it or its points. A shared name returns the matches, labelled by type with address: ask again by uid or address. An exact name wins: names only beginning with it (an image's “… - Portrait”) are also. A folded, merged or deleted uid says what became of it.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       entity: ref('Entity uid (e_…), address or any name, current or former.'),
       asOf: dateArg,
-      wiki: wikiArg,
       project: projectArg,
     }),
     annotations: READ_ANNOTATIONS,
@@ -329,7 +292,7 @@ export function wikiTools(
     name: 'wiki_read',
     title: 'Read a wiki document as annotated Markdown (read-only)',
     access: 'read',
-    description: `A wiki document as annotated Markdown, paged: each block after an anchor <!-- b_… --> (its permanent uid), mentions as [[Entity|words written]], fact references as {{f_…|value}}, containers as block quotes. Name a document (d_…), an entity (its first document, or the one named by documentName), a wiki-level document (governance, guide, narrative) by name or by its link wiki:document/d_…, wiki:view/chronology (the generated chronology; page by nextFrom), or a block (b_…; with section true, that heading's section). Pages of at most ${WIKI_READ_MAX_CHARS} characters: pass nextBlock back as from to read on (with nextRow as fromRow, or nextChar as fromChar, when a large block continues; a table comes by ranges of rows under its head). ${SHADOW} Cost: none.`,
+    description: `A wiki document as annotated Markdown, paged: each block after an anchor <!-- b_… --> (its permanent uid), mentions as [[Entity|words written]], fact references as {{f_…|value}}, containers as block quotes. Name a document (d_…), an entity (its first document, or the one named by documentName), a wiki-level document (governance, guide, narrative) by name or by its link wiki:document/d_…, wiki:view/chronology (the generated chronology; page by nextFrom), or a block (b_…; with section true, that heading's section). Pages of at most ${WIKI_READ_MAX_CHARS} characters: pass nextBlock back as from to read on (with nextRow as fromRow, or nextChar as fromChar, when a large block continues; a table comes by ranges of rows under its head).${SHADOW} Cost: none.`,
     inputSchema: z.object({
       document: ref(
         'A document uid (d_… or a wiki:document/d_… link), an entity (uid or any name), a wiki-level document’s name (governance, guide or narrative; “folder › name” where two share a name), or wiki:view/chronology (the generated chronology).',
@@ -365,7 +328,6 @@ export function wikiTools(
         .max(WIKI_READ_MAX_CHARS)
         .optional()
         .describe(`Characters per page (default ${WIKI_READ_DEFAULT_CHARS}).`),
-      wiki: wikiArg,
       project: projectArg,
     }),
     annotations: READ_ANNOTATIONS,
@@ -474,7 +436,7 @@ export function wikiTools(
     name: 'wiki_search',
     title: 'Search the wiki (read-only)',
     access: 'read',
-    description: `Full-text search of the wiki: passages (each with its block and document), facts, and documents whose scope holds the words, every name an entity has ever had included (earlier ones marked formerly, retrospective ones marked so). With \`type\` and no text: every entity of that type, by name, paged (\`after\` the last uid), for a pass through a type. ${SHADOW} Cost: none.`,
+    description: `Full-text search of the wiki: passages (each with its block and document), facts, and documents whose scope holds the words, every name an entity has ever had included (earlier ones marked formerly, retrospective ones marked so). With \`type\` and no text: every entity of that type, by name, paged (\`after\` the last uid), for a pass through a type.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       text: z
         .string()
@@ -497,7 +459,6 @@ export function wikiTools(
         .describe(
           'Include stubs (entities with no prose of their own yet, marked stub: true)? Default true; false leaves them out of browsing.',
         ),
-      wiki: wikiArg,
       project: projectArg,
     }),
     annotations: READ_ANNOTATIONS,
@@ -537,12 +498,11 @@ export function wikiTools(
     name: 'wiki_as_of',
     title: 'An entity as of a date (read-only)',
     access: 'read',
-    description: `An entity's state at a date (default the world's present): each fact judged true, possibly (with the reason, e.g. a fact imported without dates is possibly true before the present), unresolved or contested; the names it went by then; a person's lives; relationships with their phases; and, as "events" (each labelled kind "event", not facts), the dated events it or one of its lives took part in within the date's precision window. includeFalse adds the facts that do not hold. ${SHADOW} Cost: none.`,
+    description: `An entity's state at a date (default the world's present): each fact judged true, possibly (with the reason, e.g. a fact imported without dates is possibly true before the present), unresolved or contested; the names it went by then; a person's lives; relationships with their phases; and, as "events" (each labelled kind "event", not facts), the dated events it or one of its lives took part in within the date's precision window. includeFalse adds the facts that do not hold.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       entity: ref('Entity uid, address or any name, current or former.'),
       date: dateArg,
       includeFalse: z.boolean().optional(),
-      wiki: wikiArg,
       project: projectArg,
     }),
     annotations: READ_ANNOTATIONS,
@@ -575,12 +535,11 @@ export function wikiTools(
     name: 'wiki_impact',
     title: 'What depends on a wiki item (read-only)',
     access: 'read',
-    description: `What depends on an entity, fact or block, to a depth (default 3): what a change to it would reach. For an entity: everything pointing at it, its documents and its incarnations (mentions, typed links, facts with it as their value, events it took part in); then, apart, "unlinked text": blocks naming it in words without linking it (full-text search; the name may be another's). "covered" says what was searched, so an empty answer never reads as "nothing depends on this". ${SHADOW} Cost: none.`,
+    description: `What depends on an entity, fact or block, to a depth (default 3): what a change to it would reach. For an entity: everything pointing at it, its documents and its incarnations (mentions, typed links, facts with it as their value, events it took part in); then, apart, "unlinked text": blocks naming it in words without linking it (full-text search; the name may be another's). "covered" says what was searched, so an empty answer never reads as "nothing depends on this".${SHADOW} Cost: none.`,
     inputSchema: z.object({
       item: ref('An entity (uid or any name), a fact (f_…) or a block (b_…).'),
       depth: z.number().int().min(1).max(6).optional(),
       limit: z.number().int().min(1).max(500).optional(),
-      wiki: wikiArg,
       project: projectArg,
     }),
     annotations: READ_ANNOTATIONS,
@@ -610,8 +569,8 @@ export function wikiTools(
     name: 'wiki_why',
     title: 'Why a wiki fact stands (read-only)',
     access: 'read',
-    description: `Why a fact stands: the rulings it cites (the owner's answers and decisions), the facts a deduction follows from, and its history (every revision that changed it; the import's are by "importer"). ${SHADOW} Cost: none.`,
-    inputSchema: z.object({ fact: ref('A fact uid (f_…).'), wiki: wikiArg, project: projectArg }),
+    description: `Why a fact stands: the rulings it cites (the owner's answers and decisions), the facts a deduction follows from, and its history (every revision that changed it; the import's are by "importer").${SHADOW} Cost: none.`,
+    inputSchema: z.object({ fact: ref('A fact uid (f_…).'), project: projectArg }),
     annotations: READ_ANNOTATIONS,
     handler: (a) =>
       call(a, ({ svc }) => {
@@ -629,12 +588,11 @@ export function wikiTools(
     name: 'wiki_open_questions',
     title: 'The wiki’s questions and their answers (read-only)',
     access: 'read',
-    description: `The wiki's questions for the owner (an agent's wiki_ask, a revert's overlap, a date a calendar change could not keep, the import's own questions; never an unresolved point, which wiki_entity lists), each with its sides, context and the records it names, open first; and the owner's answers, each with the ruling it became when the owner said it settles canon. state: open (the default; the latest answers come too), answered or all. Paged. ${SHADOW} Cost: none.`,
+    description: `The wiki's questions for the owner (an agent's wiki_ask, a revert's overlap, a date a calendar change could not keep, the import's own questions; never an unresolved point, which wiki_entity lists), each with its sides, context and the records it names, open first; and the owner's answers, each with the ruling it became when the owner said it settles canon. state: open (the default; the latest answers come too), answered or all. Paged.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       state: z.enum(['open', 'answered', 'all']).optional(),
       limit: z.number().int().min(1).max(200).optional(),
       offset: z.number().int().min(0).max(100_000).optional(),
-      wiki: wikiArg,
       project: projectArg,
     }),
     annotations: READ_ANNOTATIONS,
@@ -660,7 +618,7 @@ export function wikiTools(
     name: 'wiki_findings',
     title: 'The wiki’s findings (read-only)',
     access: 'read',
-    description: `What the live checks found and left open (W3b): a fact dated outside its subject's life (lifespan), prose that contradicts an identity fact or uses a name not held at its date (prose), a necessary deduction whose sources changed (deduction), a relationship page's copy of a participant's identity that disagrees with their own (identity_copy), what a nightly sweep could not fix (sweep), and a name the owner left unlinked in the reader (unlinked_name: link it, make a stub or mark it not an entity). List them by entity (uid or any name), kind or revision, so a scheduled agent can work through them: a finding closes when a later revision puts it right, or when the owner dismisses it on the Review page. Newest first, paged. ${SHADOW} Cost: none.`,
+    description: `What the live checks found and left open (W3b): a fact dated outside its subject's life (lifespan), prose that contradicts an identity fact or uses a name not held at its date (prose), a necessary deduction whose sources changed (deduction), a relationship page's copy of a participant's identity that disagrees with their own (identity_copy), what a nightly sweep could not fix (sweep), and a name the owner left unlinked in the reader (unlinked_name: link it, make a stub or mark it not an entity). List them by entity (uid or any name), kind or revision, so a scheduled agent can work through them: a finding closes when a later revision puts it right, or when the owner dismisses it on the Review page. Newest first, paged.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       entity: ref('Entity uid (e_…), address or any name.').optional(),
       kind: z
@@ -674,7 +632,6 @@ export function wikiTools(
         .describe('open (the default), resolved, dismissed or all.'),
       limit: z.number().int().min(1).max(200).optional(),
       offset: z.number().int().min(0).max(100_000).optional(),
-      wiki: wikiArg,
       project: projectArg,
     }),
     annotations: READ_ANNOTATIONS,
@@ -703,7 +660,7 @@ export function wikiTools(
   });
 
   // W4b.2 (ADR 0121, amendment 1): seeing the wiki's images, from its own store.
-  const image = wikiImageTool(deps, wiki, trial, o.imageDir ?? (() => null));
+  const image = wikiImageTool(deps, wiki, o.imageDir ?? (() => null));
   return [entity, read, search, asOf, impact, why, questions, findings, image];
 }
 

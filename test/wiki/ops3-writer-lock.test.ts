@@ -16,7 +16,6 @@ import { inspectProcess, processStartToken } from '../../src/observability/liven
 import { main as importCli } from '../../src/wiki/import/cli.js';
 import { runImport } from '../../src/wiki/import/importer.js';
 import { BridgeReader } from '../../src/wiki/import/source.js';
-import { wikiStatus } from '../../src/wiki/import/status.js';
 import { ShadowSync } from '../../src/wiki/import/sync.js';
 import { WikiService } from '../../src/wiki/service.js';
 import {
@@ -212,7 +211,7 @@ describe.runIf(LINUX)('a second writer', () => {
 });
 
 describe.runIf(LINUX)('the bridge’s sync and catch-up honour the lock', () => {
-  it('a catch-up while a command holds the wiki does not run, says why, and the Wiki page says so', async () => {
+  it('a catch-up while a command holds the wiki does not run, and says why', async () => {
     const g = buildFixture();
     const wiki = WikiService.open(wikiPath);
     try {
@@ -236,19 +235,6 @@ describe.runIf(LINUX)('the bridge’s sync and catch-up honour the lock', () => 
         ),
       );
       expect(sync.held(PROJECT)?.kind).toBe('catch-up');
-      const st = wikiStatus({
-        project: { id: PROJECT, name: 'arkona' },
-        wiki,
-        wikiEnabled: true,
-        sync,
-        imageDir: join(dir, 'img'),
-        snapshot: (id) => g.world.snapshots.find((s) => s.id === id) ?? null,
-        changesAfter: () => [],
-      });
-      expect(st.heldBy?.frozen).toBe(false);
-      expect(st.heldBy?.message).toMatch(new RegExp(`held by wiki:import .*\\(pid ${c.pid}\\)`));
-      expect(st.summary).toMatch(/^The shadow sync is on but waits: This wiki .* is held by wiki:import/);
-
       // A change re-import while held is put back, and tried again once the holder has gone.
       const before = sync.recent().length;
       sync.afterChange(PROJECT, ['some-page']);
