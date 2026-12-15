@@ -211,7 +211,10 @@ interface Bound {
 
 interface Existence {
   readonly begin: Bound | null;
+  /** W4d.3 (ADR 0130): the last death without an end (a death with one is an episode, not the end of the life). */
   readonly end: Bound | null;
+  /** W4d.3: deaths with an end (the resuscitation): dead from the one to the other. */
+  readonly episodes?: readonly { readonly death: Bound; readonly back: Range; readonly backDate: string }[];
   /** What begins and ends it, in words (“birth”, “death”; “founding”, “dissolution”). */
   readonly words: { begin: string; end: string };
 }
@@ -261,15 +264,25 @@ export class LifeSpans {
         "SELECT * FROM facts WHERE subject_id = ? AND property = 'born' AND deleted = 0 AND value_kind = 'date' ORDER BY value_lo LIMIT 1",
       )
       .get(entityId);
-    const died = db
+    const deaths = db
       .prepare<[number], FactRow>(
-        "SELECT * FROM facts WHERE subject_id = ? AND property = 'died' AND deleted = 0 AND value_kind = 'date' ORDER BY value_hi DESC LIMIT 1",
+        "SELECT * FROM facts WHERE subject_id = ? AND property = 'died' AND deleted = 0 AND value_kind = 'date' ORDER BY value_hi DESC",
       )
-      .get(entityId);
-    if (born || died) {
+      .all(entityId);
+    // W4d.3 (ADR 0130): a death with an end (a resuscitation) is an episode; the life ends at the last death without one.
+    const died = deaths.find((d) => d.end_date === null);
+    const episodes = deaths
+      .filter((d) => d.end_date !== null)
+      .flatMap((d) => {
+        const death = this.bound(d, { lo: d.value_lo!, hi: d.value_hi! });
+        const back = { lo: d.end_lo, hi: d.end_hi };
+        return death && known(back) ? [{ death, back, backDate: this.say(d.end_date) }] : [];
+      });
+    if (born || deaths.length) {
       out = {
         begin: this.bound(born, born ? { lo: born.value_lo!, hi: born.value_hi! } : null),
         end: this.bound(died, died ? { lo: died.value_lo!, hi: died.value_hi! } : null),
+        ...(episodes.length ? { episodes } : {}),
         words: { begin: 'birth', end: 'death' },
       };
     } else {
@@ -304,9 +317,14 @@ export class LifeSpans {
   static judge(
     x: Range,
     ex: Existence,
-  ): { side: 'before' | 'after'; truth: 'false' | 'possibly' | 'unresolved'; bound: Bound } | null {
+  ): {
+    side: 'before' | 'after' | 'during';
+    truth: 'false' | 'possibly' | 'unresolved';
+    bound: Bound;
+    back?: string;
+  } | null {
     if (!known(x)) return null;
-    const res = (side: 'before' | 'after', certain: boolean, bound: Bound) => ({
+    const res = (side: 'before' | 'after' | 'during', certain: boolean, bound: Bound) => ({
       side,
       truth: bound.unresolved
         ? ('unresolved' as const)
@@ -323,11 +341,18 @@ export class LifeSpans {
       if (x.hi <= ex.begin.range.lo) return res('before', true, ex.begin);
       if (x.lo < ex.begin.range.lo) return res('before', false, ex.begin);
     }
+    // W4d.3: within a death that ended (between the death and the resuscitation), only when certainly so.
+    for (const ep of ex.episodes ?? [])
+      if (x.lo >= ep.death.range.hi && x.hi <= ep.back.lo)
+        return { ...res('during', true, ep.death), back: ep.backDate };
     return null;
   }
 }
 
 const SKIP_LIFESPAN = new Set(['born', 'died', 'date']);
+
+/** W4d.3 (ADR 0130): the role of a name given retrospectively (dated from when it came into use; never lived under). */
+export const RETROSPECTIVE = 'retrospective';
 
 /** b. Facts and events dated outside their subject's existence, among the facts in scope. */
 export function checkLifeSpans(
@@ -410,13 +435,17 @@ export function checkLifeSpans(
       if (!date || !ex) continue;
       const j = LifeSpans.judge({ lo: date.value_lo!, hi: date.value_hi! }, ex);
       if (!j) continue;
-      const word = j.side === 'after' ? ex.words.end : ex.words.begin;
+      const word = j.side === 'before' ? ex.words.begin : ex.words.end;
+      const when =
+        j.side === 'during'
+          ? `while ${name(f.value_entity)} was dead (died ${j.bound.date}, resuscitated ${j.back})`
+          : `${j.side} ${name(f.value_entity)}’s ${word} (${j.bound.date})`;
       found.push({
         kind: 'lifespan',
         key: `lifespan:${f.uid}:${j.side}`,
         entity: f.value_entity,
         item: { kind: 'fact', id: f.id },
-        text: `${name(f.value_entity)} takes part in ${name(f.subject_id)} (${spansSay(store, wikiId, date.value_date)}), ${truthWords(j.truth)} ${j.side} ${name(f.value_entity)}’s ${word} (${j.bound.date}).${j.bound.unresolved ? ` That date is unresolved (${j.bound.unresolved}).` : ''}`,
+        text: `${name(f.value_entity)} takes part in ${name(f.subject_id)} (${spansSay(store, wikiId, date.value_date)}), ${truthWords(j.truth)} ${when}.${j.bound.unresolved ? ` That date is unresolved (${j.bound.unresolved}).` : ''}`,
         details: {
           truth: j.truth,
           side: j.side,
@@ -428,17 +457,23 @@ export function checkLifeSpans(
       continue;
     }
     if (f.start_lo === POS_MIN || f.start_date === null) continue;
+    // W4d.3 (ADR 0130, BR-022): a retrospective name is given later, by others: never a name begun after a death.
+    if (f.property === 'name' && f.role === RETROSPECTIVE) continue;
     const ex = spans.existence(f.subject_id);
     if (!ex) continue;
     const j = LifeSpans.judge({ lo: f.start_lo, hi: f.start_hi }, ex);
     if (!j) continue;
-    const word = j.side === 'after' ? ex.words.end : ex.words.begin;
+    const word = j.side === 'before' ? ex.words.begin : ex.words.end;
+    const when =
+      j.side === 'during'
+        ? `while dead (died ${j.bound.date}, resuscitated ${j.back})`
+        : `${j.side} ${word} (${j.bound.date})`;
     found.push({
       kind: 'lifespan',
       key: `lifespan:${f.uid}:${j.side}`,
       entity: f.subject_id,
       item: { kind: 'fact', id: f.id },
-      text: `${name(f.subject_id)}’s ${f.property} (from ${spansSay(store, wikiId, f.start_date)}) begins ${truthWords(j.truth)} ${j.side} ${word} (${j.bound.date}).${j.bound.unresolved ? ` That date is unresolved (${j.bound.unresolved}).` : ''}`,
+      text: `${name(f.subject_id)}’s ${f.property} (from ${spansSay(store, wikiId, f.start_date)}) begins ${truthWords(j.truth)} ${when}.${j.bound.unresolved ? ` That date is unresolved (${j.bound.unresolved}).` : ''}`,
       details: { truth: j.truth, side: j.side, fact: f.uid, bound: j.bound.fact },
     });
   }
@@ -892,7 +927,7 @@ export function checkProse(
           // W4d.3 (ADR 0130): a retrospective name was never lived under; it is held at any date for the names check.
           const norm = normName(f.value_text);
           held.push({ norm, fact: f, property: f.property });
-          if (f.property === 'name' && f.role !== 'retrospective')
+          if (f.property === 'name' && f.role !== RETROSPECTIVE)
             names.push({ norm, text: f.value_text, fact: f });
           continue;
         }
@@ -1044,7 +1079,7 @@ export function checkProse(
           const written = normName(withoutPossessive(ref.words));
           const used = mine.filter((n) => n.norm === written);
           if (!used.length) return;
-          const at = (f: FactRow) => (f.role === 'retrospective' ? 'true' : judgeInterval(f, date.range));
+          const at = (f: FactRow) => (f.role === RETROSPECTIVE ? 'true' : judgeInterval(f, date.range));
           if (heldAt(held, written, at)) return;
           const then = mine.filter((n) => at(n.fact) === 'true');
           if (!then.length) return;

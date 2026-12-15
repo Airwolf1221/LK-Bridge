@@ -202,6 +202,15 @@ export interface ToolDeps {
   /** Test seam for the upload guard (resolver, CA, allowed addresses). Never set in production. */
   readonly uploadGuard?: GuardOptions | undefined;
   readonly now?: () => number;
+  /**
+   * W4d.3 (ADR 0130, BR-006): the wiki's state, for bridge_info to say apart from LegendKeeper's: whether it is on, its
+   * mode (primary: the wiki holds the canon and LegendKeeper is frozen), and since when it is primary.
+   */
+  readonly wikiState?: () => {
+    readonly enabled: boolean;
+    readonly mode: 'shadow' | 'primary';
+    readonly primarySince: number | null;
+  };
 }
 
 /** A tool call's deps, bound to the project the call resolved to (every result names it). */

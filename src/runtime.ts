@@ -108,7 +108,7 @@ import { wikiTools } from './mcp/tools/wiki.js';
 import { wikiWriteTools } from './mcp/tools/wiki-write.js';
 import { WIKI_PRIMARY_INSTRUCTIONS } from './wiki/mode.js';
 import { keptInPrimary } from './wiki/primary-tools.js';
-import { FROZEN_JOBS, FROZEN_JOB_REASON } from './wiki/freeze.js';
+import { FROZEN_JOBS, FROZEN_JOB_REASON, primarySinceOf } from './wiki/freeze.js';
 import { createWikiRuntime, type WikiRuntime } from './wiki/runtime.js';
 import { Consistency } from './consistency/service.js';
 import { bridgePicker } from './consistency/fix.js';
@@ -2124,6 +2124,12 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     settings: toolsSettings,
     version: o.version,
     principalNames: (ids) => policy.store.describePrincipals(ids),
+    // W4d.3 (ADR 0130, BR-006): bridge_info says the wiki's state apart from LegendKeeper's.
+    wikiState: () => ({
+      enabled: config.wiki.enabled,
+      mode: config.wiki.mode,
+      primarySince: primarySinceOf(wikiRuntime.wiki()?.db),
+    }),
     configuredReadOnly: config.lk.readOnly,
     publicUrl: config.server.publicUrl,
     uploadGuard,

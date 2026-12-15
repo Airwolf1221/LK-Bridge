@@ -58,6 +58,8 @@ export function overlapsOf(store: WikiStore, wikiId: number, factIds: Iterable<n
     const def = store.typeDef(wikiId, subject.type_key);
     const field = def?.fields.find((x) => x.key === f.property);
     if (!(field?.single ?? SINGLE_VALUED.has(f.property))) continue;
+    // W4d.3 (ADR 0130): deaths are moments, several of them episodes with an end: never two values held at once.
+    if (f.property === 'died' || f.property === 'born') continue;
     for (const g of others.all(f.subject_id, f.property, f.id, f.end_hi, f.start_lo)) {
       if (g.date_problem !== null || (g.role ?? '') !== (f.role ?? '')) continue;
       // A contest already says these two disagree; the same value twice is a repeat, not two at once.

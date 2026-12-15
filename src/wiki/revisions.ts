@@ -51,6 +51,7 @@ import {
   namesPhase,
   proseChanged,
   proseRecheck,
+  RETROSPECTIVE,
   REVISION_KINDS,
   unlinkedNames,
   vocabulary,
@@ -139,7 +140,17 @@ export const opSchema = z.discriminatedUnion('op', [
     })
     .strict(),
   z
-    .object({ op: z.literal('rename_entity'), entity: ref, name: z.string().min(1), start: dateSpecSchema })
+    .object({
+      op: z.literal('rename_entity'),
+      entity: ref,
+      name: z.string().min(1),
+      start: dateSpecSchema,
+      /**
+       * W4d.3 (ADR 0130): a name given later, by others (a posthumous regnal number): dated from when it came into use,
+       * never a name the entity lived under; the names in use are not ended by it.
+       */
+      retrospective: z.literal(true).optional(),
+    })
     .strict(),
   /**
    * Deletes an entity that has no documents (move or fold them first). Its own facts are retracted. Anything that refers
@@ -147,6 +158,19 @@ export const opSchema = z.discriminatedUnion('op', [
    * then each is re-pointed there (a mention keeps its words), and the deleted entity's uid and addresses lead there.
    */
   z.object({ op: z.literal('delete_entity'), entity: ref, redirect: ref.optional() }).strict(),
+  /**
+   * W4d.3 (ADR 0130): an entity becomes another type (an artefact or equipment that is a ship becomes a vessel). Each of
+   * its facts keeps its field where the new type has it, or moves to the field `fields` names ({old: new}); one that fits
+   * nowhere refuses the change in words, as does a reference to it the new type no longer suits. Revertible.
+   */
+  z
+    .object({
+      op: z.literal('retype'),
+      entity: ref,
+      type: z.string().min(1),
+      fields: z.record(z.string(), z.string().min(1)).optional(),
+    })
+    .strict(),
   z
     .object({
       op: z.literal('set_fact'),
@@ -1170,6 +1194,7 @@ export function alsoUnlinkedWords(list: readonly AlsoUnlinked[], max = 8): strin
 function touchedBy(op: Op): [ItemKind, string][] {
   switch (op.op) {
     case 'rename_entity':
+    case 'retype':
       return [['entity', op.entity]];
     case 'delete_entity':
       return op.redirect
@@ -1383,7 +1408,9 @@ class Applier {
         return;
       }
       case 'rename_entity':
-        return this.renameEntity(o.entity, o.name, o.start);
+        return this.renameEntity(o.entity, o.name, o.start, o.retrospective === true);
+      case 'retype':
+        return this.retype(o);
       case 'delete_entity':
         return o.redirect
           ? this.mergeEntities(this.u(o.entity), this.u(o.redirect), true, 'redirect')
@@ -2417,7 +2444,11 @@ class Applier {
 
   private createEntity(o: Extract<Op, { op: 'create_entity' }>) {
     const def = this.store.typeDef(this.wiki, o.type);
-    if (!def) throw new WikiError('INVALID', `This wiki has no type “${o.type}”.`);
+    if (!def)
+      throw new WikiError(
+        'INVALID',
+        `This wiki has no type “${o.type}” (its types: ${this.store.typeKeys(this.wiki).join(', ')}; wiki_guide topic types gives each one’s fields).`,
+      );
     if (!o.person && o.distinct !== true && this.store.liveChecks && this.row.author !== UNCHECKED_AUTHOR)
       this.refuseNearDuplicate(o.name, o.type);
     let person: string | null = null;
@@ -2502,9 +2533,75 @@ class Applier {
     };
   }
 
-  private renameEntity(entity: string, name: string, start: DateSpec) {
+  /** W4d.3 (ADR 0130): see the `retype` operation. Nothing is changed unless every fact and reference fits. */
+  private retype(o: Extract<Op, { op: 'retype' }>) {
+    const e = this.store.entity(this.u(o.entity));
+    const from = this.store.typeDef(this.wiki, e.type_key);
+    const to = this.store.typeDef(this.wiki, o.type);
+    const said = `${e.display_name} (${e.uid})`;
+    if (!to)
+      throw new WikiError(
+        'NOT_FOUND',
+        `This wiki has no type “${o.type}” (its types: ${this.store.typeKeys(this.wiki).join(', ')}).`,
+      );
+    if (e.type_key === o.type) throw new WikiError('INVALID', `${said} is already a ${to.label}.`);
+    if (e.person_id !== null)
+      throw new WikiError(
+        'INVALID',
+        `${said} is a life of ${this.store.entity(e.person_id).display_name}: a life is the type its person's lives are.`,
+      );
+    if ((from?.incarnations === true) !== (to.incarnations === true))
+      throw new WikiError(
+        'INVALID',
+        `${said} cannot become a ${to.label}: ${to.incarnations ? `a ${to.label} has lives and a ${from?.label ?? e.type_key} does not` : `a ${from?.label ?? e.type_key} has lives and a ${to.label} does not`}.`,
+      );
+    const after = this.store.writeEntity(this.wiki, this.rev, e.id, {
+      ...this.store.entityState(e),
+      type: o.type,
+    });
+    const problems: string[] = [];
+    const own = this.store.db
+      .prepare<[number], FactRow>('SELECT * FROM facts WHERE subject_id = ? AND deleted = 0 ORDER BY id')
+      .all(e.id);
+    const moves: { id: number; state: FactState }[] = [];
+    for (const f of own) {
+      const target = f.property === 'name' ? 'name' : (o.fields?.[f.property] ?? f.property);
+      const state = { ...this.store.factState(f), property: target };
+      const why = this.store.fieldProblem(this.wiki, after, state);
+      if (why) problems.push(`its ${f.property} fact ${f.uid}: ${why}`);
+      else if (target !== f.property) moves.push({ id: f.id, state });
+    }
+    const incoming = this.store.db
+      .prepare<[number], FactRow>('SELECT * FROM facts WHERE value_entity = ? AND deleted = 0 ORDER BY id')
+      .all(e.id);
+    for (const f of incoming) {
+      const subject = this.store.entity(f.subject_id);
+      const why = this.store.fieldProblem(this.wiki, subject, this.store.factState(f));
+      if (why) problems.push(`${subject.display_name}'s ${f.property} fact ${f.uid} points at it: ${why}`);
+    }
+    if (problems.length) {
+      const fields = to.fields.map((x) => x.key).join(', ');
+      throw new WikiError(
+        'INVALID',
+        `${said} cannot become a ${to.label} as it is: ${problems.slice(0, 8).join('; ')}${problems.length > 8 ? `; and ${problems.length - 8} more` : ''}. Move a fact to another field with fields: {old: new} (a ${to.label}’s fields: name, ${fields}), or retract it first. Nothing was changed.`,
+      );
+    }
+    for (const m of moves) this.store.writeFact(this.wiki, this.rev, m.id, m.state, this.touched);
+  }
+
+  private renameEntity(entity: string, name: string, start: DateSpec, retrospective = false) {
     const e = this.store.entity(this.u(entity));
     const when = this.date(start)!;
+    if (retrospective) {
+      this.store.writeFact(
+        this.wiki,
+        this.rev,
+        null,
+        { ...this.newFact(e.uid, 'name', { kind: 'text', text: name }, when), role: RETROSPECTIVE },
+        this.touched,
+      );
+      return;
+    }
     // The name in use ends where the new one begins; nothing earlier is rewritten (design 1C).
     const open = this.db
       .prepare<[number, number], { id: number }>(
@@ -2896,8 +2993,13 @@ class Applier {
     const order: Record<ItemKind, number> = { block: 0, fact: 1, document: 2, entity: 3 };
     // W4b.1 (ADR 0120): among documents, those the revision created go first, so their names are free again for the
     // documents a renumbering renamed (Chapter 1 Plan made at an insert, the old Chapter 1 Plan renamed back).
-    const rank = (it: { kind: ItemKind; before: ItemState | null }) =>
-      order[it.kind] + (it.kind === 'document' && it.before !== null ? 0.5 : 0);
+    // W4d.3 (ADR 0130): an entity whose type the revision changed takes its type back first, so its facts fit it again.
+    const retyped = (it: { kind: ItemKind; before: ItemState | null; after: ItemState }) =>
+      it.kind === 'entity' &&
+      it.before !== null &&
+      (it.before as EntityState).type !== (it.after as EntityState).type;
+    const rank = (it: { kind: ItemKind; before: ItemState | null; after: ItemState }) =>
+      retyped(it) ? -1 : order[it.kind] + (it.kind === 'document' && it.before !== null ? 0.5 : 0);
     const list = [...items.values()].sort((a, b) => rank(a) - rank(b));
     // Documents whose restored name another document of this revert still holds: renamed through a temporary name.
     const renamedLater: { kind: ItemKind; id: number; goal: ItemState }[] = [];

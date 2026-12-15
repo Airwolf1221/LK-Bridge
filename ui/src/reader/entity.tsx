@@ -325,9 +325,14 @@ function Names({ page }: { page: EntityPageData }) {
             {page.names.map((n, i) => (
               <li key={`${n.name}-${i}`}>
                 <EditableFact fact={n.fact} label={`the name ${n.name}`}>
+                  {n.retrospective && <span className="muted small-text">later known as </span>}
                   <strong>{n.name}</strong>{' '}
                   <span className="muted small-text">
-                    {dateWords(n.start, n.end) || 'undated'}
+                    {n.retrospective
+                      ? n.start
+                        ? `(in use from ${n.start})`
+                        : ''
+                      : dateWords(n.start, n.end) || 'undated'}
                     {n.current ? ' · current' : ''}
                   </span>
                 </EditableFact>

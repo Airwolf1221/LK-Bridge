@@ -17,6 +17,7 @@ import { defineTool } from './define.js';
 import { errorResult, projectArg, render, withProject, type ToolDeps } from './shape.js';
 import { dateOf, wikiCall, type Ctx } from './wiki.js';
 import type { WikiMode } from '../../wiki/mode.js';
+import { TYPES_GUIDE, typesGuide } from '../../wiki/schema-guide.js';
 import { normName } from '../../wiki/checks/names.js';
 import { wikiFictionTools } from './wiki-fiction.js';
 import { wikiSweepTool } from './wiki-sweep.js';
@@ -682,12 +683,16 @@ export function wikiWriteTools(
     title: 'Rename a wiki entity from a date, or a document',
     access: 'write',
     description:
-      'Gives an entity a new name from a date in the world (entity, name, from): the name in use ends there and nothing earlier is rewritten (its old names still find it). Or renames a document (document, name): a document’s name is a title, not dated. Applied at once unless revision is given. Cost: none (the wiki only).',
+      'Gives an entity a new name from a date in the world (entity, name, from): the name in use ends there and nothing earlier is rewritten (its old names still find it). retrospective: true for a name others gave later (a posthumous regnal number, “Mehrana I al-Khalid”): dated from when it came into use, never a name lived under, ending none. Or renames a document (document, name): a document’s name is a title, not dated. Applied at once unless revision is given. Cost: none (the wiki only).',
     inputSchema: z.object({
       entity: ref('The entity (uid, address or name).').optional(),
       document: ref('Or the document (d_…, or a $ref made earlier in the draft) to retitle.').optional(),
       name: z.string().min(1).max(300),
       from: date('An entity: when the new name begins (in the world’s calendar).').optional(),
+      retrospective: z
+        .literal(true)
+        .optional()
+        .describe('An entity: a name given later by others, never lived under (W4d.3).'),
       summary: summaryArg,
       revision: revisionArg,
       wiki: writeWikiArg,
@@ -722,6 +727,7 @@ export function wikiWriteTools(
               entity: entityOf(c, a.entity!, a.revision),
               name: a.name,
               start: dateOf(c.svc, c.slug, a.from),
+              ...(a.retrospective ? { retrospective: true as const } : {}),
             },
           ],
           a,
@@ -1018,7 +1024,7 @@ export function wikiWriteTools(
     title: 'How to write to the wiki (read-only)',
     access: 'read',
     description:
-      'The short wiki guide: finding, reading before writing, editing by block or section, resolving names, revisions and $ refs, regrouping (rehome, merge, fold-in), canon statuses, dates and time, findings and questions, workstreams, the order of enrichment, the nightly sweep, fiction (stories and chapters), and the trial wiki. Start with overview. Cost: none.',
+      'The short wiki guide: finding, reading before writing, editing by block or section, resolving names, revisions and $ refs, regrouping (rehome, merge, fold-in), canon statuses, dates and time, findings and questions, workstreams, the order of enrichment, the nightly sweep, fiction (stories and chapters), the trial wiki, and the wiki’s types with their fields (types). Start with overview. Cost: none.',
     inputSchema: z.object({
       topic: z
         .enum([
@@ -1037,16 +1043,25 @@ export function wikiWriteTools(
           'nightly',
           'fiction',
           'trial',
+          'types',
         ])
         .optional(),
       project: projectArg,
     }),
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    handler: (a) =>
-      withProject(deps, a.project, 'read', (pd) => {
+    handler: (a) => {
+      // W4d.3 (ADR 0130): the types topic is read from the wiki writes go to (its own type records).
+      if (a.topic === 'types')
+        return readWritten({ project: a.project }, (c) => ({
+          topic: 'types',
+          guide: TYPES_GUIDE,
+          types: typesGuide(c.svc.store, c.svc.wiki(c.slug).id),
+        }));
+      return withProject(deps, a.project, 'read', (pd) => {
         const topic = a.topic ?? 'overview';
-        return render({ topic, guide: WIKI_GUIDE[topic], topics: Object.keys(WIKI_GUIDE) }, pd);
-      }),
+        return render({ topic, guide: WIKI_GUIDE[topic], topics: [...Object.keys(WIKI_GUIDE), 'types'] }, pd);
+      });
+    },
   });
 
   return [
@@ -1085,7 +1100,7 @@ export function wikiWriteTools(
 
 export const WIKI_GUIDE: Record<string, string> = {
   overview:
-    'The wiki is the world’s canon: entities (people, places, polities…) with documents of prose and dated facts. Find (wiki_search, wiki_entity), read before you write (wiki_read), see an entity’s art before describing how it looks (wiki_image: approved reference art is canon for appearance), then write: wiki_edit for prose, wiki_set_facts for facts, wiki_create, wiki_rename, wiki_rehome, wiki_merge, wiki_delete. Each write is a revision, applied at once or grouped in a draft you preview first; every one can be reverted, and the owner sees it on the Wiki review page. Every proper name in new prose must be resolved. Live checks run after each revision and leave findings; ask the owner (wiki_ask) rather than guess. A point records what isn’t established; a question asks the owner to decide. Never invent past a point; ask when the work needs it settled. Work that spans conversations goes in a workstream. Fiction (stories, chapter plans, chapters) lives in the wiki too: topic fiction. The nightly review is wiki_sweep: topic nightly. Topics: finding, markdown, names, revisions, operations, structure, canon, time, findings, workstreams, enrichment, nightly, fiction, trial.',
+    'The wiki is the world’s canon: entities (people, places, polities…) with documents of prose and dated facts. Find (wiki_search, wiki_entity), read before you write (wiki_read), see an entity’s art before describing how it looks (wiki_image: approved reference art is canon for appearance), then write: wiki_edit for prose, wiki_set_facts for facts, wiki_create, wiki_rename, wiki_rehome, wiki_merge, wiki_delete. Each write is a revision, applied at once or grouped in a draft you preview first; every one can be reverted, and the owner sees it on the Wiki review page. Every proper name in new prose must be resolved. Live checks run after each revision and leave findings; ask the owner (wiki_ask) rather than guess. A point records what isn’t established; a question asks the owner to decide. Never invent past a point; ask when the work needs it settled. Work that spans conversations goes in a workstream. Fiction (stories, chapter plans, chapters) lives in the wiki too: topic fiction. The nightly review is wiki_sweep: topic nightly. Before a fact on a type you have not used, read topic types (its fields, from the wiki). Topics: finding, markdown, names, revisions, operations, structure, canon, time, findings, workstreams, enrichment, nightly, fiction, trial, types.',
   finding:
     'wiki_search finds passages and facts by any name an entity has ever had (earlier ones marked formerly); stubs: false leaves stubs out. wiki_entity takes a uid or any name and gives the entity as of a date (asOf; default the world’s present): the facts true then, the names it went by, a person’s lives. wiki_as_of says which facts hold at a date and why; wiki_why says why a fact stands (the rulings it cites, what a deduction follows from, every revision that changed it); wiki_impact shows what depends on an entity, fact or block, plus the text naming it without a link.',
   markdown:
@@ -1095,12 +1110,12 @@ export const WIKI_GUIDE: Record<string, string> = {
   revisions:
     'wiki_revision open → add (operations or markdown edits; the other write tools take revision) → preview → apply. add checks each operation at once (field names, value kinds, refs) and adds nothing if one fails; remove or replace one by its number (index). show lists a draft’s operations in words. The high-level tools return the refs of what they create in the draft ($desert), and later calls may name it by that ref or by its name. preview says what would change in words, what depends on it, the uids apply will make, and whether it is housekeeping (formatting, whitespace, link targets or spelling only: decided by the wiki from what changed, never claimed). On a conflict (another change touched a block or fact the revision read) nothing is applied, in preview or apply: the error shows the block as it is now; re-read it and redo the edit. wiki_revert undoes a revision; reverting a revert is safe and brings entities back with their original uids. If a later revision is in the way, the result names it: revert it first, or both at once (together).',
   operations:
-    'Raw operations (wiki_revision add): create_entity {type, name, ref}, rename_entity {entity, name, start}, set_fact {fact | subject, property, value, start, end, status, sources, point}, retract_fact {fact}, create_document {entity, name, ref}, update_document {document, name}, insert_block {document, after|before, content, ref}, edit_block {block, content}, delete_block {block}, move_block {block, after|before}, resolve_name {name, entity | notEntity}, open_question {text, items, sides, context, point}, answer_question {question, answer, ruling, settles}, record_point {entity, text, items, ref}, edit_point {point, text}, narrow_point {point, items, text}, settle_point {point, settlement, ruling}, create_ruling {summary, words, decidedOn, scope}, rehome_document {document, to, facts}, merge_entities {from, into, allowTypeChange}, fold_entity {from, into}, delete_entity {entity, redirect}. A ref is written with $ and names, in a later operation, what an earlier one created: [{"op": "create_entity", "type": "place", "name": "Great Desert", "ref": "$desert"}, {"op": "rehome_document", "document": "d_…", "to": "$desert"}] creates an entity and moves a document into it in one revision. Prefer wiki_edit for prose.',
+    'Raw operations (wiki_revision add): create_entity {type, name, ref}, rename_entity {entity, name, start}, retype {entity, type, fields: {old: new}}, set_fact {fact | subject, property, value, start, end, status, sources, point}, retract_fact {fact}, create_document {entity, name, ref}, update_document {document, name}, insert_block {document, after|before, content, ref} (an empty document: no after or before puts it first), edit_block {block, content}, delete_block {block}, move_block {block, after|before}, resolve_name {name, entity | notEntity}, open_question {text, items, sides, context, point}, answer_question {question, answer, ruling, settles}, record_point {entity, text, items, ref}, edit_point {point, text}, narrow_point {point, items, text}, settle_point {point, settlement, ruling}, create_ruling {summary, words, decidedOn, scope}, rehome_document {document, to, facts}, merge_entities {from, into, allowTypeChange}, fold_entity {from, into}, delete_entity {entity, redirect}. A ref is written with $ and names, in a later operation, what an earlier one created: [{"op": "create_entity", "type": "place", "name": "Great Desert", "ref": "$desert"}, {"op": "rehome_document", "document": "d_…", "to": "$desert"}] creates an entity and moves a document into it in one revision. A block’s content is a node, never a string: {"type": "paragraph", "content": [{"type": "text", "text": "Words."}, {"type": "mention", "entity": "e_…", "words": "Name"}]}. Prefer wiki_edit for prose.',
   structure:
     'Three ways to regroup. Rehome (wiki_rehome) moves a document to another entity, keeping its uid; to {type, name} creates that entity in the same revision (a region split out of a polity); its facts move (the default) or stay. Merge (wiki_merge) says two entities are one: documents, facts, names (as aliases), references (their words kept), links, tags, questions and rulings all go to the target, and the merged uid redirects; Kulu Menkhet’s pages are one person, so they merge (a separate incarnation is an identity, not a merge). Fold-in (wiki_merge as: documents) says an entity was only ever a page of another: its documents and their facts move, references and links redirect, its uid and addresses redirect, but its names are not added; each document takes its distinguishing title (Devlet-i Aliyye-i Mehraniye Census and Territorial Records folds into the Devlet as “Census and Territorial Records”). wiki_delete removes an entity with no documents, and with no references unless you give a redirect. Check wiki_impact before a merge or fold-in. Places nest by contained_in (a fact on the place: the region it lies in), not by documents; control and sovereignty are separate, dated facts. All of these are revertible. Collections (wiki_collection) are the owner’s lists and saved queries, not structure: read them freely; make or change one only when the owner asked in this conversation.',
   canon:
     'A fact has a status. established: the owner wrote or said it (the default). deduction: a necessary deduction from established facts; give its sources, and a finding opens if they change. unresolved: explicitly not established; it cites an unresolved point (point, or pointText to record one with wiki_set_facts). A point records what isn’t established about an entity (its words, the facts or blocks it concerns where known); a question asks the owner to decide (wiki_ask). They are different things: never open a question just to record that something is unknown, and never invent past a point. When the work needs a point settled, ask about it (wiki_ask with point): the owner’s answer can settle it. Points are recorded, reworded (edit_point), narrowed to the facts or blocks they concern (narrow_point) and settled with what settled them (settle_point: the owner’s ruling, or what canon now establishes) in revisions, each revertible; wiki_entity lists them. Never present a guess as established. A ruling (wiki_ruling) records the owner’s decision, made in this conversation, with its words and the records it settles; an answer the owner marks as settling canon becomes one.',
-  time: 'Dates are written in the world’s calendar, at the precision known: a year (“3A 91”), a month (“Surion, 3A 91”) or a day (“Surion 17th, 3A 91”); calendar_date reads and orders them (check the order of two dates with it rather than assuming the order of the months). A span lasted from one date to another (“Surion 17th - 27th, 3A 91”: true throughout, drawn as a bar), while “between A and B” is one moment known only to fall between them. Write an event that lasted as a span, never as its beginning alone; a fact’s start and end are each one moment, and a birth or a death is a moment. A period includes its end day: a fact that ends on Isar 1st holds that day, so a reign that ends as the next begins ends the day before; two facts of a one-at-a-time property (a sovereign, a culture, a home port) that overlap are warned of in the preview, never refused. As of a date (wiki_entity asOf, wiki_as_of) each fact is true, possibly (its dates may or may not reach the date) or false, and nameAsOf is the name it lived under then.',
+  time: 'Dates are written in the world’s calendar, at the precision known: a year (“3A 91”), a month (“Surion, 3A 91”) or a day (“Surion 17th, 3A 91”); calendar_date reads and orders them (check the order of two dates with it rather than assuming the order of the months). A span lasted from one date to another (“Surion 17th - 27th, 3A 91”: true throughout, drawn as a bar), while “between A and B” is one moment known only to fall between them. Write an event that lasted as a span, never as its beginning alone; a fact’s start and end are each one moment, and a birth or a death is a moment. A death may have an end, its resuscitation (end on the died fact); a life ends at its last death without one. A name others gave later (a posthumous regnal number) is retrospective (wiki_rename retrospective: true): never a name lived under; one already recorded as lived under is marked with wiki_set_facts (its fact, role retrospective), reopening the name it ended (end null). A period includes its end day: a fact that ends on Isar 1st holds that day, so a reign that ends as the next begins ends the day before; two facts of a one-at-a-time property (a sovereign, a culture, a home port) that overlap are warned of in the preview, never refused. As of a date (wiki_entity asOf, wiki_as_of) each fact is true, possibly (its dates may or may not reach the date) or false, and nameAsOf is the name it lived under then.',
   findings:
     'Live checks run after each revision applies: a fact outside its subject’s life (lifespan), prose that contradicts an identity fact or uses a name not held at its date (prose), a deduction whose sources changed (deduction), a relationship page’s copy of a participant’s identity that disagrees with their own (identity_copy). Only an integrity failure refuses a revision; the rest leave it applied with findings (verified when it has none). wiki_findings lists them by entity, kind or revision: put one right with a revision and it closes on its own; only the owner dismisses one. wiki_open_questions lists the owner’s questions and their answers (with the ruling an answer became): read the answers before you work on what they name. Unresolved points are not questions: wiki_entity lists an entity’s points.',
   workstreams:

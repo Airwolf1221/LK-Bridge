@@ -55,7 +55,14 @@ export interface EntityPageData {
   presentName?: string | null;
   otherNames: { name: string; truth: string; reason?: string }[];
   /** W4c.2: each with its name fact, to edit. */
-  names: { name: string; start: string | null; end: string | null; current: boolean; fact?: string }[];
+  names: {
+    name: string;
+    start: string | null;
+    end: string | null;
+    current: boolean;
+    fact?: string;
+    retrospective?: boolean;
+  }[];
   person: { uid: string; name: string; href: string } | null;
   identity: ReaderFact[];
   lives: {

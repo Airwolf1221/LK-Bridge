@@ -416,8 +416,9 @@ export class WikiStore {
         [number],
         { value_text: string; start_lo: number; end_hi: number; id: number; open_end: number }
       >(
-        // W3a: an alias (a name an entity merged into this one went by) still finds it, but is not its name.
-        "SELECT value_text, start_lo, end_hi, id, end_date IS NULL AS open_end FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0 AND ifnull(role, '') != 'alias'",
+        // W3a: an alias (a name an entity merged into this one went by) still finds it, but is not its name. W4d.3
+        // (ADR 0130): nor is a retrospective name, given later by others: it never heads the page or makes the address.
+        "SELECT value_text, start_lo, end_hi, id, end_date IS NULL AS open_end FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0 AND ifnull(role, '') NOT IN ('alias', 'retrospective')",
       ),
       addressOf: d.prepare<[number, string], { entity_id: number }>(
         'SELECT entity_id FROM addresses WHERE wiki_id = ? AND slug = ?',
@@ -767,7 +768,11 @@ export class WikiStore {
   // --------------------------------------------------------------------------------------------- writers
 
   writeEntity(wikiId: number, rev: number, id: number | null, s: EntityState, uid?: string): EntityRow {
-    if (!this.typeDef(wikiId, s.type)) throw new WikiError('INVALID', `This wiki has no type “${s.type}”.`);
+    if (!this.typeDef(wikiId, s.type))
+      throw new WikiError(
+        'INVALID',
+        `This wiki has no type “${s.type}” (its types: ${this.typeKeys(wikiId).join(', ')}).`,
+      );
     const person = s.person !== null ? this.entity(s.person) : null;
     if (person && person.wiki_id !== wikiId) throw new WikiError('NOT_FOUND', `No entity ${s.person}.`);
     const prev = id !== null ? this.entity(id) : null;
@@ -878,6 +883,12 @@ export class WikiStore {
         throw new WikiError(e.code === 'DATE_INVALID' ? 'INVALID' : 'DATE_GONE', e.message, { code: e.code });
       throw e;
     }
+    // W4d.3 (ADR 0130): a death's end is its resuscitation, which follows it.
+    if (s.property === 'died' && !s.deleted && s.end && pos.value && pos.end.hi <= pos.value.lo)
+      throw new WikiError(
+        'INVALID',
+        'A death’s end is the resuscitation, and comes after the death: give a later end, or none if it was final.',
+      );
     const pointId = s.point !== null ? this.point(s.point).id : null;
     const contestId = s.contest !== null ? this.contestId(s.contest) : null;
     const documentId = s.document !== null ? this.document(s.document).id : null;
@@ -956,6 +967,28 @@ export class WikiStore {
     return row;
   }
 
+  /**
+   * W4d.3 (ADR 0130): why a fact would not fit its subject's type (the same words a write refuses with), or null. For
+   * a retype: each fact is asked of the entity as it is after the change.
+   */
+  fieldProblem(wikiId: number, subject: EntityRow, s: FactState): string | null {
+    try {
+      this.checkField(wikiId, subject, s);
+      return null;
+    } catch (e) {
+      if (e instanceof WikiError) return e.message;
+      throw e;
+    }
+  }
+
+  /** W4d.3: the keys of a wiki's types, in order. */
+  typeKeys(wikiId: number): string[] {
+    return this.db
+      .prepare<[number], { key: string }>('SELECT DISTINCT key FROM types WHERE wiki_id = ? ORDER BY key')
+      .all(wikiId)
+      .map((r) => r.key);
+  }
+
   /** A fact's property must be a field of its subject's type, with the field's value kind and level. */
   private checkField(wikiId: number, subject: EntityRow, s: FactState) {
     const def = this.typeDef(wikiId, subject.type_key);
@@ -963,7 +996,7 @@ export class WikiStore {
     if (!def || !field)
       throw new WikiError(
         'NOT_A_FIELD',
-        `“${s.property}” is not a field of the type “${subject.type_key}”${def ? ` (its fields: name, ${def.fields.map((f) => f.key).join(', ')})` : ''}.`,
+        `“${s.property}” is not a field of the type “${subject.type_key}”${def ? ` (its fields: name, ${def.fields.map((f) => f.key).join(', ')}; wiki_guide topic types says what each holds)` : ''}.`,
       );
     if (field.value !== s.value.kind)
       throw new WikiError('INVALID', `“${s.property}” holds a ${field.value} value, not a ${s.value.kind}.`);

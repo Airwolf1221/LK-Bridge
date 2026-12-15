@@ -93,7 +93,14 @@ export interface EntityView {
   readonly name: string;
   readonly address: string;
   readonly formerAddresses: readonly string[];
-  readonly names: readonly { name: string; start: string | null; end: string | null; current: boolean }[];
+  readonly names: readonly {
+    name: string;
+    start: string | null;
+    end: string | null;
+    current: boolean;
+    /** W4d.3 (ADR 0130): given later by others, never lived under (“later known as”). */
+    retrospective?: true;
+  }[];
   readonly person: { uid: string; name: string } | null;
   readonly incarnations: readonly { uid: string; ordinal: number; name: string }[];
   /**
@@ -692,6 +699,7 @@ export class WikiService {
         start: f.start_date ? say.date(JSON.parse(f.start_date) as DateSpec) : null,
         end: f.end_date ? say.date(JSON.parse(f.end_date) as DateSpec) : null,
         current: !isFormerName(f, e.display_name),
+        ...(f.role === 'retrospective' ? { retrospective: true as const } : {}),
       }));
     const person = e.person_id !== null ? this.store.entity(e.person_id) : null;
     return {
@@ -826,7 +834,13 @@ export class WikiService {
       .all(entityId);
     const out: FactAt[] = [];
     for (const f of rows) {
-      const j = judge(this.store, f, q, say);
+      // W4d.3 (ADR 0130): a death's end is its resuscitation, not when the death stopped being so: it still happened.
+      const j = judge(
+        this.store,
+        f.property === 'died' && f.end_date !== null ? { ...f, end_lo: POS_MAX, end_hi: POS_MAX } : f,
+        q,
+        say,
+      );
       if (j.truth === 'false' && !includeFalse) continue;
       out.push({ ...this.factView(f, say), ...j });
     }

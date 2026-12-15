@@ -310,7 +310,10 @@ export function planEdit(req: EditRequest): EditPlan {
     const before = [...req.blocks.slice(0, Math.max(0, start))].reverse().find((b) => !gone.has(b.uid));
     const after = req.blocks.slice(start + range.length).find((b) => !gone.has(b.uid));
     lead = before ? { after: before.uid } : after ? { before: after.uid } : {};
-  } else if (items.some((it) => it.uid === null))
+  } else if (req.blocks.length === 0)
+    // W4d.3 (ADR 0130, BR-005): an empty document has one place for its first blocks, its start.
+    lead = {};
+  else if (items.some((it) => it.uid === null))
     throw new WikiError(
       'INVALID',
       'Blocks without anchors need a place: keep an anchor next to them, or say after or before which block they go.',

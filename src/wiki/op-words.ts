@@ -48,7 +48,13 @@ export function operationWords(op: Op, say: OpNamer): string {
     case 'create_entity':
       return `creates ${op.type} “${op.name}”${op.ref ? ` as ${op.ref}` : ''}${op.uid ? ` (${op.uid})` : ''}${op.person ? `, a life of ${say.entity(op.person)}` : ''}`;
     case 'rename_entity':
-      return `renames ${say.entity(op.entity)} “${op.name}” from a date`;
+      return op.retrospective
+        ? `gives ${say.entity(op.entity)} the retrospective name “${op.name}” from a date`
+        : `renames ${say.entity(op.entity)} “${op.name}” from a date`;
+    case 'retype': {
+      const moved = Object.entries(op.fields ?? {});
+      return `makes ${say.entity(op.entity)} a ${op.type}${moved.length ? `, moving its ${moved.map(([a, b]) => `${a} to ${b}`).join(', ')}` : ''}`;
+    }
     case 'delete_entity':
       return op.redirect
         ? `deletes ${say.entity(op.entity)}; what refers to it, its uid and addresses will lead to ${say.entity(op.redirect)}`

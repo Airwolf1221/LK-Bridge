@@ -9,6 +9,7 @@ import { recalculateContests } from './contests.js';
 import type { FindingRow } from './checks/findings.js';
 import { recheckFindings, resolveDuplicateFindings } from './checks/recheck.js';
 import { yearDate } from './import/dates.js';
+import { VESSEL } from './import/mapping.js';
 import type { WikiService } from './service.js';
 
 export interface Upgrade {
@@ -193,6 +194,26 @@ export const NAMES_RECHECKED: Upgrade = {
   },
 };
 
+/**
+ * W4d.3 (ADR 0130, item 11): the `vessel` type, defined in each wiki that does not have it, the way types are defined
+ * (a version of the type, approved: the owner decided it on 15 December 2026). No entity is retyped: that is the
+ * enrichment's to do, by the `retype` operation, revertible.
+ */
+export const VESSEL_TYPE: Upgrade = {
+  name: 'w4d3-vessel-type',
+  words: 'the vessel type defined',
+  run(svc) {
+    const wikis = svc.db.prepare<[], { id: number }>('SELECT id FROM wikis ORDER BY id').all();
+    let defined = 0;
+    for (const w of wikis) {
+      if (svc.store.typeDef(w.id, 'vessel')) continue;
+      svc.store.defineType(w.id, 'vessel', VESSEL, true);
+      defined++;
+    }
+    return { wikis: wikis.length, defined };
+  },
+};
+
 /** Every upgrade, in the order they run. Later parts add theirs. */
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
@@ -200,6 +221,7 @@ export const UPGRADES: Upgrade[] = [
   FINDINGS_FOLLOW_FACTS,
   PROSE_OWNERS_RULE,
   NAMES_RECHECKED,
+  VESSEL_TYPE,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */
