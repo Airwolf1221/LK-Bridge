@@ -418,7 +418,8 @@ describe('17. wiki_feedback: search first, notes, statuses, list and read', () =
     );
     expect(WIKI_FEEDBACK_DESCRIPTION.length).toBeLessThan(900);
     expect(TOOL_STAGES.wiki_feedback).toBe('W4d');
-    expect(STAGES.at(-1)).toBe('W4d');
+    // W4e (ADR 0132) came later: W4d stays a stage, no longer the newest.
+    expect(STAGES).toContain('W4d');
   });
 });
 
