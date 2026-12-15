@@ -210,6 +210,14 @@ export function wikiTools(
             note: `“${a.entity}” names ${primary.length} entities; ask again by uid or address for one of them.`,
             ...(also.length ? { also: also.map(label) } : {}),
           };
+        // W4d.2 (ADR 0129, BR-016): no entity bears the name exactly, only images or names beginning with it: said so,
+        // never one of them returned as though it were the answer.
+        if (!primary.length && also.length)
+          return {
+            matches: [],
+            note: `No entity is named exactly “${a.entity}”. ${also.length === 1 ? 'This one only begins with it, or is an image or once had it' : `These ${also.length} only begin with it, or are images or once had it`}: ask again by uid or address if one is meant.`,
+            also: also.map(label),
+          };
         // W3b.2: a uid folded, merged or deleted says so before the entity it now leads to.
         const gone = svc.whereabouts(slug, a.entity);
         const e = svc.entity(slug, primary[0]?.uid ?? a.entity);

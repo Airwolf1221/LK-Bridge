@@ -105,7 +105,8 @@ it('adds the upgrades record and each sweep run’s last activity, carrying ever
   // At start: the upgrades run once, with their counts; the range is a span again, by an import revision.
   const fresh = new WikiService(db, { liveChecks: true });
   const report = startupPasses(fresh);
-  expect(report.upgrades.map((u) => [u.name, u.counts])).toEqual([
+  // (The upgrades later parts add run too; W4d.1's three come first.)
+  expect(report.upgrades.slice(0, 3).map((u) => [u.name, u.counts])).toEqual([
     [
       'w4d1-spans-from-timeline-ranges',
       { wikis: 1, examined: 1, converted: 1, ageYears: 0, notImports: 0, unreadable: 0 },

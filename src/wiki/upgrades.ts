@@ -142,8 +142,65 @@ export const FINDINGS_FOLLOW_FACTS: Upgrade = {
   },
 };
 
+export const OWNERS_RULE_REASON =
+  'Checked again under the owner’s rule for the prose check (W4d.2, ADR 0129): the claim is not a clear one, so it no longer holds.';
+
+/**
+ * W4d.2 (ADR 0129, item 8): the open prose findings (race, culture, life state, a name at a date) checked again under
+ * the owner's rule of 15 December 2026; those it no longer finds are resolved, never dismissed.
+ */
+export const PROSE_OWNERS_RULE: Upgrade = {
+  name: 'w4d2-prose-owners-rule',
+  words: 'open prose findings checked again under the owner’s rule (clear claims only)',
+  run(svc) {
+    const rows = svc.db
+      .prepare<[], FindingRow>("SELECT * FROM findings WHERE state = 'open' AND kind = 'prose' ORDER BY id")
+      .all();
+    const r = recheckFindings(svc.store, rows, OWNERS_RULE_REASON);
+    const kindOf = (f: FindingRow) =>
+      (JSON.parse(f.details) as { property?: string }).property ??
+      (f.key.includes(':name:') ? 'name' : 'other');
+    const by = (k: string) => r.resolved.filter((f) => kindOf(f) === k).length;
+    return {
+      checked: r.checked,
+      resolved: r.resolved.length,
+      race: by('species'),
+      culture: by('culture'),
+      lifeState: by('life_state'),
+      name: by('name'),
+    };
+  },
+};
+
+export const NAMES_RULE_REASON =
+  'Not a name under the recogniser of W4d.2 (ADR 0129): a rank, a document’s label, a culture’s adjective, an Age, part of a longer term, or two names side by side.';
+
+/**
+ * W4d.2 (ADR 0129, item 9): the open “not linked to an entity” findings checked again with the recogniser as it is now.
+ * One for a false name (“Lieutenant”, “Age Collapse”, “Alvina Su”) resolves; a real name stays open.
+ */
+export const NAMES_RECHECKED: Upgrade = {
+  name: 'w4d2-unlinked-names-rechecked',
+  words: 'open “not linked to an entity” findings checked again with the W4d.2 recogniser',
+  run(svc) {
+    const rows = svc.db
+      .prepare<[], FindingRow>(
+        "SELECT * FROM findings WHERE state = 'open' AND kind = 'unlinked_name' ORDER BY id",
+      )
+      .all();
+    const r = recheckFindings(svc.store, rows, NAMES_RULE_REASON);
+    return { checked: r.checked, resolved: r.resolved.length };
+  },
+};
+
 /** Every upgrade, in the order they run. Later parts add theirs. */
-export const UPGRADES: Upgrade[] = [SPANS_FROM_TIMELINE_RANGES, CONTESTS_RECALCULATED, FINDINGS_FOLLOW_FACTS];
+export const UPGRADES: Upgrade[] = [
+  SPANS_FROM_TIMELINE_RANGES,
+  CONTESTS_RECALCULATED,
+  FINDINGS_FOLLOW_FACTS,
+  PROSE_OWNERS_RULE,
+  NAMES_RECHECKED,
+];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */
 export function runUpgrades(svc: WikiService, list: readonly Upgrade[] = UPGRADES): UpgradeReport[] {

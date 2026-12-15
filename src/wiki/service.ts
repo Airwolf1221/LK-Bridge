@@ -1324,7 +1324,15 @@ export class WikiService {
     for (const m of tiers.others) if (!out.has(m.uid)) out.set(m.uid, one(this.store.entity(m.uid), 'also'));
     for (const m of this.findQualified(w, ref))
       if (!out.has(m.uid)) out.set(m.uid, one(m, exactly ? 'also' : 'qualified'));
-    return [...out.values()];
+    // W4d.2 (ADR 0129, BR-016): an image answers a name only when the name is exactly its title and no other entity
+    // bears it; one whose title only begins with the name, or once had it, is “also”, never the answer.
+    const all = [...out.values()];
+    const others = all.some((m) => m.how !== 'also' && m.type !== 'image');
+    return all.map((m) =>
+      m.type === 'image' && m.how !== 'also' && (others || m.how !== 'exact')
+        ? { ...m, how: 'also' as const }
+        : m,
+    );
   }
 
   /**

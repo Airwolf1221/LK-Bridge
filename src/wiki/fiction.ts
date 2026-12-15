@@ -15,7 +15,7 @@ import type { DateSpec, Range } from './dates.js';
 import { textDate } from './import/dates.js';
 import { blocksToMarkdown } from './markdown.js';
 import { LifeSpans, calendarWordsOf } from './checks/live.js';
-import { NameDictionary, namesIn, normName } from './checks/names.js';
+import { NameDictionary, nameContext, namesIn, normName } from './checks/names.js';
 import {
   actName,
   chapterName,
@@ -1175,10 +1175,10 @@ export class Fiction {
         }
     // Names in the prose that are no entity (new-lore candidates), or only a stub.
     const dict = new NameDictionary(this.db, this.w.id);
-    const cal = calendarWordsOf(this.svc.store, this.w.id);
+    const ctx = nameContext(this.db, this.w.id, dict, calendarWordsOf(this.svc.store, this.w.id));
     const seen = new Set<string>();
     for (const b of blocks) {
-      for (const h of namesIn(b.content, { inDictionary: dict.has, calendarWords: cal })) {
+      for (const h of namesIn(b.content, ctx)) {
         if (seen.has(h.norm)) continue;
         seen.add(h.norm);
         const found = dict.lookup(h.name);

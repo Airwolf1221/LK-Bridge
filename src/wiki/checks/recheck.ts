@@ -6,7 +6,7 @@
  */
 import type { WikiStore } from '../store.js';
 import { Findings, type FindingRow } from './findings.js';
-import { checkDeductions, checkLifeSpans, checkProse } from './live.js';
+import { checkDeductions, checkLifeSpans, checkProse, unlinkedNameKeys } from './live.js';
 import { normName } from './names.js';
 
 export interface Recheck {
@@ -14,7 +14,10 @@ export interface Recheck {
   readonly resolved: readonly FindingRow[];
 }
 
-/** Re-runs the check behind each open finding given (lifespan, deduction, prose), resolving those no longer found. */
+/**
+ * Re-runs the check behind each open finding given (lifespan, deduction, prose, and W4d.2's unlinked names), resolving
+ * those no longer found.
+ */
 export function recheckFindings(store: WikiStore, rows: readonly FindingRow[], reason: string): Recheck {
   const open = rows.filter((r) => r.state === 'open');
   if (!open.length) return { checked: 0, resolved: [] };
@@ -52,6 +55,15 @@ export function recheckFindings(store: WikiStore, rows: readonly FindingRow[], r
       if (prose.length) {
         const blocks = [...new Set(prose.filter((r) => r.item_id !== null).map((r) => r.item_id!))];
         for (const f of checkProse(store, wikiId, blocks).found) found.add(f.key);
+      }
+      const unlinked = ofKind('unlinked_name');
+      if (unlinked.length) {
+        const blocks = [
+          ...new Set(
+            unlinked.filter((r) => r.item_kind === 'block' && r.item_id !== null).map((r) => r.item_id!),
+          ),
+        ];
+        for (const k of unlinkedNameKeys(store, wikiId, blocks)) found.add(k);
       }
       resolved.push(...findings.resolveNotFound(list, found, reason));
     }

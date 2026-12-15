@@ -8,10 +8,12 @@
  * - b. Life spans: a fact or event dated outside its subject's existence (before a birth, after a death; for a type with
  *   a lifecycle, before its founding or establishing event, after its dissolution), judged as the as-of rule does:
  *   certainly, possibly (with the reason), or unresolved (the bound is an open unresolved point). Never invented certainty.
- * - c. Prose against facts, high precision only: a sentence that refers to an entity (a mention, or a name only it
- *   bears) beside a value of a closed vocabulary (naming culture, race or species, life state: the values in use and
- *   their aliases) that none of its facts for that property has held; and a name the entity did not hold at a date the
- *   sentence gives.
+ * - c. Prose against facts, clear claims only (W4d.2, ADR 0129: the owner's rule of 15 December 2026): a recognised
+ *   value of a closed vocabulary (naming culture, race or species, life state) predicated of the clause's subject (a
+ *   mention, or a name only it bears; never a possessive or a preposition's object), not negated, that its facts do not
+ *   bear out at the clause's date (or, said of the beginning of a life, at its birth; a word putting it at another time
+ *   the clause does not date: never compared; a fact only possibly holding then never contradicts); and a name the
+ *   entity did not hold at the date its clause gives. Free text is never compared.
  * - d. Deductions: a necessary deduction one of whose sources changed (`stale`), and each passage showing it.
  *
  * The import's identity copies (e) are compared by the import (src/wiki/import/identity-copies.ts) and recorded through
@@ -20,14 +22,17 @@
 import { judgeInterval } from '../asof.js';
 import { describeDate, POS_MAX, POS_MIN, type DateSpec, type Range } from '../dates.js';
 import { cleanTextDate } from '../import/dates.js';
-import { mapRuns, runsOf, type BlockContent, type Inline } from '../content.js';
+import { mapRuns, referencesOf, runsOf, type BlockContent, type Inline } from '../content.js';
 import { WikiError, type BlockState, type FactRow, type ItemKind, type WikiStore } from '../store.js';
 import type { Found, FindingKind } from './findings.js';
 import {
+  bareName,
   NameDictionary,
+  nameContext,
   namesIn,
   normName,
   stripPossessive,
+  type NameContext,
   type NameHit,
   type NamedEntity,
 } from './names.js';
@@ -464,11 +469,26 @@ const PROPERTY_WORDS: Record<string, string> = {
 };
 /** Built-in aliases of life states (the vocabulary's own values come from the facts). */
 const LIFE_ALIASES: Record<string, string[]> = {
-  living: ['alive', 'living'],
-  alive: ['alive', 'living'],
-  deceased: ['dead', 'deceased', 'late'],
+  deceased: ['dead', 'deceased'],
   dead: ['dead', 'deceased'],
 };
+/**
+ * W4d.2 (ADR 0129, item 8; BR-026): ordinary words that are never a life-state assertion (“living aboard”, “remained
+ * alive”), whatever the facts' values say.
+ */
+const ORDINARY = new Set(['alive', 'living', 'live', 'lived', 'lives', 'life', 'awake', 'well']);
+
+/**
+ * W4d.2 (ADR 0129, item 8): free text is never compared mechanically. A value is a recognised vocabulary value when an
+ * entity stands for it (a culture's or a species' entity, by name or alias), or when it is a short proper term: one to
+ * three capitalised words, letters only (“Foxian”, “Moon Elf”, “Menkheti”). “Alive at 5A 931; nine-tailed Kitsune; …”
+ * is not one, and nothing in the prose is compared with it.
+ */
+export function recognisedValue(value: string): boolean {
+  const v = value.trim();
+  if (!/^\p{Lu}[\p{L}\p{M}'’‐-]*(?:\s+\p{Lu}[\p{L}\p{M}'’‐-]*){0,2}$/u.test(v)) return false;
+  return !v.split(/\s+/u).some((w) => ORDINARY.has(normName(w)));
+}
 /** Words beside a value that make it about something other than the entity's identity (“Khayali heritage”). */
 const HEDGES = new Set(
   (
@@ -527,7 +547,7 @@ export function vocabulary(
   const phrases = new Map<string, { property: string; value: string }[]>();
   const add = (phrase: string, property: string, value: string) => {
     const n = normName(phrase);
-    if (n.length < 3) return;
+    if (n.length < 3 || n.split(' ').some((w) => ORDINARY.has(w))) return;
     const list = phrases.get(n) ?? [];
     if (!list.some((x) => x.property === property && normName(x.value) === normName(value)))
       list.push({ property, value });
@@ -546,6 +566,8 @@ export function vocabulary(
       .all(wikiId, property)) {
       const v = value_text.trim();
       if (!v || v.length > 60) continue;
+      const byEntity = dict.lookup(v).some((e) => !NOT_VOCABULARY.has(e.type));
+      if (!byEntity && !recognisedValue(v)) continue;
       add(v, property, v);
       for (const a of aliasesOf.all(wikiId, v)) add(a.value_text, property, v);
       if (property === 'life_state') for (const a of LIFE_ALIASES[normName(v)] ?? []) add(a, property, v);
@@ -568,16 +590,34 @@ export function vocabulary(
 }
 
 type Tok =
-  | { readonly t: 'word'; readonly text: string; readonly norm: string }
+  | { readonly t: 'word'; readonly text: string; readonly norm: string; readonly poss?: boolean }
   /** W3b.2: a mention of an entity that stands for a vocabulary value (“[[Humans|Human]]”): that value. */
   | { readonly t: 'vocab'; readonly list: { property: string; value: string }[]; readonly phrase: string }
-  | { readonly t: 'ref'; readonly entity: number; readonly words: string; readonly via: 'mention' | 'name' }
-  | { readonly t: 'gap' };
+  | {
+      readonly t: 'ref';
+      readonly entity: number;
+      readonly words: string;
+      readonly via: 'mention' | 'name';
+      /** W4d.2: written as a possessive (“Alvina’s”): never the subject of a claim. */
+      readonly poss?: boolean;
+    }
+  /** W4d.2 (ADR 0129, item 8): a date written in the sentence, in full or a day of a month (its year from before). */
+  | { readonly t: 'date'; readonly text: string }
+  /** Punctuation that breaks a run of words (`p`: the mark), or a mention of nothing. */
+  | { readonly t: 'gap'; readonly p: string };
 
 const TOKEN = /[\p{L}\p{N}][\p{L}\p{M}\p{N}'’‐-]*|[,;:()[\]{}"“”«»—–/|]/gu;
+const POSSESSIVE = /\p{L}['’]s?$/u;
 
-/** A run's sentences as tokens: words, references (mentions), and gaps (punctuation that ends a clause). */
-function proseSentences(store: WikiStore, run: readonly Inline[]): { toks: Tok[]; text: string }[] {
+/**
+ * A run's sentences as tokens: words, references (mentions), dates (W4d.2) and gaps (punctuation). `dates` finds the
+ * dates the calendar writes (null: none recognised).
+ */
+function proseSentences(
+  store: WikiStore,
+  run: readonly Inline[],
+  dates: RegExp | null,
+): { toks: Tok[]; text: string }[] {
   const out: { toks: Tok[]; text: string }[] = [];
   let toks: Tok[] = [];
   let text = '';
@@ -586,13 +626,29 @@ function proseSentences(store: WikiStore, run: readonly Inline[]): { toks: Tok[]
     toks = [];
     text = '';
   };
-  const words = (s: string) => {
+  const plain = (s: string) => {
     for (const m of s.matchAll(TOKEN)) {
       if (/^[\p{L}\p{N}]/u.test(m[0])) {
         const w = stripPossessive(m[0]);
-        toks.push({ t: 'word', text: w, norm: normName(w) });
-      } else toks.push({ t: 'gap' });
+        toks.push({
+          t: 'word',
+          text: w,
+          norm: normName(w),
+          ...(POSSESSIVE.test(m[0]) ? { poss: true } : {}),
+        });
+      } else toks.push({ t: 'gap', p: m[0] });
     }
+  };
+  const words = (s: string) => {
+    if (!dates) return plain(s);
+    dates.lastIndex = 0;
+    let at = 0;
+    for (const m of s.matchAll(dates)) {
+      plain(s.slice(at, m.index));
+      toks.push({ t: 'date', text: m[0].trim() });
+      at = m.index + m[0].length;
+    }
+    plain(s.slice(at));
   };
   for (const i of run) {
     if (i.type === 'mention') {
@@ -603,13 +659,20 @@ function proseSentences(store: WikiStore, run: readonly Inline[]): { toks: Tok[]
         id = null;
       }
       text += i.words;
-      if (id !== null) toks.push({ t: 'ref', entity: id, words: i.words, via: 'mention' });
-      else toks.push({ t: 'gap' });
+      if (id !== null)
+        toks.push({
+          t: 'ref',
+          entity: id,
+          words: withoutPossessive(i.words),
+          via: 'mention',
+          ...(POSSESSIVE.test(i.words) ? { poss: true } : {}),
+        });
+      else toks.push({ t: 'gap', p: '' });
       continue;
     }
     if (i.type !== 'text') {
       if (i.type === 'fact') text += '…';
-      toks.push({ t: 'gap' });
+      toks.push({ t: 'gap', p: '' });
       continue;
     }
     let last = 0;
@@ -639,13 +702,15 @@ function selves(store: WikiStore, id: number): number[] {
 }
 
 interface IdentityFacts {
-  readonly values: Map<string, { value: string; fact: string }[]>;
+  readonly values: Map<string, { value: string; fact: string; row: FactRow }[]>;
   readonly names: { norm: string; text: string; fact: FactRow }[];
   /**
    * ADR 0114, amended in W4c (the held names): every name, alias, given name and surname, for what words can be held
    * as at a date (a name's whole-word parts count too).
    */
   readonly held: { norm: string; fact: FactRow; property: string }[];
+  /** W4d.2: when its life (or its first life) began, for “originally”, “at birth”. */
+  readonly birth: Range | null;
 }
 
 /** The properties whose values are names the entity is called by. */
@@ -674,7 +739,123 @@ export function heldAt(
   );
 }
 
-/** c. Sentences in changed prose whose vocabulary values contradict what the entities they refer to have held. */
+// ------------------------------------------------------------------------- W4d.2: the owner's rule, in words
+
+/** Words that end one clause and begin another (a comma does not: “In 4A 600, Bailu was …” is one clause). */
+const CLAUSE_WORDS = new Set(
+  'and but or nor while whereas although though because when whenever unless which who whom whose where that if yet so'.split(
+    ' ',
+  ),
+);
+/** Punctuation that ends a clause. */
+const CLAUSE_MARKS = new Set([
+  ';',
+  ':',
+  '(',
+  ')',
+  '[',
+  ']',
+  '{',
+  '}',
+  '—',
+  '–',
+  '/',
+  '|',
+  '"',
+  '“',
+  '”',
+  '«',
+  '»',
+  '',
+]);
+/** The verbs that predicate a value of the subject (“Bailu was a Vitra”, “she became Menkheti”). */
+const COPULA = new Set(
+  'is was were are am be been being became become becomes becoming remained remains stayed stays seemed seems appeared appears turned'.split(
+    ' ',
+  ),
+);
+/** Words that deny what follows: a negated clause never contradicts (BR-025). */
+const NEGATION = new Set(
+  'not never no nor neither none nothing without isnt wasnt werent arent aint hasnt hadnt havent didnt doesnt dont cannot cant couldnt wouldnt shouldnt wont'.split(
+    ' ',
+  ),
+);
+/** Words that put the claim at the beginning of a life (“originally”, “at birth”): compared with the facts then. */
+const EARLY = new Set(
+  'original originally birth born early earliest first initially once formerly former previously childhood youth infancy earlier'.split(
+    ' ',
+  ),
+);
+/** Words that put the claim at another time the clause does not date: never compared (BR-027). */
+const OTHER_TIME = new Set(
+  'later eventually afterwards afterward subsequently finally future eventual ultimately until till before after since then would'.split(
+    ' ',
+  ),
+);
+/** Words before a reference that make it an object, not the subject (“the child of Bailu”). */
+const PREPOSITIONS = new Set(
+  'of to from with by for among in on at about like than beside besides under over between against toward towards into onto upon through after before since until within without near behind'.split(
+    ' ',
+  ),
+);
+/** Words that may stand between a reference and the preposition before it (“of the young Bailu”). */
+const DETERMINERS = new Set('the a an his her their its our my your young old elder younger'.split(' '));
+
+/** A sentence's clauses: index ranges [from, to) of its tokens. */
+function clausesOf(toks: readonly Tok[]): [number, number][] {
+  const out: [number, number][] = [];
+  let from = 0;
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i]!;
+    const ends = (t.t === 'gap' && CLAUSE_MARKS.has(t.p)) || (t.t === 'word' && CLAUSE_WORDS.has(t.norm));
+    if (!ends) continue;
+    if (i > from) out.push([from, i]);
+    from = i + 1;
+  }
+  if (from < toks.length) out.push([from, toks.length]);
+  return out;
+}
+
+/**
+ * The clause's subject: its first reference, written before any value or verb, and neither a possessive (“Alvina’s
+ * earlier identity”) nor the object of a preposition (“the daughter of Bailu”). Null when the clause has none.
+ */
+function subjectOf(toks: readonly Tok[], [from, to]: [number, number]): number | null {
+  for (let k = from; k < to; k++) {
+    const t = toks[k]!;
+    if (t.t === 'vocab') return null;
+    if (t.t === 'word' && COPULA.has(t.norm)) return null;
+    if (t.t !== 'ref') continue;
+    if (t.poss) return null;
+    let j = k - 1;
+    while (j >= from && toks[j]!.t === 'word' && DETERMINERS.has((toks[j] as { norm: string }).norm)) j--;
+    const before = j >= from ? toks[j]! : null;
+    if (before?.t === 'word' && PREPOSITIONS.has(before.norm)) return null;
+    return k;
+  }
+  return null;
+}
+
+/**
+ * Whether the words from the subject to the value predicate it of the subject: the value right beside it (“Soraya
+ * Menkheti”), or after a verb of being with nothing between but a few plain words (“was a”, “is one of the” is not:
+ * “of” makes it another's).
+ */
+function predicated(toks: readonly Tok[], subject: number, at: number): boolean {
+  if (at === subject + 1) return true;
+  const between = toks.slice(subject + 1, at);
+  if (between.some((x) => x.t === 'ref' || x.t === 'vocab')) return false;
+  const v = between.findIndex((x) => x.t === 'word' && COPULA.has(x.norm));
+  if (v < 0 || v > 4) return false;
+  const after = between.slice(v + 1);
+  return (
+    after.length <= 4 &&
+    after.every((x) => x.t === 'word' && !PREPOSITIONS.has(x.norm)) &&
+    between.slice(0, v).every((x) => x.t !== 'gap' || x.p === ',')
+  );
+}
+
+/** b. Sentences in changed prose whose vocabulary values contradict the facts of the entity they are said of. */
 export function checkProse(
   store: WikiStore,
   wikiId: number,
@@ -691,31 +872,42 @@ export function checkProse(
   const identityOf = (id: number): IdentityFacts => {
     const hit = identity.get(id);
     if (hit) return hit;
-    const values = new Map<string, { value: string; fact: string }[]>();
+    const values = new Map<string, { value: string; fact: string; row: FactRow }[]>();
     const names: IdentityFacts['names'] = [];
     const held: IdentityFacts['held'] = [];
+    let birth: Range | null = null;
     for (const s of selves(store, id))
       for (const f of store.db
         .prepare<[number], FactRow>(
-          "SELECT * FROM facts WHERE subject_id = ? AND deleted = 0 AND property IN ('culture', 'species', 'life_state', 'name', 'alias', 'given_name', 'surname')",
+          "SELECT * FROM facts WHERE subject_id = ? AND deleted = 0 AND property IN ('culture', 'species', 'life_state', 'name', 'alias', 'given_name', 'surname', 'born')",
         )
         .all(s)) {
-        if (f.value_text === null) continue;
-        if (HELD_NAME_PROPERTIES.has(f.property)) {
-          const norm = normName(f.value_text);
-          held.push({ norm, fact: f, property: f.property });
-          if (f.property === 'name') names.push({ norm, text: f.value_text, fact: f });
+        if (f.property === 'born') {
+          if (f.value_lo !== null && f.value_hi !== null && (!birth || f.value_lo < birth.lo))
+            birth = { lo: f.value_lo, hi: f.value_hi };
           continue;
         }
+        if (f.value_text === null) continue;
+        if (HELD_NAME_PROPERTIES.has(f.property)) {
+          // W4d.3 (ADR 0130): a retrospective name was never lived under; it is held at any date for the names check.
+          const norm = normName(f.value_text);
+          held.push({ norm, fact: f, property: f.property });
+          if (f.property === 'name' && f.role !== 'retrospective')
+            names.push({ norm, text: f.value_text, fact: f });
+          continue;
+        }
+        // Free text is never compared mechanically: only a recognised vocabulary value.
+        if (!vocab.phrases.has(normName(f.value_text))) continue;
         const list = values.get(f.property) ?? [];
-        list.push({ value: f.value_text, fact: f.uid });
+        list.push({ value: f.value_text, fact: f.uid, row: f });
         values.set(f.property, list);
       }
-    const out = { values, names, held };
+    const out = { values, names, held, birth };
     identity.set(id, out);
     return out;
   };
-  const eraRe = dateRegex(store, wikiId);
+  const datesRe = proseDateRegex(store, wikiId);
+  const eraYear = eraYearRegex(store, wikiId);
   const claims = new Set<string>();
   for (const blockId of blocks) {
     const b = store.block(blockId);
@@ -723,7 +915,7 @@ export function checkProse(
     const content = JSON.parse(b.content) as BlockContent;
     if (content.type === 'code' || content.type === 'image' || content.type === 'rule') continue;
     for (const run of runsOf(content))
-      for (const s of proseSentences(store, run)) {
+      for (const s of proseSentences(store, run, datesRe)) {
         // W3b.2: a reference to an entity that stands for a value is that value, not a subject: a mention always; a name
         // in plain words only when the words are themselves one of the vocabulary's phrases (else they are just words).
         const toks = withNameRefs(s.toks, dict).map((x): Tok => {
@@ -734,90 +926,128 @@ export function checkProse(
             return { t: 'vocab', list, phrase: x.words };
           return { t: 'word', text: x.words, norm: normName(x.words) };
         });
-        const refs = toks
-          .map((t, i) => ({ t, i }))
-          .filter((x): x is { t: Extract<Tok, { t: 'ref' }>; i: number } => x.t.t === 'ref');
-        if (!refs.length) continue;
-        // Values of the vocabularies in the sentence (outside references), longest phrase first.
-        for (let i = 0; i < toks.length; i++) {
-          const t = toks[i]!;
-          if (t.t !== 'word' && t.t !== 'vocab') continue;
-          let hit: { n: number; list: { property: string; value: string }[]; phrase: string } | null =
-            t.t === 'vocab' ? { n: 1, list: t.list, phrase: t.phrase } : null;
-          for (let n = Math.min(vocab.longest, toks.length - i); n >= 1; n--) {
-            const span = toks.slice(i, i + n);
-            if (!span.every((x) => x.t === 'word')) continue;
-            const phrase = span.map((x) => (x as { norm: string }).norm).join(' ');
-            const list = vocab.phrases.get(phrase);
-            if (list) {
-              hit = { n, list, phrase: span.map((x) => (x as { text: string }).text).join(' ') };
-              break;
+        if (!toks.some((x) => x.t === 'ref')) continue;
+        // W4d.2: each date in the sentence, read (a day of a month alone takes its year from the date before it).
+        const dated = new Map<number, { text: string; range: Range }>();
+        let year: string | null = null;
+        toks.forEach((x, k) => {
+          if (x.t !== 'date') return;
+          const own = eraYear?.exec(x.text)?.[0] ?? null;
+          if (own) year = own;
+          const text = own || !year ? x.text : `${x.text}, ${year}`;
+          const r = readDate(store, wikiId, cal, text);
+          if (r) dated.set(k, r);
+        });
+        const clauses = clausesOf(toks);
+        const clauseAt = (k: number) =>
+          clauses.find(([f, t]) => k >= f && k < t) ?? ([k, k + 1] as [number, number]);
+        /** The date a claim at `k` is about: the nearest date before it in the sentence, else one later in its clause. */
+        const dateFor = (k: number) => {
+          for (let j = k - 1; j >= 0; j--) if (dated.has(j)) return dated.get(j)!;
+          const [, to] = clauseAt(k);
+          for (let j = k + 1; j < to; j++) if (dated.has(j)) return dated.get(j)!;
+          return null;
+        };
+        const wordsIn = ([f, t]: [number, number]) =>
+          toks.slice(f, t).filter((x): x is Extract<Tok, { t: 'word' }> => x.t === 'word');
+
+        // a. A value predicated of the clause's subject that its facts (then) do not bear out.
+        for (const c of clauses) {
+          const subject = subjectOf(toks, c);
+          if (subject === null) continue;
+          const ref = toks[subject] as Extract<Tok, { t: 'ref' }>;
+          const words = wordsIn(c);
+          if (words.some((w) => NEGATION.has(w.norm))) continue;
+          if (words.some((w) => OTHER_TIME.has(w.norm))) continue;
+          const early = words.some((w) => EARLY.has(w.norm));
+          for (let i = subject + 1; i < c[1]; i++) {
+            const t = toks[i]!;
+            if (t.t !== 'word' && t.t !== 'vocab') continue;
+            let hit: { n: number; list: { property: string; value: string }[]; phrase: string } | null =
+              t.t === 'vocab' ? { n: 1, list: t.list, phrase: t.phrase } : null;
+            for (let n = Math.min(vocab.longest, c[1] - i); n >= 1 && !hit; n--) {
+              const span = toks.slice(i, i + n);
+              if (!span.every((x) => x.t === 'word')) continue;
+              const phrase = span.map((x) => (x as { norm: string }).norm).join(' ');
+              const list = vocab.phrases.get(phrase);
+              if (list) hit = { n, list, phrase: span.map((x) => (x as { text: string }).text).join(' ') };
+            }
+            if (!hit) continue;
+            const at = i;
+            i += hit.n - 1;
+            if (!predicated(toks, subject, at)) continue;
+            // Hedged: “Khayali heritage”, “half-Menkheti”.
+            const near = [toks[at - 1], toks[at + hit.n]].filter(
+              (x): x is Extract<Tok, { t: 'word' }> => x?.t === 'word',
+            );
+            if (near.some((x) => HEDGES.has(x.norm)) || /^(?:half|part)[-‐]/iu.test(hit.phrase)) continue;
+            // The time the clause is about: its date; else, said of the beginning of a life, its birth; else none (any
+            // value it has held agrees).
+            const date = dateFor(at);
+            const birth = identityOf(ref.entity).birth;
+            const when = date ? date.range : early ? birth : null;
+            if (early && !when) continue;
+            const whenWords = date ? ` in ${date.text}` : early ? ' at the beginning of that life' : '';
+            for (const { property, value } of hit.list) {
+              const all = identityOf(ref.entity).values.get(property) ?? [];
+              if (!all.length) continue;
+              const same = (v: { value: string }) => sameValue(v.value, value, vocab, property);
+              let theirs: typeof all;
+              if (when) {
+                // A fact possibly holding then (or not established) never contradicts; one that may hold then and
+                // agrees settles it.
+                const truth = (r: FactRow) => {
+                  const j = judgeInterval(r, when);
+                  return j === 'true' && r.status !== 'established' ? 'possibly' : j;
+                };
+                if (all.some((v) => truth(v.row) !== 'false' && same(v))) continue;
+                theirs = all.filter((v) => truth(v.row) === 'true');
+              } else {
+                if (all.some(same)) continue;
+                theirs = all.filter((v) => v.row.status === 'established');
+              }
+              if (!theirs.length) continue;
+              const name = whoIs(store, ref.entity);
+              // W4d.1 (ADR 0128, item 3; BR-026): one finding for one claim, however many values its words stand for.
+              const claim = `${b.id}|${personOf(store, ref.entity)}|${property}|${normName(hit.phrase)}|${normName(s.text)}`;
+              if (claims.has(claim)) continue;
+              claims.add(claim);
+              found.push({
+                kind: 'prose',
+                key: `prose:${b.uid}:${store.uidOf('entity', ref.entity)}:${property}:${normName(value)}${date ? `:${date.text}` : early ? ':birth' : ''}`,
+                entity: ref.entity,
+                item: { kind: 'block', id: b.id },
+                text: `“${clip(s.text)}” calls ${name} ${hit.phrase}${whenWords}, but ${name}’s ${PROPERTY_WORDS[property]}${when ? ' then' : ''} is ${theirs.map((v) => v.value).join(' or ')} (${theirs.map((v) => v.fact).join(', ')}).`,
+                details: {
+                  sentence: s.text,
+                  block: b.uid,
+                  property,
+                  written: hit.phrase,
+                  ...(date ? { date: date.text } : {}),
+                  facts: theirs.map((v) => ({ value: v.value, fact: v.fact })),
+                },
+              });
             }
           }
-          if (!hit) continue;
-          const at = i;
-          i += hit.n - 1;
-          // Hedged: “Khayali heritage”, “half-Menkheti”.
-          const near = [toks[at - 1], toks[at + hit.n]].filter(
-            (x): x is Extract<Tok, { t: 'word' }> => x?.t === 'word',
-          );
-          if (near.some((x) => HEDGES.has(x.norm)) || /^(?:half|part)[-‐]/iu.test(hit.phrase)) continue;
-          for (const { property, value } of hit.list) {
-            const reach = property === 'life_state' ? 2 : 4;
-            // The references within reach, in the same clause (no gap between), nearest first.
-            const close = refs
-              .map((r) => ({ r, d: r.i < at ? at - r.i : r.i - (at + hit.n - 1) }))
-              .filter(({ r, d }) => d <= reach && !gapBetween(toks, Math.min(r.i, at), Math.max(r.i, at)))
-              .sort((a, b) => a.d - b.d);
-            if (!close.length) continue;
-            const agrees = (id: number) =>
-              (identityOf(id).values.get(property) ?? []).some((v) =>
-                sameValue(v.value, value, vocab, property),
-              );
-            if (close.some(({ r }) => agrees(r.t.entity))) continue;
-            // The nearest reference with a value of its own for the property; ambiguous (two at one distance): skipped.
-            const withValue = close.filter(
-              ({ r }) => (identityOf(r.t.entity).values.get(property) ?? []).length > 0,
-            );
-            if (!withValue.length) continue;
-            if (withValue.length > 1 && withValue[0]!.d === withValue[1]!.d) continue;
-            const ref = withValue[0]!.r.t;
-            const theirs = identityOf(ref.entity).values.get(property)!;
-            const name = whoIs(store, ref.entity);
-            // W4d.1 (ADR 0128, item 3; BR-026): one finding for one claim, however many values its words stand for.
-            const claim = `${b.id}|${personOf(store, ref.entity)}|${property}|${normName(hit.phrase)}|${normName(s.text)}`;
-            if (claims.has(claim)) continue;
-            claims.add(claim);
-            found.push({
-              kind: 'prose',
-              key: `prose:${b.uid}:${store.uidOf('entity', ref.entity)}:${property}:${normName(value)}`,
-              entity: ref.entity,
-              item: { kind: 'block', id: b.id },
-              text: `“${clip(s.text)}” calls ${name} ${hit.phrase}, but ${name}’s ${PROPERTY_WORDS[property]} is ${theirs.map((v) => v.value).join(' or ')} (${theirs.map((v) => v.fact).join(', ')}).`,
-              details: {
-                sentence: s.text,
-                block: b.uid,
-                property,
-                written: hit.phrase,
-                facts: theirs,
-              },
-            });
-          }
         }
-        // A name the entity did not hold at a date the sentence gives.
-        const date = eraRe ? dateIn(s.text, eraRe, cal, store, wikiId) : null;
-        if (!date) continue;
-        for (const { t: ref } of refs) {
+
+        // b. A name the entity did not hold at the date its clause gives.
+        toks.forEach((ref, k) => {
+          if (ref.t !== 'ref') return;
+          const date = dateFor(k);
+          if (!date) return;
+          const words = wordsIn(clauseAt(k));
+          if (words.some((w) => NEGATION.has(w.norm) || OTHER_TIME.has(w.norm))) return;
           const { names: mine, held } = identityOf(ref.entity);
           // ADR 0114, amended in W4c: only words equal to a name held at another time, and matching nothing held at
           // the date (a name, alias, given name or surname, or a whole-word part of a name; possessives aside).
           const written = normName(withoutPossessive(ref.words));
           const used = mine.filter((n) => n.norm === written);
-          if (!used.length) continue;
-          const at = (f: FactRow) => judgeInterval(f, date.range);
-          if (heldAt(held, written, at)) continue;
+          if (!used.length) return;
+          const at = (f: FactRow) => (f.role === 'retrospective' ? 'true' : judgeInterval(f, date.range));
+          if (heldAt(held, written, at)) return;
           const then = mine.filter((n) => at(n.fact) === 'true');
-          if (!then.length) continue;
+          if (!then.length) return;
           const name = whoIs(store, ref.entity);
           found.push({
             kind: 'prose',
@@ -833,18 +1063,13 @@ export function checkProse(
               then: then.map((n) => n.text),
             },
           });
-        }
+        });
       }
   }
   return { found, examined };
 }
 
 const clip = (s: string) => (s.length > 220 ? `${s.slice(0, 217)}…` : s);
-
-function gapBetween(toks: readonly Tok[], a: number, b: number): boolean {
-  for (let i = a + 1; i < b; i++) if (toks[i]!.t === 'gap') return true;
-  return false;
-}
 
 function sameValue(theirs: string, written: string, vocab: Vocabulary, property: string): boolean {
   const a = normName(theirs);
@@ -856,7 +1081,10 @@ function sameValue(theirs: string, written: string, vocab: Vocabulary, property:
   return forms(a).includes(b) || forms(b).includes(a) || forms(a).some((x) => forms(b).includes(x));
 }
 
-/** References by name: a capitalised run that only one entity bears becomes a reference token. */
+/**
+ * References by name: a capitalised run that only one entity bears becomes a reference token. A possessive ends a name
+ * (“Alvina Su’s” is Alvina, then Su’s: never one name across it).
+ */
 function withNameRefs(toks: Tok[], dict: NameDictionary): Tok[] {
   const out: Tok[] = [];
   let i = 0;
@@ -874,6 +1102,7 @@ function withNameRefs(toks: Tok[], dict: NameDictionary): Tok[] {
     for (let n = Math.min(5, toks.length - i); n >= 1; n--) {
       const span = toks.slice(i, i + n);
       if (!span.every((x) => x.t === 'word') || !cap(span[span.length - 1])) continue;
+      if (span.slice(0, -1).some((x) => (x as { poss?: boolean }).poss)) continue;
       const raw = span.map((x) => (x as { text: string }).text).join(' ');
       const named = dict.lookup(raw);
       if (named.length) {
@@ -883,15 +1112,19 @@ function withNameRefs(toks: Tok[], dict: NameDictionary): Tok[] {
       }
     }
     if (matched && who.length === 1) {
-      const raw = toks
-        .slice(i, i + matched)
-        .map((x) => (x as { text: string }).text)
-        .join(' ');
-      out.push({ t: 'ref', entity: who[0]!.id, words: raw, via: 'name' });
+      const span = toks.slice(i, i + matched) as Extract<Tok, { t: 'word' }>[];
+      const raw = span.map((x) => x.text).join(' ');
+      out.push({
+        t: 'ref',
+        entity: who[0]!.id,
+        words: raw,
+        via: 'name',
+        ...(span[span.length - 1]!.poss ? { poss: true } : {}),
+      });
       i += matched;
     } else if (matched) {
       // A name several entities share: no reference (never guessed), and its words are not vocabulary.
-      out.push({ t: 'gap' });
+      out.push({ t: 'gap', p: ',' });
       i += matched;
     } else {
       out.push(t);
@@ -901,31 +1134,41 @@ function withNameRefs(toks: Tok[], dict: NameDictionary): Tok[] {
   return out;
 }
 
-function dateRegex(store: WikiStore, wikiId: number): RegExp | null {
+/** The dates a sentence may write: a day of a month (with or without its year), a month and year, or a year. */
+function proseDateRegex(store: WikiStore, wikiId: number): RegExp | null {
   const cal = store.calendar(wikiId);
   const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const eras = cal.calendar.engine.eras.map((e) => esc(e.abbr)).filter(Boolean);
   if (!eras.length) return null;
+  const era = `(?:${eras.join('|')})\\s+\\d[\\d,]*\\b`;
   const months = cal.definition.months.map((m) => esc(m.name));
-  const month = months.length ? `(?:(?:${months.join('|')})\\s+(?:\\d{1,2}(?:st|nd|rd|th)?,?\\s*)?)?` : '';
-  return new RegExp(`${month}\\b(?:${eras.join('|')})\\s+\\d[\\d,]*\\b`, 'giu');
+  if (!months.length) return new RegExp(`\\b${era}`, 'gu');
+  const month = `(?:${months.join('|')})`;
+  const day = `\\d{1,2}(?:st|nd|rd|th)?\\b`;
+  return new RegExp(`\\b(?:${month}\\s+${day}(?:,?\\s*${era})?|${month},?\\s+${era}|${era})`, 'gu');
 }
 
-function dateIn(
-  text: string,
-  re: RegExp,
-  cal: ReturnType<WikiStore['calendar']>,
+/** An era and year at the end of a written date (“3A 67”). */
+function eraYearRegex(store: WikiStore, wikiId: number): RegExp | null {
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const eras = store
+    .calendar(wikiId)
+    .calendar.engine.eras.map((e) => esc(e.abbr))
+    .filter(Boolean);
+  return eras.length ? new RegExp(`(?:${eras.join('|')})\\s+\\d[\\d,]*\\b`, 'u') : null;
+}
+
+function readDate(
   store: WikiStore,
   wikiId: number,
+  cal: ReturnType<WikiStore['calendar']>,
+  text: string,
 ): { text: string; range: Range } | null {
-  re.lastIndex = 0;
-  const m = re.exec(text);
-  if (!m) return null;
-  const spec = cleanTextDate(cal, m[0].trim());
+  const spec = cleanTextDate(cal, text.trim());
   if (!spec) return null;
   try {
     const r = store.positionsOf(wikiId, { start: null, end: null, value: spec }).value;
-    return r ? { text: m[0].trim(), range: r } : null;
+    return r ? { text: text.trim(), range: r } : null;
   } catch {
     return null;
   }
@@ -998,8 +1241,118 @@ export interface UnresolvedName {
   readonly name: string;
   readonly blocks: string[];
   readonly sentence: string;
-  /** Entities already bearing this name (link one with resolve_name). */
-  readonly candidates: { uid: string; name: string; type: string }[];
+  /**
+   * Entities it might be (link one with resolve_name), best first (W4d.2, ADR 0129): the document's own subject, then
+   * entities its blocks mention (a shortened form of either: “Viceroy” after HMS Viceroy), then the rest bearing this
+   * very name, images last. Each says its type and why it is offered; the choice is always the author's.
+   */
+  readonly candidates: Candidate[];
+}
+
+/** A name's possible entity, with why it is offered. */
+export interface Candidate {
+  readonly uid: string;
+  readonly name: string;
+  readonly type: string;
+  readonly why?:
+    'the document’s subject' | 'mentioned in this document' | 'same name' | 'an image of that name';
+}
+
+/** Where a name was written: its document's subject and the entities the document mentions (ids, persons for lives). */
+interface Place {
+  readonly subject: number | null;
+  readonly mentioned: number[];
+}
+
+/**
+ * W4d.2 (ADR 0129; BR-001, BR-009): the entities a name might be, best first. The document's subject and the entities
+ * its blocks mention come first when their names hold the name's words (a shortened form), then the entities that bear
+ * exactly this name, those of the subject's type before others and images last. Never a choice: a list to choose from.
+ */
+export function candidatesFor(
+  store: WikiStore,
+  dict: NameDictionary,
+  name: string,
+  place: Place | null,
+): Candidate[] {
+  const exact = dict.lookup(name);
+  const exactIds = new Set(exact.map((e) => e.id));
+  const near = new Set(dict.partOf(name).map((e) => e.id));
+  const out = new Map<number, Candidate>();
+  const add = (id: number, why: NonNullable<Candidate['why']>) => {
+    if (out.has(id)) return;
+    const e = store.entity(id);
+    if (e.deleted) return;
+    out.set(id, { uid: e.uid, name: e.display_name, type: e.type_key, why });
+  };
+  if (place) {
+    if (place.subject !== null && (near.has(place.subject) || exactIds.has(place.subject)))
+      add(place.subject, 'the document’s subject');
+    for (const id of place.mentioned)
+      if (near.has(id) || exactIds.has(id)) add(id, 'mentioned in this document');
+  }
+  const subjectType = place?.subject != null ? store.entity(place.subject).type_key : null;
+  const rank = (e: NamedEntity) => (e.type === 'image' ? 2 : e.type === subjectType ? 0 : 1);
+  for (const e of [...exact].sort((a, b) => rank(a) - rank(b)))
+    add(e.id, e.type === 'image' ? 'an image of that name' : 'same name');
+  return [...out.values()];
+}
+
+/** A document's place for names (cached per pass): its subject and the entities its blocks mention, in order. */
+function placesOf(store: WikiStore): (documentId: number, also?: readonly BlockContent[]) => Place {
+  const cache = new Map<number, Place>();
+  const doc = store.db.prepare<[number], { entity_id: number }>(
+    'SELECT entity_id FROM documents WHERE id = ?',
+  );
+  const blocks = store.db.prepare<[number], { content: string }>(
+    'SELECT content FROM blocks WHERE document_id = ? AND deleted = 0 ORDER BY position',
+  );
+  const person = (id: number) => {
+    const e = store.entity(id);
+    return e.person_id ?? e.id;
+  };
+  return (documentId, also = []) => {
+    const hit = cache.get(documentId);
+    if (hit && !also.length) return hit;
+    const subject = doc.get(documentId)?.entity_id;
+    const mentioned: number[] = [];
+    const seen = new Set<number>();
+    const note = (uid: string) => {
+      try {
+        const id = person(store.entity(uid).id);
+        if (!seen.has(id)) {
+          seen.add(id);
+          mentioned.push(id);
+        }
+      } catch {
+        // A mention of an entity that is gone: not a candidate.
+      }
+    };
+    const contents = [...blocks.all(documentId).map((r) => JSON.parse(r.content) as BlockContent), ...also];
+    for (const c of contents) for (const uid of referencesOf(c).entities) note(uid);
+    const out = { subject: subject === undefined ? null : person(subject), mentioned };
+    if (!also.length) cache.set(documentId, out);
+    return out;
+  };
+}
+
+/**
+ * W4d.2 (ADR 0129): the recogniser's view of a wiki for one pass. `chosen` adds names the revision itself settles
+ * (a resolve_name or a stub's name), so that a name written whole with a possessive (“Tarihm's Honour”) stays whole.
+ */
+function contextOf(
+  store: WikiStore,
+  wikiId: number,
+  dict: NameDictionary,
+  chosen: (norm: string) => boolean = () => false,
+): NameContext {
+  return nameContext(
+    store.db,
+    wikiId,
+    dict,
+    calendarWordsOf(store, wikiId),
+    (norm, raw) => chosen(norm) || chosen(bareName(raw)) || dict.has(norm, raw),
+  );
 }
 
 /** A `resolve_name` operation's choice, by normalised name. */
@@ -1049,10 +1402,23 @@ export function namesPhase(
   rewrite: (blockId: number, content: BlockContent) => void,
   dict = new NameDictionary(store.db, wikiId),
 ): { open: UnresolvedName[]; alsoUnlinked: AlsoUnlinked[] } {
-  const decided = store.db.prepare<[number, string], { norm: string }>(
+  const decidedRow = store.db.prepare<[number, string], { norm: string }>(
     'SELECT norm FROM name_decisions WHERE wiki_id = ? AND norm = ?',
   );
-  const calendarWords = calendarWordsOf(store, wikiId);
+  // W4d.2: a name is the same written with its possessive or without (“Tarihm's Honour”, “Tarihm Honour”).
+  const decided = (h: NameHit) =>
+    !!decidedRow.get(wikiId, h.norm) || !!decidedRow.get(wikiId, bareName(h.name));
+  const bareChoices = new Map([...choices].map(([k, v]) => [bareName(v.name || k), v] as const));
+  const bareStubs = new Map([...stubs].map(([k, v]) => [bareName(k), v] as const));
+  const choiceOf = (h: NameHit) => choices.get(h.norm) ?? bareChoices.get(bareName(h.name));
+  const stubOf = (h: NameHit) => stubs.get(h.norm) ?? bareStubs.get(bareName(h.name));
+  const ctx = contextOf(
+    store,
+    wikiId,
+    dict,
+    (n) => choices.has(n) || stubs.has(n) || bareChoices.has(n) || bareStubs.has(n),
+  );
+  const placeOf = placesOf(store);
   const open = new Map<string, UnresolvedName & { blocks: string[] }>();
   const alsoUnlinked: AlsoUnlinked[] = [];
   // What the revision's blocks said before it, all together: a name moved between them was not written anew.
@@ -1060,23 +1426,26 @@ export function namesPhase(
   for (const c of changed)
     if (c.kind === 'block' && c.before && !isDeleted(c.before))
       before.push(...plainWords(c.before.content as BlockContent));
-  const wasThere = (norm: string) => before.some((t) => ` ${t} `.includes(` ${norm} `));
+  const wasThere = (h: NameHit) => {
+    const norm = bareName(h.name);
+    return before.some((t) => ` ${t} `.includes(` ${norm} `));
+  };
   for (const c of wordsChanged(changed)) {
     const b = store.block(c.id);
     let content = JSON.parse(b.content) as BlockContent;
     if (content.type === 'code') continue;
-    const hits = namesIn(content, { inDictionary: dict.has, calendarWords });
+    const hits = namesIn(content, ctx);
     const links = new Map<string, { entity: string; hit: NameHit }>();
     const also: string[] = [];
     for (const h of hits) {
-      const choice = choices.get(h.norm);
-      if (choice?.notEntity !== undefined || decided.get(wikiId, h.norm)) continue;
-      const target = choice?.entity ?? stubs.get(h.norm);
+      const choice = choiceOf(h);
+      if (choice?.notEntity !== undefined || decided(h)) continue;
+      const target = choice?.entity ?? stubOf(h);
       if (target) {
         links.set(h.name, { entity: target, hit: h });
         continue;
       }
-      if (wasThere(h.norm)) {
+      if (wasThere(h)) {
         if (!also.some((x) => normName(x) === h.norm)) also.push(h.name);
         continue;
       }
@@ -1089,7 +1458,7 @@ export function namesPhase(
         name: h.name,
         blocks: [b.uid],
         sentence: clip(h.sentence),
-        candidates: dict.lookup(h.name).map((e) => ({ uid: e.uid, name: e.name, type: e.type })),
+        candidates: candidatesFor(store, dict, h.name, placeOf(b.document_id)),
       });
     }
     if (also.length) {
@@ -1118,19 +1487,28 @@ export function offerNames(
   wikiId: number,
   items: readonly { uid: string | null; before: BlockContent | null; content: BlockContent }[],
   dict = new NameDictionary(store.db, wikiId),
+  document: number | null = null,
 ): UnresolvedName[] {
   const decided = store.db.prepare<[number, string], { norm: string }>(
     'SELECT norm FROM name_decisions WHERE wiki_id = ? AND norm = ?',
   );
-  const calendarWords = calendarWordsOf(store, wikiId);
+  const ctx = contextOf(store, wikiId, dict);
+  const place =
+    document === null
+      ? null
+      : placesOf(store)(
+          document,
+          items.map((it) => it.content),
+        );
   const before: string[] = [];
   for (const it of items) if (it.before) before.push(...plainWords(it.before));
   const wasThere = (norm: string) => before.some((t) => ` ${t} `.includes(` ${norm} `));
   const open = new Map<string, UnresolvedName & { blocks: string[] }>();
   for (const it of items) {
     if (it.content.type === 'code') continue;
-    for (const h of namesIn(it.content, { inDictionary: dict.has, calendarWords })) {
-      if (decided.get(wikiId, h.norm) || wasThere(h.norm)) continue;
+    for (const h of namesIn(it.content, ctx)) {
+      if (decided.get(wikiId, h.norm) || decided.get(wikiId, bareName(h.name)) || wasThere(bareName(h.name)))
+        continue;
       const prev = open.get(h.norm);
       if (prev) {
         if (it.uid && !prev.blocks.includes(it.uid)) prev.blocks.push(it.uid);
@@ -1140,7 +1518,7 @@ export function offerNames(
         name: h.name,
         blocks: it.uid ? [it.uid] : [],
         sentence: clip(h.sentence),
-        candidates: dict.lookup(h.name).map((e) => ({ uid: e.uid, name: e.name, type: e.type })),
+        candidates: candidatesFor(store, dict, h.name, place),
       });
     }
   }
@@ -1187,7 +1565,7 @@ export function unlinkedNames(
   const decided = store.db.prepare<[number, string], { norm: string }>(
     'SELECT norm FROM name_decisions WHERE wiki_id = ? AND norm = ?',
   );
-  const calendarWords = calendarWordsOf(store, wikiId);
+  const ctx = contextOf(store, wikiId, dict);
   for (const c of changed) {
     if (c.kind !== 'block') continue;
     examined.add(`block:${c.id}`);
@@ -1196,7 +1574,8 @@ export function unlinkedNames(
     const b = store.block(c.id);
     if (b.deleted) continue;
     const content = JSON.parse(b.content) as BlockContent;
-    const still = new Set(namesIn(content, { inDictionary: dict.has, calendarWords }).map((h) => h.norm));
+    const hits = namesIn(content, ctx);
+    const still = new Set(hits.flatMap((h) => [h.norm, bareName(h.name)]));
     for (const r of rows) {
       const d = JSON.parse(r.details) as {
         name: string;
@@ -1205,11 +1584,34 @@ export function unlinkedNames(
       };
       if (!still.has(d.norm) || decided.get(wikiId, d.norm)) continue;
       if (found.some((f) => f.key === `unlinked_name:${b.uid}:${d.norm}`)) continue;
-      const hit = namesIn(content, { inDictionary: dict.has, calendarWords }).find((h) => h.norm === d.norm);
+      const hit = hits.find((h) => h.norm === d.norm || bareName(h.name) === d.norm);
       make(b.uid, { name: d.name, sentence: clip(hit?.sentence ?? d.name), candidates: d.candidates ?? [] });
     }
   }
   return { found, examined };
+}
+
+/**
+ * W4d.2 (ADR 0129): the keys of the `unlinked_name` findings still found in these blocks under the recogniser as it is
+ * now (a name still in plain words, not decided not an entity), for the start-up recheck: those not among them resolve.
+ */
+export function unlinkedNameKeys(store: WikiStore, wikiId: number, blockIds: readonly number[]): Set<string> {
+  const dict = new NameDictionary(store.db, wikiId);
+  const ctx = contextOf(store, wikiId, dict);
+  const decided = store.db.prepare<[number, string], { norm: string }>(
+    'SELECT norm FROM name_decisions WHERE wiki_id = ? AND norm = ?',
+  );
+  const out = new Set<string>();
+  for (const id of blockIds) {
+    const b = store.block(id);
+    if (b.deleted) continue;
+    for (const h of namesIn(JSON.parse(b.content) as BlockContent, ctx)) {
+      if (decided.get(wikiId, h.norm) || decided.get(wikiId, bareName(h.name))) continue;
+      out.add(`unlinked_name:${b.uid}:${h.norm}`);
+      out.add(`unlinked_name:${b.uid}:${bareName(h.name)}`);
+    }
+  }
+  return out;
 }
 
 /** The calendar's month, weekday and era names (lower case): never proper names of entities. */
@@ -1230,7 +1632,12 @@ export function linkNames(
 ): BlockContent {
   const names = [...links.keys()].sort((a, b) => b.length - a.length);
   if (!names.length) return content;
-  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+');
+  // W4d.2 (BR-017): a name matches written with a possessive inside it or without, either apostrophe.
+  const esc = (s: string) =>
+    s
+      .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      .replace(/['’]/g, "['’]")
+      .replace(/ /g, "(?:['’]s)?\\s+");
   const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${names.map(esc).join('|')})(?![\\p{L}\\p{N}])`, 'gu');
   type Text = Extract<Inline, { type: 'text' }>;
   /** A stretch of plain text inlines (no link): a name may cross their marks (“Mehrana **al-Khalid**”). */
@@ -1255,7 +1662,9 @@ export function linkNames(
     const out: Inline[] = [];
     let last = 0;
     for (const m of whole.matchAll(re)) {
-      const key = names.find((n) => normName(n) === normName(m[0]));
+      const key =
+        names.find((n) => normName(n) === normName(m[0])) ??
+        names.find((n) => bareName(n) === bareName(m[0]));
       const to = key ? links.get(key) : undefined;
       if (!to) continue;
       out.push(...slice(last, m.index));
