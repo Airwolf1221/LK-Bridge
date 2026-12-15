@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any -- tool JSON */
+/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return -- tool JSON */
 /**
  * W4c.6 (ADR 0127): unresolved points are not questions. A point records what is not established about an entity; it
  * is recorded, edited, narrowed and settled in revisions, each revertible. A question asks the owner to decide: it may be

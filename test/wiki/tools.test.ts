@@ -52,7 +52,7 @@ describe('the wiki tools', () => {
     for (const t of tools.values()) {
       expect(t.access).toBe('read');
       expect(t.annotations?.readOnlyHint).toBe(true);
-      expect(t.description.length).toBeLessThan(900);
+      expect(t.description.length, t.name).toBeLessThan(900);
     }
   });
 

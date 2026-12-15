@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- asymmetric matchers */
 /**
  * W4c.6 (ADR 0127): migration 0017 on an imported wiki. Unresolved points are not questions.
  *
