@@ -24,6 +24,9 @@ decisions of 14 December.
   editor: type, name and identity facts, all optional. Close names are asked about first ("Is this the same as …?"),
   never blocking. It starts as a stub.
 - **+ New document** on an entity: a title and scope, opening straight in the editor.
+- **Links are recorded by what they join, never their ids**, for `set_link` and for merges: reverting a link's
+  addition or removal, or a merge, after other links have come and gone never touches another link.
+- **Empty passages survive the editor's own copy and paste** (W4c.1 dropped them with Word's spacing paragraphs).
 - **Deploy**: no migration, no new settings. **No re-import** (`IMPORT_VERSION` unchanged). The live wiki is editable in
   primary; the trial always.
 

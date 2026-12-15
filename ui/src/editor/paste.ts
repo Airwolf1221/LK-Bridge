@@ -139,9 +139,15 @@ export function cleanPastedHtml(html: string, doc: Document): string {
   flattenTextContainers(out, doc);
   // A line break between blocks (Google Docs puts one between a paragraph and a list) is spacing, not content.
   for (const br of Array.from(out.children)) if (br.tagName === 'BR') br.remove();
-  // Paragraphs of nothing but spaces (Word's `<o:p>&nbsp;</o:p>`, a page's spacing) are not kept.
+  // Paragraphs of nothing but spaces (Word's `<o:p>&nbsp;</o:p>`, a page's spacing) are not kept. The editor's own
+  // empty paragraphs are: they are passages of the document, with their uids, and copying inside the wiki loses nothing.
   for (const p of Array.from(out.children))
-    if (p.tagName === 'P' && !p.children.length && !(p.textContent ?? '').replace(/[\s\u00a0]/g, ''))
+    if (
+      p.tagName === 'P' &&
+      !p.hasAttribute('data-wiki-node') &&
+      !p.children.length &&
+      !(p.textContent ?? '').replace(/[\s\u00a0]/g, '')
+    )
       p.remove();
   return out.innerHTML;
 }

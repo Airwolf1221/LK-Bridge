@@ -1971,10 +1971,16 @@ class Applier {
     this.store.writeFact(this.wiki, this.rev, f.id, { ...fs, deleted: true }, this.touched);
   }
 
-  /** Links from or to `from` now from or to `into`; a link into already has is dropped, as is one to itself. */
+  /**
+   * Links from or to `from` now from or to `into`; a link into already has is dropped, as is one to itself.
+   *
+   * Every statement is recorded by the link's natural key (the table's unique index), never its id, as `set_link`'s are:
+   * an id freed here can be taken by a later link, and a revert replaying statements by id could then drop a link or
+   * change the wrong one. A re-pointed link is added under its new key (SQLite chooses the id) and removed under its
+   * old one, so the revert, replayed last-first, puts the old key back before taking the new one away.
+   */
   private repointLinks(from: number, into: number): void {
     type L = {
-      id: number;
       wiki_id: number;
       from_entity: number;
       rel: string;
@@ -1982,38 +1988,27 @@ class Applier {
       to_document: number | null;
       to_view: string | null;
     };
+    const where =
+      'wiki_id = ? AND from_entity = ? AND rel = ? AND to_entity IS ? AND to_document IS ? AND to_view IS ?';
+    const remove = (key: Stmt['params']): Stmt => ({ sql: `DELETE FROM links WHERE ${where}`, params: key });
+    const add = (key: Stmt['params']): Stmt => ({
+      sql: `INSERT INTO links (wiki_id, from_entity, rel, to_entity, to_document, to_view)
+              SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM links WHERE ${where})`,
+      params: [...key, ...key],
+    });
+    const exists = this.db.prepare(`SELECT 1 FROM links WHERE ${where}`);
     for (const l of this.db
-      .prepare<[number, number], L>('SELECT * FROM links WHERE from_entity = ? OR to_entity = ?')
+      .prepare<[number, number], L>(
+        'SELECT wiki_id, from_entity, rel, to_entity, to_document, to_view FROM links WHERE from_entity = ? OR to_entity = ? ORDER BY id',
+      )
       .all(from, from)) {
-      const next = {
-        ...l,
-        from_entity: l.from_entity === from ? into : l.from_entity,
-        to_entity: l.to_entity === from ? into : l.to_entity,
-      };
-      const insertBack = {
-        sql: 'INSERT OR IGNORE INTO links (id, wiki_id, from_entity, rel, to_entity, to_document, to_view) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        params: [l.id, l.wiki_id, l.from_entity, l.rel, l.to_entity, l.to_document, l.to_view],
-      };
-      const clash =
-        next.from_entity === next.to_entity ||
-        this.db
-          .prepare(
-            "SELECT 1 FROM links WHERE wiki_id = ? AND from_entity = ? AND rel = ? AND ifnull(to_entity, 0) = ifnull(?, 0) AND ifnull(to_document, 0) = ifnull(?, 0) AND ifnull(to_view, '') = ifnull(?, '') AND id != ?",
-          )
-          .get(l.wiki_id, next.from_entity, l.rel, next.to_entity, l.to_document, l.to_view, l.id) !==
-          undefined;
-      if (clash) this.side({ sql: 'DELETE FROM links WHERE id = ?', params: [l.id] }, insertBack);
-      else
-        this.side(
-          {
-            sql: 'UPDATE links SET from_entity = ?, to_entity = ? WHERE id = ?',
-            params: [next.from_entity, next.to_entity, l.id],
-          },
-          {
-            sql: 'UPDATE links SET from_entity = ?, to_entity = ? WHERE id = ?',
-            params: [l.from_entity, l.to_entity, l.id],
-          },
-        );
+      const old = [l.wiki_id, l.from_entity, l.rel, l.to_entity, l.to_document, l.to_view];
+      const nextFrom = l.from_entity === from ? into : l.from_entity;
+      const nextTo = l.to_entity === from ? into : l.to_entity;
+      const next = [l.wiki_id, nextFrom, l.rel, nextTo, l.to_document, l.to_view];
+      // Added under the new key unless that is a link to itself or one into already has (which is left alone).
+      if (nextFrom !== nextTo && exists.get(...next) === undefined) this.side(add(next), remove(next));
+      this.side(remove(old), add(old));
     }
   }
 

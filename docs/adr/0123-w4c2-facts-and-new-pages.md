@@ -101,6 +101,23 @@ by id would then delete that other link or collide with it. A test adds A, remov
 then reverts the add of A and the removal of A in turn: B survives and A comes back exactly once. It is the reader's operation;
 the agents' tool descriptions are unchanged (their listing of operations was already a selection).
 
+The same holds now for a merge's links (W3a, ADR 0113), which recorded theirs by id in the same way: a link a merge
+dropped (the survivor already had it) was put back by `INSERT OR IGNORE` with its old id, which a later link could have
+taken, so the revert silently lost it; a re-pointed link was updated by id in both directions, so a revert could turn a
+later link that took the id into the old one. `repointLinks` records by the natural key too: a re-pointed link is added
+under its new key and removed under its old one (the revert, replayed last-first, puts the old key back before taking
+the new one away), and a dropped one is put back by its key. Two tests (test/wiki/merge-entities.test.ts) take the freed
+ids with later links before reverting the merge; both failed on the old statements. No table refers to a link's id, so
+a link's id changing in a merge is not seen anywhere.
+
+### Also in this PR: empty passages through the editor's copy and paste
+
+W4c.1's property test of the editor's copy and paste found (on CI, seed -1020078756) that a document holding only an
+empty paragraph pasted as nothing; so did any empty paragraph at the end of a copy. The paste cleaner removes paragraphs
+of nothing but spaces (Word's and web pages' spacing), and it removed the editor's own empty paragraphs with them. It
+now keeps a paragraph carrying the editor's marker (`data-wiki-node`): it is a passage with its uid. A fixed test (alone,
+among others, last) stands beside the property test.
+
 ### 5. New entities
 
 **New** in the reader's navigation (`/w/new`), a search that found no name ("Make “…” a new entity"), and **More…**

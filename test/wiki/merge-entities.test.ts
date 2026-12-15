@@ -314,3 +314,59 @@ describe('merging entities', () => {
     });
   });
 });
+
+describe('a merge’s links, reverted after their ids were taken', () => {
+  // Links as the table holds them: "from → to" by name, with ids, in id order.
+  const linksOf = (w: WikiService) =>
+    w.db
+      .prepare<[], { id: number; link: string }>(
+        `SELECT l.id, f.display_name || ' → ' || t.display_name AS link FROM links l
+           JOIN entities f ON f.id = l.from_entity JOIN entities t ON t.id = l.to_entity ORDER BY l.id`,
+      )
+      .all();
+  const world = () => {
+    const w = freshWiki();
+    const r = w.edit(WIKI, owner, [
+      { op: 'create_entity', ref: '$y', type: 'polity', name: 'Varesh' },
+      { op: 'create_entity', ref: '$x', type: 'polity', name: 'Kingdom of Varesh' },
+      { op: 'create_entity', ref: '$z', type: 'place', name: 'Tollan' },
+      { op: 'create_entity', ref: '$v', type: 'place', name: 'Ombra' },
+    ]).refs;
+    const link = (from: string, to: string, remove?: true) =>
+      w.edit(WIKI, owner, [{ op: 'set_link', from, rel: 'related', to, ...(remove ? { remove } : {}) }]);
+    return { w, r, link };
+  };
+
+  it('puts back a link the merge dropped, though a later link took its id', () => {
+    const { w, r, link } = world();
+    link(r.$y!, r.$z!);
+    link(r.$x!, r.$z!); // the highest id; Varesh already has it, so the merge drops it
+    const mg = w.edit(WIKI, agent, [{ op: 'merge_entities', from: r.$x, into: r.$y }]);
+    expect(linksOf(w).map((l) => l.link)).toEqual(['Varesh → Tollan']);
+    link(r.$y!, r.$v!); // takes the dropped link's freed id
+    const ombra = linksOf(w).find((l) => l.link === 'Varesh → Ombra')!;
+
+    w.revert(WIKI, mg.revision, owner);
+    const now = linksOf(w);
+    expect(now.filter((l) => l.link === 'Kingdom of Varesh → Tollan')).toHaveLength(1);
+    expect(now.filter((l) => l.link === 'Varesh → Tollan')).toHaveLength(1);
+    expect(now.filter((l) => l.link === 'Varesh → Ombra')).toEqual([ombra]);
+    expect(now).toHaveLength(3);
+  });
+
+  it('never changes another link that took a re-pointed link’s id', () => {
+    const { w, r, link } = world();
+    link(r.$x!, r.$z!);
+    const mg = w.edit(WIKI, agent, [{ op: 'merge_entities', from: r.$x, into: r.$y }]);
+    expect(linksOf(w).map((l) => l.link)).toEqual(['Varesh → Tollan']);
+    link(r.$y!, r.$z!, true); // the re-pointed link removed, freeing its id…
+    link(r.$y!, r.$v!); // …which this one takes
+    const ombra = linksOf(w).find((l) => l.link === 'Varesh → Ombra')!;
+
+    w.revert(WIKI, mg.revision, owner);
+    const now = linksOf(w);
+    expect(now.filter((l) => l.link === 'Varesh → Ombra')).toEqual([ombra]);
+    expect(now.filter((l) => l.link === 'Kingdom of Varesh → Tollan')).toHaveLength(1);
+    expect(now).toHaveLength(2);
+  });
+});

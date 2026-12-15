@@ -135,6 +135,20 @@ describe('the editor’s round trip on the imported fixture worlds', () => {
 });
 
 describe('the editor’s round trip on generated edge cases', () => {
+  it('keeps empty paragraphs through copy and paste: alone, among others, and last', () => {
+    // Found by the property below (seed -1020078756): the paste cleaner dropped the editor's own empty paragraphs
+    // along with Word's spacing ones.
+    const empty = { type: 'paragraph', content: [] } as unknown as BlockContent;
+    const text = { type: 'paragraph', content: [{ type: 'text', text: 'x' }] } as unknown as BlockContent;
+    for (const contents of [[empty], [empty, empty], [text, empty], [empty, text, empty]]) {
+      checkDocument(
+        contents.map((content, i) => ({ uid: `b_00000000000000${10 + i}`, content })),
+        false,
+      );
+      while (editors.length) editors.pop()!.destroy();
+    }
+  });
+
   it('stored → editor → stored, and through the editor’s copy and paste', () => {
     let n = 0;
     fc.assert(
