@@ -68,6 +68,7 @@ import {
   checkIntegrity,
   checkLifeSpans,
   checkProse,
+  linkNames,
   namesPhase,
   proseChanged,
   proseRecheck,
@@ -135,6 +136,11 @@ const uidOf = (kind: string) =>
     .optional();
 
 export const opSchema = z.discriminatedUnion('op', [
+  /**
+   * FB-040: a local ref for an entity that already exists, so a draft's later operations can name it by that ref. Put in
+   * place of a create_entity (replace) when another writer has made the same entity meanwhile: nothing is changed.
+   */
+  z.object({ op: z.literal('use_entity'), ref: local, entity: ref }).strict(),
   z
     .object({
       op: z.literal('create_entity'),
@@ -426,11 +432,19 @@ export const opSchema = z.discriminatedUnion('op', [
       name: z.string().min(1).max(200),
       entity: ref.optional(),
       notEntity: z.string().min(1).max(300).optional(),
+      /**
+       * FB-026: blocks whose words already hold the name, linked in place (only those words become a mention; nothing
+       * else in the block changes), though the revision does not otherwise edit them.
+       */
+      blocks: z.array(ref).min(1).max(500).optional(),
     })
     .strict()
     .refine((o) => (o.entity === undefined) !== (o.notEntity === undefined), {
       message:
         'resolve_name takes either entity (link the name to it) or notEntity (why it is not an entity)',
+    })
+    .refine((o) => o.blocks === undefined || o.entity !== undefined, {
+      message: 'resolve_name links the name in blocks only with entity',
     }),
   z
     .object({
@@ -807,7 +821,7 @@ export class Revisions {
     uid: string,
     index: number,
     replacement: readonly unknown[] | null,
-  ): { operations: number; refs: Record<string, string> } {
+  ): { operations: number; refs: Record<string, string>; stillFails?: string } {
     const rev = this.revision(uid);
     if (rev.state !== 'draft')
       throw new WikiError('REVISION_STATE', `Revision ${uid} is ${rev.state}, not a draft.`);
@@ -833,7 +847,7 @@ export class Revisions {
       if (users.length)
         throw new WikiError(
           'IN_USE',
-          `Operation ${index} makes ${gone.join(', ')}, which ${users.length === 1 ? 'a later operation uses' : `${users.length} later operations use`}: take ${users.length === 1 ? 'it' : 'them'} out first, or replace it with one that makes the same ref.`,
+          `Operation ${index} makes ${gone.join(', ')}, which ${users.length === 1 ? 'a later operation uses' : `${users.length} later operations use`}: take ${users.length === 1 ? 'it' : 'them'} out first, or replace it with one that makes the same ref (use_entity {ref, entity} names an entity that exists already).`,
         );
     }
     const bases = JSON.parse(rev.bases) as Record<string, number>;
@@ -845,11 +859,19 @@ export class Revisions {
         bases[`${kind}:${u}`] = v;
       }
     this.refuseDraftDuplicates([], next);
-    this.tryOut(rev, next, 0);
+    let stillFails: string | undefined;
+    try {
+      this.tryOut(rev, next, 0);
+    } catch (e) {
+      // FB-040: taking an operation out of a draft that already fails (another writer made the same entity meanwhile)
+      // is how it is repaired: allowed, saying what still fails, since preview and apply check the whole draft again.
+      if (!(e instanceof WikiError) || parsed.length || !this.fails(rev, ops)) throw e;
+      stillFails = e.message.replace(/ Nothing was added\.$/, '');
+    }
     this.db
       .prepare('UPDATE revisions SET ops = ?, bases = ? WHERE id = ?')
       .run(JSON.stringify(next), JSON.stringify(bases), rev.id);
-    return { operations: next.length, refs: localRefs(next) };
+    return { operations: next.length, refs: localRefs(next), ...(stillFails ? { stillFails } : {}) };
   }
 
   /** The uids an operation's new records will have, chosen now (only where the author chose none). */
@@ -909,6 +931,17 @@ export class Revisions {
   }
 
   /** Tries a draft's operations (in a transaction rolled back, without the live checks), naming the one that fails. */
+  /** FB-040: whether a draft's operations fail as they stand. */
+  private fails(rev: RevisionRow, ops: readonly Op[]): boolean {
+    try {
+      this.tryOut(rev, ops, 0);
+      return false;
+    } catch (e) {
+      if (e instanceof WikiError) return true;
+      throw e;
+    }
+  }
+
   private tryOut(rev: RevisionRow, ops: readonly Op[], firstNew: number): void {
     const rollback = new Error('try');
     try {
@@ -1499,6 +1532,29 @@ class Applier {
     return out;
   }
 
+  /**
+   * FB-026: the name's plain words in each block become a mention of the entity, and nothing else changes. A block
+   * where nothing would change (the name is not in its plain words, or is a mention already) is named in the refusal.
+   */
+  private linkInPlace(name: string, entity: string, blocks: readonly string[]): void {
+    const unchanged: string[] = [];
+    for (const ref of new Set(blocks)) {
+      const b = this.store.block(this.u(ref));
+      if (b.deleted || this.store.document(b.document_id).wiki_id !== this.wiki)
+        throw new WikiError('NOT_FOUND', `No block ${ref}.`);
+      const st = this.store.blockState(b);
+      const content = linkNames(st.content, new Map([[name, { entity }]]));
+      if (canonical(content) === canonical(st.content)) unchanged.push(b.uid);
+      else this.store.writeBlock(this.wiki, this.rev, b.id, { ...st, content: normalContent(content) });
+    }
+    if (unchanged.length)
+      throw new WikiError(
+        'INVALID',
+        `“${name}” is not in the plain words of ${unchanged.join(', ')} (written otherwise, or a mention already): nothing would change there. Read the block${unchanged.length === 1 ? '' : 's'} and name only those that hold it.`,
+        { blocks: unchanged },
+      );
+  }
+
   /** W3b: a block rewritten with names linked (the names phase). */
   relink(blockId: number, content: BlockContent): void {
     const b = this.store.block(blockId);
@@ -1509,6 +1565,12 @@ class Applier {
     switch (o.op) {
       case 'create_entity':
         return this.createEntity(o);
+      case 'use_entity': {
+        const e = this.store.follow(this.store.entity(this.u(o.entity)));
+        if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${o.entity}.`);
+        this.bind(o.ref, 'entity', e.uid);
+        return;
+      }
       case 'resolve_name': {
         const norm = normName(o.name);
         if (!norm) throw new WikiError('INVALID', `“${o.name}” is not a name.`);
@@ -1517,6 +1579,7 @@ class Applier {
           if (e.wiki_id !== this.wiki || e.deleted)
             throw new WikiError('NOT_FOUND', `No entity ${o.entity}.`);
           this.nameChoices.set(norm, { name: o.name, entity: e.uid });
+          if (o.blocks) this.linkInPlace(o.name, e.uid, o.blocks);
           return;
         }
         this.nameChoices.set(norm, { name: o.name, notEntity: o.notEntity! });
@@ -2562,6 +2625,13 @@ class Applier {
         )
         .all(id);
     const fromLives = mode === 'merge' ? lifeRows(from.id) : [];
+    // FB-030: lives go only to a type that has lives; an artefact or a place would be left holding a character's life.
+    if (fromLives.length && this.store.typeDef(this.wiki, into.type_key)?.incarnations !== true)
+      throw new WikiError(
+        'INVALID',
+        `${from.display_name} has ${fromLives.length === 1 ? 'a life' : `${fromLives.length} lives`} (${fromLives.map((l) => `${l.display_name} ${l.uid}`).join(', ')}) and ${/^[aeiou]/.test(into.type_key) ? 'an' : 'a'} ${into.type_key} has none: merged, ${fromLives.length === 1 ? 'it' : 'they'} would be left on ${into.display_name}. Earlier in the same revision, move what a life holds that should stay (its names to ${from.display_name}, say) and delete it (delete_entity), then merge.`,
+        { lives: fromLives.map((l) => l.uid) },
+      );
     if (fromLives.length) {
       const intoLives = lifeRows(into.id);
       let next = Math.max(0, ...intoLives.map((l) => l.ordinal ?? 0));
@@ -2616,6 +2686,22 @@ class Applier {
         continue;
       }
       if (fs.property === 'name') {
+        // FB-036: a name into already has (as its name or an alias) collapses into that fact; only a different name, or
+        // the same name at other dates, becomes an alias.
+        const same = intoFacts.find((g) => {
+          const gs = this.store.factState(g);
+          return (
+            gs.property === 'name' &&
+            canonical(gs.value) === canonical(fs.value) &&
+            (sameDates(gs, fs) ||
+              (fs.start === null && fs.end === null) ||
+              (gs.start === null && gs.end === null))
+          );
+        });
+        if (same) {
+          this.collapseFact(f, same);
+          continue;
+        }
         this.store.writeFact(
           this.wiki,
           this.rev,
@@ -3869,9 +3955,11 @@ export function localRefs(ops: readonly Op[]): Record<string, string> {
     const what =
       op.op === 'create_entity'
         ? `${op.type} “${op.name}”`
-        : op.op === 'create_document'
-          ? `document “${op.name}”`
-          : op.op.replace(/_/g, ' ');
+        : op.op === 'use_entity'
+          ? `the existing entity ${op.entity}`
+          : op.op === 'create_document'
+            ? `document “${op.name}”`
+            : op.op.replace(/_/g, ' ');
     if (r.ref) out[r.ref] = what;
     if (op.op === 'create_entity' && r.firstLife) out[r.firstLife] = `first life of “${op.name}”`;
   }

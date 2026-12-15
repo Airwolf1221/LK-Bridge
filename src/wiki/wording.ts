@@ -313,7 +313,16 @@ export function describeChange(
       // W4a (ADR 0119, L5): a rename is said wherever it happens, also when the same revision moves the document.
       if (a.entity !== b.entity)
         return `moves document “${a.name}” from ${a.entity ? say.entityName(a.entity) : 'the wiki'} to ${b.entity ? say.entityName(b.entity) : 'the wiki'}${a.name !== b.name ? ` and renames it “${b.name}”` : ''} (${c.uid})`;
-      if (a.name !== b.name) return `renames document “${a.name}”${owner} to “${b.name}” (${c.uid})`;
+      // FB-035: a scope (the lines saying what the document covers) is said with its old and new words.
+      const scoped = (xs: readonly string[] | undefined) =>
+        xs?.length ? xs.map((x) => `“${clip(x, 120)}”`).join(', ') : '(none)';
+      const scope =
+        canonical(a.scope ?? []) !== canonical(b.scope ?? [])
+          ? `its scope from ${scoped(a.scope)} to ${scoped(b.scope)}`
+          : null;
+      if (a.name !== b.name)
+        return `renames document “${a.name}”${owner} to “${b.name}”${scope ? `, changing ${scope}` : ''} (${c.uid})`;
+      if (scope) return `changes document “${b.name}”${owner}: ${scope} (${c.uid})`;
       return `document “${b.name}”${owner} changes (${c.uid})`;
     }
     case 'block': {

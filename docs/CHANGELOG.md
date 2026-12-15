@@ -25,6 +25,15 @@ The second half of the gallery ([ADR 0134](adr/0134-w5a2-the-gallery-thumbnails-
   again creates nothing. The image pipeline's ZIP limits apply.
 - **A ruling cited for an image's authority or a canon note must be about that image** (or what it depicts); any other
   is refused as `RULING_REQUIRED`, naming the ruling and why.
+- **Feedback fixed** (the third export): FB-036 (a merge adds no alias the entity already has), FB-034 (`wiki_as_of`
+  lists a relationship once), FB-030 (a merge into a type without lives is refused, naming the lives), FB-035 (a
+  document's scope: its old and new lines in previews and Review, in `wiki_read`, found by `wiki_search`, in the guide),
+  FB-029 (`wiki_impact` no longer lists a life's names linked to its person as unlinked), FB-026 (`resolve_name` with
+  `blocks` links a name in place), FB-027 (a death undone is said to be, as of a later date). Art import's numbered files ("Elsa 01", "Elsa 02") are no longer refused as
+  near-duplicate names. From the fourth export: FB-040 (a draft another writer's change broke can be repaired: remove while it fails, and
+  `use_entity` in place of a `create_entity`), FB-039 (`end: "before X"` with a start: an end that fell between them),
+  FB-037 (already read since W5a.1; now tested). The schema requests (FB-024, 025, 031, 032, 038, 041), FB-028 and FB-033
+  are yours to decide (ADR 0134).
 - No migration, no start-up pass, no new setting, no Caddy change, no re-import.
 
 ## Unreleased — W5a.1 Images in the model, outfits, and agents identifying art

@@ -426,6 +426,58 @@ describe('the wiki write tools', () => {
     expect(authorOf(undefined)).toBe('mcp');
   });
 
+  it('FB-026, FB-035: names link in place in named blocks; wiki_read shows a document’s scope', async () => {
+    const core = await readCore();
+    // The owner's words, with the name left plain (the owner is never refused an open name).
+    const block = trial.wiki()!.edit('arkona-trial', { author: 'owner' }, [
+      {
+        op: 'insert_block',
+        ref: '$b',
+        document: core.document,
+        content: {
+          type: 'paragraph',
+          content: [{ type: 'text', text: 'She wrote to Mehrana al-Khalid often.' }],
+        },
+      },
+    ]).refs.$b!;
+    const r = (await call('wiki_revision', { action: 'open' })).body.revision;
+    const added = await call('wiki_revision', {
+      action: 'add',
+      revision: r,
+      names: [{ name: 'Mehrana al-Khalid', entity: 'Mehrana al-Khalid', blocks: [block] }],
+    });
+    expect(added.isError, added.text).toBe(false);
+    const shown = await call('wiki_revision', { action: 'show', revision: r });
+    expect(shown.body.operations.join('\n')).toMatch(
+      /links the name “Mehrana al-Khalid” to .* in block b_\w+ .*, in place/,
+    );
+    expect((await call('wiki_revision', { action: 'apply', revision: r })).isError).toBe(false);
+    expect(trial.wiki()!.store.blockState(trial.wiki()!.store.block(block)).content).toMatchObject({
+      content: [
+        { text: 'She wrote to ' },
+        { type: 'mention', words: 'Mehrana al-Khalid' },
+        { text: ' often.' },
+      ],
+    });
+    const t = (await call('wiki_revision', { action: 'open' })).body.revision;
+    const refused = await call('wiki_revision', {
+      action: 'add',
+      revision: t,
+      names: [{ name: 'Tea', notEntity: 'a drink', blocks: [block] }],
+    });
+    expect(refused).toMatchObject({
+      isError: true,
+      text: expect.stringMatching(/blocks go with entity or stub/),
+    });
+    await call('wiki_revision', {
+      action: 'add',
+      revision: t,
+      operations: [{ op: 'update_document', document: core.document, scope: ['Who she is, in brief.'] }],
+    });
+    expect((await call('wiki_revision', { action: 'apply', revision: t })).isError).toBe(false);
+    expect((await readCore()).scope).toEqual(['Who she is, in brief.']);
+  });
+
   it('the trial can be thrown away and cloned again (the bridge reopens it)', async () => {
     const before = trial.wiki()!;
     expect(trial.discard()).toBe(true);

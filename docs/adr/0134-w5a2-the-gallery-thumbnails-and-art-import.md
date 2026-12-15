@@ -112,6 +112,51 @@ The budget found a fault, fixed before the PR: a new image was created as an ord
 name check refused "Elsa 02" beside "Elsa 01" (and two `portrait.png` in different folders of a ZIP), failing the
 batch. An imported image is created as distinct: a picture's name is a caption, not an identity.
 
+### 6. The later feedback exports (FB-024 to FB-041)
+
+The clear faults are fixed, each with its test (test/wiki/w5a-feedback36.test.ts, test/wiki/tools-write.test.ts):
+
+- **FB-036**: a merge no longer adds the merged entity's name as an alias when the surviving entity already has that
+  name (as its name or an alias, at the same dates or undated): the fact collapses into the one kept, as duplicate facts
+  do. A different name still becomes an alias.
+- **FB-034**: an as-of answer lists each relationship once, however many participant facts name the entity; the most
+  certain gives its role and participation.
+- **FB-030**: merging a person with lives into a type without lives (an artefact) is refused, naming each life and what
+  to do: move what should stay, delete the life (`delete_entity`) earlier in the same revision, then merge.
+- **FB-035**: a document's scope is seen. A change of it is said with its old and new lines, in the preview (`show`)
+  and in the applied changes; `wiki_read` returns `scope` with the document's name; `wiki_search` returns `scopes`, the
+  documents whose scope holds every word searched for; the `operations` guide topic gives `update_document {document,
+name, scope: [lines]}`.
+- **FB-029**: `wiki_impact`'s unlinked text of a life leaves out blocks that mention its person (or another of its
+  lives): the name there is linked to who it is.
+- **FB-027**: past a death's end (its resuscitation), the as-of answer still holds the death true, as ADR 0130 decided
+  (it happened), and now says so in its reason: "It happened, and was undone: resuscitated …".
+- **FB-026**: `resolve_name` (and `names` on the write tools) takes `blocks`: the name's plain words in those blocks
+  become a mention in place, nothing else in them changing, though the revision does not otherwise edit them. A block
+  where nothing would change is refused by name, at once. The `names` guide topic says so.
+
+- **FB-040**: a draft that another writer's change broke (it creates an entity made meanwhile) can be repaired: an
+  operation can be taken out while the draft already fails (the answer's `stillFails` says what still does; preview and
+  apply check the whole draft again), and a new operation, `use_entity {ref, entity}`, names an existing entity by a
+  local ref, so it can replace the `create_entity` that later operations use. The `revisions` guide topic says how.
+- **FB-039**: a fact's end known only to come before a date (a reign ended by its state's fall) is written `end:
+"before X"` with its start, and read as an end between the start and X: as of a date in between the fact possibly
+  holds, after X it does not, and the bound is never taken for the end. Without a start it is refused in words. The
+  `time` guide topic says so.
+- **FB-037**: already fixed by W5a.1's FB-006 change (the report's build predates it): `calendar_date` reads "between
+  Zahras 3rd, 4A 431 and Jehet 18th, 4A 433"; a test now holds that very form.
+
+Left for the owner, with the reason:
+
+- **FB-024, FB-025, FB-031, FB-032, FB-038, FB-041** are schema requests (fields for technology, culture, law, material
+  and artefact; a character's dated personal faith, and individual traits and faculties):
+  the types are the owner's to define (wiki_guide topic types), and each request lists the fields wanted.
+- **FB-028**: which name an incarnation displays when its names are undated is a decision about the display rule
+  (dates are never invented); the owner rules on it.
+- **FB-033**: the occasional 500 under many parallel calls comes from outside the tools (the answer is the transport's,
+  not a tool's refusal); it needs the bridge's error log at those times (`bridge_errors_recent`), which this build
+  could not read. Not reproduced.
+
 ## Consequences
 
 - Deploy: no migration (W5a.2 uses migration 0020's tables), no start-up pass, no new setting, no Caddy change, no
