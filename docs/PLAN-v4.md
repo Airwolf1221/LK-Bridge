@@ -272,8 +272,24 @@ Scope: generated timelines (lanes, zoom, uncertain dates drawn as uncertain); ti
 entities and the as-of slider; the gallery over the images W2b brought in (authority levels, outfits, periods, region
 notes, variants); art import.
 
-Exit criteria: set when the stage begins. (The completeness report, once this stage's, is W2b's since the changes of 12
-December 2026: images arrive in W2.)
+Exit criteria for the gallery, W5a (set when it began, 15 December 2026; the owner's decisions of that day: the gallery
+first; an agent's suggestions land as facts, revertible; authority stays Unreviewed until the owner rules):
+
+- **W5a.1** ([ADR 0133](adr/0133-w5a1-images-in-the-model-and-identifying-art.md)): outfits are entities (text outfits
+  and the LegendKeeper-era records carried over, unmatched ones listed); notes and links between images are revision
+  operations, reverted exactly; an agent's authority or canon note needs the owner's cited ruling; the main portrait is
+  a dated fact; images apply as of their dated period in the header, the gallery's data and `wiki_image`; the queues
+  (unidentified, unreviewed, by batch); `wiki_guide` topic `gallery`; the clear faults of the feedback export fixed.
+- **W5a.2** (ADR 0134): the Gallery tab on every entity page
+  and the wiki-wide Gallery page (filters, the Unreviewed queue with its count, multi-select and bulk change as one
+  revision, keys for each authority level), an image's own page and the lightbox; thumbnails, served owner-only in both
+  modes and kept out of the off-site sync; art import (files or a ZIP, a background job, deduplicated, safe); every
+  owner edit one revertible revision, live on the wiki event, refused when the wiki is not writable.
+- No re-import; every change to stored data a migration or a once-only start-up pass, tested on the imported fixture
+  world; the W5a budgets below pass on the perf world with images at three times Arkona's count (406 page images and
+  384 library assets).
+
+(The completeness report, once this stage's, is W2b's since the changes of 12 December 2026: images arrive in W2.)
 
 ### W6: the LegendKeeper tie
 
@@ -303,25 +319,30 @@ gallery; W6 the LegendKeeper tie; W7 removal of the old code. (W1 left the numbe
 Acceptance criteria for every stage, measured at the 95th percentile on a seeded fixture world three times Arkona's size
 (`npm run test:perf`; the `perf` CI job). The target server is a VPS with 6 cores and 8 GB of RAM.
 
-| Operation                                     | Budget       |
-| --------------------------------------------- | ------------ |
-| As-of state for one entity                    | under 50 ms  |
-| Full-text search                              | under 100 ms |
-| Impact of one change                          | under 200 ms |
-| Saving a one-block edit, live checks included | under 300 ms |
-| Applying a revision across 50 entities        | under 5 s    |
-| W3a: a one-block edit applied (Markdown in)   | under 300 ms |
-| W3a: a merge, 20 documents and 200 references | under 2 s    |
-| W3a: a lossless round trip, 200,000 chars     | under 1 s    |
-| W3b: a one-block edit, all live checks        | under 300 ms |
-| W3b: the checks on a 50-entity revision       | under 5 s    |
-| W4a: an entity page's data                    | under 100 ms |
-| W4a: a document's HTML, cached                | under 20 ms  |
-| W4a: a cold render, about 150,000 chars       | under 500 ms |
-| W4a: the reader's search                      | under 100 ms |
-| W4e: retiring the largest document            | under 300 ms |
-| Cold start                                    | under 10 s   |
-| Steady memory use                             | under 1 GB   |
+| Operation                                                        | Budget       |
+| ---------------------------------------------------------------- | ------------ |
+| As-of state for one entity                                       | under 50 ms  |
+| Full-text search                                                 | under 100 ms |
+| Impact of one change                                             | under 200 ms |
+| Saving a one-block edit, live checks included                    | under 300 ms |
+| Applying a revision across 50 entities                           | under 5 s    |
+| W3a: a one-block edit applied (Markdown in)                      | under 300 ms |
+| W3a: a merge, 20 documents and 200 references                    | under 2 s    |
+| W3a: a lossless round trip, 200,000 chars                        | under 1 s    |
+| W3b: a one-block edit, all live checks                           | under 300 ms |
+| W3b: the checks on a 50-entity revision                          | under 5 s    |
+| W4a: an entity page's data                                       | under 100 ms |
+| W4a: a document's HTML, cached                                   | under 20 ms  |
+| W4a: a cold render, about 150,000 chars                          | under 500 ms |
+| W4a: the reader's search                                         | under 100 ms |
+| W4e: retiring the largest document                               | under 300 ms |
+| W5a: an entity's gallery data, 200 images                        | under 100 ms |
+| W5a: a page of the Gallery, 100 images, filtered                 | under 150 ms |
+| W5a: a bulk change to 200 images                                 | under 5 s    |
+| W5a: a 4K image's first thumbnail (then from disk)               | under 500 ms |
+| W5a: an import batch's revision, 200 images, conversion excluded | under 10 s   |
+| Cold start                                                       | under 10 s   |
+| Steady memory use                                                | under 1 GB   |
 
 How they are measured (test/wiki/perf):
 

@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased — W5a.1 Images in the model, outfits, and agents identifying art
+
+The first half of the gallery ([ADR 0133](adr/0133-w5a1-images-in-the-model-and-identifying-art.md)).
+
+- **Outfits are entities**, worn by someone (dated). Each image's text outfit becomes an outfit entity worn by the person
+  it depicts (couple art: one for each), keeping its dates and who wrote it; the LegendKeeper-era outfit records, with
+  their aliases and pieces, are carried over, and what cannot be matched is listed in the log.
+- **Notes pinned to a region** of an image (a rectangle or a polygon) and **links between images** (variant, same
+  outfit, an ordered sequence) are revisions: on Wiki review, revertible exactly.
+- **Authority is yours.** An agent cannot set an image's authority to anything but Unreviewed, or mark a note canon,
+  without citing your ruling from the conversation; your own edits need none.
+- **Main portrait**: choose an approved reference as an entity's main portrait, with dates if it changes; without one
+  the header keeps the first approved reference. Images with a dated period apply only within it, so the header and
+  `wiki_image` follow the as-of date.
+- **Agents identify art**: `wiki_image` works through the unidentified and unreviewed queues (by import batch), with
+  `asOf`; `wiki_guide` topic `gallery`; the nightly sweep hands out no images.
+- **Feedback fixed**: FB-001 (retrospective names listed as such), FB-002 and FB-005 (the prose check skips names being
+  taken, summaries of several dates and older forms of a culture; open findings checked again), FB-004 (`wiki_impact`
+  of an entity mentioned in a wiki-level document), FB-006's "between A and B" in `calendar_date`, FB-008
+  (`wiki_search` lists a type), FB-014 (a `$ref` in a mention). The rest are yours to decide.
+- Migration 0020 and three once-only start-up passes; no new setting, no re-import.
+
 ## Unreleased — W4e Retiring documents
 
 A document can be retired ([ADR 0132](adr/0132-w4e-retiring-documents.md)).
