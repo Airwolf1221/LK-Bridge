@@ -10,8 +10,18 @@
 import type { WikiStore } from '../store.js';
 import { WikiError } from '../store.js';
 
-/** W4b.2 (ADR 0121): `sweep`, what a nightly sweep could not fix after one retry. */
-export const FINDING_KINDS = ['lifespan', 'prose', 'deduction', 'identity_copy', 'sweep'] as const;
+/**
+ * W4b.2 (ADR 0121): `sweep`, what a nightly sweep could not fix after one retry. W4c.1 (ADR 0122): `unlinked_name`, a
+ * proper name the owner wrote and left unlinked (suggested, never blocked), listed for enrichment.
+ */
+export const FINDING_KINDS = [
+  'lifespan',
+  'prose',
+  'deduction',
+  'identity_copy',
+  'sweep',
+  'unlinked_name',
+] as const;
 export type FindingKind = (typeof FINDING_KINDS)[number];
 export type FindingItemKind = 'entity' | 'fact' | 'block';
 

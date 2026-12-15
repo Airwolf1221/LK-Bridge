@@ -233,8 +233,11 @@ moved into the wiki. **W4b.1** ([ADR 0120](adr/0120-w4b1-fiction-in-the-wiki.md)
 tools rebuilt on the wiki, the reader's story view, the mononym ruling. **W4b.2**
 ([ADR 0121](adr/0121-w4b2-primary-and-nightly-sweeps.md)): primary mode completed (every tool classified, 17 kept and
 110 withdrawn; LegendKeeper frozen, its automation stopped but for the nightly full snapshot) and the nightly sweeps
-(`wiki_sweep`). **W4c**: the Tiptap editor on that schema, edit in place,
-pasted content cleaned, concurrent edits; collections.
+(`wiki_sweep`). **W4c**: the editor, facts and new pages, and collections. **W4c.1**
+([ADR 0122](adr/0122-w4c1-the-prose-editor.md)): the test-flake tidy; the prose editor (Tiptap on that schema, edit in
+place, saves as owner revisions, pasted content cleaned, mentions by any name, the owner's names suggested never blocked
+as `unlinked_name` findings, concurrent edits). **W4c.2** (ADR 0123): facts and new pages. **W4c.3** (ADR 0124):
+collections.
 
 ### W5: maps, timelines and the gallery
 

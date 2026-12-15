@@ -4,7 +4,7 @@
  * fact's truth is said.
  */
 import type { MouseEvent, ReactNode } from 'react';
-import { useCallback } from 'react';
+import { createContext, useCallback, useContext } from 'react';
 import { BASE, useRoute } from '../router';
 import { useScopedApi } from '../project';
 import type { Resource } from '../hooks';
@@ -102,7 +102,15 @@ export interface InfoData {
   date: ReaderDate;
   trial: boolean;
   documents: number;
+  /** W4c.1: whether the owner may edit this wiki here (the trial always; the live wiki once it is primary). */
+  writable?: boolean;
+  /** W4c.1: the entity types, for a stub made from the editor. */
+  types?: { key: string; label: string }[];
 }
+
+/** W4c.1: the reader's info (which wiki, whether it is writable), for the parts deep in a page. */
+export const ReaderInfo = createContext<InfoData | undefined>(undefined);
+export const useReaderInfo = (): InfoData | undefined => useContext(ReaderInfo);
 
 // --------------------------------------------------------------------------------------------- the address
 

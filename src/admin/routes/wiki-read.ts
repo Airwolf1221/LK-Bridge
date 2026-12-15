@@ -34,6 +34,7 @@ import type { WikiService } from '../../wiki/service.js';
 import { WikiError } from '../../wiki/store.js';
 import { trialSlug } from '../../wiki/trial.js';
 import { AdminHttpError } from '../http.js';
+import { editorWritable } from './wiki-edit.js';
 import type { Register } from './util.js';
 
 type Q = Record<string, string | undefined>;
@@ -131,6 +132,11 @@ export const registerWikiRead: Register = (api, ctx) => {
         } catch {
           trial = false;
         }
+      // W4c.1 (ADR 0122): whether the owner may edit this wiki in the reader, and the types a new stub may take.
+      const types = svc.db
+        .prepare<[number], { key: string }>('SELECT DISTINCT key FROM types WHERE wiki_id = ? ORDER BY key')
+        .all(w.id)
+        .map((r) => ({ key: r.key, label: svc.store.typeDef(w.id, r.key)?.label ?? r.key }));
       return {
         wiki: which,
         slug,
@@ -138,6 +144,8 @@ export const registerWikiRead: Register = (api, ctx) => {
         date,
         trial,
         documents: svc.wikiDocuments(slug).length,
+        writable: editorWritable(rt.wiki?.mode, which),
+        types,
       };
     }),
   );

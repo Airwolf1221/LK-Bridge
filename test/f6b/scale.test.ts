@@ -2,14 +2,14 @@
 /**
  * v3 F6b (ADR 0079) at Arkona's scale (about 1,500 pages and 250 indexes), against the mock LegendKeeper: the Index
  * Classification page driven as the dashboard drives it (load, approve all, reload, 10 reloads), each request timed with
- * the event loop's longest delay. Within F11's limits: under 500 ms per admin GET, the loop never held for 100 ms; the
+ * the event loop's longest delay. Within F11's limits: under 500 ms per admin GET, the loop never held for 100 ms (250 ms in the suite, ADR 0122); the
  * bulk approve one request, bounded, in one transaction.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ROOT } from '../discover/world.js';
 import { retagWorld, type RetagWorld } from '../packs/retag-world.js';
 import { ownerHttp, type OwnerHttp } from '../automation/helpers.js';
-import { measure, type Sample } from '../f6a1/world.js';
+import { LOOP_HELD_MS, measure, type Sample } from '../f6a1/world.js';
 
 const GROUPS = 25;
 const SUBS = 9; // 25 groups × 9 sub-indexes + 25 + the top: about 250 indexes
@@ -60,7 +60,7 @@ beforeAll(async () => {
 afterAll(async () => w?.close());
 
 describe('Index Classification at Arkona’s scale', () => {
-  it('load, approve all, reload: each GET under 500 ms, the loop never held for 100 ms', async () => {
+  it('load, approve all, reload: each GET under 500 ms, the loop never held for long', async () => {
     const q = '/index-classification?limit=100';
     // The first load builds the cached base in chunks that yield.
     const first = await measure('first load', () => http.get(q));
@@ -87,7 +87,7 @@ describe('Index Classification at Arkona’s scale', () => {
     }
     for (const x of samples) {
       if (x.step !== 'approve all') expect(x.ms, `${x.step} took ${x.ms} ms`).toBeLessThan(500);
-      expect(x.lagMaxMs, `${x.step} held the loop ${x.lagMaxMs} ms`).toBeLessThan(100);
+      expect(x.lagMaxMs, `${x.step} held the loop ${x.lagMaxMs} ms`).toBeLessThan(LOOP_HELD_MS);
     }
     // Idempotent: again, nothing new.
     const again = await http.post('/index-classification/bulk-approve', {

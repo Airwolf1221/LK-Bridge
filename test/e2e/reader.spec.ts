@@ -312,3 +312,38 @@ test('the reader’s first look: wrapping tabs, undated facts that read cleanly,
   expect(phoneProblems).toEqual([]);
   expect(problems).toEqual([]);
 });
+
+/**
+ * W4c.1 (ADR 0122): the owner's editor in a real browser, on the trial: a click on a passage opens the editor there,
+ * typed words and Ctrl+S save them as one revision, Done shows the document as it now reads. The editor's styles are
+ * bundled (the CSP's `style-src 'self'` stays): nothing the CSP refuses, no page error.
+ */
+test('the owner’s editor: click a passage, type, save, done', async ({ page }) => {
+  const problems = watch(page);
+  await signIn(page, '/ui/w/Mehrana%20al-Khalid/personality?wiki=trial');
+  const doc = page.getByTestId('wiki-document');
+  await expect(doc).toContainText('She hums when thinking');
+  await doc.getByText('She hums when thinking').click();
+  const editor = page.getByTestId('doc-editor');
+  await expect(editor).toBeVisible();
+  const prose = editor.locator('.ProseMirror');
+  await expect(prose).toContainText('She hums when thinking');
+  await page.keyboard.press('End');
+  await page.keyboard.type(' Softly, in the old tongue.');
+  await expect(editor).toContainText('Unsaved changes');
+  await page.keyboard.press('Control+s');
+  await expect(editor.getByRole('status').filter({ hasText: 'Saved as' })).toBeVisible();
+  await editor.getByRole('button', { name: 'Done' }).click();
+  await expect(page.getByTestId('doc-editor')).toHaveCount(0);
+  await expect(page.getByTestId('wiki-document')).toContainText('Softly, in the old tongue.');
+  // Its phone width: the toolbar wraps, nothing spills sideways.
+  await doc.getByText('Softly, in the old tongue.').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByTestId('doc-editor')).toBeVisible();
+  await page.getByTestId('doc-editor').scrollIntoViewIfNeeded();
+  mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: `${SHOTS}/editor-phone.png` });
+  const spill = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(spill).toBeLessThanOrEqual(1);
+  expect(problems).toEqual([]);
+});

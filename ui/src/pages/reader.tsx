@@ -15,7 +15,15 @@ import { ApiError } from '../api';
 import { Loading } from '../components';
 import { Link, useRoute } from '../router';
 import { useProject, useProjectApi } from '../project';
-import { paramsOf, useGo, useReadApi, useReaderParams, WLink, type InfoData } from '../reader/common';
+import {
+  paramsOf,
+  ReaderInfo,
+  useGo,
+  useReadApi,
+  useReaderParams,
+  WLink,
+  type InfoData,
+} from '../reader/common';
 import { EntityView, WikiDocumentView } from '../reader/entity';
 import { StoryView } from '../reader/story';
 import {
@@ -232,7 +240,9 @@ export function ReaderPage() {
         ) : !ready || !info.data ? (
           <Loading />
         ) : (
-          <Body />
+          <ReaderInfo.Provider value={info.data}>
+            <Body />
+          </ReaderInfo.Provider>
         )}
       </main>
     </div>

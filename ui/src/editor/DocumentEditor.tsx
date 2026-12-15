@@ -1,0 +1,1270 @@
+/**
+ * W4c.1 (ADR 0122; design 5C, 5E): the owner's editor, in place in the reader. There is no edit mode: clicking a
+ * passage of a document opens the document for editing where it stands, with the caret where the owner clicked.
+ *
+ * - Saving (the Save button, or Ctrl/⌘+S) makes one revision by the owner, straight away, on Wiki review with Revert.
+ * - Unsaved work is kept as a local draft (a reload or a lost connection loses nothing) and leaving asks first.
+ * - Changes others make meanwhile (an agent, the nightly sweep) are noticed: a passage the owner has not touched is
+ *   brought in; one the owner changed is shown beside the owner's version, to keep mine, take theirs or merge by hand.
+ * - New proper names are noticed and offered for linking (likely matches first), a stub, or "not an entity"; none is
+ *   required, and names left unlinked are listed for enrichment after the save.
+ * - A check that refuses the save says why in words, with the edit still open; the checks' findings are shown briefly
+ *   after a save, never stopping it.
+ */
+import type { Editor } from '@tiptap/core';
+import { TextSelection } from '@tiptap/pm/state';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ApiError } from '../api';
+import { useProjectApi } from '../project';
+import { useLeaveGuard } from '../router';
+import { blocksToDoc, docToHtml } from '../../../src/wiki/schema';
+import type { BlockContent } from '../../../src/wiki/content';
+import {
+  addBlockAfter,
+  createWikiEditor,
+  deleteBlock,
+  insertFact,
+  insertMention,
+  insertTable,
+  kindOf,
+  linkName,
+  marksCommands,
+  moveBlock,
+  newBlockUid,
+  setKind,
+  setLink,
+  tableCommands,
+  triggerAt,
+  type BlockKind,
+  type EditorHooks,
+  type Trigger,
+} from './behaviour';
+import { storedHref } from './extensions';
+import {
+  addTheirs,
+  caretInBlock,
+  draftKey,
+  dropDraft,
+  editorBlocks,
+  findBlock,
+  readDraft,
+  referencesOf,
+  savePayload,
+  stableJson,
+  takeTheirs,
+  writeDraft,
+  type Draft,
+  type SavePayload,
+  type Theirs,
+} from './session';
+import { undo, redo } from '@tiptap/pm/history';
+import type { Command } from '@tiptap/pm/state';
+
+interface Refs {
+  entities: Record<
+    string,
+    { name: string; type: string; typeLabel: string; href: string; gone?: true; formerly?: string[] }
+  >;
+  facts: Record<string, { value: string; status: string; title: string; gone?: string }>;
+}
+interface OpenedDocument {
+  wiki: string;
+  document: {
+    uid: string;
+    name: string;
+    kind: string;
+    scope: string[];
+    entity: { uid: string; name: string; type: string } | null;
+  };
+  blocks: { uid: string; version: number; content: BlockContent }[];
+  refs: Refs;
+  writable: boolean;
+}
+interface Choice {
+  uid: string;
+  name: string;
+  type: string;
+  typeLabel: string;
+  matched: string;
+  formerly: boolean;
+  stub: boolean;
+}
+interface OfferedName {
+  name: string;
+  blocks: string[];
+  sentence: string;
+  candidates: { uid: string; name: string; type: string }[];
+}
+interface Conflict {
+  uid: string;
+  mine: 'edited' | 'deleted';
+  theirs: Theirs;
+}
+type NameChoice = { name: string; stub?: { type: string }; notEntity?: string };
+
+/** How often others' changes are looked for while the editor is open (and whenever the window comes back). */
+const CHANGES_EVERY_MS = 30_000;
+
+const KINDS: [BlockKind, string][] = [
+  ['paragraph', 'Paragraph'],
+  ['h1', 'Heading 1'],
+  ['h2', 'Heading 2'],
+  ['h3', 'Heading 3'],
+  ['h4', 'Heading 4'],
+  ['quote', 'Quote'],
+  ['bullets', 'Bulleted list'],
+  ['numbers', 'Numbered list'],
+  ['code', 'Code'],
+];
+
+const who = (author: string | null) =>
+  !author
+    ? 'someone'
+    : author === 'owner'
+      ? 'you, elsewhere'
+      : author.startsWith('mcp:')
+        ? 'an agent'
+        : author;
+
+/** A stored block drawn as the reader draws it (for the side-by-side view of a conflict). */
+function BlockPreview({ content, refs }: { content: BlockContent | null; refs: Refs }) {
+  const box = useRef<HTMLDivElement>(null);
+  const html = useMemo(() => {
+    if (!content) return '';
+    const { frames: _f, ...rest } = content;
+    void _f;
+    return docToHtml(blocksToDoc([{ uid: 'b_preview', content: rest }]));
+  }, [content]);
+  useEffect(() => {
+    const root = box.current;
+    if (!root) return;
+    for (const f of root.querySelectorAll<HTMLElement>('.wiki-fact[data-fact]')) {
+      const r = refs.facts[f.dataset.fact ?? ''];
+      if (r) f.textContent = r.value;
+    }
+  }, [html, refs]);
+  if (!content) return <p className="muted">Deleted.</p>;
+  // docToHtml escapes every text and shows only safe links (the reader's own HTML).
+  return <div ref={box} className="wiki-prose editor-preview" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+export function DocumentEditor({
+  uid,
+  wiki,
+  types,
+  startAt,
+  onClose,
+}: {
+  uid: string;
+  wiki: 'live' | 'trial';
+  types: { key: string; label: string }[];
+  /** Where the owner clicked: the block, and the point (the caret goes there). */
+  startAt: { block: string | null; x: number; y: number } | null;
+  onClose: (saved: boolean) => void;
+}) {
+  const api = useProjectApi();
+  const q = wiki === 'trial' ? 'wiki=trial' : '';
+  const path = useCallback(
+    (p: string) => `/wiki/edit/${p}${q ? `${p.includes('?') ? '&' : '?'}${q}` : ''}`,
+    [q],
+  );
+  const key = draftKey(wiki, uid);
+
+  const mount = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<Editor | null>(null);
+  const [opened, setOpened] = useState<OpenedDocument | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const refs = useRef<Refs>({ entities: {}, facts: {} });
+  const views = useRef(new Set<{ redraw(): void }>());
+  const base = useRef<Record<string, number>>({});
+  const original = useRef(new Map<string, string>());
+  const images = useRef(new Set<string>());
+  const names = useRef(new Map<string, NameChoice>());
+
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [savedOnce, setSavedOnce] = useState(false);
+  const [status, setStatus] = useState<{
+    text: string;
+    tone: 'ok' | 'bad' | 'info';
+    lines?: string[];
+  } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [draftNote, setDraftNote] = useState<string | null>(null);
+  const [conflicts, setConflicts] = useState<Conflict[]>([]);
+  const [pinned, setPinned] = useState<Theirs[]>([]);
+  const [kind, setKindState] = useState<BlockKind | 'other'>('other');
+  const [inTable, setInTable] = useState(false);
+  const [trigger, setTrigger] = useState<Trigger | null>(null);
+  const [choices, setChoices] = useState<Choice[]>([]);
+  const [active, setActive] = useState(0);
+  const [offered, setOffered] = useState<OfferedName[]>([]);
+  const [nameChoices, setNameChoices] = useState<Record<string, NameChoice>>({});
+  const [mentionAt, setMentionAt] = useState<number | null>(null);
+  const [factPicker, setFactPicker] = useState(false);
+  const [linkAsk, setLinkAsk] = useState<string | null>(null);
+
+  useLeaveGuard(
+    dirty ? 'You have unsaved changes to this document. Leave anyway? (They are kept as a draft.)' : null,
+  );
+  useEffect(() => {
+    if (!dirty) return;
+    const on = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', on);
+    return () => window.removeEventListener('beforeunload', on);
+  }, [dirty]);
+
+  /** Learns what new references show (mentions and fact references the editor has not drawn yet). */
+  const learn = useCallback(
+    async (blocks: readonly (BlockContent | null)[]) => {
+      const want = referencesOf(blocks);
+      const entities = want.entities.filter((e) => !refs.current.entities[e]);
+      const facts = want.facts.filter((f) => !refs.current.facts[f]);
+      if (!entities.length && !facts.length) return;
+      try {
+        const r = await api.post<Refs>(path('refs'), { entities, facts });
+        refs.current = {
+          entities: { ...refs.current.entities, ...r.entities },
+          facts: { ...refs.current.facts, ...r.facts },
+        };
+        for (const v of views.current) v.redraw();
+      } catch {
+        // Drawn with their stored words until the next try.
+      }
+    },
+    [api, path],
+  );
+
+  // ----------------------------------------------------------------------------------------------- opening
+
+  useEffect(() => {
+    let gone = false;
+    api
+      .get<OpenedDocument>(path(`document?uid=${encodeURIComponent(uid)}`))
+      .then((d) => {
+        if (!gone) setOpened(d);
+      })
+      .catch((e: unknown) => {
+        if (!gone)
+          setLoadError(e instanceof ApiError ? e.message : 'The document could not be opened for editing.');
+      });
+    return () => {
+      gone = true;
+    };
+  }, [api, path, uid]);
+
+  const recompute = useRef<() => void>(() => undefined);
+  const draftTimer = useRef<number | null>(null);
+  const namesTimer = useRef<number | null>(null);
+
+  const onKeyHook = useRef<(e: KeyboardEvent) => boolean>(() => false);
+  const lookRef = useRef<() => Promise<void>>(() => Promise.resolve());
+  const saveRef = useRef<() => void>(() => undefined);
+
+  useEffect(() => {
+    if (!opened || !mount.current) return;
+    refs.current = opened.refs;
+    base.current = Object.fromEntries(opened.blocks.map((b) => [b.uid, b.version]));
+    images.current = new Set(opened.blocks.filter((b) => b.content.type === 'image').map((b) => b.uid));
+    const hooks: EditorHooks = {
+      save: () => saveRef.current(),
+      notice: (t) => setNotice(t),
+      images: () => images.current,
+      entity: (u) => refs.current.entities[u],
+      fact: (u) => refs.current.facts[u],
+      mentionClicked: (pos) => setMentionAt(pos),
+      keyHook: (e) => onKeyHook.current(e),
+      views: views.current,
+    };
+    const fresh = opened.blocks.length
+      ? (blocksToDoc(opened.blocks).toJSON() as Record<string, unknown>)
+      : { type: 'doc', content: [{ type: 'paragraph' }] };
+    const editor = createWikiEditor({
+      element: mount.current,
+      content: fresh,
+      hooks,
+      onUpdate: () => recompute.current(),
+      onSelection: (e) => {
+        setKindState(kindOf(e.state));
+        const $p = e.state.selection.$from;
+        let t = false;
+        for (let d = $p.depth; d > 0; d--) if ($p.node(d).type.name === 'table') t = true;
+        setInTable(t);
+        setTrigger(triggerAt(e.state));
+      },
+    });
+    editorRef.current = editor;
+    // What each block was as opened, in the editor's own form (so a block never touched is never "changed").
+    original.current = new Map(editorBlocks(editor.state.doc).map((b) => [b.uid, stableJson(b.content)]));
+
+    // A draft from before (a reload, a lost connection): brought back, saying so.
+    const draft = readDraft(key);
+    if (draft) {
+      try {
+        editor.commands.setContent(draft.doc, { emitUpdate: false });
+        base.current = draft.base;
+        original.current = new Map(draft.original);
+        names.current = new Map(draft.names);
+        setNameChoices(Object.fromEntries(draft.names));
+        setDraftNote(
+          `Your unsaved edit from ${new Date(draft.at).toLocaleString()} is back. Save it, or discard it to start again from the document as it is.`,
+        );
+        void learn(editorBlocks(editor.state.doc).map((b) => b.content));
+        void lookRef.current();
+      } catch {
+        dropDraft(key);
+      }
+    }
+    // The caret where the owner clicked.
+    let at: { pos: number } | null;
+    try {
+      at = startAt && startAt.x >= 0 ? editor.view.posAtCoords({ left: startAt.x, top: startAt.y }) : null;
+    } catch {
+      at = null; // no layout to place it by (the caret goes to the block's start)
+    }
+    if (at)
+      editor.view.dispatch(
+        editor.state.tr.setSelection(TextSelection.near(editor.state.doc.resolve(at.pos))),
+      );
+    else if (startAt?.block) caretInBlock(editor, startAt.block);
+    editor.view.focus();
+    recompute.current();
+    return () => {
+      editor.destroy();
+      editorRef.current = null;
+    };
+    // The editor is made once for the opened document.
+  }, [opened]);
+
+  // ----------------------------------------------------------------------------------------- what changed
+
+  const current = useCallback(() => {
+    const e = editorRef.current;
+    if (!e) return null;
+    return savePayload(uid, editorBlocks(e.state.doc), original.current, base.current);
+  }, [uid]);
+
+  recompute.current = () => {
+    if (draftTimer.current !== null) window.clearTimeout(draftTimer.current);
+    draftTimer.current = window.setTimeout(() => {
+      const e = editorRef.current;
+      const c = current();
+      if (!e || !c) return;
+      setDirty(c.dirty);
+      if (c.dirty) {
+        const d: Draft = {
+          v: 1,
+          at: Date.now(),
+          doc: e.getJSON() as Record<string, unknown>,
+          base: base.current,
+          original: [...original.current],
+          names: [...names.current],
+        };
+        if (!writeDraft(key, d)) setNotice('This browser would not keep a draft: save before you leave.');
+      } else dropDraft(key);
+      // New proper names in the changed blocks, after a pause in the typing.
+      if (namesTimer.current !== null) window.clearTimeout(namesTimer.current);
+      namesTimer.current = window.setTimeout(() => {
+        const blocks = c.changed.slice(0, 400);
+        if (!blocks.length) {
+          setOffered([]);
+          return;
+        }
+        api
+          .post<{ names: OfferedName[] }>(path('names'), { document: uid, blocks })
+          .then((r) => setOffered(r.names))
+          .catch(() => undefined);
+      }, 1200);
+    }, 300);
+  };
+
+  // -------------------------------------------------------------------------------------- others' changes
+
+  const touched = useCallback((u: string): 'edited' | 'deleted' | null => {
+    const e = editorRef.current;
+    if (!e) return null;
+    const at = findBlock(e.state.doc, u);
+    if (!at) return original.current.has(u) ? 'deleted' : null;
+    const b = editorBlocks(e.state.doc).find((x) => x.uid === u);
+    return b && original.current.get(u) !== stableJson(b.content) ? 'edited' : null;
+  }, []);
+
+  const bringIn = useCallback(
+    (r: { changed: Theirs[]; added: (Theirs & { after: string | null })[]; refs: Refs }) => {
+      const e = editorRef.current;
+      if (!e) return;
+      refs.current = {
+        entities: { ...refs.current.entities, ...r.refs.entities },
+        facts: { ...refs.current.facts, ...r.refs.facts },
+      };
+      const clash: Conflict[] = [];
+      let quiet = 0;
+      for (const t of r.changed) {
+        const mine = touched(t.uid);
+        if (mine) {
+          clash.push({ uid: t.uid, mine, theirs: t });
+          continue;
+        }
+        takeTheirs(e, t);
+        if (t.version === null) {
+          delete base.current[t.uid];
+          original.current.delete(t.uid);
+        } else {
+          base.current[t.uid] = t.version;
+          const now = editorBlocks(e.state.doc).find((b) => b.uid === t.uid);
+          if (now) original.current.set(t.uid, stableJson(now.content));
+        }
+        quiet++;
+      }
+      for (const t of r.added) {
+        addTheirs(e, t);
+        if (t.version !== null) base.current[t.uid] = t.version;
+        const now = editorBlocks(e.state.doc).find((b) => b.uid === t.uid);
+        if (now) original.current.set(t.uid, stableJson(now.content));
+        quiet++;
+      }
+      for (const v of views.current) v.redraw();
+      if (quiet) {
+        const by = [...new Set([...r.changed, ...r.added].map((t) => who(t.author)))].join(' and ');
+        setNotice(
+          `${quiet === 1 ? 'A passage was' : `${quiet} passages were`} changed by ${by} while you were editing: brought in where you had not changed it.`,
+        );
+      }
+      if (clash.length)
+        setConflicts((was) => [...was.filter((c) => !clash.some((x) => x.uid === c.uid)), ...clash]);
+      recompute.current();
+    },
+    [touched],
+  );
+
+  const lookForChanges = useCallback(async () => {
+    if (!editorRef.current) return;
+    try {
+      const r = await api.post<{
+        changed: Theirs[];
+        added: (Theirs & { after: string | null })[];
+        refs: Refs;
+      }>(path('changes'), { document: uid, base: base.current });
+      if (r.changed.length || r.added.length) bringIn(r);
+    } catch {
+      // Looked for again later, and at the latest when saving.
+    }
+  }, [api, path, uid, bringIn]);
+
+  lookRef.current = lookForChanges;
+  useEffect(() => {
+    if (!opened) return;
+    const t = window.setInterval(() => void lookForChanges(), CHANGES_EVERY_MS);
+    const on = () => void lookForChanges();
+    window.addEventListener('focus', on);
+    return () => {
+      window.clearInterval(t);
+      window.removeEventListener('focus', on);
+    };
+  }, [opened, lookForChanges]);
+
+  const resolve = (c: Conflict, how: 'mine' | 'theirs' | 'merge') => {
+    const e = editorRef.current;
+    if (!e) return;
+    if (how === 'theirs') {
+      takeTheirs(e, c.theirs);
+      if (c.theirs.version === null) {
+        delete base.current[c.uid];
+        original.current.delete(c.uid);
+      } else {
+        base.current[c.uid] = c.theirs.version;
+        const now = editorBlocks(e.state.doc).find((b) => b.uid === c.uid);
+        if (now) original.current.set(c.uid, stableJson(now.content));
+      }
+    } else if (c.theirs.version === null) {
+      // They deleted it and you keep yours: it comes back as a new passage.
+      const at = findBlock(e.state.doc, c.uid);
+      if (at) e.view.dispatch(e.state.tr.setNodeAttribute(at.pos, 'uid', newBlockUid()));
+      delete base.current[c.uid];
+      original.current.delete(c.uid);
+    } else {
+      base.current[c.uid] = c.theirs.version;
+      if (c.mine === 'deleted') original.current.set(c.uid, stableJson(c.theirs.content));
+      if (how === 'merge') setPinned((p) => [...p.filter((x) => x.uid !== c.uid), c.theirs]);
+      if (how === 'merge') caretInBlock(e, c.uid);
+    }
+    setConflicts((was) => was.filter((x) => x.uid !== c.uid));
+    recompute.current();
+    if (how === 'merge') e.view.focus();
+  };
+
+  // ----------------------------------------------------------------------------------------------- saving
+
+  const save = useCallback(async () => {
+    const e = editorRef.current;
+    const c = current();
+    if (!e || !c || saving) return;
+    if (conflicts.length) {
+      setStatus({ text: 'Choose what to keep for each passage below before saving.', tone: 'bad' });
+      return;
+    }
+    if (!c.dirty) {
+      setStatus({ text: 'Nothing to save: the document is as it was.', tone: 'info' });
+      return;
+    }
+    const payload: SavePayload = { ...c.payload };
+    const present = new Set(offered.map((n) => n.name.toLowerCase()));
+    const chosen = Object.values(nameChoices).filter((n) => present.has(n.name.toLowerCase()));
+    if (chosen.length) payload.names = chosen;
+    setSaving(true);
+    setStatus(null);
+    try {
+      const r = await api.post<{
+        revision: string | null;
+        versions: Record<string, number>;
+        unlinked: { name: string; blocks: string[] }[];
+        message: string;
+        result: { findings?: { kind: string; text: string }[] } | null;
+      }>(path('save'), payload);
+      base.current = { ...r.versions };
+      original.current = new Map(editorBlocks(e.state.doc).map((b) => [b.uid, stableJson(b.content)]));
+      names.current = new Map();
+      setNameChoices({});
+      setOffered([]);
+      setPinned([]);
+      dropDraft(key);
+      setDraftNote(null);
+      setDirty(false);
+      setSavedOnce(true);
+      const found = (r.result?.findings ?? []).filter((f) => f.kind !== 'unlinked_name');
+      setStatus({
+        text: r.message,
+        tone: 'ok',
+        ...(found.length ? { lines: found.slice(0, 5).map((f) => f.text) } : {}),
+      });
+      // The checks' findings are shown briefly, never stopping anything.
+      window.setTimeout(() => setStatus((s) => (s?.tone === 'ok' ? null : s)), 15_000);
+      // Chosen stubs now exist: their mentions can be drawn.
+      void learn(editorBlocks(e.state.doc).map((b) => b.content));
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'EDIT_CONFLICT') {
+        const x = err.extra as { conflicts?: Conflict[]; refs?: Refs };
+        if (x.refs)
+          refs.current = {
+            entities: { ...refs.current.entities, ...x.refs.entities },
+            facts: { ...refs.current.facts, ...x.refs.facts },
+          };
+        setConflicts(x.conflicts ?? []);
+        setStatus({ text: err.message, tone: 'bad' });
+        // Everything else others changed meanwhile, brought in too.
+        void lookForChanges();
+      } else
+        setStatus({
+          text: `Not saved: ${err instanceof Error ? err.message : 'the bridge could not be reached.'} Your edit is still open${err instanceof ApiError ? '' : ' and kept as a draft'}.`,
+          tone: 'bad',
+        });
+    } finally {
+      setSaving(false);
+    }
+  }, [api, path, current, saving, conflicts.length, offered, nameChoices, key, learn, lookForChanges]);
+  saveRef.current = () => void save();
+
+  // Ctrl/⌘+S anywhere on the page while the editor is open (the toolbar, a panel).
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void save();
+      }
+    };
+    window.addEventListener('keydown', on);
+    return () => window.removeEventListener('keydown', on);
+  }, [save]);
+
+  const done = () => {
+    if (
+      dirty &&
+      !window.confirm('You have unsaved changes. Close the editor anyway? (They are kept as a draft.)')
+    )
+      return;
+    onClose(savedOnce);
+  };
+
+  const discard = () => {
+    if (!window.confirm('Discard your unsaved edit and go back to the document as it is?')) return;
+    dropDraft(key);
+    setDirty(false);
+    onClose(savedOnce);
+  };
+
+  // ------------------------------------------------------------------------------------------- mentions
+
+  useEffect(() => {
+    if (!trigger || !trigger.query.trim()) {
+      setChoices([]);
+      return;
+    }
+    let gone = false;
+    const t = window.setTimeout(() => {
+      api
+        .get<{ choices: Choice[] }>(path(`mentions?q=${encodeURIComponent(trigger.query.trim())}`))
+        .then((r) => {
+          if (gone) return;
+          setChoices(r.choices);
+          setActive(0);
+        })
+        .catch(() => undefined);
+    }, 150);
+    return () => {
+      gone = true;
+      window.clearTimeout(t);
+    };
+  }, [api, path, trigger]);
+
+  const pick = useCallback(
+    (c: Choice) => {
+      const e = editorRef.current;
+      if (!e || !trigger) return;
+      refs.current.entities[c.uid] = {
+        name: c.name,
+        type: c.type,
+        typeLabel: c.typeLabel,
+        href: `/ui/w/${c.uid}`,
+        ...(c.formerly ? { formerly: [c.matched] } : {}),
+      };
+      insertMention(trigger, c.uid, c.formerly ? c.matched : c.name)(e.state, e.view.dispatch);
+      setTrigger(null);
+      setChoices([]);
+      e.view.focus();
+    },
+    [trigger],
+  );
+
+  onKeyHook.current = (ev) => {
+    if (!trigger || !choices.length) return false;
+    if (ev.key === 'ArrowDown') {
+      setActive((a) => (a + 1) % choices.length);
+      return true;
+    }
+    if (ev.key === 'ArrowUp') {
+      setActive((a) => (a - 1 + choices.length) % choices.length);
+      return true;
+    }
+    if (ev.key === 'Enter' || ev.key === 'Tab') {
+      pick(choices[active] ?? choices[0]!);
+      return true;
+    }
+    if (ev.key === 'Escape') {
+      setChoices([]);
+      setTrigger(null);
+      return true;
+    }
+    return false;
+  };
+
+  // --------------------------------------------------------------------------------------------- the toolbar
+
+  const run = (cmd: Command) => {
+    const e = editorRef.current;
+    if (!e) return;
+    cmd(e.state, e.view.dispatch, e.view);
+    e.view.focus();
+  };
+
+  const askLink = () => {
+    const e = editorRef.current;
+    if (!e) return;
+    if (e.state.selection.empty) {
+      setNotice('Select the words to link first.');
+      return;
+    }
+    setLinkAsk('');
+  };
+  const applyLink = (raw: string) => {
+    const href = raw.trim() ? storedHref(raw) : null;
+    if (raw.trim() && !href) {
+      setNotice(
+        'That address can’t be a link: use one starting http://, https:// or mailto:, or a page of the wiki.',
+      );
+      return;
+    }
+    run(setLink(href));
+    setLinkAsk(null);
+  };
+
+  const mention = mentionAt !== null ? editorRef.current?.state.doc.nodeAt(mentionAt) : null;
+
+  const nameChoose = (n: OfferedName, c: NameChoice | null) => {
+    const k = n.name.toLowerCase();
+    if (c) names.current.set(k, c);
+    else names.current.delete(k);
+    setNameChoices(Object.fromEntries(names.current));
+    recompute.current();
+  };
+
+  const linkTo = (n: OfferedName, entity: { uid: string; name: string; type: string }) => {
+    const e = editorRef.current;
+    if (!e) return;
+    const tr = linkName(e.state, new Set(n.blocks), n.name, entity.uid);
+    if (!tr) {
+      setNotice(`“${n.name}” is no longer written as plain words here.`);
+      return;
+    }
+    refs.current.entities[entity.uid] ??= {
+      name: entity.name,
+      type: entity.type,
+      typeLabel: entity.type,
+      href: `/ui/w/${entity.uid}`,
+    };
+    e.view.dispatch(tr);
+    void learn([...editorBlocks(e.state.doc).map((b) => b.content)]);
+    nameChoose(n, null);
+    setOffered((o) => o.filter((x) => x.name !== n.name));
+  };
+
+  if (loadError)
+    return (
+      <p className="note note-bad" role="alert">
+        {loadError}{' '}
+        <button type="button" className="link-button" onClick={() => onClose(false)}>
+          Back to reading
+        </button>
+      </p>
+    );
+
+  return (
+    <div className="doc-editor" data-testid="doc-editor">
+      <div className="editor-toolbar" role="toolbar" aria-label="Editing">
+        <div className="editor-tools">
+          <select
+            aria-label="Kind of passage"
+            value={kind === 'other' ? '' : kind}
+            onChange={(e) => e.target.value && run(setKind(e.target.value as BlockKind))}
+          >
+            <option value="" disabled>
+              Passage…
+            </option>
+            {KINDS.map(([k, label]) => (
+              <option key={k} value={k}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <Tool label="Bold (Ctrl+B)" onClick={() => run(marksCommands.bold)}>
+            <strong>B</strong>
+          </Tool>
+          <Tool label="Italic (Ctrl+I)" onClick={() => run(marksCommands.italic)}>
+            <em>I</em>
+          </Tool>
+          <Tool label="Underline (Ctrl+U)" onClick={() => run(marksCommands.underline)}>
+            <u>U</u>
+          </Tool>
+          <Tool label="Strike through" onClick={() => run(marksCommands.strike)}>
+            <s>S</s>
+          </Tool>
+          <Tool label="Link" onClick={askLink}>
+            Link
+          </Tool>
+          <Tool
+            label="Mention an entity (or type @ or [[)"
+            onClick={() => {
+              const e = editorRef.current;
+              if (!e) return;
+              e.view.dispatch(e.state.tr.insertText(' @'));
+              e.view.focus();
+            }}
+          >
+            @
+          </Tool>
+          <Tool label="Insert a fact" onClick={() => setFactPicker(true)}>
+            Fact
+          </Tool>
+          <Tool label="Insert a table" onClick={() => run(insertTable)}>
+            Table
+          </Tool>
+          {inTable && (
+            <>
+              <Tool label="Add a row" onClick={() => run(tableCommands.addRow)}>
+                +Row
+              </Tool>
+              <Tool label="Add a column" onClick={() => run(tableCommands.addColumn)}>
+                +Col
+              </Tool>
+              <Tool label="Delete the row" onClick={() => run(tableCommands.deleteRow)}>
+                −Row
+              </Tool>
+              <Tool label="Delete the column" onClick={() => run(tableCommands.deleteColumn)}>
+                −Col
+              </Tool>
+            </>
+          )}
+          <Tool label="New passage after this one" onClick={() => run(addBlockAfter)}>
+            +¶
+          </Tool>
+          <Tool label="Move this passage up (Alt+Shift+↑)" onClick={() => run(moveBlock(-1))}>
+            ↑
+          </Tool>
+          <Tool label="Move this passage down (Alt+Shift+↓)" onClick={() => run(moveBlock(1))}>
+            ↓
+          </Tool>
+          <Tool label="Delete this passage" onClick={() => run(deleteBlock)}>
+            Delete
+          </Tool>
+          <Tool label="Undo (Ctrl+Z)" onClick={() => run(undo)}>
+            ↶
+          </Tool>
+          <Tool label="Redo (Ctrl+Y)" onClick={() => run(redo)}>
+            ↷
+          </Tool>
+        </div>
+        <span className="editor-toolbar-end">
+          <span className="muted small-text" aria-live="polite">
+            {saving ? 'Saving…' : dirty ? 'Unsaved changes' : savedOnce ? 'Saved' : ''}
+          </span>
+          <button type="button" className="primary" onClick={() => void save()} disabled={saving}>
+            Save
+          </button>
+          <button type="button" onClick={done}>
+            Done
+          </button>
+        </span>
+      </div>
+
+      {linkAsk !== null && (
+        <form
+          className="editor-panel"
+          onSubmit={(e) => {
+            e.preventDefault();
+            applyLink(linkAsk);
+          }}
+        >
+          <label>
+            Link address{' '}
+            <input
+              autoFocus
+              value={linkAsk}
+              placeholder="https://… (empty to remove the link)"
+              onChange={(e) => setLinkAsk(e.target.value)}
+            />
+          </label>{' '}
+          <button type="submit">Set</button>{' '}
+          <button type="button" className="link-button" onClick={() => setLinkAsk(null)}>
+            Cancel
+          </button>
+        </form>
+      )}
+
+      {draftNote && (
+        <p className="note editor-note" role="status">
+          {draftNote}{' '}
+          <button type="button" className="link-button" onClick={discard}>
+            Discard it
+          </button>
+        </p>
+      )}
+      {notice && (
+        <p className="note editor-note" role="status">
+          {notice}{' '}
+          <button type="button" className="link-button" onClick={() => setNotice(null)}>
+            OK
+          </button>
+        </p>
+      )}
+      {status && (
+        <div
+          className={`note editor-note ${status.tone === 'bad' ? 'note-bad' : ''}`}
+          role={status.tone === 'bad' ? 'alert' : 'status'}
+        >
+          {status.text}
+          {status.lines && (
+            <ul className="plain-list small-text">
+              {status.lines.map((l, i) => (
+                <li key={i}>{l}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {conflicts.map((c) => (
+        <section key={c.uid} className="editor-conflict" aria-label="A passage changed by someone else">
+          <p>
+            <strong>
+              This passage was {c.theirs.version === null ? 'deleted' : 'changed'} by {who(c.theirs.author)}
+            </strong>
+            {c.theirs.summary ? ` (“${c.theirs.summary}”)` : ''} while you{' '}
+            {c.mine === 'deleted' ? 'deleted it' : 'were changing it'}.
+          </p>
+          <div className="editor-sides">
+            <div>
+              <h3>Yours</h3>
+              {c.mine === 'deleted' ? (
+                <p className="muted">You deleted it.</p>
+              ) : (
+                <MineNow editor={editorRef.current} uid={c.uid} refs={refs.current} />
+              )}
+            </div>
+            <div>
+              <h3>Theirs</h3>
+              <BlockPreview content={c.theirs.content} refs={refs.current} />
+            </div>
+          </div>
+          <p className="editor-actions">
+            <button type="button" onClick={() => resolve(c, 'mine')}>
+              Keep mine
+            </button>
+            <button type="button" onClick={() => resolve(c, 'theirs')}>
+              Take theirs
+            </button>
+            {c.mine === 'edited' && c.theirs.content && (
+              <button type="button" onClick={() => resolve(c, 'merge')}>
+                Merge by hand
+              </button>
+            )}
+          </p>
+        </section>
+      ))}
+
+      {pinned.map((t) => (
+        <aside key={t.uid} className="editor-pinned" aria-label="Their version, for merging">
+          <p className="small-text muted">
+            Their version, for merging by hand into yours (it stays here until you save).{' '}
+            <button
+              type="button"
+              className="link-button"
+              onClick={() => setPinned((p) => p.filter((x) => x.uid !== t.uid))}
+            >
+              Hide
+            </button>
+          </p>
+          <BlockPreview content={t.content} refs={refs.current} />
+        </aside>
+      ))}
+
+      {trigger && choices.length > 0 && (
+        <ul className="editor-suggest" role="listbox" aria-label="Entities to mention">
+          {choices.map((c, i) => (
+            <li
+              key={c.uid}
+              role="option"
+              aria-selected={i === active}
+              className={i === active ? 'on' : ''}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                pick(c);
+              }}
+            >
+              <span>{c.name}</span>{' '}
+              {c.formerly && <span className="muted small-text">formerly {c.matched}</span>}{' '}
+              <span className="muted small-text">
+                {c.typeLabel}
+                {c.stub ? ' · stub' : ''}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {mention && mention.type.name === 'mention' && mentionAt !== null && (
+        <MentionPanel
+          node={{
+            entity: String(mention.attrs.entity),
+            words: String(mention.attrs.words),
+            follow: mention.attrs.follow === true,
+          }}
+          entity={refs.current.entities[String(mention.attrs.entity)]}
+          onChange={(attrs) => {
+            const e = editorRef.current;
+            if (!e) return;
+            let tr = e.state.tr;
+            for (const [k, v] of Object.entries(attrs)) tr = tr.setNodeAttribute(mentionAt, k, v);
+            e.view.dispatch(tr);
+          }}
+          onUnlink={() => {
+            const e = editorRef.current;
+            if (!e) return;
+            e.view.dispatch(
+              e.state.tr.replaceWith(mentionAt, mentionAt + 1, e.schema.text(String(mention.attrs.words))),
+            );
+            setMentionAt(null);
+          }}
+          onClose={() => setMentionAt(null)}
+        />
+      )}
+
+      {factPicker && opened && (
+        <FactPicker
+          path={path}
+          entity={opened.document.entity}
+          onPick={(f) => {
+            refs.current.facts[f.fact] = { value: f.value, status: f.status, title: f.title };
+            run(insertFact(f.fact));
+            setFactPicker(false);
+          }}
+          onClose={() => setFactPicker(false)}
+        />
+      )}
+
+      <div ref={mount} className="editor-surface" />
+
+      {offered.length > 0 && (
+        <section className="editor-names" aria-label="New names">
+          <h3>New names in your words</h3>
+          <p className="muted small-text">
+            Link each to its entity, make a stub, or mark it not an entity. None is needed to save: a name
+            left as it is is listed for enrichment.
+          </p>
+          <ul className="plain-list">
+            {offered.map((n) => (
+              <NameRow
+                key={n.name}
+                name={n}
+                choice={nameChoices[n.name.toLowerCase()] ?? null}
+                types={types}
+                onLink={(e) => linkTo(n, e)}
+                onChoose={(c) => nameChoose(n, c)}
+              />
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}
+
+function Tool({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      className="tool"
+      aria-label={label}
+      title={label}
+      // Keeps the selection in the editor while the button is pressed.
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onClick}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** The owner's current version of a block, as the reader would draw it. */
+function MineNow({ editor, uid, refs }: { editor: Editor | null; uid: string; refs: Refs }) {
+  const b = editor ? editorBlocks(editor.state.doc).find((x) => x.uid === uid) : undefined;
+  return <BlockPreview content={b?.content ?? null} refs={refs} />;
+}
+
+function MentionPanel({
+  node,
+  entity,
+  onChange,
+  onUnlink,
+  onClose,
+}: {
+  node: { entity: string; words: string; follow: boolean };
+  entity: Refs['entities'][string] | undefined;
+  onChange: (attrs: Record<string, unknown>) => void;
+  onUnlink: () => void;
+  onClose: () => void;
+}) {
+  const [words, setWords] = useState(node.words);
+  return (
+    <div className="editor-panel" role="dialog" aria-label="The mention">
+      <p>
+        Mentions <strong>{entity?.name ?? node.entity}</strong>
+        {entity?.typeLabel ? <span className="muted small-text"> · {entity.typeLabel}</span> : null}
+        {entity?.gone ? <span className="muted small-text"> · no longer in the wiki</span> : null}
+      </p>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={node.follow}
+          onChange={(e) => onChange({ follow: e.target.checked })}
+        />{' '}
+        Follow its current name (show “{entity?.name ?? '…'}” however it is renamed, instead of the words
+        written)
+      </label>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (words.trim()) onChange({ words: words.trim() });
+        }}
+      >
+        <label>
+          Words written <input value={words} onChange={(e) => setWords(e.target.value)} />
+        </label>{' '}
+        <button type="submit">Change</button>
+      </form>
+      <p className="editor-actions">
+        <button type="button" onClick={onUnlink}>
+          Remove the link (keep the words)
+        </button>
+        <button type="button" className="link-button" onClick={onClose}>
+          Close
+        </button>
+      </p>
+    </div>
+  );
+}
+
+interface PickedFact {
+  fact: string;
+  label: string;
+  value: string;
+  status: string;
+  title: string;
+}
+
+function FactPicker({
+  path,
+  entity,
+  onPick,
+  onClose,
+}: {
+  path: (p: string) => string;
+  entity: { uid: string; name: string } | null;
+  onPick: (f: PickedFact) => void;
+  onClose: () => void;
+}) {
+  const api = useProjectApi();
+  const [of, setOf] = useState(entity);
+  const [facts, setFacts] = useState<PickedFact[] | null>(null);
+  const [find, setFind] = useState('');
+  const [found, setFound] = useState<Choice[]>([]);
+  useEffect(() => {
+    if (!of) return;
+    setFacts(null);
+    api
+      .get<{ facts: PickedFact[] }>(path(`facts?entity=${encodeURIComponent(of.uid)}`))
+      .then((r) => setFacts(r.facts))
+      .catch(() => setFacts([]));
+  }, [api, path, of]);
+  useEffect(() => {
+    if (!find.trim()) {
+      setFound([]);
+      return;
+    }
+    const t = window.setTimeout(() => {
+      api
+        .get<{ choices: Choice[] }>(path(`mentions?q=${encodeURIComponent(find.trim())}`))
+        .then((r) => setFound(r.choices))
+        .catch(() => undefined);
+    }, 200);
+    return () => window.clearTimeout(t);
+  }, [api, path, find]);
+  return (
+    <div className="editor-panel" role="dialog" aria-label="Insert a fact">
+      <p>
+        Facts of <strong>{of?.name ?? '…'}</strong>{' '}
+        <button type="button" className="link-button" onClick={onClose}>
+          Close
+        </button>
+      </p>
+      <label>
+        Another entity{' '}
+        <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Any of its names" />
+      </label>
+      {found.length > 0 && (
+        <ul className="plain-list">
+          {found.map((c) => (
+            <li key={c.uid}>
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => {
+                  setOf({ uid: c.uid, name: c.name });
+                  setFind('');
+                }}
+              >
+                {c.name}
+              </button>{' '}
+              <span className="muted small-text">{c.typeLabel}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {facts === null ? (
+        <p className="muted">Loading its facts…</p>
+      ) : facts.length === 0 ? (
+        <p className="muted">No facts to insert.</p>
+      ) : (
+        <ul className="plain-list editor-facts">
+          {facts.map((f) => (
+            <li key={f.fact}>
+              <button type="button" className="link-button" onClick={() => onPick(f)}>
+                <span className="muted small-text">{f.label}:</span> {f.value}
+                {f.status ? <span className="muted small-text"> ({f.status})</span> : null}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function NameRow({
+  name,
+  choice,
+  types,
+  onLink,
+  onChoose,
+}: {
+  name: OfferedName;
+  choice: NameChoice | null;
+  types: { key: string; label: string }[];
+  onLink: (e: { uid: string; name: string; type: string }) => void;
+  onChoose: (c: NameChoice | null) => void;
+}) {
+  const [stubType, setStubType] = useState(types.find((t) => t.key === 'person')?.key ?? types[0]?.key ?? '');
+  return (
+    <li className="editor-name">
+      <p>
+        <strong>“{name.name}”</strong> <span className="muted small-text">in “{name.sentence}”</span>
+      </p>
+      {choice ? (
+        <p>
+          {choice.stub
+            ? `Will be a new stub (${types.find((t) => t.key === choice.stub!.type)?.label ?? choice.stub.type}) when you save.`
+            : 'Will be marked not an entity when you save.'}{' '}
+          <button type="button" className="link-button" onClick={() => onChoose(null)}>
+            Undo
+          </button>
+        </p>
+      ) : (
+        <p className="editor-actions">
+          {name.candidates.map((c) => (
+            <button key={c.uid} type="button" onClick={() => onLink(c)}>
+              Link to {c.name} <span className="muted small-text">({c.type})</span>
+            </button>
+          ))}
+          <span className="editor-stub">
+            <select
+              aria-label={`Type of the stub for ${name.name}`}
+              value={stubType}
+              onChange={(e) => setStubType(e.target.value)}
+            >
+              {types.map((t) => (
+                <option key={t.key} value={t.key}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => stubType && onChoose({ name: name.name, stub: { type: stubType } })}
+            >
+              Make a stub
+            </button>
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              onChoose({ name: name.name, notEntity: 'Marked not an entity by the owner in the editor.' })
+            }
+          >
+            Not an entity
+          </button>
+        </p>
+      )}
+    </li>
+  );
+}

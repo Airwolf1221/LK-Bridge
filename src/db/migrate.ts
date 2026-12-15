@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { openDatabase, type Db } from './open.js';
 import {
@@ -63,7 +63,8 @@ export class MigrationError extends Error {
 }
 
 export function defaultMigrationsDir(): string {
-  return fileURLToPath(new URL('./migrations/', import.meta.url));
+  // From the module's path, not `new URL(…, import.meta.url)`: the global URL may be a DOM's (jsdom tests).
+  return join(dirname(fileURLToPath(import.meta.url)), 'migrations') + '/';
 }
 
 export function loadMigrations(dir: string = defaultMigrationsDir()): Migration[] {

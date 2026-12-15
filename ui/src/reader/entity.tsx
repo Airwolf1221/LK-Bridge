@@ -3,7 +3,16 @@
  * names one click away), its type, identity facts with their truth, its portrait, its lives (the one the date falls in
  * first), a tab per document and the generated tabs, and the sidebar. Documents are shown as written.
  */
-import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import {
+  Fragment,
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+} from 'react';
 import { Badge, Empty, ErrorNote, Loading } from '../components';
 import {
   FactValue,
@@ -14,21 +23,33 @@ import {
   innerOf,
   useGo,
   useReadApi,
+  useReaderInfo,
   useReaderParams,
   type Ambiguity,
   type EntityPageData,
   type ReaderFact,
 } from './common';
+import { draftKey, readDraft } from '../editor/drafts';
+
+/** W4c.1: the editor is its own chunk, loaded when the owner first starts editing (reading stays as light as it was). */
+const DocumentEditor = lazy(() =>
+  import('../editor/DocumentEditor').then((m) => ({ default: m.DocumentEditor })),
+);
 
 /** The wiki's own HTML for one document, its links kept inside the reader and `#b_…` scrolled to and highlighted. */
 export function DocumentView({ uid, showWritten = true }: { uid: string; showWritten?: boolean }) {
   const doc = useReadApi<{ uid: string; name: string; scope: string[]; html: string; blocks: number }>(
     `document?uid=${encodeURIComponent(uid)}`,
   );
-  const { asOf } = useReaderParams();
+  const { asOf, wiki } = useReaderParams();
+  const info = useReaderInfo();
   const box = useRef<HTMLDivElement>(null);
   const go = useGo();
   const [hash, setHash] = useState(() => window.location.hash);
+  // W4c.1 (ADR 0122): no edit mode: clicking a passage opens the document for editing where it stands.
+  const [editing, setEditing] = useState<{ block: string | null; x: number; y: number } | null>(null);
+  const writable = info?.writable === true;
+  const draft = writable && !editing ? readDraft(draftKey(wiki, uid)) : null;
   useEffect(() => {
     const on = () => setHash(window.location.hash);
     window.addEventListener('hashchange', on);
@@ -51,16 +72,40 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
     if (!el) return;
     el.classList.add('wiki-highlight');
     el.scrollIntoView?.({ block: 'center' });
-  }, [html, hash]);
+  }, [html, hash, editing]);
   if (doc.error) return <ErrorNote error={doc.error} onRetry={doc.reload} />;
   if (!doc.data) return <Loading what="Loading the document…" />;
+  if (editing && writable)
+    return (
+      <Suspense fallback={<Loading what="Opening the editor…" />}>
+        <DocumentEditor
+          uid={uid}
+          wiki={wiki}
+          types={info?.types ?? []}
+          startAt={editing}
+          onClose={(saved) => {
+            setEditing(null);
+            if (saved) doc.reload();
+          }}
+        />
+      </Suspense>
+    );
   const onClick = (e: MouseEvent<HTMLDivElement>) => {
     const a = (e.target as HTMLElement).closest('a');
     const href = a?.getAttribute('href');
-    if (!a || !href || !href.startsWith('/ui/w/')) return;
-    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    e.preventDefault();
-    go(href);
+    if (a) {
+      if (!href || !href.startsWith('/ui/w/')) return;
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      go(href);
+      return;
+    }
+    if (!writable || e.button !== 0) return;
+    // Selecting words to copy them is not a click to edit.
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && sel.toString().trim()) return;
+    const block = (e.target as HTMLElement).closest<HTMLElement>('[id^="b_"]');
+    setEditing({ block: block?.id ?? null, x: e.clientX, y: e.clientY });
   };
   return (
     <>
@@ -69,11 +114,36 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
           Shown as written: a document is not changed by the date. Names, facts and the sidebar follow it.
         </p>
       )}
+      {draft && (
+        <p className="note" role="status">
+          You have an unsaved edit of this document from {new Date(draft.at).toLocaleString()}.{' '}
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => setEditing({ block: null, x: -1, y: -1 })}
+          >
+            Go back to it
+          </button>
+        </p>
+      )}
+      {writable && (
+        <p className="muted small-text edit-hint">
+          Click a passage to edit it, or{' '}
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => setEditing({ block: null, x: -1, y: -1 })}
+          >
+            edit this document
+          </button>
+          .
+        </p>
+      )}
       {doc.data.blocks === 0 && <Empty>This document has no passages yet.</Empty>}
       {/* The bridge renders this HTML from the wiki's schema: every text escaped, links only to safe addresses. */}
       <div
         ref={box}
-        className="wiki-prose"
+        className={`wiki-prose${writable ? ' wiki-prose-editable' : ''}`}
         data-testid="wiki-document"
         onClick={onClick}
         dangerouslySetInnerHTML={{ __html: doc.data.html }}

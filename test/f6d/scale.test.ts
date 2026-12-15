@@ -6,7 +6,7 @@
  *   at most 10% more than the same run without them (the median of seven interleaved runs each, as F6c's; since R4 B18
  *   the main thread's CPU time, pair by pair, with more pairs while too close to call: test/f6a1/overhead.ts);
  * - **the report** at 1,500 pages: the Templated Names page driven as the dashboard drives it (load, a status filter, a
- *   category filter, ten reloads), each GET under 500 ms, the event loop never held for 100 ms, memory flat;
+ *   category filter, ten reloads), each GET under 500 ms, the event loop never held for 100 ms (250 ms in the suite, ADR 0122), memory flat;
  * - **the status mix** of a world shaped like Arkona (its names mostly `<Subject> - <Reference Type>`; some Subjects
  *   empty; some types not yet canonical), printed for the owner's expectations.
  */
@@ -15,7 +15,7 @@ import { ROOT } from '../discover/world.js';
 import { PINNED } from '../packs/owners-world.js';
 import { PROJECT, retagWorld, type RetagWorld } from '../packs/retag-world.js';
 import { ownerHttp, type OwnerHttp } from '../automation/helpers.js';
-import { measure, type Sample } from '../f6a1/world.js';
+import { LOOP_HELD_MS, measure, type Sample } from '../f6a1/world.js';
 import { overhead, runCost } from '../f6a1/overhead.js';
 import { STATUSES } from '../../src/packs/names/template.js';
 
@@ -176,7 +176,7 @@ describe('templated names at Arkona’s scale', () => {
     expect(r.ratio, r.detail).toBeLessThanOrEqual(1.1);
   }, 900_000);
 
-  it('the Templated Names page: each GET under 500 ms, the loop never held for 100 ms, memory flat', async () => {
+  it('the Templated Names page: each GET under 500 ms, the loop never held for long, memory flat', async () => {
     const samples: (Sample & { json: any })[] = [];
     samples.push(await measure('load', () => http.get('/templated-names?limit=100')));
     samples.push(await measure('rename', () => http.get('/templated-names?status=rename&limit=100')));
@@ -188,7 +188,7 @@ describe('templated names at Arkona’s scale', () => {
     for (const x of samples) {
       expect(x.status, JSON.stringify(x.json).slice(0, 300)).toBe(200);
       expect(x.ms, `${x.step} took ${x.ms} ms`).toBeLessThan(500);
-      expect(x.lagMaxMs, `${x.step} held the loop ${x.lagMaxMs} ms`).toBeLessThan(100);
+      expect(x.lagMaxMs, `${x.step} held the loop ${x.lagMaxMs} ms`).toBeLessThan(LOOP_HELD_MS);
     }
     expect(samples[0]!.json.report.total).toBeGreaterThanOrEqual(PAGES * 0.97);
     expect(samples[0]!.json.report.rows).toHaveLength(100);

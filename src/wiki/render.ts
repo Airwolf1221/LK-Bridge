@@ -208,16 +208,29 @@ const foldedOrMerged = (svc: WikiService, wiki: number, uid: string): string => 
   return svc.whereabouts(w.slug, uid)?.how ?? 'merged';
 };
 
-/** A fact reference as it stands: its value with its precision, and its status where it is not plain canon. */
-function factHtml(svc: WikiService, wikiId: number, uid: string): string {
+/**
+ * A fact reference as it stands (W4c.1: shared by the reader's HTML and the editor): its value with its precision, its
+ * status where it is not plain canon, and a title saying whose fact it is and when; `gone` when it is no longer there.
+ */
+export function factRef(
+  svc: WikiService,
+  wikiId: number,
+  uid: string,
+): { fact: string; value: string; status: string; title: string; gone?: 'missing' | 'retracted' } {
   let f: ReturnType<typeof svc.store.fact>;
   try {
     f = svc.store.fact(uid);
   } catch {
-    return `<span class="wiki-fact wiki-fact-gone" data-fact="${escapeAttr(uid)}">(a fact no longer in the wiki)</span>`;
+    return { fact: uid, value: '(a fact no longer in the wiki)', status: '', title: '', gone: 'missing' };
   }
   if (f.wiki_id !== wikiId || f.deleted)
-    return `<span class="wiki-fact wiki-fact-gone" data-fact="${uid}" title="This fact has been retracted">(a retracted fact)</span>`;
+    return {
+      fact: uid,
+      value: '(a retracted fact)',
+      status: '',
+      title: 'This fact has been retracted',
+      gone: 'retracted',
+    };
   const v = svc.factView(f);
   const value =
     typeof v.value === 'string' || typeof v.value === 'number'
@@ -232,8 +245,18 @@ function factHtml(svc: WikiService, wikiId: number, uid: string): string {
       ? ` · ${[v.start ? `from ${v.start}` : '', v.end ? `until ${v.end}` : ''].filter(Boolean).join(' ')}`
       : '';
   const title = `${v.property.replace(/_/g, ' ')} of ${subject}${when}${status ? ` · ${status}` : ''}`;
-  const cls = status ? ` wiki-fact-${status.split(' ')[0]}` : '';
-  return `<span class="wiki-fact${cls}" data-fact="${uid}" title="${escapeAttr(title)}">${escapeHtml(value)}${status ? `<span class="wiki-fact-status">${escapeHtml(status)}</span>` : ''}</span>`;
+  return { fact: uid, value, status, title };
+}
+
+/** A fact reference as it stands, as HTML. */
+function factHtml(svc: WikiService, wikiId: number, uid: string): string {
+  const r = factRef(svc, wikiId, uid);
+  if (r.gone === 'missing')
+    return `<span class="wiki-fact wiki-fact-gone" data-fact="${escapeAttr(uid)}">${escapeHtml(r.value)}</span>`;
+  if (r.gone === 'retracted')
+    return `<span class="wiki-fact wiki-fact-gone" data-fact="${uid}" title="${escapeAttr(r.title)}">${escapeHtml(r.value)}</span>`;
+  const cls = r.status ? ` wiki-fact-${r.status.split(' ')[0]}` : '';
+  return `<span class="wiki-fact${cls}" data-fact="${uid}" title="${escapeAttr(r.title)}">${escapeHtml(r.value)}${r.status ? `<span class="wiki-fact-status">${escapeHtml(r.status)}</span>` : ''}</span>`;
 }
 
 /** A fact's standing in words, when it is anything other than plain established canon. */

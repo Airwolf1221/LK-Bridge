@@ -329,7 +329,9 @@ describe('the page index', () => {
     expect(r.listed).toBe(1);
     expect(svc.pages.yields - yields0).toBeGreaterThan(0);
     expect(ticks).toBeGreaterThan(0);
-    expect(svc.pages.longestSliceMs).toBeLessThan(50);
+    // W4c.1 (ADR 0122): the evidence that the work is sliced is the yields and the ticks above; a slice's length is only
+    // a guard against chunks grown far too large, since a shared runner's pauses stretch a 20 ms slice past 50 ms.
+    expect(svc.pages.longestSliceMs).toBeLessThan(250);
     expect(indexed()).toEqual(want);
     expect(svc.pages.totals(PROJECT)).toEqual(totals);
     expectCurrent('after the backfill');
