@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased — W4d.2 The prose check and name resolution
+
+Fixes from the first enrichment's feedback log ([ADR 0129](adr/0129-w4d2-the-prose-check-and-name-resolution.md)).
+
+- **The prose check flags only clear claims** (your rule of 15 December): the entity must be the clause's subject,
+  nothing negated, compared at the clause's own date; a claim about another time ("originally", "later") is compared
+  only with that time's facts, and a fact that only possibly held never contradicts. "Was not Alvina's earlier
+  identity", "living aboard Victory" and a given name used in its own years raise nothing now.
+- **Fewer false names**: a rank alone ("Lieutenant"), a document label ("Biography"), a culture's adjective ("a
+  Tianluan frigate") and an Age are not asked about; "Third Age Collapse" is one name, never "Age Collapse"; "Alvina
+  Su's name" is Alvina and Su, not an invented person. "Tarihm's Honour" keeps its apostrophe and links as written.
+  Real new names are still caught.
+- **Better candidates**: the document's own subject first, then what it mentions (so "Viceroy" in HMS Viceroy's profile
+  offers the ship), then others of that name, images last; each shows its type and why. Still your choice: nothing is
+  linked silently.
+- **A lookup by name never answers with an image** that only begins with it: "No entity is named exactly “Arkona”".
+- Two upgrades run once at start and log their counts: open prose findings and open "not linked" findings are checked
+  again under the new rules. No migration, no new setting, no re-import.
+
 ## Unreleased — W4d.1 Data fidelity and integrity
 
 Fixes from the first enrichment's feedback log ([ADR 0128](adr/0128-w4d1-data-fidelity-and-integrity.md)).

@@ -253,7 +253,9 @@ page's tab is "Unresolved", and the Questions page shows only what the owner mus
 first enrichment. **W4d.1** ([ADR 0128](adr/0128-w4d1-data-fidelity-and-integrity.md)): data fidelity (an event that
 lasted is a span; contests and findings follow their facts; references allocated across a revision; overlapping
 one-at-a-time facts warned of; the name held as of a date; sweep runs that don't double up; start-up upgrades, migration
-0018).
+0018). **W4d.2** ([ADR 0129](adr/0129-w4d2-the-prose-check-and-name-resolution.md)): the prose check flags only clear
+claims (the owner's rule); fewer false names (possessives, adjacent names, ranks, labels, adjectives, Ages, whole
+terms); candidates ranked by the document's subject and mentions, with type and why; no image answers a name lookup.
 
 ### W5: maps, timelines and the gallery
 
