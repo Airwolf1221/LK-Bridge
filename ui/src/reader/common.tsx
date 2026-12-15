@@ -74,7 +74,7 @@ export interface EntityPageData {
     names: { name: string; truth: string; reason?: string }[];
     facts: ReaderFact[];
   }[];
-  portrait: { uid: string; name: string; src: string } | null;
+  portrait: { uid: string; name: string; src: string; chosen?: true } | null;
   stub: boolean;
   /** A LegendKeeper [INDEX] page's document is last, named "LegendKeeper index", `routing`. */
   documents: { uid: string; name: string; slug: string; scope: string[]; routing: boolean }[];

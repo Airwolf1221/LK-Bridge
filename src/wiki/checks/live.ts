@@ -1101,38 +1101,39 @@ export function checkProse(
           dated.size > 1 ||
           toks.some((x) => x.t === 'word' && NAMING_CUES.has(x.norm)) ||
           /\bknown\s+as\b|\bthe\s+name\b/iu.test(s.text);
-        if (!naming) toks.forEach((ref, k) => {
-          if (ref.t !== 'ref') return;
-          const date = dateFor(k);
-          if (!date) return;
-          const words = wordsIn(clauseAt(k));
-          if (words.some((w) => NEGATION.has(w.norm) || OTHER_TIME.has(w.norm))) return;
-          const { names: mine, held } = identityOf(ref.entity);
-          // ADR 0114, amended in W4c: only words equal to a name held at another time, and matching nothing held at
-          // the date (a name, alias, given name or surname, or a whole-word part of a name; possessives aside).
-          const written = normName(withoutPossessive(ref.words));
-          const used = mine.filter((n) => n.norm === written);
-          if (!used.length) return;
-          const at = (f: FactRow) => (f.role === RETROSPECTIVE ? 'true' : judgeInterval(f, date.range));
-          if (heldAt(held, written, at)) return;
-          const then = mine.filter((n) => at(n.fact) === 'true');
-          if (!then.length) return;
-          const name = whoIs(store, ref.entity);
-          found.push({
-            kind: 'prose',
-            key: `prose:${b.uid}:${store.uidOf('entity', ref.entity)}:name:${normName(ref.words)}:${date.text}`,
-            entity: ref.entity,
-            item: { kind: 'block', id: b.id },
-            text: `“${clip(s.text)}” calls ${name} “${ref.words}” in ${date.text}, a name not held then (${used.map((n) => n.fact.uid).join(', ')}); then the name was ${[...new Set(then.map((n) => `“${n.text}”`))].join(' or ')}.`,
-            details: {
-              sentence: s.text,
-              block: b.uid,
-              written: ref.words,
-              date: date.text,
-              then: then.map((n) => n.text),
-            },
+        if (!naming)
+          toks.forEach((ref, k) => {
+            if (ref.t !== 'ref') return;
+            const date = dateFor(k);
+            if (!date) return;
+            const words = wordsIn(clauseAt(k));
+            if (words.some((w) => NEGATION.has(w.norm) || OTHER_TIME.has(w.norm))) return;
+            const { names: mine, held } = identityOf(ref.entity);
+            // ADR 0114, amended in W4c: only words equal to a name held at another time, and matching nothing held at
+            // the date (a name, alias, given name or surname, or a whole-word part of a name; possessives aside).
+            const written = normName(withoutPossessive(ref.words));
+            const used = mine.filter((n) => n.norm === written);
+            if (!used.length) return;
+            const at = (f: FactRow) => (f.role === RETROSPECTIVE ? 'true' : judgeInterval(f, date.range));
+            if (heldAt(held, written, at)) return;
+            const then = mine.filter((n) => at(n.fact) === 'true');
+            if (!then.length) return;
+            const name = whoIs(store, ref.entity);
+            found.push({
+              kind: 'prose',
+              key: `prose:${b.uid}:${store.uidOf('entity', ref.entity)}:name:${normName(ref.words)}:${date.text}`,
+              entity: ref.entity,
+              item: { kind: 'block', id: b.id },
+              text: `“${clip(s.text)}” calls ${name} “${ref.words}” in ${date.text}, a name not held then (${used.map((n) => n.fact.uid).join(', ')}); then the name was ${[...new Set(then.map((n) => `“${n.text}”`))].join(' or ')}.`,
+              details: {
+                sentence: s.text,
+                block: b.uid,
+                written: ref.words,
+                date: date.text,
+                then: then.map((n) => n.text),
+              },
+            });
           });
-        });
       }
   }
   return { found, examined };

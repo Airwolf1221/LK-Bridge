@@ -15,22 +15,7 @@ const ALPHABET = '0123456789abcdefghjkmnpqrstvwxyz'; // Crockford's base 32, low
  * W5a (ADR 0133): `in`, a note pinned to an image; `ib`, an image batch.
  */
 export type UidKind =
-  | 'e'
-  | 'f'
-  | 'b'
-  | 'd'
-  | 'r'
-  | 'q'
-  | 'ru'
-  | 'c'
-  | 'w'
-  | 'k'
-  | 'fi'
-  | 'sw'
-  | 'co'
-  | 'u'
-  | 'in'
-  | 'ib';
+  'e' | 'f' | 'b' | 'd' | 'r' | 'q' | 'ru' | 'c' | 'w' | 'k' | 'fi' | 'sw' | 'co' | 'u' | 'in' | 'ib';
 
 export function newUid(kind: UidKind, random: () => Buffer = () => randomBytes(10)): string {
   const bytes = random();

@@ -82,7 +82,8 @@ export function impactOf(store: WikiStore, uid: string, o: { depth?: number; lim
     // W5a (ADR 0133, FB-004): a block of a wiki-level document (a guide, a narrative) belongs to no entity.
     entries.push({
       ...rest,
-      entityName: entityId !== null ? store.entity(entityId).display_name : `wiki document “${documentName ?? ''}”`,
+      entityName:
+        entityId !== null ? store.entity(entityId).display_name : `wiki document “${documentName ?? ''}”`,
     });
     if (next && next.depth < depthMax) queue.push(next);
   };

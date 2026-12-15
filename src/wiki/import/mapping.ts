@@ -221,10 +221,7 @@ export const IMAGE: TypeDefinition = {
  */
 export const OUTFIT: TypeDefinition = {
   label: 'Outfit',
-  fields: [
-    alias,
-    { key: 'worn_by', label: 'Worn by', value: 'entity' },
-  ],
+  fields: [alias, { key: 'worn_by', label: 'Worn by', value: 'entity' }],
 };
 
 const personExtras: FieldDef[] = [

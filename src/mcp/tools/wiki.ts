@@ -476,10 +476,21 @@ export function wikiTools(
     access: 'read',
     description: `Full-text search of the wiki: passages (each with its block and document) and facts, every name an entity has ever had included (earlier ones marked formerly, retrospective ones marked so). With \`type\` and no text: every entity of that type, by name, paged (\`after\` the last uid), for a pass through a type. ${SHADOW} Cost: none.`,
     inputSchema: z.object({
-      text: z.string().min(1).max(300).optional().describe('Words to find (or give type alone to list a type).'),
+      text: z
+        .string()
+        .min(1)
+        .max(300)
+        .optional()
+        .describe('Words to find (or give type alone to list a type).'),
       type: z.string().min(1).max(60).optional().describe('List the entities of this type (with no text).'),
       after: z.string().min(1).max(40).optional().describe('With type: the last uid of the page before.'),
-      limit: z.number().int().min(1).max(50).optional().describe('Hits of each kind (default 20; a type’s page 50).'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(50)
+        .optional()
+        .describe('Hits of each kind (default 20; a type’s page 50).'),
       stubs: z
         .boolean()
         .optional()
@@ -499,7 +510,10 @@ export function wikiTools(
             ...(a.stubs === false ? { stubs: false } : {}),
           });
         if (a.text === undefined || a.type !== undefined)
-          throw new WikiError('INVALID', 'Give text to search, or type alone to list the entities of a type.');
+          throw new WikiError(
+            'INVALID',
+            'Give text to search, or type alone to list the entities of a type.',
+          );
         const r = svc.search(slug, a.text, {
           limit: a.limit ?? 20,
           ...(a.stubs === false ? { stubs: false } : {}),

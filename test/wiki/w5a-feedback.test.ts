@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call -- tool JSON */
 /**
  * W5a.1 part 0 (ADR 0133): the small fixes and the wiki feedback export's clear faults.
  *
@@ -62,7 +63,11 @@ describe('FB-001: a retrospective name is retrospective, never “formerly”', 
   it('the reader’s search and wiki_search say “later known as”, with the date', async () => {
     const { w, r } = world();
     const hit = search(w, WIKI, 'Mehrana I al-Khalid').names.find((n) => n.uid === r.$m1);
-    expect(hit).toMatchObject({ retrospective: true, formerly: false, since: expect.stringMatching(/4A 600/) });
+    expect(hit).toMatchObject({
+      retrospective: true,
+      formerly: false,
+      since: expect.stringMatching(/4A 600/),
+    });
     const s = await call(toolsOf(w), 'wiki_search', { text: 'Mehrana I al-Khalid' });
     const fact = (s.body.facts as Record<string, unknown>[]).find((f) => f.value === 'Mehrana I al-Khalid');
     expect(fact).toMatchObject({ retrospective: true });
@@ -78,7 +83,9 @@ describe('the revert compares by the order revisions were applied', () => {
     // The draft is opened first (a lower revision id) …
     const draft = w.openRevision(WIKI, AGENT);
     // … the target creates a document after it …
-    const target = w.edit(WIKI, OWNER, [{ op: 'create_document', ref: '$d', entity: r.$e!, name: 'Harbour' }]);
+    const target = w.edit(WIKI, OWNER, [
+      { op: 'create_document', ref: '$d', entity: r.$e!, name: 'Harbour' },
+    ]);
     const doc = target.refs.$d!;
     // … and the draft, applied later, writes in that document.
     w.addOperations(draft, [{ op: 'insert_block', document: doc, content: p(t('Salt boats at dawn.')) }]);
@@ -127,7 +134,11 @@ describe('FB-002 and FB-005: the prose check flags only clear claims', () => {
     expect(check(m(r.$b!, 'Bailu'), t(' was born in 3A 40.'))).toEqual([]);
     expect(check(t('In 3A 50 '), m(r.$b!, 'Bailu'), t(' adopted the name in secret.'))).toEqual([]);
     expect(
-      check(t('Between 3A 50 and 3A 60 '), m(r.$b!, 'Bailu'), t(' crossed the salt flats, and in 3A 62 returned.')),
+      check(
+        t('Between 3A 50 and 3A 60 '),
+        m(r.$b!, 'Bailu'),
+        t(' crossed the salt flats, and in 3A 62 returned.'),
+      ),
     ).toEqual([]);
   });
 
@@ -169,12 +180,18 @@ describe('FB-002 and FB-005: the prose check flags only clear claims', () => {
         `INSERT INTO findings (uid, wiki_id, kind, key, entity_id, item_kind, item_id, text, details, state, created_at)
          VALUES ('fd_w5aold', ?, 'prose', ?, ?, 'block', ?, 'old', '{}', 'open', 1)`,
       )
-      .run(w.wiki(WIKI).id, `prose:${b.uid}:${r.$b}:name:bailu:Pahan 21st, 3A 67`, w.store.entity(r.$b!).id, b.id);
+      .run(
+        w.wiki(WIKI).id,
+        `prose:${b.uid}:${r.$b}:name:bailu:Pahan 21st, 3A 67`,
+        w.store.entity(r.$b!).id,
+        b.id,
+      );
     const [report] = runUpgrades(w, [PROSE_FEEDBACK_RULE]);
     expect(report).toMatchObject({ name: 'w5a-prose-feedback-rule' });
     expect(
-      w.db.prepare<[], { state: string }>("SELECT state FROM findings WHERE kind = 'prose' AND text = 'old'").get()
-        ?.state,
+      w.db
+        .prepare<[], { state: string }>("SELECT state FROM findings WHERE kind = 'prose' AND text = 'old'")
+        .get()?.state,
     ).toBe('resolved');
     expect(runUpgrades(w, [PROSE_FEEDBACK_RULE])).toEqual([]);
   });

@@ -26,7 +26,9 @@ const LIST_MAX = 200;
 const norm = (s: string) => s.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase();
 
 function listed(lines: string[]): string[] {
-  return lines.length > LIST_MAX ? [...lines.slice(0, LIST_MAX), `…and ${lines.length - LIST_MAX} more`] : lines;
+  return lines.length > LIST_MAX
+    ? [...lines.slice(0, LIST_MAX), `…and ${lines.length - LIST_MAX} more`]
+    : lines;
 }
 
 /** The type definitions W5a needs, approved, in each wiki where they differ (a new version, as types are changed). */
@@ -88,7 +90,9 @@ export function convertTextOutfits(svc: WikiService): Record<string, number> {
     factsAdded: 0,
     noWearer: 0,
   };
-  for (const w of svc.db.prepare<[], { id: number; slug: string }>('SELECT id, slug FROM wikis ORDER BY id').all()) {
+  for (const w of svc.db
+    .prepare<[], { id: number; slug: string }>('SELECT id, slug FROM wikis ORDER BY id')
+    .all()) {
     const rows = svc.db
       .prepare<[number], FactRowLite>(
         `SELECT f.id, f.uid, f.subject_id, f.value_text, f.start_date, f.end_date, f.status, f.sources FROM facts f
@@ -109,7 +113,8 @@ export function convertTextOutfits(svc: WikiService): Record<string, number> {
       const ref = `$outfit${made.size + 1}`;
       made.set(key, ref);
       ops.push({ op: 'create_entity', ref, type: 'outfit', name: text.trim(), distinct: true });
-      if (wearer) ops.push({ op: 'set_fact', subject: ref, property: 'worn_by', value: { entity: wearer.uid } });
+      if (wearer)
+        ops.push({ op: 'set_fact', subject: ref, property: 'worn_by', value: { entity: wearer.uid } });
       counts.outfitsCreated++;
       return ref;
     };
@@ -192,7 +197,9 @@ export function carryLkOutfits(svc: WikiService, src: LkOutfitSource): Record<st
   for (const [projectId, list] of byProject) {
     const slug = src.slugOf(projectId);
     const w = slug
-      ? svc.db.prepare<[string], { id: number; slug: string }>('SELECT id, slug FROM wikis WHERE slug = ?').get(slug)
+      ? svc.db
+          .prepare<[string], { id: number; slug: string }>('SELECT id, slug FROM wikis WHERE slug = ?')
+          .get(slug)
       : undefined;
     if (!w) {
       noWiki.push(`${list.length} outfit record${list.length === 1 ? '' : 's'} of project ${projectId}`);
@@ -264,7 +271,8 @@ export function carryLkOutfits(svc: WikiService, src: LkOutfitSource): Record<st
       } else {
         outfit = `$lk${++refs}`;
         ops.push({ op: 'create_entity', ref: outfit, type: 'outfit', name: rec.name.trim(), distinct: true });
-        if (wearer) ops.push({ op: 'set_fact', subject: outfit, property: 'worn_by', value: { entity: wearer.uid } });
+        if (wearer)
+          ops.push({ op: 'set_fact', subject: outfit, property: 'worn_by', value: { entity: wearer.uid } });
         counts.outfitsCreated++;
         held.add(norm(rec.name));
       }

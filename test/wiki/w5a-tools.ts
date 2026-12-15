@@ -51,11 +51,11 @@ export async function call(
   const tool = tools.get(name)!;
   const r = await tool.handler(tool.inputSchema.parse(args), CTX);
   const text = (r.content[0] as { text: string }).text;
-  let body: unknown = null;
+  let body: unknown;
   try {
     body = JSON.parse(text.split('\n')[0]!);
   } catch {
     body = null;
   }
-  return { body, text, isError: r.isError === true, content: r.content as Called['content'] };
+  return { body, text, isError: r.isError === true, content: r.content };
 }

@@ -121,6 +121,8 @@ export class Sweeps {
                   (SELECT r.revision_id FROM sweep_reviews r WHERE r.entity_id = e.id ORDER BY r.reviewed_at DESC, r.id DESC LIMIT 1) AS reviewed_rev
              FROM entities e
             WHERE e.wiki_id = ? AND e.deleted = 0 AND e.person_id IS NULL
+              -- W5a (ADR 0133): images are worked through the gallery's queues (wiki_image), never handed out here.
+              AND e.type_key <> 'image'
               AND NOT EXISTS (SELECT 1 FROM sweep_handed h WHERE h.run_id = ? AND h.entity_id = e.id)
               AND NOT EXISTS (
                 SELECT 1 FROM sweep_handed h JOIN sweep_runs o ON o.id = h.run_id

@@ -24,7 +24,13 @@ const outfitFacts = (image: string) =>
   x.svc.db
     .prepare<
       [string],
-      { uid: string; value_kind: string; value_entity: number | null; start_date: string | null; created_rev: number }
+      {
+        uid: string;
+        value_kind: string;
+        value_entity: number | null;
+        start_date: string | null;
+        created_rev: number;
+      }
     >(
       `SELECT f.uid, f.value_kind, f.value_entity, f.start_date, f.created_rev FROM facts f JOIN entities e ON e.id = f.subject_id
         WHERE e.uid = ? AND f.property = 'outfit' AND f.deleted = 0 ORDER BY f.id`,
@@ -60,7 +66,12 @@ function textOutfits() {
       start: d('4A 300'),
     },
     { op: 'set_fact', subject: x.imageOf('as_art2'), property: 'outfit', value: { text: 'court  Dress' } },
-    { op: 'set_fact', subject: x.imageOf('as_couple'), property: 'outfit', value: { text: 'Riding leathers' } },
+    {
+      op: 'set_fact',
+      subject: x.imageOf('as_couple'),
+      property: 'outfit',
+      value: { text: 'Riding leathers' },
+    },
   ]);
 }
 
@@ -93,15 +104,22 @@ describe('w5a-outfits: text outfits become outfit entities', () => {
     // Couple art: an outfit for each person it depicts.
     const couple = outfitFacts(x.imageOf('as_couple'));
     expect(couple).toHaveLength(2);
-    expect(couple.map((f) => outfit(f.value_entity!).wornBy[0]).sort()).toEqual(['Mehrana al-Khalid', 'Tarek Voss']);
+    expect(couple.map((f) => outfit(f.value_entity!).wornBy[0]).sort()).toEqual([
+      'Mehrana al-Khalid',
+      'Tarek Voss',
+    ]);
     // The types are the approved W5a ones.
-    expect(x.svc.store.typeDef(x.svc.wiki(WIKI).id, 'image')!.fields.find((f) => f.key === 'outfit')).toMatchObject({
+    expect(
+      x.svc.store.typeDef(x.svc.wiki(WIKI).id, 'image')!.fields.find((f) => f.key === 'outfit'),
+    ).toMatchObject({
       value: 'entity',
       entityTypes: ['outfit'],
     });
     // One revision by the import, revertible.
     const revs = x.svc.db
-      .prepare<[], { n: number }>("SELECT COUNT(*) AS n FROM revisions WHERE summary LIKE 'Outfits are entities%'")
+      .prepare<[], { n: number }>(
+        "SELECT COUNT(*) AS n FROM revisions WHERE summary LIKE 'Outfits are entities%'",
+      )
       .get()!.n;
     expect(revs).toBe(1);
     // A second start changes nothing.
@@ -125,7 +143,9 @@ describe('w5a-lk-outfits: the LegendKeeper-era records carried over', () => {
     const alias = db.prepare(
       "INSERT INTO art_outfit_aliases (outfit_id, alias, alias_key, by, at) VALUES (?, ?, ?, 'owner', ?)",
     );
-    const piece = db.prepare('INSERT INTO art_outfit_pieces (outfit_id, asset_id, name, added_at) VALUES (?, ?, ?, ?)');
+    const piece = db.prepare(
+      'INSERT INTO art_outfit_pieces (outfit_id, asset_id, name, added_at) VALUES (?, ?, ?, ?)',
+    );
     outfitRow.run('of1', 'fold_m', 'Mehrana al-Khalid', 'Court dress', 'court dress', now, now);
     alias.run('of1', 'Court gown', 'court gown', now);
     alias.run('of1', 'court dress', 'court dress', now);
@@ -153,7 +173,9 @@ describe('w5a-lk-outfits: the LegendKeeper-era records carried over', () => {
       pieces: 3,
       piecesMatched: 2,
       imagesGivenOutfit: 1,
-      unmatchedPieces: [expect.stringMatching(/Court dress: “Court dress, back” \(asset as_gone\) is no image/)],
+      unmatchedPieces: [
+        expect.stringMatching(/Court dress: “Court dress, back” \(asset as_gone\) is no image/),
+      ],
       unmatchedCharacters: [expect.stringMatching(/^Nobody Known \(outfit “Ghost veil”\): no character/)],
       noWiki: [],
     });

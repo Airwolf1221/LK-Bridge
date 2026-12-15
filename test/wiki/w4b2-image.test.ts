@@ -68,7 +68,9 @@ beforeAll(async () => {
     { op: 'create_entity', ref: '$portrait', type: 'image', name: 'Mehrana - Portrait' },
     { op: 'link', from: '$portrait', property: 'depicts', to: '$m' },
     { op: 'set_fact', subject: '$portrait', property: 'authority', value: { enum: 'approved_reference' } },
-    { op: 'set_fact', subject: '$portrait', property: 'outfit', value: { text: 'Court robes' } },
+    // W5a (ADR 0133): an outfit is an entity.
+    { op: 'create_entity', ref: '$robes', type: 'outfit', name: 'Court robes' },
+    { op: 'set_fact', subject: '$portrait', property: 'outfit', value: { entity: '$robes' } },
     { op: 'set_fact', subject: '$portrait', property: 'period', value: { text: 'As sultana' } },
     { op: 'create_entity', ref: '$alt', type: 'image', name: 'Mehrana - Riding' },
     { op: 'link', from: '$alt', property: 'depicts', to: '$m' },

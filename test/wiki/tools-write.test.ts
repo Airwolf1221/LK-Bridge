@@ -401,7 +401,7 @@ describe('the wiki write tools', () => {
     // W3b part 11 and the amendment: what the short guide covers, topic by topic.
     const topic = async (t: string): Promise<string> =>
       (await call('wiki_guide', { topic: t })).body.guide as string;
-    expect(await topic('operations')).toContain('"ref": "$desert"');
+    expect(await topic('operations')).toContain('ref: "$desert"');
     expect(await topic('operations')).toMatch(/fold_entity.*delete_entity \{entity, redirect\}/s);
     const structure = await topic('structure');
     for (const w of ['Devlet', 'Kulu Menkhet', 'as: documents', 'wiki_impact', 'contained_in'])

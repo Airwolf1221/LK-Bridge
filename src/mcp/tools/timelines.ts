@@ -845,7 +845,10 @@ function calendarDateTool(deps: ToolDeps): McpToolProvider {
               ...base,
               input: args.date ?? null,
               ...(bounded
-                ? { bounded: true, boundedWords: 'A moment between these dates, not a span lasting through them.' }
+                ? {
+                    bounded: true,
+                    boundedWords: 'A moment between these dates, not a span lasting through them.',
+                  }
                 : {}),
               formatted: p.formatted,
               tableFormatted: p.tableFormatted,

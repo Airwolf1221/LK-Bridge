@@ -67,7 +67,8 @@ it('adds the gallery records, carrying every record forward, with every image in
     { name: 'LegendKeeper import', source: 'legendkeeper', state: 'done' },
   ]);
   expect(db.prepare<[], { n: number }>('SELECT COUNT(*) AS n FROM image_batch_items').get()!.n).toBe(images);
-  expect(db.prepare<[], { uid: string }>('SELECT uid FROM image_batches').get()!.uid).toMatch(/^ib_[0-9a-f]{16}$/);
+  expect(db.prepare<[], { uid: string }>('SELECT uid FROM image_batches').get()!.uid).toMatch(
+    /^ib_[0-9a-f]{16}$/,
+  );
   expect(db.prepare('SELECT COUNT(*) AS n FROM image_changes').get()).toEqual({ n: 0 });
 });
-

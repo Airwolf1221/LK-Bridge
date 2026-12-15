@@ -1115,7 +1115,11 @@ export class WikiService {
     const from = o.after ? rows.findIndex((r) => r.uid === o.after) + 1 : 0;
     const page = rows.slice(from, from + limit);
     return {
-      entities: page.map((r) => ({ uid: r.uid, name: r.display_name, ...(r.stub ? { stub: true as const } : {}) })),
+      entities: page.map((r) => ({
+        uid: r.uid,
+        name: r.display_name,
+        ...(r.stub ? { stub: true as const } : {}),
+      })),
       total: rows.length,
       next: from + limit < rows.length ? page[page.length - 1]!.uid : null,
     };
@@ -2578,7 +2582,12 @@ export function nameStanding(
   name: string,
   current: string,
 ): { standing: 'retrospective' | 'former' | 'current'; start: string | null } | null {
-  const norm = (s: string) => s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  const norm = (s: string) =>
+    s
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
   const want = norm(name);
   const rows = db
     .prepare<[number], Pick<FactRow, 'property' | 'end_date' | 'value_text' | 'role' | 'start_date'>>(

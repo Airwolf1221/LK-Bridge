@@ -238,7 +238,8 @@ export const FEEDBACK_RULE_REASON =
  */
 export const PROSE_FEEDBACK_RULE: Upgrade = {
   name: 'w5a-prose-feedback-rule',
-  words: 'open prose findings checked again under the W5a rule (names taken, summaries, older forms of a culture)',
+  words:
+    'open prose findings checked again under the W5a rule (names taken, summaries, older forms of a culture)',
   run(svc) {
     const rows = svc.db
       .prepare<[], FindingRow>("SELECT * FROM findings WHERE state = 'open' AND kind = 'prose' ORDER BY id")
@@ -265,7 +266,8 @@ export const OUTFITS: Upgrade = {
  */
 export const LK_OUTFITS: Upgrade = {
   name: 'w5a-lk-outfits',
-  words: 'the LegendKeeper-era outfit records carried over as outfit entities, their pieces’ images given the outfit',
+  words:
+    'the LegendKeeper-era outfit records carried over as outfit entities, their pieces’ images given the outfit',
   needs: 'bridge',
   run: (svc, ctx) => carryLkOutfits(svc, ctx.bridge!),
 };

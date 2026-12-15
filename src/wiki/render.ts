@@ -161,7 +161,9 @@ export function fill(svc: WikiService, wikiId: number, html: string): string {
   const nameFacts = svc.db.prepare<
     [number],
     { value_text: string | null; end_date: string | null; role: string | null }
-  >("SELECT value_text, end_date, role FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0");
+  >(
+    "SELECT value_text, end_date, role FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0",
+  );
   const entities = new Map<string, ReturnType<typeof store.entity> | null>();
   const entityOf = (uid: string) => {
     if (!entities.has(uid)) {

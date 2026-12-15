@@ -14,6 +14,7 @@ import { describer } from './asof.js';
 import type { BlockContent } from './content.js';
 import { runsOf } from './content.js';
 import { IMPORTED_WITHOUT_DATES, type DateSpec } from './dates.js';
+import { portraitAt, type Moment } from './gallery.js';
 import { slugify } from './ids.js';
 import { textDate } from './import/dates.js';
 import { readerHref, factStatus } from './render.js';
@@ -215,7 +216,16 @@ export const IDENTITY = [
 /** The sidebar's memberships and offices. */
 const BELONGING = ['member_of', 'office', 'title', 'allegiance', 'nationality'];
 /** Shown elsewhere on the page (or structural). */
-const ELSEWHERE = new Set(['name', 'alias', 'participant', 'phase', 'contained_in', 'depicts', 'authority']);
+const ELSEWHERE = new Set([
+  'name',
+  'alias',
+  'participant',
+  'phase',
+  'contained_in',
+  'depicts',
+  'authority',
+  'main_portrait',
+]);
 
 function factWords(svc: WikiService, wikiId: number, f: FactAt): ReaderFact {
   const def = svc.store.typeDef(wikiId, svc.store.entity(f.subject).type_key);
@@ -297,7 +307,13 @@ export interface EntityPage {
   readonly person: { readonly uid: string; readonly name: string; readonly href: string } | null;
   readonly identity: readonly ReaderFact[];
   readonly lives: readonly ReaderLife[];
-  readonly portrait: { readonly uid: string; readonly name: string; readonly src: string } | null;
+  /** W5a: `chosen` when the owner chose it as the main portrait (else the first approved reference applying then). */
+  readonly portrait: {
+    readonly uid: string;
+    readonly name: string;
+    readonly src: string;
+    readonly chosen?: true;
+  } | null;
   readonly stub: boolean;
   /**
    * Its documents, a LegendKeeper [INDEX] page's last and named "LegendKeeper index" (`routing`); `slug` is made from
@@ -432,7 +448,8 @@ export function entityPage(svc: WikiService, slug: string, ref: string, date: Re
     person: person ? { uid: person.uid, name: person.display_name, href: readerHref(person.slug) } : null,
     identity,
     lives,
-    portrait: portraitOf(svc, [e.id, ...lives.map((l) => svc.store.entity(l.uid).id)]),
+    // W5a (ADR 0133): the owner's main portrait holding at the date, else the first approved reference applying then.
+    portrait: portraitOf(svc, [e.id, ...lives.map((l) => svc.store.entity(l.uid).id)], q),
     stub,
     documents: docsOf.map((d) => ({
       uid: d.uid,
@@ -503,23 +520,14 @@ function linkWords(
 }
 
 /** The approved reference image that depicts it (or one of its lives), if any. */
-function portraitOf(svc: WikiService, ids: readonly number[]): EntityPage['portrait'] {
-  const marks = ids.map(() => '?').join(', ');
-  const r = svc.db
-    .prepare<number[], { uid: string; display_name: string; sha: string }>(
-      `SELECT e.uid, e.display_name, i.file_sha256 AS sha
-         FROM facts d JOIN images i ON i.entity_id = d.subject_id JOIN entities e ON e.id = i.entity_id
-         JOIN facts a ON a.subject_id = i.entity_id AND a.property = 'authority' AND a.deleted = 0
-        WHERE d.property = 'depicts' AND d.deleted = 0 AND d.value_entity IN (${marks}) AND e.deleted = 0
-          AND a.value_text = 'approved_reference'
-        ORDER BY d.value_entity = ? DESC, e.id LIMIT 1`,
-    )
-    .get(...ids, ids[0]!);
+function portraitOf(svc: WikiService, ids: readonly number[], q: Moment): EntityPage['portrait'] {
+  const r = portraitAt(svc, ids, q);
   if (!r) return null;
   return {
     uid: r.uid,
-    name: r.display_name,
+    name: r.name,
     src: `/wiki-images/${r.sha.slice(0, 2)}/${r.sha.slice(2, 4)}/${r.sha}.webp`,
+    ...(r.chosen ? { chosen: true } : {}),
   };
 }
 

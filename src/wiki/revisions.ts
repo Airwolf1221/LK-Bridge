@@ -1867,7 +1867,9 @@ class Applier {
   }
   private imageSeq = 0;
 
-  private imageNote(o: Extract<Op, { op: 'add_image_note' | 'edit_image_note' | 'delete_image_note' }>): void {
+  private imageNote(
+    o: Extract<Op, { op: 'add_image_note' | 'edit_image_note' | 'delete_image_note' }>,
+  ): void {
     const rulingWords =
       'An agent marks a note canon or not canon only citing the owner’s ruling (wiki_ruling, the owner’s own words in this conversation): rulings: [the ruling’s uid]. A plain note (canon null) needs none.';
     if (o.op === 'add_image_note') {
@@ -3258,8 +3260,7 @@ class Applier {
    */
   private imageFactRules(next: FactState, prev: FactState | null): void {
     if (next.property === 'authority' && next.value.kind === 'enum' && next.value.value !== 'unreviewed') {
-      const changed =
-        prev === null || prev.value.kind !== 'enum' || prev.value.value !== next.value.value;
+      const changed = prev === null || prev.value.kind !== 'enum' || prev.value.value !== next.value.value;
       if (changed && this.byAgent && next.rulings.length === 0) {
         const subject = this.store.entity(next.subject);
         throw new WikiError(
@@ -3603,13 +3604,15 @@ class Applier {
       .prepare<[number], { m: number | null }>('SELECT MAX(id) AS m FROM changes WHERE revision_id = ?')
       .get(targetId)!.m;
     if (own !== null) return own;
-    return this.db
-      .prepare<[number, number, number], { m: number | null }>(
-        `SELECT MAX(c.id) AS m FROM changes c JOIN revisions r ON r.id = c.revision_id
+    return (
+      this.db
+        .prepare<[number, number, number], { m: number | null }>(
+          `SELECT MAX(c.id) AS m FROM changes c JOIN revisions r ON r.id = c.revision_id
           WHERE r.applied_at < (SELECT applied_at FROM revisions WHERE id = ?)
              OR (r.applied_at = (SELECT applied_at FROM revisions WHERE id = ?) AND r.id < ?)`,
-      )
-      .get(targetId, targetId, targetId)!.m ?? 0;
+        )
+        .get(targetId, targetId, targetId)!.m ?? 0
+    );
   }
 
   /**

@@ -41,7 +41,15 @@ export const png = (r: number, g: number, b: number, width = 8, height = 6) =>
     .png()
     .toBuffer();
 
-function specsWith(b: Record<string, Buffer>): PageSpec[] {
+interface Bytes {
+  core: Buffer;
+  art1: Buffer;
+  art2: Buffer;
+  rel: Buffer;
+  lib: Buffer;
+}
+
+function specsWith(b: Bytes): PageSpec[] {
   const specs = pageSpecs();
   const core = specs.find((s) => s.id === 'core')!;
   core.images = [{ url: 'https://assets.example/mehrana.png', assetId: 'as_mehrana', bytes: b.core }];
@@ -96,7 +104,7 @@ export interface ImageWorld {
 }
 
 export async function imageWorld(o: { more?: (f: Built) => void } = {}): Promise<ImageWorld> {
-  const bytes = {
+  const bytes: Bytes = {
     core: await png(200, 30, 30),
     art1: await png(30, 200, 30),
     art2: await png(30, 30, 200),

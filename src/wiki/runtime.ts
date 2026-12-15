@@ -110,7 +110,10 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
       try {
         lk = { db: bridge().db, slugOf: o.projectName };
       } catch (e) {
-        o.log?.warn({ err: e instanceof Error ? e.message : String(e) }, 'wiki: the bridge database is not readable');
+        o.log?.warn(
+          { err: e instanceof Error ? e.message : String(e) },
+          'wiki: the bridge database is not readable',
+        );
       }
       startupPasses(svc, o.log, lk ? { bridge: lk } : {});
       // W4c.6 (ADR 0127): what migration 0017 carried forward, said once at start (the ADR's live counts).

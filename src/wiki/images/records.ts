@@ -17,7 +17,13 @@ export const regionSchema = z.union([
       message: 'a rectangle has a width and a height, and lies within the image',
     }),
   z
-    .object({ kind: z.literal('polygon'), points: z.array(z.tuple([fraction, fraction])).min(3).max(200) })
+    .object({
+      kind: z.literal('polygon'),
+      points: z
+        .array(z.tuple([fraction, fraction]))
+        .min(3)
+        .max(200),
+    })
     .strict(),
 ]);
 export type Region = z.infer<typeof regionSchema>;

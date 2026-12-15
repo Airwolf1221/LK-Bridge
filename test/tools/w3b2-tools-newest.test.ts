@@ -68,16 +68,32 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
-  it('the newest are those of the latest stage: W4e’s retiring of documents; before it W4d’s, W4c’s and W4b’s', () => {
-    // W4e (ADR 0132): wiki_delete retires a document.
+  it('the newest are those of the latest stage: W5a’s gallery options; before them W4e’s, W4d’s, W4c’s and W4b’s', () => {
+    // W5a (ADR 0133): the gallery's queues and dates, its guide topic, the type listing and the image operations.
     expect(newestOfAll(everyTool())).toEqual({
+      stage: 'W5a',
+      words: [
+        'wiki_image’s queue (unidentified, unreviewed) and batch',
+        'wiki_image’s asOf',
+        'wiki_guide’s topic gallery',
+        'wiki_search’s type (every entity of a type, paged)',
+        'the image note and link operations (add_image_note, link_images, …)',
+      ],
+    });
+    // W4e (ADR 0132): wiki_delete retires a document.
+    expect(
+      newestOfAll(
+        everyTool(),
+        LATER_OPTIONS.filter((o) => o.stage !== 'W5a'),
+      ),
+    ).toEqual({
       stage: 'W4e',
       words: ['wiki_delete’s document (retiring a document)'],
     });
     const newestOf = (tools: Parameters<typeof newestOfAll>[0]) =>
       newestOfAll(
         tools,
-        LATER_OPTIONS.filter((o) => o.stage !== 'W4e'),
+        LATER_OPTIONS.filter((o) => o.stage !== 'W4e' && o.stage !== 'W5a'),
       );
     // W4d (ADRs 0130, 0131): the feedback log's tool, a retrospective rename and the guide's topic types.
     expect(newestOf(everyTool())).toEqual({
