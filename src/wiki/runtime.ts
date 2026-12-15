@@ -15,6 +15,7 @@ import { BridgeReader, openBridgeReadOnly } from './import/source.js';
 import type { WikiService } from './service.js';
 import { TrialWiki } from './trial.js';
 import { backToShadow, markPrimary, type WikiMode } from './mode.js';
+import { recheckHeldNames } from './checks/held-names.js';
 
 export interface WikiRuntimeOptions {
   readonly shadowSync: boolean;
@@ -101,6 +102,39 @@ export function createWikiRuntime(o: WikiRuntimeOptions): WikiRuntime {
             { wikis: back.needRestore },
             'wiki started in shadow mode after primary revisions: restore the wiki backup from before the switch-over (npm run wiki:switchover says so)',
           );
+      }
+      // ADR 0114, amended in W4c: the open “a name not held then” findings checked again under the held-names rule.
+      try {
+        const held = recheckHeldNames(svc.store);
+        if (held.checked)
+          o.log?.info(
+            { checked: held.checked, resolved: held.resolved.length },
+            'wiki: “a name not held then” findings checked again under the held-names rule',
+          );
+      } catch (e) {
+        o.log?.warn(
+          { err: e instanceof Error ? e.message : String(e) },
+          'wiki: the held-names recheck failed',
+        );
+      }
+      // W4c.6 (ADR 0127): what migration 0017 carried forward, said once at start (the ADR's live counts).
+      try {
+        const n = (sql: string) => svc.db.prepare<[], { n: number }>(sql).get()!.n;
+        const became = n('SELECT COUNT(*) AS n FROM questions WHERE became_point IS NOT NULL');
+        if (became)
+          o.log?.info(
+            {
+              becamePoints: became,
+              openPoints: n("SELECT COUNT(*) AS n FROM points WHERE state = 'open'"),
+              settledPoints: n("SELECT COUNT(*) AS n FROM points WHERE state = 'settled'"),
+              openQuestions: n(
+                "SELECT COUNT(*) AS n FROM questions WHERE state = 'open' AND became_point IS NULL",
+              ),
+            },
+            'wiki: unresolved points and questions (the import’s unresolved material became points)',
+          );
+      } catch (e) {
+        o.log?.warn({ err: e instanceof Error ? e.message : String(e) }, 'wiki: counting points failed');
       }
     },
     sync,

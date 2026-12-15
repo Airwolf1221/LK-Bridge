@@ -53,6 +53,8 @@ export interface McpToolContext {
    * gave it (null: none recorded). `bridge_info` and the bridge guide state them.
    */
   readonly toolsVersion?: { readonly version: ToolsVersion; readonly listed: string | null };
+  /** W4c.5 (ADR 0126): the tool being called, recorded on the wiki revisions it makes. */
+  readonly tool?: string;
 }
 
 /** Whether a tool only reads (`read`) or may write (`write`). Tools without it count as `write` unless read-only. */
@@ -258,6 +260,7 @@ export function registerTools(server: McpServerLike, deps: RegisterToolsDeps): v
           const listed = tv ? tv.listed() : null;
           const result = await tool.handler(args, {
             caller,
+            tool: tool.name,
             signal: ctx.mcpReq.signal,
             log: deps.log,
             ...(policy

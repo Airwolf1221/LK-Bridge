@@ -238,8 +238,18 @@ tools rebuilt on the wiki, the reader's story view, the mononym ruling. **W4b.2*
 place, saves as owner revisions, pasted content cleaned, mentions by any name, the owner's names suggested never blocked
 as `unlinked_name` findings, concurrent edits). **W4c.2** ([ADR 0123](adr/0123-w4c2-facts-and-new-pages.md)): facts
 edited where the reader shows them (forms that follow the field, dates in the world's calendar said back in words, canon
-statuses, lives, concurrent edits), a new name from a date, links, new entities and documents. **W4c.3** (ADR 0124):
-collections.
+statuses, lives, concurrent edits), a new name from a date, links, new entities and documents. **W4c.3** ([ADR 0124](adr/0124-w4c3-collections.md)):
+collections (lists and saved searches, made in the reader, as owner revisions; `wiki_collection`, kept in primary).
+**W4c.4** ([ADR 0125](adr/0125-w4c4-sections-in-place.md)): a passage clicked edits its section where it stands (a
+section's save touches only the section; drafts, conflicts and live updates per section), and everything the editor
+asks or offers floats at the caret, inside the window. **W4c.5** ([ADR 0126](adr/0126-w4c5-review-for-the-wiki.md)): Review rebuilt for
+the wiki on the old Review page's structure (every revision with its author, tool, summary and entities, each opening to
+its changes; grouped by workstream and connection; filters; Mark reviewed and Mark all reviewed; Revert with a preview,
+of several together; live on the dashboard's `wiki` event); the LegendKeeper-era Review moves to the LegendKeeper group. **W4c.6**
+([ADR 0127](adr/0127-w4c6-unresolved-points-are-not-questions.md)): unresolved points are not questions (the owner's
+decision): what is not established is a point on its entity, recorded, reworded, narrowed and settled in revisions; the
+import's questions from Unresolved Material became points (migration 0017); an unresolved fact cites a point; the entity
+page's tab is "Unresolved", and the Questions page shows only what the owner must decide.
 
 ### W5: maps, timelines and the gallery
 

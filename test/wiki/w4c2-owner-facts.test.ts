@@ -186,32 +186,44 @@ describe('saving facts', () => {
     expect(f.subject.uid).toBe(x.life2);
   });
 
-  it('asks a deduction for its sources, and an unresolved fact for its question, in words', () => {
+  it('asks a deduction for its sources, and an unresolved fact for its point, in words (W4c.6: a point, not a question)', () => {
     const fact = factOf(x.life2, 'culture');
     expect(() => saveFacts(svc, W, { changes: [{ fact, status: 'deduction', sources: [] }] })).toThrow(
       'A necessary deduction cites the facts it follows from: choose at least one.',
     );
     expect(() => saveFacts(svc, W, { changes: [{ fact, status: 'unresolved' }] })).toThrow(
-      'Say what is unresolved: an explicitly unresolved fact opens a question for it.',
+      'Say what is not established: an explicitly unresolved fact cites an unresolved point (choose one, or record a new one).',
     );
     saveFacts(svc, W, {
       changes: [{ fact, status: 'deduction', sources: [factOf(x.life1, 'culture')] }],
     });
     expect(factForm(svc, W, fact).status).toBe('deduction');
+    const openBefore = svc.questions(W).total;
     saveFacts(svc, W, {
       changes: [
-        { fact, status: 'unresolved', question: 'Did she keep the Mehrani naming in her second life?' },
+        { fact, status: 'unresolved', pointText: 'Whether she kept the Mehrani naming in her second life.' },
       ],
     });
     const f = factForm(svc, W, fact);
     expect(f.status).toBe('unresolved');
-    expect(f.question).toMatchObject({
-      text: 'Did she keep the Mehrani naming in her second life?',
+    expect(f.point).toMatchObject({
+      text: 'Whether she kept the Mehrani naming in her second life.',
       open: true,
     });
-    expect(questionsTab(svc, W, x.mehrana).questions.map((q) => q.text)).toContain(
-      'Did she keep the Mehrani naming in her second life?',
+    // A point, on the entity's Unresolved tab; no question for the owner.
+    const tab = questionsTab(svc, W, x.mehrana);
+    expect(tab.points.map((p) => p.text)).toContain(
+      'Whether she kept the Mehrani naming in her second life.',
     );
+    expect(tab.questions.map((q) => q.text)).not.toContain(
+      'Whether she kept the Mehrani naming in her second life.',
+    );
+    expect(svc.questions(W).total).toBe(openBefore);
+    // Another unresolved fact may cite the same point: the form offers the open points of its levels.
+    const other = factOf(x.life1, 'culture');
+    expect(factForm(svc, W, other).points.map((p) => p.uid)).toContain(f.point!.uid);
+    saveFacts(svc, W, { changes: [{ fact: other, status: 'unresolved', point: f.point!.uid }] });
+    expect(factForm(svc, W, other).point?.uid).toBe(f.point!.uid);
   });
 
   it('moves a fact to another life (retracted where it was, made where it belongs)', () => {

@@ -166,6 +166,33 @@ describe('the reader', () => {
     expect(await screen.findByText('No passage elsewhere mentions it yet.')).toBeInTheDocument();
   });
 
+  it('W4c.6: the Unresolved tab shows what is not established, and apart from it the questions for the owner', async () => {
+    const user = userEvent.setup();
+    const m = svc.entity(W, 'Mehrana al-Khalid');
+    const { refs } = svc.edit(W, { author: 'owner' }, [
+      { op: 'record_point', ref: '$u', entity: m.uid, text: 'Where she was schooled.' },
+      { op: 'record_point', ref: '$s', entity: m.uid, text: 'Her first tutor’s name.' },
+    ]);
+    svc.edit(W, { author: 'owner' }, [
+      { op: 'settle_point', point: refs.$s!, settlement: 'Abiram of Ashar.' },
+    ]);
+    svc.edit(W, { author: 'mcp:Claude desktop/writer' }, [
+      { op: 'open_question', text: 'Was she schooled in Ashar or at Red Ford?', point: refs.$u! },
+    ]);
+    installApi(routes());
+    renderApp('/ui/w/Mehrana%20al-Khalid');
+    await user.click(await screen.findByRole('tab', { name: 'Unresolved' }));
+    const points = within(await screen.findByRole('region', { name: 'Unresolved points' }));
+    expect(await points.findByText(/Where she was schooled\./)).toBeInTheDocument();
+    expect(points.getByTestId('unresolved-point')).toHaveTextContent('asked about');
+    expect(points.getByText('Settled (1)')).toBeInTheDocument();
+    const questions = within(screen.getByRole('region', { name: 'Questions for you' }));
+    expect(questions.getByText(/Was she schooled in Ashar or at Red Ford\?/)).toHaveTextContent(
+      `about ${refs.$u!}`,
+    );
+    expect(questions.getByRole('link', { name: 'Answer them on the Questions page' })).toBeInTheDocument();
+  });
+
   it('says plainly when it shows the trial wiki', async () => {
     installApi(routes());
     renderApp('/ui/w?wiki=trial');

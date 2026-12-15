@@ -36,7 +36,10 @@ it('adds the sweep’s and the findings’ indexes to an imported wiki, changing
   // Schema 0013: the migrations before this one.
   const before = join(dir, 'before');
   mkdirSync(before);
-  for (const f of readdirSync(wikiMigrationsDir()).filter((f) => /^\d{4}_.*\.sql$/.test(f) && f < '0014'))
+  // W4c.5 (ADR 0126): with 0016 too, whose revision columns today's code writes as it imports.
+  for (const f of readdirSync(wikiMigrationsDir()).filter(
+    (f) => /^\d{4}_.*\.sql$/.test(f) && (f < '0014' || f >= '0016'),
+  ))
     copyFileSync(join(wikiMigrationsDir(), f), join(before, f));
   const db = openDatabase(join(dir, 'wiki.db'), { allowWiki: true });
   db.pragma(`application_id = ${WIKI_APPLICATION_ID}`);
@@ -81,8 +84,12 @@ it('adds the sweep’s and the findings’ indexes to an imported wiki, changing
   const all = (table: string) => db.prepare(`SELECT * FROM ${table} ORDER BY 1`).all();
   const rows = Object.fromEntries(TABLES.map((t) => [t, all(t)]));
 
-  // 0014.
-  const r = runMigrations(db, wikiMigrationsDir());
+  // 0014 (and only it: later migrations have tests of their own).
+  const through = join(dir, 'through');
+  mkdirSync(through);
+  for (const f of readdirSync(wikiMigrationsDir()).filter((f) => /^\d{4}_.*\.sql$/.test(f) && f < '0015'))
+    copyFileSync(join(wikiMigrationsDir(), f), join(through, f));
+  const r = runMigrations(db, through);
   expect(r.applied).toEqual([expect.stringMatching(/^0014/)]);
   for (const t of TABLES) expect(all(t), t).toEqual(rows[t]);
   expect(db.pragma('integrity_check', { simple: true })).toBe('ok');

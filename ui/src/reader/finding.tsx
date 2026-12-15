@@ -6,6 +6,7 @@
 import { useState, type FormEvent } from 'react';
 import { Badge, Empty, ErrorNote, Loading } from '../components';
 import { useRoute } from '../router';
+import { SaveAsCollection } from './collections';
 import { TYPE_NAMES, WLink, useGo, useReadApi, useReaderInfo } from './common';
 
 interface SearchData {
@@ -111,6 +112,9 @@ export function SearchView() {
         <Loading what="Searching…" />
       ) : (
         <div className="results" data-testid="search-results">
+          <div className="save-collection">
+            <SaveAsCollection query={{ text: q, ...(type ? { type } : {}) }} />
+          </div>
           <section>
             <h2>Names</h2>
             {r.data.names.length === 0 ? (
@@ -193,7 +197,16 @@ interface BrowseData {
   };
 }
 
-const FILTERS = ['type', 'species', 'culture', 'lifeState', 'memberOf', 'hideStubs', 'offset'] as const;
+const FILTERS = [
+  'type',
+  'species',
+  'culture',
+  'lifeState',
+  'memberOf',
+  'hideStubs',
+  'text',
+  'offset',
+] as const;
 
 export function BrowseView() {
   const { query } = useRoute();
@@ -271,10 +284,39 @@ export function BrowseView() {
           />{' '}
           Hide stubs
         </label>
+        <form
+          className="inline-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const x = new FormData(e.currentTarget).get('text');
+            set('text', typeof x === 'string' ? x.trim() : '');
+          }}
+        >
+          <label>
+            Words in a name{' '}
+            <input name="text" type="search" defaultValue={f.text} key={f.text} maxLength={200} />
+          </label>{' '}
+          <button type="submit" className="small">
+            Filter
+          </button>
+        </form>
       </div>
       <p className="muted small-text">
         {d.total} {d.total === 1 ? 'entity' : 'entities'}; filters follow the date.
       </p>
+      <div className="save-collection">
+        <SaveAsCollection
+          query={{
+            ...(f.type ? { type: f.type } : {}),
+            ...(f.species ? { species: f.species } : {}),
+            ...(f.culture ? { culture: f.culture } : {}),
+            ...(f.lifeState ? { lifeState: f.lifeState } : {}),
+            ...(f.memberOf ? { memberOf: f.memberOf } : {}),
+            ...(f.hideStubs === '1' ? { hideStubs: true } : {}),
+            ...(f.text ? { text: f.text } : {}),
+          }}
+        />
+      </div>
       {d.entities.length === 0 ? (
         <Empty>Nothing matches.</Empty>
       ) : (

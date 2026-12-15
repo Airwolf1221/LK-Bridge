@@ -14,6 +14,9 @@
  * - W4b.1 (ADR 0120): `story?uid=`: a story as acts, then its chapter positions in order (plan and chapter, numbers,
  *   datelines, the Question Gate); `documents` also lists the stories, and `document` names a narrative document's
  *   story and a superseded guide's note.
+ * - W4c.3 (ADR 0124): `browse` also takes `text=` (words in any name an entity has had). `collections`: the wiki's
+ *   collections. `collection?uid=&offset=`: one, with a page of its entities and their headers as of the date.
+ *   `collections-of?entity=`: the lists an entity is in, or could be added to.
  */
 import {
   Ambiguous,
@@ -27,6 +30,7 @@ import {
   search,
   timelineTab,
 } from '../../wiki/reader.js';
+import { collectionsOf, listCollections, readCollection } from '../../wiki/collections.js';
 import { Fiction } from '../../wiki/fiction.js';
 import { datelineOf, narrativeDoc } from '../../wiki/narrative.js';
 import { renderDocument } from '../../wiki/render.js';
@@ -238,11 +242,38 @@ export const registerWikiRead: Register = (api, ctx) => {
         ...(q.culture ? { culture: q.culture } : {}),
         ...(q.lifeState ? { lifeState: q.lifeState } : {}),
         ...(q.memberOf ? { memberOf: q.memberOf } : {}),
+        ...(q.text?.trim() ? { text: q.text.trim().slice(0, 200) } : {}),
         hideStubs: q.hideStubs === '1' || q.hideStubs === 'true',
         offset: int(q.offset, 0),
         limit: int(q.limit, 100),
       }),
     ),
+  );
+
+  api.get(
+    '/wiki/read/collections',
+    read(({ svc, slug }) => listCollections(svc, slug)),
+  );
+
+  api.get(
+    '/wiki/read/collection',
+    read(({ svc, slug, q }) => {
+      const uid = q.uid?.trim();
+      if (!uid) throw new AdminHttpError(400, 'INVALID', 'Name a collection (uid).');
+      return readCollection(svc, slug, uid, dateOf(svc, slug, q), {
+        offset: int(q.offset, 0),
+        limit: int(q.limit, 100),
+      });
+    }),
+  );
+
+  api.get(
+    '/wiki/read/collections-of',
+    read(({ svc, slug, q }) => {
+      const ref = q.entity?.trim();
+      if (!ref) throw new AdminHttpError(400, 'INVALID', 'Name an entity.');
+      return collectionsOf(svc, slug, svc.resolveMention(slug, ref));
+    }),
   );
 
   api.get(

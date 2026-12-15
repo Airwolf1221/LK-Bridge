@@ -249,7 +249,7 @@ export function OverviewPage() {
             <div className="stat">
               <span className="stat-value">{d.unreviewedDirectWrites ?? 0}</span>
               <span className="stat-label">
-                <Link to="/review">direct writes to review</Link>
+                <Link to="/lk-review">direct writes to review</Link>
               </span>
             </div>
           </div>
@@ -342,7 +342,9 @@ function AutomationTile({ overnight }: { overnight: AutomationOvernight | null }
                   <td>{fmtInt(c.counts.skipped)}</td>
                   <td>{fmtInt(c.counts.failed + c.counts.guarded + c.counts.stopped)}</td>
                   <td>
-                    {c.jobs.length > 0 && <Link to="/review">{c.jobs.length} on the Review page</Link>}
+                    {c.jobs.length > 0 && (
+                      <Link to="/lk-review">{c.jobs.length} on the LegendKeeper review page</Link>
+                    )}
                     {c.jobs.length > 0 && c.proposals.length > 0 && ' · '}
                     {c.proposals.length > 0 && (
                       <Link to="/proposals">

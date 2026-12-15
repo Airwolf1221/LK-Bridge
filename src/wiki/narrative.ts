@@ -211,7 +211,7 @@ export function documentQuestions(
   return db
     .prepare<[number], { uid: string; text: string; state: 'open' | 'answered'; answer: string | null }>(
       `SELECT q.uid, q.text, q.state, q.answer FROM question_items i JOIN questions q ON q.id = i.question_id
-        WHERE i.item_kind = 'document' AND i.item_id = ? ORDER BY q.id`,
+        WHERE i.item_kind = 'document' AND i.item_id = ? AND q.became_point IS NULL ORDER BY q.id`,
     )
     .all(documentId);
 }

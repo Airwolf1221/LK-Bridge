@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction } from '../components';
 import { fmtAgo } from '../format';
-import { useNow } from '../hooks';
+import { useNow, useReloadOn } from '../hooks';
 import { useProject, useProjectApi, useScopedApi } from '../project';
-import { authorText } from './wiki-review';
+import { useRoute } from '../router';
+import { authorText, reviewWiki } from './wiki-review';
 
 /**
  * W3b (ADR 0114; W3 part 9): the wiki's questions for the owner, answered here. Every kind comes here: an agent's
@@ -26,6 +27,8 @@ export interface QuestionView {
   answer?: string;
   answeredAt?: number;
   ruling?: string;
+  /** W4c.6 (ADR 0127): the unresolved point it asks about. */
+  point?: { uid: string; text: string; state: 'open' | 'settled' | 'withdrawn' };
 }
 
 interface QuestionsPayload {
@@ -43,23 +46,36 @@ const KIND_WORDS: Record<string, string> = {
   date_conflict: 'date conflict',
 };
 
-export function WikiQuestionsPage() {
+export function WikiQuestionsPage({ mode }: { mode?: 'shadow' | 'primary' | undefined }) {
   const { selected } = useProject();
-  const [which, setWhich] = useState<'trial' | 'live'>('trial');
+  // W4c.5 (ADR 0126): the wiki is in the address, as on Review (live in primary, trial in shadow by default).
+  const { query, navigate } = useRoute();
+  const which = reviewWiki(query, mode);
+  const setWhich = (w: 'trial' | 'live') => navigate(`/wiki-questions?wiki=${w}`, { replace: true });
   const open = useScopedApi<QuestionsPayload>(`/wiki/questions?wiki=${which}&state=open&limit=100`);
   const answered = useScopedApi<QuestionsPayload>(`/wiki/questions?wiki=${which}&state=answered&limit=20`);
   const api = useProjectApi();
   const { run, busy } = useAction();
   const now = useNow(30_000);
+  // W4c.5 (ADR 0126): a question opened or answered, here or by an agent.
+  useReloadOn(
+    ['wiki'],
+    () => {
+      open.reload();
+      answered.reload();
+    },
+    500,
+  );
   const [status, setStatus] = useState<{ doing?: string; done?: string; failed?: boolean } | null>(null);
 
-  const answer = async (q: QuestionView, words: string, ruling: string | null) => {
+  const answer = async (q: QuestionView, words: string, ruling: string | null, settles: boolean) => {
     const doing = `Answering ${q.question}…`;
     setStatus({ doing });
     const r = await run(() =>
       api.post<{ message: string }>(`/wiki/questions/${q.question}/answer?wiki=${which}`, {
         answer: words,
         ...(ruling !== null ? { ruling: { summary: ruling } } : {}),
+        ...(settles ? { settles: true } : {}),
       }),
     );
     setStatus(r ? { done: r.message } : { done: 'The answer was not saved: see the message.', failed: true });
@@ -113,7 +129,7 @@ export function WikiQuestionsPage() {
                   now={now}
                   busy={busy}
                   writable={open.data!.writable}
-                  onAnswer={(words, ruling) => answer(q, words, ruling)}
+                  onAnswer={(words, ruling, settles) => answer(q, words, ruling, settles)}
                 />
               ))
             )}
@@ -158,14 +174,17 @@ function Question(props: {
   now: number;
   busy: boolean;
   writable: boolean;
-  onAnswer: (words: string, ruling: string | null) => Promise<boolean>;
+  onAnswer: (words: string, ruling: string | null, settles: boolean) => Promise<boolean>;
 }) {
   const { q } = props;
   const [words, setWords] = useState('');
   const [makeRuling, setMakeRuling] = useState(false);
   const [summary, setSummary] = useState('');
+  // W4c.6 (ADR 0127): a question about an open point: the answer settles it, unless the owner says not.
+  const canSettle = q.point?.state === 'open';
+  const [settles, setSettles] = useState(true);
   const send = async (text: string) => {
-    if (await props.onAnswer(text, makeRuling ? summary : null)) {
+    if (await props.onAnswer(text, makeRuling ? summary : null, canSettle && settles)) {
       setWords('');
       setMakeRuling(false);
       setSummary('');
@@ -183,6 +202,12 @@ function Question(props: {
         {q.askedBy && <> · asked by {authorText(q.askedBy)}</>} · {fmtAgo(q.createdAt, props.now)}
         {q.items.length > 0 && <> · about {q.items.join(', ')}</>}
       </p>
+      {q.point && (
+        <p className="small-text" data-testid="about-point">
+          About what is not established: “{q.point.text}” ({q.point.uid}
+          {q.point.state === 'settled' ? ', already settled' : ''})
+        </p>
+      )}
       {q.context && <p data-testid="context">{q.context}</p>}
       {q.sides && q.sides.length > 0 && (
         <div className="actions" aria-label="Sides">
@@ -219,6 +244,17 @@ function Question(props: {
         />{' '}
         This settles canon: keep my words as a ruling
       </label>
+      {canSettle && (
+        <label className="inline">
+          <input
+            type="checkbox"
+            checked={settles}
+            disabled={off}
+            onChange={(e) => setSettles(e.target.checked)}
+          />{' '}
+          My answer settles the point
+        </label>
+      )}
       {makeRuling && (
         <>
           <label htmlFor={`summary-${q.question}`}>What the ruling decides (a line)</label>

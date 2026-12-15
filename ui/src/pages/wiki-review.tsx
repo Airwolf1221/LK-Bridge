@@ -1,41 +1,32 @@
 import { useState, type ReactNode } from 'react';
+import { qs } from '../api';
 import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction, useConfirm } from '../components';
-import { fmtAgo } from '../format';
-import { useNow } from '../hooks';
+import { fmtAgo, fmtTime } from '../format';
+import { useNow, useReloadOn } from '../hooks';
 import { useProject, useProjectApi, useScopedApi } from '../project';
+import { Link, useRoute } from '../router';
+import { TextChangesList } from '../text-change';
+import type { MarkdownDiff, TextChange } from '../types';
+import { MarkdownDiffView } from './proposals';
 
 /**
- * W3a (ADR 0113; design 5D), W3b (ADR 0114): the Wiki review page, for the owner. Every change to the wiki is a revision: each is
- * listed with its author, summary, what it changed in words, its findings and its state, with Revert on every applied
- * one (a revert too). Questions a revert left open show both versions. Housekeeping revisions (formatting, spelling,
- * link targets: decided by the wiki from what changed) are grouped and collapsed. While the live wiki is a shadow of
- * LegendKeeper, agents write to the trial wiki, which is cloned and thrown away here. W3b: the live checks' open
- * findings are listed (each revision's under it too), each with Dismiss and an optional reason, remembered so it is not
- * raised again. Nothing here reads LegendKeeper.
+ * W4c.5 (ADR 0126): Review, for the wiki, on the LegendKeeper-era Review page's structure (ADR 0055, 0081). Every
+ * revision of the wiki is listed newest first, with who made it (connection and profile; the nightly sweep is its own),
+ * its tool, its summary and the entities it touched; each opens to its changes (prose as word-level diffs, facts as
+ * sentences). Grouped by workstream, then by connection, each group with its own Mark reviewed; housekeeping revisions
+ * grouped and collapsed. Filters: Unreviewed, Reviewed or All; by author; by entity. Mark reviewed on one, or Mark all
+ * reviewed on the filtered set (confirmed, with the fingerprint of the set). Revert shows a preview first (what goes
+ * back, what overlaps a later edit); several can be reverted together. The page reloads on the dashboard's `wiki`
+ * event. Which wiki is in the address (`?wiki=trial`): the live wiki by default in primary, the trial in shadow.
+ *
+ * W3a (ADR 0113) and W3b (ADR 0114) stay here: the trial wiki's card (clone, throw away), the open findings with
+ * Dismiss, and the questions a revert left open with both versions. Nothing here reads LegendKeeper.
  */
-
-export interface ReviewRevision {
-  revision: string;
-  author: string;
-  summary: string;
-  state: string;
-  housekeeping: boolean;
-  changes: string[];
-  more?: number;
-  reverts: string | null;
-  /** W4a (ADR 0119, L3): every revision a revert of several together reverted. */
-  revertsTogether?: string[];
-  revertedBy: string[];
-  appliedAt: number | null;
-  createdAt: number;
-  findings: FindingView[];
-  canRevert: boolean;
-}
 
 /** W3b (ADR 0114): what a live check found (or the import, for identity copies). */
 export interface FindingView {
   finding: string;
-  kind: 'lifespan' | 'prose' | 'deduction' | 'identity_copy' | 'sweep';
+  kind: 'lifespan' | 'prose' | 'deduction' | 'identity_copy' | 'sweep' | 'unlinked_name';
   state: 'open' | 'resolved' | 'dismissed';
   text: string;
   entity: string | null;
@@ -59,6 +50,8 @@ const KIND_WORDS: Record<FindingView['kind'], string> = {
   identity_copy: 'identity copy',
   // W4b.2 (ADR 0121): left by a nightly sweep.
   sweep: 'nightly sweep',
+  // W4c.1 (ADR 0122): a name the owner left unlinked.
+  unlinked_name: 'unlinked name',
 };
 
 export interface OverlapQuestion {
@@ -73,14 +66,83 @@ export interface OverlapQuestion {
   canPutBack: boolean;
 }
 
+export interface ReviewWho {
+  key: string;
+  connection: string;
+  profile: string | null;
+  label: string;
+}
+
+/** One revision as Review lists it (src/wiki/review.ts). */
+export interface WikiReviewItem {
+  revision: string;
+  summary: string;
+  state: string;
+  housekeeping: boolean;
+  author: string;
+  who: ReviewWho;
+  tool: string | null;
+  workstream: { uid: string; title: string } | null;
+  entities: { uid: string; name: string }[];
+  moreEntities: number;
+  reverts: string | null;
+  revertsTogether?: string[];
+  revertedBy: string[];
+  reviewed: { at: number; via: 'marked' | 'own' | 'import' | 'revert' } | null;
+  appliedAt: number | null;
+  createdAt: number;
+  canRevert: boolean;
+  openFindings: number;
+}
+
 interface ReviewPayload {
   wiki: 'trial' | 'live';
   slug: string;
   writable: boolean;
+  mode: 'shadow' | 'primary';
   total: number;
   offset: number;
-  revisions: ReviewRevision[];
-  questions: OverlapQuestion[];
+  counts: { unreviewed: number; matching: number; unreviewedMatching: number };
+  markAll: { count: number; fingerprint: string };
+  facets: { authors: (ReviewWho & { count: number })[] };
+  entity: { uid: string; name: string } | null;
+  items: WikiReviewItem[];
+  openQuestions: number;
+  openFindings: number;
+}
+
+interface ProseChange {
+  document: { uid: string; name: string };
+  entity: { uid: string; name: string } | null;
+  textChanges: TextChange[];
+  diff: MarkdownDiff | null;
+}
+
+interface FactChange {
+  fact: string;
+  subject: { uid: string; name: string };
+  what: 'new' | 'changed' | 'retracted' | 'restored';
+  before: string | null;
+  after: string | null;
+}
+
+interface DetailPayload {
+  revision: string;
+  prose: ProseChange[];
+  facts: FactChange[];
+  other: string[];
+  more: number;
+  findings: FindingView[];
+}
+
+interface RevertPreview {
+  revisions: string[];
+  ok: boolean;
+  refused?: string;
+  goesBack: string[];
+  more: number;
+  overlaps: { what: string; why: string; later: string[] }[];
+  dependents: string[];
 }
 
 interface TrialPayload {
@@ -95,12 +157,32 @@ interface TrialPayload {
 
 const PAGE = 50;
 
-export function WikiReviewPage() {
+type Which = 'trial' | 'live';
+type Show = 'unreviewed' | 'reviewed' | 'all';
+
+/** Review's wiki: the one in the address, else the live wiki in primary and the trial in shadow. */
+export function reviewWiki(query: URLSearchParams, mode: 'shadow' | 'primary' | undefined): Which {
+  const w = query.get('wiki');
+  if (w === 'trial' || w === 'live') return w;
+  return mode === 'primary' ? 'live' : 'trial';
+}
+
+export function WikiReviewPage({ mode }: { mode?: 'shadow' | 'primary' | undefined }) {
   const { selected } = useProject();
-  const [which, setWhich] = useState<'trial' | 'live'>('trial');
+  const { query, navigate } = useRoute();
+  const which = reviewWiki(query, mode);
+  const [show, setShow] = useState<Show>('unreviewed');
+  const [author, setAuthor] = useState('');
+  const [entity, setEntity] = useState('');
+  const [entityInput, setEntityInput] = useState('');
   const [offset, setOffset] = useState(0);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const filter = { ...(author ? { author } : {}), ...(entity ? { entity } : {}) };
+  const list = useScopedApi<ReviewPayload>(
+    `/wiki/review${qs({ wiki: which, state: show, ...filter, offset, limit: PAGE })}`,
+  );
   const trial = useScopedApi<TrialPayload>('/wiki/trial');
-  const data = useScopedApi<ReviewPayload>(`/wiki/revisions?wiki=${which}&offset=${offset}&limit=${PAGE}`);
+  const overlaps = useScopedApi<{ questions: OverlapQuestion[] }>(`/wiki/revisions?wiki=${which}&limit=1`);
   const open = useScopedApi<FindingsPayload>(`/wiki/findings?wiki=${which}&limit=${PAGE}`);
   const api = useProjectApi();
   const confirm = useConfirm();
@@ -108,6 +190,17 @@ export function WikiReviewPage() {
   const now = useNow(30_000);
   // What the page is doing now, then how the last action ended (an announced status line).
   const [status, setStatus] = useState<{ doing?: string; done?: string; failed?: boolean } | null>(null);
+  const reloadAll = () => {
+    list.reload();
+    trial.reload();
+    overlaps.reload();
+    open.reload();
+  };
+  // A revision applied or reverted, a question or finding opened or closed, in this wiki (or one the page cannot tell).
+  useReloadOn(['wiki'], reloadAll, 500, (data) => {
+    const w = (data as { wiki?: string } | null)?.wiki;
+    return !w || !list.data || w === list.data.slug;
+  });
 
   const act = async <T extends { message: string }>(doing: string, fn: () => Promise<T>) => {
     setStatus({ doing });
@@ -117,10 +210,19 @@ export function WikiReviewPage() {
         ? { done: r.message }
         : { done: `${doing.replace(/…$/, '')} did not finish: see the message.`, failed: true },
     );
-    trial.reload();
-    data.reload();
-    open.reload();
+    reloadAll();
     return r;
+  };
+
+  const pickWiki = (w: Which) => {
+    setOffset(0);
+    setPicked(new Set());
+    navigate(`/review${qs({ wiki: w })}`, { replace: true });
+  };
+  const filterBy = (f: () => void) => {
+    f();
+    setOffset(0);
+    setPicked(new Set());
   };
 
   const clone = async () => {
@@ -154,21 +256,66 @@ export function WikiReviewPage() {
       await act('Throwing the trial wiki away…', () => api.post<{ message: string }>('/wiki/trial/discard'));
   };
 
-  const revert = async (r: ReviewRevision) => {
-    const yes = await confirm({
-      title: `Revert ${r.revision}?`,
+  const mark = (revisions: string[], what: string) =>
+    act(`Marking ${what} reviewed…`, () =>
+      api.post<{ message: string }>(`/wiki/review/mark?wiki=${which}`, { revisions }),
+    );
+
+  const markAll = async () => {
+    const d = list.data;
+    if (!d) return;
+    const n = d.markAll.count;
+    const ok = await confirm({
+      title: `Mark ${n} revision${n === 1 ? '' : 's'} reviewed?`,
       message: (
         <p>
-          A new revision puts back what “{r.summary || r.revision}” changed. Later edits to other words are
-          kept; where a later edit changed the same thing, a question is left below with both versions.
+          Every unreviewed revision
+          {author ? ` by ${d.facets.authors.find((a) => a.key === author)?.label ?? author}` : ''}
+          {d.entity ? ` touching ${d.entity.name}` : ''} in the {which === 'trial' ? 'trial' : 'live'} wiki is
+          marked reviewed. Nothing in the wiki changes.
         </p>
       ),
-      confirmLabel: 'Revert',
+      confirmLabel: 'Mark all reviewed',
     });
-    if (yes)
-      await act(`Reverting ${r.revision}…`, () =>
-        api.post<{ message: string }>(`/wiki/revisions/${r.revision}/revert?wiki=${which}`),
-      );
+    if (!ok) return;
+    await act('Marking them reviewed…', () =>
+      api.post<{ message: string }>(`/wiki/review/mark-all?wiki=${which}`, {
+        filter,
+        count: n,
+        fingerprint: d.markAll.fingerprint,
+        confirm: true,
+      }),
+    );
+  };
+
+  /** Revert one, or several together: the preview first, then the owner's yes. */
+  const revert = async (revisions: string[]) => {
+    setStatus({ doing: 'Working out what the revert would do…' });
+    const p = await run(() =>
+      api.get<RevertPreview>(`/wiki/revert-preview?wiki=${which}&revisions=${revisions.join(',')}`),
+    );
+    if (!p) {
+      setStatus({ done: 'The preview did not finish: see the message.', failed: true });
+      return;
+    }
+    setStatus(null);
+    const several = revisions.length > 1;
+    if (!p.ok) {
+      setStatus({ done: p.refused ?? 'This cannot be reverted.', failed: true });
+      return;
+    }
+    const yes = await confirm({
+      title: several ? `Revert ${revisions.length} revisions together?` : `Revert ${revisions[0]}?`,
+      message: <RevertPreviewView p={p} several={several} />,
+      confirmLabel: several ? 'Revert them together' : 'Revert',
+    });
+    if (!yes) return;
+    const r = await act(several ? 'Reverting them together…' : `Reverting ${revisions[0]}…`, () =>
+      several
+        ? api.post<{ message: string }>(`/wiki/revisions/revert-together?wiki=${which}`, { revisions })
+        : api.post<{ message: string }>(`/wiki/revisions/${revisions[0]}/revert?wiki=${which}`),
+    );
+    if (r) setPicked(new Set());
   };
 
   const dismiss = (f: FindingView, reason: string) =>
@@ -181,26 +328,189 @@ export function WikiReviewPage() {
       api.post<{ message: string }>(`/wiki/questions/${q.question}/settle?wiki=${which}`, { choice }),
     );
 
+  const d = list.data;
+  const writable = d?.writable ?? false;
+  const toggle = (rev: string) =>
+    setPicked((s) => {
+      const next = new Set(s);
+      if (next.has(rev)) next.delete(rev);
+      else next.add(rev);
+      return next;
+    });
+
   return (
     <>
-      <PageHeader title="Wiki review" project={selected} />
-      <p className="muted">
-        Every change to the wiki is a revision: who made it, what it changed in words, and Revert. While the
-        live wiki is a shadow of LegendKeeper, agents make their changes in the trial wiki, a copy you can
-        clone again or throw away at any time; nothing in it reaches the live wiki or LegendKeeper.
-      </p>
+      <PageHeader title="Review" project={selected}>
+        <span className="muted small-text">Every change to the wiki, to look at afterwards</span>
+      </PageHeader>
       <div role="status" aria-live="polite" className="wiki-status" data-testid="wiki-status">
         {status?.doing && !status.done && <p>{status.doing}</p>}
         {status?.done && <p className={status.failed ? 'bad' : 'ok'}>{status.done}</p>}
       </div>
 
-      <TrialCard
-        trial={trial.data}
-        error={trial.error}
-        busy={busy}
-        onClone={() => void clone()}
-        onDiscard={() => void discard()}
-      />
+      <section className="card" aria-labelledby="wr-h">
+        <h2 id="wr-h" className="visually-hidden">
+          Which revisions
+        </h2>
+        <div className="row">
+          <fieldset className="inline" aria-label="Which wiki">
+            {(['live', 'trial'] as const).map((w) => (
+              <label key={w} className="inline">
+                <input type="radio" name="wiki" checked={which === w} onChange={() => pickWiki(w)} />{' '}
+                {w === 'trial' ? 'Trial wiki' : 'Live wiki'}
+              </label>
+            ))}
+          </fieldset>
+          <label htmlFor="review-state">Show</label>
+          <select
+            id="review-state"
+            value={show}
+            onChange={(e) => filterBy(() => setShow(e.target.value as Show))}
+          >
+            <option value="unreviewed">Unreviewed</option>
+            <option value="reviewed">Reviewed</option>
+            <option value="all">All</option>
+          </select>
+          <label htmlFor="review-author">Author</label>
+          <select
+            id="review-author"
+            value={author}
+            onChange={(e) => filterBy(() => setAuthor(e.target.value))}
+          >
+            <option value="">Everyone</option>
+            {d?.facets.authors.map((a) => (
+              <option key={a.key} value={a.key}>
+                {a.label} ({a.count})
+              </option>
+            ))}
+          </select>
+          <form
+            className="inline"
+            onSubmit={(e) => {
+              e.preventDefault();
+              filterBy(() => setEntity(entityInput.trim()));
+            }}
+          >
+            <label htmlFor="review-entity">Entity</label>{' '}
+            <input
+              id="review-entity"
+              type="search"
+              placeholder="A name or e_…"
+              value={entityInput}
+              onChange={(e) => setEntityInput(e.target.value)}
+            />{' '}
+            <Button type="submit" className="small">
+              Filter
+            </Button>
+          </form>
+          {entity && (
+            <Button
+              className="small"
+              onClick={() =>
+                filterBy(() => {
+                  setEntity('');
+                  setEntityInput('');
+                })
+              }
+            >
+              Every entity
+            </Button>
+          )}
+          {d && d.markAll.count > 0 && show !== 'reviewed' && (
+            <Button busy={busy} onClick={() => void markAll()}>
+              Mark all reviewed ({d.markAll.count})
+            </Button>
+          )}
+        </div>
+        {d && (
+          <p className="muted small-text" data-testid="review-counts">
+            {d.counts.unreviewed} unreviewed in the {which === 'trial' ? 'trial' : 'live'} wiki
+            {d.entity ? `; showing the revisions touching ${d.entity.name}` : ''}. Your own revisions are
+            reviewed when you make them.{' '}
+            <Link to={`/wiki-questions${qs({ wiki: which })}`} data-testid="open-questions">
+              {d.openQuestions} open question{d.openQuestions === 1 ? '' : 's'}
+            </Link>{' '}
+            ·{' '}
+            <a href="#wf-h" data-testid="open-findings-count">
+              {d.openFindings} open finding{d.openFindings === 1 ? '' : 's'}
+            </a>
+          </p>
+        )}
+        {!writable && d && (
+          <p className="muted" data-testid="live-note">
+            The live wiki is a shadow of LegendKeeper: only the import changes it, so its revisions cannot be
+            reverted here. Revert in the trial wiki.
+          </p>
+        )}
+        {picked.size > 0 && (
+          <div className="row" data-testid="picked">
+            <span>
+              {picked.size} revision{picked.size === 1 ? '' : 's'} chosen
+            </span>
+            <Button
+              busy={busy}
+              disabled={!writable || picked.size < 2}
+              onClick={() => void revert([...picked])}
+            >
+              Revert them together
+            </Button>
+            <Button className="small" onClick={() => setPicked(new Set())}>
+              Clear
+            </Button>
+          </div>
+        )}
+      </section>
+
+      {overlaps.data && overlaps.data.questions.length > 0 && (
+        <section className="card" aria-labelledby="wq-h">
+          <h2 id="wq-h">Questions a revert left open</h2>
+          {overlaps.data.questions.map((q) => (
+            <Question key={q.question} q={q} busy={busy} writable={writable} onSettle={settle} />
+          ))}
+        </section>
+      )}
+
+      {list.error ? (
+        <ErrorNote error={list.error} onRetry={list.reload} />
+      ) : !d ? (
+        <Loading />
+      ) : d.items.length === 0 ? (
+        <Empty>
+          {show === 'unreviewed' ? 'Nothing to review: no unreviewed revision here.' : 'No revision here.'}
+        </Empty>
+      ) : (
+        <>
+          {groupsOf(d.items).map((g) => (
+            <ReviewGroup
+              key={g.key}
+              group={g}
+              now={now}
+              busy={busy}
+              writable={writable}
+              which={which}
+              picked={picked}
+              onPick={toggle}
+              onMark={(revs, what) => void mark(revs, what)}
+              onRevert={(rev) => void revert([rev])}
+              onEntity={(e) =>
+                filterBy(() => {
+                  setEntity(e.uid);
+                  setEntityInput(e.name);
+                })
+              }
+              onDismiss={(f, reason) => void dismiss(f, reason)}
+            />
+          ))}
+          <div className="actions">
+            {d.offset > 0 && (
+              <Button onClick={() => setOffset(Math.max(0, d.offset - PAGE))}>Newer revisions</Button>
+            )}
+            {d.offset + d.items.length < d.total && (
+              <Button onClick={() => setOffset(d.offset + PAGE)}>Older revisions</Button>
+            )}
+          </div>
+        </>
+      )}
 
       <section className="card" aria-labelledby="wf-h">
         <h2 id="wf-h">Open findings</h2>
@@ -231,41 +541,63 @@ export function WikiReviewPage() {
         )}
       </section>
 
-      <section className="card" aria-labelledby="wr-h">
-        <h2 id="wr-h">Revisions</h2>
-        <fieldset className="inline" aria-label="Which wiki">
-          {(['trial', 'live'] as const).map((w) => (
-            <label key={w} className="inline">
-              <input
-                type="radio"
-                name="wiki"
-                checked={which === w}
-                onChange={() => {
-                  setWhich(w);
-                  setOffset(0);
-                }}
-              />{' '}
-              {w === 'trial' ? 'Trial wiki' : 'Live wiki'}
-            </label>
-          ))}
-        </fieldset>
-        {data.error ? (
-          <ErrorNote error={data.error} onRetry={data.reload} />
-        ) : !data.data ? (
-          <Loading />
-        ) : (
-          <Revisions
-            p={data.data}
-            now={now}
-            busy={busy}
-            onRevert={(r) => void revert(r)}
-            onDismiss={(f, reason) => void dismiss(f, reason)}
-            onSettle={(q, c) => void settle(q, c)}
-            onPage={setOffset}
-          />
-        )}
-      </section>
+      <TrialCard
+        trial={trial.data}
+        error={trial.error}
+        busy={busy}
+        onClone={() => void clone()}
+        onDiscard={() => void discard()}
+      />
     </>
+  );
+}
+
+/** What a revert would do, as the confirm dialog shows it. */
+function RevertPreviewView({ p, several }: { p: RevertPreview; several: boolean }) {
+  return (
+    <div data-testid="revert-preview">
+      <p>
+        A new revision by you puts back what {several ? 'they' : 'it'} changed. Later edits to other words are
+        kept; where a later edit changed the same thing, nothing is overwritten and a question is left with
+        both versions.
+      </p>
+      {p.goesBack.length > 0 && (
+        <>
+          <h4>What goes back</h4>
+          <ul data-testid="goes-back">
+            {p.goesBack.map((g, i) => (
+              <li key={i}>
+                <WordDiff text={g} />
+              </li>
+            ))}
+            {p.more > 0 && <li className="muted">…and {p.more} more</li>}
+          </ul>
+        </>
+      )}
+      {p.overlaps.length > 0 && (
+        <>
+          <h4>What a later edit changed meanwhile (left as a question)</h4>
+          <ul data-testid="overlaps">
+            {p.overlaps.map((o, i) => (
+              <li key={i}>
+                {o.what}: {o.why}
+                {o.later.length > 0 && <span className="muted"> (by {o.later.join(', ')})</span>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {p.dependents.length > 0 && (
+        <>
+          <h4>Later work that depends on it</h4>
+          <ul data-testid="dependents">
+            {p.dependents.map((x, i) => (
+              <li key={i}>{x}</li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -309,9 +641,28 @@ function TrialCard(props: {
   );
 }
 
+/** W4c.5 (ADR 0126), as ADR 0081 D2: the revisions by workstream, then by connection, in the list's order. */
+export interface ReviewGroupOf {
+  readonly key: string;
+  readonly workstream: { uid: string; title: string } | null;
+  readonly connection: string;
+  readonly items: WikiReviewItem[];
+}
+
+export function groupsOf(items: readonly WikiReviewItem[]): ReviewGroupOf[] {
+  const out = new Map<string, ReviewGroupOf>();
+  for (const it of items) {
+    const key = `${it.workstream?.uid ?? ''}\u0000${it.who.connection}`;
+    const g = out.get(key) ?? { key, workstream: it.workstream, connection: it.who.connection, items: [] };
+    g.items.push(it);
+    out.set(key, g);
+  }
+  return [...out.values()];
+}
+
 /** Revisions in order, each run of housekeeping revisions grouped and collapsed. */
-export function groupHousekeeping(rs: readonly ReviewRevision[]): (ReviewRevision | ReviewRevision[])[] {
-  const out: (ReviewRevision | ReviewRevision[])[] = [];
+export function groupHousekeeping<T extends { housekeeping: boolean }>(rs: readonly T[]): (T | T[])[] {
+  const out: (T | T[])[] = [];
   for (const r of rs) {
     const last = out.at(-1);
     if (r.housekeeping && Array.isArray(last)) last.push(r);
@@ -320,115 +671,256 @@ export function groupHousekeeping(rs: readonly ReviewRevision[]): (ReviewRevisio
   return out;
 }
 
-function Revisions(props: {
-  p: ReviewPayload;
+interface RowActions {
   now: number;
   busy: boolean;
-  onRevert: (r: ReviewRevision) => void;
+  writable: boolean;
+  which: Which;
+  picked: ReadonlySet<string>;
+  onPick: (rev: string) => void;
+  onMark: (revisions: string[], what: string) => void;
+  onRevert: (rev: string) => void;
+  onEntity: (e: { uid: string; name: string }) => void;
   onDismiss: (f: FindingView, reason: string) => void;
-  onSettle: (q: OverlapQuestion, choice: 'keep' | 'put_back') => void;
-  onPage: (offset: number) => void;
-}) {
-  const { p } = props;
+}
+
+function ReviewGroup(props: RowActions & { group: ReviewGroupOf }) {
+  const { group } = props;
+  const unreviewed = group.items.filter((i) => !i.reviewed).map((i) => i.revision);
+  const label = `${group.workstream?.title ?? 'No workstream'} · ${group.connection}`;
   return (
-    <>
-      {!p.writable && (
-        <p className="muted" data-testid="live-note">
-          The live wiki is a shadow of LegendKeeper: only the import changes it, so its revisions cannot be
-          reverted here. Revert in the trial wiki.
-        </p>
-      )}
-      {p.questions.length > 0 && (
-        <section aria-labelledby="wq-h">
-          <h3 id="wq-h">Questions a revert left open</h3>
-          {p.questions.map((q) => (
-            <Question
-              key={q.question}
-              q={q}
-              busy={props.busy}
-              writable={p.writable}
-              onSettle={props.onSettle}
-            />
-          ))}
-        </section>
-      )}
-      {p.revisions.length === 0 ? (
-        <Empty>No revision in this wiki yet.</Empty>
-      ) : (
-        groupHousekeeping(p.revisions).map((g) =>
-          Array.isArray(g) ? (
-            <details key={g[0]!.revision} className="housekeeping" data-testid="housekeeping-group">
-              <summary>
-                {g.length} housekeeping revision{g.length === 1 ? '' : 's'} (formatting, spelling, link
-                targets)
-              </summary>
-              {g.map((r) => (
-                <Revision key={r.revision} r={r} {...props} writable={p.writable} />
-              ))}
-            </details>
-          ) : (
-            <Revision key={g.revision} r={g} {...props} writable={p.writable} />
-          ),
-        )
-      )}
-      <div className="actions">
-        {p.offset > 0 && (
-          <Button onClick={() => props.onPage(Math.max(0, p.offset - PAGE))}>Newer revisions</Button>
-        )}
-        {p.offset + p.revisions.length < p.total && (
-          <Button onClick={() => props.onPage(p.offset + PAGE)}>Older revisions</Button>
+    <section className="review-group" aria-label={label}>
+      <div className="row row-between">
+        <h2 className="h3">
+          {group.workstream?.title ?? <span className="muted">No workstream</span>}{' '}
+          <Badge>{group.connection}</Badge>{' '}
+          <span className="muted small-text">
+            {group.items.length} revision{group.items.length === 1 ? '' : 's'}
+          </span>
+        </h2>
+        {unreviewed.length > 0 && (
+          <Button
+            className="small"
+            busy={props.busy}
+            onClick={() =>
+              props.onMark(unreviewed, `${unreviewed.length} revision${unreviewed.length === 1 ? '' : 's'}`)
+            }
+            aria-label={`Mark reviewed: ${label}`}
+          >
+            Mark reviewed ({unreviewed.length})
+          </Button>
         )}
       </div>
-    </>
+      <ul className="review-list" role="list">
+        {groupHousekeeping(group.items).map((g) =>
+          Array.isArray(g) ? (
+            <li key={g[0]!.revision} className="housekeeping-run">
+              <details className="housekeeping" data-testid="housekeeping-group">
+                <summary>
+                  {g.length} housekeeping revision{g.length === 1 ? '' : 's'} (formatting, spelling, link
+                  targets)
+                </summary>
+                <ul className="review-list" role="list">
+                  {g.map((r) => (
+                    <ItemRow key={r.revision} r={r} {...props} />
+                  ))}
+                </ul>
+              </details>
+            </li>
+          ) : (
+            <ItemRow key={g.revision} r={g} {...props} />
+          ),
+        )}
+      </ul>
+    </section>
   );
 }
 
 const STATE_TONE: Record<string, 'ok' | 'info' | 'neutral' | 'warn'> = {
   applied: 'ok',
   verified: 'ok',
-  draft: 'info',
-  abandoned: 'neutral',
 };
 
-function Revision(props: {
-  r: ReviewRevision;
-  now: number;
+const REVIEWED_WORDS: Record<string, string> = {
+  marked: 'reviewed',
+  own: 'yours',
+  import: 'the import',
+  revert: 'reverted',
+};
+
+function ItemRow(props: RowActions & { r: WikiReviewItem }) {
+  const { r } = props;
+  const [open, setOpen] = useState(false);
+  const when = r.appliedAt ?? r.createdAt;
+  const reverted = r.revertedBy.length > 0;
+  const title = r.summary || (r.reverts ? `Revert of ${r.reverts}` : r.revision);
+  return (
+    <li className="review-item card" data-revision={r.revision} aria-label={`Revision ${r.revision}`}>
+      <div className="row row-between">
+        <div>
+          <p>
+            {r.canRevert && props.writable && (
+              <input
+                type="checkbox"
+                aria-label={`Choose ${r.revision} to revert together`}
+                checked={props.picked.has(r.revision)}
+                onChange={() => props.onPick(r.revision)}
+              />
+            )}{' '}
+            <strong>{title}</strong>
+          </p>
+          <p className="muted small-text">
+            <span data-testid="who">{r.who.label}</span>
+            {r.tool && <> · {r.tool}</>} · <span title={fmtTime(when)}>{fmtAgo(when, props.now)}</span> ·{' '}
+            {r.revision}
+            {r.reverts && (
+              <>
+                {' '}
+                · reverts {r.revertsTogether?.length ? `${r.revertsTogether.join(', ')} together` : r.reverts}
+              </>
+            )}
+            {reverted && <> · reverted by {r.revertedBy.join(', ')}</>}
+          </p>
+          {r.entities.length > 0 && (
+            <p className="small-text" data-testid="entities">
+              Touched:{' '}
+              {r.entities.map((e, i) => (
+                <span key={e.uid}>
+                  {i > 0 && ', '}
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => props.onEntity(e)}
+                    title={`Show the revisions touching ${e.name}`}
+                  >
+                    {e.name}
+                  </button>
+                </span>
+              ))}
+              {r.moreEntities > 0 && <span className="muted"> and {r.moreEntities} more</span>}
+            </p>
+          )}
+        </div>
+        <div className="row">
+          {reverted && <Badge tone="neutral">reverted</Badge>}
+          {r.reviewed && !reverted && <Badge tone="ok">{REVIEWED_WORDS[r.reviewed.via] ?? 'reviewed'}</Badge>}
+          {r.state !== 'verified' && <Badge tone={STATE_TONE[r.state] ?? 'neutral'}>{r.state}</Badge>}
+          {r.openFindings > 0 && (
+            <Badge tone="warn">
+              {r.openFindings} open finding{r.openFindings === 1 ? '' : 's'}
+            </Badge>
+          )}
+          {r.housekeeping && <Badge tone="neutral">housekeeping</Badge>}
+        </div>
+      </div>
+      <div className="row">
+        <Button className="small" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+          {open ? 'Hide the changes' : 'Show the changes'}
+        </Button>
+        {!r.reviewed && (
+          <Button
+            className="small"
+            busy={props.busy}
+            onClick={() => props.onMark([r.revision], r.revision)}
+            aria-label={`Mark ${r.revision} reviewed`}
+          >
+            Mark reviewed
+          </Button>
+        )}
+        {r.canRevert && (
+          <Button
+            className="small"
+            busy={props.busy}
+            disabled={!props.writable}
+            title={
+              props.writable
+                ? undefined
+                : 'The live wiki is a shadow of LegendKeeper: revert in the trial wiki.'
+            }
+            onClick={() => props.onRevert(r.revision)}
+            aria-label={`Revert ${r.revision}`}
+          >
+            Revert
+          </Button>
+        )}
+      </div>
+      {open && <ItemDetail {...props} revision={r.revision} />}
+    </li>
+  );
+}
+
+const FACT_WORDS: Record<FactChange['what'], string> = {
+  new: 'new',
+  changed: 'changed',
+  retracted: 'retracted',
+  restored: 'restored',
+};
+
+function ItemDetail(props: {
+  revision: string;
+  which: Which;
   busy: boolean;
-  writable: boolean;
-  onRevert: (r: ReviewRevision) => void;
   onDismiss: (f: FindingView, reason: string) => void;
 }) {
-  const { r } = props;
-  const when = r.appliedAt ?? r.createdAt;
+  const d = useScopedApi<DetailPayload>(`/wiki/review/${props.revision}?wiki=${props.which}`);
+  useReloadOn(['wiki'], d.reload, 800);
+  if (d.error) return <ErrorNote error={d.error} onRetry={d.reload} />;
+  if (!d.data) return <Loading />;
+  const x = d.data;
+  const nothing = !x.prose.length && !x.facts.length && !x.other.length;
   return (
-    <article className="revision card" data-revision={r.revision} aria-label={`Revision ${r.revision}`}>
-      <header className="revision-head">
-        <h3>{r.summary || (r.reverts ? `Revert of ${r.reverts}` : r.revision)}</h3>
-        <Badge tone={STATE_TONE[r.state] ?? 'neutral'}>{r.state}</Badge>
-        {r.housekeeping && <Badge tone="neutral">housekeeping</Badge>}
-      </header>
-      <p className="muted">
-        {r.revision} by <strong>{authorText(r.author)}</strong>, {fmtAgo(when, props.now)}
-        {r.reverts && (
-          <> · reverts {r.revertsTogether?.length ? `${r.revertsTogether.join(', ')} together` : r.reverts}</>
-        )}
-        {r.revertedBy.length > 0 && <> · reverted by {r.revertedBy.join(', ')}</>}
-      </p>
-      {r.changes.length > 0 ? (
-        <ul className="changes">
-          {r.changes.map((c, i) => (
-            <li key={i}>
-              <WordDiff text={c} />
+    <div className="review-detail" data-testid="review-detail">
+      {nothing && <p className="muted">No change recorded.</p>}
+      {x.prose.map((p) => (
+        <div key={p.document.uid} className="change" data-document={p.document.uid}>
+          <h4>
+            {p.entity ? `${p.entity.name} · ` : ''}
+            {p.document.name}
+          </h4>
+          {p.textChanges.length > 0 ? (
+            <TextChangesList changes={p.textChanges} label={`Words that changed in ${p.document.name}`} />
+          ) : (
+            <p className="muted small-text">No change of words (formatting, links or order only).</p>
+          )}
+          {p.diff && (
+            <details>
+              <summary>The whole diff</summary>
+              <MarkdownDiffView diff={p.diff} title={p.document.name} />
+            </details>
+          )}
+        </div>
+      ))}
+      {x.facts.length > 0 && (
+        <ul className="changes" data-testid="fact-changes" aria-label="Facts">
+          {x.facts.map((f) => (
+            <li key={f.fact}>
+              <Badge tone="neutral">{FACT_WORDS[f.what]}</Badge> {f.subject.name}:{' '}
+              {f.before && f.after ? (
+                <>
+                  <del>{f.before}</del> <ins>{f.after}</ins>
+                </>
+              ) : f.after ? (
+                <ins>{f.after}</ins>
+              ) : (
+                <del>{f.before}</del>
+              )}
             </li>
           ))}
-          {r.more ? <li className="muted">…and {r.more} more</li> : null}
         </ul>
-      ) : (
-        <p className="muted">No change recorded.</p>
       )}
-      {r.findings.length ? (
-        <ul className="findings" data-testid="findings" aria-label={`Findings of ${r.revision}`}>
-          {r.findings.map((f) => (
+      {x.other.length > 0 && (
+        <ul className="changes" data-testid="other-changes">
+          {x.other.map((o, i) => (
+            <li key={i}>
+              <WordDiff text={o} />
+            </li>
+          ))}
+        </ul>
+      )}
+      {x.more > 0 && <p className="muted">…and {x.more} more changes.</p>}
+      {x.findings.length > 0 ? (
+        <ul className="findings" data-testid="findings" aria-label={`Findings of ${x.revision}`}>
+          {x.findings.map((f) => (
             <Finding
               key={f.finding}
               f={f}
@@ -439,25 +931,10 @@ function Revision(props: {
         </ul>
       ) : (
         <p className="muted" data-testid="findings">
-          {r.state === 'verified' ? 'No findings: verified.' : 'No findings.'}
+          No findings.
         </p>
       )}
-      {r.canRevert && (
-        <Button
-          busy={props.busy}
-          disabled={!props.writable}
-          title={
-            props.writable
-              ? undefined
-              : 'The live wiki is a shadow of LegendKeeper: revert in the trial wiki.'
-          }
-          onClick={() => props.onRevert(r)}
-          aria-label={`Revert ${r.revision}`}
-        >
-          Revert
-        </Button>
-      )}
-    </article>
+    </div>
   );
 }
 
@@ -468,7 +945,7 @@ function Finding(props: { f: FindingView; busy: boolean; onDismiss: (reason: str
   const id = `dismiss-${f.finding}`;
   return (
     <li className="finding" data-finding={f.finding}>
-      <Badge tone={f.state === 'open' ? 'warn' : 'neutral'}>{KIND_WORDS[f.kind]}</Badge>{' '}
+      <Badge tone={f.state === 'open' ? 'warn' : 'neutral'}>{KIND_WORDS[f.kind] ?? f.kind}</Badge>{' '}
       {f.state !== 'open' && <Badge tone="neutral">{f.state}</Badge>} {f.text}
       {f.entityName && <span className="muted"> · {f.entityName}</span>}
       {f.state === 'resolved' && f.resolvedBy && <span className="muted"> · resolved by {f.resolvedBy}</span>}
@@ -502,7 +979,7 @@ function Question(props: {
   q: OverlapQuestion;
   busy: boolean;
   writable: boolean;
-  onSettle: (q: OverlapQuestion, choice: 'keep' | 'put_back') => void;
+  onSettle: (q: OverlapQuestion, choice: 'keep' | 'put_back') => Promise<unknown>;
 }) {
   const { q } = props;
   return (
@@ -520,11 +997,11 @@ function Question(props: {
       </div>
       {props.writable && (
         <div className="actions">
-          <Button busy={props.busy} onClick={() => props.onSettle(q, 'keep')}>
+          <Button busy={props.busy} onClick={() => void props.onSettle(q, 'keep')}>
             Keep what stands now
           </Button>
           {q.canPutBack && (
-            <Button busy={props.busy} onClick={() => props.onSettle(q, 'put_back')}>
+            <Button busy={props.busy} onClick={() => void props.onSettle(q, 'put_back')}>
               Put the earlier version back
             </Button>
           )}

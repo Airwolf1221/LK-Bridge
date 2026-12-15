@@ -1,0 +1,46 @@
+/**
+ * W4c.5 (ADR 0126): the wiki tells whoever listens that it changed: a revision applied or reverted, a finding dismissed
+ * or left by a sweep, a question answered or settled. The dashboard's live stream relays it as a `wiki` event, and Review
+ * and Wiki questions reload on it. One notifier for every wiki this process opens (the live wiki and the trial), so it
+ * works however a wiki was opened. A listener can never break a write; a preview (a revision applied and rolled back)
+ * says nothing, run inside `quietly`.
+ */
+
+export interface WikiChange {
+  /** The wiki's slug (the live wiki's is its project's name; the trial's, `trialSlug` of it). */
+  readonly wiki: string;
+  readonly change: 'applied' | 'reverted' | 'finding' | 'question';
+  readonly revision?: string;
+}
+
+const listeners = new Set<(c: WikiChange) => void>();
+let quiet = 0;
+
+/** Subscribes; returns the unsubscribe function. */
+export function onWikiChange(cb: (c: WikiChange) => void): () => void {
+  listeners.add(cb);
+  return () => {
+    listeners.delete(cb);
+  };
+}
+
+/** Says that a wiki changed (nothing, inside `quietly`). */
+export function wikiChanged(c: WikiChange): void {
+  if (quiet > 0) return;
+  for (const cb of listeners)
+    try {
+      cb(c);
+    } catch {
+      // A listener never breaks a write.
+    }
+}
+
+/** Runs `fn` saying nothing of what it changes (a preview that is rolled back). */
+export function quietly<T>(fn: () => T): T {
+  quiet++;
+  try {
+    return fn();
+  } finally {
+    quiet--;
+  }
+}

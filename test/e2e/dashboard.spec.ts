@@ -455,7 +455,7 @@ test('v3 F5b: the Overview shows what automation did overnight, linking to Revie
   const applied = tile.locator('tr[data-code="blank_paragraphs"]');
   await expect(applied.getByRole('rowheader')).toHaveText('Decorative blank paragraphs');
   await expect(applied.getByRole('cell').first()).toHaveText('1');
-  await expect(applied.getByRole('link', { name: '1 on the Review page' })).toBeVisible();
+  await expect(applied.getByRole('link', { name: '1 on the LegendKeeper review page' })).toBeVisible();
   const proposed = tile.locator('tr[data-code="out_of_order"]');
   await expect(proposed.getByRole('cell').nth(1)).toHaveText('2');
   await proposed.getByRole('link', { name: '1 proposal' }).click();

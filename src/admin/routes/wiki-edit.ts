@@ -4,8 +4,10 @@
  * wiki once it is primary (as Revert on Wiki review). No route here makes a LegendKeeper request.
  *
  * - `GET edit/document?uid=`: a document as the editor opens it (blocks with versions; what its references show).
- * - `POST edit/changes` `{document, base}`: what changed under the editor since its versions.
- * - `POST edit/save` `{document, order, blocks, base, names?, summary?}`: one revision by the owner. 409
+ * - `POST edit/changes` `{document, base, section?}`: what changed under the editor since its versions (W4c.4: with
+ *   `section`, only passages added inside the section are news).
+ * - `POST edit/save` `{document, order, blocks, base, names?, summary?, section?}`: one revision by the owner (W4c.4:
+ *   `section: {after, before}` saves one section, touching nothing outside it). 409
  *   `EDIT_CONFLICT` with `{conflicts, refs}` when a block the owner changed was changed by someone else meanwhile;
  *   400 with the store's words when a live check refuses it (the edit stays open in the editor).
  * - `POST edit/names` `{document, blocks}`: the new proper names in the owner's unsaved words, with likely entities.
@@ -28,6 +30,14 @@
  * - `POST edit/entity` `{type, name, nameFrom?, facts?, distinct?}`: a new entity (a stub), or `{ask}` first when its name
  *   is close to an existing one's.
  * - `POST edit/document` `{entity, name, scope?}`: a new document on an entity, opened in the editor.
+ *
+ * W4c.3 (ADR 0124): collections, each change one owner revision (revertible, not canon).
+ *
+ * - `POST edit/collection` `{title, description?, list | query}`: a new collection.
+ * - `POST edit/collection/change` `{collection, version, title?, description?, list? | query?}`: changed; 409
+ *   `CONFLICT` when it changed since `version`.
+ * - `POST edit/collection/add` `{collection, entity, note?}`: an entity added to the end of a list.
+ * - `POST edit/collection/delete` `{collection, version}`: deleted (Revert puts it back).
  */
 import * as z from 'zod';
 import {
@@ -59,6 +69,16 @@ import {
   saveFactsSchema,
   vocabularyOf,
 } from '../../wiki/owner-facts.js';
+import {
+  addToCollection,
+  addToCollectionSchema,
+  changeCollection,
+  changeCollectionSchema,
+  deleteCollection,
+  deleteCollectionSchema,
+  makeCollection,
+  makeCollectionSchema,
+} from '../../wiki/collections.js';
 import { factRef } from '../../wiki/render.js';
 import type { WikiService } from '../../wiki/service.js';
 import { WikiError } from '../../wiki/store.js';
@@ -73,6 +93,8 @@ const uidList = (prefix: string) =>
     .array(z.string().regex(new RegExp(`^${prefix}_[0-9a-z]{16}$`)))
     .max(2000)
     .optional();
+
+const BLOCK = /^b_[0-9a-z]{16}$/;
 
 const saveBody = z.object({
   document: z.string().regex(/^d_[0-9a-z]{16}$/),
@@ -90,6 +112,10 @@ const saveBody = z.object({
     .max(200)
     .optional(),
   summary: z.string().max(300).optional(),
+  // W4c.4 (ADR 0125): a section's save, placed against its neighbours.
+  section: z
+    .object({ after: z.string().regex(BLOCK).nullable(), before: z.string().regex(BLOCK).nullable() })
+    .optional(),
 });
 
 /** What the editor may write: the trial always; the live wiki once it is primary. */
@@ -177,11 +203,14 @@ export const registerWikiEdit: Register = (api, ctx) => {
       .object({
         document: z.string().regex(/^d_[0-9a-z]{16}$/),
         base: z.record(z.string(), z.number().int()),
+        section: z.boolean().optional(),
       })
       .safeParse(req.body);
     if (!b.success)
       throw new AdminHttpError(400, 'INVALID', 'Send the document and the versions the editor holds.');
-    return run(() => changesSince(t.svc, t.slug, b.data.document, b.data.base));
+    return run(() =>
+      changesSince(t.svc, t.slug, b.data.document, b.data.base, { section: b.data.section === true }),
+    );
   });
 
   api.post('/wiki/edit/save', { bodyLimit: 8 * 1024 * 1024 }, (req) => {
@@ -354,5 +383,33 @@ export const registerWikiEdit: Register = (api, ctx) => {
     writable(t.which);
     const b = body(newDocumentSchema, req.body, 'The new document');
     return run(() => newDocument(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/collection', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable(t.which);
+    const b = body(makeCollectionSchema, req.body, 'The collection');
+    return run(() => makeCollection(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/collection/change', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable(t.which);
+    const b = body(changeCollectionSchema, req.body, 'The change');
+    return run(() => changeCollection(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/collection/add', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable(t.which);
+    const b = body(addToCollectionSchema, req.body, 'The addition');
+    return run(() => addToCollection(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/collection/delete', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable(t.which);
+    const b = body(deleteCollectionSchema, req.body, 'The deletion');
+    return run(() => deleteCollection(t.svc, t.slug, b));
   });
 };

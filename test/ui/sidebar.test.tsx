@@ -21,6 +21,8 @@ const EXPECTED: [string, string[]][] = [
   ['Access & Account', ['Account', 'Clients & Access']],
   ['Assets', ['Asset Tree', 'Staging']],
   ['Backups & Recovery', ['Off-site copy', 'Snapshots']],
+  // W4c.5 (ADR 0126): the LegendKeeper-era Review, under the frozen LegendKeeper pages.
+  ['LegendKeeper', ['LegendKeeper review']],
   ['Limits', ['Concurrent Writers', 'Request Budgets']],
   ['Monitoring', ['Audit log', 'Errors', 'Journal', 'Tool calls', 'Workstreams']],
   ['Quality', ['Appraisal', 'Audits', 'Automation', 'Clean-up', 'Evaluation', 'Inconsistencies']],
@@ -34,7 +36,6 @@ const EXPECTED: [string, string[]][] = [
       'Tagging',
       'Wiki',
       'Wiki questions',
-      'Wiki review',
     ],
   ],
   [
@@ -110,6 +111,7 @@ describe('the sidebar', () => {
       'Assets',
       'Automation',
       'Backups & Recovery',
+      'LegendKeeper',
       'Limits',
       'Monitoring',
       'Quality',

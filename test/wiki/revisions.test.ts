@@ -192,7 +192,7 @@ describe('applying a revision', () => {
           status: 'unresolved',
         },
       ]),
-    ).toThrow(/attached to its open question/);
+    ).toThrow(/cites its unresolved point/);
     expect(
       w.edit(WIKI, author, [{ op: 'set_fact', fact: refs.$title, value: { text: 'Queen' } }]).stale,
     ).toBe(1);

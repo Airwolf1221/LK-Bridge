@@ -110,6 +110,49 @@ describe('the Wiki questions page', () => {
     );
   });
 
+  it('W4c.6: a question about an unresolved point says so, and the answer settles the point unless the owner says not', async () => {
+    const about = {
+      question: 'q_3',
+      kind: 'open',
+      text: 'What was Tarek’s mother called?',
+      items: ['e_2'],
+      state: 'open',
+      askedBy: 'mcp:Claude desktop/writer',
+      createdAt: NOW - 10_000,
+      point: { uid: 'u_1', text: 'His mother’s name.', state: 'open' },
+    };
+    const api = installApi({
+      ...routes(),
+      'GET /wiki/questions': (c: Call) => {
+        const answered = new URLSearchParams(c.query).get('state') === 'answered';
+        return {
+          wiki: 'trial',
+          slug: 'baisheng-trial',
+          writable: true,
+          total: answered ? 0 : 1,
+          questions: answered ? [] : [about],
+        };
+      },
+      'POST /wiki/questions/q_3/answer': { revision: 'r_q3', message: 'Answered q_3 (r_q3).' },
+    });
+    const user = userEvent.setup();
+    renderApp('/ui/wiki-questions');
+    await screen.findByText('What was Tarek’s mother called?');
+    const q3 = card('q_3');
+    expect(q3.getByTestId('about-point')).toHaveTextContent(
+      'About what is not established: “His mother’s name.” (u_1)',
+    );
+    const settles = q3.getByRole('checkbox', { name: 'My answer settles the point' });
+    expect(settles).toBeChecked();
+    await user.type(q3.getByLabelText('Your answer'), 'Sabra.');
+    await user.click(q3.getByRole('button', { name: 'Answer q_3' }));
+    await waitFor(() => expect(api.find('POST', '/wiki/questions/q_3/answer')).toHaveLength(1));
+    expect(api.find('POST', '/wiki/questions/q_3/answer')[0]!.body).toEqual({
+      answer: 'Sabra.',
+      settles: true,
+    });
+  });
+
   it('on the live wiki, questions are shown but not answered while it is a shadow', async () => {
     installApi(routes());
     const user = userEvent.setup();

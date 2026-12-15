@@ -200,6 +200,11 @@ export function changesSince(
   slug: string,
   document: string,
   base: Readonly<Record<string, number>>,
+  /**
+   * W4c.4: the editor holds one section (`base` is the section's): only passages added inside it (between its first
+   * and last passages as they stand) are its news; the rest of the document is reading text, not the editor's.
+   */
+  o: { section?: boolean } = {},
 ): { changed: TheirBlock[]; added: (TheirBlock & { after: string | null })[]; refs: EditorRefs } {
   const { w, d } = docOf(svc, slug, document);
   const live = liveBlocks(svc, d.id);
@@ -220,7 +225,15 @@ export function changesSince(
     changed.push(theirs(svc, b));
   }
   const added: (TheirBlock & { after: string | null })[] = [];
+  let from = 0;
+  let to = live.length - 1;
+  if (o.section) {
+    const held = live.map((b, i) => (b.uid in base ? i : -1)).filter((i) => i >= 0);
+    from = held.length ? held[0]! : 1;
+    to = held.length ? held[held.length - 1]! : 0;
+  }
   live.forEach((b, i) => {
+    if (i < from || i > to) return;
     if (!(b.uid in base)) added.push({ ...theirs(svc, b), after: i > 0 ? live[i - 1]!.uid : null });
   });
   const refs = referencesIn(
@@ -250,6 +263,19 @@ export interface SaveInput {
   readonly base: Readonly<Record<string, number>>;
   readonly names?: readonly NameChoiceInput[] | undefined;
   readonly summary?: string | undefined;
+  /**
+   * W4c.4 (ADR 0125): a save of one section, not the whole document. `order`, `blocks` and `base` are the section's
+   * alone; passages outside it are never moved, deleted or sent. New and moved passages are placed against the
+   * section's own passages that kept their place, else against its neighbours as the editor opened it: `after`, the
+   * passage before the section, and `before`, the one after it (null at the document's start or end).
+   */
+  readonly section?: SectionPlace | undefined;
+}
+
+/** A section's neighbours as the editor opened it (see `SaveInput.section`). */
+export interface SectionPlace {
+  readonly after: string | null;
+  readonly before: string | null;
 }
 
 /** A block the owner changed that another change touched meanwhile: both versions, and the revision in the way. */
@@ -333,6 +359,14 @@ export function planSave(
     edited.set(x.uid, r.data);
   }
   const inOrder = new Set(order);
+  // A section's save names its own passages only: one outside it is never moved, so never sent.
+  if (input.section)
+    for (const uid of order)
+      if (!(uid in input.base) && liveBy.has(uid))
+        throw new WikiError(
+          'INVALID',
+          `Block ${uid} is outside the section being edited: a section's save changes only its own passages.`,
+        );
   // New blocks: in the order, never seen by the editor before (no base), with content.
   const created = new Set<string>();
   for (const uid of order) {
@@ -397,9 +431,11 @@ export function planSave(
   const existing = desired.filter((uid) => !created.has(uid));
   const stable = stableIndices(existing.map((uid) => liveBy.get(uid)!.i));
   const stableUids = new Set([...stable].map((k) => existing[k]!));
+  if (input.section)
+    ops.push(...placeSection(d.uid, live, input.section, desired, created, edited, stableUids, gone));
   const first = live.find((b) => !gone.has(b.uid))?.uid ?? null;
   let prev: string | null = null;
-  for (const uid of desired) {
+  for (const uid of input.section ? [] : desired) {
     const place: { after?: string; before?: string } = prev
       ? { after: prev }
       : first && first !== uid
@@ -423,6 +459,52 @@ export function planSave(
     } else if (c.notEntity) ops.push({ op: 'resolve_name', name, notEntity: c.notEntity });
   }
   return { ops, bases, docId: d.id, wikiId: w.id };
+}
+
+/**
+ * W4c.4 (ADR 0125): the inserts and moves that put a section's passages in the owner's order, touching nothing outside
+ * it. The passages that kept their relative place (`stable`) stay where they are; the others are placed against them,
+ * those before the first stable one each before the next, the rest each after the one before. With none kept (every
+ * passage new, or all deleted but new ones), the first goes after the section's neighbour before it, else before its
+ * neighbour after it, else at the document's end, and the rest follow it.
+ */
+function placeSection(
+  document: string,
+  live: readonly BlockRow[],
+  section: SectionPlace,
+  desired: readonly string[],
+  created: ReadonlySet<string>,
+  edited: ReadonlyMap<string, BlockContent>,
+  stable: ReadonlySet<string>,
+  gone: ReadonlySet<string>,
+): Op[] {
+  const ops: Op[] = [];
+  const there = (uid: string | null): uid is string =>
+    uid !== null && !gone.has(uid) && live.some((b) => b.uid === uid);
+  const put = (uid: string, place: { after?: string; before?: string }) => {
+    if (created.has(uid))
+      ops.push({ op: 'insert_block', document, ...place, content: edited.get(uid)!, uid });
+    else if (!stable.has(uid)) ops.push({ op: 'move_block', block: uid, ...place });
+  };
+  const k = desired.findIndex((uid) => stable.has(uid));
+  if (k >= 0) {
+    for (let i = k - 1; i >= 0; i--) put(desired[i]!, { before: desired[i + 1]! });
+    for (let i = k + 1; i < desired.length; i++) put(desired[i]!, { after: desired[i - 1]! });
+    return ops;
+  }
+  if (!desired.length) return ops;
+  const last = [...live].reverse().find((b) => !gone.has(b.uid) && !desired.includes(b.uid))?.uid ?? null;
+  const anchor: { after?: string; before?: string } = there(section.after)
+    ? { after: section.after }
+    : there(section.before)
+      ? { before: section.before }
+      : last
+        ? { after: last }
+        : {};
+  // None kept means every passage is new (any existing one would be kept): they go in at the anchor, in order.
+  put(desired[0]!, anchor);
+  for (let i = 1; i < desired.length; i++) put(desired[i]!, { after: desired[i - 1]! });
+  return ops;
 }
 
 /** Saves the owner's edit of a document as one revision (see the module comment). */

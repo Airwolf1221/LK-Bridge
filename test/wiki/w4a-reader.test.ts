@@ -170,7 +170,7 @@ describe('the entity page as of a date', () => {
     expect(page.generated.map((g) => g.label)).toEqual([
       'Relationships',
       'Lived timeline',
-      'Open questions',
+      'Unresolved',
       'Mentioned in',
     ]);
     expect(page.stub).toBe(false);

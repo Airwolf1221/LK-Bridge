@@ -63,6 +63,12 @@ export function operationWords(op: Op, say: OpNamer): string {
       return `links ${say.entity(op.from)} ${op.property} ${say.entity(op.to)}`;
     case 'set_link':
       return `${op.remove ? 'removes' : 'adds'} ${say.entity(op.from)}’s link (${op.rel === 'depends_on' ? 'depends on' : 'related'}) to ${[op.to ? say.entity(op.to) : null, op.document ? say.document(op.document) : null].filter(Boolean).join(', ')}`;
+    case 'create_collection':
+      return `makes the collection “${op.title}”${op.list ? `, a list of ${op.list.length}` : ', a saved query'}${op.ref ? ` as ${op.ref}` : ''}`;
+    case 'change_collection':
+      return `changes the collection ${say.other(op.collection)}${op.title ? `: “${op.title}”` : ''}${op.list ? `, its list now ${op.list.length}` : ''}${op.query ? ', its query' : ''}`;
+    case 'delete_collection':
+      return `deletes the collection ${say.other(op.collection)}`;
     case 'create_document':
       return `creates document “${op.name}”${op.entity ? ` of ${say.entity(op.entity)}` : ''}${op.ref ? ` as ${op.ref}` : ''}`;
     case 'update_document':
@@ -78,9 +84,17 @@ export function operationWords(op: Op, say: OpNamer): string {
     case 'move_block':
       return `moves ${say.block(op.block)}`;
     case 'open_question':
-      return `asks: “${clip(op.text, 100)}”`;
+      return `asks: “${clip(op.text, 100)}”${op.point ? ` (about ${say.other(op.point)})` : ''}`;
     case 'answer_question':
-      return `answers ${say.other(op.question)}: “${clip(op.answer, 100)}”${op.ruling ? ` (a ruling: ${say.other(op.ruling)})` : ''}`;
+      return `answers ${say.other(op.question)}: “${clip(op.answer, 100)}”${op.ruling ? ` (a ruling: ${say.other(op.ruling)})` : ''}${op.settles ? ', settling the point it is about' : ''}`;
+    case 'record_point':
+      return `records an unresolved point on ${say.entity(op.entity)}: “${clip(op.text, 100)}”${op.items?.length ? ` (about ${op.items.length} fact${op.items.length === 1 ? '' : 's'} or blocks)` : ''}`;
+    case 'edit_point':
+      return `rewords ${say.other(op.point)}: “${clip(op.text, 100)}”`;
+    case 'narrow_point':
+      return `narrows ${say.other(op.point)} to ${op.items.length} fact${op.items.length === 1 ? '' : 's'} or blocks${op.text ? `: “${clip(op.text, 100)}”` : ''}`;
+    case 'settle_point':
+      return `settles ${say.other(op.point)}: “${clip(op.settlement, 100)}”${op.ruling ? ` (a ruling: ${say.other(op.ruling)})` : ''}`;
     case 'resolve_name':
       return op.entity
         ? `links the name “${op.name}” to ${say.entity(op.entity)}`

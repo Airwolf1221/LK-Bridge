@@ -7,7 +7,7 @@
  *   kinds, and dates existing in the current calendar, the store refuses as each record is written.)
  * - b. Life spans: a fact or event dated outside its subject's existence (before a birth, after a death; for a type with
  *   a lifecycle, before its founding or establishing event, after its dissolution), judged as the as-of rule does:
- *   certainly, possibly (with the reason), or unresolved (the bound is an open question). Never invented certainty.
+ *   certainly, possibly (with the reason), or unresolved (the bound is an open unresolved point). Never invented certainty.
  * - c. Prose against facts, high precision only: a sentence that refers to an entity (a mention, or a name only it
  *   bears) beside a value of a closed vocabulary (naming culture, race or species, life state: the values in use and
  *   their aliases) that none of its facts for that property has held; and a name the entity did not hold at a date the
@@ -195,7 +195,7 @@ interface Bound {
   readonly range: Range;
   readonly fact: string;
   readonly date: string;
-  /** The bound is an open question (status unresolved). */
+  /** The bound is unresolved: the open point its fact cites (W4c.6, ADR 0127). */
   readonly unresolved: string | null;
 }
 
@@ -232,9 +232,10 @@ export class LifeSpans {
   private bound(f: FactRow | undefined, range: Range | null): Bound | null {
     if (!f || !range || !known(range)) return null;
     let unresolved: string | null = null;
-    if (f.status === 'unresolved' && f.question_id !== null) {
-      const q = this.store.question(f.question_id);
-      if (q.state === 'open') unresolved = q.uid;
+    // W4c.6 (ADR 0127): an unresolved fact cites its point.
+    if (f.status === 'unresolved' && f.point_id !== null) {
+      const p = this.store.point(f.point_id);
+      if (p.state === 'open') unresolved = p.uid;
     }
     return { range, fact: f.uid, date: this.say(f.value_date ?? f.start_date), unresolved };
   }
@@ -394,7 +395,7 @@ export function checkLifeSpans(
         key: `lifespan:${f.uid}:${j.side}`,
         entity: f.value_entity,
         item: { kind: 'fact', id: f.id },
-        text: `${name(f.value_entity)} takes part in ${name(f.subject_id)} (${spansSay(store, wikiId, date.value_date)}), ${truthWords(j.truth)} ${j.side} ${name(f.value_entity)}’s ${word} (${j.bound.date}).${j.bound.unresolved ? ` That date is an open question (${j.bound.unresolved}).` : ''}`,
+        text: `${name(f.value_entity)} takes part in ${name(f.subject_id)} (${spansSay(store, wikiId, date.value_date)}), ${truthWords(j.truth)} ${j.side} ${name(f.value_entity)}’s ${word} (${j.bound.date}).${j.bound.unresolved ? ` That date is unresolved (${j.bound.unresolved}).` : ''}`,
         details: {
           truth: j.truth,
           side: j.side,
@@ -416,7 +417,7 @@ export function checkLifeSpans(
       key: `lifespan:${f.uid}:${j.side}`,
       entity: f.subject_id,
       item: { kind: 'fact', id: f.id },
-      text: `${name(f.subject_id)}’s ${f.property} (from ${spansSay(store, wikiId, f.start_date)}) begins ${truthWords(j.truth)} ${j.side} ${word} (${j.bound.date}).${j.bound.unresolved ? ` That date is an open question (${j.bound.unresolved}).` : ''}`,
+      text: `${name(f.subject_id)}’s ${f.property} (from ${spansSay(store, wikiId, f.start_date)}) begins ${truthWords(j.truth)} ${j.side} ${word} (${j.bound.date}).${j.bound.unresolved ? ` That date is unresolved (${j.bound.unresolved}).` : ''}`,
       details: { truth: j.truth, side: j.side, fact: f.uid, bound: j.bound.fact },
     });
   }
@@ -624,6 +625,37 @@ function selves(store: WikiStore, id: number): number[] {
 interface IdentityFacts {
   readonly values: Map<string, { value: string; fact: string }[]>;
   readonly names: { norm: string; text: string; fact: FactRow }[];
+  /**
+   * ADR 0114, amended in W4c (the held names): every name, alias, given name and surname, for what words can be held
+   * as at a date (a name's whole-word parts count too).
+   */
+  readonly held: { norm: string; fact: FactRow; property: string }[];
+}
+
+/** The properties whose values are names the entity is called by. */
+const HELD_NAME_PROPERTIES: ReadonlySet<string> = new Set(['name', 'alias', 'given_name', 'surname']);
+
+/** Words without a possessive ending: “Bailu’s” → “Bailu”, “Idris’” → “Idris”. */
+export function withoutPossessive(words: string): string {
+  return words.replace(/['’](?:s)?$/u, '');
+}
+
+/**
+ * ADR 0114, amended in W4c: written words (normalised, possessive aside) are held at a date when, at that date, they
+ * equal a name, alias, given name or surname the entity holds, or are a whole-word part of a name it holds (“Bailu” or
+ * “Yue” within “Yue Bailu”; “Mehrana” within “Mehrana al-Khalid”). A fact that is possibly held at the date counts.
+ */
+export function heldAt(
+  held: IdentityFacts['held'],
+  written: string,
+  at: (f: FactRow) => 'true' | 'false' | 'possibly',
+): boolean {
+  if (!written) return false;
+  return held.some(
+    (n) =>
+      at(n.fact) !== 'false' &&
+      (n.norm === written || (n.property === 'name' && ` ${n.norm} `.includes(` ${written} `))),
+  );
 }
 
 /** c. Sentences in changed prose whose vocabulary values contradict what the entities they refer to have held. */
@@ -645,23 +677,25 @@ export function checkProse(
     if (hit) return hit;
     const values = new Map<string, { value: string; fact: string }[]>();
     const names: IdentityFacts['names'] = [];
+    const held: IdentityFacts['held'] = [];
     for (const s of selves(store, id))
       for (const f of store.db
         .prepare<[number], FactRow>(
-          "SELECT * FROM facts WHERE subject_id = ? AND deleted = 0 AND property IN ('culture', 'species', 'life_state', 'name', 'alias')",
+          "SELECT * FROM facts WHERE subject_id = ? AND deleted = 0 AND property IN ('culture', 'species', 'life_state', 'name', 'alias', 'given_name', 'surname')",
         )
         .all(s)) {
         if (f.value_text === null) continue;
-        if (f.property === 'name' || f.property === 'alias') {
-          if (f.property === 'name')
-            names.push({ norm: normName(f.value_text), text: f.value_text, fact: f });
+        if (HELD_NAME_PROPERTIES.has(f.property)) {
+          const norm = normName(f.value_text);
+          held.push({ norm, fact: f, property: f.property });
+          if (f.property === 'name') names.push({ norm, text: f.value_text, fact: f });
           continue;
         }
         const list = values.get(f.property) ?? [];
         list.push({ value: f.value_text, fact: f.uid });
         values.set(f.property, list);
       }
-    const out = { values, names };
+    const out = { values, names, held };
     identity.set(id, out);
     return out;
   };
@@ -753,11 +787,14 @@ export function checkProse(
         const date = eraRe ? dateIn(s.text, eraRe, cal, store, wikiId) : null;
         if (!date) continue;
         for (const { t: ref } of refs) {
-          const mine = identityOf(ref.entity).names;
-          const used = mine.filter((n) => n.norm === normName(ref.words));
+          const { names: mine, held } = identityOf(ref.entity);
+          // ADR 0114, amended in W4c: only words equal to a name held at another time, and matching nothing held at
+          // the date (a name, alias, given name or surname, or a whole-word part of a name; possessives aside).
+          const written = normName(withoutPossessive(ref.words));
+          const used = mine.filter((n) => n.norm === written);
           if (!used.length) continue;
           const at = (f: FactRow) => judgeInterval(f, date.range);
-          if (used.some((n) => at(n.fact) !== 'false')) continue;
+          if (heldAt(held, written, at)) continue;
           const then = mine.filter((n) => at(n.fact) === 'true');
           if (!then.length) continue;
           const name = whoIs(store, ref.entity);

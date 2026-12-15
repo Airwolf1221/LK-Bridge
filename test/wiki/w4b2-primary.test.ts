@@ -36,14 +36,16 @@ const ADR = readFileSync(
 
 describe('the tool classification', () => {
   it('classifies every bridge tool outside the wiki’s own, and nothing else', () => {
-    // The bridge's tools, and wiki_image: the wiki's own tool the table lists where it replaces arkona_get_art.
-    const bridge = Object.keys(TOOL_STAGES).filter((n) => !n.startsWith('wiki_') || n === 'wiki_image');
+    // The bridge's tools; wiki_image, the wiki's own tool the table lists where it replaces arkona_get_art; and
+    // wiki_collection (W4c.3, ADR 0124), listed for its rule.
+    const listed = ['wiki_image', 'wiki_collection'];
+    const bridge = Object.keys(TOOL_STAGES).filter((n) => !n.startsWith('wiki_') || listed.includes(n));
     expect(Object.keys(PRIMARY_TOOLS).sort()).toEqual([...bridge].sort());
     for (const [name, c] of Object.entries(PRIMARY_TOOLS)) expect(c.why.length, name).toBeGreaterThan(10);
   });
 
   it('keeps the bridge’s operations, the calendar, the project list and the snapshot listing; withdraws the rest', () => {
-    expect(primaryCounts()).toEqual({ kept: 17, withdrawn: 110 });
+    expect(primaryCounts()).toEqual({ kept: 18, withdrawn: 110 });
     for (const n of [
       'bridge_info',
       'bridge_budget',
@@ -80,14 +82,15 @@ describe('the tool classification', () => {
       expect(keptInPrimary(n), n).toBe(false);
     // W3b's withdrawn content tools are withdrawn still; every wiki tool is kept; anything unknown is withdrawn.
     for (const n of REPOSITORY_CONTENT_TOOLS) expect(keptInPrimary(n), n).toBe(false);
-    for (const n of ['wiki_edit', 'wiki_sweep', 'wiki_story']) expect(keptInPrimary(n), n).toBe(true);
+    for (const n of ['wiki_edit', 'wiki_sweep', 'wiki_story', 'wiki_collection'])
+      expect(keptInPrimary(n), n).toBe(true);
     expect(keptInPrimary('lk_op_getResource')).toBe(false);
     expect(keptInPrimary('arkona_create_ship')).toBe(false);
   });
 
   it('is ADR 0121’s table, word for word, with its counts', () => {
     expect(ADR).toContain(primaryToolTable());
-    expect(ADR).toContain('17 kept, 110 withdrawn');
+    expect(ADR).toContain('18 kept, 110 withdrawn');
   });
 });
 

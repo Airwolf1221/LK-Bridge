@@ -7,6 +7,7 @@
  * The agent applies plain fixes as ordinary revisions and raises canon conflicts with wiki_ask, never picking a side:
  * this module only keeps the night's account (migration 0012). Nothing here writes LegendKeeper.
  */
+import { wikiChanged } from './events.js';
 import { createHash } from 'node:crypto';
 import { blocksToMarkdown } from './markdown.js';
 import { Findings } from './checks/findings.js';
@@ -264,6 +265,12 @@ export class Sweeps {
         o.note?.slice(0, 500) ?? null,
         this.svc.store.now(),
       );
+    // W4c.5 (ADR 0126): the revisions a review names as its fixes are the nightly sweep's, an author of its own on Review.
+    if (revs.length)
+      this.db
+        .prepare(`UPDATE revisions SET sweep = 1 WHERE uid IN (${revs.map(() => '?').join(', ')})`)
+        .run(...revs);
+    if (finding || revs.length) wikiChanged({ wiki: this.wiki, change: finding ? 'finding' : 'applied' });
     return {
       run: run.uid,
       entity: e.uid,

@@ -5,13 +5,14 @@
  *
  * - **A fact's form** (`factForm`): its subject and the level it sits at (the person or one life, where the type has
  *   lives), its field (the value's kind, a vocabulary's values in use, the types an entity value may be), its value, its
- *   period (each end a date or an event), its canon status with its sources or its question, and its note.
+ *   period (each end a date or an event), its canon status with its sources or its unresolved point, and its note.
  * - **Dates** (`readDateInput`): a date as the owner gives it, with its precision (a point typed in the world's calendar:
  *   a day, a month or a year; approximate; between two points; at an event; after or before events; unknown), read into
  *   a date and said back in the calendar's words, or refused in words.
  * - **Saving facts** (`saveFacts`): changed, new and retracted facts as one revision attributed to the owner. A fact moved
  *   to another level is retracted there and made again where it now belongs. A necessary deduction cites its sources;
- *   an explicitly unresolved fact opens its question in the same revision. The versions the form opened are the bases: a
+ *   an explicitly unresolved fact cites an unresolved point of its entity, or records a new one in the same revision
+ *   (W4c.6, ADR 0127: a point, not a question). The versions the form opened are the bases: a
  *   fact someone else changed meanwhile comes back as a conflict, nothing saved.
  * - **Renaming** (`renameEntity`): a new name from a date; earlier names and the words written with them stay.
  * - **New entities** (`newEntity`) and **documents** (`newDocument`). A name close to an existing entity's is asked
@@ -258,6 +259,20 @@ function fieldInfo(def: TypeDefinition | null, f: FieldDef): FieldInfo {
   };
 }
 
+/** W4c.6 (ADR 0127): the open unresolved points of the levels a fact can sit at, for an unresolved fact to cite. */
+export interface OpenPoint {
+  readonly uid: string;
+  readonly text: string;
+  /** The entity (the person, or one life) it is on. */
+  readonly entity: string;
+}
+
+function openPoints(svc: WikiService, slug: string, levels: readonly Level[]): OpenPoint[] {
+  return svc
+    .points(slug, { entities: levels.map((l) => l.uid), state: 'open' })
+    .points.map((p) => ({ uid: p.point, text: p.text, entity: p.entity.uid }));
+}
+
 /** The person an entity belongs to (itself when it is not a life) and its lives. */
 function levelsOf(svc: WikiService, e: EntityRow): Level[] {
   const person = e.person_id !== null ? svc.store.entity(e.person_id) : e;
@@ -300,15 +315,18 @@ export function fieldsFor(
   entity: { uid: string; name: string; type: string; typeLabel: string };
   levels: Level[];
   fields: FieldInfo[];
+  points: OpenPoint[];
 } {
   const w = svc.wiki(slug);
   const e = entityIn(svc, slug, ref);
   const def = svc.store.typeDef(w.id, e.type_key);
   const fields = [NAME_FIELD, ...(def?.fields ?? [])].map((f) => fieldInfo(def, f));
+  const levels = levelsOf(svc, e);
   return {
     entity: { uid: e.uid, name: e.display_name, type: e.type_key, typeLabel: def?.label ?? e.type_key },
-    levels: levelsOf(svc, e),
+    levels,
     fields,
+    points: openPoints(svc, slug, levels),
   };
 }
 
@@ -377,7 +395,10 @@ export interface FactForm {
   readonly end: FormDate | null;
   readonly status: 'established' | 'deduction' | 'unresolved';
   readonly sources: readonly { fact: string; words: string }[];
-  readonly question: { uid: string; text: string; open: boolean } | null;
+  /** W4c.6 (ADR 0127): the unresolved point it cites. */
+  readonly point: { uid: string; text: string; open: boolean } | null;
+  /** The open points of its levels, any of which an unresolved fact may cite instead. */
+  readonly points: readonly OpenPoint[];
   readonly note: string | null;
   /** The fact in words, as it stands ("Mehrana’s Race: Djinn, from 5A 906"). */
   readonly words: string;
@@ -441,7 +462,7 @@ export function factForm(svc: WikiService, slug: string, uid: string): FactForm 
       return [{ fact: s, words: s }];
     }
   });
-  const q = f.question_id !== null ? svc.store.question(f.question_id) : null;
+  const p = f.point_id !== null ? svc.store.point(f.point_id) : null;
   const start = f.start_date ? (JSON.parse(f.start_date) as DateSpec) : null;
   const end = f.end_date ? (JSON.parse(f.end_date) as DateSpec) : null;
   const when = [start ? `from ${say.date(start)}` : '', end ? `until ${say.date(end)}` : '']
@@ -472,7 +493,8 @@ export function factForm(svc: WikiService, slug: string, uid: string): FactForm 
     end: end ? formDate(svc, slug, end) : null,
     status: f.status,
     sources,
-    question: q ? { uid: q.uid, text: q.text, open: q.state === 'open' } : null,
+    point: p ? { uid: p.uid, text: p.text, open: p.state === 'open' } : null,
+    points: openPoints(svc, slug, levels),
     note: f.note,
     words: `${factWords(svc, slug, f)}${when ? `, ${when}` : ''}`,
   };
@@ -505,8 +527,10 @@ export const factChangeSchema = z
     status: z.enum(['established', 'deduction', 'unresolved']).optional(),
     /** A deduction's sources (facts). */
     sources: z.array(z.string()).max(20).optional(),
-    /** An unresolved fact without a question: what is unresolved (the question it opens). */
-    question: z.string().max(1000).optional(),
+    /** W4c.6 (ADR 0127): an unresolved fact cites this open point of its entity (or of the person or a life). */
+    point: z.string().max(40).optional(),
+    /** Or records a new point with these words: what is not established. */
+    pointText: z.string().max(2000).optional(),
     note: z.string().max(500).nullable().optional(),
     retract: z.literal(true).optional(),
   })
@@ -584,7 +608,7 @@ function fieldFor(svc: WikiService, slug: string, subject: EntityRow, property: 
 
 /**
  * The block operations of the owner's fact changes, and the facts' bases. Refuses in words what the store would refuse
- * less clearly: a deduction without sources, an unresolved fact without its question.
+ * less clearly: a deduction without sources, an unresolved fact without its point.
  */
 export function planFacts(
   svc: WikiService,
@@ -623,18 +647,31 @@ export function planFacts(
         'INVALID',
         'A necessary deduction cites the facts it follows from: choose at least one.',
       );
-    const ownQuestion = was?.question ?? null;
-    let question: string | null = status === 'unresolved' ? ownQuestion : null;
-    if (status === 'unresolved' && (question === null || c.question?.trim())) {
-      const text = c.question?.trim();
-      if (!text)
+    // W4c.6 (ADR 0127): an unresolved fact cites a point: the one chosen, a new one, or the one it cites already.
+    let point: string | null = status === 'unresolved' ? (was?.point ?? null) : null;
+    if (status === 'unresolved') {
+      const text = c.pointText?.trim();
+      if (text) {
+        const ref = `$u${i + 1}`;
+        ops.push({
+          op: 'record_point',
+          ref,
+          entity: subject.uid,
+          text,
+          ...(existing && !c.subject ? { items: [existing.uid] } : {}),
+        });
+        point = ref;
+      } else if (c.point) {
+        const p = svc.store.point(c.point);
+        if (p.wiki_id !== svc.wiki(slug).id)
+          throw new WikiError('NOT_FOUND', `No unresolved point ${c.point}.`);
+        point = p.uid;
+      }
+      if (point === null)
         throw new WikiError(
           'INVALID',
-          'Say what is unresolved: an explicitly unresolved fact opens a question for it.',
+          'Say what is not established: an explicitly unresolved fact cites an unresolved point (choose one, or record a new one).',
         );
-      const q = `$q${i + 1}`;
-      ops.push({ op: 'open_question', ref: q, text, items: [existing ? existing.uid : subject.uid] });
-      question = q;
     }
     const value = c.value !== undefined ? valueOp(svc, slug, field, c.value) : undefined;
     const start = dateOp(c.start);
@@ -650,7 +687,7 @@ export function planFacts(
         ...(end !== undefined ? { end } : {}),
         status,
         sources: status === 'deduction' ? sources : [],
-        question,
+        point,
         ...(c.note !== undefined ? { note: c.note?.trim() || null } : {}),
       });
       if (c.version !== undefined) bases[`fact:${existing.uid}`] = c.version;
@@ -690,7 +727,7 @@ export function planFacts(
       ...(e ? { end: e } : {}),
       status,
       ...(status === 'deduction' ? { sources } : {}),
-      ...(question ? { question } : {}),
+      ...(point ? { point } : {}),
       ...(note ? { note } : {}),
     });
     made.push(tag);

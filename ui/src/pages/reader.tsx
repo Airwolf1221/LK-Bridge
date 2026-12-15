@@ -10,7 +10,7 @@
  *   `/w/doc/<document>`, `/w/story/<story>` (W4b.1), `/w/search`, `/w/browse`, `/w/geography`, `/w/documents`, `/w/chronology`; `#b_…` reaches a
  *   block. W4c.2: `/w/new` (`?name=&type=`) makes an entity, where the wiki is writable.
  */
-import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError } from '../api';
 import { Loading } from '../components';
 import { Link, useRoute } from '../router';
@@ -25,6 +25,7 @@ import {
   type InfoData,
 } from '../reader/common';
 import { EntityView, WikiDocumentView } from '../reader/entity';
+import { CollectionsView, CollectionView } from '../reader/collections';
 import { StoryView } from '../reader/story';
 import {
   BrowseView,
@@ -176,6 +177,8 @@ function Body() {
   if (first === 'geography') return <GeographyView />;
   if (first === 'documents') return <DocumentsView />;
   if (first === 'chronology') return <ChronologyView />;
+  if (first === 'collections') return <CollectionsView />;
+  if (first === 'collection' && second) return <CollectionView key={second} uid={second} />;
   if (first === 'new')
     return (
       <Suspense fallback={<Loading />}>
@@ -197,12 +200,24 @@ export function ReaderPage() {
   }, [info.data]);
   // The date in the address was refused (a link typed by hand): say so, and read as of the present instead.
   const badDate = info.error?.code === 'WIKI_DATE';
+  // W4c.4: the header's height, for what sticks under it (the editor's toolbar); it wraps on a phone.
+  const header = useRef<HTMLElement>(null);
+  const page = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const h = header.current;
+    if (!h || typeof ResizeObserver !== 'function') return;
+    const set = () => page.current?.style.setProperty('--reader-header-h', `${h.offsetHeight}px`);
+    set();
+    const o = new ResizeObserver(set);
+    o.observe(h);
+    return () => o.disconnect();
+  }, []);
   return (
-    <div className={`reader ${p.wiki === 'trial' ? 'reader-trial' : ''}`}>
+    <div ref={page} className={`reader ${p.wiki === 'trial' ? 'reader-trial' : ''}`}>
       <a className="skip" href="#reader-content">
         Skip to content
       </a>
-      <header className="reader-header">
+      <header ref={header} className="reader-header">
         <div className="reader-bar">
           <Link to="/" className="reader-back">
             ← Dashboard
@@ -227,6 +242,9 @@ export function ReaderPage() {
             </WLink>
             <WLink href="/w/chronology" className={path.startsWith('/w/chronology') ? 'on' : ''}>
               Chronology
+            </WLink>
+            <WLink href="/w/collections" className={path.startsWith('/w/collection') ? 'on' : ''}>
+              Collections
             </WLink>
             {info.data?.writable && (
               <WLink href="/w/new" className={path.startsWith('/w/new') ? 'on' : ''}>

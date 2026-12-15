@@ -6,6 +6,7 @@
  * stands, open questions, an institution's lifecycle. Write: open a revision (optionally in a workstream), add
  * operations, preview, apply, revert; `edit` wraps a single change in a revision. Calendars and types are versioned data.
  */
+import { collectionChangeWords } from './collection-store.js';
 import type { Narrative, Superseded } from './narrative.js';
 import { judge, describer, type Judgement } from './asof.js';
 import {
@@ -22,7 +23,8 @@ import {
 import { openWikiDatabase, type OpenWikiOptions } from './db.js';
 import { entityImpact, impactOf, unlinkedText, type EntityImpact, type Impact } from './impact.js';
 import { viewHref, type WikiView } from './views.js';
-import { localRefs, Revisions, type ApplyResult, type Op } from './revisions.js';
+import { wikiChanged } from './events.js';
+import { localRefs, Revisions, type ApplyResult, type Authorship, type Op } from './revisions.js';
 import { operationWords, type OpNamer } from './op-words.js';
 import { Findings, type FindingKind, type FindingRow } from './checks/findings.js';
 import {
@@ -74,7 +76,8 @@ export interface FactView {
   readonly sources?: readonly string[];
   /** A deduction one of whose sources changed since. */
   readonly stale?: true;
-  readonly question?: string;
+  /** W4c.6 (ADR 0127): the unresolved point an explicitly unresolved fact cites. */
+  readonly point?: string;
   readonly contest?: string;
   readonly rulings?: readonly string[];
   readonly document?: string;
@@ -256,6 +259,29 @@ export interface QuestionView {
   readonly answer?: string;
   readonly answeredAt?: number;
   readonly ruling?: string;
+  /** W4c.6 (ADR 0127): the unresolved point it asks about. */
+  readonly point?: { readonly uid: string; readonly text: string; readonly state: PointView['state'] };
+}
+
+/**
+ * W4c.6 (ADR 0127): an unresolved point: what is not established about an entity, the facts or blocks it concerns (and
+ * the facts that cite it), who recorded it and when, and, once settled, what settled it, by which revision.
+ */
+export interface PointView {
+  readonly point: string;
+  readonly entity: { readonly uid: string; readonly name: string };
+  readonly text: string;
+  readonly state: 'open' | 'settled' | 'withdrawn';
+  readonly items: readonly string[];
+  readonly recordedBy: string | null;
+  readonly recordedIn: string | null;
+  readonly recordedAt: number;
+  readonly settlement?: string;
+  readonly settledIn?: string;
+  readonly settledAt?: number;
+  readonly ruling?: string;
+  /** The questions about it (open ones first). */
+  readonly questions: readonly { readonly question: string; readonly text: string; readonly state: string }[];
 }
 
 /** W3a: an overlap question a revert left open, with both versions in words. */
@@ -743,7 +769,7 @@ export class WikiService {
       canon: f.status,
       ...(s.sources.length ? { sources: s.sources } : {}),
       ...(f.stale ? { stale: true as const } : {}),
-      ...(s.question ? { question: s.question } : {}),
+      ...(s.point ? { point: s.point } : {}),
       ...(s.contest ? { contest: s.contest } : {}),
       ...(s.rulings.length ? { rulings: s.rulings } : {}),
       ...(s.document ? { document: s.document } : {}),
@@ -1343,11 +1369,12 @@ export class WikiService {
     return this.store.calendar(this.wiki(wiki).id);
   }
 
+  /** The open questions for the owner (W4c.6, ADR 0127: never an unresolved point; those are `points`). */
   openQuestions(wiki: string): { question: string; kind: string; text: string; items: string[] }[] {
     const w = this.wiki(wiki);
     return this.db
       .prepare<[number], { id: number; uid: string; kind: string; text: string }>(
-        "SELECT id, uid, kind, text FROM questions WHERE wiki_id = ? AND state = 'open' ORDER BY id",
+        "SELECT id, uid, kind, text FROM questions WHERE wiki_id = ? AND state = 'open' AND became_point IS NULL ORDER BY id",
       )
       .all(w.id)
       .map((q) => ({
@@ -1358,7 +1385,7 @@ export class WikiService {
         items: this.db
           .prepare<[number, number], { item_kind: 'entity' | 'fact' | 'block'; item_id: number }>(
             `SELECT item_kind, item_id FROM question_items WHERE question_id = ?
-             UNION SELECT 'fact', id FROM facts WHERE question_id = ? AND deleted = 0`,
+             UNION SELECT 'fact', f.id FROM facts f JOIN questions q2 ON q2.point_id = f.point_id WHERE q2.id = ? AND f.deleted = 0`,
           )
           .all(q.id, q.id)
           .map((i) => this.store.uidOf(i.item_kind, i.item_id)),
@@ -1376,7 +1403,8 @@ export class WikiService {
   ): { total: number; questions: QuestionView[] } {
     const w = this.wiki(wiki);
     const state = o.state ?? 'open';
-    const where = state === 'all' ? '' : ' AND q.state = ?';
+    // W4c.6 (ADR 0127): the import's questions that became unresolved points are not questions.
+    const where = `${state === 'all' ? '' : ' AND q.state = ?'} AND q.became_point IS NULL`;
     const params: (string | number)[] = state === 'all' ? [w.id] : [w.id, state];
     const total = this.db
       .prepare<(string | number)[], { n: number }>(
@@ -1398,11 +1426,15 @@ export class WikiService {
           created_at: number;
           ruling: string | null;
           author: string | null;
+          point: string | null;
+          point_text: string | null;
+          point_state: PointView['state'] | null;
         }
       >(
         `SELECT q.id, q.uid, q.kind, q.text, q.details, q.state, q.answer, q.answered_at, q.created_at,
-                r.uid AS ruling, v.author
+                r.uid AS ruling, v.author, p.uid AS point, p.text AS point_text, p.state AS point_state
            FROM questions q LEFT JOIN rulings r ON r.id = q.ruling_id LEFT JOIN revisions v ON v.id = q.created_rev
+                LEFT JOIN points p ON p.id = q.point_id
           WHERE q.wiki_id = ?${where}
           ORDER BY q.state = 'open' DESC, COALESCE(q.answered_at, q.created_at) DESC, q.id DESC LIMIT ? OFFSET ?`,
       )
@@ -1412,7 +1444,7 @@ export class WikiService {
       { item_kind: 'entity' | 'fact' | 'block'; item_id: number }
     >(
       `SELECT item_kind, item_id FROM question_items WHERE question_id = ?
-       UNION SELECT 'fact', id FROM facts WHERE question_id = ? AND deleted = 0`,
+       UNION SELECT 'fact', f.id FROM facts f JOIN questions q2 ON q2.point_id = f.point_id WHERE q2.id = ? AND f.deleted = 0`,
     );
     return {
       total,
@@ -1431,6 +1463,94 @@ export class WikiService {
           ...(q.answer !== null ? { answer: q.answer } : {}),
           ...(q.answered_at !== null ? { answeredAt: q.answered_at } : {}),
           ...(q.ruling ? { ruling: q.ruling } : {}),
+          ...(q.point ? { point: { uid: q.point, text: q.point_text!, state: q.point_state! } } : {}),
+        };
+      }),
+    };
+  }
+
+  /**
+   * W4c.6 (ADR 0127): the wiki's unresolved points: open ones first, then settled, newest first; of one entity (or
+   * several, a person and its lives) when given. Withdrawn points (their recording reverted) only with state `all`.
+   */
+  points(
+    wiki: string,
+    o: {
+      entities?: readonly string[];
+      state?: 'open' | 'settled' | 'current' | 'all';
+      offset?: number;
+      limit?: number;
+    } = {},
+  ): { total: number; points: PointView[] } {
+    const w = this.wiki(wiki);
+    const state = o.state ?? 'current';
+    const conds = ['p.wiki_id = ?'];
+    const params: (string | number)[] = [w.id];
+    if (state === 'open' || state === 'settled') {
+      conds.push('p.state = ?');
+      params.push(state);
+    } else if (state === 'current') conds.push("p.state <> 'withdrawn'");
+    if (o.entities) {
+      const ids = o.entities.map((e) => this.store.entity(e).id);
+      if (!ids.length) return { total: 0, points: [] };
+      conds.push(`p.entity_id IN (${ids.map(() => '?').join(', ')})`);
+      params.push(...ids);
+    }
+    const where = conds.join(' AND ');
+    const total = this.db
+      .prepare<(string | number)[], { n: number }>(`SELECT COUNT(*) AS n FROM points p WHERE ${where}`)
+      .get(...params)!.n;
+    const rows = this.db
+      .prepare<
+        (string | number)[],
+        {
+          id: number;
+          uid: string;
+          entity_id: number;
+          text: string;
+          state: PointView['state'];
+          settlement: string | null;
+          settled_at: number | null;
+          created_at: number;
+          created: string | null;
+          author: string | null;
+          settled: string | null;
+          ruling: string | null;
+        }
+      >(
+        `SELECT p.id, p.uid, p.entity_id, p.text, p.state, p.settlement, p.settled_at, p.created_at,
+                c.uid AS created, c.author, s.uid AS settled, r.uid AS ruling
+           FROM points p LEFT JOIN revisions c ON c.id = p.created_rev LEFT JOIN revisions s ON s.id = p.settled_rev
+                LEFT JOIN rulings r ON r.id = p.ruling_id
+          WHERE ${where}
+          ORDER BY p.state = 'open' DESC, COALESCE(p.settled_at, p.created_at) DESC, p.id DESC LIMIT ? OFFSET ?`,
+      )
+      .all(...params, Math.min(Math.max(1, o.limit ?? 200), 1000), Math.max(0, o.offset ?? 0));
+    const items = this.db.prepare<[number, number], { item_kind: 'fact' | 'block'; item_id: number }>(
+      `SELECT item_kind, item_id FROM point_items WHERE point_id = ?
+       UNION SELECT 'fact', id FROM facts WHERE point_id = ? AND deleted = 0`,
+    );
+    const questions = this.db.prepare<[number], { uid: string; text: string; state: string }>(
+      "SELECT uid, text, state FROM questions WHERE point_id = ? AND became_point IS NULL ORDER BY state = 'open' DESC, id",
+    );
+    return {
+      total,
+      points: rows.map((p) => {
+        const e = this.store.entity(p.entity_id);
+        return {
+          point: p.uid,
+          entity: { uid: e.uid, name: e.display_name },
+          text: p.text,
+          state: p.state,
+          items: items.all(p.id, p.id).map((i) => this.store.uidOf(i.item_kind, i.item_id)),
+          recordedBy: p.author,
+          recordedIn: p.created,
+          recordedAt: p.created_at,
+          ...(p.settlement !== null ? { settlement: p.settlement } : {}),
+          ...(p.settled ? { settledIn: p.settled } : {}),
+          ...(p.settled_at !== null ? { settledAt: p.settled_at } : {}),
+          ...(p.ruling ? { ruling: p.ruling } : {}),
+          questions: questions.all(p.id).map((q) => ({ question: q.uid, text: q.text, state: q.state })),
         };
       }),
     };
@@ -1444,12 +1564,19 @@ export class WikiService {
   answerQuestion(
     wiki: string,
     question: string,
-    o: { answer: string; ruling?: { summary: string }; author?: string; today?: string },
+    o: {
+      answer: string;
+      ruling?: { summary: string };
+      /** W4c.6 (ADR 0127): the answer settles the unresolved point the question is about. */
+      settles?: boolean;
+      author?: string;
+      today?: string;
+    },
   ): ApplyResult & { ruling?: string } {
     const w = this.wiki(wiki);
     const q = this.db
       .prepare<[string, number], { id: number; state: string; kind: string }>(
-        'SELECT id, state, kind FROM questions WHERE uid = ? AND wiki_id = ?',
+        'SELECT id, state, kind FROM questions WHERE uid = ? AND wiki_id = ? AND became_point IS NULL',
       )
       .get(question, w.id);
     if (!q) throw new WikiError('NOT_FOUND', `No question ${question}.`);
@@ -1460,7 +1587,7 @@ export class WikiService {
     const scope = this.db
       .prepare<[number, number], { item_kind: 'entity' | 'fact'; item_id: number }>(
         `SELECT item_kind, item_id FROM question_items WHERE question_id = ? AND item_kind IN ('entity', 'fact')
-         UNION SELECT 'fact', id FROM facts WHERE question_id = ? AND deleted = 0`,
+         UNION SELECT 'fact', f.id FROM facts f JOIN questions q2 ON q2.point_id = f.point_id WHERE q2.id = ? AND f.deleted = 0`,
       )
       .all(q.id, q.id)
       .map((i) => this.store.uidOf(i.item_kind, i.item_id));
@@ -1474,7 +1601,13 @@ export class WikiService {
         decidedOn: o.today ?? new Date(this.store.now()).toISOString().slice(0, 10),
         ...(scope.length ? { scope } : {}),
       });
-    ops.push({ op: 'answer_question', question, answer, ...(o.ruling ? { ruling: '$ruling' } : {}) });
+    ops.push({
+      op: 'answer_question',
+      question,
+      answer,
+      ...(o.ruling ? { ruling: '$ruling' } : {}),
+      ...(o.settles ? { settles: true } : {}),
+    });
     const r = this.edit(
       wiki,
       {
@@ -1535,10 +1668,7 @@ export class WikiService {
     };
   }
 
-  openRevision(
-    wiki: string,
-    o: { author: string; summary?: string; workstream?: string; housekeeping?: boolean },
-  ): string {
+  openRevision(wiki: string, o: Authorship): string {
     return this.revisions.open(this.wiki(wiki).id, o);
   }
 
@@ -1797,7 +1927,17 @@ export class WikiService {
             )
             .get(rev.id)!.n;
     const say = this.sayer(rev.wiki_id);
-    const changes = describeChanges(one, say);
+    // W4c.3 (ADR 0124): collections keep their own changes; said after the records'.
+    const changes = [
+      ...describeChanges(one, say),
+      ...collectionChangeWords(this.store, rev.id, (uid) => {
+        try {
+          return this.store.follow(this.store.entity(uid)).display_name;
+        } catch {
+          return uid;
+        }
+      }),
+    ];
     return {
       revision,
       author: rev.author,
@@ -1925,7 +2065,9 @@ export class WikiService {
     const w = this.wiki(wiki);
     const f = new Findings(this.store).finding(finding);
     if (f.wiki_id !== w.id) throw new WikiError('NOT_FOUND', `No finding ${finding} in this wiki.`);
-    return this.findingView(new Findings(this.store).dismiss(w.id, finding, reason));
+    const out = this.findingView(new Findings(this.store).dismiss(w.id, finding, reason));
+    wikiChanged({ wiki, change: 'finding' });
+    return out;
   }
 
   /**
@@ -2056,7 +2198,7 @@ export class WikiService {
   }
 
   /** How changes are said: names, dates in the wiki's calendar, documents, and a block's words (facts as values). */
-  private sayer(wikiId: number): Sayer {
+  sayer(wikiId: number): Sayer {
     const d = describer(this.store, wikiId);
     const ctx = this.markdownContext();
     return {
@@ -2150,11 +2292,7 @@ export class WikiService {
   }
 
   /** A change wrapped in a revision of its own, applied at once (design 5D: "a single edit is wrapped automatically"). */
-  edit(
-    wiki: string,
-    o: { author: string; summary?: string; workstream?: string; housekeeping?: boolean },
-    ops: readonly unknown[],
-  ): ApplyResult {
+  edit(wiki: string, o: Authorship, ops: readonly unknown[]): ApplyResult {
     const rev = this.openRevision(wiki, o);
     try {
       this.addOperations(rev, ops, { validate: false });
@@ -2165,11 +2303,7 @@ export class WikiService {
     }
   }
 
-  revert(
-    wiki: string,
-    revision: string,
-    o: { author: string; summary?: string; workstream?: string },
-  ): ApplyResult {
+  revert(wiki: string, revision: string, o: Authorship): ApplyResult {
     return this.revisions.revert(this.wiki(wiki).id, revision, o);
   }
 
@@ -2178,11 +2312,7 @@ export class WikiService {
    * an earlier one is undone before it). W4a (ADR 0119, L3): as one revision, which shows once on Review and reverts as
    * a unit.
    */
-  revertTogether(
-    wiki: string,
-    revisions: readonly string[],
-    o: { author: string; summary?: string; workstream?: string },
-  ): ApplyResult {
+  revertTogether(wiki: string, revisions: readonly string[], o: Authorship): ApplyResult {
     // W4a (ADR 0119, L3): one revision for them all, not one per reverted revision.
     for (const r of revisions) this.revisionOf(wiki, r);
     return this.revisions.revertTogether(this.wiki(wiki).id, revisions, o);
@@ -2226,7 +2356,7 @@ export class WikiService {
           .get(id)!.n;
         const qs = this.db
           .prepare<[number], { n: number }>(
-            "SELECT COUNT(*) AS n FROM question_items i JOIN questions q ON q.id = i.question_id WHERE i.item_kind = 'entity' AND i.item_id = ? AND q.state = 'open'",
+            "SELECT COUNT(*) AS n FROM question_items i JOIN questions q ON q.id = i.question_id WHERE i.item_kind = 'entity' AND i.item_id = ? AND q.state = 'open' AND q.became_point IS NULL",
           )
           .get(id)!.n;
         const withs = [

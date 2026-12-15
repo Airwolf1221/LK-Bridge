@@ -16,7 +16,7 @@ import { openDatabase } from '../../src/db/open.js';
 import { systemClock } from '../../src/lk/index.js';
 import { createBridge } from '../../src/server.js';
 import { WikiService } from '../../src/wiki/service.js';
-import { addManyDocuments, buildReaderWorld } from '../wiki/reader-world.js';
+import { addLongDocument, addManyDocuments, buildReaderWorld } from '../wiki/reader-world.js';
 import { randomBytes } from 'node:crypto';
 import { MockLk, type MockRequest, type MockResponse } from '../contract/mock-lk.js';
 import { SidebarModel } from '../facts/sidebar-model.js';
@@ -142,7 +142,10 @@ const wikiPaths = {
     [wikiPaths.trial, 'test-trial'],
   ] as const) {
     const w = WikiService.open(path);
-    addManyDocuments(w, slug, buildReaderWorld(w, slug, { portraitSha: sha }));
+    const world = buildReaderWorld(w, slug, { portraitSha: sha });
+    addManyDocuments(w, slug, world);
+    // W4c.4: the world's largest document, for the editor's panels deep in a long page.
+    addLongDocument(w, slug, world);
     w.db
       .prepare('UPDATE image_files SET bytes = ?, width = 320, height = 400 WHERE sha256 = ?')
       .run(webp.length, sha);
@@ -594,6 +597,16 @@ createServer((req, res) => {
         });
       a.store.finishRun(runId, 'succeeded', 'blank_paragraphs: 1 page; out_of_order: 2 pages', null);
       res.end(JSON.stringify({ runId }));
+    } else if (url.pathname === '/wiki-agent-edit') {
+      // W4c.5 (ADR 0126): an agent's revision in the trial wiki, as wiki_create makes it, for Review to show live.
+      const trial = runtime.wiki?.trial?.wiki();
+      if (!trial) throw new Error('no trial wiki');
+      const r = trial.edit(
+        'test-trial',
+        { author: 'mcp:Claude desktop/writer', tool: 'wiki_create', summary: 'Make the E2E Harbour' },
+        [{ op: 'create_entity', type: 'place', name: 'E2E Harbour', distinct: true }],
+      );
+      res.end(JSON.stringify({ revision: r.revision }));
     } else if (url.pathname === '/workstream-fixture') {
       // v3 F5c (ADR 0069, H8): a write recorded under a workstream label, as an agent's would be.
       const r = await engine.submit({

@@ -224,7 +224,7 @@ test('the reader’s first look: wrapping tabs, undated facts that read cleanly,
   await expect(tabs.getByRole('tab').first()).toHaveAttribute('aria-selected', 'true');
   await expect(tabs.getByRole('tab').first()).toHaveText('Biography');
   const docTabs = await tabs.getByRole('tab').allTextContents();
-  const generated = ['Relationships', 'Lived timeline', 'Open questions', 'Mentioned in'];
+  const generated = ['Relationships', 'Lived timeline', 'Unresolved', 'Mentioned in'];
   expect(docTabs.slice(-5)).toEqual(['LegendKeeper index', ...generated]);
   expect(docTabs).toHaveLength(24);
   expect(docTabs).not.toContain('Index');
@@ -386,5 +386,210 @@ test('the owner’s facts in place, and a new entity', async ({ page }) => {
   await make.getByRole('button', { name: 'Make it', exact: true }).click();
   await expect(heading(page)).toHaveText('Seren Vale');
   await expect(page.getByTestId('stub-note')).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+/**
+ * W4c.3 (ADR 0124): collections in a real browser on the trial: Browse's filters saved as a collection, its page with
+ * the entities and their header facts; an entity added to a new list from its page; the list reordered and noted; the
+ * Collections section listing both. It fits a phone's width. Nothing the CSP refuses, no page error, no refused request.
+ */
+test('the owner’s collections: a saved search, a list from an entity’s page', async ({ page }) => {
+  const problems = watch(page);
+  await signIn(page, '/ui/w/browse?type=place&wiki=trial');
+  await expect(page.getByTestId('browse-list')).toContainText('Ashar City');
+  await page.getByRole('button', { name: 'Save as collection' }).click();
+  const form = page.getByRole('form', { name: 'New collection' });
+  await form.getByLabel('Title').fill('Every place');
+  await form.getByRole('button', { name: 'Save the search' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Every place' })).toBeVisible();
+  await expect(page.getByTestId('collection-members')).toContainText('Ashar City');
+
+  await page.goto('/ui/w/Tarek%20Voss?wiki=trial');
+  await expect(heading(page)).toHaveText('Tarek Voss');
+  await page.getByRole('button', { name: 'Add to collection' }).click();
+  const add = page.getByTestId('add-to-collection');
+  await add.getByRole('button', { name: 'A new list with Tarek Voss' }).click();
+  await add.getByLabel('Title').fill('Rivals');
+  await add.getByRole('button', { name: 'Make the list' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Rivals' })).toBeVisible();
+  await page.getByRole('button', { name: 'Note on Tarek Voss' }).click();
+  await page.getByLabel('Note on Tarek Voss').fill('The duellist');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByTestId('collection-members')).toContainText('The duellist');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: `${SHOTS}/collection-phone.png` });
+  const spill = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(spill).toBeLessThanOrEqual(1);
+  await page.setViewportSize({ width: 1280, height: 900 });
+
+  await page.getByRole('navigation', { name: 'The wiki' }).getByRole('link', { name: 'Collections' }).click();
+  const list = page.getByTestId('collection-list');
+  await expect(list).toContainText('Every place');
+  await expect(list).toContainText('Rivals');
+  expect(problems).toEqual([]);
+});
+
+/** Asserts that what `locator` finds is wholly inside the window. */
+async function inViewport(page: Page, what: string, locator: ReturnType<Page['locator']>) {
+  await expect(locator, what).toBeVisible();
+  const box = (await locator.boundingBox())!;
+  const view = page.viewportSize()!;
+  expect(
+    {
+      what,
+      left: box.x >= 0,
+      top: box.y >= 0,
+      right: box.x + box.width <= view.width,
+      bottom: box.y + box.height <= view.height,
+    },
+    `${what} at ${JSON.stringify(box)} in ${JSON.stringify(view)}`,
+  ).toEqual({ what, left: true, top: true, right: true, bottom: true });
+}
+
+/**
+ * W4c.4 (ADR 0125): a section edited where it stands, deep in the fixture world's largest document ("A history of
+ * Arka", 112 passages), in a real browser on the trial. Clicking its last passage opens that section in place, and the
+ * page doesn't jump; with the caret there, everything the editor asks or offers opens inside the window: the `@` and
+ * `[[` suggestions, the mention panel, the link panel, the fact picker, the new names from the toolbar's count (and
+ * the name chosen highlighted in view). A fact's form opened at the window's foot comes into view too. Nothing the
+ * CSP refuses, no page error, no refused request.
+ */
+test('a section edited in place deep in a long document; every panel inside the window', async ({ page }) => {
+  const problems = watch(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signIn(page, '/ui/w/Arka?wiki=trial');
+  await page.getByRole('tab', { name: /A history of Arka/ }).click();
+  const doc = page.getByTestId('wiki-document');
+  await expect(doc).toContainText('Arka in the present');
+  const last = doc.getByText(/^A later retelling, passage 6:/).last();
+  await last.scrollIntoViewIfNeeded();
+  // The page's foot: the passage wholly in view, so the click needs no scroll of its own.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await inViewport(page, 'the last passage', last);
+  const was = (await last.boundingBox())!.y;
+  await last.click({ position: { x: 40, y: 8 } });
+  const section = page.getByTestId('section-editor');
+  await expect(section.locator('.ProseMirror')).toBeVisible();
+  // Only the last era's subsection is in the editor; the rest reads as it was.
+  await expect(section.locator('.ProseMirror')).toContainText('What the later retellings add (8)');
+  await expect(section.locator('.ProseMirror')).not.toContainText('Arka in the present, passage 1');
+  await expect(doc.getByText(/^Arka in the present, passage 6\./)).toBeVisible();
+  // The page doesn't jump: the passage clicked is where it was.
+  const now = (await section.locator('.ProseMirror p').last().boundingBox())!.y;
+  expect(Math.abs(now - was), `the passage moved from ${was} to ${now}`).toBeLessThanOrEqual(24);
+  mkdirSync(SHOTS, { recursive: true });
+
+  // The caret at the end of the document's last passage.
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type(' Beside it stood @Asha');
+  await inViewport(page, 'the @ suggestions', page.getByTestId('mention-suggest'));
+  await page.screenshot({ path: `${SHOTS}/section-suggest.png` });
+  await page.keyboard.press('Enter');
+  await expect(section.locator('.editor-mention').last()).toBeVisible();
+  await section.locator('.editor-mention').last().click();
+  await inViewport(page, 'the mention panel', page.getByTestId('mention-panel'));
+  await page.getByTestId('mention-panel').getByRole('button', { name: 'Close' }).click();
+
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type(' and [[Mehr');
+  await inViewport(page, 'the [[ suggestions', page.getByTestId('mention-suggest'));
+  await page.keyboard.press('Escape');
+
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.getByRole('button', { name: 'Link', exact: true }).click();
+  await inViewport(page, 'the link panel', page.getByTestId('link-panel'));
+  await page.getByTestId('link-panel').getByRole('button', { name: 'Cancel' }).click();
+
+  await section.locator('.ProseMirror').press('Control+End');
+  await page.getByRole('button', { name: 'Insert a fact' }).click();
+  await inViewport(page, 'the fact picker', page.getByTestId('fact-picker'));
+  await page.getByTestId('fact-picker').getByRole('button', { name: 'Close' }).click();
+
+  await section.locator('.ProseMirror').press('Control+End');
+  await page.keyboard.type(', and a friend of Ysolde Varn came after.');
+  const count = page.getByRole('button', { name: /^\d+ new names?$/ });
+  await inViewport(page, 'the new names’ count', count);
+  await count.click();
+  const names = page.getByTestId('names-panel');
+  await inViewport(page, 'the new names', names);
+  await names.getByRole('button', { name: 'Show “Ysolde Varn” in the text' }).click();
+  await inViewport(page, 'the name shown', section.locator('.name-highlight'));
+  await page.screenshot({ path: `${SHOTS}/section-names.png` });
+
+  // A phone: the suggestions still open inside the window.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await names.getByRole('button', { name: 'Close' }).click();
+  await section.locator('.ProseMirror').press('Control+End');
+  await page.keyboard.type(' @Mehr');
+  await inViewport(page, 'the @ suggestions on a phone', page.getByTestId('mention-suggest'));
+  await page.screenshot({ path: `${SHOTS}/section-phone.png` });
+  await page.keyboard.press('Escape');
+  const spill = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(spill).toBeLessThanOrEqual(1);
+
+  // W4c.2's fact form, opened at the window's foot, comes into view.
+  page.on('dialog', (d) => void d.accept());
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/ui/w/Mehrana%20al-Khalid?wiki=trial');
+  const row = page.getByTestId('lives').locator('.fact-editable', { hasText: 'Mehrani' }).first();
+  await expect(row).toBeVisible();
+  const rowTop = (await row.boundingBox())!.y + (await page.evaluate(() => window.scrollY));
+  await page.evaluate((y) => window.scrollTo(0, y), rowTop - 800 + 40);
+  await row.getByRole('button', { name: /^Edit / }).click();
+  // Taller than the window here (the lives column is narrow): its start comes into view, below the header.
+  const form = page.getByTestId('fact-editor');
+  await expect(form).toBeVisible();
+  const headerFoot = (await page.locator('.reader-header').boundingBox())!.height;
+  await expect
+    .poll(async () => {
+      const b = (await form.boundingBox())!;
+      return b.y >= headerFoot && b.y < 800 - 120;
+    }, 'the fact’s form starts in view, below the header')
+    .toBe(true);
+  expect(problems).toEqual([]);
+});
+
+// ============================================================================================ W4c.5 (ADR 0126)
+
+test('Review: an agent’s revision arrives live, opens to its changes, and is reverted after its preview', async ({
+  page,
+  request,
+}) => {
+  const problems = watch(page);
+  await signIn(page, '/ui/review');
+  await expect(page.getByRole('heading', { level: 1, name: 'Review' })).toBeVisible();
+  // In shadow Review's wiki is the trial; nothing an agent made is waiting yet.
+  await expect(page.getByRole('radio', { name: 'Trial wiki' })).toBeChecked();
+  await expect(page.getByText('Nothing to review: no unreviewed revision here.')).toBeVisible();
+
+  // An agent's revision: the page shows it without a reload (the dashboard's `wiki` event).
+  const control = `http://127.0.0.1:${Number(process.env.E2E_PORT ?? 8799) + 1}`;
+  const made = (await (await request.get(`${control}/wiki-agent-edit`)).json()) as { revision: string };
+  const row = page.locator(`[data-revision="${made.revision}"]`);
+  await expect(row).toBeVisible({ timeout: 10_000 });
+  await expect(row.getByTestId('who')).toHaveText('Claude desktop (writer)');
+  await expect(row).toContainText('wiki_create');
+  await expect(row.getByRole('button', { name: 'E2E Harbour' })).toBeVisible();
+  await expect(page.getByRole('navigation').getByRole('link', { name: /^Review/ })).toContainText('1');
+
+  await row.getByRole('button', { name: 'Show the changes' }).click();
+  await expect(row.getByTestId('review-detail')).toContainText('E2E Harbour');
+
+  await row.getByRole('button', { name: `Revert ${made.revision}` }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog.getByTestId('revert-preview')).toBeVisible();
+  await expect(dialog.getByTestId('goes-back')).toContainText('E2E Harbour');
+  await dialog.getByRole('button', { name: 'Revert' }).click();
+  await expect(page.getByTestId('wiki-status')).toContainText(`Reverted ${made.revision}`);
+  // Reverted is reviewed: it leaves the unreviewed list, and shows as reverted under All.
+  await expect(row).toHaveCount(0);
+  await page.getByLabel('Show').selectOption('all');
+  await expect(
+    page.locator(`[data-revision="${made.revision}"]`).getByText('reverted', { exact: true }),
+  ).toBeVisible();
   expect(problems).toEqual([]);
 });

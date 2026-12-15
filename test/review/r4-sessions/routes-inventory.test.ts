@@ -210,6 +210,10 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/wiki/trial/clone': { kind: 'no' },
   'POST /api/admin/wiki/trial/discard': { kind: 'no' },
   'POST /api/admin/wiki/revisions/:revision/revert': { kind: 'no' },
+  // W4c.5 (ADR 0126): Review for the wiki.
+  'POST /api/admin/wiki/review/mark': { kind: 'no' },
+  'POST /api/admin/wiki/review/mark-all': { kind: 'no' },
+  'POST /api/admin/wiki/revisions/revert-together': { kind: 'no' },
   'POST /api/admin/wiki/questions/:question/settle': { kind: 'no' },
   'POST /api/admin/wiki/findings/:finding/dismiss': { kind: 'no' },
   'POST /api/admin/wiki/questions/:question/answer': { kind: 'no' },
@@ -226,6 +230,11 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/wiki/edit/link': { kind: 'no' },
   'POST /api/admin/wiki/edit/entity': { kind: 'no' },
   'POST /api/admin/wiki/edit/document': { kind: 'no' },
+  // W4c.3 (ADR 0124): collections, each an owner revision in the wiki (no LegendKeeper request).
+  'POST /api/admin/wiki/edit/collection': { kind: 'no' },
+  'POST /api/admin/wiki/edit/collection/change': { kind: 'no' },
+  'POST /api/admin/wiki/edit/collection/add': { kind: 'no' },
+  'POST /api/admin/wiki/edit/collection/delete': { kind: 'no' },
   'POST /api/admin/snapshots/runs/:id/abandon': { kind: 'no' },
   'POST /api/admin/snapshots/restores/:id/finish': { kind: 'no' }, // makes a proposal
   'POST /api/admin/snapshots/restore': { kind: 'no' }, // makes a proposal

@@ -151,7 +151,7 @@ function factLine(f: FactView & { truth?: string; reason?: string; reasons?: rea
     ...(f.truth ? { truth: f.truth } : {}),
     ...(f.reason ? { reason: f.reason } : {}),
     ...(f.note ? { note: f.note } : {}),
-    ...(f.question ? { question: f.question } : {}),
+    ...(f.point ? { point: f.point } : {}),
   };
 }
 
@@ -175,7 +175,7 @@ export function wikiTools(
     name: 'wiki_entity',
     title: 'An entity in the wiki (read-only)',
     access: 'read',
-    description: `An entity in the wiki, found by uid, address or any name it has ever had (a former name is labelled). Its type, names with dates, documents with scopes (routing: old [INDEX] page, no owner; last), key facts as of a date (default the world's present) with each one's truth and reason, relationships, typed links (Dependencies, Related Sources; to an entity, one of its documents, or a guide), free tags and open questions naming it. Two entities can share a name (Shenxia the continent and the state): then matches come back, labelled by type with address; ask again by uid or address. An exact name wins: entities whose names only begin with it (an image's “… - Portrait”) are also. A folded, merged or deleted uid says what became of it. ${SHADOW} Cost: none.`,
+    description: `An entity in the wiki, found by uid, address or any name it has ever had (a former name is labelled). Its type, names with dates, documents with scopes (routing: old [INDEX] page, no owner; last), key facts as of a date (default: the present) with each one's truth and reason, relationships, typed links (Dependencies, Related Sources), free tags, its unresolved points (open, then settled) and, apart, open questions naming it or its points. A shared name (Shenxia the continent and the state) returns the matches, labelled by type with address; ask again by uid or address. An exact name wins: entities whose names only begin with it (an image's “… - Portrait”) are also. A folded, merged or deleted uid says what became of it. ${SHADOW} Cost: none.`,
     inputSchema: z.object({
       entity: ref('Entity uid (e_…), address or any name, current or former.'),
       asOf: dateArg,
@@ -212,10 +212,25 @@ export function wikiTools(
         const date = dateOf(svc, slug, a.asOf);
         const at = svc.asOf(slug, e.uid, date);
         const links = svc.links(slug, e.uid);
+        // W4c.6 (ADR 0127): its unresolved points (and its lives'), and apart from them the questions for the owner.
+        const points = svc.points(slug, { entities: [e.uid, ...e.incarnations.map((l) => l.uid)] }).points;
         const questions = svc
           .openQuestions(slug)
-          .filter((q) => q.items.includes(e.uid) || at.facts.some((f) => q.items.includes(f.fact)))
-          .map((q) => ({ question: q.question, kind: q.kind, text: q.text }));
+          .filter(
+            (q) =>
+              q.items.includes(e.uid) ||
+              at.facts.some((f) => q.items.includes(f.fact)) ||
+              points.some((p) => p.questions.some((pq) => pq.question === q.question)),
+          )
+          .map((q) => {
+            const about = points.find((p) => p.questions.some((pq) => pq.question === q.question));
+            return {
+              question: q.question,
+              kind: q.kind,
+              text: q.text,
+              ...(about ? { point: about.point } : {}),
+            };
+          });
         return {
           ...(gone
             ? {
@@ -265,6 +280,14 @@ export function wikiTools(
           })),
           links,
           tags: svc.tags(slug, e.uid),
+          unresolvedPoints: points.map((p) => ({
+            point: p.point,
+            ...(p.entity.uid !== e.uid ? { on: p.entity.name } : {}),
+            text: p.text,
+            ...(p.state !== 'open' ? { state: p.state } : {}),
+            ...(p.items.length ? { about: p.items } : {}),
+            ...(p.settlement ? { settledBy: p.settlement } : {}),
+          })),
           openQuestions: questions,
         };
       }),
@@ -548,7 +571,7 @@ export function wikiTools(
     name: 'wiki_open_questions',
     title: 'The wiki’s questions and their answers (read-only)',
     access: 'read',
-    description: `The wiki's questions for the owner (an agent's wiki_ask, a revert's overlap, a date a calendar change could not keep, unresolved facts), each with its sides, context and the records it names, open first; and the owner's answers, each with the ruling it became when the owner said it settles canon. state: open (the default; the latest answers come too), answered or all. Paged. ${SHADOW} Cost: none.`,
+    description: `The wiki's questions for the owner (an agent's wiki_ask, a revert's overlap, a date a calendar change could not keep, the import's own questions; never an unresolved point, which wiki_entity lists), each with its sides, context and the records it names, open first; and the owner's answers, each with the ruling it became when the owner said it settles canon. state: open (the default; the latest answers come too), answered or all. Paged. ${SHADOW} Cost: none.`,
     inputSchema: z.object({
       state: z.enum(['open', 'answered', 'all']).optional(),
       limit: z.number().int().min(1).max(200).optional(),

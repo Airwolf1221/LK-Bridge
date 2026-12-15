@@ -1,5 +1,101 @@
 # Changelog
 
+## Unreleased — W4c.6 Unresolved points are not questions
+
+What the canon has not established is recorded as an **unresolved point**, not as a question
+([ADR 0127](adr/0127-w4c6-unresolved-points-are-not-questions.md)). A point records what isn't established; a question
+asks you to decide.
+
+- **The import's 1,309 "questions" from Unresolved Material are points now**, each on its entity, with the same words,
+  items and history; one you answered is a settled point, and reverting your answer opens it again. The mononym
+  surnames' questions and every agent's question stay questions.
+- **The entity page's tab is "Unresolved"**: its points (open, then settled with what settled them), and apart from
+  them the questions waiting for you.
+- **The Questions page and Review's count show only questions.** A question about a point shows the point, and your
+  answer settles it unless you untick "My answer settles the point".
+- **An explicitly unresolved fact cites a point**: the fact form offers the open points of the person and its lives, or
+  "A new point…" with its words. It no longer opens a question.
+- **Agents** see points and questions apart (`wiki_entity`), record, reword, narrow and settle points in revisions (each
+  revertible), cite one from `wiki_set_facts` (`point`, or `pointText` to record one), and ask about one (`wiki_ask`
+  with `point`) only when the work needs it settled. `wiki_guide` says the difference, and tells the nightly and
+  enrichment work to check the order of dates with `calendar_date` rather than assuming the order of the months.
+- Migration 0017 (points; the import's questions from Unresolved Material converted; facts cite points). The live counts
+  are logged once at start. No new setting, no re-import.
+
+## Unreleased — W4c.5 Review, rebuilt for the wiki
+
+Review is the wiki's now ([ADR 0126](adr/0126-w4c5-review-for-the-wiki.md)), on the old Review page's structure.
+
+- **Every revision, newest first**: who made it (an agent's connection and profile, you, the import, and the nightly
+  sweep as its own author), the tool it used, its summary and the entities it touched. A reverted one says so.
+- **Show the changes** opens one: prose as the words that changed, highlighted (and the whole diff on request); facts as
+  sentences, before and after; and its findings.
+- **Grouped** by workstream, then by connection, each group with its own Mark reviewed; housekeeping revisions grouped
+  and collapsed.
+- **Filters**: Unreviewed, Reviewed or All (Unreviewed first); by author; by entity (click an entity's name).
+- **Mark reviewed** on one or a group, or **Mark all reviewed** on what the filter shows (confirmed, and refused if the
+  set changed meanwhile). Your own revisions are reviewed when you make them; a reverted one is reviewed by its revert.
+- **Revert shows a preview first**: what goes back, and what a later edit changed meanwhile (left as a question, nothing
+  overwritten). Tick several to revert them together.
+- **Live**: Review, Wiki questions and the Review count in the navigation update as revisions, questions and findings
+  come and go.
+- **Which wiki** is in the address (`?wiki=trial`): the live wiki by default in primary, the trial in shadow.
+- The open findings and the open-questions count stay on the page (the count links to Wiki questions). The
+  LegendKeeper-era Review moves to **LegendKeeper review**, under the LegendKeeper group, still readable; the old Wiki
+  review address goes to Review.
+- Migration 0016 (the reviewed state; agents' revisions start unreviewed, yours and the import's reviewed). No new
+  setting, no re-import.
+
+## Unreleased — The prose check's held names (amending ADR 0114)
+
+"A name not held then" no longer flags a name the person still goes by
+([ADR 0114, amended](adr/0114-w3b-live-checks-names-questions-and-the-switch-over.md#amendment-15-december-2026-w4c-the-held-names)).
+
+- **Held means held**: words count as held at a date if they equal a name, alias, given name or surname the entity
+  holds then, or are a whole-word part of a name it holds then ("Bailu" or "Yue" within "Yue Bailu"), possessives
+  aside. So "Bailu" after 3A 90 is no longer flagged; "Alvina" in 3A 91 and "Bailu" in 3A 30 still are.
+- **Old findings checked again at start**: the open findings of this kind are rechecked under the rule when the bridge
+  starts, and those that no longer hold are resolved (not dismissed). The log says how many.
+- No migration, no new setting, no re-import.
+
+## Unreleased — W4c.4 Sections in place, panels at the caret
+
+Editing in the reader keeps your place ([ADR 0125](adr/0125-w4c4-sections-in-place.md), amending ADR 0122).
+
+- **Clicking a passage edits its section, where it stands**: from its heading to the next heading of the same or a
+  higher level (a heading clicked opens its own section; before the first heading, the passage alone). The rest of the
+  document stays as reading text, and the page doesn't jump. **Edit the whole document** stays, as a button.
+- **A section's save touches only the section**: passages outside it are never moved, deleted or sent, so an agent's
+  change elsewhere in the document never meets yours. New passages are placed against the section's neighbours.
+- **Drafts are per section**, and Go back to it reopens that section. Live updates and the leave guard work per section.
+- **A conflict appears at the passage in conflict**, inside the editor.
+- **The `@` and `[[` suggestions, the mention panel, the link panel and the fact picker float at the caret**, flipped to
+  stay inside the window and following the caret. The new names are a count on the toolbar ("3 new names") that opens
+  the list; choosing a name scrolls to its words and highlights them.
+- **The toolbar sticks under the reader's header**, never behind it. A fact's form that opens past the window's edge
+  comes into view.
+- **Fixed**: Enter on the suggestions now chooses the entity (it split the passage); closing a panel gives the caret
+  back to the text; after a save, a passage someone else added meanwhile is no longer later taken as deleted.
+- **Deploy**: no migration, no new settings. **No re-import** (`IMPORT_VERSION` unchanged).
+
+## Unreleased — W4c.3 Collections
+
+The owner's own lists and saved searches, in the reader ([ADR 0124](adr/0124-w4c3-collections.md)), by the owner's
+decisions of 14 December: made by the owner; a chat makes or changes one only when the owner asked.
+
+- **A collection** is a title, a description, and either a **list** (entities in your order, each with an optional
+  note) or a **saved search** over Browse's filters, which follows the reading date.
+- **Save as collection** on Browse and on Search; **Add to collection** on an entity's page (or **A new list with …**).
+- **The collection's page**: each entity with its type and header facts; reorder (↑ ↓), notes, Take out; Edit the
+  search; Edit title and description; Delete.
+- **Collections** in the reader's navigation lists them all.
+- **Browse** gains **Words in a name** (any name or alias an entity has had).
+- **Every change is a revision by you**, on Wiki review with Revert; not canon (no checks, no findings). A change on a
+  collection changed meanwhile is refused in words, never overwritten.
+- **Agents**: `wiki_collection` lists and reads freely, and makes or changes only when you asked in the conversation;
+  kept in primary mode (18 kept, 110 withdrawn). It works on the trial.
+- **Deploy**: migration 0015 (two new tables). No new settings. **No re-import** (`IMPORT_VERSION` unchanged).
+
 ## Unreleased — W4c.2 Facts in place, and new pages
 
 The owner edits facts and makes pages in the reader ([ADR 0123](adr/0123-w4c2-facts-and-new-pages.md)), by the owner's

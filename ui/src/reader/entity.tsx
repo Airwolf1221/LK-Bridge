@@ -6,6 +6,8 @@
 import {
   Fragment,
   lazy,
+  useCallback,
+  useLayoutEffect,
   useMemo,
   Suspense,
   useEffect,
@@ -14,6 +16,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { Badge, Empty, ErrorNote, Loading } from '../components';
 import {
   FactValue,
@@ -30,8 +33,10 @@ import {
   type EntityPageData,
   type ReaderFact,
 } from './common';
-import { draftKey, readDraft } from '../editor/drafts';
-import { useRoute } from '../router';
+import { AddToCollection } from './collections';
+import { draftsOf } from '../editor/drafts';
+import { passagesInPage, sectionOf, type SectionInfo } from '../editor/sections';
+import { Link, useRoute } from '../router';
 import {
   AddDocument,
   AddFact,
@@ -50,6 +55,23 @@ const DocumentEditor = lazy(() =>
   import('../editor/DocumentEditor').then((m) => ({ default: m.DocumentEditor })),
 );
 
+/**
+ * What the owner is editing in a document: one section, in place where it stands (W4c.4, ADR 0125), or the whole
+ * document (W4c.1's editor, for reordering across sections).
+ */
+type Editing =
+  | { mode: 'whole'; block: string | null; x: number; y: number }
+  | {
+      mode: 'section';
+      clicked: string;
+      x: number;
+      y: number;
+      /** The clicked passage's place on the screen, kept as the editor opens. */
+      top: number | null;
+      /** Going back to a section's draft: the section as it was opened. */
+      info?: SectionInfo;
+    };
+
 /** The wiki's own HTML for one document, its links kept inside the reader and `#b_…` scrolled to and highlighted. */
 export function DocumentView({ uid, showWritten = true }: { uid: string; showWritten?: boolean }) {
   const doc = useReadApi<{ uid: string; name: string; scope: string[]; html: string; blocks: number }>(
@@ -60,14 +82,18 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
   const box = useRef<HTMLDivElement>(null);
   const go = useGo();
   const [hash, setHash] = useState(() => window.location.hash);
-  // W4c.1 (ADR 0122): no edit mode: clicking a passage opens the document for editing where it stands.
+  // W4c.1 (ADR 0122): no edit mode: clicking a passage opens it for editing where it stands; W4c.4: its section.
   const { query } = useRoute();
   const writable = info?.writable === true;
   // W4c.2: a new document opens straight in the editor (`edit=<its uid>` in the address).
-  const [editing, setEditing] = useState<{ block: string | null; x: number; y: number } | null>(() =>
-    writable && query.get('edit') === uid ? { block: null, x: -1, y: -1 } : null,
+  const [editing, setEditing] = useState<Editing | null>(() =>
+    writable && query.get('edit') === uid ? { mode: 'whole', block: null, x: -1, y: -1 } : null,
   );
-  const draft = writable && !editing ? readDraft(draftKey(wiki, uid)) : null;
+  // While a section is edited the reading text around it stays exactly as it was drawn.
+  const [frozen, setFrozen] = useState<string | null>(null);
+  const [mountAt, setMountAt] = useState<HTMLElement | null>(null);
+  const hidden = useRef<{ el: HTMLElement; display: string }[]>([]);
+  const drafts = writable && !editing ? draftsOf(wiki, uid) : [];
   useEffect(() => {
     const on = () => setHash(window.location.hash);
     window.addEventListener('hashchange', on);
@@ -79,7 +105,7 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
       window.removeEventListener('popstate', on);
     };
   }, []);
-  const html = doc.data?.html;
+  const html = frozen ?? doc.data?.html;
   useEffect(() => {
     const root = box.current;
     if (!root || !html) return;
@@ -91,31 +117,65 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
     el.classList.add('wiki-highlight');
     el.scrollIntoView?.({ block: 'center' });
   }, [html, hash, editing]);
+
+  /** Hides the passages the section editor stands in for (and shows again those it no longer does). */
+  const hide = useCallback((uids: readonly string[]) => {
+    for (const h of hidden.current) h.el.style.display = h.display;
+    hidden.current = [];
+    const root = box.current;
+    if (!root) return;
+    for (const u of uids) {
+      const el = root.querySelector<HTMLElement>(`[id="${u}"]`);
+      if (!el) continue;
+      hidden.current.push({ el, display: el.style.display });
+      el.style.display = 'none';
+    }
+  }, []);
+
+  // A section opens where it stands: the editor goes in before its first passage, which it stands in for.
+  const sectionKey = editing?.mode === 'section' ? `${editing.clicked}:${editing.info?.start ?? ''}` : null;
+  useLayoutEffect(() => {
+    if (editing?.mode !== 'section') return;
+    const root = box.current;
+    if (!root) return;
+    const s = editing.info ?? sectionOf(passagesInPage(root), editing.clicked);
+    const first = s ? root.querySelector<HTMLElement>(`[id="${s.start}"]`) : null;
+    const mount = document.createElement('div');
+    mount.className = 'section-editor';
+    mount.dataset.testid = 'section-editor';
+    if (first?.parentNode) first.parentNode.insertBefore(mount, first);
+    else root.appendChild(mount);
+    hide(s?.uids ?? []);
+    setMountAt(mount);
+    return () => {
+      hide([]);
+      mount.remove();
+      setMountAt(null);
+    };
+    // Placed once for each section opened.
+  }, [sectionKey, hide]);
+
   if (doc.error) return <ErrorNote error={doc.error} onRetry={doc.reload} />;
   if (!doc.data) return <Loading what="Loading the document…" />;
-  if (editing && writable)
+  const close = (saved: boolean) => {
+    setEditing(null);
+    setFrozen(null);
+    if (saved) doc.reload();
+    if (new URLSearchParams(window.location.search).has('edit')) {
+      const q = new URLSearchParams(window.location.search);
+      q.delete('edit');
+      const s = q.toString();
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}${s ? `?${s}` : ''}`);
+    }
+  };
+  const whole = (block: string | null = null) => {
+    setFrozen(null);
+    setEditing({ mode: 'whole', block, x: -1, y: -1 });
+  };
+  if (editing?.mode === 'whole' && writable)
     return (
       <Suspense fallback={<Loading what="Opening the editor…" />}>
-        <DocumentEditor
-          uid={uid}
-          wiki={wiki}
-          types={info?.types ?? []}
-          startAt={editing}
-          onClose={(saved) => {
-            setEditing(null);
-            if (saved) doc.reload();
-            if (new URLSearchParams(window.location.search).has('edit')) {
-              const q = new URLSearchParams(window.location.search);
-              q.delete('edit');
-              const s = q.toString();
-              window.history.replaceState(
-                window.history.state,
-                '',
-                `${window.location.pathname}${s ? `?${s}` : ''}`,
-              );
-            }
-          }}
-        />
+        <DocumentEditor uid={uid} wiki={wiki} types={info?.types ?? []} startAt={editing} onClose={close} />
       </Suspense>
     );
   const onClick = (e: MouseEvent<HTMLDivElement>) => {
@@ -128,12 +188,15 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
       go(href);
       return;
     }
-    if (!writable || e.button !== 0) return;
+    if (!writable || e.button !== 0 || editing) return;
     // Selecting words to copy them is not a click to edit.
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed && sel.toString().trim()) return;
     const block = (e.target as HTMLElement).closest<HTMLElement>('[id^="b_"]');
-    setEditing({ block: block?.id ?? null, x: e.clientX, y: e.clientY });
+    if (!block) return;
+    const top = block.getBoundingClientRect?.().top;
+    setFrozen(doc.data!.html);
+    setEditing({ mode: 'section', clicked: block.id, x: e.clientX, y: e.clientY, top: top ?? null });
   };
   return (
     <>
@@ -142,40 +205,77 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
           Shown as written: a document is not changed by the date. Names, facts and the sidebar follow it.
         </p>
       )}
-      {draft && (
-        <p className="note" role="status">
-          You have an unsaved edit of this document from {new Date(draft.at).toLocaleString()}.{' '}
+      {drafts.map(({ key, draft }) => (
+        <p key={key} className="note" role="status">
+          You have an unsaved edit of {draft.section ? 'a section of ' : ''}this document from{' '}
+          {new Date(draft.at).toLocaleString()}.{' '}
           <button
             type="button"
             className="link-button"
-            onClick={() => setEditing({ block: null, x: -1, y: -1 })}
+            onClick={() => {
+              if (draft.section) {
+                setFrozen(doc.data!.html);
+                setEditing({
+                  mode: 'section',
+                  clicked: draft.section.start,
+                  x: -1,
+                  y: -1,
+                  top: null,
+                  info: draft.section,
+                });
+              } else whole();
+            }}
           >
             Go back to it
           </button>
         </p>
-      )}
+      ))}
       {writable && (
         <p className="muted small-text edit-hint">
-          Click a passage to edit it, or{' '}
-          <button
-            type="button"
-            className="link-button"
-            onClick={() => setEditing({ block: null, x: -1, y: -1 })}
-          >
-            edit this document
-          </button>
-          .
+          {editing ? (
+            'Editing a section: the rest of the document reads as it was.'
+          ) : (
+            <>
+              Click a passage to edit its section, or{' '}
+              <button type="button" className="link-button" onClick={() => whole()}>
+                edit the whole document
+              </button>
+              .
+            </>
+          )}
         </p>
       )}
       {doc.data.blocks === 0 && <Empty>This document has no passages yet.</Empty>}
       {/* The bridge renders this HTML from the wiki's schema: every text escaped, links only to safe addresses. */}
       <div
         ref={box}
-        className={`wiki-prose${writable ? ' wiki-prose-editable' : ''}`}
+        className={`wiki-prose${writable ? ' wiki-prose-editable' : ''}${editing ? ' wiki-prose-around' : ''}`}
         data-testid="wiki-document"
         onClick={onClick}
-        dangerouslySetInnerHTML={{ __html: doc.data.html }}
+        dangerouslySetInnerHTML={{ __html: html ?? '' }}
       />
+      {editing?.mode === 'section' &&
+        writable &&
+        mountAt &&
+        createPortal(
+          <Suspense fallback={<Loading what="Opening the editor…" />}>
+            <DocumentEditor
+              uid={uid}
+              wiki={wiki}
+              types={info?.types ?? []}
+              startAt={{ block: editing.clicked, x: editing.x, y: editing.y }}
+              section={editing.info ? { info: editing.info } : { clicked: editing.clicked }}
+              keepAt={editing.top !== null ? { uid: editing.clicked, top: editing.top } : null}
+              onSection={(s) => {
+                if (s) hide(s.uids);
+                else whole(editing.clicked);
+              }}
+              onWhole={() => whole(editing.clicked)}
+              onClose={close}
+            />
+          </Suspense>,
+          mountAt,
+        )}
     </>
   );
 }
@@ -393,21 +493,101 @@ function TimelineTab({ uid }: { uid: string }) {
   );
 }
 
+interface UnresolvedPoint {
+  point: string;
+  entity: { uid: string; name: string };
+  text: string;
+  state: 'open' | 'settled' | 'withdrawn';
+  items: string[];
+  recordedBy: string | null;
+  recordedAt: number;
+  settlement?: string;
+  settledIn?: string;
+  questions: { question: string; text: string; state: string }[];
+}
+
+/**
+ * W4c.6 (ADR 0127): the Unresolved tab. Its unresolved points (what is not established about it and its lives: open,
+ * then settled with what settled them), and apart from them the questions waiting for the owner.
+ */
 function QuestionsTab({ uid }: { uid: string }) {
-  const r = useReadApi<{ questions: { question: string; kind: string; text: string }[] }>(
-    `questions?ref=${uid}`,
-  );
+  const r = useReadApi<{
+    points: UnresolvedPoint[];
+    questions: { question: string; kind: string; text: string; point?: string }[];
+  }>(`questions?ref=${uid}`);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
-  if (r.data.questions.length === 0) return <Empty>No open question about it.</Empty>;
+  const points = r.data.points ?? [];
+  const open = points.filter((p) => p.state === 'open');
+  const settled = points.filter((p) => p.state === 'settled');
+  const { questions } = r.data;
+  if (!points.length && !questions.length)
+    return <Empty>Nothing is recorded as unresolved about it, and no question about it waits for you.</Empty>;
   return (
-    <ul className="plain-list">
-      {r.data.questions.map((q) => (
-        <li key={q.question} className="card-lite">
-          {q.text} <span className="muted small-text">({q.question})</span>
-        </li>
-      ))}
-    </ul>
+    <div className="unresolved-tab">
+      <section aria-label="Unresolved points">
+        <h3>Not established</h3>
+        {open.length === 0 ? (
+          <p className="muted">No open point.</p>
+        ) : (
+          <ul className="plain-list">
+            {open.map((p) => (
+              <li key={p.point} className="card-lite" data-testid="unresolved-point">
+                {p.text}{' '}
+                <span className="muted small-text">
+                  ({p.point}
+                  {p.entity.uid !== uid ? `, on ${p.entity.name}` : ''}
+                  {p.items.length
+                    ? `; about ${p.items.length} fact${p.items.length === 1 ? '' : 's'} or passages`
+                    : ''}
+                  {p.questions.some((q) => q.state === 'open') ? '; asked about' : ''})
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {settled.length > 0 && (
+          <details>
+            <summary>Settled ({settled.length})</summary>
+            <ul className="plain-list">
+              {settled.map((p) => (
+                <li key={p.point} className="card-lite muted">
+                  {p.text} <Badge tone="ok">settled</Badge>
+                  {p.settlement ? <> {p.settlement}</> : null}{' '}
+                  <span className="small-text">
+                    ({p.point}
+                    {p.settledIn ? `, by ${p.settledIn}` : ''})
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </section>
+      <section aria-label="Questions for you">
+        <h3>Questions for you</h3>
+        {questions.length === 0 ? (
+          <p className="muted">No open question about it.</p>
+        ) : (
+          <ul className="plain-list">
+            {questions.map((q) => (
+              <li key={q.question} className="card-lite">
+                {q.text}{' '}
+                <span className="muted small-text">
+                  ({q.question}
+                  {q.point ? `, about ${q.point}` : ''})
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {questions.length > 0 && (
+          <p className="small-text">
+            <Link to="/wiki-questions">Answer them on the Questions page</Link>
+          </p>
+        )}
+      </section>
+    </div>
   );
 }
 
@@ -769,6 +949,7 @@ function EntityArticle({
               A fact (membership, office, where it is, …)
             </AddFact>
             <AddLink entity={page.uid} />
+            <AddToCollection entity={page.uid} name={page.name.name} />
           </section>
         )}
         {page.sidebar.tags.length > 0 && (

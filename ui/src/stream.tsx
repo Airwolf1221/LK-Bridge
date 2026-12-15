@@ -45,6 +45,8 @@ const EVENTS = [
   'throttled',
   'budget-wait',
   'project',
+  // W4c.5 (ADR 0126): a wiki revision applied or reverted, a question or finding opened or closed.
+  'wiki',
   'unauthenticated',
 ] as const;
 
