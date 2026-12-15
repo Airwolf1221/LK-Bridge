@@ -316,12 +316,7 @@ export function wikiWriteTools(
         const v = x.value;
         if (typeof v === 'string') x.value = { text: v };
         else if (typeof v === 'number') x.value = { number: v };
-        else if (
-          v &&
-          typeof v === 'object' &&
-          'date' in v &&
-          typeof (v).date === 'string'
-        )
+        else if (v && typeof v === 'object' && 'date' in v && typeof v.date === 'string')
           x.value = { date: dateOf(c.svc, c.slug, (v as { date: string }).date) };
       }
       return x;
