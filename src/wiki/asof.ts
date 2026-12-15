@@ -13,7 +13,15 @@
  *   before Q begins;
  * - possibly otherwise, naming the imprecise side.
  */
-import { describeDate, POS_MAX, POS_MIN, type DateSpec, type Range } from './dates.js';
+import {
+  describeDate,
+  POS_MAX,
+  POS_MIN,
+  rangeOf,
+  type DateSpec,
+  type Range,
+  type WikiCalendar,
+} from './dates.js';
 import type { FactRow, WikiStore } from './store.js';
 
 export type Truth = 'true' | 'false' | 'possibly' | 'unresolved' | 'contested';
@@ -31,6 +39,29 @@ export function judgeInterval(
   if (f.start_lo >= q.hi || f.end_hi <= q.lo) return 'false';
   if (f.start_hi <= q.hi && f.end_lo >= q.lo) return 'true';
   return 'possibly';
+}
+
+/**
+ * W4d.1 (ADR 0128): an event's date judged at `q`. A span lasted from its first moment to its last, each end at its own
+ * precision, and is judged as a fact holding over that time is (true throughout, possibly at an imprecise end). Every
+ * other date names one moment somewhere in its range: true only when that whole range lies inside `q`.
+ */
+export function judgeEventDate(
+  cal: WikiCalendar,
+  d: DateSpec,
+  whole: Range,
+  q: Range,
+): 'true' | 'false' | 'possibly' {
+  if (d.kind === 'span') {
+    try {
+      const a = rangeOf(cal, d.from, () => null);
+      const b = rangeOf(cal, d.to, () => null);
+      return judgeInterval({ start_lo: a.lo, start_hi: a.hi, end_lo: b.lo, end_hi: b.hi }, q);
+    } catch {
+      return 'possibly';
+    }
+  }
+  return judgeInterval({ start_lo: whole.lo, start_hi: whole.hi, end_lo: whole.lo, end_hi: whole.hi }, q);
 }
 
 export interface Describer {

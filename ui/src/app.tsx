@@ -47,6 +47,7 @@ import { EvaluationPanel } from './pages/evaluation';
 import { InconsistenciesPage } from './pages/inconsistencies';
 import { WikiReviewPage } from './pages/wiki-review';
 import { WikiQuestionsPage } from './pages/wiki-questions';
+import { WikiFeedbackPage } from './pages/wiki-feedback';
 import { CleanupPage } from './pages/cleanup';
 import { ReaderPage } from './pages/reader';
 
@@ -97,6 +98,8 @@ export const NAV: NavItem[] = [
   { to: '/lk-review', label: 'LegendKeeper review', group: 'LegendKeeper' },
   // W3b (ADR 0114): the wiki's questions for the owner, answered (and made rulings) there.
   { to: '/wiki-questions', label: 'Wiki questions', group: 'Repository' },
+  // W4d.4 (ADR 0131): the feedback log (agents' reports on the tools; never canon), with its open count.
+  { to: '/wiki-feedback', label: 'Feedback', group: 'Repository' },
   // W4a (ADR 0119): the wiki's reading view, a surface of its own (no admin sidebar).
   { to: '/w', label: 'Read the wiki', group: 'Repository' },
   { to: '/snapshots', label: 'Snapshots', group: 'Backups & Recovery' },
@@ -206,6 +209,7 @@ export const ROUTES: {
   { path: '/templated-names', lkEra: true, render: () => <TemplatedNamesPage /> },
   { path: '/inconsistencies', lkEra: true, render: () => <InconsistenciesPage /> },
   { path: '/wiki-questions', render: (s) => <WikiQuestionsPage mode={s.wikiMode} /> },
+  { path: '/wiki-feedback', render: () => <WikiFeedbackPage /> },
   { path: '/cleanup', lkEra: true, render: () => <CleanupPage /> },
   { path: '/w', prefix: true, bare: true, render: () => <ReaderPage /> },
 ];
@@ -373,6 +377,10 @@ function Shell({ session }: { session: SessionInfo }) {
   );
   useReloadOn(['wiki', 'project'], wikiReview.reload, 1000);
   const wikiUnreviewed = wikiReview.data?.counts.unreviewed ?? 0;
+  // W4d.4 (ADR 0131): the live wiki's feedback entries waiting for the owner (observed or reproduced).
+  const feedback = useScopedApi<{ open: number }>('/wiki/feedback?wiki=live&limit=1');
+  useReloadOn(['wiki', 'project'], feedback.reload, 1000);
+  const feedbackOpen = feedback.data?.open ?? 0;
   // C1.2 (ADR 0100): settings whose built-in defaults changed since the owner last looked; a save or Acknowledge clears it.
   const attention = useApi<{ count: number }>('/settings/attention');
   useReloadOn(['policy'], attention.reload, 800);
@@ -406,11 +414,13 @@ function Shell({ session }: { session: SessionInfo }) {
             '/review': wikiUnreviewed,
             '/lk-review': unreviewed,
             '/settings': settingsNews,
+            '/wiki-feedback': feedbackOpen,
           }}
           badgeWords={{
             '/review': 'unreviewed',
             '/lk-review': 'unreviewed',
             '/settings': 'with changed defaults',
+            '/wiki-feedback': 'waiting for you',
           }}
         />
         <div className="sidebar-foot">

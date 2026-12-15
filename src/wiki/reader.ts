@@ -227,6 +227,9 @@ function factWords(svc: WikiService, wikiId: number, f: FactAt): ReaderFact {
     value = e.display_name;
     entity = { uid: e.uid, href: readerHref(e.slug), type: e.type_key };
   } else value = v.text;
+  // W4d.3 (ADR 0130): a death with an end was undone: “Camue 33rd, 4A 950 (resuscitated …)”.
+  const resuscitated = f.property === 'died' && f.end !== null;
+  if (resuscitated) value = `${value} (resuscitated ${shownDate(f.end) ?? 'at an unknown date'})`;
   const status = factStatus(f);
   const n = noteWithoutImport(f.note);
   return {
@@ -239,7 +242,7 @@ function factWords(svc: WikiService, wikiId: number, f: FactAt): ReaderFact {
     ...(f.reason ? { reason: f.reason } : {}),
     ...(status ? { status } : {}),
     start: shownDate(f.start),
-    end: shownDate(f.end),
+    end: resuscitated ? null : shownDate(f.end),
     ...(n.note ? { note: n.note } : {}),
     ...(n.importedUndated ? { importedUndated: true as const } : {}),
   };
@@ -273,6 +276,8 @@ export interface EntityPage {
   /** Its name as of the date, and how true that is. */
   readonly name: { readonly name: string; readonly truth: string; readonly reason?: string };
   /** Other names that may hold at the date (possibly, unresolved, contested). */
+  /** W4d.1 (ADR 0128): its present name, when the page's date finds it under another. */
+  readonly presentName: string | null;
   readonly otherNames: readonly { name: string; truth: string; reason?: string }[];
   /** Every name it has had, with its dates (W4c.2: and its name fact, to edit). */
   readonly names: readonly {
@@ -281,6 +286,8 @@ export interface EntityPage {
     end: string | null;
     current: boolean;
     fact?: string;
+    /** W4d.3 (ADR 0130): a name given later, shown as “later known as”. */
+    retrospective?: true;
   }[];
   readonly person: { readonly uid: string; readonly name: string; readonly href: string } | null;
   readonly identity: readonly ReaderFact[];
@@ -345,7 +352,7 @@ export function entityPage(svc: WikiService, slug: string, ref: string, date: Re
 
   // Lives: the one the date falls in first, then in order.
   const lifeRange = svc.db.prepare<[number], { property: string; lo: number | null; hi: number | null }>(
-    "SELECT property, value_lo AS lo, value_hi AS hi FROM facts WHERE subject_id = ? AND property IN ('born', 'died') AND deleted = 0",
+    "SELECT property, value_lo AS lo, value_hi AS hi FROM facts WHERE subject_id = ? AND property IN ('born', 'died') AND deleted = 0 AND NOT (property = 'died' AND end_date IS NOT NULL)",
   );
   const lives: ReaderLife[] = at.incarnations
     .map((l) => {
@@ -408,6 +415,8 @@ export function entityPage(svc: WikiService, slug: string, ref: string, date: Re
     type: e.type_key,
     typeLabel,
     name: { name: name.name, truth: name.truth, ...(name.reason ? { reason: name.reason } : {}) },
+    // W4d.1 (ADR 0128, item 6): the name it lived under at the date heads the page; its present name stands beside it.
+    presentName: name.name !== e.display_name ? e.display_name : null,
     otherNames: names.filter((n) => n !== name),
     names: view.names.map((n, i) => ({
       ...n,
@@ -574,6 +583,7 @@ const PRECISION: Record<DateSpec['kind'], string> = {
   year: 'year',
   approximate: 'approximate',
   bounded: 'between two dates',
+  span: 'lasting from one date to another',
   event: 'at an event',
   relative: 'relative to an event',
   unknown: 'unknown',
@@ -685,6 +695,7 @@ export function timelineTab(svc: WikiService, slug: string, ref: string) {
       role: r.role,
       date: spec ? say.date(spec) : null,
       precision: spec ? PRECISION[spec.kind] : 'undated',
+      ...(spec?.kind === 'span' ? { lasts: true as const } : {}),
       ...(r.date_fact ? { dateFact: r.date_fact } : {}),
       ...(r.via !== e.id ? { life: svc.store.entity(r.via).display_name } : {}),
     };
@@ -1025,7 +1036,7 @@ export function headerAt(svc: WikiService, slug: string, uid: string, date: Read
   const names = at.names.filter((n) => n.truth !== 'false');
   const name = names.find((n) => n.truth === 'true') ?? names[0];
   const lifeRange = svc.db.prepare<[number], { property: string; lo: number | null; hi: number | null }>(
-    "SELECT property, value_lo AS lo, value_hi AS hi FROM facts WHERE subject_id = ? AND property IN ('born', 'died') AND deleted = 0",
+    "SELECT property, value_lo AS lo, value_hi AS hi FROM facts WHERE subject_id = ? AND property IN ('born', 'died') AND deleted = 0 AND NOT (property = 'died' AND end_date IS NOT NULL)",
   );
   const inLife = (lifeUid: string) => {
     const rs = lifeRange.all(svc.store.entity(lifeUid).id);

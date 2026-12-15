@@ -34,12 +34,13 @@ export type DateInput =
   | { kind: 'point'; text: string }
   | { kind: 'approximate'; text: string; amount: number; unit: 'years' | 'days' }
   | { kind: 'bounded'; from: string; to: string }
+  | { kind: 'span'; from: string; to: string }
   | { kind: 'event'; event: string }
   | { kind: 'relative'; after?: string[]; before?: string[] }
   | { kind: 'unknown'; by?: string };
 
 interface FormDate {
-  kind: 'exact' | 'month' | 'year' | 'approximate' | 'bounded' | 'event' | 'relative' | 'unknown';
+  kind: 'exact' | 'month' | 'year' | 'approximate' | 'bounded' | 'span' | 'event' | 'relative' | 'unknown';
   input: DateInput;
   words: string;
   events: { uid: string; name: string }[];
@@ -150,7 +151,7 @@ function who(by: string | null): string {
 // ---------------------------------------------------------------------------------------------- dates
 
 type Precision =
-  'none' | 'day' | 'month' | 'year' | 'approximate' | 'bounded' | 'event' | 'relative' | 'unknown';
+  'none' | 'day' | 'month' | 'year' | 'approximate' | 'bounded' | 'span' | 'event' | 'relative' | 'unknown';
 
 const PRECISIONS: { key: Precision; label: string }[] = [
   { key: 'day', label: 'A day' },
@@ -158,6 +159,7 @@ const PRECISIONS: { key: Precision; label: string }[] = [
   { key: 'year', label: 'A year' },
   { key: 'approximate', label: 'About (give or take)' },
   { key: 'bounded', label: 'Between two dates' },
+  { key: 'span', label: 'Lasting from–to' },
   { key: 'event', label: 'At an event' },
   { key: 'relative', label: 'Before or after events' },
   { key: 'unknown', label: 'Unknown' },
@@ -187,7 +189,8 @@ function precisionOf(d: FormDate | null): DateState {
 }
 
 function blankInput(p: Precision, was: DateInput | null): DateInput | null {
-  const text = was && 'text' in was ? was.text : was?.kind === 'bounded' ? was.from : '';
+  const text =
+    was && 'text' in was ? was.text : was?.kind === 'bounded' || was?.kind === 'span' ? was.from : '';
   switch (p) {
     case 'none':
       return null;
@@ -199,6 +202,8 @@ function blankInput(p: Precision, was: DateInput | null): DateInput | null {
       return { kind: 'approximate', text, amount: 1, unit: 'years' };
     case 'bounded':
       return { kind: 'bounded', from: text, to: '' };
+    case 'span':
+      return { kind: 'span', from: text, to: '' };
     case 'event':
       return { kind: 'event', event: '' };
     case 'relative':
@@ -215,6 +220,7 @@ function typed(i: DateInput): boolean {
     case 'approximate':
       return i.text.trim() !== '';
     case 'bounded':
+    case 'span':
       return i.from.trim() !== '' && i.to.trim() !== '';
     case 'event':
       return i.event !== '';
@@ -352,6 +358,22 @@ export function DateField({
               aria-label={`${label}: no later than`}
               value={i.to}
               placeholder="no later than"
+              onChange={(e) => set({ ...i, to: e.target.value })}
+            />
+          </>
+        )}
+        {i?.kind === 'span' && (
+          <>
+            <input
+              aria-label={`${label}: from`}
+              value={i.from}
+              placeholder="from"
+              onChange={(e) => set({ ...i, from: e.target.value })}
+            />
+            <input
+              aria-label={`${label}: to (included)`}
+              value={i.to}
+              placeholder="to (included)"
               onChange={(e) => set({ ...i, to: e.target.value })}
             />
           </>

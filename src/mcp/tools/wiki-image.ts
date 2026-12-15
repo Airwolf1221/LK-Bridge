@@ -177,7 +177,11 @@ export function wikiImageTool(
         a.wiki === 'trial' ? trial : wiki,
         a.project,
         ({ svc, slug }) => {
-          const all = svc.matches(slug, a.entity).filter((m) => m.how !== 'also');
+          // W4d.2 (ADR 0129): images are asked for here, so an image whose title only begins with the name answers
+          // when nothing bears the name itself.
+          const found = svc.matches(slug, a.entity);
+          const named = found.filter((m) => m.how !== 'also');
+          const all = named.length ? named : found.filter((m) => m.type === 'image');
           if (all.length > 1)
             return {
               matches: all.map((m) => ({ entity: m.uid, type: m.type, name: m.name, address: m.address })),

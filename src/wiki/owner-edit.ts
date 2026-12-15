@@ -593,7 +593,7 @@ export function namesToOffer(
     }
     return { uid: x.uid, before, content };
   });
-  return offerNames(svc.store, w.id, items);
+  return offerNames(svc.store, w.id, items, undefined, d.id);
 }
 
 /** A name's normal form (the editor matches the names it offered against the words it links). */

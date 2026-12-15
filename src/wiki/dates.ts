@@ -5,8 +5,9 @@
  * the bridge's calendar engine (`src/calendar/`, reused unchanged) and recalculated when the calendar changes.
  *
  * Precisions: exact (to the day, or to the time of day), month, year, approximate (a centre with a tolerance), bounded
- * (between two dates), relative (after or before events), at an event, and unknown. The kind is kept and shown: no date
- * is presented as more precise than the owner made it.
+ * (at some moment between two dates: uncertainty), span (lasting from one date to another, true throughout: a duration;
+ * W4d.1, ADR 0128), relative (after or before events), at an event, and unknown. The kind is kept and shown: no date is
+ * presented as more precise than the owner made it.
  *
  * Positions are a half-open interval [lo, hi) of minutes: every moment the date could denote. An open side is
  * {@link POS_MIN} or {@link POS_MAX}, so index range scans need no NULL handling.
@@ -52,6 +53,8 @@ export const dateSpecSchema = z.discriminatedUnion('kind', [
     })
     .strict(),
   z.object({ kind: z.literal('bounded'), from: point, to: point }).strict(),
+  // W4d.1 (ADR 0128): lasting from `from` to `to`, both included, each end at its own precision: true throughout.
+  z.object({ kind: z.literal('span'), from: point, to: point }).strict(),
   z.object({ kind: z.literal('event'), event: z.string().min(1) }).strict(),
   z
     .object({
@@ -329,10 +332,17 @@ export function rangeOf(
         hi: cal.yearRange(cal.shiftYear(d.year, n)).hi,
       };
     }
-    case 'bounded': {
+    case 'bounded':
+    case 'span': {
       const a = pointRange(cal, d.from);
       const b = pointRange(cal, d.to);
-      if (b.hi <= a.lo) throw new DateProblem('DATE_INVALID', 'A bounded date’s end is before its start.');
+      if (b.hi <= a.lo)
+        throw new DateProblem(
+          'DATE_INVALID',
+          d.kind === 'span'
+            ? 'A span’s end is before its start.'
+            : 'A bounded date’s end is before its start.',
+        );
       return { lo: a.lo, hi: b.hi };
     }
     case 'event':
@@ -383,6 +393,8 @@ export function describeDate(cal: WikiCalendar, d: DateSpec, eventName: (uid: st
       }
       case 'bounded':
         return `between ${describeDate(cal, d.from, eventName)} and ${describeDate(cal, d.to, eventName)}`;
+      case 'span':
+        return `${describeDate(cal, d.from, eventName)} – ${describeDate(cal, d.to, eventName)}`;
       case 'event':
         return `at ${eventName(d.event)}`;
       case 'relative': {
@@ -433,10 +445,20 @@ function writtenDate(cal: WikiCalendar, d: DateSpec): string {
       return `c. ${point(d)} (± ${d.tolerance.amount} ${d.tolerance.unit})`;
     case 'bounded':
       return `between ${point(d.from)} and ${point(d.to)}`;
+    case 'span':
+      return `${point(d.from)} – ${point(d.to)}`;
     default:
       return 'a date';
   }
 }
+
+/**
+ * W4d.1 (ADR 0128): whether a date certainly covers a whole stretch of time. A span is true at every moment from its
+ * first to its last; every other kind names one moment somewhere in its range (a bounded date, an approximate one, a
+ * month or a day alike), so it is certain at a query only when its whole range lies inside the query.
+ */
+export const isSpan = (d: DateSpec | null | undefined): d is Extract<DateSpec, { kind: 'span' }> =>
+  d?.kind === 'span';
 
 /** The note a fact imported without dates carries (W2a); the reader says it once under a list, not on every fact. */
 export const IMPORTED_WITHOUT_DATES = 'imported without dates';

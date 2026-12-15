@@ -13,7 +13,7 @@ import { blockMarkdown, blocksToMarkdown, tableLines, type MarkdownContext } fro
 import type { WikiService } from '../../wiki/service.js';
 import { type FactView } from '../../wiki/service.js';
 import { WikiError } from '../../wiki/store.js';
-import { textDate } from '../../wiki/import/dates.js';
+import { writtenDateSpec } from '../../wiki/import/dates.js';
 import { viewOf } from '../../wiki/views.js';
 import { trialSlug } from '../../wiki/trial.js';
 import { FINDING_KINDS } from '../../wiki/checks/findings.js';
@@ -120,8 +120,13 @@ export function dateOf(svc: WikiService, slug: string, text: string | undefined)
     if (!p) throw new DateArgError('This wiki has no present set: name a date.');
     return p.date;
   }
-  const r = textDate(svc.calendar(slug), text);
-  if ('why' in r) throw new DateArgError(`“${text}” is not a date this calendar reads: ${r.why}`);
+  // W4d.1 (ADR 0128, BR-023): “A – B” is a span, “between A and B” bounded; anything else unreadable is refused in
+  // words, never cut short to its first day.
+  const r = writtenDateSpec(svc.calendar(slug), text);
+  if ('why' in r)
+    throw new DateArgError(
+      `“${text}” is not a date this calendar reads: ${r.why}. Write one day, month or year (“Surion 17th, 3A 91”), a span that lasted from one to another (“Surion 17th - 27th, 3A 91”), or “between A and B” for a moment known only to fall between them.`,
+    );
   return r.date;
 }
 
@@ -175,7 +180,7 @@ export function wikiTools(
     name: 'wiki_entity',
     title: 'An entity in the wiki (read-only)',
     access: 'read',
-    description: `An entity in the wiki, found by uid, address or any name it has ever had (a former name is labelled). Its type, names with dates, documents with scopes (routing: old [INDEX] page, no owner; last), key facts as of a date (default: the present) with each one's truth and reason, relationships, typed links (Dependencies, Related Sources), free tags, its unresolved points (open, then settled) and, apart, open questions naming it or its points. A shared name (Shenxia the continent and the state) returns the matches, labelled by type with address; ask again by uid or address. An exact name wins: entities whose names only begin with it (an image's “… - Portrait”) are also. A folded, merged or deleted uid says what became of it. ${SHADOW} Cost: none.`,
+    description: `An entity in the wiki, found by uid, address or any name it has ever had (a former name is labelled). Its type, names with dates, documents with scopes (routing: old [INDEX] page, no owner; last), key facts as of a date (default: the present) with each one's truth and reason (asOf adds nameAsOf, the name it lived under then), relationships, typed links (Dependencies, Related Sources), free tags, its unresolved points (open, then settled) and, apart, open questions naming it or its points. A shared name returns the matches, labelled by type with address: ask again by uid or address. An exact name wins: names only beginning with it (an image's “… - Portrait”) are also. A folded, merged or deleted uid says what became of it. ${SHADOW} Cost: none.`,
     inputSchema: z.object({
       entity: ref('Entity uid (e_…), address or any name, current or former.'),
       asOf: dateArg,
@@ -204,6 +209,14 @@ export function wikiTools(
             matches: primary.map(label),
             note: `“${a.entity}” names ${primary.length} entities; ask again by uid or address for one of them.`,
             ...(also.length ? { also: also.map(label) } : {}),
+          };
+        // W4d.2 (ADR 0129, BR-016): no entity bears the name exactly, only images or names beginning with it: said so,
+        // never one of them returned as though it were the answer.
+        if (!primary.length && also.length)
+          return {
+            matches: [],
+            note: `No entity is named exactly “${a.entity}”. ${also.length === 1 ? 'This one only begins with it, or is an image or once had it' : `These ${also.length} only begin with it, or are images or once had it`}: ask again by uid or address if one is meant.`,
+            also: also.map(label),
           };
         // W3b.2: a uid folded, merged or deleted says so before the entity it now leads to.
         const gone = svc.whereabouts(slug, a.entity);
@@ -241,6 +254,13 @@ export function wikiTools(
           entity: e.uid,
           type: e.type,
           name: e.name,
+          // W4d.1 (ADR 0128, item 6): asked as of a date, the name it lived under then, beside its present name.
+          ...(a.asOf !== undefined
+            ? {
+                nameAsOf: at.livedName ?? '(no name fact covers that date)',
+                ...(at.names.length > 1 ? { namesAsOf: at.names.map((n) => `${n.name} (${n.truth})`) } : {}),
+              }
+            : {}),
           ...(matched && !matched.current ? { foundBy: `formerly ${matched.name}` } : {}),
           ...(primary[0]?.how === 'alias' ? { foundBy: `the alias ${a.entity}` } : {}),
           ...(also.length

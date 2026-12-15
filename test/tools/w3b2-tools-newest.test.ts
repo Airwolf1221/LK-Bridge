@@ -68,10 +68,17 @@ describe('the stage each tool arrived in', () => {
     }
   });
 
-  it('the newest are those of the latest stage: W4c’s collections tool; before it, W4b’s', () => {
-    expect(newestOf(everyTool())).toEqual({ stage: 'W4c', words: ['wiki_collection'] });
+  it('the newest are those of the latest stage: W4d’s feedback tool and two options; before it, W4c’s and W4b’s', () => {
+    // W4d (ADRs 0130, 0131): the feedback log's tool, a retrospective rename and the guide's topic types.
+    expect(newestOf(everyTool())).toEqual({
+      stage: 'W4d',
+      words: ['wiki_feedback', 'wiki_rename’s retrospective', 'wiki_guide’s topic types'],
+    });
+    const beforeW4d = (t: { name: string }) =>
+      !['wiki_feedback', 'wiki_rename', 'wiki_guide'].includes(t.name);
+    expect(newestOf(everyTool().filter(beforeW4d))).toEqual({ stage: 'W4c', words: ['wiki_collection'] });
     // W4b's: the fiction tools, the sweep, the image tool and one option.
-    expect(newestOf(everyTool().filter((t) => t.name !== 'wiki_collection'))).toEqual({
+    expect(newestOf(everyTool().filter((t) => beforeW4d(t) && t.name !== 'wiki_collection'))).toEqual({
       stage: 'W4b',
       words: [
         'wiki_chapter_check',
@@ -93,7 +100,9 @@ describe('the stage each tool arrived in', () => {
       newestOf(
         everyTool().filter(
           (t) =>
-            !/^wiki_(story|chapter|promote|sweep|image|collection)/.test(t.name) && t.name !== 'wiki_ask',
+            beforeW4d(t) &&
+            !/^wiki_(story|chapter|promote|sweep|image|collection)/.test(t.name) &&
+            t.name !== 'wiki_ask',
         ),
       ),
     ).toEqual({

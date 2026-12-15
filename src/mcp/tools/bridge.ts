@@ -10,6 +10,7 @@ import { versionReport } from '../tools-version.js';
 import { TERMINAL_JOB_STATUSES } from '../../jobs/index.js';
 import type { BudgetSnapshot, OperationTierSnapshot, TierSnapshot } from '../../lk/index.js';
 import { defineTool, READ_ANNOTATIONS, renamedTool } from './define.js';
+import { frozenNotice } from '../../wiki/freeze.js';
 import { ResumeError } from '../../resume/service.js';
 import {
   errorFromThrown,
@@ -131,7 +132,7 @@ function infoTool(deps: ToolDeps) {
     title: 'Bridge information',
     access: 'read',
     description:
-      'Shows the bridge version, the tools version (a hash of the tools you are shown, with the build; the bridge knows only the list this connection last fetched, not this chat’s: `tools.lastFetchedIsCurrent` false means that list is older, and `tools.newest` names the newest tools and options, so if your list lacks one, ask the person to refresh this connector’s tools), the project’s name and your key’s role, the read-only and paused flags, the writer pool, and who YOU are: your profile, your live scope (read, propose or write) and whether your writes are direct or proposals. Use it to learn what you may do; for the budget use bridge_budget. Cost: usually none (cached for 10 minutes).',
+      'Shows the bridge version, the tools version (a hash of the tools you are shown, with the build; the bridge knows only the list this connection last fetched, not this chat’s: `tools.lastFetchedIsCurrent` false means that list is older, and `tools.newest` names the newest tools and options, so if your list lacks one, ask the person to refresh this connector’s tools), the project’s name and your key’s role, the read-only and paused flags, the writer pool, and who YOU are: your profile, your live scope (read, propose or write) and whether your writes are direct or proposals; with the wiki on, LegendKeeper’s state (frozen in primary) apart from the wiki’s (live, primary, writable). Use it to learn what you may do; for the budget use bridge_budget. Cost: usually none (cached for 10 minutes).',
     inputSchema: z.object({ project: projectArg }),
     annotations: READ_ANNOTATIONS,
     handler: ({ project: asked }, ctx) =>
@@ -176,6 +177,9 @@ function infoTool(deps: ToolDeps) {
               canWrite: available && !controls.readOnly && !controls.writesPaused && !controls.draining,
             },
             writers: { max: controls.writersMax, busy: writers.busy, waiting: writers.waiting.length },
+            // W4d.3 (ADR 0130, BR-006): LegendKeeper's state apart from the wiki's. In primary the read-only and
+            // write flags above are LegendKeeper's (frozen); the wiki is live, takes the writes and holds the canon.
+            ...wikiAndLegendKeeper(deps, ctx.scope ?? null),
             memberAdminEnabled: controls.allowMemberAdmin,
             uploads: {
               maxBytes: deps.settings.upload.maxBytes,
@@ -202,6 +206,40 @@ function infoTool(deps: ToolDeps) {
         );
       }),
   });
+}
+
+/** W4d.3 (ADR 0130, BR-006): what bridge_info says of LegendKeeper and of the wiki, each apart. */
+export function wikiAndLegendKeeper(deps: Pick<ToolDeps, 'wikiState'>, scope: string | null) {
+  const w = deps.wikiState?.();
+  if (!w?.enabled) return {};
+  const primary = w.mode === 'primary';
+  const wikiWrites = scope === 'write' || scope === 'propose';
+  return {
+    legendKeeper: primary
+      ? {
+          state: 'frozen',
+          canWrite: false,
+          note: `${frozenNotice(w.primarySince)} readOnly and writes above are LegendKeeper’s: nothing writes to it until W6. Its full snapshot is still taken nightly.`,
+        }
+      : {
+          state: 'live',
+          canWrite: null,
+          note: 'LegendKeeper holds the canon; readOnly and writes above are its own. The wiki runs beside it as a shadow.',
+        },
+    wiki: primary
+      ? {
+          state: 'live',
+          primary: true,
+          canWrite: wikiWrites,
+          note: 'The wiki holds the canon and takes the writes (wiki_* tools; every write a revertible revision). Start with wiki_guide.',
+        }
+      : {
+          state: 'shadow',
+          primary: false,
+          canWrite: wikiWrites,
+          note: 'The wiki is a shadow copy: writes go to the trial wiki until the switch-over.',
+        },
+  };
 }
 
 // ------------------------------------------------------------------------------------------------ projects

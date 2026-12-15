@@ -3,7 +3,8 @@
  * and nothing undated is given a date.
  *
  * - LegendKeeper minutes with a detail (a timeline event: 1 year, 2 month, 3 day, 4 time) become a year, month, day or
- *   minute; an event with an end becomes a bounded date.
+ *   minute; an event with an end becomes a span (W4d.1, ADR 0128: it lasted from its start to its end, true throughout;
+ *   until W4d.1 it became a bounded date, which says only that it happened at some moment between them).
  * - The consistency check's readings (minutes, precision, shape, "c.", "by …") become a point, a bounded range, an
  *   approximate date (± the pack's margin in years) or an unknown date by its bound.
  * - Text (the present, a sidebar date) is read by the calendar's own parser; legacy era dates (1E–4E) are converted
@@ -63,7 +64,10 @@ function dateAt(cal: WikiCalendar, minute: number, p: Precision): DateSpec {
   return p === 'year' ? yearDate(cal, minute) : pointAt(cal, minute, p);
 }
 
-/** A timeline event's date: its start (and end, where it has one) at its detail. */
+/**
+ * A timeline event's date: its start (and end, where it has one) at its detail. W4d.1 (ADR 0128): an event with an end
+ * lasted from its start to its end: a span, each end at the event's detail.
+ */
 export function eventDate(
   cal: WikiCalendar,
   start: number,
@@ -75,13 +79,18 @@ export function eventDate(
   const from = pointAt(cal, start, p);
   const to = pointAt(cal, end, p);
   if (JSON.stringify(to) === JSON.stringify(from)) return dateAt(cal, start, p);
-  return p === 'year' ? clippedRange(cal, start, end) : { kind: 'bounded', from, to };
+  return p === 'year' ? clippedRange(cal, start, end, 'span') : { kind: 'span', from, to };
 }
 
 /** A year range, each end clipped to its Age where the Age begins or ends inside that end's KCY year. */
-function clippedRange(cal: WikiCalendar, start: number, end: number): DateSpec {
+function clippedRange(
+  cal: WikiCalendar,
+  start: number,
+  end: number,
+  kind: 'bounded' | 'span' = 'bounded',
+): DateSpec {
   return {
-    kind: 'bounded',
+    kind,
     from: ageYearBounds(cal, start)?.from ?? pointAt(cal, start, 'year'),
     to: ageYearBounds(cal, end)?.to ?? pointAt(cal, end, 'year'),
   };
@@ -187,8 +196,45 @@ export function textDate(
   const parser = new DateParser(cal.calendar.engine);
   try {
     const d = parser.parse(text);
+    // W4d.1 (ADR 0128, BR-023): a range written “A – B” lasted from A to B: a span, never its first day alone.
+    if (d.end !== null) return { date: eventDate(cal, d.start, d.end, d.detail) };
     return { date: dateAt(cal, d.start, DETAIL[d.detail] ?? 'day') };
   } catch {
     return textPoint(cal, text, eraMap);
   }
+}
+
+/** A written date that is one day, month or year (or an Age's part of a year), as `textDate` reads it; else why not. */
+function singleDate(cal: WikiCalendar, text: string): { date: DatePoint } | { why: string } {
+  const r = textDate(cal, text);
+  if ('why' in r) return r;
+  const d = r.date;
+  if (d.kind === 'exact' || d.kind === 'month' || d.kind === 'year') return { date: d };
+  return { why: `“${text}” is not one day, month or year (${d.kind === 'span' ? 'it is a span' : d.kind})` };
+}
+
+/**
+ * W4d.1 (ADR 0128): a date an agent writes, read faithfully or refused in words, never cut short.
+ *
+ * - “A – B” (any dash, or “to”), as the calendar's range forms read it: a span, lasting from A to B, both included;
+ * - “between A and B”: bounded, at some moment between A and B (uncertainty);
+ * - one day, month or year: itself; a legacy era date: converted through the era map.
+ *
+ * Anything else is refused with the reason (`why`). `textDate` reads the same forms but for “between”.
+ */
+export function writtenDateSpec(
+  cal: WikiCalendar,
+  text: string,
+  eraMap: string | null = null,
+): { date: DateSpec; legacy?: string } | { why: string } {
+  const t = text.normalize('NFKC').replace(/\s+/g, ' ').trim();
+  const between = /^between\s+(.+?)\s+and\s+(.+)$/iu.exec(t);
+  if (between) {
+    const a = singleDate(cal, between[1]!);
+    if ('why' in a) return { why: `the earliest it can be: ${a.why}` };
+    const b = singleDate(cal, between[2]!);
+    if ('why' in b) return { why: `the latest it can be: ${b.why}` };
+    return { date: { kind: 'bounded', from: a.date, to: b.date } };
+  }
+  return textDate(cal, t, eraMap);
 }

@@ -15,6 +15,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { seededRandom } from '../../src/wiki/ids.js';
+import { cleanTextDate } from '../../src/wiki/import/dates.js';
 import {
   Ambiguous,
   entityPage,
@@ -191,6 +192,29 @@ describe('the reader', () => {
       `about ${refs.$u!}`,
     );
     expect(questions.getByRole('link', { name: 'Answer them on the Questions page' })).toBeInTheDocument();
+  });
+
+  it('W4d.3: a retrospective name reads “later known as”, with when it came into use', async () => {
+    const user = userEvent.setup();
+    const found = svc.entity(W, 'Mehrana al-Khalid');
+    const person = found.person ? svc.entity(W, found.person.uid) : found;
+    const first = person.incarnations.find((l) => l.ordinal === 1)!.uid;
+    svc.edit(W, { author: 'owner' }, [
+      {
+        op: 'rename_entity',
+        entity: first,
+        name: 'Mehrana I',
+        start: cleanTextDate(svc.calendar(W), '5A 920')!,
+        retrospective: true,
+      },
+    ]);
+    installApi(routes());
+    renderApp(`/ui/w/${first}`);
+    // Never the name she lived under: the life keeps its own.
+    expect(await screen.findByTestId('entity-name')).toHaveTextContent(/^Mehrana al-Khalid$/);
+    await user.click(await screen.findByRole('button', { name: /Every name it has had/ }));
+    const name = (await screen.findByText('Mehrana I')).closest('li')!;
+    expect(name).toHaveTextContent('later known as Mehrana I (in use from 5A 920)');
   });
 
   it('says plainly when it shows the trial wiki', async () => {

@@ -152,6 +152,50 @@ const placeLike: FieldDef[] = [
   { key: 'sovereign', label: 'Under the legal sovereignty of', value: 'entity' },
 ];
 
+/** The states a vessel's service passes through (W4d.3). */
+export const SERVICE_STATUSES = [
+  'building',
+  'in service',
+  'in reserve',
+  'laid up',
+  'under repair',
+  'captured',
+  'lost',
+  'wrecked',
+  'decommissioned',
+  'scrapped',
+];
+
+/**
+ * W4d.3 (ADR 0130): a ship. Each field holds one value at a time but armament (a list); each is dated where it changes
+ * (a refit, a new captain, a transfer to another navy).
+ */
+export const VESSEL: TypeDefinition = {
+  label: 'Vessel',
+  fields: [
+    alias,
+    { key: 'class', label: 'Class', value: 'text', single: true },
+    { key: 'armament', label: 'Armament', value: 'text' },
+    { key: 'complement', label: 'Complement', value: 'text', single: true },
+    {
+      key: 'commander',
+      label: 'Commander',
+      value: 'entity',
+      entityTypes: ['character', 'incarnation'],
+      single: true,
+    },
+    { key: 'home_port', label: 'Home port', value: 'entity', entityTypes: ['place'], single: true },
+    { key: 'service_status', label: 'Service status', value: 'enum', values: SERVICE_STATUSES, single: true },
+    {
+      key: 'operator',
+      label: 'Operator',
+      value: 'entity',
+      entityTypes: ['institution', 'polity'],
+      single: true,
+    },
+  ],
+};
+
 const personExtras: FieldDef[] = [
   alias,
   { key: 'given_name', label: 'Personal / given name', value: 'text', level: 'incarnation' },
@@ -192,6 +236,8 @@ export const IMPORT_TYPES: Readonly<Record<string, TypeDefinition>> = {
   condition: simple('Condition'),
   ceremony: simple('Ceremony'),
   unclassified: simple('Unclassified (type not yet determined)'),
+  // W4d.3 (ADR 0130; the owner's decision of 15 December 2026): ships are vessels, with dated facts where they change.
+  vessel: VESSEL,
   // W2b (ADR 0108; design topic 7): an image is an entity. Its file is a record (images); these are its facts.
   image: {
     label: 'Image',

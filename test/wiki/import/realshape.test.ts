@@ -143,7 +143,7 @@ describe('a world in the real shapes', () => {
     expect(participant('Founding of Polity 01')).toEqual(['Polity 01']);
     expect(participant('Crowning of Character 01')).toEqual(['Character 01']);
     const ford = factsOf('The Red Ford').find((x) => x.property === 'date')!;
-    expect((ford.value as { date: { kind: string } }).date.kind).toBe('bounded');
+    expect((ford.value as { date: { kind: string } }).date.kind).toBe('span');
     // A table row with no timeline event: dated by its Date cell, said so; one with no date, listed.
     const silence = factsOf('The Silence of Polity 02');
     expect(silence.find((x) => x.property === 'date')).toMatchObject({

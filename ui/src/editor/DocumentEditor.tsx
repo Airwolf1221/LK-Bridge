@@ -100,7 +100,7 @@ interface OfferedName {
   name: string;
   blocks: string[];
   sentence: string;
-  candidates: { uid: string; name: string; type: string }[];
+  candidates: { uid: string; name: string; type: string; why?: string }[];
 }
 interface Conflict {
   uid: string;
@@ -1492,7 +1492,11 @@ function NameRow({
         <p className="editor-actions">
           {name.candidates.map((c) => (
             <button key={c.uid} type="button" onClick={() => onLink(c)}>
-              Link to {c.name} <span className="muted small-text">({c.type})</span>
+              Link to {c.name}{' '}
+              <span className="muted small-text">
+                ({c.type}
+                {c.why ? `, ${c.why}` : ''})
+              </span>
             </button>
           ))}
           <span className="editor-stub">

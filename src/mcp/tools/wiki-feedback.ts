@@ -1,0 +1,217 @@
+/**
+ * W4d.4 (ADR 0131): `wiki_feedback`, the feedback log's tool (src/wiki/feedback.ts). An agent reports what the bridge's
+ * tools did wrong or made hard, adds notes, sets reproduced or retested with its evidence, and lists or reads entries.
+ * Never canon: a disagreement in canon is wiki_ask, a gap in what is known an unresolved point. The owner reads the log on
+ * the dashboard's Feedback page, sets the other statuses there and exports entries for a build brief.
+ *
+ * The log goes to the live wiki unless told otherwise, in shadow too: it is not canon, and the trial wiki is replaced by
+ * each clone (whose log starts empty).
+ */
+import * as z from 'zod';
+import { credentialValues } from '../../config/check.js';
+import {
+  CANON_EFFECTS,
+  CONFIDENCES,
+  Feedback,
+  FEEDBACK_KINDS,
+  FEEDBACK_LIMITS,
+  FEEDBACK_SEVERITIES,
+  FEEDBACK_STATUSES,
+  type FeedbackStamp,
+} from '../../wiki/feedback.js';
+import type { WikiService } from '../../wiki/service.js';
+import { WikiError } from '../../wiki/store.js';
+import type { McpToolContext, McpToolProvider } from '../server.js';
+import { defineTool } from './define.js';
+import { projectArg, type ToolDeps } from './shape.js';
+import { wikiCall } from './wiki.js';
+import { authorOf } from './wiki-write.js';
+
+const entryArg = z.string().min(1).max(12).describe('An entry, FB-001 …');
+const itemArg = z
+  .string()
+  .min(3)
+  .max(40)
+  .describe('A revision, entity, document, block, fact, finding, question or point, by uid.');
+
+export const WIKI_FEEDBACK_DESCRIPTION =
+  'The feedback log: what the bridge’s tools did wrong or made hard (wiki_guide topic feedback). It is for the tools, never canon: a disagreement in canon is wiki_ask, a gap in what is known an unresolved point. report: one issue, with the smallest reproduction (the tool and its fewest arguments, no secrets), what happened, what you expected, its effect on canon and your confidence; the open entries most like it come back first, and nothing is filed: add a note to the same issue, or report again with differentFrom naming those that differ. note: a second occurrence, a smaller case or a retest; status reproduced or retested with the note as evidence (fixed, not a defect and won’t fix are the owner’s). list and read, by status, kind, tool or item. Cost: none (the wiki only).';
+
+/** The server's stamp: who (the connection), the tools version and the build. */
+function stampOf(ctx: McpToolContext | undefined): FeedbackStamp {
+  const v = ctx?.toolsVersion?.version;
+  return { author: authorOf(ctx), toolsHash: v?.id ?? null, build: v?.build ?? null };
+}
+
+export function wikiFeedbackTool(
+  deps: ToolDeps,
+  wiki: () => WikiService | null,
+  trial: () => WikiService | null,
+  o: { secrets?: () => readonly string[] } = {},
+): McpToolProvider {
+  const secrets = o.secrets ?? (() => credentialValues(process.env));
+  return defineTool({
+    name: 'wiki_feedback',
+    title: 'Report what a tool did wrong or made hard; read the feedback log',
+    access: 'write',
+    description: WIKI_FEEDBACK_DESCRIPTION,
+    inputSchema: z.object({
+      action: z.enum(['report', 'note', 'status', 'list', 'read']),
+      entry: entryArg.optional().describe('note, status, read: the entry (FB-001 …).'),
+      title: z.string().min(1).max(FEEDBACK_LIMITS.title).optional().describe('report: the issue in a line.'),
+      kind: z.enum(FEEDBACK_KINDS).optional().describe('report: its kind; list: only this kind.'),
+      severity: z.enum(FEEDBACK_SEVERITIES).optional().describe('report: how much it matters.'),
+      did: z
+        .object({
+          tool: z.string().min(1).max(FEEDBACK_LIMITS.tool).describe('The tool called (or the page used).'),
+          args: z
+            .unknown()
+            .optional()
+            .describe('The fewest arguments that show it (never a key or token; at most 8 KB).'),
+          steps: z.string().min(1).max(FEEDBACK_LIMITS.text).optional().describe('Or the steps, in words.'),
+        })
+        .strict()
+        .optional()
+        .describe('report: what was done.'),
+      happened: z.string().min(1).max(FEEDBACK_LIMITS.text).optional().describe('report: what happened.'),
+      expected: z.string().min(1).max(FEEDBACK_LIMITS.text).optional().describe('report: what you expected.'),
+      canon: z
+        .object({
+          effect: z.enum(CANON_EFFECTS),
+          revisions: z.array(z.string().min(3).max(40)).max(FEEDBACK_LIMITS.items).optional(),
+        })
+        .strict()
+        .optional()
+        .describe(
+          'report: its effect on canon: none, prevented (a write that should have gone through did not) or changed (with the revisions).',
+        ),
+      workaround: z
+        .string()
+        .min(1)
+        .max(FEEDBACK_LIMITS.text)
+        .optional()
+        .describe('report: what you did instead.'),
+      confidence: z
+        .enum(CONFIDENCES)
+        .optional()
+        .describe('report: how sure you are it is the bridge’s fault.'),
+      items: z
+        .array(itemArg)
+        .max(FEEDBACK_LIMITS.items)
+        .optional()
+        .describe('report, note: what it is about (checked; the owner opens each in the reader).'),
+      differentFrom: z
+        .array(entryArg)
+        .max(10)
+        .optional()
+        .describe('report: the similar entries you judged a different issue.'),
+      text: z
+        .string()
+        .min(1)
+        .max(FEEDBACK_LIMITS.text)
+        .optional()
+        .describe('note, status: the note (the evidence).'),
+      status: z
+        .enum(FEEDBACK_STATUSES)
+        .optional()
+        .describe('status: reproduced or retested (the others are the owner’s); list: only this status.'),
+      open: z.boolean().optional().describe('list: only the open entries (observed, reproduced, fixed).'),
+      tool: z
+        .string()
+        .min(1)
+        .max(FEEDBACK_LIMITS.tool)
+        .optional()
+        .describe('list: only entries about this tool.'),
+      item: itemArg.optional().describe('list: only entries about this item.'),
+      offset: z.number().int().min(0).optional(),
+      limit: z.number().int().min(1).max(100).optional(),
+      wiki: z
+        .enum(['live', 'trial'])
+        .optional()
+        .describe('Whose log: the live wiki’s (the default; it is not canon) or the trial’s.'),
+      project: projectArg,
+    }),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    handler: (a, ctx) => {
+      const which = a.wiki ?? 'live';
+      const reads = a.action === 'list' || a.action === 'read';
+      return wikiCall(
+        deps,
+        which === 'live' ? wiki : trial,
+        a.project,
+        (c) => {
+          const log = new Feedback(c.svc, c.slug, { secrets, trial: c.trial });
+          const need = (v: unknown, what: string) => {
+            if (v === undefined) throw new WikiError('INVALID', `${a.action} needs ${what}.`);
+          };
+          switch (a.action) {
+            case 'report': {
+              need(a.title, 'title');
+              need(a.kind, 'kind');
+              need(a.severity, 'severity');
+              need(a.did, 'did (the tool and the fewest arguments that show it)');
+              need(a.happened, 'happened');
+              need(a.expected, 'expected');
+              need(a.canon, 'canon (its effect: none, prevented or changed)');
+              need(a.confidence, 'confidence');
+              return log.report(
+                {
+                  title: a.title!,
+                  kind: a.kind!,
+                  severity: a.severity!,
+                  report: {
+                    did: {
+                      tool: a.did!.tool,
+                      ...(a.did!.args !== undefined ? { args: a.did!.args } : {}),
+                      ...(a.did!.steps ? { steps: a.did!.steps } : {}),
+                    },
+                    happened: a.happened!,
+                    expected: a.expected!,
+                    canon: {
+                      effect: a.canon!.effect,
+                      ...(a.canon!.revisions ? { revisions: a.canon!.revisions } : {}),
+                    },
+                    ...(a.workaround ? { workaround: a.workaround } : {}),
+                    confidence: a.confidence!,
+                  },
+                  ...(a.items ? { items: a.items } : {}),
+                  ...(a.differentFrom ? { differentFrom: a.differentFrom } : {}),
+                },
+                stampOf(ctx),
+              );
+            }
+            case 'note':
+            case 'status': {
+              need(a.entry, 'the entry (FB-…)');
+              need(a.text, a.action === 'status' ? 'text: the evidence for the status' : 'text');
+              if (a.action === 'status') need(a.status, 'status (reproduced or retested)');
+              return log.note(
+                a.entry!,
+                {
+                  text: a.text!,
+                  ...(a.action === 'status' ? { status: a.status! } : {}),
+                  ...(a.items ? { items: a.items } : {}),
+                },
+                stampOf(ctx),
+                'agent',
+              );
+            }
+            case 'read':
+              need(a.entry, 'the entry (FB-…)');
+              return log.read(a.entry!);
+            case 'list':
+              return log.list({
+                ...(a.open ? { status: 'open' as const } : a.status ? { status: a.status } : {}),
+                ...(a.kind ? { kind: a.kind } : {}),
+                ...(a.tool ? { tool: a.tool } : {}),
+                ...(a.item ? { item: a.item } : {}),
+                ...(a.offset !== undefined ? { offset: a.offset } : {}),
+                ...(a.limit !== undefined ? { limit: a.limit } : {}),
+              });
+          }
+        },
+        { which, access: reads ? 'read' : 'write' },
+      );
+    },
+  });
+}

@@ -1,5 +1,83 @@
 # Changelog
 
+## Unreleased — W4d.4 A feedback log in the bridge
+
+The enrichment's feedback log moves into the bridge ([ADR 0131](adr/0131-w4d4-a-feedback-log-in-the-bridge.md)).
+
+- **The Feedback page** (Repository → Feedback, with the count waiting for you): what agents found wrong or hard in the
+  tools, one issue an entry (FB-001 …), with its kind, severity and status; open one to read what was done, what
+  happened, what was expected, its effect on canon, and the items it is about, each opening in the reader. Add a note
+  and set its status (fixed with the version); **Copy for a build brief** gives the chosen entries as Markdown. It
+  updates as agents report.
+- **Never canon**: no revision, no check, nothing in the wiki changes; it is kept in the wiki's file, so it is backed up
+  with it. The live wiki's log is the default, in shadow too; a clone's trial starts with an empty one.
+- **Agents search first**: `wiki_feedback report` returns the open entries most like theirs and files nothing until
+  they add a note to the same issue or say which differ. They may set reproduced or retested, with the note as the
+  evidence; the other statuses are yours.
+- **No secrets**: credential-named arguments are redacted, the bridge's own keys replaced, and a report holding
+  something shaped like a key or token is refused. The server stamps the connection, tools version and build.
+- `wiki_guide` topic `feedback`; the nightly sweep reports tool faults there. The Google Doc log is not imported.
+- Migration 0019 (three new tables, empty). No new setting, no re-import.
+
+## Unreleased — W4d.3 Model additions and schema discovery
+
+Fixes from the first enrichment's feedback log ([ADR 0130](adr/0130-w4d3-model-additions-and-schema-discovery.md)).
+
+- **Ships are vessels** (your decision of 15 December): a new type with class, armament, complement, commander, home
+  port, service status and operator, each dated like any fact. It is defined once at start in every wiki; no entity is
+  changed. The new `retype` operation turns an equipment entity into a vessel in a revision you can revert, moving or
+  refusing any fact that would not fit, and saying so.
+- **A death may have an end**, its resuscitation: a life goes on after it and ends at its last death without one. A
+  fact within the death is still flagged; the reader writes "died Isar 1st, 4A 950 (resuscitated Isar 9th, 4A 950)".
+- **Retrospective names** (a posthumous regnal number) are marked so: "later known as … (in use from …)" in the reader,
+  never the name lived under, never flagged as after death, never the page's heading. A name already recorded as lived
+  under can be marked with `wiki_set_facts`, reopening the one it ended.
+- **Agents can read the schema first**: `wiki_guide` topic `types` lists each type's fields, what each holds, how many
+  at a time and whether it belongs to the person or one life; refusals name the types, fields or values allowed.
+- **Small fixes**: an empty document takes its first paragraph without an anchor; `bridge_info` reports LegendKeeper
+  (frozen) apart from the wiki (live and writable); the guide shows a block with a mention.
+- One upgrade at start, logged with its counts. No migration, no new setting, no re-import.
+
+## Unreleased — W4d.2 The prose check and name resolution
+
+Fixes from the first enrichment's feedback log ([ADR 0129](adr/0129-w4d2-the-prose-check-and-name-resolution.md)).
+
+- **The prose check flags only clear claims** (your rule of 15 December): the entity must be the clause's subject,
+  nothing negated, compared at the clause's own date; a claim about another time ("originally", "later") is compared
+  only with that time's facts, and a fact that only possibly held never contradicts. "Was not Alvina's earlier
+  identity", "living aboard Victory" and a given name used in its own years raise nothing now.
+- **Fewer false names**: a rank alone ("Lieutenant"), a document label ("Biography"), a culture's adjective ("a
+  Tianluan frigate") and an Age are not asked about; "Third Age Collapse" is one name, never "Age Collapse"; "Alvina
+  Su's name" is Alvina and Su, not an invented person. "Tarihm's Honour" keeps its apostrophe and links as written.
+  Real new names are still caught.
+- **Better candidates**: the document's own subject first, then what it mentions (so "Viceroy" in HMS Viceroy's profile
+  offers the ship), then others of that name, images last; each shows its type and why. Still your choice: nothing is
+  linked silently.
+- **A lookup by name never answers with an image** that only begins with it: "No entity is named exactly “Arkona”".
+- Two upgrades run once at start and log their counts: open prose findings and open "not linked" findings are checked
+  again under the new rules. No migration, no new setting, no re-import.
+
+## Unreleased — W4d.1 Data fidelity and integrity
+
+Fixes from the first enrichment's feedback log ([ADR 0128](adr/0128-w4d1-data-fidelity-and-integrity.md)).
+
+- **An event that lasted is a span**: "Surion 17th – 27th, 3A 91" is stored whole and is true on every day of it, drawn
+  as a bar in the chronology and the timeline. "Between A and B" stays one moment between two dates. A range the
+  calendar cannot store is refused in words, never cut to its first day. The import's LegendKeeper timeline ranges
+  become spans once, at start, as one import revision you can revert; the fact form offers "Lasting from–to".
+- **Contests follow their facts**: retract or change one of two competing claims and the contest is settled (reverting
+  opens it again). An owner's settle is never reopened.
+- **Findings follow their facts**: retract a death and the findings it raised are resolved; one claim on one passage is
+  one finding.
+- **Several documents in one revision**: the new blocks' references no longer collide.
+- **A period includes its end day** (said in `wiki_guide` topic `time`); two one-at-a-time facts that overlap, such as
+  two sovereigns on the same day, are warned of in the preview, never refused.
+- **As of a date, the name then**: `wiki_entity` gives `nameAsOf` beside the present name, and the reader's header
+  shows the name held at the page's date with "Known now as …".
+- **Nightly sweeps don't double up**: a run leaves out what another unfinished run, active in the last 6 hours, holds.
+- Migration 0018 (the upgrades record; each sweep run's last activity). The upgrades' counts are logged once at start.
+  No new setting, no re-import.
+
 ## Unreleased — W4c.6 Unresolved points are not questions
 
 What the canon has not established is recorded as an **unresolved point**, not as a question

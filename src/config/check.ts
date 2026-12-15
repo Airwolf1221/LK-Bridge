@@ -117,12 +117,17 @@ export function checkConfig(env: NodeJS.ProcessEnv): CheckResult {
   return { ok: issues.size === 0, issues: [...issues], warnings };
 }
 
-/** Replaces every credential value in `text` with `[redacted]` (longest first, so one value inside another goes too). */
-export function redact(text: string, env: Readonly<Record<string, string | undefined>>): string {
-  const values = Object.entries(env)
+/** The credential values in an environment (variables named like a secret, key, hash, token or password), longest first. */
+export function credentialValues(env: Readonly<Record<string, string | undefined>>): string[] {
+  return Object.entries(env)
     .filter(([k, v]) => CREDENTIAL_NAME.test(k) && typeof v === 'string' && v.length >= 4)
     .map(([, v]) => v as string)
     .sort((a, b) => b.length - a.length);
+}
+
+/** Replaces every credential value in `text` with `[redacted]` (longest first, so one value inside another goes too). */
+export function redact(text: string, env: Readonly<Record<string, string | undefined>>): string {
+  const values = credentialValues(env);
   let out = text;
   for (const v of values) out = out.split(v).join('[redacted]');
   return out;

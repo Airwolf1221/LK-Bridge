@@ -249,7 +249,19 @@ of several together; live on the dashboard's `wiki` event); the LegendKeeper-era
 ([ADR 0127](adr/0127-w4c6-unresolved-points-are-not-questions.md)): unresolved points are not questions (the owner's
 decision): what is not established is a point on its entity, recorded, reworded, narrowed and settled in revisions; the
 import's questions from Unresolved Material became points (migration 0017); an unresolved fact cites a point; the entity
-page's tab is "Unresolved", and the Questions page shows only what the owner must decide.
+page's tab is "Unresolved", and the Questions page shows only what the owner must decide. **W4d**: fixes from the
+first enrichment. **W4d.1** ([ADR 0128](adr/0128-w4d1-data-fidelity-and-integrity.md)): data fidelity (an event that
+lasted is a span; contests and findings follow their facts; references allocated across a revision; overlapping
+one-at-a-time facts warned of; the name held as of a date; sweep runs that don't double up; start-up upgrades, migration
+0018). **W4d.2** ([ADR 0129](adr/0129-w4d2-the-prose-check-and-name-resolution.md)): the prose check flags only clear
+claims (the owner's rule); fewer false names (possessives, adjacent names, ranks, labels, adjectives, Ages, whole
+terms); candidates ranked by the document's subject and mentions, with type and why; no image answers a name lookup. **W4d.3**
+([ADR 0130](adr/0130-w4d3-model-additions-and-schema-discovery.md)): the `vessel` type and the `retype` operation; a
+death with an end (a resuscitation); retrospective names; `wiki_guide` topic `types`; an empty document's first insert;
+`bridge_info` separates LegendKeeper from the wiki. **W4d.4**
+([ADR 0131](adr/0131-w4d4-a-feedback-log-in-the-bridge.md)): the feedback log in the wiki's file (migration 0019),
+never canon; `wiki_feedback` (search first, notes, agents' statuses); the guide's `feedback` topic; the dashboard's
+Feedback page with its open count and a Markdown export for build briefs.
 
 ### W5: maps, timelines and the gallery
 

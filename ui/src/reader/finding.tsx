@@ -495,7 +495,7 @@ export function ChronologyView() {
   const r = useReadApi<{
     total: number;
     offset: number;
-    events: { uid: string; name: string; date: string; participants: string[] }[];
+    events: { uid: string; name: string; date: string; participants: string[]; lasts?: true }[];
     undated: { count: number; names: string[] };
   }>(`chronology?offset=${offset}&limit=100`);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
@@ -508,7 +508,8 @@ export function ChronologyView() {
       </p>
       <ol className="timeline" start={offset + 1}>
         {r.data.events.map((e) => (
-          <li key={e.uid}>
+          <li key={e.uid} className={e.lasts ? 'timeline-lasts' : undefined}>
+            {e.lasts && <span className="timeline-bar" aria-label="lasted" title={`lasted ${e.date}`} />}
             <span className="timeline-date">{e.date}</span> <WLink href={`/w/${e.uid}`}>{e.name}</WLink>
             {e.participants.length > 0 && (
               <span className="muted small-text"> · {e.participants.join(', ')}</span>
