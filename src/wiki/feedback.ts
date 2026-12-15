@@ -515,7 +515,10 @@ export class Feedback {
       notes,
       items: this.itemUids(r.id),
       ...(r.fixed_in ? { fixedIn: r.fixed_in } : {}),
-      ...(r.duplicate_of !== null ? { duplicateOf: this.nameOfId(r.duplicate_of) } : {}),
+      // (Absent, not null, on a log read through an older schema's columns: the migration tests do so.)
+      ...(r.duplicate_of !== null && r.duplicate_of !== undefined
+        ? { duplicateOf: this.nameOfId(r.duplicate_of) }
+        : {}),
       ...(r.settled_by ? { settledBy: r.settled_by } : {}),
     };
   }

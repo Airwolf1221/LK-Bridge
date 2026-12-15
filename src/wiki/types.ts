@@ -62,6 +62,21 @@ const placeFields: FieldDef[] = [
   { key: 'claimed_by', label: 'Claimed by', value: 'entity' },
 ];
 
+/**
+ * W4f (ADR 0135): a character's pronouns, a fact of one life, dated (src/wiki/pronouns.ts). A new value gives its forms:
+ * subject/object/possessive.
+ */
+export const PRONOUNS_FIELD_DEF: FieldDef = {
+  key: 'pronouns',
+  label: 'Pronouns',
+  value: 'enum',
+  values: ['she/her', 'he/him', 'they/them', 'it/its'],
+  level: 'incarnation',
+  single: true,
+  about:
+    'The pronouns of this life, dated. Record them where the prose consistently uses them, as a plain fix; never guess. A new value gives its forms: subject/object/possessive (xe/xem/xyr).',
+};
+
 const personFields: FieldDef[] = [
   { key: 'species', label: 'Race', value: 'text', level: 'incarnation' },
   { key: 'culture', label: 'Culture', value: 'text', level: 'incarnation' },
@@ -77,6 +92,7 @@ const personFields: FieldDef[] = [
   { key: 'fate', label: 'Fate', value: 'text', level: 'incarnation' },
   { key: 'born', label: 'Born', value: 'date', level: 'incarnation' },
   { key: 'died', label: 'Died', value: 'date', level: 'incarnation' },
+  PRONOUNS_FIELD_DEF,
 ];
 
 /**

@@ -1296,10 +1296,13 @@ function SourcesPicker({
 export function RenameForm({
   entity,
   name,
+  possessive = 'its',
   onDone,
 }: {
   entity: string;
   name: string;
+  /** W4f (ADR 0135): the entity's possessive pronoun (her, his, their, its). */
+  possessive?: string;
   onDone: (s: Saved | null) => void;
 }) {
   const api = useEditApi();
@@ -1335,7 +1338,7 @@ export function RenameForm({
         <strong>A new name for {name}</strong>
       </p>
       <p className="muted small-text">
-        “{name}” stays its name until then; passages written earlier keep their words.
+        “{name}” stays {possessive} name until then; passages written earlier keep their words.
       </p>
       <label htmlFor="rename-name">New name</label>
       <input
@@ -1630,7 +1633,7 @@ export function NewEntityForm({
         <details open={!compact} className="new-identity">
           <summary>Its identity facts (all optional)</summary>
           {def?.lives && (
-            <p className="muted small-text">Facts that belong to one life are given to its first life.</p>
+            <p className="muted small-text">Facts that belong to one life are given to their first life.</p>
           )}
           {identity.map((f) => (
             <div key={f.key}>

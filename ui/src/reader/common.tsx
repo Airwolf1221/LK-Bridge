@@ -49,6 +49,14 @@ export interface EntityPageData {
   href: string;
   type: string;
   typeLabel: string;
+  /** W4f (ADR 0135): the pronouns the page speaks of it with (a person's recorded ones, else they/their; else it/its). */
+  pronouns?: {
+    value: string | null;
+    subject: string;
+    object: string;
+    possessive: string;
+    has: 'has' | 'have';
+  };
   name: { name: string; truth: string; reason?: string };
   /** W4d.1: its present name, when the page's date finds it under another. */
   presentName?: string | null;
@@ -61,6 +69,10 @@ export interface EntityPageData {
     current: boolean;
     fact?: string;
     retrospective?: boolean;
+    /** W4f (ADR 0135, FB-028): in an order of names, the name it came after. */
+    after?: string;
+    /** W4f: among names in an order, one with neither a date nor a place in it. */
+    alsoKnownAs?: boolean;
   }[];
   person: { uid: string; name: string; href: string } | null;
   identity: ReaderFact[];

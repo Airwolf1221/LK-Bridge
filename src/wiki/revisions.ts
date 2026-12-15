@@ -9,6 +9,16 @@
  * words; any overlap becomes a question for the owner and nothing is overwritten; later work that depends on the
  * reverted change is listed.
  */
+import { describer } from './asof.js';
+import {
+  AFTER,
+  afterOf,
+  datedName,
+  livedNameRows,
+  namesGiven,
+  orderProblems,
+  type NameRow,
+} from './name-order.js';
 import * as z from 'zod';
 import type { Database } from 'better-sqlite3';
 import {
@@ -186,6 +196,18 @@ export const opSchema = z.discriminatedUnion('op', [
        * never a name the entity lived under; the names in use are not ended by it.
        */
       retrospective: z.literal(true).optional(),
+    })
+    .strict(),
+  /**
+   * W4f (ADR 0135, FB-028): records the order of an entity's names, earliest first, without dates: each name came after
+   * the one before it. A name is given by its words or its fact uid. No date is written; an order that contradicts the
+   * dates, or goes round, is refused naming both.
+   */
+  z
+    .object({
+      op: z.literal('order_names'),
+      entity: ref,
+      names: z.array(z.string().min(1)).min(2).max(30),
     })
     .strict(),
   /**
@@ -1642,6 +1664,8 @@ class Applier {
       }
       case 'rename_entity':
         return this.renameEntity(o.entity, o.name, o.start, o.retrospective === true);
+      case 'order_names':
+        return this.orderNames(o.entity, o.names);
       case 'retype':
         return this.retype(o);
       case 'delete_entity':
@@ -3242,6 +3266,51 @@ class Applier {
       );
     }
     for (const m of moves) this.store.writeFact(this.wiki, this.rev, m.id, m.state, this.touched);
+  }
+
+  /** W4f (ADR 0135, FB-028): each name came after the one before it; no date is written. */
+  private orderNames(entity: string, given: readonly string[]) {
+    const e = this.store.entity(this.u(entity));
+    const who = `${e.display_name} (${e.uid})`;
+    const rows = livedNameRows(this.db, e.id);
+    const all = this.db
+      .prepare<[number], { uid: string; value_text: string | null; role: string | null }>(
+        "SELECT uid, value_text, role FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0",
+      )
+      .all(e.id);
+    const names = namesGiven(rows, all, given, who);
+    const listed = new Set(names.map((n) => n.uid));
+    const role = new Map<number, string | null>();
+    // The first keeps what it came after, unless that is one of the names now put after it.
+    const firstAfter = afterOf(names[0]!.role);
+    if (firstAfter && listed.has(firstAfter)) role.set(names[0]!.id, null);
+    names.forEach((n, i) => {
+      if (i > 0) role.set(n.id, `${AFTER}${names[i - 1]!.uid}`);
+    });
+    const next = rows.map((r) => (role.has(r.id) ? { ...r, role: role.get(r.id)! } : r));
+    const say = describer(this.store, this.wiki);
+    const when = (r: NameRow) => {
+      const a = r.start_date ? say.date(JSON.parse(r.start_date) as DateSpec) : null;
+      const b = r.end_date ? say.date(JSON.parse(r.end_date) as DateSpec) : null;
+      return a && b ? `${a} to ${b}` : a ? `from ${a}` : b ? `until ${b}` : '';
+    };
+    const problems = orderProblems(next, (r) => (datedName(r) ? when(r) : ''));
+    if (problems.length)
+      throw new WikiError(
+        'ORDER_CONTRADICTS',
+        `The order of ${who}’s names is refused: ${problems.join('; ')}. Give the names in an order their dates allow, or correct the dates first. Nothing was changed.`,
+      );
+    for (const r of rows) {
+      if (!role.has(r.id) || (r.role ?? null) === role.get(r.id)) continue;
+      const f = this.store.fact(r.id);
+      this.store.writeFact(
+        this.wiki,
+        this.rev,
+        r.id,
+        { ...this.store.factState(f), role: role.get(r.id)! },
+        this.touched,
+      );
+    }
   }
 
   private renameEntity(entity: string, name: string, start: DateSpec, retrospective = false) {

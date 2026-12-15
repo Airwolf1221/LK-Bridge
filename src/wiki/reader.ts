@@ -10,6 +10,7 @@
  * - The generated tabs (`relationshipsTab`, `timelineTab`, `questionsTab`, `mentionsTab`), `search`, `browse`,
  *   `geography`.
  */
+import { pronounForms, pronounsAt, type PronounForms } from './pronouns.js';
 import { describer } from './asof.js';
 import type { BlockContent } from './content.js';
 import { runsOf } from './content.js';
@@ -115,8 +116,12 @@ export function resolve(svc: WikiService, slug: string, ref: string): Arrival {
   if (m.how === 'former' && norm(m.name) !== norm(r)) {
     // W5a (ADR 0133, FB-001): a retrospective name was never lived under: “later known as”, never “formerly”.
     const e = svc.store.entity(m.uid);
-    if (nameStanding(svc.db, e.id, r, e.display_name)?.standing === 'retrospective')
+    const standing = nameStanding(svc.db, e.id, r, e.display_name)?.standing;
+    if (standing === 'retrospective')
       return { uid: m.uid, via: { kind: 'former', formerly: r, words: `${m.name} is later known as ${r}.` } };
+    // W4f (ADR 0135, FB-028): a name with neither a date nor a place in the order of names.
+    if (standing === 'aka')
+      return { uid: m.uid, via: { kind: 'former', formerly: r, words: `${m.name} is also known as ${r}.` } };
     return { uid: m.uid, via: { kind: 'former', formerly: r, words: `${m.name} was formerly ${r}.` } };
   }
   return { uid: m.uid };
@@ -288,6 +293,11 @@ export interface EntityPage {
   readonly href: string;
   readonly type: string;
   readonly typeLabel: string;
+  /**
+   * W4f (ADR 0135): the pronouns its page speaks of it with, as of the date: a person's recorded ones (of the life the
+   * date falls in), else "they/their"; anything else "it/its".
+   */
+  readonly pronouns: PronounForms;
   /** Its name as of the date, and how true that is. */
   readonly name: { readonly name: string; readonly truth: string; readonly reason?: string };
   /** Other names that may hold at the date (possibly, unresolved, contested). */
@@ -362,7 +372,11 @@ export interface EntityPage {
 export function entityNameAsOf(svc: WikiService, slug: string, uid: string, date: ReaderDate): string {
   const at = svc.asOf(slug, uid, date.spec);
   const names = at.names.filter((n) => n.truth !== 'false');
-  return (names.find((n) => n.truth === 'true') ?? names[0])?.name ?? svc.store.entity(uid).display_name;
+  // W4f (ADR 0135, FB-028): never a name placed only by the order of names (it has no date).
+  return (
+    (names.find((n) => n.truth === 'true') ?? names.find((n) => !('orderOnly' in n)))?.name ??
+    svc.store.entity(uid).display_name
+  );
 }
 
 export function entityPage(svc: WikiService, slug: string, ref: string, date: ReaderDate): EntityPage {
@@ -376,7 +390,15 @@ export function entityPage(svc: WikiService, slug: string, ref: string, date: Re
 
   const names = at.names.filter((n) => n.truth !== 'false');
   const trueName = names.find((n) => n.truth === 'true');
-  const name = trueName ?? names[0] ?? { name: e.display_name, truth: 'true' };
+  // W4f (ADR 0135, FB-028): a name placed only by the order of names is never claimed for the date: the page is headed
+  // by its present name, possibly.
+  const orderOnly = (n: (typeof names)[number]) => 'orderOnly' in n;
+  const name =
+    trueName ??
+    names.find((n) => !orderOnly(n)) ??
+    (names.length
+      ? { name: e.display_name, truth: 'possibly', reason: 'the order of its names gives no date' }
+      : { name: e.display_name, truth: 'true' });
 
   // Lives: the one the date falls in first, then in order.
   const lifeRange = svc.db.prepare<[number], { property: string; lo: number | null; hi: number | null }>(
@@ -422,13 +444,6 @@ export function entityPage(svc: WikiService, slug: string, ref: string, date: Re
   const rest = own.filter((f) => !shown.has(f.fact) && !ELSEWHERE.has(f.property));
 
   const links = svc.links(slug, view.uid);
-  // W4c.2: the name facts, in the order the view lists the names (by start, then id).
-  const nameFacts = svc.db
-    .prepare<[number], { uid: string }>(
-      "SELECT uid FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0 ORDER BY start_lo, id",
-    )
-    .all(e.id)
-    .map((r) => r.uid);
   const person = view.person ? svc.store.entity(view.person.uid) : null;
   const docsOf = view.documents.length || !person ? view.documents : svc.entity(slug, person.uid).documents;
   const stub = svc.isStub(e.id);
@@ -442,15 +457,18 @@ export function entityPage(svc: WikiService, slug: string, ref: string, date: Re
     href: readerHref(view.address),
     type: e.type_key,
     typeLabel,
+    pronouns: pronounForms(
+      pronounsAt(at, lives[0]?.current ? lives[0].uid : undefined),
+      svc.store.typeDef(w.id, e.type_key)?.incarnations === true || e.person_id !== null,
+    ),
     name: { name: name.name, truth: name.truth, ...(name.reason ? { reason: name.reason } : {}) },
     // W4d.1 (ADR 0128, item 6): the name it lived under at the date heads the page; its present name stands beside it.
     presentName: name.name !== e.display_name ? e.display_name : null,
     otherNames: names.filter((n) => n !== name),
-    names: view.names.map((n, i) => ({
+    names: view.names.map((n) => ({
       ...n,
       start: shownDate(n.start),
       end: shownDate(n.end),
-      ...(nameFacts[i] ? { fact: nameFacts[i] } : {}),
     })),
     person: person ? { uid: person.uid, name: person.display_name, href: readerHref(person.slug) } : null,
     identity,
@@ -869,6 +887,8 @@ export function search(
       href: string;
       matched: string;
       formerly: boolean;
+      /** W4f (ADR 0135, FB-028): matched a name with neither a date nor a place in the order (“also known as”). */
+      alsoKnownAs?: true;
       /** W5a (ADR 0133, FB-001): matched a name given later (“later known as”), in use from `since`. */
       retrospective?: true;
       since?: string;
@@ -883,13 +903,15 @@ export function search(
     if (e.deleted || !typeOk(e.type_key)) return;
     const standing = how === 'alias' ? null : nameStanding(svc.db, e.id, matched, e.display_name);
     const retro = standing?.standing === 'retrospective';
+    const aka = standing?.standing === 'aka';
     names.set(e.uid, {
       uid: e.uid,
       name: e.display_name,
       type: e.type_key,
       href: readerHref(e.slug),
       matched,
-      formerly: formerly && !retro,
+      formerly: formerly && !retro && !aka,
+      ...(aka ? { alsoKnownAs: true as const } : {}),
       ...(retro
         ? {
             retrospective: true as const,
@@ -1075,7 +1097,8 @@ export function headerAt(svc: WikiService, slug: string, uid: string, date: Read
   const e = svc.store.follow(svc.store.entity(uid));
   const at = svc.asOf(slug, e.uid, date.spec);
   const names = at.names.filter((n) => n.truth !== 'false');
-  const name = names.find((n) => n.truth === 'true') ?? names[0];
+  // W4f (ADR 0135, FB-028): never a name placed only by the order of names (it has no date).
+  const name = names.find((n) => n.truth === 'true') ?? names.find((n) => !('orderOnly' in n));
   const lifeRange = svc.db.prepare<[number], { property: string; lo: number | null; hi: number | null }>(
     "SELECT property, value_lo AS lo, value_hi AS hi FROM facts WHERE subject_id = ? AND property IN ('born', 'died') AND deleted = 0 AND NOT (property = 'died' AND end_date IS NOT NULL)",
   );

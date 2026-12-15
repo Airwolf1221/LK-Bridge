@@ -209,9 +209,29 @@ describe('the reader', () => {
     renderApp(`/ui/w/${first}`);
     // Never the name she lived under: the life keeps its own.
     expect(await screen.findByTestId('entity-name')).toHaveTextContent(/^Mehrana al-Khalid$/);
-    await user.click(await screen.findByRole('button', { name: /Every name it has had/ }));
+    await user.click(await screen.findByRole('button', { name: /Every name they have had/ }));
     const name = (await screen.findByText('Mehrana I')).closest('li')!;
     expect(name).toHaveTextContent('later known as Mehrana I (in use from 5A 920)');
+  });
+
+  it('W4f: speaks of a person with the pronouns recorded on the life (“Every name she has had”, “Hide her names”)', async () => {
+    const user = userEvent.setup();
+    const found = svc.entity(W, 'Mehrana al-Khalid');
+    const person = found.person ? svc.entity(W, found.person.uid) : found;
+    svc.edit(
+      W,
+      { author: 'owner' },
+      person.incarnations.map((l) => ({
+        op: 'set_fact',
+        subject: l.uid,
+        property: 'pronouns',
+        value: { enum: 'she/her' },
+      })),
+    );
+    installApi(routes());
+    renderApp(`/ui/w/${person.uid}`);
+    await user.click(await screen.findByRole('button', { name: /^Every name she has had/ }));
+    expect(await screen.findByRole('button', { name: 'Hide her names' })).toBeInTheDocument();
   });
 
   it('W4f: the browser tab names the page, the entity by its name as of the reader’s date', async () => {

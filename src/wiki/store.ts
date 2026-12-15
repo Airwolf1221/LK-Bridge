@@ -7,6 +7,7 @@
  *
  * The store is synchronous (better-sqlite3); callers own the transaction (`src/wiki/revisions.ts`).
  */
+import { nameOrder } from './name-order.js';
 import type { Db } from '../db/open.js';
 import { blockContentSchema, plainText, referencesOf, type BlockContent } from './content.js';
 import {
@@ -64,6 +65,8 @@ export type WikiErrorCode =
   | 'RULING_REQUIRED'
   /** W4f (ADR 0135): a start in shadow over a wiki that has been primary (the way back to shadow is retired). */
   | 'SHADOW_AFTER_PRIMARY'
+  /** W4f (ADR 0135, FB-028): an order of names that contradicts their dates, or goes round. */
+  | 'ORDER_CONTRADICTS'
   /** W4f (ADR 0135): a type change that existing facts depend on (counted, and where). */
   | 'TYPE_IN_USE'
   /** W4f (ADR 0135): an agent's feedback status change or edit without the owner's words asking for it. */
@@ -1369,6 +1372,15 @@ export class WikiStore {
     const e = this.entity(entityId);
     const names = this.stmt.names.all(entityId);
     if (names.length === 0) return;
+    // W4f (ADR 0135, FB-028): names in an order: the last placed name that has not ended.
+    const order = nameOrder(this.db, entityId);
+    if (order.ordered && order.current) {
+      const now = order.current.value_text ?? '';
+      if (now === e.display_name) return;
+      const slug = this.uniqueSlug(wikiId, addressName(now, e.ordinal), e.id, e.type_key);
+      this.writeEntity(wikiId, rev, e.id, { ...this.entityState(e), displayName: now, slug });
+      return;
+    }
     // A name still in use has no end written (W2a: a former name imported without dates ends at an unknown time, which
     // leaves its latest end open too).
     const written = names.filter((n) => n.open_end === 1);

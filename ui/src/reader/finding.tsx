@@ -17,6 +17,8 @@ interface SearchData {
     href: string;
     matched: string;
     formerly: boolean;
+    /** W4f (ADR 0135, FB-028): matched a name with neither a date nor a place in the order. */
+    alsoKnownAs?: boolean;
     retrospective?: boolean;
     since?: string;
     how: string;
@@ -143,7 +145,7 @@ export function SearchView() {
                         · later known as “{n.matched}”{n.since ? `, in use from ${n.since}` : ''}
                       </span>
                     )}
-                    {n.how === 'alias' && (
+                    {(n.how === 'alias' || n.alsoKnownAs) && (
                       <span className="muted small-text"> · also known as “{n.matched}”</span>
                     )}
                     {n.stub && <span className="muted small-text"> · stub</span>}

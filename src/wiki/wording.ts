@@ -217,6 +217,18 @@ export interface Sayer {
   date(d: DateSpec): string;
   documentName(uid: string): string;
   blockText(c: BlockContent): string;
+  /** W4f (ADR 0135): a fact's words (a name's text), for the order of names. */
+  factText?(uid: string): string;
+}
+
+/** W4f (ADR 0135, FB-028): a fact's role in words: a name's place in the order (“after Naeri”), else the role. */
+function roleWords(role: string | null, say: Sayer): string {
+  if (!role) return '';
+  if (role.startsWith('after:')) {
+    const uid = role.slice('after:'.length);
+    return ` (in order, after “${say.factText ? say.factText(uid) : uid}”; no date)`;
+  }
+  return ` (${role})`;
 }
 
 const clip = (s: string, n = 240) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -249,7 +261,7 @@ export function stateWords(kind: ItemKind, s: ItemState | null, say: Sayer): str
   switch (kind) {
     case 'fact': {
       const f = s as FactState;
-      return `${say.entityName(f.subject)}’s ${f.property.replace(/_/g, ' ')}${f.role ? ` (${f.role})` : ''}: ${factWords(f, say)}`;
+      return `${say.entityName(f.subject)}’s ${f.property.replace(/_/g, ' ')}${roleWords(f.role, say)}: ${factWords(f, say)}`;
     }
     case 'block':
       return say.blockText((s as BlockState).content);
@@ -271,7 +283,11 @@ export function describeChange(
     case 'fact': {
       const a = c.before as FactState | null;
       const b = c.after as FactState;
-      const who = `${say.entityName(b.subject)}’s ${b.property.replace(/_/g, ' ')}${b.role ? ` (${b.role})` : ''}`;
+      const ordered =
+        b.property === 'name' &&
+        (a?.role ?? null) !== (b.role ?? null) &&
+        (b.role ?? a?.role ?? '').startsWith('after:');
+      const who = `${say.entityName(b.subject)}’s ${b.property.replace(/_/g, ' ')}${ordered ? '' : roleWords(b.role, say)}`;
       if (!a) return `${who}: ${factWords(b, say)} (new fact ${c.uid})`;
       if (b.deleted && !a.deleted) return `${who}: ${factWords(a, say)} retracted (${c.uid})`;
       const was = factWords(a, say);
@@ -284,6 +300,11 @@ export function describeChange(
       if (a.subject !== b.subject)
         return `${who}: ${now}, moved from ${say.entityName(a.subject)} (${c.uid})`;
       if (a.property !== b.property) return `${who}: ${now}, was ${a.property.replace(/_/g, ' ')} (${c.uid})`;
+      // W4f (ADR 0135, FB-028): a name put in order says so (its dates untouched).
+      if (ordered && was === now)
+        return b.role?.startsWith('after:')
+          ? `${who}: ${now}: put in order, after “${say.factText ? say.factText(b.role.slice('after:'.length)) : b.role}” (${c.uid})`
+          : `${who}: ${now}: ${a.role?.startsWith('after:') ? 'no longer in order' : `role ${b.role ?? 'none'}`} (${c.uid})`;
       return was === now
         ? `${who}: ${now} (sources or notes changed; ${c.uid})`
         : `${who}: ${was} → ${now} (${c.uid})`;

@@ -6,6 +6,7 @@
  *
  * The wiki for a project is the one whose slug is the project's name (the importer names it so).
  */
+import { pronounsAt } from '../../wiki/pronouns.js';
 import * as z from 'zod';
 import type { BlockContent, Frame } from '../../wiki/content.js';
 import type { DateSpec } from '../../wiki/dates.js';
@@ -144,7 +145,7 @@ export function wikiTools(
     name: 'wiki_entity',
     title: 'An entity in the wiki (read-only)',
     access: 'read',
-    description: `An entity in the wiki, found by uid, address or any name it has ever had (a former name is labelled). Its type, names with dates, documents with scopes (routing: old [INDEX] page, no owner; last), key facts as of a date (default: the present) with each one's truth and reason (asOf adds nameAsOf, the name it lived under then), relationships, typed links (Dependencies, Related Sources), free tags, its unresolved points (open, then settled) and, apart, open questions naming it or its points. A shared name returns the matches, labelled by type with address: ask again by uid or address. An exact name wins: names only beginning with it (an image's “… - Portrait”) are also. A folded, merged or deleted uid says what became of it.${SHADOW} Cost: none.`,
+    description: `An entity in the wiki, found by uid, address or any name it has ever had (a former name is labelled). Its type, names with dates, documents with scopes (routing: old [INDEX] page, no owner; last), key facts as of a date (default: the present) with each one's truth and reason (asOf adds nameAsOf, the name it lived under then), a person’s pronouns (null: none recorded), relationships, typed links (Dependencies, Related Sources), free tags, its unresolved points (open, then settled) and, apart, open questions naming it or its points. A shared name returns the matches, labelled by type with address: ask again by uid or address. An exact name wins: names only beginning with it (an image's “… - Portrait”) are also. A folded, merged or deleted uid says what became of it.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       entity: ref('Entity uid (e_…), address or any name, current or former.'),
       asOf: dateArg,
@@ -220,7 +221,11 @@ export function wikiTools(
           // W4d.1 (ADR 0128, item 6): asked as of a date, the name it lived under then, beside its present name.
           ...(a.asOf !== undefined
             ? {
-                nameAsOf: at.livedName ?? '(no name fact covers that date)',
+                nameAsOf:
+                  at.livedName ??
+                  (at.names.length
+                    ? '(the order of its names gives no date: none is claimed for this one)'
+                    : '(no name fact covers that date)'),
                 ...(at.names.length > 1 ? { namesAsOf: at.names.map((n) => `${n.name} (${n.truth})`) } : {}),
               }
             : {}),
@@ -228,7 +233,9 @@ export function wikiTools(
             ? {
                 foundBy: matched.retrospective
                   ? `the retrospective name ${matched.name}${matched.start ? `, in use from ${matched.start}` : ''}`
-                  : `formerly ${matched.name}`,
+                  : matched.alsoKnownAs
+                    ? `also known as ${matched.name}`
+                    : `formerly ${matched.name}`,
               }
             : {}),
           ...(primary[0]?.how === 'alias' ? { foundBy: `the alias ${a.entity}` } : {}),
@@ -246,12 +253,18 @@ export function wikiTools(
               ? { name: n.name, retrospective: true, ...(n.start ? { inUseFrom: n.start } : {}) }
               : {
                   name: n.name,
-                  ...(n.current ? {} : { formerly: true }),
+                  // W4f (ADR 0135, FB-028): in an order of names, each after the one before it, no date claimed; a name
+                  // with neither a date nor a place in the order is also known as.
+                  ...(n.current ? {} : n.alsoKnownAs ? { alsoKnownAs: true } : { formerly: true }),
+                  ...(n.after ? { after: n.after } : {}),
                   ...(n.start ? { start: n.start } : {}),
                   ...(n.end ? { end: n.end } : {}),
                 },
           ),
           ...(e.person ? { person: e.person } : {}),
+          // W4f (ADR 0135): a person's pronouns as of the date (of a life; the latest life's with one), null when none
+          // are recorded (the reader then says they/their). Recorded only from prose that consistently uses them.
+          ...(e.person || e.incarnations.length ? { pronouns: pronounsAt(at) } : {}),
           ...(e.incarnations.length ? { incarnations: e.incarnations } : {}),
           // W4a.1: a document made from a LegendKeeper [INDEX] page comes last and is marked routing: it was routing for the
           // old repository, not a factual owner, and enrichment will retire it.
@@ -486,6 +499,7 @@ export function wikiTools(
             entityName: f.entityName,
             ...factLine(f),
             ...(f.formerly ? { formerly: true } : {}),
+            ...(f.alsoKnownAs ? { alsoKnownAs: true } : {}),
             ...(f.retrospective ? { retrospective: true, ...(f.start ? { inUseFrom: f.start } : {}) } : {}),
             ...(f.stub ? { stub: true } : {}),
           })),

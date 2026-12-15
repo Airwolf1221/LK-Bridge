@@ -50,6 +50,8 @@ export function operationWords(op: Op, say: OpNamer): string {
       return `names ${say.entity(op.entity)} ${op.ref} (an entity that exists; nothing changes)`;
     case 'create_entity':
       return `creates ${op.type} “${op.name}”${op.ref ? ` as ${op.ref}` : ''}${op.uid ? ` (${op.uid})` : ''}${op.person ? `, a life of ${say.entity(op.person)}` : ''}`;
+    case 'order_names':
+      return `puts ${say.entity(op.entity)}’s names in order, without dates: ${op.names.map((n) => (/^f_/.test(n) ? n : `“${n}”`)).join(', then ')}`;
     case 'rename_entity':
       return op.retrospective
         ? `gives ${say.entity(op.entity)} the retrospective name “${op.name}” from a date`

@@ -10,6 +10,7 @@ import type { FindingRow } from './checks/findings.js';
 import { recheckFindings, resolveDuplicateFindings } from './checks/recheck.js';
 import { yearDate } from './import/dates.js';
 import { VESSEL } from './import/mapping.js';
+import { PRONOUNS_FIELD } from './pronouns.js';
 import { carryLkOutfits, convertTextOutfits, type LkOutfitSource } from './outfits.js';
 import type { WikiService } from './service.js';
 import { rmSync, statSync } from 'node:fs';
@@ -306,6 +307,43 @@ export const TRIAL_DELETED: Upgrade = {
   },
 };
 
+/**
+ * W4f (ADR 0135): pronouns, a dated fact of each life (src/wiki/pronouns.ts). The character type of a wiki made before
+ * W4f is given the field, as a type change (one revision by the import, on Review with Revert); a wiki that has it
+ * (made since, from the starting types) is left alone. No fact is written: agents record pronouns where the prose
+ * consistently uses them; code never infers them.
+ */
+export const PRONOUNS: Upgrade = {
+  name: 'w4f-pronouns-field',
+  words: 'the character type given pronouns, a dated fact of each life',
+  run(svc) {
+    const wikis = svc.db
+      .prepare<[], { id: number; slug: string }>('SELECT id, slug FROM wikis ORDER BY id')
+      .all();
+    let added = 0;
+    let had = 0;
+    for (const w of wikis) {
+      const def = svc.store.typeDef(w.id, 'character');
+      if (!def?.incarnations) continue;
+      if (def.fields.some((f) => f.key === 'pronouns')) {
+        had++;
+        continue;
+      }
+      svc.edit(
+        w.slug,
+        {
+          author: IMPORTER,
+          tool: 'import',
+          summary: 'Pronouns, a dated fact of each life (W4f, ADR 0135): the character field pronouns',
+        },
+        [{ op: 'add_field', type: 'character', field: PRONOUNS_FIELD }],
+      );
+      added++;
+    }
+    return { wikis: wikis.length, added, had };
+  },
+};
+
 /** Every upgrade, in the order they run. Later parts add theirs. */
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
@@ -318,6 +356,7 @@ export const UPGRADES: Upgrade[] = [
   OUTFITS,
   LK_OUTFITS,
   TRIAL_DELETED,
+  PRONOUNS,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */
