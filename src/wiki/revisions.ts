@@ -1422,28 +1422,26 @@ class Applier {
       throw new WikiError('INVALID', `${doc.name} is not a document of ${to.display_name}.`);
     if (to && to.id === from.id)
       throw new WikiError('INVALID', `${from.display_name} cannot link to itself.`);
-    const row = this.db
-      .prepare<
-        [number, number, string, number | null, number | null],
-        { id: number; to_view: string | null }
-      >(
-        `SELECT id, to_view FROM links WHERE wiki_id = ? AND from_entity = ? AND rel = ?
-            AND ifnull(to_entity, 0) = ifnull(?, 0) AND ifnull(to_document, 0) = ifnull(?, 0) AND to_view IS NULL`,
-      )
-      .get(this.wiki, from.id, o.rel, to?.id ?? null, doc?.id ?? null);
-    const insert = (id: number) => ({
-      sql: 'INSERT INTO links (id, wiki_id, from_entity, rel, to_entity, to_document, to_view) VALUES (?, ?, ?, ?, ?, ?, NULL)',
-      params: [id, this.wiki, from.id, o.rel, to?.id ?? null, doc?.id ?? null],
-    });
+    // The link's natural key (the table's unique index) is what the change and its undo are recorded by. An id is never
+    // recorded: SQLite chooses it, and an id freed by a removal can be taken by a later link, so a revert replaying
+    // statements by id could delete the wrong link or collide with it.
+    const key = [this.wiki, from.id, o.rel, to?.id ?? null, doc?.id ?? null];
+    const where =
+      'wiki_id = ? AND from_entity = ? AND rel = ? AND to_entity IS ? AND to_document IS ? AND to_view IS NULL';
+    const remove = { sql: `DELETE FROM links WHERE ${where}`, params: key };
+    const add = {
+      sql: `INSERT INTO links (wiki_id, from_entity, rel, to_entity, to_document, to_view)
+              SELECT ?, ?, ?, ?, ?, NULL WHERE NOT EXISTS (SELECT 1 FROM links WHERE ${where})`,
+      params: [...key, ...key],
+    };
+    const there = this.db.prepare(`SELECT 1 FROM links WHERE ${where}`).get(...key) !== undefined;
     if (o.remove) {
-      if (!row) throw new WikiError('NOT_FOUND', `${from.display_name} has no such link to remove.`);
-      this.side({ sql: 'DELETE FROM links WHERE id = ?', params: [row.id] }, insert(row.id));
+      if (!there) throw new WikiError('NOT_FOUND', `${from.display_name} has no such link to remove.`);
+      this.side(remove, add);
       return;
     }
-    if (row) return; // already there
-    const id =
-      (this.db.prepare<[], { n: number | null }>('SELECT MAX(id) AS n FROM links').get()?.n ?? 0) + 1;
-    this.side(insert(id), { sql: 'DELETE FROM links WHERE id = ?', params: [id] });
+    if (there) return; // already there
+    this.side(add, remove);
   }
 
   // ------------------------------------------------------------------------------------------ side effects (W3a)

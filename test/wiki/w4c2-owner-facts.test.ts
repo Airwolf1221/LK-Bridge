@@ -323,6 +323,34 @@ describe('renaming, links, new entities and documents', () => {
     expect(links()).toEqual([]);
   });
 
+  it('records a link by its key, so reverts never touch another link that took its freed id', () => {
+    // Links as the table holds them (outgoing from Tarek, by target), with their ids.
+    const rows = () =>
+      svc.db
+        .prepare<[string], { id: number; to: string; rel: string }>(
+          `SELECT l.id, t.uid AS "to", l.rel FROM links l JOIN entities f ON f.id = l.from_entity
+             JOIN entities t ON t.id = l.to_entity WHERE f.uid = ? ORDER BY l.id`,
+        )
+        .all(x.tarek);
+    const addA = changeLink(svc, W, { entity: x.tarek, rel: 'related', to: x.ashar });
+    const idA = rows().find((l) => l.to === x.ashar)!.id;
+    const removeA = changeLink(svc, W, { entity: x.tarek, rel: 'related', to: x.ashar, remove: true });
+    changeLink(svc, W, { entity: x.tarek, rel: 'related', to: x.desert });
+    // The case this guards: A had the highest id, so B, added after A was removed, took A's freed id.
+    expect(rows()).toEqual([{ id: idA, to: x.desert, rel: 'related' }]);
+
+    // Reverting the add of A: A is already gone, so nothing is deleted; B survives.
+    svc.revert(W, addA.revision, { author: 'owner' });
+    expect(rows()).toEqual([{ id: idA, to: x.desert, rel: 'related' }]);
+
+    // Reverting the removal of A: A comes back once (with an id of SQLite's choosing), and B is untouched.
+    svc.revert(W, removeA.revision, { author: 'owner' });
+    const now = rows();
+    expect(now.filter((l) => l.to === x.ashar)).toHaveLength(1);
+    expect(now.filter((l) => l.to === x.desert)).toEqual([{ id: idA, to: x.desert, rel: 'related' }]);
+    expect(now).toHaveLength(2);
+  });
+
   it('asks about a close name first, then makes the entity (a stub) with its identity facts', () => {
     const asked = newEntity(svc, W, { type: 'character', name: 'Tarek Vos' });
     expect(asked).toMatchObject({ ask: [{ uid: x.tarek, name: 'Tarek Voss', type: 'character' }] });

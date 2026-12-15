@@ -93,7 +93,12 @@ name's own fact (its dates, its truth) is an ordinary fact edit.
 
 **Dependencies and related sources** are links (the `links` table), recorded with no history of their own. A new
 revision operation, `set_link` `{from, rel: depends_on | related, to | document, remove?}`, adds or removes one as a side
-effect of the revision, so Revert undoes it like any other (`side_effects`, as for tags). It is the reader's operation;
+effect of the revision, so Revert undoes it like any other (`side_effects`, as for tags). Both the change and its undo
+are recorded by the link's natural key (wiki, from, rel, to entity, to document, no view: the table's unique index),
+never by its id: a removal deletes by that key, an addition inserts only when no such link exists, and SQLite chooses
+the id. A recorded id could be freed by a removal and taken by the next link added, and a revert replaying statements
+by id would then delete that other link or collide with it. A test adds A, removes A, adds B (which takes A's freed id),
+then reverts the add of A and the removal of A in turn: B survives and A comes back exactly once. It is the reader's operation;
 the agents' tool descriptions are unchanged (their listing of operations was already a selection).
 
 ### 5. New entities
