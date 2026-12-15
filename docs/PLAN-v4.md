@@ -249,7 +249,11 @@ of several together; live on the dashboard's `wiki` event); the LegendKeeper-era
 ([ADR 0127](adr/0127-w4c6-unresolved-points-are-not-questions.md)): unresolved points are not questions (the owner's
 decision): what is not established is a point on its entity, recorded, reworded, narrowed and settled in revisions; the
 import's questions from Unresolved Material became points (migration 0017); an unresolved fact cites a point; the entity
-page's tab is "Unresolved", and the Questions page shows only what the owner must decide.
+page's tab is "Unresolved", and the Questions page shows only what the owner must decide. **W4d**: fixes from the
+first enrichment. **W4d.1** ([ADR 0128](adr/0128-w4d1-data-fidelity-and-integrity.md)): data fidelity (an event that
+lasted is a span; contests and findings follow their facts; references allocated across a revision; overlapping
+one-at-a-time facts warned of; the name held as of a date; sweep runs that don't double up; start-up upgrades, migration
+0018).
 
 ### W5: maps, timelines and the gallery
 

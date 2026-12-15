@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased — W4d.1 Data fidelity and integrity
+
+Fixes from the first enrichment's feedback log ([ADR 0128](adr/0128-w4d1-data-fidelity-and-integrity.md)).
+
+- **An event that lasted is a span**: "Surion 17th – 27th, 3A 91" is stored whole and is true on every day of it, drawn
+  as a bar in the chronology and the timeline. "Between A and B" stays one moment between two dates. A range the
+  calendar cannot store is refused in words, never cut to its first day. The import's LegendKeeper timeline ranges
+  become spans once, at start, as one import revision you can revert; the fact form offers "Lasting from–to".
+- **Contests follow their facts**: retract or change one of two competing claims and the contest is settled (reverting
+  opens it again). An owner's settle is never reopened.
+- **Findings follow their facts**: retract a death and the findings it raised are resolved; one claim on one passage is
+  one finding.
+- **Several documents in one revision**: the new blocks' references no longer collide.
+- **A period includes its end day** (said in `wiki_guide` topic `time`); two one-at-a-time facts that overlap, such as
+  two sovereigns on the same day, are warned of in the preview, never refused.
+- **As of a date, the name then**: `wiki_entity` gives `nameAsOf` beside the present name, and the reader's header
+  shows the name held at the page's date with "Known now as …".
+- **Nightly sweeps don't double up**: a run leaves out what another unfinished run, active in the last 6 hours, holds.
+- Migration 0018 (the upgrades record; each sweep run's last activity). The upgrades' counts are logged once at start.
+  No new setting, no re-import.
+
 ## Unreleased — W4c.6 Unresolved points are not questions
 
 What the canon has not established is recorded as an **unresolved point**, not as a question
