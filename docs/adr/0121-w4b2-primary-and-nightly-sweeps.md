@@ -38,8 +38,9 @@ that the table below is the classification's, word for word.
 
 The withdrawn tools stay in the code until W7, and in shadow nothing changes.
 
-**17 kept, 110 withdrawn**: 16 of the bridge's tools, and `wiki_image`, the wiki's own tool listed where it replaces
-`arkona_get_art` (section 5); the other 31 `wiki_` tools are kept besides.
+**18 kept, 110 withdrawn**: 16 of the bridge's tools; `wiki_image`, the wiki's own tool listed where it replaces
+`arkona_get_art` (section 5); and `wiki_collection` (W4c.3, [ADR 0124](0124-w4c3-collections.md)), listed for its rule
+that collections are made or changed only when the owner asked. The other 31 `wiki_` tools are kept besides.
 
 <!-- prettier-ignore -->
 | Tool | Group | In primary | Why |
@@ -171,6 +172,7 @@ The withdrawn tools stay in the code until W7, and in shadow nothing changes.
 | `arkona_name_check` | LK-era readers | withdrawn | the wiki’s names check replaces it |
 | `get_bridge_guide` | Guides | withdrawn | the LK-era guide; wiki_guide replaces it |
 | `get_markdown_guide` | Guides | withdrawn | LegendKeeper’s Markdown; wiki_guide topic markdown replaces it |
+| `wiki_collection` | Collections | kept | the owner’s collections: read freely; made or changed only when the owner asked in the conversation |
 
 ### 2. LegendKeeper is frozen
 

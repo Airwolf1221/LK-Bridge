@@ -6,6 +6,7 @@
  * stands, open questions, an institution's lifecycle. Write: open a revision (optionally in a workstream), add
  * operations, preview, apply, revert; `edit` wraps a single change in a revision. Calendars and types are versioned data.
  */
+import { collectionChangeWords } from './collection-store.js';
 import type { Narrative, Superseded } from './narrative.js';
 import { judge, describer, type Judgement } from './asof.js';
 import {
@@ -1797,7 +1798,17 @@ export class WikiService {
             )
             .get(rev.id)!.n;
     const say = this.sayer(rev.wiki_id);
-    const changes = describeChanges(one, say);
+    // W4c.3 (ADR 0124): collections keep their own changes; said after the records'.
+    const changes = [
+      ...describeChanges(one, say),
+      ...collectionChangeWords(this.store, rev.id, (uid) => {
+        try {
+          return this.store.follow(this.store.entity(uid)).display_name;
+        } catch {
+          return uid;
+        }
+      }),
+    ];
     return {
       revision,
       author: rev.author,

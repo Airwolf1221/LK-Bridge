@@ -388,3 +388,46 @@ test('the owner’s facts in place, and a new entity', async ({ page }) => {
   await expect(page.getByTestId('stub-note')).toBeVisible();
   expect(problems).toEqual([]);
 });
+
+/**
+ * W4c.3 (ADR 0124): collections in a real browser on the trial: Browse's filters saved as a collection, its page with
+ * the entities and their header facts; an entity added to a new list from its page; the list reordered and noted; the
+ * Collections section listing both. It fits a phone's width. Nothing the CSP refuses, no page error, no refused request.
+ */
+test('the owner’s collections: a saved search, a list from an entity’s page', async ({ page }) => {
+  const problems = watch(page);
+  await signIn(page, '/ui/w/browse?type=place&wiki=trial');
+  await expect(page.getByTestId('browse-list')).toContainText('Ashar City');
+  await page.getByRole('button', { name: 'Save as collection' }).click();
+  const form = page.getByRole('form', { name: 'New collection' });
+  await form.getByLabel('Title').fill('Every place');
+  await form.getByRole('button', { name: 'Save the search' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Every place' })).toBeVisible();
+  await expect(page.getByTestId('collection-members')).toContainText('Ashar City');
+
+  await page.goto('/ui/w/Tarek%20Voss?wiki=trial');
+  await expect(heading(page)).toHaveText('Tarek Voss');
+  await page.getByRole('button', { name: 'Add to collection' }).click();
+  const add = page.getByTestId('add-to-collection');
+  await add.getByRole('button', { name: 'A new list with Tarek Voss' }).click();
+  await add.getByLabel('Title').fill('Rivals');
+  await add.getByRole('button', { name: 'Make the list' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Rivals' })).toBeVisible();
+  await page.getByRole('button', { name: 'Note on Tarek Voss' }).click();
+  await page.getByLabel('Note on Tarek Voss').fill('The duellist');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByTestId('collection-members')).toContainText('The duellist');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: `${SHOTS}/collection-phone.png` });
+  const spill = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(spill).toBeLessThanOrEqual(1);
+  await page.setViewportSize({ width: 1280, height: 900 });
+
+  await page.getByRole('navigation', { name: 'The wiki' }).getByRole('link', { name: 'Collections' }).click();
+  const list = page.getByTestId('collection-list');
+  await expect(list).toContainText('Every place');
+  await expect(list).toContainText('Rivals');
+  expect(problems).toEqual([]);
+});

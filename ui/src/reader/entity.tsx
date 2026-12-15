@@ -30,6 +30,7 @@ import {
   type EntityPageData,
   type ReaderFact,
 } from './common';
+import { AddToCollection } from './collections';
 import { draftKey, readDraft } from '../editor/drafts';
 import { useRoute } from '../router';
 import {
@@ -769,6 +770,7 @@ function EntityArticle({
               A fact (membership, office, where it is, …)
             </AddFact>
             <AddLink entity={page.uid} />
+            <AddToCollection entity={page.uid} name={page.name.name} />
           </section>
         )}
         {page.sidebar.tags.length > 0 && (

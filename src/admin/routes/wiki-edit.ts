@@ -28,6 +28,14 @@
  * - `POST edit/entity` `{type, name, nameFrom?, facts?, distinct?}`: a new entity (a stub), or `{ask}` first when its name
  *   is close to an existing one's.
  * - `POST edit/document` `{entity, name, scope?}`: a new document on an entity, opened in the editor.
+ *
+ * W4c.3 (ADR 0124): collections, each change one owner revision (revertible, not canon).
+ *
+ * - `POST edit/collection` `{title, description?, list | query}`: a new collection.
+ * - `POST edit/collection/change` `{collection, version, title?, description?, list? | query?}`: changed; 409
+ *   `CONFLICT` when it changed since `version`.
+ * - `POST edit/collection/add` `{collection, entity, note?}`: an entity added to the end of a list.
+ * - `POST edit/collection/delete` `{collection, version}`: deleted (Revert puts it back).
  */
 import * as z from 'zod';
 import {
@@ -59,6 +67,16 @@ import {
   saveFactsSchema,
   vocabularyOf,
 } from '../../wiki/owner-facts.js';
+import {
+  addToCollection,
+  addToCollectionSchema,
+  changeCollection,
+  changeCollectionSchema,
+  deleteCollection,
+  deleteCollectionSchema,
+  makeCollection,
+  makeCollectionSchema,
+} from '../../wiki/collections.js';
 import { factRef } from '../../wiki/render.js';
 import type { WikiService } from '../../wiki/service.js';
 import { WikiError } from '../../wiki/store.js';
@@ -354,5 +372,33 @@ export const registerWikiEdit: Register = (api, ctx) => {
     writable(t.which);
     const b = body(newDocumentSchema, req.body, 'The new document');
     return run(() => newDocument(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/collection', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable(t.which);
+    const b = body(makeCollectionSchema, req.body, 'The collection');
+    return run(() => makeCollection(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/collection/change', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable(t.which);
+    const b = body(changeCollectionSchema, req.body, 'The change');
+    return run(() => changeCollection(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/collection/add', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable(t.which);
+    const b = body(addToCollectionSchema, req.body, 'The addition');
+    return run(() => addToCollection(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/collection/delete', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable(t.which);
+    const b = body(deleteCollectionSchema, req.body, 'The deletion');
+    return run(() => deleteCollection(t.svc, t.slug, b));
   });
 };

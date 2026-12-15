@@ -56,6 +56,7 @@ export const STAGES = [
   'W3a',
   'W3b',
   'W4b',
+  'W4c',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -261,6 +262,7 @@ export const TOOL_STAGES: Readonly<Record<string, Stage>> = {
   // W4b.2 (ADR 0121)
   wiki_sweep: 'W4b',
   wiki_image: 'W4b',
+  wiki_collection: 'W4c',
 };
 
 /** Options that arrived after their tool, each with its words for a person and its stage. */

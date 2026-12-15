@@ -238,8 +238,8 @@ tools rebuilt on the wiki, the reader's story view, the mononym ruling. **W4b.2*
 place, saves as owner revisions, pasted content cleaned, mentions by any name, the owner's names suggested never blocked
 as `unlinked_name` findings, concurrent edits). **W4c.2** ([ADR 0123](adr/0123-w4c2-facts-and-new-pages.md)): facts
 edited where the reader shows them (forms that follow the field, dates in the world's calendar said back in words, canon
-statuses, lives, concurrent edits), a new name from a date, links, new entities and documents. **W4c.3** (ADR 0124):
-collections.
+statuses, lives, concurrent edits), a new name from a date, links, new entities and documents. **W4c.3** ([ADR 0124](adr/0124-w4c3-collections.md)):
+collections (lists and saved searches, made in the reader, as owner revisions; `wiki_collection`, kept in primary).
 
 ### W5: maps, timelines and the gallery
 

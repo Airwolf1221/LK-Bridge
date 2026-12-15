@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased — W4c.3 Collections
+
+The owner's own lists and saved searches, in the reader ([ADR 0124](adr/0124-w4c3-collections.md)), by the owner's
+decisions of 14 December: made by the owner; a chat makes or changes one only when the owner asked.
+
+- **A collection** is a title, a description, and either a **list** (entities in your order, each with an optional
+  note) or a **saved search** over Browse's filters, which follows the reading date.
+- **Save as collection** on Browse and on Search; **Add to collection** on an entity's page (or **A new list with …**).
+- **The collection's page**: each entity with its type and header facts; reorder (↑ ↓), notes, Take out; Edit the
+  search; Edit title and description; Delete.
+- **Collections** in the reader's navigation lists them all.
+- **Browse** gains **Words in a name** (any name or alias an entity has had).
+- **Every change is a revision by you**, on Wiki review with Revert; not canon (no checks, no findings). A change on a
+  collection changed meanwhile is refused in words, never overwritten.
+- **Agents**: `wiki_collection` lists and reads freely, and makes or changes only when you asked in the conversation;
+  kept in primary mode (18 kept, 110 withdrawn). It works on the trial.
+- **Deploy**: migration 0015 (two new tables). No new settings. **No re-import** (`IMPORT_VERSION` unchanged).
+
 ## Unreleased — W4c.2 Facts in place, and new pages
 
 The owner edits facts and makes pages in the reader ([ADR 0123](adr/0123-w4c2-facts-and-new-pages.md)), by the owner's

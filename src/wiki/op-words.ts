@@ -63,6 +63,12 @@ export function operationWords(op: Op, say: OpNamer): string {
       return `links ${say.entity(op.from)} ${op.property} ${say.entity(op.to)}`;
     case 'set_link':
       return `${op.remove ? 'removes' : 'adds'} ${say.entity(op.from)}’s link (${op.rel === 'depends_on' ? 'depends on' : 'related'}) to ${[op.to ? say.entity(op.to) : null, op.document ? say.document(op.document) : null].filter(Boolean).join(', ')}`;
+    case 'create_collection':
+      return `makes the collection “${op.title}”${op.list ? `, a list of ${op.list.length}` : ', a saved query'}${op.ref ? ` as ${op.ref}` : ''}`;
+    case 'change_collection':
+      return `changes the collection ${say.other(op.collection)}${op.title ? `: “${op.title}”` : ''}${op.list ? `, its list now ${op.list.length}` : ''}${op.query ? ', its query' : ''}`;
+    case 'delete_collection':
+      return `deletes the collection ${say.other(op.collection)}`;
     case 'create_document':
       return `creates document “${op.name}”${op.entity ? ` of ${say.entity(op.entity)}` : ''}${op.ref ? ` as ${op.ref}` : ''}`;
     case 'update_document':

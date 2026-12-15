@@ -25,6 +25,7 @@ import {
   type InfoData,
 } from '../reader/common';
 import { EntityView, WikiDocumentView } from '../reader/entity';
+import { CollectionsView, CollectionView } from '../reader/collections';
 import { StoryView } from '../reader/story';
 import {
   BrowseView,
@@ -176,6 +177,8 @@ function Body() {
   if (first === 'geography') return <GeographyView />;
   if (first === 'documents') return <DocumentsView />;
   if (first === 'chronology') return <ChronologyView />;
+  if (first === 'collections') return <CollectionsView />;
+  if (first === 'collection' && second) return <CollectionView key={second} uid={second} />;
   if (first === 'new')
     return (
       <Suspense fallback={<Loading />}>
@@ -227,6 +230,9 @@ export function ReaderPage() {
             </WLink>
             <WLink href="/w/chronology" className={path.startsWith('/w/chronology') ? 'on' : ''}>
               Chronology
+            </WLink>
+            <WLink href="/w/collections" className={path.startsWith('/w/collection') ? 'on' : ''}>
+              Collections
             </WLink>
             {info.data?.writable && (
               <WLink href="/w/new" className={path.startsWith('/w/new') ? 'on' : ''}>

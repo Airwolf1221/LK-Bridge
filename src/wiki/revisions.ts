@@ -23,6 +23,17 @@ import {
 } from './content.js';
 import { dateSpecSchema, mapAnchors, POS_MAX, type DateSpec } from './dates.js';
 import { fieldOf } from './types.js';
+import {
+  cleanQuery,
+  collectionItemSchema,
+  collectionQuerySchema,
+  collectionRow,
+  LIST_MAX,
+  revertCollections,
+  stateOf,
+  writeCollection,
+  type CollectionQuery,
+} from './collection-store.js';
 import { merge3 } from './merge.js';
 import { narrativeSchema, supersededSchema } from './narrative.js';
 import { isHousekeeping } from './wording.js';
@@ -175,6 +186,47 @@ export const opSchema = z.discriminatedUnion('op', [
     .refine((o) => o.to !== undefined || o.document !== undefined, {
       message: 'a link points at an entity (to), a document, or a document of an entity (both)',
     }),
+  /**
+   * W4c.3 (ADR 0124): a collection, the owner's: a title, a description, and either a fixed list (`list`, in order, each
+   * entry with an optional note) or a saved query over Browse's filters (`query`). Not canon: no canon check runs.
+   */
+  z
+    .object({
+      op: z.literal('create_collection'),
+      ref: local.optional(),
+      uid: uidOf('co').optional(),
+      title: z.string().min(1).max(200),
+      description: z.string().max(2000).optional(),
+      list: z.array(collectionItemSchema).max(LIST_MAX).optional(),
+      query: collectionQuerySchema.optional(),
+    })
+    .strict()
+    .refine((o) => (o.list === undefined) !== (o.query === undefined), {
+      message: 'a collection is a list or a query: give one of them',
+    }),
+  /** Changes a collection: what is given replaces what it had (a list's entries are given whole, in order). */
+  z
+    .object({
+      op: z.literal('change_collection'),
+      collection: ref,
+      /** The version the change was made on: refused if the collection changed since. */
+      version: z.number().int().positive().optional(),
+      title: z.string().min(1).max(200).optional(),
+      description: z.string().max(2000).optional(),
+      list: z.array(collectionItemSchema).max(LIST_MAX).optional(),
+      query: collectionQuerySchema.optional(),
+    })
+    .strict()
+    .refine((o) => o.list === undefined || o.query === undefined, {
+      message: 'a collection is a list or a query, not both',
+    }),
+  z
+    .object({
+      op: z.literal('delete_collection'),
+      collection: ref,
+      version: z.number().int().positive().optional(),
+    })
+    .strict(),
   z
     .object({
       op: z.literal('link'),
@@ -623,6 +675,8 @@ export class Revisions {
         return { ...op, uid: op.uid ?? u('q') };
       case 'create_ruling':
         return { ...op, uid: op.uid ?? u('ru') };
+      case 'create_collection':
+        return { ...op, uid: op.uid ?? u('co') };
       default:
         return op;
     }
@@ -1216,6 +1270,10 @@ class Applier {
       }
       case 'set_link':
         return this.setLink(o);
+      case 'create_collection':
+      case 'change_collection':
+      case 'delete_collection':
+        return this.collection(o);
       case 'link':
         return this.setFact({
           op: 'set_fact',
@@ -1406,6 +1464,73 @@ class Applier {
       case 'fold_entity':
         return this.mergeEntities(this.u(o.from), this.u(o.into), true, 'fold');
     }
+  }
+
+  /** W4c.3 (ADR 0124): a collection made, changed or deleted, its whole state kept before and after. */
+  private collection(
+    o: Extract<Op, { op: 'create_collection' | 'change_collection' | 'delete_collection' }>,
+  ): void {
+    // A list's entities: each one's uid (a `$ref` resolved), followed through merges, and in this wiki.
+    const entries = (list: readonly { entity: string; note?: string | undefined }[]) =>
+      list.map((i) => {
+        const e = this.store.follow(this.store.entity(this.u(i.entity)));
+        if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${i.entity}.`);
+        const note = i.note?.trim();
+        return { entity: e.uid, ...(note ? { note } : {}) };
+      });
+    const query = (q: CollectionQuery) => {
+      const c = cleanQuery(q);
+      if (c.memberOf) {
+        const m = this.store.follow(this.store.entity(this.u(c.memberOf)));
+        if (m.wiki_id !== this.wiki || m.deleted)
+          throw new WikiError('NOT_FOUND', `No entity ${c.memberOf}.`);
+        return { ...c, memberOf: m.uid };
+      }
+      return c;
+    };
+    if (o.op === 'create_collection') {
+      if (o.uid !== undefined && this.db.prepare('SELECT 1 FROM collections WHERE uid = ?').get(o.uid))
+        throw new WikiError('INVALID', `${o.uid} already exists: a uid is never reused.`);
+      const uid = o.uid ?? this.store.uid('co');
+      writeCollection(
+        this.store,
+        this.wiki,
+        this.rev,
+        null,
+        {
+          title: o.title,
+          description: o.description?.trim() ?? '',
+          kind: o.list ? 'list' : 'query',
+          items: o.list ? entries(o.list) : [],
+          query: o.query ? query(o.query) : null,
+          deleted: false,
+        },
+        uid,
+      );
+      this.bind(o.ref, 'collection', uid);
+      return;
+    }
+    const row = collectionRow(this.store, this.u(o.collection));
+    if (row.wiki_id !== this.wiki || row.deleted)
+      throw new WikiError('NOT_FOUND', `No collection ${o.collection}.`);
+    if (o.version !== undefined && o.version !== row.version)
+      throw new WikiError(
+        'CONFLICT',
+        `The collection “${row.title}” was changed while you had it open: look at it as it is now, then make your change again.`,
+        { collection: row.uid, version: row.version },
+      );
+    const was = stateOf(row);
+    if (o.op === 'delete_collection') {
+      writeCollection(this.store, this.wiki, this.rev, row.id, { ...was, deleted: true });
+      return;
+    }
+    writeCollection(this.store, this.wiki, this.rev, row.id, {
+      ...was,
+      ...(o.title !== undefined ? { title: o.title } : {}),
+      ...(o.description !== undefined ? { description: o.description.trim() } : {}),
+      ...(o.list !== undefined ? { kind: 'list' as const, items: entries(o.list), query: null } : {}),
+      ...(o.query !== undefined ? { kind: 'query' as const, query: query(o.query), items: [] } : {}),
+    });
   }
 
   /** W4c.2 (ADR 0123): a sidebar link added or removed, recorded as a side effect (a revert undoes it). */
@@ -2520,6 +2645,8 @@ class Applier {
     }
     for (const r of renamedLater)
       this.store.writeState(this.wiki, this.rev, r.kind, r.id, r.goal, this.touched);
+    // W4c.3 (ADR 0124): collections go back to their state before (refused, naming it, if one changed again since).
+    revertCollections(this.store, this.rev, targetId);
     // W3a: what the revision changed outside the versioned records is undone, last first (and recorded the other way
     // round, so a revert of this revert does it again).
     for (const fx of this.db

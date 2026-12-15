@@ -883,6 +883,10 @@ export interface BrowseFilter {
   /** A polity (or any entity) its members belong to, by uid. */
   readonly memberOf?: string;
   readonly hideStubs?: boolean;
+  /** W4c.3 (ADR 0124): words in a name, any it has had (every word, anywhere in the name; a collection's saved query). */
+  readonly text?: string;
+  /** W4c.3: only these entities (by uid). */
+  readonly uids?: readonly string[];
   readonly offset?: number;
   readonly limit?: number;
 }
@@ -925,6 +929,18 @@ export function browse(svc: WikiService, slug: string, date: ReaderDate, f: Brow
     const m = svc.store.entity(f.memberOf);
     where.push(holds('member_of', 'entity'));
     params.member_of = m.id;
+  }
+  // W4c.3: every word of the text in one of its names (the display name, or a name or alias of it or a life, any date).
+  const words = (f.text ?? '').split(/\s+/).filter(Boolean).slice(0, 8);
+  words.forEach((word, i) => {
+    where.push(`(e.display_name LIKE @w${i} ESCAPE '\\' OR EXISTS (SELECT 1 FROM facts n
+       WHERE n.subject_id IN (SELECT e.id UNION SELECT id FROM entities WHERE person_id = e.id)
+         AND n.property IN ('name', 'alias') AND n.deleted = 0 AND n.value_text LIKE @w${i} ESCAPE '\\'))`);
+    params[`w${i}`] = `%${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  });
+  if (f.uids) {
+    where.push('e.uid IN (SELECT value FROM json_each(@uids))');
+    params.uids = JSON.stringify(f.uids);
   }
   const stubSql = `NOT EXISTS (SELECT 1 FROM documents d JOIN blocks b ON b.document_id = d.id
                      WHERE d.entity_id = e.id AND d.deleted = 0 AND b.deleted = 0)`;
@@ -979,6 +995,43 @@ export function browse(svc: WikiService, slug: string, date: ReaderDate, f: Brow
       lifeState: facet('life_state'),
       memberOf: polities,
     },
+  };
+}
+
+/**
+ * W4c.3 (ADR 0124): an entity's header as of the date, for a collection's members: its name, type and identity facts
+ * (its own, then the life the date falls in, else its first), as the entity page's header shows them.
+ */
+export function headerAt(svc: WikiService, slug: string, uid: string, date: ReaderDate) {
+  const w = svc.wiki(slug);
+  const e = svc.store.follow(svc.store.entity(uid));
+  const at = svc.asOf(slug, e.uid, date.spec);
+  const names = at.names.filter((n) => n.truth !== 'false');
+  const name = names.find((n) => n.truth === 'true') ?? names[0];
+  const lifeRange = svc.db.prepare<[number], { property: string; lo: number | null; hi: number | null }>(
+    "SELECT property, value_lo AS lo, value_hi AS hi FROM facts WHERE subject_id = ? AND property IN ('born', 'died') AND deleted = 0",
+  );
+  const inLife = (lifeUid: string) => {
+    const rs = lifeRange.all(svc.store.entity(lifeUid).id);
+    const born = rs.find((x) => x.property === 'born');
+    const died = rs.find((x) => x.property === 'died');
+    return (
+      (born !== undefined || died !== undefined) &&
+      (born?.lo == null || born.lo <= at.date.hi) &&
+      (died?.hi == null || died.hi >= at.date.lo)
+    );
+  };
+  const lives = [...at.incarnations].sort((a, b) => a.ordinal - b.ordinal);
+  const life = lives.find((l) => inLife(l.uid)) ?? lives[0];
+  const pool = [...at.facts, ...(life ? life.facts : [])].map((f) => factWords(svc, w.id, f));
+  return {
+    uid: e.uid,
+    name: name?.name ?? e.display_name,
+    type: e.type_key,
+    typeLabel: svc.store.typeDef(w.id, e.type_key)?.label ?? e.type_key,
+    href: readerHref(e.slug),
+    stub: svc.isStub(e.id),
+    identity: pool.filter((f) => IDENTITY.includes(f.property)).sort(byIdentityOrder(IDENTITY)),
   };
 }
 

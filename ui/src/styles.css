@@ -2233,3 +2233,98 @@ img.ProseMirror-separator {
     display: block;
   }
 }
+
+/* W4c.3 (ADR 0124): collections. */
+.inline-form {
+  display: inline-flex;
+  align-items: end;
+  gap: 0.4rem;
+  margin: 0;
+}
+.save-collection {
+  margin: 0.4rem 0 0.8rem;
+}
+.collection-form {
+  display: grid;
+  gap: 0.5rem;
+  max-width: 36rem;
+  margin: 0.6rem 0 1rem;
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.collection-form.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  max-width: none;
+}
+.collection-form label {
+  display: grid;
+  gap: 0.2rem;
+}
+.collection-form label.check {
+  display: flex;
+  align-items: center;
+}
+.collection-list {
+  list-style: none;
+  padding: 0;
+}
+.collection-list li {
+  margin: 0.5rem 0;
+}
+.collection-members {
+  padding-left: 1.6rem;
+}
+.collection-members li {
+  margin: 0.6rem 0;
+}
+.member-facts {
+  color: var(--muted);
+}
+.member-note {
+  font-style: italic;
+}
+.member-edit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+  margin-top: 0.2rem;
+}
+.member-buttons {
+  display: inline-flex;
+  gap: 0.3rem;
+}
+.member-note-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: end;
+}
+.collection-words {
+  font-weight: 600;
+}
+.collection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.collection-add {
+  margin-top: 0.6rem;
+  padding: 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.collection-note {
+  display: grid;
+  gap: 0.2rem;
+  margin-bottom: 0.4rem;
+}
+.collection-form .form-actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}

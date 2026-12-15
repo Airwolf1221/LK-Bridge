@@ -38,6 +38,7 @@ export const PRIMARY_GROUPS = [
   'Narrative (LK-era)',
   'LK-era readers',
   'Guides',
+  'Collections',
 ] as const;
 export type PrimaryGroup = (typeof PRIMARY_GROUPS)[number];
 
@@ -232,6 +233,11 @@ export const PRIMARY_TOOLS: Readonly<Record<string, PrimaryClass>> = {
   // Guides.
   get_bridge_guide: out('Guides', 'the LK-era guide; wiki_guide replaces it'),
   get_markdown_guide: out('Guides', 'LegendKeeper’s Markdown; wiki_guide topic markdown replaces it'),
+  // W4c.3 (ADR 0124): the owner's collections, read freely; made or changed only when the owner asked.
+  wiki_collection: kept(
+    'Collections',
+    'the owner’s collections: read freely; made or changed only when the owner asked in the conversation',
+  ),
 };
 
 /** Whether a tool is listed in primary: the wiki's own, and the ones this table keeps. */
