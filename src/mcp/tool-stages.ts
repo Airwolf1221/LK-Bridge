@@ -60,6 +60,7 @@ export const STAGES = [
   'W4d',
   'W4e',
   'W5a',
+  'W4f',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -268,6 +269,8 @@ export const TOOL_STAGES: Readonly<Record<string, Stage>> = {
   wiki_collection: 'W4c',
   // W4d.4 (ADR 0131): the feedback log.
   wiki_feedback: 'W4d',
+  // W4f (ADR 0135): type changes, on the owner's instruction.
+  wiki_type: 'W4f',
 };
 
 /** Options that arrived after their tool, each with its words for a person and its stage. */
@@ -296,6 +299,13 @@ export const LATER_OPTIONS: readonly {
     stage: 'W5a',
   },
   { tool: 'wiki_workstream', words: 'wiki_workstream’s close and reopen', stage: 'W5a' },
+  // W4f (ADR 0135).
+  {
+    tool: 'wiki_feedback',
+    words: 'wiki_feedback’s owner statuses and edit (with the owner’s words)',
+    stage: 'W4f',
+  },
+  { tool: 'wiki_guide', words: 'wiki_guide’s topic types for one type', stage: 'W4f' },
 ];
 
 /** A tool's stage: its own (`since`, for tools made from data), else the table's; undefined when neither has one. */

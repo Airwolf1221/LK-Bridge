@@ -39,7 +39,7 @@ export const WIKI_FEEDBACK_DESCRIPTION =
   'The feedback log: what the bridge’s tools did wrong or made hard (wiki_guide topic feedback). It is for the tools, never canon: a disagreement in canon is wiki_ask, a gap in what is known an unresolved point. report: one issue, the smallest reproduction (tool, fewest arguments, no secrets), what happened, what you expected, effect on canon, confidence; the open entries most like it come back first and nothing is filed: note the same issue, or report again with differentFrom. note: another occurrence, a smaller case or a retest. status: reproduced or retested with the note as evidence; fixed (fixedIn), not a defect, won’t fix or duplicate (of) only when the owner asks in this conversation, with ownerWords (their own words). edit (title, kind, severity, items) likewise only with ownerWords. list, read. Cost: none (the wiki only).';
 
 /** The server's stamp: who (the connection), the tools version and the build. */
-function stampOf(ctx: McpToolContext | undefined): FeedbackStamp {
+export function stampOf(ctx: McpToolContext | undefined): FeedbackStamp {
   const v = ctx?.toolsVersion?.version;
   return { author: authorOf(ctx), toolsHash: v?.id ?? null, build: v?.build ?? null };
 }

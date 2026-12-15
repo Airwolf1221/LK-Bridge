@@ -121,6 +121,8 @@ describe('the wiki write tools', () => {
       'wiki_collection',
       // W4d.4 (ADR 0131)
       'wiki_feedback',
+      // W4f (ADR 0135)
+      'wiki_type',
     ]);
     const readers = ['wiki_guide', 'wiki_story', 'wiki_chapter_context', 'wiki_chapter_check'];
     for (const n of names) {

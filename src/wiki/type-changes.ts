@@ -682,3 +682,126 @@ export function typeOpWords(op: TypeOp): string {
       return `changes the type ${op.type}${op.label ? `: “${op.label}”` : ''}`;
   }
 }
+
+// ---------------------------------------------------------------------------------------------- the Types page
+
+export interface TypeFieldRow {
+  readonly key: string;
+  readonly label: string;
+  readonly kind: FieldKind;
+  readonly values?: readonly string[];
+  readonly types?: readonly string[];
+  /** For a type with lives: where a fact of it belongs. */
+  readonly level?: 'person' | 'life' | 'either';
+  readonly single: boolean;
+  readonly about?: string;
+  /** How many facts use it, and on how many entities (for a life-level field: on the lives). */
+  readonly facts: number;
+  readonly entities: number;
+  /** A field every type has (name; main portrait): shown, not changed here. */
+  readonly common: boolean;
+}
+
+export interface TypesPageType {
+  readonly key: string;
+  readonly label: string;
+  readonly about?: string;
+  readonly lives: boolean;
+  readonly lifecycle: readonly string[];
+  /** How many entities are of it. */
+  readonly entities: number;
+  readonly fields: readonly TypeFieldRow[];
+}
+
+/**
+ * W4f (ADR 0135): every type of a wiki for the reader's Types page, with its fields, and the counts of the entities and
+ * facts using each (what a change would have to respect).
+ */
+export function typesPage(
+  store: WikiStore,
+  wikiId: number,
+  single: (key: string) => boolean,
+): TypesPageType[] {
+  const entities = new Map(
+    store.db
+      .prepare<[number], { t: string; n: number }>(
+        'SELECT type_key AS t, COUNT(*) AS n FROM entities WHERE wiki_id = ? AND deleted = 0 GROUP BY type_key',
+      )
+      .all(wikiId)
+      .map((r) => [r.t, r.n]),
+  );
+  // Facts by the subject's type, and (for lives) by the life's person's type.
+  const own = new Map<string, { facts: number; entities: number }>();
+  for (const r of store.db
+    .prepare<[number], { t: string; p: string; n: number; e: number }>(
+      `SELECT e.type_key AS t, f.property AS p, COUNT(*) AS n, COUNT(DISTINCT e.id) AS e FROM facts f
+         JOIN entities e ON e.id = f.subject_id AND e.deleted = 0
+        WHERE f.wiki_id = ? AND f.deleted = 0 GROUP BY e.type_key, f.property`,
+    )
+    .all(wikiId))
+    own.set(`${r.t}:${r.p}`, { facts: r.n, entities: r.e });
+  const onLives = new Map<string, { facts: number; entities: number }>();
+  for (const r of store.db
+    .prepare<[number], { t: string; p: string; n: number; e: number }>(
+      `SELECT pe.type_key AS t, f.property AS p, COUNT(*) AS n, COUNT(DISTINCT e.id) AS e FROM facts f
+         JOIN entities e ON e.id = f.subject_id AND e.deleted = 0 AND e.person_id IS NOT NULL
+         JOIN entities pe ON pe.id = e.person_id
+        WHERE f.wiki_id = ? AND f.deleted = 0 GROUP BY pe.type_key, f.property`,
+    )
+    .all(wikiId))
+    onLives.set(`${r.t}:${r.p}`, { facts: r.n, entities: r.e });
+  return store.typeKeys(wikiId).flatMap((key) => {
+    const def = store.typeDef(wikiId, key);
+    if (!def) return [];
+    const lives = def.incarnations === true;
+    const common = commonFields(def);
+    const fields = [...common, ...def.fields].map((f): TypeFieldRow => {
+      const use = (lives && f.level === 'incarnation' ? onLives : own).get(`${key}:${f.key}`) ?? {
+        facts: 0,
+        entities: 0,
+      };
+      return {
+        key: f.key,
+        label: f.label,
+        kind: kindWords(f.value),
+        ...(f.values ? { values: f.values } : {}),
+        ...(f.entityTypes ? { types: f.entityTypes } : {}),
+        ...(lives
+          ? {
+              level:
+                f.level === 'person'
+                  ? ('person' as const)
+                  : f.level === 'incarnation'
+                    ? ('life' as const)
+                    : ('either' as const),
+            }
+          : {}),
+        single: f.key === 'name' ? false : (f.single ?? single(f.key)),
+        ...(f.about ? { about: f.about } : {}),
+        facts: use.facts,
+        entities: use.entities,
+        common: common.includes(f),
+      };
+    });
+    return [
+      {
+        key,
+        label: def.label,
+        ...(def.about ? { about: def.about } : {}),
+        lives,
+        lifecycle: def.lifecycle ?? [],
+        entities: entities.get(key) ?? 0,
+        fields,
+      },
+    ];
+  });
+}
+
+/** The type operations as one schema (the Types page's change, the agents' tool). */
+export const typeOpSchema = z.discriminatedUnion('op', [
+  addTypeSchema,
+  addFieldSchema,
+  changeFieldSchema,
+  removeFieldSchema,
+  changeTypeSchema,
+]);
