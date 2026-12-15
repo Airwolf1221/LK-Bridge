@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased — W4d.3 Model additions and schema discovery
+
+Fixes from the first enrichment's feedback log ([ADR 0130](adr/0130-w4d3-model-additions-and-schema-discovery.md)).
+
+- **Ships are vessels** (your decision of 15 December): a new type with class, armament, complement, commander, home
+  port, service status and operator, each dated like any fact. It is defined once at start in every wiki; no entity is
+  changed. The new `retype` operation turns an equipment entity into a vessel in a revision you can revert, moving or
+  refusing any fact that would not fit, and saying so.
+- **A death may have an end**, its resuscitation: a life goes on after it and ends at its last death without one. A
+  fact within the death is still flagged; the reader writes "died Isar 1st, 4A 950 (resuscitated Isar 9th, 4A 950)".
+- **Retrospective names** (a posthumous regnal number) are marked so: "later known as … (in use from …)" in the reader,
+  never the name lived under, never flagged as after death, never the page's heading. A name already recorded as lived
+  under can be marked with `wiki_set_facts`, reopening the one it ended.
+- **Agents can read the schema first**: `wiki_guide` topic `types` lists each type's fields, what each holds, how many
+  at a time and whether it belongs to the person or one life; refusals name the types, fields or values allowed.
+- **Small fixes**: an empty document takes its first paragraph without an anchor; `bridge_info` reports LegendKeeper
+  (frozen) apart from the wiki (live and writable); the guide shows a block with a mention.
+- One upgrade at start, logged with its counts. No migration, no new setting, no re-import.
+
 ## Unreleased — W4d.2 The prose check and name resolution
 
 Fixes from the first enrichment's feedback log ([ADR 0129](adr/0129-w4d2-the-prose-check-and-name-resolution.md)).

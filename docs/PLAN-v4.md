@@ -255,7 +255,10 @@ lasted is a span; contests and findings follow their facts; references allocated
 one-at-a-time facts warned of; the name held as of a date; sweep runs that don't double up; start-up upgrades, migration
 0018). **W4d.2** ([ADR 0129](adr/0129-w4d2-the-prose-check-and-name-resolution.md)): the prose check flags only clear
 claims (the owner's rule); fewer false names (possessives, adjacent names, ranks, labels, adjectives, Ages, whole
-terms); candidates ranked by the document's subject and mentions, with type and why; no image answers a name lookup.
+terms); candidates ranked by the document's subject and mentions, with type and why; no image answers a name lookup. **W4d.3**
+([ADR 0130](adr/0130-w4d3-model-additions-and-schema-discovery.md)): the `vessel` type and the `retype` operation; a
+death with an end (a resuscitation); retrospective names; `wiki_guide` topic `types`; an empty document's first insert;
+`bridge_info` separates LegendKeeper from the wiki.
 
 ### W5: maps, timelines and the gallery
 
