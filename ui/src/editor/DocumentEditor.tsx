@@ -40,6 +40,7 @@ import {
   type Trigger,
 } from './behaviour';
 import { storedHref } from './extensions';
+import { NewEntityForm } from '../reader/facts';
 import {
   addTheirs,
   caretInBlock,
@@ -1215,6 +1216,26 @@ function NameRow({
   onChoose: (c: NameChoice | null) => void;
 }) {
   const [stubType, setStubType] = useState(types.find((t) => t.key === 'person')?.key ?? types[0]?.key ?? '');
+  // W4c.2: "More…" makes the entity now, with its identity facts (close names asked about first), and links to it.
+  const [more, setMore] = useState(false);
+  if (more)
+    return (
+      <li className="editor-name">
+        <p>
+          <strong>“{name.name}”</strong> <span className="muted small-text">in “{name.sentence}”</span>
+        </p>
+        <NewEntityForm
+          compact
+          name={name.name}
+          {...(stubType ? { type: stubType } : {})}
+          onMade={(e) => {
+            setMore(false);
+            onLink({ uid: e.uid, name: e.name, type: e.type });
+          }}
+          onCancel={() => setMore(false)}
+        />
+      </li>
+    );
   return (
     <li className="editor-name">
       <p>
@@ -1253,6 +1274,9 @@ function NameRow({
               onClick={() => stubType && onChoose({ name: name.name, stub: { type: stubType } })}
             >
               Make a stub
+            </button>
+            <button type="button" onClick={() => setMore(true)} title="Make it now, with its identity facts">
+              More…
             </button>
           </span>
           <button

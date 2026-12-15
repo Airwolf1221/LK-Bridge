@@ -68,6 +68,9 @@ describe.runIf(LINUX)('the shared liveness helper, against the kernel', () => {
     // Ctrl-Z stops the whole job: the script and its child.
     process.kill(script, 'SIGSTOP');
     process.kill(child, 'SIGSTOP');
+    // Both stopped as the kernel reports them: a signal is delivered asynchronously, so the child can read as stopped
+    // before its parent does (CI once saw the chain without the parent).
+    await until(script, /^[Tt]$/);
     await until(child, /^[Tt]$/);
     // The child is killed; its frozen parent cannot reap it.
     process.kill(child, 'SIGKILL');
@@ -90,6 +93,9 @@ describe.runIf(LINUX)('the shared liveness helper, against the kernel', () => {
     const before = Date.now();
     process.kill(script, 'SIGSTOP');
     process.kill(child, 'SIGSTOP');
+    // Both stopped as the kernel reports them: a signal is delivered asynchronously, so the child can read as stopped
+    // before its parent does (CI once saw the chain without the parent).
+    await until(script, /^[Tt]$/);
     await until(child, /^[Tt]$/);
     const info = inspectProcess(child);
     expect(info.kind).toBe('frozen');
@@ -213,6 +219,9 @@ describe.runIf(LINUX)('the off-site runs and the dashboard check for themselves'
     expect(w.store.run(id)!.pidStart).toMatch(/:\d+$/);
     process.kill(script, 'SIGSTOP');
     process.kill(child, 'SIGSTOP');
+    // Both stopped as the kernel reports them: a signal is delivered asynchronously, so the child can read as stopped
+    // before its parent does (CI once saw the chain without the parent).
+    await until(script, /^[Tt]$/);
     await until(child, /^[Tt]$/);
     process.kill(child, 'SIGKILL');
     await until(child, /^Z$/);
@@ -233,6 +242,9 @@ describe.runIf(LINUX)('the off-site runs and the dashboard check for themselves'
     const id = w.store.startRun({ kind: 'restore', trigger: 'cli', folder: 'x', pid: child });
     process.kill(script, 'SIGSTOP');
     process.kill(child, 'SIGSTOP');
+    // Both stopped as the kernel reports them: a signal is delivered asynchronously, so the child can read as stopped
+    // before its parent does (CI once saw the chain without the parent).
+    await until(script, /^[Tt]$/);
     await until(child, /^[Tt]$/);
     const svc = service();
     const st = (await svc.status()) as {
@@ -274,6 +286,9 @@ describe.runIf(LINUX)('the off-site runs and the dashboard check for themselves'
     spawned.push(sh);
     process.kill(script, 'SIGSTOP');
     process.kill(child, 'SIGSTOP');
+    // Both stopped as the kernel reports them: a signal is delivered asynchronously, so the child can read as stopped
+    // before its parent does (CI once saw the chain without the parent).
+    await until(script, /^[Tt]$/);
     await until(child, /^[Tt]$/);
     process.kill(child, 'SIGKILL');
     await until(child, /^Z$/);

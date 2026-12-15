@@ -347,3 +347,44 @@ test('the owner’s editor: click a passage, type, save, done', async ({ page })
   expect(spill).toBeLessThanOrEqual(1);
   expect(problems).toEqual([]);
 });
+
+/**
+ * W4c.2 (ADR 0123): facts edited where the reader shows them, and a new entity, in a real browser on the trial: a
+ * life's fact opens its form in place, a new value is said and saved as one revision, and the page says so; the form
+ * fits a phone's width; "New" makes a stub. Nothing the CSP refuses, no page error, no refused request.
+ */
+test('the owner’s facts in place, and a new entity', async ({ page }) => {
+  const problems = watch(page);
+  await signIn(page, '/ui/w/Mehrana%20al-Khalid?wiki=trial');
+  const lives = page.getByTestId('lives');
+  await expect(lives).toContainText('Mehrani');
+  const row = lives.locator('.fact-editable', { hasText: 'Mehrani' }).first();
+  await row.getByRole('button', { name: /^Edit / }).click();
+  const form = page.getByTestId('fact-editor');
+  await expect(form).toBeVisible();
+  const value = form.getByRole('textbox', { name: 'Naming culture' });
+  await value.fill('Mehrani of the Reach');
+  await expect(form.getByTestId('new-value')).toBeVisible();
+  await form.getByRole('combobox', { name: 'From: precision' }).selectOption('year');
+  await form.getByRole('textbox', { name: 'From' }).fill('5A 906');
+  await expect(form.getByTestId('date-start-words')).toContainText('Reads as 5A 906');
+  // Its phone width: the form fits, nothing spills sideways.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await form.scrollIntoViewIfNeeded();
+  mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: `${SHOTS}/fact-form-phone.png` });
+  const spill = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(spill).toBeLessThanOrEqual(1);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await form.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByTestId('saved-note')).toContainText('Saved as r_');
+  await expect(lives).toContainText('Mehrani of the Reach');
+
+  await page.getByRole('navigation', { name: 'The wiki' }).getByRole('link', { name: 'New' }).click();
+  const make = page.getByTestId('new-entity');
+  await make.getByRole('textbox', { name: 'Name', exact: true }).fill('Seren Vale');
+  await make.getByRole('button', { name: 'Make it', exact: true }).click();
+  await expect(heading(page)).toHaveText('Seren Vale');
+  await expect(page.getByTestId('stub-note')).toBeVisible();
+  expect(problems).toEqual([]);
+});

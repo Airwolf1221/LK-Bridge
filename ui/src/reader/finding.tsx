@@ -6,7 +6,7 @@
 import { useState, type FormEvent } from 'react';
 import { Badge, Empty, ErrorNote, Loading } from '../components';
 import { useRoute } from '../router';
-import { TYPE_NAMES, WLink, useGo, useReadApi } from './common';
+import { TYPE_NAMES, WLink, useGo, useReadApi, useReaderInfo } from './common';
 
 interface SearchData {
   names: {
@@ -69,6 +69,7 @@ export function SearchView() {
     q ? `search?q=${encodeURIComponent(q)}${type ? `&type=${encodeURIComponent(type)}` : ''}` : null,
   );
   const types = useReadApi<{ types: TypeCount[] }>('browse?limit=1');
+  const writable = useReaderInfo()?.writable === true;
   return (
     <article>
       <h1>Search{q ? `: “${q}”` : ''}</h1>
@@ -113,7 +114,16 @@ export function SearchView() {
           <section>
             <h2>Names</h2>
             {r.data.names.length === 0 ? (
-              <Empty>No entity has had that name.</Empty>
+              <>
+                <Empty>No entity has had that name.</Empty>
+                {writable && (
+                  <p className="small-text">
+                    <WLink href="/w/new" extra={{ name: q, ...(type ? { type } : {}) }}>
+                      Make “{q}” a new entity
+                    </WLink>
+                  </p>
+                )}
+              </>
             ) : (
               <ul className="plain-list">
                 {r.data.names.map((n) => (
@@ -196,7 +206,8 @@ export function BrowseView() {
   params.set('limit', '100');
   const r = useReadApi<BrowseData>(`browse?${params.toString()}`);
   const set = (k: (typeof FILTERS)[number], v: string) => {
-    const next: Record<string, string> = { ...f, [k]: v, offset: '' };
+    // Any change starts at the first page, except a change of page itself: reset first, then apply.
+    const next: Record<string, string> = { ...f, offset: '', [k]: v };
     // A new type starts its filters afresh.
     if (k === 'type') for (const x of ['species', 'culture', 'lifeState', 'memberOf']) next[x] = '';
     go('/w/browse', Object.fromEntries(Object.entries(next).filter(([, x]) => x !== '')));

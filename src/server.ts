@@ -166,6 +166,12 @@ export function activityObserver(
   };
 }
 
+/**
+ * Requests that stay open by design (ADR 0123 amendment, OPS): still on the list of what is running, marked
+ * `longLived`, so the watchdog never reports one as "request still running".
+ */
+export const LONG_LIVED: ReadonlySet<string> = new Set(['/api/admin/stream']);
+
 /** Strips query strings from logged URLs: no code, state or stray token ever reaches the log. */
 function pathOnly(url: string): string {
   return url.split('?')[0] ?? '';
@@ -249,7 +255,12 @@ export async function buildServer(
     const url = pathOnly(req.url);
     if (url !== '/mcp' && !url.startsWith('/mcp/')) {
       const a = {
-        end: processActivities.begin('request', `${req.method} ${url}`, { method: req.method, url }),
+        end: processActivities.begin('request', `${req.method} ${url}`, {
+          method: req.method,
+          url,
+          // The dashboard's event stream stays open as long as a tab does: it is not a slow request.
+          ...(LONG_LIVED.has(url) ? { longLived: true } : {}),
+        }),
         answered: false,
         closed: false,
       };

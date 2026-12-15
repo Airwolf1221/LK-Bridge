@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any -- parsed JSON replies and mock data in tests */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { systemClock } from '../../src/lk/index.js';
+import { processActivities } from '../../src/observability/watchdog.js';
+import { LONG_LIVED } from '../../src/server.js';
 import { LkModel } from '../jobs/lk-model.js';
 import {
   PROJECT,
@@ -41,6 +43,21 @@ const runJob = async (name: string) => {
 };
 
 describe('the live stream', () => {
+  it('is on the list of what is running, marked long-lived, so it is never “request still running”', async () => {
+    const c = await connect();
+    await c.waitFor((f) => f.event === 'hello');
+    const stream = processActivities.running().find((a) => a.name === 'GET /api/admin/stream');
+    expect(stream?.fields).toMatchObject({ method: 'GET', url: '/api/admin/stream', longLived: true });
+    expect(LONG_LIVED.has('/api/admin/stream')).toBe(true);
+    // An ordinary request is not marked.
+    expect(
+      processActivities
+        .running()
+        .filter((a) => a.fields.longLived === true)
+        .map((a) => a.name),
+    ).toEqual(['GET /api/admin/stream']);
+  });
+
   it('needs the owner session and says so in JSON', async () => {
     const r = await stack.get('/api/admin/stream', { cookie: null });
     expect(r.status).toBe(401);

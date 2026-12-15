@@ -219,6 +219,13 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/wiki/edit/save': { kind: 'no' },
   'POST /api/admin/wiki/edit/names': { kind: 'no' },
   'POST /api/admin/wiki/edit/refs': { kind: 'no' },
+  // W4c.2 (ADR 0123): the owner's facts, names, links, new entities and documents (each save a wiki revision).
+  'POST /api/admin/wiki/edit/date': { kind: 'no' },
+  'POST /api/admin/wiki/edit/facts': { kind: 'no' },
+  'POST /api/admin/wiki/edit/rename': { kind: 'no' },
+  'POST /api/admin/wiki/edit/link': { kind: 'no' },
+  'POST /api/admin/wiki/edit/entity': { kind: 'no' },
+  'POST /api/admin/wiki/edit/document': { kind: 'no' },
   'POST /api/admin/snapshots/runs/:id/abandon': { kind: 'no' },
   'POST /api/admin/snapshots/restores/:id/finish': { kind: 'no' }, // makes a proposal
   'POST /api/admin/snapshots/restore': { kind: 'no' }, // makes a proposal

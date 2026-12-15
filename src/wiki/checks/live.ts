@@ -1230,16 +1230,31 @@ export function linkNames(
 /** The kinds of finding the revision checks raise and resolve (identity copies are the import's). */
 export const REVISION_KINDS: readonly FindingKind[] = ['lifespan', 'prose', 'deduction'];
 
-/** Blocks with open prose findings on entities whose identity facts this revision changed (examined again). */
+/**
+ * W4c.2 (ADR 0123): the most passages a changed identity value sends back to the prose check (those mentioning the
+ * entity, newest first). Older passages past it are checked when they are next edited: the bound keeps a save of a much
+ * mentioned entity's race quick (300 passages re-read and flagged took about 20 ms on the fixture world).
+ */
+export const PROSE_RECHECK_MENTIONS = 1_000;
+
+/**
+ * Blocks to examine again for the prose check: those with open prose findings on entities whose identity facts this
+ * revision changed (so they resolve), and (W4c.2, ADR 0123) the passages that mention an entity whose race, naming
+ * culture or life state changed, so prose that now disagrees with the fact is flagged (names are not: a rename never
+ * makes the words written before it wrong).
+ */
 export function proseRecheck(store: WikiStore, changed: readonly Changed[]): number[] {
   const subjects = new Set<number>();
+  const valued = new Set<number>();
   for (const c of changed) {
     if (c.kind !== 'fact') continue;
     const f = store.fact(c.id);
     if (['culture', 'species', 'life_state', 'name', 'alias'].includes(f.property)) {
       const e = store.entity(f.subject_id);
-      subjects.add(e.id);
-      if (e.person_id !== null) subjects.add(e.person_id);
+      const ids = [e.id, ...(e.person_id !== null ? [e.person_id] : [])];
+      for (const id of ids) subjects.add(id);
+      if ((IDENTITY_PROPERTIES as readonly string[]).includes(f.property))
+        for (const id of ids) valued.add(id);
     }
   }
   const out = new Set<number>();
@@ -1250,6 +1265,24 @@ export function proseRecheck(store: WikiStore, changed: readonly Changed[]): num
       )
       .all(s))
       out.add(item_id);
+  if (valued.size) {
+    // The entity, its person and every life of it: a passage may mention any of them.
+    const all = new Set(valued);
+    for (const id of valued)
+      for (const { id: life } of store.db
+        .prepare<[number], { id: number }>('SELECT id FROM entities WHERE person_id = ? AND deleted = 0')
+        .all(id))
+        all.add(life);
+    const ids = [...all];
+    for (const { from_id } of store.db
+      .prepare<number[], { from_id: number }>(
+        `SELECT DISTINCT r.from_id FROM refs r JOIN blocks b ON b.id = r.from_id AND b.deleted = 0
+          WHERE r.from_kind = 'block' AND r.rel = 'mention' AND r.to_kind = 'entity' AND r.to_id IN (${ids.map(() => '?').join(', ')})
+          ORDER BY r.from_id DESC LIMIT ${PROSE_RECHECK_MENTIONS}`,
+      )
+      .all(...ids))
+      out.add(from_id);
+  }
   return [...out];
 }
 

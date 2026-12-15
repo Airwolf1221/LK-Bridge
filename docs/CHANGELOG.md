@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased — W4c.2 Facts in place, and new pages
+
+The owner edits facts and makes pages in the reader ([ADR 0123](adr/0123-w4c2-facts-and-new-pages.md)), by the owner's
+decisions of 14 December.
+
+- **Every fact the reader shows can be edited, added or retracted where it is shown**: identity facts and each life's,
+  every name with its dates, memberships and offices, where it is, other facts, relationship participants and phases,
+  an event's date on the lived timeline. Click it (or Edit); **Add a fact** where you are.
+- **The form follows the field**: text; a name; race, naming culture and life state with the values in use suggested (a
+  new one said, never refused); one of a list; an entity searched by any name it has had; a date.
+- **Dates in the world's calendar**: a day, a month, a year, about, between, at an event, before or after events, or
+  unknown. Said back in words as you type ("Reads as c. 5A 910 (± 2 years)"), refused in words when they can't be read.
+- **The rest of the form**: from and until (each a date or an event); Established, Necessary deduction (cite the facts it
+  follows from) or Explicitly unresolved (opens its question); a note; the person or one life (a move is allowed).
+- **A save is one revision by you**, on Wiki review with Revert; the live checks run and what they find is said. Prose
+  that now disagrees with a changed race, naming culture or life state is flagged, for agents' changes too.
+- **Someone else changed it meanwhile**: theirs is shown beside yours, nothing saved until you choose (Save mine anyway,
+  or Take theirs).
+- **A new name from a date**: earlier wording is never rewritten.
+- **Dependencies and related sources**: add or remove a link (revertible).
+- **New**: a new entity from the navigation, from a search that found nothing, or from "More…" by an unlinked name in the
+  editor: type, name and identity facts, all optional. Close names are asked about first ("Is this the same as …?"),
+  never blocking. It starts as a stub.
+- **+ New document** on an entity: a title and scope, opening straight in the editor.
+- **Links are recorded by what they join, never their ids**, for `set_link` and for merges: reverting a link's
+  addition or removal, or a merge, after other links have come and gone never touches another link.
+- **Empty passages survive the editor's own copy and paste** (W4c.1 dropped them with Word's spacing paragraphs).
+- **The nightly sweep no longer blocks the bridge**: `wiki_sweep next` took about 45 s a call on the live wiki (about 18
+  minutes at three times Arkona's size); now under 100 ms (p95 84 ms at three times), budgeted in the perf job.
+- **Wiki review's open findings are read a page at a time**, newest first from an index, never sorted whole (budgeted:
+  a page of 50 among 50,000 under 50 ms).
+- **An open dashboard tab is no longer "request still running"** in the journal every minute.
+- **Browse's Next and Previous work** (Next did nothing).
+- **Deploy**: migration 0014, indexes only, applied on start. No new settings. **No re-import** (`IMPORT_VERSION`
+  unchanged). The live wiki is editable in primary; the trial always.
+
 ## Unreleased — W4c.1 The prose editor (and the test-flake tidy)
 
 The owner writes the wiki's prose in the reader ([ADR 0122](adr/0122-w4c1-the-prose-editor.md)), by the owner's
