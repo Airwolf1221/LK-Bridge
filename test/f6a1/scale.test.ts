@@ -63,7 +63,14 @@ describe('Accept all at Arkona’s scale', () => {
     expect(bulk.lagMaxMs).toBeLessThan(500);
     for (const x of samples) expect(x.lagMaxMs, x.step).toBeLessThan(500);
     // The heap: within a fixed bound of where it started, after every request.
-    for (const x of samples) expect(x.heapMb - startHeapMb, x.step).toBeLessThan(64);
+    // On a failure the whole series is said (MB above the start after each step), so a runner's oddity can be told from
+    // growth: once CI saw +65 MB at reload 12 where a local run ends 2 MB below its start.
+    const series = samples.map((x) => `${x.step} ${(x.heapMb - startHeapMb).toFixed(1)}`).join(', ');
+    for (const x of samples)
+      expect(
+        x.heapMb - startHeapMb,
+        `${x.step} (start ${startHeapMb.toFixed(1)} MB; ${series})`,
+      ).toBeLessThan(64);
     // RSS: the bulk accept does not step it up, and the reloads do not grow it pass by pass.
     expect(bulk.rssMb - startRssMb).toBeLessThan(128);
     const reloads = samples.filter((x) => x.step.startsWith('reload'));
