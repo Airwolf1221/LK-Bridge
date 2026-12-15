@@ -7,7 +7,7 @@
  *   understood and gives a clear message for a date it cannot read. The date (`asOf`) and the wiki (`wiki`) are part of
  *   the address, carried from page to page, so a shared link keeps them.
  * - Addresses: `/w/<entity address>` (its uid, a former name or address too), `/w/<address>/<document or view>`,
- *   `/w/doc/<document>`, `/w/story/<story>` (W4b.1), `/w/search`, `/w/browse`, `/w/geography`, `/w/documents`, `/w/chronology`; `#b_…` reaches a
+ *   `/w/doc/<document>`, `/w/story/<story>` (W4b.1), `/w/search`, `/w/browse`, `/w/geography`, `/w/documents`, `/w/chronology`, `/w/gallery` (W5a.2); `#b_…` reaches a
  *   block. W4c.2: `/w/new` (`?name=&type=`) makes an entity, where the wiki is writable.
  */
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
@@ -38,6 +38,8 @@ import {
 
 /** W4c.2: "New" is a form of the owner's, in the forms' own chunk. */
 const NewEntityPage = lazy(() => import('../reader/facts').then((m) => ({ default: m.NewEntityPage })));
+/** W5a.2 (ADR 0134): the wiki-wide Gallery, in the gallery's own chunk. */
+const GalleryPage = lazy(() => import('../reader/gallery').then((m) => ({ default: m.GalleryPage })));
 
 function DateControl({ info }: { info: InfoData | undefined }) {
   const { asOf, wiki } = useReaderParams();
@@ -178,6 +180,12 @@ function Body() {
   if (first === 'documents') return <DocumentsView />;
   if (first === 'chronology') return <ChronologyView />;
   if (first === 'collections') return <CollectionsView />;
+  if (first === 'gallery')
+    return (
+      <Suspense fallback={<Loading />}>
+        <GalleryPage />
+      </Suspense>
+    );
   if (first === 'collection' && second) return <CollectionView key={second} uid={second} />;
   if (first === 'new')
     return (
@@ -245,6 +253,9 @@ export function ReaderPage() {
             </WLink>
             <WLink href="/w/collections" className={path.startsWith('/w/collection') ? 'on' : ''}>
               Collections
+            </WLink>
+            <WLink href="/w/gallery" className={path.startsWith('/w/gallery') ? 'on' : ''}>
+              Gallery
             </WLink>
             {info.data?.writable && (
               <WLink href="/w/new" className={path.startsWith('/w/new') ? 'on' : ''}>

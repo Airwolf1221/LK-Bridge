@@ -280,6 +280,12 @@ interface StepRecord {
   ms: number;
 }
 
+/**
+ * W5a.2 (ADR 0134): what of the wiki's image directory goes off-site, as ordered rclone filter rules (the first that
+ * matches decides): never the thumbnails, every finished image, nothing else.
+ */
+export const WIKI_IMAGE_FILTERS: readonly string[] = ['- thumbs/**', '+ *.webp', '- **'];
+
 export class OffsiteRunner {
   readonly store: OffsiteDb;
   private readonly now: () => number;
@@ -685,7 +691,10 @@ export class OffsiteRunner {
           });
         }
         // W2b (ADR 0108): the wiki's images, each sent once (a file never changes; its name is its fingerprint). Only
-        // finished files (*.webp), never one still being written.
+        // finished files (*.webp), never one still being written. W5a.2 (ADR 0134): never the thumbnails (thumbs/),
+        // which are derived and made again from the images when wanted. Ordered --filter rules, first match wins, and
+        // no --include or --exclude beside them: rclone takes every --include before any --exclude whatever their
+        // order on the command line, so `--exclude thumbs/** --include *.webp` would send the thumbnails.
         const images = this.o.wikiImageDir;
         if (images && (await exists(images))) {
           plan.push({
@@ -695,8 +704,7 @@ export class OffsiteRunner {
               images,
               `${CRYPT_REMOTE}:wiki-images`,
               '--ignore-existing',
-              '--include',
-              '*.webp',
+              ...WIKI_IMAGE_FILTERS.flatMap((rule) => ['--filter', rule]),
             ],
           });
         }

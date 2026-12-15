@@ -3,12 +3,22 @@
  * copies go with the bridge's; each image goes once (`--ignore-existing`: a file already on Drive is never sent again,
  * whatever its time); a restore pulls both and checks that every image the wiki refers to is there and whole.
  */
-import { readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { relativePathOf, WikiImageFiles } from '../../src/wiki/images/store.js';
+import { thumbPathOf } from '../../src/wiki/images/thumbs.js';
 import { WikiService } from '../../src/wiki/service.js';
 import { ARKONA_CALENDAR } from '../wiki/helpers.js';
 import { makeWorld, type World } from './world.js';
@@ -46,6 +56,11 @@ afterEach(async () => {
 describe('the off-site copy of the wiki', () => {
   it('copies its database copies and sends each image once, never again', async () => {
     await wikiWith(2);
+    // W5a.2 (ADR 0134): a thumbnail (derived, made again on request) and a file still being written sit beside them.
+    const thumb = join(imageDir, thumbPathOf(shas[0]!, 320));
+    mkdirSync(dirname(thumb), { recursive: true });
+    writeFileSync(thumb, 'thumbnail');
+    writeFileSync(join(imageDir, 'upload.part'), 'half written');
     const id = await w.runner({ wikiImageDir: imageDir }).copy('request');
     expect(w.store.run(id)!.state).toBe('succeeded');
     expect(readdirSync(join(w.remote, 'database'))).toContain('wiki-nightly-20261113T041600Z.db.gz');
@@ -53,7 +68,18 @@ describe('the off-site copy of the wiki', () => {
     for (const sha of shas)
       expect(readFileSync(onDrive(sha))).toEqual(readFileSync(join(imageDir, relativePathOf(sha))));
     const step = w.calls().find((c) => c.cmd === 'copy' && c.argv[2] === 'lkcrypt:wiki-images')!;
-    expect(step.argv).toEqual(expect.arrayContaining(['--ignore-existing', '--include', '*.webp']));
+    expect(step.argv).toContain('--ignore-existing');
+    // W5a.2 (ADR 0134): ordered --filter rules (the first that matches decides), never --include or --exclude beside
+    // them: rclone takes every --include before any --exclude, whatever their order, so *.webp would take thumbs/ too.
+    const rules = step.argv.flatMap((a, i) => (a === '--filter' ? [step.argv[i + 1]] : []));
+    expect(rules).toEqual(['- thumbs/**', '+ *.webp', '- **']);
+    expect(step.argv).not.toContain('--include');
+    expect(step.argv).not.toContain('--exclude');
+    // What reached Drive: the images, never the thumbnail nor the unfinished file.
+    expect(readdirSync(join(w.remote, 'wiki-images'), { recursive: true }).map(String).sort()).toEqual(
+      expect.not.arrayContaining([expect.stringMatching(/thumbs|upload\.part/)]),
+    );
+    expect(existsSync(join(w.remote, 'wiki-images', thumbPathOf(shas[0]!, 320)))).toBe(false);
 
     // The local file's time changes (as after a restore): it is not sent again. A new image is.
     const sentAt = statSync(onDrive(shas[0]!)).mtimeMs;

@@ -240,6 +240,14 @@ const ROUTES: Record<string, Route> = {
   'POST /api/admin/wiki/edit/collection/delete': { kind: 'no' },
   // W4e (ADR 0132): retiring a document, one owner revision in the wiki (revertible; no LegendKeeper request).
   'POST /api/admin/wiki/edit/retire': { kind: 'no' },
+  // W5a.2 (ADR 0134): the gallery's owner edits (one revision each) and the art import; never a credential change.
+  'POST /api/admin/wiki/gallery/note': { kind: 'no' },
+  'POST /api/admin/wiki/gallery/link': { kind: 'no' },
+  'POST /api/admin/wiki/gallery/main-portrait': { kind: 'no' },
+  'POST /api/admin/wiki/gallery/bulk': { kind: 'no' },
+  'POST /api/admin/wiki/gallery/import/file': { kind: 'no' },
+  'POST /api/admin/wiki/gallery/import/discard': { kind: 'no' },
+  'POST /api/admin/wiki/gallery/import/start': { kind: 'no' },
   'POST /api/admin/snapshots/runs/:id/abandon': { kind: 'no' },
   'POST /api/admin/snapshots/restores/:id/finish': { kind: 'no' }, // makes a proposal
   'POST /api/admin/snapshots/restore': { kind: 'no' }, // makes a proposal

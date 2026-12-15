@@ -168,6 +168,14 @@ export interface SearchHit {
     retrospective?: true;
     stub?: boolean;
   })[];
+  /** FB-035: documents whose scope (the lines saying what each covers) holds every word searched for. */
+  readonly scopes?: readonly {
+    document: string;
+    documentName: string;
+    entity: string | null;
+    entityName: string | null;
+    scope: readonly string[];
+  }[];
 }
 
 /** A typed link (W2a.2): to an entity, a document of it, or a wiki-level document alone. */
@@ -782,6 +790,8 @@ export class WikiService {
     /** W4b.1 (ADR 0120): a narrative document's fields; a wiki-level document the wiki superseded. */
     narrative?: Narrative;
     superseded?: Superseded;
+    /** FB-035: the lines saying what the document covers (routing), empty when it has none. */
+    scope: string[];
     blocks: { uid: string; content: BlockContent; text: string }[];
   } {
     const d = this.store.document(uid);
@@ -797,6 +807,7 @@ export class WikiService {
       entity: d.entity_id !== null ? this.store.uidOf('entity', d.entity_id) : null,
       kind: d.kind,
       folder: d.folder,
+      scope: JSON.parse(d.scope) as string[],
       ...(d.narrative ? { narrative: JSON.parse(d.narrative) as Narrative } : {}),
       ...(d.superseded ? { superseded: JSON.parse(d.superseded) as Superseded } : {}),
       blocks: blocks.map((b) => ({
@@ -886,7 +897,15 @@ export class WikiService {
         say,
       );
       if (j.truth === 'false' && !includeFalse) continue;
-      out.push({ ...this.factView(f, say), ...j });
+      const view = this.factView(f, say);
+      // FB-027: past a death's end, it is still true that it happened, and the answer says it was undone.
+      const undone =
+        f.property === 'died' && f.end_date !== null && j.truth !== 'false' && q.lo > f.end_hi
+          ? {
+              reason: `It happened, and was undone: resuscitated ${view.end ?? 'later'}. The person lives again.`,
+            }
+          : {};
+      out.push({ ...view, ...j, ...undone });
     }
     return out;
   }
@@ -912,9 +931,21 @@ export class WikiService {
         "SELECT f.* FROM facts f JOIN entities r ON r.id = f.subject_id WHERE f.value_entity = ? AND f.property = 'participant' AND f.deleted = 0 AND r.type_key = 'relationship' AND r.deleted = 0",
       )
       .all(e.id);
+    // FB-034: a relationship is listed once, however many participant facts name the entity (a duplicate, or its
+    // participation recorded at two dates): the one judged most certain gives its role and participation.
+    const rank = (t: string) => ['true', 'possibly', 'contested', 'unresolved'].indexOf(t);
+    const seen = new Map<number, number>();
     for (const p of parts) {
       const j = judge(this.store, p, q, say);
       if (j.truth === 'false') continue;
+      const at = seen.get(p.subject_id);
+      if (at !== undefined) {
+        const had = relationships[at]!;
+        if (rank(j.truth) >= 0 && (rank(had.participation) < 0 || rank(j.truth) < rank(had.participation)))
+          relationships[at] = { ...had, role: p.role, participation: j.truth };
+        continue;
+      }
+      seen.set(p.subject_id, relationships.length);
       const rel = this.store.entity(p.subject_id);
       const phases = this.db
         .prepare<[number], FactRow>(
@@ -1168,7 +1199,36 @@ export class WikiService {
         ...(f.property === 'name' && f.role === 'retrospective' ? { retrospective: true as const } : {}),
         ...(stub ? { stub: true } : {}),
       }));
-    return { blocks, facts };
+    // FB-035: a scope is a few lines per document, not indexed: every word searched for, in any of its lines.
+    const words = text
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((x) => x.length > 1);
+    const scopes = words.length
+      ? this.db
+          .prepare<
+            [number],
+            { duid: string; dname: string; scope: string; euid: string | null; ename: string | null }
+          >(
+            `SELECT d.uid AS duid, d.name AS dname, d.scope, e.uid AS euid, e.display_name AS ename
+               FROM documents d LEFT JOIN entities e ON e.id = d.entity_id
+              WHERE d.wiki_id = ? AND d.deleted = 0 AND d.scope <> '[]' ORDER BY d.id`,
+          )
+          .all(w.id)
+          .filter((d) => {
+            const lower = (JSON.parse(d.scope) as string[]).join(' ').toLowerCase();
+            return words.every((x) => lower.includes(x));
+          })
+          .slice(0, limit)
+          .map((d) => ({
+            document: d.duid,
+            documentName: d.dname,
+            entity: d.euid,
+            entityName: d.ename,
+            scope: JSON.parse(d.scope) as string[],
+          }))
+      : [];
+    return { blocks, facts, ...(scopes.length ? { scopes } : {}) };
   }
 
   /** A record's history: every change, oldest first, with the revision that made it. */

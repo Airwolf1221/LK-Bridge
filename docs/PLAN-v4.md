@@ -280,7 +280,7 @@ first; an agent's suggestions land as facts, revertible; authority stays Unrevie
   operations, reverted exactly; an agent's authority or canon note needs the owner's cited ruling; the main portrait is
   a dated fact; images apply as of their dated period in the header, the gallery's data and `wiki_image`; the queues
   (unidentified, unreviewed, by batch); `wiki_guide` topic `gallery`; the clear faults of the feedback export fixed.
-- **W5a.2** (ADR 0134): the Gallery tab on every entity page
+- **W5a.2** ([ADR 0134](adr/0134-w5a2-the-gallery-thumbnails-and-art-import.md)): the Gallery tab on every entity page
   and the wiki-wide Gallery page (filters, the Unreviewed queue with its count, multi-select and bulk change as one
   revision, keys for each authority level), an image's own page and the lightbox; thumbnails, served owner-only in both
   modes and kept out of the off-site sync; art import (files or a ZIP, a background job, deduplicated, safe); every

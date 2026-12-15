@@ -2419,3 +2419,214 @@ img.ProseMirror-separator {
   gap: 0.5rem;
   align-items: center;
 }
+
+/* W5a.2 (ADR 0134): the gallery: tiles, an image with its notes, the lightbox, the Gallery page and Import. */
+.gallery-grid {
+  list-style: none;
+  margin: 0.5rem 0 1rem;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+  gap: 0.75rem;
+}
+.gallery-tile {
+  margin: 0;
+  border-radius: var(--radius);
+  border: 2px solid transparent;
+  padding: 2px;
+}
+.gallery-tile.tile-selected {
+  border-color: var(--accent);
+  background: var(--panel-2);
+}
+.tile-button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.gallery-tile img {
+  display: block;
+  width: 100%;
+  height: 9.5rem;
+  object-fit: cover;
+  border-radius: calc(var(--radius) - 4px);
+  border: 1px solid var(--line);
+}
+.gallery-tile figcaption {
+  margin-top: 0.25rem;
+  overflow-wrap: anywhere;
+}
+.gallery-section > h3,
+.gallery-section > summary {
+  margin: 1rem 0 0.25rem;
+}
+.gallery-group h4 {
+  margin: 0.5rem 0 0;
+  color: var(--muted);
+}
+.image-stage {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  line-height: 0;
+}
+.image-stage img {
+  max-width: 100%;
+  height: auto;
+  border-radius: calc(var(--radius) - 4px);
+}
+.image-stage-large img {
+  max-height: 75vh;
+}
+.image-notes {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+.image-drawing .image-notes {
+  cursor: crosshair;
+}
+.image-note {
+  fill: rgb(255 255 255 / 0.08);
+  stroke: #f2c14e;
+  stroke-width: 2px;
+  cursor: pointer;
+}
+.image-note-canon {
+  stroke: #3fae74;
+}
+.image-note-not {
+  stroke: #d0574b;
+  stroke-dasharray: 6 4;
+}
+.image-note-on {
+  stroke-width: 3px;
+  fill: rgb(242 193 78 / 0.2);
+}
+.image-note-draft {
+  fill: rgb(31 95 153 / 0.15);
+  stroke: var(--focus);
+  stroke-dasharray: 4 3;
+  pointer-events: none;
+}
+.image-note-list {
+  margin: 0.5rem 0;
+}
+.note-form {
+  display: grid;
+  gap: 0.5rem;
+  max-width: 36rem;
+  margin: 0.5rem 0;
+}
+.note-form textarea {
+  width: 100%;
+}
+.image-facts,
+.image-page > section {
+  margin-top: 1rem;
+}
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgb(10 10 9 / 0.88);
+  color: #f3f1ec;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 1rem;
+  overflow: auto;
+}
+.lightbox a {
+  color: #b9e0d2;
+}
+.lightbox-figure {
+  margin: 0;
+  text-align: center;
+  max-width: 100%;
+}
+.lightbox-figure img {
+  max-width: 92vw;
+  max-height: 80vh;
+  width: auto;
+}
+.lightbox-figure figcaption {
+  margin-top: 0.5rem;
+}
+.lightbox-notes {
+  margin-top: 0.25rem;
+}
+.lightbox-controls {
+  display: flex;
+  gap: 0.5rem;
+}
+.gallery-head {
+  align-items: center;
+  gap: 0.75rem;
+}
+.gallery-head .on {
+  font-weight: 600;
+}
+.gallery-filters {
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 0.5rem 0 1rem;
+}
+.bulk-bar {
+  position: sticky;
+  top: var(--reader-header-h, 0);
+  z-index: 5;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 0.5rem 0.75rem;
+  margin-bottom: 0.75rem;
+  display: grid;
+  gap: 0.4rem;
+}
+.bulk-bar kbd {
+  font-family: var(--mono);
+  font-size: 0.75em;
+  color: var(--muted);
+}
+.import-dialog {
+  background: var(--panel);
+  color: var(--ink);
+  max-width: 40rem;
+  width: 100%;
+  max-height: 90vh;
+  overflow: auto;
+}
+.import-dialog a {
+  color: var(--accent);
+}
+.import-dialog fieldset {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+.drop-zone {
+  border: 2px dashed var(--line);
+  border-radius: var(--radius);
+  padding: 1rem;
+  text-align: center;
+}
+.drop-zone.drop-over {
+  border-color: var(--accent);
+  background: var(--panel-2);
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

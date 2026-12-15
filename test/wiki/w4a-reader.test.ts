@@ -168,6 +168,7 @@ describe('the entity page as of a date', () => {
       ['Personality', 'personality', ['Second life']],
     ]);
     expect(page.generated.map((g) => g.label)).toEqual([
+      'Gallery',
       'Relationships',
       'Lived timeline',
       'Unresolved',

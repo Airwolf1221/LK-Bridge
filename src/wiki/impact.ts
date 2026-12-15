@@ -324,12 +324,24 @@ export function entityImpact(
         .filter((n) => n.length >= 3),
     ),
   ].sort();
+  // FB-029: a life's names linked to its person (or to another of its lives) are linked: the text names who it is.
+  const kin =
+    e.person_id !== null
+      ? db
+          .prepare<[number, number], { id: number }>(
+            'SELECT id FROM entities WHERE (id = ? OR person_id = ?) AND deleted = 0',
+          )
+          .all(e.person_id, e.person_id)
+          .map((r) => r.id)
+          .filter((id) => !ids.includes(id))
+      : [];
+  const linkedTo = [...ids, ...kin];
   const linked = new Set(
     db
       .prepare<number[], { from_id: number }>(
-        `SELECT from_id FROM refs WHERE from_kind = 'block' AND to_kind = 'entity' AND rel = 'mention' AND to_id IN (${marks})`,
+        `SELECT from_id FROM refs WHERE from_kind = 'block' AND to_kind = 'entity' AND rel = 'mention' AND to_id IN (${linkedTo.map(() => '?').join(', ')})`,
       )
-      .all(...ids)
+      .all(...linkedTo)
       .map((r) => r.from_id),
   );
   const text = unlinkedText(store, e.wiki_id, names, { except: ids, linked, limit: o.textLimit ?? 50 });

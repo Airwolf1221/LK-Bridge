@@ -2,7 +2,7 @@
 
 **Status** Proposed, 15 December 2026. Governed by [PLAN-v4](../PLAN-v4.md) (W5) and the design record's topics 7 (art),
 3 (revisions and revert) and 4 (the reader). The second half, the gallery in the reader, thumbnails and art import, is
-ADR 0134.
+[ADR 0134](0134-w5a2-the-gallery-thumbnails-and-art-import.md).
 
 ## Context
 
@@ -138,5 +138,5 @@ record already held is carried forward; tested on the imported fixture world tak
 
 ## Not done
 
-- The gallery in the reader, thumbnails and art import: ADR 0134.
+- The gallery in the reader, thumbnails and art import: [ADR 0134](0134-w5a2-the-gallery-thumbnails-and-art-import.md).
 - The feedback entries left for the owner, above.

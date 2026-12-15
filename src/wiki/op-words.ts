@@ -45,6 +45,8 @@ function contentWords(c: unknown): string {
 /** One operation in words. */
 export function operationWords(op: Op, say: OpNamer): string {
   switch (op.op) {
+    case 'use_entity':
+      return `names ${say.entity(op.entity)} ${op.ref} (an entity that exists; nothing changes)`;
     case 'create_entity':
       return `creates ${op.type} “${op.name}”${op.ref ? ` as ${op.ref}` : ''}${op.uid ? ` (${op.uid})` : ''}${op.person ? `, a life of ${say.entity(op.person)}` : ''}`;
     case 'rename_entity':
@@ -80,7 +82,7 @@ export function operationWords(op: Op, say: OpNamer): string {
     case 'update_document':
       return op.deleted
         ? `deletes ${say.document(op.document)}`
-        : `${op.name ? `renames ${say.document(op.document)} “${op.name}”` : `changes ${say.document(op.document)}`}`;
+        : `${op.name ? `renames ${say.document(op.document)} “${op.name}”` : `changes ${say.document(op.document)}`}${op.scope ? `${op.name ? ',' : ':'} its scope to ${op.scope.length ? op.scope.map((x) => `“${clip(x, 120)}”`).join(', ') : '(none)'}` : ''}`;
     case 'insert_block':
       return `adds a ${op.content.type} to ${say.document(op.document)}: ${contentWords(op.content)}`;
     case 'edit_block':
@@ -103,7 +105,7 @@ export function operationWords(op: Op, say: OpNamer): string {
       return `settles ${say.other(op.point)}: “${clip(op.settlement, 100)}”${op.ruling ? ` (a ruling: ${say.other(op.ruling)})` : ''}`;
     case 'resolve_name':
       return op.entity
-        ? `links the name “${op.name}” to ${say.entity(op.entity)}`
+        ? `links the name “${op.name}” to ${say.entity(op.entity)}${op.blocks ? ` in ${op.blocks.length === 1 ? say.block(op.blocks[0]!) : `${op.blocks.length} blocks`}, in place` : ''}`
         : `marks “${op.name}” not an entity: ${op.notEntity}`;
     case 'create_ruling':
       return `records a ruling: “${clip(op.summary, 100)}”`;

@@ -51,6 +51,10 @@ import {
   type Saved,
 } from './editable';
 
+/** W5a.2 (ADR 0134): the gallery is its own chunk, loaded when a Gallery or Image tab is opened. */
+const GalleryTab = lazy(() => import('./gallery').then((m) => ({ default: m.GalleryTab })));
+const ImageTab = lazy(() => import('./gallery').then((m) => ({ default: m.ImageTab })));
+
 /** W4c.1: the editor is its own chunk, loaded when the owner first starts editing (reading stays as light as it was). */
 const DocumentEditor = lazy(() =>
   import('../editor/DocumentEditor').then((m) => ({ default: m.DocumentEditor })),
@@ -731,7 +735,15 @@ function EntityArticle({
     ? (tabs.find((t) => t.key === tab) ??
       tabs.find((t) => page.documents.find((d) => d.uid === t.key)?.slug === tab))
     : undefined;
-  const current = wanted ?? (page.stub ? tabs.find((t) => t.key === 'mentions') : tabs[0]) ?? tabs[0]!;
+  // W5a.2: an image opens on its own page (the image, its notes and links), whatever documents it has.
+  const current =
+    wanted ??
+    (page.type === 'image'
+      ? tabs.find((t) => t.key === 'image')
+      : page.stub
+        ? tabs.find((t) => t.key === 'mentions')
+        : tabs[0]) ??
+    tabs[0]!;
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const select = (t: Tab, focus = false) => {
     const doc = page.documents.find((d) => d.uid === t.key);
@@ -901,6 +913,14 @@ function EntityArticle({
             <QuestionsTab uid={page.uid} />
           ) : current.key === 'mentions' ? (
             <MentionsTab uid={page.uid} />
+          ) : current.key === 'gallery' ? (
+            <Suspense fallback={<Loading />}>
+              <GalleryTab uid={page.uid} />
+            </Suspense>
+          ) : current.key === 'image' ? (
+            <Suspense fallback={<Loading />}>
+              <ImageTab uid={page.uid} />
+            </Suspense>
           ) : (
             <DocumentView key={current.key} uid={current.key} />
           )}

@@ -474,7 +474,7 @@ export function wikiTools(
     name: 'wiki_search',
     title: 'Search the wiki (read-only)',
     access: 'read',
-    description: `Full-text search of the wiki: passages (each with its block and document) and facts, every name an entity has ever had included (earlier ones marked formerly, retrospective ones marked so). With \`type\` and no text: every entity of that type, by name, paged (\`after\` the last uid), for a pass through a type. ${SHADOW} Cost: none.`,
+    description: `Full-text search of the wiki: passages (each with its block and document), facts, and documents whose scope holds the words, every name an entity has ever had included (earlier ones marked formerly, retrospective ones marked so). With \`type\` and no text: every entity of that type, by name, paged (\`after\` the last uid), for a pass through a type. ${SHADOW} Cost: none.`,
     inputSchema: z.object({
       text: z
         .string()
@@ -528,6 +528,7 @@ export function wikiTools(
             ...(f.retrospective ? { retrospective: true, ...(f.start ? { inUseFrom: f.start } : {}) } : {}),
             ...(f.stub ? { stub: true } : {}),
           })),
+          ...(r.scopes ? { scopes: r.scopes } : {}),
         };
       }),
   });
@@ -716,6 +717,7 @@ function page(
     kind: string;
     narrative?: Record<string, unknown>;
     superseded?: { note: string; tools: readonly string[] };
+    scope?: readonly string[];
     blocks: readonly { uid: string; content: BlockContent }[];
   },
   blocks: readonly { uid: string; content: BlockContent }[],
@@ -755,6 +757,8 @@ function page(
     document: doc.uid,
     name: doc.name,
     ...(doc.entity ? { entity: doc.entity } : { kind: doc.kind }),
+    // FB-035: what the document covers, as wiki_entity lists it (changed with update_document's scope).
+    ...(doc.scope?.length ? { scope: doc.scope } : {}),
     // W4b.1 (ADR 0120): a narrative document's place in its story (fiction: never canon evidence); a superseded guide.
     ...(doc.narrative
       ? {

@@ -48,6 +48,7 @@ import { registerWiki, registerWikiReview } from './routes/wiki.js';
 import { registerWikiFeedback } from './routes/wiki-feedback.js';
 import { registerWikiRead } from './routes/wiki-read.js';
 import { registerWikiEdit } from './routes/wiki-edit.js';
+import { registerWikiGallery } from './routes/wiki-gallery.js';
 import { registerWikiImages } from '../wiki/images/serve.js';
 import { CALLBACK_PATH, OffsiteError } from '../offsite/service.js';
 import type { RouteContext } from './routes/util.js';
@@ -165,6 +166,7 @@ export async function adminPlugin(app: FastifyInstance, deps: AdminDeps): Promis
       registerWikiFeedback(api, ctx); // W4d.4 (ADR 0131): the feedback log's page
       registerWikiRead(api, ctx); // W4a (ADR 0119): the reading view's endpoints
       registerWikiEdit(api, ctx); // W4c.1 (ADR 0122): the owner's editor in the reader
+      registerWikiGallery(api, ctx); // W5a.2 (ADR 0134): the gallery, its edits and the art import
       registerConsistency(api, ctx); // v3 F4b: the owner's "Pick the right value" (one proposal)
       registerTagging(api, ctx); // v3 F3f: the retag audit, holds, batches and reconciliations
       registerReferenceTypes(api, ctx); // v3 F6a: the Reference Type report, decisions and publication
@@ -271,6 +273,7 @@ export async function adminPlugin(app: FastifyInstance, deps: AdminDeps): Promis
     owner: deps.services.owner,
     imageDir: () => (deps.runtime.wiki?.wiki() ? deps.runtime.wiki.imageDir : null),
     mode: () => deps.runtime.wiki?.imageServing ?? 'bridge',
+    thumbs: () => (deps.runtime.wiki?.wiki() ? deps.runtime.wiki.thumbs : null),
   });
 
   registerUi(app, deps.services, deps.uiDir);

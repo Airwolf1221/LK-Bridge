@@ -78,7 +78,10 @@ export interface EntityPageData {
   stub: boolean;
   /** A LegendKeeper [INDEX] page's document is last, named "LegendKeeper index", `routing`. */
   documents: { uid: string; name: string; slug: string; scope: string[]; routing: boolean }[];
-  generated: { key: 'relationships' | 'timeline' | 'questions' | 'mentions'; label: string }[];
+  generated: {
+    key: 'relationships' | 'timeline' | 'questions' | 'mentions' | 'gallery' | 'image';
+    label: string;
+  }[];
   sidebar: {
     belongs: ReaderFact[];
     /** W4c.2: the first step carries its own containment fact, to edit. */

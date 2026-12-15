@@ -14,6 +14,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { betweenAsRange } from '../../src/mcp/tools/timelines.js';
+import { CAL } from '../chronology/world.js';
 import { checkProse } from '../../src/wiki/checks/live.js';
 import type { BlockContent, Inline } from '../../src/wiki/content.js';
 import { cleanTextDate } from '../../src/wiki/import/dates.js';
@@ -217,6 +218,14 @@ describe('FB-006: calendar_date reads “between A and B”', () => {
     expect(betweenAsRange('between Isar 10th, 3A 100 and 5A 931')).toBe('Isar 10th, 3A 100 - 5A 931');
     expect(betweenAsRange('Isar 10th, 3A 100')).toBeNull();
   });
+
+  it('FB-037: a bounded moment with days at both ends, across years, as wiki_set_facts takes it', () => {
+    const range = betweenAsRange('between Zahras 3rd, 4A 431 and Jehet 18th, 4A 433')!;
+    expect(range).toBe('Zahras 3rd, 4A 431 - Jehet 18th, 4A 433');
+    const p = CAL.parser.parse(range);
+    expect(p.shape).toBe('date-range');
+    expect(p.end).toBeGreaterThan(p.start);
+  });
 });
 
 describe('FB-008: wiki_search lists a type', () => {
@@ -350,5 +359,38 @@ describe('the second export (FB-015 to FB-023)', () => {
     const again = await call(tools, 'wiki_workstream', { action: 'reopen', workstream: ws });
     expect(again.body).toMatchObject({ state: 'active' });
     expect((await call(tools, 'wiki_revision', { action: 'open', workstream: ws })).isError).toBe(false);
+  });
+});
+
+describe('FB-039: an end known only to come before a date', () => {
+  it('is read as an end between the start and that date: possibly true within, false after', async () => {
+    const w = freshWiki();
+    const r = w.edit(WIKI, OWNER, [
+      { op: 'create_entity', ref: '$s', type: 'character', name: 'Shirin-Banu II' },
+    ]).refs as Record<string, string>;
+    const life = w.db
+      .prepare<[number], { uid: string }>('SELECT uid FROM entities WHERE person_id = ?')
+      .get(w.store.entity(r.$s!).id)!.uid;
+    const tools = toolsOf(w);
+    const set = await call(tools, 'wiki_set_facts', {
+      entity: life,
+      facts: [{ property: 'title', value: 'Basilissa', start: '4A 168', end: 'before 4A 303' }],
+    });
+    expect(set.isError, set.text).toBe(false);
+    const title = async (date: string): Promise<{ truth: string } | undefined> => {
+      const facts = (await call(tools, 'wiki_as_of', { entity: life, date })).body.facts as {
+        property: string;
+        truth: string;
+      }[];
+      return facts.find((f) => f.property === 'title');
+    };
+    expect((await title('4A 250'))?.truth).toBe('possibly');
+    expect(await title('4A 310')).toBeUndefined();
+    const refused = await call(tools, 'wiki_set_facts', {
+      entity: life,
+      facts: [{ property: 'title', value: 'Regent', end: 'before 4A 303' }],
+    });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toMatch(/needs the start/);
   });
 });

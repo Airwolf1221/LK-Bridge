@@ -52,14 +52,16 @@ const links = () =>
          JOIN entities a ON a.id = l.from_image JOIN entities b ON b.id = l.to_image ORDER BY l.rel, l.position, a.id`,
     )
     .all();
-const ruling = () =>
+/** A ruling of the owner's; W5a.2 (ADR 0134): about the image it is cited for (its scope), by default art1. */
+const ruling = (scope: string[] = [art1], summary = 'Art ruling') =>
   x.svc.edit(WIKI, AGENT, [
     {
       op: 'create_ruling',
       ref: '$r',
-      summary: 'Art ruling',
+      summary,
       words: 'The owner: “that court dress is canon, approve it.”',
       decidedOn: '2026-12-15',
+      scope,
     },
   ]).refs.$r!;
 const authority = (value: string, by = AGENT, rulings?: string[]) =>
@@ -190,6 +192,44 @@ describe('authority and canon need the owner’s ruling from an agent', () => {
         )
         .get(art1)!.v,
     ).toBe('approved_reference');
+  });
+
+  it('W5a.2: a cited ruling is about the image or what it depicts; an unrelated one is refused, named', () => {
+    const qadir = x.svc.edit(WIKI, OWNER, [{ op: 'create_entity', ref: '$q', type: 'place', name: 'Qadir' }])
+      .refs.$q!;
+    const unrelated = ruling([qadir], 'Qadir’s harbour is walled');
+    expect(() => authority('approved_reference', AGENT, [unrelated])).toThrow(
+      new RegExp(`RULING_REQUIRED|the ruling ${unrelated} \\(“Qadir’s harbour is walled”\\) is not about`),
+    );
+    try {
+      authority('approved_reference', AGENT, [unrelated]);
+    } catch (e) {
+      expect((e as { code?: string }).code).toBe('RULING_REQUIRED');
+      expect((e as Error).message).toMatch(
+        new RegExp(
+          `the ruling ${unrelated} \\(“Qadir’s harbour is walled”\\) is not about .*its scope names Qadir`,
+        ),
+      );
+    }
+    const scopeless = ruling([], 'Approve the art');
+    expect(() => authority('alternative', AGENT, [scopeless])).toThrow(/its scope names nothing/);
+    expect(() =>
+      x.svc.edit(WIKI, AGENT, [
+        {
+          op: 'add_image_note',
+          image: art1,
+          region: RECT,
+          text: 'Canon.',
+          canon: true,
+          rulings: [unrelated],
+        },
+      ]),
+    ).toThrow(/is not about/);
+    // One about an entity it depicts serves; so does one about the image itself.
+    authority('alternative', AGENT, [ruling([mehrana])]);
+    authority('approved_reference', AGENT, [ruling([art1])]);
+    // The owner's own edit cites none and is not checked.
+    expect(() => authority('mood', OWNER, [unrelated])).not.toThrow();
   });
 
   it('the owner’s own edit needs none', () => {

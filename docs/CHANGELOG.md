@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased — W5a.2 The gallery, thumbnails and art import
+
+The second half of the gallery ([ADR 0134](adr/0134-w5a2-the-gallery-thumbnails-and-art-import.md)).
+
+- **A Gallery tab on every entity page**: approved references, then alternatives, then mood boards, grouped by outfit
+  and period; a person's lives' images labelled by life; couple art shown in each depicted entity's gallery (one image,
+  not a copy); Unreviewed collapsed with its count; retired only when you ask; it follows the as-of date.
+- **An image's own page**: the image large; its facts (authority, depicts, outfit, period) changed in place; notes drawn
+  as rectangles or polygons, moved, reworded and deleted; its links, sequences in order; the documents it is embedded
+  in; **Make main portrait**, with dates if you want them. A **lightbox** shows the notes over the image, and the arrow
+  keys move through the group.
+- **The Gallery page** (in the reader's menu) opens on the Unreviewed queue with its count, and filters by authority,
+  what an image depicts, outfit, period, import batch and unidentified. Click, shift-click or Select all, then change
+  them together: one revision. Keys 1 to 5 set the authority.
+- **Every change you make there is one revision of yours**, revertible on Wiki review, shown at once on every open page,
+  and refused while the wiki is not writable.
+- **Thumbnails** (320 and 1,280 px WebP), made once when first asked for, served only to you in both image-serving modes
+  with the same cache headers, and left out of the off-site copy. The stored file is never touched.
+- **Art import**: files or a ZIP, with the batch's choices (depicts, outfit, period, authority, Unreviewed unless you
+  say otherwise), as a background job with its progress. Pictures are stored as WebP at quality 90, deduplicated: a file
+  already held makes no new image and the report names it (and applies the choices to it only if you tick "also apply
+  to images already held"). Names come from the tidied file names; each batch is one revision; importing the same batch
+  again creates nothing. The image pipeline's ZIP limits apply.
+- **A ruling cited for an image's authority or a canon note must be about that image** (or what it depicts); any other
+  is refused as `RULING_REQUIRED`, naming the ruling and why.
+- **Feedback fixed** (the third export): FB-036 (a merge adds no alias the entity already has), FB-034 (`wiki_as_of`
+  lists a relationship once), FB-030 (a merge into a type without lives is refused, naming the lives), FB-035 (a
+  document's scope: its old and new lines in previews and Review, in `wiki_read`, found by `wiki_search`, in the guide),
+  FB-029 (`wiki_impact` no longer lists a life's names linked to its person as unlinked), FB-026 (`resolve_name` with
+  `blocks` links a name in place), FB-027 (a death undone is said to be, as of a later date). Art import's numbered files ("Elsa 01", "Elsa 02") are no longer refused as
+  near-duplicate names. From the fourth export: FB-040 (a draft another writer's change broke can be repaired: remove while it fails, and
+  `use_entity` in place of a `create_entity`), FB-039 (`end: "before X"` with a start: an end that fell between them),
+  FB-037 (already read since W5a.1; now tested). The schema requests (FB-024, 025, 031, 032, 038, 041), FB-028 and FB-033
+  are yours to decide (ADR 0134).
+- No migration, no start-up pass, no new setting, no Caddy change, no re-import.
+
 ## Unreleased — W5a.1 Images in the model, outfits, and agents identifying art
 
 The first half of the gallery ([ADR 0133](adr/0133-w5a1-images-in-the-model-and-identifying-art.md)).

@@ -9,8 +9,11 @@
 export interface WikiChange {
   /** The wiki's slug (the live wiki's is its project's name; the trial's, `trialSlug` of it). */
   readonly wiki: string;
-  /** W4d.4 (ADR 0131): `feedback`, an entry of the feedback log filed, noted or given a status (never canon). */
-  readonly change: 'applied' | 'reverted' | 'finding' | 'question' | 'feedback';
+  /**
+   * W4d.4 (ADR 0131): `feedback`, an entry of the feedback log filed, noted or given a status (never canon). W5a.2 (ADR
+   * 0134): `images`, an art import batch started or finished.
+   */
+  readonly change: 'applied' | 'reverted' | 'finding' | 'question' | 'feedback' | 'images';
   readonly revision?: string;
 }
 

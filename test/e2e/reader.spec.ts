@@ -224,9 +224,9 @@ test('the reader’s first look: wrapping tabs, undated facts that read cleanly,
   await expect(tabs.getByRole('tab').first()).toHaveAttribute('aria-selected', 'true');
   await expect(tabs.getByRole('tab').first()).toHaveText('Biography');
   const docTabs = await tabs.getByRole('tab').allTextContents();
-  const generated = ['Relationships', 'Lived timeline', 'Unresolved', 'Mentioned in'];
-  expect(docTabs.slice(-5)).toEqual(['LegendKeeper index', ...generated]);
-  expect(docTabs).toHaveLength(24);
+  const generated = ['Gallery', 'Relationships', 'Lived timeline', 'Unresolved', 'Mentioned in'];
+  expect(docTabs.slice(-6)).toEqual(['LegendKeeper index', ...generated]);
+  expect(docTabs).toHaveLength(25);
   expect(docTabs).not.toContain('Index');
 
   // 2. A document tab shows only the document's name; its scope, in full, sits under the tab row.

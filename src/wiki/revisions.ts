@@ -68,6 +68,7 @@ import {
   checkIntegrity,
   checkLifeSpans,
   checkProse,
+  linkNames,
   namesPhase,
   proseChanged,
   proseRecheck,
@@ -135,6 +136,11 @@ const uidOf = (kind: string) =>
     .optional();
 
 export const opSchema = z.discriminatedUnion('op', [
+  /**
+   * FB-040: a local ref for an entity that already exists, so a draft's later operations can name it by that ref. Put in
+   * place of a create_entity (replace) when another writer has made the same entity meanwhile: nothing is changed.
+   */
+  z.object({ op: z.literal('use_entity'), ref: local, entity: ref }).strict(),
   z
     .object({
       op: z.literal('create_entity'),
@@ -426,11 +432,19 @@ export const opSchema = z.discriminatedUnion('op', [
       name: z.string().min(1).max(200),
       entity: ref.optional(),
       notEntity: z.string().min(1).max(300).optional(),
+      /**
+       * FB-026: blocks whose words already hold the name, linked in place (only those words become a mention; nothing
+       * else in the block changes), though the revision does not otherwise edit them.
+       */
+      blocks: z.array(ref).min(1).max(500).optional(),
     })
     .strict()
     .refine((o) => (o.entity === undefined) !== (o.notEntity === undefined), {
       message:
         'resolve_name takes either entity (link the name to it) or notEntity (why it is not an entity)',
+    })
+    .refine((o) => o.blocks === undefined || o.entity !== undefined, {
+      message: 'resolve_name links the name in blocks only with entity',
     }),
   z
     .object({
@@ -807,7 +821,7 @@ export class Revisions {
     uid: string,
     index: number,
     replacement: readonly unknown[] | null,
-  ): { operations: number; refs: Record<string, string> } {
+  ): { operations: number; refs: Record<string, string>; stillFails?: string } {
     const rev = this.revision(uid);
     if (rev.state !== 'draft')
       throw new WikiError('REVISION_STATE', `Revision ${uid} is ${rev.state}, not a draft.`);
@@ -833,7 +847,7 @@ export class Revisions {
       if (users.length)
         throw new WikiError(
           'IN_USE',
-          `Operation ${index} makes ${gone.join(', ')}, which ${users.length === 1 ? 'a later operation uses' : `${users.length} later operations use`}: take ${users.length === 1 ? 'it' : 'them'} out first, or replace it with one that makes the same ref.`,
+          `Operation ${index} makes ${gone.join(', ')}, which ${users.length === 1 ? 'a later operation uses' : `${users.length} later operations use`}: take ${users.length === 1 ? 'it' : 'them'} out first, or replace it with one that makes the same ref (use_entity {ref, entity} names an entity that exists already).`,
         );
     }
     const bases = JSON.parse(rev.bases) as Record<string, number>;
@@ -845,11 +859,19 @@ export class Revisions {
         bases[`${kind}:${u}`] = v;
       }
     this.refuseDraftDuplicates([], next);
-    this.tryOut(rev, next, 0);
+    let stillFails: string | undefined;
+    try {
+      this.tryOut(rev, next, 0);
+    } catch (e) {
+      // FB-040: taking an operation out of a draft that already fails (another writer made the same entity meanwhile)
+      // is how it is repaired: allowed, saying what still fails, since preview and apply check the whole draft again.
+      if (!(e instanceof WikiError) || parsed.length || !this.fails(rev, ops)) throw e;
+      stillFails = e.message.replace(/ Nothing was added\.$/, '');
+    }
     this.db
       .prepare('UPDATE revisions SET ops = ?, bases = ? WHERE id = ?')
       .run(JSON.stringify(next), JSON.stringify(bases), rev.id);
-    return { operations: next.length, refs: localRefs(next) };
+    return { operations: next.length, refs: localRefs(next), ...(stillFails ? { stillFails } : {}) };
   }
 
   /** The uids an operation's new records will have, chosen now (only where the author chose none). */
@@ -909,6 +931,17 @@ export class Revisions {
   }
 
   /** Tries a draft's operations (in a transaction rolled back, without the live checks), naming the one that fails. */
+  /** FB-040: whether a draft's operations fail as they stand. */
+  private fails(rev: RevisionRow, ops: readonly Op[]): boolean {
+    try {
+      this.tryOut(rev, ops, 0);
+      return false;
+    } catch (e) {
+      if (e instanceof WikiError) return true;
+      throw e;
+    }
+  }
+
   private tryOut(rev: RevisionRow, ops: readonly Op[], firstNew: number): void {
     const rollback = new Error('try');
     try {
@@ -1499,6 +1532,29 @@ class Applier {
     return out;
   }
 
+  /**
+   * FB-026: the name's plain words in each block become a mention of the entity, and nothing else changes. A block
+   * where nothing would change (the name is not in its plain words, or is a mention already) is named in the refusal.
+   */
+  private linkInPlace(name: string, entity: string, blocks: readonly string[]): void {
+    const unchanged: string[] = [];
+    for (const ref of new Set(blocks)) {
+      const b = this.store.block(this.u(ref));
+      if (b.deleted || this.store.document(b.document_id).wiki_id !== this.wiki)
+        throw new WikiError('NOT_FOUND', `No block ${ref}.`);
+      const st = this.store.blockState(b);
+      const content = linkNames(st.content, new Map([[name, { entity }]]));
+      if (canonical(content) === canonical(st.content)) unchanged.push(b.uid);
+      else this.store.writeBlock(this.wiki, this.rev, b.id, { ...st, content: normalContent(content) });
+    }
+    if (unchanged.length)
+      throw new WikiError(
+        'INVALID',
+        `“${name}” is not in the plain words of ${unchanged.join(', ')} (written otherwise, or a mention already): nothing would change there. Read the block${unchanged.length === 1 ? '' : 's'} and name only those that hold it.`,
+        { blocks: unchanged },
+      );
+  }
+
   /** W3b: a block rewritten with names linked (the names phase). */
   relink(blockId: number, content: BlockContent): void {
     const b = this.store.block(blockId);
@@ -1509,6 +1565,12 @@ class Applier {
     switch (o.op) {
       case 'create_entity':
         return this.createEntity(o);
+      case 'use_entity': {
+        const e = this.store.follow(this.store.entity(this.u(o.entity)));
+        if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${o.entity}.`);
+        this.bind(o.ref, 'entity', e.uid);
+        return;
+      }
       case 'resolve_name': {
         const norm = normName(o.name);
         if (!norm) throw new WikiError('INVALID', `“${o.name}” is not a name.`);
@@ -1517,6 +1579,7 @@ class Applier {
           if (e.wiki_id !== this.wiki || e.deleted)
             throw new WikiError('NOT_FOUND', `No entity ${o.entity}.`);
           this.nameChoices.set(norm, { name: o.name, entity: e.uid });
+          if (o.blocks) this.linkInPlace(o.name, e.uid, o.blocks);
           return;
         }
         this.nameChoices.set(norm, { name: o.name, notEntity: o.notEntity! });
@@ -1854,6 +1917,65 @@ class Applier {
     });
   }
 
+  /**
+   * W5a.2 (ADR 0134; the owner's addition of 15 December 2026): a ruling an agent cites for an image's authority, or to
+   * mark a note canon or not canon, is about that image: its scope names the image (or one of its facts), or an entity
+   * it depicts (or that entity's person or lives, the same family the gallery reads). Any other ruling is refused,
+   * named, with what it is about instead. The owner's own edits and the import cite none, and are not checked.
+   */
+  private rulingsAboutImage(imageId: number, rulings: readonly string[], what: string): void {
+    if (!this.byAgent || !rulings.length) return;
+    const depicted = this.db
+      .prepare<[number], { id: number }>(
+        "SELECT value_entity AS id FROM facts WHERE subject_id = ? AND property = 'depicts' AND deleted = 0 AND value_entity IS NOT NULL",
+      )
+      .all(imageId)
+      .map((r) => this.store.follow(this.store.entity(r.id)));
+    const family = new Set<number>([imageId]);
+    for (const d of depicted) {
+      family.add(d.id);
+      if (d.person_id !== null) family.add(d.person_id);
+      for (const l of this.db
+        .prepare<[number], { id: number }>('SELECT id FROM entities WHERE person_id = ? AND deleted = 0')
+        .all(d.person_id ?? d.id))
+        family.add(l.id);
+    }
+    const image = this.store.entity(imageId);
+    for (const uid of rulings) {
+      const id = this.store.rulingId(uid);
+      const scope = this.db
+        .prepare<[number], { item_kind: string; item_id: number }>(
+          'SELECT item_kind, item_id FROM ruling_scope WHERE ruling_id = ?',
+        )
+        .all(id);
+      const about = scope.some((x) =>
+        x.item_kind === 'entity'
+          ? family.has(x.item_id)
+          : this.db
+              .prepare<[number, number], { x: number }>(
+                'SELECT 1 AS x FROM facts WHERE id = ? AND subject_id = ?',
+              )
+              .get(x.item_id, imageId) !== undefined,
+      );
+      if (about) continue;
+      const summary =
+        this.db.prepare<[number], { summary: string }>('SELECT summary FROM rulings WHERE id = ?').get(id)
+          ?.summary ?? '';
+      const names = scope
+        .filter((x) => x.item_kind === 'entity')
+        .slice(0, 5)
+        .map((x) => this.store.entity(x.item_id).display_name);
+      throw new WikiError(
+        'RULING_REQUIRED',
+        `Not changed: the ruling ${uid} (“${summary}”) is not about ${image.display_name} (${image.uid}): its scope ${
+          scope.length
+            ? `names ${names.length ? names.join(', ') : 'only facts of other entities'}`
+            : 'names nothing'
+        }, not this image nor anything it depicts${depicted.length ? ` (${depicted.map((d) => d.display_name).join(', ')})` : ''}. ${what} only citing a ruling of the owner’s about this image or what it shows (wiki_ruling with scope naming it); otherwise leave it and point the owner to the gallery’s Unreviewed queue.`,
+      );
+    }
+  }
+
   /** W5a (ADR 0133): records what a revision did to a note or a link (its whole state before and after). */
   private imageRecord(
     kind: 'note' | 'link',
@@ -1896,6 +2018,7 @@ class Applier {
       const canon = o.canon ?? null;
       if (canon !== null && this.byAgent && rulings.length === 0)
         throw new WikiError('RULING_REQUIRED', `Not added: ${rulingWords}`);
+      if (canon !== null) this.rulingsAboutImage(img.id, rulings, 'Mark a note canon or not canon');
       const uid = o.uid ?? this.store.uid('in');
       if (this.db.prepare('SELECT 1 FROM image_notes WHERE uid = ?').get(uid))
         throw new WikiError('INVALID', `The note ${uid} already exists.`);
@@ -1934,6 +2057,12 @@ class Applier {
       next.rulings.length === 0
     )
       throw new WikiError('RULING_REQUIRED', `Not changed: ${rulingWords}`);
+    if (
+      o.op === 'edit_image_note' &&
+      next.canon !== null &&
+      (next.canon !== cur.state.canon || o.rulings !== undefined)
+    )
+      this.rulingsAboutImage(cur.imageId, next.rulings, 'Mark a note canon or not canon');
     if (canonical(next) === canonical(cur.state)) return;
     writeImageNote(this.store, this.wiki, uid, next, this.row.author);
     this.imageRecord('note', uid, cur.imageId, cur.state, next);
@@ -2496,6 +2625,13 @@ class Applier {
         )
         .all(id);
     const fromLives = mode === 'merge' ? lifeRows(from.id) : [];
+    // FB-030: lives go only to a type that has lives; an artefact or a place would be left holding a character's life.
+    if (fromLives.length && this.store.typeDef(this.wiki, into.type_key)?.incarnations !== true)
+      throw new WikiError(
+        'INVALID',
+        `${from.display_name} has ${fromLives.length === 1 ? 'a life' : `${fromLives.length} lives`} (${fromLives.map((l) => `${l.display_name} ${l.uid}`).join(', ')}) and ${/^[aeiou]/.test(into.type_key) ? 'an' : 'a'} ${into.type_key} has none: merged, ${fromLives.length === 1 ? 'it' : 'they'} would be left on ${into.display_name}. Earlier in the same revision, move what a life holds that should stay (its names to ${from.display_name}, say) and delete it (delete_entity), then merge.`,
+        { lives: fromLives.map((l) => l.uid) },
+      );
     if (fromLives.length) {
       const intoLives = lifeRows(into.id);
       let next = Math.max(0, ...intoLives.map((l) => l.ordinal ?? 0));
@@ -2550,6 +2686,22 @@ class Applier {
         continue;
       }
       if (fs.property === 'name') {
+        // FB-036: a name into already has (as its name or an alias) collapses into that fact; only a different name, or
+        // the same name at other dates, becomes an alias.
+        const same = intoFacts.find((g) => {
+          const gs = this.store.factState(g);
+          return (
+            gs.property === 'name' &&
+            canonical(gs.value) === canonical(fs.value) &&
+            (sameDates(gs, fs) ||
+              (fs.start === null && fs.end === null) ||
+              (gs.start === null && gs.end === null))
+          );
+        });
+        if (same) {
+          this.collapseFact(f, same);
+          continue;
+        }
         this.store.writeFact(
           this.wiki,
           this.rev,
@@ -3286,6 +3438,10 @@ class Applier {
           `Not changed: the authority of ${subject.display_name} (${subject.uid}) is the owner’s to rule on. Set it to ${next.value.value} only citing the owner’s ruling (record their own words in this conversation with wiki_ruling, then rulings: [its uid]); otherwise leave it unreviewed and point the owner to the gallery’s Unreviewed queue.`,
         );
       }
+      if (changed) {
+        const subject = this.store.entity(next.subject);
+        this.rulingsAboutImage(subject.id, next.rulings, `Set its authority to ${next.value.value}`);
+      }
     }
     if (next.property === 'main_portrait' && next.value.kind === 'entity') {
       const img = this.store.follow(this.store.entity(next.value.entity));
@@ -3799,9 +3955,11 @@ export function localRefs(ops: readonly Op[]): Record<string, string> {
     const what =
       op.op === 'create_entity'
         ? `${op.type} “${op.name}”`
-        : op.op === 'create_document'
-          ? `document “${op.name}”`
-          : op.op.replace(/_/g, ' ');
+        : op.op === 'use_entity'
+          ? `the existing entity ${op.entity}`
+          : op.op === 'create_document'
+            ? `document “${op.name}”`
+            : op.op.replace(/_/g, ' ');
     if (r.ref) out[r.ref] = what;
     if (op.op === 'create_entity' && r.firstLife) out[r.firstLife] = `first life of “${op.name}”`;
   }

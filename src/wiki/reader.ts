@@ -327,7 +327,7 @@ export interface EntityPage {
     routing: boolean;
   }[];
   readonly generated: readonly {
-    key: 'relationships' | 'timeline' | 'questions' | 'mentions';
+    key: 'relationships' | 'timeline' | 'questions' | 'mentions' | 'gallery' | 'image';
     label: string;
   }[];
   readonly sidebar: {
@@ -459,6 +459,9 @@ export function entityPage(svc: WikiService, slug: string, ref: string, date: Re
       routing: d.routing,
     })),
     generated: [
+      // W5a.2 (ADR 0134): an image's own page first (its facts, notes and links); every entity's Gallery.
+      ...(e.type_key === 'image' ? [{ key: 'image' as const, label: 'Image' }] : []),
+      { key: 'gallery' as const, label: 'Gallery' },
       ...(e.type_key === 'relationship' ? [] : [{ key: 'relationships' as const, label: 'Relationships' }]),
       { key: 'timeline' as const, label: 'Lived timeline' },
       { key: 'questions' as const, label: 'Unresolved' },
