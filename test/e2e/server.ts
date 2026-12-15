@@ -597,6 +597,16 @@ createServer((req, res) => {
         });
       a.store.finishRun(runId, 'succeeded', 'blank_paragraphs: 1 page; out_of_order: 2 pages', null);
       res.end(JSON.stringify({ runId }));
+    } else if (url.pathname === '/wiki-agent-edit') {
+      // W4c.5 (ADR 0126): an agent's revision in the trial wiki, as wiki_create makes it, for Review to show live.
+      const trial = runtime.wiki?.trial?.wiki();
+      if (!trial) throw new Error('no trial wiki');
+      const r = trial.edit(
+        'test-trial',
+        { author: 'mcp:Claude desktop/writer', tool: 'wiki_create', summary: 'Make the E2E Harbour' },
+        [{ op: 'create_entity', type: 'place', name: 'E2E Harbour', distinct: true }],
+      );
+      res.end(JSON.stringify({ revision: r.revision }));
     } else if (url.pathname === '/workstream-fixture') {
       // v3 F5c (ADR 0069, H8): a write recorded under a workstream label, as an agent's would be.
       const r = await engine.submit({

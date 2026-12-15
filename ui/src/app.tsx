@@ -92,8 +92,9 @@ export const NAV: NavItem[] = [
   { to: '/offsite', label: 'Off-site copy', group: 'Backups & Recovery' },
   // OPS1 (ADR 0111): the wiki's shadow sync and "Catch up now".
   { to: '/wiki', label: 'Wiki', group: 'Repository' },
-  // W3a (ADR 0113): the wiki's revisions and the trial wiki.
-  { to: '/wiki-review', label: 'Wiki review', group: 'Repository' },
+  // W4c.5 (ADR 0126): the LegendKeeper-era Review (agents' direct writes), under the frozen LegendKeeper pages; the
+  // wiki's Review (W3a's Wiki review rebuilt) has the Review place at the top.
+  { to: '/lk-review', label: 'LegendKeeper review', group: 'LegendKeeper' },
   // W3b (ADR 0114): the wiki's questions for the owner, answered (and made rulings) there.
   { to: '/wiki-questions', label: 'Wiki questions', group: 'Repository' },
   // W4a (ADR 0119): the wiki's reading view, a surface of its own (no admin sidebar).
@@ -173,7 +174,9 @@ export const ROUTES: {
   { path: '/budgets', render: () => <BudgetsPage /> },
   { path: '/writers', render: () => <WritersPage /> },
   { path: '/proposals', lkEra: true, render: () => <ProposalsPage /> },
-  { path: '/review', lkEra: true, render: () => <ReviewPage /> },
+  // W4c.5 (ADR 0126): Review is the wiki's; the LegendKeeper-era Review is read at /lk-review.
+  { path: '/review', render: (s) => <WikiReviewPage mode={s.wikiMode} /> },
+  { path: '/lk-review', lkEra: true, render: () => <ReviewPage /> },
   { path: '/clients', render: (session) => <ClientsPage session={session} /> },
   { path: '/journal', render: () => <JournalPage /> },
   { path: '/packs', render: () => <PacksPage /> },
@@ -202,8 +205,7 @@ export const ROUTES: {
   { path: '/nation-subindexes', lkEra: true, render: () => <NationSubindexesPage /> },
   { path: '/templated-names', lkEra: true, render: () => <TemplatedNamesPage /> },
   { path: '/inconsistencies', lkEra: true, render: () => <InconsistenciesPage /> },
-  { path: '/wiki-review', render: () => <WikiReviewPage /> },
-  { path: '/wiki-questions', render: () => <WikiQuestionsPage /> },
+  { path: '/wiki-questions', render: (s) => <WikiQuestionsPage mode={s.wikiMode} /> },
   { path: '/cleanup', lkEra: true, render: () => <CleanupPage /> },
   { path: '/w', prefix: true, bare: true, render: () => <ReaderPage /> },
 ];
@@ -260,8 +262,22 @@ function useTheme(): [Theme, () => void] {
   return [theme, () => setTheme((t) => (t === 'system' ? 'light' : t === 'light' ? 'dark' : 'system'))];
 }
 
+/** Old addresses and where they went (their query kept). W4c.5 (ADR 0126): W3a's Wiki review is Review now. */
+export const MOVED: Readonly<Record<string, string>> = { '/wiki-review': '/review' };
+
+/** An old address: replaced by `to`, its query kept. */
+function MovedTo({ to }: { to: string }) {
+  const { navigate } = useRoute();
+  useEffect(() => {
+    navigate(`${to}${window.location.search}`, { replace: true });
+  }, [navigate, to]);
+  return null;
+}
+
 function Routes({ session }: { session: SessionInfo }) {
   const { path } = useRoute();
+  const moved = MOVED[path];
+  if (moved) return <MovedTo to={moved} />;
   const route = ROUTES.find((r) => path === r.path || (r.prefix === true && path.startsWith(`${r.path}/`)));
   if (route?.lkEra === true && session.wikiMode === 'primary')
     return <LkFrozen since={session.primarySince ?? null}>{route.render(session)}</LkFrozen>;
@@ -351,6 +367,12 @@ function Shell({ session }: { session: SessionInfo }) {
   const review = useScopedApi<ReviewCounts>('/review/counts');
   useReloadOn(['job', 'policy', 'project'], review.reload, 800);
   const unreviewed = review.data?.unreviewed ?? 0;
+  // W4c.5 (ADR 0126): the wiki's revisions not reviewed yet, in Review's wiki (live in primary, trial in shadow).
+  const wikiReview = useScopedApi<{ counts: { unreviewed: number } }>(
+    `/wiki/review?wiki=${session.wikiMode === 'primary' ? 'live' : 'trial'}&limit=1`,
+  );
+  useReloadOn(['wiki', 'project'], wikiReview.reload, 1000);
+  const wikiUnreviewed = wikiReview.data?.counts.unreviewed ?? 0;
   // C1.2 (ADR 0100): settings whose built-in defaults changed since the owner last looked; a save or Acknowledge clears it.
   const attention = useApi<{ count: number }>('/settings/attention');
   useReloadOn(['policy'], attention.reload, 800);
@@ -379,8 +401,17 @@ function Shell({ session }: { session: SessionInfo }) {
           top={TOP_NAV}
           items={NAV}
           path={path}
-          badges={{ '/proposals': pending, '/review': unreviewed, '/settings': settingsNews }}
-          badgeWords={{ '/review': 'unreviewed', '/settings': 'with changed defaults' }}
+          badges={{
+            '/proposals': pending,
+            '/review': wikiUnreviewed,
+            '/lk-review': unreviewed,
+            '/settings': settingsNews,
+          }}
+          badgeWords={{
+            '/review': 'unreviewed',
+            '/lk-review': 'unreviewed',
+            '/settings': 'with changed defaults',
+          }}
         />
         <div className="sidebar-foot">
           <span className="live" role="status" aria-label={`Live updates: ${live}`}>

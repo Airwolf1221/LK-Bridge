@@ -17,6 +17,7 @@ import type { JobEngine } from '../jobs/index.js';
 import type { LkClient } from '../lk/index.js';
 import type { ProjectRegistry } from '../projects/index.js';
 import { redactDeep } from './redact.js';
+import { onWikiChange } from '../wiki/events.js';
 
 export interface StreamClient {
   /** Writes a frame; false when the connection is too far behind (it is then dropped). */
@@ -78,6 +79,9 @@ export class StreamHub {
       e.on('proposal', (x) => this.publish('proposal', x)),
       // v2 D3.1: a staged image changed (sent by the image service, whatever the route).
       e.on('staging', (x) => this.publish('staging', x)),
+      // W4c.5 (ADR 0126): a wiki changed (a revision applied or reverted, a finding or question opened or closed):
+      // Review and Wiki questions reload on it.
+      onWikiChange((c) => this.publish('wiki', c)),
       // v2 A1: a project's status or flags changed (verified, stopped, read-only).
       projects.onChange((v) => {
         this.watchGovernors();

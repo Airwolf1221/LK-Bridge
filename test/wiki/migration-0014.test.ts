@@ -36,7 +36,10 @@ it('adds the sweep’s and the findings’ indexes to an imported wiki, changing
   // Schema 0013: the migrations before this one.
   const before = join(dir, 'before');
   mkdirSync(before);
-  for (const f of readdirSync(wikiMigrationsDir()).filter((f) => /^\d{4}_.*\.sql$/.test(f) && f < '0014'))
+  // W4c.5 (ADR 0126): with 0016 too, whose revision columns today's code writes as it imports.
+  for (const f of readdirSync(wikiMigrationsDir()).filter(
+    (f) => /^\d{4}_.*\.sql$/.test(f) && (f < '0014' || f.startsWith('0016')),
+  ))
     copyFileSync(join(wikiMigrationsDir(), f), join(before, f));
   const db = openDatabase(join(dir, 'wiki.db'), { allowWiki: true });
   db.pragma(`application_id = ${WIKI_APPLICATION_ID}`);

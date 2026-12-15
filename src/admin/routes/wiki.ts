@@ -24,6 +24,14 @@ import { completenessReport } from '../../wiki/images/completeness.js';
 import { trialSlug } from '../../wiki/trial.js';
 import { FINDING_KINDS, type FindingKind } from '../../wiki/checks/findings.js';
 import { WikiError } from '../../wiki/store.js';
+import {
+  markAllReviewed,
+  markReviewed,
+  reviewDetail,
+  reviewList,
+  revertPreview,
+  type ReviewFilter,
+} from '../../wiki/review.js';
 import { wikiStatus } from '../../wiki/import/status.js';
 import { AdminHttpError } from '../http.js';
 import type { Register } from './util.js';
@@ -229,6 +237,9 @@ export const registerWikiReview: Register = (api, ctx) => {
     }
     return { svc, slug, which, project: p };
   };
+  /** W4c.5 (ADR 0126): Review's wiki when none is named: the live wiki in primary, the trial in shadow. */
+  const reviewTarget = (q: { project?: string; wiki?: string }) =>
+    target({ ...q, wiki: q.wiki ?? (rt.wiki?.mode === 'primary' ? 'live' : 'trial') });
   const wikiFail = (e: unknown): never => {
     if (e instanceof WikiError)
       throw new AdminHttpError(
@@ -462,6 +473,168 @@ export const registerWikiReview: Register = (api, ctx) => {
           choice === 'keep'
             ? `Kept the later edit (${r.revision}); the question is answered.`
             : `Put the earlier version back (${r.revision}); the question is answered.`,
+      };
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+
+  // ------------------------------------------------------------------------ W4c.5 (ADR 0126): Review for the wiki
+
+  const REVISION = /^r_[0-9a-z]{16}$/;
+  const filterOf = (q: { state?: string; author?: string; entity?: string }): ReviewFilter => {
+    if (q.state !== undefined && !['unreviewed', 'reviewed', 'all'].includes(q.state))
+      throw new AdminHttpError(400, 'INVALID', 'state is unreviewed, reviewed or all.');
+    if (q.author !== undefined && q.author.length > 200)
+      throw new AdminHttpError(400, 'INVALID', 'author is at most 200 characters.');
+    if (q.entity !== undefined && q.entity.length > 200)
+      throw new AdminHttpError(400, 'INVALID', 'entity is at most 200 characters.');
+    return {
+      ...(q.state ? { state: q.state as ReviewFilter['state'] & string } : {}),
+      ...(q.author ? { author: q.author } : {}),
+      ...(q.entity ? { entity: q.entity } : {}),
+    };
+  };
+  const revisionsOf = (v: unknown): string[] => {
+    if (
+      !Array.isArray(v) ||
+      v.length === 0 ||
+      v.length > 500 ||
+      !v.every((x) => typeof x === 'string' && REVISION.test(x))
+    )
+      throw new AdminHttpError(400, 'INVALID', 'revisions is a list of 1 to 500 revisions (r_…).');
+    return v as string[];
+  };
+
+  /**
+   * `GET /wiki/review?project=&wiki=&state=unreviewed|reviewed|all&author=&entity=&offset=&limit=`: the wiki's revisions
+   * for Review, newest first, filtered; with the counts, the authors to filter by, the fingerprint "Mark all reviewed"
+   * confirms, and the open findings and open questions (linked to Wiki questions).
+   */
+  api.get('/wiki/review', (req) => {
+    const q = req.query as {
+      project?: string;
+      wiki?: string;
+      state?: string;
+      author?: string;
+      entity?: string;
+      offset?: string;
+      limit?: string;
+    };
+    const t = reviewTarget(q);
+    const f = filterOf(q);
+    try {
+      const list = reviewList(t.svc, t.slug, f, {
+        ...(q.offset ? { offset: Number(q.offset) } : {}),
+        ...(q.limit ? { limit: Number(q.limit) } : {}),
+      });
+      return {
+        wiki: t.which,
+        slug: t.slug,
+        writable: isWritable(t.which as 'live' | 'trial'),
+        mode: rt.wiki?.mode ?? 'shadow',
+        ...list,
+        openQuestions: t.svc.questions(t.slug, { state: 'open', limit: 1 }).total,
+        openFindings: t.svc.findings(t.slug, { state: 'open', limit: 1 }).total,
+      };
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+
+  /** `GET /wiki/review/:revision?project=&wiki=`: one revision's changes (prose as word diffs, facts as sentences). */
+  api.get('/wiki/review/:revision', (req) => {
+    const t = reviewTarget(req.query as { project?: string; wiki?: string });
+    const uid = (req.params as { revision: string }).revision;
+    try {
+      return {
+        ...reviewDetail(t.svc, t.slug, uid),
+        findings: t.svc.findings(t.slug, { revision: uid, state: 'all', limit: 50 }).findings,
+      };
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+
+  /** `POST /wiki/review/mark?project=&wiki=` `{revisions}`: marks them reviewed. Changes no record of the wiki. */
+  api.post('/wiki/review/mark', (req) => {
+    const t = reviewTarget(req.query as { project?: string; wiki?: string });
+    const revs = revisionsOf((req.body as { revisions?: unknown } | undefined)?.revisions);
+    try {
+      const n = markReviewed(t.svc, t.slug, revs);
+      return { marked: n, message: `Marked ${n} revision${n === 1 ? '' : 's'} reviewed.` };
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+
+  /**
+   * `POST /wiki/review/mark-all?project=&wiki=` `{filter, count, fingerprint, confirm: true}`: marks the filtered set
+   * reviewed, as the owner confirmed it; refused if the set changed since (a revision arrived, or one was marked).
+   */
+  api.post('/wiki/review/mark-all', (req) => {
+    const t = reviewTarget(req.query as { project?: string; wiki?: string });
+    const b = (req.body ?? {}) as {
+      filter?: { author?: string; entity?: string };
+      count?: unknown;
+      fingerprint?: unknown;
+      confirm?: unknown;
+    };
+    if (b.confirm !== true) throw new AdminHttpError(400, 'INVALID', 'confirm: true is required.');
+    if (typeof b.count !== 'number' || !Number.isInteger(b.count) || b.count < 0)
+      throw new AdminHttpError(400, 'INVALID', 'count is the number of revisions you confirmed.');
+    if (typeof b.fingerprint !== 'string' || b.fingerprint.length > 64)
+      throw new AdminHttpError(400, 'INVALID', 'fingerprint is the one the list gave.');
+    const f = filterOf({
+      ...(b.filter?.author ? { author: b.filter.author } : {}),
+      ...(b.filter?.entity ? { entity: b.filter.entity } : {}),
+    });
+    try {
+      const n = markAllReviewed(t.svc, t.slug, f, { count: b.count, fingerprint: b.fingerprint });
+      return { marked: n, message: `Marked ${n} revision${n === 1 ? '' : 's'} reviewed.` };
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+
+  /**
+   * `GET /wiki/revert-preview?project=&wiki=&revisions=r_…,r_…`: what reverting them (one, or several together) would
+   * do now: what goes back, what overlaps a later edit (left as a question), and later work that depends on it. Nothing
+   * is changed.
+   */
+  api.get('/wiki/revert-preview', (req) => {
+    const q = req.query as { project?: string; wiki?: string; revisions?: string };
+    const t = reviewTarget(q);
+    const revs = revisionsOf((q.revisions ?? '').split(',').filter(Boolean));
+    try {
+      return revertPreview(t.svc, t.slug, revs);
+    } catch (e) {
+      return wikiFail(e);
+    }
+  });
+
+  /**
+   * `POST /wiki/revisions/revert-together?project=&wiki=` `{revisions}`: reverts several revisions as ONE revision by
+   * the owner, all or none (newest first).
+   */
+  api.post('/wiki/revisions/revert-together', (req) => {
+    const t = reviewTarget(req.query as { project?: string; wiki?: string });
+    writable(t.which as 'live' | 'trial');
+    const revs = revisionsOf((req.body as { revisions?: unknown } | undefined)?.revisions);
+    try {
+      const r = t.svc.revertTogether(t.slug, revs, { author: 'owner' });
+      const n = r.revert?.restored.length ?? 0;
+      const qs = r.revert?.questions ?? [];
+      return {
+        revision: r.revision,
+        reverted: revs,
+        restored: n,
+        questions: qs,
+        message:
+          `Reverted ${revs.join(', ')} together as ${r.revision}: ${n} record${n === 1 ? '' : 's'} put back` +
+          (qs.length
+            ? `; ${qs.length} left as a question because a later edit changed the same thing.`
+            : '.'),
       };
     } catch (e) {
       return wikiFail(e);

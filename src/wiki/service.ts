@@ -23,7 +23,8 @@ import {
 import { openWikiDatabase, type OpenWikiOptions } from './db.js';
 import { entityImpact, impactOf, unlinkedText, type EntityImpact, type Impact } from './impact.js';
 import { viewHref, type WikiView } from './views.js';
-import { localRefs, Revisions, type ApplyResult, type Op } from './revisions.js';
+import { wikiChanged } from './events.js';
+import { localRefs, Revisions, type ApplyResult, type Authorship, type Op } from './revisions.js';
 import { operationWords, type OpNamer } from './op-words.js';
 import { Findings, type FindingKind, type FindingRow } from './checks/findings.js';
 import {
@@ -1536,10 +1537,7 @@ export class WikiService {
     };
   }
 
-  openRevision(
-    wiki: string,
-    o: { author: string; summary?: string; workstream?: string; housekeeping?: boolean },
-  ): string {
+  openRevision(wiki: string, o: Authorship): string {
     return this.revisions.open(this.wiki(wiki).id, o);
   }
 
@@ -1936,7 +1934,9 @@ export class WikiService {
     const w = this.wiki(wiki);
     const f = new Findings(this.store).finding(finding);
     if (f.wiki_id !== w.id) throw new WikiError('NOT_FOUND', `No finding ${finding} in this wiki.`);
-    return this.findingView(new Findings(this.store).dismiss(w.id, finding, reason));
+    const out = this.findingView(new Findings(this.store).dismiss(w.id, finding, reason));
+    wikiChanged({ wiki, change: 'finding' });
+    return out;
   }
 
   /**
@@ -2067,7 +2067,7 @@ export class WikiService {
   }
 
   /** How changes are said: names, dates in the wiki's calendar, documents, and a block's words (facts as values). */
-  private sayer(wikiId: number): Sayer {
+  sayer(wikiId: number): Sayer {
     const d = describer(this.store, wikiId);
     const ctx = this.markdownContext();
     return {
@@ -2161,11 +2161,7 @@ export class WikiService {
   }
 
   /** A change wrapped in a revision of its own, applied at once (design 5D: "a single edit is wrapped automatically"). */
-  edit(
-    wiki: string,
-    o: { author: string; summary?: string; workstream?: string; housekeeping?: boolean },
-    ops: readonly unknown[],
-  ): ApplyResult {
+  edit(wiki: string, o: Authorship, ops: readonly unknown[]): ApplyResult {
     const rev = this.openRevision(wiki, o);
     try {
       this.addOperations(rev, ops, { validate: false });
@@ -2176,11 +2172,7 @@ export class WikiService {
     }
   }
 
-  revert(
-    wiki: string,
-    revision: string,
-    o: { author: string; summary?: string; workstream?: string },
-  ): ApplyResult {
+  revert(wiki: string, revision: string, o: Authorship): ApplyResult {
     return this.revisions.revert(this.wiki(wiki).id, revision, o);
   }
 
@@ -2189,11 +2181,7 @@ export class WikiService {
    * an earlier one is undone before it). W4a (ADR 0119, L3): as one revision, which shows once on Review and reverts as
    * a unit.
    */
-  revertTogether(
-    wiki: string,
-    revisions: readonly string[],
-    o: { author: string; summary?: string; workstream?: string },
-  ): ApplyResult {
+  revertTogether(wiki: string, revisions: readonly string[], o: Authorship): ApplyResult {
     // W4a (ADR 0119, L3): one revision for them all, not one per reverted revision.
     for (const r of revisions) this.revisionOf(wiki, r);
     return this.revisions.revertTogether(this.wiki(wiki).id, revisions, o);

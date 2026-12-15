@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased — W4c.5 Review, rebuilt for the wiki
+
+Review is the wiki's now ([ADR 0126](adr/0126-w4c5-review-for-the-wiki.md)), on the old Review page's structure.
+
+- **Every revision, newest first**: who made it (an agent's connection and profile, you, the import, and the nightly
+  sweep as its own author), the tool it used, its summary and the entities it touched. A reverted one says so.
+- **Show the changes** opens one: prose as the words that changed, highlighted (and the whole diff on request); facts as
+  sentences, before and after; and its findings.
+- **Grouped** by workstream, then by connection, each group with its own Mark reviewed; housekeeping revisions grouped
+  and collapsed.
+- **Filters**: Unreviewed, Reviewed or All (Unreviewed first); by author; by entity (click an entity's name).
+- **Mark reviewed** on one or a group, or **Mark all reviewed** on what the filter shows (confirmed, and refused if the
+  set changed meanwhile). Your own revisions are reviewed when you make them; a reverted one is reviewed by its revert.
+- **Revert shows a preview first**: what goes back, and what a later edit changed meanwhile (left as a question, nothing
+  overwritten). Tick several to revert them together.
+- **Live**: Review, Wiki questions and the Review count in the navigation update as revisions, questions and findings
+  come and go.
+- **Which wiki** is in the address (`?wiki=trial`): the live wiki by default in primary, the trial in shadow.
+- The open findings and the open-questions count stay on the page (the count links to Wiki questions). The
+  LegendKeeper-era Review moves to **LegendKeeper review**, under the LegendKeeper group, still readable; the old Wiki
+  review address goes to Review.
+- Migration 0016 (the reviewed state; agents' revisions start unreviewed, yours and the import's reviewed). No new
+  setting, no re-import.
+
 ## Unreleased — The prose check's held names (amending ADR 0114)
 
 "A name not held then" no longer flags a name the person still goes by

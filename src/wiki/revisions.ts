@@ -37,6 +37,7 @@ import {
 import { merge3 } from './merge.js';
 import { narrativeSchema, supersededSchema } from './narrative.js';
 import { isHousekeeping } from './wording.js';
+import { wikiChanged } from './events.js';
 import { between, spread } from './order.js';
 import { Findings, type FindingRow } from './checks/findings.js';
 import {
@@ -459,6 +460,23 @@ export interface RevisionRow {
   readonly result: string | null;
   readonly created_at: number;
   readonly applied_at: number | null;
+  /** W4c.5 (ADR 0126, migration 0016): the tool it was made with (`reader` for the owner, `import`), if recorded. */
+  readonly tool: string | null;
+  /** W4c.5: 1 when the nightly sweep made it. */
+  readonly sweep: number;
+  /** W4c.5: when the owner reviewed it, and how. */
+  readonly reviewed_at: number | null;
+  readonly reviewed_via: 'marked' | 'own' | 'import' | 'revert' | null;
+}
+
+/** W4c.5 (ADR 0126): who made a revision and with what, as a write gives it. */
+export interface Authorship {
+  readonly author: string;
+  readonly summary?: string;
+  readonly workstream?: string;
+  readonly housekeeping?: boolean;
+  /** The MCP tool an agent's write came from. */
+  readonly tool?: string;
 }
 
 export interface ApplyResult {
@@ -519,10 +537,7 @@ export class Revisions {
     return r;
   }
 
-  open(
-    wikiId: number,
-    o: { author: string; summary?: string; workstream?: string; housekeeping?: boolean },
-  ): string {
+  open(wikiId: number, o: Authorship): string {
     const uid = this.store.uid('r');
     const ws =
       o.workstream !== undefined
@@ -532,11 +547,26 @@ export class Revisions {
         : null;
     if (o.workstream !== undefined && ws === undefined)
       throw new WikiError('NOT_FOUND', `No workstream ${o.workstream}.`);
+    // W4c.5 (ADR 0126): the owner's own revisions are reviewed when made, and so are the import's (the starting state).
+    const now = this.store.now();
+    const own = o.author === OWNER_AUTHOR ? 'own' : o.author === UNCHECKED_AUTHOR ? 'import' : null;
+    const tool = o.tool ?? (own === 'own' ? 'reader' : own === 'import' ? 'import' : null);
     this.db
       .prepare(
-        'INSERT INTO revisions (uid, wiki_id, workstream_id, author, summary, housekeeping, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO revisions (uid, wiki_id, workstream_id, author, summary, housekeeping, created_at, tool, reviewed_at, reviewed_via) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
-      .run(uid, wikiId, ws ?? null, o.author, o.summary ?? '', o.housekeeping ? 1 : 0, this.store.now());
+      .run(
+        uid,
+        wikiId,
+        ws ?? null,
+        o.author,
+        o.summary ?? '',
+        o.housekeeping ? 1 : 0,
+        now,
+        tool,
+        own ? now : null,
+        own,
+      );
     return uid;
   }
 
@@ -852,7 +882,27 @@ export class Revisions {
     this.db
       .prepare('UPDATE revisions SET state = ?, applied_at = ?, result = ?, housekeeping = ? WHERE id = ?')
       .run(state, this.store.now(), JSON.stringify(result), housekeeping ? 1 : 0, rev.id);
+    if (!preview) {
+      // W4c.5 (ADR 0126): what it reverted has been seen (reviewed by the revert), and the dashboard is told.
+      if (revert)
+        this.db
+          .prepare(
+            `UPDATE revisions SET reviewed_at = ?, reviewed_via = 'revert' WHERE id IN (${this.targetsOf(rev)
+              .map(() => '?')
+              .join(', ')}) AND reviewed_at IS NULL`,
+          )
+          .run(this.store.now(), ...this.targetsOf(rev));
+      wikiChanged({ wiki: this.slugOf(rev.wiki_id), change: revert ? 'reverted' : 'applied', revision: uid });
+    }
     return result;
+  }
+
+  /** A wiki's slug by its key. */
+  slugOf(wikiId: number): string {
+    return (
+      this.db.prepare<[number], { slug: string }>('SELECT slug FROM wikis WHERE id = ?').get(wikiId)?.slug ??
+      ''
+    );
   }
 
   /**
@@ -935,11 +985,7 @@ export class Revisions {
   }
 
   /** Reverts an applied revision: a new revision, applied at once, that can itself be reverted. */
-  revert(
-    wikiId: number,
-    target: string,
-    o: { author: string; summary?: string; workstream?: string },
-  ): ApplyResult {
+  revert(wikiId: number, target: string, o: Authorship): ApplyResult {
     return this.revertTogether(wikiId, [target], o);
   }
 
@@ -947,11 +993,7 @@ export class Revisions {
    * W4a (ADR 0119, L3): reverts several applied revisions as ONE revision, newest first (so a later revision that depends
    * on an earlier one is undone before it), all or none. It shows once on Review, and reverting it puts them all back.
    */
-  revertTogether(
-    wikiId: number,
-    targets: readonly string[],
-    o: { author: string; summary?: string; workstream?: string },
-  ): ApplyResult {
+  revertTogether(wikiId: number, targets: readonly string[], o: Authorship): ApplyResult {
     const rows = [...new Set(targets)].map((target) => {
       const t = this.revision(target);
       if (t.wiki_id !== wikiId) throw new WikiError('NOT_FOUND', `No revision ${target}.`);

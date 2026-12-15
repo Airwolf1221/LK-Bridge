@@ -144,7 +144,7 @@ describe('the Review page', () => {
       },
       'GET /review/counts': { unreviewed: 1, byProject: { baisheng: 1 } },
     });
-    renderApp('/ui/review');
+    renderApp('/ui/lk-review');
     const words = await screen.findByRole('group', { name: 'Words this job changed' });
     expect(within(words).getByTestId('tc-del')).toHaveTextContent(/^compact character reference$/);
     expect(within(words).getByTestId('tc-ins')).toHaveTextContent(/^Character Core$/);

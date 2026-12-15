@@ -132,6 +132,11 @@ export function authorOf(ctx: McpToolContext | undefined): string {
   return 'mcp';
 }
 
+/** W4c.5 (ADR 0126): who made a revision and with which tool, for Review. */
+export function authorshipOf(ctx: McpToolContext | undefined): { author: string; tool?: string } {
+  return { author: authorOf(ctx), ...(ctx?.tool ? { tool: ctx.tool } : {}) };
+}
+
 const CHANGES_SHOWN = 12;
 
 export function wikiWriteTools(
@@ -187,11 +192,7 @@ export function wikiWriteTools(
         next: 'name what it created by its ref (or its name) in later calls with this revision; then wiki_revision preview, then apply',
       };
     }
-    const r = c.svc.edit(
-      c.slug,
-      { author: authorOf(ctx), ...(o.summary ? { summary: o.summary } : {}) },
-      ops,
-    );
+    const r = c.svc.edit(c.slug, { ...authorshipOf(ctx), ...(o.summary ? { summary: o.summary } : {}) }, ops);
     return applied(c, r);
   };
 
@@ -407,7 +408,7 @@ export function wikiWriteTools(
       write(a, (c) => {
         if (a.action === 'open') {
           const r = c.svc.openRevision(c.slug, {
-            author: authorOf(ctx),
+            ...authorshipOf(ctx),
             ...(a.summary ? { summary: a.summary } : {}),
             ...(a.workstream ? { workstream: a.workstream } : {}),
           });
@@ -813,7 +814,7 @@ export function wikiWriteTools(
     handler: (a, ctx) =>
       write(a, (c) => {
         c.svc.revisionOf(c.slug, a.revision);
-        const o = { author: authorOf(ctx), ...(a.summary ? { summary: a.summary } : {}) };
+        const o = { ...authorshipOf(ctx), ...(a.summary ? { summary: a.summary } : {}) };
         if (a.together?.length) {
           // W4a (ADR 0119, L3): one revision for them all, which reverts as a unit.
           return applied(c, c.svc.revertTogether(c.slug, [a.revision, ...a.together], o));

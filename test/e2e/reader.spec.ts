@@ -552,3 +552,44 @@ test('a section edited in place deep in a long document; every panel inside the 
     .toBe(true);
   expect(problems).toEqual([]);
 });
+
+// ============================================================================================ W4c.5 (ADR 0126)
+
+test('Review: an agent’s revision arrives live, opens to its changes, and is reverted after its preview', async ({
+  page,
+  request,
+}) => {
+  const problems = watch(page);
+  await signIn(page, '/ui/review');
+  await expect(page.getByRole('heading', { level: 1, name: 'Review' })).toBeVisible();
+  // In shadow Review's wiki is the trial; nothing an agent made is waiting yet.
+  await expect(page.getByRole('radio', { name: 'Trial wiki' })).toBeChecked();
+  await expect(page.getByText('Nothing to review: no unreviewed revision here.')).toBeVisible();
+
+  // An agent's revision: the page shows it without a reload (the dashboard's `wiki` event).
+  const control = `http://127.0.0.1:${Number(process.env.E2E_PORT ?? 8799) + 1}`;
+  const made = (await (await request.get(`${control}/wiki-agent-edit`)).json()) as { revision: string };
+  const row = page.locator(`[data-revision="${made.revision}"]`);
+  await expect(row).toBeVisible({ timeout: 10_000 });
+  await expect(row.getByTestId('who')).toHaveText('Claude desktop (writer)');
+  await expect(row).toContainText('wiki_create');
+  await expect(row.getByRole('button', { name: 'E2E Harbour' })).toBeVisible();
+  await expect(page.getByRole('navigation').getByRole('link', { name: /^Review/ })).toContainText('1');
+
+  await row.getByRole('button', { name: 'Show the changes' }).click();
+  await expect(row.getByTestId('review-detail')).toContainText('E2E Harbour');
+
+  await row.getByRole('button', { name: `Revert ${made.revision}` }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog.getByTestId('revert-preview')).toBeVisible();
+  await expect(dialog.getByTestId('goes-back')).toContainText('E2E Harbour');
+  await dialog.getByRole('button', { name: 'Revert' }).click();
+  await expect(page.getByTestId('wiki-status')).toContainText(`Reverted ${made.revision}`);
+  // Reverted is reviewed: it leaves the unreviewed list, and shows as reverted under All.
+  await expect(row).toHaveCount(0);
+  await page.getByLabel('Show').selectOption('all');
+  await expect(
+    page.locator(`[data-revision="${made.revision}"]`).getByText('reverted', { exact: true }),
+  ).toBeVisible();
+  expect(problems).toEqual([]);
+});

@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Badge, Button, Empty, ErrorNote, Loading, PageHeader, useAction } from '../components';
 import { fmtAgo } from '../format';
-import { useNow } from '../hooks';
+import { useNow, useReloadOn } from '../hooks';
 import { useProject, useProjectApi, useScopedApi } from '../project';
-import { authorText } from './wiki-review';
+import { useRoute } from '../router';
+import { authorText, reviewWiki } from './wiki-review';
 
 /**
  * W3b (ADR 0114; W3 part 9): the wiki's questions for the owner, answered here. Every kind comes here: an agent's
@@ -43,14 +44,26 @@ const KIND_WORDS: Record<string, string> = {
   date_conflict: 'date conflict',
 };
 
-export function WikiQuestionsPage() {
+export function WikiQuestionsPage({ mode }: { mode?: 'shadow' | 'primary' | undefined }) {
   const { selected } = useProject();
-  const [which, setWhich] = useState<'trial' | 'live'>('trial');
+  // W4c.5 (ADR 0126): the wiki is in the address, as on Review (live in primary, trial in shadow by default).
+  const { query, navigate } = useRoute();
+  const which = reviewWiki(query, mode);
+  const setWhich = (w: 'trial' | 'live') => navigate(`/wiki-questions?wiki=${w}`, { replace: true });
   const open = useScopedApi<QuestionsPayload>(`/wiki/questions?wiki=${which}&state=open&limit=100`);
   const answered = useScopedApi<QuestionsPayload>(`/wiki/questions?wiki=${which}&state=answered&limit=20`);
   const api = useProjectApi();
   const { run, busy } = useAction();
   const now = useNow(30_000);
+  // W4c.5 (ADR 0126): a question opened or answered, here or by an agent.
+  useReloadOn(
+    ['wiki'],
+    () => {
+      open.reload();
+      answered.reload();
+    },
+    500,
+  );
   const [status, setStatus] = useState<{ doing?: string; done?: string; failed?: boolean } | null>(null);
 
   const answer = async (q: QuestionView, words: string, ruling: string | null) => {

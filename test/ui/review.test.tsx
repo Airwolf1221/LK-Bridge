@@ -108,7 +108,7 @@ describe('the Review page', () => {
       ...reviewRoutes(),
       'POST /review/mark': { marked: ['job_direct1'] },
     });
-    renderApp('/ui/review');
+    renderApp('/ui/lk-review');
     expect(
       await screen.findByText('write_page append on “Ashgate” (Main): 1 block added'),
     ).toBeInTheDocument();
@@ -129,7 +129,7 @@ describe('the Review page', () => {
       ...reviewRoutes([item(), item({ jobId: 'job_direct2' })]),
       'POST /review/mark-all': { marked: ['job_direct1', 'job_direct2'] },
     });
-    renderApp('/ui/review');
+    renderApp('/ui/lk-review');
     await user.click(await screen.findByRole('button', { name: 'Mark all reviewed (2)' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).getByText('Mark 2 items reviewed?')).toBeInTheDocument();
@@ -177,7 +177,7 @@ describe('the Review page', () => {
       'POST /jobs/job_direct1/revert': gate.route,
       'POST /security/reauth': gate.reauth,
     });
-    renderApp('/ui/review');
+    renderApp('/ui/lk-review');
     await user.click(await screen.findByRole('button', { name: 'Revert…' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).getByText('Revert part of this job?')).toBeInTheDocument();
@@ -214,7 +214,7 @@ describe('the Review page', () => {
         },
       },
     });
-    renderApp('/ui/review');
+    renderApp('/ui/lk-review');
     await user.click(await screen.findByRole('button', { name: 'Revert…' }));
     await screen.findByText('A revert is never itself reverted.');
     expect(api.find('POST', '/jobs/job_direct1/revert')).toEqual([]);
@@ -266,7 +266,7 @@ describe('the Review page, v3 F12 (ADR 0081, D2)', () => {
       ]),
       'POST /review/mark': { marked: ['job_direct1', 'job_direct2'] },
     });
-    renderApp('/ui/review');
+    renderApp('/ui/lk-review');
     const ash = await screen.findByRole('region', { name: 'Ashgate rewrite · Claude' });
     const none = screen.getByRole('region', { name: 'No workstream · ChatGPT' });
     expect(within(ash).getAllByRole('listitem')).toHaveLength(2);
@@ -329,7 +329,7 @@ describe('the Review card fixes, R4 B21', () => {
       ...reviewRoutes([made]),
       'GET /review/job_made1': { item: madeDetail },
     });
-    renderApp('/ui/review');
+    renderApp('/ui/lk-review');
     const card = (await screen.findByText(made.summary)).closest('li')!;
     await user.click(within(card).getByRole('button', { name: 'Show the changes' }));
     const page = await within(card).findByRole('heading', { name: 'Card Fixes - Character Reference' });
@@ -357,7 +357,7 @@ describe('the Review card fixes, R4 B21', () => {
         item({ jobId: 'job_nothing', summary: 'set_facts: nothing changed', revertible: false }),
       ]),
     });
-    renderApp('/ui/review');
+    renderApp('/ui/lk-review');
     const withRevert = (await screen.findByText(made.summary)).closest('li')!;
     const nothing = screen.getByText('set_facts: nothing changed').closest('li')!;
     expect(within(withRevert).getByRole('button', { name: 'Revert…' })).toBeInTheDocument();
@@ -394,7 +394,7 @@ describe('the Review card fixes, R4 B21', () => {
       'POST /jobs/job_made1/revert': gate.route,
       'POST /security/reauth': gate.reauth,
     });
-    renderApp('/ui/review');
+    renderApp('/ui/lk-review');
     const card = (await screen.findByText(made.summary)).closest('li')!;
     await user.click(within(card).getByRole('button', { name: 'Revert…' }));
     const dialog = await screen.findByRole('alertdialog');
@@ -488,7 +488,7 @@ describe('the Review page, R4 A1-21: a revert’s follow-ups', () => {
         followUps: { status: 'running', revertJobId: 'job_rev1', followUps: 1 },
       })).route,
     });
-    renderApp('/ui/review');
+    renderApp('/ui/lk-review');
     expect(await screen.findByText('reverted, incomplete')).toBeInTheDocument();
     expect(screen.getByText('Torch')).toBeInTheDocument();
     expect(screen.getByText('the upload job ended failed')).toBeInTheDocument();
@@ -512,7 +512,7 @@ describe('the Review page, R4 A1-21: a revert’s follow-ups', () => {
         }),
       ]),
     });
-    renderApp('/ui/review');
+    renderApp('/ui/lk-review');
     expect(
       await screen.findByText(/Made again with a new id: Ashgate \(oldpage1 → newpage1\)/),
     ).toBeInTheDocument();

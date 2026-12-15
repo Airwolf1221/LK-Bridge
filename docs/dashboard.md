@@ -1380,7 +1380,8 @@ needs a restart.
 
 `GET /api/admin/stream` carries the engine's events (`job`, `step`, `lock`, `writers`, `error`, `controls`), the policy
 layer's (`policy`, `proposal`), the image service's (`staging`: a staged image was created, finished uploading, was placed, discarded or failed; v2 D3.1), the governor's (`throttled`, `budget-wait`), the registry's (`project`: a project's
-status or flags changed) and a `budget` snapshot every 2 seconds, holding every project's (`projects`, by LegendKeeper
+status or flags changed), the wiki's (`wiki`: a revision applied or reverted, a finding or question opened or closed, with
+the wiki's slug; W4c.5, ADR 0126) and a `budget` snapshot every 2 seconds, holding every project's (`projects`, by LegendKeeper
 id). Events about one project carry its id, and the project-scoped pages ignore other projects' events. Each frame's
 data is `{ "at": <ms>, "data": … }`.
 

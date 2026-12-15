@@ -108,8 +108,8 @@ export function AutomationPage() {
         Automatic actions for audit and appraisal findings, switched on one finding code at a time. Only codes
         whose fix the bridge fully determines are here; everything starts Off. Switching a code on records
         your approval in Repository Automation’s “Approved Narrow Automations” first; switching it off amends
-        that record. Direct writes appear on the <Link to="/review">Review</Link> page and can be Reverted;
-        proposals wait on the <Link to="/proposals">Proposals</Link> page.
+        that record. Direct writes appear on the <Link to="/lk-review">LegendKeeper review</Link> page and can
+        be Reverted; proposals wait on the <Link to="/proposals">Proposals</Link> page.
       </p>
 
       {d.pausing && (
