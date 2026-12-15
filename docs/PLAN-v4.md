@@ -258,7 +258,10 @@ claims (the owner's rule); fewer false names (possessives, adjacent names, ranks
 terms); candidates ranked by the document's subject and mentions, with type and why; no image answers a name lookup. **W4d.3**
 ([ADR 0130](adr/0130-w4d3-model-additions-and-schema-discovery.md)): the `vessel` type and the `retype` operation; a
 death with an end (a resuscitation); retrospective names; `wiki_guide` topic `types`; an empty document's first insert;
-`bridge_info` separates LegendKeeper from the wiki.
+`bridge_info` separates LegendKeeper from the wiki. **W4d.4**
+([ADR 0131](adr/0131-w4d4-a-feedback-log-in-the-bridge.md)): the feedback log in the wiki's file (migration 0019),
+never canon; `wiki_feedback` (search first, notes, agents' statuses); the guide's `feedback` topic; the dashboard's
+Feedback page with its open count and a Markdown export for build briefs.
 
 ### W5: maps, timelines and the gallery
 

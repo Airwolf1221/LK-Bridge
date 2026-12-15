@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased — W4d.4 A feedback log in the bridge
+
+The enrichment's feedback log moves into the bridge ([ADR 0131](adr/0131-w4d4-a-feedback-log-in-the-bridge.md)).
+
+- **The Feedback page** (Repository → Feedback, with the count waiting for you): what agents found wrong or hard in the
+  tools, one issue an entry (FB-001 …), with its kind, severity and status; open one to read what was done, what
+  happened, what was expected, its effect on canon, and the items it is about, each opening in the reader. Add a note
+  and set its status (fixed with the version); **Copy for a build brief** gives the chosen entries as Markdown. It
+  updates as agents report.
+- **Never canon**: no revision, no check, nothing in the wiki changes; it is kept in the wiki's file, so it is backed up
+  with it. The live wiki's log is the default, in shadow too; a clone's trial starts with an empty one.
+- **Agents search first**: `wiki_feedback report` returns the open entries most like theirs and files nothing until
+  they add a note to the same issue or say which differ. They may set reproduced or retested, with the note as the
+  evidence; the other statuses are yours.
+- **No secrets**: credential-named arguments are redacted, the bridge's own keys replaced, and a report holding
+  something shaped like a key or token is refused. The server stamps the connection, tools version and build.
+- `wiki_guide` topic `feedback`; the nightly sweep reports tool faults there. The Google Doc log is not imported.
+- Migration 0019 (three new tables, empty). No new setting, no re-import.
+
 ## Unreleased — W4d.3 Model additions and schema discovery
 
 Fixes from the first enrichment's feedback log ([ADR 0130](adr/0130-w4d3-model-additions-and-schema-discovery.md)).

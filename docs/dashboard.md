@@ -22,16 +22,16 @@ the top. Every other page is in an expandable group;
 the code sorts the groups by name and their pages by label (locale-aware, ignoring case), so a new page only needs its
 group named in `NAV` (`ui/src/app.tsx`):
 
-| Group              | Pages                                                                                      |
-| ------------------ | ------------------------------------------------------------------------------------------ |
-| Access & Account   | Account · Clients & Access                                                                 |
-| Assets             | Asset Tree · Staging                                                                       |
-| Backups & Recovery | Off-site copy · Snapshots                                                                  |
-| Limits             | Concurrent Writers · Request Budgets                                                       |
-| Monitoring         | Errors · Journal · Tool calls                                                              |
-| Quality            | Appraisal · Audits · Evaluation                                                            |
-| Repository         | Archive and lifecycle · Chronology · Repository Tree · Wiki · Wiki review · Wiki questions |
-| Setup              | Maintenance Jobs · Packs · Projects · Repository Mappings · Settings                       |
+| Group              | Pages                                                                                                 |
+| ------------------ | ----------------------------------------------------------------------------------------------------- |
+| Access & Account   | Account · Clients & Access                                                                            |
+| Assets             | Asset Tree · Staging                                                                                  |
+| Backups & Recovery | Off-site copy · Snapshots                                                                             |
+| Limits             | Concurrent Writers · Request Budgets                                                                  |
+| Monitoring         | Errors · Journal · Tool calls                                                                         |
+| Quality            | Appraisal · Audits · Evaluation                                                                       |
+| Repository         | Archive and lifecycle · Chronology · Feedback · Repository Tree · Wiki · Wiki review · Wiki questions |
+| Setup              | Maintenance Jobs · Packs · Projects · Repository Mappings · Settings                                  |
 
 The current page's group opens whenever the page changes. The owner's open and closed choices are kept in this browser
 (`localStorage`, key `lkb-nav-open`); on a first visit only the current page's group is open. A closed group shows the
@@ -1299,6 +1299,27 @@ LegendKeeper.
   **My answer settles the point** (ticked unless you untick it) settles it with your answer in the same revision. In the
   live wiki answers are refused while it is a shadow of LegendKeeper.
 - **Answered**: the answers, with the rulings they became. Agents read them with `wiki_open_questions`.
+
+## Feedback (W4d.4)
+
+The **Feedback** page (navigation: Repository, with the count of entries waiting for you;
+[ADR 0131](adr/0131-w4d4-a-feedback-log-in-the-bridge.md)) is the feedback log: what agents found wrong or hard in the
+bridge's tools, each entry (FB-001 …) one issue with its kind (defect, data loss, ergonomics, documentation, schema
+request), severity (wrong or lost canon, blocks work, friction) and status (observed, reproduced, fixed, retested, not a
+defect, won't fix). It is **never canon**: no revision makes or changes an entry, and nothing here changes the wiki's
+content, so you can note and set statuses in the live wiki while it is a shadow too. The live wiki's log is the default
+(agents report there); the trial wiki's starts empty at each clone. It updates as agents report.
+
+- **Entries** (`GET /api/admin/wiki/feedback?wiki=&status=open|<status>&kind=&tool=&item=`): the open ones by default
+  (observed and reproduced wait for you; fixed waits for an agent's retest), filtered by status, kind, tool or an item's
+  uid.
+- **An entry** (`GET /api/admin/wiki/feedback/:entry`): what was done (the tool and its arguments, secrets redacted),
+  what happened, what was expected, its effect on canon, the workaround and the reporter's confidence; the items it is
+  about, each opening in the reader; its notes; the build and tools version it was reported on. **Your note** with a
+  **Status** (`POST /api/admin/wiki/feedback/:entry/note`, `{text, status?, fixedIn?}`): any status, and **fixed** with
+  the version it was fixed in, so a retest knows what to test.
+- **Copy for a build brief** (`POST /api/admin/wiki/feedback/brief`, `{entries}`): the chosen entries (or all shown) as
+  Markdown, copied to the clipboard.
 
 ## Off-site copy (v2 E1b)
 
