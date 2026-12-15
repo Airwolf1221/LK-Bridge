@@ -15,23 +15,29 @@ only. Code: `src/admin/` (API, stream, static files), `ui/` (the React app), `sr
 | Unit, component, API  | `npm test` (part of `npm run ci`)                                                                                                                                                                                                                         |
 | Browser tests         | `npm run test:e2e` (builds the UI, starts a real bridge on a mock LegendKeeper, drives Chromium). The last step of `npm run ci`, and the workflow runs them all (R4 B19). If Playwright cannot find its browser, set `CHROMIUM_PATH` to a Chromium binary |
 
-## The sidebar (v3 F3c)
+## The sidebar (v3 F3c; W4f)
 
-Overview, Jobs, Proposals (with its pending count) and, since v3 F3.4, Review (with its unreviewed count) are always at
-the top. Every other page is in an expandable group;
-the code sorts the groups by name and their pages by label (locale-aware, ignoring case), so a new page only needs its
-group named in `NAV` (`ui/src/app.tsx`):
+Since W4f ([ADR 0135](adr/0135-w4f-the-dashboard-and-reader-tidied-for-primary.md)) the top of the sidebar is, in
+this order: **Overview**; **Read the wiki**; **Review** (with its unreviewed count); **Wiki Questions** (with the count
+of questions waiting for you; unresolved points are not questions and are not counted); **Feedback** (with its open
+count). Each count updates live, as Review's does, and is labelled for screen readers ("3 waiting", "2 open"). Every
+other page is in an expandable group; the code sorts the groups by name and their pages by label (locale-aware, ignoring
+case), so a new page only needs its group named in `NAV` (`ui/src/app.tsx`):
 
-| Group              | Pages                                                                                                 |
-| ------------------ | ----------------------------------------------------------------------------------------------------- |
-| Access & Account   | Account · Clients & Access                                                                            |
-| Assets             | Asset Tree · Staging                                                                                  |
-| Backups & Recovery | Off-site copy · Snapshots                                                                             |
-| Limits             | Concurrent Writers · Request Budgets                                                                  |
-| Monitoring         | Errors · Journal · Tool calls                                                                         |
-| Quality            | Appraisal · Audits · Evaluation                                                                       |
-| Repository         | Archive and lifecycle · Chronology · Feedback · Repository Tree · Wiki · Wiki review · Wiki questions |
-| Setup              | Maintenance Jobs · Packs · Projects · Repository Mappings · Settings                                  |
+| Group              | Pages                                                                                                                                               |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Access & Account   | Account · Clients & Access                                                                                                                          |
+| Assets             | Asset Tree · Staging                                                                                                                                |
+| Backups & Recovery | Off-site copy · Snapshots                                                                                                                           |
+| LegendKeeper       | LegendKeeper review · Proposals (with its pending count)                                                                                            |
+| Limits             | Concurrent Writers · Request Budgets                                                                                                                |
+| Monitoring         | Audit log · Errors · Jobs · Journal · Tool calls · Workstreams                                                                                      |
+| Quality            | Appraisal · Audits · Automation · Clean-up · Evaluation · Inconsistencies                                                                           |
+| Repository         | Archive and lifecycle · Chronology · Repository Tree · Tagging                                                                                      |
+| Setup              | Index Classification · Maintenance Jobs · Nation Subindexes · Packs · Projects · Reference Types · Repository Mappings · Settings · Templated Names |
+
+The shadow sync's **Wiki** page is gone (W4f): the wiki is primary, and the date it became so is on the Overview's
+Wiki card. The browser's tab names the page: "Overview", a reader page's own title, and so on.
 
 The current page's group opens whenever the page changes. The owner's open and closed choices are kept in this browser
 (`localStorage`, key `lkb-nav-open`); on a first visit only the current page's group is open. A closed group shows the
@@ -1234,37 +1240,21 @@ Jobs table, the card **Assign block IDs sweep: an approved narrow automation**:
 
 The sweep's jobs are the system's: they are on the Jobs page (origin `maintenance`), never on the Review page.
 
-## Wiki (OPS1, December)
+## Wiki (OPS1, December; retired in W4f)
 
-The **Wiki** page (navigation: Repository; [ADR 0111](adr/0111-ops1-operations-that-report-what-they-are-doing.md))
-shows the wiki's shadow sync for the selected project, from `GET /api/admin/wiki/status` (read-only):
-
-- **Shadow sync**: on or off, one sentence on the state; the last run (an import or catch-up, a re-import after a change
-  snapshot, or a drift check), when, from which snapshot, and how it ended; what is waiting (pages from change
-  snapshots taken since the last run that wrote, and missing images); the last catch-up's result (since the bridge last
-  started).
-- **Catch up now** (`POST /api/admin/wiki/images/fetch`): re-imports the wiki from the snapshots the bridge holds
-  (unchanged pages skipped) and fetches every missing image through the governor. While it runs the page shows its
-  phase and the pages and images done, of the total, looking again every two seconds; then its result, without a
-  reload. Greyed out while a catch-up is queued, and when something is off. OPS3: while an import creates entities, the
-  running card counts them ("Entities created: 400 of 2,403").
-- **Held** (OPS3, [ADR 0115](adr/0115-ops3-flagless-deploys-and-processes-that-tell-the-truth.md)): while another
-  command holds the wiki's lock (an import, `wiki:images`, `wiki:shadow`, the switch-over), a note names it, its pid
-  and since when, and, when it is frozen (stopped with Ctrl-Z), the command that ends it. The sync and catch-ups wait
-  until it is free.
-- **Image completeness**: the quick report (files present, not re-hashed) and a link to the full report.
-- When the wiki or the shadow sync is off, the wiki has not been imported into the bridge's own file, or the image
-  directory is unset, the page says which and **what to do**, instead of an error.
+The shadow sync's **Wiki** page, its routes (`GET /api/admin/wiki/status`, `POST /api/admin/wiki/images/fetch`) and
+its place in the sidebar are gone since W4f ([ADR 0135](adr/0135-w4f-the-dashboard-and-reader-tidied-for-primary.md)):
+the wiki is primary and LegendKeeper is frozen, so there is nothing to sync. The date the wiki became primary is on
+the Overview's **Wiki** card. The rest of the shadow sync's code goes with W7.
 
 ## Wiki review (W3a)
 
 The **Wiki review** page (navigation: Repository; [ADR 0113](adr/0113-w3a-agents-write-the-wiki-through-revisions.md))
 is where the owner sees every change to the wiki, for the selected project. Nothing here reads LegendKeeper.
 
-- **Trial wiki** (`GET /api/admin/wiki/trial`): whether there is one and what it holds. **Clone the trial wiki**
-  (`POST /api/admin/wiki/trial/clone`) copies the live wiki into it; when a trial is there it asks first, since that
-  trial is thrown away. **Throw the trial away** (`POST /api/admin/wiki/trial/discard`) asks first too.
-- **Revisions** (`GET /api/admin/wiki/revisions?wiki=trial|live`), newest first, 50 to a page: each with its author
+- **One wiki** (W4f): the trial wiki and its routes (`/api/admin/wiki/trial`, `…/trial/clone`, `…/trial/discard`)
+  are gone, and so is the page's choice of wiki.
+- **Revisions** (`GET /api/admin/wiki/revisions`), newest first, 50 to a page: each with its author
   (an agent as "connection (profile)", "you", or "the import"), summary, what it changed in words (deletions struck
   through, insertions marked; a large revision by its first 30 changes and "…and N more"), its findings (W3b's checks;
   "No findings." until then), its state, what it reverts and what reverted it. Runs of housekeeping revisions
@@ -1273,44 +1263,43 @@ is where the owner sees every change to the wiki, for the selected project. Noth
   first, then says what it put back. Where a later edit changed the same thing, it leaves a **question** with both
   versions (what the revert would put back, and what stands now): **Keep what stands now**, or, for a block, **Put the
   earlier version back** (`POST /api/admin/wiki/questions/:question/settle`).
-- **Trial wiki / Live wiki**: the live wiki's revisions are listed too, but its Revert is greyed out while it is a
-  shadow of LegendKeeper (only the import changes it).
+- While the wiki is a shadow of LegendKeeper (only before the switch-over), Revert is greyed out: only the import
+  changes it.
 - A status line says what the page is doing ("Reverting r_…") and then how it ended.
 - **Open findings** (W3b, [ADR 0114](adr/0114-w3b-live-checks-names-questions-and-the-switch-over.md);
-  `GET /api/admin/wiki/findings?wiki=&kind=&state=`): what the live checks found and left open (a fact outside its
+  `GET /api/admin/wiki/findings?kind=&state=`): what the live checks found and left open (a fact outside its
   subject's life, prose against facts, a stale deduction, an identity copy that disagrees), each revision's under it
   too. **Dismiss**, with an optional reason (`POST /api/admin/wiki/findings/:finding/dismiss`), for one that is as you
   mean it: it is remembered and not raised again. Dismissing changes no record, so it works in the live wiki too.
 
 ## Wiki questions (W3b)
 
-The **Wiki questions** page (navigation: Repository; [ADR 0114](adr/0114-w3b-live-checks-names-questions-and-the-switch-over.md))
-lists the wiki's questions for the owner, for the selected project and the trial or live wiki: an agent's `wiki_ask`
+The **Wiki Questions** page (at the top of the sidebar since W4f, with the count waiting for you; [ADR 0114](adr/0114-w3b-live-checks-names-questions-and-the-switch-over.md))
+lists the wiki's questions for the owner, for the selected project: an agent's `wiki_ask`
 (with its sides and context), a revert's overlap, a date a calendar change could not keep, the import's mononym
 surnames. Unresolved points, what the canon has not established, are not questions: they are on each entity's
 **Unresolved** tab ([ADR 0127](adr/0127-w4c6-unresolved-points-are-not-questions.md)). Nothing here reads or writes
 LegendKeeper.
 
-- **Open questions** (`GET /api/admin/wiki/questions?wiki=&state=open|answered|all`): each with its kind, who asked,
+- **Open questions** (`GET /api/admin/wiki/questions?state=open|answered|all`): each with its kind, who asked,
   when, the records it names. Pick a side, or answer **in your own words**; tick **This settles canon: keep my words as
   a ruling** and give a line saying what it decides, and the answer becomes a ruling too
   (`POST /api/admin/wiki/questions/:question/answer`, `{answer, ruling?: {summary}, settles?}`; one revision by you,
   revertible, and reverting it opens the question again). A question about an unresolved point shows the point, and
-  **My answer settles the point** (ticked unless you untick it) settles it with your answer in the same revision. In the
-  live wiki answers are refused while it is a shadow of LegendKeeper.
+  **My answer settles the point** (ticked unless you untick it) settles it with your answer in the same revision. Answers are
+  refused while the wiki is a shadow of LegendKeeper.
 - **Answered**: the answers, with the rulings they became. Agents read them with `wiki_open_questions`.
 
 ## Feedback (W4d.4)
 
-The **Feedback** page (navigation: Repository, with the count of entries waiting for you;
+The **Feedback** page (at the top of the sidebar since W4f, with its open count;
 [ADR 0131](adr/0131-w4d4-a-feedback-log-in-the-bridge.md)) is the feedback log: what agents found wrong or hard in the
 bridge's tools, each entry (FB-001 …) one issue with its kind (defect, data loss, ergonomics, documentation, schema
 request), severity (wrong or lost canon, blocks work, friction) and status (observed, reproduced, fixed, retested, not a
 defect, won't fix). It is **never canon**: no revision makes or changes an entry, and nothing here changes the wiki's
-content, so you can note and set statuses in the live wiki while it is a shadow too. The live wiki's log is the default
-(agents report there); the trial wiki's starts empty at each clone. It updates as agents report.
+content, so you can note and set statuses while the wiki is a shadow too. It updates as agents report.
 
-- **Entries** (`GET /api/admin/wiki/feedback?wiki=&status=open|<status>&kind=&tool=&item=`): the open ones by default
+- **Entries** (`GET /api/admin/wiki/feedback?status=open|<status>&kind=&tool=&item=`): the open ones by default
   (observed and reproduced wait for you; fixed waits for an agent's retest), filtered by status, kind, tool or an item's
   uid.
 - **An entry** (`GET /api/admin/wiki/feedback/:entry`): what was done (the tool and its arguments, secrets redacted),

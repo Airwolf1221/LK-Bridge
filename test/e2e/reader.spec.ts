@@ -2,7 +2,7 @@
  * W4a (ADR 0119): the wiki's reading view in a real browser, against the real bridge and the reader world the e2e server
  * writes (test/wiki/reader-world.ts): opening an entity by name and by a former name; switching tabs (by mouse and
  * keyboard) and following a mention; changing the date and seeing a name and a fact change; a block-anchor link; search;
- * the trial's banner; the way in from the dashboard and back. Nothing the CSP refuses, no page error. It saves desktop
+ * the tab's title; the way in from the dashboard and back. Nothing the CSP refuses, no page error. It saves desktop
  * and phone screenshots of an entity page (`test-results/screenshots/`, uploaded by CI).
  *
  * W4a.1 (the owner's first look): an entity with about twenty documents (Mehrana): tab rows that wrap and never scroll
@@ -43,7 +43,7 @@ async function signIn(page: Page, path: string) {
 
 const heading = (page: Page) => page.getByTestId('entity-name');
 
-test('the reader: names, former names, tabs, mentions, the date, anchors, search and the trial', async ({
+test('the reader: names, former names, tabs, mentions, the date, anchors, search and the tab’s title', async ({
   page,
   browser,
 }) => {
@@ -160,16 +160,10 @@ test('the reader: names, former names, tabs, mentions, the date, anchors, search
   await results.getByRole('link', { name: /Biography/ }).click();
   await expect(page.locator('.wiki-highlight')).toContainText('to duel Tarek');
 
-  // The trial: its banner, and back to the live wiki.
-  await page.goto('/ui/w?wiki=trial');
-  await expect(page.getByTestId('trial-banner')).toHaveText(
-    'Trial wiki: a copy agents write to. Nothing here is canon.',
-  );
-  await page.getByRole('navigation', { name: 'The wiki' }).getByRole('link', { name: 'Geography' }).click();
-  await expect(page).toHaveURL(/wiki=trial/);
-  await expect(page.getByTestId('trial-banner')).toBeVisible();
-  await page.getByRole('combobox', { name: 'Which wiki' }).selectOption('live');
-  await expect(page.getByTestId('trial-banner')).toHaveCount(0);
+  // W4f (ADR 0135): one wiki, no choice of it; the browser's tab names the page.
+  await page.goto('/ui/w/geography');
+  await expect(page.getByRole('combobox', { name: 'Which wiki' })).toHaveCount(0);
+  await expect(page).toHaveTitle('Geography · Arkona');
 
   // The way in from the dashboard, and the way back.
   await page.getByRole('link', { name: '← Dashboard' }).click();
@@ -314,13 +308,13 @@ test('the reader’s first look: wrapping tabs, undated facts that read cleanly,
 });
 
 /**
- * W4c.1 (ADR 0122): the owner's editor in a real browser, on the trial: a click on a passage opens the editor there,
+ * W4c.1 (ADR 0122): the owner's editor in a real browser: a click on a passage opens the editor there,
  * typed words and Ctrl+S save them as one revision, Done shows the document as it now reads. The editor's styles are
  * bundled (the CSP's `style-src 'self'` stays): nothing the CSP refuses, no page error.
  */
 test('the owner’s editor: click a passage, type, save, done', async ({ page }) => {
   const problems = watch(page);
-  await signIn(page, '/ui/w/Mehrana%20al-Khalid/personality?wiki=trial');
+  await signIn(page, '/ui/w/Mehrana%20al-Khalid/personality');
   const doc = page.getByTestId('wiki-document');
   await expect(doc).toContainText('She hums when thinking');
   await doc.getByText('She hums when thinking').click();
@@ -349,13 +343,13 @@ test('the owner’s editor: click a passage, type, save, done', async ({ page })
 });
 
 /**
- * W4c.2 (ADR 0123): facts edited where the reader shows them, and a new entity, in a real browser on the trial: a
+ * W4c.2 (ADR 0123): facts edited where the reader shows them, and a new entity, in a real browser: a
  * life's fact opens its form in place, a new value is said and saved as one revision, and the page says so; the form
  * fits a phone's width; "New" makes a stub. Nothing the CSP refuses, no page error, no refused request.
  */
 test('the owner’s facts in place, and a new entity', async ({ page }) => {
   const problems = watch(page);
-  await signIn(page, '/ui/w/Mehrana%20al-Khalid?wiki=trial');
+  await signIn(page, '/ui/w/Mehrana%20al-Khalid');
   const lives = page.getByTestId('lives');
   await expect(lives).toContainText('Mehrani');
   const row = lives.locator('.fact-editable', { hasText: 'Mehrani' }).first();
@@ -390,13 +384,13 @@ test('the owner’s facts in place, and a new entity', async ({ page }) => {
 });
 
 /**
- * W4c.3 (ADR 0124): collections in a real browser on the trial: Browse's filters saved as a collection, its page with
+ * W4c.3 (ADR 0124): collections in a real browser: Browse's filters saved as a collection, its page with
  * the entities and their header facts; an entity added to a new list from its page; the list reordered and noted; the
  * Collections section listing both. It fits a phone's width. Nothing the CSP refuses, no page error, no refused request.
  */
 test('the owner’s collections: a saved search, a list from an entity’s page', async ({ page }) => {
   const problems = watch(page);
-  await signIn(page, '/ui/w/browse?type=place&wiki=trial');
+  await signIn(page, '/ui/w/browse?type=place');
   await expect(page.getByTestId('browse-list')).toContainText('Ashar City');
   await page.getByRole('button', { name: 'Save as collection' }).click();
   const form = page.getByRole('form', { name: 'New collection' });
@@ -405,7 +399,7 @@ test('the owner’s collections: a saved search, a list from an entity’s page'
   await expect(page.getByRole('heading', { level: 1, name: 'Every place' })).toBeVisible();
   await expect(page.getByTestId('collection-members')).toContainText('Ashar City');
 
-  await page.goto('/ui/w/Tarek%20Voss?wiki=trial');
+  await page.goto('/ui/w/Tarek%20Voss');
   await expect(heading(page)).toHaveText('Tarek Voss');
   await page.getByRole('button', { name: 'Add to collection' }).click();
   const add = page.getByTestId('add-to-collection');
@@ -451,7 +445,7 @@ async function inViewport(page: Page, what: string, locator: ReturnType<Page['lo
 
 /**
  * W4c.4 (ADR 0125): a section edited where it stands, deep in the fixture world's largest document ("A history of
- * Arka", 112 passages), in a real browser on the trial. Clicking its last passage opens that section in place, and the
+ * Arka", 112 passages), in a real browser. Clicking its last passage opens that section in place, and the
  * page doesn't jump; with the caret there, everything the editor asks or offers opens inside the window: the `@` and
  * `[[` suggestions, the mention panel, the link panel, the fact picker, the new names from the toolbar's count (and
  * the name chosen highlighted in view). A fact's form opened at the window's foot comes into view too. Nothing the
@@ -460,7 +454,7 @@ async function inViewport(page: Page, what: string, locator: ReturnType<Page['lo
 test('a section edited in place deep in a long document; every panel inside the window', async ({ page }) => {
   const problems = watch(page);
   await page.setViewportSize({ width: 1280, height: 800 });
-  await signIn(page, '/ui/w/Arka?wiki=trial');
+  await signIn(page, '/ui/w/Arka');
   await page.getByRole('tab', { name: /A history of Arka/ }).click();
   const doc = page.getByTestId('wiki-document');
   await expect(doc).toContainText('Arka in the present');
@@ -534,7 +528,7 @@ test('a section edited in place deep in a long document; every panel inside the 
   // W4c.2's fact form, opened at the window's foot, comes into view.
   page.on('dialog', (d) => void d.accept());
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto('/ui/w/Mehrana%20al-Khalid?wiki=trial');
+  await page.goto('/ui/w/Mehrana%20al-Khalid');
   const row = page.getByTestId('lives').locator('.fact-editable', { hasText: 'Mehrani' }).first();
   await expect(row).toBeVisible();
   const rowTop = (await row.boundingBox())!.y + (await page.evaluate(() => window.scrollY));
@@ -562,8 +556,8 @@ test('Review: an agent’s revision arrives live, opens to its changes, and is r
   const problems = watch(page);
   await signIn(page, '/ui/review');
   await expect(page.getByRole('heading', { level: 1, name: 'Review' })).toBeVisible();
-  // In shadow Review's wiki is the trial; nothing an agent made is waiting yet.
-  await expect(page.getByRole('radio', { name: 'Trial wiki' })).toBeChecked();
+  // W4f (ADR 0135): one wiki, no choice of it; nothing an agent made is waiting yet.
+  await expect(page.getByRole('radio')).toHaveCount(0);
   await expect(page.getByText('Nothing to review: no unreviewed revision here.')).toBeVisible();
 
   // An agent's revision: the page shows it without a reload (the dashboard's `wiki` event).

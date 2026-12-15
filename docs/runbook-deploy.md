@@ -1044,31 +1044,20 @@ format changes. It writes only into a new folder under `/var/lib/lk-bridge/offsi
 
 Record the date and the counts in the deploy log.
 
-## The trial wiki and the round trip (W3a)
+## The trial wiki (W3a; deleted in W4f) and the round trip
 
-[ADR 0113](adr/0113-w3a-agents-write-the-wiki-through-revisions.md). While the live wiki is a shadow of LegendKeeper,
-agents write only to the **trial wiki**: a copy of the live wiki in a file of its own (`WIKI_TRIAL_DB_PATH`, default
-`/var/lib/lk-bridge/wiki-trial.db`, beside the wiki), with the same uids and the same image files. Nothing written
-there reaches the live wiki or LegendKeeper; the shadow sync never touches it; it is not backed up. Throw it away and
-clone it again whenever you like.
+[ADR 0113](adr/0113-w3a-agents-write-the-wiki-through-revisions.md) gave agents a **trial wiki** to write to while the
+live wiki was a shadow of LegendKeeper. W4f ([ADR 0135](adr/0135-w4f-the-dashboard-and-reader-tidied-for-primary.md))
+deleted it: the wiki is primary and agents write to it. The first start after the W4f deploy (after the deploy's
+pre-deploy backup) deletes the trial's file and its `-wal` and `-shm` once, logging their size:
 
-- **From the dashboard:** Wiki review (navigation: Repository) › **Clone the trial wiki** (or **Clone the trial wiki
-  again**, which asks first: the trial there now is thrown away) and **Throw the trial away**. The page says what it is
-  doing, then how it ended ("Cloned arkona into the trial wiki arkona-trial: … The live wiki is unchanged.").
-- **From the server's shell** (the live wiki is opened read-only; a running bridge picks the new trial up on its next
-  call):
+```text
+wiki upgrade: the trial wiki’s file deleted (W3a’s copy for trying changes; the wiki is primary) {"files":1,"bytes":…,"megabytes":…,"deleted":["/var/lib/lk-bridge/wiki-trial.db (… bytes)"]}
+```
 
-  ```bash
-  sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run --silent wiki:clone -- --from arkona --to arkona-trial
-  ```
-
-  It prints what it copied ("Cloned arkona into the trial wiki arkona-trial (…): N entities, N documents, N blocks,
-  in N ms. The live wiki is unchanged."). `--wiki <file>` and `--trial <file>` name other files; to throw the trial
-  away:
-
-  ```bash
-  sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run --silent wiki:clone -- --discard
-  ```
+and never clones one again. `WIKI_TRIAL_DB_PATH` is gone from the settings: if the env file still holds it, the deploy
+says so (a name no longer in the template); remove the line by hand (the bridge never writes the env file). The
+dashboard's clone and discard, `npm run wiki:clone` and every tool's `wiki` argument are gone.
 
 - **Check the Markdown round trip on a whole wiki** (read-only; it opens the file with `query_only` and refuses one
   that is not a wiki or whose migrations lag the code):
@@ -1086,7 +1075,7 @@ clone it again whenever you like.
 ## One writer per wiki (OPS3)
 
 Every command that writes a wiki file holds a lock beside it while it runs: the import (and `--check`), `wiki:images`,
-`wiki:shadow`, the clone into a trial file, and the switch-over; the bridge's own shadow sync and catch-ups take it
+`wiki:shadow`, and the switch-over (the clone into a trial file went with W4f); the bridge's own shadow sync and catch-ups take it
 too. The lock is `<wiki file>.lock` (for example `/var/lib/lk-bridge/wiki.db.lock`, `0600`), naming the process (its
 pid and start time), the command, the host and when it started. The round trip only reads, so it takes no lock; it
 says so when the wiki is held, since it reads the wiki as it is at that moment.
