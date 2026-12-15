@@ -52,7 +52,8 @@ export interface EntityPageData {
   typeLabel: string;
   name: { name: string; truth: string; reason?: string };
   otherNames: { name: string; truth: string; reason?: string }[];
-  names: { name: string; start: string | null; end: string | null; current: boolean }[];
+  /** W4c.2: each with its name fact, to edit. */
+  names: { name: string; start: string | null; end: string | null; current: boolean; fact?: string }[];
   person: { uid: string; name: string; href: string } | null;
   identity: ReaderFact[];
   lives: {
@@ -71,7 +72,8 @@ export interface EntityPageData {
   generated: { key: 'relationships' | 'timeline' | 'questions' | 'mentions'; label: string }[];
   sidebar: {
     belongs: ReaderFact[];
-    containedIn: { uid: string; name: string; href: string; truth: string; status?: string }[];
+    /** W4c.2: the first step carries its own containment fact, to edit. */
+    containedIn: { uid: string; name: string; href: string; truth: string; status?: string; fact?: string }[];
     links: {
       rel: string;
       direction: 'outgoing' | 'incoming';
@@ -79,6 +81,8 @@ export interface EntityPageData {
       href: string;
       type?: string;
       document?: string;
+      /** W4c.2: an outgoing link's own key, to remove it. */
+      link?: { rel: 'depends_on' | 'related'; to?: string; document?: string };
     }[];
     tags: string[];
     workstreams: { uid: string; title: string }[];

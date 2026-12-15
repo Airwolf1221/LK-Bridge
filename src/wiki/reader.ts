@@ -184,7 +184,7 @@ export function noteWithoutImport(note: string | null | undefined): {
 export const ROUTING_LABEL = 'LegendKeeper index';
 
 /** Field labels the reader uses where the type's own label is less clear. */
-const LABELS: Record<string, string> = {
+export const LABELS: Record<string, string> = {
   species: 'Race',
   culture: 'Naming culture',
   life_state: 'Life state',
@@ -196,7 +196,7 @@ const LABELS: Record<string, string> = {
 };
 
 /** Identity facts, in the header's order. */
-const IDENTITY = [
+export const IDENTITY = [
   'given_name',
   'surname',
   'species',
@@ -274,8 +274,14 @@ export interface EntityPage {
   readonly name: { readonly name: string; readonly truth: string; readonly reason?: string };
   /** Other names that may hold at the date (possibly, unresolved, contested). */
   readonly otherNames: readonly { name: string; truth: string; reason?: string }[];
-  /** Every name it has had, with its dates. */
-  readonly names: readonly { name: string; start: string | null; end: string | null; current: boolean }[];
+  /** Every name it has had, with its dates (W4c.2: and its name fact, to edit). */
+  readonly names: readonly {
+    name: string;
+    start: string | null;
+    end: string | null;
+    current: boolean;
+    fact?: string;
+  }[];
   readonly person: { readonly uid: string; readonly name: string; readonly href: string } | null;
   readonly identity: readonly ReaderFact[];
   readonly lives: readonly ReaderLife[];
@@ -304,6 +310,8 @@ export interface EntityPage {
       href: string;
       truth: string;
       status?: string;
+      /** W4c.2: its own containment fact (the first step of the chain only), to edit. */
+      fact?: string;
     }[];
     readonly links: readonly {
       rel: string;
@@ -312,6 +320,8 @@ export interface EntityPage {
       href: string;
       type?: string;
       document?: string;
+      /** W4c.2: an outgoing link's own key, to remove it (`set_link`). */
+      link?: { rel: 'depends_on' | 'related'; to?: string; document?: string };
     }[];
     readonly tags: readonly string[];
     readonly workstreams: readonly { uid: string; title: string }[];
@@ -377,6 +387,13 @@ export function entityPage(svc: WikiService, slug: string, ref: string, date: Re
   const rest = own.filter((f) => !shown.has(f.fact) && !ELSEWHERE.has(f.property));
 
   const links = svc.links(slug, view.uid);
+  // W4c.2: the name facts, in the order the view lists the names (by start, then id).
+  const nameFacts = svc.db
+    .prepare<[number], { uid: string }>(
+      "SELECT uid FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0 ORDER BY start_lo, id",
+    )
+    .all(e.id)
+    .map((r) => r.uid);
   const person = view.person ? svc.store.entity(view.person.uid) : null;
   const docsOf = view.documents.length || !person ? view.documents : svc.entity(slug, person.uid).documents;
   const stub = svc.isStub(e.id);
@@ -392,7 +409,12 @@ export function entityPage(svc: WikiService, slug: string, ref: string, date: Re
     typeLabel,
     name: { name: name.name, truth: name.truth, ...(name.reason ? { reason: name.reason } : {}) },
     otherNames: names.filter((n) => n !== name),
-    names: view.names.map((n) => ({ ...n, start: shownDate(n.start), end: shownDate(n.end) })),
+    names: view.names.map((n, i) => ({
+      ...n,
+      start: shownDate(n.start),
+      end: shownDate(n.end),
+      ...(nameFacts[i] ? { fact: nameFacts[i] } : {}),
+    })),
     person: person ? { uid: person.uid, name: person.display_name, href: readerHref(person.slug) } : null,
     identity,
     lives,
@@ -415,7 +437,19 @@ export function entityPage(svc: WikiService, slug: string, ref: string, date: Re
       belongs,
       containedIn: containedIn(svc, w.id, e.id, q),
       links: [
-        ...links.outgoing.map((l) => ({ ...linkWords(svc, l), direction: 'outgoing' as const })),
+        ...links.outgoing.map((l) => ({
+          ...linkWords(svc, l),
+          direction: 'outgoing' as const,
+          ...(l.view
+            ? {}
+            : {
+                link: {
+                  rel: l.rel,
+                  ...(l.uid ? { to: l.uid } : {}),
+                  ...(l.document ? { document: l.document.uid } : {}),
+                },
+              }),
+        })),
         ...links.incoming.map((l) => ({ ...linkWords(svc, l), direction: 'incoming' as const })),
       ],
       tags: svc.tags(slug, view.uid),
@@ -507,6 +541,7 @@ function containedIn(
           href: readerHref(p.slug),
           truth: at.truth,
           ...(status ? { status } : {}),
+          ...(depth === 0 ? { fact: row.uid } : {}),
         });
       }
     level = next;
@@ -583,6 +618,7 @@ export function relationshipsTab(svc: WikiService, slug: string, ref: string, da
             const j = svc.asOfFact(f, q, say);
             const p = svc.store.follow(svc.store.entity(f.value_entity!));
             return {
+              fact: f.uid,
               uid: p.uid,
               name: p.display_name,
               href: readerHref(p.slug),
@@ -595,6 +631,7 @@ export function relationshipsTab(svc: WikiService, slug: string, ref: string, da
           })
           .filter((p) => p.truth !== 'false'),
         phases: r.phases.map((p) => ({
+          fact: p.fact,
           phase: typeof p.value === 'string' ? p.value : '',
           truth: p.truth,
           ...(p.reason ? { reason: p.reason } : {}),
@@ -626,9 +663,11 @@ export function timelineTab(svc: WikiService, slug: string, ref: string) {
         role: string | null;
         via: number;
         value_date: string | null;
+        date_fact: string | null;
       }
     >(
       `SELECT ev.uid, ev.display_name, ev.slug, p.role, p.value_entity AS via,
+              (SELECT d.uid FROM facts d WHERE d.subject_id = ev.id AND d.property = 'date' AND d.deleted = 0 LIMIT 1) AS date_fact,
               (SELECT d.value_date FROM facts d WHERE d.subject_id = ev.id AND d.property = 'date' AND d.deleted = 0 LIMIT 1) AS value_date,
               (SELECT d.value_lo FROM facts d WHERE d.subject_id = ev.id AND d.property = 'date' AND d.deleted = 0 LIMIT 1) AS lo
          FROM facts p JOIN entities ev ON ev.id = p.subject_id
@@ -646,6 +685,7 @@ export function timelineTab(svc: WikiService, slug: string, ref: string) {
       role: r.role,
       date: spec ? say.date(spec) : null,
       precision: spec ? PRECISION[spec.kind] : 'undated',
+      ...(r.date_fact ? { dateFact: r.date_fact } : {}),
       ...(r.via !== e.id ? { life: svc.store.entity(r.via).display_name } : {}),
     };
   });

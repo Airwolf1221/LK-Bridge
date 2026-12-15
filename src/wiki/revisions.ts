@@ -10,6 +10,7 @@
  * reverted change is listed.
  */
 import * as z from 'zod';
+import type { Database } from 'better-sqlite3';
 import {
   blockContentSchema,
   fromTokens,
@@ -156,6 +157,24 @@ export const opSchema = z.discriminatedUnion('op', [
     })
     .strict(),
   z.object({ op: z.literal('retract_fact'), fact: ref }).strict(),
+  /**
+   * W4c.2 (ADR 0123): adds or removes a typed link of the sidebar (Dependencies `depends_on`, Related `related`) from an
+   * entity to an entity, to one of its documents, or to a wiki-level document. A link has no history of its own: the
+   * change is recorded so a revert undoes it.
+   */
+  z
+    .object({
+      op: z.literal('set_link'),
+      from: ref,
+      rel: z.enum(['depends_on', 'related']),
+      to: ref.optional(),
+      document: ref.optional(),
+      remove: z.literal(true).optional(),
+    })
+    .strict()
+    .refine((o) => o.to !== undefined || o.document !== undefined, {
+      message: 'a link points at an entity (to), a document, or a document of an entity (both)',
+    }),
   z
     .object({
       op: z.literal('link'),
@@ -1195,6 +1214,8 @@ class Applier {
         );
         return;
       }
+      case 'set_link':
+        return this.setLink(o);
       case 'link':
         return this.setFact({
           op: 'set_fact',
@@ -1385,6 +1406,44 @@ class Applier {
       case 'fold_entity':
         return this.mergeEntities(this.u(o.from), this.u(o.into), true, 'fold');
     }
+  }
+
+  /** W4c.2 (ADR 0123): a sidebar link added or removed, recorded as a side effect (a revert undoes it). */
+  private setLink(o: Extract<Op, { op: 'set_link' }>): void {
+    const from = this.store.entity(this.u(o.from));
+    if (from.wiki_id !== this.wiki || from.deleted) throw new WikiError('NOT_FOUND', `No entity ${o.from}.`);
+    const to = o.to !== undefined ? this.store.follow(this.store.entity(this.u(o.to))) : null;
+    if (to && (to.wiki_id !== this.wiki || to.deleted))
+      throw new WikiError('NOT_FOUND', `No entity ${o.to}.`);
+    const doc = o.document !== undefined ? this.store.document(this.u(o.document)) : null;
+    if (doc && (doc.wiki_id !== this.wiki || doc.deleted))
+      throw new WikiError('NOT_FOUND', `No document ${o.document}.`);
+    if (to && doc && doc.entity_id !== to.id)
+      throw new WikiError('INVALID', `${doc.name} is not a document of ${to.display_name}.`);
+    if (to && to.id === from.id)
+      throw new WikiError('INVALID', `${from.display_name} cannot link to itself.`);
+    const row = this.db
+      .prepare<
+        [number, number, string, number | null, number | null],
+        { id: number; to_view: string | null }
+      >(
+        `SELECT id, to_view FROM links WHERE wiki_id = ? AND from_entity = ? AND rel = ?
+            AND ifnull(to_entity, 0) = ifnull(?, 0) AND ifnull(to_document, 0) = ifnull(?, 0) AND to_view IS NULL`,
+      )
+      .get(this.wiki, from.id, o.rel, to?.id ?? null, doc?.id ?? null);
+    const insert = (id: number) => ({
+      sql: 'INSERT INTO links (id, wiki_id, from_entity, rel, to_entity, to_document, to_view) VALUES (?, ?, ?, ?, ?, ?, NULL)',
+      params: [id, this.wiki, from.id, o.rel, to?.id ?? null, doc?.id ?? null],
+    });
+    if (o.remove) {
+      if (!row) throw new WikiError('NOT_FOUND', `${from.display_name} has no such link to remove.`);
+      this.side({ sql: 'DELETE FROM links WHERE id = ?', params: [row.id] }, insert(row.id));
+      return;
+    }
+    if (row) return; // already there
+    const id =
+      (this.db.prepare<[], { n: number | null }>('SELECT MAX(id) AS n FROM links').get()?.n ?? 0) + 1;
+    this.side(insert(id), { sql: 'DELETE FROM links WHERE id = ?', params: [id] });
   }
 
   // ------------------------------------------------------------------------------------------ side effects (W3a)
@@ -2126,39 +2185,11 @@ class Applier {
    * are ignored (any type), or within a small edit distance of a name of the same type.
    */
   private refuseNearDuplicate(name: string, type: string): void {
-    const norm = normName(name);
-    if (!norm) return;
-    const same = new NameDictionary(this.db, this.wiki).lookup(name);
-    const near: { uid: string; name: string; type: string; written: string }[] = same.map((e) => ({
-      uid: e.uid,
-      name: e.name,
-      type: e.type,
-      written: name,
-    }));
-    const limit = nearLimit(norm);
-    if (!near.length && limit > 0) {
-      for (const r of this.db
-        .prepare<
-          [number, string],
-          { value_text: string; uid: string; display_name: string; type_key: string }
-        >(
-          `SELECT DISTINCT f.value_text, e.uid, e.display_name, e.type_key FROM entities e
-             JOIN facts f ON f.subject_id = e.id AND f.property IN ('name', 'alias') AND f.deleted = 0
-            WHERE e.wiki_id = ? AND e.type_key = ? AND e.deleted = 0 AND f.value_text IS NOT NULL`,
-        )
-        .all(this.wiki, type)) {
-        const other = normName(r.value_text);
-        if (Math.abs(other.length - norm.length) > limit) continue;
-        const d = editDistance(norm, other, limit);
-        if (d > 0 && d <= limit)
-          near.push({ uid: r.uid, name: r.display_name, type: r.type_key, written: r.value_text });
-        if (near.length >= 5) break;
-      }
-    }
+    const { same, near } = nearDuplicates(this.db, this.wiki, name, type);
     if (!near.length) return;
     throw new WikiError(
       'NEAR_DUPLICATE',
-      `“${name}” is ${same.length ? 'the name of' : 'very close to'} ${near
+      `“${name}” is ${same ? 'the name of' : 'very close to'} ${near
         .map(
           (n) =>
             `${n.name} (${n.uid}, ${n.type}${n.written !== n.name && n.written !== name ? `, also called “${n.written}”` : ''})`,
@@ -2667,4 +2698,44 @@ export function localRefs(ops: readonly Op[]): Record<string, string> {
     if (op.op === 'create_entity' && r.firstLife) out[r.firstLife] = `first life of “${op.name}”`;
   }
   return out;
+}
+
+/**
+ * W3b (ADR 0114), exported for W4c.2 (ADR 0123): the entities a new entity's name is a near-duplicate of: the same name
+ * once case, diacritics, hyphens, “al-” and spacing are ignored (any type), or within a small edit distance of a name of
+ * the same type. The reader asks the owner about these before making the entity (“Is this the same as …?”).
+ */
+export function nearDuplicates(
+  db: Database,
+  wikiId: number,
+  name: string,
+  type: string,
+): { same: boolean; near: { uid: string; name: string; type: string; written: string }[] } {
+  const norm = normName(name);
+  if (!norm) return { same: false, near: [] };
+  const found = new NameDictionary(db, wikiId).lookup(name);
+  const near: { uid: string; name: string; type: string; written: string }[] = found.map((e) => ({
+    uid: e.uid,
+    name: e.name,
+    type: e.type,
+    written: name,
+  }));
+  const limit = nearLimit(norm);
+  if (!near.length && limit > 0) {
+    for (const r of db
+      .prepare<[number, string], { value_text: string; uid: string; display_name: string; type_key: string }>(
+        `SELECT DISTINCT f.value_text, e.uid, e.display_name, e.type_key FROM entities e
+           JOIN facts f ON f.subject_id = e.id AND f.property IN ('name', 'alias') AND f.deleted = 0
+          WHERE e.wiki_id = ? AND e.type_key = ? AND e.deleted = 0 AND f.value_text IS NOT NULL`,
+      )
+      .all(wikiId, type)) {
+      const other = normName(r.value_text);
+      if (Math.abs(other.length - norm.length) > limit) continue;
+      const d = editDistance(norm, other, limit);
+      if (d > 0 && d <= limit && !near.some((n) => n.uid === r.uid))
+        near.push({ uid: r.uid, name: r.display_name, type: r.type_key, written: r.value_text });
+      if (near.length >= 5) break;
+    }
+  }
+  return { same: found.length > 0, near };
 }

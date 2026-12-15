@@ -12,6 +12,22 @@
  * - `GET edit/mentions?q=&type=`: entities by any name they have had, earlier names labelled, for `@` and `[[`.
  * - `GET edit/facts?entity=`: an entity's facts for the fact-reference picker, each value with its precision.
  * - `POST edit/refs` `{entities, facts}`: what mentions and fact references show now.
+ *
+ * W4c.2 (ADR 0123): facts in place, and new pages.
+ *
+ * - `GET edit/fact?uid=`: a fact's form (its level, field, value, period, canon status, note, as it stands).
+ * - `GET edit/fields?entity=`: the fields an entity's facts can have, and the levels (person, lives) they sit at.
+ * - `GET edit/type-fields?type=`: a type's fields, the identity facts first (a new entity's form).
+ * - `GET edit/vocabulary?property=&q=`: a vocabulary's values in use, for suggestions.
+ * - `POST edit/date` `{input}`: a date read and said back in words, or refused in words (400 `INVALID`).
+ * - `POST edit/facts` `{changes, summary?}`: changed, new and retracted facts as one owner revision. 409
+ *   `FACT_CONFLICT` with `{conflicts}` when a fact was changed by someone else since the form opened it.
+ * - `POST edit/rename` `{entity, name, from}`: a new name from a date.
+ * - `POST edit/link` `{entity, rel, to?, document?, remove?}`: a sidebar link added or removed.
+ * - `GET edit/close-names?name=&type=`: the entities a new name is close to.
+ * - `POST edit/entity` `{type, name, nameFrom?, facts?, distinct?}`: a new entity (a stub), or `{ask}` first when its name
+ *   is close to an existing one's.
+ * - `POST edit/document` `{entity, name, scope?}`: a new document on an entity, opened in the editor.
  */
 import * as z from 'zod';
 import {
@@ -23,6 +39,26 @@ import {
   namesToOffer,
   saveDocument,
 } from '../../wiki/owner-edit.js';
+import {
+  changeLink,
+  closeNames,
+  dateInputSchema,
+  factForm,
+  FactConflictError,
+  fieldsFor,
+  linkChangeSchema,
+  newDocument,
+  newDocumentSchema,
+  newEntity,
+  newEntitySchema,
+  readDateInput,
+  renameEntity,
+  renameSchema,
+  saveFacts,
+  typeFields,
+  saveFactsSchema,
+  vocabularyOf,
+} from '../../wiki/owner-facts.js';
 import { factRef } from '../../wiki/render.js';
 import type { WikiService } from '../../wiki/service.js';
 import { WikiError } from '../../wiki/store.js';
@@ -103,6 +139,8 @@ export const registerWikiEdit: Register = (api, ctx) => {
   const fail = (e: unknown): never => {
     if (e instanceof EditConflictError)
       throw new AdminHttpError(409, 'EDIT_CONFLICT', e.message, { conflicts: e.conflicts, refs: e.refs });
+    if (e instanceof FactConflictError)
+      throw new AdminHttpError(409, 'FACT_CONFLICT', e.message, { conflicts: e.conflicts });
     if (e instanceof WikiError)
       throw new AdminHttpError(
         e.code === 'NOT_FOUND' ? 404 : e.code === 'CONFLICT' ? 409 : 400,
@@ -218,5 +256,103 @@ export const registerWikiEdit: Register = (api, ctx) => {
         facts: b.data.facts ?? [],
       }),
     );
+  });
+  // ------------------------------------------------------------------------------------- W4c.2: facts in place
+
+  /** A body read with its schema, or a 400 naming the first problems. */
+  const body = <T>(schema: z.ZodType<T>, raw: unknown, what: string): T => {
+    const b = schema.safeParse(raw);
+    if (!b.success)
+      throw new AdminHttpError(
+        400,
+        'INVALID',
+        `${what} was not understood: ${b.error.issues
+          .slice(0, 3)
+          .map((i) => `${i.path.join('.') || 'body'}: ${i.message}`)
+          .join('; ')}.`,
+      );
+    return b.data;
+  };
+
+  api.get('/wiki/edit/fact', (req) => {
+    const q = (req.query ?? {}) as Q;
+    const t = target(q);
+    const uid = q.uid?.trim();
+    if (!uid || !/^f_[0-9a-z]{16}$/.test(uid)) throw new AdminHttpError(400, 'INVALID', 'Name a fact (uid).');
+    return run(() => factForm(t.svc, t.slug, uid));
+  });
+
+  api.get('/wiki/edit/fields', (req) => {
+    const q = (req.query ?? {}) as Q;
+    const t = target(q);
+    const ref = q.entity?.trim();
+    if (!ref) throw new AdminHttpError(400, 'INVALID', 'Name an entity.');
+    return run(() => fieldsFor(t.svc, t.slug, ref));
+  });
+
+  api.get('/wiki/edit/type-fields', (req) => {
+    const q = (req.query ?? {}) as Q;
+    const t = target(q);
+    const type = q.type?.trim();
+    if (!type) throw new AdminHttpError(400, 'INVALID', 'Name a type.');
+    return run(() => typeFields(t.svc, t.slug, type));
+  });
+
+  api.get('/wiki/edit/vocabulary', (req) => {
+    const q = (req.query ?? {}) as Q;
+    const t = target(q);
+    const property = q.property?.trim();
+    if (!property) throw new AdminHttpError(400, 'INVALID', 'Name a field.');
+    return run(() => ({ values: vocabularyOf(t.svc, t.slug, property, (q.q ?? '').slice(0, 80)) }));
+  });
+
+  api.post('/wiki/edit/date', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    const b = body(z.object({ input: dateInputSchema }), req.body, 'The date');
+    return run(() => readDateInput(t.svc, t.slug, b.input));
+  });
+
+  api.post('/wiki/edit/facts', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable(t.which);
+    const b = body(saveFactsSchema, req.body, 'The save');
+    return run(() => saveFacts(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/rename', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable(t.which);
+    const b = body(renameSchema, req.body, 'The rename');
+    return run(() => renameEntity(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/link', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable(t.which);
+    const b = body(linkChangeSchema, req.body, 'The link');
+    return run(() => changeLink(t.svc, t.slug, b));
+  });
+
+  api.get('/wiki/edit/close-names', (req) => {
+    const q = (req.query ?? {}) as Q;
+    const t = target(q);
+    const name = q.name?.trim();
+    const type = q.type?.trim();
+    if (!name || !type) throw new AdminHttpError(400, 'INVALID', 'Give a name and a type.');
+    return run(() => closeNames(t.svc, t.slug, name.slice(0, 300), type));
+  });
+
+  api.post('/wiki/edit/entity', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable(t.which);
+    const b = body(newEntitySchema, req.body, 'The new entity');
+    return run(() => newEntity(t.svc, t.slug, b));
+  });
+
+  api.post('/wiki/edit/document', (req) => {
+    const t = target((req.query ?? {}) as Q);
+    writable(t.which);
+    const b = body(newDocumentSchema, req.body, 'The new document');
+    return run(() => newDocument(t.svc, t.slug, b));
   });
 };

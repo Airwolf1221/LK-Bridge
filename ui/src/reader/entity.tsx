@@ -6,6 +6,7 @@
 import {
   Fragment,
   lazy,
+  useMemo,
   Suspense,
   useEffect,
   useRef,
@@ -30,6 +31,19 @@ import {
   type ReaderFact,
 } from './common';
 import { draftKey, readDraft } from '../editor/drafts';
+import { useRoute } from '../router';
+import {
+  AddDocument,
+  AddFact,
+  AddLink,
+  AddName,
+  EditableFact,
+  EditContext,
+  RemoveLink,
+  SavedNote,
+  useEdit,
+  type Saved,
+} from './editable';
 
 /** W4c.1: the editor is its own chunk, loaded when the owner first starts editing (reading stays as light as it was). */
 const DocumentEditor = lazy(() =>
@@ -47,8 +61,12 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
   const go = useGo();
   const [hash, setHash] = useState(() => window.location.hash);
   // W4c.1 (ADR 0122): no edit mode: clicking a passage opens the document for editing where it stands.
-  const [editing, setEditing] = useState<{ block: string | null; x: number; y: number } | null>(null);
+  const { query } = useRoute();
   const writable = info?.writable === true;
+  // W4c.2: a new document opens straight in the editor (`edit=<its uid>` in the address).
+  const [editing, setEditing] = useState<{ block: string | null; x: number; y: number } | null>(() =>
+    writable && query.get('edit') === uid ? { block: null, x: -1, y: -1 } : null,
+  );
   const draft = writable && !editing ? readDraft(draftKey(wiki, uid)) : null;
   useEffect(() => {
     const on = () => setHash(window.location.hash);
@@ -86,6 +104,16 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
           onClose={(saved) => {
             setEditing(null);
             if (saved) doc.reload();
+            if (new URLSearchParams(window.location.search).has('edit')) {
+              const q = new URLSearchParams(window.location.search);
+              q.delete('edit');
+              const s = q.toString();
+              window.history.replaceState(
+                window.history.state,
+                '',
+                `${window.location.pathname}${s ? `?${s}` : ''}`,
+              );
+            }
           }}
         />
       </Suspense>
@@ -152,46 +180,62 @@ export function DocumentView({ uid, showWritten = true }: { uid: string; showWri
   );
 }
 
-function Identity({ facts }: { facts: ReaderFact[] }) {
-  if (!facts.length) return null;
+function Identity({ facts, entity, name }: { facts: ReaderFact[]; entity: string; name: string }) {
+  const { writable } = useEdit();
+  if (!facts.length && !writable) return null;
   return (
     <>
-      <dl className="identity" data-testid="identity">
-        {facts.map((f) => (
-          <div key={f.fact} className="identity-row">
-            <dt>{f.label}</dt>
-            <dd>
-              <FactValue f={f} />
-            </dd>
-          </div>
-        ))}
-      </dl>
+      {facts.length > 0 && (
+        <dl className="identity" data-testid="identity">
+          {facts.map((f) => (
+            <div key={f.fact} className="identity-row">
+              <dt>{f.label}</dt>
+              <dd>
+                <EditableFact fact={f.fact} label={`${name}’s ${f.label.toLowerCase()}`}>
+                  <FactValue f={f} />
+                </EditableFact>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
       <UndatedNote show={facts.some((f) => f.importedUndated)} />
+      <AddFact target={{ entity, title: `Add a fact to ${name}` }}>Add a fact</AddFact>
     </>
   );
 }
 
 function Names({ page }: { page: EntityPageData }) {
   const [open, setOpen] = useState(false);
+  const { writable } = useEdit();
   const earlier = page.names.filter((n) => n.name !== page.name.name || !n.current);
-  if (earlier.length === 0) return null;
+  if (earlier.length === 0 && !writable) return null;
   return (
     <div className="names">
       <button type="button" className="link-button small" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? 'Hide its names' : `Every name it has had (${page.names.length})`}
+        {open
+          ? 'Hide its names'
+          : earlier.length === 0
+            ? 'Its names'
+            : `Every name it has had (${page.names.length})`}
       </button>
       {open && (
-        <ul className="names-list" data-testid="names-list">
-          {page.names.map((n, i) => (
-            <li key={`${n.name}-${i}`}>
-              <strong>{n.name}</strong>{' '}
-              <span className="muted small-text">
-                {dateWords(n.start, n.end) || 'undated'}
-                {n.current ? ' · current' : ''}
-              </span>
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul className="names-list" data-testid="names-list">
+            {page.names.map((n, i) => (
+              <li key={`${n.name}-${i}`}>
+                <EditableFact fact={n.fact} label={`the name ${n.name}`}>
+                  <strong>{n.name}</strong>{' '}
+                  <span className="muted small-text">
+                    {dateWords(n.start, n.end) || 'undated'}
+                    {n.current ? ' · current' : ''}
+                  </span>
+                </EditableFact>
+              </li>
+            ))}
+          </ul>
+          <AddName entity={page.uid} name={page.name.name} />
+        </>
       )}
     </div>
   );
@@ -207,6 +251,7 @@ interface Relationships {
     role: string | null;
     participation: string;
     participants: {
+      fact?: string;
       uid: string;
       name: string;
       href: string;
@@ -215,6 +260,7 @@ interface Relationships {
       reason?: string;
     }[];
     phases: {
+      fact?: string;
       phase: string;
       truth: string;
       reason?: string;
@@ -226,47 +272,79 @@ interface Relationships {
   }[];
 }
 
+/** A generated tab's own edits reload the tab as well as the page. */
+function useTabEdit(reload: () => void) {
+  const outer = useEdit();
+  return useMemo(
+    () => ({
+      writable: outer.writable,
+      saved: (s: Saved | null) => {
+        if (s) reload();
+        outer.saved(s);
+      },
+    }),
+    [outer, reload],
+  );
+}
+
 function RelationshipsTab({ uid }: { uid: string }) {
   const r = useReadApi<Relationships>(`relationships?ref=${uid}`);
+  const edit = useTabEdit(r.reload);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   if (r.data.relationships.length === 0) return <Empty>No relationship holds at this date.</Empty>;
   return (
-    <ul className="plain-list">
-      {r.data.relationships.map((rel) => (
-        <li key={rel.uid} className="card-lite">
-          <h3>
-            <WLink href={rel.href}>{rel.name}</WLink>
-            <Truth truth={rel.participation} />
-          </h3>
-          <p className="small-text">
-            {rel.participants.map((p, i) => (
-              <span key={p.uid}>
-                {i > 0 && ', '}
-                {p.uid === uid ? <strong>{p.name}</strong> : <WLink href={p.href}>{p.name}</WLink>}
-                {p.role && <span className="muted"> ({p.role})</span>}
-                <Truth truth={p.truth} {...(p.reason ? { reason: p.reason } : {})} />
-              </span>
-            ))}
-          </p>
-          {rel.phases.length > 0 && (
-            <ul className="phases">
-              {rel.phases.map((p, i) => (
-                <li key={i}>
-                  {p.phase} <span className="muted small-text">{dateWords(p.start, p.end)}</span>
-                  <Truth
-                    truth={p.truth}
-                    {...(p.reason ? { reason: p.reason } : {})}
-                    {...(p.status ? { status: p.status } : {})}
-                  />
-                </li>
+    <EditContext.Provider value={edit}>
+      <ul className="plain-list">
+        {r.data.relationships.map((rel) => (
+          <li key={rel.uid} className="card-lite">
+            <h3>
+              <WLink href={rel.href}>{rel.name}</WLink>
+              <Truth truth={rel.participation} />
+            </h3>
+            <p className="small-text">
+              {rel.participants.map((p, i) => (
+                <span key={p.uid}>
+                  {i > 0 && ', '}
+                  <EditableFact fact={p.fact} label={`${p.name} in ${rel.name}`}>
+                    {p.uid === uid ? <strong>{p.name}</strong> : <WLink href={p.href}>{p.name}</WLink>}
+                    {p.role && <span className="muted"> ({p.role})</span>}
+                    <Truth truth={p.truth} {...(p.reason ? { reason: p.reason } : {})} />
+                  </EditableFact>
+                </span>
               ))}
-            </ul>
-          )}
-          <UndatedNote show={rel.phases.some((p) => p.importedUndated)} />
-        </li>
-      ))}
-    </ul>
+            </p>
+            {rel.phases.length > 0 && (
+              <ul className="phases">
+                {rel.phases.map((p, i) => (
+                  <li key={p.fact ?? i}>
+                    <EditableFact fact={p.fact} label={`the phase ${p.phase}`}>
+                      {p.phase} <span className="muted small-text">{dateWords(p.start, p.end)}</span>
+                      <Truth
+                        truth={p.truth}
+                        {...(p.reason ? { reason: p.reason } : {})}
+                        {...(p.status ? { status: p.status } : {})}
+                      />
+                    </EditableFact>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <UndatedNote show={rel.phases.some((p) => p.importedUndated)} />
+            <AddFact
+              target={{
+                entity: rel.uid,
+                property: 'phase',
+                fixed: true,
+                title: `Add a phase to ${rel.name}`,
+              }}
+            >
+              Add a phase
+            </AddFact>
+          </li>
+        ))}
+      </ul>
+    </EditContext.Provider>
   );
 }
 
@@ -280,22 +358,38 @@ function TimelineTab({ uid }: { uid: string }) {
       date: string | null;
       precision: string;
       life?: string;
+      /** W4c.2: the event's date fact, to edit. */
+      dateFact?: string;
     }[];
   }>(`timeline?ref=${uid}`);
+  const edit = useTabEdit(r.reload);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   if (r.data.events.length === 0) return <Empty>It took part in no event the wiki knows of.</Empty>;
   return (
-    <ol className="timeline" data-testid="timeline">
-      {r.data.events.map((e) => (
-        <li key={`${e.uid}-${e.role ?? ''}-${e.life ?? ''}`}>
-          <span className="timeline-date">{e.date ?? 'Undated'}</span>
-          <span className="muted small-text"> ({e.precision})</span> <WLink href={e.href}>{e.name}</WLink>
-          {e.role && <span className="muted"> · {e.role}</span>}
-          {e.life && <span className="muted small-text"> · in the life “{e.life}”</span>}
-        </li>
-      ))}
-    </ol>
+    <EditContext.Provider value={edit}>
+      <ol className="timeline" data-testid="timeline">
+        {r.data.events.map((e) => (
+          <li key={`${e.uid}-${e.role ?? ''}-${e.life ?? ''}`}>
+            <EditableFact fact={e.dateFact} label={`the date of ${e.name}`}>
+              <span className="timeline-date">{e.date ?? 'Undated'}</span>
+              <span className="muted small-text"> ({e.precision})</span>
+            </EditableFact>{' '}
+            <WLink href={e.href}>{e.name}</WLink>
+            {e.role && <span className="muted"> · {e.role}</span>}
+            {e.life && <span className="muted small-text"> · in the life “{e.life}”</span>}
+            {!e.dateFact && (
+              <AddFact
+                target={{ entity: e.uid, property: 'date', fixed: true, title: `The date of ${e.name}` }}
+                className="inline-add"
+              >
+                Add its date
+              </AddFact>
+            )}
+          </li>
+        ))}
+      </ol>
+    </EditContext.Provider>
   );
 }
 
@@ -374,6 +468,21 @@ type Tab = { key: string; label: string; scope?: string[]; routing?: boolean };
 export function EntityView({ address, tab }: { address: string; tab: string | null }) {
   const r = useReadApi<EntityPageData | Ambiguity>(`entity?ref=${encodeURIComponent(address)}`);
   const go = useGo();
+  const info = useReaderInfo();
+  const [said, setSaid] = useState<Saved | null>(null);
+  const reload = r.reload;
+  // W4c.2: a save reloads the page and says what it made; a closed form changes nothing.
+  const edit = useMemo(
+    () => ({
+      writable: info?.writable === true,
+      saved: (s: Saved | null) => {
+        if (!s) return;
+        setSaid(s);
+        reload();
+      },
+    }),
+    [info?.writable, reload],
+  );
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
   if ('ambiguous' in r.data)
@@ -389,7 +498,12 @@ export function EntityView({ address, tab }: { address: string; tab: string | nu
         </ul>
       </article>
     );
-  return <EntityArticle page={r.data} address={address} tab={tab} go={go} />;
+  return (
+    <EditContext.Provider value={edit}>
+      {said && <SavedNote saved={said} onClose={() => setSaid(null)} />}
+      <EntityArticle page={r.data} address={address} tab={tab} go={go} />
+    </EditContext.Provider>
+  );
 }
 
 function EntityArticle({
@@ -435,6 +549,7 @@ function EntityArticle({
     e.preventDefault();
     select(tabs[to]!, true);
   };
+  const info = useReaderInfo();
   const via = page.arrival.via;
   const current_life = page.lives[0];
   return (
@@ -478,7 +593,7 @@ function EntityArticle({
               </p>
             )}
             <Names page={page} />
-            <Identity facts={page.identity} />
+            <Identity facts={page.identity} entity={page.uid} name={page.name.name} />
           </div>
           {page.portrait && (
             <figure className="portrait">
@@ -500,7 +615,7 @@ function EntityArticle({
                   {l.names.length > 1 && (
                     <p className="small-text muted">Names: {l.names.map((n) => n.name).join(', ')}</p>
                   )}
-                  <Identity facts={l.facts} />
+                  <Identity facts={l.facts} entity={l.uid} name={l.name} />
                 </div>
               ))}
             </div>
@@ -537,6 +652,10 @@ function EntityArticle({
               </button>
             </Fragment>
           ))}
+          <AddDocument
+            entity={page.uid}
+            onMade={(doc) => go(`/w/${encodeURIComponent(address)}/${doc}`, { edit: doc })}
+          />
         </div>
         {/* The active document's scope, in full, wrapping like body text (not inside its tab). */}
         {current.scope && current.scope.length > 0 && (
@@ -578,8 +697,10 @@ function EntityArticle({
             <ul className="plain-list">
               {page.sidebar.belongs.map((f) => (
                 <li key={f.fact}>
-                  <span className="muted small-text">{f.label}: </span>
-                  <FactValue f={f} />
+                  <EditableFact fact={f.fact} label={`${page.name.name}’s ${f.label.toLowerCase()}`}>
+                    <span className="muted small-text">{f.label}: </span>
+                    <FactValue f={f} />
+                  </EditableFact>
                 </li>
               ))}
             </ul>
@@ -592,8 +713,10 @@ function EntityArticle({
             <ul className="plain-list">
               {page.sidebar.containedIn.map((c) => (
                 <li key={c.uid}>
-                  <WLink href={c.href}>{c.name}</WLink>
-                  <Truth truth={c.truth} {...(c.status ? { status: c.status } : {})} />
+                  <EditableFact fact={c.fact} label={`where ${page.name.name} is`}>
+                    <WLink href={c.href}>{c.name}</WLink>
+                    <Truth truth={c.truth} {...(c.status ? { status: c.status } : {})} />
+                  </EditableFact>
                 </li>
               ))}
             </ul>
@@ -605,8 +728,10 @@ function EntityArticle({
             <ul className="plain-list">
               {page.sidebar.facts.map((f) => (
                 <li key={f.fact}>
-                  <span className="muted small-text">{f.label}: </span>
-                  <FactValue f={f} />
+                  <EditableFact fact={f.fact} label={`${page.name.name}’s ${f.label.toLowerCase()}`}>
+                    <span className="muted small-text">{f.label}: </span>
+                    <FactValue f={f} />
+                  </EditableFact>
                 </li>
               ))}
             </ul>
@@ -626,9 +751,24 @@ function EntityArticle({
                   {l.document && l.document !== l.name && (
                     <span className="muted small-text"> · {l.document}</span>
                   )}
+                  {l.link && (
+                    <>
+                      {' '}
+                      <RemoveLink entity={page.uid} link={l.link} name={l.name} />
+                    </>
+                  )}
                 </li>
               ))}
             </ul>
+          </section>
+        )}
+        {info?.writable && (
+          <section data-testid="sidebar-add">
+            <h2>Add</h2>
+            <AddFact target={{ entity: page.uid, title: `Add a fact to ${page.name.name}` }}>
+              A fact (membership, office, where it is, …)
+            </AddFact>
+            <AddLink entity={page.uid} />
           </section>
         )}
         {page.sidebar.tags.length > 0 && (

@@ -236,7 +236,9 @@ tools rebuilt on the wiki, the reader's story view, the mononym ruling. **W4b.2*
 (`wiki_sweep`). **W4c**: the editor, facts and new pages, and collections. **W4c.1**
 ([ADR 0122](adr/0122-w4c1-the-prose-editor.md)): the test-flake tidy; the prose editor (Tiptap on that schema, edit in
 place, saves as owner revisions, pasted content cleaned, mentions by any name, the owner's names suggested never blocked
-as `unlinked_name` findings, concurrent edits). **W4c.2** (ADR 0123): facts and new pages. **W4c.3** (ADR 0124):
+as `unlinked_name` findings, concurrent edits). **W4c.2** ([ADR 0123](adr/0123-w4c2-facts-and-new-pages.md)): facts
+edited where the reader shows them (forms that follow the field, dates in the world's calendar said back in words, canon
+statuses, lives, concurrent edits), a new name from a date, links, new entities and documents. **W4c.3** (ADR 0124):
 collections.
 
 ### W5: maps, timelines and the gallery

@@ -8,9 +8,9 @@
  *   the address, carried from page to page, so a shared link keeps them.
  * - Addresses: `/w/<entity address>` (its uid, a former name or address too), `/w/<address>/<document or view>`,
  *   `/w/doc/<document>`, `/w/story/<story>` (W4b.1), `/w/search`, `/w/browse`, `/w/geography`, `/w/documents`, `/w/chronology`; `#b_…` reaches a
- *   block.
+ *   block. W4c.2: `/w/new` (`?name=&type=`) makes an entity, where the wiki is writable.
  */
-import { useEffect, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
 import { ApiError } from '../api';
 import { Loading } from '../components';
 import { Link, useRoute } from '../router';
@@ -34,6 +34,9 @@ import {
   ReaderHome,
   SearchView,
 } from '../reader/finding';
+
+/** W4c.2: "New" is a form of the owner's, in the forms' own chunk. */
+const NewEntityPage = lazy(() => import('../reader/facts').then((m) => ({ default: m.NewEntityPage })));
 
 function DateControl({ info }: { info: InfoData | undefined }) {
   const { asOf, wiki } = useReaderParams();
@@ -173,6 +176,12 @@ function Body() {
   if (first === 'geography') return <GeographyView />;
   if (first === 'documents') return <DocumentsView />;
   if (first === 'chronology') return <ChronologyView />;
+  if (first === 'new')
+    return (
+      <Suspense fallback={<Loading />}>
+        <NewEntityPage />
+      </Suspense>
+    );
   if (first === 'doc' && second) return <WikiDocumentView uid={second} />;
   if (first === 'story' && second) return <StoryView uid={second} />;
   return <EntityView key={first} address={first} tab={second ?? null} />;
@@ -219,6 +228,11 @@ export function ReaderPage() {
             <WLink href="/w/chronology" className={path.startsWith('/w/chronology') ? 'on' : ''}>
               Chronology
             </WLink>
+            {info.data?.writable && (
+              <WLink href="/w/new" className={path.startsWith('/w/new') ? 'on' : ''}>
+                New
+              </WLink>
+            )}
           </nav>
         </div>
       </header>

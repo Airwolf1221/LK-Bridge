@@ -61,6 +61,8 @@ export function operationWords(op: Op, say: OpNamer): string {
       return `retracts ${say.fact(op.fact)}`;
     case 'link':
       return `links ${say.entity(op.from)} ${op.property} ${say.entity(op.to)}`;
+    case 'set_link':
+      return `${op.remove ? 'removes' : 'adds'} ${say.entity(op.from)}’s link (${op.rel === 'depends_on' ? 'depends on' : 'related'}) to ${[op.to ? say.entity(op.to) : null, op.document ? say.document(op.document) : null].filter(Boolean).join(', ')}`;
     case 'create_document':
       return `creates document “${op.name}”${op.entity ? ` of ${say.entity(op.entity)}` : ''}${op.ref ? ` as ${op.ref}` : ''}`;
     case 'update_document':
