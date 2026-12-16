@@ -66,6 +66,7 @@ import { KeptBytes, SnapshotStore } from './store.js';
 import { SnapshotPageIndex } from './page-index.js';
 import { loggedTask, type TaskLogger } from '../maintenance/task-log.js';
 import { canonicalBytes } from './canonical.js';
+import { lkArchiveRecord } from '../db/lk-archive-record.js';
 
 type Obj = Record<string, unknown>;
 
@@ -171,7 +172,7 @@ export interface SnapshotServiceOptions {
   readonly afterChange?: (projectId: string, change: ChangeTaken) => void;
   /**
    * W4b.2 (ADR 0121): false in primary, where LegendKeeper is frozen: no change snapshots are taken (the engine's writes
-   * and jobs are not followed). The nightly full snapshot goes on. Default true.
+   * and jobs are not followed). OPS4 (ADR 0136): the nightly full snapshot has stopped too. Default true.
    */
   readonly changeSnapshots?: boolean;
 }
@@ -1635,7 +1636,8 @@ export class SnapshotService {
    * Retention (ADR 0042 decision 4), per project:
    * - **full snapshots:** every one for `keepFullDays` (30) days; then, for `keepWeekly` (8) more weeks, one per ISO week:
    *   the latest complete full snapshot of that week (the week of London time, as the schedule is). Older ones go. A
-   *   partial full snapshot is kept for the first window only. The newest complete full snapshot is never removed.
+   *   partial full snapshot is kept for the first window only. The newest complete full snapshot is never removed, nor
+   *   (OPS4, ADR 0136) a snapshot the LegendKeeper archive kept: the last full snapshot of each project.
    * - **change snapshots:** `keepDays` (30) days.
    * Then the collector removes what no manifest refers to any more.
    */
@@ -1645,9 +1647,12 @@ export class SnapshotService {
     const projects = (
       this.o.db.prepare('SELECT DISTINCT project_id FROM snapshots').all() as { project_id: string }[]
     ).map((r) => r.project_id);
+    // OPS4 (ADR 0136): the last full snapshot of each project, kept by the LegendKeeper archive, is exempt from every
+    // retention setting (the nightly full snapshot has stopped, so nothing will ever replace it).
+    const pinned = new Set(lkArchiveRecord(this.o.db)?.keptSnapshots ?? []);
     for (const pid of projects) {
       const fulls = this.index.snapshots(pid, { kind: 'full', limit: 100_000 });
-      const drop = fullsToDrop(fulls, now, this.o.settings);
+      const drop = fullsToDrop(fulls, now, this.o.settings).filter((x) => !pinned.has(x.id));
       const cutoff = now - this.o.settings.keepDays * DAY;
       // v3 F12 (ADR 0081, D3): a copy kept before a delete is kept for DELETE_COPY_RETENTION_DAYS, however short the
       // change snapshots' own retention (its record goes with it once that has passed).

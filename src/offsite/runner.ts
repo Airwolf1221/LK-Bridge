@@ -690,6 +690,22 @@ export class OffsiteRunner {
             ],
           });
         }
+        // OPS4 (ADR 0136): the LegendKeeper-era archive (npm run db:archive-lk), beside the backups but never among the
+        // database copies the sync above rotates: sent once to archives/ and kept there (copy, never sync; a file
+        // removed here stays on Drive).
+        if (await hasLkArchive(this.o.backupDir)) {
+          plan.push({
+            name: 'lk-archive',
+            args: () => [
+              'copy',
+              this.o.backupDir,
+              `${CRYPT_REMOTE}:archives`,
+              '--include',
+              LK_ARCHIVE_PATTERN,
+              '--ignore-existing',
+            ],
+          });
+        }
         // W2b (ADR 0108): the wiki's images, each sent once (a file never changes; its name is its fingerprint). Only
         // finished files (*.webp), never one still being written. W5a.2 (ADR 0134): never the thumbnails (thumbs/),
         // which are derived and made again from the images when wanted. Ordered --filter rules, first match wins, and
@@ -1581,4 +1597,16 @@ async function chmodTree(dir: string): Promise<void> {
  */
 export function pidAlive(pid: number): boolean {
   return pid === process.pid || isPresent(inspectProcess(pid));
+}
+
+/** OPS4 (ADR 0136): the LegendKeeper-era archive's file name (src/db/lk-archive.ts), as rclone matches it. */
+export const LK_ARCHIVE_PATTERN = 'lk-archive-*.db.gz';
+
+/** Whether the backup directory holds a LegendKeeper-era archive to send. */
+async function hasLkArchive(dir: string): Promise<boolean> {
+  try {
+    return (await readdir(dir)).some((n) => /^lk-archive-.+\.db\.gz$/.test(n));
+  } catch {
+    return false;
+  }
 }

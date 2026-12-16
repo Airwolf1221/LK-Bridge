@@ -2,6 +2,7 @@
  * The job engine (PLAN §6): everything that talks to LegendKeeper runs as a persisted step, through the governor,
  * with writer slots, locks, guards and the write journal. See src/jobs/README.md for the interface.
  */
+import { archivedAnswer } from '../db/lk-archive-record.js';
 import type { ReadProtection } from '../documents/hidden.js';
 import { textChangesOf } from './text-change.js';
 import { LABEL_SIZE_REFUSAL, LABEL_SIZE_UNSUPPORTED, LABEL_SIZE_WRITABLE } from '../maps/features.js';
@@ -2341,7 +2342,7 @@ export class JobEngine {
    */
   wait(projectId: string, jobId: string, ms: number): Promise<JobView> {
     const job = this.repo.job(jobId);
-    if (!job || job.projectId !== projectId) return Promise.reject(new JobNotFoundError(jobId));
+    if (!job || job.projectId !== projectId) return Promise.reject(this.notFound(jobId, job));
     if (TERMINAL_JOB_STATUSES.has(job.status)) return Promise.resolve(job);
     const bounded = Math.max(0, Math.min(ms, this.settings.maxWaitMs));
     return new Promise((resolve) => {
@@ -3648,8 +3649,16 @@ export class JobEngine {
   /** The job, or JobNotFoundError; with `projectId`, a job of another project is not found either. */
   private requireJob(jobId: string, projectId?: string): JobView {
     const job = this.repo.job(jobId);
-    if (!job || (projectId !== undefined && job.projectId !== projectId)) throw new JobNotFoundError(jobId);
+    if (!job || (projectId !== undefined && job.projectId !== projectId)) throw this.notFound(jobId, job);
     return job;
+  }
+
+  /** OPS4 (ADR 0136): a job that went into the LegendKeeper-era archive says so, and where (never another project's). */
+  private notFound(jobId: string, job: JobView | undefined): JobNotFoundError {
+    return new JobNotFoundError(
+      jobId,
+      job ? null : (archivedAnswer(this.db, 'job', jobId, `Job ${jobId}`)?.message ?? null),
+    );
   }
 
   private emitJob(jobId: string, type: 'created' | 'updated'): JobView {

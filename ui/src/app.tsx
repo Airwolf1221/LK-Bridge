@@ -8,7 +8,7 @@ import { useApi, useNow, useReloadOn } from './hooks';
 import { ProjectProvider, useProject, useScopedApi } from './project';
 import { ReauthProvider } from './reauth';
 import { frozenSince } from './frozen';
-import type { ProposalCounts, ReviewCounts, SessionInfo } from './types';
+import type { LkHistory, ProposalCounts, ReviewCounts, SessionInfo } from './types';
 import { AccountPage } from './pages/account';
 import { BudgetsPage } from './pages/budgets';
 import { ClientsPage } from './pages/clients';
@@ -216,15 +216,49 @@ export const ROUTES: {
  * W4b.2 (ADR 0121): a LegendKeeper-era page in primary: the notice, then the page with its controls switched off (it still
  * shows its history; the server refuses its actions too).
  */
-function LkFrozen({ since, children }: { since: number | null; children: ReactNode }) {
+function LkFrozen({
+  since,
+  history,
+  children,
+}: {
+  since: number | null;
+  history: LkHistory | null;
+  children: ReactNode;
+}) {
   return (
     <>
       <p className="note note-warn" data-testid="lk-frozen">
         LegendKeeper is frozen since {frozenSince(since)}: the wiki is primary.
       </p>
+      {history?.lkArchive ? (
+        <p className="note" data-testid="lk-archived">
+          {history.lkArchive.note}
+        </p>
+      ) : null}
       <fieldset disabled className="plain" data-testid="lk-frozen-page">
         {children}
       </fieldset>
+    </>
+  );
+}
+
+/**
+ * OPS4 (ADR 0136): the Jobs and Maintenance pages in primary say the nightly full snapshot has stopped (naming the last
+ * full one, which is kept) and, once the archive is made, where LegendKeeper's history before it went.
+ */
+const LK_HISTORY_PAGES = ['/jobs', '/maintenance'];
+
+function LkHistoryNotes({ history }: { history: LkHistory }) {
+  return (
+    <>
+      <p className="note" data-testid="lk-snapshot-stopped">
+        {history.snapshotNote}
+      </p>
+      {history.lkArchive ? (
+        <p className="note" data-testid="lk-archived">
+          {history.lkArchive.note}
+        </p>
+      ) : null}
     </>
   );
 }
@@ -282,7 +316,18 @@ function Routes({ session }: { session: SessionInfo }) {
   if (moved) return <MovedTo to={moved} />;
   const route = ROUTES.find((r) => path === r.path || (r.prefix === true && path.startsWith(`${r.path}/`)));
   if (route?.lkEra === true && session.wikiMode === 'primary')
-    return <LkFrozen since={session.primarySince ?? null}>{route.render(session)}</LkFrozen>;
+    return (
+      <LkFrozen since={session.primarySince ?? null} history={session.lkHistory ?? null}>
+        {route.render(session)}
+      </LkFrozen>
+    );
+  if (route && session.wikiMode === 'primary' && session.lkHistory && LK_HISTORY_PAGES.includes(route.path))
+    return (
+      <>
+        <LkHistoryNotes history={session.lkHistory} />
+        {route.render(session)}
+      </>
+    );
   if (route) return <>{route.render(session)}</>;
   return (
     <>

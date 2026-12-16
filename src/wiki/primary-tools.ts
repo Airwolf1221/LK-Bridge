@@ -88,7 +88,7 @@ export const PRIMARY_TOOLS: Readonly<Record<string, PrimaryClass>> = {
   // Snapshots.
   list_snapshots: kept(
     'Snapshots',
-    'the read-only snapshot listing: the nightly full snapshot is the backup until W7',
+    'the read-only snapshot listing: the last full snapshot, kept since OPS4 (there are no more nightly ones)',
   ),
   snapshot_diff: out('Snapshots', 'change snapshots stop in primary; LegendKeeper no longer changes'),
   restore_snapshot: out('Snapshots', WRITES_LK),

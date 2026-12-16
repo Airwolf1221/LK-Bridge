@@ -100,6 +100,28 @@ describe('a copy', () => {
     expect(readdirSync(join(w.remote, 'archives'))).toEqual([name]);
   });
 
+  it('OPS4 (ADR 0136): sends the LegendKeeper-era archive once to archives/, never among the database copies, and keeps it', async () => {
+    // No archive: no step.
+    await w.runner().copy('request');
+    expect(dataCalls().map((c) => `${c.cmd} ${c.argv[2]}`)).not.toContain('copy lkcrypt:archives');
+    const name = 'lk-archive-2026-12-16.db.gz';
+    writeFileSync(join(w.backupDir, name), gzipSync(Buffer.from('an archive')), { mode: 0o600 });
+    const id = await w.runner().copy('request');
+    expect(w.store.run(id)!.state).toBe('succeeded');
+    const call = dataCalls().find((c) => c.cmd === 'copy' && c.argv[2] === 'lkcrypt:archives')!;
+    expect(call.argv).toEqual(
+      expect.arrayContaining(['--include', 'lk-archive-*.db.gz', '--ignore-existing']),
+    );
+    expect(dataCalls().some((c) => c.cmd === 'sync' && c.argv[2] === 'lkcrypt:archives')).toBe(false);
+    expect(readdirSync(join(w.remote, 'archives'))).toEqual([name]);
+    // Not among the database copies the nightly sync rotates.
+    expect(readdirSync(join(w.remote, 'database'))).not.toContain(name);
+    // Removed here (the owner moved it elsewhere): it stays on Drive.
+    rmSync(join(w.backupDir, name));
+    await w.runner().copy('request');
+    expect(readdirSync(join(w.remote, 'archives'))).toEqual([name]);
+  });
+
   it('E4 (backlog 3): takes a fresh database copy first, and carries it to Drive beside the nightly ones', async () => {
     const order: string[] = [];
     const runner = w.runner({
