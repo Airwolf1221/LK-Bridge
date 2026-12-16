@@ -216,3 +216,147 @@ describe.skipIf(!tools)('backup.sh and restore.sh --wiki (W2b, ADR 0108)', () =>
     }
   });
 });
+
+describe.skipIf(!tools)('backup.sh is faster and says where the time goes (OPS4, ADR 0136)', () => {
+  /** A bridge database with a few rows, closed. */
+  function bridgeDb(): { dbPath: string; backups: string } {
+    dir = mkdtempSync(join(tmpdir(), 'lkb-backup-'));
+    const dbPath = join(dir, 'bridge.db');
+    const db = openDatabase(dbPath);
+    runMigrations(db);
+    db.prepare(`INSERT INTO runtime_settings (key, value, updated_at) VALUES ('k', '"v"', 1)`).run();
+    db.close();
+    return { dbPath, backups: join(dir, 'backups') };
+  }
+  const gunzipCheck = (file: string) => {
+    const out = join(dir!, 'unpacked.db');
+    const u = spawnSync('bash', ['-c', 'gunzip -c -- "$1" > "$2"', 'x', file, out]);
+    expect(u.status).toBe(0);
+    const r = spawnSync('sqlite3', [out, 'PRAGMA integrity_check;'], { encoding: 'utf8' });
+    rmSync(out, { force: true });
+    return r.stdout.trim();
+  };
+
+  it('compresses with pigz when it is there, and prints a time for the copy, the check and the compression', () => {
+    const { dbPath, backups } = bridgeDb();
+    // A stand-in pigz that says it ran and writes gzip, so the test does not depend on pigz being installed.
+    const pigz = join(dir!, 'pigz');
+    const called = join(dir!, 'pigz.called');
+    writeFileSync(
+      pigz,
+      `#!/usr/bin/env bash\necho "$*" >> '${called}'\nfile="\${!#}"\nexec gzip -6 --stdout -- "$file"\n`,
+    );
+    chmodSync(pigz, 0o755);
+    const r = sh('backup.sh', ['nightly'], { DB_PATH: dbPath, BACKUP_DIR: backups, LKB_PIGZ: pigz });
+    expect(r.status, r.err).toBe(0);
+    expect(readFileSync(called, 'utf8')).toMatch(/^-6 --processes \d+ --stdout /);
+    expect(r.out).toMatch(/^Copying .*bridge\.db \(\d+ bytes\) \.\.\.$/m);
+    expect(r.out).toMatch(/^ {2}copied in \d+\.\d s \(\d+ bytes, compacted\)$/m);
+    expect(r.out).toMatch(/^ {2}checked \(integrity_check\) in \d+\.\d s$/m); // nightly keeps the full check
+    expect(r.out).toMatch(/^ {2}compressed \(pigz, \d+ threads\) in \d+\.\d s$/m);
+    expect(r.out).toMatch(/^Backup written: .*nightly-\d{8}T\d{6}Z\.db\.gz \(\d+ bytes\)$/m);
+    expect(r.out).toMatch(/^Backup timings: copy \d+\.\d s, check \d+\.\d s, compress \d+\.\d s$/m);
+    expect(r.out).not.toMatch(/pigz is not installed/);
+    const [file] = readdirSync(backups);
+    expect(file).toMatch(/^nightly-\d{8}T\d{6}Z\.db\.gz$/);
+    expect(gunzipCheck(join(backups, file!))).toBe('ok');
+  });
+
+  it('falls back to gzip -6 without pigz, saying so; pre-deploy uses quick_check', () => {
+    const { dbPath, backups } = bridgeDb();
+    const r = sh('backup.sh', ['pre-deploy'], {
+      DB_PATH: dbPath,
+      BACKUP_DIR: backups,
+      LKB_PIGZ: join(dir!, 'no-such-pigz'),
+    });
+    expect(r.status, r.err).toBe(0);
+    expect(r.out).toMatch(
+      /pigz is not installed: compressing with gzip -6 on one core instead .*sudo apt install -y pigz/,
+    );
+    expect(r.out).toMatch(/^ {2}checked \(quick_check\) in \d+\.\d s$/m);
+    expect(r.out).toMatch(/^ {2}compressed \(gzip -6, one core\) in \d+\.\d s$/m);
+    const [file] = readdirSync(backups);
+    expect(file).toMatch(/^pre-deploy-\d{8}T\d{6}Z\.db\.gz$/);
+    expect(statSync(join(backups, file!)).mode & 0o777).toBe(0o600);
+    expect(gunzipCheck(join(backups, file!))).toBe('ok');
+  });
+
+  it('takes a consistent copy under an active writer, quickly, that the existing restore path restores', async () => {
+    const { dbPath, backups } = bridgeDb();
+    // The writer: another process committing two rows at a time (one in each table, in one transaction) every few
+    // milliseconds, as the running bridge does. `.backup` restarted on every such commit; VACUUM INTO must not.
+    const writer = join(dir!, 'writer.mjs');
+    const ready = join(dir!, 'writer.ready');
+    writeFileSync(
+      writer,
+      `import { createRequire } from 'node:module';
+import { writeFileSync } from 'node:fs';
+const Database = createRequire(${JSON.stringify(new URL('../../package.json', import.meta.url).pathname)})('better-sqlite3');
+const db = new Database(${JSON.stringify(dbPath)});
+db.pragma('journal_mode = WAL');
+db.pragma('synchronous = NORMAL');
+db.pragma('busy_timeout = 30000');
+db.exec('CREATE TABLE IF NOT EXISTS pair_a (n INTEGER PRIMARY KEY, pad TEXT); CREATE TABLE IF NOT EXISTS pair_b (n INTEGER PRIMARY KEY, pad TEXT);');
+const a = db.prepare('INSERT INTO pair_a (n, pad) VALUES (?, ?)');
+const b = db.prepare('INSERT INTO pair_b (n, pad) VALUES (?, ?)');
+const pad = 'x'.repeat(2000);
+const both = db.transaction((n) => { a.run(n, pad); b.run(n, pad); });
+let n = 0;
+db.transaction(() => { for (; n < 3000; n++) both(n); })(); // some bulk first, so the copy has pages to read
+writeFileSync(${JSON.stringify(ready)}, '');
+setInterval(() => { for (let i = 0; i < 20; i++) both(n++); }, 2);
+`,
+    );
+    const { spawn } = await import('node:child_process');
+    const child = spawn(process.execPath, [writer], { stdio: 'ignore' });
+    try {
+      const start = Date.now();
+      while (!existsSync(ready)) {
+        if (Date.now() - start > 30_000) throw new Error('the writer did not start');
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      await new Promise((r) => setTimeout(r, 200));
+      const t0 = Date.now();
+      const b = await new Promise<{ status: number | null; out: string; err: string }>((resolve) => {
+        const p = spawn('bash', [join(deployDir, 'backup.sh'), 'nightly'], {
+          env: { ...process.env, DB_PATH: dbPath, BACKUP_DIR: backups },
+        });
+        let out = '';
+        let err = '';
+        p.stdout.setEncoding('utf8').on('data', (d: string) => (out += d));
+        p.stderr.setEncoding('utf8').on('data', (d: string) => (err += d));
+        p.on('close', (status) => resolve({ status, out, err }));
+      });
+      expect(b.status, b.err).toBe(0);
+      expect(Date.now() - t0).toBeLessThan(60_000);
+    } finally {
+      child.kill('SIGKILL');
+      await new Promise((r) => child.once('exit', r));
+    }
+    const [file] = readdirSync(backups);
+    // Restored by restore.sh, as on the server: whole, and consistent (every transaction all or nothing).
+    rmSync(dbPath, { force: true });
+    rmSync(`${dbPath}-wal`, { force: true });
+    rmSync(`${dbPath}-shm`, { force: true });
+    const stopped = join(dir!, 'systemctl-stopped');
+    writeFileSync(stopped, '#!/usr/bin/env bash\nexit 3\n');
+    chmodSync(stopped, 0o755);
+    const r = sh('restore.sh', [join(backups, file!)], {
+      DB_PATH: dbPath,
+      LKB_SYSTEMCTL: stopped,
+      LKB_ENV_FILE: join(dir!, 'none.env'),
+    });
+    expect(r.status, r.err).toBe(0);
+    const restored = openDatabase(dbPath);
+    try {
+      expect(restored.pragma('integrity_check', { simple: true })).toBe('ok');
+      const a = restored.prepare('SELECT count(*) AS c FROM pair_a').get() as { c: number };
+      const bb = restored.prepare('SELECT count(*) AS c FROM pair_b').get() as { c: number };
+      expect(a.c).toBeGreaterThanOrEqual(3000);
+      expect(bb.c).toBe(a.c);
+      expect(runMigrations(restored).applied).toEqual([]);
+    } finally {
+      restored.close();
+    }
+  }, 120_000);
+});

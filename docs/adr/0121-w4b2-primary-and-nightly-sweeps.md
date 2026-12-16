@@ -62,7 +62,7 @@ that collections are made or changed only when the owner asked. The other 31 `wi
 | `list_projects` | Calendar and projects | kept | which world; every tool takes project |
 | `calendar_date` | Calendar and projects | kept | reads and writes dates in the world’s calendar; no LegendKeeper write |
 | `list_calendars` | Calendar and projects | kept | the calendars; read-only |
-| `list_snapshots` | Snapshots | kept | the read-only snapshot listing: the nightly full snapshot is the backup until W7 |
+| `list_snapshots` | Snapshots | kept | the read-only snapshot listing: the last full snapshot, kept since OPS4 (there are no more nightly ones) |
 | `snapshot_diff` | Snapshots | withdrawn | change snapshots stop in primary; LegendKeeper no longer changes |
 | `restore_snapshot` | Snapshots | withdrawn | writes to LegendKeeper, which is frozen |
 | `search` | Repository pages and facts | withdrawn | the wiki replaces it (wiki_search, wiki_entity, wiki_read) |
@@ -185,7 +185,9 @@ In primary (`src/wiki/freeze.ts`):
   is primary (ADR 0121)."); the audit and the appraisal no longer follow the full snapshot.
 - **No change snapshots:** the snapshot service does not follow the engine's writes and jobs (there are none to take).
 - **Kept:** one nightly full snapshot (`snapshot-full`, the backup until W7), its retention, verification and off-site
-  copy; the tree and asset sweeps (the snapshot reads the tree); the bridge's own upkeep.
+  copy; the tree and asset sweeps (the snapshot reads the tree); the bridge's own upkeep. _Amended by
+  [ADR 0136](0136-ops4-faster-deploys-shorter-downtime.md) (OPS4, 16 December 2026): the nightly full snapshot stops;
+  the last one is kept, exempt from every retention, and LegendKeeper's history moves to a once-only archive file._
 - **The dashboard:** the LegendKeeper-era pages (Proposals, Review, Chronology, Staging, Audits, Appraisal, Tagging,
   Automation, Reference Types, Index Classification, Nation Subindexes, Templated Names, Inconsistencies, Clean-up)
   open with "LegendKeeper is frozen since <date>: the wiki is primary." and offer no actions (their controls are

@@ -104,7 +104,9 @@ describe('deploy.sh with a separate build user (v1.0.1, ADR 0020, F-17)', () => 
   it('runs as root, only from the installed copy, which must be root-owned and not writable by others', () => {
     expect(code).toMatch(/\[\[ "\$\(id -u\)" -ne 0 && -z "\$\{LKB_RUNAS:-\}" \]\]/);
     expect(code).toMatch(/Run this as root, from the installed copy/);
-    expect(code).toMatch(/"\$app_dir"\/\*\) die "This is the copy inside the checkout/);
+    // OPS4: not from the app, the build checkout or a release (all of which the build user can change).
+    expect(code).toMatch(/for d in "\$app_dir" "\$build_dir" "\$releases_dir"; do/);
+    expect(code).toMatch(/die "This is a copy inside the checkout or a release/);
     expect(code).toMatch(/is not owned by root/);
     expect(code).toMatch(/is writable by its group or by others/);
     // It sources only its own neighbour (the installed lib.sh), never the checkout's.
@@ -112,17 +114,26 @@ describe('deploy.sh with a separate build user (v1.0.1, ADR 0020, F-17)', () => 
   });
 
   it('runs git and npm only as the build user, and migrations, backup and health check only as the service user', () => {
-    const lines = code.split('\n');
+    // OPS4: the staging script (git archive and the copies into the new release) is text run by the build user.
+    const stage = /\nstage_script='[\s\S]*?\n[^\n]*'\n/.exec(code)![0];
+    expect(stage).toMatch(/git archive --format=tar "\$sha"/);
+    expect(code).toMatch(
+      /as_build bash -c "\$stage_script" lkb-stage "\$new_sha" "\$partial" "\$prev_release"/,
+    );
+    const lines = code.replace(stage, '\n').split('\n');
     for (const l of lines.filter((x) => /(^|[\s(])(git|npm) /.test(x) && !/die |log |echo |warn /.test(x))) {
       expect(l, l).toMatch(/as_build (git|npm) /);
     }
     for (const l of lines.filter(
-      (x) => /\bnode dist\/|backup\.sh|healthcheck\.sh"/.test(x) && !/die |log |echo /.test(x),
+      // (root only greps the release's healthcheck.sh for --permissions-only, as text, before running it as lkbridge)
+      (x) => /\bnode dist\/|backup\.sh|healthcheck\.sh"/.test(x) && !/die |log |echo |grep -q /.test(x),
     )) {
       expect(l, l).toMatch(/as_service /);
     }
     expect(code).toMatch(/as_build npm ci --no-audit --no-fund/);
     expect(code).toMatch(/as_build npm run build/);
+    expect(code).toMatch(/as_build npm run --silent build:server/);
+    expect(code).toMatch(/as_build npm run --silent build:ui/);
     // v2 A1: the migrations also get the single-project form's project id and name (migration 0600), never a key.
     expect(code).toMatch(
       /as_service env DB_PATH="\$db_path" LK_PROJECT_ID="\$legacy_project_id" LK_PROJECT_NAME="\$legacy_project_name" node dist\/db\/migrate\.js/,
@@ -134,7 +145,13 @@ describe('deploy.sh with a separate build user (v1.0.1, ADR 0020, F-17)', () => 
         .filter((l) => /migrate\.js/.test(l))
         .join('\n'),
     ).not.toMatch(/KEY|SECRET/);
-    expect(code).toMatch(/as_service env DB_PATH="\$db_path" "\$\{app_dir\}\/deploy\/backup\.sh" pre-deploy/);
+    // OPS4: the new release's backup.sh (VACUUM INTO, quick_check, pigz), as the service user.
+    expect(code).toMatch(
+      /as_service env DB_PATH="\$db_path" "\$\{release_dir\}\/deploy\/backup\.sh" pre-deploy/,
+    );
+    expect(code).toMatch(
+      /as_service env LKB_APP_DIR="\$release_dir" "\$\{release_dir\}\/deploy\/healthcheck\.sh" --permissions-only/,
+    );
     expect(code).toMatch(/as_service "\$\{app_dir\}\/deploy\/healthcheck\.sh"/);
   });
 
@@ -150,7 +167,7 @@ describe('deploy.sh with a separate build user (v1.0.1, ADR 0020, F-17)', () => 
     // Before building, it checks the build user cannot read the env file, and after, that the service user cannot
     // write the app.
     expect(code).toMatch(/as_build test -r "\$LKB_ENV_FILE"; then\s*\n\s*die/);
-    expect(code).toMatch(/lkb_writable_by "\$svc_user" "\$app_dir"/);
+    expect(code).toMatch(/lkb_writable_by "\$svc_user" "\$release_dir"/);
     expect(code).toMatch(/lkb_in_group "\$build_user" "\$svc_user" && die/);
   });
 
@@ -166,7 +183,7 @@ describe('deploy.sh with a separate build user (v1.0.1, ADR 0020, F-17)', () => 
         env: { ...process.env, LKB_APP_DIR: app, LKB_RUNAS: 'true' },
       });
       expect(r.status).toBe(1);
-      expect(r.stderr).toMatch(/This is the copy inside the checkout/);
+      expect(r.stderr).toMatch(/This is a copy inside the checkout/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -205,6 +222,17 @@ describe('deploy.sh, env-sync and the self-check: order and separation (OPS1)', 
     expect(apply).toBeLessThan(boot);
     expect(boot).toBeLessThan(migrate);
     expect(migrate).toBeLessThan(start);
+    // OPS4: the build, the permission checks on the release and the boot check all come before the stop; the switch
+    // comes after the backup and before the migrations.
+    const perms = at(/lkb_writable_by "\$svc_user" "\$release_dir"/);
+    const backup = at(/"\$\{release_dir\}\/deploy\/backup\.sh" pre-deploy/);
+    const sw = at(/mv -Tf -- "\$\{app_dir\}\.new" "\$app_dir"/);
+    expect(build).toBeLessThan(stop);
+    expect(perms).toBeLessThan(stop);
+    expect(boot).toBeLessThan(stop);
+    expect(stop).toBeLessThan(backup);
+    expect(backup).toBeLessThan(sw);
+    expect(sw).toBeLessThan(migrate);
   });
 
   it('runs the installed env-sync (never the checkout copy), and the build user only reads the template out of git', () => {
@@ -225,7 +253,9 @@ describe('deploy.sh, env-sync and the self-check: order and separation (OPS1)', 
   });
 
   it('installs itself (unless --no-update-self) only once GitHub confirms it or the owner accepts it, root-owned and with fixed modes, then re-runs the new copy', () => {
-    expect(code).toMatch(/self_files=\(deploy\.sh:0755 lib\.sh:0644 env-sync\.sh:0755 env-sync\.mjs:0644\)/);
+    expect(code).toMatch(
+      /self_files=\(deploy\.sh:0755 lib\.sh:0644 env-sync\.sh:0755 env-sync\.mjs:0644 migrate-to-releases\.sh:0755\)/,
+    );
     expect(code).toMatch(
       /install -o root -g root -m "\$\{spec##\*:\}" -- "\$\{work_dir\}\/\$\{f\}" "\$\{here\}\/\$\{f\}\.new"/,
     );
@@ -255,7 +285,7 @@ describe('deploy.sh, env-sync and the self-check: order and separation (OPS1)', 
     );
     // With --no-update-self the warning stays.
     expect(code).toMatch(
-      /warn "\$\{LKB_UNIT_DIR\}\/\$\{unit\} differs from deploy\/\$\{unit\}\. A plain deploy \(without --no-update-self or --current\) installs it/,
+      /warn "\$\{LKB_UNIT_DIR\}\/\$\{unit\} differs from deploy\/\$\{unit\}\. A plain deploy \(without --no-update-self, --current or --previous\) installs it/,
     );
   });
 
@@ -402,6 +432,10 @@ describe('permission helpers in lib.sh (v1.0.1)', () => {
     expect(h).toMatch(/^check_permissions$/m);
     // It runs before the --local-only exit, so every mode checks permissions.
     expect(h.indexOf('\ncheck_permissions\n')).toBeLessThan(h.indexOf('if ((local_only)); then'));
+    // OPS4: with the app a link to a release, the link and releases/ are checked too; --permissions-only (what deploy.sh
+    // runs on a new release before it starts) runs the same checks without waiting for the bridge.
+    expect(h).toContain("are root's, and neither user can change them");
+    expect(h).toMatch(/\(\(permissions_only\)\) \|\| wait_for_bridge/);
   });
 });
 

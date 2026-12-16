@@ -29,8 +29,8 @@ step.
 
 Prerequisites (DNS, packages, checks) → users and directories → deploy key and clone → private Node → first build →
 env file ✋ → `setup:owner` ✋ → systemd units, the sudo rule and the deploy script → start and check locally → Caddy
-block → health check → sandbox script ✋ → connect Claude and ChatGPT ✋ → go live ✋. These are sections 1 to 14 below,
-in that order.
+block → health check (then the move to release directories, once) → sandbox script ✋ → connect Claude and ChatGPT ✋ →
+go live ✋. These are sections 1 to 14 below, in that order.
 
 Afterwards: [updating](#updating), [updating the env file](#updating-the-env-file), [backups and restore](#backups-and-restore), [rollback](#rollback),
 [logs](#logs-and-useful-commands), [the soak test](#soak-test-), [the v2 phase 0 spike](#v2-phase-0-spike-),
@@ -40,36 +40,46 @@ Afterwards: [updating](#updating), [updating the env file](#updating-the-env-fil
 [moving to several projects (v2 A1)](#moving-to-several-projects-v2-a1),
 [managing projects from the dashboard (OPS2)](#managing-projects-from-the-dashboard-ops2) (and
 [rotating the master key](#rotating-the-master-key)),
-[migrating an existing install to v1.0.1](#migrating-an-existing-install-to-v101).
+[migrating an existing install to v1.0.1](#migrating-an-existing-install-to-v101),
+[moving to release directories (OPS4)](#moving-to-release-directories-ops4) and
+[what runs once and what runs each deploy](#what-runs-once-and-what-runs-each-deploy).
 
 ## What is where
 
-| Path                                     | What                                                                                   | Owner / mode          |
-| ---------------------------------------- | -------------------------------------------------------------------------------------- | --------------------- |
-| `/opt/lk-bridge`                         | the three directories below                                                            | `root`, 0755          |
-| `/opt/lk-bridge/app`                     | the git checkout and build output; readable by all, writable only by `lkbuild`         | `lkbuild`, 0755       |
-| `/opt/lk-bridge/bin`                     | the installed `deploy.sh`, `lib.sh`, `env-sync.sh`, `env-sync.mjs`, run as root        | `root`, 0755          |
-| `/opt/lk-bridge/runtime/node`            | symlink to the private Node 24 (`node-v24.x.y-linux-x64` beside it)                    | `root`, 0755          |
-| `/var/lib/lk-bridge`                     | `bridge.db` and its WAL files; the only place the service may write                    | `lkbridge`, **0700**  |
-| `/var/lib/lk-bridge/backups`             | `nightly-*.db.gz` (newest 14) and `pre-deploy-*.db.gz` (newest 5)                      | `lkbridge`, 0700      |
-| `/var/lib/lk-bridge/snapshots`           | v2 E1a: the snapshot store (`objects/`, `manifests/`, `STORE.json`; ADR 0042)          | `lkbridge`, 0700      |
-| `/etc/lk-bridge/lk-bridge.env`           | every setting and secret (and `lk-bridge.env.bak.<time>`, env-sync's backups)          | `root:lkbridge`, 0640 |
-| `/etc/systemd/system/lk-bridge.service`  | the service                                                                            | `root`, 0644          |
-| `/etc/systemd/system/lk-bridge-backup.*` | the nightly backup service and timer                                                   | `root`, 0644          |
-| `/etc/sudoers.d/lk-bridge`               | lets `lkbridge` start, stop, restart and show the status of `lk-bridge` — nothing else | `root`, 0440          |
-| `/etc/caddy/Caddyfile`                   | one block appended                                                                     | unchanged otherwise   |
-| `/home/lkbuild/.ssh`                     | the read-only GitHub deploy key (v1.0.1; it was in `/home/lkbridge/.ssh` before)       | `lkbuild`, 0700       |
-| `/home/lkbuild`, `/home/lkbridge`        | the users' homes (npm cache, SSH config); neither can read the other's                 | each its own, 0750    |
+| Path                                     | What                                                                                                      | Owner / mode          |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------- |
+| `/opt/lk-bridge`                         | the directories below and the `app` link                                                                  | `root`, 0755          |
+| `/opt/lk-bridge/app`                     | OPS4: root's link to the running release (`releases/<commit>`); the unit runs it                          | `root` (a link)       |
+| `/opt/lk-bridge/build`                   | OPS4: the git checkout, its packages and build output; fetched and built by `lkbuild`                     | `lkbuild`, 0755       |
+| `/opt/lk-bridge/releases`                | OPS4: one directory per commit (the newest three), and `HISTORY` (which ran when)                         | `root`, 0755          |
+| `/opt/lk-bridge/releases/<commit>`       | a release: the commit's files, its build and its packages; never written again                            | `lkbuild`, 0755       |
+| `/opt/lk-bridge/bin`                     | the installed `deploy.sh`, `lib.sh`, `env-sync.sh`, `env-sync.mjs`, `migrate-to-releases.sh`, run as root | `root`, 0755          |
+| `/opt/lk-bridge/runtime/node`            | symlink to the private Node 24 (`node-v24.x.y-linux-x64` beside it)                                       | `root`, 0755          |
+| `/var/lib/lk-bridge`                     | `bridge.db` and its WAL files; the only place the service may write                                       | `lkbridge`, **0700**  |
+| `/var/lib/lk-bridge/backups`             | `nightly-*.db.gz` (newest 14) and `pre-deploy-*.db.gz` (newest 5)                                         | `lkbridge`, 0700      |
+| `/var/lib/lk-bridge/snapshots`           | v2 E1a: the snapshot store (`objects/`, `manifests/`, `STORE.json`; ADR 0042)                             | `lkbridge`, 0700      |
+| `/etc/lk-bridge/lk-bridge.env`           | every setting and secret (and `lk-bridge.env.bak.<time>`, env-sync's backups)                             | `root:lkbridge`, 0640 |
+| `/etc/systemd/system/lk-bridge.service`  | the service                                                                                               | `root`, 0644          |
+| `/etc/systemd/system/lk-bridge-backup.*` | the nightly backup service and timer                                                                      | `root`, 0644          |
+| `/etc/sudoers.d/lk-bridge`               | lets `lkbridge` start, stop, restart and show the status of `lk-bridge` — nothing else                    | `root`, 0440          |
+| `/etc/caddy/Caddyfile`                   | one block appended                                                                                        | unchanged otherwise   |
+| `/home/lkbuild/.ssh`                     | the read-only GitHub deploy key (v1.0.1; it was in `/home/lkbridge/.ssh` before)                          | `lkbuild`, 0700       |
+| `/home/lkbuild`, `/home/lkbridge`        | the users' homes (npm cache, SSH config); neither can read the other's                                    | each its own, 0750    |
 
 `lkbuild` has no login shell, no password and no sudo rights, and is not in group `lkbridge`.
 
 The scripts, all in `deploy/`: `install-node.sh`, `deploy.sh`, `backup.sh`, `restore.sh` (chunk 8), `healthcheck.sh`,
 `lk-run.sh` (runs a command with the private Node and `DB_PATH` set), `sandbox-test.sh`, `soak-sandbox.sh` (chunk 8), `spike-v2.sh` (v2 phase 0),
 `rehearse-write-scope.sh` (v3 F3.4),
-`migrate-to-build-user.sh` (v1.0.1, once), `env-sync.sh` with `env-sync.mjs` (OPS1: keeps the env file in step with
+`migrate-to-build-user.sh` (v1.0.1, once), `migrate-to-releases.sh` (OPS4, once), `env-sync.sh` with `env-sync.mjs` (OPS1: keeps the env file in step with
 `env.template`), plus `lib.sh` (shared helpers) and the files the steps install: `lk-bridge.service`,
 `lk-bridge-backup.service`, `lk-bridge-backup.timer`, `Caddyfile.lk-bridge`, `sudoers.lk-bridge`, `env.template`.
-`deploy.sh`, `lib.sh`, `env-sync.sh` and `env-sync.mjs` are also installed into `/opt/lk-bridge/bin` (step 8).
+`deploy.sh`, `lib.sh`, `env-sync.sh`, `env-sync.mjs` and `migrate-to-releases.sh` are also installed into
+`/opt/lk-bridge/bin` (step 8).
+
+Before OPS4 ([ADR 0136](adr/0136-ops4-faster-deploys-shorter-downtime.md)) `/opt/lk-bridge/app` was itself the checkout,
+built in place while the bridge was stopped. A fresh install still starts that way (steps 3 to 11) and then moves once
+([Moving to release directories (OPS4)](#moving-to-release-directories-ops4)); so does an existing server.
 
 ---
 
@@ -89,9 +99,10 @@ The scripts, all in `deploy/`: `install-node.sh`, `deploy.sh`, `backup.sh`, `res
 **🔒 sudo, on the server**
 
 ```bash
-# Packages: git for the checkout, sqlite3 for backups, xz-utils to unpack Node, openssl to make secrets, curl for checks.
+# Packages: git for the checkout, sqlite3 and pigz for backups, xz-utils to unpack Node, openssl to make secrets, curl
+# for checks. (pigz, OPS4: compresses the backups on every core; without it they fall back to gzip on one.)
 sudo apt update
-sudo apt install -y git curl xz-utils sqlite3 openssl ca-certificates dnsutils
+sudo apt install -y git curl xz-utils sqlite3 pigz openssl ca-certificates dnsutils
 ```
 
 Check the starting point (none of these changes anything). Write down the Node version: it must be the same afterwards.
@@ -335,10 +346,11 @@ sudo install -o root -g root -m 0755 /opt/lk-bridge/app/deploy/deploy.sh /opt/lk
 sudo install -o root -g root -m 0644 /opt/lk-bridge/app/deploy/lib.sh /opt/lk-bridge/bin/lib.sh
 sudo install -o root -g root -m 0755 /opt/lk-bridge/app/deploy/env-sync.sh /opt/lk-bridge/bin/env-sync.sh
 sudo install -o root -g root -m 0644 /opt/lk-bridge/app/deploy/env-sync.mjs /opt/lk-bridge/bin/env-sync.mjs
+sudo install -o root -g root -m 0755 /opt/lk-bridge/app/deploy/migrate-to-releases.sh /opt/lk-bridge/bin/migrate-to-releases.sh
 ls -l /opt/lk-bridge/bin                # all root root, none group- nor world-writable
 ```
 
-From then on `deploy.sh` keeps these four files up to date itself, once GitHub has confirmed the release's copies (OPS3,
+From then on `deploy.sh` keeps these five files up to date itself, once GitHub has confirmed the release's copies (OPS3,
 see [Updating](#updating)).
 
 ## 9. Start it and check it locally
@@ -447,6 +459,11 @@ Then, from **another machine**, work through section 1 of [auth-live-checklist.m
 no redirect on `/mcp`, discovery documents, latency, the client address in the log, `curl http://<public-ip>:8787/healthz`
 must **fail**, the firewall, the clock) and sign in at <https://lk.ottomoons.co.uk/oauth/login> and
 <https://lk.ottomoons.co.uk/ui>. Keep a second terminal on `sudo journalctl -u lk-bridge -f` throughout.
+
+**Then, once: the move to release directories (OPS4).** Steps 3 to 11 built the checkout in `/opt/lk-bridge/app`, the
+layout from before OPS4. Move it now, as an existing server does
+([Moving to release directories (OPS4)](#moving-to-release-directories-ops4)): it takes a few seconds and every later
+deploy builds while the bridge keeps running.
 
 ## 12. The sandbox script ✋
 
@@ -566,40 +583,61 @@ still accepted (the first two change nothing; `--yes` answers the one question l
 
 Root only orchestrates; every step runs as the user it needs, with an empty environment (`runuser … env -i`): git,
 `npm ci` and the build as **`lkbuild`**; the backup, the migrations and the health check as **`lkbridge`**; the stop and
-start through `lkbridge`'s sudo rule. What it does, in order (it stops at the first problem and says what to do):
+start through `lkbridge`'s sudo rule. Since OPS4 ([ADR 0136](adr/0136-ops4-faster-deploys-shorter-downtime.md)) the new
+release is **built while the old one keeps running**, in its own directory, and the bridge stops only for the backup,
+the switch, the migrations and the start. What it does, in order (it stops at the first problem and says what to do):
 
 1. **Pre-flight, nothing changed yet:** it runs as root from `/opt/lk-bridge/bin` (root's, not writable by others), both
-   users exist, `lkbuild` owns the app, is not in group `lkbridge` and **cannot read the env file**, the private Node is
-   root's, `lkbridge` can read the env file, the checkout has **no local changes or untracked files** (otherwise it
-   refuses and lists them), the sudo rule works, and `origin/main` is a **fast-forward** of what is checked out
-   (otherwise it refuses). Then two comparisons with the release it is about to deploy (OPS1):
-   - **the installed deploy scripts** (`deploy.sh`, `lib.sh`, `env-sync.sh`, `env-sync.mjs` in `/opt/lk-bridge/bin`)
-     and the systemd units against the release's own copies. Any that differ are **confirmed with GitHub** first (OPS3):
-     root asks GitHub's public API (no token) for `main`'s commit and checks that it is the commit being deployed, then
-     computes each file's git blob hash from the very bytes it will install and checks it against GitHub's tree for that
-     commit. Root does this with `curl`, `sha1sum` and the root-owned private Node; nothing from the checkout is run
-     (ADR 0020). Confirmed, they are installed without a question, one line each, such as
+   users exist, `lkbuild` owns the build checkout (`/opt/lk-bridge/build`), is not in group `lkbridge` and **cannot
+   read the env file**; `/opt/lk-bridge/app` is root's link to a release and `/opt/lk-bridge/releases` is root's and
+   writable by neither user; the private Node is root's; the one-time prerequisites are there (`git`, `sqlite3`, `curl`;
+   `pigz` only warns: [What runs once and what runs each deploy](#what-runs-once-and-what-runs-each-deploy)); `lkbridge`
+   can read the env file, the checkout has **no local changes or untracked files** (otherwise it refuses and lists
+   them), the sudo rule works, and `origin/main` is a **fast-forward** of what is checked out (otherwise it refuses).
+   Nothing is installed or downloaded here. On a server not yet moved to release directories it installs the new deploy
+   scripts (below) and then stops, saying how to move
+   ([Moving to release directories (OPS4)](#moving-to-release-directories-ops4)). Then two comparisons with the release
+   it is about to deploy (OPS1):
+   - **the installed deploy scripts** (`deploy.sh`, `lib.sh`, `env-sync.sh`, `env-sync.mjs`, `migrate-to-releases.sh` in
+     `/opt/lk-bridge/bin`) and the systemd units against the release's own copies. Any that differ are **confirmed with
+     GitHub** first (OPS3): root asks GitHub's public API (no token) for `main`'s commit and checks that it is the commit
+     being deployed, then computes each file's git blob hash from the very bytes it will install and checks it against
+     GitHub's tree for that commit. Root does this with `curl`, `sha1sum` and the root-owned private Node; nothing from
+     the checkout is run (ADR 0020). Confirmed, they are installed without a question, one line each, such as
      `Installed /opt/lk-bridge/bin/lib.sh (verified against GitHub's main at 1a2b3c4d5e6f; +12 -3 lines; …)`; the full
      difference is saved in
      `/etc/systemd/system/lk-bridge-update.<UTC time>.diff` (root only, `0600`) beside the unit backups. Then the new
      `deploy.sh` runs with the same options. A file that is **not** GitHub's stops everything with an **ALARM** (see
      [If the deploy raises the alarm](#if-the-deploy-raises-the-alarm)). If GitHub **cannot be reached** (or rate-limits
      the server), it falls back to the old way: it shows the difference in full and asks. With `--no-update-self` a
-     difference stops the deploy instead; with `--current` (a rollback, usually to an older commit) it is only a
-     warning, so a rollback never downgrades the scripts by surprise (add `--update-self` to install that commit's
-     copies; GitHub cannot vouch for a commit that is not `main`'s tip, so it asks).
+     difference stops the deploy instead; with `--current` or `--previous` (a rollback) it is only a warning, so a
+     rollback never downgrades the scripts by surprise.
    - **the env file** against the release's `deploy/env.template`, with `env-sync.sh --check` (names only, never a
      value). If they differ, the template (and the `package.json` it reads the release from) are first confirmed with
      GitHub as the scripts are: a mismatch is the **ALARM**; GitHub unreachable shows the changes and asks. Confirmed,
-     env-sync brings the file into step after the build (step 4) without asking, and prints what it changes, by name
-     only. A secret only you can supply (a new key, say) always stops it with
+     env-sync brings the file into step once the release is built (step 2) without asking, and prints what it changes,
+     by name only. A secret only you can supply (a new key, say) always stops it with
      **`ACTION NEEDED`**; see [Updating the env file](#updating-the-env-file). With `--no-sync-env` a difference stops
-     the deploy; with `--current` the file is left alone (an older template would comment out newer settings) unless
-     you add `--sync-env`, and the boot check decides.
+     the deploy; with `--current` or `--previous` the file is left alone (an older template would comment out newer
+     settings) unless you add `--sync-env`, and the boot check decides.
 
    If there is nothing new it says so and exits (`--force` redeploys anyway).
 
-2. **Stops** the service: `systemctl stop lk-bridge` (as `lkbridge`, through sudo). SIGTERM stops the bridge for a
+2. **The release, while the bridge keeps running.** As `lkbuild`, in `/opt/lk-bridge/build`: `git merge --ff-only`;
+   **`npm ci` only if `package-lock.json` or the private Node's version changed** since the last install (it says which,
+   or `reused: package-lock.json and Node v24.x.y unchanged since the last install`); the build, **incremental** (`tsc`
+   keeps its record in `dist/.tsbuildinfo` beside its output; the dashboard's Vite build takes under a second and keeps
+   no cache). Then the release is staged in `/opt/lk-bridge/releases/<commit>`: root makes the directory and hands it to
+   `lkbuild`, who fills it with the commit's own files (`git archive`, so nothing stray in the checkout comes along),
+   the build output whose source is in the commit, the dashboard, and the packages (hard links to the running release's
+   when the install is the same, a copy otherwise); root renames it into place only when it is complete. A commit
+   already built (a rollback, or going forward again) is **reused** as it is, after the same checks. Then, still before
+   anything stops, the checks on **what will be started**: nothing in the release is writable by `lkbridge` and
+   `lkbridge` can read it, the release's own permission checks (`healthcheck.sh --permissions-only`, as `lkbridge`),
+   env-sync if the env file needs it (backup first), and the **boot check** (the new build's own configuration check on
+   the env file, as `lkbridge`, with no database and no network). A failed fetch, install, build or check **changes
+   nothing**: the old version keeps running, nothing is switched, and an env-sync edit is put back.
+3. **Stops** the service: `systemctl stop lk-bridge` (as `lkbridge`, through sudo). SIGTERM stops the bridge for a
    restart (CR-2026-11-R3, fix A): new requests are answered 503 "the bridge is restarting" (agents see it as a plain
    error and try again later); every running job stops at its next step boundary, never part-way through a write
    (requests already in flight get up to 10 seconds), and is left queued: it **continues by itself** when the service
@@ -609,26 +647,38 @@ start through `lkbridge`'s sudo rule. What it does, in order (it stops at the fi
    The journal shows `stopped for a restart` with the time it took and how many jobs were parked. (The admin API could
    drain without stopping, but it accepts only your browser session and a script has none; see ADR 0015. For a gentler
    hand-over, press _Drain_ on the dashboard's Writers page before you start.)
-3. Takes a **`pre-deploy` backup** of the database (kept: the newest 5), as `lkbridge`.
-4. As `lkbuild`: `git merge --ff-only`, `npm ci`, `npm run build`; then checks that **nothing in the app is writable by
-   `lkbridge`**. If the env file needs it, env-sync updates it now (backup first). Then the **boot check**: the new
-   build's own configuration check (`npm run config:check`) on the env file, as `lkbridge`, with no database and no
-   network. If it fails, an env-sync edit is undone from its backup and the deploy stops **before** the migrations and
-   the start. Then, as `lkbridge`, the **database migrations**.
-5. **Starts** the service (as `lkbridge`, through sudo) and waits up to 60 seconds for `/healthz`.
-6. Runs `healthcheck.sh` as `lkbridge` (with the permission checks) and prints **`DEPLOY SUCCEEDED`** or
-   **`DEPLOY FAILED`**.
+4. Takes a **`pre-deploy` backup** of the database (kept: the newest 5), as `lkbridge`, with the new release's
+   `backup.sh`: a single-step copy (`VACUUM INTO`), `PRAGMA quick_check` on the copy (the nightly keeps the full
+   `integrity_check`), compressed with `pigz` on every core ([Backups and restore](#backups-and-restore)).
+5. **Switches** `/opt/lk-bridge/app` to the new release: one rename of a new link over the old one (atomic), recorded in
+   `/opt/lk-bridge/releases/HISTORY`. Then, as `lkbridge`, the **database migrations**; then the unit, if it changed.
+6. **Starts** the service (as `lkbridge`, through sudo) and waits up to 60 seconds for `/healthz`.
+7. Runs `healthcheck.sh` as `lkbridge` (with the permission checks), keeps the **newest three releases** (the running
+   one and the two that ran most recently before it) and removes older ones, prints where the time went and
+   **`DEPLOY SUCCEEDED`** or **`DEPLOY FAILED`**.
 
-Expect about a minute of downtime. If a step fails **before the checkout changes** (a dirty tree, a failed backup), the
-previous version is started again for you. If it fails after, the service stays **stopped** and the message gives the exact
-rollback command. If only a check **after** the start fails (the health check), the new version keeps running and the
-message says so.
+Every step prints its time as it ends (`  fetch: 1.2 s`, `  install: 0.0 s (reused: …)`, `  build (server): 5.1 s`, …,
+`  backup: 9.8 s (copy 2.4 s, check 0.6 s, compress 6.5 s)`, `  switch: 0.0 s`, `  migrations: 0.4 s`,
+`  start (to /healthz): 3.2 s`), and the deploy ends with a table of them and one line for the downtime:
 
-Options: `--current` (deploy the checked-out commit without fetching; used for rollback), `--force`, `--local-health`
-(skip the public checks), `--no-sync-env` (stop instead of updating the env file), `--no-update-self` (stop instead of
-installing the release's deploy scripts; leave the units alone), `--yes` (answer the question asked when GitHub cannot
-confirm the release). `--sync-env` and `--update-self` are what a plain deploy does already; they matter only with
-`--current`.
+```
+The bridge was down for 14.6 s (stop 1.1 s, backup 9.8 s [copy 2.4 s, check 0.6 s, compress 6.5 s], switch 0.0 s, migrations 0.4 s, start 3.3 s).
+
+==================== DEPLOY SUCCEEDED ====================
+Now running 1a2b3c4d5 (was 0f9e8d7c6; built while the old version ran).
+To go back: sudo /opt/lk-bridge/bin/deploy.sh --previous   (switches back to 0f9e8d7c6, already built)
+```
+
+(The figures are an example.) If a step fails **before the switch**, the old version is still running, or is started
+again if the backup had already stopped it; nothing was switched. If it fails **after the switch** and before the
+start, the service stays **stopped** and the message gives the exact commands (`--previous` switches back). If only a
+check **after** the start fails (the health check), the new version keeps running and the message says so.
+
+Options: `--previous` (switch back to the release that ran before; see [Rollback](#rollback)), `--current` (deploy the
+build checkout's commit without fetching), `--force`, `--local-health` (skip the public checks), `--no-sync-env` (stop
+instead of updating the env file), `--no-update-self` (stop instead of installing the release's deploy scripts; leave
+the units alone), `--yes` (answer the question asked when GitHub cannot confirm the release). `--sync-env` and
+`--update-self` are what a plain deploy does already; they matter only with `--current` or `--previous`.
 
 **The systemd unit.** If `/etc/systemd/system/lk-bridge.service` differs from the release's `deploy/lk-bridge.service`,
 it is confirmed with GitHub with the scripts (above). Just before the service is started again (after the migrations,
@@ -636,8 +686,8 @@ so a deploy that fails earlier leaves the unit as it was), the deploy backs the 
 `lk-bridge.service.bak.<UTC time>` beside it, installs the release's (`root:root`, `0644`), prints one line for it,
 adds its difference to the `.diff` file, and runs `systemctl daemon-reload`; the deploy's own start then uses the new
 unit. If the code is already at `origin/main` but the unit differs, the service is still restarted to apply it. A unit
-that is not installed is not installed by the deploy. With `--no-update-self` (or `--current`) the script only warns
-at the end.
+that is not installed is not installed by the deploy. With `--no-update-self` (or `--current` or `--previous`) the
+script only warns at the end.
 
 ### If the deploy raises the alarm
 
@@ -652,25 +702,26 @@ service was not touched.
    `lkbuild` (read-only commands):
 
    ```bash
-   sudo -u lkbuild git -C /opt/lk-bridge/app status
+   sudo -u lkbuild git -C /opt/lk-bridge/build status
    ```
 
    ```bash
-   sudo -u lkbuild git -C /opt/lk-bridge/app remote -v
+   sudo -u lkbuild git -C /opt/lk-bridge/build remote -v
    ```
 
    ```bash
-   sudo -u lkbuild git -C /opt/lk-bridge/app replace -l
+   sudo -u lkbuild git -C /opt/lk-bridge/build replace -l
    ```
 
    ```bash
-   sudo -u lkbuild git -C /opt/lk-bridge/app fsck
+   sudo -u lkbuild git -C /opt/lk-bridge/build fsck
    ```
 
    `remote -v` must name GitHub's repository (`git@github.com:Airwolf1221/LK-Bridge.git`, as cloned in step 7);
    `replace -l` must print nothing.
 
-3. Re-clone the checkout (step 7, with the old one moved aside for inspection), then deploy again. If it alarms on a
+3. Re-clone the build checkout (as in step 3, into `/opt/lk-bridge/build`, with the old one moved aside for
+   inspection; then build it once as in step 5), then deploy again. If it alarms on a
    fresh clone, stop and look at GitHub's `main` itself before going further.
 
 **Env drift warnings (chunk 8).** `healthcheck.sh` still compares the env file with the checkout's `deploy/env.template`
@@ -732,9 +783,14 @@ sudo ls -l /etc/lk-bridge/
 ## Backups and restore
 
 - **What:** `lk-bridge-backup.timer` runs `deploy/backup.sh nightly` at **04:15 Europe/London** (a missed run happens
-  after the next boot). `sqlite3 .backup` takes a consistent snapshot while the bridge is running, the copy must pass
-  `PRAGMA integrity_check`, and it is compressed to `/var/lib/lk-bridge/backups/nightly-<UTC time>.db.gz` (mode 0600). The
-  **newest 14** are kept. `deploy.sh` adds `pre-deploy-…` copies (newest 5, separate, so deploys never push out nightlies).
+  after the next boot). `VACUUM INTO` takes a consistent copy in one step while the bridge is running (OPS4: the old
+  `sqlite3 .backup` copied in small steps and started again whenever the bridge wrote, so under a busy writer it could
+  run for minutes), the copy must pass `PRAGMA integrity_check`, and it is compressed with **`pigz`** (gzip's format at
+  gzip's default level, on every core; `gzip -6` on one core, saying so, when pigz is not installed) to
+  `/var/lib/lk-bridge/backups/nightly-<UTC time>.db.gz` (mode 0600). The **newest 14** are kept. Each run prints how
+  long the copy, the check and the compression took. `deploy.sh` adds `pre-deploy-…` copies (newest 5, separate, so
+  deploys never push out nightlies), checked with the quicker `PRAGMA quick_check` (the structure, without matching
+  every index to its table; the bridge is stopped while it runs, and the nightly's full check follows the same night).
   v2 E4: each off-site copy run starts with `backup.sh offsite` (`offsite-…` copies, newest 3, separate again), so the copy
   on Google Drive always carries a database as new as its snapshot store; a failure is noted on the run and the store is
   still copied. The off-site verify and `offsite-restore.sh` take the newest copy of any of the three labels.
@@ -988,7 +1044,7 @@ The alternative is a full snapshot (`POST /api/admin/snapshots/full`, which down
 ### Backups of the wiki
 
 - `deploy/backup.sh` copies the wiki's database too, when it exists (`WIKI_DB_PATH`, default `wiki.db` next to the
-  bridge's): the same `sqlite3 .backup`, `integrity_check` and retention, as
+  bridge's): the same single-step copy, check, compression and retention, as
   `/var/lib/lk-bridge/backups/wiki-<label>-<UTC time>.db.gz`, refused unless the copy is the wiki's (its SQLite
   `application_id`). The nightly timer's unit reads no env file, so if `WIKI_DB_PATH` is not the default, add
   `Environment=WIKI_DB_PATH=…` to `lk-bridge-backup.service` with `sudo systemctl edit lk-bridge-backup`.
@@ -1108,19 +1164,33 @@ after each batch, before `… writing subjects: n of N`.
 
 ## Rollback
 
-Each deploy prints the previous commit. To go back (🔒 sudo):
+Since OPS4 the newest three releases stay built in `/opt/lk-bridge/releases`, so going back is a switch of the app link,
+not a rebuild (🔒 sudo):
 
 ```bash
-sudo -u lkbuild git -C /opt/lk-bridge/app log --oneline -10                  # find the commit to return to
-sudo -u lkbuild git -C /opt/lk-bridge/app checkout --detach <commit>
+sudo /opt/lk-bridge/bin/deploy.sh --previous
+```
+
+It switches back to the release that ran before the current one (the newest other line of
+`/opt/lk-bridge/releases/HISTORY` that is still kept), with the same pre-flight, permission and boot checks, the same
+drain and `pre-deploy` backup, the migrations (an older release simply has fewer) and the health check. Nothing is built
+or installed, and the installed deploy scripts and the env file are left as they are (add `--update-self` or
+`--sync-env` to change them). Run it again to go one further back. To move forward again, run `deploy.sh` as usual: the
+release for `origin/main` is still built, so it is reused.
+
+To go back to an **older** commit than the kept releases:
+
+```bash
+sudo -u lkbuild git -C /opt/lk-bridge/build log --oneline -10                  # find the commit to return to
+sudo -u lkbuild git -C /opt/lk-bridge/build checkout --detach <commit>
 sudo /opt/lk-bridge/bin/deploy.sh --current --force
 ```
 
-This builds and starts exactly that commit, with the same drain, backup and health checks. To move forward again:
-`sudo -u lkbuild git -C /opt/lk-bridge/app checkout main`, then run `deploy.sh` as usual (while the checkout is on a
-detached commit, plain `deploy.sh` refuses and says why). The installed copy in `/opt/lk-bridge/bin` is the one that
-runs, so rolling back to a commit from before v1.0.1 still deploys with the two users; that release's health check simply
-has no permission checks.
+This builds that commit in the build checkout while the bridge keeps running, then switches to it as a deploy does. To
+move forward again: `sudo -u lkbuild git -C /opt/lk-bridge/build checkout main`, then run `deploy.sh` as usual (while the
+checkout is on a detached commit, plain `deploy.sh` refuses and says why). A commit from before OPS4 is built with its
+own single `npm run build`. The installed copy in `/opt/lk-bridge/bin` is the one that runs, so rolling back to an older
+commit still deploys with the two users and the release directories.
 
 **Migrations are not reversed.** If the release you are leaving changed the database schema, an older build may refuse to
 start on it. Then restore the `pre-deploy-…` backup taken just before that release (see "Restore"; changes made since
@@ -1138,6 +1208,70 @@ v2 A1 adds `0600_projects.sql`, which **rebuilds** every table holding LegendKee
 Releases before it cannot run on the result, so rolling back from v2 A1 **needs the restore** of the `pre-deploy` backup
 taken just before it (put the env file's single-project lines back first: [Moving to several projects
 (v2 A1)](#moving-to-several-projects-v2-a1), "Going back").
+
+## Moving to release directories (OPS4) ✋
+
+Once per server. Before OPS4 the bridge ran from `/opt/lk-bridge/app`, the checkout itself, so every deploy stopped it
+for the install and the build as well. Since OPS4 ([ADR 0136](adr/0136-ops4-faster-deploys-shorter-downtime.md)) the
+checkout lives in `/opt/lk-bridge/build`, each built commit in `/opt/lk-bridge/releases/<commit>`, and
+`/opt/lk-bridge/app` is root's link to the running one (the systemd unit is unchanged: it starts whatever the link
+points at). `migrate-to-releases.sh` makes the move; it is installed into `/opt/lk-bridge/bin` by the first deploy of
+OPS4, confirmed with GitHub like the other deploy scripts, and that deploy then stops and points here.
+
+🔒 sudo, in this order:
+
+```bash
+sudo apt install -y pigz
+```
+
+(One-time; about 10 seconds. Without it the backups still work, on one core with gzip.)
+
+```bash
+sudo /opt/lk-bridge/bin/migrate-to-releases.sh --check
+```
+
+Read-only (a second or two): every check, and what it would do. It needs a clean, built checkout owned by `lkbuild` and
+room on the disk for one copy of it (about 0.5 GB on the live server: the packages are most of it).
+
+```bash
+sudo /opt/lk-bridge/bin/migrate-to-releases.sh
+```
+
+1. Makes `/opt/lk-bridge/releases` (`root:root 0755`) and `/opt/lk-bridge/build` (`lkbuild`, 0755).
+2. As `lkbuild`, **while the bridge runs**: copies the checkout into `build/` (its history, remote, packages and build
+   output; under a minute) and checks the copy is clean and at the same commit.
+3. **The switch**, the bridge stopped for a few seconds (the drain and the start): moves `app` to
+   `releases/<commit>` (a rename), makes `app` root's link to it, records it in `releases/HISTORY`, starts the bridge
+   and waits for `/healthz`. If anything fails in between, the move is undone and the bridge started again as before.
+   Then the release's `.git` is removed (a release is not a checkout; the history is in `build/`).
+4. Verifies as each user that neither can change the link or `releases/`, that `lkbridge` cannot write the release or
+   the build checkout and can read the release, and runs the health check (add `--local-health` if the public checks
+   cannot run yet).
+
+It ends `MOVED TO RELEASE DIRECTORIES`. Running it again is safe: it only verifies. Then deploy as usual:
+
+```bash
+sudo /opt/lk-bridge/bin/deploy.sh
+```
+
+That first deploy after the move runs `npm ci` once in `build/` (the copy carries no record of the last install; seconds
+with a warm npm cache, while the bridge keeps running) and copies the packages into the new release; later deploys reuse
+them. **To go back to the old layout** (not normally needed): `sudo systemctl stop lk-bridge`, then `sudo rm
+/opt/lk-bridge/app && sudo mv /opt/lk-bridge/build /opt/lk-bridge/app`, install the previous release's `deploy.sh` and
+`lib.sh` into `/opt/lk-bridge/bin` (step 8), and `sudo /opt/lk-bridge/bin/deploy.sh --current --force`.
+
+## What runs once and what runs each deploy
+
+| Once (by you, 🔒 sudo)                                                                   | Each deploy (by `deploy.sh`)                                                                 |
+| ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `apt install` of `git curl xz-utils sqlite3 pigz openssl ca-certificates dnsutils` (§1)  | confirms `git`, `sqlite3` and `curl` are there (stops if not); warns if `pigz` is missing    |
+| the private Node: `deploy/install-node.sh` (§4; again only to change Node's version)     | confirms it is there and root's; never downloads or installs it                             |
+| the users, directories, units, sudo rule and installed scripts (§2, §8)                  | installs a changed deploy script or unit, once GitHub confirms it                            |
+| the move to release directories: `migrate-to-releases.sh` (above)                        | builds the release beside the running one and switches to it                                 |
+|                                                                                           | `npm ci` only when `package-lock.json` or Node's version changed; otherwise reuses the packages |
+
+A deploy never runs `apt`, never downloads Node and never runs `install-node.sh`; when something it needs is missing it
+stops before anything has changed and prints the one-time command.
 
 ## Logs and useful commands
 
@@ -1174,7 +1308,7 @@ appear with the default `LOG_LEVEL=info` (chunk 8). Auth events keep their level
 | Claude cannot connect, "redirect" or "401 without header"    | `healthcheck.sh` (a failing line names the cause); then checklist section 1                                                                     |
 | Everyone locked out of sign-in at once                       | the log shows `127.0.0.1` as the client: `TRUST_PROXY` or Caddy's forwarding (checklist 1.7)                                                    |
 | Dashboard live data stalls                                   | something is buffering `/api/admin/stream`: the Caddy block must be exactly as shipped (no `encode`)                                            |
-| `deploy.sh` says the checkout has local changes              | something edited files under `/opt/lk-bridge/app`; `sudo -u lkbuild git -C /opt/lk-bridge/app status`, then restore or remove them as `lkbuild` |
+| `deploy.sh` says the checkout has local changes              | something edited files under `/opt/lk-bridge/build`; `sudo -u lkbuild git -C /opt/lk-bridge/build status`, then restore or remove them as `lkbuild` |
 | `deploy.sh` says "Run this as root, from the installed copy" | since v1.0.1: `sudo /opt/lk-bridge/bin/deploy.sh` (not `sudo -u lkbridge …`, not the copy in the checkout)                                      |
 | a health-check permission line FAILs                         | it names the path and the fix; then run the health check again                                                                                  |
 

@@ -3,6 +3,7 @@
 # any failed.
 #
 #   healthcheck.sh [--local-only] [--via-loopback] [--url https://host] [--wait SECONDS]
+#   healthcheck.sh --permissions-only
 #
 #   --local-only    only check that 127.0.0.1:8787 answers (use before Caddy has the site block)
 #   --via-loopback  make the public checks connect to 127.0.0.1:443 (still through Caddy and TLS, with the right name).
@@ -12,6 +13,8 @@
 #                   retrying every second, so a check straight after a restart does not report false failures. Default
 #                   30, or LKB_HEALTH_WAIT from the environment; 0 does not wait. One line says how long it waited. If
 #                   the bridge never answers, the checks below run anyway and report it.
+#   --permissions-only  only the permission checks (below), with no request at all. deploy.sh runs it as lkbridge on a
+#                   new release before it is started (OPS4), with LKB_APP_DIR set to the release's directory.
 #
 # It sends no credentials and prints no response bodies. When it can read the env file it also warns, by variable NAME
 # only, if the file has drifted from deploy/env.template.
@@ -19,6 +22,9 @@
 # Permission checks (v1.0.1, ADR 0020), run in every mode: the build user (lkbuild) cannot read the env file or the data
 # directory and is not in the lkbridge group; the service user (lkbridge) cannot write anything in the app; the private
 # Node is root's and writable by neither. Run it as lkbridge (deploy.sh does), which makes the write check exact.
+# OPS4 (ADR 0136): the app's path is root's link to the running release; the checks follow it (the release is what is
+# judged), and add that the link and releases/ are root's and writable by neither user, so neither can repoint the
+# service at other code.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -26,12 +32,14 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${here}/lib.sh"
 
 local_only=0
+permissions_only=0
 via_loopback=0
 public_url=""
 wait_seconds="${LKB_HEALTH_WAIT:-30}"
 while (($# > 0)); do
   case "$1" in
     --local-only) local_only=1 ;;
+    --permissions-only) permissions_only=1 ;;
     --via-loopback) via_loopback=1 ;;
     --url)
       shift
@@ -42,7 +50,7 @@ while (($# > 0)); do
       wait_seconds="${1:-}"
       ;;
     *)
-      echo "usage: healthcheck.sh [--local-only] [--via-loopback] [--url https://host] [--wait SECONDS]" >&2
+      echo "usage: healthcheck.sh [--local-only] [--via-loopback] [--url https://host] [--wait SECONDS] | --permissions-only" >&2
       exit 2
       ;;
   esac
@@ -124,16 +132,18 @@ wait_for_bridge() {
     sleep 1
   done
 }
-wait_for_bridge
+((permissions_only)) || wait_for_bridge
 
 # 1. The bridge itself answers on the loopback port.
-name="bridge answers on 127.0.0.1:${port} (/healthz)"
-body="$(curl "${curl_opts[@]}" --write-out '\n%{http_code}' "http://127.0.0.1:${port}/healthz" 2>&1 || true)"
-code="$(printf '%s\n' "$body" | tail -n 1)"
-if [[ "$code" == "200" ]] && printf '%s' "$body" | grep -q '"ok":true'; then
-  pass "$name"
-else
-  fail "$name" "got HTTP ${code:-none}"
+if ((permissions_only == 0)); then
+  name="bridge answers on 127.0.0.1:${port} (/healthz)"
+  body="$(curl "${curl_opts[@]}" --write-out '\n%{http_code}' "http://127.0.0.1:${port}/healthz" 2>&1 || true)"
+  code="$(printf '%s\n' "$body" | tail -n 1)"
+  if [[ "$code" == "200" ]] && printf '%s' "$body" | grep -q '"ok":true'; then
+    pass "$name"
+  else
+    fail "$name" "got HTTP ${code:-none}"
+  fi
 fi
 
 # 1b. Permissions (v1.0.1, ADR 0020). Judged from owners, groups and modes, so no privilege is needed; exact for the
@@ -168,9 +178,23 @@ check_permissions() {
     pass "$name"
   fi
 
+  # OPS4: the app's path is a link to the release; the release is what is judged (find -H follows the starting point).
+  if [[ -L "$LKB_APP_DIR" ]]; then
+    local link_dir
+    link_dir="$(dirname -- "$LKB_APP_DIR")"
+    name="the app link (${LKB_APP_DIR}) and ${LKB_RELEASES_DIR} are root's, and neither user can change them"
+    if [[ "$(stat -c '%u' -- "$LKB_APP_DIR")" != 0 || "$(stat -c '%u' -- "$LKB_RELEASES_DIR" 2>/dev/null)" != 0 ]]; then
+      fail "$name" "the link or ${LKB_RELEASES_DIR} is not root's; fix: sudo chown -h root:root ${LKB_APP_DIR} && sudo chown root:root ${LKB_RELEASES_DIR}"
+    elif lkb_user_can "$s" w "$link_dir" || lkb_user_can "$b" w "$link_dir" \
+      || lkb_user_can "$s" w "$LKB_RELEASES_DIR" || lkb_user_can "$b" w "$LKB_RELEASES_DIR"; then
+      fail "$name" "${link_dir} or ${LKB_RELEASES_DIR} is writable by ${s} or ${b}; both must be root:root 0755"
+    else
+      pass "$name"
+    fi
+  fi
   name="${s} cannot write the app (${LKB_APP_DIR})"
   if [[ "$(id -un)" == "$s" ]]; then
-    hit="$(find "$LKB_APP_DIR" -writable -print -quit 2>/dev/null || true)"
+    hit="$(find -H "$LKB_APP_DIR" -writable -print -quit 2>/dev/null || true)"
   else
     hit="$(lkb_writable_by "$s" "$LKB_APP_DIR")"
   fi
@@ -184,6 +208,11 @@ check_permissions() {
   if [[ -n "$hit" ]]; then fail "$name" "${hit} is not root's or is writable by others; reinstall with deploy/install-node.sh"; else pass "$name"; fi
 }
 check_permissions
+
+if ((permissions_only)); then
+  ((failures == 0)) && echo "Permission checks passed." || echo "Some permission checks FAILED."
+  ((failures == 0)) && exit 0 || exit 1
+fi
 
 if ((local_only)); then
   ((failures == 0)) && echo "Local checks passed." || echo "Some checks FAILED."

@@ -6,7 +6,9 @@
  * - `node/bin/node` stands in for the private Node 24 (it answers `--version` with v24 and runs this Node otherwise);
  *   `node/bin/npm` stands in for npm (`ci` does nothing, `run build` copies the stub build out of the checkout).
  * - `runas` replaces `runuser -u USER --`: it runs the command as the current user (LKB_RUNAS, the scripts' test seam).
- * - `stubs/` holds curl and systemctl stand-ins that log what they were asked.
+ * - `stubs/` holds curl and systemctl stand-ins that log what they were asked, and (OPS4) sqlite3 and pigz stand-ins,
+ *   so the pre-flight's one-time prerequisites are there on any machine (the deploy tests' backup is a stub; the real
+ *   backup is tested in test/unit/backup-restore.test.ts). `events.log` records systemctl and npm calls in order.
  * - The built bridge's configuration check is a stub (`dist/config/check.js`): it reports `issue: NAME: invalid` for
  *   every `NAME=invalid` line and requires SESSION_SECRET to be at least 32 characters. The real one is tested in
  *   test/unit/config-check.test.ts.
@@ -32,7 +34,13 @@ import { join } from 'node:path';
 import { expect } from 'vitest';
 
 export const repoDeployDir = new URL('../../deploy/', import.meta.url).pathname;
-export const INSTALLED = ['deploy.sh', 'lib.sh', 'env-sync.sh', 'env-sync.mjs'] as const;
+export const INSTALLED = [
+  'deploy.sh',
+  'lib.sh',
+  'env-sync.sh',
+  'env-sync.mjs',
+  'migrate-to-releases.sh',
+] as const;
 
 /** Values that must never appear in any output. Each is distinctive, so a leak cannot hide in other text. */
 export const SECRETS = {
@@ -104,6 +112,8 @@ export interface FakeRoot {
   backups(): string[];
   /** What the systemctl stand-in was asked, one action per line. */
   systemctlLog(): string;
+  /** OPS4: systemctl and npm calls, in order ("systemctl stop lk-bridge", "npm ci --no-audit --no-fund", ...). */
+  events(): string[];
   cleanup(): void;
 }
 
@@ -193,9 +203,13 @@ export function makeFakeRoot(
   mkdirSync(join(dir, 'github'), { recursive: true });
   writeFileSync(
     join(stubs, 'systemctl'),
-    `#!/bin/sh\necho "$*" >> '${join(dir, 'systemctl.log')}'\nexit 0\n`,
+    `#!/bin/sh\necho "$*" >> '${join(dir, 'systemctl.log')}'\necho "systemctl $*" >> '${join(dir, 'events.log')}'\nexit 0\n`,
     { mode: 0o755 },
   );
+  // OPS4: the one-time prerequisites the pre-flight confirms. Neither is used for real here (the backup is a stub).
+  for (const tool of ['sqlite3', 'pigz']) {
+    writeFileSync(join(stubs, tool), `#!/bin/sh\necho "stub ${tool} $*" >&2\nexit 0\n`, { mode: 0o755 });
+  }
   writeFileSync(
     join(app, 'deploy', 'env.template'),
     o.template ?? readFileSync(join(repoDeployDir, 'env.template'), 'utf8'),
@@ -215,6 +229,8 @@ export function makeFakeRoot(
     LKB_ENV_FILE: envFile,
     LKB_UNIT_DIR: unitDir,
     LKB_APP_DIR: app,
+    LKB_BUILD_DIR: join(dir, 'build'),
+    LKB_RELEASES_DIR: join(dir, 'releases'),
     LKB_BIN_DIR: bin,
     LKB_DATA_DIR: join(dir, 'data'),
     LKB_RUNAS: join(dir, 'runas'),
@@ -246,6 +262,10 @@ export function makeFakeRoot(
         .map((f) => join(etc, f)),
     systemctlLog: () =>
       existsSync(join(dir, 'systemctl.log')) ? readFileSync(join(dir, 'systemctl.log'), 'utf8') : '',
+    events: () =>
+      existsSync(join(dir, 'events.log'))
+        ? readFileSync(join(dir, 'events.log'), 'utf8').split('\n').filter(Boolean)
+        : [],
     cleanup: () => rmSync(dir, { recursive: true, force: true }),
   };
 }
