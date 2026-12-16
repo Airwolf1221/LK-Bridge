@@ -6,6 +6,8 @@
  * event among them, further), bounded by depth and count.
  */
 import type { WikiStore } from './store.js';
+import { normName } from './checks/names.js';
+import { runsOf, type BlockContent } from './content.js';
 
 export interface ImpactEntry {
   readonly kind: 'fact' | 'block' | 'entity';
@@ -198,7 +200,24 @@ export interface EntityImpact extends Impact {
       snippet: string;
     }[];
     readonly truncated: boolean;
+    /**
+     * W4g (ADR 0136, FB-029): blocks where a name stands only inside a mention of another entity (“Ulema” in
+     * [[Jabalian Ulema|Ulema]]). Words inside a mention are never unlinked text: these are listed apart, for reading.
+     */
+    readonly insideMentions: readonly InsideMention[];
   };
+}
+
+/** W4g (FB-029): a name inside the words of a mention of another entity. */
+export interface InsideMention {
+  readonly block: string;
+  readonly document: string;
+  readonly entityName: string | null;
+  /** The words of the mention, and the entity it is a mention of. */
+  readonly words: string;
+  readonly of: string;
+  readonly ofName: string;
+  readonly label: string;
 }
 
 const ftsPhrase = (name: string) => `"${name.replace(/"/g, '""')}"`;
@@ -213,19 +232,30 @@ export function unlinkedText(
   wikiId: number,
   names: readonly string[],
   o: { except?: readonly number[]; linked?: ReadonlySet<number>; limit?: number } = {},
-): { blocks: EntityImpact['unlinkedText']['blocks'][number][]; truncated: boolean } {
+): {
+  blocks: EntityImpact['unlinkedText']['blocks'][number][];
+  truncated: boolean;
+  insideMentions: InsideMention[];
+} {
   const limit = o.limit ?? 50;
   const blocks: EntityImpact['unlinkedText']['blocks'][number][] = [];
+  const insideMentions: InsideMention[] = [];
   let truncated = false;
   const usable = names.filter((n) => n.trim().length >= 3);
-  if (!usable.length) return { blocks, truncated };
+  if (!usable.length) return { blocks, truncated, insideMentions };
+  const norms = usable.map(normName).filter((n) => n.length > 0);
+  const holds = (text: string) => {
+    const t = ` ${normName(text.replace(/(\p{L})['’]s(?![\p{L}\p{N}])/gu, '$1'))} `;
+    return norms.some((n) => t.includes(` ${n} `));
+  };
+  const self = new Set((o.except ?? []).map((id) => store.uidOf('entity', id)));
   const seen = new Set<number>();
   const rows = store.db
     .prepare<
       [string, number, number],
-      { id: number; uid: string; doc: string; entity_id: number | null; snip: string }
+      { id: number; uid: string; doc: string; entity_id: number | null; snip: string; content: string }
     >(
-      `SELECT b.id, b.uid, d.uid AS doc, d.entity_id, snippet(blocks_fts, 0, '[', ']', '…', 12) AS snip
+      `SELECT b.id, b.uid, d.uid AS doc, d.entity_id, b.content, snippet(blocks_fts, 0, '[', ']', '…', 12) AS snip
          FROM blocks_fts JOIN blocks b ON b.id = blocks_fts.rowid JOIN documents d ON d.id = b.document_id
         WHERE blocks_fts MATCH ? AND d.wiki_id = ? AND b.deleted = 0 AND d.deleted = 0 ORDER BY rank LIMIT ?`,
     )
@@ -234,6 +264,33 @@ export function unlinkedText(
     if (o.linked?.has(r.id) || seen.has(r.id)) continue;
     if (r.entity_id !== null && o.except?.includes(r.entity_id)) continue;
     seen.add(r.id);
+    // W4g (FB-029): the name in the block's own words (outside every mention), or only inside a mention's words.
+    const content = JSON.parse(r.content) as BlockContent;
+    const runs = runsOf(content);
+    const outside = runs.some((run) => holds(run.map((i) => (i.type === 'text' ? i.text : ' | ')).join('')));
+    if (!outside) {
+      for (const run of runs)
+        for (const i of run) {
+          if (i.type !== 'mention' || self.has(i.entity) || !holds(i.words)) continue;
+          if (insideMentions.length >= limit) continue;
+          let ofName = i.entity;
+          try {
+            ofName = store.entity(i.entity).display_name;
+          } catch {
+            // a mention whose entity is gone: named by its uid
+          }
+          insideMentions.push({
+            block: r.uid,
+            document: r.doc,
+            entityName: r.entity_id !== null ? store.entity(r.entity_id).display_name : null,
+            words: i.words,
+            of: i.entity,
+            ofName,
+            label: `inside a mention of ${ofName}`,
+          });
+        }
+      continue;
+    }
     if (blocks.length >= limit) {
       truncated = true;
       break;
@@ -246,7 +303,7 @@ export function unlinkedText(
       snippet: r.snip,
     });
   }
-  return { blocks, truncated };
+  return { blocks, truncated, insideMentions };
 }
 
 /**
@@ -362,7 +419,8 @@ export function entityImpact(
     `${counts.mentions} mention${counts.mentions === 1 ? '' : 's'}, ${links.length} typed link${links.length === 1 ? '' : 's'}, ` +
     `${counts.values} fact${counts.values === 1 ? '' : 's'} with it as their value, ${events.length} event${events.length === 1 ? '' : 's'}` +
     `${base.truncated ? ' (stopped at the limit: there may be more)' : ''}. ` +
-    `Unlinked text (full-text search for ${names.length ? names.map((n) => `“${n}”`).join(', ') : 'no name'}), listed apart: ${blocks.length} block${blocks.length === 1 ? '' : 's'}${textTruncated ? ' (more not shown)' : ''}. ` +
+    `Unlinked text (full-text search for ${names.length ? names.map((n) => `“${n}”`).join(', ') : 'no name'}), listed apart: ${blocks.length} block${blocks.length === 1 ? '' : 's'}${textTruncated ? ' (more not shown)' : ''}` +
+    `${text.insideMentions.length ? `; and ${text.insideMentions.length} where the name is only inside a mention of another entity (never unlinked text)` : ''}. ` +
     'Not covered: prose that refers to it by a pronoun or a description rather than a name.';
   return {
     ...base,
@@ -375,6 +433,12 @@ export function entityImpact(
     },
     links,
     events,
-    unlinkedText: { label: 'unlinked text', names, blocks, truncated: textTruncated },
+    unlinkedText: {
+      label: 'unlinked text',
+      names,
+      blocks,
+      truncated: textTruncated,
+      insideMentions: text.insideMentions,
+    },
   };
 }

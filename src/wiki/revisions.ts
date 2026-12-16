@@ -78,7 +78,7 @@ import { narrativeSchema, supersededSchema } from './narrative.js';
 import { isHousekeeping } from './wording.js';
 import { wikiChanged } from './events.js';
 import { stillCompeting } from './contests.js';
-import { overlapsOf, type Overlap } from './checks/overlaps.js';
+import { overlapFindings, overlapsOf, type Overlap } from './checks/overlaps.js';
 import { between, spread } from './order.js';
 import { Findings, type FindingRow } from './checks/findings.js';
 import {
@@ -88,6 +88,7 @@ import {
   checkLifeSpans,
   checkProse,
   linkNames,
+  mentionSyntaxFound,
   namesPhase,
   proseChanged,
   proseRecheck,
@@ -256,9 +257,14 @@ export const opSchema = z.discriminatedUnion('op', [
       /** W2a: why its dates are as they are ("imported without dates"); null removes it. */
       note: z.string().min(1).nullable().optional(),
       uid: uidOf('f'),
+      /**
+       * W4g (ADR 0136, FB-044): the entity the change is about. An existing fact must belong to it, its person or one of
+       * its lives (as must one given with `subject`); otherwise the change is refused, saying whose fact it is.
+       */
+      of: ref.optional(),
     })
     .strict(),
-  z.object({ op: z.literal('retract_fact'), fact: ref }).strict(),
+  z.object({ op: z.literal('retract_fact'), fact: ref, of: ref.optional() }).strict(),
   /**
    * W4c.2 (ADR 0123): adds or removes a typed link of the sidebar (Dependencies `depends_on`, Related `related`) from an
    * entity to an entity, to one of its documents, or to a wiki-level document. A link has no history of its own: the
@@ -1278,11 +1284,24 @@ export class Revisions {
       dict,
     );
     // Changed blocks that were deleted are examined too: their open findings resolve.
+    // W4g (ADR 0136): mention syntax stored as text in the blocks changed (FB-047), and the one-at-a-time fields holding
+    // two values, or one value twice, at once (FB-048).
+    const mentions = mentionSyntaxFound(
+      this.store,
+      changed.filter((c) => c.kind === 'block').map((c) => c.id),
+    );
+    const overlaps = overlapFindings(
+      this.store,
+      rev.wiki_id,
+      changed.filter((c) => c.kind === 'fact').map((c) => c.id),
+    );
     const items = new Set([
       ...lives.examined,
       ...deductions.examined,
       ...prose.examined,
       ...unlinked.examined,
+      ...mentions.examined,
+      ...overlaps.examined,
     ]);
     for (const c of [...changed, ...restored])
       if (c.kind === 'block' || c.kind === 'fact') items.add(`${c.kind}:${c.id}`);
@@ -1290,8 +1309,15 @@ export class Revisions {
     const rec = new Findings(this.store).reconcile(
       rev.wiki_id,
       rev.id,
-      { kinds: [...REVISION_KINDS, 'unlinked_name'], items },
-      [...lives.found, ...deductions.found, ...prose.found, ...unlinked.found],
+      { kinds: [...REVISION_KINDS, 'unlinked_name', 'mention', 'overlap'], items },
+      [
+        ...lives.found,
+        ...deductions.found,
+        ...prose.found,
+        ...unlinked.found,
+        ...mentions.found,
+        ...overlaps.found,
+      ],
     );
     return { ...rec, names, alsoUnlinked };
   }
@@ -1676,6 +1702,7 @@ class Applier {
         return this.setFact(o);
       case 'retract_fact': {
         const f = this.store.fact(this.u(o.fact));
+        if (o.of !== undefined) this.factOf(f, o.of, 'retract');
         this.store.writeFact(
           this.wiki,
           this.rev,
@@ -3466,10 +3493,35 @@ class Applier {
     }
   }
 
+  /**
+   * W4g (ADR 0136, FB-044): a fact named for a change belongs to the entity named, its person or one of its lives.
+   * Otherwise the change is refused, saying whose fact it is (an agent once changed another entity's canon this way).
+   */
+  private factOf(f: FactRow, entityRef: string, what: 'change' | 'retract' | 'move'): void {
+    const named = this.store.entity(this.u(entityRef));
+    const family = new Set<number>([named.id]);
+    if (named.person_id !== null) family.add(named.person_id);
+    for (const { id } of this.db
+      .prepare<[number], { id: number }>('SELECT id FROM entities WHERE person_id = ? AND deleted = 0')
+      .all(named.id))
+      family.add(id);
+    if (family.has(f.subject_id)) return;
+    const owner = this.store.entity(f.subject_id);
+    const whose =
+      owner.person_id !== null ? ` (a life of ${this.store.entity(owner.person_id).display_name})` : '';
+    throw new WikiError(
+      'FACT_NOT_OF_ENTITY',
+      `Not ${what === 'retract' ? 'retracted' : what === 'move' ? 'moved' : 'changed'}: fact ${f.uid} (${f.property}) is ${owner.display_name}’s (${owner.uid})${whose}, not ${named.display_name}’s (${named.uid}), its person’s or one of its lives’. Name ${owner.display_name} if that is the fact you mean; otherwise find ${named.display_name}’s own fact with wiki_entity.`,
+      { fact: f.uid, owner: owner.uid, named: named.uid },
+    );
+  }
+
   private setFact(o: Extract<Op, { op: 'set_fact' }>) {
     if (o.fact) {
       const f = this.store.fact(this.u(o.fact));
       if (f.deleted) throw new WikiError('NOT_FOUND', `Fact ${f.uid} has been retracted.`);
+      if (o.of !== undefined) this.factOf(f, o.of, 'change');
+      if (o.subject !== undefined) this.factOf(f, o.subject, 'move');
       const cur = this.store.factState(f);
       const { note: curNote, ...rest } = cur;
       const note = o.note === undefined ? curNote : (o.note ?? undefined);

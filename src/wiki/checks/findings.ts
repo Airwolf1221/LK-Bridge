@@ -21,6 +21,10 @@ export const FINDING_KINDS = [
   'identity_copy',
   'sweep',
   'unlinked_name',
+  // W4g (ADR 0136, migration 0022): escaped mention syntax stored in a block (FB-047); a one-at-a-time field holding
+  // two values, or one value twice, over the same time (FB-048).
+  'mention',
+  'overlap',
 ] as const;
 /** W4e (ADR 0132): the reason an open finding on a retired document's block is resolved with. */
 export const RETIRED_FINDING_REASON = 'document retired';

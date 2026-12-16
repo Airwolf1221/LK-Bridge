@@ -145,8 +145,8 @@ describe('FB-002 and FB-005: the prose check flags only clear claims', () => {
 
   it('a clear claim of a name not held then is still found', () => {
     const { r, check } = world();
-    expect(check(t('In 3A 50 '), m(r.$b!, 'Bailu'), t(' sailed for Qadir.'))).toEqual([
-      expect.stringMatching(/calls Bailu “Bailu” in 3A 50, a name not held then/),
+    expect(check(t('In 3A 50 she was named '), m(r.$b!, 'Bailu'), t('.'))).toEqual([
+      expect.stringMatching(/says Bailu was called “Bailu” in 3A 50, a name not held then/),
     ]);
   });
 

@@ -839,70 +839,20 @@ describe('the identity-copy check', () => {
     expect(summarise(r)).toContain('Zayn al-Mulk, Naming Culture: “Menkheti” against “Khayali”, on 2 pages:');
   });
 
-  it('records each disagreement as an open finding on the participant; a re-import finds them again, resolves the gone and never raises the dismissed (W3b)', async () => {
+  it('raises no finding: the identity-copy check is retired (W4g, ADR 0136; the owner’s decision 2, FB-003)', async () => {
     const svc = WikiService.open(':memory:');
-    const run = (fix: (s: PageSpec[]) => PageSpec[] = (s) => s) => {
-      const f = buildFixture({ specs: fix(specs()), rules: RULES });
-      return runImport(svc, new BridgeReader(f.db), f.world, {
-        wiki: WIKI,
-        rulings: [MEHRANA, ...fileRulings()],
-        guard: false,
-      });
-    };
-    const open = () =>
-      new Findings(svc.store)
-        .list(svc.wiki(WIKI).id, { kind: 'identity_copy' })
-        .findings.map((x) => `${svc.store.entity(x.entity_id!).display_name}: ${x.text}`)
-        .sort();
-    const r1 = await run();
-    expect(r1.facts.identityCopies.findings).toEqual({ raised: 2, open: 2, resolved: 0 });
-    expect(open()).toEqual([
-      'Soraya bint al-Noor: The relationship page “[BSRC] Soraya bint al-Noor & Zayn al-Mulk - Relationship” gives Soraya bint al-Noor’s Naming Culture as “Menkheti”, but Soraya bint al-Noor’s own is “Khayali”.',
-      // W3b.1: one finding per participant and field, with every page behind it.
-      'Zayn al-Mulk: 2 relationship pages “[BSRC] Soraya bint al-Noor & Zayn al-Mulk - Relationship” and “[BSRC] Thuraiya al-Noor & Zayn al-Mulk - Relationship” give Zayn al-Mulk’s Naming Culture as “Menkheti”, but Zayn al-Mulk’s own is “Khayali”.',
-    ]);
-    const r2 = await run();
-    expect(r2.facts.identityCopies.findings).toEqual({ raised: 0, open: 2, resolved: 0 });
-    // The owner dismisses Soraya's; one of the two pages behind Zayn's is put right: his stays open, naming the other.
-    const findings = new Findings(svc.store);
-    const wikiId = svc.wiki(WIKI).id;
-    const sz = findings
-      .list(wikiId, { kind: 'identity_copy' })
-      .findings.find((x) => /Soraya bint al-Noor’s/.test(x.text))!;
-    findings.dismiss(wikiId, sz.uid, 'Menkheti at court, on purpose');
-    const r3 = await run((all) =>
-      all.map((p) =>
-        p.id === 'r-tz'
-          ? {
-              ...p,
-              rows: p.rows!.map((x) =>
-                (x as { id: string }).id === 'nc'
-                  ? row('nc', 'Naming Culture', t('Thuraiya Khayali; Zayn Khayali'))
-                  : x,
-              ),
-            }
-          : p,
-      ),
-    );
-    expect(r3.facts.identityCopies.findings).toEqual({ raised: 0, open: 1, resolved: 0 });
-    expect(open()).toEqual([
-      expect.stringMatching(/^Zayn al-Mulk: The relationship page “\[BSRC\] Soraya bint al-Noor & Zayn/),
-    ]);
-    // Both pages put right: Zayn's resolves; Soraya's, dismissed, is never raised again.
-    const r4 = await run((all) =>
-      all.map((p) =>
-        p.id === 'r-tz' || p.id === 'r-sz'
-          ? {
-              ...p,
-              rows: p.rows!.map((x) =>
-                (x as { id: string }).id === 'nc' ? row('nc', 'Naming Culture', t('Both Khayali')) : x,
-              ),
-            }
-          : p,
-      ),
-    );
-    expect(r4.facts.identityCopies.findings).toEqual({ raised: 0, open: 0, resolved: 1 });
-    expect(open()).toEqual([]);
+    const f = buildFixture({ specs: specs(), rules: RULES });
+    const r = await runImport(svc, new BridgeReader(f.db), f.world, {
+      wiki: WIKI,
+      rulings: [MEHRANA, ...fileRulings()],
+      guard: false,
+    });
+    // The copies are still read and reported; nothing is raised from them.
+    expect(r.facts.identityCopies.disagree.length).toBe(2);
+    expect(r.facts.identityCopies.findings).toBeUndefined();
+    expect(
+      new Findings(svc.store).list(svc.wiki(WIKI).id, { kind: 'identity_copy', state: 'all' }).total,
+    ).toBe(0);
   });
 
   const person = (participant: string, names: string[], values: string[]) => ({ participant, names, values });

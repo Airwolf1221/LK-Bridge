@@ -252,12 +252,12 @@ describe('the live checks', () => {
         {
           op: 'insert_block',
           document: r.$doc!,
-          content: p(t('In 5A 810 '), m(r.$s!, 'Soraya bint al-Noor'), t(' sailed for Qadir.')),
+          content: p(t('In 5A 810 she was known as '), m(r.$s!, 'Soraya bint al-Noor'), t('.')),
         },
       ]);
       expect(e.findings!.map((f) => f.text)).toEqual([
         expect.stringMatching(
-          /calls Soraya bint al-Noor “Soraya bint al-Noor” in 5A 810, a name not held then \(f_\w+\); then the name was “Soraya Rangawan”\.$/,
+          /says Soraya bint al-Noor was called “Soraya bint al-Noor” in 5A 810, a name not held then \(f_\w+\); then the name was “Soraya Rangawan”\.$/,
         ),
       ]);
     });

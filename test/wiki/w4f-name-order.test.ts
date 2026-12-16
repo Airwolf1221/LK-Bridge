@@ -209,9 +209,9 @@ describe('FB-028: names put in order without dates', () => {
   });
 
   it('the guide says how to record the order', () => {
-    expect(WIKI_GUIDE.time).toMatch(
+    expect(WIKI_GUIDE.order).toMatch(
       /order_names \{entity, names: \[earliest … latest\]\}; no date is written/,
     );
-    expect(WIKI_GUIDE.time!.length).toBeLessThan(1600);
+    expect(WIKI_GUIDE.order!.length).toBeLessThan(1600);
   });
 });
