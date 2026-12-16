@@ -204,13 +204,56 @@ export function textDate(
   }
 }
 
+/**
+ * W4g (ADR 0136, FB-050): a time of day after a day, as the wiki shows it (“Azah 16th, 4A 640, 14:30”), checked
+ * against the calendar's day (Arkona's has 30 hours of 60 minutes): null when the text has no time.
+ */
+const TIME = /^(.+?),?\s+(\d{1,2}):(\d{2})$/u;
+function timedDate(
+  cal: WikiCalendar,
+  text: string,
+  world: string,
+): { date: DatePoint } | { why: string } | null {
+  const m = TIME.exec(text);
+  if (!m) return null;
+  const day = textDate(cal, m[1]!);
+  if ('why' in day) return day;
+  if (day.date.kind !== 'exact') return { why: `a time of day goes after a day (“${m[1]}” is not one day)` };
+  const hours = cal.calendar.engine.hoursInDay;
+  const minutes = cal.calendar.engine.minutesInHour;
+  const hour = Number(m[2]);
+  const minute = Number(m[3]);
+  if (hour >= hours)
+    return { why: `${world}’s day has ${hours} hours (0–${hours - 1}); ${hour} is not one of them` };
+  if (minute >= minutes)
+    return { why: `${world}’s hour has ${minutes} minutes (0–${minutes - 1}); ${minute} is not one of them` };
+  return { date: { ...day.date, hour, minute } };
+}
+
 /** A written date that is one day, month or year (or an Age's part of a year), as `textDate` reads it; else why not. */
-function singleDate(cal: WikiCalendar, text: string): { date: DatePoint } | { why: string } {
+function singleDate(
+  cal: WikiCalendar,
+  text: string,
+  world = 'The world',
+): { date: DatePoint } | { why: string } {
+  const timed = timedDate(cal, text.trim(), world);
+  if (timed) return timed;
   const r = textDate(cal, text);
   if ('why' in r) return r;
   const d = r.date;
   if (d.kind === 'exact' || d.kind === 'month' || d.kind === 'year') return { date: d };
+  // An Age's first year, clipped to the Age (one moment within its part of the year): the year itself as a point.
+  if (d.kind === 'bounded' && d.from.year === d.to.year && /^\S+\s+\d+$/u.test(text.trim()))
+    return { date: { kind: 'year', year: d.from.year } };
   return { why: `“${text}” is not one day, month or year (${d.kind === 'span' ? 'it is a span' : d.kind})` };
+}
+
+/** W4g (ADR 0136, FB-050): what `writtenDateSpec` may need beyond the calendar. */
+export interface WrittenDateOptions {
+  /** An event by its name (or uid), as its uid; null when there is none. For “at …”, “after …” and “before …”. */
+  readonly event?: (name: string) => string | null;
+  /** The world's name, for a refusal about its day (“Arkona’s day has 30 hours (0–29)”). */
+  readonly world?: string;
 }
 
 /**
@@ -220,21 +263,96 @@ function singleDate(cal: WikiCalendar, text: string): { date: DatePoint } | { wh
  * - “between A and B”: bounded, at some moment between A and B (uncertainty);
  * - one day, month or year: itself; a legacy era date: converted through the era map.
  *
- * Anything else is refused with the reason (`why`). `textDate` reads the same forms but for “between”.
+ * W4g (ADR 0136, FB-050): and every other form the wiki shows a date in, so what is read can be written back: a day with
+ * its time (“Azah 16th, 4A 640, 14:30”), “c. 4A 611 (± 5 years)”, “unknown”, “unknown (by …)” and “by …”, and, given
+ * a way to find events, “at <event>”, “after <event>”, “before <event>” and both.
+ *
+ * Anything else is refused with the reason (`why`). `textDate` reads the same forms but for these.
  */
 export function writtenDateSpec(
   cal: WikiCalendar,
   text: string,
   eraMap: string | null = null,
+  o: WrittenDateOptions = {},
 ): { date: DateSpec; legacy?: string } | { why: string } {
   const t = text.normalize('NFKC').replace(/\s+/g, ' ').trim();
+  const world = o.world ?? 'The world';
+  const one = (x: string) => singleDate(cal, x, world);
+  if (/^unknown$/iu.test(t)) return { date: { kind: 'unknown' } };
+  const by = /^(?:unknown \(by (.+)\)|by (.+))$/iu.exec(t);
+  if (by) {
+    const p = one((by[1] ?? by[2])!);
+    if ('why' in p) return { why: `the latest it can be: ${p.why}` };
+    return { date: { kind: 'unknown', by: p.date } };
+  }
+  const approx = /^(?:c\.|circa|about) ?(.+?) \(± ?(\d+) (year|years|day|days)\)$/iu.exec(t);
+  if (approx) {
+    const p = one(approx[1]!);
+    if ('why' in p) return { why: `the date it is about: ${p.why}` };
+    if (p.date.kind === 'exact' && p.date.hour !== undefined)
+      return { why: 'an approximate date is a year, a month or a day, without a time' };
+    const d = p.date;
+    return {
+      date: {
+        kind: 'approximate',
+        year: d.year,
+        ...(d.kind !== 'year' ? { month: d.month } : {}),
+        ...(d.kind === 'exact' ? { day: d.day } : {}),
+        tolerance: {
+          amount: Number(approx[2]),
+          unit: approx[3]!.toLowerCase().startsWith('year') ? 'years' : 'days',
+        },
+      },
+    };
+  }
   const between = /^between\s+(.+?)\s+and\s+(.+)$/iu.exec(t);
   if (between) {
-    const a = singleDate(cal, between[1]!);
+    const a = one(between[1]!);
     if ('why' in a) return { why: `the earliest it can be: ${a.why}` };
-    const b = singleDate(cal, between[2]!);
+    const b = one(between[2]!);
     if ('why' in b) return { why: `the latest it can be: ${b.why}` };
     return { date: { kind: 'bounded', from: a.date, to: b.date } };
+  }
+  // A span whose ends carry times (the calendar's range forms have none).
+  if (/\d:\d\d/u.test(t)) {
+    const parts = t.split(/\s+(?:[–—-]|to)\s+/u);
+    if (parts.length === 2) {
+      const a = one(parts[0]!);
+      if ('why' in a) return { why: `when it began: ${a.why}` };
+      const b = one(parts[1]!);
+      if ('why' in b) return { why: `when it ended: ${b.why}` };
+      return { date: { kind: 'span', from: a.date, to: b.date } };
+    }
+    const timed = timedDate(cal, t, world);
+    if (timed) return timed;
+  }
+  if (o.event) {
+    const find = o.event;
+    const events = (list: string): string[] | null => {
+      const whole = find(list);
+      if (whole) return [whole];
+      const each = list.split(/\s+and\s+/u).map((x) => find(x));
+      return each.every((x): x is string => x !== null) ? each : null;
+    };
+    const at = /^at (.+)$/iu.exec(t);
+    if (at) {
+      const e = find(at[1]!);
+      if (e) return { date: { kind: 'event', event: e } };
+    }
+    const rel = /^(?:after (.+?))?(?:,? ?before (.+))?$/iu.exec(t);
+    if (rel && (rel[1] || rel[2])) {
+      const after = rel[1] ? events(rel[1]) : [];
+      const before = rel[2] ? events(rel[2]) : [];
+      if (after && before)
+        return {
+          date: {
+            kind: 'relative',
+            ...(after.length ? { after } : {}),
+            ...(before.length ? { before } : {}),
+          },
+        };
+      return { why: `no event is called “${(after ? rel[2] : rel[1])!}”` };
+    }
   }
   return textDate(cal, t, eraMap);
 }

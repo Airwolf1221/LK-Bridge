@@ -186,7 +186,8 @@ describe('agents', () => {
     });
     const e = (await call('wiki_entity', { entity: 'Mehrana al-Khalid' })).body;
     const p = e.unresolvedPoints.find((x: any) => x.text === 'Her mother’s people.');
-    expect(p).toMatchObject({ point: expect.stringMatching(/^u_/), on: expect.any(String) });
+    // W4g (FB-045): an open point says so.
+    expect(p).toMatchObject({ point: expect.stringMatching(/^u_/), on: expect.any(String), state: 'open' });
     expect(e.openQuestions.find((q: any) => q.text === 'Were her mother’s people from Ashar?')).toMatchObject(
       {
         point: p.point,

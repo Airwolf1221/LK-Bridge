@@ -6,8 +6,10 @@
  */
 import { DateProblem, rangeOf, type DateSpec } from './dates.js';
 import { recalculateContests } from './contests.js';
-import type { FindingRow } from './checks/findings.js';
+import { Findings, type FindingRow } from './checks/findings.js';
 import { recheckFindings, resolveDuplicateFindings } from './checks/recheck.js';
+import { mentionSyntaxFound } from './checks/live.js';
+import { overlapFindings, singleFieldFacts } from './checks/overlaps.js';
 import { yearDate } from './import/dates.js';
 import { VESSEL } from './import/mapping.js';
 import { PRONOUNS_FIELD } from './pronouns.js';
@@ -344,7 +346,114 @@ export const PRONOUNS: Upgrade = {
   },
 };
 
+/** W4g (ADR 0136): the reason an open prose finding the owner's naming rule no longer finds is resolved with. */
+export const NO_LONGER_FOUND_REASON = 'no longer found';
+
+/**
+ * W4g (ADR 0136, part 0; FB-049 and the owner's decision 1 of 16 December 2026): every open prose finding checked
+ * again now that a later name may refer back (only a sentence saying what someone was called is checked for a name)
+ * and each claim is judged against its own clause's date. Those no longer found are resolved with the reason “no longer
+ * found”, never dismissed (the same words found again raise it again).
+ */
+export const PROSE_NAMING_RULE: Upgrade = {
+  name: 'w4g-prose-naming-rule',
+  words:
+    'open prose findings checked again: a later name may refer back, and each claim takes its own clause’s date',
+  run(svc) {
+    const rows = svc.db
+      .prepare<[], FindingRow>("SELECT * FROM findings WHERE state = 'open' AND kind = 'prose' ORDER BY id")
+      .all();
+    const r = recheckFindings(svc.store, rows, NO_LONGER_FOUND_REASON);
+    const name = r.resolved.filter((f) => f.key.includes(':name:')).length;
+    return {
+      checked: r.checked,
+      resolved: r.resolved.length,
+      name,
+      valueClaims: r.resolved.length - name,
+      stillOpen: r.checked - r.resolved.length,
+    };
+  },
+};
+
+/** W4g (ADR 0136): the reason the retired identity-copy findings are resolved with. */
+export const CHECK_RETIRED_REASON = 'check retired';
+
+/**
+ * W4g (ADR 0136, the owner's decision 2 of 16 December 2026; FB-003): the identity-copy check is retired. It is no
+ * longer run, and its open findings are resolved with the reason “check retired” (never dismissed; the rows stay, so
+ * Review and the findings' history still read them).
+ */
+export const IDENTITY_COPY_RETIRED: Upgrade = {
+  name: 'w4g-identity-copy-retired',
+  words: 'the identity-copy check retired: its open findings resolved (“check retired”)',
+  run(svc) {
+    const rows = svc.db
+      .prepare<[], FindingRow>(
+        "SELECT * FROM findings WHERE state = 'open' AND kind = 'identity_copy' ORDER BY id",
+      )
+      .all();
+    const resolved = new Findings(svc.store).resolveNotFound(rows, new Set(), CHECK_RETIRED_REASON);
+    return { open: rows.length, resolved: resolved.length };
+  },
+};
+
 /** Every upgrade, in the order they run. Later parts add theirs. */
+/**
+ * W4g (ADR 0136, FB-047): the blocks whose stored text holds mention syntax as plain text (`[[`, from an escaped
+ * `\[\[` an edit left when it wrote a mention inside another mention's words), each given a finding of kind `mention`
+ * to repair. The text is not changed: which words were meant to be the mention is for the agent repairing it.
+ */
+export const ESCAPED_MENTIONS: Upgrade = {
+  name: 'w4g-escaped-mentions',
+  words: 'blocks holding escaped mention syntax found, each given a finding to repair',
+  run(svc) {
+    const wikis = svc.db.prepare<[], { id: number }>('SELECT id FROM wikis ORDER BY id').all();
+    const blocks = svc.db.prepare<[number], { id: number }>(
+      `SELECT b.id FROM blocks b JOIN documents d ON d.id = b.document_id
+        WHERE d.wiki_id = ? AND b.deleted = 0 AND instr(b.text, '[[') > 0 ORDER BY b.id`,
+    );
+    let found = 0;
+    let raised = 0;
+    for (const w of wikis) {
+      const m = mentionSyntaxFound(
+        svc.store,
+        blocks.all(w.id).map((b) => b.id),
+      );
+      found += m.found.length;
+      raised += new Findings(svc.store).reconcile(w.id, null, { kinds: [], items: new Set() }, m.found).raised
+        .length;
+    }
+    return { blocks: found, raised };
+  },
+};
+
+/**
+ * W4g (ADR 0136, FB-048): the overlaps already stored in one-at-a-time fields (two values at once, or one value twice),
+ * each given a finding of kind `overlap`, as the live check now raises at apply. Nothing is changed: which value holds
+ * when is for the agent or the owner.
+ */
+export const STORED_OVERLAPS: Upgrade = {
+  name: 'w4g-stored-overlaps',
+  words: 'overlaps already stored in one-at-a-time fields found, each given a finding (duplicates named so)',
+  run(svc) {
+    const wikis = svc.db.prepare<[], { id: number }>('SELECT id FROM wikis ORDER BY id').all();
+    let facts = 0;
+    let found = 0;
+    let duplicates = 0;
+    let raised = 0;
+    for (const w of wikis) {
+      const ids = singleFieldFacts(svc.store, w.id);
+      facts += ids.length;
+      const o = overlapFindings(svc.store, w.id, ids);
+      found += o.found.length;
+      duplicates += o.found.filter((f) => f.details?.duplicate === true).length;
+      raised += new Findings(svc.store).reconcile(w.id, null, { kinds: [], items: new Set() }, o.found).raised
+        .length;
+    }
+    return { facts, overlaps: found, duplicates, raised };
+  },
+};
+
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
   CONTESTS_RECALCULATED,
@@ -357,6 +466,10 @@ export const UPGRADES: Upgrade[] = [
   LK_OUTFITS,
   TRIAL_DELETED,
   PRONOUNS,
+  PROSE_NAMING_RULE,
+  IDENTITY_COPY_RETIRED,
+  ESCAPED_MENTIONS,
+  STORED_OVERLAPS,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

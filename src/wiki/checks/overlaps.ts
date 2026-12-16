@@ -7,6 +7,7 @@
 import { SINGLE_VALUED } from '../revisions.js';
 import { POS_MAX, POS_MIN } from '../dates.js';
 import type { FactRow, WikiStore } from '../store.js';
+import type { Found } from './findings.js';
 
 export interface Overlap {
   readonly subject: string;
@@ -15,6 +16,8 @@ export interface Overlap {
   readonly facts: readonly [string, string];
   /** The days both may hold, in the calendar's words. */
   readonly days: string;
+  /** W4g (ADR 0136, FB-048): the same value twice over the same time: a duplicate, not two at once. */
+  readonly duplicate?: true;
   readonly text: string;
 }
 
@@ -64,10 +67,11 @@ export function overlapsOf(store: WikiStore, wikiId: number, factIds: Iterable<n
       if (g.date_problem !== null || (g.role ?? '') !== (f.role ?? '')) continue;
       // A contest already says these two disagree; the same value twice is a repeat, not two at once.
       if (f.contest_id !== null && f.contest_id === g.contest_id) continue;
-      if (valueKey(f) === valueKey(g)) continue;
+      // W4g (ADR 0136, FB-048): the same value twice is named a duplicate.
+      const duplicate = valueKey(f) === valueKey(g);
       // Fewer, surer warnings: only when both certainly hold on some day (the as-of rule's "true" for both), not when
       // a year-only end merely may reach into the other's first day.
-      const day = cal?.minutesPerDay ?? 1440;
+      const day = cal?.minutesPerDay ?? 30 * 60;
       if (Math.max(f.start_hi, g.start_hi) > Math.min(f.end_lo, g.end_lo) + day) continue;
       const pair = [Math.min(f.id, g.id), Math.max(f.id, g.id)].join(':');
       if (seen.has(pair)) continue;
@@ -92,12 +96,102 @@ export function overlapsOf(store: WikiStore, wikiId: number, factIds: Iterable<n
         property: f.property,
         facts: [f.uid, g.uid],
         days,
-        text:
-          `${subject.display_name}’s ${prop} is one at a time, but fact ${f.uid} (${valueWords(store, f)}) and fact ` +
-          `${g.uid} (${valueWords(store, g)}) both hold ${days}. A period includes its end day: if one ends as the ` +
-          `other begins, end the first the day before. This is a warning: apply it as it is if both are right.`,
+        ...(duplicate ? { duplicate: true as const } : {}),
+        text: duplicate
+          ? `${subject.display_name}’s ${prop} is one at a time, and facts ${f.uid} and ${g.uid} are duplicates: both ` +
+            `say ${valueWords(store, f)} ${days}. Retract one (keep the one with the better date or source), or ` +
+            `give each the period it holds.`
+          : `${subject.display_name}’s ${prop} is one at a time, but fact ${f.uid} (${valueWords(store, f)}) and fact ` +
+            `${g.uid} (${valueWords(store, g)}) both hold ${days}. A period includes its end day: if one ends as the ` +
+            `other begins, end the first the day before. This is a warning: apply it as it is if both are right.`,
       });
     }
   }
   return out;
+}
+
+/**
+ * W4g (ADR 0136, FB-048): the overlaps as findings of kind `overlap`, raised at apply by the live checks. The facts
+ * examined are those given (a revision's facts) and the partners of open overlap findings on their subjects, so a
+ * revision that ends, moves or retracts either fact resolves the finding. Each finding is on the older fact, keyed by
+ * the pair, so a dismissal is remembered for the pair.
+ */
+export function overlapFindings(
+  store: WikiStore,
+  wikiId: number,
+  factIds: Iterable<number>,
+): { found: Found[]; examined: Set<string> } {
+  const db = store.db;
+  const ids = new Set(factIds);
+  const examined = new Set<string>();
+  const subjectOf = db.prepare<[number], { subject_id: number }>('SELECT subject_id FROM facts WHERE id = ?');
+  const openOn = db.prepare<[number, number], { item_id: number | null; details: string }>(
+    "SELECT item_id, details FROM findings WHERE wiki_id = ? AND entity_id = ? AND kind = 'overlap' AND state = 'open'",
+  );
+  const subjects = new Set<number>();
+  for (const id of ids) {
+    const s = subjectOf.get(id);
+    if (s) subjects.add(s.subject_id);
+  }
+  for (const s of subjects)
+    for (const r of openOn.all(wikiId, s)) {
+      const facts = (JSON.parse(r.details) as { facts?: string[] }).facts ?? [];
+      const mine = facts.map((u) => {
+        try {
+          return store.fact(u).id;
+        } catch {
+          return null;
+        }
+      });
+      if (!mine.some((x) => x !== null && ids.has(x))) continue;
+      for (const x of mine) if (x !== null) ids.add(x);
+      if (r.item_id !== null) ids.add(r.item_id);
+    }
+  for (const id of ids) examined.add(`fact:${id}`);
+  const found: Found[] = [];
+  for (const o of overlapsOf(store, wikiId, ids)) {
+    const [a, b] = o.facts.map((u) => store.fact(u)).sort((x, y) => x.id - y.id) as [FactRow, FactRow];
+    found.push({
+      kind: 'overlap',
+      key: `overlap:${a.uid}:${b.uid}`,
+      entity: a.subject_id,
+      item: { kind: 'fact', id: a.id },
+      text: o.text,
+      details: {
+        subject: o.subject,
+        property: o.property,
+        facts: [a.uid, b.uid],
+        days: o.days,
+        ...(o.duplicate ? { duplicate: true } : {}),
+      },
+    });
+  }
+  return { found, examined };
+}
+
+/**
+ * W4g (ADR 0136, FB-048): the facts of one-at-a-time fields in a wiki (every live fact of a field the subject's type
+ * marks single, or of the standing one-at-a-time properties), for the once-only pass over what is already stored.
+ */
+export function singleFieldFacts(store: WikiStore, wikiId: number): number[] {
+  const rows = store.db
+    .prepare<[number], { id: number; property: string; type_key: string }>(
+      `SELECT f.id, f.property, e.type_key FROM facts f JOIN entities e ON e.id = f.subject_id
+        WHERE e.wiki_id = ? AND e.deleted = 0 AND f.deleted = 0 AND f.date_problem IS NULL
+          AND f.property NOT IN ('born', 'died')
+        ORDER BY f.id`,
+    )
+    .all(wikiId);
+  const single = new Map<string, boolean>();
+  const isSingle = (type: string, property: string) => {
+    const k = `${type}|${property}`;
+    let v = single.get(k);
+    if (v === undefined) {
+      const field = store.typeDef(wikiId, type)?.fields.find((x) => x.key === property);
+      v = field?.single ?? SINGLE_VALUED.has(property);
+      single.set(k, v);
+    }
+    return v;
+  };
+  return rows.filter((r) => isSingle(r.type_key, r.property)).map((r) => r.id);
 }

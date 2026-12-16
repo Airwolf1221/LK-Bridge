@@ -29,6 +29,38 @@ about 100 s.
 
 <!-- OPS4 part 5 changelog -->
 
+## Unreleased — W4g.1 What the second enrichment found: the checker and the defects
+
+The faults the second enrichment filed, the three retests after the deploy of 16 December 2026, and your decisions 1
+and 2 of the same day ([ADR 0136](adr/0136-w4g1-the-checker-and-the-defects.md)).
+
+- **The prose check reads naming sentences only** (your decision 1): a later name may refer back, so "In 4A 180 Koharu
+  learnt to ride" raises nothing; only a sentence that says what someone was called ("was named", "was called", "known
+  as", "took the name", "renamed", "born", "as X then was") is checked, against the date of its own clause (FB-049).
+  Name changes, maiden names and earlier identities are never findings; a name change is known by its shape (the old
+  name, the new, and the day the new one starts), so "Reuna al-Awal earned the Canthan name Fangyi on Surion 15th,
+  4A 141" closes at start. Open prose findings are checked again once at
+  start and resolved "no longer found".
+- **The identity-copy check is retired** (your decision 2, FB-003): its open findings are resolved "check retired".
+- **A fact must be the entity's own** (FB-044): changing or retracting a fact through another entity is refused, saying
+  whose it is; a raw `set_fact` no longer moves a fact silently.
+- **No mention inside a mention** (FB-047): Markdown with a mention inside another's words, or two overlapping, is
+  refused saying where, never escaped. The preview shows each block as it will be stored (`asStored`). Blocks already
+  holding escaped mention syntax get a finding (`mention`) to repair.
+- **Overlaps are findings** (FB-048): two values of a one-at-a-time field at once (or the same value twice, named a
+  duplicate) raise an `overlap` finding at apply, and those already stored get one at start. Still never refused.
+- **Open points say so** (FB-045): every point in `wiki_entity` carries its state.
+- **A death undone, from the next day** (FB-027): as of the day after a resuscitation the death is still true, "undone
+  after <the last day dead>". Mehrana's second life as of Camue 1st, 5A 1 now says so.
+- **Words inside a mention are never unlinked text** (FB-029): `wiki_impact` lists them apart ("inside a mention of
+  Jabalian Ulema").
+- **Every date the wiki shows reads back as input** (FB-050): times ("Azah 16th, 4A 640, 14:30", hours 0–29),
+  "c. … (± …)", "unknown (by …)", "by …", "at/after/before <event>". The guide's `time` topic gives them; names in
+  order, periods and overlaps moved to a new `order` topic.
+- Migration 0022 (finding kinds `mention` and `overlap`, every finding carried forward); four once-only start-up passes
+  (`w4g-prose-naming-rule`, `w4g-identity-copy-retired`, `w4g-escaped-mentions`, `w4g-stored-overlaps`). No re-import;
+  `IMPORT_VERSION` unchanged.
+
 ## Unreleased — W4f The dashboard and reader, tidied for primary
 
 The wiki is primary; the dashboard and reader now say so

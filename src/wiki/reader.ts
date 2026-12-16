@@ -17,7 +17,7 @@ import { runsOf } from './content.js';
 import { IMPORTED_WITHOUT_DATES, type DateSpec } from './dates.js';
 import { portraitAt, type Moment } from './gallery.js';
 import { slugify } from './ids.js';
-import { textDate } from './import/dates.js';
+import { writtenDateSpec } from './import/dates.js';
 import { readerHref, factStatus } from './render.js';
 import { nameStanding, type FactAt, type WikiService } from './service.js';
 import { WikiError, type EntityRow } from './store.js';
@@ -43,7 +43,8 @@ export function readDate(svc: WikiService, slug: string, asked: string | undefin
       throw new WikiError('INVALID', 'This wiki has no present date set: name a date to read it as of.');
     return { text: present.text, spec: present.date, present: true, presentText: present.text };
   }
-  const r = textDate(svc.calendar(slug), text);
+  // W4g (ADR 0136, FB-050): every form the wiki shows a date in reads back here too.
+  const r = writtenDateSpec(svc.calendar(slug), text, null, { world: svc.wiki(slug).name });
   if ('why' in r)
     throw new WikiError(
       'INVALID',

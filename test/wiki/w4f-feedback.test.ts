@@ -273,7 +273,8 @@ describe('migration 0021 carries the log forward', () => {
     const was = snap();
 
     const r = runMigrations(db, wikiMigrationsDir());
-    expect(r.applied).toEqual([expect.stringMatching(/^0021/)]);
+    // 0021 first (later migrations have tests of their own).
+    expect(r.applied[0]).toMatch(/^0021/);
     expect(snap()).toEqual(was);
     expect(db.pragma('foreign_key_check')).toEqual([]);
     expect(db.pragma('integrity_check', { simple: true })).toBe('ok');

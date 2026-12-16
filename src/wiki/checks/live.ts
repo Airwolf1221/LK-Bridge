@@ -834,17 +834,150 @@ const OTHER_TIME = new Set(
   ),
 );
 /**
- * W5a (FB-002): words that make a sentence about a name being taken, given or looked back on (“became”, “born X”,
- * “adopted the name”, “later known as”): such a sentence is not a clear claim of the name held at its date, and is never
- * compared for a name.
+ * W4g (ADR 0136, the owner's decision 1): the words that say what someone was called. A name is checked against its
+ * clause's date only as the complement of one of these: “was named X”, “called X”, “known as X”, “took (adopted,
+ * received, was given) the name X”, “renamed X”, “born X”, “née X”, “as X then was”.
  */
-const NAMING_CUES = new Set(
+const NAMING_VERBS = new Set('named called renamed dubbed styled nee née'.split(' '));
+/** The verbs that take “the name X”: “took the name Yamato”, “adopted the name”, “received her name”, “earned the name”. */
+const TAKING_VERBS = new Set(
   (
-    'became become becomes becoming born birth adopted adopt adopts adopting renamed rename renames renaming took take ' +
-    'takes taking chose choose chooses choosing chosen nee née bore entered enters known later formerly previously ' +
-    'originally eventually afterwards thereafter'
+    'took take takes taking adopted adopt adopts adopting received receive receives receiving given gave give gives ' +
+    'assumed assume assumes assuming bore bear bears chose choose chooses chosen earned earn earns earning ' +
+    'granted grant grants bestowed bestow bestows'
   ).split(' '),
 );
+/** Words that may stand between naming words and the name: “named her Koharu”, “took the name of”, “renamed it”. */
+const NAMING_FILLERS = new Set('the a an her his their its it him them name of simply to as'.split(' '));
+/** Words after a name that make “called X” or “named X” something else (“called Koharu to her side”, “named X as heir”). */
+const NOT_NAMING_AFTER = new Set('to into for from upon on as in at with by'.split(' '));
+/** W4g: words that put a naming at another time than its clause's date (“originally named”, “formerly called”). */
+const EARLY_NAMING = new Set(
+  'original originally formerly former previously initially once earlier first'.split(' '),
+);
+/** Quotation marks a name may be written in (“named ‘Koharu’”): passed over between the naming words and the name. */
+const QUOTES = new Set(['"', '“', '”', '«', '»']);
+
+/** A naming complement: the name at `at`, the kind of words that named it, and the clause of those words. */
+interface Naming {
+  readonly at: number;
+  readonly cue: 'name' | 'born' | 'as-then';
+  readonly clause: [number, number];
+}
+
+/**
+ * W4g (ADR 0136): the names a sentence says someone was called, each with its naming words' clause. A name that is not
+ * such a complement (a subject, an object, a name looked back on) is never returned.
+ */
+function namingComplements(toks: readonly Tok[], clauses: readonly [number, number][]): Naming[] {
+  const out: Naming[] = [];
+  const clauseOf = (k: number): [number, number] => clauses.find(([f, t]) => k >= f && k < t) ?? [k, k + 1];
+  const norm = (k: number) => {
+    const t = toks[k];
+    return t?.t === 'word' ? t.norm : null;
+  };
+  /** The first reference after `from`, past fillers and quotation marks; -1 when none. */
+  const complement = (from: number): number => {
+    for (let j = from, skipped = 0; j < toks.length && skipped <= 4; j++, skipped++) {
+      const t = toks[j]!;
+      if (t.t === 'ref') return t.poss ? -1 : j;
+      if (t.t === 'gap' && QUOTES.has(t.p)) continue;
+      if (t.t === 'word' && NAMING_FILLERS.has(t.norm)) continue;
+      return -1;
+    }
+    return -1;
+  };
+  /** The token after a name, past a closing quotation mark. */
+  const after = (k: number) => {
+    let j = k + 1;
+    while (toks[j]?.t === 'gap' && QUOTES.has((toks[j] as { p: string }).p)) j++;
+    return toks[j];
+  };
+  const seen = new Set<number>();
+  const add = (at: number, cue: Naming['cue'], cueAt: number) => {
+    if (at < 0 || seen.has(at)) return;
+    seen.add(at);
+    out.push({ at, cue, clause: clauseOf(cueAt) });
+  };
+  for (let i = 0; i < toks.length; i++) {
+    const w = norm(i);
+    if (w === null) {
+      // “as X then was”, “as X was then”: the name X at the clause's date.
+      const t = toks[i]!;
+      if (t.t === 'ref' && !t.poss && norm(i - 1) === 'as') {
+        const a = norm(i + 1);
+        const b = norm(i + 2);
+        if ((a === 'then' && (b === 'was' || b === 'were' || b === 'is')) || (a === 'was' && b === 'then'))
+          add(i, 'as-then', i);
+      }
+      continue;
+    }
+    if (NAMING_VERBS.has(w)) {
+      let at = complement(i + 1);
+      if (at < 0) continue;
+      // “renamed the Kingdom of Cantha the Jade Empire”: the name it was given is the second.
+      if (w === 'renamed') {
+        const next = complement(at + 1);
+        if (next >= 0) at = next;
+      }
+      // “called Koharu to her side”, “named Koharu as heir”: not a naming, unless said of the subject (“was called”).
+      const prev = norm(i - 1);
+      const passive = prev !== null && (COPULA.has(prev) || prev === 'been' || prev === 'being');
+      const next = after(at);
+      if (!passive && w !== 'renamed' && next?.t === 'word' && NOT_NAMING_AFTER.has(next.norm)) continue;
+      add(at, 'name', i);
+      continue;
+    }
+    if (w === 'known' && norm(i + 1) === 'as') {
+      add(complement(i + 2), 'name', i);
+      continue;
+    }
+    if (w === 'born') {
+      add(complement(i + 1), 'born', i);
+      continue;
+    }
+    if (w === 'name' || w === 'names') {
+      // “took the name X”, “adopted the name of X”, “received her name, X”: a taking verb within three words before.
+      let taken = false;
+      for (let j = i - 1; j >= Math.max(0, i - 3); j--) if (TAKING_VERBS.has(norm(j) ?? '')) taken = true;
+      if (taken) add(complement(i + 1), 'name', i);
+    }
+  }
+  return out;
+}
+/**
+ * W4g (ADR 0136): the entities a sentence renames, by its shape: references to one entity under two of its names, one of
+ * them a name whose start falls within a date the sentence gives (the old name, the new one, and when it began).
+ */
+function renamedIn(
+  toks: readonly Tok[],
+  dated: ReadonlyMap<number, { range: Range }>,
+  namesOf: (entity: number) => IdentityFacts['names'],
+): Set<number> {
+  const out = new Set<number>();
+  if (!dated.size) return out;
+  const written = new Map<number, Set<string>>();
+  for (const t of toks)
+    if (t.t === 'ref') {
+      const set = written.get(t.entity) ?? new Set<string>();
+      set.add(normName(withoutPossessive(t.words)));
+      written.set(t.entity, set);
+    }
+  for (const [entity, norms] of written) {
+    if (norms.size < 2) continue;
+    const names = namesOf(entity).filter((n) => norms.has(n.norm));
+    if (new Set(names.map((n) => n.norm)).size < 2) continue;
+    const starts = names.some(
+      (n) =>
+        n.fact.start_date !== null &&
+        (JSON.parse(n.fact.start_date) as { kind: string }).kind !== 'unknown' &&
+        [...dated.values()].some((d) => n.fact.start_lo < d.range.hi && n.fact.start_hi > d.range.lo),
+    );
+    if (starts) out.add(entity);
+  }
+  return out;
+}
+
 /**
  * W5a (FB-005): qualifiers of a culture or race that name an earlier or other form of it (“Ancient Menkheti”, “ancient
  * Draconic”). A value written with one is not compared with the present one; a stored value with one agrees with the
@@ -1001,12 +1134,31 @@ export function checkProse(
         const clauses = clausesOf(toks);
         const clauseAt = (k: number) =>
           clauses.find(([f, t]) => k >= f && k < t) ?? ([k, k + 1] as [number, number]);
-        /** The date a claim at `k` is about: the nearest date before it in the sentence, else one later in its clause. */
+        /**
+         * The date a claim at `k` is about. W4g (ADR 0136, FB-049): the date of its own clause, the nearest before it in
+         * the clause, else one later in it; a clause with no date of its own takes the sentence's date only when the
+         * sentence has just one (“The Kingdom … emerged in 2A 60,000; Tianlong founded the Jade Empire … on Camue 33rd,
+         * 2A 63,361” judges each name against its own clause's date, never the other's).
+         */
         const dateFor = (k: number) => {
-          for (let j = k - 1; j >= 0; j--) if (dated.has(j)) return dated.get(j)!;
-          const [, to] = clauseAt(k);
+          const [from, to] = clauseAt(k);
+          for (let j = k - 1; j >= from; j--) if (dated.has(j)) return dated.get(j)!;
           for (let j = k + 1; j < to; j++) if (dated.has(j)) return dated.get(j)!;
-          return null;
+          return dated.size === 1 ? [...dated.values()][0]! : null;
+        };
+        /** W4g: a naming clause's date, the one nearest the naming words in their clause (“named Koharu in 4A 175”). */
+        const nearestDate = (k: number) => {
+          const [from, to] = clauseAt(k);
+          let best: { text: string; range: Range } | null = null;
+          let gap = Infinity;
+          for (let j = from; j < to; j++) {
+            const d = dated.get(j);
+            if (d && Math.abs(j - k) < gap) {
+              best = d;
+              gap = Math.abs(j - k);
+            }
+          }
+          return best ?? (dated.size === 1 ? [...dated.values()][0]! : null);
         };
         const wordsIn = ([f, t]: [number, number]) =>
           toks.slice(f, t).filter((x): x is Extract<Tok, { t: 'word' }> => x.t === 'word');
@@ -1095,45 +1247,59 @@ export function checkProse(
           }
         }
 
-        // b. A name the entity did not hold at the date its clause gives. W5a (FB-002): only a clear claim, so never in a
-        // sentence of several dates (a summary) or one about a name being taken or looked back on.
-        const naming =
-          dated.size > 1 ||
-          toks.some((x) => x.t === 'word' && NAMING_CUES.has(x.norm)) ||
-          /\bknown\s+as\b|\bthe\s+name\b/iu.test(s.text);
-        if (!naming)
-          toks.forEach((ref, k) => {
-            if (ref.t !== 'ref') return;
-            const date = dateFor(k);
-            if (!date) return;
-            const words = wordsIn(clauseAt(k));
-            if (words.some((w) => NEGATION.has(w.norm) || OTHER_TIME.has(w.norm))) return;
-            const { names: mine, held } = identityOf(ref.entity);
-            // ADR 0114, amended in W4c: only words equal to a name held at another time, and matching nothing held at
-            // the date (a name, alias, given name or surname, or a whole-word part of a name; possessives aside).
-            const written = normName(withoutPossessive(ref.words));
-            const used = mine.filter((n) => n.norm === written);
-            if (!used.length) return;
-            const at = (f: FactRow) => (f.role === RETROSPECTIVE ? 'true' : judgeInterval(f, date.range));
-            if (heldAt(held, written, at)) return;
-            const then = mine.filter((n) => at(n.fact) === 'true');
-            if (!then.length) return;
-            const name = whoIs(store, ref.entity);
-            found.push({
-              kind: 'prose',
-              key: `prose:${b.uid}:${store.uidOf('entity', ref.entity)}:name:${normName(ref.words)}:${date.text}`,
-              entity: ref.entity,
-              item: { kind: 'block', id: b.id },
-              text: `“${clip(s.text)}” calls ${name} “${ref.words}” in ${date.text}, a name not held then (${used.map((n) => n.fact.uid).join(', ')}); then the name was ${[...new Set(then.map((n) => `“${n.text}”`))].join(' or ')}.`,
-              details: {
-                sentence: s.text,
-                block: b.uid,
-                written: ref.words,
-                date: date.text,
-                then: then.map((n) => n.text),
-              },
-            });
+        // b. A name the entity did not hold at the date its clause gives. W4g (ADR 0136, the owner's decision 1 of 16
+        // December 2026): a later name may refer back (“Koharu's birth in 4A 175” is no claim she was called Koharu
+        // then), so only a sentence that says what someone was called is checked, and only the name it says they were
+        // called: “named X”, “called X”, “known as X”, “took (adopted, received) the name X”, “renamed X”, “born X”,
+        // “as X then was”. The name a change leaves behind, a subject named before it, an earlier identity named
+        // later: none of them is that name, so none is compared.
+        // W4g (ADR 0136): a name change is known by its shape, not by its verb: the old name, a new name of the same
+        // entity, and the date that new name starts (“Reuna al-Awal earned the Canthan name Fangyi on Surion 15th,
+        // 4A 141”; was granted, was given, bestowed, assumed, was styled). Such a sentence is never a finding for it.
+        const renamed = renamedIn(toks, dated, (e) => identityOf(e).names);
+        for (const { at: k, cue, clause } of namingComplements(toks, clausesOf(toks))) {
+          const ref = toks[k] as Extract<Tok, { t: 'ref' }>;
+          if (renamed.has(ref.entity)) continue;
+          const words = wordsIn(clause);
+          if (
+            words.some(
+              (w) =>
+                NEGATION.has(w.norm) || (OTHER_TIME.has(w.norm) && !(cue === 'as-then' && w.norm === 'then')),
+            )
+          )
+            continue;
+          if (cue !== 'born' && words.some((w) => EARLY_NAMING.has(w.norm))) continue;
+          const own = nearestDate(cue === 'as-then' ? k : clause[0]);
+          const birth = cue === 'born' && !own ? identityOf(ref.entity).birth : null;
+          const date = own ?? (birth ? { text: 'birth', range: birth } : null);
+          if (!date) continue;
+          const { names: mine, held } = identityOf(ref.entity);
+          // ADR 0114, amended in W4c: only words equal to a name held at another time, and matching nothing held at
+          // the date (a name, alias, given name or surname, or a whole-word part of a name; possessives aside).
+          const written = normName(withoutPossessive(ref.words));
+          const used = mine.filter((n) => n.norm === written);
+          if (!used.length) continue;
+          const at = (f: FactRow) => (f.role === RETROSPECTIVE ? 'true' : judgeInterval(f, date.range));
+          if (heldAt(held, written, at)) continue;
+          const then = mine.filter((n) => at(n.fact) === 'true');
+          if (!then.length) continue;
+          const name = whoIs(store, ref.entity);
+          const when = own ? `in ${date.text}` : 'at birth';
+          found.push({
+            kind: 'prose',
+            key: `prose:${b.uid}:${store.uidOf('entity', ref.entity)}:name:${normName(ref.words)}:${date.text}`,
+            entity: ref.entity,
+            item: { kind: 'block', id: b.id },
+            text: `“${clip(s.text)}” says ${name} was called “${ref.words}” ${when}, a name not held then (${used.map((n) => n.fact.uid).join(', ')}); then the name was ${[...new Set(then.map((n) => `“${n.text}”`))].join(' or ')}.`,
+            details: {
+              sentence: s.text,
+              block: b.uid,
+              written: ref.words,
+              date: date.text,
+              then: then.map((n) => n.text),
+            },
           });
+        }
       }
   }
   return { found, examined };
@@ -1599,6 +1765,46 @@ export function offerNames(
     }
   }
   return [...open.values()];
+}
+
+/**
+ * W4g (ADR 0136, FB-047): a block whose stored text holds mention syntax as plain text (`[[`, stored from an escaped
+ * `\[\[`): what an edit that wrote a mention inside another mention's words left before such an edit was refused. A
+ * finding of kind `mention` on the block, found again while the block still holds it; an edit that repairs the block
+ * (the mention rewritten, the inner name as words) resolves it.
+ */
+export function mentionSyntaxFound(
+  store: WikiStore,
+  blockIds: Iterable<number>,
+): { found: Found[]; examined: Set<string> } {
+  const found: Found[] = [];
+  const examined = new Set<string>();
+  const get = store.db.prepare<
+    [number],
+    { uid: string; text: string; deleted: number; entity_id: number | null }
+  >(
+    'SELECT b.uid, b.text, b.deleted, d.entity_id FROM blocks b JOIN documents d ON d.id = b.document_id WHERE b.id = ?',
+  );
+  for (const id of blockIds) {
+    examined.add(`block:${id}`);
+    const b = get.get(id);
+    if (!b || b.deleted) continue;
+    const at = b.text.indexOf('[[');
+    if (at < 0) continue;
+    const where = clip(b.text.slice(Math.max(0, at - 40), at + 80));
+    found.push({
+      kind: 'mention',
+      key: `mention:${b.uid}`,
+      entity: b.entity_id,
+      item: { kind: 'block', id },
+      text:
+        `Block ${b.uid} holds mention syntax as plain text (“${where}”), left by an edit that wrote a mention inside ` +
+        `another mention’s words. Repair it: one mention for the words that name the entity, any name inside them as ` +
+        `plain words, and no \\[\\[ left.`,
+      details: { block: b.uid, at: where },
+    });
+  }
+  return { found, examined };
 }
 
 /**

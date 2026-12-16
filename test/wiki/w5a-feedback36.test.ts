@@ -271,7 +271,7 @@ describe('FB-027: past a death undone, the as-of answer says it was undone', () 
     const died = (y: number) =>
       w.asOf(WIKI, r.$m!, yearOf(y)).incarnations[0]!.facts.find((f) => f.property === 'died');
     expect(died(Y + 970)?.truth).toBe('true');
-    expect(died(Y + 970)?.reason).toMatch(/undone: resuscitated/);
+    expect(died(Y + 970)?.reason).toMatch(/undone after .*the last day dead.*resuscitated/);
     expect(died(Y + 955)?.reason ?? '').not.toMatch(/undone/);
   });
 });
