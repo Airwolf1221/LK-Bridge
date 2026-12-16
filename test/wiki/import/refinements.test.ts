@@ -49,7 +49,7 @@ describe('identity copies on relationship pages (item 2)', () => {
     ]);
     expect(r.facts.unmapped.filter((u) => u.page.endsWith('Relationship'))).toEqual([]);
     expect(detailLines(r).join('\n')).toMatch(
-      /Identity copies on relationship pages \(2; .*\): dropped as duplicates .*; 0 placeholders; 0 deferrals; 1 not compared .*; 0 give a participant a term of the field's vocabulary that is not theirs, as 0 findings/,
+      /Identity copies on relationship pages \(2; .*\): dropped as duplicates .*; 0 placeholders; 0 deferrals; 1 not compared .*; 0 give a participant a term of the field's vocabulary that is not theirs, listed here per participant and field \(0; not findings since W4g.1\)/,
     );
   });
 });
@@ -85,7 +85,7 @@ describe('identity copies: placeholders and listed values agree; only genuine co
       ['Mehrana al-Khalid', ['Vossic (adopted)'], ['Khalidi']],
     ]);
     expect(detailLines(r).join('\n')).toMatch(
-      /; 2 placeholders; 0 deferrals; 0 not compared \(no participant to compare with\); 1 give a participant a term of the field's vocabulary that is not theirs, as 1 findings, one per participant and field \(open findings on the participants: 1, 1 raised/,
+      /; 2 placeholders; 0 deferrals; 0 not compared \(no participant to compare with\); 1 give a participant a term of the field's vocabulary that is not theirs, listed here per participant and field \(1; not findings since W4g.1\):/,
     );
   });
 });
