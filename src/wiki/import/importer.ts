@@ -94,7 +94,6 @@ import {
   type CopyInput,
   type Vocabulary,
 } from './identity-copies.js';
-import { Findings, type Found } from '../checks/findings.js';
 import { emptyReport, finishReport, type ImportReport } from './report.js';
 import { layWorld, type BridgeReader, type ProjectInfo, type World } from './source.js';
 
@@ -3289,7 +3288,6 @@ export class Importer {
       return out;
     };
     const examined = new Set<string>();
-    const ids = new Map<string, number>();
     const inputs: CopyInput[] = [...this.identityCopies.values()].map((c) => ({
       page: c.page,
       key: c.key,
@@ -3300,7 +3298,6 @@ export class Importer {
         try {
           const e = this.svc.store.entity(uid);
           name = e.display_name;
-          ids.set(uid, e.id);
           examined.add(`entity:${e.id}`);
         } catch {
           // not written (a dry run before the first import): its uid stands
@@ -3354,47 +3351,8 @@ export class Importer {
     }));
     out.notCompared.sort((a, b) => a.page.localeCompare(b.page) || a.key.localeCompare(b.key));
     out.disagree.sort((a, b) => a.page.localeCompare(b.page) || a.key.localeCompare(b.key));
-    if (this.o.dryRun) return;
-    // W3b: each finding is open on the participant, on import and on every re-import; one no longer found is resolved,
-    // and one the owner dismissed is never raised again. W3b.1: one per participant and field (the key names no page).
-    const found: Found[] = [];
-    for (const f of read.findings) {
-      const entity = ids.get(f.id);
-      if (entity === undefined) continue;
-      found.push({
-        kind: 'identity_copy',
-        key: `identity_copy:${f.id}:${f.property}`,
-        entity,
-        item: null,
-        text: f.text,
-        details: {
-          key: f.key,
-          property: f.property,
-          terms: f.terms.map((t) => ({ term: t.term, mark: t.mark })),
-          pages: f.pages,
-          values: f.values,
-          former: f.former,
-        },
-      });
-    }
-    // Every open identity-copy finding is in the scope: the import examines every copy each time.
-    for (const r of this.svc.db
-      .prepare<[number], { entity_id: number }>(
-        "SELECT DISTINCT entity_id FROM findings WHERE wiki_id = ? AND kind = 'identity_copy' AND state = 'open' AND entity_id IS NOT NULL",
-      )
-      .all(wikiId))
-      examined.add(`entity:${r.entity_id}`);
-    const r = new Findings(this.svc.store).reconcile(
-      wikiId,
-      null,
-      { kinds: ['identity_copy'], items: examined },
-      found,
-    );
-    out.findings = {
-      raised: r.raised.length,
-      open: r.raised.length + r.again.length,
-      resolved: r.resolved.length,
-    };
+    // W4g (ADR 0136, the owner's decision 2; FB-003): the identity-copy check is retired. The copies are still read
+    // and counted for the report above, but no finding is raised or resolved from them any more.
   }
 
   /** A subject's facts: sidebar rows mapped by the table, life dates, former names; a timeline event's date and participants. */

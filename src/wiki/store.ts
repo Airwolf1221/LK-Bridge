@@ -70,7 +70,11 @@ export type WikiErrorCode =
   /** W4f (ADR 0135): a type change that existing facts depend on (counted, and where). */
   | 'TYPE_IN_USE'
   /** W4f (ADR 0135): an agent's feedback status change or edit without the owner's words asking for it. */
-  | 'OWNER_WORDS_REQUIRED';
+  | 'OWNER_WORDS_REQUIRED'
+  /** W4g (ADR 0136, FB-044): a fact named for a change that is not the named entity's (nor its person's or lives'). */
+  | 'FACT_NOT_OF_ENTITY'
+  /** W4g (ADR 0136, FB-047): Markdown that would store a mention inside a mention's words, or two that overlap. */
+  | 'MENTION_NESTED';
 
 export class WikiError extends Error {
   constructor(

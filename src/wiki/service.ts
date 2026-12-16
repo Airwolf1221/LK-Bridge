@@ -240,6 +240,11 @@ export interface RevisionInWords {
   readonly operations?: string[];
   /** W3b.2: after a split (a document rehomed into an entity the revision creates), what to link to the new entity. */
   readonly toLink?: SplitFollowUp[];
+  /**
+   * W4g (ADR 0136, FB-047): each block the revision inserts or edits, as it will be stored: read back from the stored
+   * form inside the preview and written as annotated Markdown, so what an agent previews is what it gets.
+   */
+  readonly stored?: { block: string; markdown: string }[];
 }
 
 /**
@@ -351,6 +356,18 @@ export interface OverlapQuestion {
 }
 
 // ---------------------------------------------------------------------------------------------- the service
+
+/**
+ * W4g (ADR 0136, FB-027): why a death past its end still holds. A period includes its end, so a death's end is the
+ * last moment dead: at a day's precision the last day dead (undone after it), at a time's, the moment it was undone.
+ */
+export function undoneReason(end: DateSpec, words: string | null): string {
+  if (!words) return 'It happened, and was undone later: resuscitated. The person lives again.';
+  const timed = end.kind === 'exact' && end.hour !== undefined;
+  return timed
+    ? `It happened, and was undone at ${words}: resuscitated then. The person lives again.`
+    : `It happened, and was undone after ${words} (the last day dead): resuscitated. The person lives again.`;
+}
 
 export class WikiService {
   readonly store: WikiStore;
@@ -925,12 +942,11 @@ export class WikiService {
       );
       if (j.truth === 'false' && !includeFalse) continue;
       const view = this.factView(f, say);
-      // FB-027: past a death's end, it is still true that it happened, and the answer says it was undone.
+      // FB-027: past a death's end, it is still true that it happened, and the answer says it was undone. W4g (ADR 0136):
+      // positions are half-open, so the first moment after the end is end_hi itself (the day after the last day dead).
       const undone =
-        f.property === 'died' && f.end_date !== null && j.truth !== 'false' && q.lo > f.end_hi
-          ? {
-              reason: `It happened, and was undone: resuscitated ${view.end ?? 'later'}. The person lives again.`,
-            }
+        f.property === 'died' && f.end_date !== null && j.truth !== 'false' && q.lo >= f.end_hi
+          ? { reason: undoneReason(JSON.parse(f.end_date) as DateSpec, view.end) }
           : {};
       out.push({ ...view, ...j, ...undone });
     }
@@ -2080,10 +2096,23 @@ export class WikiService {
     let hk = false;
     let p: ReturnType<Revisions['preview']>;
     let toLink: SplitFollowUp[] = [];
+    let stored: { block: string; markdown: string }[] = [];
     try {
       p = this.revisions.preview(revision, (changes) => {
         const one = collapseChanges(changes as RecordChange[]);
         hk = isHousekeeping(one);
+        // W4g (FB-047): the changed blocks read back from what was stored, before the preview rolls back.
+        const ctx = this.markdownContext();
+        stored = one
+          .filter((c) => c.kind === 'block' && !(c.after as { deleted?: boolean }).deleted)
+          .map((c) => {
+            const b = this.store.block(c.uid);
+            return {
+              block: b.uid,
+              markdown: blockMarkdown({ uid: b.uid, content: JSON.parse(b.content) as BlockContent }, ctx)
+                .markdown,
+            };
+          });
         // W3b.2: what a split leaves to link, while the new entity is there.
         toLink = this.splitFollowUp(rev.wiki_id, one);
         const say = this.sayer(rev.wiki_id);
@@ -2104,6 +2133,7 @@ export class WikiService {
       changes: p.words ?? [],
       impact: this.impactOf(touched),
       ...(toLink.length ? { toLink } : {}),
+      ...(stored.length ? { stored } : {}),
       ...(retirements.length ? { retirements } : {}),
       result: p.result,
     };

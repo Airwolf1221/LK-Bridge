@@ -80,18 +80,18 @@ describe('a name not held then (ADR 0114, amended: the held names)', () => {
 
   it('“Alvina” in 3A 91 is still caught', () => {
     const { w, r } = world();
-    expect(flags(w, r.$doc!, p(t('In 3A 91 '), m(r.$b!, 'Alvina'), t(' sailed for Qadir.')))).toEqual([
+    expect(flags(w, r.$doc!, p(t('In 3A 91 she was known as '), m(r.$b!, 'Alvina'), t('.')))).toEqual([
       expect.stringMatching(
-        /calls Yue Bailu “Alvina” in 3A 91, a name not held then \(f_\w+, f_\w+\); then the name was “Yue Bailu”\.$/,
+        /says Yue Bailu was called “Alvina” in 3A 91, a name not held then \(f_\w+, f_\w+\); then the name was “Yue Bailu”\.$/,
       ),
     ]);
   });
 
   it('“Bailu” in 3A 30, before she took the name, is flagged', () => {
     const { w, r } = world();
-    expect(flags(w, r.$doc!, p(t('In 3A 30 '), m(r.$b!, 'Bailu'), t(' sailed for Qadir.')))).toEqual([
+    expect(flags(w, r.$doc!, p(t('In 3A 30 she was called '), m(r.$b!, 'Bailu'), t('.')))).toEqual([
       expect.stringMatching(
-        /calls Yue Bailu “Bailu” in 3A 30, a name not held then \(f_\w+, f_\w+\); then the name was “Alvina”\.$/,
+        /says Yue Bailu was called “Bailu” in 3A 30, a name not held then \(f_\w+, f_\w+\); then the name was “Alvina”\.$/,
       ),
     ]);
   });
@@ -111,7 +111,7 @@ describe('the recheck at start', () => {
         op: 'insert_block',
         ref: '$bad',
         document: r.$doc!,
-        content: p(t('In 3A 91 '), m(r.$b!, 'Alvina'), t(' sailed for Qadir.')),
+        content: p(t('In 3A 91 she was known as '), m(r.$b!, 'Alvina'), t('.')),
       },
     ]);
     const wikiId = w.wiki(WIKI).id;
@@ -164,9 +164,9 @@ describe('at start', () => {
         text: 'the old rule’s finding',
       },
     ]).raised[0]!;
-    // W4d.2 (ADR 0129) and W5a (ADR 0133): the prose rule upgrades, once, would recheck this finding first; here they
+    // W4d.2 (ADR 0129), W5a (ADR 0133) and W4g (ADR 0136): the prose rule upgrades, once, would recheck this finding first; here they
     // have already run, so the check made at every start is the one that resolves it.
-    for (const name of ['w4d2-prose-owners-rule', 'w5a-prose-feedback-rule'])
+    for (const name of ['w4d2-prose-owners-rule', 'w5a-prose-feedback-rule', 'w4g-prose-naming-rule'])
       w.db.prepare("INSERT INTO wiki_upgrades (name, applied_at, report) VALUES (?, 0, '{}')").run(name);
     const logged: object[] = [];
     const rt = createWikiRuntime({

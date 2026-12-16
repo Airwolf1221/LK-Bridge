@@ -153,8 +153,8 @@ describe('1. spans', () => {
     expect(WIKI_GUIDE.time).toMatch(
       /A span lasted from one date to another .* while “between A and B” is one moment/,
     );
-    expect(WIKI_GUIDE.time).toMatch(/A period includes its end day/);
-    expect(WIKI_GUIDE.overview).toMatch(/canon, time, findings/);
+    expect(WIKI_GUIDE.order).toMatch(/A period includes its end day/);
+    expect(WIKI_GUIDE.overview).toMatch(/canon, time, order, findings/);
   });
 });
 

@@ -20,6 +20,7 @@
  */
 import type { BlockContent, Frame, Inline, ListContent, ListItem, Mark } from './content.js';
 import { MARKS } from './content.js';
+import { WikiError } from './store.js';
 
 // ---------------------------------------------------------------------------------------------- anchors
 
@@ -573,6 +574,42 @@ function mentionAt(s: string, i: number): { m: RawMention; end: number } | null 
   return null;
 }
 
+/** An unescaped `[[` or `]]` at `k` (an even run of backslashes before it). */
+function unescapedAt(s: string, k: number, pair: '[[' | ']]'): boolean {
+  if (s[k] !== pair[0] || s[k + 1] !== pair[1]) return false;
+  let n = 0;
+  for (let j = k - 1; j >= 0 && s[j] === '\\'; j--) n++;
+  return n % 2 === 0;
+}
+
+/**
+ * W4g (ADR 0136, FB-047): a mention opened at `i` (ending at `end`, or null when it did not parse) that holds another
+ * `[[` in its words, or that fails to parse while an unescaped `]]` follows on its line (`[[A|one [[B|two]] three]]`):
+ * refused, saying where. Stored, it would be a mention inside a mention's words or two that overlap; escaped, the words
+ * would silently become `\[\[` text. Write the inner name as plain words, or end the first mention before the second.
+ */
+function nestedMention(s: string, i: number, end: number | null): void {
+  const lineEnd = ((k) => (k < 0 ? s.length : k))(s.indexOf('\n', i));
+  const stop = end === null ? lineEnd : end - 2;
+  let inner = -1;
+  for (let k = i + 2; k < stop; k++)
+    if (unescapedAt(s, k, '[[')) {
+      inner = k;
+      break;
+    }
+  let closes = false;
+  if (end === null) for (let k = i + 2; k < lineEnd; k++) if (unescapedAt(s, k, ']]')) closes = true;
+  if (inner < 0 && !(end === null && closes)) return;
+  const from = Math.max(0, i - 30);
+  const to = Math.min(lineEnd, (end ?? lineEnd) + 30);
+  const where = `${from > 0 ? '…' : ''}${s.slice(from, to)}${to < lineEnd ? '…' : ''}`;
+  throw new WikiError(
+    'MENTION_NESTED',
+    `Not stored: a mention inside another mention’s words, or two mentions that overlap, at “${where}”. A mention’s words are plain text: write the inner name as words (or link it outside), and close each [[…]] before the next opens.`,
+    { at: where },
+  );
+}
+
 /** Inline Markdown into inlines (mentions with their targets as written). */
 export function parseInlines(src: string): (Inline | RawMention)[] {
   return flatten(tokenize(src.replace(/^[ \t]+|[ \t]+$/g, '')), []);
@@ -658,6 +695,8 @@ function tokenize(src: string): Tok[] {
     }
     if (c === '[' && s[i + 1] === '[') {
       const m = mentionAt(s, i);
+      // W4g (ADR 0136, FB-047): never a mention inside a mention's words, nor two that overlap; refused, never escaped.
+      nestedMention(s, i, m?.end ?? null);
       if (m) {
         flush();
         toks.push({ t: 'inline', inline: m.m });

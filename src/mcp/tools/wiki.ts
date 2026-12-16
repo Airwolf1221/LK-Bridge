@@ -94,10 +94,21 @@ export function dateOf(svc: WikiService, slug: string, text: string | undefined)
   }
   // W4d.1 (ADR 0128, BR-023): “A – B” is a span, “between A and B” bounded; anything else unreadable is refused in
   // words, never cut short to its first day.
-  const r = writtenDateSpec(svc.calendar(slug), text);
+  // W4g (ADR 0136, FB-050): every form the wiki shows a date in reads back, events by name included.
+  const r = writtenDateSpec(svc.calendar(slug), text, null, {
+    world: svc.wiki(slug).name,
+    event: (name) => {
+      try {
+        const e = svc.store.follow(svc.store.entity(svc.resolveMention(slug, name.trim())));
+        return e.type_key === 'event' ? e.uid : null;
+      } catch {
+        return null;
+      }
+    },
+  });
   if ('why' in r)
     throw new DateArgError(
-      `“${text}” is not a date this calendar reads: ${r.why}. Write one day, month or year (“Surion 17th, 3A 91”), a span that lasted from one to another (“Surion 17th - 27th, 3A 91”), or “between A and B” for a moment known only to fall between them.`,
+      `“${text}” is not a date this calendar reads: ${r.why}. Write one day, month or year (“Surion 17th, 3A 91”), a day with its time (“Surion 17th, 3A 91, 14:30”), a span that lasted from one to another (“Surion 17th - 27th, 3A 91”), “between A and B” for a moment known only to fall between them, “c. 3A 91 (± 5 years)”, “unknown (by 3A 91)”, or “at”, “after” or “before” an event.`,
     );
   return r.date;
 }
@@ -292,7 +303,8 @@ export function wikiTools(
             point: p.point,
             ...(p.entity.uid !== e.uid ? { on: p.entity.name } : {}),
             text: p.text,
-            ...(p.state !== 'open' ? { state: p.state } : {}),
+            // W4g (ADR 0136, FB-045): every point says its state, open ones too.
+            state: p.state,
             ...(p.items.length ? { about: p.items } : {}),
             ...(p.settlement ? { settledBy: p.settlement } : {}),
           })),
@@ -632,13 +644,13 @@ export function wikiTools(
     name: 'wiki_findings',
     title: 'The wiki’s findings (read-only)',
     access: 'read',
-    description: `What the live checks found and left open (W3b): a fact dated outside its subject's life (lifespan), prose that contradicts an identity fact or uses a name not held at its date (prose), a necessary deduction whose sources changed (deduction), a relationship page's copy of a participant's identity that disagrees with their own (identity_copy), what a nightly sweep could not fix (sweep), and a name the owner left unlinked in the reader (unlinked_name: link it, make a stub or mark it not an entity). List them by entity (uid or any name), kind or revision, so a scheduled agent can work through them: a finding closes when a later revision puts it right, or when the owner dismisses it on the Review page. Newest first, paged.${SHADOW} Cost: none.`,
+    description: `What the live checks found and left open (W3b): a fact dated outside its subject's life (lifespan), prose that contradicts an identity fact or says someone was called a name not held then (prose), a necessary deduction whose sources changed (deduction), what a nightly sweep could not fix (sweep), and a name the owner left unlinked in the reader (unlinked_name: link it, make a stub or mark it not an entity). List them by entity (uid or any name), kind or revision, so a scheduled agent can work through them: a finding closes when a later revision puts it right, or when the owner dismisses it on the Review page. Newest first, paged.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       entity: ref('Entity uid (e_…), address or any name.').optional(),
       kind: z
         .enum(FINDING_KINDS)
         .optional()
-        .describe('lifespan, prose, deduction, identity_copy, sweep or unlinked_name.'),
+        .describe('lifespan, prose, deduction, sweep or unlinked_name (identity_copy: retired, W4g).'),
       revision: z.string().min(1).max(100).optional().describe('The revision (r_…) whose checks found them.'),
       state: z
         .enum(['open', 'resolved', 'dismissed', 'all'])

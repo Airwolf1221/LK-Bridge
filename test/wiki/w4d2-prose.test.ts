@@ -198,9 +198,11 @@ describe('a name at a date: the clause’s date', () => {
 
   it('a name not held at the clause’s date is still found', () => {
     const { r, check } = world();
-    expect(check(t('On Camue 11th, 3A 67, '), m(r.$b!, 'Bailu'), t(' awoke.'))).toEqual([
-      expect.stringMatching(/calls Yue Bailu “Bailu” in Camue 11th, 3A 67, a name not held then/),
+    expect(check(t('On Camue 11th, 3A 67, she was called '), m(r.$b!, 'Bailu'), t('.'))).toEqual([
+      expect.stringMatching(/says Yue Bailu was called “Bailu” in Camue 11th, 3A 67, a name not held then/),
     ]);
+    // W4g (ADR 0136, the owner's decision 1): a later name may refer back; only what someone was called is checked.
+    expect(check(t('On Camue 11th, 3A 67, '), m(r.$b!, 'Bailu'), t(' awoke.'))).toEqual([]);
   });
 });
 

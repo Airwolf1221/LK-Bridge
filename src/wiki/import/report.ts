@@ -498,7 +498,7 @@ export function detailLines(r: ImportReport): string[] {
     const grouped = ic.grouped ?? [];
     const notes = ic.enrichment ?? [];
     lines.push(
-      `Identity copies on relationship pages (${n(ic.dropped)}; Naming Culture, Family / Surname, Personal / Given Name): dropped as duplicates of the participants' own facts; ${n(ic.placeholders ?? 0)} placeholders; ${n(ic.deferrals ?? 0)} deferrals; ${n(ic.notCompared?.length ?? 0)} not compared (no participant to compare with); ${n(ic.disagree.length)} give a participant a term of the field's vocabulary that is not theirs, as ${n(grouped.length)} findings, one per participant and field${ic.findings ? ` (open findings on the participants: ${n(ic.findings.open)}, ${n(ic.findings.raised)} raised and ${n(ic.findings.resolved)} resolved by this run)` : ''}${grouped.length ? ':' : '.'}`,
+      `Identity copies on relationship pages (${n(ic.dropped)}; Naming Culture, Family / Surname, Personal / Given Name): dropped as duplicates of the participants' own facts; ${n(ic.placeholders ?? 0)} placeholders; ${n(ic.deferrals ?? 0)} deferrals; ${n(ic.notCompared?.length ?? 0)} not compared (no participant to compare with); ${n(ic.disagree.length)} give a participant a term of the field's vocabulary that is not theirs, listed here per participant and field (${n(grouped.length)}; not findings since W4g.1)${grouped.length ? ':' : '.'}`,
     );
     for (const g of grouped)
       lines.push(
