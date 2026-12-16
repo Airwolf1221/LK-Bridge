@@ -105,6 +105,7 @@ describe('the freeze', () => {
       ['POST', '/jobs/j_1/revert'],
       ['POST', '/proposals/p_1/approve'],
       ['POST', '/snapshots/restore'],
+      ['POST', '/snapshots/full'],
       ['PUT', '/projects/arkona/chronology'],
       ['POST', '/staging/upload'],
     ] as const)
@@ -112,7 +113,7 @@ describe('the freeze', () => {
     for (const [m, p] of [
       ['GET', '/audits'],
       ['GET', '/tagging/batches'],
-      ['POST', '/snapshots/full'],
+      ['GET', '/snapshots'],
       ['POST', '/jobs/j_1/cancel'],
       ['POST', '/maintenance/snapshot-full/run'],
       ['POST', '/wiki/findings/fi_1/dismiss'],
@@ -162,12 +163,16 @@ describe('the running bridge in primary', () => {
       expect(names, n).toContain(n);
   });
 
-  it('skips the frozen maintenance jobs, by schedule or by hand, and runs the full snapshot’s', async () => {
+  it('skips the frozen maintenance jobs, by schedule or by hand, the full snapshot among them (OPS4)', async () => {
+    expect(FROZEN_JOBS.has('snapshot-full')).toBe(true);
+    const runsBefore = stack.db.prepare('SELECT COUNT(*) AS n FROM snapshot_runs').get() as { n: number };
     for (const id of FROZEN_JOBS) {
       const { done } = stack.runtime.maintenance.scheduler.runNow(id);
       const views = (await done) as unknown;
       expect(JSON.stringify(views), id).toContain(FROZEN_JOB_REASON);
     }
+    // No full snapshot was started: no run was recorded.
+    expect(stack.db.prepare('SELECT COUNT(*) AS n FROM snapshot_runs').get()).toEqual(runsBefore);
     const sampler = stack.runtime.maintenance.scheduler.runNow('budget-sampler');
     expect(JSON.stringify(await sampler.done)).not.toContain(FROZEN_JOB_REASON);
   });

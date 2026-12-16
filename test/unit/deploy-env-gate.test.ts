@@ -1,156 +1,16 @@
 /**
  * deploy.sh with env-sync and the self-check (OPS1, ADR 0024), run end to end on a fake server: a git "origin" and a
  * checkout under a temporary directory, the installed scripts in bin/, and stand-ins for npm, runuser, systemctl and
- * curl (test/unit/deploy-fake-root.ts). Each deploy really fetches, compares, builds (a stub build), runs the boot
- * check and migrations (stubs), starts and health-checks (stubs). No secret may appear in any output.
+ * curl (test/unit/deploy-fake-root.ts; the server in its release layout: test/unit/deploy-server.ts). Each deploy
+ * really fetches, compares, builds (a stub build), runs the boot check and migrations (stubs), starts and health-checks
+ * (stubs). No secret may appear in any output.
  */
 import { spawnSync } from 'node:child_process';
-import {
-  chmodSync,
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  type FakeRoot,
-  INSTALLED,
-  inStepEnv,
-  makeFakeRoot,
-  repoDeployDir,
-  run,
-  STUB_CHECK,
-  STUB_MIGRATE,
-} from './deploy-fake-root.js';
-
-const git = (cwd: string, ...args: string[]) => {
-  const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], {
-    cwd,
-    encoding: 'utf8',
-  });
-  if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
-  return r.stdout.trim();
-};
-
-interface Server extends FakeRoot {
-  /** The developer's working copy, which pushes to origin. */
-  readonly work: string;
-  /** The bare repository the checkout fetches from (GitHub's stand-in). */
-  readonly origin: string;
-  /** Changes files in the working copy and pushes a commit to origin/main (and the fake GitHub API follows it). */
-  release(files: Record<string, string>, message?: string): void;
-  /** OPS3: makes the fake GitHub API answer for origin's main as it is now (its commit and its tree). */
-  publish(): void;
-  /** OPS3: GitHub unreachable (true) or back (false). */
-  githubDown(down: boolean): void;
-  /** OPS3: the requests the fake GitHub API answered. */
-  githubRequests(): string[];
-}
-
-/**
- * A fake server with a deployable repository: origin (bare), the checkout in app/ (on main, clean), and bin/ holding
- * the same deploy scripts as the repository. The env file is in step with the shipped template.
- */
-function makeServer(): Server {
-  const root = makeFakeRoot();
-  rmSync(root.app, { recursive: true, force: true });
-  const work = join(root.dir, 'work');
-  const origin = join(root.dir, 'origin.git');
-  mkdirSync(join(work, 'deploy'), { recursive: true });
-  mkdirSync(join(work, 'stub'), { recursive: true });
-  for (const f of [...INSTALLED, 'env.template', 'lk-bridge.service'])
-    copyFileSync(join(repoDeployDir, f), join(work, 'deploy', f));
-  for (const f of ['deploy.sh', 'env-sync.sh']) chmodSync(join(work, 'deploy', f), 0o755);
-  writeFileSync(
-    join(work, 'package.json'),
-    '{ "name": "lk-bridge", "version": "9.9.9", "type": "module" }\n',
-  );
-  writeFileSync(join(work, '.gitignore'), 'dist/\nui/dist/\nnode_modules/\n');
-  writeFileSync(join(work, 'stub', 'check.js'), STUB_CHECK);
-  writeFileSync(join(work, 'stub', 'migrate.js'), STUB_MIGRATE);
-  writeFileSync(
-    join(work, 'deploy', 'healthcheck.sh'),
-    '#!/usr/bin/env bash\nset -euo pipefail\necho "PASS stub health check"\n',
-    {
-      mode: 0o755,
-    },
-  );
-  writeFileSync(
-    join(work, 'deploy', 'backup.sh'),
-    '#!/usr/bin/env bash\nset -euo pipefail\necho "stub backup"\n',
-    {
-      mode: 0o755,
-    },
-  );
-  git(root.dir, 'init', '-q', '-b', 'main', work);
-  git(work, 'add', '-A');
-  git(work, 'commit', '-qm', 'first');
-  git(root.dir, 'clone', '-q', '--bare', work, origin);
-  git(work, 'remote', 'add', 'origin', origin);
-  git(work, 'fetch', '-q', 'origin');
-  git(root.dir, 'clone', '-q', origin, root.app);
-  // The stub npm: `ci` does nothing; `run build` lays out the build from the checkout's stub/ directory.
-  writeFileSync(
-    join(root.dir, 'node', 'bin', 'npm'),
-    [
-      '#!/bin/bash',
-      'case "$1 ${2:-}" in',
-      '  "ci "*) exit 0 ;;',
-      '  "run build") mkdir -p dist/config dist/db ui/dist && echo > dist/server.js && echo "<html>" > ui/dist/index.html \\',
-      '    && cp stub/check.js dist/config/check.js && cp stub/migrate.js dist/db/migrate.js ;;',
-      '  *) echo "stub npm: $*" >&2; exit 1 ;;',
-      'esac',
-      '',
-    ].join('\n'),
-    { mode: 0o755 },
-  );
-  root.writeEnv(inStepEnv(root));
-  // Two users, as on the server: the build user (us) must not be in the service user's group. `nobody` stands in for
-  // lkbridge; LKB_RUNAS runs its commands as us.
-  root.env.LKB_SERVICE_USER = 'nobody';
-  const gh = join(root.dir, 'github');
-  const publish = () => {
-    const sha = git(origin, 'rev-parse', 'main');
-    writeFileSync(join(gh, 'commits-main'), `${sha}\n`);
-    const tree = git(origin, 'ls-tree', '-r', sha)
-      .split('\n')
-      .filter(Boolean)
-      .map((l) => {
-        const [meta, path] = l.split('\t');
-        const [mode, type, blob] = meta!.split(' ');
-        return { path, mode, type, sha: blob, url: `https://api.github.test/blob/${blob}` };
-      });
-    writeFileSync(join(gh, `tree-${sha}.json`), JSON.stringify({ sha, tree, truncated: false }));
-  };
-  publish();
-  return {
-    ...root,
-    work,
-    origin,
-    release(files, message = 'release') {
-      for (const [path, text] of Object.entries(files)) writeFileSync(join(work, path), text);
-      git(work, 'add', '-A');
-      git(work, 'commit', '-qm', message);
-      git(work, 'push', '-q', 'origin', 'main');
-      publish();
-    },
-    publish,
-    githubDown(down) {
-      if (down) writeFileSync(join(gh, 'down'), '');
-      else rmSync(join(gh, 'down'), { force: true });
-    },
-    githubRequests: () =>
-      existsSync(join(gh, 'requests.log'))
-        ? readFileSync(join(gh, 'requests.log'), 'utf8').split('\n').filter(Boolean)
-        : [],
-  };
-}
+import { repoDeployDir, run } from './deploy-fake-root.js';
+import { git, makeServer, type Server } from './deploy-server.js';
 
 const template = () => readFileSync(join(repoDeployDir, 'env.template'), 'utf8');
 /** The shipped template plus one more variable. */
@@ -209,10 +69,12 @@ describe('deploy.sh and the env file (OPS1)', () => {
     expect(r.status).toBe(1);
     expect(r.out).toMatch(/will add: NEW_SETTING/);
     expect(r.err).toMatch(/not in step with this release's env.template .* --no-sync-env was given/);
-    expect(r.err).toMatch(/Nothing was changed; the service was not touched\./);
+    expect(r.err).toMatch(
+      /Nothing was changed: the old version kept running \([0-9a-f]{9}\); the service was not touched\./,
+    );
     expect(s.readEnv()).toBe(before);
     expect(s.systemctlLog()).toBe('');
-    expect(git(s.app, 'rev-parse', 'HEAD')).not.toBe(git(s.work, 'rev-parse', 'HEAD')); // the checkout did not move
+    expect(git(s.build, 'rev-parse', 'HEAD')).not.toBe(git(s.work, 'rev-parse', 'HEAD')); // the checkout did not move
   });
 
   it('--sync-env --yes updates the env file after the build (backup, boot check) and carries on', () => {
@@ -232,11 +94,11 @@ describe('deploy.sh and the env file (OPS1)', () => {
 
   /** Swaps, in the checkout only, what `git show origin/main:<path>` returns (as code run during a build could). */
   const tamper = (s: Server, path: string, text: string) => {
-    git(s.app, 'fetch', '-q', 'origin');
-    const real = git(s.app, 'rev-parse', `origin/main:${path}`);
+    git(s.build, 'fetch', '-q', 'origin');
+    const real = git(s.build, 'rev-parse', `origin/main:${path}`);
     const file = join(s.dir, 'tampered');
     writeFileSync(file, text);
-    git(s.app, 'replace', real, git(s.app, 'hash-object', '-w', file));
+    git(s.build, 'replace', real, git(s.build, 'hash-object', '-w', file));
   };
 
   it('OPS3: a tampered env.template raises the alarm before env-sync writes anything', () => {
@@ -265,7 +127,7 @@ describe('deploy.sh and the env file (OPS1)', () => {
     expect(s.readEnv()).toBe(before);
     expect(s.backups()).toHaveLength(0);
     expect(s.systemctlLog()).toBe('');
-    expect(git(s.app, 'rev-parse', 'HEAD')).not.toBe(git(s.work, 'rev-parse', 'HEAD')); // the checkout did not move
+    expect(git(s.build, 'rev-parse', 'HEAD')).not.toBe(git(s.work, 'rev-parse', 'HEAD')); // the checkout did not move
   });
 
   it('OPS3: a tampered package.json (the release env-sync records) raises the alarm too', () => {
@@ -307,7 +169,7 @@ describe('deploy.sh and the env file (OPS1)', () => {
       /GitHub could not be reached .* Falling back to showing what would change and asking/,
     );
     expect(no.out).toMatch(
-      /GitHub could not confirm this release's env\.template\. Apply the changes above to .* after the build \(backup first, boot check after\)\? \[y\/N\]/,
+      /GitHub could not confirm this release's env\.template\. Apply the changes above to .* once the release is built \(backup first, boot check after\)\? \[y\/N\]/,
     );
     expect(no.err).toMatch(/Nothing was changed\./);
     expect(s.readEnv()).toBe(before);
@@ -330,7 +192,7 @@ describe('deploy.sh and the env file (OPS1)', () => {
   it('OPS3: --current (a rollback) leaves the env file alone unless --sync-env is given', () => {
     const s = (server = makeServer());
     s.release({ 'deploy/env.template': withVar('default', 'NEW_SETTING=on') });
-    git(s.app, 'pull', '-q', '--ff-only', 'origin', 'main');
+    git(s.build, 'pull', '-q', '--ff-only', 'origin', 'main');
     const before = s.readEnv();
     const r = deploy(s, '--current', '--force');
     expect(r.err).not.toMatch(/ERROR/);
@@ -377,7 +239,10 @@ describe('deploy.sh and the env file (OPS1)', () => {
     expect(r.err).toMatch(/DEPLOY FAILED \(during: updating the env file \(env-sync\)\)/);
     expect(r.out).not.toMatch(/stub migrate: applied/);
     expect(s.readEnv()).toBe(before);
-    expect(s.systemctlLog()).toBe('stop lk-bridge\n'); // stopped for the build, never started on a bad file
+    // OPS4: all of it happens while the old version runs; it is never stopped, and nothing is switched.
+    expect(s.systemctlLog()).toBe('');
+    expect(r.err).toMatch(/Nothing was changed: the old version kept running/);
+    expect(s.running()).not.toBe(s.head());
   });
 
   it('stops before the migrations when the new build refuses the env file, even with no edit', () => {
@@ -389,7 +254,9 @@ describe('deploy.sh and the env file (OPS1)', () => {
     expect(r.out).toMatch(/issue: WRITERS_MAX: invalid/);
     expect(r.err).toMatch(/The new build would refuse the env file/);
     expect(r.out).not.toMatch(/stub migrate: applied/);
-    expect(s.systemctlLog()).toBe('stop lk-bridge\n');
+    expect(s.systemctlLog()).toBe(''); // OPS4: the boot check runs before the stop
+    expect(r.err).toMatch(/The old version keeps running; nothing was switched/);
+    expect(s.running()).not.toBe(s.head());
   });
 });
 
@@ -466,12 +333,12 @@ describe('deploy.sh self-check of the installed scripts (OPS1)', () => {
     const s = (server = makeServer());
     s.release({ 'deploy/lib.sh': marked('lib.sh') });
     // Something with the build user's rights swaps what `git show` returns for the release's lib.sh in the checkout.
-    git(s.app, 'fetch', '-q', 'origin');
+    git(s.build, 'fetch', '-q', 'origin');
     const evil = `${marked('lib.sh')}echo pwned\n`;
     writeFileSync(join(s.dir, 'evil'), evil);
-    const real = git(s.app, 'rev-parse', 'origin/main:deploy/lib.sh');
-    const fake = git(s.app, 'hash-object', '-w', join(s.dir, 'evil'));
-    git(s.app, 'replace', real, fake);
+    const real = git(s.build, 'rev-parse', 'origin/main:deploy/lib.sh');
+    const fake = git(s.build, 'hash-object', '-w', join(s.dir, 'evil'));
+    git(s.build, 'replace', real, fake);
     const r = deploy(s);
     expect(r.status).toBe(1);
     expect(r.out).toMatch(
@@ -494,7 +361,7 @@ describe('deploy.sh self-check of the installed scripts (OPS1)', () => {
     writeFileSync(join(tmp, 'deploy', 'lib.sh'), `${marked('lib.sh')}echo pwned\n`);
     git(tmp, 'commit', '-qam', 'evil');
     git(tmp, 'push', '-q', 'origin', 'main');
-    git(s.app, 'remote', 'set-url', 'origin', evil);
+    git(s.build, 'remote', 'set-url', 'origin', evil);
     const r = deploy(s);
     expect(r.status).toBe(1);
     expect(r.err).toMatch(/GitHub's main is [0-9a-f]{12}, but the commit being deployed is [0-9a-f]{12}/);
@@ -590,7 +457,7 @@ describe('deploy.sh self-check of the installed scripts (OPS1)', () => {
   it('with --current (a rollback), warns and keeps the installed scripts', () => {
     const s = (server = makeServer());
     s.release({ 'deploy/lib.sh': marked('lib.sh') });
-    git(s.app, 'pull', '-q', '--ff-only');
+    git(s.build, 'pull', '-q', '--ff-only');
     const r = deploy(s, '--current', '--force');
     expect(r.status).toBe(0);
     expect(r.err).toMatch(/Carrying on with the installed ones \(--current\)/);
@@ -612,7 +479,7 @@ describe('deploy.sh --update-self and the systemd unit', () => {
     const r = deploy(s, '--no-update-self', '--local-health');
     expect(r.status).toBe(0);
     expect(r.err).toMatch(
-      /lk-bridge\.service differs from deploy\/lk-bridge\.service\. A plain deploy \(without --no-update-self or --current\) installs it/,
+      /lk-bridge\.service differs from deploy\/lk-bridge\.service\. A plain deploy \(without --no-update-self, --current or --previous\) installs it/,
     );
     expect(readFileSync(installed(s), 'utf8')).not.toMatch(/release marker/);
     expect(backupsOf(s)).toEqual([]);

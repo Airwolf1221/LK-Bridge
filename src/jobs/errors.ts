@@ -452,8 +452,9 @@ export class BudgetExhaustedError extends JobsError {
 
 export class JobNotFoundError extends JobsError {
   override readonly name = 'JobNotFoundError';
-  constructor(jobId: string) {
-    super('JOB_NOT_FOUND', `No job ${jobId}`, { jobId });
+  /** `archived` (OPS4, ADR 0137): the sentence saying the job went into the LegendKeeper-era archive, and where. */
+  constructor(jobId: string, archived?: string | null) {
+    super('JOB_NOT_FOUND', archived ? `No job ${jobId}. ${archived}` : `No job ${jobId}`, { jobId });
   }
 }
 

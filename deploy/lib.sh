@@ -13,6 +13,11 @@
 : "${LKB_SERVICE:=lk-bridge}"
 : "${LKB_RUNTIME_DIR:=${LKB_ROOT}/runtime}"
 : "${LKB_APP_DIR:=${LKB_ROOT}/app}"
+# OPS4 (ADR 0137): the service's path, LKB_APP_DIR, is a root-owned symbolic link to the running release,
+# ${LKB_RELEASES_DIR}/<commit> (root's directory; each release built by the build user, never written after). The build
+# user fetches, installs and builds in its own persistent checkout, LKB_BUILD_DIR, while the bridge runs.
+: "${LKB_RELEASES_DIR:=${LKB_ROOT}/releases}"
+: "${LKB_BUILD_DIR:=${LKB_ROOT}/build}"
 : "${LKB_BIN_DIR:=${LKB_ROOT}/bin}"
 # Where the systemd unit files are installed (tests point it at a temporary directory).
 : "${LKB_UNIT_DIR:=/etc/systemd/system}"
@@ -246,13 +251,14 @@ lkb_in_group() {
 }
 
 # lkb_writable_by USER DIR: prints the first path under DIR (DIR included) that USER could write by its mode bits, or
-# nothing. Owned by USER, or group-writable by one of USER's groups, or writable by anyone. Symlinks are not followed.
+# nothing. Owned by USER, or group-writable by one of USER's groups, or writable by anyone. Symlinks are not followed,
+# except DIR itself (OPS4: the app's path is a link to the release, and the release is what is checked).
 lkb_writable_by() {
   local user="$1" dir="$2" uid g expr=()
   uid="$(id -u "$user" 2>/dev/null)" || return 0
   expr=(-uid "$uid" -o -perm -o+w)
   for g in $(id -G "$user"); do expr+=(-o \( -gid "$g" -perm -g+w \)); done
-  find "$dir" \( -type f -o -type d \) \( "${expr[@]}" \) -print -quit 2>/dev/null
+  find -H "$dir" \( -type f -o -type d \) \( "${expr[@]}" \) -print -quit 2>/dev/null
 }
 
 # ---------------------------------------------------------------------------------------- env file and boot check (OPS1)
@@ -389,4 +395,24 @@ lkb_github_verify() {
     fi
   done
   return "$bad"
+}
+
+# ------------------------------------------------------------------------------------------------- timings (OPS4)
+
+# lkb_now: seconds since the epoch, with microseconds (bash 5's EPOCHREALTIME). lkb_took START: seconds since START,
+# to one decimal. lkb_sum A B ...: their sum, to one decimal.
+lkb_now() { printf '%s' "${EPOCHREALTIME/,/.}"; }
+lkb_took() { awk -v a="$1" -v b="$(lkb_now)" 'BEGIN { printf "%.1f", b - a }'; }
+lkb_sum() { awk 'BEGIN { t = 0; for (i = 1; i < ARGC; i++) t += ARGV[i]; printf "%.1f", t }' "$@"; }
+
+# lkb_current_release: the commit the app's link points at (the running release), or nothing when it is not a link to
+# ${LKB_RELEASES_DIR}/<40 hex digits>.
+lkb_current_release() {
+  local target
+  [[ -L "$LKB_APP_DIR" ]] || return 0
+  target="$(readlink -- "$LKB_APP_DIR")"
+  [[ "$target" == "${LKB_RELEASES_DIR}/"* ]] || return 0
+  target="${target#"${LKB_RELEASES_DIR}/"}"
+  [[ "$target" =~ ^[0-9a-f]{40}$ ]] && printf '%s' "$target"
+  return 0
 }

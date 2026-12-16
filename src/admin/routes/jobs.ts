@@ -77,7 +77,12 @@ export const registerJobs: Register = (api, ctx) => {
     const { id } = parseInput(z.object({ id: idSchema }), req.params);
     const project = ctx.project(parseInput(projectQuery, req.query).project);
     const job = engine.queries.getJob(project.id, id);
-    if (!job) throw new AdminHttpError(404, 'JOB_NOT_FOUND', `No job ${id} in project ${project.name}`);
+    if (!job) {
+      // OPS4 (ADR 0137): a LegendKeeper-era job moved to the archive says where it went.
+      const gone = ctx.deps.runtime.lkArchive?.answer('job', id, `Job ${id}`);
+      if (gone) throw new AdminHttpError(410, gone.code, gone.message, { file: gone.file });
+      throw new AdminHttpError(404, 'JOB_NOT_FOUND', `No job ${id} in project ${project.name}`);
+    }
     const steps = job.steps.map((s) => ({ ...s, retry: retryAdvice(job, s) }));
     // v3 F3d (ADR 0058): where a package or a rename stopped, and whether Resume applies now.
     const resume = ctx.deps.runtime.resume;
@@ -158,6 +163,8 @@ export const registerJobs: Register = (api, ctx) => {
           'ARTIFACT_PRUNED',
           `Job ${p.id}'s artefacts were deleted by the nightly database prune on ${new Date(pruned).toISOString().slice(0, 10)} (past the write journal's window).`,
         );
+      const gone = ctx.deps.runtime.lkArchive?.answer('job', p.id, `Job ${p.id} (with its artefacts)`);
+      if (gone) throw new AdminHttpError(410, gone.code, gone.message, { file: gone.file });
       throw new AdminHttpError(404, 'ARTIFACT_NOT_FOUND', `No artefact ${p.artifactId} on job ${p.id}`);
     }
     return redactDeep(page, { maxString: 4000 });

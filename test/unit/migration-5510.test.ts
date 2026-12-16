@@ -42,6 +42,7 @@ it.each(['undated_events', 'narrative_kind'])('upgrades a database that used 550
       '5770_sweep_lessons.sql', // I1.4 (ADR 0103): drop-in terms and explanations, reports reopened, structured proposals
       '5780_database_upkeep.sql', // OPS2 (ADR 0112): pruned payloads and retag pages, the upkeep results
       '5790_process_start_times.sql', // OPS3 (ADR 0115): each off-site run's process start time
+      '5800_lk_archive.sql', // OPS4 (ADR 0137): the record of LegendKeeper's archived history
     ]);
     if (undated) {
       expect(db.prepare('SELECT * FROM undated_decisions').get()).toMatchObject({

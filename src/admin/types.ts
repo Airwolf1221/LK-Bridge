@@ -1,3 +1,4 @@
+import type { LkArchiveView } from '../db/lk-archive-record.js';
 import type { WikiRuntime } from '../wiki/runtime.js';
 import type { UndatedEvents } from '../chronology/undated.js';
 import type { MigrationMaps } from '../chronology/migration-map.js';
@@ -57,6 +58,8 @@ export interface AdminRuntime {
    * runtime so a stop waits for it (or aborts it) before the database closes.
    */
   readonly background?: BackgroundRunner;
+  /** OPS4 (ADR 0137): the LegendKeeper-era archive (its record, and where an archived job, proposal or entry went). */
+  readonly lkArchive?: LkArchiveView;
   /** The projects this bridge serves (v2 A1): each one's governor, flags and whether it is served now. */
   readonly projects: ProjectRegistry;
   /** OPS2: the encrypted secret store (its state is shown; values never leave it here). */

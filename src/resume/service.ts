@@ -22,6 +22,7 @@
  * - **Revert** (ADR 0055) stays the alternative for a direct job: once reverted (or while a revert runs) a job is never
  *   resumed, and a job resumed is reverted, like any other, once it has finished.
  */
+import { archivedAnswer } from '../db/lk-archive-record.js';
 import type { Db } from '../db/open.js';
 import type { JobEngine } from '../jobs/engine.js';
 import { prunedWords, RESUMABLE_OPTION } from '../jobs/engine.js';
@@ -320,7 +321,16 @@ export class ResumeService {
       recheck: [],
       approvedBy: job?.approvedBy ?? null,
     });
-    if (!job) return no('JOB_NOT_FOUND', `There is no job ${jobId} in this project.`);
+    if (!job) {
+      // OPS4 (ADR 0137): a job moved to the LegendKeeper-era archive says where it went (to an agent, only its own).
+      const gone = archivedAnswer(this.d.db, 'job', jobId, `Job ${jobId}`, {
+        projectId,
+        principalId: actor.kind === 'agent' ? actor.principalId : undefined,
+      });
+      return gone
+        ? no(gone.code, gone.message)
+        : no('JOB_NOT_FOUND', `There is no job ${jobId} in this project.`);
+    }
     // OPS2 (ADR 0112): the prune never empties a resumable job; this guards one emptied before it became one.
     if (job.payloadsPrunedAt) return no('PAYLOADS_PRUNED', prunedWords(jobId, job.payloadsPrunedAt));
     if (actor.kind === 'agent' && job.principalId !== actor.principalId)

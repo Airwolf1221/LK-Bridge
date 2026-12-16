@@ -16,6 +16,7 @@
  * with the proposer as principal, `approvedBy: 'owner'` and an approval token (approval.ts) so the gate does not turn
  * them into a new proposal. Every guard runs again at execution.
  */
+import { withArchivedNote } from '../db/lk-archive-record.js';
 import { textChangesOf, textChangesSummary } from '../jobs/text-change.js';
 import { randomBytes } from 'node:crypto';
 import type { PolicySettings } from '../config/policy.js';
@@ -2255,7 +2256,12 @@ export class ProposalService implements ProposalSink {
 
   private require(id: string): ProposalView {
     const p = this.get(id);
-    if (!p) throw new PolicyError('PROPOSAL_NOT_FOUND', `No proposal ${id}`);
+    if (!p)
+      // OPS4 (ADR 0137): a proposal moved to the LegendKeeper-era archive says where it went.
+      throw new PolicyError(
+        'PROPOSAL_NOT_FOUND',
+        withArchivedNote(this.store.db, 'proposal', id, `Proposal ${id}`, `No proposal ${id}`),
+      );
     return p;
   }
 

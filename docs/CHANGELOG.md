@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased — OPS4 Faster deploys, shorter downtime
+
+The bridge is down only for the backup, the switch, the migrations and the start
+([ADR 0137](adr/0137-ops4-faster-deploys-shorter-downtime.md)). On the perf world, measured: about 19 s down instead of
+about 100 s.
+
+- **Built while the old version runs.** Each commit is built in `/opt/lk-bridge/build` (`lkbuild`'s checkout) and
+  staged in its own `/opt/lk-bridge/releases/<commit>`; `/opt/lk-bridge/app` becomes root's link to the running release
+  and is switched in one rename. Every permission check and the boot check run on the new release before anything
+  stops; a failed fetch, install, build or check changes nothing. The newest three releases are kept.
+- **Rollback is a switch:** `sudo /opt/lk-bridge/bin/deploy.sh --previous` goes back to the release that ran before,
+  already built; deploying forward again reuses the newer one. Database restores are as before.
+- **`npm ci` only when `package-lock.json` or the private Node changed** (the deploy says which, or "reused"); `tsc`
+  builds incrementally (its record in `dist/.tsbuildinfo`, beside its output); `build:server` and `build:ui` beside
+  `build`.
+- **Faster backups** (nightly, pre-deploy and off-site): a single-step copy (`VACUUM INTO`, which a busy writer cannot
+  restart), `quick_check` for the pre-deploy copy (the nightly keeps the full `integrity_check`), and `pigz` on every
+  core at gzip's default level (still `.db.gz`; `gzip -6` on one core, saying so, without it). Each prints how long the
+  copy, the check and the compression took.
+- **Every deploy step prints its time**, and the deploy ends with "The bridge was down for N s (stop …, backup …,
+  switch …, migrations …, start …)".
+- **Nothing re-installed:** the pre-flight confirms the one-time prerequisites (the private Node, `sqlite3`, `pigz`)
+  and never installs or downloads them; the runbook lists what runs once and what runs each deploy.
+- **Once, by the owner:** `sudo apt install -y pigz`, then the move to release directories,
+  `sudo /opt/lk-bridge/bin/migrate-to-releases.sh --check` and without `--check` (the first deploy of OPS4 installs it
+  and then stops, saying so). Runbook, "Moving to release directories (OPS4)".
+- **LegendKeeper's history leaves `bridge.db`** (your decisions of 16 December 2026). The nightly full LegendKeeper
+  snapshot stops; the last full one is kept, exempt from every retention. `npm run db:archive-lk` (once, by you, with
+  the bridge running; `--dry-run` first) moves the history from before the switch-over (finished jobs with their steps
+  and artefacts, the write journal, final proposals, appraisals and audits, every snapshot but the kept one) into
+  `lk-archive-<date>.db.gz` beside the backups: checked, compressed and read back, then deleted from `bridge.db` in
+  short batches with the foreign keys on (migration 5800 records it; a second run changes nothing). The off-site copy
+  sends it once and keeps it. Archived jobs, proposals and journal entries say where they went (`LK_ARCHIVED`); the
+  Jobs, Maintenance and LegendKeeper-era pages and `bridge_info` say so too.
+
 ## Unreleased — W4g.1 What the second enrichment found: the checker and the defects
 
 The faults the second enrichment filed, the three retests after the deploy of 16 December 2026, and your decisions 1

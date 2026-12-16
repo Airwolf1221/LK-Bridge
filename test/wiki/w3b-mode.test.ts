@@ -172,7 +172,9 @@ describe('the switch-over check', () => {
       title: 'LegendKeeper automation stopped',
       state: 'done',
     });
-    expect(stopped.steps[6]!.why).toMatch(/nightly full snapshot goes on/);
+    expect(stopped.steps[6]!.why).toMatch(
+      /nightly full snapshot has stopped too \(OPS4\); the last full one is kept/,
+    );
     expect(stopped.verdict).toBe('The wiki is primary and verified.');
     const ran = judgeSwitchover({
       ...primary,

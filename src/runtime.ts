@@ -109,6 +109,7 @@ import { wikiWriteTools } from './mcp/tools/wiki-write.js';
 import { WIKI_PRIMARY_INSTRUCTIONS } from './wiki/mode.js';
 import { keptInPrimary } from './wiki/primary-tools.js';
 import { FROZEN_JOBS, FROZEN_JOB_REASON, primarySinceOf } from './wiki/freeze.js';
+import { LkArchiveView } from './db/lk-archive-record.js';
 import { createWikiRuntime, type WikiRuntime } from './wiki/runtime.js';
 import { Consistency } from './consistency/service.js';
 import { bridgePicker } from './consistency/fix.js';
@@ -298,6 +299,11 @@ export interface Runtime {
   readonly background: BackgroundRunner;
   /** v3 F5a (ADR 0067, H10): the reconciliation of writes whose outcome is unknown. */
   readonly outcomes: OutcomeReconciler;
+  /**
+   * OPS4 (ADR 0137): the LegendKeeper-era archive (`npm run db:archive-lk`): its record, the last full snapshot kept, and
+   * the answer a reader of an archived job, proposal or journal entry gives.
+   */
+  readonly lkArchive: LkArchiveView;
   /** v3 F5b (ADR 0068, H5): automatic actions for audits, one finding code at a time (the owner's settings). */
   readonly automation: AutomationService;
   /** v3 F5c (ADR 0069, H8): the workstreams and their reports (the dashboard's Workstreams list). */
@@ -2132,8 +2138,11 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     principalName: (id) => policy.store.describePrincipals([id]).get(id)?.name ?? null,
     projectName: (projectId) => projectStore.byId(projectId)?.name ?? null,
   });
+  // OPS4 (ADR 0137): the LegendKeeper-era archive, for the dashboard and the tools.
+  const lkArchive = new LkArchiveView(o.db);
   const toolDeps: ToolDeps = {
     engine,
+    lkArchive,
     projects,
     selector,
     settings: toolsSettings,
@@ -2396,6 +2405,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     templatedNames,
     background,
     outcomes,
+    lkArchive,
     automation,
     workstreamReports,
     identity,
