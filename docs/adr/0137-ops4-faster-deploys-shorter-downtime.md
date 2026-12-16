@@ -1,4 +1,4 @@
-# ADR 0136 — OPS4: faster deploys, shorter downtime
+# ADR 0137 — OPS4: faster deploys, shorter downtime
 
 **Status** Proposed, 16 December 2026. Amends [ADR 0111](0111-ops1-operations-that-report-what-they-are-doing.md) (OPS1:
 the deploy's order), [ADR 0112](0112-ops2-the-database-stops-growing.md) (OPS2: the backups and the snapshot schedule)
@@ -124,7 +124,45 @@ and the `apt` packages once, by the owner; everything else each deploy.
 
 ### 6. LegendKeeper history leaves `bridge.db`
 
-<!-- OPS4 part 5 -->
+The owner's decisions of 16 December 2026.
+
+- **The nightly full LegendKeeper snapshot stops.** `snapshot-full` joins the jobs frozen in primary, and "Take a full
+  snapshot now" is refused as a LegendKeeper-era action (409 `LK_FROZEN`). No other LegendKeeper job is started again.
+  The last full snapshot of each project is **kept**: recorded in `lk_archive.kept_snapshots`, and snapshot retention
+  never removes it whatever `SNAPSHOT_KEEP_*` say, even if verification marks it partial. Its pieces stay referenced,
+  so the store's collection keeps them. The Jobs and Maintenance pages and `bridge_info` say so, naming its date.
+- **LegendKeeper's history leaves `bridge.db`, once,** through `npm run db:archive-lk`, run by the owner as `lkbridge`
+  while the bridge keeps running. It takes the jobs finished before the switch-over (14 December 2026, 22:29 UTC) with
+  their steps, artefacts and items, stops, reverts and direct writes; the write journal with its targets and
+  reconciliations; proposals in a final state and their operations; the appraisal and audit runs and findings; and
+  every snapshot but the kept one, with its pieces, pages, runs and manifests. It copies them into
+  `lk-archive-<date>.db` beside the backups, checks the copy (`integrity_check`, and row for row against the source),
+  compresses it to a 0600 `.db.gz` and reads it back. Migration 5800 records the archive and every archived id (with its
+  project and principal). Only then are the rows deleted, in transactions of about 50 ms that yield between them, with
+  incremental vacuum after each family. A run that stops part-way continues from the record; a second run changes
+  nothing. `--dry-run` lists each table's rows and megabytes and changes nothing.
+- **Foreign keys stay on during the deletion.** A row the bridge still uses that points at one being deleted refuses
+  the delete, and `foreign_key_check` runs once at the end; anything it finds stops the run before it reports success.
+  The first measurement showed each job delete scanning the whole of `steps` (37 ms a job on the 218 MB fixture,
+  growing with the table): without statistics SQLite looked up each job's children through the `project_id` index. A
+  sampled `ANALYZE` of the tables involved first (`analysis_limit = 1000`, what the nightly `PRAGMA optimize` keeps up
+  to date anyway) lets it use the `job_id` indexes: 0.06 ms a job at 16,000 jobs. Turning the keys off would have been
+  as fast, but it would have let the delete go through where a key should stop it.
+- **Nothing current is touched:** jobs after the switch-over, art imports, backups, off-site state, `tool_calls`,
+  `audit_log`, `budget_samples` and the wiki stay, as do the appraisal's search index (derived from the kept snapshot),
+  audit acknowledgements and configuration, the retag tables, snapshot restores, rehearsals and image uploads.
+- **Readers of something archived say where it went** instead of failing: the dashboard answers 410 `LK_ARCHIVED`
+  naming the file; `bridge_job_status` and `bridge_result_page` answer `LK_ARCHIVED` to the agent whose job it was and
+  only to it; `bridge_journal_lookup` adds an `archived` sentence; the engine's controls, revert, resume and proposal
+  approval add it to their not-found message. The LegendKeeper-era pages, Jobs and Maintenance say "LegendKeeper's
+  history before 16 December 2026 is archived in lk-archive-<date>.db.gz (beside the backups)".
+- **Off-site:** the next off-site copy sends `lk-archive-*.db.gz` to `archives/` on Drive once (`copy
+--ignore-existing`, never a sync) and never deletes it there. The backups' rotation does not touch it.
+- **Space:** the live database has incremental auto-vacuum since OPS2, so the space comes back as the rows go and no
+  separate vacuum is needed. If the run finds the database without it, it prints the one-time
+  `npm run db:vacuum` command and its expected time (at 60 MB/s, a third of the rate measured).
+- **W7 has less to do:** the snapshot, journal, job, proposal, appraisal and audit history it would have removed is
+  already out of the live database; the code that reads it remains W7's.
 
 ## Consequences
 
@@ -170,4 +208,27 @@ The backup is now nearly all of the downtime, and nearly all of that is the comp
 of the databases and the number of cores. On the live server the drain can take longer when requests or jobs are in
 flight (at most about 18 s; CR-2026-11-R3, fix A), and its disk is slower than this container's.
 
-<!-- OPS4 part 5 measurements -->
+The archive, on a fixture shaped like the live database (`test/maintenance/lk-archive-fixture.ts` at scale 200: a
+218 MB `bridge.db`, 211 MB of it LegendKeeper history), in this container:
+
+| Phase                                        | Time      |
+| -------------------------------------------- | --------- |
+| selection, copy and check                    | 0.7 s     |
+| compression and read-back                    | 2.2 s     |
+| deletion (foreign keys on; 4,000 jobs 0.8 s) | 2.7 s     |
+| **whole run**                                | **5.6 s** |
+
+Incremental auto-vacuum gave back 212 MB as the rows went, leaving the file at 7.1 MB; a full `VACUUM` of the same
+file took 1.1 s (195 MB/s). The longest pause of the event loop was 0.7 s, in the archive's own process (the
+compression), not the bridge's; the bridge's writers wait for one 50 ms deletion slice at most.
+
+**Extrapolated to the live database** (1,566 MB, of which about 1,060 MB is expected to be LegendKeeper history;
+`--dry-run` prints the real figure): the copy and check scale with the bytes (a few seconds), the compression with the
+bytes and how well real JSON compresses (30 to 60 s), the deletion with the rows (about a minute: `snapshot_pieces` has
+far more rows than the fixture's). Allow **5 to 10 minutes** on the server, with the bridge running. `bridge.db` should
+end at about **450 to 550 MB**. These are estimates from the measured rates, not a run on the live data.
+
+**The downtime after the archive**, estimated from the rates measured above: the pre-deploy backup of a 500 MB
+`bridge.db` and the perf world's 527 MB `wiki.db` at the measured 17.6 s for 1,387 MB is about 13 s, so a deploy would
+be down for about **15 s** in this container (stop 0.0 s, backup about 13 s, switch 0.0 s, migrations 0.1 s, start
+0.9 s), less with the server's six cores for `pigz`.

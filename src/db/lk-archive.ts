@@ -1,5 +1,5 @@
 /**
- * OPS4 (ADR 0136, part 5): LegendKeeper's history leaves bridge.db, once, while the bridge keeps running.
+ * OPS4 (ADR 0137, part 5): LegendKeeper's history leaves bridge.db, once, while the bridge keeps running.
  *
  *   sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run db:archive-lk -- --dry-run
  *   sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run db:archive-lk
@@ -72,9 +72,9 @@ export const SWITCH_OVER_AT = Date.UTC(2026, 11, 14, 22, 29, 0);
 export const LK_ARCHIVE_FORMAT = 'lk-bridge-lk-archive';
 
 /**
- * The rate `npm run db:vacuum` rewrote a fixture database at, in bytes of live data a second (measured for ADR 0136 on
- * the session's container: see the ADR; the server's disk is at least as fast). Used only for the expected time printed
- * when the database has no incremental auto-vacuum.
+ * The rate assumed for `npm run db:vacuum`, in bytes of the file a second, for the expected time printed when the database
+ * has no incremental auto-vacuum. Measured for ADR 0137 at about 185 MB/s on a 218 MB fixture (the session's container);
+ * a third of that is assumed for the server's disk.
  */
 export const VACUUM_BYTES_PER_SECOND = 60 * 1024 * 1024;
 
@@ -618,7 +618,7 @@ export async function archiveLkHistory(o: ArchiveOptions): Promise<ArchiveOutcom
         kept_snapshots: JSON.stringify(kept),
         counts: JSON.stringify(copied),
         missing_manifests: String(missingManifests),
-        note: 'LegendKeeper-era history of the LK-Bridge database (OPS4, ADR 0136). The tables have the bridge database’s own schema; snapshot_manifests holds the snapshot store’s manifest files (gzipped JSON). The pieces’ bytes are in the snapshot store and its off-site copy only while a kept snapshot uses them.',
+        note: 'LegendKeeper-era history of the LK-Bridge database (OPS4, ADR 0137). The tables have the bridge database’s own schema; snapshot_manifests holds the snapshot store’s manifest files (gzipped JSON). The pieces’ bytes are in the snapshot store and its off-site copy only while a kept snapshot uses them.',
       }))
         info.run(k, v);
       if (missingManifests > 0)
@@ -750,13 +750,20 @@ export async function archiveLkHistory(o: ArchiveOptions): Promise<ArchiveOutcom
       (r) => r.id,
     );
   const stmt = (sql: string) => db.prepare(sql);
-  // Foreign keys off on this connection only (the bridge's own keep theirs) while the rows go: every child row is
-  // deleted here before its parent, and the composite keys (job_id, project_id) have no index of their own, so SQLite's
-  // check on each parent delete would scan every child row of the project (measured: 37 ms a job, quadratic). The
-  // check runs once, over the whole of each table, at the end.
-  const foreignKeys = db.pragma('foreign_keys', { simple: true });
-  db.pragma('foreign_keys = OFF');
-  try {
+  // Foreign keys stay on: a row the bridge still uses that points at one of these refuses the delete (the slice rolls
+  // back, nothing is lost, and a second run continues from the record). Without statistics SQLite may look up each
+  // parent's children through the project_id index (one project: every child row), which made each delete scan the
+  // table (measured: 8.7 ms a job at 4,000 jobs, growing with the table). A sampled ANALYZE of the tables involved (what
+  // the nightly PRAGMA optimize keeps up to date anyway) lets it use the job_id indexes: 0.06 ms a job at 16,000 jobs.
+  {
+    const t0 = performance.now();
+    db.pragma('analysis_limit = 1000');
+    for (const s of present) db.exec(`ANALYZE main.${ident(s.table)}`);
+    out(
+      `  statistics for the deletion (sampled ANALYZE of ${present.length} tables): ${((performance.now() - t0) / 1000).toFixed(1)} s`,
+    );
+  }
+  {
     // Jobs, with everything that hangs from them.
     {
       const t0 = performance.now();
@@ -931,18 +938,17 @@ export async function archiveLkHistory(o: ArchiveOptions): Promise<ArchiveOutcom
         `  snapshots: ${plural(deleted.get('snapshots') ?? 0, 'snapshot')} deleted, with ${plural(manifestsRemoved, 'manifest file')} from the snapshot store; the pieces only they used are collected by the nightly snapshot retention (${((performance.now() - t0) / 1000).toFixed(1)} s)`,
       );
     }
-  } finally {
-    if (foreignKeys) db.pragma('foreign_keys = ON');
   }
-  // Nothing left pointing at a row that went (each table's foreign keys, checked once).
+  // Nothing left pointing at a row that went (each table's foreign keys, checked once): with the keys on this cannot
+  // happen, so anything here is a fault, and the run stops before it reports success.
   const dangling = new Map<string, number>();
   for (const t of tablesWithKeysTo(db, new Set(present.map((x) => x.table)))) {
-    const n = (db.prepare(`PRAGMA foreign_key_check(${ident(t)})`).all()).length;
+    const n = db.prepare(`PRAGMA foreign_key_check(${ident(t)})`).all().length;
     if (n > 0) dangling.set(t, n);
   }
   if (dangling.size > 0)
-    out(
-      `  WARNING: rows still pointing at archived rows: ${[...dangling].map(([t, n]) => `${t} ${n}`).join(', ')} (PRAGMA foreign_key_check). Nothing was lost (every archived row is in the archive); tell the maintainer.`,
+    throw new Error(
+      `rows still point at archived rows: ${[...dangling].map(([t, n]) => `${t} ${n}`).join(', ')} (PRAGMA foreign_key_check). Nothing was lost (every archived row is in the archive); the database needs looking at before the archive is finished.`,
     );
   else out('  foreign keys: no row points at an archived one (foreign_key_check)');
   db.pragma('wal_checkpoint(TRUNCATE)');

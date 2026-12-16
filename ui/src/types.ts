@@ -32,13 +32,13 @@ export interface SessionInfo {
   wikiMode?: 'shadow' | 'primary';
   primarySince?: number | null;
   /**
-   * OPS4 (ADR 0136), in primary: the stopped nightly snapshot (the last full one kept) and the LegendKeeper-era archive
+   * OPS4 (ADR 0137), in primary: the stopped nightly snapshot (the last full one kept) and the LegendKeeper-era archive
    * (`npm run db:archive-lk`), each with the sentence the pages show.
    */
   lkHistory?: LkHistory | null;
 }
 
-/** OPS4 (ADR 0136): what the session says of LegendKeeper's history in primary. */
+/** OPS4 (ADR 0137): what the session says of LegendKeeper's history in primary. */
 export interface LkHistory {
   lkArchive: { file: string; createdAt: number; cutoff: number; note: string } | null;
   lastFullSnapshotAt: number | null;

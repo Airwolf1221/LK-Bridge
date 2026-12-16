@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# OPS4 (ADR 0136): the once-only move of an existing server to release directories, so a deploy can build while the
+# OPS4 (ADR 0137): the once-only move of an existing server to release directories, so a deploy can build while the
 # bridge keeps running.
 #
 #   before   /opt/lk-bridge/app                   lkbuild's git checkout, built in place, run by the service

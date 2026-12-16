@@ -399,7 +399,7 @@ function lkSince(
   source: ReturnType<typeof storeSource>,
 ): NonNullable<SwitchoverFacts['lkSincePrimary']> | null {
   try {
-    // OPS4 (ADR 0136): the nightly full snapshot was kept in primary until OPS4 stopped it, so its runs since the
+    // OPS4 (ADR 0137): the nightly full snapshot was kept in primary until OPS4 stopped it, so its runs since the
     // switch-over are not automation that should have stopped.
     const jobs = [...FROZEN_JOBS].filter((j) => j !== 'snapshot-full');
     const rows = db

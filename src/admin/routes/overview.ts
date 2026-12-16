@@ -32,7 +32,7 @@ export const registerOverview: Register = (api, ctx) => {
       wikiMode: deps.runtime.config.wiki.mode,
       primarySince:
         deps.runtime.config.wiki.mode === 'primary' ? primarySinceOf(deps.runtime.wiki?.wiki()?.db) : null,
-      // OPS4 (ADR 0136): in primary, the stopped nightly snapshot (the last full one kept) and the LegendKeeper-era
+      // OPS4 (ADR 0137): in primary, the stopped nightly snapshot (the last full one kept) and the LegendKeeper-era
       // archive, for the Jobs, Maintenance and LegendKeeper-era pages.
       lkHistory:
         deps.runtime.config.wiki.mode === 'primary' ? (deps.runtime.lkArchive?.session() ?? null) : null,

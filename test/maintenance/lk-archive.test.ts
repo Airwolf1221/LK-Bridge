@@ -1,5 +1,5 @@
 /**
- * OPS4 (ADR 0136, part 5): LegendKeeper's history leaves bridge.db (`npm run db:archive-lk`, src/db/lk-archive.ts). On a
+ * OPS4 (ADR 0137, part 5): LegendKeeper's history leaves bridge.db (`npm run db:archive-lk`, src/db/lk-archive.ts). On a
  * fixture database built through the real migrations, in temporary directories: every archived row is in the archive
  * file, which opens and passes its integrity check; nothing current is touched; a second run changes nothing; a dry
  * run changes nothing; a database without incremental auto-vacuum is told the one-time vacuum; the last full snapshot is

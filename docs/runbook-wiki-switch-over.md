@@ -43,7 +43,7 @@ start:
   and the block-id sweep; the chronology check and the link index sweep (their Maintenance runs say "Skipped:
   LegendKeeper is frozen"); retag runs, the inconsistency sweep and the clean-up; change snapshots;
 - **keeps** one nightly full snapshot (the backup until W7), its retention, verification and off-site copy, and the
-  tree and asset sweeps the snapshot reads (since OPS4, [ADR 0136](adr/0136-ops4-faster-deploys-shorter-downtime.md):
+  tree and asset sweeps the snapshot reads (since OPS4, [ADR 0137](adr/0137-ops4-faster-deploys-shorter-downtime.md):
   no more nightly snapshots; the last full one is kept, exempt from every retention);
 - shows "LegendKeeper is frozen since <date>: the wiki is primary." on the LegendKeeper-era dashboard pages, which
   offer no actions (the server refuses them too); the Overview's Wiki card shows that date (W4f: the Wiki page is

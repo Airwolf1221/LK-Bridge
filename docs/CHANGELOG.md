@@ -3,7 +3,7 @@
 ## Unreleased — OPS4 Faster deploys, shorter downtime
 
 The bridge is down only for the backup, the switch, the migrations and the start
-([ADR 0136](adr/0136-ops4-faster-deploys-shorter-downtime.md)). On the perf world, measured: about 19 s down instead of
+([ADR 0137](adr/0137-ops4-faster-deploys-shorter-downtime.md)). On the perf world, measured: about 19 s down instead of
 about 100 s.
 
 - **Built while the old version runs.** Each commit is built in `/opt/lk-bridge/build` (`lkbuild`'s checkout) and
@@ -26,8 +26,14 @@ about 100 s.
 - **Once, by the owner:** `sudo apt install -y pigz`, then the move to release directories,
   `sudo /opt/lk-bridge/bin/migrate-to-releases.sh --check` and without `--check` (the first deploy of OPS4 installs it
   and then stops, saying so). Runbook, "Moving to release directories (OPS4)".
-
-<!-- OPS4 part 5 changelog -->
+- **LegendKeeper's history leaves `bridge.db`** (your decisions of 16 December 2026). The nightly full LegendKeeper
+  snapshot stops; the last full one is kept, exempt from every retention. `npm run db:archive-lk` (once, by you, with
+  the bridge running; `--dry-run` first) moves the history from before the switch-over (finished jobs with their steps
+  and artefacts, the write journal, final proposals, appraisals and audits, every snapshot but the kept one) into
+  `lk-archive-<date>.db.gz` beside the backups: checked, compressed and read back, then deleted from `bridge.db` in
+  short batches with the foreign keys on (migration 5800 records it; a second run changes nothing). The off-site copy
+  sends it once and keeps it. Archived jobs, proposals and journal entries say where they went (`LK_ARCHIVED`); the
+  Jobs, Maintenance and LegendKeeper-era pages and `bridge_info` say so too.
 
 ## Unreleased — W4g.1 What the second enrichment found: the checker and the defects
 

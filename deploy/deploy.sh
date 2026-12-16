@@ -8,7 +8,7 @@
 # Never run deploy/deploy.sh from a checkout or a release as root: those belong to the build user, so anything there
 # could have been changed by code that ran during a build. This script refuses to run from inside them.
 #
-# OPS4 (ADR 0136): build while the old version runs. The layout:
+# OPS4 (ADR 0137): build while the old version runs. The layout:
 #   /opt/lk-bridge/build             lkbuild's git checkout: fetched, installed and built here, while the bridge runs
 #   /opt/lk-bridge/releases/<commit> one directory per commit, root's directory, filled by lkbuild, never written after
 #   /opt/lk-bridge/app               root's symbolic link to the running release (the service's path; the unit is as before)

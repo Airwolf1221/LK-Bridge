@@ -21,7 +21,7 @@
 # OPS1 (ADR 0111): "Copying <file> ..." is printed as each copy starts; the off-site runner reads it to name the file a
 # time-out stopped (its limit scales with the databases' sizes: src/offsite/runner.ts, databaseCopyLimitMs).
 #
-# OPS4 (ADR 0136): faster, and it says where the time goes.
+# OPS4 (ADR 0137): faster, and it says where the time goes.
 # - The copy is `VACUUM INTO`: one read transaction, so it is consistent and never starts again under the running
 #   bridge's writes (`.backup` copies 100 pages at a time and restarts whenever another connection writes, which kept a
 #   busy bridge's copy going for minutes). The copy is also compact (no free pages).

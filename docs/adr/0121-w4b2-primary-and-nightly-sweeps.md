@@ -186,7 +186,7 @@ In primary (`src/wiki/freeze.ts`):
 - **No change snapshots:** the snapshot service does not follow the engine's writes and jobs (there are none to take).
 - **Kept:** one nightly full snapshot (`snapshot-full`, the backup until W7), its retention, verification and off-site
   copy; the tree and asset sweeps (the snapshot reads the tree); the bridge's own upkeep. _Amended by
-  [ADR 0136](0136-ops4-faster-deploys-shorter-downtime.md) (OPS4, 16 December 2026): the nightly full snapshot stops;
+  [ADR 0137](0137-ops4-faster-deploys-shorter-downtime.md) (OPS4, 16 December 2026): the nightly full snapshot stops;
   the last one is kept, exempt from every retention, and LegendKeeper's history moves to a once-only archive file._
 - **The dashboard:** the LegendKeeper-era pages (Proposals, Review, Chronology, Staging, Audits, Appraisal, Tagging,
   Automation, Reference Types, Index Classification, Nation Subindexes, Templated Names, Inconsistencies, Clean-up)

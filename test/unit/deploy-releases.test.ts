@@ -1,5 +1,5 @@
 /**
- * OPS4 (ADR 0136): release directories. deploy.sh builds the new release in build/ and stages it in releases/<commit>
+ * OPS4 (ADR 0137): release directories. deploy.sh builds the new release in build/ and stages it in releases/<commit>
  * while the old one keeps running, stops the service only for the backup, the switch of the app link, the migrations
  * and the start, keeps the newest three releases, and goes back with --previous by switching the link. Run end to end
  * on the fake server of deploy-server.ts (stand-ins for npm, systemctl and curl; the real scripts otherwise). Also the

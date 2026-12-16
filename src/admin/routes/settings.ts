@@ -258,7 +258,7 @@ export const registerSettings: Register = (api, ctx) => {
     const project = ctx.project(parseInput(z.object({ project: projectParam }), req.query).project);
     const [entry] = engine.queries.journalLookup(project.id, { id, limit: 1, includePreImage: true });
     if (!entry) {
-      // OPS4 (ADR 0136): an entry moved to the LegendKeeper-era archive says where it went.
+      // OPS4 (ADR 0137): an entry moved to the LegendKeeper-era archive says where it went.
       const gone = ctx.deps.runtime.lkArchive?.answer('journal', id, `Journal entry ${id}`);
       if (gone) throw new AdminHttpError(410, gone.code, gone.message, { file: gone.file });
       throw new AdminHttpError(404, 'JOURNAL_ENTRY_NOT_FOUND', `No journal entry ${id}`);

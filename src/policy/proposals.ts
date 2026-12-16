@@ -2257,7 +2257,7 @@ export class ProposalService implements ProposalSink {
   private require(id: string): ProposalView {
     const p = this.get(id);
     if (!p)
-      // OPS4 (ADR 0136): a proposal moved to the LegendKeeper-era archive says where it went.
+      // OPS4 (ADR 0137): a proposal moved to the LegendKeeper-era archive says where it went.
       throw new PolicyError(
         'PROPOSAL_NOT_FOUND',
         withArchivedNote(this.store.db, 'proposal', id, `Proposal ${id}`, `No proposal ${id}`),

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * OPS4 (ADR 0136) on the dashboard: in primary, the Jobs and Maintenance pages say the nightly full snapshot has stopped
+ * OPS4 (ADR 0137) on the dashboard: in primary, the Jobs and Maintenance pages say the nightly full snapshot has stopped
  * (naming the last full one, which is kept), and once LegendKeeper's history is archived they, and the LegendKeeper-era
  * pages (Proposals, Review's LegendKeeper tab, the audits), say where it went, naming the file.
  */

@@ -402,7 +402,7 @@ export class RevertService {
   ): { ok: true; job: JobView } | { ok: false; code: string; message: string } {
     const job = this.d.engine.queries.getJob(projectId, jobId);
     if (!job) {
-      // OPS4 (ADR 0136): a job moved to the LegendKeeper-era archive says where it went.
+      // OPS4 (ADR 0137): a job moved to the LegendKeeper-era archive says where it went.
       const gone = archivedAnswer(this.d.db, 'job', jobId, `Job ${jobId}`, { projectId });
       return gone
         ? { ok: false, code: gone.code, message: gone.message }

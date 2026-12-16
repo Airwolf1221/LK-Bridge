@@ -322,7 +322,7 @@ export class ResumeService {
       approvedBy: job?.approvedBy ?? null,
     });
     if (!job) {
-      // OPS4 (ADR 0136): a job moved to the LegendKeeper-era archive says where it went (to an agent, only its own).
+      // OPS4 (ADR 0137): a job moved to the LegendKeeper-era archive says where it went (to an agent, only its own).
       const gone = archivedAnswer(this.d.db, 'job', jobId, `Job ${jobId}`, {
         projectId,
         principalId: actor.kind === 'agent' ? actor.principalId : undefined,

@@ -22,7 +22,7 @@
 # Permission checks (v1.0.1, ADR 0020), run in every mode: the build user (lkbuild) cannot read the env file or the data
 # directory and is not in the lkbridge group; the service user (lkbridge) cannot write anything in the app; the private
 # Node is root's and writable by neither. Run it as lkbridge (deploy.sh does), which makes the write check exact.
-# OPS4 (ADR 0136): the app's path is root's link to the running release; the checks follow it (the release is what is
+# OPS4 (ADR 0137): the app's path is root's link to the running release; the checks follow it (the release is what is
 # judged), and add that the link and releases/ are root's and writable by neither user, so neither can repoint the
 # service at other code.
 set -euo pipefail

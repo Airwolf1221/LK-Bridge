@@ -215,7 +215,7 @@ export function wikiAndLegendKeeper(deps: Pick<ToolDeps, 'wikiState' | 'lkArchiv
   if (!w?.enabled) return {};
   const primary = w.mode === 'primary';
   const wikiWrites = scope === 'write' || scope === 'propose';
-  // OPS4 (ADR 0136): the nightly full snapshot has stopped (the last one is kept), and the history may be archived.
+  // OPS4 (ADR 0137): the nightly full snapshot has stopped (the last one is kept), and the history may be archived.
   const archive = primary ? (deps.lkArchive?.record() ?? null) : null;
   const lastFull = primary ? (deps.lkArchive?.lastFullSnapshotAt() ?? null) : null;
   return {
@@ -443,7 +443,7 @@ function ownJob(deps: ProjectDeps, ctx: McpToolContext, id: string): JobWithStep
 }
 
 const jobNotFound = (deps: ProjectDeps, id: string, ctx: McpToolContext) => {
-  // OPS4 (ADR 0136): the caller's own job that went into the LegendKeeper-era archive says where it went.
+  // OPS4 (ADR 0137): the caller's own job that went into the LegendKeeper-era archive says where it went.
   const gone = archivedTo(deps, ctx, 'job', id, `Job ${id}`);
   if (gone) return gone;
   return errorResult(
@@ -457,7 +457,7 @@ const jobNotFound = (deps: ProjectDeps, id: string, ctx: McpToolContext) => {
 };
 
 /**
- * OPS4 (ADR 0136): the caller's own job, stored result or journal entry that went into the LegendKeeper-era archive:
+ * OPS4 (ADR 0137): the caller's own job, stored result or journal entry that went into the LegendKeeper-era archive:
  * LK_ARCHIVED with the file. Another principal's (or project's) is not told of, as everywhere else.
  */
 function archivedTo(
@@ -973,7 +973,7 @@ function otherTools(deps: ToolDeps) {
                 includePreImage: includePreImage === true,
               });
           const pageSize = limit ?? 10;
-          // OPS4 (ADR 0136): the entries before the switch-over went into the LegendKeeper-era archive. A lookup that
+          // OPS4 (ADR 0137): the entries before the switch-over went into the LegendKeeper-era archive. A lookup that
           // reached the end of what is left, or asked for the caller's own archived job, says so and names the file.
           const archive = deps.lkArchive?.record() ?? null;
           const archivedJob =
@@ -1078,7 +1078,7 @@ function otherTools(deps: ToolDeps) {
                 pd,
               );
           }
-          // OPS4 (ADR 0136): the result of the caller's own job that went into the LegendKeeper-era archive.
+          // OPS4 (ADR 0137): the result of the caller's own job that went into the LegendKeeper-era archive.
           if (!page) {
             const gone = archivedTo(pd, ctx, 'artifact', handle, `Stored result ${handle}`);
             if (gone) return gone;

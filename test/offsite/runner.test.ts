@@ -100,7 +100,7 @@ describe('a copy', () => {
     expect(readdirSync(join(w.remote, 'archives'))).toEqual([name]);
   });
 
-  it('OPS4 (ADR 0136): sends the LegendKeeper-era archive once to archives/, never among the database copies, and keeps it', async () => {
+  it('OPS4 (ADR 0137): sends the LegendKeeper-era archive once to archives/, never among the database copies, and keeps it', async () => {
     // No archive: no step.
     await w.runner().copy('request');
     expect(dataCalls().map((c) => `${c.cmd} ${c.argv[2]}`)).not.toContain('copy lkcrypt:archives');

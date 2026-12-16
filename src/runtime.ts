@@ -300,7 +300,7 @@ export interface Runtime {
   /** v3 F5a (ADR 0067, H10): the reconciliation of writes whose outcome is unknown. */
   readonly outcomes: OutcomeReconciler;
   /**
-   * OPS4 (ADR 0136): the LegendKeeper-era archive (`npm run db:archive-lk`): its record, the last full snapshot kept, and
+   * OPS4 (ADR 0137): the LegendKeeper-era archive (`npm run db:archive-lk`): its record, the last full snapshot kept, and
    * the answer a reader of an archived job, proposal or journal entry gives.
    */
   readonly lkArchive: LkArchiveView;
@@ -2138,7 +2138,7 @@ export function createRuntime(o: RuntimeOptions): Runtime {
     principalName: (id) => policy.store.describePrincipals([id]).get(id)?.name ?? null,
     projectName: (projectId) => projectStore.byId(projectId)?.name ?? null,
   });
-  // OPS4 (ADR 0136): the LegendKeeper-era archive, for the dashboard and the tools.
+  // OPS4 (ADR 0137): the LegendKeeper-era archive, for the dashboard and the tools.
   const lkArchive = new LkArchiveView(o.db);
   const toolDeps: ToolDeps = {
     engine,

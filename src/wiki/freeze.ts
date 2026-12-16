@@ -9,7 +9,7 @@ import type { Db } from '../db/open.js';
 /**
  * The maintenance jobs that stop in primary: the ones that write to LegendKeeper (automation, the block-id sweep), the
  * nightly audit and the checks that feed LegendKeeper fixes (the chronology check), and the link index sweep (it serves
- * archive_page and move_to_working only). OPS4 (ADR 0136, the owner's decision of 16 December 2026): the nightly full
+ * archive_page and move_to_working only). OPS4 (ADR 0137, the owner's decision of 16 December 2026): the nightly full
  * snapshot stops too; the last full snapshot of each project is kept, exempt from every snapshot retention setting
  * (src/snapshots/service.ts). Snapshot retention (which never removes a kept snapshot) and verification, the tree
  * and asset sweeps (left alone, though the snapshot no longer reads them) and the bridge's own upkeep go on.
@@ -68,7 +68,7 @@ const FROZEN_ADMIN_WRITES: readonly RegExp[] = [
   /^\/review\//,
   /^\/jobs\/[^/]+\/revert(\/|$)/,
   /^\/proposals\//,
-  // OPS4 (ADR 0136): "Take a full snapshot now" too; the nightly one has stopped.
+  // OPS4 (ADR 0137): "Take a full snapshot now" too; the nightly one has stopped.
   /^\/snapshots\/(full|restore|restores|restore-image|rehearsals)(\/|$)/,
   /^\/staging\//,
 ];

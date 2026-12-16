@@ -78,7 +78,7 @@ export const registerJobs: Register = (api, ctx) => {
     const project = ctx.project(parseInput(projectQuery, req.query).project);
     const job = engine.queries.getJob(project.id, id);
     if (!job) {
-      // OPS4 (ADR 0136): a LegendKeeper-era job moved to the archive says where it went.
+      // OPS4 (ADR 0137): a LegendKeeper-era job moved to the archive says where it went.
       const gone = ctx.deps.runtime.lkArchive?.answer('job', id, `Job ${id}`);
       if (gone) throw new AdminHttpError(410, gone.code, gone.message, { file: gone.file });
       throw new AdminHttpError(404, 'JOB_NOT_FOUND', `No job ${id} in project ${project.name}`);

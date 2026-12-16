@@ -1,5 +1,5 @@
 /**
- * OPS4 (ADR 0136, part 5): what the bridge knows of the LegendKeeper-era archive (`npm run db:archive-lk`,
+ * OPS4 (ADR 0137, part 5): what the bridge knows of the LegendKeeper-era archive (`npm run db:archive-lk`,
  * src/db/lk-archive.ts): its record (migration 5800), whether a job, proposal or journal entry went into it, and the
  * sentences the dashboard, bridge_info and the readers of something that has gone use. Read-only, and safe on a
  * database without migration 5800 (no record: nothing was archived).

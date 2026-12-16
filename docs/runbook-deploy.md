@@ -41,7 +41,8 @@ Afterwards: [updating](#updating), [updating the env file](#updating-the-env-fil
 [managing projects from the dashboard (OPS2)](#managing-projects-from-the-dashboard-ops2) (and
 [rotating the master key](#rotating-the-master-key)),
 [migrating an existing install to v1.0.1](#migrating-an-existing-install-to-v101),
-[moving to release directories (OPS4)](#moving-to-release-directories-ops4) and
+[moving to release directories (OPS4)](#moving-to-release-directories-ops4),
+[archiving LegendKeeper's history (OPS4)](#archiving-legendkeepers-history-ops4-once-) and
 [what runs once and what runs each deploy](#what-runs-once-and-what-runs-each-deploy).
 
 ## What is where
@@ -77,7 +78,7 @@ The scripts, all in `deploy/`: `install-node.sh`, `deploy.sh`, `backup.sh`, `res
 `deploy.sh`, `lib.sh`, `env-sync.sh`, `env-sync.mjs` and `migrate-to-releases.sh` are also installed into
 `/opt/lk-bridge/bin` (step 8).
 
-Before OPS4 ([ADR 0136](adr/0136-ops4-faster-deploys-shorter-downtime.md)) `/opt/lk-bridge/app` was itself the checkout,
+Before OPS4 ([ADR 0137](adr/0137-ops4-faster-deploys-shorter-downtime.md)) `/opt/lk-bridge/app` was itself the checkout,
 built in place while the bridge was stopped. A fresh install still starts that way (steps 3 to 11) and then moves once
 ([Moving to release directories (OPS4)](#moving-to-release-directories-ops4)); so does an existing server.
 
@@ -583,7 +584,7 @@ still accepted (the first two change nothing; `--yes` answers the one question l
 
 Root only orchestrates; every step runs as the user it needs, with an empty environment (`runuser … env -i`): git,
 `npm ci` and the build as **`lkbuild`**; the backup, the migrations and the health check as **`lkbridge`**; the stop and
-start through `lkbridge`'s sudo rule. Since OPS4 ([ADR 0136](adr/0136-ops4-faster-deploys-shorter-downtime.md)) the new
+start through `lkbridge`'s sudo rule. Since OPS4 ([ADR 0137](adr/0137-ops4-faster-deploys-shorter-downtime.md)) the new
 release is **built while the old one keeps running**, in its own directory, and the bridge stops only for the backup,
 the switch, the migrations and the start. What it does, in order (it stops at the first problem and says what to do):
 
@@ -832,6 +833,45 @@ sudo ls -l /etc/lk-bridge/
   `/var/lib/lk-bridge/restore-aside-<UTC time>/` (a stale `-wal` next to a restored database would corrupt it); then puts
   the backup in place with mode 0600. Nothing is deleted: remove the `restore-aside-…` directory when you are sure. A
   backup from an older release is fine: the bridge applies the missing migrations when it starts.
+
+## Archiving LegendKeeper's history (OPS4, once) ✋
+
+Since OPS4 ([ADR 0137](adr/0137-ops4-faster-deploys-shorter-downtime.md)) the nightly full LegendKeeper snapshot no
+longer runs (LegendKeeper is frozen); the last full one is kept, whatever the snapshot retention says. LegendKeeper's
+history (jobs finished before the switch-over, the write journal, final proposals, appraisals and audits, and every
+snapshot but the kept one) moves once out of `bridge.db` into an archive file beside the backups. Once only, after the
+first OPS4 deploy, with the bridge **running**. Avoid 04:30 to 05:00, when the snapshot retention runs.
+
+1. See what will go, changing nothing (🔒 sudo; a few seconds):
+
+   ```bash
+   sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run db:archive-lk -- --dry-run
+   ```
+
+   It lists each table's rows and megabytes, and the snapshot kept for each project.
+
+2. Archive (🔒 sudo; allow 5 to 10 minutes; the bridge keeps serving throughout):
+
+   ```bash
+   sudo -u lkbridge /opt/lk-bridge/app/deploy/lk-run.sh npm run db:archive-lk
+   ```
+
+   It prints one line per phase with its time (selection, copy, check, compression, record, then the deletion with
+   rows and MB per table, and the space given back) and ends with `ARCHIVE DONE: /var/lib/lk-bridge/backups/lk-archive-<date>.db.gz`.
+   The copy is checked (`integrity_check`, and row for row) and read back before anything is deleted; the deletion
+   keeps the database's foreign keys on and checks them at the end.
+
+3. If its last phase says the database has no incremental auto-vacuum, run the `npm run db:vacuum` command it prints,
+   once, with the bridge stopped, as in [Reclaiming the database's space](#reclaiming-the-databases-space-ops2-); it
+   says how long to expect. The live database has had incremental auto-vacuum since OPS2, so normally nothing more is
+   needed: `bridge.db` should end at about 450 to 550 MB.
+4. The next off-site copy sends the file to `archives/` on Drive and keeps it there. Keep the local file until that copy
+   has succeeded (the Off-site page).
+5. If the run stops part-way, run step 2 again: it continues from its record. After it has finished, it says "Already
+   archived" and changes nothing.
+
+The Jobs and Maintenance pages, the LegendKeeper-era pages and `bridge_info` then name the archive file; opening an
+archived job, proposal or journal entry says it is in the archive.
 
 ## Reclaiming the database's space (OPS2) ✋
 
@@ -1212,7 +1252,7 @@ taken just before it (put the env file's single-project lines back first: [Movin
 ## Moving to release directories (OPS4) ✋
 
 Once per server. Before OPS4 the bridge ran from `/opt/lk-bridge/app`, the checkout itself, so every deploy stopped it
-for the install and the build as well. Since OPS4 ([ADR 0136](adr/0136-ops4-faster-deploys-shorter-downtime.md)) the
+for the install and the build as well. Since OPS4 ([ADR 0137](adr/0137-ops4-faster-deploys-shorter-downtime.md)) the
 checkout lives in `/opt/lk-bridge/build`, each built commit in `/opt/lk-bridge/releases/<commit>`, and
 `/opt/lk-bridge/app` is root's link to the running one (the systemd unit is unchanged: it starts whatever the link
 points at). `migrate-to-releases.sh` makes the move; it is installed into `/opt/lk-bridge/bin` by the first deploy of
@@ -1268,6 +1308,7 @@ them. **To go back to the old layout** (not normally needed): `sudo systemctl st
 | the private Node: `deploy/install-node.sh` (§4; again only to change Node's version)     | confirms it is there and root's; never downloads or installs it                             |
 | the users, directories, units, sudo rule and installed scripts (§2, §8)                  | installs a changed deploy script or unit, once GitHub confirms it                            |
 | the move to release directories: `migrate-to-releases.sh` (above)                        | builds the release beside the running one and switches to it                                 |
+| the archive of LegendKeeper's history: `npm run db:archive-lk` ([below](#archiving-legendkeepers-history-ops4-once-)) | nothing: the nightly LegendKeeper snapshot no longer runs |
 |                                                                                           | `npm ci` only when `package-lock.json` or Node's version changed; otherwise reuses the packages |
 
 A deploy never runs `apt`, never downloads Node and never runs `install-node.sh`; when something it needs is missing it

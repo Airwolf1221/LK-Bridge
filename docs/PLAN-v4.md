@@ -313,6 +313,12 @@ inconsistency and clean-up work (as live checks), rulings, authentication, secre
 the live store. Then the owner freezes and backs up the LegendKeeper repository and empties AI REPOSITORY, which becomes
 the writing space tied to the wiki. docs/PLAN.md stops governing.
 
+W7 has less to do since OPS4 ([ADR 0137](adr/0137-ops4-faster-deploys-shorter-downtime.md), 16 December 2026): the
+nightly full LegendKeeper snapshot has stopped (the last one is kept, exempt from retention), and LegendKeeper's history
+(finished jobs, the write journal, final proposals, appraisals, audits and every snapshot but the kept one) has moved
+once out of `bridge.db` into an archive file beside the backups, sent off-site. What is left for W7 is the code that
+reads those tables, and the tables themselves.
+
 ### Stage numbering
 
 Settled by the design record's changes of 12 December 2026: seven stages, W1 the foundation; W2 import, read tools and

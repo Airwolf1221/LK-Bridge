@@ -13,7 +13,7 @@
 : "${LKB_SERVICE:=lk-bridge}"
 : "${LKB_RUNTIME_DIR:=${LKB_ROOT}/runtime}"
 : "${LKB_APP_DIR:=${LKB_ROOT}/app}"
-# OPS4 (ADR 0136): the service's path, LKB_APP_DIR, is a root-owned symbolic link to the running release,
+# OPS4 (ADR 0137): the service's path, LKB_APP_DIR, is a root-owned symbolic link to the running release,
 # ${LKB_RELEASES_DIR}/<commit> (root's directory; each release built by the build user, never written after). The build
 # user fetches, installs and builds in its own persistent checkout, LKB_BUILD_DIR, while the bridge runs.
 : "${LKB_RELEASES_DIR:=${LKB_ROOT}/releases}"

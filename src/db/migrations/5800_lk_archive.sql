@@ -1,4 +1,4 @@
--- OPS4 (ADR 0136, part 5): LegendKeeper's history leaves bridge.db.
+-- OPS4 (ADR 0137, part 5): LegendKeeper's history leaves bridge.db.
 --
 -- `npm run db:archive-lk` (src/db/lk-archive.ts) copies the LegendKeeper-era history into a separate SQLite file beside
 -- the backups (lk-archive-<date>.db.gz), checks it, then deletes it from this database. Once only.

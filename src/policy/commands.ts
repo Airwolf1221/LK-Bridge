@@ -340,7 +340,7 @@ export function createOwnerCommands(d: OwnerCommandDeps): OwnerCommands {
       assertOwner(actor);
       const p = proposals.detail(id);
       if (!p)
-        // OPS4 (ADR 0136): a proposal moved to the LegendKeeper-era archive says where it went.
+        // OPS4 (ADR 0137): a proposal moved to the LegendKeeper-era archive says where it went.
         throw new PolicyError(
           'PROPOSAL_NOT_FOUND',
           withArchivedNote(store.db, 'proposal', id, `Proposal ${id}`, `No proposal ${id}`),

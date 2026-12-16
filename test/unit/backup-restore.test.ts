@@ -217,7 +217,7 @@ describe.skipIf(!tools)('backup.sh and restore.sh --wiki (W2b, ADR 0108)', () =>
   });
 });
 
-describe.skipIf(!tools)('backup.sh is faster and says where the time goes (OPS4, ADR 0136)', () => {
+describe.skipIf(!tools)('backup.sh is faster and says where the time goes (OPS4, ADR 0137)', () => {
   /** A bridge database with a few rows, closed. */
   function bridgeDb(): { dbPath: string; backups: string } {
     dir = mkdtempSync(join(tmpdir(), 'lkb-backup-'));

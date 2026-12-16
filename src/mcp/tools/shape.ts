@@ -213,7 +213,7 @@ export interface ToolDeps {
     readonly primarySince: number | null;
   };
   /**
-   * OPS4 (ADR 0136): the LegendKeeper-era archive: an archived job, journal entry or proposal answers LK_ARCHIVED with
+   * OPS4 (ADR 0137): the LegendKeeper-era archive: an archived job, journal entry or proposal answers LK_ARCHIVED with
    * the file it is in, and bridge_info names it. Absent in tests of the tool layer alone.
    */
   readonly lkArchive?: LkArchiveView | undefined;

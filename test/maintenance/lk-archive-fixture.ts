@@ -1,5 +1,5 @@
 /**
- * OPS4 (ADR 0136, part 5): a bridge database shaped like the live one at the switch-over, for the LegendKeeper-era
+ * OPS4 (ADR 0137, part 5): a bridge database shaped like the live one at the switch-over, for the LegendKeeper-era
  * archive's tests and its measurement. Built through the real migrations; rows are written raw (every NOT NULL column
  * given a plain value unless the fixture names it), so the archive sees exactly the tables it will meet on the server.
  *

@@ -1,7 +1,7 @@
 /**
  * A fake server with a deployable repository, for the end-to-end deploy tests (deploy-env-gate.test.ts,
  * deploy-releases.test.ts): a git "origin" (GitHub's stand-in, with a fake GitHub API that follows it), the developer's
- * working copy that pushes to it, and the server itself in the release layout of OPS4 (ADR 0136):
+ * working copy that pushes to it, and the server itself in the release layout of OPS4 (ADR 0137):
  *
  *   build/                 the build user's checkout (fetched and built by deploy.sh)
  *   releases/<commit>      the running release; releases/HISTORY

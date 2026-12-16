@@ -100,7 +100,7 @@ export function createAdminActions(d: AdminDeps) {
   const proposalIn = (projectId: string, id: string) => {
     const p = policy.proposals.get(id);
     if (!p || p.projectId !== projectId) {
-      // OPS4 (ADR 0136): a LegendKeeper-era proposal moved to the archive says where it went.
+      // OPS4 (ADR 0137): a LegendKeeper-era proposal moved to the archive says where it went.
       const gone = p ? null : d.runtime.lkArchive?.answer('proposal', id, `Proposal ${id}`);
       if (gone) throw new AdminHttpError(410, gone.code, gone.message, { file: gone.file });
       throw new AdminHttpError(404, 'PROPOSAL_NOT_FOUND', `No proposal ${id} in this project`);
