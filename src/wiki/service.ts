@@ -21,6 +21,7 @@ import {
   POS_MIN,
   rangeOf,
   WikiCalendar,
+  withSeconds,
   type DateSpec,
   type Range,
 } from './dates.js';
@@ -449,7 +450,7 @@ export class WikiService {
     // Each Age keeps the named day it began on in the version before (design 2A, changed 12 December 2026).
     const cal = new WikiCalendar(
       (w.calendar_version ?? 0) + 1,
-      definition,
+      withSeconds(definition),
       w.calendar_version !== null ? this.store.calendar(w.id) : undefined,
     );
     const db = this.db;
@@ -952,7 +953,7 @@ export class WikiService {
     const w = this.db
       .prepare<[number], { present: string | null }>('SELECT present FROM wikis WHERE id = ?')
       .get(wikiId);
-    let present: Range | null = null;
+    let present: Range | null;
     try {
       present = w?.present
         ? rangeOf(this.store.calendar(wikiId), JSON.parse(w.present) as DateSpec, () => null)

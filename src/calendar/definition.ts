@@ -75,6 +75,8 @@ export const calendarDefinitionSchema = z
     weekResetsEachMonth: z.boolean().optional(),
     hoursInDay: z.number().int().min(1),
     minutesInHour: z.number().int().min(1),
+    /** W4g.2 (ADR 0137): seconds in a minute, for the wiki (LegendKeeper counts minutes only). */
+    secondsInMinute: z.number().int().min(1).optional(),
     negativeEra: negativeEra.optional(),
     positiveEras: z.array(positiveEra).min(1),
     format: format.optional(),

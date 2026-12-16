@@ -71,7 +71,7 @@ export function overlapsOf(store: WikiStore, wikiId: number, factIds: Iterable<n
       const duplicate = valueKey(f) === valueKey(g);
       // Fewer, surer warnings: only when both certainly hold on some day (the as-of rule's "true" for both), not when
       // a year-only end merely may reach into the other's first day.
-      const day = cal?.minutesPerDay ?? 30 * 60;
+      const day = cal?.perDay ?? 30 * 60 * 60;
       if (Math.max(f.start_hi, g.start_hi) > Math.min(f.end_lo, g.end_lo) + day) continue;
       const pair = [Math.min(f.id, g.id), Math.max(f.id, g.id)].join(':');
       if (seen.has(pair)) continue;
@@ -87,7 +87,7 @@ export function overlapsOf(store: WikiStore, wikiId: number, factIds: Iterable<n
               ? `until ${cal.format(hi - 1, 3)}`
               : hi === POS_MAX
                 ? `from ${cal.format(lo, 3)}`
-                : hi - lo <= cal.minutesPerDay
+                : hi - lo <= cal.perDay
                   ? `on ${cal.format(lo, 3)}`
                   : `from ${cal.format(lo, 3)} to ${cal.format(hi - 1, 3)}`;
       const prop = f.property.replace(/_/g, ' ');

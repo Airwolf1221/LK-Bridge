@@ -87,7 +87,7 @@ export const SPANS_FROM_TIMELINE_RANGES: Upgrade = {
         const d = JSON.parse(r.value_date) as Extract<DateSpec, { kind: 'bounded' }>;
         try {
           const lo = rangeOf(cal, d.from, () => null).lo;
-          if (JSON.stringify(yearDate(cal, lo)) === JSON.stringify(d)) {
+          if (JSON.stringify(yearDate(cal, cal.toEngine(lo))) === JSON.stringify(d)) {
             counts.ageYears++;
             continue;
           }
@@ -455,6 +455,46 @@ export const STORED_OVERLAPS: Upgrade = {
 };
 
 /**
+ * W4g.2 (ADR 0137, the owner's decision 6 of 16 December 2026): time to the second. Each wiki whose calendar counts no
+ * seconds gets a new calendar version with 60 seconds a minute (nothing else in it changes), and every position is
+ * recalculated in seconds, as a calendar change always recalculates them (one housekeeping revision, by `calendar`).
+ * Dates are kept as written; none is moved. Logs the positions recalculated and the time it took.
+ */
+export const CALENDAR_SECONDS: Upgrade = {
+  name: 'w4g2-calendar-seconds',
+  words: 'the calendar given 60 seconds a minute, and every position recalculated in seconds',
+  run(svc) {
+    const wikis = svc.db
+      .prepare<[], { id: number; slug: string; calendar_version: number | null }>(
+        'SELECT id, slug, calendar_version FROM wikis ORDER BY id',
+      )
+      .all();
+    let changed = 0;
+    let had = 0;
+    let recalculated = 0;
+    let questions = 0;
+    const began = Date.now();
+    for (const w of wikis) {
+      if (w.calendar_version === null) continue;
+      const cal = svc.store.calendar(w.id);
+      if (cal.perMinute > 1) {
+        had++;
+        continue;
+      }
+      const r = svc.setCalendar(
+        w.slug,
+        { ...cal.definition, ageStarts: cal.ageStarts, secondsInMinute: 60 },
+        'time to the second: a minute has 60 seconds (W4g.2)',
+      );
+      changed++;
+      recalculated += r.recalculated;
+      questions += r.questions.length;
+    }
+    return { wikis: changed, had, recalculated, questions, ms: Date.now() - began };
+  },
+};
+
+/**
  * W4g.2 (ADR 0137, 2h): the open overlap findings whose two facts are both undated say, in their text, to put the two
  * in order (or give each its period), rather than only that both hold. Only the text changes; each keeps its state.
  */
@@ -558,6 +598,7 @@ export const UPGRADES: Upgrade[] = [
   STORED_OVERLAPS,
   LIFELONG_FIELDS,
   UNDATED_OVERLAPS,
+  CALENDAR_SECONDS,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

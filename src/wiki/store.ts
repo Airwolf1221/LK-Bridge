@@ -19,6 +19,7 @@ import {
   POS_MIN,
   rangeOf,
   WikiCalendar,
+  withSeconds,
   type DateSpec,
   type Range,
 } from './dates.js';
@@ -470,7 +471,8 @@ export class WikiStore {
   // --------------------------------------------------------------------------------------------- wikis
 
   createWiki(slug: string, name: string, calendar: unknown): WikiRow {
-    const cal = new WikiCalendar(1, calendar); // refuses a calendar the engine or the wiki cannot use
+    // Refuses a calendar the engine or the wiki cannot use. W4g.2 (ADR 0137): with seconds.
+    const cal = new WikiCalendar(1, withSeconds(calendar));
     const now = this.now();
     return this.db.transaction(() => {
       const id = Number(

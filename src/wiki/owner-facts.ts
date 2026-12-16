@@ -23,8 +23,8 @@ import { describer } from './asof.js';
 import type { RecurringSpec } from './recurring.js';
 import { IDENTITY_PROPERTIES } from './checks/live.js';
 import { normName } from './checks/names.js';
-import { dateSpecSchema, type DateSpec } from './dates.js';
-import { textDate } from './import/dates.js';
+import { dateSpecSchema, rangeOf, type DateSpec } from './dates.js';
+import { singleDate } from './import/dates.js';
 import { IDENTITY, LABELS } from './reader.js';
 import { readerHref } from './render.js';
 import { nearDuplicates, OWNER_AUTHOR, type ApplyResult } from './revisions.js';
@@ -79,17 +79,15 @@ export interface FormDate {
 }
 
 const HOW =
-  'Try a year such as “5A 910”, a month such as “Isar 5A 910”, or a day such as “Isar 3rd, 5A 910”.';
+  'Try a year such as “5A 910”, a month such as “Isar 5A 910”, a day such as “Isar 3rd, 5A 910”, or a time on a day such as “Isar 3rd, 5A 910, 14:30” (Arkona’s day has 30 hours; “14:30:15” to the second).';
 
 function point(svc: WikiService, slug: string, text: string, what: string) {
   const t = text.trim();
   if (!t) throw new WikiError('INVALID', `Give ${what}. ${HOW}`);
-  const r = textDate(svc.calendar(slug), t);
+  // W4g.2 (ADR 0137): a day may carry its time, to the minute or the second, as the wiki shows it.
+  const r = singleDate(svc.calendar(slug), t, svc.wiki(slug).name);
   if ('why' in r) throw new WikiError('INVALID', `I can’t read “${t}” as a date. ${HOW} (${r.why})`);
-  const d = r.date;
-  if (d.kind !== 'exact' && d.kind !== 'month' && d.kind !== 'year')
-    throw new WikiError('INVALID', `“${t}” is not a single day, month or year. ${HOW}`);
-  return d;
+  return r.date;
 }
 
 function eventOf(svc: WikiService, slug: string, ref: string): EntityRow {
@@ -135,12 +133,7 @@ export function readDateInput(svc: WikiService, slug: string, input: DateInput):
       const to = point(svc, slug, input.to, span ? 'when it ended' : 'the latest it can be');
       date = { kind: input.kind, from, to };
       const cal = svc.calendar(slug);
-      const range = (d: typeof from) =>
-        d.kind === 'year'
-          ? cal.yearRange(d.year)
-          : d.kind === 'month'
-            ? cal.monthRange(d.year, d.month)
-            : cal.dayRange(d.year, d.month, d.day);
+      const range = (d: typeof from) => rangeOf(cal, d, () => null);
       if (range(from).lo > range(to).hi)
         throw new WikiError(
           'INVALID',

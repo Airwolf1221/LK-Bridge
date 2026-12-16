@@ -727,6 +727,44 @@ async function submit(pd: ProjectDeps, mctx: McpToolContext, s: Submit): Promise
 // ============================================================================================ calendar_date
 
 /** “between A and B” as the range “A - B”; null for any other text. */
+/** W4g.2 (ADR 0137): a time of day written after one day, “Azah 16th, 4A 640, 14:30” or “…, 14:30:15”. */
+interface TimeOfDay {
+  readonly day: string;
+  readonly hour: number;
+  readonly minute: number;
+  readonly second?: number;
+  readonly words: string;
+}
+
+export function timeOfDay(text: string): TimeOfDay | null {
+  const m = /^(.+?),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$/u.exec(text);
+  if (!m || /\s-\s|–|\bbetween\b/iu.test(m[1]!)) return null;
+  const two = (n: number) => String(n).padStart(2, '0');
+  const hour = Number(m[2]);
+  const minute = Number(m[3]);
+  const second = m[4] !== undefined ? Number(m[4]) : undefined;
+  return {
+    day: m[1]!.trim(),
+    hour,
+    minute,
+    ...(second !== undefined ? { second } : {}),
+    words: `${two(hour)}:${two(minute)}${second !== undefined ? `:${two(second)}` : ''}`,
+  };
+}
+
+/** Why a time is not one of the calendar's (its day's hours, its hour's minutes, 60 seconds), or null. */
+export function timeProblem(cal: Calendar, t: TimeOfDay, world: string): string | null {
+  const hours = cal.engine.hoursInDay;
+  const minutes = cal.engine.minutesInHour;
+  if (t.hour >= hours)
+    return `${world}’s day has ${hours} hours (0–${hours - 1}); ${t.hour} is not one of them.`;
+  if (t.minute >= minutes)
+    return `${world}’s hour has ${minutes} minutes (0–${minutes - 1}); ${t.minute} is not one of them.`;
+  if (t.second !== undefined && t.second >= 60)
+    return `${world}’s minute has 60 seconds (0–59); ${t.second} is not one of them.`;
+  return null;
+}
+
 export function betweenAsRange(text: string): string | null {
   const m = /^\s*between\s+(.+?)\s+and\s+(.+?)\s*$/iu.exec(text);
   return m ? `${m[1]} - ${m[2]}` : null;
@@ -738,7 +776,7 @@ function calendarDateTool(deps: ToolDeps): McpToolProvider {
     title: 'Read or check a date in the chronology’s calendar',
     access: 'read',
     description:
-      'Reads or converts a date with the same calendar engine the timeline tools use: give `date` (any accepted form), or `minutes` (LegendKeeper minutes, with `detail` 1 year, 2 month or 3 day, and `endMinutes` for a range), or `kcy`. Answers the age, the minutes, the KCY as the tables write it and the text in both styles (`formatted`, as LegendKeeper writes it; `tableFormatted`, as the tables do), or exactly why a date is refused (unknown month, impossible day, outside its era, reversed range). Use it to check a date before create_timeline_event, never to work one out yourself. Forms: "Kumikas 1st, 1A 159" (a day), "4A 881" (a year), "Unknown, 4A 101" (a year, day unknown), "Zahras 4A 367" (a month), "Kumikas 19th, 4A 100 - Meshaph 10th, 4A 102" (a range), "Jehet 11th - 18th, 4A 424", "Kumikas - Azaakh, 4A 180", "4A 881 - 4A 900", "between 4A 100 and 5A 931" (bounded). "Unknown" alone is refused. Cost: none (1 read when the calendar is not cached).',
+      'Reads or converts a date with the calendar engine the timeline tools use: give `date` (any accepted form), `minutes` (LegendKeeper minutes; `detail` 1 year, 2 month, 3 day; `endMinutes` for a range) or `kcy`. Answers the age, minutes, KCY and the text in both styles (`formatted`, as LegendKeeper writes it; `tableFormatted`, as the tables do), or exactly why a date is refused. Check a date with it before create_timeline_event; never work one out yourself. Forms: "Kumikas 1st, 1A 159", "4A 881", "Unknown, 4A 101" (a year), "Zahras 4A 367", "Kumikas 19th, 4A 100 - Meshaph 10th, 4A 102", "Jehet 11th - 18th, 4A 424", "4A 881 - 4A 900", "between 4A 100 and 5A 931" (bounded), and a time after a day, "Azah 16th, 4A 640, 14:30" or "…, 14:30:15": Arkona’s day has 30 hours (0–29) of 60 minutes, a minute 60 seconds. "Unknown" alone is refused. Cost: none (1 read when the calendar is not cached).',
     inputSchema: z.object({
       date: z.string().min(1).max(300).optional().describe('A date in any accepted form.'),
       minutes: z.number().int().optional().describe('LegendKeeper minutes (an event’s start).'),
@@ -831,12 +869,23 @@ function calendarDateTool(deps: ToolDeps): McpToolProvider {
             );
           }
           let p: ParsedDate;
+          let time: TimeOfDay | null = null;
           if (args.minutes !== undefined) {
             const detail = args.detail ?? 3;
             const form = cal.parser.formFor(args.minutes, args.endMinutes ?? null, detail);
             p = cal.parser.result(form, args.minutes, args.endMinutes ?? null, '', config.style.date);
             p = { ...p, input: p.text };
-          } else p = cal.parser.parse(betweenAsRange(args.date!) ?? args.date!, config.style.date);
+          } else {
+            // W4g.2 (ADR 0137): a time after a day, to the minute or the second, checked against the calendar's day.
+            const t = args.date !== undefined ? timeOfDay(args.date) : null;
+            if (t) {
+              const why = timeProblem(cal, t, pd.project.name);
+              if (why) return errorResult({ code: 'DATE_INVALID', message: why }, pd);
+              time = t;
+            }
+            const text = t ? t.day : args.date!;
+            p = cal.parser.parse(betweenAsRange(text) ?? text, config.style.date);
+          }
           // W5a (FB-006): the wiki's “between A and B” (a moment known only to fall between them) is read as the range
           // A - B and said to be bounded, so a date the wiki guide teaches is never refused here.
           const bounded = args.date !== undefined && betweenAsRange(args.date) !== null;
@@ -866,6 +915,16 @@ function calendarDateTool(deps: ToolDeps): McpToolProvider {
               ...ageOf(p.era.id),
               kcy: p.kcy,
               kcyText: formatKcy(p.kcy, config.style.kcy),
+              ...(time
+                ? {
+                    time: time.words,
+                    hour: time.hour,
+                    minute: time.minute,
+                    ...(time.second !== undefined ? { second: time.second } : {}),
+                    // The minute it falls in (LegendKeeper counts minutes; a second is the wiki's alone).
+                    timeMinutes: p.start + time.hour * cal.engine.minutesInHour + time.minute,
+                  }
+                : {}),
             },
             pd,
           );
