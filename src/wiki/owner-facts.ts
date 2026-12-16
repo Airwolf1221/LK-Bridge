@@ -20,6 +20,7 @@
  */
 import * as z from 'zod';
 import { describer } from './asof.js';
+import type { RecurringSpec } from './recurring.js';
 import { IDENTITY_PROPERTIES } from './checks/live.js';
 import { normName } from './checks/names.js';
 import { dateSpecSchema, type DateSpec } from './dates.js';
@@ -228,7 +229,7 @@ export interface FieldInfo {
   readonly key: string;
   readonly label: string;
   /** `name` for the name field (a rename is an edit of the names). */
-  readonly kind: 'text' | 'entity' | 'date' | 'number' | 'enum' | 'name';
+  readonly kind: 'text' | 'entity' | 'date' | 'number' | 'enum' | 'recurring' | 'name';
   /** An enum field's values. */
   readonly values?: readonly string[];
   /** An entity field's types (any when absent). */
@@ -387,7 +388,9 @@ export type FormValue =
   | { readonly entity: { uid: string; name: string; type: string } }
   | { readonly date: FormDate }
   | { readonly number: number }
-  | { readonly enum: string };
+  | { readonly enum: string }
+  /** W4g.2 (ADR 0137): a recurring date, as its words (“every year on Azah 16th”). */
+  | { readonly recurring: string };
 
 /** A fact as its form shows it. */
 export interface FactForm {
@@ -437,6 +440,10 @@ function formValue(svc: WikiService, slug: string, f: FactRow): FormValue {
       return { number: f.value_number! };
     case 'enum':
       return { enum: f.value_text ?? '' };
+    case 'recurring':
+      return {
+        recurring: describer(svc.store, f.wiki_id).recurring(JSON.parse(f.value_date!) as RecurringSpec),
+      };
   }
 }
 
@@ -515,6 +522,7 @@ const valueInputSchema = z.union([
   z.object({ date: dateInputSchema }).strict(),
   z.object({ number: z.number() }).strict(),
   z.object({ enum: z.string().min(1).max(200) }).strict(),
+  z.object({ recurring: z.string().min(1).max(200) }).strict(),
 ]);
 
 /** One change a fact form makes. */
@@ -596,6 +604,10 @@ function valueOp(svc: WikiService, slug: string, field: FieldInfo, v: z.infer<ty
   if ('number' in v) {
     if (want !== 'number') throw new WikiError('INVALID', `${field.label} is not a number.`);
     return { number: v.number };
+  }
+  if ('recurring' in v) {
+    if (want !== 'recurring') throw new WikiError('INVALID', `${field.label} is not a recurring date.`);
+    return { recurring: v.recurring.trim() };
   }
   if (want !== 'enum') throw new WikiError('INVALID', `${field.label} is not one of a list.`);
   return { enum: v.enum };
@@ -716,7 +728,9 @@ export function planFacts(
               ? { date: was.value.date }
               : was.value.kind === 'number'
                 ? { number: was.value.number }
-                : { enum: was.value.value }
+                : was.value.kind === 'recurring'
+                  ? { recurring: was.value.recurring }
+                  : { enum: was.value.value }
         : undefined);
     if (v === undefined) throw new WikiError('INVALID', `Give the ${field.label.toLowerCase()}.`);
     const s = start !== undefined ? start : (was?.start ?? null);

@@ -9,12 +9,13 @@
  * words; any overlap becomes a question for the owner and nothing is overwritten; later work that depends on the
  * reverted change is listed.
  */
+import { checkRecurring, readRecurring, recurringSpecSchema } from './recurring.js';
 import { describer } from './asof.js';
 import {
   AFTER,
   afterOf,
   datedName,
-  livedNameRows,
+  fieldRows,
   namesGiven,
   orderProblems,
   type NameRow,
@@ -115,6 +116,7 @@ import {
   type FactRow,
   type EntityState,
   type FactState,
+  type FactSide,
   type FactValue,
   type ItemKind,
   type ItemState,
@@ -134,6 +136,9 @@ export const valueSchema = z.union([
   z.object({ date: dateSpecSchema }).strict(),
   z.object({ number: z.number() }).strict(),
   z.object({ enum: z.string().min(1) }).strict(),
+  // W4g.2 (ADR 0137): a recurring date, in words (“every year on Azah 16th”, “every week on Firstday, 08:00–20:00”)
+  // or as its parts.
+  z.object({ recurring: z.union([z.string().min(1).max(200), recurringSpecSchema]) }).strict(),
 ]);
 export type ValueInput = z.infer<typeof valueSchema>;
 
@@ -209,6 +214,11 @@ export const opSchema = z.discriminatedUnion('op', [
       op: z.literal('order_names'),
       entity: ref,
       names: z.array(z.string().min(1)).min(2).max(30),
+      /**
+       * W4g (ADR 0137, the owner's decision 4): any one-at-a-time field (a culture, a sequence of offices), its values
+       * given in order as `names`; absent: the names.
+       */
+      field: z.string().min(1).max(60).optional(),
     })
     .strict(),
   /**
@@ -228,6 +238,13 @@ export const opSchema = z.discriminatedUnion('op', [
       entity: ref,
       type: z.string().min(1),
       fields: z.record(z.string(), z.string().min(1)).optional(),
+      /**
+       * W4g.2 (ADR 0137, FB-012): into a type with lives, the first life it makes, the person's own name fact, and the
+       * local reference of the life (assigned when absent).
+       */
+      firstLife: local.optional(),
+      firstLifeUid: uidOf('e'),
+      personNameUid: uidOf('f'),
     })
     .strict(),
   z
@@ -262,6 +279,14 @@ export const opSchema = z.discriminatedUnion('op', [
        * its lives (as must one given with `subject`); otherwise the change is refused, saying whose fact it is.
        */
       of: ref.optional(),
+      /**
+       * W4g.2 (ADR 0137, FB-017): whose side an entity-valued fact was on (a battle's participant): words, or an entity.
+       * null removes it.
+       */
+      side: z
+        .union([z.object({ text: z.string().min(1).max(200) }).strict(), z.object({ entity: ref }).strict()])
+        .nullable()
+        .optional(),
     })
     .strict(),
   z.object({ op: z.literal('retract_fact'), fact: ref, of: ref.optional() }).strict(),
@@ -935,6 +960,12 @@ export class Revisions {
       }
       case 'set_fact':
         return op.fact ? op : { ...op, uid: op.uid ?? u('f') };
+      case 'retype': {
+        const def = this.store.typeDef(wikiId, op.type);
+        return def?.incarnations === true
+          ? { ...op, firstLifeUid: op.firstLifeUid ?? u('e'), personNameUid: op.personNameUid ?? u('f') }
+          : op;
+      }
       case 'link':
         return { ...op, uid: op.uid ?? u('f') };
       case 'create_document':
@@ -1527,11 +1558,26 @@ class Applier {
     return d ? mapAnchors(d, (x) => this.u(x)) : null;
   }
 
+  /** W4g.2 (ADR 0137): a side as given, its entity resolved. */
+  private sideOf(v: { text: string } | { entity: string } | null | undefined): FactSide | null {
+    if (!v) return null;
+    return 'text' in v ? { text: v.text.trim() } : { entity: this.u(v.entity) };
+  }
+
   private value(v: ValueInput): FactValue {
     if ('text' in v) return { kind: 'text', text: v.text };
     if ('entity' in v) return { kind: 'entity', entity: this.u(v.entity) };
     if ('date' in v) return { kind: 'date', date: this.date(v.date)! };
     if ('number' in v) return { kind: 'number', number: v.number };
+    if ('recurring' in v) {
+      const cal = this.store.calendar(this.wiki);
+      const world = this.db
+        .prepare<[number], { name: string }>('SELECT name FROM wikis WHERE id = ?')
+        .get(this.wiki)?.name;
+      const r = typeof v.recurring === 'string' ? readRecurring(cal, v.recurring, world) : v.recurring;
+      checkRecurring(cal, r, world);
+      return { kind: 'recurring', recurring: r };
+    }
     return { kind: 'enum', value: v.enum };
   }
 
@@ -1691,7 +1737,7 @@ class Applier {
       case 'rename_entity':
         return this.renameEntity(o.entity, o.name, o.start, o.retrospective === true);
       case 'order_names':
-        return this.orderNames(o.entity, o.names);
+        return this.orderNames(o.entity, o.names, o.field ?? 'name');
       case 'retype':
         return this.retype(o);
       case 'delete_entity':
@@ -2886,6 +2932,7 @@ class Applier {
             value,
             start: gs.start ? mapAnchors(gs.start, swap) : null,
             end: gs.end ? mapAnchors(gs.end, swap) : null,
+            ...(gs.side && 'entity' in gs.side ? { side: { entity: swap(gs.side.entity) } } : {}),
           },
           this.touched,
         );
@@ -3256,15 +3303,40 @@ class Applier {
         'INVALID',
         `${said} is a life of ${this.store.entity(e.person_id).display_name}: a life is the type its person's lives are.`,
       );
-    if ((from?.incarnations === true) !== (to.incarnations === true))
+    // W4g.2 (ADR 0137, FB-012): into a type with lives, it becomes a person with its first life; the other way stays
+    // refused (which life would it be?).
+    const makesLife = to.incarnations === true && from?.incarnations !== true;
+    if (from?.incarnations === true && to.incarnations !== true)
       throw new WikiError(
         'INVALID',
-        `${said} cannot become a ${to.label}: ${to.incarnations ? `a ${to.label} has lives and a ${from?.label ?? e.type_key} does not` : `a ${from?.label ?? e.type_key} has lives and a ${to.label} does not`}.`,
+        `${said} cannot become ${anA(to.label)}: ${anA(from.label)} has lives and ${anA(to.label)} does not.`,
       );
     const after = this.store.writeEntity(this.wiki, this.rev, e.id, {
       ...this.store.entityState(e),
       type: o.type,
     });
+    // The first life, named as the person is: it takes the names and every life-level fact.
+    let life: EntityRow | null = null;
+    if (makesLife) {
+      this.fresh('entity', o.firstLifeUid);
+      life = this.store.writeEntity(
+        this.wiki,
+        this.rev,
+        null,
+        {
+          type: 'incarnation',
+          person: e.uid,
+          ordinal: 1,
+          slug: this.store.uniqueSlug(this.wiki, addressName(e.display_name, 1), null, 'incarnation'),
+          displayName: e.display_name,
+          deleted: false,
+        },
+        o.firstLifeUid,
+      );
+      this.bind(o.firstLife, 'entity', life.uid);
+    }
+    const lifeLevel = (property: string) =>
+      property === 'name' || property === 'alias' || fieldOf(to, property)?.level === 'incarnation';
     const problems: string[] = [];
     const own = this.store.db
       .prepare<[number], FactRow>('SELECT * FROM facts WHERE subject_id = ? AND deleted = 0 ORDER BY id')
@@ -3272,10 +3344,15 @@ class Applier {
     const moves: { id: number; state: FactState }[] = [];
     for (const f of own) {
       const target = f.property === 'name' ? 'name' : (o.fields?.[f.property] ?? f.property);
-      const state = { ...this.store.factState(f), property: target };
-      const why = this.store.fieldProblem(this.wiki, after, state);
+      const toLife = life !== null && lifeLevel(target);
+      const state = {
+        ...this.store.factState(f),
+        property: target,
+        ...(toLife ? { subject: life!.uid } : {}),
+      };
+      const why = this.store.fieldProblem(this.wiki, toLife ? life! : after, state);
       if (why) problems.push(`its ${f.property} fact ${f.uid}: ${why}`);
-      else if (target !== f.property) moves.push({ id: f.id, state });
+      else if (target !== f.property || toLife) moves.push({ id: f.id, state });
     }
     const incoming = this.store.db
       .prepare<[number], FactRow>('SELECT * FROM facts WHERE value_entity = ? AND deleted = 0 ORDER BY id')
@@ -3293,19 +3370,45 @@ class Applier {
       );
     }
     for (const m of moves) this.store.writeFact(this.wiki, this.rev, m.id, m.state, this.touched);
+    // The person keeps one name, the one it is known by now (as a person made with its first life has).
+    if (life) {
+      this.fresh('fact', o.personNameUid);
+      this.store.writeFact(
+        this.wiki,
+        this.rev,
+        null,
+        this.newFact(e.uid, 'name', { kind: 'text', text: e.display_name }),
+        this.touched,
+        o.personNameUid,
+      );
+    }
   }
 
   /** W4f (ADR 0135, FB-028): each name came after the one before it; no date is written. */
-  private orderNames(entity: string, given: readonly string[]) {
+  private orderNames(entity: string, given: readonly string[], field: string) {
     const e = this.store.entity(this.u(entity));
     const who = `${e.display_name} (${e.uid})`;
-    const rows = livedNameRows(this.db, e.id);
+    if (field !== 'name') {
+      const def = this.store.typeDef(this.wiki, e.type_key);
+      const f = def?.fields.find((x) => x.key === field);
+      if (!f)
+        throw new WikiError(
+          'NOT_A_FIELD',
+          `“${field}” is not a field of ${who}’s type ${e.type_key}${def?.incarnations ? ' (a life-level field is ordered on the life)' : ''}.`,
+        );
+      if (!(f.single ?? SINGLE_VALUED.has(field)))
+        throw new WikiError(
+          'INVALID',
+          `${field} holds many values at once: only a one-at-a-time field has an order. Date its facts instead.`,
+        );
+    }
+    const rows = fieldRows(this.db, e.id, field);
     const all = this.db
       .prepare<[number], { uid: string; value_text: string | null; role: string | null }>(
         "SELECT uid, value_text, role FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0",
       )
       .all(e.id);
-    const names = namesGiven(rows, all, given, who);
+    const names = namesGiven(rows, all, given, who, field);
     const listed = new Set(names.map((n) => n.uid));
     const role = new Map<number, string | null>();
     // The first keeps what it came after, unless that is one of the names now put after it.
@@ -3325,7 +3428,7 @@ class Applier {
     if (problems.length)
       throw new WikiError(
         'ORDER_CONTRADICTS',
-        `The order of ${who}’s names is refused: ${problems.join('; ')}. Give the names in an order their dates allow, or correct the dates first. Nothing was changed.`,
+        `The order of ${who}’s ${field === 'name' ? 'names' : field} is refused: ${problems.join('; ')}. Give the ${field === 'name' ? 'names' : 'values'} in an order their dates allow, or correct the dates first. Nothing was changed.`,
       );
     for (const r of rows) {
       if (!role.has(r.id) || (r.role ?? null) === role.get(r.id)) continue;
@@ -3523,11 +3626,13 @@ class Applier {
       if (o.of !== undefined) this.factOf(f, o.of, 'change');
       if (o.subject !== undefined) this.factOf(f, o.subject, 'move');
       const cur = this.store.factState(f);
-      const { note: curNote, ...rest } = cur;
+      const { note: curNote, side: curSide, ...rest } = cur;
       const note = o.note === undefined ? curNote : (o.note ?? undefined);
+      const side = o.side === undefined ? curSide : (this.sideOf(o.side) ?? undefined);
       const next: FactState = {
         ...rest,
         ...(note !== undefined ? { note } : {}),
+        ...(side !== undefined ? { side } : {}),
         ...(o.subject !== undefined ? { subject: this.u(o.subject) } : {}),
         ...(o.property !== undefined ? { property: o.property } : {}),
         ...(o.role !== undefined ? { role: o.role } : {}),
@@ -3562,6 +3667,7 @@ class Applier {
       sources: (o.sources ?? []).map((x) => this.u(x)),
       rulings: (o.rulings ?? []).map((x) => this.u(x)),
       ...(o.note ? { note: o.note } : {}),
+      ...(o.side ? { side: this.sideOf(o.side)! } : {}),
     };
     this.checkStatus(s);
     this.imageFactRules(s, null);
@@ -4155,6 +4261,7 @@ export function localRefs(ops: readonly Op[]): Record<string, string> {
             : op.op.replace(/_/g, ' ');
     if (r.ref) out[r.ref] = what;
     if (op.op === 'create_entity' && r.firstLife) out[r.firstLife] = `first life of “${op.name}”`;
+    if (op.op === 'retype' && r.firstLife) out[r.firstLife] = `first life of ${op.entity}`;
   }
   return out;
 }
@@ -4198,3 +4305,6 @@ export function nearDuplicates(
   }
   return { same: found.length > 0, near };
 }
+
+/** “a Character”, “an Artefact”. */
+const anA = (label: string) => `${/^[aeiou]/i.test(label) ? 'an' : 'a'} ${label}`;

@@ -1,0 +1,160 @@
+/**
+ * W4g.2 part 2c (ADR 0137; the owner's decision 5 of 16 December 2026, FB-013 and FB-010): a date that recurs, as a
+ * value of its own kind. A festival on Azah 16th every year, a market every week on one weekday from 08:00 to 20:00.
+ *
+ * - every year on a month and day; every month on a day; every week on a weekday (Arkona's week has eight);
+ * - an optional time of day, or a range of times;
+ * - the fact's own start and end say when it applies (a festival kept from 3A 91), as for any fact.
+ *
+ * Months are kept by id, so renaming a month renames it here too; a weekday by its place in the week. Validated against
+ * the calendar: the month exists, the day is in it (in some month, for every month), the weekday is one of the week's,
+ * and the hours, minutes and seconds are the calendar's (Arkona's day has 30 hours).
+ *
+ * W5b's timelines will place each occurrence in a span of years; this module says only what recurs and in what words.
+ */
+import * as z from 'zod';
+import { WikiError } from './store.js';
+import type { WikiCalendar } from './dates.js';
+
+const timeSchema = z
+  .object({
+    hour: z.number().int().min(0),
+    minute: z.number().int().min(0),
+    second: z.number().int().min(0).optional(),
+  })
+  .strict();
+export type TimeOfDay = z.infer<typeof timeSchema>;
+
+export const recurringSpecSchema = z
+  .object({
+    every: z.enum(['year', 'month', 'week']),
+    /** every year: the month's id. */
+    month: z.string().min(1).optional(),
+    /** every year or month: the day of the month. */
+    day: z.number().int().min(1).optional(),
+    /** every week: the weekday's place in the week, from 0. */
+    weekday: z.number().int().min(0).optional(),
+    /** A time of day, or the start of a range of times. */
+    at: timeSchema.optional(),
+    /** The end of a range of times (with `at`). */
+    until: timeSchema.optional(),
+  })
+  .strict();
+export type RecurringSpec = z.infer<typeof recurringSpecSchema>;
+
+const nth = (n: number) => {
+  const t = n % 100;
+  return `${n}${t >= 11 && t <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th')}`;
+};
+const two = (n: number) => String(n).padStart(2, '0');
+const clock = (t: TimeOfDay) =>
+  `${two(t.hour)}:${two(t.minute)}${t.second !== undefined ? `:${two(t.second)}` : ''}`;
+
+const weekdaysOf = (cal: WikiCalendar) => (cal.definition.weekdays ?? []).map((w) => w.name);
+const secondsOf = (cal: WikiCalendar) =>
+  (cal.definition as { secondsInMinute?: number }).secondsInMinute ?? 60;
+const fold = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim();
+
+const refuse = (why: string): never => {
+  throw new WikiError('INVALID', `Not a recurring date: ${why}.`);
+};
+
+/** Throws, in words, unless the spec is one the calendar has; `world` names whose day it is (the wiki's name). */
+export function checkRecurring(cal: WikiCalendar, r: RecurringSpec, world = cal.definition.name): void {
+  const months = cal.definition.months;
+  if (r.every === 'year') {
+    if (r.month === undefined || r.day === undefined) refuse('every year needs a month and a day');
+    if (r.weekday !== undefined) refuse('every year takes a month and day, not a weekday');
+    const m = months.find((x) => x.id === r.month);
+    if (!m) refuse(`the calendar has no month “${r.month}”`);
+    if (r.day! > m!.length) refuse(`${m!.name} has ${m!.length} days`);
+  } else if (r.every === 'month') {
+    if (r.day === undefined) refuse('every month needs a day');
+    if (r.month !== undefined || r.weekday !== undefined) refuse('every month takes a day alone');
+    const longest = Math.max(...months.map((m) => m.length));
+    if (r.day! > longest) refuse(`no month has ${r.day} days (the longest has ${longest})`);
+  } else {
+    if (r.weekday === undefined) refuse('every week needs a weekday');
+    if (r.month !== undefined || r.day !== undefined) refuse('every week takes a weekday alone');
+    const week = weekdaysOf(cal);
+    if (r.weekday! >= week.length) refuse(`the week has ${week.length} days`);
+  }
+  if (r.until && !r.at) refuse('a range of times needs its start');
+  const hours = cal.calendar.engine.hoursInDay;
+  const minutes = cal.calendar.engine.minutesInHour;
+  const seconds = secondsOf(cal);
+  for (const t of [r.at, r.until]) {
+    if (!t) continue;
+    if (t.hour >= hours) refuse(`${world}’s day has ${hours} hours (0–${hours - 1})`);
+    if (t.minute >= minutes) refuse(`an hour has ${minutes} minutes (0–${minutes - 1})`);
+    if (t.second !== undefined && t.second >= seconds)
+      refuse(`a minute has ${seconds} seconds (0–${seconds - 1})`);
+  }
+}
+
+/** “every year on Azah 16th”, “every week on Firstday, 08:00–20:00”. */
+export function recurringWords(cal: WikiCalendar, r: RecurringSpec): string {
+  const when =
+    r.every === 'year'
+      ? `every year on ${cal.monthName(r.month!) ?? r.month} ${nth(r.day!)}`
+      : r.every === 'month'
+        ? `every month on the ${nth(r.day!)}`
+        : `every week on ${weekdaysOf(cal)[r.weekday!] ?? `weekday ${r.weekday! + 1}`}`;
+  if (!r.at) return when;
+  return `${when}, ${clock(r.at)}${r.until ? `–${clock(r.until)}` : ''}`;
+}
+
+const TIME = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
+const timeOf = (s: string): TimeOfDay | null => {
+  const m = TIME.exec(s.trim());
+  if (!m) return null;
+  return { hour: +m[1]!, minute: +m[2]!, ...(m[3] !== undefined ? { second: +m[3] } : {}) };
+};
+
+/**
+ * Reads the words `recurringWords` writes (and their usual variants: “every Azah 16th”, “yearly on …”, “weekly on …”,
+ * “monthly on the 3rd”, a range with “-”, “–” or “to”). Throws in words when they say no recurring date.
+ */
+export function readRecurring(cal: WikiCalendar, words: string, world?: string): RecurringSpec {
+  const text = words.trim().replace(/\s+/g, ' ');
+  // The time or times, after the last comma.
+  let head = text;
+  let at: TimeOfDay | undefined;
+  let until: TimeOfDay | undefined;
+  const comma = text.lastIndexOf(',');
+  if (comma >= 0) {
+    const tail = text.slice(comma + 1).trim();
+    const [a, b] = tail.split(/\s*(?:–|—|-|\bto\b)\s*/);
+    const ta = a ? timeOf(a) : null;
+    if (ta) {
+      at = ta;
+      if (b !== undefined) {
+        const tb = timeOf(b);
+        if (!tb) refuse(`“${tail}” is not a time or a range of times (14:30, or 08:00–20:00)`);
+        until = tb!;
+      }
+      head = text.slice(0, comma).trim();
+    }
+  }
+  const h = fold(head);
+  const times = { ...(at ? { at } : {}), ...(until ? { until } : {}) };
+  let spec: RecurringSpec | null = null;
+  const week = /^(?:every week on|weekly on|every) (.+)$/.exec(h);
+  const month = /^(?:every month on|monthly on) (?:the )?(\d+)(?:st|nd|rd|th)?$/.exec(h);
+  const year = /^(?:every year on|yearly on|annually on|every) (.+?) (\d+)(?:st|nd|rd|th)?$/.exec(h);
+  if (month) spec = { every: 'month', day: +month[1]!, ...times };
+  else if (year) {
+    const m = cal.definition.months.find((x) => fold(x.name) === year[1]);
+    if (m) spec = { every: 'year', month: m.id, day: +year[2]!, ...times };
+  }
+  if (!spec && week) {
+    const i = weekdaysOf(cal).findIndex((w) => fold(w) === week[1]);
+    if (i >= 0) spec = { every: 'week', weekday: i, ...times };
+  }
+  if (!spec)
+    refuse(
+      `“${words}” is not one: write “every year on <month> <day>”, “every month on the <day>” or “every week on <weekday>”, with a time or range after a comma if known`,
+    );
+  checkRecurring(cal, spec!, world);
+  return spec!;
+}

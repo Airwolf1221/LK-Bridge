@@ -49,7 +49,7 @@ interface FormDate {
 interface FieldInfo {
   key: string;
   label: string;
-  kind: 'text' | 'entity' | 'date' | 'number' | 'enum' | 'name';
+  kind: 'text' | 'entity' | 'date' | 'number' | 'enum' | 'recurring' | 'name';
   values?: string[];
   entityTypes?: string[];
   level: 'person' | 'incarnation' | 'any';
@@ -70,7 +70,8 @@ type FormValue =
   | { entity: { uid: string; name: string; type: string } }
   | { date: FormDate }
   | { number: number }
-  | { enum: string };
+  | { enum: string }
+  | { recurring: string };
 
 interface FactFormData {
   fact: string;
@@ -662,7 +663,8 @@ type ValueState =
   | { kind: 'entity'; entity: { uid: string; name: string } | null }
   | { kind: 'date'; date: DateState }
   | { kind: 'number'; number: string }
-  | { kind: 'enum'; value: string };
+  | { kind: 'enum'; value: string }
+  | { kind: 'recurring'; words: string };
 
 function valueState(field: FieldInfo, v: FormValue | null): ValueState {
   switch (field.kind) {
@@ -677,6 +679,8 @@ function valueState(field: FieldInfo, v: FormValue | null): ValueState {
       return { kind: 'number', number: v && 'number' in v ? String(v.number) : '' };
     case 'enum':
       return { kind: 'enum', value: v && 'enum' in v ? v.enum : (field.values?.[0] ?? '') };
+    case 'recurring':
+      return { kind: 'recurring', words: v && 'recurring' in v ? v.recurring : '' };
   }
 }
 
@@ -694,6 +698,8 @@ function valueInput(v: ValueState): unknown {
         : { number: Number(v.number) };
     case 'enum':
       return { enum: v.value };
+    case 'recurring':
+      return v.words.trim() ? { recurring: v.words.trim() } : undefined;
   }
 }
 
@@ -775,6 +781,15 @@ function ValueField({
             </option>
           ))}
         </select>
+      );
+    case 'recurring':
+      return (
+        <input
+          aria-label={label}
+          placeholder="every year on Azah 16th; every week on Naelia, 08:00–20:00"
+          value={value.words}
+          onChange={(e) => onChange({ kind: 'recurring', words: e.target.value })}
+        />
       );
   }
 }

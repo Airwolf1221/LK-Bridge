@@ -429,7 +429,9 @@ export function factSentence(f: FactState, say: Sayer, past = false): string {
           ? say.date(v.date)
           : v.kind === 'number'
             ? String(v.number)
-            : v.value;
+            : v.kind === 'recurring'
+              ? (say.recurring?.(v.recurring) ?? `every ${v.recurring.every}`)
+              : v.value;
   const from = dateWords(say, f.start);
   const until = dateWords(say, f.end);
   const when = [from ? `from ${from}` : '', until ? `until ${until}` : ''].filter(Boolean).join(' ');

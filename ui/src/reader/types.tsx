@@ -11,8 +11,8 @@ import { useReloadOn } from '../hooks';
 import { useProjectApi } from '../project';
 import { useReadApi, useTabTitle } from './common';
 
-type Kind = 'text' | 'entity' | 'date' | 'number' | 'vocabulary';
-const KINDS: readonly Kind[] = ['text', 'entity', 'date', 'number', 'vocabulary'];
+type Kind = 'text' | 'entity' | 'date' | 'number' | 'vocabulary' | 'recurring';
+const KINDS: readonly Kind[] = ['text', 'entity', 'date', 'number', 'vocabulary', 'recurring'];
 
 interface FieldRow {
   key: string;
@@ -22,6 +22,8 @@ interface FieldRow {
   types?: string[];
   level?: 'person' | 'life' | 'either';
   single: boolean;
+  /** W4g (ADR 0137): it holds for the subject's whole life. */
+  lifelong: boolean;
   about?: string;
   facts: number;
   entities: number;
@@ -287,6 +289,7 @@ function AddField({
     types: '',
     level: 'life' as 'person' | 'life',
     single: false,
+    lifelong: false,
     about: '',
   });
   const submit = async (e: FormEvent) => {
@@ -304,6 +307,7 @@ function AddField({
         ...(v.kind === 'entity' && types.length ? { types } : {}),
         ...(t.lives ? { level: v.level } : {}),
         ...(v.single ? { single: true } : {}),
+        ...(v.lifelong ? { lifelong: true } : {}),
         about: v.about.trim(),
       },
     });
@@ -355,6 +359,14 @@ function AddField({
         />{' '}
         One value at a time
       </label>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={v.lifelong}
+          onChange={(e) => setV({ ...v, lifelong: e.target.checked })}
+        />{' '}
+        Lifelong (an undated fact holds for the whole life)
+      </label>
       <Labelled label="A line for agents: what it holds and when to record it">
         <input value={v.about} onChange={(e) => setV({ ...v, about: e.target.value })} required />
       </Labelled>
@@ -400,6 +412,7 @@ function FieldLine({
         <td>
           {holds}
           {f.single ? ' · one at a time' : ''}
+          {f.lifelong ? ' · lifelong' : ''}
         </td>
         {t.lives && (
           <td>{f.level === 'person' ? 'the person' : f.level === 'life' ? 'one life' : 'either'}</td>
@@ -459,7 +472,13 @@ function EditField({
   change: ReturnType<typeof useTypeChange>;
   onClose: () => void;
 }) {
-  const [v, setV] = useState({ label: f.label, about: f.about ?? '', values: '', types: '' });
+  const [v, setV] = useState({
+    label: f.label,
+    about: f.about ?? '',
+    values: '',
+    types: '',
+    lifelong: f.lifelong,
+  });
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const values = list(v.values);
@@ -472,6 +491,7 @@ function EditField({
       ...(v.about.trim() && v.about.trim() !== (f.about ?? '') ? { about: v.about.trim() } : {}),
       ...(values.length ? { addValues: values } : {}),
       ...(types.length ? { addTypes: types } : {}),
+      ...(v.lifelong !== f.lifelong ? { lifelong: v.lifelong } : {}),
     });
     if (ok) onClose();
   };
@@ -493,6 +513,14 @@ function EditField({
           <input value={v.types} onChange={(e) => setV({ ...v, types: e.target.value })} />
         </Labelled>
       )}
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={v.lifelong}
+          onChange={(e) => setV({ ...v, lifelong: e.target.checked })}
+        />{' '}
+        Lifelong (an undated fact holds for the whole life)
+      </label>
       <p>
         <button type="submit" disabled={c.busy}>
           Save

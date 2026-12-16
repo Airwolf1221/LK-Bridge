@@ -6,11 +6,13 @@
  * stands, open questions, an institution's lifecycle. Write: open a revision (optionally in a workstream), add
  * operations, preview, apply, revert; `edit` wraps a single change in a revision. Calendars and types are versioned data.
  */
-import { nameOrder, type OrderStanding } from './name-order.js';
+import type { RecurringSpec } from './recurring.js';
+import { fieldRows, nameOrder, orderOf, type NameOrder, type OrderStanding } from './name-order.js';
 import { collectionChangeWords } from './collection-store.js';
 import { typeChangeWords } from './type-changes.js';
 import type { Narrative, Superseded } from './narrative.js';
-import { judge, judgeEventDate, describer, type Judgement } from './asof.js';
+import { judge, judgeEventDate, describer, type Judgement, type UndatedContext } from './asof.js';
+import { LifeSpans } from './checks/live.js';
 import {
   datePointSchema,
   dateSpecSchema,
@@ -71,8 +73,12 @@ export interface FactView {
     | string
     | number
     | { readonly entity: string; readonly name: string }
-    | { readonly date: DateSpec; readonly text: string };
+    | { readonly date: DateSpec; readonly text: string }
+    /** W4g.2 (ADR 0137): a recurring date, its parts and its words. */
+    | { readonly recurring: RecurringSpec; readonly text: string };
   readonly start: string | null;
+  /** W4g.2 (ADR 0137, FB-017): whose side an entity-valued fact was on (a participant's), words or an entity. */
+  readonly side?: { readonly text: string } | { readonly entity: string; readonly name: string };
   readonly end: string | null;
   /** Established is the default and is never marked (design 3A). */
   readonly canon: 'established' | 'deduction' | 'unresolved';
@@ -151,6 +157,8 @@ export interface AsOf {
     role: string | null;
     date: string;
     via: string;
+    /** W4g.2 (ADR 0137, FB-017): the side it took part on, in words, when one is given. */
+    side?: string;
     /**
      * W4d.1 (ADR 0128): whether it was going on (a span: true throughout) or happened (one moment) within the date:
      * true, or possibly when its date is not precise enough to say.
@@ -884,7 +892,9 @@ export class WikiService {
             ? s.value.number
             : s.value.kind === 'entity'
               ? { entity: s.value.entity, name: this.store.entity(s.value.entity).display_name }
-              : { date: s.value.date, text: say.date(s.value.date) };
+              : s.value.kind === 'recurring'
+                ? { recurring: s.value.recurring, text: say.recurring(s.value.recurring) }
+                : { date: s.value.date, text: say.date(s.value.date) };
     return {
       fact: f.uid,
       subject: s.subject,
@@ -901,6 +911,14 @@ export class WikiService {
       ...(s.rulings.length ? { rulings: s.rulings } : {}),
       ...(s.document ? { document: s.document } : {}),
       ...(s.note ? { note: s.note } : {}),
+      ...(s.side
+        ? {
+            side:
+              'entity' in s.side
+                ? { entity: s.side.entity, name: this.store.entity(s.side.entity).display_name }
+                : { text: s.side.text },
+          }
+        : {}),
     };
   }
 
@@ -916,8 +934,94 @@ export class WikiService {
   }
 
   /** W4a: one fact judged at a query interval (as `asOf` judges each). */
-  asOfFact(f: FactRow, q: Range, say = describer(this.store, f.wiki_id)): FactAt {
-    return { ...this.factView(f, say), ...judge(this.store, f, q, say) };
+  asOfFact(
+    f: FactRow,
+    q: Range,
+    say = describer(this.store, f.wiki_id),
+    ctx = this.undatedContext(f.wiki_id),
+  ): FactAt {
+    return { ...this.factView(f, say), ...judge(this.store, f, q, say, ctx) };
+  }
+
+  /**
+   * W4g (ADR 0137, the owner's decision 3): what an as-of answer needs for undated facts: each field's lifelong flag, the
+   * subject's life (a person's: its lives', first to last), and the world's present. Built once per answer.
+   */
+  undatedContext(wikiId: number): UndatedContext {
+    const spans = new LifeSpans(this.store, wikiId);
+    const w = this.db
+      .prepare<[number], { present: string | null }>('SELECT present FROM wikis WHERE id = ?')
+      .get(wikiId);
+    let present: Range | null = null;
+    try {
+      present = w?.present
+        ? rangeOf(this.store.calendar(wikiId), JSON.parse(w.present) as DateSpec, () => null)
+        : null;
+    } catch {
+      present = null;
+    }
+    const lifelong = new Map<string, boolean>();
+    const lives = this.db.prepare<[number], { id: number }>(
+      'SELECT id FROM entities WHERE person_id = ? AND deleted = 0 ORDER BY ordinal',
+    );
+    const lifeOf = new Map<number, ReturnType<UndatedContext['life']>>();
+    const orders = new Map<string, NameOrder>();
+    return {
+      present,
+      order: (f) => {
+        const k = `${f.subject_id}|${f.property}`;
+        let o = orders.get(k);
+        if (!o) {
+          o = orderOf(fieldRows(this.db, f.subject_id, f.property));
+          orders.set(k, o);
+        }
+        if (!o.ordered || !o.orderOnly.has(f.id)) return null;
+        const i = o.sequence.findIndex((r) => r.id === f.id);
+        const before = o.sequence[i - 1];
+        const after = o.sequence[i + 1];
+        const words = [
+          before ? `after ${before.value_text ?? ''}` : '',
+          after ? `before ${after.value_text ?? ''}` : '',
+        ]
+          .filter(Boolean)
+          .join(', ');
+        return {
+          standing: o.standing.get(f.id) === 'current' ? 'current' : 'former',
+          words: words || 'in order',
+        };
+      },
+      lifelong: (f) => {
+        const e = this.store.entity(f.subject_id);
+        const k = `${e.type_key}|${f.property}`;
+        let v = lifelong.get(k);
+        if (v === undefined) {
+          v =
+            this.store.typeDef(wikiId, e.type_key)?.fields.find((x) => x.key === f.property)?.lifelong ===
+            true;
+          lifelong.set(k, v);
+        }
+        return v;
+      },
+      life: (id) => {
+        if (lifeOf.has(id)) return lifeOf.get(id)!;
+        const range = (b: { range: Range } | null) => b?.range ?? null;
+        const own = spans.existence(id);
+        let out: ReturnType<UndatedContext['life']> = own
+          ? { begin: range(own.begin), end: range(own.end), words: own.words }
+          : null;
+        if (!out) {
+          // A person: from its first life's beginning to its last life's end.
+          const ls = lives.all(id).map((l) => spans.existence(l.id));
+          if (ls.length && ls.every((x) => x !== null)) {
+            const first = ls[0]!;
+            const last = ls[ls.length - 1]!;
+            out = { begin: range(first.begin), end: range(last.end), words: first.words };
+          }
+        }
+        lifeOf.set(id, out);
+        return out;
+      },
+    };
   }
 
   private factsAt(
@@ -925,6 +1029,7 @@ export class WikiService {
     q: Range,
     say: ReturnType<typeof describer>,
     includeFalse: boolean,
+    ctx: UndatedContext,
   ): FactAt[] {
     const rows = this.db
       .prepare<[number], FactRow>(
@@ -939,6 +1044,7 @@ export class WikiService {
         f.property === 'died' && f.end_date !== null ? { ...f, end_lo: POS_MAX, end_hi: POS_MAX } : f,
         q,
         say,
+        ctx,
       );
       if (j.truth === 'false' && !includeFalse) continue;
       const view = this.factView(f, say);
@@ -962,7 +1068,8 @@ export class WikiService {
     const e = this.entityRow(w, ref);
     const say = describer(this.store, w.id);
     const q = this.queryRange(w, date);
-    const facts = this.factsAt(e.id, q, say, o.includeFalse === true);
+    const ctx = this.undatedContext(w.id);
+    const facts = this.factsAt(e.id, q, say, o.includeFalse === true, ctx);
     const lives = this.db
       .prepare<[number], { id: number; uid: string; ordinal: number; display_name: string }>(
         'SELECT id, uid, ordinal, display_name FROM entities WHERE person_id = ? AND deleted = 0 ORDER BY ordinal',
@@ -979,7 +1086,7 @@ export class WikiService {
     const rank = (t: string) => ['true', 'possibly', 'contested', 'unresolved'].indexOf(t);
     const seen = new Map<number, number>();
     for (const p of parts) {
-      const j = judge(this.store, p, q, say);
+      const j = judge(this.store, p, q, say, ctx);
       if (j.truth === 'false') continue;
       const at = seen.get(p.subject_id);
       if (at !== undefined) {
@@ -995,7 +1102,7 @@ export class WikiService {
           "SELECT * FROM facts WHERE subject_id = ? AND property = 'phase' AND deleted = 0 ORDER BY start_lo, id",
         )
         .all(rel.id)
-        .map((f) => ({ ...this.factView(f, say), ...judge(this.store, f, q, say) }))
+        .map((f) => ({ ...this.factView(f, say), ...judge(this.store, f, q, say, ctx) }))
         .filter((f) => f.truth !== 'false');
       relationships.push({
         uid: rel.uid,
@@ -1009,7 +1116,7 @@ export class WikiService {
       uid: l.uid,
       ordinal: l.ordinal,
       name: l.display_name,
-      facts: this.factsAt(l.id, q, say, o.includeFalse === true),
+      facts: this.factsAt(l.id, q, say, o.includeFalse === true, ctx),
     }));
     // A name held then: the entity's own name facts, then its lives' (a life may carry the name it lived under).
     // W4f (ADR 0135, FB-028): a name placed only by an order of names has no date: never claimed for this one.
@@ -1076,9 +1183,11 @@ export class WikiService {
           value_date: string;
           value_lo: number;
           value_hi: number;
+          side: string | null;
         }
       >(
-        `SELECT ev.uid, ev.display_name, p.role, p.value_entity, d.value_date, d.value_lo, d.value_hi
+        `SELECT ev.uid, ev.display_name, p.role, p.value_entity, d.value_date, d.value_lo, d.value_hi,
+                COALESCE((SELECT display_name FROM entities WHERE id = p.side_entity), p.side_text) AS side
            FROM facts p JOIN entities ev ON ev.id = p.subject_id
            JOIN facts d ON d.subject_id = ev.id AND d.property = 'date' AND d.deleted = 0
           WHERE p.property = 'participant' AND p.deleted = 0 AND p.value_entity IN (${marks})
@@ -1096,6 +1205,7 @@ export class WikiService {
           role: r.role,
           date: say.date(d),
           via: this.store.uidOf('entity', r.value_entity),
+          ...(r.side ? { side: r.side } : {}),
           truth: truth === 'true' ? ('true' as const) : ('possibly' as const),
         };
       });
@@ -1117,8 +1227,9 @@ export class WikiService {
       )
       .all(w.id, property, q.hi, q.lo, o.limit ?? 1000);
     const out: FactAt[] = [];
+    const ctx = this.undatedContext(w.id);
     for (const f of rows) {
-      const j = judge(this.store, f, q, say);
+      const j = judge(this.store, f, q, say, ctx);
       if (j.truth !== 'false') out.push({ ...this.factView(f, say), ...j });
     }
     return out;
@@ -2551,6 +2662,7 @@ export class WikiService {
         }
       },
       date: (x) => d.date(x),
+      recurring: (r) => d.recurring(r),
       documentName: (uid) => {
         try {
           return this.store.document(uid).name;

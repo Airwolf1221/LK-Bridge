@@ -9,7 +9,7 @@ import { recalculateContests } from './contests.js';
 import { Findings, type FindingRow } from './checks/findings.js';
 import { recheckFindings, resolveDuplicateFindings } from './checks/recheck.js';
 import { mentionSyntaxFound } from './checks/live.js';
-import { overlapFindings, singleFieldFacts } from './checks/overlaps.js';
+import { overlapFindings, singleFieldFacts, undatedOverlapText } from './checks/overlaps.js';
 import { yearDate } from './import/dates.js';
 import { VESSEL } from './import/mapping.js';
 import { PRONOUNS_FIELD } from './pronouns.js';
@@ -454,6 +454,92 @@ export const STORED_OVERLAPS: Upgrade = {
   },
 };
 
+/**
+ * W4g.2 (ADR 0137, 2h): the open overlap findings whose two facts are both undated say, in their text, to put the two
+ * in order (or give each its period), rather than only that both hold. Only the text changes; each keeps its state.
+ */
+export const UNDATED_OVERLAPS: Upgrade = {
+  name: 'w4g2-undated-overlaps',
+  words:
+    'open overlap findings between two undated facts reworded: put them in order, or give each its period',
+  run(svc) {
+    const rows = svc.db
+      .prepare<[], { id: number; text: string; details: string }>(
+        "SELECT id, text, details FROM findings WHERE kind = 'overlap' AND state = 'open' ORDER BY id",
+      )
+      .all();
+    const set = svc.db.prepare<[string, number]>('UPDATE findings SET text = ? WHERE id = ?');
+    let undated = 0;
+    let rewritten = 0;
+    for (const r of rows) {
+      const d = JSON.parse(r.details) as { facts?: string[]; duplicate?: boolean; property?: string };
+      if (d.duplicate || d.facts?.length !== 2) continue;
+      const pair = d.facts.map((u) => {
+        try {
+          return svc.store.fact(u);
+        } catch {
+          return null;
+        }
+      });
+      const [f, g] = pair;
+      if (!f || !g || f.start_date || f.end_date || g.start_date || g.end_date) continue;
+      undated++;
+      const text = undatedOverlapText(
+        svc.store.entity(f.subject_id).display_name,
+        f.property.replace(/_/g, ' '),
+        f.property,
+        [f, g],
+        svc.store,
+      );
+      if (text === r.text) continue;
+      set.run(text, r.id);
+      rewritten++;
+    }
+    return { open: rows.length, undated, rewritten };
+  },
+};
+
+/**
+ * W4g (ADR 0137, the owner's decision 3 of 16 December 2026): a character's race (`species`) and soul are lifelong: an
+ * undated fact of either holds across the whole life. Made so as a type change (one revision by the import, on Review
+ * with Revert) where the character type has the field and it is not lifelong yet; no fact changes.
+ */
+export const LIFELONG_FIELDS: Upgrade = {
+  name: 'w4g-lifelong-fields',
+  words: 'the character fields species and soul made lifelong (an undated fact holds across the life)',
+  run(svc) {
+    const wikis = svc.db
+      .prepare<[], { id: number; slug: string }>('SELECT id, slug FROM wikis ORDER BY id')
+      .all();
+    let made = 0;
+    let had = 0;
+    for (const w of wikis) {
+      const def = svc.store.typeDef(w.id, 'character');
+      if (!def) continue;
+      const ops = [];
+      for (const key of ['species', 'soul']) {
+        const f = def.fields.find((x) => x.key === key);
+        if (!f) continue;
+        if (f.lifelong) had++;
+        else ops.push({ op: 'change_field' as const, type: 'character', field: key, lifelong: true });
+      }
+      if (!ops.length) continue;
+      svc.edit(
+        w.slug,
+        {
+          author: IMPORTER,
+          tool: 'import',
+          summary:
+            'Lifelong fields (W4g, ADR 0137; the owner’s decision 3): species and soul hold across the life',
+        },
+        ops,
+      );
+      made += ops.length;
+    }
+    return { wikis: wikis.length, made, had };
+  },
+};
+
 export const UPGRADES: Upgrade[] = [
   SPANS_FROM_TIMELINE_RANGES,
   CONTESTS_RECALCULATED,
@@ -470,6 +556,8 @@ export const UPGRADES: Upgrade[] = [
   IDENTITY_COPY_RETIRED,
   ESCAPED_MENTIONS,
   STORED_OVERLAPS,
+  LIFELONG_FIELDS,
+  UNDATED_OVERLAPS,
 ];
 
 /** Runs each upgrade the file has not had yet, in order, each in its own transaction; returns those run now. */

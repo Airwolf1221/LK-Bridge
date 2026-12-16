@@ -990,6 +990,42 @@ function EntityArticle({
             <UndatedNote show={page.sidebar.facts.some((f) => f.importedUndated)} />
           </section>
         )}
+        {(page.sidebar.participants?.length ?? 0) > 0 && (
+          <section>
+            <h2>Participants</h2>
+            {page.sidebar.participants!.map((g, i) => (
+              <div key={i}>
+                {page.sidebar.participants!.length > 1 || g.side ? (
+                  <h3 className="small-text">
+                    {g.side ? (
+                      g.side.href ? (
+                        <WLink href={g.side.href}>{g.side.name}</WLink>
+                      ) : (
+                        g.side.name
+                      )
+                    ) : (
+                      'No side given'
+                    )}
+                  </h3>
+                ) : null}
+                <ul className="plain-list">
+                  {g.participants.map((p) => (
+                    <li key={p.fact}>
+                      <WLink href={p.href}>{p.name}</WLink>
+                      {p.role && <span className="muted small-text"> · {p.role.replace(/_/g, ' ')}</span>}
+                      {p.truth !== 'true' && (
+                        <span className="muted small-text" title={p.reason}>
+                          {' '}
+                          ({p.truth})
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </section>
+        )}
         {page.sidebar.links.length > 0 && (
           <section>
             <h2>Dependencies and related sources</h2>

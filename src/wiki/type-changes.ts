@@ -37,7 +37,8 @@ const label = z.string().min(1).max(80);
 const about = z.string().min(1).max(300);
 
 /** The value kinds as agents and the owner say them (`vocabulary` is stored as `enum`). */
-export const FIELD_KINDS = ['text', 'entity', 'date', 'number', 'vocabulary'] as const;
+// W4g.2 (ADR 0137): `recurring`, a date that comes round again.
+export const FIELD_KINDS = ['text', 'entity', 'date', 'number', 'vocabulary', 'recurring'] as const;
 export type FieldKind = (typeof FIELD_KINDS)[number];
 
 /** A new field, as given. */
@@ -54,6 +55,8 @@ export const typeFieldInputSchema = z
     level: z.enum(['person', 'life']).optional(),
     /** It holds one value at a time (a second that overlaps is warned of); many when absent. */
     single: z.boolean().optional(),
+    /** W4g (ADR 0137): it holds for the subject's whole life (an undated fact of it is true across the life). */
+    lifelong: z.boolean().optional(),
     /** A line for agents: what the field holds and when to record it. */
     about,
   })
@@ -87,6 +90,8 @@ export const changeFieldSchema = z
     removeTypes: z.array(z.string().min(1)).min(1).optional(),
     value: z.enum(FIELD_KINDS).optional(),
     single: z.boolean().optional(),
+    /** W4g (ADR 0137): it holds for the subject's whole life, or (false) no longer. */
+    lifelong: z.boolean().optional(),
   })
   .strict();
 export const removeFieldSchema = z
@@ -312,6 +317,7 @@ function fieldFrom(
     ...(f.types ? { entityTypes: [...new Set(f.types)] } : {}),
     ...(f.level ? { level: f.level === 'life' ? 'incarnation' : 'person' } : {}),
     ...(f.single !== undefined ? { single: f.single } : {}),
+    ...(f.lifelong ? { lifelong: true } : {}),
     about: f.about,
   });
 }
@@ -492,10 +498,12 @@ function changed(
     if (entityTypes.length === 0)
       throw new WikiError('INVALID', `${old.key} must still name at least one type.`);
   }
-  const { values: _v, entityTypes: _t, ...rest } = old;
+  const { values: _v, entityTypes: _t, lifelong: _l, ...rest } = old;
+  const lifelong = op.lifelong ?? old.lifelong;
   return fieldSchema.parse({
     ...rest,
     value,
+    ...(lifelong ? { lifelong: true } : {}),
     ...(op.label ? { label: op.label } : {}),
     ...(op.about ? { about: op.about } : {}),
     ...(op.single !== undefined ? { single: op.single } : {}),
@@ -675,7 +683,7 @@ export function typeOpWords(op: TypeOp): string {
     case 'add_field':
       return `adds the field ${op.field.key} “${op.field.label}” (${op.field.value}${op.field.level ? `, of ${op.field.level === 'life' ? 'one life' : 'the person'}` : ''}) to ${op.type}`;
     case 'change_field':
-      return `changes the field ${op.type}.${op.field}${op.addValues ? `: values ${op.addValues.join(', ')} added` : ''}${op.addTypes ? `: may name ${op.addTypes.join(', ')}` : ''}${op.label ? `: “${op.label}”` : ''}`;
+      return `changes the field ${op.type}.${op.field}${op.addValues ? `: values ${op.addValues.join(', ')} added` : ''}${op.addTypes ? `: may name ${op.addTypes.join(', ')}` : ''}${op.label ? `: “${op.label}”` : ''}${op.lifelong === true ? ': lifelong' : op.lifelong === false ? ': no longer lifelong' : ''}`;
     case 'remove_field':
       return `removes the field ${op.field} from ${op.type}`;
     case 'change_type':
@@ -694,6 +702,8 @@ export interface TypeFieldRow {
   /** For a type with lives: where a fact of it belongs. */
   readonly level?: 'person' | 'life' | 'either';
   readonly single: boolean;
+  /** W4g (ADR 0137): it holds for the subject's whole life. */
+  readonly lifelong: boolean;
   readonly about?: string;
   /** How many facts use it, and on how many entities (for a life-level field: on the lives). */
   readonly facts: number;
@@ -777,6 +787,7 @@ export function typesPage(
             }
           : {}),
         single: f.key === 'name' ? false : (f.single ?? single(f.key)),
+        lifelong: f.lifelong === true,
         ...(f.about ? { about: f.about } : {}),
         facts: use.facts,
         entities: use.entities,

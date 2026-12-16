@@ -110,8 +110,12 @@ const valueArg = z
     z.object({ entity: ref('An entity by uid, address or name.') }).strict(),
     z.object({ date: date('A date in the world’s calendar.') }).strict(),
     z.object({ enum: z.string().min(1) }).strict(),
+    z
+      .object({ recurring: z.string().min(1).max(200) })
+      .strict()
+      .describe('W4g.2: a recurring date, “every year on Azah 16th”, “every week on Naelia, 08:00–20:00”.'),
   ])
-  .describe('Text, a number, {entity}, {date} or {enum}.');
+  .describe('Text, a number, {entity}, {date}, {enum} or {recurring}.');
 
 const factArg = z
   .object({
@@ -140,6 +144,13 @@ const factArg = z
       .nullable()
       .optional(),
     note: z.string().min(1).max(500).nullable().optional(),
+    side: z
+      .union([z.string().min(1).max(200), z.object({ entity: ref('The side as an entity.') }).strict()])
+      .nullable()
+      .optional()
+      .describe(
+        'A participant’s side: words, or {entity}; null removes it. With role attacker, defender or mediator.',
+      ),
     retract: z.literal(true).optional().describe('Retract the fact (it stays in history).'),
   })
   .strict();
@@ -288,7 +299,9 @@ export function wikiWriteTools(
           ? { entity: entityOf(c, v.entity, revision) }
           : 'date' in v
             ? { date: dateOf(c.svc, c.slug, v.date) }
-            : { enum: v.enum };
+            : 'recurring' in v
+              ? { recurring: v.recurring }
+              : { enum: v.enum };
 
   /**
    * W5a (FB-018): raw operations take the value forms wiki_set_facts takes: a value written as text or a number, and a
@@ -368,6 +381,16 @@ export function wikiWriteTools(
           ...(point ? { point } : f.point !== undefined ? { point: f.point } : {}),
           ...(f.question !== undefined && !point && f.point === undefined ? { question: f.question } : {}),
           ...(f.note !== undefined ? { note: f.note } : {}),
+          ...(f.side !== undefined
+            ? {
+                side:
+                  f.side === null
+                    ? null
+                    : typeof f.side === 'string'
+                      ? { text: f.side }
+                      : { entity: entityOf(c, f.side.entity, revision) },
+              }
+            : {}),
         },
       ];
     });
@@ -666,7 +689,7 @@ export function wikiWriteTools(
     title: 'Set facts of a wiki entity',
     access: 'write',
     description:
-      'Sets, changes or retracts facts of one entity: each with its property, value (text, number, {entity}, {date}), role, the dates it holds from and until, and its canon (established, a deduction citing its sources, or unresolved citing an unresolved point: point, or pointText to record one). Dates are written in the world’s calendar. Applied at once unless revision is given. Cost: none (the wiki only).',
+      'Sets, changes or retracts facts of one entity: each with its property, value (text, number, {entity}, {date}, or {recurring}: “every year on Azah 16th”), role (and a participant’s side: words or {entity}), the dates it holds from and until, and its canon (established, a deduction citing its sources, or unresolved citing an unresolved point: point, or pointText to record one). Dates are written in the world’s calendar. Applied at once unless revision is given. Cost: none (the wiki only).',
     inputSchema: z.object({
       entity: ref('The entity (uid, address or name) the new facts are about.'),
       facts: z.array(factArg).min(1).max(100),
@@ -1265,7 +1288,7 @@ export const WIKI_GUIDE: Record<string, string> = {
   time: 'Dates are in the world’s calendar, at the precision known: “3A 91”, “Surion, 3A 91”, “Surion 17th, 3A 91”, or a day with its time, “Surion 17th, 3A 91, 14:30”; calendar_date reads and orders them (never assume the months’ order). A span lasted from one date to another (“Surion 17th - 27th, 3A 91”: true throughout), while “between A and B” is one moment known only to fall between them. Every form the wiki shows a date in reads back as input: “c. 3A 91 (± 5 years)”, “unknown (by 3A 91)” or “by 3A 91”, “at <event>”, “after <event>”, “before <event>”. Write an event that lasted as a span, never as its beginning alone; a fact’s start and end are each one moment, and a birth or a death is a moment. An end known only to come before a date is end “before X”: it ended between start and X. A death may have an end, its resuscitation (end on the died fact), the last moment dead: from the next moment the death is still true, and undone. A life ends at its last death without one. Topic order: names in order, periods, overlaps, as-of.',
   // W4g (ADR 0136): split from time (each topic under 1,600 characters).
   order:
-    'A name others gave later (a posthumous regnal number) is retrospective (wiki_rename retrospective: true), never lived under; one recorded as lived under is marked so with wiki_set_facts (role retrospective), reopening the name it ended (end null). Names known in order but not dated: order_names {entity, names: [earliest … latest]}; no date is written, and an order the dates contradict is refused. The last not ended is current, earlier ones formerly, an unplaced one also known as. A period includes its end day: a fact that ends on Isar 1st holds that day, so a reign that ends as the next begins ends the day before. Two overlapping facts of a one-at-a-time property (a sovereign, a home port) are warned of in the preview and raised as an overlap finding at apply, never refused; the same value twice is named a duplicate: retract one. As of a date (wiki_entity asOf, wiki_as_of) each fact is true, possibly (its dates may or may not reach the date) or false, and nameAsOf is the name it lived under then.',
+    'A name others gave later (a posthumous regnal number) is retrospective (wiki_rename retrospective: true), never lived under; one recorded as lived under is marked so with wiki_set_facts (role retrospective), reopening the name it ended (end null). Values known in order but not dated: order_names {entity, field (default name; or any one-at-a-time field, a culture), names: [earliest … latest]}; no date is written, and an order the dates contradict is refused. The last not ended is current, earlier ones before it (possibly, at a past date: placed only by the order); names show formerly and also known as. An undated fact of a lifelong field (species, soul) holds for its subject’s whole life; any other undated fact holds at the present and possibly before (not dated: known only by the present). A period includes its end day: a fact that ends on Isar 1st holds that day, so a reign that ends as the next begins ends the day before. Two overlapping facts of a one-at-a-time property (a sovereign, a home port) are warned of in the preview and raised as an overlap finding at apply, never refused; the same value twice is named a duplicate: retract one. As of a date (wiki_entity asOf, wiki_as_of) each fact is true, possibly (its dates may or may not reach the date) or false, and nameAsOf is the name it lived under then.',
   findings:
     'Live checks run after each revision applies: a fact outside its subject’s life (lifespan), prose that contradicts an identity fact, or says someone was called a name not held at its clause’s date (prose; a later name may refer back), a deduction whose sources changed (deduction), a one-at-a-time field holding two values, or one twice, at once (overlap), and a block holding mention syntax as text (mention: repair the mention). Only an integrity failure refuses a revision; the rest leave it applied with findings (verified when it has none). wiki_findings lists them by entity, kind or revision: put one right with a revision and it closes on its own; only the owner dismisses one. wiki_open_questions lists the owner’s questions and their answers (with the ruling an answer became): read the answers before you work on what they name. Unresolved points are not questions: wiki_entity lists an entity’s points.',
   workstreams:
