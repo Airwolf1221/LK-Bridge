@@ -56,6 +56,9 @@ type or a field is an edit, not a release.
 - A reference stores which entity it points to and the words written. It follows the entity's current name only if it
   was written that way.
 - So renaming an entity never rewrites historical wording.
+- A name, a given name and a surname are each one at a time (the owner's decision, 17 December 2026; ADR 0150): a new
+  one ends the old the day before. Names used alongside one another are aliases or epithets; a retrospective name was
+  never lived under. Two lived names at once are warned of and raised as an overlap finding, never refused.
 
 **D.** One entity has several named documents.
 

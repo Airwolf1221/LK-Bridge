@@ -325,6 +325,15 @@ export class WikiCalendar {
     return { lo, hi: lo + 1 };
   }
 
+  /**
+   * W4i (ADR 0150): the day a position falls in, as a day of the calendar (KCY year, month id, day): the day before a
+   * date is the day holding the position just before it. From the engine's own resolution: nothing worked out by hand.
+   */
+  dayAt(pos: number): { kind: 'exact'; year: number; month: string; day: number } {
+    const m = this.calendar.engine.resolve(this.toEngine(pos));
+    return { kind: 'exact', year: m.kcy, month: this.definition.months[m.monthIndex]!.id, day: m.day };
+  }
+
   /** KCY `kcy` moved by `n` years (a calendar without a year 0 skips it). */
   shiftYear(kcy: number, n: number): number {
     if (this.definition.hasZeroYear === true) return kcy + n;

@@ -866,6 +866,12 @@ export const SINGLE_VALUED = new Set([
   'nationality',
   'of',
   'held_by',
+  // W4i (ADR 0150, the owner's decision of 17 December 2026): a name, a given name and a surname are each one at a
+  // time; a new one ends the old the day before. Names used alongside one another are aliases (the role `alias`), and a
+  // retrospective name was never lived under: neither is ever two at once (src/wiki/checks/overlaps.ts).
+  'name',
+  'given_name',
+  'surname',
 ]);
 
 // --------------------------------------------------------------------------------------------- revision rows
@@ -4227,15 +4233,22 @@ class Applier {
       );
       return;
     }
-    // The name in use ends where the new one begins; nothing earlier is rewritten (design 1C).
+    // The name in use ends where the new one begins; nothing earlier is rewritten (design 1C). W4i (ADR 0150, the
+    // owner's decision of 17 December 2026): a name is one at a time and a period includes its end day, so a new name
+    // from an exact day ends the old one the day before (a name begun that same day keeps the new one's start).
     const open = this.db
       .prepare<[number, number], { id: number }>(
         "SELECT id FROM facts WHERE subject_id = ? AND property = 'name' AND deleted = 0 AND end_hi = ?",
       )
       .all(e.id, POS_MAX);
+    const cal = this.store.calendar(this.wiki);
+    const first = when.kind === 'exact' ? cal.dayRange(when.year, when.month, when.day).lo : null;
+    const dayBefore = first === null ? null : cal.dayAt(first - 1);
+    const dayBeforeEnds = first ?? 0;
     for (const { id } of open) {
       const f = this.store.fact(id);
-      this.store.writeFact(this.wiki, this.rev, id, { ...this.store.factState(f), end: when }, this.touched);
+      const end = dayBefore && f.start_hi <= dayBeforeEnds ? dayBefore : when;
+      this.store.writeFact(this.wiki, this.rev, id, { ...this.store.factState(f), end }, this.touched);
     }
     this.store.writeFact(
       this.wiki,
