@@ -2,7 +2,8 @@
  * W4f (ADR 0135): the reader's Types page, at `/w/types`. Every type of the wiki with its fields, and the counts of the
  * entities and facts using each. Where the wiki is writable the owner changes them in place: add a type, add a field
  * (one at a time), reword a label or a type's or field's line for agents, add vocabulary values, let an entity field
- * name more types, remove a field. Each change is one revision by the owner, on Review with Revert. A change that would
+ * name more types, remove a field, convert a text field to entities (W4g.2: a preview first, every value mapped). Each
+ * change is one revision by the owner, on Review with Revert. A change that would
  * take away what facts use is refused in words, with the counts; a type change never deletes facts.
  */
 import { useState, type FormEvent, type ReactNode } from 'react';
@@ -394,7 +395,9 @@ function FieldLine({
   onDone: () => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const [converting, setConverting] = useState(false);
   const c = useTypeChange(onDone);
+  const convertible = (f.kind === 'text' || f.kind === 'vocabulary') && f.facts > 0;
   const holds =
     f.kind === 'vocabulary'
       ? `vocabulary: ${(f.values ?? []).join(', ')}`
@@ -434,6 +437,19 @@ function FieldLine({
                 >
                   Edit
                 </button>
+                {convertible && (
+                  <>
+                    {' · '}
+                    <button
+                      type="button"
+                      className="link-button"
+                      aria-label={`Convert the field ${f.label} of ${t.label} to entities`}
+                      onClick={() => setConverting(!converting)}
+                    >
+                      Convert
+                    </button>
+                  </>
+                )}
                 {' · '}
                 <button
                   type="button"
@@ -449,10 +465,13 @@ function FieldLine({
           </td>
         )}
       </tr>
-      {(editing || c.said) && (
+      {(editing || converting || c.said) && (
         <tr>
           <td colSpan={cols}>
             {editing && <EditField type={t} field={f} change={c} onClose={() => setEditing(false)} />}
+            {converting && (
+              <ConvertField type={t} field={f} change={c} onClose={() => setConverting(false)} />
+            )}
             <Said said={c.said} />
           </td>
         </tr>
@@ -530,5 +549,159 @@ function EditField({
         </button>
       </p>
     </form>
+  );
+}
+
+interface Candidate {
+  uid: string;
+  name: string;
+  type: string;
+}
+interface ConvertPreview {
+  facts: number;
+  matched: { value: string; facts: number; entity: Candidate }[];
+  unmatched: { value: string; facts: number }[];
+  ambiguous: { value: string; facts: number; candidates: Candidate[] }[];
+}
+/** What a value becomes: an entity (uid), or a stub of a type (`stub:<type>`); empty: not mapped yet. */
+type Choice = string;
+
+/**
+ * W4g.2 (ADR 0137, 2g): converts a text field to entities. The preview proposes an entity for each value it matches
+ * (by name or alias, singular or plural); unmatched and ambiguous values are listed apart and never guessed. Converting is
+ * refused while any value is unmapped; one revision, reverted exactly.
+ */
+function ConvertField({
+  type: t,
+  field: f,
+  change: c,
+  onClose,
+}: {
+  type: TypeRow;
+  field: FieldRow;
+  change: ReturnType<typeof useTypeChange>;
+  onClose: () => void;
+}) {
+  const api = useProjectApi();
+  const [types, setTypes] = useState(f.key);
+  const [preview, setPreview] = useState<ConvertPreview | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [choice, setChoice] = useState<Record<string, Choice>>({});
+  const named = list(types);
+  const look = async (e: FormEvent) => {
+    e.preventDefault();
+    setProblem(null);
+    try {
+      const q = new URLSearchParams({ type: t.key, field: f.key, types: named.join(',') });
+      const p = await api.get<ConvertPreview>(`/wiki/read/types/convert?${q.toString()}`);
+      setPreview(p);
+      setChoice(Object.fromEntries(p.matched.map((m) => [m.value, m.entity.uid])));
+    } catch (err) {
+      setProblem(said(err));
+    }
+  };
+  const all = preview
+    ? [...preview.matched, ...preview.unmatched, ...preview.ambiguous].map((x) => x.value)
+    : [];
+  const unmapped = all.filter((v) => !choice[v]);
+  const convert = async () => {
+    const map = all.map((value) => {
+      const ch = choice[value]!;
+      return ch.startsWith('stub:') ? { value, stub: ch.slice(5) } : { value, entity: ch };
+    });
+    const ok = await c.send({ op: 'convert_field', type: t.key, field: f.key, types: named, map });
+    if (ok) onClose();
+  };
+  const pick = (value: string, options: Candidate[]) => (
+    <select
+      aria-label={`What “${value}” becomes`}
+      value={choice[value] ?? ''}
+      onChange={(e) => setChoice({ ...choice, [value]: e.target.value })}
+    >
+      <option value="">Choose…</option>
+      {options.map((o) => (
+        <option key={o.uid} value={o.uid}>
+          {o.name} ({o.type})
+        </option>
+      ))}
+      {named.map((k) => (
+        <option key={`stub:${k}`} value={`stub:${k}`}>
+          A new {k} “{value}”
+        </option>
+      ))}
+    </select>
+  );
+  return (
+    <div className="types-form" aria-label={`Convert ${f.label} to entities`}>
+      <form onSubmit={(e) => void look(e)}>
+        <Labelled label="The types it will name (commas)">
+          <input value={types} onChange={(e) => setTypes(e.target.value)} required />
+        </Labelled>
+        <p>
+          <button type="submit">Preview</button>{' '}
+          <button type="button" className="link-button" onClick={onClose}>
+            Cancel
+          </button>
+        </p>
+      </form>
+      {problem && (
+        <p className="note note-warn" role="alert">
+          {problem}
+        </p>
+      )}
+      {preview && (
+        <>
+          <p className="muted">
+            {plural(preview.facts, 'fact')}: {preview.matched.length} matched, {preview.unmatched.length}{' '}
+            unmatched, {preview.ambiguous.length} ambiguous. Prose is untouched; the facts keep their dates,
+            sources and status.
+          </p>
+          <table className="types-fields">
+            <thead>
+              <tr>
+                <th scope="col">Value</th>
+                <th scope="col">Facts</th>
+                <th scope="col">Becomes</th>
+              </tr>
+            </thead>
+            <tbody>
+              {preview.matched.map((m) => (
+                <tr key={m.value}>
+                  <td>{m.value}</td>
+                  <td>{m.facts}</td>
+                  <td>{pick(m.value, [m.entity])}</td>
+                </tr>
+              ))}
+              {preview.ambiguous.map((m) => (
+                <tr key={m.value}>
+                  <td>
+                    {m.value} <span className="muted">· ambiguous</span>
+                  </td>
+                  <td>{m.facts}</td>
+                  <td>{pick(m.value, m.candidates)}</td>
+                </tr>
+              ))}
+              {preview.unmatched.map((m) => (
+                <tr key={m.value}>
+                  <td>
+                    {m.value} <span className="muted">· unmatched</span>
+                  </td>
+                  <td>{m.facts}</td>
+                  <td>{pick(m.value, [])}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p>
+            <button type="button" disabled={c.busy || unmapped.length > 0} onClick={() => void convert()}>
+              Convert
+            </button>{' '}
+            {unmapped.length > 0 && (
+              <span className="muted">{plural(unmapped.length, 'value')} still to map</span>
+            )}
+          </p>
+        </>
+      )}
+    </div>
   );
 }

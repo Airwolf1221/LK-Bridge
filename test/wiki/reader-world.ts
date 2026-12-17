@@ -429,3 +429,30 @@ export function addLongDocument(svc: WikiService, slug: string, x: ReaderWorld):
   const blocks = Array.from({ length: n }, (_, i) => refs[`$b${i}`]!);
   return { document, name, blocks, last: blocks[blocks.length - 1]! };
 }
+
+/**
+ * W4g.2 (ADR 0137): Yue Bailu (e_w3zwka8sn643g8s6 on Arkona) as the live wiki holds her, added to a reader world: a
+ * person with two lives, Tamamo-no-Mae and Yue Bailu, whose names are held several times over (by the person, by each
+ * life, in two cases), so the reader's “Also, at this date” once listed each copy. Returns the person's uid.
+ */
+export function buildYueBailu(svc: WikiService, slug: string): string {
+  const cal = (text: string): DateSpec => {
+    const r = textDate(svc.calendar(slug), text);
+    if ('why' in r) throw new Error(r.why);
+    return r.date;
+  };
+  const r = svc.edit(slug, { author: 'importer' }, [
+    { op: 'create_entity', ref: '$p', type: 'character', name: 'Yue Bailu', firstLife: '$fox' },
+    { op: 'create_entity', ref: '$yue', type: 'incarnation', person: '$p', name: 'Yue Bailu' },
+    { op: 'set_fact', subject: '$p', property: 'name', value: { text: 'Tamamo-no-Mae' }, end: cal('5A 700') },
+    { op: 'set_fact', subject: '$p', property: 'name', value: { text: 'Tamamo-no-Mae' } },
+    { op: 'set_fact', subject: '$fox', property: 'name', value: { text: 'Tamamo-no-Mae' } },
+    { op: 'set_fact', subject: '$fox', property: 'name', value: { text: 'tamamo-no-mae' } },
+    { op: 'set_fact', subject: '$yue', property: 'name', value: { text: 'Yue Bailu' } },
+    { op: 'set_fact', subject: '$yue', property: 'name', value: { text: 'Lady Bailu' } },
+    { op: 'set_fact', subject: '$fox', property: 'name', value: { text: 'Lady Bailu' } },
+    { op: 'set_fact', subject: '$p', property: 'alias', value: { text: 'Tamamo-no-Mae' } },
+    { op: 'set_fact', subject: '$p', property: 'alias', value: { text: 'The Nine-Tailed' } },
+  ]).refs;
+  return r.$p!;
+}

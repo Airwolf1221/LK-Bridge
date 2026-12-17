@@ -143,6 +143,7 @@ export function operationWords(op: Op, say: OpNamer): string {
     case 'change_field':
     case 'remove_field':
     case 'change_type':
+    case 'convert_field':
       return typeOpWords(op);
   }
 }

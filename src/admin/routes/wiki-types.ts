@@ -3,8 +3,10 @@
  * sees every type with its fields and the counts of the entities and facts using each, and changes them in place.
  *
  * - `GET /wiki/read/types`: every type, its fields, and what uses each.
+ * - `GET /wiki/read/types/convert?type&field&types` (W4g.2, ADR 0137, 2g): what converting a text field to entities
+ *   would map each value to (matched, unmatched, ambiguous, with fact counts); nothing changes.
  * - `POST /wiki/types/change` `{operation, summary?}`: one type change (add_type, add_field, change_field, remove_field,
- *   change_type), as one revision by the owner, on Review with Revert. Refused (409 `WIKI_SHADOW`) while the wiki is a
+ *   change_type, convert_field), as one revision by the owner, on Review with Revert. Refused (409 `WIKI_SHADOW`) while the wiki is a
  *   shadow; 400 `TYPE_IN_USE` with the counts of facts and where when it would take away what facts use.
  *
  * No LegendKeeper request.
@@ -27,6 +29,24 @@ export const registerWikiTypes: Register = (api, ctx) => {
       types: typesPage(t.svc.store, t.svc.wiki(t.slug).id, (k) => SINGLE_VALUED.has(k)),
       writable: ownerWritable(rt.wiki?.mode),
     };
+  });
+
+  api.get('/wiki/read/types/convert', (req) => {
+    const q = (req.query ?? {}) as Q;
+    const t = liveWiki(ctx, q.project);
+    const types = (q.types ?? '')
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean);
+    if (!q.type || !q.field || !types.length)
+      throw new AdminHttpError(400, 'INVALID', 'Give type, field and types (the types the field will name).');
+    try {
+      return t.svc.previewConvertField(t.slug, q.type, q.field, types);
+    } catch (e) {
+      if (e instanceof WikiError)
+        throw new AdminHttpError(e.code === 'NOT_FOUND' ? 404 : 400, e.code, e.message);
+      throw e;
+    }
   });
 
   api.post('/wiki/types/change', (req) => {

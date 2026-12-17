@@ -247,8 +247,8 @@ export function BrowseView() {
         {label}{' '}
         <select value={f[k]} onChange={(e) => set(k, e.target.value)}>
           <option value="">Any</option>
-          {d.facets[k].map((o) => (
-            <option key={o.value} value={o.value}>
+          {d.facets[k].map((o, i) => (
+            <option key={`${i}:${o.value}`} value={o.value}>
               {o.value} ({o.n})
             </option>
           ))}

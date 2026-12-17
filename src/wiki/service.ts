@@ -10,6 +10,7 @@ import type { RecurringSpec } from './recurring.js';
 import { fieldRows, nameOrder, orderOf, type NameOrder, type OrderStanding } from './name-order.js';
 import { collectionChangeWords } from './collection-store.js';
 import { typeChangeWords } from './type-changes.js';
+import { previewConvert, type ConvertPreview } from './convert-field.js';
 import type { Narrative, Superseded } from './narrative.js';
 import { judge, judgeEventDate, describer, type Judgement, type UndatedContext } from './asof.js';
 import { LifeSpans } from './checks/live.js';
@@ -2111,6 +2112,11 @@ export class WikiService {
       .sort((a, b) => b.lastActivity - a.lastActivity || (a.workstream < b.workstream ? -1 : 1));
     const offset = o.offset ?? 0;
     return { total: rows.length, workstreams: rows.slice(offset, offset + (o.limit ?? 50)) };
+  }
+
+  /** W4g.2 (ADR 0137, 2g): what converting a text field to entities would map each value to (nothing changes). */
+  previewConvertField(wiki: string, type: string, field: string, types: readonly string[]): ConvertPreview {
+    return previewConvert(this.store, this.wiki(wiki).id, type, field, types);
   }
 
   /** W3a: a workstream as an agent reads it: its title, state, decisions and revisions (oldest first). */

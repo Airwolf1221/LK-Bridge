@@ -600,16 +600,21 @@ export function vocabulary(
       WHERE n.wiki_id = ? AND n.property = 'name' AND n.deleted = 0 AND n.value_text = ? AND a.value_text IS NOT NULL`,
   );
   for (const property of IDENTITY_PROPERTIES)
-    for (const { value_text } of db
-      .prepare<[number, string], { value_text: string }>(
-        'SELECT DISTINCT value_text FROM facts WHERE wiki_id = ? AND property = ? AND deleted = 0 AND value_text IS NOT NULL',
+    for (const { value_text, entity } of db
+      .prepare<[number, string], { value_text: string; entity: number | null }>(
+        `SELECT DISTINCT COALESCE(f.value_text, v.display_name) AS value_text, f.value_entity AS entity
+           FROM facts f LEFT JOIN entities v ON v.id = f.value_entity
+          WHERE f.wiki_id = ? AND f.property = ? AND f.deleted = 0 AND COALESCE(f.value_text, v.display_name) IS NOT NULL`,
       )
       .all(wikiId, property)) {
       const v = value_text.trim();
       if (!v || v.length > 60) continue;
-      const byEntity = dict.lookup(v).some((e) => !NOT_VOCABULARY.has(e.type));
+      const byEntity = entity !== null || dict.lookup(v).some((e) => !NOT_VOCABULARY.has(e.type));
       if (!byEntity && !recognisedValue(v)) continue;
       add(v, property, v);
+      // W4g.2 (ADR 0137, 2g): a field that holds entities is compared by the entity's names, singular or plural
+      // (“a Faerie” is the Faeries entity).
+      if (entity !== null) for (const form of numberForms(v)) add(form, property, v);
       for (const a of aliasesOf.all(wikiId, v)) add(a.value_text, property, v);
       if (property === 'life_state') for (const a of LIFE_ALIASES[normName(v)] ?? []) add(a, property, v);
     }
@@ -1070,7 +1075,7 @@ export function checkProse(
     const held: IdentityFacts['held'] = [];
     let birth: Range | null = null;
     for (const s of selves(store, id))
-      for (const f of store.db
+      for (let f of store.db
         .prepare<[number], FactRow>(
           "SELECT * FROM facts WHERE subject_id = ? AND deleted = 0 AND property IN ('culture', 'species', 'life_state', 'name', 'alias', 'given_name', 'surname', 'born')",
         )
@@ -1080,6 +1085,9 @@ export function checkProse(
             birth = { lo: f.value_lo, hi: f.value_hi };
           continue;
         }
+        // W4g.2 (2g): a culture or species that is an entity reads as the entity's name.
+        if (f.value_text === null && f.value_entity !== null && !HELD_NAME_PROPERTIES.has(f.property))
+          f = { ...f, value_text: store.entity(f.value_entity).display_name };
         if (f.value_text === null) continue;
         if (HELD_NAME_PROPERTIES.has(f.property)) {
           // W4d.3 (ADR 0130): a retrospective name was never lived under; it is held at any date for the names check.

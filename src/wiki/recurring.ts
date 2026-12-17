@@ -92,7 +92,7 @@ export function checkRecurring(cal: WikiCalendar, r: RecurringSpec, world = cal.
   }
 }
 
-/** “every year on Azah 16th”, “every week on Firstday, 08:00–20:00”. */
+/** “every year on Azah 16th”, “every week on Naelia, 08:00–20:00”. */
 export function recurringWords(cal: WikiCalendar, r: RecurringSpec): string {
   const when =
     r.every === 'year'

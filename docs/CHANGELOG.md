@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased — W4g.2 What the second enrichment found: your model decisions
+
+Your decisions of 16 December 2026 on how the wiki models what the enrichment could not say, the undated overlaps, the
+third round (FB-051 to FB-056) and the reader's repeated names of 17 December
+([ADR 0137](adr/0137-w4g2-the-owners-model-decisions.md)).
+
+- **Lifelong fields** (your decision 3): a field can be lifelong; its undated fact holds across the whole life, never
+  before birth or after death. A character's species and soul are made lifelong. Any other undated fact reads
+  "possibly" before the present.
+- **Order without dates for any one-at-a-time field** (your decision 4): a culture, an office or an allegiance can be
+  put in order as names could; an order the dates contradict is refused, naming both.
+- **Recurring dates** (your decision 5): "every year on Azah 16th", "every week on Naelia, 08:00–20:00", checked
+  against the calendar, for festivals and markets.
+- **Sides** (your decision 5): a battle's participants each on a side, in a role; the event's page groups them.
+- **Time to the second** (your decision 6): Arkona's 30-hour day counted in seconds; a time is shown only where given.
+- **Retyping a stub into a person makes the first life** (your decision 7): names and life facts move to the life.
+- **Convert a text field into an entity field**: on the Types page (Convert), a preview proposes an entity for each
+  value by name or alias, singular or plural, lists the unmatched and ambiguous apart and never guesses; nothing is
+  converted while a value is unmapped; one revision, reverted exactly. The prose check then compares culture and
+  species by the entity's names.
+- **Undated overlaps** say to put the two in order or give each its period; ordering them resolves the finding.
+- **Anchors** (FB-051): a block anchor inside the words is refused; anchor text already stored is taken out.
+- **One name, two entities** (FB-052): a name is linked only in the blocks given for it.
+- **Agents resolve their sweep findings** (FB-053), with a reason and the revisions that fixed them; never dismiss.
+- **Workstreams listed** (FB-054), by state, most recent first.
+- **Image titles are undated** (FB-055): retitling an image needs no date; the old title becomes an alias.
+- **Lives put in order** (FB-056): `order_lives` renumbers a person's lives, earliest first.
+- **"Also, at this date" lists each name once** (17 December): never the heading's name, and no longer piling up when
+  the date changes (Yue Bailu, Mehrana).
+- Migration 0023 (recurring dates and sides, every fact carried forward); five once-only start-up passes
+  (`w4g-lifelong-fields`, `w4g2-undated-overlaps`, `w4g2-anchor-text-removed`, `w4g2-image-titles-undated`,
+  `w4g2-calendar-seconds`). No re-import; `IMPORT_VERSION` unchanged.
+
 ## Unreleased — W4g.1 What the second enrichment found: the checker and the defects
 
 The faults the second enrichment filed, the three retests after the deploy of 16 December 2026, and your decisions 1

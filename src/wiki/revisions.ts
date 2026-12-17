@@ -34,16 +34,19 @@ import {
   type BlockContent,
 } from './content.js';
 import { dateSpecSchema, mapAnchors, POS_MAX, type DateSpec } from './dates.js';
-import { fieldOf } from './types.js';
+import { fieldOf, type FieldDef } from './types.js';
 import {
   addFieldSchema,
   addTypeSchema,
   applyTypeOp,
   changeFieldSchema,
   changeTypeSchema,
+  convertFieldSchema,
   removeFieldSchema,
   revertTypes,
+  writeType,
 } from './type-changes.js';
+import { checkTypesExist, convertibleField, factsToConvert } from './convert-field.js';
 import {
   cleanQuery,
   collectionItemSchema,
@@ -137,7 +140,7 @@ export const valueSchema = z.union([
   z.object({ date: dateSpecSchema }).strict(),
   z.object({ number: z.number() }).strict(),
   z.object({ enum: z.string().min(1) }).strict(),
-  // W4g.2 (ADR 0137): a recurring date, in words (“every year on Azah 16th”, “every week on Firstday, 08:00–20:00”)
+  // W4g.2 (ADR 0137): a recurring date, in words (“every year on Azah 16th”, “every week on Naelia, 08:00–20:00”)
   // or as its parts.
   z.object({ recurring: z.union([z.string().min(1).max(200), recurringSpecSchema]) }).strict(),
 ]);
@@ -642,6 +645,7 @@ export const opSchema = z.discriminatedUnion('op', [
   changeFieldSchema,
   removeFieldSchema,
   changeTypeSchema,
+  convertFieldSchema,
 ]);
 export type Op = z.infer<typeof opSchema>;
 
@@ -2066,6 +2070,8 @@ class Applier {
       case 'remove_field':
       case 'change_type':
         return applyTypeOp(this.store, this.wiki, this.rev, o);
+      case 'convert_field':
+        return this.convertField(o);
     }
   }
 
@@ -3517,6 +3523,92 @@ class Applier {
       this.newFact(e.uid, 'name', { kind: 'text', text: name }, when),
       this.touched,
     );
+  }
+
+  /**
+   * W4g.2 (ADR 0137, 2g): see `convert_field` (src/wiki/type-changes.ts, src/wiki/convert-field.ts). The type changes
+   * first, then every fact of the field takes its entity in place (its uid, dates, status, sources and point kept).
+   */
+  private convertField(o: Extract<Op, { op: 'convert_field' }>): void {
+    checkTypesExist(this.store, this.wiki, o.types);
+    const f = convertibleField(this.store, this.wiki, o.type, o.field);
+    const facts = factsToConvert(this.store, this.wiki, o.type, f);
+    const values = [...new Set(facts.map((x) => x.value))];
+    const mapped = new Map<string, string>();
+    for (const m of o.map ?? []) {
+      if (!values.includes(m.value))
+        throw new WikiError(
+          'INVALID',
+          `“${m.value}” is not a value of ${o.type}.${o.field} (its values: ${values.map((v) => `“${v}”`).join(', ') || 'none'}).`,
+        );
+      if (mapped.has(m.value)) throw new WikiError('INVALID', `“${m.value}” is mapped twice.`);
+      if ((m.entity === undefined) === (m.stub === undefined))
+        throw new WikiError('INVALID', `“${m.value}”: give exactly one of entity or stub (a type).`);
+      if (m.entity !== undefined) {
+        const e = this.store.entity(this.u(m.entity));
+        if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No entity ${m.entity}.`);
+        if (!o.types.includes(e.type_key))
+          throw new WikiError(
+            'INVALID',
+            `“${m.value}” → ${e.display_name} (${e.uid}), a ${e.type_key}: the field will name ${o.types.join(' or ')}.`,
+          );
+        mapped.set(m.value, e.uid);
+      } else {
+        if (!o.types.includes(m.stub!))
+          throw new WikiError(
+            'INVALID',
+            `“${m.value}”: a stub is a ${o.types.join(' or ')}, not a ${m.stub}.`,
+          );
+        const uid = this.store.uid('e');
+        this.createEntity({
+          op: 'create_entity',
+          type: m.stub!,
+          name: m.name ?? m.value,
+          uid,
+          ...(m.distinct ? { distinct: true } : {}),
+        });
+        mapped.set(m.value, uid);
+      }
+    }
+    const unmapped = values.filter((v) => !mapped.has(v));
+    if (unmapped.length) {
+      const count = (v: string) => facts.filter((x) => x.value === v).length;
+      throw new WikiError(
+        'INVALID',
+        `Not converted: ${unmapped.length} value${unmapped.length === 1 ? '' : 's'} of ${o.type}.${o.field} ${unmapped.length === 1 ? 'is' : 'are'} not mapped: ${unmapped
+          .slice(0, 30)
+          .map((v) => `“${v}” (${count(v)})`)
+          .join(
+            ', ',
+          )}${unmapped.length > 30 ? ', …' : ''}. Map each to an entity (entity) or to a stub to create (stub: its type); the preview proposes the entity for each value it can match.`,
+        { unmapped },
+      );
+    }
+    const def = this.store.typeDef(this.wiki, o.type)!;
+    const { values: _v, ...rest } = f;
+    const next: FieldDef = { ...rest, value: 'entity', entityTypes: [...o.types] };
+    writeType(this.store, this.wiki, this.rev, o.type, {
+      ...def,
+      fields: def.fields.map((x) => (x.key === f.key ? next : x)),
+    });
+    if (f.level === 'incarnation' && o.type !== 'incarnation') {
+      const inc = this.store.typeDef(this.wiki, 'incarnation');
+      if (inc?.fields.some((x) => x.key === f.key))
+        writeType(this.store, this.wiki, this.rev, 'incarnation', {
+          ...inc,
+          fields: inc.fields.map((x) => (x.key === f.key ? next : x)),
+        });
+    }
+    for (const x of facts) {
+      const row = this.store.fact(x.id);
+      this.store.writeFact(
+        this.wiki,
+        this.rev,
+        x.id,
+        { ...this.store.factState(row), value: { kind: 'entity', entity: mapped.get(x.value)! } },
+        this.touched,
+      );
+    }
   }
 
   /** W4g.2 (ADR 0137, FB-056): see the `order_lives` operation. */

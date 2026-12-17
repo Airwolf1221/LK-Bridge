@@ -5,7 +5,7 @@
  */
 import '@testing-library/jest-dom/vitest';
 import { render, screen, within, type RenderResult } from '@testing-library/react';
-import { afterEach, expect, vi } from 'vitest';
+import { afterEach, beforeEach, expect, vi } from 'vitest';
 import { apiConfig } from '../../ui/src/api';
 import { App } from '../../ui/src/app';
 import type { SourceFactory, SourceLike } from '../../ui/src/stream';
@@ -454,11 +454,31 @@ export const baseRoutes = (): Routes => ({
  * run before the matchers existed ("Invalid Chai property: toHaveAttribute", seen on CI in W2a).
  */
 export function useDom(): void {
+  // W4g.2 (the owner, 17 December 2026): two children with one key make React keep stale elements across renders
+  // (the reader's "Also, at this date" piled up names): React's duplicate-key warning fails the test.
+  let duplicateKeys: string[] = [];
+  let restore: (() => void) | null = null;
+  beforeEach(() => {
+    duplicateKeys = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => {
+      const text = args.map(String).join(' ');
+      if (/Encountered two children with the same key/.test(text)) duplicateKeys.push(text.slice(0, 300));
+      original(...args);
+    };
+    restore = () => {
+      console.error = original;
+    };
+  });
   afterEach(async () => {
+    restore?.();
+    restore = null;
     const { cleanup } = await import('@testing-library/react');
     cleanup();
     vi.unstubAllGlobals();
     window.localStorage.clear();
     document.documentElement.removeAttribute('data-theme');
+    if (duplicateKeys.length)
+      throw new Error(`React rendered children with the same key (stale elements): ${duplicateKeys[0]}`);
   });
 }

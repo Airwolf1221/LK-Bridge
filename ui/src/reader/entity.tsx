@@ -817,10 +817,10 @@ function EntityArticle({
               </p>
             )}
             {page.otherNames.length > 0 && (
-              <p className="small-text muted">
+              <p className="small-text muted" data-testid="other-names">
                 Also, at this date:{' '}
                 {page.otherNames.map((n, i) => (
-                  <span key={n.name}>
+                  <span key={`${i}:${n.name}`}>
                     {i > 0 && ', '}
                     {n.name}
                     <Truth truth={n.truth} {...(n.reason ? { reason: n.reason } : {})} />

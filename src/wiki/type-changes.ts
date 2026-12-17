@@ -107,8 +107,38 @@ export const changeTypeSchema = z
   })
   .strict();
 
+/**
+ * W4g.2 (ADR 0137, 2g): a text (or vocabulary) field made an entity field naming `types`; every fact of it converted
+ * in place by `map`, each value to an entity (uid or $ref) or to a stub to create (stub: its type; name: the value
+ * unless given). Refused while any value is unmapped. `preview` (wiki_type only) lists the values and the entities
+ * proposed for them, and changes nothing.
+ */
+export const convertFieldSchema = z
+  .object({
+    op: z.literal('convert_field'),
+    type: z.string().min(1),
+    field: key,
+    types: z.array(z.string().min(1)).min(1).max(20),
+    map: z
+      .array(
+        z
+          .object({
+            value: z.string().min(1).max(300),
+            entity: z.string().min(1).optional(),
+            stub: z.string().min(1).optional(),
+            name: z.string().min(1).max(300).optional(),
+            distinct: z.literal(true).optional(),
+          })
+          .strict(),
+      )
+      .max(1000)
+      .optional(),
+  })
+  .strict();
+
 export type TypeOp =
   | z.infer<typeof addTypeSchema>
+  | z.infer<typeof convertFieldSchema>
   | z.infer<typeof addFieldSchema>
   | z.infer<typeof changeFieldSchema>
   | z.infer<typeof removeFieldSchema>
@@ -119,6 +149,7 @@ export const TYPE_OPS: ReadonlySet<string> = new Set([
   'change_field',
   'remove_field',
   'change_type',
+  'convert_field',
 ]);
 
 const stored = (k: FieldKind): FieldDef['value'] => (k === 'vocabulary' ? 'enum' : k);
@@ -154,6 +185,7 @@ function factUse(
   what: string,
   extra = '',
   params: (string | number)[] = [],
+  except: ReadonlySet<number> = new Set(),
 ): TypeUse | null {
   const rows = store.db
     .prepare<(string | number)[], { uid: string; name: string; n: number }>(
@@ -161,6 +193,7 @@ function factUse(
          JOIN entities e ON e.id = f.subject_id AND e.deleted = 0
          LEFT JOIN entities v ON v.id = f.value_entity
         WHERE f.wiki_id = ? AND f.deleted = 0 AND e.type_key = ? AND f.property = ?${extra}
+          ${except.size ? `AND f.id NOT IN (${[...except].join(', ')})` : ''}
         GROUP BY e.id ORDER BY n DESC, e.display_name`,
     )
     .all(wikiId, type, property, ...params);
@@ -184,6 +217,8 @@ export function usesLost(
   type: string,
   from: TypeDefinition | null,
   to: TypeDefinition | null,
+  /** Facts not counted (W4g.2: a revert's own facts, which go back with it). */
+  except: ReadonlySet<number> = new Set(),
 ): TypeUse[] {
   if (from === null) return [];
   const out: TypeUse[] = [];
@@ -209,7 +244,7 @@ export function usesLost(
       if (u) out.push(u);
     };
     if (!g) {
-      push(factUse(store, wikiId, type, f.key, `the field ${f.key}`));
+      push(factUse(store, wikiId, type, f.key, `the field ${f.key}`, '', [], except));
       continue;
     }
     if (g.value !== f.value) {
@@ -222,6 +257,7 @@ export function usesLost(
           `the field ${f.key} holding ${kindWords(f.value)}`,
           ' AND f.value_kind = ?',
           [f.value],
+          except,
         ),
       );
       continue;
@@ -230,7 +266,16 @@ export function usesLost(
       const gone = f.values.filter((v) => !g.values!.includes(v));
       for (const v of gone)
         push(
-          factUse(store, wikiId, type, f.key, `the value “${v}” of ${f.key}`, ' AND f.value_text = ?', [v]),
+          factUse(
+            store,
+            wikiId,
+            type,
+            f.key,
+            `the value “${v}” of ${f.key}`,
+            ' AND f.value_text = ?',
+            [v],
+            except,
+          ),
         );
     }
     if (g.entityTypes && f.value === 'entity') {
@@ -246,7 +291,18 @@ export function usesLost(
         .all(wikiId, type, f.key, ...allowed)
         .map((r) => r.t);
       if (named.length)
-        push(factUse(store, wikiId, type, f.key, `${f.key} naming ${named.join(' or ')}`, outside, allowed));
+        push(
+          factUse(
+            store,
+            wikiId,
+            type,
+            f.key,
+            `${f.key} naming ${named.join(' or ')}`,
+            outside,
+            allowed,
+            except,
+          ),
+        );
     }
   }
   return out;
@@ -371,6 +427,9 @@ function commit(
 
 export function applyTypeOp(store: WikiStore, wikiId: number, rev: number, op: TypeOp): void {
   switch (op.op) {
+    case 'convert_field':
+      // It writes facts too: the revision's applier does it (src/wiki/revisions.ts, convertField).
+      throw new WikiError('INVALID', 'convert_field is applied by a revision.');
     case 'add_type': {
       if (store.typeKeys(wikiId).includes(op.key))
         throw new WikiError('INVALID', `This wiki already has a type ${op.key}.`);
@@ -572,8 +631,18 @@ export function revertTypes(
       );
     }
   }
+  // W4g.2 (ADR 0137, 2g): in the first phase, facts the target changed (not made) and untouched since go back with the
+  // revert (a converted field's facts take their text again), so they do not hold its type back.
+  const own = new Set<number>();
+  if (phase === 'first')
+    for (const c of store.db
+      .prepare<[number], { item_id: number; after: string }>(
+        "SELECT item_id, after FROM changes WHERE revision_id = ? AND item_kind = 'fact' AND before IS NOT NULL ORDER BY id",
+      )
+      .all(target))
+      if (canonical(store.stateOf('fact', c.item_id)) === canonical(JSON.parse(c.after))) own.add(c.item_id);
   const uses = [...per].flatMap(([type, c]) =>
-    usesLost(store, wikiId, type, c.after, c.before).map((u) => ({ type, u })),
+    usesLost(store, wikiId, type, c.after, c.before, own).map((u) => ({ type, u })),
   );
   if (phase === 'first') {
     // All of the revision's types or none: a life-level field goes from the type and its lives together.
@@ -688,6 +757,10 @@ export function typeOpWords(op: TypeOp): string {
       return `removes the field ${op.field} from ${op.type}`;
     case 'change_type':
       return `changes the type ${op.type}${op.label ? `: “${op.label}”` : ''}`;
+    case 'convert_field': {
+      const stubs = (op.map ?? []).filter((m) => m.stub).length;
+      return `converts the field ${op.type}.${op.field} from text to entities (${op.types.join(' or ')}): ${(op.map ?? []).length} value${(op.map ?? []).length === 1 ? '' : 's'} mapped${stubs ? `, ${stubs} to new stubs` : ''}`;
+    }
   }
 }
 
@@ -815,4 +888,5 @@ export const typeOpSchema = z.discriminatedUnion('op', [
   changeFieldSchema,
   removeFieldSchema,
   changeTypeSchema,
+  convertFieldSchema,
 ]);

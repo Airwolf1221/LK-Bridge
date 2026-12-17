@@ -631,9 +631,9 @@ function VocabularyInput({
       />
       {open && list.length > 0 && (
         <ul className="editor-suggest picker-list" role="listbox" aria-label={`${label}: values in use`}>
-          {list.map((v) => (
+          {list.map((v, i) => (
             <li
-              key={v.value}
+              key={`${i}:${v.value}`}
               role="option"
               aria-selected={false}
               onMouseDown={(e) => {
