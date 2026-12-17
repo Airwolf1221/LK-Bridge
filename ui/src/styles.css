@@ -2933,6 +2933,35 @@ img.ProseMirror-separator {
   padding: 0.2rem 0.4rem;
 }
 
+/* W5b.2 (ADR 0141): a timeline block in a document: drawn where it stands, read-only. */
+.wiki-timeline {
+  margin: 1rem 0;
+}
+.wiki-timeline figcaption {
+  color: var(--muted);
+  font-size: 0.9em;
+  margin-top: 0.25rem;
+}
+/* As the server writes it (and as the editor shows it): a quiet box saying what will be drawn. */
+.wiki-timeline-view:not(.wiki-timeline-drawn) {
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+  color: var(--muted);
+}
+.wiki-timeline-gone {
+  font-style: italic;
+}
+.tl-block-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: baseline;
+}
+.tl-block .tl {
+  margin-top: 0.25rem;
+}
+
 /* W5c.1 (ADR 0142): maps. The viewer moves one stage (tiles under an SVG, in the base image's pixels) by a transform. */
 .map-list {
   list-style: none;

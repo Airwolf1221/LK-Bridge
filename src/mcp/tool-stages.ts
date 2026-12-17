@@ -63,6 +63,7 @@ export const STAGES = [
   'W4f',
   'W5a.3',
   'W5b.1',
+  'W5b.2',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -320,6 +321,14 @@ export const LATER_OPTIONS: readonly {
   { tool: 'wiki_guide', words: 'wiki_guide’s topic art', stage: 'W5a.3' },
   // W5b.1 (ADR 0140): timelines, and the owner's saved ones.
   { tool: 'wiki_guide', words: 'wiki_guide’s topic timelines', stage: 'W5b.1' },
+  // W5b.2 (ADR 0141): the timeline block in documents, and likely duplicate events.
+  { tool: 'wiki_edit', words: 'wiki_edit’s timeline block (::timeline {…})', stage: 'W5b.2' },
+  {
+    tool: 'wiki_findings',
+    words: 'wiki_findings’ resolve of a same_event pair (“different events: …”)',
+    stage: 'W5b.2',
+  },
+  { tool: 'wiki_guide', words: 'wiki_guide’s topic same-event', stage: 'W5b.2' },
 ];
 
 /** A tool's stage: its own (`since`, for tools made from data), else the table's; undefined when neither has one. */

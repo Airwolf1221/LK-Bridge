@@ -23,6 +23,7 @@ import {
   type ReaderWorld,
 } from '../wiki/reader-world.js';
 import { addTimelineWorld, type TimelineWorld } from '../wiki/w5b1-timeline-world.js';
+import { makeTimeline } from '../../src/wiki/timelines.js';
 import { addE2eMap } from '../wiki/maps/e2e-map.js';
 import { randomBytes } from 'node:crypto';
 import { MockLk, type MockRequest, type MockResponse } from '../contract/mock-lk.js';
@@ -133,6 +134,7 @@ const dir = mkdtempSync(join(tmpdir(), 'lkb-e2e-'));
 // image store. Written before the bridge starts; nothing here is real. W4f (ADR 0135): one wiki; the trial is gone.
 let readerWorld: ReaderWorld | null = null;
 let timelineWorld: TimelineWorld | null = null;
+let timelineBlock: { document: string; saved: string; slug: string } | null = null;
 const wikiPaths = {
   live: join(dir, 'wiki.db'),
   images: join(dir, 'wiki-images'),
@@ -625,6 +627,46 @@ createServer((req, res) => {
       if (!w) throw new Error('no wiki');
       if (!timelineWorld) timelineWorld = addTimelineWorld(w, 'test', readerWorld!);
       res.end(JSON.stringify(timelineWorld));
+    } else if (url.pathname === '/wiki-timeline-block') {
+      // W5b.2 (ADR 0141): a saved timeline and a document on Kael with two timeline blocks (the saved one, and Kael's own
+      // lane over a range written in words), added once.
+      const w = runtime.wiki?.wiki();
+      if (!w) throw new Error('no wiki');
+      if (!timelineWorld) timelineWorld = addTimelineWorld(w, 'test', readerWorld!);
+      if (!timelineBlock) {
+        const saved = makeTimeline(w, 'test', {
+          title: 'The Ford in its years',
+          lanes: [{ kind: 'entity', entity: timelineWorld.kael }],
+          from: '5A 800',
+          to: '5A 880',
+        }).timeline!;
+        const r = w.edit('test', { author: 'owner', summary: 'A chronicle with timelines' }, [
+          { op: 'create_document', entity: timelineWorld.kael, name: 'Chronicle', ref: '$d' },
+          {
+            op: 'insert_block',
+            document: '$d',
+            content: { type: 'paragraph', content: [{ type: 'text', text: 'Kael’s years at the Ford.' }] },
+          },
+          {
+            op: 'insert_block',
+            document: '$d',
+            content: { type: 'timeline', timeline: saved.uid, caption: 'The saved timeline' },
+          },
+          {
+            op: 'insert_block',
+            document: '$d',
+            content: {
+              type: 'timeline',
+              lanes: [{ kind: 'entity', entity: timelineWorld.kael }],
+              from: '5A 840',
+              to: '5A 850',
+              caption: 'The siege years',
+            },
+          },
+        ]);
+        timelineBlock = { document: r.refs.$d!, saved: saved.uid, slug: saved.slug };
+      }
+      res.end(JSON.stringify(timelineBlock));
     } else if (url.pathname === '/workstream-fixture') {
       // v3 F5c (ADR 0069, H8): a write recorded under a workstream label, as an agent's would be.
       const r = await engine.submit({

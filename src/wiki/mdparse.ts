@@ -21,6 +21,7 @@
 import type { BlockContent, Frame, Inline, ListContent, ListItem, Mark } from './content.js';
 import { MARKS } from './content.js';
 import { WikiError } from './store.js';
+import { laneFromParam } from './timeline-lanes.js';
 
 // ---------------------------------------------------------------------------------------------- anchors
 
@@ -92,6 +93,7 @@ export type Node =
   | { readonly k: 'list'; readonly list: RawList }
   | { readonly k: 'quote'; readonly children: Node[] }
   | { readonly k: 'image'; readonly alt: string; readonly url: string; readonly title: string | undefined }
+  | { readonly k: 'timeline'; readonly block: Extract<BlockContent, { type: 'timeline' }> }
   | { readonly k: 'attrs'; readonly anchor: Anchor };
 
 export interface RawList {
@@ -113,6 +115,62 @@ const ORDERED_RE = /^([ \t]*)(\d{1,9})([.)])(?:[ \t]+(.*)|[ \t]*)$/;
 const TABLE_SEP_RE = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 const IMAGE_RE =
   /^!\[((?:[^\]\\]|\\.)*)\]\([ \t]*(<(?:[^>\\]|\\.)*>|[^ \t)]+)(?:[ \t]+"((?:[^"\\]|\\.)*)")?[ \t]*\)$/;
+
+/** W5b.2 (ADR 0141): a timeline block's line, `::timeline {…}`. */
+const TIMELINE_RE = /^[ \t]*::timeline(?:[ \t]+(.*?))?[ \t]*$/;
+
+/**
+ * A timeline block's JSON, checked: a saved timeline (`timeline`) or its own `lanes` (each as a page address writes it)
+ * with `from` and `to` (dates in words, or as stored), and a `caption`. Anything else is refused with the reason.
+ */
+function timelineBlock(json: string | undefined): Extract<BlockContent, { type: 'timeline' }> {
+  const bad = (why: string): never => {
+    throw new WikiError(
+      'INVALID',
+      `A timeline block is “::timeline” and its JSON on a line of its own: {"timeline":"tl_…"} for a saved timeline, or {"lanes":["e:Name", "all:type=person"], "from":"<date>", "to":"<date>"}, each with an optional "caption". ${why}`,
+    );
+  };
+  let o: unknown;
+  try {
+    o = JSON.parse(json ?? '');
+  } catch {
+    return bad('Its JSON could not be read.');
+  }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return bad('Its JSON is not an object.');
+  const r = o as Record<string, unknown>;
+  const extra = Object.keys(r).filter((k) => !['timeline', 'lanes', 'from', 'to', 'caption'].includes(k));
+  if (extra.length) bad(`It has ${extra.map((k) => `“${k}”`).join(', ')}, which a timeline block does not.`);
+  if ((r.timeline === undefined) === (r.lanes === undefined))
+    bad('It names a saved timeline or gives its own lanes: one of the two.');
+  const out: Record<string, unknown> = { type: 'timeline' };
+  if (r.timeline !== undefined) {
+    if (typeof r.timeline !== 'string' || !r.timeline.trim()) bad('“timeline” is a saved timeline’s uid.');
+    out.timeline = (r.timeline as string).trim();
+  }
+  if (r.lanes !== undefined) {
+    if (!Array.isArray(r.lanes) || r.lanes.length === 0) bad('“lanes” is a list of lanes.');
+    out.lanes = (r.lanes as unknown[]).map((l) => {
+      const lane = typeof l === 'string' ? laneFromParam(l) : null;
+      if (!lane)
+        return bad(
+          `${JSON.stringify(l)} is not a lane: write e:<entity>, c:<collection>, q:<filters> or all (all:type=person).`,
+        );
+      return lane;
+    });
+  }
+  for (const k of ['from', 'to'] as const) {
+    const v = r[k];
+    if (v === undefined) continue;
+    if ((typeof v !== 'string' || !v.trim()) && (!v || typeof v !== 'object'))
+      bad(`“${k}” is a date in words.`);
+    out[k] = typeof v === 'string' ? v.trim() : v;
+  }
+  if (r.caption !== undefined) {
+    if (typeof r.caption !== 'string') bad('“caption” is words.');
+    if ((r.caption as string) !== '') out.caption = r.caption;
+  }
+  return out as Extract<BlockContent, { type: 'timeline' }>;
+}
 
 const indentOf = (s: string) => {
   let n = 0;
@@ -159,7 +217,8 @@ function startsBlock(lines: readonly string[], i: number): boolean {
     RULE_RE.test(t) ||
     listMarker(lines[i]!) !== null ||
     isTableStart(lines, i) ||
-    readAnchor(lines[i]!) !== null
+    readAnchor(lines[i]!) !== null ||
+    TIMELINE_RE.test(t)
   );
 }
 
@@ -287,6 +346,12 @@ export function parseBlocks(lines: readonly string[]): Node[] {
       while (i < lines.length && !isBlank(lines[i]!) && lines[i]!.includes('|') && !readAnchor(lines[i]!))
         rows.push(splitRow(lines[i++]!));
       out.push({ k: 'table', rows, blankHead: head.every((c) => c === '') });
+      continue;
+    }
+    const tl = TIMELINE_RE.exec(line);
+    if (tl) {
+      out.push({ k: 'timeline', block: timelineBlock(tl[1]) });
+      i++;
       continue;
     }
     // A paragraph: its lines, up to a blank line or a line that begins another block.
@@ -973,6 +1038,8 @@ export function nodeContent(n: Node): RawBlock | null {
         ...(n.alt !== '' ? { alt: n.alt } : {}),
         ...(n.title !== undefined ? { title: n.title } : {}),
       };
+    case 'timeline':
+      return n.block;
     case 'quote':
     case 'attrs':
       return null;

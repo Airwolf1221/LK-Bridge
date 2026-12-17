@@ -1,7 +1,7 @@
 /**
  * W3a (ADR 0113): generated edge cases for the annotated Markdown round trip: every kind of block, nested containers,
- * ragged tables, task lists, code with fences inside, images in both states, marks on spaces and around mentions, and
- * text full of the characters Markdown reads.
+ * ragged tables, task lists, code with fences inside, images in both states, timelines (W5b.2), marks on spaces and
+ * around mentions, and text full of the characters Markdown reads.
  */
 import fc from 'fast-check';
 import {
@@ -13,6 +13,7 @@ import {
   type ListContent,
 } from '../../src/wiki/content.js';
 import type { MarkdownContext } from '../../src/wiki/markdown.js';
+import type { LaneSpec } from '../../src/wiki/timeline-lanes.js';
 
 export const ENTITIES: Record<string, string> = {
   e_0000000000000001: 'Mehrana al-Azraq',
@@ -33,6 +34,13 @@ export const CTX: MarkdownContext = {
   mentionTarget: (u) => {
     const n = ENTITIES[u] ?? u;
     return Object.values(ENTITIES).filter((x) => x === n).length === 1 ? n : u;
+  },
+  // W5b.2: a timeline block's range in words (a stand-in calendar: years only).
+  dateText: (d) => (d.kind === 'year' ? `KCY ${d.year}` : JSON.stringify(d)),
+  readDate: (t) => {
+    const m = /^KCY (\d+)$/.exec(t);
+    if (!m) throw new Error(`Not a date: ${t}`);
+    return { kind: 'year', year: Number(m[1]) };
   },
 };
 
@@ -203,6 +211,37 @@ const body: fc.Arbitrary<BlockContent> = fc.oneof(
       ...(i.alt !== undefined ? { alt: i.alt } : {}),
       ...(i.title !== undefined ? { title: i.title } : {}),
       ...(i.width !== undefined ? { width: i.width } : {}),
+    })),
+  // W5b.2: a timeline block, a saved one or its own lanes and range.
+  fc
+    .record({
+      saved: fc.boolean(),
+      lanes: fc.array(
+        fc.constantFrom<LaneSpec>(
+          { kind: 'entity', entity: 'e_0000000000000001' },
+          { kind: 'entity', entity: 'e_0000000000000003', rows: { events: false, life: true } },
+          { kind: 'entity', entity: 'e_0000000000000004' },
+          { kind: 'collection', collection: 'co_0000000000000001' },
+          { kind: 'query', query: { type: 'person', text: 'a b&c' }, rows: { allegiance: true } },
+          { kind: 'all' },
+          { kind: 'all', type: 'person', participant: 'e_0000000000000005' },
+        ),
+        { minLength: 1, maxLength: 4 },
+      ),
+      from: fc.option(fc.integer({ min: 1, max: 40000 }), { nil: undefined }),
+      to: fc.option(fc.integer({ min: 1, max: 40000 }), { nil: undefined }),
+      caption: fc.option(text, { nil: undefined }),
+    })
+    .map((t) => ({
+      type: 'timeline' as const,
+      ...(t.saved
+        ? { timeline: 'tl_0000000000000001' }
+        : {
+            lanes: t.lanes,
+            ...(t.from !== undefined ? { from: { kind: 'year' as const, year: t.from } } : {}),
+            ...(t.to !== undefined ? { to: { kind: 'year' as const, year: t.to } } : {}),
+          }),
+      ...(t.caption !== undefined ? { caption: t.caption } : {}),
     })),
 );
 
