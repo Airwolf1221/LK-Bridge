@@ -138,6 +138,44 @@ export function operationWords(op: Op, say: OpNamer): string {
       return `links ${say.entity(op.from)} to ${say.entity(op.to)} as ${op.rel === 'same_outfit' ? 'the same outfit' : op.rel === 'variant' ? 'a variant' : `a sequence${op.position !== undefined ? ` (place ${op.position + 1})` : ''}`}`;
     case 'unlink_images':
       return `unlinks ${say.entity(op.from)} and ${say.entity(op.to)} (${op.rel.replace('_', ' ')})`;
+    // W5c.1 (ADR 0142): maps and their features.
+    case 'create_map':
+      return `makes ${say.entity(op.map)} a map${op.place ? ` of ${say.entity(op.place)}` : ''}, on the image ${say.entity(op.image)}`;
+    case 'change_map': {
+      const parts = [
+        op.image !== undefined ? 'a new base image' : '',
+        op.place !== undefined ? (op.place ? `of ${say.entity(op.place)}` : 'no place') : '',
+        op.scale !== undefined
+          ? op.scale
+            ? `its scale (${op.scale.perPixel} ${op.scale.unit} a pixel)`
+            : 'no scale'
+          : '',
+        op.speeds !== undefined ? `${op.speeds.length} named speed${op.speeds.length === 1 ? '' : 's'}` : '',
+        op.painted !== undefined
+          ? `${op.painted.length} painted political image${op.painted.length === 1 ? '' : 's'}`
+          : '',
+      ].filter(Boolean);
+      return `changes the map ${say.entity(op.map)}${parts.length ? `: ${parts.join('; ')}` : ''}`;
+    }
+    case 'delete_map':
+      return `deletes the map ${say.entity(op.map)}`;
+    case 'add_feature':
+      return `adds the ${op.type} “${clip(op.name ?? '(unnamed)')}” to ${say.entity(op.map)}${op.entity ? `, showing ${say.entity(op.entity)}` : ''}${op.meaning ? ` (${op.meaning})` : ''}`;
+    case 'change_feature': {
+      const parts = [
+        op.name !== undefined ? `named “${clip(op.name)}”` : '',
+        op.geometry !== undefined ? 'moved or reshaped' : '',
+        op.style !== undefined ? 'restyled' : '',
+        op.group !== undefined ? `group “${clip(op.group)}”` : '',
+        op.entity !== undefined ? (op.entity ? `showing ${say.entity(op.entity)}` : 'unlinked') : '',
+        op.meaning !== undefined ? `meaning ${op.meaning ?? 'nothing'}` : '',
+        op.start !== undefined || op.end !== undefined || op.certainty !== undefined ? 'its period' : '',
+        op.hidden !== undefined ? (op.hidden ? 'hidden' : 'shown') : '',
+      ].filter(Boolean);
+      return `changes the map feature ${say.other(op.feature)}${parts.length ? `: ${parts.join('; ')}` : ''}`;
+    }
+    case 'delete_feature':
+      return `deletes the map feature ${say.other(op.feature)}`;
     case 'add_type':
     case 'add_field':
     case 'change_field':

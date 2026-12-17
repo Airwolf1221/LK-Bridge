@@ -33,7 +33,7 @@ import {
   tokenKey,
   type BlockContent,
 } from './content.js';
-import { dateSpecSchema, mapAnchors, POS_MAX, type DateSpec } from './dates.js';
+import { DateProblem, dateSpecSchema, mapAnchors, POS_MAX, rangeOf, type DateSpec } from './dates.js';
 import { fieldOf, type FieldDef } from './types.js';
 import {
   addFieldSchema,
@@ -59,6 +59,28 @@ import {
   type CollectionQuery,
 } from './collection-store.js';
 import { merge3 } from './merge.js';
+import {
+  CERTAINTIES,
+  FEATURE_TYPES,
+  featureRow,
+  featureStateOf,
+  geometrySchema,
+  MAP_TYPE,
+  mapRow,
+  mapStateOf,
+  MEANINGS,
+  paintedSchema,
+  revertMaps,
+  roundGeometry,
+  scaleSchema,
+  shapeFits,
+  speedSchema,
+  styleSchema,
+  writeFeature,
+  writeMap,
+  type FeatureState,
+  type MapState,
+} from './maps/model.js';
 import {
   IMAGE_LINK_RELS,
   imageLinkState,
@@ -362,6 +384,87 @@ export const opSchema = z.discriminatedUnion('op', [
     .object({
       op: z.literal('delete_collection'),
       collection: ref,
+      version: z.number().int().positive().optional(),
+    })
+    .strict(),
+  /**
+   * W5c.1 (ADR 0142): a map's record, on an entity of type `map` (made by create_entity in the same revision or before):
+   * its base image (an image entity), the place it depicts, its scale and speeds, and its painted political images. Its
+   * whole state is kept with each change (map_changes), so a revert puts back exactly what was there.
+   */
+  z
+    .object({
+      op: z.literal('create_map'),
+      map: ref,
+      image: ref,
+      place: ref.nullable().optional(),
+      scale: scaleSchema.nullable().optional(),
+      speeds: z.array(speedSchema).max(20).optional(),
+      painted: z.array(paintedSchema).max(50).optional(),
+    })
+    .strict(),
+  /** Changes a map's record: what is given replaces what it had (speeds and painted images are given whole). */
+  z
+    .object({
+      op: z.literal('change_map'),
+      map: ref,
+      /** The version the change was made on: refused if the map changed since. */
+      version: z.number().int().positive().optional(),
+      image: ref.optional(),
+      place: ref.nullable().optional(),
+      scale: scaleSchema.nullable().optional(),
+      speeds: z.array(speedSchema).max(20).optional(),
+      painted: z.array(paintedSchema).max(50).optional(),
+    })
+    .strict(),
+  z
+    .object({ op: z.literal('delete_map'), map: ref, version: z.number().int().positive().optional() })
+    .strict(),
+  /**
+   * W5c.1 (ADR 0142): a feature of a map: a pin or label (a point), a region (polygons) or a path (a line), in the base
+   * image's pixels from its top-left corner; what a region means; its period (`certainty` at_start: certain at its
+   * start, "possibly" until its end, the owner's decision 1). Agents link, date and rename; the owner draws.
+   */
+  z
+    .object({
+      op: z.literal('add_feature'),
+      ref: local.optional(),
+      uid: uidOf('mf'),
+      map: ref,
+      type: z.enum(FEATURE_TYPES),
+      name: z.string().max(500).optional(),
+      geometry: geometrySchema,
+      style: styleSchema.optional(),
+      group: z.string().max(300).optional(),
+      entity: ref.nullable().optional(),
+      meaning: z.enum(MEANINGS).nullable().optional(),
+      start: optDate,
+      end: optDate,
+      certainty: z.enum(CERTAINTIES).optional(),
+      hidden: z.boolean().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      op: z.literal('change_feature'),
+      feature: ref,
+      version: z.number().int().positive().optional(),
+      name: z.string().max(500).optional(),
+      geometry: geometrySchema.optional(),
+      style: styleSchema.optional(),
+      group: z.string().max(300).optional(),
+      entity: ref.nullable().optional(),
+      meaning: z.enum(MEANINGS).nullable().optional(),
+      start: optDate,
+      end: optDate,
+      certainty: z.enum(CERTAINTIES).optional(),
+      hidden: z.boolean().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      op: z.literal('delete_feature'),
+      feature: ref,
       version: z.number().int().positive().optional(),
     })
     .strict(),
@@ -997,6 +1100,8 @@ export class Revisions {
         return { ...op, uid: op.uid ?? u('ru') };
       case 'create_collection':
         return { ...op, uid: op.uid ?? u('co') };
+      case 'add_feature':
+        return { ...op, uid: op.uid ?? u('mf') };
       case 'add_image_note':
         return { ...op, uid: op.uid ?? u('in') };
       default:
@@ -1797,6 +1902,14 @@ class Applier {
       case 'change_collection':
       case 'delete_collection':
         return this.collection(o);
+      case 'create_map':
+      case 'change_map':
+      case 'delete_map':
+        return this.map(o);
+      case 'add_feature':
+      case 'change_feature':
+      case 'delete_feature':
+        return this.feature(o);
       case 'link':
         return this.setFact({
           op: 'set_fact',
@@ -2524,6 +2637,224 @@ class Applier {
       ...(o.list !== undefined ? { kind: 'list' as const, items: entries(o.list), query: null } : {}),
       ...(o.query !== undefined ? { kind: 'query' as const, query: query(o.query), items: [] } : {}),
     });
+  }
+
+  // ------------------------------------------------------------------------------------------- W5c.1: maps
+
+  /** W5c.1 (ADR 0142): a live entity of this wiki (a `$ref` resolved, followed through merges), by uid. */
+  private liveUid(r: string, what: string): string {
+    const e = this.store.follow(this.store.entity(this.u(r)));
+    if (e.wiki_id !== this.wiki || e.deleted) throw new WikiError('NOT_FOUND', `No ${what} ${r}.`);
+    return e.uid;
+  }
+
+  /** W5c.1: a period's dates checked against the calendar (a date it does not have is refused, never moved). */
+  private periodOf(
+    start: DateSpec | null,
+    end: DateSpec | null,
+    certainty: 'throughout' | 'at_start',
+  ): { start: DateSpec | null; end: DateSpec | null } {
+    const cal = this.store.calendar(this.wiki);
+    const events = (uid: string) => {
+      try {
+        return this.store.eventRange(this.store.entity(uid).id);
+      } catch {
+        return null;
+      }
+    };
+    const range = (d: DateSpec | null) => {
+      if (!d) return null;
+      try {
+        return rangeOf(cal, d, events);
+      } catch (e) {
+        if (e instanceof DateProblem) throw new WikiError('INVALID', e.message);
+        throw e;
+      }
+    };
+    const a = range(start);
+    const b = range(end);
+    if (a && b && b.hi <= a.lo)
+      throw new WikiError(
+        'INVALID',
+        certainty === 'at_start'
+          ? 'A period’s end (the next moment) is before its start.'
+          : 'A period’s end is before its start.',
+      );
+    return { start, end };
+  }
+
+  /** W5c.1 (ADR 0142): a map's record made, changed or deleted, its whole state kept before and after. */
+  private map(o: Extract<Op, { op: 'create_map' | 'change_map' | 'delete_map' }>): void {
+    if (
+      this.byAgent &&
+      (o.op !== 'change_map' ||
+        o.image !== undefined ||
+        o.scale !== undefined ||
+        o.speeds !== undefined ||
+        o.painted !== undefined)
+    )
+      throw new WikiError(
+        'OWNER_ONLY',
+        'A map’s image, scale, speeds and painted images, and making or deleting a map, are the owner’s (the map’s editor in the reader). An agent may name the place a map depicts, and link, date and rename its features.',
+      );
+    const e = this.store.entity(this.u(o.map));
+    if (e.wiki_id !== this.wiki || (e.deleted && o.op !== 'delete_map'))
+      throw new WikiError('NOT_FOUND', `No map ${o.map}.`);
+    if (e.type_key !== MAP_TYPE)
+      throw new WikiError(
+        'INVALID',
+        `${e.display_name} is a ${e.type_key}, not a map: make the map's entity with create_entity, type map.`,
+      );
+    const image = (r: string) => {
+      const i = this.store.follow(this.store.entity(this.u(r)));
+      if (i.wiki_id !== this.wiki || i.deleted) throw new WikiError('NOT_FOUND', `No image ${r}.`);
+      if (i.type_key !== 'image' || !this.db.prepare('SELECT 1 FROM images WHERE entity_id = ?').get(i.id))
+        throw new WikiError(
+          'INVALID',
+          `${i.display_name} is not an image the wiki holds: a map's image is one.`,
+        );
+      return i.uid;
+    };
+    const painted = (list: readonly z.infer<typeof paintedSchema>[]) =>
+      list.map((p) => {
+        const period = this.periodOf(this.date(p.start), this.date(p.end), p.certainty);
+        return { image: image(p.image), name: p.name.trim(), ...period, certainty: p.certainty };
+      });
+    if (o.op === 'create_map') {
+      const had = mapRow(this.store, e.id);
+      if (had && !had.deleted) throw new WikiError('INVALID', `${e.display_name} is already a map.`);
+      const state: MapState = {
+        image: image(o.image),
+        place: o.place ? this.liveUid(o.place, 'place') : null,
+        scale: o.scale ?? null,
+        speeds: o.speeds ?? [],
+        painted: painted(o.painted ?? []),
+        deleted: false,
+      };
+      writeMap(this.store, this.wiki, this.rev, e.id, state);
+      return;
+    }
+    const row = mapRow(this.store, e.id);
+    if (!row || row.wiki_id !== this.wiki || row.deleted)
+      throw new WikiError('NOT_FOUND', `${e.display_name} has no map.`);
+    if (o.version !== undefined && o.version !== row.version)
+      throw new WikiError(
+        'CONFLICT',
+        `The map “${e.display_name}” was changed while you had it open: look at it as it is now, then make your change again.`,
+        { map: e.uid, version: row.version },
+      );
+    const was = mapStateOf(row);
+    if (o.op === 'delete_map') {
+      writeMap(this.store, this.wiki, this.rev, e.id, { ...was, deleted: true });
+      return;
+    }
+    const next: MapState = {
+      ...was,
+      ...(o.image !== undefined ? { image: image(o.image) } : {}),
+      ...(o.place !== undefined ? { place: o.place === null ? null : this.liveUid(o.place, 'place') } : {}),
+      ...(o.scale !== undefined ? { scale: o.scale } : {}),
+      ...(o.speeds !== undefined ? { speeds: o.speeds } : {}),
+      ...(o.painted !== undefined ? { painted: painted(o.painted) } : {}),
+    };
+    if (canonical(next) === canonical(was)) return;
+    writeMap(this.store, this.wiki, this.rev, e.id, next);
+  }
+
+  /** W5c.1 (ADR 0142): a feature added, changed or deleted, its whole state kept before and after. */
+  private feature(o: Extract<Op, { op: 'add_feature' | 'change_feature' | 'delete_feature' }>): void {
+    if (
+      this.byAgent &&
+      (o.op !== 'change_feature' ||
+        o.geometry !== undefined ||
+        o.style !== undefined ||
+        o.hidden !== undefined ||
+        o.group !== undefined)
+    )
+      throw new WikiError(
+        'OWNER_ONLY',
+        'Drawing is the owner’s: adding, moving, reshaping, restyling, grouping, hiding or deleting a map feature is done in the map’s editor. An agent links a feature to an entity, dates it, sets what a region means and fixes its name.',
+      );
+    const meaningFits = (type: string, meaning: string | null) => {
+      if (meaning !== null && type !== 'region')
+        throw new WikiError(
+          'INVALID',
+          `A ${type} has no meaning: only a region means geography, control, sovereignty or a claim.`,
+        );
+    };
+    if (o.op === 'add_feature') {
+      const m = this.store.entity(this.u(o.map));
+      const row = mapRow(this.store, m.id);
+      if (m.wiki_id !== this.wiki || m.deleted || !row || row.deleted)
+        throw new WikiError('NOT_FOUND', `No map ${o.map}.`);
+      if (!shapeFits(o.type, o.geometry))
+        throw new WikiError(
+          'INVALID',
+          `A ${o.type}'s geometry is ${o.type === 'region' ? '{polygons: [[[x, y], …]]}' : o.type === 'path' ? '{line: [[x, y], …]}' : '{point: [x, y]}'}, in the base image's pixels.`,
+        );
+      const meaning = o.meaning ?? null;
+      meaningFits(o.type, meaning);
+      const certainty = o.certainty ?? 'throughout';
+      const uid = o.uid ?? this.store.uid('mf');
+      if (this.db.prepare('SELECT 1 FROM map_features WHERE uid = ?').get(uid))
+        throw new WikiError('INVALID', `${uid} already exists: a uid is never reused.`);
+      const state: FeatureState = {
+        map: m.uid,
+        type: o.type,
+        name: (o.name ?? '').trim(),
+        geometry: roundGeometry(o.geometry),
+        style: o.style ?? {},
+        group: (o.group ?? '').trim(),
+        entity: o.entity ? this.liveUid(o.entity, 'entity') : null,
+        meaning,
+        ...this.periodOf(this.date(o.start), this.date(o.end), certainty),
+        certainty,
+        hidden: o.hidden === true,
+        deleted: false,
+      };
+      writeFeature(this.store, this.wiki, this.rev, null, state, uid);
+      this.bind(o.ref, 'feature', uid);
+      return;
+    }
+    const row = featureRow(this.store, this.u(o.feature));
+    if (row.wiki_id !== this.wiki || row.deleted)
+      throw new WikiError('NOT_FOUND', `No map feature ${o.feature}.`);
+    if (o.version !== undefined && o.version !== row.version)
+      throw new WikiError(
+        'CONFLICT',
+        `The map feature “${row.name || row.uid}” was changed while you had it open: look at it as it is now, then make your change again.`,
+        { feature: row.uid, version: row.version },
+      );
+    const was = featureStateOf(row);
+    if (o.op === 'delete_feature') {
+      writeFeature(this.store, this.wiki, this.rev, row.id, { ...was, deleted: true });
+      return;
+    }
+    if (o.geometry !== undefined && !shapeFits(was.type, o.geometry))
+      throw new WikiError('INVALID', `That geometry does not fit a ${was.type}.`);
+    const meaning = o.meaning !== undefined ? o.meaning : was.meaning;
+    meaningFits(was.type, meaning);
+    const certainty = o.certainty ?? was.certainty;
+    const period = this.periodOf(
+      o.start !== undefined ? this.date(o.start) : was.start,
+      o.end !== undefined ? this.date(o.end) : was.end,
+      certainty,
+    );
+    const next: FeatureState = {
+      ...was,
+      ...(o.name !== undefined ? { name: o.name.trim() } : {}),
+      ...(o.geometry !== undefined ? { geometry: roundGeometry(o.geometry) } : {}),
+      ...(o.style !== undefined ? { style: o.style } : {}),
+      ...(o.group !== undefined ? { group: o.group.trim() } : {}),
+      ...(o.entity !== undefined
+        ? { entity: o.entity === null ? null : this.liveUid(o.entity, 'entity') }
+        : {}),
+      ...(o.hidden !== undefined ? { hidden: o.hidden } : {}),
+      meaning,
+      ...period,
+      certainty,
+    };
+    if (canonical(next) === canonical(was)) return;
+    writeFeature(this.store, this.wiki, this.rev, row.id, next);
   }
 
   /** W4c.2 (ADR 0123): a sidebar link added or removed, recorded as a side effect (a revert undoes it). */
@@ -4295,6 +4626,8 @@ class Applier {
       this.store.writeState(this.wiki, this.rev, r.kind, r.id, r.goal, this.touched);
     // W4c.3 (ADR 0124): collections go back to their state before (refused, naming it, if one changed again since).
     revertCollections(this.store, this.rev, targetId);
+    // W5c.1 (ADR 0142): maps and features go back to their state before (refused, naming it, if changed again since).
+    revertMaps(this.store, this.rev, targetId);
     // W4f (ADR 0135): types go back too, after the facts (a fact the target made with a field it added goes first); while
     // facts still use what it added, a question says so and no type changes.
     const types = revertTypes(

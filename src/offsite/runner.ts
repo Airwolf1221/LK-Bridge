@@ -284,7 +284,7 @@ interface StepRecord {
  * W5a.2 (ADR 0134): what of the wiki's image directory goes off-site, as ordered rclone filter rules (the first that
  * matches decides): never the thumbnails, every finished image, nothing else.
  */
-export const WIKI_IMAGE_FILTERS: readonly string[] = ['- thumbs/**', '+ *.webp', '- **'];
+export const WIKI_IMAGE_FILTERS: readonly string[] = ['- thumbs/**', '- tiles/**', '+ *.webp', '- **'];
 
 export class OffsiteRunner {
   readonly store: OffsiteDb;
