@@ -311,8 +311,12 @@ draws, agents link, date, set meaning and fix names; all the extras):
   guessed); the reader's viewer (tiles and features by type and style, pan and zoom by mouse, wheel, keyboard and
   touch, the date slider as the as-of date, layers, the panel, nested maps, the Maps page and sidebar section);
   scale, distances and travel times in the world's days and hours; the W5c budgets below.
-- **W5c.2** (ADR 0143, to come): the owner's map editor, `wiki_map`,
-  the `map` block in documents and the `map` finding.
+- **W5c.2** ([ADR 0143](adr/0143-w5c2-the-map-editor-wiki-map-the-map-block-and-the-map-finding.md)): the owner's map
+  editor (draw, move, style, group, link, date, mean, hide, delete; new moment; a painted political image with its
+  period; a new map with its tiles' progress; one owner revision a save, an old version refused); `wiki_map` (read,
+  where, at, held, distance; link, date, rename; drawing refused; cost none; topic maps); the `map` block in documents
+  (`::map[caption](e_…)`, lossless, checked, "Open map", a deleted map said); the `map` finding (a, b, c against dated
+  facts, live and once for the maps held, calibrated on the fixture).
 
 (The completeness report, once this stage's, is W2b's since the changes of 12 December 2026: images arrive in W2.)
 
