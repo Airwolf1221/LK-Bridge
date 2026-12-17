@@ -54,6 +54,32 @@ Agents can import the art you attach, ZIPs of a wardrobe included
 - **Deploy:** nothing to do. No migration, no new setting (the existing upload, archive and file-source settings
   apply), no re-import.
 
+## Unreleased — W4h: what the third round of agents found (FB-058 to FB-071)
+
+Fourteen reports from the nightly and enrichment agents, fixed in two parts
+([ADR 0147](adr/0147-w4h-what-the-third-round-of-agents-found.md)).
+
+- **The checks read the sentence better (W4h.1).** “Born X” is judged against her names at birth, not a later date in
+  the sentence; a participant is judged by its own dates before its event's; “her Therian daughter” agrees when Therian
+  is her race, even if it is also someone's culture; and the subject is the longest name written (“Salma al-Rimali”,
+  not “Salma”). The four findings filed in error are resolved at the first start.
+- **Names written with curly or straight apostrophes, or any dash, are the same name** everywhere a name is looked up
+  or linked; the prose keeps its own characters.
+- **Linking a name keeps its bold.** A name linked in place keeps the marks its words had (in the editor too: a name
+  linked from the suggestions, or a mention typed with @ inside italics), and the bold that earlier links took off is
+  put back once, as one revision by the bridge on Review (revertible); blocks changed since are listed, not touched.
+- **Linking names in one call**: the longest go first, and a shorter name inside a longer one is reported, not refused.
+  `wiki_edit` can link names without sending Markdown, and never drops them.
+- **Review lists every mention change** in a block: links, re-pointings and unlinks.
+- **Questions:** reverting the revision that asked a question withdraws it while it is open (it leaves the Questions
+  page and stays in history); reverting that revert reopens it; an answered question is kept. The question reverted
+  before this (q_v5309128tj7kczev) is withdrawn at the first start.
+- **Smaller fixes:** a dead person's pronouns come from their last life; search no longer lists a deleted or merged
+  event's names as live; an end “before X” uses the start a fact already has; `order_names` takes entity uids.
+- **Deploy:** wiki migration 0029 (a new table, nothing rebuilt). Three passes run once at the first start and log
+  their counts: `w4h-checks-recheck`, `w4h-mention-marks-repaired` and `w4h-questions-withdrawn`. No new setting, no
+  re-import.
+
 ## Unreleased — W7a.1 The test worlds, frozen
 
 The first step of retiring the LegendKeeper-era code ([ADR 0145](adr/0145-w7a-retiring-the-legendkeeper-era-code.md)):

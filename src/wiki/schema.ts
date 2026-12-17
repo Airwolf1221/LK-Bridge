@@ -37,6 +37,7 @@ import {
   type ListContent,
   type ListItem,
   type Mark,
+  type MentionMark,
 } from './content.js';
 import { laneParam, type LaneSpec } from './timeline-lanes.js';
 
@@ -393,7 +394,13 @@ function inlineNodes(run: readonly Inline[]): PMNode[] {
       if (i.href) ms.push(S.marks.link!.create({ href: i.href }));
       out.push(S.text(i.text, ms));
     } else if (i.type === 'mention')
-      out.push(S.nodes.mention!.create({ entity: i.entity, words: i.words, follow: i.follow === true }));
+      out.push(
+        S.nodes.mention!.create(
+          { entity: i.entity, words: i.words, follow: i.follow === true },
+          null,
+          (i.marks ?? []).map((m) => S.marks[m]!.create()),
+        ),
+      );
     else if (i.type === 'fact') out.push(S.nodes.fact!.create({ fact: i.fact }));
     else out.push(S.nodes.hard_break!.create());
   }
@@ -552,14 +559,17 @@ function runOf(node: PMNode): Inline[] {
         ...(ms.length ? { marks: MARKS.filter((m) => ms.includes(m)) } : {}),
         ...(link ? { href: String(link.attrs.href) } : {}),
       });
-    } else if (c.type.name === 'mention')
+    } else if (c.type.name === 'mention') {
+      // W4h (ADR 0147, FB-064): the marks around a mention are its own.
+      const ms = c.marks.map((m) => m.type.name).filter((m) => m !== 'link' && m !== 'code');
       out.push({
         type: 'mention',
         entity: String(c.attrs.entity),
         words: String(c.attrs.words),
         ...(c.attrs.follow ? { follow: true } : {}),
+        ...(ms.length ? { marks: MARKS.filter((m) => ms.includes(m)) as MentionMark[] } : {}),
       });
-    else if (c.type.name === 'fact') out.push({ type: 'fact', fact: String(c.attrs.fact) });
+    } else if (c.type.name === 'fact') out.push({ type: 'fact', fact: String(c.attrs.fact) });
     else if (c.type.name === 'hard_break') out.push({ type: 'break' });
   });
   return normalRun(out);
@@ -757,14 +767,13 @@ function inlineHtml(node: PMNode): string {
   node.forEach((c) => {
     const link = c.marks.find((m) => m.type.name === 'link') ?? null;
     let html: string;
-    if (c.isText) {
-      html = escapeText(c.text ?? '');
-      for (const m of [...c.marks].reverse()) {
-        if (m.type.name === 'link') continue;
-        const inner = html;
-        html = specHtml(m.type.spec.toDOM!(m, true), () => inner);
-      }
-    } else html = specHtml(c.type.spec.toDOM!(c), () => '');
+    html = c.isText ? escapeText(c.text ?? '') : specHtml(c.type.spec.toDOM!(c), () => '');
+    // W4h (ADR 0147, FB-064): a mention's marks wrap it as a text's do (the reader shows a bold name bold).
+    for (const m of [...c.marks].reverse()) {
+      if (m.type.name === 'link') continue;
+      const inner = html;
+      html = specHtml(m.type.spec.toDOM!(m, true), () => inner);
+    }
     if (link && linkOpen && link.eq(linkOpen)) {
       linkBuf += html;
       return;

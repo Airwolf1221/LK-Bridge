@@ -393,25 +393,40 @@ function mentionsIn(c: BlockContent): { entity: string; words: string }[] {
 
 /**
  * W3b.2: a block whose words read the same: names linked (“links 2 names”), mentions re-pointed, or formatting.
+ * W4h (ADR 0147, FB-070): every mention change is named, together: names linked, mentions re-pointed (to which
+ * entities) and mentions removed, so a block that gains a link and has another re-pointed lists both.
  */
 function sameWords(a: BlockContent, b: BlockContent, uid: string, where: string, say: Sayer): string {
-  const ma = mentionsIn(a);
-  const mb = mentionsIn(b);
-  const left = [...ma];
+  const left = [...mentionsIn(a)];
   const added: string[] = [];
-  for (const m of mb) {
-    const k = left.findIndex((x) => x.words === m.words);
-    if (k >= 0) left.splice(k, 1);
-    else added.push(m.words);
+  const moved: { entity: string; words: string }[] = [];
+  for (const m of mentionsIn(b)) {
+    // The same words, the same entity first; else the same words (re-pointed); else a new link.
+    let k = left.findIndex((x) => x.words === m.words && x.entity === m.entity);
+    if (k < 0) k = left.findIndex((x) => x.words === m.words);
+    if (k < 0) {
+      added.push(m.words);
+      continue;
+    }
+    if (left[k]!.entity !== m.entity) moved.push(m);
+    left.splice(k, 1);
   }
-  if (added.length && left.length === 0)
-    return `links ${added.length} name${added.length === 1 ? '' : 's'} ${where} (${uid}): ${added.map((w) => `“${w}”`).join(', ')}`;
-  if (ma.length === mb.length && ma.some((m, k) => m.entity !== mb[k]!.entity && m.words === mb[k]!.words)) {
-    const moved = mb.filter((m, k) => m.entity !== ma[k]!.entity);
+  const parts: string[] = [];
+  if (added.length)
+    parts.push(
+      `links ${added.length} name${added.length === 1 ? '' : 's'} ${where} (${uid}): ${added.map((w) => `“${w}”`).join(', ')}`,
+    );
+  if (moved.length) {
     const to = [...new Set(moved.map((m) => say.entityName(m.entity)))];
-    return `re-points ${moved.length} mention${moved.length === 1 ? '' : 's'} ${where} (${uid}) to ${to.join(', ')}`;
+    parts.push(
+      `re-points ${moved.length} mention${moved.length === 1 ? '' : 's'} ${where} (${uid}) to ${to.join(', ')}`,
+    );
   }
-  return `formatting of ${uid} ${where}`;
+  if (left.length)
+    parts.push(
+      `unlinks ${left.length} mention${left.length === 1 ? '' : 's'} ${where} (${uid}): ${left.map((m) => `“${m.words}”`).join(', ')}`,
+    );
+  return parts.join('; ') || `formatting of ${uid} ${where}`;
 }
 
 export interface RecordChange {

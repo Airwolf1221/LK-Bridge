@@ -6,7 +6,6 @@
  *
  * The wiki for a project is the one whose slug is the project's name (the importer names it so).
  */
-import { pronounsAt } from '../../wiki/pronouns.js';
 import * as z from 'zod';
 import type { BlockContent, Frame } from '../../wiki/content.js';
 import type { DateSpec } from '../../wiki/dates.js';
@@ -165,7 +164,7 @@ export function wikiTools(
     name: 'wiki_entity',
     title: 'An entity in the wiki (read-only)',
     access: 'read',
-    description: `An entity in the wiki, found by uid, address or any name it has ever had (a former name is labelled). Its type, names with dates, documents with scopes (routing: old [INDEX] page, no owner; last), key facts as of a date (default: the present) with each one's truth and reason (asOf adds nameAsOf, the name it lived under then), a person’s pronouns (null: none recorded), relationships, typed links (Dependencies, Related Sources), free tags, its unresolved points (open, then settled) and, apart, open questions naming it or its points. A shared name returns the matches, labelled by type with address: ask again by uid or address. An exact name wins: names only beginning with it (an image's “… - Portrait”) are also. A folded, merged or deleted uid says what became of it.${SHADOW} Cost: none.`,
+    description: `An entity in the wiki, found by uid, address or any name it has ever had (a former name is labelled). Its type, names with dates, documents with scopes (routing: old [INDEX] page, no owner; last), key facts as of a date (default: the present) with each one's truth and reason (asOf adds nameAsOf, the name it lived under then), a person’s pronouns (null: none recorded; past its last life, that life’s: pronounsFrom), relationships, typed links (Dependencies, Related Sources), free tags, its unresolved points (open, then settled) and, apart, open questions naming it or its points. A shared name returns the matches, labelled by type with address: ask again by uid or address. An exact name wins; names only beginning with it are also. A folded, merged or deleted uid says what became of it.${SHADOW} Cost: none.`,
     inputSchema: z.object({
       entity: ref('Entity uid (e_…), address or any name, current or former.'),
       asOf: dateArg,
@@ -207,7 +206,11 @@ export function wikiTools(
         const e = svc.entity(slug, primary[0]?.uid ?? a.entity);
         const matched = e.names.find((n) => n.name.toLowerCase() === a.entity.toLowerCase());
         const date = dateOf(svc, slug, a.asOf);
-        const at = svc.asOf(slug, e.uid, date);
+        // W4h (ADR 0147, FB-063): every fact of a life is listed with its truth and reason (one no longer holding too);
+        // the entity's own facts are those holding, as before.
+        const full = svc.asOf(slug, e.uid, date, { includeFalse: true });
+        const at = { ...full, facts: full.facts.filter((f) => f.truth !== 'false') };
+        const pronouns = svc.pronounsAsOf(at);
         const links = svc.links(slug, e.uid);
         // W4c.6 (ADR 0127): its unresolved points (and its lives'), and apart from them the questions for the owner.
         const points = svc.points(slug, { entities: [e.uid, ...e.incarnations.map((l) => l.uid)] }).points;
@@ -292,7 +295,13 @@ export function wikiTools(
           ...(e.person ? { person: e.person } : {}),
           // W4f (ADR 0135): a person's pronouns as of the date (of a life; the latest life's with one), null when none
           // are recorded (the reader then says they/their). Recorded only from prose that consistently uses them.
-          ...(e.person || e.incarnations.length ? { pronouns: pronounsAt(at) } : {}),
+          // W4h (ADR 0147, FB-063): when no life holds at the date, the last life's as it ended, marked so.
+          ...(e.person || e.incarnations.length
+            ? {
+                pronouns: pronouns.value,
+                ...(pronouns.from ? { pronounsFrom: pronouns.from, pronounsLife: pronouns.life } : {}),
+              }
+            : {}),
           ...(e.incarnations.length ? { incarnations: e.incarnations } : {}),
           // W4a.1: a document made from a LegendKeeper [INDEX] page comes last and is marked routing: it was routing for the
           // old repository, not a factual owner, and enrichment will retire it.

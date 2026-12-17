@@ -11,6 +11,8 @@
  *   save, nothing saved until the owner chooses (take theirs here); never overwritten silently.
  * - Someone else's change to another passage of the document: brought in, and the owner's save keeps it.
  * - Leaving with unsaved changes asks first.
+ * - W4h.2 (FB-064): a mention made in the editor, by linking a suggested name or by typing @, keeps the marks of its
+ *   words (link and code aside), and the saved block carries them.
  */
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -357,5 +359,117 @@ describe('mentions and new names in the editor', () => {
       .prepare<[], { uid: string }>("SELECT uid FROM entities WHERE display_name = 'Ysolde Varn'")
       .get();
     expect(stub).toBeDefined();
+  });
+});
+
+describe('W4h.2 (ADR 0147, FB-064): a mention made in the editor keeps the marks of its words', () => {
+  type Inline = { type: string; text?: string; entity?: string; marks?: string[] };
+  /** The person (not an incarnation of the same name). */
+  const uidOf = (name: string) =>
+    svc.db
+      .prepare<[string], { uid: string }>(
+        "SELECT uid FROM entities WHERE display_name = ? AND type_key = 'character'",
+      )
+      .get(name)!.uid;
+  /** The position of the start of the text node holding `text`. */
+  function textAt(editor: NonNullable<ReturnType<typeof editorOf>>, text: string): number {
+    let at = -1;
+    editor.state.doc.descendants((n, pos) => {
+      if (at < 0 && n.isText && n.text?.includes(text)) at = pos;
+      return at < 0;
+    });
+    expect(at).toBeGreaterThan(-1);
+    return at;
+  }
+  /** The inline content of the saved block (as the save sent it, and as the wiki now holds it) with these words. */
+  function savedWith(api: ReturnType<typeof installApi>, words: string) {
+    const holds = (c: { content?: Inline[] }) => (c.content ?? []).some((i) => i.text === words);
+    const sent = (
+      api.find('POST', '/wiki/edit/save')[0]!.body as { blocks: { content: { content?: Inline[] } }[] }
+    ).blocks
+      .map((b) => b.content)
+      .find(holds);
+    const stored = blocksOf(bio())
+      .map((b) => b.content as unknown as { content?: Inline[] })
+      .find(holds);
+    return { sent: sent?.content, stored: stored?.content };
+  }
+
+  it('a bold name linked from the suggestions stays bold, in the editor and in the saved block', async () => {
+    const api = installApi(routes());
+    renderApp('/ui/w/Mehrana%20al-Khalid');
+    const editor = await openEditorOn('Early life');
+    const S = editor.schema;
+    const at = textAt(editor, 'by most accounts');
+    editor.view.dispatch(
+      editor.state.tr.insert(at, [
+        S.text('A friend of '),
+        S.text('Tarek Voss', [S.marks.bold!.create()]),
+        S.text('; '),
+      ]),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /^\d+ new names?$/ }, { timeout: 5000 }));
+    const panel = await screen.findByRole('dialog', { name: 'New names' });
+    fireEvent.click(within(panel).getByRole('button', { name: /^Link to Tarek Voss/ }));
+    const tarek = uidOf('Tarek Voss');
+    const mentions: { entity: unknown; marks: string[] }[] = [];
+    editor.state.doc.descendants((n) => {
+      if (n.type.name === 'mention')
+        mentions.push({ entity: n.attrs.entity, marks: n.marks.map((m) => m.type.name) });
+    });
+    expect(mentions).toContainEqual({ entity: tarek, marks: ['bold'] });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^Saved as r_/)).toBeInTheDocument();
+    const { sent, stored } = savedWith(api, 'A friend of ');
+    for (const content of [sent, stored])
+      expect(content).toEqual(
+        expect.arrayContaining([
+          { type: 'text', text: 'A friend of ' },
+          expect.objectContaining({ type: 'mention', entity: tarek, marks: ['bold'] }),
+        ]),
+      );
+  });
+
+  it('a mention typed with @ inside italics is italic, and so is the space after it; the saved block says so', async () => {
+    const api = installApi(routes());
+    renderApp('/ui/w/Mehrana%20al-Khalid');
+    const editor = await openEditorOn('Early life');
+    const S = editor.schema;
+    const at = textAt(editor, 'by most accounts');
+    const typed = 'Sworn to @Tarek V';
+    editor.view.dispatch(editor.state.tr.insert(at, S.text(typed, [S.marks.italic!.create()])));
+    // The caret after the typed words, inside the italic run.
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at + typed.length)),
+    );
+    const list = await screen.findByRole('listbox', { name: 'Entities to mention' });
+    fireEvent.mouseDown(await within(list).findByRole('option', { name: /Tarek Voss.*Character/ }));
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+    const tarek = uidOf('Tarek Voss');
+    const block = editor.state.doc.resolve(at).parent;
+    const inline = (
+      block.toJSON() as { content: { type: string; text?: string; marks?: { type: string }[] }[] }
+    ).content.map((c) => ({
+      type: c.type,
+      ...(c.text ? { text: c.text } : {}),
+      marks: (c.marks ?? []).map((m) => m.type),
+    }));
+    const from = inline.findIndex((c) => c.text === 'Sworn to ');
+    expect(inline.slice(from, from + 3)).toEqual([
+      { type: 'text', text: 'Sworn to ', marks: ['italic'] },
+      { type: 'mention', marks: ['italic'] },
+      { type: 'text', text: ' ', marks: ['italic'] },
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^Saved as r_/)).toBeInTheDocument();
+    const { sent, stored } = savedWith(api, 'Sworn to ');
+    for (const content of [sent!, stored!]) {
+      const i = content.findIndex((c) => c.text === 'Sworn to ');
+      expect(content.slice(i, i + 3)).toEqual([
+        { type: 'text', text: 'Sworn to ', marks: ['italic'] },
+        expect.objectContaining({ type: 'mention', entity: tarek, words: 'Tarek Voss', marks: ['italic'] }),
+        { type: 'text', text: ' ', marks: ['italic'] },
+      ]);
+    }
   });
 });
