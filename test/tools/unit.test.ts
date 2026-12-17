@@ -82,6 +82,9 @@ describe('tools configuration', () => {
       wikiImportGuardMinPages: 100,
       wikiImportMaxGovernanceShare: 0.05,
       wikiImportMaxDispositionShare: 0.9,
+      // W5a.3 (ADR 0138): an agent's art import, per call.
+      wikiArtImportMaxBytes: 64 * 1024 * 1024,
+      wikiArtImportMaxImages: 20,
       wikiImageConcurrency: 2,
       // W4b.2 (ADR 0121): the nightly sweep's cap.
       wikiSweepNightlyCap: 50,
